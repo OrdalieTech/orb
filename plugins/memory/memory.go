@@ -85,6 +85,9 @@ func (k NodeKey) Span() int { return 1 << k.Level }
 // End returns the exclusive upper bound entry ID covered by this node.
 func (k NodeKey) End() int { return k.Start() + k.Span() }
 
+// Key returns k itself (satisfies the Part.Key() method when Part is a NodeKey alias).
+func (k NodeKey) Key() NodeKey { return k }
+
 // Name returns the canonical "id+n" reference string for this node.
 func (k NodeKey) Name() string {
 	return strconv.Itoa(k.Start()) + "+" + strconv.Itoa(k.Span())
@@ -145,16 +148,12 @@ type Config struct {
 // NormalizeConfig clamps cfg.ViewBytes to [MinViewBytes, MaxViewBytes]
 // (defaulting to DefaultViewBytes when <= 0) and computes low = high * 2 / 3.
 func NormalizeConfig(cfg Config) (high int, low int) {
-	high = cfg.ViewBytes
-	if high <= 0 {
+	if cfg.ViewBytes <= 0 {
 		high = DefaultViewBytes
-	} else if high < MinViewBytes {
-		high = MinViewBytes
-	} else if high > MaxViewBytes {
-		high = MaxViewBytes
+	} else {
+		high = min(max(cfg.ViewBytes, MinViewBytes), MaxViewBytes)
 	}
-	low = high * 2 / 3
-	return high, low
+	return high, high * 2 / 3
 }
 
 // Store is the minimal, concurrent-safe durable backend contract for OptChat memory.
@@ -203,71 +202,59 @@ func RenderProfile(entries []ProfileEntry) string {
 	return b.String()
 }
 
-// ProfileAdd appends a new deduplicated profile entry, enforcing ProfileMaxChars.
-// If an entry with the same trimmed content already exists, it returns the
-// existing slice and entry without error.
-func ProfileAdd(entries []ProfileEntry, content string, now time.Time) ([]ProfileEntry, ProfileEntry, error) {
+func profileUpsert(entries []ProfileEntry, id, content string, now time.Time, genID bool) ([]ProfileEntry, ProfileEntry, error) {
+	id = strings.TrimSpace(id)
 	content = strings.TrimSpace(content)
-	if content == "" {
+	if content == "" || (!genID && id == "") {
 		return entries, ProfileEntry{}, ErrEmptyContent
-	}
-	for _, e := range entries {
-		if strings.EqualFold(strings.TrimSpace(e.Content), content) {
-			return entries, e, nil
-		}
 	}
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
-	id, err := uuidv7.Generate(now)
-	if err != nil {
-		return entries, ProfileEntry{}, fmt.Errorf("memory: generate profile id: %w", err)
+	next := make([]ProfileEntry, len(entries), len(entries)+1)
+	copy(next, entries)
+
+	if !genID {
+		for i, e := range next {
+			if e.ID == id {
+				next[i] = ProfileEntry{ID: id, Content: content, TS: now.UTC()}
+				if utf8.RuneCountInString(RenderProfile(next)) > ProfileMaxChars {
+					return entries, ProfileEntry{}, ErrProfileTooLarge
+				}
+				return next, next[i], nil
+			}
+		}
+	}
+	for _, e := range next {
+		if strings.EqualFold(strings.TrimSpace(e.Content), content) {
+			return entries, e, nil
+		}
+	}
+	if genID {
+		var err error
+		if id, err = uuidv7.Generate(now); err != nil {
+			return entries, ProfileEntry{}, fmt.Errorf("memory: generate profile id: %w", err)
+		}
 	}
 	added := ProfileEntry{ID: id, Content: content, TS: now.UTC()}
-	next := make([]ProfileEntry, len(entries)+1)
-	copy(next, entries)
-	next[len(entries)] = added
+	next = append(next, added)
 	if utf8.RuneCountInString(RenderProfile(next)) > ProfileMaxChars {
 		return entries, ProfileEntry{}, ErrProfileTooLarge
 	}
 	return next, added, nil
 }
 
+// ProfileAdd appends a new deduplicated profile entry, enforcing ProfileMaxChars.
+// If an entry with the same trimmed content already exists, it returns the
+// existing slice and entry without error.
+func ProfileAdd(entries []ProfileEntry, content string, now time.Time) ([]ProfileEntry, ProfileEntry, error) {
+	return profileUpsert(entries, "", content, now, true)
+}
+
 // ProfileSet updates an existing profile entry by ID, or appends it with that ID
 // if not found, enforcing ProfileMaxChars and deduplication.
 func ProfileSet(entries []ProfileEntry, id, content string, now time.Time) ([]ProfileEntry, ProfileEntry, error) {
-	id = strings.TrimSpace(id)
-	content = strings.TrimSpace(content)
-	if id == "" || content == "" {
-		return entries, ProfileEntry{}, ErrEmptyContent
-	}
-	if now.IsZero() {
-		now = time.Now().UTC()
-	}
-	updated := ProfileEntry{ID: id, Content: content, TS: now.UTC()}
-	next := make([]ProfileEntry, len(entries))
-	copy(next, entries)
-
-	found := false
-	for i, e := range next {
-		if e.ID == id {
-			next[i] = updated
-			found = true
-			break
-		}
-	}
-	if !found {
-		for _, e := range next {
-			if strings.EqualFold(strings.TrimSpace(e.Content), content) {
-				return entries, e, nil
-			}
-		}
-		next = append(next, updated)
-	}
-	if utf8.RuneCountInString(RenderProfile(next)) > ProfileMaxChars {
-		return entries, ProfileEntry{}, ErrProfileTooLarge
-	}
-	return next, updated, nil
+	return profileUpsert(entries, id, content, now, false)
 }
 
 // ProfileRemove removes the profile entry with the given ID.
@@ -279,9 +266,7 @@ func ProfileRemove(entries []ProfileEntry, id string) ([]ProfileEntry, bool) {
 	for i, e := range entries {
 		if e.ID == id {
 			next := make([]ProfileEntry, 0, len(entries)-1)
-			next = append(next, entries[:i]...)
-			next = append(next, entries[i+1:]...)
-			return next, true
+			return append(append(next, entries[:i]...), entries[i+1:]...), true
 		}
 	}
 	return entries, false

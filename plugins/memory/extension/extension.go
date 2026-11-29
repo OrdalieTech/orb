@@ -58,7 +58,6 @@ func Extension(store memorysdk.Store, opts ...Options) extensions.Factory {
 			return err
 		}
 
-		// Register the single unified `memory` tool.
 		for _, tool := range runtime.Tools() {
 			spec := tool.Spec()
 			api.RegisterTool(extensions.ToolDefinition{
@@ -71,18 +70,19 @@ func Extension(store memorysdk.Store, opts ...Options) extensions.Factory {
 			})
 		}
 
-		// Register the `/memory` slash command.
 		api.RegisterCommand("memory", extensions.Command{
 			Name:        "memory",
 			Description: "Inspect or compact OptChat memory (status, view, compact, search, zoom)",
 			Handler: func(ctx context.Context, args string, cmdCtx extensions.CommandContext) error {
 				out, err := handleMemoryCommand(ctx, store, runtime, args)
-				if err != nil {
-					notifyCommand(cmdCtx, "memory: "+err.Error(), extensions.NotifyError)
-					return err
+				if cmdCtx != nil && cmdCtx.UI() != nil {
+					if err != nil {
+						cmdCtx.UI().Notify("memory: "+err.Error(), extensions.NotifyError)
+					} else {
+						cmdCtx.UI().Notify(out, extensions.NotifyInfo)
+					}
 				}
-				notifyCommand(cmdCtx, out, extensions.NotifyInfo)
-				return nil
+				return err
 			},
 		})
 
@@ -99,13 +99,10 @@ func Extension(store memorysdk.Store, opts ...Options) extensions.Factory {
 			return nil, runtime.Load(ctx)
 		})
 
-		// A compaction rewrites the context anyway: reload the memory view fresh.
 		api.On(extensions.EventSessionCompact, func(ctx context.Context, _ extensions.Event, _ extensions.Context) (any, error) {
 			return nil, runtime.Load(ctx)
 		})
 
-		// Keep the frozen system prompt prefix cache-stable; inject cross-session
-		// deltas as a custom message with a bounded fail-open timeout.
 		api.On(extensions.EventBeforeAgentStart, func(ctx context.Context, raw extensions.Event, _ extensions.Context) (any, error) {
 			event := raw.(extensions.BeforeAgentStartEvent)
 			var result extensions.BeforeAgentStartResult
@@ -122,7 +119,6 @@ func Extension(store memorysdk.Store, opts ...Options) extensions.Factory {
 				if !errors.Is(err, context.DeadlineExceeded) && !errors.Is(changesCtx.Err(), context.DeadlineExceeded) {
 					return nil, err
 				}
-				// Fail open on timeout (e.g. SQLite temporarily locked/checkpointing).
 				changes = ""
 			}
 			if changes != "" {
@@ -134,13 +130,17 @@ func Extension(store memorysdk.Store, opts ...Options) extensions.Factory {
 			return result, nil
 		})
 
-		// Record the completed turn asynchronously without blocking the agent loop.
 		api.On(extensions.EventAgentEnd, func(_ context.Context, raw extensions.Event, _ extensions.Context) (any, error) {
 			event, ok := raw.(extensions.AgentEndEvent)
 			if !ok || len(event.Messages) == 0 {
 				return nil, nil
 			}
-			msgs := extractAIMessages(event.Messages)
+			msgs := make([]ai.Message, 0, len(event.Messages))
+			for _, m := range event.Messages {
+				if am, ok := m.(ai.Message); ok && am != nil {
+					msgs = append(msgs, am)
+				}
+			}
 			if len(msgs) > 0 {
 				runtime.RecordTurnAsync(msgs)
 			}
@@ -156,25 +156,13 @@ func Extension(store memorysdk.Store, opts ...Options) extensions.Factory {
 	}
 }
 
-func notifyCommand(cmdCtx extensions.CommandContext, message string, level extensions.NotificationType) {
-	if cmdCtx == nil || cmdCtx.UI() == nil {
-		return
-	}
-	cmdCtx.UI().Notify(message, level)
-}
-
 func handleMemoryCommand(ctx context.Context, store memorysdk.Store, runtime *agentmemory.Runtime, args string) (string, error) {
-	fields := strings.Fields(strings.TrimSpace(args))
-	if len(fields) == 0 {
-		st, err := runtime.Status(ctx)
-		if err != nil {
-			return "", err
-		}
-		return formatUsageAndStatus(st), nil
+	fields := strings.Fields(args)
+	sub := ""
+	var rest []string
+	if len(fields) > 0 {
+		sub, rest = strings.ToLower(fields[0]), fields[1:]
 	}
-
-	sub := strings.ToLower(fields[0])
-	rest := fields[1:]
 
 	switch sub {
 	case "status":
@@ -183,17 +171,14 @@ func handleMemoryCommand(ctx context.Context, store memorysdk.Store, runtime *ag
 			return "", err
 		}
 		return formatStatus(st), nil
-
 	case "view":
 		return runtime.ViewText(ctx)
-
 	case "compact":
 		written, err := runtime.CompactNow(ctx)
 		if err != nil {
 			return "", err
 		}
 		return fmt.Sprintf("Compacted memory (%d nodes written).", written), nil
-
 	case "search":
 		query := strings.TrimSpace(strings.Join(rest, " "))
 		if query == "" {
@@ -211,7 +196,6 @@ func handleMemoryCommand(ctx context.Context, store memorysdk.Store, runtime *ag
 			lines[i] = fmt.Sprintf("%s %s", h.Ref, h.Snippet)
 		}
 		return strings.Join(lines, "\n"), nil
-
 	case "zoom":
 		if len(rest) == 0 {
 			return "", fmt.Errorf("usage: /memory zoom <id> [n] or /memory zoom <id>+<n>")
@@ -221,13 +205,12 @@ func handleMemoryCommand(ctx context.Context, store memorysdk.Store, runtime *ag
 			return "", err
 		}
 		return memorysdk.Zoom(ctx, store, id, n, 1, 0)
-
 	default:
 		st, err := runtime.Status(ctx)
 		if err != nil {
 			return "", err
 		}
-		return formatUsageAndStatus(st), nil
+		return formatStatus(st) + "\nUsage: /memory [status | view | compact | search <query> | zoom <id> [n]]", nil
 	}
 }
 
@@ -241,11 +224,9 @@ func parseZoomArgs(args []string) (int, int, error) {
 	}
 	n := 1
 	if len(args) > 1 {
-		nVal, err := strconv.Atoi(args[1])
-		if err != nil || nVal < 1 {
+		if n, err = strconv.Atoi(args[1]); err != nil || n < 1 {
 			return 0, 0, fmt.Errorf("invalid span %q", args[1])
 		}
-		n = nVal
 	}
 	return id, n, nil
 }
@@ -255,49 +236,23 @@ func formatStatus(st agentmemory.Status) string {
 		st.Entries, st.Nodes, st.ProfileItems, st.ViewBytes, st.HighBytes, st.LowBytes, st.Peer, st.Session)
 }
 
-func formatUsageAndStatus(st agentmemory.Status) string {
-	return formatStatus(st) + "\nUsage: /memory [status | view | compact | search <query> | zoom <id> [n]]"
-}
-
-func extractAIMessages(messages engine.AgentMessages) []ai.Message {
-	out := make([]ai.Message, 0, len(messages))
-	for _, raw := range messages {
-		if m, ok := raw.(ai.Message); ok && m != nil {
-			out = append(out, m)
-		}
-	}
-	return out
-}
-
 func buildStreamSummarizer(streamFn engine.StreamFn, registry extensions.ModelRegistry, modelSpec string) memorysdk.Summarizer {
-	if streamFn == nil || registry == nil {
-		return nil
-	}
 	model := resolveCompactorModel(registry, modelSpec)
-	if model == nil {
+	if streamFn == nil || model == nil {
 		return nil
 	}
 	m := *model
 	return func(ctx context.Context, systemPrompt, userPrompt string) (string, error) {
-		reqCtx := ai.Context{
+		stream, err := streamFn(ctx, &m, ai.Context{
 			SystemPrompt: &systemPrompt,
-			Messages: []ai.Message{
-				&ai.UserMessage{
-					Content:   ai.UserContent{Text: &userPrompt},
-					Timestamp: time.Now().UnixMilli(),
-				},
-			},
-		}
-		stream, err := streamFn(ctx, &m, reqCtx, nil)
+			Messages:     []ai.Message{&ai.UserMessage{Content: ai.UserContent{Text: &userPrompt}, Timestamp: time.Now().UnixMilli()}},
+		}, nil)
 		if err != nil {
 			return "", err
 		}
 		msg, err := ai.Collect(stream)
-		if err != nil {
+		if err != nil || msg == nil {
 			return "", err
-		}
-		if msg == nil {
-			return "", nil
 		}
 		var parts []string
 		for _, block := range msg.Content {
@@ -312,8 +267,7 @@ func buildStreamSummarizer(streamFn engine.StreamFn, registry extensions.ModelRe
 }
 
 func resolveCompactorModel(registry extensions.ModelRegistry, spec string) *ai.Model {
-	spec = strings.TrimSpace(spec)
-	if spec == "" || registry == nil {
+	if spec = strings.TrimSpace(spec); spec == "" || registry == nil {
 		return nil
 	}
 	if provider, id, ok := strings.Cut(spec, "/"); ok {
@@ -323,8 +277,7 @@ func resolveCompactorModel(registry extensions.ModelRegistry, spec string) *ai.M
 	}
 	for _, m := range registry.Models() {
 		if m.ID == spec {
-			cp := m
-			return &cp
+			return &m
 		}
 	}
 	return nil

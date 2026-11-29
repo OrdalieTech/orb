@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -85,17 +86,13 @@ type memoryStatusReport struct {
 }
 
 func runMemoryStatus(ctx context.Context, store memory.Store, argv []string, streams cliStreams) error {
-	var asJSON bool
-	for _, arg := range argv {
-		switch arg {
-		case "--help", "-h":
-			_, _ = fmt.Fprintln(streams.Stdout, memoryUsage)
-			return nil
-		case "--json":
-			asJSON = true
-		default:
-			return fmt.Errorf("unknown flag or argument %q", arg)
-		}
+	fs := flag.NewFlagSet("status", flag.ContinueOnError)
+	asJSON := fs.Bool("json", false, "")
+	if help, err := parseCLIFlags(fs, argv, memoryUsage, streams.Stdout); err != nil || help {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unknown flag or argument %q", fs.Arg(0))
 	}
 	entries, err := store.EntryCount(ctx)
 	if err != nil {
@@ -122,8 +119,8 @@ func runMemoryStatus(ctx context.Context, store memory.Store, argv []string, str
 		ViewBytes:       view.Bytes,
 		ViewBudgetBytes: view.HighBytes,
 	}
-	if asJSON {
-		return writeMemoryJSON(streams.Stdout, report)
+	if *asJSON {
+		return writeCLIJSON(streams.Stdout, report)
 	}
 	_, _ = fmt.Fprintf(streams.Stdout, "Entries: %d\nNodes: %d\nProfile: %d entries (%d/%d chars)\nView: %d/%d bytes\n",
 		report.Entries, report.Nodes, report.ProfileEntries, report.ProfileChars, report.ProfileMaxChars, report.ViewBytes, report.ViewBudgetBytes)
@@ -139,41 +136,27 @@ type memoryViewReport struct {
 }
 
 func runMemoryView(ctx context.Context, store memory.Store, argv []string, streams cliStreams) error {
-	var (
-		viewBytes int
-		asJSON    bool
-	)
-	for i := 0; i < len(argv); i++ {
-		arg := argv[i]
-		switch {
-		case arg == "--help" || arg == "-h":
-			_, _ = fmt.Fprintln(streams.Stdout, memoryUsage)
-			return nil
-		case arg == "--json":
-			asJSON = true
-		case arg == "--view-bytes" && i+1 < len(argv):
-			i++
-			n, err := strconv.Atoi(argv[i])
-			if err != nil || n <= 0 {
-				return fmt.Errorf("invalid --view-bytes %q", argv[i])
-			}
-			viewBytes = n
-		case strings.HasPrefix(arg, "--view-bytes="):
-			raw := strings.TrimPrefix(arg, "--view-bytes=")
-			n, err := strconv.Atoi(raw)
-			if err != nil || n <= 0 {
-				return fmt.Errorf("invalid --view-bytes %q", raw)
-			}
-			viewBytes = n
-		default:
-			return fmt.Errorf("unknown flag or argument %q", arg)
+	fs := flag.NewFlagSet("view", flag.ContinueOnError)
+	viewBytes := fs.Int("view-bytes", -1, "")
+	asJSON := fs.Bool("json", false, "")
+	if help, err := parseCLIFlags(fs, argv, memoryUsage, streams.Stdout); err != nil || help {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unknown flag or argument %q", fs.Arg(0))
+	}
+	budget := 0
+	if *viewBytes != -1 {
+		if *viewBytes <= 0 {
+			return fmt.Errorf("invalid --view-bytes %d", *viewBytes)
 		}
+		budget = *viewBytes
 	}
 	profile, err := store.GetProfile(ctx)
 	if err != nil {
 		return err
 	}
-	view, err := memory.BuildView(ctx, store, nil, viewBytes)
+	view, err := memory.BuildView(ctx, store, nil, budget)
 	if err != nil {
 		return err
 	}
@@ -184,8 +167,8 @@ func runMemoryView(ctx context.Context, store memory.Store, argv []string, strea
 		ViewBytes:       view.Bytes,
 		ViewBudgetBytes: view.HighBytes,
 	}
-	if asJSON {
-		return writeMemoryJSON(streams.Stdout, report)
+	if *asJSON {
+		return writeCLIJSON(streams.Stdout, report)
 	}
 	profileBlock := report.Profile
 	if profileBlock == "" {
@@ -200,76 +183,48 @@ type memoryCompactReport struct {
 }
 
 func runMemoryCompact(ctx context.Context, store memory.Store, argv []string, streams cliStreams) error {
-	var asJSON bool
-	for _, arg := range argv {
-		switch arg {
-		case "--help", "-h":
-			_, _ = fmt.Fprintln(streams.Stdout, memoryUsage)
-			return nil
-		case "--json":
-			asJSON = true
-		default:
-			return fmt.Errorf("unknown flag or argument %q", arg)
-		}
+	fs := flag.NewFlagSet("compact", flag.ContinueOnError)
+	asJSON := fs.Bool("json", false, "")
+	if help, err := parseCLIFlags(fs, argv, memoryUsage, streams.Stdout); err != nil || help {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unknown flag or argument %q", fs.Arg(0))
 	}
 	built, err := memory.MaterializeFreeNodes(ctx, store)
 	if err != nil {
 		return err
 	}
-	if asJSON {
-		return writeMemoryJSON(streams.Stdout, memoryCompactReport{BuiltNodes: built})
+	if *asJSON {
+		return writeCLIJSON(streams.Stdout, memoryCompactReport{BuiltNodes: built})
 	}
 	_, _ = fmt.Fprintf(streams.Stdout, "Compacted %d node(s).\n", built)
 	return nil
 }
 
 func runMemorySearch(ctx context.Context, store memory.Store, argv []string, streams cliStreams) error {
-	var (
-		limit  int
-		asJSON bool
-		terms  []string
-	)
-	for i := 0; i < len(argv); i++ {
-		arg := argv[i]
-		switch {
-		case arg == "--help" || arg == "-h":
-			_, _ = fmt.Fprintln(streams.Stdout, memoryUsage)
-			return nil
-		case arg == "--json":
-			asJSON = true
-		case arg == "--limit" && i+1 < len(argv):
-			i++
-			n, err := strconv.Atoi(argv[i])
-			if err != nil || n < 0 {
-				return fmt.Errorf("invalid --limit %q", argv[i])
-			}
-			limit = n
-		case strings.HasPrefix(arg, "--limit="):
-			raw := strings.TrimPrefix(arg, "--limit=")
-			n, err := strconv.Atoi(raw)
-			if err != nil || n < 0 {
-				return fmt.Errorf("invalid --limit %q", raw)
-			}
-			limit = n
-		case strings.HasPrefix(arg, "-"):
-			return fmt.Errorf("unknown flag %q", arg)
-		default:
-			terms = append(terms, arg)
-		}
+	fs := flag.NewFlagSet("search", flag.ContinueOnError)
+	limit := fs.Int("limit", 0, "")
+	asJSON := fs.Bool("json", false, "")
+	if help, err := parseCLIFlags(fs, argv, memoryUsage, streams.Stdout); err != nil || help {
+		return err
 	}
-	query := strings.TrimSpace(strings.Join(terms, " "))
+	if *limit < 0 {
+		return fmt.Errorf("invalid --limit %d", *limit)
+	}
+	query := strings.TrimSpace(strings.Join(fs.Args(), " "))
 	if query == "" {
 		return errors.New("search requires a <query>")
 	}
-	hits, err := memory.Search(ctx, store, query, limit)
+	hits, err := memory.Search(ctx, store, query, *limit)
 	if err != nil {
 		return err
 	}
 	if hits == nil {
 		hits = []memory.SearchHit{}
 	}
-	if asJSON {
-		return writeMemoryJSON(streams.Stdout, hits)
+	if *asJSON {
+		return writeCLIJSON(streams.Stdout, hits)
 	}
 	if len(hits) == 0 {
 		_, _ = fmt.Fprintln(streams.Stdout, "No matches found.")
@@ -289,96 +244,87 @@ type memoryZoomReport struct {
 }
 
 func runMemoryZoom(ctx context.Context, store memory.Store, argv []string, streams cliStreams) error {
-	var (
-		depth  int
-		offset int
-		asJSON bool
-		pos    []string
-	)
-	for i := 0; i < len(argv); i++ {
-		arg := argv[i]
-		switch {
-		case arg == "--help" || arg == "-h":
-			_, _ = fmt.Fprintln(streams.Stdout, memoryUsage)
-			return nil
-		case arg == "--json":
-			asJSON = true
-		case arg == "--depth" && i+1 < len(argv):
-			i++
-			n, err := strconv.Atoi(argv[i])
-			if err != nil || n < 0 {
-				return fmt.Errorf("invalid --depth %q", argv[i])
-			}
-			depth = n
-		case strings.HasPrefix(arg, "--depth="):
-			raw := strings.TrimPrefix(arg, "--depth=")
-			n, err := strconv.Atoi(raw)
-			if err != nil || n < 0 {
-				return fmt.Errorf("invalid --depth %q", raw)
-			}
-			depth = n
-		case arg == "--offset" && i+1 < len(argv):
-			i++
-			n, err := strconv.Atoi(argv[i])
-			if err != nil || n < 0 {
-				return fmt.Errorf("invalid --offset %q", argv[i])
-			}
-			offset = n
-		case strings.HasPrefix(arg, "--offset="):
-			raw := strings.TrimPrefix(arg, "--offset=")
-			n, err := strconv.Atoi(raw)
-			if err != nil || n < 0 {
-				return fmt.Errorf("invalid --offset %q", raw)
-			}
-			offset = n
-		case strings.HasPrefix(arg, "-"):
-			return fmt.Errorf("unknown flag %q", arg)
-		default:
-			pos = append(pos, arg)
-		}
+	fs := flag.NewFlagSet("zoom", flag.ContinueOnError)
+	depth := fs.Int("depth", 0, "")
+	offset := fs.Int("offset", 0, "")
+	asJSON := fs.Bool("json", false, "")
+	if help, err := parseCLIFlags(fs, argv, memoryUsage, streams.Stdout); err != nil || help {
+		return err
 	}
+	if *depth < 0 {
+		return fmt.Errorf("invalid --depth %d", *depth)
+	}
+	if *offset < 0 {
+		return fmt.Errorf("invalid --offset %d", *offset)
+	}
+	pos := fs.Args()
 	if len(pos) == 0 || len(pos) > 2 {
 		return errors.New("zoom requires <id> [n] or <id>+<n>")
 	}
-	var id, n int
-	if len(pos) == 1 {
-		if parsedID, parsedN, ok := memory.ParseRef(pos[0]); ok {
-			id, n = parsedID, parsedN
-		} else {
-			parsedID, err := strconv.Atoi(pos[0])
-			if err != nil || parsedID < 0 {
-				return fmt.Errorf("invalid memory reference %q", pos[0])
-			}
-			id, n = parsedID, 1
-		}
-	} else {
-		parsedID, err := strconv.Atoi(pos[0])
-		if err != nil || parsedID < 0 {
-			return fmt.Errorf("invalid entry id %q", pos[0])
-		}
-		parsedN, err := strconv.Atoi(pos[1])
-		if err != nil || parsedN < 1 {
-			return fmt.Errorf("invalid span %q", pos[1])
-		}
-		id, n = parsedID, parsedN
+	ref := pos[0]
+	if len(pos) == 2 {
+		ref = pos[0] + "+" + pos[1]
 	}
-	text, err := memory.Zoom(ctx, store, id, n, depth, offset)
+	id, n, ok := memory.ParseRef(ref)
+	if !ok && len(pos) == 1 {
+		if parsedID, err := strconv.Atoi(pos[0]); err == nil && parsedID >= 0 {
+			id, n, ok = parsedID, 1, true
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid memory reference %q", strings.Join(pos, " "))
+	}
+	text, err := memory.Zoom(ctx, store, id, n, *depth, *offset)
 	if err != nil {
 		return err
 	}
-	if asJSON {
-		return writeMemoryJSON(streams.Stdout, memoryZoomReport{
-			Ref:  fmt.Sprintf("%d+%d", id, n),
-			ID:   id,
-			Span: n,
-			Text: text,
+	if *asJSON {
+		return writeCLIJSON(streams.Stdout, memoryZoomReport{
+			Ref: fmt.Sprintf("%d+%d", id, n), ID: id, Span: n, Text: text,
 		})
 	}
 	_, _ = fmt.Fprintln(streams.Stdout, text)
 	return nil
 }
 
-func writeMemoryJSON(w io.Writer, value any) error {
+func parseCLIFlags(fs *flag.FlagSet, argv []string, usage string, out io.Writer) (bool, error) {
+	fs.SetOutput(io.Discard)
+	if err := fs.Parse(reorderFlags(fs, argv)); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			_, _ = fmt.Fprintln(out, usage)
+			return true, nil
+		}
+		return false, err
+	}
+	return false, nil
+}
+
+func reorderFlags(fs *flag.FlagSet, argv []string) []string {
+	var flags, pos []string
+	for i := 0; i < len(argv); i++ {
+		arg := argv[i]
+		if arg == "--" {
+			pos = append(pos, argv[i+1:]...)
+			break
+		}
+		if len(arg) > 1 && arg[0] == '-' {
+			flags = append(flags, arg)
+			if !strings.Contains(arg, "=") && i+1 < len(argv) {
+				if f := fs.Lookup(strings.TrimLeft(arg, "-")); f != nil {
+					if bf, ok := f.Value.(interface{ IsBoolFlag() bool }); !ok || !bf.IsBoolFlag() {
+						i++
+						flags = append(flags, argv[i])
+					}
+				}
+			}
+			continue
+		}
+		pos = append(pos, arg)
+	}
+	return append(flags, pos...)
+}
+
+func writeCLIJSON(w io.Writer, value any) error {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	return enc.Encode(value)

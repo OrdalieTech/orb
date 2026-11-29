@@ -286,40 +286,17 @@ func buildAzureOpenAIResponsesPayload(
 		}
 		payload.Temperature = streamOptions.Temperature
 	}
-	if len(prepared.tools) > 0 {
-		payload.Tools, err = convertResponsesToolsWithOptions(prepared.tools, prepared.messages.toolOptions)
-		if err != nil {
-			return nil, nil, err
-		}
-	}
+	var toolChoice any
+	var effort, summary *string
 	if options != nil {
-		payload.ToolChoice = options.ToolChoice
+		toolChoice = options.ToolChoice
+		effort = options.ReasoningEffort
+		summary = options.ReasoningSummary
 	}
-	applyAzureOpenAIReasoning(payload, model, options)
-	payload.Extra = mergedSamplingParams(model, streamOptions)
+	if err := finalizeResponsesPayload(payload, model, streamOptions, prepared, toolChoice, effort, summary, false); err != nil {
+		return nil, nil, err
+	}
 	return payload, prepared.messages.grammarToolInputProperties, nil
-}
-
-func applyAzureOpenAIReasoning(payload *OpenAIResponsesPayload, model *ai.Model, options *AzureOpenAIResponsesOptions) {
-	if !model.Reasoning {
-		return
-	}
-	effortSet := options != nil && options.ReasoningEffort != nil && *options.ReasoningEffort != ""
-	summarySet := options != nil && options.ReasoningSummary != nil && *options.ReasoningSummary != ""
-	if effortSet || summarySet {
-		effort := "medium"
-		if effortSet {
-			effort = mappedThinkingLevel(model, *options.ReasoningEffort, *options.ReasoningEffort)
-		}
-		summary := "auto"
-		if summarySet {
-			summary = *options.ReasoningSummary
-		}
-		payload.Reasoning = &OpenAIReasoningParams{Effort: effort, Summary: &summary}
-		payload.Include = []string{"reasoning.encrypted_content"}
-	} else if supportsOffReasoning(model) {
-		payload.Reasoning = &OpenAIReasoningParams{Effort: mappedThinkingLevel(model, "off", "none")}
-	}
 }
 
 func postAzureOpenAIStream(

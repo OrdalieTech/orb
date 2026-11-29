@@ -334,22 +334,34 @@ func postGoogleStream(
 	if err != nil {
 		return nil, err
 	}
-	payload, err := ai.Marshal(wire)
-	if err != nil {
-		return nil, fmt.Errorf("encode Google request: %w", err)
-	}
 	base := strings.TrimRight(model.BaseURL, "/")
 	if base == "" {
 		base = "https://generativelanguage.googleapis.com/v1beta"
 	}
 	endpoint := base + "/" + googleModelPath(parameters.Model) + ":streamGenerateContent?alt=sse"
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
-	if err != nil {
-		return nil, err
-	}
 	headers := googleProviderHeaders(model, options)
 	if !googleHeaderPresent(headers, "X-Goog-Api-Key") {
 		headers.Set("X-Goog-Api-Key", *options.APIKey)
+	}
+	return postGoogleWire(ctx, model, options, endpoint, headers, wire, "encode Google request")
+}
+
+func postGoogleWire(
+	ctx context.Context,
+	model *ai.Model,
+	options *ai.StreamOptions,
+	endpoint string,
+	headers http.Header,
+	wire any,
+	errPrefix string,
+) (*http.Response, error) {
+	payload, err := ai.Marshal(wire)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", errPrefix, err)
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
+	if err != nil {
+		return nil, err
 	}
 	headers, err = applyHeadersHook(ctx, model, options, headers)
 	if err != nil {

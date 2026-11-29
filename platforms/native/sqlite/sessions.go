@@ -39,8 +39,7 @@ func (r *Sessions) create(ctx context.Context, options harness.SessionCreateOpti
 	id := options.ID
 	var err error
 	if id == "" {
-		id, err = uuidv7.Generate(time.Now())
-		if err != nil {
+		if id, err = uuidv7.Generate(time.Now()); err != nil {
 			return nil, err
 		}
 	}
@@ -53,8 +52,7 @@ func (r *Sessions) create(ctx context.Context, options harness.SessionCreateOpti
 	if err != nil {
 		return nil, err
 	}
-	metadata, err = r.importJournal(ctx, content, parent, false)
-	if err != nil {
+	if metadata, err = r.importJournal(ctx, content, parent, false); err != nil {
 		return nil, err
 	}
 	return r.Open(ctx, metadata)
@@ -144,25 +142,25 @@ func (r *Sessions) Latest(ctx context.Context) (id, cwd string, err error) {
 	return id, cwd, err
 }
 
+func scanString(rows *sql.Rows) (string, error) {
+	var s string
+	return s, rows.Scan(&s)
+}
+
 func (r *Sessions) List(ctx context.Context, options harness.SessionListOptions) ([]harness.SessionMetadata, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT header FROM sessions WHERE namespace=? AND archived=0 AND (?='' OR cwd=?) ORDER BY modified DESC,id`, r.namespace, options.CWD, options.CWD)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	result := []harness.SessionMetadata{}
-	for rows.Next() {
-		var header []byte
-		if err := rows.Scan(&header); err != nil {
-			return nil, err
-		}
-		journal, err := harness.RehydrateJSONLSession(header, "")
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, journal.Metadata())
-	}
-	return result, rows.Err()
+	return queryRows(ctx, r.db,
+		`SELECT header FROM sessions WHERE namespace=? AND archived=0 AND (?='' OR cwd=?) ORDER BY modified DESC,id`,
+		func(rows *sql.Rows) (harness.SessionMetadata, error) {
+			var header []byte
+			if err := rows.Scan(&header); err != nil {
+				return harness.SessionMetadata{}, err
+			}
+			journal, err := harness.RehydrateJSONLSession(header, "")
+			if err != nil {
+				return harness.SessionMetadata{}, err
+			}
+			return journal.Metadata(), nil
+		}, r.namespace, options.CWD, options.CWD)
 }
 
 func (r *Sessions) Delete(ctx context.Context, metadata harness.SessionMetadata) error {
@@ -175,20 +173,8 @@ const emptySession = `message_count=0 AND coalesce(name,'')='' AND NOT EXISTS(SE
 
 // EmptyIDs lists empty conversations created before the given time (UTC, the stored format).
 func (r *Sessions) EmptyIDs(ctx context.Context, before time.Time) ([]string, error) {
-	rows, err := r.db.QueryContext(ctx, "SELECT id FROM sessions WHERE namespace=? AND created<? AND "+emptySession, r.namespace, before.UTC().Format("2006-01-02T15:04:05.000Z"))
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err = rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
+	return queryRows(ctx, r.db, "SELECT id FROM sessions WHERE namespace=? AND created<? AND "+emptySession,
+		scanString, r.namespace, before.UTC().Format("2006-01-02T15:04:05.000Z"))
 }
 
 // DeleteIfEmpty removes a conversation only while it is still empty.
@@ -235,12 +221,11 @@ func (r *Sessions) Import(ctx context.Context, content []byte) (harness.SessionM
 	if header.Version < 3 {
 		records := session.ParseSessionEntries(string(content))
 		digest, sequence := sha256.Sum256(content), 0
-		_, err := session.MigrateSessionEntries(records, func() (string, error) {
+		if _, err := session.MigrateSessionEntries(records, func() (string, error) {
 			sequence++
 			id := sha256.Sum256([]byte(fmt.Sprintf("%x:%d", digest, sequence)))
 			return fmt.Sprintf("%x", id[:4]), nil
-		})
-		if err != nil {
+		}); err != nil {
 			return harness.SessionMetadata{}, err
 		}
 		var migrated bytes.Buffer
@@ -262,9 +247,7 @@ func (r *Sessions) importJournal(ctx context.Context, content []byte, parent str
 	if err != nil {
 		return harness.SessionMetadata{}, err
 	}
-	m := s.Metadata()
-	header := s.HeaderJSON()
-	entries := s.Entries()
+	m, header, entries := s.Metadata(), s.HeaderJSON(), s.Entries()
 	seen := make(map[string]bool, len(entries))
 	for _, entry := range entries {
 		if entry.ID == "" || seen[entry.ID] || (entry.ParentID != nil && !seen[*entry.ParentID]) {
@@ -289,8 +272,7 @@ func (r *Sessions) importJournal(ctx context.Context, content []byte, parent str
 				preview = userPreview(entry.Message)
 			}
 		}
-		payloads[i], err = harness.MarshalSessionTreeEntry(entry)
-		if err != nil {
+		if payloads[i], err = harness.MarshalSessionTreeEntry(entry); err != nil {
 			return m, err
 		}
 		normalized.Write(payloads[i])
@@ -333,8 +315,7 @@ func (r *Sessions) importJournal(ctx context.Context, content []byte, parent str
 	if len(entries) > 0 {
 		modified = entries[len(entries)-1].Timestamp
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO sessions(namespace,id,header,cwd,created,modified,name,revision,parent_id,preview,message_count) VALUES(?,?,?,?,?,?,?,?,?,?,?)`, r.namespace, m.ID, header, m.CWD, m.CreatedAt, modified, name, len(entries), parent, preview, count)
-	if err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO sessions(namespace,id,header,cwd,created,modified,name,revision,parent_id,preview,message_count) VALUES(?,?,?,?,?,?,?,?,?,?,?)`, r.namespace, m.ID, header, m.CWD, m.CreatedAt, modified, name, len(entries), parent, preview, count); err != nil {
 		return m, err
 	}
 	for i, entry := range entries {
@@ -369,6 +350,25 @@ type CatalogPage struct {
 	Next     string         `json:"next,omitempty"`
 }
 
+const catalogColumns = "sessions.id,sessions.cwd,sessions.name,sessions.created,sessions.modified,sessions.preview,sessions.message_count,coalesce(sessions.parent_id,''),sessions.archived,sessions.local_only"
+
+func scanCatalogEntry(rows *sql.Rows) (CatalogEntry, error) {
+	var e CatalogEntry
+	return e, rows.Scan(&e.ID, &e.CWD, &e.Name, &e.Created, &e.Modified, &e.Preview, &e.MessageCount, &e.ParentID, &e.Archived, &e.LocalOnly)
+}
+
+func decodeCatalogCursor(raw, namespace string, q CatalogQuery) (created, id string, err error) {
+	var c []string
+	data, err := base64.RawURLEncoding.DecodeString(raw)
+	if err != nil || json.Unmarshal(data, &c) != nil || (len(c) != 6 && len(c) != 8) ||
+		c[0] == "" || c[1] == "" || c[2] != q.CWD || c[3] != q.Search || c[4] != namespace || c[5] != strconv.FormatBool(q.Archived) ||
+		(len(c) == 6 && (q.IncludeAll || q.ExcludeLocalOnly)) ||
+		(len(c) == 8 && (c[6] != strconv.FormatBool(q.IncludeAll) || c[7] != strconv.FormatBool(q.ExcludeLocalOnly))) {
+		return "", "", errors.New("invalid catalog cursor")
+	}
+	return c[0], c[1], nil
+}
+
 // Catalog pages on immutable creation order so streaming cannot move a row
 // across page boundaries. Views can sort received summaries by live activity.
 func (r *Sessions) Catalog(ctx context.Context, q CatalogQuery) (CatalogPage, error) {
@@ -379,7 +379,7 @@ func (r *Sessions) Catalog(ctx context.Context, q CatalogQuery) (CatalogPage, er
 	if q.Limit < 1 || q.Limit > 128 || len(q.Cursor) > 4096 || len(q.Search) > 1024 {
 		return result, errors.New("invalid catalog query")
 	}
-	query := "SELECT sessions.id,sessions.cwd,sessions.name,sessions.created,sessions.modified,sessions.preview,sessions.message_count,coalesce(sessions.parent_id,''),sessions.archived,sessions.local_only FROM sessions WHERE namespace=?"
+	query := "SELECT " + catalogColumns + " FROM sessions WHERE namespace=?"
 	args := []any{r.namespace}
 	if !q.IncludeAll {
 		query += " AND archived=?"
@@ -392,52 +392,29 @@ func (r *Sessions) Catalog(ctx context.Context, q CatalogQuery) (CatalogPage, er
 		query += " AND sessions.cwd=?"
 		args = append(args, q.CWD)
 	}
-	if q.Search != "" {
-		words := strings.Fields(q.Search)
+	if words := strings.Fields(q.Search); len(words) > 0 {
 		for i, w := range words {
 			words[i] = `"` + strings.ReplaceAll(w, `"`, `""`) + `"*`
 		}
-		if len(words) > 0 {
-			query = strings.Replace(query, "FROM sessions", "FROM session_search CROSS JOIN sessions ON sessions.rowid=session_search.rowid", 1)
-			query += " AND session_search MATCH ?"
-			args = append(args, strings.Join(words, " AND "))
-		}
+		query = strings.Replace(query, "FROM sessions", "FROM session_search CROSS JOIN sessions ON sessions.rowid=session_search.rowid", 1)
+		query += " AND session_search MATCH ?"
+		args = append(args, strings.Join(words, " AND "))
 	}
 	if q.Cursor != "" {
-		var cursor []string
-		data, err := base64.RawURLEncoding.DecodeString(q.Cursor)
-		if err != nil || json.Unmarshal(data, &cursor) != nil || (len(cursor) != 6 && len(cursor) != 8) {
-			return result, errors.New("invalid catalog cursor")
-		}
-		if cursor[0] == "" || cursor[1] == "" || cursor[2] != q.CWD || cursor[3] != q.Search || cursor[4] != r.namespace || cursor[5] != strconv.FormatBool(q.Archived) {
-			return result, errors.New("invalid catalog cursor")
-		}
-		if len(cursor) == 6 && (q.IncludeAll || q.ExcludeLocalOnly) {
-			return result, errors.New("invalid catalog cursor")
-		}
-		if len(cursor) == 8 && (cursor[6] != strconv.FormatBool(q.IncludeAll) || cursor[7] != strconv.FormatBool(q.ExcludeLocalOnly)) {
-			return result, errors.New("invalid catalog cursor")
+		created, id, err := decodeCatalogCursor(q.Cursor, r.namespace, q)
+		if err != nil {
+			return result, err
 		}
 		query += " AND (created,id)<(?,?)"
-		args = append(args, cursor[0], cursor[1])
+		args = append(args, created, id)
 	}
 	query += " ORDER BY created DESC,id DESC LIMIT ?"
 	args = append(args, q.Limit+1)
-	rows, err := r.db.QueryContext(ctx, query, args...)
+	entries, err := queryRows(ctx, r.db, query, scanCatalogEntry, args...)
 	if err != nil {
 		return result, err
 	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var entry CatalogEntry
-		if err = rows.Scan(&entry.ID, &entry.CWD, &entry.Name, &entry.Created, &entry.Modified, &entry.Preview, &entry.MessageCount, &entry.ParentID, &entry.Archived, &entry.LocalOnly); err != nil {
-			return result, err
-		}
-		result.Sessions = append(result.Sessions, entry)
-	}
-	if err = rows.Err(); err != nil {
-		return result, err
-	}
+	result.Sessions = entries
 	if len(result.Sessions) > q.Limit {
 		result.Sessions = result.Sessions[:q.Limit]
 		last := result.Sessions[q.Limit-1]
@@ -447,14 +424,13 @@ func (r *Sessions) Catalog(ctx context.Context, q CatalogQuery) (CatalogPage, er
 	return result, nil
 }
 
-// ArchiveSession marks a session as archived or active.
-func (r *Sessions) ArchiveSession(ctx context.Context, id string, archived bool) error {
+func (r *Sessions) setSessionFlag(ctx context.Context, id, col string, val bool) error {
 	tx, err := r.db.begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	res, err := tx.ExecContext(ctx, "UPDATE sessions SET archived=? WHERE namespace=? AND id=?", boolInt(archived), r.namespace, id)
+	res, err := tx.ExecContext(ctx, "UPDATE sessions SET "+col+"=? WHERE namespace=? AND id=?", boolInt(val), r.namespace, id)
 	if err != nil {
 		return err
 	}
@@ -468,25 +444,14 @@ func (r *Sessions) ArchiveSession(ctx context.Context, id string, archived bool)
 	return tx.Commit()
 }
 
+// ArchiveSession marks a session as archived or active.
+func (r *Sessions) ArchiveSession(ctx context.Context, id string, archived bool) error {
+	return r.setSessionFlag(ctx, id, "archived", archived)
+}
+
 // SetSessionLocalOnly marks a session as local-only or visible remotely.
 func (r *Sessions) SetSessionLocalOnly(ctx context.Context, id string, localOnly bool) error {
-	tx, err := r.db.begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	res, err := tx.ExecContext(ctx, "UPDATE sessions SET local_only=? WHERE namespace=? AND id=?", boolInt(localOnly), r.namespace, id)
-	if err != nil {
-		return err
-	}
-	changed, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if changed == 0 {
-		return sql.ErrNoRows
-	}
-	return tx.Commit()
+	return r.setSessionFlag(ctx, id, "local_only", localOnly)
 }
 
 type SessionFilter struct {
@@ -498,99 +463,92 @@ type SessionFilter struct {
 	Limit    int
 }
 
-type sessionQueryer interface {
-	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+func resolveSessionIDs(all []CatalogEntry, refs []string) (map[string]bool, error) {
+	if len(refs) == 0 {
+		return nil, nil
+	}
+	idSet := make(map[string]bool, len(refs))
+	for _, ref := range refs {
+		if ref == "" {
+			continue
+		}
+		var exact string
+		var prefixes []string
+		for _, entry := range all {
+			if entry.ID == ref {
+				exact = entry.ID
+				break
+			}
+			if strings.HasPrefix(entry.ID, ref) {
+				prefixes = append(prefixes, entry.ID)
+			}
+		}
+		switch {
+		case exact != "":
+			idSet[exact] = true
+		case len(prefixes) == 1:
+			idSet[prefixes[0]] = true
+		case len(prefixes) > 1:
+			return nil, fmt.Errorf("ambiguous session ID %q", ref)
+		}
+	}
+	return idSet, nil
 }
 
-func (r *Sessions) matchSessions(ctx context.Context, q sessionQueryer, f SessionFilter) ([]CatalogEntry, error) {
-	query := "SELECT id,cwd,name,created,modified,preview,message_count,coalesce(parent_id,''),archived,local_only FROM sessions WHERE namespace=?"
+func matchesSessionFilter(entry CatalogEntry, idSet map[string]bool, cleanCWD, needle string, before time.Time) bool {
+	if idSet != nil && !idSet[entry.ID] {
+		return false
+	}
+	if cleanCWD != "" {
+		entryCWD := filepath.Clean(entry.CWD)
+		prefix := cleanCWD
+		if !strings.HasSuffix(prefix, string(filepath.Separator)) {
+			prefix += string(filepath.Separator)
+		}
+		if entryCWD != cleanCWD && !strings.HasPrefix(entryCWD, prefix) {
+			return false
+		}
+	}
+	if needle != "" &&
+		!strings.Contains(strings.ToLower(entry.ID), needle) &&
+		!strings.Contains(strings.ToLower(entry.Name), needle) &&
+		!strings.Contains(strings.ToLower(entry.CWD), needle) &&
+		!strings.Contains(strings.ToLower(entry.Preview), needle) {
+		return false
+	}
+	if !before.IsZero() {
+		modTime, err := time.Parse(time.RFC3339Nano, entry.Modified)
+		if err != nil || !modTime.Before(before) {
+			return false
+		}
+	}
+	return true
+}
+
+func (r *Sessions) matchSessions(ctx context.Context, q sqlQueryer, f SessionFilter) ([]CatalogEntry, error) {
+	query := "SELECT " + catalogColumns + " FROM sessions WHERE namespace=?"
 	args := []any{r.namespace}
 	if f.Archived != nil {
 		query += " AND archived=?"
 		args = append(args, boolInt(*f.Archived))
 	}
-	query += " ORDER BY modified DESC,id DESC"
-	rows, err := q.QueryContext(ctx, query, args...)
+	all, err := queryRows(ctx, q, query+" ORDER BY modified DESC,id DESC", scanCatalogEntry, args...)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = rows.Close() }()
-	var all []CatalogEntry
-	for rows.Next() {
-		var entry CatalogEntry
-		if err = rows.Scan(&entry.ID, &entry.CWD, &entry.Name, &entry.Created, &entry.Modified, &entry.Preview, &entry.MessageCount, &entry.ParentID, &entry.Archived, &entry.LocalOnly); err != nil {
-			return nil, err
-		}
-		all = append(all, entry)
-	}
-	if err = rows.Err(); err != nil {
+	idSet, err := resolveSessionIDs(all, f.IDs)
+	if err != nil {
 		return nil, err
 	}
-
-	var idSet map[string]bool
-	if len(f.IDs) > 0 {
-		idSet = make(map[string]bool, len(f.IDs))
-		for _, ref := range f.IDs {
-			if ref == "" {
-				continue
-			}
-			var exact string
-			var prefixes []string
-			for _, entry := range all {
-				if entry.ID == ref {
-					exact = entry.ID
-					break
-				}
-				if strings.HasPrefix(entry.ID, ref) {
-					prefixes = append(prefixes, entry.ID)
-				}
-			}
-			if exact != "" {
-				idSet[exact] = true
-			} else if len(prefixes) == 1 {
-				idSet[prefixes[0]] = true
-			} else if len(prefixes) > 1 {
-				return nil, fmt.Errorf("ambiguous session ID %q", ref)
-			}
-		}
-	}
-
 	var cleanCWD string
 	if f.CWD != "" {
 		cleanCWD = filepath.Clean(f.CWD)
 	}
 	needle := strings.ToLower(f.Match)
-
 	matched := make([]CatalogEntry, 0)
 	for _, entry := range all {
-		if idSet != nil && !idSet[entry.ID] {
+		if !matchesSessionFilter(entry, idSet, cleanCWD, needle, f.Before) {
 			continue
-		}
-		if cleanCWD != "" {
-			entryCWD := filepath.Clean(entry.CWD)
-			if entryCWD != cleanCWD {
-				prefix := cleanCWD
-				if !strings.HasSuffix(prefix, string(filepath.Separator)) {
-					prefix += string(filepath.Separator)
-				}
-				if !strings.HasPrefix(entryCWD, prefix) {
-					continue
-				}
-			}
-		}
-		if needle != "" {
-			if !strings.Contains(strings.ToLower(entry.ID), needle) &&
-				!strings.Contains(strings.ToLower(entry.Name), needle) &&
-				!strings.Contains(strings.ToLower(entry.CWD), needle) &&
-				!strings.Contains(strings.ToLower(entry.Preview), needle) {
-				continue
-			}
-		}
-		if !f.Before.IsZero() {
-			modTime, err := time.Parse(time.RFC3339Nano, entry.Modified)
-			if err != nil || !modTime.Before(f.Before) {
-				continue
-			}
 		}
 		matched = append(matched, entry)
 		if f.Limit > 0 && len(matched) >= f.Limit {
@@ -641,19 +599,9 @@ func (r *Sessions) OpenPath(ctx context.Context, reference string) (*harness.Ses
 		}
 		return r.Open(ctx, metadata)
 	}
-	rows, err := r.db.QueryContext(ctx, "SELECT id FROM sessions WHERE namespace=? AND id>=? AND id<? ORDER BY id=? DESC,id LIMIT 2", r.namespace, reference, reference+"\uffff", reference)
-	if err != nil {
-		return nil, err
-	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err = rows.Scan(&id); err != nil {
-			break
-		}
-		ids = append(ids, id)
-	}
-	err = errors.Join(err, rows.Err(), rows.Close())
+	ids, err := queryRows(ctx, r.db,
+		"SELECT id FROM sessions WHERE namespace=? AND id>=? AND id<? ORDER BY id=? DESC,id LIMIT 2",
+		scanString, r.namespace, reference, reference+"\uffff", reference)
 	if err != nil {
 		return nil, err
 	}
@@ -708,6 +656,7 @@ func userPreview(raw json.RawMessage) string {
 	}
 	return ""
 }
+
 func boolInt(value bool) int {
 	if value {
 		return 1

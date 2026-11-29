@@ -2,12 +2,14 @@ package memory
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -23,8 +25,6 @@ type Shared struct {
 }
 
 // wireEntry is the ID-free canonical representation of an Entry on the sync wire.
-// Omitting local sequential ID guarantees identical bytes across all peers and
-// prevents silent overwrites when multiple peers append concurrently offline.
 type wireEntry struct {
 	Kind    EntryKind `json:"kind"`
 	Text    string    `json:"text"`
@@ -43,22 +43,9 @@ type wireNode struct {
 
 // Shareable emits all entries, summary nodes, and profile entries keyed by namespace.
 func (s Shared) Shareable(ctx context.Context) (map[string]json.RawMessage, error) {
-	return shareable(ctx, s.Store)
-}
-
-// Removed delegates to RemovalStore for deleted profile tombstones if supported.
-func (s Shared) Removed(ctx context.Context) (map[string]string, error) {
-	rs, ok := s.Store.(RemovalStore)
-	if !ok {
-		return nil, nil
-	}
-	return rs.Removed(ctx)
-}
-
-func shareable(ctx context.Context, store Store) (map[string]json.RawMessage, error) {
 	out := make(map[string]json.RawMessage)
 
-	entries, err := store.ListEntries(ctx, 0, -1)
+	entries, err := s.Store.ListEntries(ctx, 0, -1)
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +61,7 @@ func shareable(ctx context.Context, store Store) (map[string]json.RawMessage, er
 		out[entrySyncKey(fp)] = raw
 	}
 
-	nodes, err := store.ListNodes(ctx)
+	nodes, err := s.Store.ListNodes(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -88,21 +75,16 @@ func shareable(ctx context.Context, store Store) (map[string]json.RawMessage, er
 		if !okStart || !okEnd {
 			continue
 		}
-		wn := wireNode{
-			Level:   n.Level,
-			StartFP: startFP,
-			EndFP:   endFP,
-			Text:    n.Text,
-			TS:      n.TS.UTC(),
-		}
-		raw, err := json.Marshal(wn)
+		raw, err := json.Marshal(wireNode{
+			Level: n.Level, StartFP: startFP, EndFP: endFP, Text: n.Text, TS: n.TS.UTC(),
+		})
 		if err != nil {
 			return nil, err
 		}
 		out[nodeSyncKey(n.Level, startFP, endFP)] = raw
 	}
 
-	profile, err := store.GetProfile(ctx)
+	profile, err := s.Store.GetProfile(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -120,14 +102,17 @@ func shareable(ctx context.Context, store Store) (map[string]json.RawMessage, er
 	return out, nil
 }
 
-func toWireEntry(e Entry) wireEntry {
-	return wireEntry{
-		Kind:    e.Kind,
-		Text:    e.Text,
-		Peer:    e.Peer,
-		Session: e.Session,
-		TS:      e.TS.UTC(),
+// Removed delegates to RemovalStore for deleted profile tombstones if supported.
+func (s Shared) Removed(ctx context.Context) (map[string]string, error) {
+	rs, ok := s.Store.(RemovalStore)
+	if !ok {
+		return nil, nil
 	}
+	return rs.Removed(ctx)
+}
+
+func toWireEntry(e Entry) wireEntry {
+	return wireEntry{Kind: e.Kind, Text: e.Text, Peer: e.Peer, Session: e.Session, TS: e.TS.UTC()}
 }
 
 func entryFP(we wireEntry) string {
@@ -142,16 +127,21 @@ func nodeSyncKey(level int, start, end string) string {
 }
 func profileSyncKey(id string) string { return "p/" + id }
 
+func marshalCanon[K comparable, V any](m map[K]json.RawMessage, k K, v V, keepOwn bool) (json.RawMessage, bool, error) {
+	canon, err := json.Marshal(v)
+	if err != nil {
+		return nil, false, err
+	}
+	if old, ok := m[k]; ok && (keepOwn || bytes.Equal(old, canon)) {
+		return nil, false, nil
+	}
+	return canon, true, nil
+}
+
 // MergeShared folds incoming peer records into the store idempotently.
 // It performs zero writes and returns nil when there are no actual mutations.
 func (s Shared) MergeShared(ctx context.Context, incoming []map[string]json.RawMessage, keepOwn bool, removed []string) ([]string, error) {
-	hasIncoming := false
-	for _, m := range incoming {
-		if len(m) > 0 {
-			hasIncoming = true
-			break
-		}
-	}
+	hasIncoming := slices.ContainsFunc(incoming, func(m map[string]json.RawMessage) bool { return len(m) > 0 })
 	if !hasIncoming && len(removed) == 0 {
 		return nil, nil
 	}
@@ -164,12 +154,9 @@ func (s Shared) MergeShared(ctx context.Context, incoming []map[string]json.RawM
 		if err != nil {
 			return err
 		}
-		seenFP := make(map[string]int, len(entries)) // fp -> local entry ID
-		fpByID := make(map[int]string, len(entries))
+		seenFP := make(map[string]int, len(entries))
 		for _, e := range entries {
-			fp := entryFP(toWireEntry(e))
-			seenFP[fp] = e.ID
-			fpByID[e.ID] = fp
+			seenFP[entryFP(toWireEntry(e))] = e.ID
 		}
 
 		nodes, err := store.ListNodes(ctx)
@@ -197,42 +184,29 @@ func (s Shared) MergeShared(ctx context.Context, incoming []map[string]json.RawM
 		}
 		profileDirty := false
 
-		// Collect all incoming entries first so unseen entries are appended in
-		// deterministic (TS, fp) order before aligning any incoming summary nodes.
 		type pendingEntry struct {
 			fp string
 			we wireEntry
 		}
-		var newEntries []pendingEntry
-		queuedEntryFP := make(map[string]struct{})
-
 		type pendingNode struct {
 			key string
 			wn  wireNode
 		}
+		var newEntries []pendingEntry
 		var pendingNodes []pendingNode
+		queuedEntryFP := make(map[string]struct{})
 
 		for _, batch := range incoming {
-			if len(batch) == 0 {
-				continue
-			}
-			keys := make([]string, 0, len(batch))
-			for k := range batch {
-				keys = append(keys, k)
-			}
-			sort.Strings(keys)
-
-			for _, k := range keys {
+			for _, k := range slices.Sorted(maps.Keys(batch)) {
 				raw := batch[k]
 				switch {
 				case strings.HasPrefix(k, "ef/"):
-					fpKey := strings.TrimPrefix(k, "ef/")
 					var we wireEntry
 					if json.Unmarshal(raw, &we) != nil {
 						continue
 					}
 					fp := entryFP(we)
-					if fp != fpKey {
+					if fp != strings.TrimPrefix(k, "ef/") {
 						continue
 					}
 					if _, exists := seenFP[fp]; exists {
@@ -254,10 +228,7 @@ func (s Shared) MergeShared(ctx context.Context, incoming []map[string]json.RawM
 						continue
 					}
 					var wn wireNode
-					if json.Unmarshal(raw, &wn) != nil || wn.Level != level || wn.StartFP != parts[1] || wn.EndFP != parts[2] {
-						continue
-					}
-					if strings.TrimSpace(wn.Text) == "" {
+					if json.Unmarshal(raw, &wn) != nil || wn.Level != level || wn.StartFP != parts[1] || wn.EndFP != parts[2] || strings.TrimSpace(wn.Text) == "" {
 						continue
 					}
 					pendingNodes = append(pendingNodes, pendingNode{key: k, wn: wn})
@@ -271,15 +242,12 @@ func (s Shared) MergeShared(ctx context.Context, incoming []map[string]json.RawM
 					if json.Unmarshal(raw, &p) != nil || p.ID != id {
 						continue
 					}
-					canon, err := json.Marshal(p)
-					if err != nil {
+					canon, ok, err := marshalCanon(profileRaw, id, p, keepOwn)
+					if err != nil || !ok {
 						continue
 					}
-					if old, ok := profileRaw[id]; ok {
-						if keepOwn || bytes.Equal(old, canon) {
-							continue
-						}
-						profile[profileIdx[id]] = p
+					if idx, exists := profileIdx[id]; exists {
+						profile[idx] = p
 					} else {
 						profileIdx[id] = len(profile)
 						profile = append(profile, p)
@@ -292,25 +260,23 @@ func (s Shared) MergeShared(ctx context.Context, incoming []map[string]json.RawM
 		}
 
 		// Append unseen entries in deterministic timestamp + fingerprint order.
-		sort.Slice(newEntries, func(i, j int) bool {
-			if !newEntries[i].we.TS.Equal(newEntries[j].we.TS) {
-				return newEntries[i].we.TS.Before(newEntries[j].we.TS)
+		slices.SortFunc(newEntries, func(a, b pendingEntry) int {
+			if !a.we.TS.Equal(b.we.TS) {
+				if a.we.TS.Before(b.we.TS) {
+					return -1
+				}
+				return 1
 			}
-			return newEntries[i].fp < newEntries[j].fp
+			return cmp.Compare(a.fp, b.fp)
 		})
 		for _, pe := range newEntries {
 			stored, err := store.AppendEntry(ctx, Entry{
-				Kind:    pe.we.Kind,
-				Text:    pe.we.Text,
-				Peer:    pe.we.Peer,
-				Session: pe.we.Session,
-				TS:      pe.we.TS,
+				Kind: pe.we.Kind, Text: pe.we.Text, Peer: pe.we.Peer, Session: pe.we.Session, TS: pe.we.TS,
 			})
 			if err != nil {
 				return err
 			}
 			seenFP[pe.fp] = stored.ID
-			fpByID[stored.ID] = pe.fp
 			changed = append(changed, entrySyncKey(pe.fp))
 		}
 
@@ -325,27 +291,18 @@ func (s Shared) MergeShared(ctx context.Context, incoming []map[string]json.RawM
 			if span <= 0 || startID%span != 0 || endID != startID+span-1 {
 				continue
 			}
-			idx := startID / span
-			n := Node{
-				Level: pn.wn.Level,
-				Index: idx,
-				Text:  pn.wn.Text,
-				TS:    pn.wn.TS,
-			}
-			canon, err := json.Marshal(n)
+			n := Node{Level: pn.wn.Level, Index: startID / span, Text: pn.wn.Text, TS: pn.wn.TS}
+			canon, ok, err := marshalCanon(nodeRaw, n.Key(), n, keepOwn)
 			if err != nil {
 				return err
 			}
-			nk := n.Key()
-			if old, ok := nodeRaw[nk]; ok {
-				if keepOwn || bytes.Equal(old, canon) {
-					continue
-				}
+			if !ok {
+				continue
 			}
 			if err := store.PutNode(ctx, n); err != nil {
 				return err
 			}
-			nodeRaw[nk] = canon
+			nodeRaw[n.Key()] = canon
 			changed = append(changed, pn.key)
 		}
 
@@ -368,21 +325,16 @@ func (s Shared) MergeShared(ctx context.Context, incoming []map[string]json.RawM
 				}
 			}
 			if len(removedSet) > 0 {
-				kept := make([]ProfileEntry, 0, len(profile))
-				for _, p := range profile {
-					if _, drop := removedSet[p.ID]; !drop {
-						kept = append(kept, p)
-					}
-				}
-				profile = kept
+				profile = slices.DeleteFunc(profile, func(p ProfileEntry) bool {
+					_, drop := removedSet[p.ID]
+					return drop
+				})
 				profileDirty = true
 			}
 		}
 
 		if profileDirty {
-			if err := store.SaveProfile(ctx, profile); err != nil {
-				return err
-			}
+			return store.SaveProfile(ctx, profile)
 		}
 		return nil
 	}

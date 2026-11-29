@@ -433,18 +433,20 @@ func buildOpenAIResponsesPayload(
 		}
 		payload.Temperature = streamOptions.Temperature
 	}
+	var toolChoice, serviceTier any
+	var effort, summary *string
 	if options != nil {
-		payload.ServiceTier = options.ServiceTier
-		payload.ToolChoice = options.ToolChoice
+		serviceTier = options.ServiceTier
+		toolChoice = options.ToolChoice
+		effort = options.ReasoningEffort
+		summary = options.ReasoningSummary
 	}
-	if len(prepared.tools) > 0 {
-		payload.Tools, err = convertResponsesToolsWithOptions(prepared.tools, prepared.messages.toolOptions)
-		if err != nil {
-			return nil, prepared, err
-		}
+	if st, ok := serviceTier.(*string); ok {
+		payload.ServiceTier = st
 	}
-	applyResponsesReasoning(payload, model, options, prepared.messages.configurationUpdateEffort != "")
-	payload.Extra = mergedSamplingParams(model, streamOptions)
+	if err := finalizeResponsesPayload(payload, model, streamOptions, prepared, toolChoice, effort, summary, prepared.messages.configurationUpdateEffort != ""); err != nil {
+		return nil, prepared, err
+	}
 	return payload, prepared, nil
 }
 
@@ -457,22 +459,44 @@ func isChatGPTSignIn(model *ai.Model, options *ai.StreamOptions) bool {
 		options != nil && options.APIKey != nil && !strings.HasPrefix(*options.APIKey, "sk-")
 }
 
+func finalizeResponsesPayload(
+	payload *OpenAIResponsesPayload,
+	model *ai.Model,
+	streamOptions *ai.StreamOptions,
+	prepared responsesInput,
+	toolChoice any,
+	effort, summary *string,
+	configurationUpdates bool,
+) error {
+	if len(prepared.tools) > 0 {
+		var err error
+		payload.Tools, err = convertResponsesToolsWithOptions(prepared.tools, prepared.messages.toolOptions)
+		if err != nil {
+			return err
+		}
+	}
+	payload.ToolChoice = toolChoice
+	applyResponsesReasoning(payload, model, effort, summary, configurationUpdates)
+	payload.Extra = mergedSamplingParams(model, streamOptions)
+	return nil
+}
+
 // applyResponsesReasoning sets reasoning; with configuration_update items carrying the level, the request
 // effort stays fixed at medium.
-func applyResponsesReasoning(payload *OpenAIResponsesPayload, model *ai.Model, options *OpenAIResponsesOptions, configurationUpdates bool) {
+func applyResponsesReasoning(payload *OpenAIResponsesPayload, model *ai.Model, effortPtr, summaryPtr *string, configurationUpdates bool) {
 	if !model.Reasoning {
 		return
 	}
-	effortSet := options != nil && options.ReasoningEffort != nil && *options.ReasoningEffort != ""
-	summarySet := options != nil && options.ReasoningSummary != nil && *options.ReasoningSummary != ""
+	effortSet := effortPtr != nil && *effortPtr != ""
+	summarySet := summaryPtr != nil && *summaryPtr != ""
 	if effortSet || summarySet {
 		effort := "medium"
 		if effortSet && !configurationUpdates {
-			effort = mappedThinkingLevel(model, *options.ReasoningEffort, *options.ReasoningEffort)
+			effort = mappedThinkingLevel(model, *effortPtr, *effortPtr)
 		}
 		summary := "auto"
 		if summarySet {
-			summary = *options.ReasoningSummary
+			summary = *summaryPtr
 		}
 		payload.Reasoning = &OpenAIReasoningParams{Effort: effort, Summary: &summary}
 		payload.Include = []string{"reasoning.encrypted_content"}

@@ -2,8 +2,8 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"path/filepath"
 	"strconv"
@@ -58,66 +58,29 @@ func runSessionCommand(ctx context.Context, argv []string, streams cliStreams) i
 }
 
 func runSessionList(ctx context.Context, sessions *sqlite.Sessions, argv []string, streams cliStreams) error {
-	var (
-		archived bool
-		all      bool
-		cwd      string
-		match    string
-		limit    int
-		asJSON   bool
-	)
-	for i := 0; i < len(argv); i++ {
-		arg := argv[i]
-		switch {
-		case arg == "--help" || arg == "-h":
-			_, _ = fmt.Fprintln(streams.Stdout, sessionUsage)
-			return nil
-		case arg == "--archived":
-			archived = true
-		case arg == "--all":
-			all = true
-		case arg == "--json":
-			asJSON = true
-		case arg == "--cwd" && i+1 < len(argv):
-			i++
-			cwd = argv[i]
-		case strings.HasPrefix(arg, "--cwd="):
-			cwd = strings.TrimPrefix(arg, "--cwd=")
-		case arg == "--match" && i+1 < len(argv):
-			i++
-			match = argv[i]
-		case strings.HasPrefix(arg, "--match="):
-			match = strings.TrimPrefix(arg, "--match=")
-		case arg == "--limit" && i+1 < len(argv):
-			i++
-			n, err := strconv.Atoi(argv[i])
-			if err != nil || n < 0 {
-				return fmt.Errorf("invalid --limit %q", argv[i])
-			}
-			limit = n
-		case strings.HasPrefix(arg, "--limit="):
-			raw := strings.TrimPrefix(arg, "--limit=")
-			n, err := strconv.Atoi(raw)
-			if err != nil || n < 0 {
-				return fmt.Errorf("invalid --limit %q", raw)
-			}
-			limit = n
-		default:
-			return fmt.Errorf("unknown flag or argument %q", arg)
-		}
+	fs := flag.NewFlagSet("list", flag.ContinueOnError)
+	archived := fs.Bool("archived", false, "")
+	all := fs.Bool("all", false, "")
+	cwd := fs.String("cwd", "", "")
+	match := fs.String("match", "", "")
+	limit := fs.Int("limit", 0, "")
+	asJSON := fs.Bool("json", false, "")
+	if help, err := parseCLIFlags(fs, argv, sessionUsage, streams.Stdout); err != nil || help {
+		return err
 	}
-	resolvedCWD, err := resolveSessionCWD(cwd)
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unknown flag or argument %q", fs.Arg(0))
+	}
+	if *limit < 0 {
+		return fmt.Errorf("invalid --limit %d", *limit)
+	}
+	resolvedCWD, err := resolveSessionCWD(*cwd)
 	if err != nil {
 		return err
 	}
-	filter := sqlite.SessionFilter{
-		CWD:   resolvedCWD,
-		Match: match,
-		Limit: limit,
-	}
-	if !all {
-		a := archived
-		filter.Archived = &a
+	filter := sqlite.SessionFilter{CWD: resolvedCWD, Match: *match, Limit: *limit}
+	if !*all {
+		filter.Archived = archived
 	}
 	entries, err := sessions.MatchSessions(ctx, filter)
 	if err != nil {
@@ -126,8 +89,8 @@ func runSessionList(ctx context.Context, sessions *sqlite.Sessions, argv []strin
 	if entries == nil {
 		entries = []sqlite.CatalogEntry{}
 	}
-	if asJSON {
-		return writeSessionJSON(streams.Stdout, entries)
+	if *asJSON {
+		return writeCLIJSON(streams.Stdout, entries)
 	}
 	if len(entries) == 0 {
 		_, _ = fmt.Fprintln(streams.Stdout, "No sessions found.")
@@ -140,80 +103,45 @@ func runSessionList(ctx context.Context, sessions *sqlite.Sessions, argv []strin
 }
 
 func runSessionArchive(ctx context.Context, sessions *sqlite.Sessions, argv []string, archive bool, streams cliStreams) error {
-	var (
-		ids    []string
-		cwd    string
-		match  string
-		before string
-		dryRun bool
-		asJSON bool
-	)
-	for i := 0; i < len(argv); i++ {
-		arg := argv[i]
-		switch {
-		case arg == "--help" || arg == "-h":
-			_, _ = fmt.Fprintln(streams.Stdout, sessionUsage)
-			return nil
-		case arg == "--dry-run":
-			dryRun = true
-		case arg == "--json":
-			asJSON = true
-		case arg == "--cwd" && i+1 < len(argv):
-			i++
-			cwd = argv[i]
-		case strings.HasPrefix(arg, "--cwd="):
-			cwd = strings.TrimPrefix(arg, "--cwd=")
-		case arg == "--match" && i+1 < len(argv):
-			i++
-			match = argv[i]
-		case strings.HasPrefix(arg, "--match="):
-			match = strings.TrimPrefix(arg, "--match=")
-		case arg == "--before" && i+1 < len(argv):
-			i++
-			before = argv[i]
-		case strings.HasPrefix(arg, "--before="):
-			before = strings.TrimPrefix(arg, "--before=")
-		case strings.HasPrefix(arg, "-"):
-			return fmt.Errorf("unknown flag %q", arg)
-		default:
-			ids = append(ids, arg)
-		}
-	}
-
-	verb := "archive"
-	pastVerb := "Archived"
+	verb, pastVerb := "archive", "Archived"
 	if !archive {
-		verb = "unarchive"
-		pastVerb = "Unarchived"
+		verb, pastVerb = "unarchive", "Unarchived"
 	}
-	if len(ids) == 0 && cwd == "" && match == "" && before == "" {
+	fs := flag.NewFlagSet(verb, flag.ContinueOnError)
+	cwd := fs.String("cwd", "", "")
+	match := fs.String("match", "", "")
+	before := fs.String("before", "", "")
+	dryRun := fs.Bool("dry-run", false, "")
+	asJSON := fs.Bool("json", false, "")
+	if help, err := parseCLIFlags(fs, argv, sessionUsage, streams.Stdout); err != nil || help {
+		return err
+	}
+	ids := fs.Args()
+	if len(ids) == 0 && *cwd == "" && *match == "" && *before == "" {
 		return fmt.Errorf("refusing to %s all sessions without a filter; specify at least one <id>, --cwd, --match, or --before", verb)
 	}
-
-	resolvedCWD, err := resolveSessionCWD(cwd)
+	resolvedCWD, err := resolveSessionCWD(*cwd)
 	if err != nil {
 		return err
 	}
 	var beforeTime time.Time
-	if before != "" {
-		dur, err := parseHumanDuration(before)
+	if *before != "" {
+		dur, err := parseHumanDuration(*before)
 		if err != nil {
-			return fmt.Errorf("invalid --before %q: %w", before, err)
+			return fmt.Errorf("invalid --before %q: %w", *before, err)
 		}
 		beforeTime = time.Now().UTC().Add(-dur)
 	}
-
 	wantArchived := !archive
 	filter := sqlite.SessionFilter{
 		IDs:      ids,
 		CWD:      resolvedCWD,
-		Match:    match,
+		Match:    *match,
 		Before:   beforeTime,
 		Archived: &wantArchived,
 	}
-
 	var matched []sqlite.CatalogEntry
-	if dryRun {
+	if *dryRun {
 		matched, err = sessions.MatchSessions(ctx, filter)
 	} else {
 		matched, err = sessions.ArchiveMatching(ctx, filter, archive)
@@ -224,10 +152,10 @@ func runSessionArchive(ctx context.Context, sessions *sqlite.Sessions, argv []st
 	if matched == nil {
 		matched = []sqlite.CatalogEntry{}
 	}
-	if asJSON {
-		return writeSessionJSON(streams.Stdout, map[string]any{
+	if *asJSON {
+		return writeCLIJSON(streams.Stdout, map[string]any{
 			"archived": archive,
-			"dry_run":  dryRun,
+			"dry_run":  *dryRun,
 			"count":    len(matched),
 			"sessions": matched,
 		})
@@ -239,7 +167,7 @@ func runSessionArchive(ctx context.Context, sessions *sqlite.Sessions, argv []st
 	for _, e := range matched {
 		_, _ = fmt.Fprintln(streams.Stdout, formatSessionLine(e))
 	}
-	if dryRun {
+	if *dryRun {
 		_, _ = fmt.Fprintf(streams.Stdout, "Would %s %d session(s).\n", verb, len(matched))
 	} else {
 		_, _ = fmt.Fprintf(streams.Stdout, "%s %d session(s).\n", pastVerb, len(matched))
@@ -248,27 +176,13 @@ func runSessionArchive(ctx context.Context, sessions *sqlite.Sessions, argv []st
 }
 
 func runSessionPrivate(ctx context.Context, sessions *sqlite.Sessions, argv []string, streams cliStreams) error {
-	var (
-		ids    []string
-		off    bool
-		asJSON bool
-	)
-	for i := 0; i < len(argv); i++ {
-		arg := argv[i]
-		switch {
-		case arg == "--help" || arg == "-h":
-			_, _ = fmt.Fprintln(streams.Stdout, sessionUsage)
-			return nil
-		case arg == "--off":
-			off = true
-		case arg == "--json":
-			asJSON = true
-		case strings.HasPrefix(arg, "-"):
-			return fmt.Errorf("unknown flag %q", arg)
-		default:
-			ids = append(ids, arg)
-		}
+	fs := flag.NewFlagSet("private", flag.ContinueOnError)
+	off := fs.Bool("off", false, "")
+	asJSON := fs.Bool("json", false, "")
+	if help, err := parseCLIFlags(fs, argv, sessionUsage, streams.Stdout); err != nil || help {
+		return err
 	}
+	ids := fs.Args()
 	if len(ids) == 0 {
 		return errors.New("specify at least one session <id>")
 	}
@@ -279,15 +193,15 @@ func runSessionPrivate(ctx context.Context, sessions *sqlite.Sessions, argv []st
 	if len(matched) == 0 {
 		return errors.New("no matching sessions found")
 	}
-	localOnly := !off
+	localOnly := !*off
 	for i := range matched {
 		if err := sessions.SetSessionLocalOnly(ctx, matched[i].ID, localOnly); err != nil {
 			return err
 		}
 		matched[i].LocalOnly = localOnly
 	}
-	if asJSON {
-		return writeSessionJSON(streams.Stdout, map[string]any{
+	if *asJSON {
+		return writeCLIJSON(streams.Stdout, map[string]any{
 			"local_only": localOnly,
 			"count":      len(matched),
 			"sessions":   matched,
@@ -320,50 +234,26 @@ func parseHumanDuration(s string) (time.Duration, error) {
 	if s == "" {
 		return 0, errors.New("empty duration")
 	}
-	if d, err := time.ParseDuration(s); err == nil {
-		if d <= 0 {
-			return 0, errors.New("duration must be positive")
-		}
-		return d, nil
-	}
 	var total time.Duration
-	rest := s
-	for len(rest) > 0 {
-		i := 0
-		for i < len(rest) && ((rest[i] >= '0' && rest[i] <= '9') || rest[i] == '.') {
-			i++
+	for _, unit := range []struct {
+		sep string
+		mul time.Duration
+	}{{"w", 7 * 24 * time.Hour}, {"d", 24 * time.Hour}} {
+		if head, tail, ok := strings.Cut(s, unit.sep); ok {
+			v, err := strconv.ParseFloat(head, 64)
+			if err != nil {
+				return 0, fmt.Errorf("invalid duration %q", s)
+			}
+			total += time.Duration(v * float64(unit.mul))
+			s = tail
 		}
-		if i == 0 || i == len(rest) {
+	}
+	if s != "" {
+		d, err := time.ParseDuration(s)
+		if err != nil {
 			return 0, fmt.Errorf("invalid duration %q", s)
 		}
-		numStr := rest[:i]
-		rest = rest[i:]
-		j := 0
-		for j < len(rest) && (rest[j] < '0' || rest[j] > '9') && rest[j] != '.' {
-			j++
-		}
-		unit := rest[:j]
-		rest = rest[j:]
-		switch unit {
-		case "w":
-			val, err := strconv.ParseFloat(numStr, 64)
-			if err != nil {
-				return 0, fmt.Errorf("invalid duration %q", s)
-			}
-			total += time.Duration(val * float64(7*24*time.Hour))
-		case "d":
-			val, err := strconv.ParseFloat(numStr, 64)
-			if err != nil {
-				return 0, fmt.Errorf("invalid duration %q", s)
-			}
-			total += time.Duration(val * float64(24*time.Hour))
-		default:
-			part, err := time.ParseDuration(numStr + unit)
-			if err != nil {
-				return 0, fmt.Errorf("invalid duration %q", s)
-			}
-			total += part
-		}
+		total += d
 	}
 	if total <= 0 {
 		return 0, errors.New("duration must be positive")
@@ -386,8 +276,7 @@ func formatSessionLine(e sqlite.CatalogEntry) string {
 	label := e.Name
 	if label == "" {
 		label = strings.TrimSpace(strings.ReplaceAll(e.Preview, "\n", " "))
-		runes := []rune(label)
-		if len(runes) > 60 {
+		if runes := []rune(label); len(runes) > 60 {
 			label = string(runes[:60]) + "..."
 		}
 	}
@@ -396,10 +285,4 @@ func formatSessionLine(e sqlite.CatalogEntry) string {
 		modified = t.UTC().Format("2006-01-02 15:04")
 	}
 	return fmt.Sprintf("%s%s  %s  (%d msgs)  %s  %s", e.ID, flagStr, modified, e.MessageCount, e.CWD, label)
-}
-
-func writeSessionJSON(w interface{ Write([]byte) (int, error) }, v any) error {
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	return enc.Encode(v)
 }

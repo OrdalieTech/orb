@@ -26,8 +26,7 @@ type Compactor struct {
 	store     Store
 	summarize Summarizer
 	onWrite   func()
-
-	wakeup chan struct{}
+	wakeup    chan struct{}
 
 	mu      sync.Mutex
 	started bool
@@ -56,9 +55,7 @@ func (c *Compactor) Start(ctx context.Context) {
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
-	c.started = true
-	c.cancel = cancel
-	c.done = done
+	c.started, c.cancel, c.done = true, cancel, done
 	c.mu.Unlock()
 
 	go func() {
@@ -91,8 +88,7 @@ func (c *Compactor) Stop() {
 		return
 	}
 	c.stopped = true
-	cancel := c.cancel
-	done := c.done
+	cancel, done := c.cancel, c.done
 	c.mu.Unlock()
 
 	if cancel != nil {
@@ -105,62 +101,45 @@ func (c *Compactor) Stop() {
 
 // CompactOnce materializes all free nodes (0 LLM calls) and then compacts up to
 // maxNodes missing oversized leaf or parent nodes using the configured Summarizer.
-func (c *Compactor) CompactOnce(ctx context.Context, maxNodes int) (int, error) {
+func (c *Compactor) CompactOnce(ctx context.Context, maxNodes int) (written int, err error) {
 	if maxNodes <= 0 {
 		maxNodes = 16
 	}
-	written, err := MaterializeFreeNodes(ctx, c.store)
-	if err != nil {
-		return written, err
-	}
-	if c.summarize == nil {
-		if written > 0 && c.onWrite != nil {
+	defer func() {
+		if err == nil && written > 0 && c.onWrite != nil {
 			c.onWrite()
 		}
-		return written, nil
-	}
+	}()
 
-	entries, err := c.store.ListEntries(ctx, 0, -1)
-	if err != nil {
+	written, err = MaterializeFreeNodes(ctx, c.store)
+	if err != nil || c.summarize == nil {
 		return written, err
 	}
-	if len(entries) == 0 {
-		if written > 0 && c.onWrite != nil {
-			c.onWrite()
-		}
-		return written, nil
-	}
-	existing, err := c.store.ListNodes(ctx)
-	if err != nil {
+
+	entries, _, nodes, total, err := loadTreeMaps(ctx, c.store)
+	if err != nil || len(entries) == 0 {
 		return written, err
 	}
-	nodes := make(map[NodeKey]Node, len(existing))
-	for _, n := range existing {
-		nodes[n.Key()] = n
-	}
-
-	entryByID := make(map[int]Entry, len(entries))
-	maxID := -1
-	for _, e := range entries {
-		entryByID[e.ID] = e
-		if e.ID > maxID {
-			maxID = e.ID
-		}
-	}
-	total := maxID + 1
 
 	llmWritten := 0
+	putAndTrack := func(n Node, countLLM bool) error {
+		if err := c.store.PutNode(ctx, n); err != nil {
+			return err
+		}
+		nodes[n.Key()] = n
+		written++
+		if countLLM {
+			llmWritten++
+		}
+		return nil
+	}
 
 	// 1. Missing level-0 nodes for oversized entries.
 	for _, e := range entries {
-		if llmWritten >= maxNodes {
+		if llmWritten >= maxNodes || ctx.Err() != nil {
 			break
 		}
-		if ctx.Err() != nil {
-			break
-		}
-		k := NodeKey{Level: 0, Index: e.ID}
-		if _, ok := nodes[k]; ok {
+		if _, ok := nodes[NodeKey{Level: 0, Index: e.ID}]; ok {
 			continue
 		}
 		line := FormatEntryLine(e)
@@ -170,14 +149,11 @@ func (c *Compactor) CompactOnce(ctx context.Context, maxNodes int) (int, error) 
 		ctxLines := precedingContextLines(entries, nodes, e.ID, CompactContextLines)
 		summary, err := c.summarizeWithLimit(ctx, ctxLines, line)
 		if err != nil {
-			return written + llmWritten, err
+			return written, err
 		}
-		n := Node{Level: 0, Index: e.ID, Text: summary, TS: e.TS}
-		if err := c.store.PutNode(ctx, n); err != nil {
-			return written + llmWritten, err
+		if err := putAndTrack(Node{Level: 0, Index: e.ID, Text: summary, TS: e.TS}, true); err != nil {
+			return written, err
 		}
-		nodes[k] = n
-		llmWritten++
 	}
 
 	// 2. Missing parent nodes (level >= 1) whose two children both exist.
@@ -205,43 +181,30 @@ func (c *Compactor) CompactOnce(ctx context.Context, maxNodes int) (int, error) 
 				ts = time.Now().UTC()
 			}
 			if len(combined) <= NodeBytes {
-				n := Node{Level: level, Index: idx, Text: combined, TS: ts}
-				if err := c.store.PutNode(ctx, n); err != nil {
-					return written + llmWritten, err
+				if err := putAndTrack(Node{Level: level, Index: idx, Text: combined, TS: ts}, false); err != nil {
+					return written, err
 				}
-				nodes[k] = n
-				written++
 				continue
 			}
 			ctxLines := precedingContextLines(entries, nodes, k.Start(), CompactContextLines)
 			summary, err := c.summarizeWithLimit(ctx, ctxLines, combined)
 			if err != nil {
-				return written + llmWritten, err
+				return written, err
 			}
-			n := Node{Level: level, Index: idx, Text: summary, TS: ts}
-			if err := c.store.PutNode(ctx, n); err != nil {
-				return written + llmWritten, err
+			if err := putAndTrack(Node{Level: level, Index: idx, Text: summary, TS: ts}, true); err != nil {
+				return written, err
 			}
-			nodes[k] = n
-			llmWritten++
 		}
 	}
 
-	totalWritten := written + llmWritten
-	if totalWritten > 0 && c.onWrite != nil {
-		c.onWrite()
-	}
-	return totalWritten, nil
+	return written, nil
 }
 
 func precedingContextLines(entries []Entry, nodes map[NodeKey]Node, beforeID, maxLines int) []string {
 	if beforeID <= 0 || maxLines <= 0 {
 		return nil
 	}
-	start := beforeID - maxLines
-	if start < 0 {
-		start = 0
-	}
+	start := max(beforeID-maxLines, 0)
 	lines := make([]string, 0, beforeID-start)
 	for _, e := range entries {
 		if e.ID < start || e.ID >= beforeID {
@@ -274,7 +237,7 @@ func (c *Compactor) summarizeWithLimit(ctx context.Context, contextLines []strin
 
 	prompt := basePrompt.String()
 	var last string
-	for try := 0; try < CompactMaxTries; try++ {
+	for range CompactMaxTries {
 		res, err := c.summarize(ctx, compactSystemPrompt, prompt)
 		if err != nil {
 			return "", err

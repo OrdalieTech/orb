@@ -3,14 +3,16 @@ package filestore
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -53,8 +55,10 @@ type journalTx struct {
 	records []record
 }
 
-var _ memory.Store = (*journalTx)(nil)
-var _ memory.RemovalStore = (*journalTx)(nil)
+var (
+	_ memory.Store        = (*journalTx)(nil)
+	_ memory.RemovalStore = (*journalTx)(nil)
+)
 
 func (tx *journalTx) AppendEntry(ctx context.Context, e memory.Entry) (memory.Entry, error) {
 	if err := ctx.Err(); err != nil {
@@ -62,9 +66,7 @@ func (tx *journalTx) AppendEntry(ctx context.Context, e memory.Entry) (memory.En
 	}
 	nextID := 0
 	for id := range tx.state.entries {
-		if id >= nextID {
-			nextID = id + 1
-		}
+		nextID = max(nextID, id+1)
 	}
 	e.ID = nextID
 	if e.TS.IsZero() {
@@ -86,7 +88,9 @@ func (tx *journalTx) PutEntry(ctx context.Context, e memory.Entry) error {
 	if e.TS.IsZero() {
 		e.TS = time.Now().UTC()
 	}
-	if existing, ok := tx.state.entries[e.ID]; ok && entriesEqual(existing, e) {
+	if ex, ok := tx.state.entries[e.ID]; ok &&
+		ex.ID == e.ID && ex.Kind == e.Kind && ex.Text == e.Text &&
+		ex.Peer == e.Peer && ex.Session == e.Session && ex.TS.Equal(e.TS) {
 		return nil
 	}
 	tx.state.entries[e.ID] = e
@@ -131,7 +135,8 @@ func (tx *journalTx) PutNode(ctx context.Context, n memory.Node) error {
 		n.TS = time.Now().UTC()
 	}
 	key := n.Key()
-	if existing, ok := tx.state.nodes[key]; ok && nodesEqual(existing, n) {
+	if ex, ok := tx.state.nodes[key]; ok &&
+		ex.Level == n.Level && ex.Index == n.Index && ex.Text == n.Text && ex.TS.Equal(n.TS) {
 		return nil
 	}
 	tx.state.nodes[key] = n
@@ -159,14 +164,16 @@ func (tx *journalTx) GetProfile(ctx context.Context) ([]memory.ProfileEntry, err
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return cloneProfile(tx.state.profile), nil
+	return slices.Clone(tx.state.profile), nil
 }
 
 func (tx *journalTx) SaveProfile(ctx context.Context, entries []memory.ProfileEntry) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if profilesEqual(tx.state.profile, entries) {
+	if slices.EqualFunc(tx.state.profile, entries, func(a, b memory.ProfileEntry) bool {
+		return a.ID == b.ID && a.Content == b.Content && a.TS.Equal(b.TS)
+	}) {
 		return nil
 	}
 
@@ -189,9 +196,6 @@ func (tx *journalTx) SaveProfile(ctx context.Context, entries []memory.ProfileEn
 			}
 			key := "p/" + old.ID
 			digest := jsonwire.Digest(raw)
-			if tx.state.removed == nil {
-				tx.state.removed = make(map[string]string)
-			}
 			tx.state.removed[key] = digest
 			if addedRemoved == nil {
 				addedRemoved = make(map[string]string)
@@ -203,8 +207,10 @@ func (tx *journalTx) SaveProfile(ctx context.Context, entries []memory.ProfileEn
 		delete(tx.state.removed, "p/"+id)
 	}
 
-	next := make([]memory.ProfileEntry, len(entries))
-	copy(next, entries)
+	next := slices.Clone(entries)
+	if next == nil {
+		next = []memory.ProfileEntry{}
+	}
 	tx.state.profile = next
 	tx.records = append(tx.records, record{
 		Profile:        &next,
@@ -217,50 +223,19 @@ func (tx *journalTx) Removed(ctx context.Context) (map[string]string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return cloneRemoved(tx.state.removed), nil
+	return maps.Clone(tx.state.removed), nil
 }
 
 func (tx *journalTx) Purge(ctx context.Context, key string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if key == "" {
-		return nil
-	}
-	if _, ok := tx.state.removed[key]; !ok {
+	if _, ok := tx.state.removed[key]; !ok || key == "" {
 		return nil
 	}
 	delete(tx.state.removed, key)
 	tx.records = append(tx.records, record{Purge: key})
 	return nil
-}
-
-func entriesEqual(a, b memory.Entry) bool {
-	return a.ID == b.ID &&
-		a.Kind == b.Kind &&
-		a.Text == b.Text &&
-		a.Peer == b.Peer &&
-		a.Session == b.Session &&
-		a.TS.Equal(b.TS)
-}
-
-func nodesEqual(a, b memory.Node) bool {
-	return a.Level == b.Level &&
-		a.Index == b.Index &&
-		a.Text == b.Text &&
-		a.TS.Equal(b.TS)
-}
-
-func profilesEqual(a, b []memory.ProfileEntry) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i].ID != b[i].ID || a[i].Content != b[i].Content || !a[i].TS.Equal(b[i].TS) {
-			return false
-		}
-	}
-	return true
 }
 
 func listEntries(entries map[int]memory.Entry, fromID, limit int) []memory.Entry {
@@ -270,7 +245,7 @@ func listEntries(entries map[int]memory.Entry, fromID, limit int) []memory.Entry
 			out = append(out, e)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	slices.SortFunc(out, func(a, b memory.Entry) int { return cmp.Compare(a.ID, b.ID) })
 	if limit > 0 && len(out) > limit {
 		out = out[:limit]
 	}
@@ -278,36 +253,13 @@ func listEntries(entries map[int]memory.Entry, fromID, limit int) []memory.Entry
 }
 
 func listNodes(nodes map[memory.NodeKey]memory.Node) []memory.Node {
-	out := make([]memory.Node, 0, len(nodes))
-	for _, n := range nodes {
-		out = append(out, n)
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Level != out[j].Level {
-			return out[i].Level < out[j].Level
+	out := slices.Collect(maps.Values(nodes))
+	slices.SortFunc(out, func(a, b memory.Node) int {
+		if c := cmp.Compare(a.Level, b.Level); c != 0 {
+			return c
 		}
-		return out[i].Index < out[j].Index
+		return cmp.Compare(a.Index, b.Index)
 	})
-	return out
-}
-
-func cloneProfile(p []memory.ProfileEntry) []memory.ProfileEntry {
-	if len(p) == 0 {
-		return nil
-	}
-	out := make([]memory.ProfileEntry, len(p))
-	copy(out, p)
-	return out
-}
-
-func cloneRemoved(m map[string]string) map[string]string {
-	if len(m) == 0 {
-		return map[string]string{}
-	}
-	out := make(map[string]string, len(m))
-	for k, v := range m {
-		out[k] = v
-	}
 	return out
 }
 
@@ -327,14 +279,9 @@ func applyRecord(state *journalState, rec record) {
 		if cur.Node != nil {
 			state.nodes[cur.Node.Key()] = *cur.Node
 		}
-		if len(cur.ProfileRemoved) > 0 {
-			for k, v := range cur.ProfileRemoved {
-				state.removed[k] = v
-			}
-		}
+		maps.Copy(state.removed, cur.ProfileRemoved)
 		if cur.Profile != nil {
-			next := make([]memory.ProfileEntry, len(*cur.Profile))
-			copy(next, *cur.Profile)
+			next := slices.Clone(*cur.Profile)
 			for _, p := range next {
 				if p.ID != "" {
 					delete(state.removed, "p/"+p.ID)
@@ -353,8 +300,7 @@ func readJournalState(r io.Reader) (*journalState, error) {
 	reader := bufio.NewReader(r)
 	for {
 		line, readErr := reader.ReadBytes('\n')
-		line = bytes.TrimSpace(line)
-		if len(line) > 0 {
+		if line = bytes.TrimSpace(line); len(line) > 0 {
 			var rec record
 			if json.Unmarshal(line, &rec) == nil {
 				applyRecord(state, rec)
@@ -375,8 +321,7 @@ func readJournalState(r io.Reader) (*journalState, error) {
 func ParseJournal(data []byte) (entries []memory.Entry, nodes []memory.Node, profile []memory.ProfileEntry, removed map[string]string, err error) {
 	state := newJournalState()
 	for i, line := range bytes.Split(data, []byte{'\n'}) {
-		line = bytes.TrimSpace(line)
-		if len(line) == 0 {
+		if line = bytes.TrimSpace(line); len(line) == 0 {
 			continue
 		}
 		var rec record
@@ -385,7 +330,7 @@ func ParseJournal(data []byte) (entries []memory.Entry, nodes []memory.Node, pro
 		}
 		applyRecord(state, rec)
 	}
-	return listEntries(state.entries, 0, -1), listNodes(state.nodes), cloneProfile(state.profile), cloneRemoved(state.removed), nil
+	return listEntries(state.entries, 0, -1), listNodes(state.nodes), slices.Clone(state.profile), maps.Clone(state.removed), nil
 }
 
 func journalLine(records []record) ([]byte, error) {
@@ -407,16 +352,16 @@ func compacted(raw []byte) ([]byte, error) {
 	}
 	var out []byte
 	for _, e := range listEntries(state.entries, 0, -1) {
-		entryCopy := e
-		line, err := journalLine([]record{{Entry: &entryCopy}})
+		e := e
+		line, err := journalLine([]record{{Entry: &e}})
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, line...)
 	}
 	for _, n := range listNodes(state.nodes) {
-		nodeCopy := n
-		line, err := journalLine([]record{{Node: &nodeCopy}})
+		n := n
+		line, err := journalLine([]record{{Node: &n}})
 		if err != nil {
 			return nil, err
 		}
@@ -425,11 +370,11 @@ func compacted(raw []byte) ([]byte, error) {
 	if len(state.profile) > 0 || len(state.removed) > 0 {
 		rec := record{}
 		if len(state.profile) > 0 {
-			p := cloneProfile(state.profile)
+			p := slices.Clone(state.profile)
 			rec.Profile = &p
 		}
 		if len(state.removed) > 0 {
-			rec.ProfileRemoved = cloneRemoved(state.removed)
+			rec.ProfileRemoved = maps.Clone(state.removed)
 		}
 		line, err := journalLine([]record{rec})
 		if err != nil {
@@ -443,14 +388,106 @@ func compacted(raw []byte) ([]byte, error) {
 	return out, nil
 }
 
+// journalOps implements memory.Store and memory.RemovalStore over any backend
+// providing readState and transact.
+type journalOps struct {
+	readState func(context.Context) (*journalState, error)
+	transact  func(context.Context, func(memory.Store) error) error
+}
+
+func (o journalOps) AppendEntry(ctx context.Context, e memory.Entry) (out memory.Entry, err error) {
+	err = o.transact(ctx, func(tx memory.Store) error { out, err = tx.AppendEntry(ctx, e); return err })
+	return out, err
+}
+
+func (o journalOps) PutEntry(ctx context.Context, e memory.Entry) error {
+	return o.transact(ctx, func(tx memory.Store) error { return tx.PutEntry(ctx, e) })
+}
+
+func (o journalOps) GetEntry(ctx context.Context, id int) (memory.Entry, error) {
+	state, err := o.readState(ctx)
+	if err != nil {
+		return memory.Entry{}, err
+	}
+	e, ok := state.entries[id]
+	if !ok {
+		return memory.Entry{}, memory.ErrNotFound
+	}
+	return e, nil
+}
+
+func (o journalOps) ListEntries(ctx context.Context, fromID, limit int) ([]memory.Entry, error) {
+	state, err := o.readState(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return listEntries(state.entries, fromID, limit), nil
+}
+
+func (o journalOps) EntryCount(ctx context.Context) (int, error) {
+	state, err := o.readState(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return len(state.entries), nil
+}
+
+func (o journalOps) PutNode(ctx context.Context, n memory.Node) error {
+	return o.transact(ctx, func(tx memory.Store) error { return tx.PutNode(ctx, n) })
+}
+
+func (o journalOps) GetNode(ctx context.Context, key memory.NodeKey) (memory.Node, bool, error) {
+	state, err := o.readState(ctx)
+	if err != nil {
+		return memory.Node{}, false, err
+	}
+	n, ok := state.nodes[key]
+	return n, ok, nil
+}
+
+func (o journalOps) ListNodes(ctx context.Context) ([]memory.Node, error) {
+	state, err := o.readState(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return listNodes(state.nodes), nil
+}
+
+func (o journalOps) GetProfile(ctx context.Context) ([]memory.ProfileEntry, error) {
+	state, err := o.readState(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return slices.Clone(state.profile), nil
+}
+
+func (o journalOps) SaveProfile(ctx context.Context, entries []memory.ProfileEntry) error {
+	return o.transact(ctx, func(tx memory.Store) error { return tx.SaveProfile(ctx, entries) })
+}
+
+func (o journalOps) Removed(ctx context.Context) (map[string]string, error) {
+	state, err := o.readState(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return maps.Clone(state.removed), nil
+}
+
+func (o journalOps) Purge(ctx context.Context, key string) error {
+	return o.transact(ctx, func(tx memory.Store) error { return tx.(memory.RemovalStore).Purge(ctx, key) })
+}
+
 // FileStore is an append-only JSONL file-backed memory store coordinated with flock.
 type FileStore struct {
+	journalOps
 	path     string
 	lockPath string
 }
 
-var _ memory.TransactionalStore = (*FileStore)(nil)
-var _ memory.RemovalStore = (*FileStore)(nil)
+var (
+	_ memory.TransactionalStore = (*FileStore)(nil)
+	_ memory.RemovalStore       = (*FileStore)(nil)
+)
 
 // NewFileStore creates a FileStore rooted at dir, storing records in <dir>/memory.jsonl.
 func NewFileStore(dir string) (*FileStore, error) {
@@ -465,7 +502,9 @@ func NewFileStore(dir string) (*FileStore, error) {
 		return nil, err
 	}
 	path := filepath.Join(dir, "memory.jsonl")
-	return &FileStore{path: path, lockPath: path + ".lock"}, nil
+	s := &FileStore{path: path, lockPath: path + ".lock"}
+	s.journalOps = journalOps{readState: s.readState, transact: s.Transact}
+	return s, nil
 }
 
 func (s *FileStore) locked(ctx context.Context, shared bool, fn func() error) error {
@@ -509,11 +548,8 @@ func (s *FileStore) readState(ctx context.Context) (state *journalState, err err
 }
 
 func (s *FileStore) appendRecordsLocked(ctx context.Context, records []record) error {
-	if err := ctx.Err(); err != nil {
+	if err := ctx.Err(); err != nil || len(records) == 0 {
 		return err
-	}
-	if len(records) == 0 {
-		return nil
 	}
 	line, err := journalLine(records)
 	if err != nil {
@@ -573,106 +609,10 @@ func (s *FileStore) Transact(ctx context.Context, fn func(memory.Store) error) e
 			return err
 		}
 		tx := &journalTx{state: state}
-		if err := fn(tx); err != nil {
+		if err := fn(tx); err != nil || len(tx.records) == 0 {
 			return err
 		}
-		if len(tx.records) == 0 {
-			return nil
-		}
 		return s.appendRecordsLocked(ctx, tx.records)
-	})
-}
-
-func (s *FileStore) AppendEntry(ctx context.Context, e memory.Entry) (out memory.Entry, err error) {
-	err = s.Transact(ctx, func(tx memory.Store) error {
-		out, err = tx.AppendEntry(ctx, e)
-		return err
-	})
-	return out, err
-}
-
-func (s *FileStore) PutEntry(ctx context.Context, e memory.Entry) error {
-	return s.Transact(ctx, func(tx memory.Store) error {
-		return tx.PutEntry(ctx, e)
-	})
-}
-
-func (s *FileStore) GetEntry(ctx context.Context, id int) (memory.Entry, error) {
-	state, err := s.readState(ctx)
-	if err != nil {
-		return memory.Entry{}, err
-	}
-	e, ok := state.entries[id]
-	if !ok {
-		return memory.Entry{}, memory.ErrNotFound
-	}
-	return e, nil
-}
-
-func (s *FileStore) ListEntries(ctx context.Context, fromID, limit int) ([]memory.Entry, error) {
-	state, err := s.readState(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return listEntries(state.entries, fromID, limit), nil
-}
-
-func (s *FileStore) EntryCount(ctx context.Context) (int, error) {
-	state, err := s.readState(ctx)
-	if err != nil {
-		return 0, err
-	}
-	return len(state.entries), nil
-}
-
-func (s *FileStore) PutNode(ctx context.Context, n memory.Node) error {
-	return s.Transact(ctx, func(tx memory.Store) error {
-		return tx.PutNode(ctx, n)
-	})
-}
-
-func (s *FileStore) GetNode(ctx context.Context, key memory.NodeKey) (memory.Node, bool, error) {
-	state, err := s.readState(ctx)
-	if err != nil {
-		return memory.Node{}, false, err
-	}
-	n, ok := state.nodes[key]
-	return n, ok, nil
-}
-
-func (s *FileStore) ListNodes(ctx context.Context) ([]memory.Node, error) {
-	state, err := s.readState(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return listNodes(state.nodes), nil
-}
-
-func (s *FileStore) GetProfile(ctx context.Context) ([]memory.ProfileEntry, error) {
-	state, err := s.readState(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return cloneProfile(state.profile), nil
-}
-
-func (s *FileStore) SaveProfile(ctx context.Context, entries []memory.ProfileEntry) error {
-	return s.Transact(ctx, func(tx memory.Store) error {
-		return tx.SaveProfile(ctx, entries)
-	})
-}
-
-func (s *FileStore) Removed(ctx context.Context) (map[string]string, error) {
-	state, err := s.readState(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return cloneRemoved(state.removed), nil
-}
-
-func (s *FileStore) Purge(ctx context.Context, key string) error {
-	return s.Transact(ctx, func(tx memory.Store) error {
-		return tx.(memory.RemovalStore).Purge(ctx, key)
 	})
 }
 
@@ -682,8 +622,12 @@ type Journal struct {
 	Document document.Document
 }
 
-var _ memory.TransactionalStore = Journal{}
-var _ memory.RemovalStore = Journal{}
+var (
+	_ memory.TransactionalStore = Journal{}
+	_ memory.RemovalStore       = Journal{}
+)
+
+func (j Journal) ops() journalOps { return journalOps{readState: j.readState, transact: j.Transact} }
 
 func (j Journal) readState(ctx context.Context) (*journalState, error) {
 	raw, err := j.Document.Read(ctx)
@@ -710,9 +654,7 @@ func (j Journal) Transact(ctx context.Context, fn func(memory.Store) error) erro
 		if err != nil {
 			return nil, err
 		}
-		next := make([]byte, len(raw)+len(line))
-		copy(next, raw)
-		copy(next[len(raw):], line)
+		next := append(slices.Clone(raw), line...)
 		if len(next) < compactAt {
 			return next, nil
 		}
@@ -724,95 +666,33 @@ func (j Journal) Transact(ctx context.Context, fn func(memory.Store) error) erro
 	})
 }
 
-func (j Journal) AppendEntry(ctx context.Context, e memory.Entry) (out memory.Entry, err error) {
-	err = j.Transact(ctx, func(tx memory.Store) error {
-		out, err = tx.AppendEntry(ctx, e)
-		return err
-	})
-	return out, err
+func (j Journal) AppendEntry(ctx context.Context, e memory.Entry) (memory.Entry, error) {
+	return j.ops().AppendEntry(ctx, e)
 }
-
 func (j Journal) PutEntry(ctx context.Context, e memory.Entry) error {
-	return j.Transact(ctx, func(tx memory.Store) error {
-		return tx.PutEntry(ctx, e)
-	})
+	return j.ops().PutEntry(ctx, e)
 }
-
 func (j Journal) GetEntry(ctx context.Context, id int) (memory.Entry, error) {
-	state, err := j.readState(ctx)
-	if err != nil {
-		return memory.Entry{}, err
-	}
-	e, ok := state.entries[id]
-	if !ok {
-		return memory.Entry{}, memory.ErrNotFound
-	}
-	return e, nil
+	return j.ops().GetEntry(ctx, id)
 }
-
 func (j Journal) ListEntries(ctx context.Context, fromID, limit int) ([]memory.Entry, error) {
-	state, err := j.readState(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return listEntries(state.entries, fromID, limit), nil
+	return j.ops().ListEntries(ctx, fromID, limit)
 }
-
-func (j Journal) EntryCount(ctx context.Context) (int, error) {
-	state, err := j.readState(ctx)
-	if err != nil {
-		return 0, err
-	}
-	return len(state.entries), nil
-}
-
+func (j Journal) EntryCount(ctx context.Context) (int, error) { return j.ops().EntryCount(ctx) }
 func (j Journal) PutNode(ctx context.Context, n memory.Node) error {
-	return j.Transact(ctx, func(tx memory.Store) error {
-		return tx.PutNode(ctx, n)
-	})
+	return j.ops().PutNode(ctx, n)
 }
-
 func (j Journal) GetNode(ctx context.Context, key memory.NodeKey) (memory.Node, bool, error) {
-	state, err := j.readState(ctx)
-	if err != nil {
-		return memory.Node{}, false, err
-	}
-	n, ok := state.nodes[key]
-	return n, ok, nil
+	return j.ops().GetNode(ctx, key)
 }
-
-func (j Journal) ListNodes(ctx context.Context) ([]memory.Node, error) {
-	state, err := j.readState(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return listNodes(state.nodes), nil
-}
-
+func (j Journal) ListNodes(ctx context.Context) ([]memory.Node, error) { return j.ops().ListNodes(ctx) }
 func (j Journal) GetProfile(ctx context.Context) ([]memory.ProfileEntry, error) {
-	state, err := j.readState(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return cloneProfile(state.profile), nil
+	return j.ops().GetProfile(ctx)
 }
-
 func (j Journal) SaveProfile(ctx context.Context, entries []memory.ProfileEntry) error {
-	return j.Transact(ctx, func(tx memory.Store) error {
-		return tx.SaveProfile(ctx, entries)
-	})
+	return j.ops().SaveProfile(ctx, entries)
 }
-
 func (j Journal) Removed(ctx context.Context) (map[string]string, error) {
-	state, err := j.readState(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return cloneRemoved(state.removed), nil
+	return j.ops().Removed(ctx)
 }
-
-func (j Journal) Purge(ctx context.Context, key string) error {
-	return j.Transact(ctx, func(tx memory.Store) error {
-		return tx.(memory.RemovalStore).Purge(ctx, key)
-	})
-}
+func (j Journal) Purge(ctx context.Context, key string) error { return j.ops().Purge(ctx, key) }

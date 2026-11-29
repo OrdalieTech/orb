@@ -11,12 +11,11 @@ import (
 	"github.com/OrdalieTech/orb/ai"
 )
 
-func boolPtr(v bool) *bool    { return &v }
 func strPtr(v string) *string { return &v }
 
 func TestBedrockSupportsReasoningReplayAndFlatEffort(t *testing.T) {
 	t.Run("omits thinking when supportsReasoningReplay is false", func(t *testing.T) {
-		compatBytes, _ := json.Marshal(ai.BedrockCompat{SupportsReasoningReplay: boolPtr(false)})
+		compatBytes, _ := json.Marshal(ai.BedrockCompat{SupportsReasoningReplay: new(false)})
 		model := &ai.Model{
 			ID:        "moonshotai.kimi-k3.1",
 			API:       ai.APIBedrockConverse,
@@ -182,8 +181,8 @@ func TestOpenAICompletionsOpenRouterNativeFinishReason(t *testing.T) {
 
 func TestGoogleCompatStrictModeXHighAndPromptBlock(t *testing.T) {
 	t.Run("compat supportsStrictMode overrides model ID detection", func(t *testing.T) {
-		trueCompat, _ := json.Marshal(ai.GoogleCompat{SupportsStrictMode: boolPtr(true)})
-		falseCompat, _ := json.Marshal(ai.GoogleCompat{SupportsStrictMode: boolPtr(false)})
+		trueCompat, _ := json.Marshal(ai.GoogleCompat{SupportsStrictMode: new(true)})
+		falseCompat, _ := json.Marshal(ai.GoogleCompat{SupportsStrictMode: new(false)})
 		if !supportsGoogleStrictToolSampling(&ai.Model{ID: "custom-alias", Compat: trueCompat}) {
 			t.Fatal("expected compat supportsStrictMode=true to override non-Gemini-3 ID")
 		}
@@ -271,7 +270,7 @@ func TestMistralStrictModeDefaultFalseAndErrorStopReason(t *testing.T) {
 		t.Fatalf("expected default Mistral tool strict to be false, got %v", payload.Tools[0].Function.Strict)
 	}
 
-	strictCompat, _ := json.Marshal(ai.MistralConversationsCompat{SupportsStrictMode: boolPtr(true)})
+	strictCompat, _ := json.Marshal(ai.MistralConversationsCompat{SupportsStrictMode: new(true)})
 	strictModel := &ai.Model{ID: "mistral-large-latest", API: ai.APIMistralConversations, Provider: "mistral", Compat: strictCompat}
 	strictPayload, err := buildMistralPayload(strictModel, ctx, nil)
 	if err != nil {

@@ -28,107 +28,36 @@ var memoryToolSchema = ai.JSONSchema(`{
   "type": "object",
   "required": ["action"],
   "properties": {
-    "action": {
-      "type": "string",
-      "enum": ["search", "zoom", "profile"],
-      "description": "Operation to perform: search timeline/summaries, zoom into an entry or summary node (verbatim zoom includes timestamp, peer, and session), or edit USER PROFILE."
-    },
-    "query": {
-      "type": "string",
-      "description": "Search query for action=search, or fallback substring for action=profile remove."
-    },
-    "limit": {
-      "type": "integer",
-      "minimum": 1,
-      "maximum": 50,
-      "description": "Maximum search hits to return (default 20)."
-    },
-    "id": {
-      "type": "integer",
-      "minimum": 0,
-      "description": "Entry ID for action=zoom."
-    },
-    "n": {
-      "type": "integer",
-      "minimum": 1,
-      "description": "Span for action=zoom (1 for verbatim entry, power of 2 for summary node; default 1)."
-    },
-    "depth": {
-      "type": "integer",
-      "minimum": 1,
-      "maximum": 3,
-      "description": "Expansion depth for action=zoom on a summary node (default 1, max 3)."
-    },
-    "offset": {
-      "type": "integer",
-      "minimum": 0,
-      "description": "Byte offset for paging a long verbatim entry in action=zoom (default 0)."
-    },
-    "op": {
-      "type": "string",
-      "enum": ["set", "add", "remove"],
-      "description": "Profile mutation operation for action=profile."
-    },
-    "content": {
-      "type": "string",
-      "description": "Profile fact text for action=profile (add or set)."
-    },
-    "old_text": {
-      "type": "string",
-      "description": "Unique substring or profile entry ID to target for action=profile (set or remove)."
-    }
+    "action": {"type": "string", "enum": ["search", "zoom", "profile"], "description": "Operation to perform: search timeline/summaries, zoom into an entry or summary node (verbatim zoom includes timestamp, peer, and session), or edit USER PROFILE."},
+    "query": {"type": "string", "description": "Search query for action=search, or fallback substring for action=profile remove."},
+    "limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Maximum search hits to return (default 20)."},
+    "id": {"type": "integer", "minimum": 0, "description": "Entry ID for action=zoom."},
+    "n": {"type": "integer", "minimum": 1, "description": "Span for action=zoom (1 for verbatim entry, power of 2 for summary node; default 1)."},
+    "depth": {"type": "integer", "minimum": 1, "maximum": 3, "description": "Expansion depth for action=zoom on a summary node (default 1, max 3)."},
+    "offset": {"type": "integer", "minimum": 0, "description": "Byte offset for paging a long verbatim entry in action=zoom (default 0)."},
+    "op": {"type": "string", "enum": ["set", "add", "remove"], "description": "Profile mutation operation for action=profile."},
+    "content": {"type": "string", "description": "Profile fact text for action=profile (add or set)."},
+    "old_text": {"type": "string", "description": "Unique substring or profile entry ID to target for action=profile (set or remove)."}
   }
 }`)
 
 // Status summarizes the current state of the memory store and view.
 type Status struct {
-	Entries      int
-	Nodes        int
-	ProfileItems int
-	ViewBytes    int
-	HighBytes    int
-	LowBytes     int
-	Peer         string
-	Session      string
+	Entries, Nodes, ProfileItems   int
+	ViewBytes, HighBytes, LowBytes int
+	Peer, Session                  string
 }
 
 // Option configures a Runtime.
 type Option func(*Runtime)
 
-// WithViewBytes sets the high-water byte budget for the rendered memory view.
-func WithViewBytes(n int) Option {
-	return func(r *Runtime) {
-		r.viewBytes = n
-	}
-}
-
-// WithSummarizer sets the optional LLM summarizer used by the background compactor.
-func WithSummarizer(fn memorysdk.Summarizer) Option {
-	return func(r *Runtime) {
-		r.summarizer = fn
-	}
-}
-
-// WithPeer sets the peer identifier attached to recorded timeline entries.
-func WithPeer(peer string) Option {
-	return func(r *Runtime) {
-		r.peer = strings.TrimSpace(peer)
-	}
-}
-
-// WithSession sets the session identifier attached to recorded timeline entries.
+func WithViewBytes(n int) Option                    { return func(r *Runtime) { r.viewBytes = n } }
+func WithSummarizer(fn memorysdk.Summarizer) Option { return func(r *Runtime) { r.summarizer = fn } }
+func WithPeer(peer string) Option                   { return func(r *Runtime) { r.peer = strings.TrimSpace(peer) } }
 func WithSession(session string) Option {
-	return func(r *Runtime) {
-		r.session = strings.TrimSpace(session)
-	}
+	return func(r *Runtime) { r.session = strings.TrimSpace(session) }
 }
-
-// WithOnWrite sets an optional callback invoked after durable writes.
-func WithOnWrite(fn func()) Option {
-	return func(r *Runtime) {
-		r.onWrite = fn
-	}
-}
+func WithOnWrite(fn func()) Option { return func(r *Runtime) { r.onWrite = fn } }
 
 // Runtime owns one session's frozen OptChat memory view, cross-session delta
 // tracking, turn recording, background compaction, and the unified memory tool.
@@ -164,11 +93,7 @@ func New(store memorysdk.Store, opts ...Option) (*Runtime, error) {
 	if store == nil {
 		return nil, fmt.Errorf("memory: store is required")
 	}
-	rt := &Runtime{
-		store:       store,
-		viewBytes:   memorysdk.DefaultViewBytes,
-		seenProfile: make(map[string]string),
-	}
+	rt := &Runtime{store: store, viewBytes: memorysdk.DefaultViewBytes, seenProfile: make(map[string]string)}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(rt)
@@ -178,24 +103,19 @@ func New(store memorysdk.Store, opts ...Option) (*Runtime, error) {
 	return rt, nil
 }
 
-// SetSession updates the session identifier attached to newly recorded entries.
 func (rt *Runtime) SetSession(sessionID string) {
 	rt.metaMu.Lock()
 	rt.session = strings.TrimSpace(sessionID)
 	rt.metaMu.Unlock()
 }
 
-// SetSummarizer replaces the compactor's LLM summarizer. If the compactor was
-// already started, it is restarted cleanly with the new summarizer.
 func (rt *Runtime) SetSummarizer(fn memorysdk.Summarizer) {
 	rt.compMu.Lock()
-	old := rt.compactor
-	ctx := rt.compCtx
+	old, ctx := rt.compactor, rt.compCtx
 	rt.summarizer = fn
 	rt.compactor = memorysdk.NewCompactor(rt.store, fn, rt.onWrite)
 	next := rt.compactor
 	rt.compMu.Unlock()
-
 	if old != nil {
 		old.Stop()
 	}
@@ -204,7 +124,6 @@ func (rt *Runtime) SetSummarizer(fn memorysdk.Summarizer) {
 	}
 }
 
-// StartCompactor starts the non-blocking background compaction worker.
 func (rt *Runtime) StartCompactor(ctx context.Context) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -218,7 +137,6 @@ func (rt *Runtime) StartCompactor(ctx context.Context) {
 	}
 }
 
-// CompactNow runs a synchronous compaction pass and returns the number of nodes written.
 func (rt *Runtime) CompactNow(ctx context.Context) (int, error) {
 	rt.compMu.Lock()
 	c := rt.compactor
@@ -229,34 +147,26 @@ func (rt *Runtime) CompactNow(ctx context.Context) (int, error) {
 	return c.CompactOnce(ctx, 32)
 }
 
-// Load builds and freezes USER PROFILE + <memory_view> for the session so that
-// SystemPrompt stays 100% prompt-cache stable across turns.
 func (rt *Runtime) Load(ctx context.Context) error {
 	rt.storeMu.Lock()
 	profile, err := rt.store.GetProfile(ctx)
-	if err != nil {
-		rt.storeMu.Unlock()
-		return err
+	var view *memorysdk.View
+	if err == nil {
+		view, err = memorysdk.BuildView(ctx, rt.store, nil, rt.viewBytes)
 	}
-	view, err := memorysdk.BuildView(ctx, rt.store, nil, rt.viewBytes)
 	rt.storeMu.Unlock()
 	if err != nil {
 		return err
 	}
-
 	frozen := renderFrozenSection(profile, view)
 	seenProf := profileSnapshot(profile)
 
 	rt.stateMu.Lock()
-	rt.frozenPrompt = frozen
-	rt.view = view
-	rt.seenEntries = view.EntryCount
-	rt.seenProfile = seenProf
+	rt.frozenPrompt, rt.view, rt.seenEntries, rt.seenProfile = frozen, view, view.EntryCount, seenProf
 	rt.stateMu.Unlock()
 	return nil
 }
 
-// SystemPrompt appends the frozen USER PROFILE and <memory_view> to base.
 func (rt *Runtime) SystemPrompt(base string) string {
 	rt.stateMu.RLock()
 	frozen := rt.frozenPrompt
@@ -270,8 +180,6 @@ func (rt *Runtime) SystemPrompt(base string) string {
 	return base + "\n\n" + frozen
 }
 
-// Changes returns a compact delta of entries or profile edits made by other
-// sessions since this runtime last observed the store, and advances seen state.
 func (rt *Runtime) Changes(ctx context.Context) (string, error) {
 	rt.stateMu.RLock()
 	lastEntries := rt.seenEntries
@@ -283,8 +191,7 @@ func (rt *Runtime) Changes(ctx context.Context) (string, error) {
 	}
 	var newEntries []memorysdk.Entry
 	if count > lastEntries {
-		newEntries, err = rt.store.ListEntries(ctx, lastEntries, -1)
-		if err != nil {
+		if newEntries, err = rt.store.ListEntries(ctx, lastEntries, -1); err != nil {
 			return "", err
 		}
 	}
@@ -295,13 +202,12 @@ func (rt *Runtime) Changes(ctx context.Context) (string, error) {
 	currentProf := profileSnapshot(profile)
 
 	rt.stateMu.Lock()
-	var lines []string
+	var lines, profLines []string
 	for _, e := range newEntries {
 		if e.ID >= rt.seenEntries {
 			lines = append(lines, fmt.Sprintf("+ %d+1: %s", e.ID, truncateUTF8(memorysdk.FormatEntryLine(e), 240)))
 		}
 	}
-	var profLines []string
 	for id, content := range currentProf {
 		if rt.seenProfile[id] != content {
 			profLines = append(profLines, "+ USER PROFILE: "+content)
@@ -314,10 +220,7 @@ func (rt *Runtime) Changes(ctx context.Context) (string, error) {
 	}
 	slices.Sort(profLines)
 	lines = append(lines, profLines...)
-
-	if count > rt.seenEntries {
-		rt.seenEntries = count
-	}
+	rt.seenEntries = max(rt.seenEntries, count)
 	rt.seenProfile = currentProf
 	rt.stateMu.Unlock()
 
@@ -327,16 +230,12 @@ func (rt *Runtime) Changes(ctx context.Context) (string, error) {
 	return changesHeader + "\n" + strings.Join(lines, "\n"), nil
 }
 
-// RecordTurn extracts user prompts, at most one compact work summary (<= 480 B),
-// and the final assistant talk reply from messages, appends them to the store,
-// advances seen state, fires onWrite, and triggers background compaction.
 func (rt *Runtime) RecordTurn(ctx context.Context, messages []ai.Message) error {
 	if len(messages) == 0 {
 		return nil
 	}
 	rt.metaMu.RLock()
-	peer := rt.peer
-	session := rt.session
+	peer, session := rt.peer, rt.session
 	rt.metaMu.RUnlock()
 
 	toAppend := extractTurnEntries(messages, peer, session)
@@ -358,12 +257,9 @@ func (rt *Runtime) RecordTurn(ctx context.Context, messages []ai.Message) error 
 
 	if lastID >= 0 {
 		rt.stateMu.Lock()
-		if lastID+1 > rt.seenEntries {
-			rt.seenEntries = lastID + 1
-		}
+		rt.seenEntries = max(rt.seenEntries, lastID+1)
 		rt.stateMu.Unlock()
 	}
-
 	if rt.onWrite != nil {
 		rt.onWrite()
 	}
@@ -376,14 +272,11 @@ func (rt *Runtime) RecordTurn(ctx context.Context, messages []ai.Message) error 
 	return nil
 }
 
-// RecordTurnAsync records a turn on a tracked background goroutine without
-// blocking the caller. Call Close() or Wait() to drain cleanly.
 func (rt *Runtime) RecordTurnAsync(messages []ai.Message) {
 	if len(messages) == 0 {
 		return
 	}
-	cp := make([]ai.Message, len(messages))
-	copy(cp, messages)
+	cp := slices.Clone(messages)
 
 	rt.asyncMu.Lock()
 	if rt.closed {
@@ -401,20 +294,13 @@ func (rt *Runtime) RecordTurnAsync(messages []ai.Message) {
 	}()
 }
 
-// Wait blocks until all in-flight RecordTurnAsync goroutines complete.
-func (rt *Runtime) Wait() {
-	rt.wg.Wait()
-}
+func (rt *Runtime) Wait() { rt.wg.Wait() }
 
-// Close stops accepting new async turn recordings, drains in-flight recordings,
-// and stops the background compactor. Safe to call multiple times.
 func (rt *Runtime) Close() {
 	rt.asyncMu.Lock()
 	rt.closed = true
 	rt.asyncMu.Unlock()
-
 	rt.wg.Wait()
-
 	rt.compMu.Lock()
 	c := rt.compactor
 	rt.compMu.Unlock()
@@ -423,7 +309,6 @@ func (rt *Runtime) Close() {
 	}
 }
 
-// Status returns a snapshot of store and view metrics.
 func (rt *Runtime) Status(ctx context.Context) (Status, error) {
 	entries, err := rt.store.EntryCount(ctx)
 	if err != nil {
@@ -442,23 +327,15 @@ func (rt *Runtime) Status(ctx context.Context) (Status, error) {
 		return Status{}, err
 	}
 	rt.metaMu.RLock()
-	peer := rt.peer
-	session := rt.session
+	peer, session := rt.peer, rt.session
 	rt.metaMu.RUnlock()
-
 	return Status{
-		Entries:      entries,
-		Nodes:        len(nodes),
-		ProfileItems: len(profile),
-		ViewBytes:    view.Bytes,
-		HighBytes:    view.HighBytes,
-		LowBytes:     view.LowBytes,
-		Peer:         peer,
-		Session:      session,
+		Entries: entries, Nodes: len(nodes), ProfileItems: len(profile),
+		ViewBytes: view.Bytes, HighBytes: view.HighBytes, LowBytes: view.LowBytes,
+		Peer: peer, Session: session,
 	}, nil
 }
 
-// ViewText renders the current USER PROFILE + <memory_view> directly from the store.
 func (rt *Runtime) ViewText(ctx context.Context) (string, error) {
 	profile, err := rt.store.GetProfile(ctx)
 	if err != nil {
@@ -471,7 +348,6 @@ func (rt *Runtime) ViewText(ctx context.Context) (string, error) {
 	return renderFrozenSection(profile, view), nil
 }
 
-// Tools returns the single unified `memory` tool bound to this Runtime.
 func (rt *Runtime) Tools() []engine.AgentTool {
 	return []engine.AgentTool{
 		engine.AgentToolFunc{
@@ -488,7 +364,7 @@ func (rt *Runtime) Tools() []engine.AgentTool {
 }
 
 func (rt *Runtime) runMemoryTool(ctx context.Context, _ string, raw any, _ engine.AgentToolUpdateCallback) (engine.AgentToolResult, error) {
-	var input struct {
+	var in struct {
 		Action  string `json:"action"`
 		Query   string `json:"query"`
 		Limit   int    `json:"limit"`
@@ -500,16 +376,16 @@ func (rt *Runtime) runMemoryTool(ctx context.Context, _ string, raw any, _ engin
 		Content string `json:"content"`
 		OldText string `json:"old_text"`
 	}
-	if err := decode(raw, &input); err != nil {
+	if err := decode(raw, &in); err != nil {
 		return engine.AgentToolResult{}, err
 	}
-	switch strings.ToLower(strings.TrimSpace(input.Action)) {
+	switch strings.ToLower(strings.TrimSpace(in.Action)) {
 	case "search":
-		q := strings.TrimSpace(input.Query)
+		q := strings.TrimSpace(in.Query)
 		if q == "" {
 			return engine.AgentToolResult{}, fmt.Errorf("memory search: query is required")
 		}
-		hits, err := memorysdk.Search(ctx, rt.store, q, input.Limit)
+		hits, err := memorysdk.Search(ctx, rt.store, q, in.Limit)
 		if err != nil {
 			return engine.AgentToolResult{}, err
 		}
@@ -525,39 +401,23 @@ func (rt *Runtime) runMemoryTool(ctx context.Context, _ string, raw any, _ engin
 			lines[i] = fmt.Sprintf("%s %s%s", h.Ref, ts, h.Snippet)
 		}
 		return textResult(strings.Join(lines, "\n")), nil
-
 	case "zoom":
-		n := input.N
-		if n <= 0 {
-			n = 1
-		}
-		depth := input.Depth
-		if depth <= 0 {
-			depth = 1
-		}
-		offset := input.Offset
-		if offset < 0 {
-			offset = 0
-		}
-		out, err := memorysdk.Zoom(ctx, rt.store, input.ID, n, depth, offset)
+		out, err := memorysdk.Zoom(ctx, rt.store, in.ID, max(in.N, 1), max(in.Depth, 1), max(in.Offset, 0))
 		if err != nil {
 			return engine.AgentToolResult{}, err
 		}
 		return textResult(out), nil
-
 	case "profile":
-		return rt.runProfileAction(ctx, input.Op, input.Content, input.OldText, input.Query)
-
+		return rt.runProfileAction(ctx, in.Op, in.Content, in.OldText, in.Query)
 	default:
-		return engine.AgentToolResult{}, fmt.Errorf("memory: unsupported action %q (expected search, zoom, or profile)", input.Action)
+		return engine.AgentToolResult{}, fmt.Errorf("memory: unsupported action %q (expected search, zoom, or profile)", in.Action)
 	}
 }
 
 func (rt *Runtime) runProfileAction(ctx context.Context, op, content, oldText, query string) (engine.AgentToolResult, error) {
 	op = strings.ToLower(strings.TrimSpace(op))
 	content = strings.TrimSpace(content)
-	oldText = strings.TrimSpace(oldText)
-	if oldText == "" {
+	if oldText = strings.TrimSpace(oldText); oldText == "" {
 		oldText = strings.TrimSpace(query)
 	}
 
@@ -574,25 +434,16 @@ func (rt *Runtime) runProfileAction(ctx context.Context, op, content, oldText, q
 	var msg string
 
 	switch op {
-	case "add":
-		added, entry, err := memorysdk.ProfileAdd(entries, content, now)
-		if err != nil {
-			return engine.AgentToolResult{}, err
-		}
-		next = added
-		msg = fmt.Sprintf("Profile entry saved (%s).", entry.ID)
-
-	case "set":
-		if content == "" {
+	case "add", "set":
+		if op == "set" && content == "" {
 			return engine.AgentToolResult{}, fmt.Errorf("memory profile set: content is required")
 		}
-		if oldText == "" {
+		if op == "add" || oldText == "" {
 			added, entry, err := memorysdk.ProfileAdd(entries, content, now)
 			if err != nil {
 				return engine.AgentToolResult{}, err
 			}
-			next = added
-			msg = fmt.Sprintf("Profile entry saved (%s).", entry.ID)
+			next, msg = added, fmt.Sprintf("Profile entry saved (%s).", entry.ID)
 		} else {
 			targetID, err := findProfileTargetID(entries, oldText)
 			if err != nil {
@@ -602,10 +453,8 @@ func (rt *Runtime) runProfileAction(ctx context.Context, op, content, oldText, q
 			if err != nil {
 				return engine.AgentToolResult{}, err
 			}
-			next = updated
-			msg = fmt.Sprintf("Profile entry updated (%s).", entry.ID)
+			next, msg = updated, fmt.Sprintf("Profile entry updated (%s).", entry.ID)
 		}
-
 	case "remove":
 		if oldText == "" {
 			return engine.AgentToolResult{}, fmt.Errorf("memory profile remove: old_text is required")
@@ -618,9 +467,7 @@ func (rt *Runtime) runProfileAction(ctx context.Context, op, content, oldText, q
 		if !ok {
 			return engine.AgentToolResult{}, fmt.Errorf("memory profile remove: entry %q not found", targetID)
 		}
-		next = removed
-		msg = fmt.Sprintf("Profile entry removed (%s).", targetID)
-
+		next, msg = removed, fmt.Sprintf("Profile entry removed (%s).", targetID)
 	default:
 		return engine.AgentToolResult{}, fmt.Errorf("memory profile: unsupported op %q (expected add, set, or remove)", op)
 	}
@@ -628,11 +475,9 @@ func (rt *Runtime) runProfileAction(ctx context.Context, op, content, oldText, q
 	if err := rt.store.SaveProfile(ctx, next); err != nil {
 		return engine.AgentToolResult{}, err
 	}
-
 	rt.stateMu.Lock()
 	rt.seenProfile = profileSnapshot(next)
 	rt.stateMu.Unlock()
-
 	if rt.onWrite != nil {
 		rt.onWrite()
 	}
@@ -640,31 +485,27 @@ func (rt *Runtime) runProfileAction(ctx context.Context, op, content, oldText, q
 }
 
 func findProfileTargetID(entries []memorysdk.ProfileEntry, selector string) (string, error) {
-	selector = strings.TrimSpace(selector)
-	if selector == "" {
+	if selector = strings.TrimSpace(selector); selector == "" {
 		return "", fmt.Errorf("selector is required")
 	}
-	// Exact ID match first.
+	lower := strings.ToLower(selector)
+	var matches []string
 	for _, e := range entries {
 		if e.ID == selector {
 			return e.ID, nil
 		}
-	}
-	// Unique case-insensitive substring match.
-	lower := strings.ToLower(selector)
-	var matches []string
-	for _, e := range entries {
 		if strings.Contains(strings.ToLower(e.Content), lower) {
 			matches = append(matches, e.ID)
 		}
 	}
-	if len(matches) == 0 {
+	switch len(matches) {
+	case 0:
 		return "", fmt.Errorf("no profile entry matches %q", selector)
-	}
-	if len(matches) > 1 {
+	case 1:
+		return matches[0], nil
+	default:
 		return "", fmt.Errorf("multiple profile entries match %q; use a more specific substring", selector)
 	}
-	return matches[0], nil
 }
 
 // Attach loads a frozen snapshot and attaches the unified memory tool to a plain Agent.
@@ -704,11 +545,11 @@ func renderFrozenSection(profile []memorysdk.ProfileEntry, view *memorysdk.View)
 		sections = append(sections, fmt.Sprintf("USER PROFILE [%d/%d chars]\n%s",
 			utf8.RuneCountInString(profText), memorysdk.ProfileMaxChars, profText))
 	}
+	body := memoryHintLine
 	if view != nil && len(view.Lines) > 0 {
-		sections = append(sections, "<memory_view>\n"+view.Render()+"\n</memory_view>")
-	} else {
-		sections = append(sections, "<memory_view>\n"+memoryHintLine+"\n</memory_view>")
+		body = view.Render()
 	}
+	sections = append(sections, "<memory_view>\n"+body+"\n</memory_view>")
 	return strings.Join(sections, "\n\n")
 }
 
@@ -722,22 +563,17 @@ func profileSnapshot(entries []memorysdk.ProfileEntry) map[string]string {
 	return out
 }
 
-// extractTurnEntries extracts user prompt(s), at most 1 compact work summary
-// (<= maxWorkSummaryBytes), and the final assistant talk reply from a turn.
 func extractTurnEntries(messages []ai.Message, peer, session string) []memorysdk.Entry {
 	now := time.Now().UTC()
-	var userTexts []string
-	var workParts []string
-	var lastTalk string
-
-	// Map toolCallID -> error flag from tool results.
 	toolErrors := make(map[string]bool)
 	for _, raw := range messages {
-		if tr, ok := asToolResultMessage(raw); ok && tr.IsError {
+		if tr, ok := raw.(*ai.ToolResultMessage); ok && tr != nil && tr.IsError {
 			toolErrors[tr.ToolCallID] = true
 		}
 	}
 
+	var userTexts, workParts []string
+	var lastTalk string
 	for _, raw := range messages {
 		switch msg := raw.(type) {
 		case *ai.UserMessage:
@@ -757,48 +593,20 @@ func extractTurnEntries(messages []ai.Message, peer, session string) []memorysdk
 		}
 	}
 
+	mk := func(kind memorysdk.EntryKind, text string) memorysdk.Entry {
+		return memorysdk.Entry{Kind: kind, Text: text, Peer: peer, Session: session, TS: now}
+	}
 	var entries []memorysdk.Entry
 	for _, u := range userTexts {
-		entries = append(entries, memorysdk.Entry{
-			Kind:    memorysdk.KindUser,
-			Text:    u,
-			Peer:    peer,
-			Session: session,
-			TS:      now,
-		})
+		entries = append(entries, mk(memorysdk.KindUser, u))
 	}
-
-	if len(workParts) > 0 {
-		workText := formatCompactWork(workParts, peer, session)
-		if workText != "" {
-			entries = append(entries, memorysdk.Entry{
-				Kind:    memorysdk.KindWork,
-				Text:    workText,
-				Peer:    peer,
-				Session: session,
-				TS:      now,
-			})
-		}
+	if work := formatCompactWork(workParts, peer, session); work != "" {
+		entries = append(entries, mk(memorysdk.KindWork, work))
 	}
-
 	if lastTalk != "" {
-		entries = append(entries, memorysdk.Entry{
-			Kind:    memorysdk.KindTalk,
-			Text:    lastTalk,
-			Peer:    peer,
-			Session: session,
-			TS:      now,
-		})
+		entries = append(entries, mk(memorysdk.KindTalk, lastTalk))
 	}
-
 	return entries
-}
-
-func asToolResultMessage(raw ai.Message) (ai.ToolResultMessage, bool) {
-	if m, ok := raw.(*ai.ToolResultMessage); ok && m != nil {
-		return *m, true
-	}
-	return ai.ToolResultMessage{}, false
 }
 
 func extractUserText(content ai.UserContent) string {
@@ -817,8 +625,7 @@ func extractUserText(content ai.UserContent) string {
 }
 
 func extractAssistantParts(content ai.AssistantContent, toolErrors map[string]bool) (string, []string) {
-	var textParts []string
-	var workParts []string
+	var textParts, workParts []string
 	for _, block := range content {
 		switch b := block.(type) {
 		case *ai.TextContent:
@@ -841,36 +648,21 @@ func summarizeToolCall(tc ai.ToolCall, isErr bool) string {
 	if name == "" {
 		name = "tool"
 	}
-	target := extractToolTarget(tc.Arguments)
-	var b strings.Builder
-	b.WriteString(name)
-	if target != "" {
-		b.WriteByte('(')
-		b.WriteString(target)
-		b.WriteByte(')')
+	if target := extractToolTarget(tc.Arguments); target != "" {
+		name += "(" + target + ")"
 	}
 	if isErr {
-		b.WriteString("[ERR]")
+		name += "[ERR]"
 	}
-	return b.String()
+	return name
 }
 
 func extractToolTarget(args map[string]any) string {
-	if len(args) == 0 {
-		return ""
-	}
-	for _, key := range []string{"path", "file_path", "file", "target", "url", "pattern", "query", "action"} {
+	for _, key := range []string{"path", "file_path", "file", "target", "url", "pattern", "query", "action", "command"} {
 		if v, ok := args[key].(string); ok {
-			v = strings.Join(strings.Fields(v), " ")
-			if v != "" {
+			if v = strings.Join(strings.Fields(v), " "); v != "" {
 				return truncateUTF8(v, maxCommandPreview)
 			}
-		}
-	}
-	if cmd, ok := args["command"].(string); ok {
-		cmd = strings.Join(strings.Fields(cmd), " ")
-		if cmd != "" {
-			return truncateUTF8(cmd, maxCommandPreview)
 		}
 	}
 	return ""
@@ -886,8 +678,7 @@ func formatCompactWork(parts []string, peer, session string) string {
 	}
 	budget := maxWorkSummaryBytes - len(suffix)
 	if budget < 32 {
-		budget = maxWorkSummaryBytes
-		suffix = ""
+		budget, suffix = maxWorkSummaryBytes, ""
 	}
 	body := strings.Join(parts, "; ")
 	if len(body) > budget {
@@ -898,10 +689,10 @@ func formatCompactWork(parts []string, peer, session string) string {
 }
 
 func truncateUTF8(s string, maxBytes int) string {
-	if maxBytes <= 0 {
-		return ""
-	}
-	if len(s) <= maxBytes {
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		if maxBytes <= 0 {
+			return ""
+		}
 		return s
 	}
 	n := maxBytes
@@ -912,11 +703,19 @@ func truncateUTF8(s string, maxBytes int) string {
 }
 
 func decode(raw, target any) error {
-	encoded, err := json.Marshal(raw)
-	if err != nil {
-		return fmt.Errorf("invalid tool arguments: %w", err)
+	var data []byte
+	switch v := raw.(type) {
+	case json.RawMessage:
+		data = v
+	case []byte:
+		data = v
+	default:
+		var err error
+		if data, err = json.Marshal(raw); err != nil {
+			return fmt.Errorf("invalid tool arguments: %w", err)
+		}
 	}
-	if err := json.Unmarshal(encoded, target); err != nil {
+	if err := json.Unmarshal(data, target); err != nil {
 		return fmt.Errorf("invalid tool arguments: %w", err)
 	}
 	return nil

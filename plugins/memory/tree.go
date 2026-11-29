@@ -1,11 +1,11 @@
 package memory
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"math/bits"
-	"sort"
-	"strconv"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -17,27 +17,9 @@ const (
 )
 
 // Part is a node reference in a rendered View partition of [0, EntryCount).
-type Part struct {
-	Level int `json:"level"`
-	Index int `json:"index"`
-}
+type Part = NodeKey
 
-// Key returns the NodeKey corresponding to p.
-func (p Part) Key() NodeKey { return NodeKey(p) }
-
-// Start returns the first entry ID covered by p.
-func (p Part) Start() int { return p.Index << p.Level }
-
-// Span returns the number of entries covered by p (2^Level).
-func (p Part) Span() int { return 1 << p.Level }
-
-// End returns the exclusive upper bound entry ID covered by p.
-func (p Part) End() int { return p.Start() + p.Span() }
-
-// Name returns the canonical "id+n" reference string for p.
-func (p Part) Name() string {
-	return strconv.Itoa(p.Start()) + "+" + strconv.Itoa(p.Span())
-}
+func normalizeInlineWhitespace(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 // FormatEntryLine renders an Entry into a single compact line with normalized whitespace.
 func FormatEntryLine(e Entry) string {
@@ -45,19 +27,10 @@ func FormatEntryLine(e Entry) string {
 	if kind == "" {
 		kind = KindNote
 	}
-	text := normalizeInlineWhitespace(e.Text)
-	if text == "" {
-		return string(kind) + ":"
+	if text := normalizeInlineWhitespace(e.Text); text != "" {
+		return string(kind) + ": " + text
 	}
-	return string(kind) + ": " + text
-}
-
-func normalizeInlineWhitespace(s string) string {
-	fields := strings.Fields(s)
-	if len(fields) == 0 {
-		return ""
-	}
-	return strings.Join(fields, " ")
+	return string(kind) + ":"
 }
 
 func truncateUTF8(s string, maxBytes int) string {
@@ -85,52 +58,61 @@ func previewLine(line string) string {
 	return strings.TrimRight(truncateUTF8(line, limit), " ") + zoomSuffix
 }
 
-// MaterializeFreeNodes creates level-0 and higher-level summary nodes whose
-// verbatim text already fits within NodeBytes (512 B), requiring 0 LLM calls.
-func MaterializeFreeNodes(ctx context.Context, store Store) (int, error) {
+func loadTreeMaps(ctx context.Context, store Store) ([]Entry, map[int]Entry, map[NodeKey]Node, int, error) {
 	entries, err := store.ListEntries(ctx, 0, -1)
-	if err != nil {
-		return 0, err
-	}
-	if len(entries) == 0 {
-		return 0, nil
+	if err != nil || len(entries) == 0 {
+		return nil, nil, nil, 0, err
 	}
 	existing, err := store.ListNodes(ctx)
 	if err != nil {
-		return 0, err
+		return nil, nil, nil, 0, err
 	}
 	nodes := make(map[NodeKey]Node, len(existing))
 	for _, n := range existing {
 		nodes[n.Key()] = n
 	}
-
-	created := 0
+	byID := make(map[int]Entry, len(entries))
 	maxID := -1
 	for _, e := range entries {
-		if e.ID > maxID {
-			maxID = e.ID
+		byID[e.ID] = e
+		maxID = max(maxID, e.ID)
+	}
+	return entries, byID, nodes, maxID + 1, nil
+}
+
+// MaterializeFreeNodes creates level-0 and higher-level summary nodes whose
+// verbatim text already fits within NodeBytes (512 B), requiring 0 LLM calls.
+func MaterializeFreeNodes(ctx context.Context, store Store) (int, error) {
+	entries, _, nodes, total, err := loadTreeMaps(ctx, store)
+	if err != nil || len(entries) == 0 {
+		return 0, err
+	}
+
+	created := 0
+	put := func(n Node) error {
+		if err := store.PutNode(ctx, n); err != nil {
+			return err
 		}
-		k := NodeKey{Level: 0, Index: e.ID}
-		if _, ok := nodes[k]; ok {
+		nodes[n.Key()] = n
+		created++
+		return nil
+	}
+
+	for _, e := range entries {
+		if _, ok := nodes[NodeKey{Level: 0, Index: e.ID}]; ok {
 			continue
 		}
-		line := FormatEntryLine(e)
-		if len(line) <= NodeBytes {
-			n := Node{Level: 0, Index: e.ID, Text: line, TS: e.TS}
-			if err := store.PutNode(ctx, n); err != nil {
+		if line := FormatEntryLine(e); len(line) <= NodeBytes {
+			if err := put(Node{Level: 0, Index: e.ID, Text: line, TS: e.TS}); err != nil {
 				return created, err
 			}
-			nodes[k] = n
-			created++
 		}
 	}
 
-	total := maxID + 1
 	for level := 1; (1 << level) <= total; level++ {
 		span := 1 << level
 		for idx := 0; (idx+1)*span <= total; idx++ {
-			k := NodeKey{Level: level, Index: idx}
-			if _, ok := nodes[k]; ok {
+			if _, ok := nodes[NodeKey{Level: level, Index: idx}]; ok {
 				continue
 			}
 			childA, okA := nodes[NodeKey{Level: level - 1, Index: 2 * idx}]
@@ -138,18 +120,14 @@ func MaterializeFreeNodes(ctx context.Context, store Store) (int, error) {
 			if !okA || !okB {
 				continue
 			}
-			combined := childA.Text + "\n" + childB.Text
-			if len(combined) <= NodeBytes {
+			if combined := childA.Text + "\n" + childB.Text; len(combined) <= NodeBytes {
 				ts := childB.TS
 				if ts.IsZero() {
 					ts = childA.TS
 				}
-				n := Node{Level: level, Index: idx, Text: combined, TS: ts}
-				if err := store.PutNode(ctx, n); err != nil {
+				if err := put(Node{Level: level, Index: idx, Text: combined, TS: ts}); err != nil {
 					return created, err
 				}
-				nodes[k] = n
-				created++
 			}
 		}
 	}
@@ -175,15 +153,9 @@ func (v *View) Render() string {
 }
 
 func isValidPartition(parts []Part, count int) bool {
-	if count == 0 {
-		return len(parts) == 0
-	}
 	pos := 0
 	for _, p := range parts {
-		if p.Level < 0 || p.Index < 0 {
-			return false
-		}
-		if p.Start() != pos {
+		if p.Level < 0 || p.Index < 0 || p.Start() != pos {
 			return false
 		}
 		pos = p.End()
@@ -203,36 +175,16 @@ func BuildView(ctx context.Context, store Store, prev *View, highBytes int) (*Vi
 		return nil, err
 	}
 	if total == 0 {
-		return &View{
-			HighBytes: high,
-			LowBytes:  low,
-		}, nil
+		return &View{HighBytes: high, LowBytes: low}, nil
 	}
 
-	existingNodes, err := store.ListNodes(ctx)
+	_, entries, nodes, _, err := loadTreeMaps(ctx, store)
 	if err != nil {
 		return nil, err
 	}
-	nodes := make(map[NodeKey]Node, len(existingNodes))
-	for _, n := range existingNodes {
-		nodes[n.Key()] = n
-	}
-
-	entriesList, err := store.ListEntries(ctx, 0, -1)
-	if err != nil {
-		return nil, err
-	}
-	entries := make(map[int]Entry, len(entriesList))
-	for _, e := range entriesList {
-		entries[e.ID] = e
-	}
-
-	var parts []Part
-	var lines []string
-	preservePrefix := prev != nil && prev.EntryCount <= total && isValidPartition(prev.Parts, prev.EntryCount) && len(prev.Lines) == len(prev.Parts)
 
 	renderPart := func(p Part) string {
-		if n, ok := nodes[p.Key()]; ok {
+		if n, ok := nodes[p]; ok {
 			return p.Name() + ": " + n.Text
 		}
 		if p.Level == 0 {
@@ -244,13 +196,12 @@ func BuildView(ctx context.Context, store Store, prev *View, highBytes int) (*Vi
 	}
 
 	partText := func(p Part) (string, time.Time, bool) {
-		if n, ok := nodes[p.Key()]; ok {
+		if n, ok := nodes[p]; ok {
 			return n.Text, n.TS, true
 		}
 		if p.Level == 0 {
 			if e, ok := entries[p.Index]; ok {
-				line := FormatEntryLine(e)
-				if len(line) <= NodeBytes {
+				if line := FormatEntryLine(e); len(line) <= NodeBytes {
 					return line, e.TS, true
 				}
 			}
@@ -258,33 +209,24 @@ func BuildView(ctx context.Context, store Store, prev *View, highBytes int) (*Vi
 		return "", time.Time{}, false
 	}
 
-	if preservePrefix {
-		parts = make([]Part, len(prev.Parts), len(prev.Parts)+(total-prev.EntryCount))
-		copy(parts, prev.Parts)
-		lines = make([]string, len(prev.Lines), len(prev.Lines)+(total-prev.EntryCount))
-		copy(lines, prev.Lines)
-		for id := prev.EntryCount; id < total; id++ {
-			p := Part{Level: 0, Index: id}
-			parts = append(parts, p)
-			lines = append(lines, renderPart(p))
-		}
-	} else {
-		parts = make([]Part, total)
-		lines = make([]string, total)
-		for id := 0; id < total; id++ {
-			p := Part{Level: 0, Index: id}
-			parts[id] = p
-			lines[id] = renderPart(p)
-		}
+	var parts []Part
+	var lines []string
+	startID := 0
+	if prev != nil && prev.EntryCount <= total && isValidPartition(prev.Parts, prev.EntryCount) && len(prev.Lines) == len(prev.Parts) {
+		parts = slices.Clone(prev.Parts)
+		lines = slices.Clone(prev.Lines)
+		startID = prev.EntryCount
+	}
+	for id := startID; id < total; id++ {
+		p := Part{Level: 0, Index: id}
+		parts = append(parts, p)
+		lines = append(lines, renderPart(p))
 	}
 
 	totalBytes := renderedBytes(lines)
-
 	if totalBytes > high {
 		for totalBytes > low {
-			bestK := -1
-			bestDue := -1.0
-			bestStart := 0
+			bestK, bestDue, bestStart := -1, -1.0, 0
 			var bestParent Node
 			bestNeedsStore := false
 
@@ -310,26 +252,16 @@ func BuildView(ctx context.Context, store Store, prev *View, highBytes int) (*Vi
 					if ts.IsZero() {
 						ts = tsA
 					}
-					parentNode = Node{
-						Level: parentKey.Level,
-						Index: parentKey.Index,
-						Text:  combined,
-						TS:    ts,
-					}
+					parentNode = Node{Level: parentKey.Level, Index: parentKey.Index, Text: combined, TS: ts}
 					needsStore = true
 				}
 
 				start := a.Start()
 				due := float64(total-start) / float64(int(1)<<(a.Level+2))
 				if bestK == -1 || due > bestDue || (due == bestDue && start < bestStart) {
-					bestK = k
-					bestDue = due
-					bestStart = start
-					bestParent = parentNode
-					bestNeedsStore = needsStore
+					bestK, bestDue, bestStart, bestParent, bestNeedsStore = k, due, start, parentNode, needsStore
 				}
 			}
-
 			if bestK == -1 {
 				break
 			}
@@ -337,16 +269,13 @@ func BuildView(ctx context.Context, store Store, prev *View, highBytes int) (*Vi
 				nodes[bestParent.Key()] = bestParent
 				_ = store.PutNode(ctx, bestParent)
 			}
-			mergedPart := Part{Level: bestParent.Level, Index: bestParent.Index}
+			mergedPart := bestParent.Key()
 			mergedLine := mergedPart.Name() + ": " + bestParent.Text
-
-			oldLen := len(lines[bestK]) + 1 + len(lines[bestK+1])
-			totalBytes = totalBytes - oldLen + len(mergedLine)
-
+			totalBytes = totalBytes - (len(lines[bestK]) + 1 + len(lines[bestK+1])) + len(mergedLine)
 			parts[bestK] = mergedPart
-			parts = append(parts[:bestK+1], parts[bestK+2:]...)
+			parts = slices.Delete(parts, bestK+1, bestK+2)
 			lines[bestK] = mergedLine
-			lines = append(lines[:bestK+1], lines[bestK+2:]...)
+			lines = slices.Delete(lines, bestK+1, bestK+2)
 		}
 	}
 
@@ -364,7 +293,7 @@ func renderedBytes(lines []string) int {
 	if len(lines) == 0 {
 		return 0
 	}
-	n := len(lines) - 1 // newlines
+	n := len(lines) - 1
 	for _, l := range lines {
 		n += len(l)
 	}
@@ -385,9 +314,7 @@ func Zoom(ctx context.Context, store Store, id, n, depth, offset int) (string, e
 		}
 		header := formatEntryHeader(e)
 		full := header + "\n" + e.Text
-		if offset < 0 {
-			offset = 0
-		}
+		offset = max(offset, 0)
 		for offset < len(full) && !utf8.RuneStart(full[offset]) {
 			offset++
 		}
@@ -400,8 +327,7 @@ func Zoom(ctx context.Context, store Store, id, n, depth, offset int) (string, e
 		}
 		page := truncateUTF8(rest, zoomPageBytes)
 		nextOffset := offset + len(page)
-		remaining := len(full) - nextOffset
-		return fmt.Sprintf("%s\n... [more: offset=%d, remaining=%d bytes]", page, nextOffset, remaining), nil
+		return fmt.Sprintf("%s\n... [more: offset=%d, remaining=%d bytes]", page, nextOffset, len(full)-nextOffset), nil
 	}
 
 	if n&(n-1) != 0 || id%n != 0 {
@@ -409,9 +335,8 @@ func Zoom(ctx context.Context, store Store, id, n, depth, offset int) (string, e
 	}
 	if depth <= 0 {
 		depth = 1
-	} else if depth > 3 {
-		depth = 3
 	}
+	depth = min(depth, 3)
 
 	var out []string
 	var expand func(cid, cn, d int) error
@@ -425,17 +350,16 @@ func Zoom(ctx context.Context, store Store, id, n, depth, offset int) (string, e
 				out = append(out, fmt.Sprintf("%d+1: %s", cid, FormatEntryLine(e)))
 				return nil
 			}
-			level := bits.TrailingZeros(uint(cn))
-			key := NodeKey{Level: level, Index: cid / cn}
+			key := NodeKey{Level: bits.TrailingZeros(uint(cn)), Index: cid / cn}
 			node, ok, err := store.GetNode(ctx, key)
 			if err != nil {
 				return err
 			}
+			text := "[uncompacted]"
 			if ok {
-				out = append(out, fmt.Sprintf("%d+%d: %s", cid, cn, node.Text))
-			} else {
-				out = append(out, fmt.Sprintf("%d+%d: [uncompacted]", cid, cn))
+				text = node.Text
 			}
+			out = append(out, fmt.Sprintf("%d+%d: %s", cid, cn, text))
 			return nil
 		}
 		half := cn / 2
@@ -452,9 +376,9 @@ func Zoom(ctx context.Context, store Store, id, n, depth, offset int) (string, e
 }
 
 func formatEntryHeader(e Entry) string {
-	ts := e.TS.UTC().Format(time.RFC3339)
-	if e.TS.IsZero() {
-		ts = "unknown"
+	ts := "unknown"
+	if !e.TS.IsZero() {
+		ts = e.TS.UTC().Format(time.RFC3339)
 	}
 	kind := e.Kind
 	if kind == "" {
@@ -472,25 +396,22 @@ func Search(ctx context.Context, store Store, query string, limit int) ([]Search
 	}
 	if limit <= 0 {
 		limit = 20
-	} else if limit > 50 {
-		limit = 50
 	}
+	limit = min(limit, 50)
 	tokens := strings.Fields(q)
 
 	type scoredHit struct {
 		hit   SearchHit
 		score int
 	}
-
 	byRef := make(map[string]scoredHit)
 
 	scoreText := func(text string) int {
 		lower := strings.ToLower(text)
-		score := 0
+		score, matched := 0, 0
 		if strings.Contains(lower, q) {
 			score += 10
 		}
-		matched := 0
 		for _, tok := range tokens {
 			if strings.Contains(lower, tok) {
 				matched++
@@ -512,23 +433,15 @@ func Search(ctx context.Context, store Store, query string, limit int) ([]Search
 	}
 	for _, e := range entries {
 		line := FormatEntryLine(e)
-		sc := scoreText(line)
-		if sc == 0 {
-			continue
-		}
-		ref := fmt.Sprintf("%d+1", e.ID)
-		byRef[ref] = scoredHit{
-			hit: SearchHit{
-				Ref:     ref,
-				ID:      e.ID,
-				Span:    1,
-				Kind:    e.Kind,
-				Snippet: previewLine(line),
-				TS:      e.TS,
-				Peer:    e.Peer,
-				Session: e.Session,
-			},
-			score: sc,
+		if sc := scoreText(line); sc > 0 {
+			ref := fmt.Sprintf("%d+1", e.ID)
+			byRef[ref] = scoredHit{
+				hit: SearchHit{
+					Ref: ref, ID: e.ID, Span: 1, Kind: e.Kind,
+					Snippet: previewLine(line), TS: e.TS, Peer: e.Peer, Session: e.Session,
+				},
+				score: sc,
+			}
 		}
 	}
 
@@ -538,24 +451,16 @@ func Search(ctx context.Context, store Store, query string, limit int) ([]Search
 	}
 	for _, n := range nodes {
 		if n.Level == 0 {
-			continue // covered by verbatim entries
-		}
-		sc := scoreText(n.Text)
-		if sc == 0 {
 			continue
 		}
-		k := n.Key()
-		ref := k.Name()
-		if prev, exists := byRef[ref]; !exists || sc > prev.score {
-			byRef[ref] = scoredHit{
-				hit: SearchHit{
-					Ref:     ref,
-					ID:      k.Start(),
-					Span:    k.Span(),
-					Snippet: n.Text,
-					TS:      n.TS,
-				},
-				score: sc,
+		if sc := scoreText(n.Text); sc > 0 {
+			k := n.Key()
+			ref := k.Name()
+			if prev, exists := byRef[ref]; !exists || sc > prev.score {
+				byRef[ref] = scoredHit{
+					hit:   SearchHit{Ref: ref, ID: k.Start(), Span: k.Span(), Snippet: n.Text, TS: n.TS},
+					score: sc,
+				}
 			}
 		}
 	}
@@ -564,16 +469,18 @@ func Search(ctx context.Context, store Store, query string, limit int) ([]Search
 	for _, sh := range byRef {
 		results = append(results, sh)
 	}
-	sort.Slice(results, func(i, j int) bool {
-		if results[i].score != results[j].score {
-			return results[i].score > results[j].score
+	slices.SortFunc(results, func(a, b scoredHit) int {
+		if c := cmp.Compare(b.score, a.score); c != 0 {
+			return c
 		}
-		if !results[i].hit.TS.Equal(results[j].hit.TS) {
-			return results[i].hit.TS.After(results[j].hit.TS)
+		if !a.hit.TS.Equal(b.hit.TS) {
+			if a.hit.TS.After(b.hit.TS) {
+				return -1
+			}
+			return 1
 		}
-		return results[i].hit.ID > results[j].hit.ID
+		return cmp.Compare(b.hit.ID, a.hit.ID)
 	})
-
 	if len(results) > limit {
 		results = results[:limit]
 	}

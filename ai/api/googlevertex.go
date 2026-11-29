@@ -1,10 +1,8 @@
 package api
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -97,15 +95,7 @@ func postGoogleVertexStream(
 	if err != nil {
 		return nil, err
 	}
-	payload, err := ai.Marshal(wire)
-	if err != nil {
-		return nil, fmt.Errorf("encode Google Vertex request: %w", err)
-	}
 	endpoint, err := googleVertexEndpoint(model.BaseURL, parameters.Model, auth)
-	if err != nil {
-		return nil, err
-	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return nil, err
 	}
@@ -127,12 +117,7 @@ func postGoogleVertexStream(
 	} else if !googleHeaderPresent(headers, "X-Goog-Api-Key") {
 		headers.Set("X-Goog-Api-Key", auth.apiKey)
 	}
-	headers, err = applyHeadersHook(ctx, model, streamOptions, headers)
-	if err != nil {
-		return nil, err
-	}
-	request.Header = headers
-	return doGoogleRequest(request)
+	return postGoogleWire(ctx, model, streamOptions, endpoint, headers, wire, "encode Google Vertex request")
 }
 
 func resolveGoogleVertexRequestAuth(options *GoogleVertexOptions) (googleVertexRequestAuth, error) {
