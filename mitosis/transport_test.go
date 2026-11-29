@@ -185,6 +185,31 @@ func TestHostCallsNeedAControllerLaunchGrant(t *testing.T) {
 	}
 }
 
+// `orb mitosis spread` and the apps' Spread run host.spread.* on this machine or a peer like its
+// other host calls: the owner's own, and a peer it lets start Orb there.
+func TestSpreadCallsReachTheHost(t *testing.T) {
+	b, peer := newMitosis(t), newMitosis(t)
+	defer func() { _ = b.Close(); _ = peer.Close() }()
+	var called []string
+	b.SetHost(func(_ context.Context, _ Principal, method string, _ json.RawMessage) (json.RawMessage, error) {
+		called = append(called, method)
+		return JSON(struct{}{}), nil
+	})
+	if err := b.AddGrant(FullGrant(peer.PeerID())); err != nil {
+		t.Fatal(err)
+	}
+	for _, caller := range []string{b.PeerID(), peer.PeerID()} {
+		for _, method := range []string{"host.spread.info", "host.spread.ssh"} {
+			if _, err := b.Handle(t.Context(), caller, method, JSON(struct{}{})); err != nil {
+				t.Fatalf("%s from %s: %v", method, caller, err)
+			}
+		}
+	}
+	if len(called) != 4 {
+		t.Fatalf("host saw %v", called)
+	}
+}
+
 // A machine's name reaches its owner and the peers it granted something, as their screens show
 // it; a stranger learns nothing.
 func TestAPeerLearnsTheNameOnlyOnceGranted(t *testing.T) {

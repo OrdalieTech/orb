@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/OrdalieTech/orb/mitosis/protocol"
 )
@@ -298,8 +299,23 @@ func (ps *Peers) paired(id string) bool {
 	}
 	return ps.Mitosis.state.Peers[id] != "" || ps.Mitosis.hasExplicitGrantLocked(id)
 }
+
+// remoteTimeout is how long a call to a peer may take. A call its peer holds by design gets that
+// wait and the way back: given up first, it reads as a dead channel, which Remote then closes.
+func remoteTimeout(method string) time.Duration {
+	switch method {
+	case "host.login.poll":
+		return 40 * time.Second // a sign-in's poll waits 20 s for news there
+	case "host.spread.ssh":
+		return 100 * time.Second // ssh runs for 90 s at most there
+	case "host.update":
+		return 6 * time.Minute // a release downloads for 5 min at most there
+	}
+	return 20 * time.Second
+}
+
 func (ps *Peers) Remote(ctx context.Context, id, method string, p any) (json.RawMessage, error) {
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, remoteTimeout(method))
 	defer cancel()
 	// The owner reaches its own machine with the same calls, served here: one client for every Orb.
 	if id == ps.Mitosis.PeerID() {
@@ -790,8 +806,15 @@ func ParseInvitation(text string) (Invitation, error) {
 	}
 	raw := []byte(text)
 	if _, code, ok := strings.Cut(text, invitationPrefix); ok {
+		// The code is the base64url after the prefix: in a message, a space, a period or a quote
+		// may follow it.
+		const base64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+		code = strings.TrimLeftFunc(code, unicode.IsSpace)
+		if end := strings.IndexFunc(code, func(r rune) bool { return !strings.ContainsRune(base64URL, r) }); end >= 0 {
+			code = code[:end]
+		}
 		var err error
-		if raw, err = base64.RawURLEncoding.Strict().DecodeString(strings.Fields(code + " ")[0]); err != nil {
+		if raw, err = base64.RawURLEncoding.Strict().DecodeString(code); err != nil {
 			return inv, fmt.Errorf("invalid invitation; copy it again from Create an invitation")
 		}
 	}

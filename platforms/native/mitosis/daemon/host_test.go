@@ -24,6 +24,7 @@ import (
 	"github.com/OrdalieTech/orb/mitosis"
 	"github.com/OrdalieTech/orb/mitosis/protocol"
 	"github.com/OrdalieTech/orb/platforms/native"
+	"github.com/OrdalieTech/orb/platforms/native/sqlite"
 )
 
 func TestHostListsAndReadsThisMachinesThreadsAndLaunchesOnlyIntoFolders(t *testing.T) {
@@ -625,6 +626,65 @@ func TestHostSessionArchiveAndLocalOnlyVisibility(t *testing.T) {
 	}
 }
 
+// A local-only thread stays off every call a peer makes, not only its listing: read, archive and
+// launch answer not_found, and a peer's default conversation is the last thread it may see.
+func TestHostKeepsLocalOnlyThreadsFromPeers(t *testing.T) {
+	root := t.TempDir()
+	agentDir := filepath.Join(root, "agent")
+	t.Setenv(config.EnvAgentDir, agentDir)
+	t.Setenv("ORB_STATE_HOME", filepath.Join(root, "state"))
+	t.Setenv("ORB_MITOSIS_HOME", filepath.Join(root, "mitosis"))
+	t.Setenv("ORB_OFFLINE", "1")
+	state, err := native.Open(t.Context(), agentDir, true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = state.Close() }()
+	b, err := mitosis.Open(&document.Memory{}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = b.Close() }()
+	cwd, _ := json.Marshal(root)
+	const shared, private = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+	for i, id := range []string{shared, private} { // the private thread is the one written in last
+		path := filepath.Join(root, id+".jsonl")
+		data := fmt.Sprintf("{\"type\":\"session\",\"version\":3,\"id\":%q,\"timestamp\":\"2026-09-2%dT10:00:00.000Z\",\"cwd\":%s}\n"+
+			"{\"type\":\"message\",\"id\":\"m1\",\"parentId\":null,\"timestamp\":\"2026-09-2%dT10:00:01.000Z\",\"message\":{\"role\":\"user\",\"content\":\"hi\",\"timestamp\":1790503201000}}\n", id, 7+i, string(cwd), 7+i)
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := state.Sessions().OpenPath(t.Context(), path); err != nil {
+			t.Fatal("import:", err)
+		}
+	}
+	if err := state.Sessions().SetSessionLocalOnly(t.Context(), private, true); err != nil {
+		t.Fatal(err)
+	}
+	s := New(t.Context(), state, "personal", "dev", b, nil, "")
+	peer := mitosis.Principal{PeerID: "orb:ed25519:remote", Subject: mitosis.Subject{Kind: "controller"}}
+	for _, call := range []struct{ method, param string }{{"host.read", "session_id"}, {"host.session.archive", "session_id"}, {"host.session.archive", "id"}, {"host.launch", "session_id"}} {
+		if _, err := s.host(t.Context(), peer, call.method, mitosis.JSON(map[string]string{call.param: private})); mitosis.Code(err) != "not_found" {
+			t.Fatalf("%s by a peer of a local-only thread: %v, want not_found", call.method, err)
+		}
+	}
+	if archived, err := state.Sessions().MatchSessions(t.Context(), sqlite.SessionFilter{IDs: []string{private}}); err != nil || len(archived) != 1 || archived[0].Archived {
+		t.Fatalf("a peer archived a local-only thread: %+v %v", archived, err)
+	}
+	if raw, err := s.host(t.Context(), b.Principal(), "host.read", mitosis.JSON(map[string]string{"session_id": private})); err != nil || !strings.Contains(string(raw), `"hi"`) {
+		t.Fatalf("the owner reading its own local-only thread: %s %v", raw, err)
+	}
+	// Held elsewhere, the peer's default conversation answers busy instead of opening the private one.
+	lock, err := state.OwnerLock(shared)
+	if err != nil || lock.Lock() != nil {
+		t.Fatal("lock:", err)
+	}
+	defer func() { _ = lock.Close() }()
+	if _, err := s.host(t.Context(), peer, "host.launch", mitosis.JSON(struct{}{})); mitosis.Code(err) != "busy" {
+		t.Fatalf("a peer's default conversation: %v, want the shared thread (busy)", err)
+	}
+}
+
 func TestHostMCPManagement(t *testing.T) {
 	root := t.TempDir()
 	agentDir := filepath.Join(root, "agent")
@@ -744,5 +804,45 @@ func TestHostMCPManagement(t *testing.T) {
 	raw, err = s.host(t.Context(), p, "host.mcp.list", mitosis.JSON(struct{}{}))
 	if err != nil || json.Unmarshal(raw, &listRes) != nil || len(listRes.Servers) != 2 {
 		t.Fatalf("list after remove: %s (%v)", raw, err)
+	}
+}
+
+// A password in a server's URL stays on its machine, as its header values do: a peer listing the
+// servers reads it as xxxxx, in url and target alike.
+func TestHostMCPListHidesAPasswordInTheURL(t *testing.T) {
+	root := t.TempDir()
+	agentDir := filepath.Join(root, "agent")
+	t.Setenv(config.EnvAgentDir, agentDir)
+	t.Setenv("ORB_STATE_HOME", filepath.Join(root, "state"))
+	t.Setenv("ORB_MITOSIS_HOME", filepath.Join(root, "mitosis"))
+	t.Setenv("ORB_OFFLINE", "1")
+	state, err := native.Open(t.Context(), agentDir, true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = state.Close() }()
+	b, err := mitosis.Open(&document.Memory{}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = b.Close() }()
+	if err := os.MkdirAll(agentDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(agentDir, "mcp.json"), []byte(`{"mcpServers":{"basic":{"url":"https://user:s3cret@mcp.example.com/mcp"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := New(t.Context(), state, "personal", "dev", b, nil, "")
+	p := mitosis.Principal{PeerID: "orb:ed25519:x", Subject: mitosis.Subject{Kind: "controller"}}
+	raw, err := s.host(t.Context(), p, "host.mcp.list", mitosis.JSON(struct{}{}))
+	var list struct {
+		Servers []mcpServerInfo `json:"servers"`
+	}
+	if err != nil || json.Unmarshal(raw, &list) != nil || len(list.Servers) != 1 {
+		t.Fatalf("list: %s %v", raw, err)
+	}
+	const want = "https://user:xxxxx@mcp.example.com/mcp"
+	if got := list.Servers[0]; strings.Contains(string(raw), "s3cret") || got.URL != want || got.Target != want {
+		t.Fatalf("listed %s", raw)
 	}
 }

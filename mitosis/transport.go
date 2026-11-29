@@ -359,7 +359,8 @@ func (b *Mitosis) Handle(ctx context.Context, peer, method string, params json.R
 		return JSON(r), err
 	case "host.sessions", "host.session.archive", "host.read", "host.launch", "host.dirs", "host.update", "host.providers", "host.accounts", "host.accounts.use", "host.models", "host.models.use", "host.plugins", "host.plugins.set", "host.logout", "host.login.start", "host.login.poll", "host.login.answer", "host.login.cancel", "host.attach",
 		"host.mcp.list", "host.mcp.add", "host.mcp.remove", "host.mcp.toggle", "host.mcp.logout",
-		"host.terminal.open", "host.terminal.read", "host.terminal.write", "host.terminal.resize", "host.terminal.close", "host.fetch", "host.fetch.write", "host.fetch.read", "host.fetch.close":
+		"host.terminal.open", "host.terminal.read", "host.terminal.write", "host.terminal.resize", "host.terminal.close", "host.fetch", "host.fetch.write", "host.fetch.read", "host.fetch.close",
+		"host.spread.info", "host.spread.ssh":
 		b.mu.Lock()
 		allowed, host := b.hostAllowed(principal), b.host
 		b.mu.Unlock()

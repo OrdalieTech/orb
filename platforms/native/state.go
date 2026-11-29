@@ -37,6 +37,9 @@ import (
 
 var ErrLegacyMigration = errors.New("legacy Orb data needs migration; close other Orb processes, then run orb storage migrate")
 
+// migrationWait is how long an Orb waits for another one's migration of the same database.
+const migrationWait = 2 * time.Minute
+
 // RunningError names another Orb still writing the data a migration moves.
 type RunningError struct{ PID int }
 
@@ -125,7 +128,17 @@ func Open(ctx context.Context, agentDir string, migrate bool, credentials host.D
 	}
 	done, err := sqlite.MigrationStatus(ctx, path, "native")
 	if err != nil {
-		return nil, err
+		// Read while another Orb creates the database, its schema can look half made: look again
+		// once that Orb's migration is over.
+		lock, lockErr := lockMigration(ctx, path)
+		if lockErr != nil {
+			return nil, lockErr
+		}
+		done, err = sqlite.MigrationStatus(ctx, path, "native")
+		_ = lock.Close()
+		if err != nil {
+			return nil, err
+		}
 	}
 	state := &State{AgentDir: agentDir, credentials: credentials}
 	if done {
@@ -145,15 +158,21 @@ func Open(ctx context.Context, agentDir string, migrate bool, credentials host.D
 	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, err
 	}
-	lock := flock.New(path + ".migration.lock")
-	locked, err := lock.TryLock()
+	// Orbs starting together on a new machine (an app's core and its Mitosis, say) all find the
+	// database unmigrated: each waits for the one migrating, then opens what it made.
+	lock, err := lockMigration(ctx, path)
 	if err != nil {
 		return nil, err
 	}
-	if !locked {
-		return nil, errors.New("native storage migration is already running")
-	}
 	defer func() { _ = lock.Close() }()
+	if done, err = sqlite.MigrationStatus(ctx, path, "native"); err != nil {
+		return nil, err
+	} else if done {
+		// Another Orb migrated it meanwhile: open it as migrated, without holding the lock that
+		// opening would otherwise wait on.
+		_ = lock.Close()
+		return Open(ctx, agentDir, migrate, credentials, sessionDirs...)
+	}
 	state.DB, err = sqlite.Open(ctx, path)
 	if err != nil {
 		return nil, err
@@ -167,6 +186,20 @@ func Open(ctx context.Context, agentDir string, migrate bool, credentials host.D
 		return nil, err
 	}
 	return state, nil
+}
+
+// lockMigration takes the migration lock of the database at path, waiting for an Orb migrating it.
+func lockMigration(ctx context.Context, path string) (*flock.Flock, error) {
+	lock := flock.New(path + ".migration.lock")
+	wait, cancel := context.WithTimeout(ctx, migrationWait)
+	defer cancel()
+	if locked, err := lock.TryLockContext(wait, 20*time.Millisecond); !locked {
+		if err == nil || ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+			return nil, errors.New("native storage migration is already running")
+		}
+		return nil, err
+	}
+	return lock, nil
 }
 
 // Document implements host.Store: kernel paths under the agent dir and the

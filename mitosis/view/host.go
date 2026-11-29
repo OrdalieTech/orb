@@ -116,7 +116,11 @@ const attachPiece = 512 << 10
 
 // slow returns the work of an intent that waits on a machine, nil for one that does not.
 func (a *App) slow(in intent) func() (any, error) {
-	ctx, cancel := context.WithTimeout(a.ctx, time.Minute)
+	limit := time.Minute
+	if in.Do == "update" {
+		limit = 7 * time.Minute // the machine downloads its release for up to 5 min, then restarts
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, limit)
 	call := func(f func() (any, error)) func() (any, error) {
 		return func() (any, error) { defer cancel(); return f() }
 	}
@@ -154,6 +158,18 @@ func (a *App) slow(in intent) func() (any, error) {
 				if p, s, ok := strings.Cut(strings.TrimPrefix(in.Key, "t:"), "|"); ok {
 					peer, sessionID = p, s
 				}
+			}
+			// A running thread not stored yet is keyed by its session, on the machine that runs it.
+			if s, ok := strings.CutPrefix(in.Key, "i:"); ok && s != "" {
+				sessionID = s
+				a.mu.Lock()
+				for _, m := range a.machines {
+					if slices.ContainsFunc(m.instances, func(i instance) bool { return i.session == s }) {
+						peer = m.id
+						break
+					}
+				}
+				a.mu.Unlock()
 			}
 			if sessionID == "" {
 				return nil, errors.New("missing session id")
@@ -441,11 +457,10 @@ func (a *App) slow(in intent) func() (any, error) {
 		return func() (any, error) { cancel(); return nil, a.join(in.Text) }
 	case "invitation":
 		// What a pasted or scanned code is: an invitation from which device, until when.
-		return func() (any, error) {
-			cancel()
-			inv, err := mitosis.ParseInvitation(in.Text)
+		return call(func() (any, error) {
+			inv, err := a.readInvitation(ctx, in.Text)
 			return map[string]any{"peer": inv.PeerID, "expires": inv.Expires}, err
-		}
+		})
 	case "approve", "deny":
 		return call(func() (any, error) {
 			a.mu.Lock()
@@ -742,22 +757,62 @@ func accounts(rows []json.RawMessage) []Account {
 	return out
 }
 
+// readInvitation reads a pasted or scanned code: a full invitation, or a short code its host
+// fetches the invitation of. A short code offers its invitation once, so the join after a preview
+// reads it from here.
+func (a *App) readInvitation(ctx context.Context, text string) (mitosis.Invitation, error) {
+	text = strings.TrimSpace(text)
+	a.mu.Lock()
+	fetched := a.fetched
+	a.mu.Unlock()
+	switch {
+	case text != "" && text == fetched[0]:
+		text = fetched[1]
+	case a.o.FetchCode != nil:
+		full, short, err := a.o.FetchCode(ctx, text)
+		if short && err != nil {
+			return mitosis.Invitation{}, err
+		}
+		if short {
+			a.mu.Lock()
+			a.fetched = [2]string{text, full}
+			a.mu.Unlock()
+			text = full
+		}
+	}
+	return mitosis.ParseInvitation(text)
+}
+
 // join claims an invitation, waits until the inviter approves this machine's fingerprint, then
 // gives the inviter its conversations back: pairing is mutual, and nothing is trusted before the yes.
 func (a *App) join(code string) error {
-	inv, err := mitosis.ParseInvitation(code)
+	// Taken before a short code's fetch (up to a minute), so a join.cancel meanwhile stops it.
+	a.mu.Lock()
+	a.joins++
+	join := a.joins
+	a.mu.Unlock()
+	fetch, stop := context.WithTimeout(a.ctx, time.Minute)
+	inv, err := a.readInvitation(fetch, code)
+	stop()
 	if err != nil {
 		return err
 	}
-	set := func(state string) {
+	// The state is this join's until join.cancel or another join: from then on it touches nothing.
+	set := func(state string) bool {
 		a.mu.Lock()
+		defer a.mu.Unlock()
+		if a.joins != join {
+			return false
+		}
 		a.joining = state
 		a.flush()
-		a.mu.Unlock()
+		return true
 	}
 	ctx, cancel := context.WithDeadline(a.ctx, time.Unix(inv.Expires, 0))
 	defer cancel()
-	set("claiming")
+	if !set("claiming") {
+		return errors.New("cancelled") // while it read the code
+	}
 	if err := a.o.Call(ctx, "join", inv, nil); err != nil {
 		set("")
 		if mitosis.Code(err) == "identity_conflict" {
@@ -765,17 +820,19 @@ func (a *App) join(code string) error {
 		}
 		return err
 	}
-	set("waiting")
-	for {
+	current := func() bool {
 		a.mu.Lock()
-		waiting := a.joining == "waiting"
-		a.mu.Unlock()
-		if !waiting {
-			return errors.New("cancelled")
-		}
+		defer a.mu.Unlock()
+		return a.joins == join
+	}
+	if !set("waiting") {
+		return errors.New("cancelled") // while it claimed
+	}
+	for current() {
 		var i mitosis.Invitation
 		err := a.remote(ctx, inv.PeerID, "pair.status", map[string]string{"invitation_id": inv.ID}, &i)
 		switch {
+		case !current(): // cancelled while it asked
 		case mitosis.Code(err) == "not_found":
 			set("")
 			return errors.New("the computer declined, or the code expired")
@@ -794,14 +851,16 @@ func (a *App) join(code string) error {
 			set("paired")
 			a.wakeMachines()
 			return nil
-		}
-		select {
-		case <-ctx.Done():
-			set("")
-			return errors.New("not approved in time · run orb mitosis again")
-		case <-time.After(time.Second):
+		default:
+			select {
+			case <-ctx.Done():
+				set("")
+				return errors.New("not approved in time · run orb mitosis again")
+			case <-time.After(time.Second):
+			}
 		}
 	}
+	return errors.New("cancelled")
 }
 
 // signIn is a sign-in a machine runs for this app (host.login.*), this machine's own included:
@@ -815,6 +874,7 @@ type signIn struct {
 
 func (a *App) signIn(machine, provider, auth string) {
 	ctx, cancel := context.WithTimeout(a.ctx, 15*time.Minute)
+	defer cancel()
 	s := &signIn{a: a, state: Login{Machine: machine, Provider: provider, State: "starting"}, stop: cancel}
 	a.mu.Lock()
 	if a.login != nil {
@@ -839,14 +899,25 @@ func (a *App) signIn(machine, provider, auth string) {
 	var started struct {
 		ID string `json:"login_id"`
 	}
-	if err := a.remote(ctx, machine, "host.login.start", map[string]string{"provider": provider, "method": auth}, &started); err != nil {
+	// The machine starts the sign-in once asked, whether this side still waits or not: the start
+	// outlives a cancel, and a sign-in cancelled or superseded meanwhile ends there once its id is
+	// known, so it does not hold one of the machine's few sign-ins for a quarter of an hour.
+	start, stopStart := context.WithTimeout(a.ctx, time.Minute)
+	err := a.remote(start, machine, "host.login.start", map[string]string{"provider": provider, "method": auth}, &started)
+	stopStart()
+	if err != nil {
 		err = a.refused(machine, "sign it in", err)
 		update(func(l *Login) { l.State, l.Detail = "failed", err.Error() })
 		return
 	}
 	a.mu.Lock()
 	s.id = started.ID
+	cancelled := ctx.Err() != nil // cancel runs with the lock held: before this, it had no id to end
 	a.mu.Unlock()
+	if cancelled {
+		s.end(machine, started.ID)
+		return
+	}
 	for cursor := 0; ctx.Err() == nil; {
 		var page struct {
 			Events []json.RawMessage
@@ -901,7 +972,9 @@ func (s *signIn) answer(value string) {
 	}
 	machine, id := s.state.Machine, s.id
 	go func() {
-		_ = s.a.remote(s.a.ctx, machine, "host.login.answer", map[string]string{"login_id": id, "value": value}, nil)
+		ctx, cancel := context.WithTimeout(s.a.ctx, time.Minute)
+		defer cancel()
+		_ = s.a.remote(ctx, machine, "host.login.answer", map[string]string{"login_id": id, "value": value}, nil)
 	}()
 }
 
@@ -911,6 +984,17 @@ func (s *signIn) cancel() {
 		return
 	}
 	s.stop()
-	machine, id := s.state.Machine, s.id
-	go func() { _ = s.a.remote(s.a.ctx, machine, "host.login.cancel", map[string]string{"login_id": id}, nil) }()
+	s.end(s.state.Machine, s.id)
+}
+
+// end ends sign-in id on machine; one still starting has no id yet, and signIn ends it once it does.
+func (s *signIn) end(machine, id string) {
+	if id == "" {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(s.a.ctx, time.Minute)
+		defer cancel()
+		_ = s.a.remote(ctx, machine, "host.login.cancel", map[string]string{"login_id": id}, nil)
+	}()
 }

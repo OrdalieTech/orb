@@ -30,10 +30,14 @@ func (c *meteredConn) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// Write counts its bytes as it starts, as it counts the call: over net.Pipe the peer reads them,
+// answers and may end the round before this Write returns, and bytes counted after that would
+// land in the next round.
 func (c *meteredConn) Write(p []byte) (int, error) {
 	c.writes.Add(1)
+	c.writeByt.Add(int64(len(p)))
 	n, err := c.Conn.Write(p)
-	c.writeByt.Add(int64(n))
+	c.writeByt.Add(int64(n - len(p)))
 	return n, err
 }
 

@@ -801,6 +801,113 @@ func TestMitosisJoinTrustsAndFollowsTheInviterOnceItApproves(t *testing.T) {
 	}
 }
 
+// A code a plain member showed pairs, but only an owner adds a device to the group: the join says
+// so at once instead of waiting a minute for logins and memory that never come.
+func TestMitosisJoinThroughAMemberPointsAtTheOwners(t *testing.T) {
+	b, err := mitosis.Open(&document.Memory{}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = b.Close() }()
+	inv, err := b.Invite(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv.Locator = "there"
+	joined := false
+	fakeMitosisOwner(t, func(method string, params json.RawMessage) (json.RawMessage, error) {
+		switch method {
+		case "sync":
+			if strings.Contains(string(params), "join") {
+				joined = true
+			}
+			if !joined {
+				return nil, mitosis.Fail("not_found")
+			}
+			return mitosis.JSON(map[string]any{"self": "orb:ed25519:me", "owners": []string{"orb:ed25519:owner"}, "members": []string{inv.PeerID, "orb:ed25519:me", "orb:ed25519:owner"}, "names": map[string]string{}, "in_sync": false}), nil
+		case "status":
+			return mitosis.JSON(map[string]any{"peer_id": "orb:ed25519:me"}), nil
+		case "join":
+			return mitosis.JSON(inv), nil
+		case "remote":
+			status := inv
+			status.Status = "approved"
+			return mitosis.JSON(status), nil
+		case "grant":
+			return mitosis.JSON(struct{}{}), nil
+		}
+		return nil, mitosis.Fail("not_found")
+	})
+	var out, errs bytes.Buffer
+	start := time.Now()
+	if code := runMitosisCommand(t.Context(), []string{"join", mitosis.InvitationCode(inv)}, cliStreams{Stdout: &out, Stderr: &errs}); code != 0 {
+		t.Fatalf("join: %s", errs.String())
+	}
+	if !joined || !strings.Contains(out.String(), "run orb mitosis on one of its owners") || time.Since(start) > 30*time.Second {
+		t.Fatalf("joined %v after %s, output %s", joined, time.Since(start), out.String())
+	}
+}
+
+// An inviter that withdrew its code (its owner said no) answers not_found: the join says what
+// happened rather than the bare code.
+func TestMitosisJoinSaysWhenTheInviterWithdrewItsCode(t *testing.T) {
+	b, err := mitosis.Open(&document.Memory{}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = b.Close() }()
+	inv, err := b.Invite(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv.Locator = "there"
+	// Withdrawn after the claim (pair.status), or before it (pair.claim: also an expiry by the
+	// inviter's clock).
+	for claim, want := range map[error]string{nil: "did not pair with this one", mitosis.Fail("unauthorized"): "no longer offers this code"} {
+		granted := false
+		fakeMitosisOwner(t, func(method string, params json.RawMessage) (json.RawMessage, error) {
+			switch method {
+			case "status":
+				return mitosis.JSON(map[string]any{"peer_id": "orb:ed25519:me"}), nil
+			case "join":
+				if claim != nil {
+					return nil, claim
+				}
+				return mitosis.JSON(inv), nil
+			case "remote":
+				return nil, mitosis.Fail("not_found")
+			case "grant":
+				granted = true
+			}
+			return nil, mitosis.Fail("not_found")
+		})
+		var out, errs bytes.Buffer
+		if code := runMitosisCommand(t.Context(), []string{"join", mitosis.InvitationCode(inv)}, cliStreams{Stdout: &out, Stderr: &errs}); code == 0 || granted || !strings.Contains(errs.String(), want) {
+			t.Fatalf("claim %v: code %d granted %v stderr %s", claim, code, granted, errs.String())
+		}
+	}
+}
+
+// Ctrl-C while a paired device is still syncing ends the wait at once: `orb mitosis` holds the
+// signal to withdraw its code, so a wait deaf to it kept the terminal for up to a minute.
+func TestReportInSyncStopsWaitingWhenCancelled(t *testing.T) {
+	fakeMitosisOwner(t, func(method string, _ json.RawMessage) (json.RawMessage, error) {
+		return mitosis.JSON(map[string]any{"in_sync": false}), nil
+	})
+	client, err := mitosisAdmin(t.Context(), "personal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = client.Close() }()
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	var out bytes.Buffer
+	start := time.Now()
+	if code := reportInSync(ctx, client, cliStreams{Stdout: &out, Stderr: io.Discard}, "orb:ed25519:phone", nil); code != 0 || time.Since(start) > 5*time.Second || !strings.Contains(out.String(), "Paired.") {
+		t.Fatalf("code %d after %s: %s", code, time.Since(start), out.String())
+	}
+}
+
 func TestMitosisPipeServesOwnerCallsAsJSONLines(t *testing.T) {
 	fakeMitosisOwner(t, func(method string, params json.RawMessage) (json.RawMessage, error) {
 		switch method {

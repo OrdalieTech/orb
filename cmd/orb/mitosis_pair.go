@@ -137,12 +137,17 @@ func reportInSync(ctx context.Context, client *protocol.Conn, streams cliStreams
 		Names   map[string]string `json:"names"`
 		InSync  bool              `json:"in_sync"`
 	}
-	for end := time.Now().Add(time.Minute); time.Now().Before(end); time.Sleep(time.Second) {
+	// Ctrl-C ends the wait, not the pairing, which is done.
+	for end := time.Now().Add(time.Minute); time.Now().Before(end) && ctx.Err() == nil; {
 		err := client.Call(ctx, "sync", struct{}{}, &group)
 		if _, published := group.Names[peer]; err == nil && group.InSync && slices.Contains(group.Members, peer) && published {
 			name := func(p string) string { return cmp.Or(group.Names[p], "a device") }
 			_, _ = fmt.Fprintf(streams.Stdout, "%s and %s (%s) in sync, %d devices.\n", name(group.Self), name(peer), peer, len(group.Members))
 			return 0
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Second):
 		}
 	}
 	_, _ = fmt.Fprintln(streams.Stdout, "Paired. Logins and memory follow once both devices are online.")
@@ -186,8 +191,11 @@ func runMitosisJoin(ctx context.Context, profile string, args []string, streams 
 		return reportCLIError(streams.Stderr, err)
 	}
 	if err = client.Call(ctx, "join", inv, nil); err != nil {
-		if mitosis.Code(err) == "identity_conflict" {
+		switch mitosis.Code(err) {
+		case "identity_conflict":
 			err = errors.New("another device already used this code: ask for a new one")
+		case "unauthorized": // withdrawn, or expired by the inviter's clock
+			err = errors.New("the other machine no longer offers this code: ask for a new one")
 		}
 		return reportCLIError(streams.Stderr, err)
 	}
@@ -195,6 +203,11 @@ func runMitosisJoin(ctx context.Context, profile string, args []string, streams 
 	_, err = pollMitosisPairing(ctx, inv.Expires, func(ctx context.Context) (mitosis.Invitation, bool, error) {
 		var i mitosis.Invitation
 		err := client.Call(ctx, "remote", map[string]any{"peer_id": inv.PeerID, "method": "pair.status", "params": map[string]string{"invitation_id": inv.ID}}, &i)
+		if mitosis.Code(err) == "not_found" {
+			// The inviter withdrew the code: its owner said no or cancelled, another device used it
+			// too, or it expired there.
+			err = errors.New("the other machine did not pair with this one: ask it for a new code")
+		}
 		return i, i.Status == "approved", err
 	})
 	if err == nil {
@@ -205,15 +218,23 @@ func runMitosisJoin(ctx context.Context, profile string, args []string, streams 
 	}
 	var group struct {
 		Members []string `json:"members"`
+		Owners  []string `json:"owners"`
+		InSync  bool     `json:"in_sync"`
 	}
 	if err = client.Call(ctx, "sync", struct{}{}, &group); mitosis.Code(err) == "not_found" {
-		err = client.Call(ctx, "sync", map[string]string{"join": inv.PeerID}, nil)
+		err = client.Call(ctx, "sync", map[string]string{"join": inv.PeerID}, &group)
 	} else if len(group.Members) > 0 && !slices.Contains(group.Members, inv.PeerID) {
 		_, _ = fmt.Fprintln(streams.Stdout, "Paired. This Orb keeps its sync group: orb mitosis sync remove <its own peer-id> leaves it.")
 		return 0
 	}
 	if mitosis.Code(err) == "unavailable" {
 		err = nil // the group's vault is on its way
+	}
+	// Only an owner adds a device to its group: a member that showed the code cannot, so waiting
+	// for the group's logins and memory would wait for nothing.
+	if err == nil && len(group.Owners) > 0 && !slices.Contains(group.Owners, inv.PeerID) && !group.InSync {
+		_, _ = fmt.Fprintln(streams.Stdout, "Paired. The other machine is a member of a sync group: run orb mitosis on one of its owners to share logins and memory too.")
+		return 0
 	}
 	return reportInSync(ctx, client, streams, inv.PeerID, err)
 }

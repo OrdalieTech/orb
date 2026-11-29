@@ -41,6 +41,9 @@ type Options struct {
 	// WriteFile stores an inline-attached file on this host (for hosts without disk paths, like a browser tab)
 	// and returns the path to cite in a prompt.
 	WriteFile func(name string, data []byte) (string, error)
+	// FetchCode fetches the invitation a short code (XXXX-XXXX-XXXX, as `orb mitosis` prints it)
+	// offers; short is false for text that is not one. Without it, only full invitations are read.
+	FetchCode func(ctx context.Context, text string) (invitation string, short bool, err error)
 	// Latest is the newest Orb release, "" when unknown.
 	Latest func(ctx context.Context) string
 	// Name is what this machine is called in the app ("this phone"); CWD is where a new
@@ -88,6 +91,8 @@ type App struct {
 	claim      *Claim
 	invitation *Invitation
 	joining    string
+	joins      int       // joins begun or cancelled: a join's state is the last one's
+	fetched    [2]string // the last short code fetched, and the invitation it offered
 	launching  string
 	login      *signIn
 	latest     string
@@ -175,7 +180,16 @@ type intent struct {
 // in order, so two messages sent one after the other arrive in that order.
 func (a *App) Do(line []byte) {
 	var in intent
-	if json.Unmarshal(line, &in) != nil {
+	if err := json.Unmarshal(line, &in); err != nil {
+		// One with an id is answered all the same: the app waits for its reply.
+		var asked struct {
+			ID string `json:"id"`
+		}
+		if json.Unmarshal(line, &asked) == nil && asked.ID != "" {
+			a.mu.Lock()
+			a.o.Emit(map[string]any{"t": "reply", "id": asked.ID, "error": "invalid intent: " + err.Error()})
+			a.mu.Unlock()
+		}
 		return
 	}
 	reply := func(result any, err error) {
@@ -267,7 +281,7 @@ func (a *App) now(in intent) (any, error) {
 		a.login = nil
 		return nil, nil
 	case "join.cancel":
-		a.joining = ""
+		a.joining, a.joins = "", a.joins+1
 		return nil, nil
 	}
 	if t == nil {

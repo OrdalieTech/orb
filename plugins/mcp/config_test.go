@@ -1,6 +1,8 @@
 package mcp
 
 import (
+	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -163,5 +165,87 @@ func TestSetServerEnabledAndHelpers(t *testing.T) {
 	}
 	if HasStoredCredentials(agentDir, "sentry", "https://mcp.sentry.dev/mcp") {
 		t.Fatal("expected no stored credentials after remove")
+	}
+}
+
+// Toggling a server rewrites only its enabled member: fields Orb does not know, the order of
+// members and servers, the file's other content and its indentation stay as written.
+func TestSetServerEnabledKeepsUnknownFieldsAndOrder(t *testing.T) {
+	path := GlobalPath(t.TempDir())
+	original := "{\n\t\"$schema\": \"https://example.com/mcp.schema.json\",\n\t\"mcpServers\": {\n" +
+		"\t\t\"zeta\": {\"url\": \"https://zeta.example.com/mcp\", \"x-team\": {\"owner\": \"ops\", \"tags\": [2, 1]}, \"disabled\": true, \"description\": \"Z\"},\n" +
+		"\t\t\"alpha\": {\"command\": \"alpha-server\", \"args\": [\"--b\", \"--a\"], \"x-note\": null}\n" +
+		"\t},\n\t\"x-after\": 1\n}\n"
+	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		enabled bool
+		zeta    string
+	}{
+		{false, `{"url":"https://zeta.example.com/mcp","x-team":{"owner":"ops","tags":[2,1]},"description":"Z","enabled":false}`},
+		{false, `{"url":"https://zeta.example.com/mcp","x-team":{"owner":"ops","tags":[2,1]},"description":"Z","enabled":false}`},
+		{true, `{"url":"https://zeta.example.com/mcp","x-team":{"owner":"ops","tags":[2,1]},"description":"Z"}`},
+	} {
+		if found, err := SetServerEnabled(path, "zeta", step.enabled); err != nil || !found {
+			t.Fatalf("SetServerEnabled(%v) = %v, %v", step.enabled, found, err)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var compact bytes.Buffer
+		if err := json.Compact(&compact, data); err != nil {
+			t.Fatal(err)
+		}
+		want := `{"$schema":"https://example.com/mcp.schema.json","mcpServers":{"zeta":` + step.zeta + `,"alpha":{"command":"alpha-server","args":["--b","--a"],"x-note":null}},"x-after":1}`
+		if compact.String() != want {
+			t.Fatalf("enabled=%v:\n got %s\nwant %s", step.enabled, compact.String(), want)
+		}
+		if !strings.Contains(string(data), "\n\t\"mcpServers\"") {
+			t.Fatalf("indentation not kept:\n%s", data)
+		}
+	}
+	if found, err := SetServerEnabled(path, "ghost", false); err != nil || found {
+		t.Fatalf("unknown server: %v, %v", found, err)
+	}
+}
+
+// HasStoredCredentials only reads mcp-auth.json: no lock, no migration of a legacy entry, no file
+// created, whatever it finds.
+func TestHasStoredCredentialsNeverWrites(t *testing.T) {
+	agentDir := t.TempDir()
+	if HasStoredCredentials(agentDir, "docs", "https://docs.example.com/mcp") {
+		t.Fatal("credentials without mcp-auth.json")
+	}
+	if entries, _ := os.ReadDir(agentDir); len(entries) != 0 {
+		t.Fatalf("a read created %v", entries)
+	}
+	legacy := `{"https://docs.example.com/mcp":{"serverUrl":"https://docs.example.com/mcp","tokens":{"access_token":"a","token_type":"Bearer"}},` +
+		`"mcp__pending|https://pending.example.com/mcp":{"serverUrl":"https://pending.example.com/mcp","codeVerifier":"v","oauthState":"s"},` +
+		`"mcp__moved|https://moved.example.com/mcp":{"serverUrl":"https://other.example.com/mcp","tokens":{"access_token":"b","token_type":"Bearer"}}}`
+	if err := os.WriteFile(AuthPath(agentDir), []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.Stat(AuthPath(agentDir))
+	for _, test := range []struct {
+		name, url string
+		want      bool
+	}{
+		{"docs", "https://DOCS.example.com/mcp", true},
+		{"pending", "https://pending.example.com/mcp", false},
+		{"moved", "https://moved.example.com/mcp", false},
+		{"docs", "", false},
+	} {
+		if got := HasStoredCredentials(agentDir, test.name, test.url); got != test.want {
+			t.Errorf("HasStoredCredentials(%s, %s) = %v", test.name, test.url, got)
+		}
+	}
+	if data, _ := os.ReadFile(AuthPath(agentDir)); string(data) != legacy {
+		t.Fatalf("mcp-auth.json changed:\n%s", data)
+	}
+	after, _ := os.Stat(AuthPath(agentDir))
+	if entries, _ := os.ReadDir(agentDir); len(entries) != 1 || !after.ModTime().Equal(before.ModTime()) {
+		t.Fatalf("a read touched the agent directory: %v", entries)
 	}
 }

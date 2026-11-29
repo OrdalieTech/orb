@@ -157,3 +157,33 @@ func TestArchiveAndUnarchiveIntents(t *testing.T) {
 		return replied && slices.ContainsFunc(c.home, func(e Entry) bool { return e.Key == "t:p0|s1" })
 	})
 }
+
+// A running thread its Orb hasn't stored yet is keyed i:<session> on Home; archiving it reaches
+// the machine that runs it instead of failing on a missing session id.
+func TestArchiveARunningThreadFromHome(t *testing.T) {
+	host := &fakeArchiveHost{archived: map[string]bool{}}
+	call := func(ctx context.Context, method string, params, result any) error {
+		raw, _ := json.Marshal(params)
+		var p struct {
+			Peer   string `json:"peer_id"`
+			Method string `json:"method"`
+		}
+		_ = json.Unmarshal(raw, &p)
+		if method == "remote" && p.Peer == "p1" && p.Method == "agent.describe" {
+			return json.Unmarshal([]byte(`{"items":[{"session_id":"s-live","cwd":"/srv/app","state":"working"}]}`), result)
+		}
+		return host.call(ctx, method, params, result)
+	}
+	c := newClient()
+	app := New(t.Context(), Options{Call: call, Name: "mac", Emit: func(msg any) { c.out <- mitosis.JSON(msg) }})
+	c.until(t, "the running thread on Home", func() bool {
+		return slices.ContainsFunc(c.home, func(e Entry) bool { return e.Key == "i:s-live" })
+	})
+	app.Do(mitosis.JSON(map[string]any{"id": "a1", "do": "archive", "key": "i:s-live"}))
+	c.until(t, "the archive reply", func() bool { _, ok := c.replies["a1"]; return ok })
+	host.mu.Lock()
+	defer host.mu.Unlock()
+	if len(host.archiveCalls) != 1 || host.archiveCalls[0]["peer"] != "p1" || host.archiveCalls[0]["id"] != "s-live" {
+		t.Fatalf("archive calls = %v, want s-live archived on p1 (reply %s)", host.archiveCalls, c.replies["a1"])
+	}
+}

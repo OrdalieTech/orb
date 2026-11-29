@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"maps"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -71,12 +72,11 @@ func (s *Service) host(ctx context.Context, p mitosis.Principal, method string, 
 		if err := protocol.Decode(params, &q); err != nil {
 			return nil, err
 		}
-		excludeLocalOnly := p.PeerID != "" && (s.Mitosis == nil || p.PeerID != s.Mitosis.PeerID())
 		page, err := s.state.Sessions().Catalog(ctx, sqlite.CatalogQuery{
 			Cursor:           q.Cursor,
 			Limit:            min(max(protocol.PageLimit(ctx), 1), 128),
 			Archived:         q.Archived,
-			ExcludeLocalOnly: excludeLocalOnly,
+			ExcludeLocalOnly: s.remote(p),
 		})
 		if err != nil {
 			return nil, mitosis.Fail("invalid_params")
@@ -118,6 +118,9 @@ func (s *Service) host(ctx context.Context, p mitosis.Principal, method string, 
 		if id == "" {
 			return nil, mitosis.Fail("invalid_params")
 		}
+		if s.private(ctx, p, id) {
+			return nil, mitosis.Fail("not_found")
+		}
 		archived := true
 		if q.Archived != nil {
 			archived = *q.Archived
@@ -138,6 +141,9 @@ func (s *Service) host(ctx context.Context, p mitosis.Principal, method string, 
 		}
 		if err := protocol.Decode(params, &q); err != nil {
 			return nil, err
+		}
+		if s.private(ctx, p, q.SessionID) {
+			return nil, mitosis.Fail("not_found")
 		}
 		thread, err := s.state.Sessions().Open(ctx, harness.SessionMetadata{ID: q.SessionID})
 		if err != nil {
@@ -173,12 +179,12 @@ func (s *Service) host(ctx context.Context, p mitosis.Principal, method string, 
 		switch {
 		case q.SessionID != "":
 			var err error
-			if q.CWD, err = s.state.Sessions().CWD(ctx, q.SessionID); err != nil {
+			if q.CWD, err = s.state.Sessions().CWD(ctx, q.SessionID); err != nil || s.private(ctx, p, q.SessionID) {
 				return nil, mitosis.Fail("not_found")
 			}
 		case q.CWD == "":
 			var err error
-			if q.SessionID, q.CWD, err = s.state.Sessions().Latest(ctx); errors.Is(err, sql.ErrNoRows) {
+			if q.SessionID, q.CWD, err = s.latest(ctx, p); errors.Is(err, sql.ErrNoRows) {
 				q.CWD = "~"
 			} else if err != nil {
 				return nil, err
@@ -289,6 +295,40 @@ func (s *Service) host(ctx context.Context, p mitosis.Principal, method string, 
 		return s.relay.Handle(ctx, method, params)
 	}
 	return nil, mitosis.Fail("method_not_found")
+}
+
+// remote reports whether p is a peer, not this machine's owner reaching its own machine.
+func (s *Service) remote(p mitosis.Principal) bool {
+	return p.PeerID != "" && (s.Peers == nil || s.Mitosis == nil || p.PeerID != s.Mitosis.PeerID())
+}
+
+// private reports whether p is a peer and id a thread its owner marked local-only: that thread is
+// this machine's alone, so a peer neither lists, reads, archives nor opens it. A lookup that fails
+// keeps it from the peer too.
+func (s *Service) private(ctx context.Context, p mitosis.Principal, id string) bool {
+	if !s.remote(p) {
+		return false
+	}
+	matched, err := s.state.Sessions().MatchSessions(ctx, sqlite.SessionFilter{IDs: []string{id}})
+	return err != nil || len(matched) == 1 && matched[0].ID == id && matched[0].LocalOnly
+}
+
+// latest is the thread written in last that p may open, sql.ErrNoRows when there is none.
+func (s *Service) latest(ctx context.Context, p mitosis.Principal) (id, cwd string, err error) {
+	if id, cwd, err = s.state.Sessions().Latest(ctx); err != nil || !s.private(ctx, p, id) {
+		return id, cwd, err
+	}
+	active := false
+	threads, err := s.state.Sessions().MatchSessions(ctx, sqlite.SessionFilter{Archived: &active})
+	if err != nil {
+		return "", "", err
+	}
+	for _, t := range threads {
+		if t.MessageCount > 0 && !t.LocalOnly {
+			return t.ID, t.CWD, nil
+		}
+	}
+	return "", "", sql.ErrNoRows
 }
 
 // lines is what `orb <name> … --json` printed, one JSON value per line, as name in an answer.
@@ -1026,9 +1066,10 @@ type mcpServerInfo struct {
 func mcpServerSummary(agentDir string, entry mcp.Entry) mcpServerInfo {
 	transport := "stdio"
 	target := strings.TrimSpace(entry.Config.Command + " " + strings.Join(entry.Config.Args, " "))
+	address := redactedURL(entry.Config.URL)
 	if entry.Config.IsHTTP() {
 		transport = "http"
-		target = entry.Config.URL
+		target = address
 	}
 	var headerKeys []string
 	if len(entry.Config.Headers) > 0 {
@@ -1039,7 +1080,7 @@ func mcpServerSummary(agentDir string, entry mcp.Entry) mcpServerInfo {
 		Name:        entry.Name,
 		Transport:   transport,
 		Target:      target,
-		URL:         entry.Config.URL,
+		URL:         address,
 		Command:     entry.Config.Command,
 		Args:        entry.Config.Args,
 		Enabled:     entry.Config.IsEnabled(),
@@ -1050,6 +1091,19 @@ func mcpServerSummary(agentDir string, entry mcp.Entry) mcpServerInfo {
 		Exposure:    string(entry.Config.ExposureOf()),
 		Headers:     headerKeys,
 	}
+}
+
+// redactedURL is a server's address as a peer reads it: a password in it shows as "xxxxx", as
+// header values never show at all.
+func redactedURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		if strings.Contains(raw, "@") {
+			return "" // unreadable, it may still hold a password
+		}
+		return raw
+	}
+	return u.Redacted()
 }
 
 func (s *Service) mcpHost(_ context.Context, method string, params json.RawMessage) (json.RawMessage, error) {

@@ -16,6 +16,7 @@ import (
 	"github.com/OrdalieTech/orb/mitosis/view"
 	nativemitosis "github.com/OrdalieTech/orb/platforms/native/mitosis"
 	"github.com/OrdalieTech/orb/platforms/native/selfupdate"
+	transport "github.com/OrdalieTech/orb/platforms/native/tailcat"
 )
 
 // runApp serves the view every Orb app draws (mitosis/view) as JSON lines: intents on stdin,
@@ -57,6 +58,7 @@ func runApp(ctx context.Context, args []string, streams cliStreams) int {
 			return string(out), err
 		},
 		ReadFile:  os.ReadFile,
+		FetchCode: transport.Fetch, // the short code `orb mitosis` prints, read through the relay
 		Tabs:      saved,
 		SaveTabs:  func(b []byte) { _ = os.WriteFile(tabs, b, 0o600) },
 		Names:     named,

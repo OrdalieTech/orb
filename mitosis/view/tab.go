@@ -238,10 +238,16 @@ func (t *tab) step() time.Duration {
 	a.mu.Lock()
 	cursor := t.cursor
 	a.mu.Unlock()
+	var streamed bool
 	if cursor == "" {
-		t.snapshot()
+		streamed = t.snapshot()
 	} else {
-		t.events(waits)
+		streamed = t.events(waits)
+	}
+	// An Orb that describes the conversation but does not stream it (its snapshots all taken,
+	// say) is asked again after a pause, as one that does not describe it is.
+	if !streamed {
+		return 2 * time.Second
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -398,8 +404,9 @@ func (t *tab) question() *Ask {
 }
 
 // snapshot reads the conversation from the first message shown — its last [tail] when it opens,
-// all of it on an Orb that cannot start there — then swaps it in at once: never half loaded.
-func (t *tab) snapshot() {
+// all of it on an Orb that cannot start there — then swaps it in at once: never half loaded. It
+// reports whether the Orb streams it, or only needs asking again (its cursor expired).
+func (t *tab) snapshot() bool {
 	a := t.a
 	a.mu.Lock()
 	session, asked, waits := t.session, t.from, t.info.Waits
@@ -434,7 +441,7 @@ func (t *tab) snapshot() {
 			a.mu.Lock()
 			t.from, t.stale = -1, true // a compacted conversation may be shorter now; an ended Orb is told by describe
 			a.mu.Unlock()
-			return
+			return mitosis.Code(err) == "cursor_expired"
 		}
 		if snap == "" {
 			from = r.From
@@ -445,7 +452,7 @@ func (t *tab) snapshot() {
 		}
 	}
 	if offset != "" {
-		return
+		return false
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -458,6 +465,7 @@ func (t *tab) snapshot() {
 		t.tr.apply(json.RawMessage(`{"type":"message_update","message":` + string(partial) + `}`))
 	}
 	t.cursor, t.Loaded = cursor, true
+	return true
 }
 
 // readThread reads the thread's last messages from its machine, which keeps them (host.read);
@@ -482,7 +490,8 @@ func (t *tab) readThread(waking bool) {
 	}
 }
 
-func (t *tab) events(waits bool) {
+// events applies the events since the cursor and reports, as snapshot does, whether they came.
+func (t *tab) events(waits bool) bool {
 	a := t.a
 	a.mu.Lock()
 	params := map[string]any{"session_id": t.session, "cursor": t.cursor}
@@ -504,7 +513,7 @@ func (t *tab) events(waits bool) {
 	defer a.flush()
 	if err != nil {
 		t.cursor, t.stale = "", true
-		return
+		return mitosis.Code(err) == "cursor_expired"
 	}
 	if len(r.Events) > 0 && t.Status == "sending…" {
 		t.Status = ""
@@ -530,6 +539,7 @@ func (t *tab) events(waits bool) {
 	if r.State != t.pulse {
 		t.pulse, t.stale = r.State, true
 	}
+	return true
 }
 
 // call runs a method on the Orb's session; its error, if any, becomes the tab's status. Not

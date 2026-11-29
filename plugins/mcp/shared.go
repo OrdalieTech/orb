@@ -28,6 +28,10 @@ import (
 // SharedServers is an mcp.json as the "mcp" class (mitosis.Class): its shareable servers by name.
 type SharedServers struct{ Document document.Document }
 
+// Editable: a member's change to a shared server (switching it off, its URL or description)
+// reaches the group instead of reverting to the group's at the next sync (mitosis.EditableClass).
+func (SharedServers) Editable() {}
+
 func (s SharedServers) Shareable(ctx context.Context) (map[string]json.RawMessage, error) {
 	servers, err := readServers(ctx, s.Document)
 	out := map[string]json.RawMessage{}
@@ -89,7 +93,9 @@ func (s SharedServers) MergeShared(ctx context.Context, incoming []map[string]js
 					}
 					dropTombstone(name)
 					index := slices.IndexFunc(servers, func(server member) bool { return server.name == name })
-					if index >= 0 && (keepOwn || shared(servers[index]) == nil || bytes.Equal(shared(servers[index]), value)) {
+					// An owner folding a member's hand-in (keepOwn) takes its edits too: the sync
+					// group already dropped those made over a value that changed since.
+					if index >= 0 && (shared(servers[index]) == nil || bytes.Equal(shared(servers[index]), value)) {
 						continue
 					}
 					if index >= 0 {
@@ -333,6 +339,12 @@ func publicHTTPS(value string) bool {
 		return addr.Zone() == "" && addr.IsGlobalUnicast() && !addr.IsPrivate() && !sharedSpace.Contains(addr)
 	}
 	if strings.IndexFunc(host, func(r rune) bool { return r > unicode.MaxASCII || r == ':' || r == '%' }) >= 0 || !strings.Contains(host, ".") {
+		return false
+	}
+	// A name ending in a number is an IPv4 address in a form netip refuses (127.1, 0177.0.0.1,
+	// 0x7f.1), which getaddrinfo and URL parsers read as one.
+	last := host[strings.LastIndexByte(host, '.')+1:]
+	if hex, isHex := strings.CutPrefix(last, "0x"); strings.Trim(last, "0123456789") == "" || isHex && strings.Trim(hex, "0123456789abcdef") == "" {
 		return false
 	}
 	return !slices.ContainsFunc([]string{".localhost", ".local", ".lan", ".home.arpa", ".internal"}, func(suffix string) bool { return strings.HasSuffix(host, suffix) })
