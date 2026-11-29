@@ -47,7 +47,7 @@ type CatalogOptions struct {
 	Wake *wake.Scheduler
 }
 
-var names = []string{"tasks", "titles", "questions", "websearch", "subagents", "jobs", "activity", "permissions", "memory", "memtree", "claude-sessions", "provider-usage", "mitosis", "wake"}
+var names = []string{"tasks", "titles", "questions", "websearch", "subagents", "jobs", "activity", "permissions", "memory", "claude-sessions", "provider-usage", "mitosis", "wake"}
 
 var descriptions = map[string]string{
 	"activity":        "Compact, expandable statuses for agents and background processes",
@@ -61,7 +61,6 @@ var descriptions = map[string]string{
 	"permissions":     "Tool-call permissions, explicit approvals and optional audit mode",
 	"wake":            "Wake yourself later, once or on a schedule, and hold approvals until the user answers",
 	"memory":          "OptChat summary tree and curated user profile with one unified memory tool",
-	"memtree":         "Experimental: zoomable summary tree of each session for lossless compaction or fresh turns",
 	"claude-sessions": "Claude models and accounts through Claude Code and the official Agent SDK",
 	"provider-usage":  "The provider in use and its remaining quota in the footer, quotas in Providers",
 }
@@ -75,7 +74,6 @@ type Choice struct {
 
 var choices = map[string][]Choice{
 	"permissions": {{"mode", []string{"auto", "enforce", "log"}}},
-	"memtree":     {{"mode", []string{"fresh", "compaction"}}},
 }
 
 // Names returns the stable first-party plugin order.
@@ -158,7 +156,6 @@ func Catalog(options CatalogOptions) map[string]extensions.Factory {
 		"activity":       activity.Extension(newActivityView),
 		"permissions":    permissions.Extension(policy, options.Settings, nil),
 		"memory":         memoryExtension(options),
-		"memtree":        memtreeExtension(options.Settings),
 		"wake":           wakeRow,
 		"provider-usage": footer.Extension(usage.Client{HTTPClient: options.HTTPClient, Cache: options.UsageCache}, options.Accounts),
 	}

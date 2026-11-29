@@ -5817,7 +5817,7 @@
               "zoom",
               "profile"
             ],
-            "description": "Operation to perform: search timeline/summaries, zoom into an entry or summary node (verbatim zoom includes timestamp, peer, and session), or edit USER PROFILE."
+            "description": "Operation to perform: search timeline/summaries, zoom into a turn (e/...) or summary node (s/...), or edit USER PROFILE."
           },
           "query": {
             "type": "string",
@@ -5829,15 +5829,9 @@
             "maximum": 50,
             "description": "Maximum search hits to return (default 20)."
           },
-          "id": {
-            "type": "integer",
-            "minimum": 0,
-            "description": "Entry ID for action=zoom."
-          },
-          "n": {
-            "type": "integer",
-            "minimum": 1,
-            "description": "Span for action=zoom (1 for verbatim entry, power of 2 for summary node; default 1)."
+          "ref": {
+            "type": "string",
+            "description": "Turn key (e/...) or summary node key (s/...) for action=zoom."
           },
           "depth": {
             "type": "integer",
@@ -5848,13 +5842,13 @@
           "offset": {
             "type": "integer",
             "minimum": 0,
-            "description": "Byte offset for paging a long verbatim entry in action=zoom (default 0)."
+            "description": "Byte offset for paging a long turn or summary in action=zoom (default 0)."
           },
           "op": {
             "type": "string",
             "enum": [
-              "set",
               "add",
+              "set",
               "remove"
             ],
             "description": "Profile mutation operation for action=profile."
@@ -5891,7 +5885,7 @@
               "zoom",
               "profile"
             ],
-            "description": "Operation to perform: search timeline/summaries, zoom into an entry or summary node (verbatim zoom includes timestamp, peer, and session), or edit USER PROFILE."
+            "description": "Operation to perform: search timeline/summaries, zoom into a turn (e/...) or summary node (s/...), or edit USER PROFILE."
           },
           "query": {
             "type": "string",
@@ -5903,15 +5897,9 @@
             "maximum": 50,
             "description": "Maximum search hits to return (default 20)."
           },
-          "id": {
-            "type": "integer",
-            "minimum": 0,
-            "description": "Entry ID for action=zoom."
-          },
-          "n": {
-            "type": "integer",
-            "minimum": 1,
-            "description": "Span for action=zoom (1 for verbatim entry, power of 2 for summary node; default 1)."
+          "ref": {
+            "type": "string",
+            "description": "Turn key (e/...) or summary node key (s/...) for action=zoom."
           },
           "depth": {
             "type": "integer",
@@ -5922,13 +5910,13 @@
           "offset": {
             "type": "integer",
             "minimum": 0,
-            "description": "Byte offset for paging a long verbatim entry in action=zoom (default 0)."
+            "description": "Byte offset for paging a long turn or summary in action=zoom (default 0)."
           },
           "op": {
             "type": "string",
             "enum": [
-              "set",
               "add",
+              "set",
               "remove"
             ],
             "description": "Profile mutation operation for action=profile."
@@ -5962,7 +5950,7 @@
               "zoom",
               "profile"
             ],
-            "description": "Operation to perform: search timeline/summaries, zoom into an entry or summary node (verbatim zoom includes timestamp, peer, and session), or edit USER PROFILE."
+            "description": "Operation to perform: search timeline/summaries, zoom into a turn (e/...) or summary node (s/...), or edit USER PROFILE."
           },
           "query": {
             "type": "string",
@@ -5974,15 +5962,9 @@
             "maximum": 50,
             "description": "Maximum search hits to return (default 20)."
           },
-          "id": {
-            "type": "integer",
-            "minimum": 0,
-            "description": "Entry ID for action=zoom."
-          },
-          "n": {
-            "type": "integer",
-            "minimum": 1,
-            "description": "Span for action=zoom (1 for verbatim entry, power of 2 for summary node; default 1)."
+          "ref": {
+            "type": "string",
+            "description": "Turn key (e/...) or summary node key (s/...) for action=zoom."
           },
           "depth": {
             "type": "integer",
@@ -5993,13 +5975,13 @@
           "offset": {
             "type": "integer",
             "minimum": 0,
-            "description": "Byte offset for paging a long verbatim entry in action=zoom (default 0)."
+            "description": "Byte offset for paging a long turn or summary in action=zoom (default 0)."
           },
           "op": {
             "type": "string",
             "enum": [
-              "set",
               "add",
+              "set",
               "remove"
             ],
             "description": "Profile mutation operation for action=profile."
@@ -6033,7 +6015,7 @@
               "zoom",
               "profile"
             ],
-            "description": "Operation to perform: search timeline/summaries, zoom into an entry or summary node (verbatim zoom includes timestamp, peer, and session), or edit USER PROFILE."
+            "description": "Operation to perform: search timeline/summaries, zoom into a turn (e/...) or summary node (s/...), or edit USER PROFILE."
           },
           "query": {
             "type": "string",
@@ -6045,15 +6027,9 @@
             "maximum": 50,
             "description": "Maximum search hits to return (default 20)."
           },
-          "id": {
-            "type": "integer",
-            "minimum": 0,
-            "description": "Entry ID for action=zoom."
-          },
-          "n": {
-            "type": "integer",
-            "minimum": 1,
-            "description": "Span for action=zoom (1 for verbatim entry, power of 2 for summary node; default 1)."
+          "ref": {
+            "type": "string",
+            "description": "Turn key (e/...) or summary node key (s/...) for action=zoom."
           },
           "depth": {
             "type": "integer",
@@ -6064,13 +6040,13 @@
           "offset": {
             "type": "integer",
             "minimum": 0,
-            "description": "Byte offset for paging a long verbatim entry in action=zoom (default 0)."
+            "description": "Byte offset for paging a long turn or summary in action=zoom (default 0)."
           },
           "op": {
             "type": "string",
             "enum": [
-              "set",
               "add",
+              "set",
               "remove"
             ],
             "description": "Profile mutation operation for action=profile."
@@ -6108,7 +6084,7 @@
               "zoom",
               "profile"
             ],
-            "description": "Operation to perform: search timeline/summaries, zoom into an entry or summary node (verbatim zoom includes timestamp, peer, and session), or edit USER PROFILE."
+            "description": "Operation to perform: search timeline/summaries, zoom into a turn (e/...) or summary node (s/...), or edit USER PROFILE."
           },
           "query": {
             "type": "string",
@@ -6120,15 +6096,9 @@
             "maximum": 50,
             "description": "Maximum search hits to return (default 20)."
           },
-          "id": {
-            "type": "integer",
-            "minimum": 0,
-            "description": "Entry ID for action=zoom."
-          },
-          "n": {
-            "type": "integer",
-            "minimum": 1,
-            "description": "Span for action=zoom (1 for verbatim entry, power of 2 for summary node; default 1)."
+          "ref": {
+            "type": "string",
+            "description": "Turn key (e/...) or summary node key (s/...) for action=zoom."
           },
           "depth": {
             "type": "integer",
@@ -6139,13 +6109,13 @@
           "offset": {
             "type": "integer",
             "minimum": 0,
-            "description": "Byte offset for paging a long verbatim entry in action=zoom (default 0)."
+            "description": "Byte offset for paging a long turn or summary in action=zoom (default 0)."
           },
           "op": {
             "type": "string",
             "enum": [
-              "set",
               "add",
+              "set",
               "remove"
             ],
             "description": "Profile mutation operation for action=profile."
@@ -6179,7 +6149,7 @@
               "zoom",
               "profile"
             ],
-            "description": "Operation to perform: search timeline/summaries, zoom into an entry or summary node (verbatim zoom includes timestamp, peer, and session), or edit USER PROFILE."
+            "description": "Operation to perform: search timeline/summaries, zoom into a turn (e/...) or summary node (s/...), or edit USER PROFILE."
           },
           "query": {
             "type": "string",
@@ -6191,15 +6161,9 @@
             "maximum": 50,
             "description": "Maximum search hits to return (default 20)."
           },
-          "id": {
-            "type": "integer",
-            "minimum": 0,
-            "description": "Entry ID for action=zoom."
-          },
-          "n": {
-            "type": "integer",
-            "minimum": 1,
-            "description": "Span for action=zoom (1 for verbatim entry, power of 2 for summary node; default 1)."
+          "ref": {
+            "type": "string",
+            "description": "Turn key (e/...) or summary node key (s/...) for action=zoom."
           },
           "depth": {
             "type": "integer",
@@ -6210,13 +6174,13 @@
           "offset": {
             "type": "integer",
             "minimum": 0,
-            "description": "Byte offset for paging a long verbatim entry in action=zoom (default 0)."
+            "description": "Byte offset for paging a long turn or summary in action=zoom (default 0)."
           },
           "op": {
             "type": "string",
             "enum": [
-              "set",
               "add",
+              "set",
               "remove"
             ],
             "description": "Profile mutation operation for action=profile."
@@ -6250,7 +6214,7 @@
               "zoom",
               "profile"
             ],
-            "description": "Operation to perform: search timeline/summaries, zoom into an entry or summary node (verbatim zoom includes timestamp, peer, and session), or edit USER PROFILE."
+            "description": "Operation to perform: search timeline/summaries, zoom into a turn (e/...) or summary node (s/...), or edit USER PROFILE."
           },
           "query": {
             "type": "string",
@@ -6262,15 +6226,9 @@
             "maximum": 50,
             "description": "Maximum search hits to return (default 20)."
           },
-          "id": {
-            "type": "integer",
-            "minimum": 0,
-            "description": "Entry ID for action=zoom."
-          },
-          "n": {
-            "type": "integer",
-            "minimum": 1,
-            "description": "Span for action=zoom (1 for verbatim entry, power of 2 for summary node; default 1)."
+          "ref": {
+            "type": "string",
+            "description": "Turn key (e/...) or summary node key (s/...) for action=zoom."
           },
           "depth": {
             "type": "integer",
@@ -6281,13 +6239,13 @@
           "offset": {
             "type": "integer",
             "minimum": 0,
-            "description": "Byte offset for paging a long verbatim entry in action=zoom (default 0)."
+            "description": "Byte offset for paging a long turn or summary in action=zoom (default 0)."
           },
           "op": {
             "type": "string",
             "enum": [
-              "set",
               "add",
+              "set",
               "remove"
             ],
             "description": "Profile mutation operation for action=profile."
@@ -6309,7 +6267,7 @@
       }
     },
     {
-      "name": "memory-zoom-id-string",
+      "name": "memory-zoom-depth-string",
       "tool": "memory",
       "schema": {
         "type": "object",
@@ -6324,7 +6282,7 @@
               "zoom",
               "profile"
             ],
-            "description": "Operation to perform: search timeline/summaries, zoom into an entry or summary node (verbatim zoom includes timestamp, peer, and session), or edit USER PROFILE."
+            "description": "Operation to perform: search timeline/summaries, zoom into a turn (e/...) or summary node (s/...), or edit USER PROFILE."
           },
           "query": {
             "type": "string",
@@ -6336,15 +6294,9 @@
             "maximum": 50,
             "description": "Maximum search hits to return (default 20)."
           },
-          "id": {
-            "type": "integer",
-            "minimum": 0,
-            "description": "Entry ID for action=zoom."
-          },
-          "n": {
-            "type": "integer",
-            "minimum": 1,
-            "description": "Span for action=zoom (1 for verbatim entry, power of 2 for summary node; default 1)."
+          "ref": {
+            "type": "string",
+            "description": "Turn key (e/...) or summary node key (s/...) for action=zoom."
           },
           "depth": {
             "type": "integer",
@@ -6355,13 +6307,13 @@
           "offset": {
             "type": "integer",
             "minimum": 0,
-            "description": "Byte offset for paging a long verbatim entry in action=zoom (default 0)."
+            "description": "Byte offset for paging a long turn or summary in action=zoom (default 0)."
           },
           "op": {
             "type": "string",
             "enum": [
-              "set",
               "add",
+              "set",
               "remove"
             ],
             "description": "Profile mutation operation for action=profile."
@@ -6376,12 +6328,78 @@
           }
         }
       },
-      "arguments": "{\"action\":\"zoom\",\"id\":\"2\",\"n\":\"4\"}",
+      "arguments": "{\"action\":\"zoom\",\"ref\":\"s/1/0\",\"depth\":\"2\",\"offset\":\"100\"}",
       "value": {
         "action": "zoom",
-        "id": 2,
-        "n": 4
+        "ref": "s/1/0",
+        "depth": 2,
+        "offset": 100
       }
+    },
+    {
+      "name": "memory-zoom-depth-bounds",
+      "tool": "memory",
+      "schema": {
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "search",
+              "zoom",
+              "profile"
+            ],
+            "description": "Operation to perform: search timeline/summaries, zoom into a turn (e/...) or summary node (s/...), or edit USER PROFILE."
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for action=search, or fallback substring for action=profile remove."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "description": "Maximum search hits to return (default 20)."
+          },
+          "ref": {
+            "type": "string",
+            "description": "Turn key (e/...) or summary node key (s/...) for action=zoom."
+          },
+          "depth": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3,
+            "description": "Expansion depth for action=zoom on a summary node (default 1, max 3)."
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Byte offset for paging a long turn or summary in action=zoom (default 0)."
+          },
+          "op": {
+            "type": "string",
+            "enum": [
+              "add",
+              "set",
+              "remove"
+            ],
+            "description": "Profile mutation operation for action=profile."
+          },
+          "content": {
+            "type": "string",
+            "description": "Profile fact text for action=profile (add or set)."
+          },
+          "old_text": {
+            "type": "string",
+            "description": "Unique substring or profile entry ID to target for action=profile (set or remove)."
+          }
+        }
+      },
+      "arguments": "{\"action\":\"zoom\",\"ref\":\"s/1/0\",\"depth\":5,\"offset\":-1}",
+      "error": "Validation failed for tool \"memory\":\n  - depth: expected <= 3\n  - offset: expected >= 0\n\nReceived arguments:\n{\n  \"action\": \"zoom\",\n  \"ref\": \"s/1/0\",\n  \"depth\": 5,\n  \"offset\": -1\n}"
     },
     {
       "name": "memory-profile-bad-op",
@@ -6399,7 +6417,7 @@
               "zoom",
               "profile"
             ],
-            "description": "Operation to perform: search timeline/summaries, zoom into an entry or summary node (verbatim zoom includes timestamp, peer, and session), or edit USER PROFILE."
+            "description": "Operation to perform: search timeline/summaries, zoom into a turn (e/...) or summary node (s/...), or edit USER PROFILE."
           },
           "query": {
             "type": "string",
@@ -6411,15 +6429,9 @@
             "maximum": 50,
             "description": "Maximum search hits to return (default 20)."
           },
-          "id": {
-            "type": "integer",
-            "minimum": 0,
-            "description": "Entry ID for action=zoom."
-          },
-          "n": {
-            "type": "integer",
-            "minimum": 1,
-            "description": "Span for action=zoom (1 for verbatim entry, power of 2 for summary node; default 1)."
+          "ref": {
+            "type": "string",
+            "description": "Turn key (e/...) or summary node key (s/...) for action=zoom."
           },
           "depth": {
             "type": "integer",
@@ -6430,13 +6442,13 @@
           "offset": {
             "type": "integer",
             "minimum": 0,
-            "description": "Byte offset for paging a long verbatim entry in action=zoom (default 0)."
+            "description": "Byte offset for paging a long turn or summary in action=zoom (default 0)."
           },
           "op": {
             "type": "string",
             "enum": [
-              "set",
               "add",
+              "set",
               "remove"
             ],
             "description": "Profile mutation operation for action=profile."
@@ -6452,7 +6464,7 @@
         }
       },
       "arguments": "{\"action\":\"profile\",\"op\":\"DELETE\",\"content\":\"x\"}",
-      "error": "Validation failed for tool \"memory\":\n  - op: expected one of [\"set\",\"add\",\"remove\"]\n\nReceived arguments:\n{\n  \"action\": \"profile\",\n  \"op\": \"DELETE\",\n  \"content\": \"x\"\n}"
+      "error": "Validation failed for tool \"memory\":\n  - op: expected one of [\"add\",\"set\",\"remove\"]\n\nReceived arguments:\n{\n  \"action\": \"profile\",\n  \"op\": \"DELETE\",\n  \"content\": \"x\"\n}"
     },
     {
       "name": "todo-valid",
@@ -7130,75 +7142,6 @@
       },
       "arguments": "{\"mode\":\"single\",\"task\":\"answer\",\"model\":\"lab/huge\"}",
       "error": "Validation failed for tool \"subagent\":\n  - model: expected one of [\"lab/small\",\"lab/big\"]\n\nReceived arguments:\n{\n  \"mode\": \"single\",\n  \"task\": \"answer\",\n  \"model\": \"lab/huge\"\n}"
-    },
-    {
-      "name": "memtree-zoom-strings",
-      "tool": "zoom",
-      "schema": {
-        "type": "object",
-        "required": [
-          "id",
-          "n"
-        ],
-        "properties": {
-          "id": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "n": {
-            "type": "integer",
-            "minimum": 1
-          }
-        }
-      },
-      "arguments": "{\"id\":\"3\",\"n\":\"2\"}",
-      "value": {
-        "id": 3,
-        "n": 2
-      }
-    },
-    {
-      "name": "memtree-zoom-bounds",
-      "tool": "zoom",
-      "schema": {
-        "type": "object",
-        "required": [
-          "id",
-          "n"
-        ],
-        "properties": {
-          "id": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "n": {
-            "type": "integer",
-            "minimum": 1
-          }
-        }
-      },
-      "arguments": "{\"id\":-1,\"n\":0}",
-      "error": "Validation failed for tool \"zoom\":\n  - id: expected >= 0\n  - n: expected >= 1\n\nReceived arguments:\n{\n  \"id\": -1,\n  \"n\": 0\n}"
-    },
-    {
-      "name": "memtree-date-fraction",
-      "tool": "date",
-      "schema": {
-        "type": "object",
-        "required": [
-          "id"
-        ],
-        "properties": {
-          "id": {
-            "type": "integer",
-            "minimum": 0
-          }
-        }
-      },
-      "arguments": "{\"id\":1.5}",
-      "value": {
-        "id": 1
-      }
     },
     {
       "name": "question-valid",

@@ -48,8 +48,8 @@ orb/
 │   ├── gateway/              runs an agent's platforms as one process: ingress (polling or webhooks) → processor
 │   └── platforms/            the catalog: each platform's environment and agent-file section → its options
 ├── plugins/                  optional capabilities, independently importable Go packages
-│   ├── memory/               storage contract only
-│   │   ├── agent/            engine attachment and bounded memory tools
+│   ├── memory/               4-method portable KV Store (+ optional BatchStore, Searcher), b=4 summary tree, compactor
+│   │   ├── agent/            engine attachment, frozen OptChat view, unified memory tool
 │   │   ├── extension/        public extension API adapter; explicit Store
 │   │   └── filestore/        native JSONL storage and migration reader
 │   ├── usage/                quota client + cache; ai/auth and stdlib only
@@ -682,7 +682,7 @@ formats remain readable at explicitly selected paths. Existing native state stay
 separation does not rename conversations or copy the native database.
 
 `cmd/orb/storage.go` selects one explicitly opened SQLite database for native CLI state.
-`platforms/native/sqlite` supplies transactional documents, Pi v3 journals, memory and chat-spool
+`platforms/native/sqlite` supplies transactional documents, Pi v3 journals, 1-table `memory_records` (schema v7) and chat-spool
 repositories; existing SDK constructors keep file defaults and import no SQLite driver.
 Global settings, credentials/accounts, trust, model catalogs, keybindings, Mitosis identity/grants,
 attachment credentials/receipts and foreign previews share the database. Project configuration,
@@ -863,8 +863,8 @@ with `SetClass(name, Class)`, a
 `Shareable`/`MergeShared` pair over its own store. `credentials` is `ai/auth`'s Store over
 auth.json; `accounts` is `ai/auth/accounts`'s Store over accounts.json (named extra accounts and
 default-account display names, never local CLI config directories such as `claudeConfigDir`, auto-activating
-a newly synced provider when auth.json has none); `memory` is `plugins/memory`'s `Shared` over the memory plugin's `Store`, merged by
-item ID (native storage's, else the agent directory's journal; a Worker object's or tab's
+a newly synced provider when auth.json has none); `memory` is `plugins/memory`'s `Shared` over the memory plugin's `Store`, bounded sync merged by
+key (native SQLite `memory_records`, else the agent directory's journal; a Worker object's or tab's
 `filestore.Journal` document); `mcp` and `mcp-auth` are `plugins/mcp`'s `SharedServers` and
 `SharedLogins` over the agent directory's mcp.json and mcp-auth.json files, which the MCP plugin
 reads, on native devices only: the plugin's MCP client would take a fifth of a Worker's 10 MiB
@@ -885,8 +885,8 @@ stale. An entry removed on an owner is removed everywhere; one removed on a memb
 from the group's set. Only API keys and OAuth logins are shared, never one whose key is a command
 (`!…`, which would run on every device), invalid entries are ignored, auth.json keeps pi's format
 and is written only when an entry changes, and a vault is republished only when what it seals
-does. A running session offers a provider as soon as its credential arrives. memtree's
-summaries live in each session and are not shared: Mitosis keeps no transcript replica. A
+does. A running session offers a provider as soon as its credential arrives. Mitosis syncs bounded
+memory records rather than full session transcripts. A
 removed or blocked device keeps what it already received, its OAuth refresh tokens included
 (rotate those upstream), and can fetch nothing sealed after; removal only stops sharing, so a
 device that must also lose its channels and grants is blocked. A

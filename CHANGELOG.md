@@ -5,6 +5,8 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+- Unified, portable, guardrailed `memory` plugin & removal of `memtree` (`plugins/memory/`, `platforms/native/sqlite/memory.go`, `cmd/orb/memory_cmd.go`): deleted the duplicate `plugins/memtree` plugin so `memory` is the single durable memory capability; replaced the 10-method store & 3 SQLite tables with a 4-method ordered KV `Store` (`Get`, `Put`, `Delete`, `Scan` + optional `BatchStore` and `Searcher`) backed by ONE single `memory_records` table (SQLite schema v7) and ultra-portable ~50-line JSON/Postgres/Mongo/KV adapters; moved to 1 turn entry per turn (`e/<ts-ulid>-<peer>`), session-coherent base-4 (`b=4`) summary tree with OptChat `ruler` + 2-try `| ← LIMIT` + deterministic extractive fallback, persisted `8 KiB` view with unbreakable hard cap, zero-hardcoding version-aware same-subscription auto compactor selection (`SelectCompactorModel`), hard guardrails (32 KiB/turn cap, 60 s loop dedup, 12 KiB compactor input cap, 6/min & 200/day & 500k tok/day rate limits, mono-writer `m/lease`, 429 exponential backoff + circuit breaker + interactive-429 pause, bounded 4 KiB `Changes()`, anti-prompt-injection tag escaping), and bounded <16 MiB Mitosis sync.
+
 ## [0.29.0] - 2026-11-29
 
 Synced the upstream pi kernel to `v1.7.0`, added session archiving and controlled Mitosis visibility with zero new LLM tools, replaced `memory` in place with a minimal OptChat summary tree (one unified 3-action tool), shipped the collapsible Live Activity bar and subtle running-agent indicators across Android, Desktop, Web, and iOS, and added multi-channel Mitosis Spread, bottom-anchored Home, Desktop pinch-to-overview, floating Settings modal, and ranked fuzzy model search.

@@ -367,7 +367,6 @@ export const PLUGIN_ABOUT = {
   tasks: "Live session task list and todo tool",
   questions: "Ask the user questions with choices and custom answers",
   memory: "Bounded persistent remember, recall, replace, and forget tools",
-  memtree: "Experimental: zoomable summary tree of each session for lossless compaction or fresh turns",
 };
 
 export const HOME_COMMANDS = new Set(["new", "model", "sessions", "pair", "login", "plugins"]);

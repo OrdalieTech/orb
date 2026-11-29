@@ -948,14 +948,8 @@ func memoryToolSummary(values map[string]any) string {
 			detail = strings.Join(strings.Fields(q), " ")
 		}
 	case "zoom":
-		if ref, ok := values["ref"].(string); ok && strings.TrimSpace(ref) != "" {
+		if ref, ok := values["ref"].(string); ok {
 			detail = strings.TrimSpace(ref)
-		} else if id, ok := intArg(values["id"]); ok {
-			span, ok := intArg(values["n"])
-			if !ok || span < 1 {
-				span = 1
-			}
-			detail = fmt.Sprintf("%d+%d", id, span)
 		}
 	case "profile":
 		if op, ok := values["op"].(string); ok {
@@ -966,19 +960,6 @@ func memoryToolSummary(values map[string]any) string {
 		return action
 	}
 	return action + " " + detail
-}
-
-func intArg(v any) (int, bool) {
-	switch n := v.(type) {
-	case int:
-		return n, true
-	case int64:
-		return int(n), true
-	case float64:
-		return int(n), true
-	default:
-		return 0, false
-	}
 }
 
 // activityKinds orders a group's counts; plurals are irregular for two.

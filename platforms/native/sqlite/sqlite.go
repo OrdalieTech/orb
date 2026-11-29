@@ -61,7 +61,7 @@ func MigrationStatus(ctx context.Context, path, name string) (bool, error) {
 			return false, nil
 		}
 	}
-	if id != applicationID || version < 1 || version > 6 {
+	if id != applicationID || version < 1 || version > 7 {
 		return false, errors.New("unsupported database schema")
 	}
 	return (&DB{DB: handle}).Migrated(ctx, name)
@@ -136,7 +136,7 @@ func Open(ctx context.Context, path string) (_ *DB, err error) {
 		if err = db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 			return nil, err
 		}
-		if id == applicationID && version == 6 {
+		if id == applicationID && version == 7 {
 			var journal string
 			if err = db.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&journal); err != nil {
 				return nil, err
@@ -166,7 +166,7 @@ func Open(ctx context.Context, path string) (_ *DB, err error) {
 	if err = tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return nil, err
 	}
-	if (id != 0 && id != applicationID) || version > 6 {
+	if (id != 0 && id != applicationID) || version > 7 {
 		return nil, errors.New("unsupported database schema")
 	}
 	if id == 0 {
@@ -275,6 +275,23 @@ PRAGMA user_version=6;`)
 			return nil, err
 		}
 	}
+	if version < 7 {
+		_, err = tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS memory_records(
+ namespace TEXT NOT NULL,
+ key TEXT NOT NULL,
+ payload BLOB NOT NULL,
+ PRIMARY KEY(namespace, key)
+) WITHOUT ROWID;
+DROP TABLE IF EXISTS memory_entries;
+DROP TABLE IF EXISTS memory_nodes;
+DROP TABLE IF EXISTS memory_profile;
+DROP INDEX IF EXISTS memory_recent;
+DROP TABLE IF EXISTS memory_items;
+PRAGMA user_version=7;`)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
@@ -292,6 +309,27 @@ PRAGMA user_version=6;`)
 		return nil, errors.New("SQLite WAL unavailable")
 	}
 	return db, nil
+}
+
+type sqlQueryer interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func queryRows[T any](ctx context.Context, q sqlQueryer, query string, scan func(*sql.Rows) (T, error), args ...any) ([]T, error) {
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := []T{}
+	for rows.Next() {
+		item, err := scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
 }
 
 type Document struct {

@@ -1,492 +1,592 @@
 package memory
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
-	"math/bits"
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
-const (
-	zoomPageBytes = 4096
-	zoomSuffix    = " … [zoom]"
-)
-
-// Part is a node reference in a rendered View partition of [0, EntryCount).
-type Part = NodeKey
-
-func normalizeInlineWhitespace(s string) string { return strings.Join(strings.Fields(s), " ") }
-
-// FormatEntryLine renders an Entry into a single compact line with normalized whitespace.
-func FormatEntryLine(e Entry) string {
-	kind := e.Kind
-	if kind == "" {
-		kind = KindNote
-	}
-	if text := normalizeInlineWhitespace(e.Text); text != "" {
-		return string(kind) + ": " + text
-	}
-	return string(kind) + ":"
-}
-
-func truncateUTF8(s string, maxBytes int) string {
-	if maxBytes <= 0 {
-		return ""
-	}
-	if len(s) <= maxBytes {
-		return s
-	}
-	n := maxBytes
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
-	}
-	return s[:n]
-}
-
-func previewLine(line string) string {
-	if len(line) <= NodeBytes {
-		return line
-	}
-	limit := NodeBytes - len(zoomSuffix)
-	if limit < 0 {
-		return truncateUTF8(line, NodeBytes)
-	}
-	return strings.TrimRight(truncateUTF8(line, limit), " ") + zoomSuffix
-}
-
-func loadTreeMaps(ctx context.Context, store Store) ([]Entry, map[int]Entry, map[NodeKey]Node, int, error) {
-	entries, err := store.ListEntries(ctx, 0, -1)
-	if err != nil || len(entries) == 0 {
-		return nil, nil, nil, 0, err
-	}
-	existing, err := store.ListNodes(ctx)
-	if err != nil {
-		return nil, nil, nil, 0, err
-	}
-	nodes := make(map[NodeKey]Node, len(existing))
-	for _, n := range existing {
-		nodes[n.Key()] = n
-	}
-	byID := make(map[int]Entry, len(entries))
-	maxID := -1
-	for _, e := range entries {
-		byID[e.ID] = e
-		maxID = max(maxID, e.ID)
-	}
-	return entries, byID, nodes, maxID + 1, nil
-}
-
-// MaterializeFreeNodes creates level-0 and higher-level summary nodes whose
-// verbatim text already fits within NodeBytes (512 B), requiring 0 LLM calls.
-func MaterializeFreeNodes(ctx context.Context, store Store) (int, error) {
-	entries, _, nodes, total, err := loadTreeMaps(ctx, store)
-	if err != nil || len(entries) == 0 {
-		return 0, err
-	}
-
-	created := 0
-	put := func(n Node) error {
-		if err := store.PutNode(ctx, n); err != nil {
-			return err
-		}
-		nodes[n.Key()] = n
-		created++
-		return nil
-	}
-
-	for _, e := range entries {
-		if _, ok := nodes[NodeKey{Level: 0, Index: e.ID}]; ok {
-			continue
-		}
-		if line := FormatEntryLine(e); len(line) <= NodeBytes {
-			if err := put(Node{Level: 0, Index: e.ID, Text: line, TS: e.TS}); err != nil {
-				return created, err
-			}
-		}
-	}
-
-	for level := 1; (1 << level) <= total; level++ {
-		span := 1 << level
-		for idx := 0; (idx+1)*span <= total; idx++ {
-			if _, ok := nodes[NodeKey{Level: level, Index: idx}]; ok {
-				continue
-			}
-			childA, okA := nodes[NodeKey{Level: level - 1, Index: 2 * idx}]
-			childB, okB := nodes[NodeKey{Level: level - 1, Index: 2*idx + 1}]
-			if !okA || !okB {
-				continue
-			}
-			if combined := childA.Text + "\n" + childB.Text; len(combined) <= NodeBytes {
-				ts := childB.TS
-				if ts.IsZero() {
-					ts = childA.TS
-				}
-				if err := put(Node{Level: level, Index: idx, Text: combined, TS: ts}); err != nil {
-					return created, err
-				}
-			}
-		}
-	}
-	return created, nil
-}
-
-// View is a prompt-cache-stable rendered partition of the memory timeline.
+// View is the rendered, budget-capped memory view built from persisted state + recent turns/summaries.
 type View struct {
-	Parts      []Part
-	EntryCount int
-	HighBytes  int
-	LowBytes   int
-	Lines      []string
-	Bytes      int
+	Items        []ViewItem
+	LastTurnKey  string
+	HighBytes    int
+	LowBytes     int
+	Bytes        int
+	OmittedCount int
 }
 
-// Render returns the full newline-delimited view text.
+// Render formats the view into a prompt-cache-stable, tag-escaped string.
 func (v *View) Render() string {
-	if v == nil || len(v.Lines) == 0 {
-		return ""
+	var b strings.Builder
+	if v.OmittedCount > 0 {
+		fmt.Fprintf(&b, "[+%d earlier items — use memory(search/zoom)]\n", v.OmittedCount)
 	}
-	return strings.Join(v.Lines, "\n")
-}
-
-func isValidPartition(parts []Part, count int) bool {
-	pos := 0
-	for _, p := range parts {
-		if p.Level < 0 || p.Index < 0 || p.Start() != pos {
-			return false
+	for i, it := range v.Items {
+		if i > 0 {
+			b.WriteByte('\n')
 		}
-		pos = p.End()
+		b.WriteString(renderViewLine(it))
 	}
-	return pos == count
+	return b.String()
 }
 
-// BuildView builds or incrementally extends a prompt-cache-stable memory View.
-// When prev is valid and the extended view stays within highBytes, prev.Lines
-// remains 100% byte-identical. Only when total bytes exceed highBytes does
-// BuildView batch-merge sibling pairs down toward lowBytes (2/3 of highBytes)
-// using OptChat's age-due priority.
-func BuildView(ctx context.Context, store Store, prev *View, highBytes int) (*View, error) {
+func renderViewLine(it ViewItem) string {
+	text := strings.Join(strings.Fields(EscapeTags(it.Text)), " ")
+	return it.Ref + ": " + text
+}
+
+func formatTurnViewText(t Turn) string {
+	var parts []string
+	if t.User != "" {
+		parts = append(parts, "U: "+t.User)
+	}
+	if t.Work != "" {
+		parts = append(parts, "W: "+t.Work)
+	}
+	if t.Talk != "" {
+		parts = append(parts, "A: "+t.Talk)
+	}
+	return strings.Join(parts, " | ")
+}
+
+func turnToViewItem(t Turn) ViewItem {
+	return ViewItem{
+		Ref:     t.ID,
+		Kind:    "turn",
+		Session: t.Session,
+		Text:    formatTurnViewText(t),
+		FirstTS: t.TS,
+		LastTS:  t.TS,
+	}
+}
+
+func nodeToViewItem(n SummaryNode) ViewItem {
+	return ViewItem{
+		Ref:     n.ID,
+		Kind:    "summary",
+		Level:   n.Level,
+		Session: n.Session,
+		Text:    n.Text,
+		FirstTS: n.FirstTS,
+		LastTS:  n.LastTS,
+	}
+}
+
+// BuildView constructs the O(log N) bounded memory view with hysteresis and a hard byte cap.
+func BuildView(ctx context.Context, store Store, highBytes int) (*View, error) {
 	high, low := NormalizeConfig(Config{ViewBytes: highBytes})
-	total, err := store.EntryCount(ctx)
+
+	var persisted ViewState
+	var persistedRaw []byte
+	if raw, err := store.Get(ctx, KeyView); err != nil {
+		return nil, err
+	} else if raw != nil {
+		persistedRaw = raw
+		_ = json.Unmarshal(raw, &persisted)
+	}
+
+	items := slices.Clone(persisted.Items)
+	lastTurnKey := persisted.LastTurnKey
+	seenRefs := make(map[string]bool, len(items))
+	for _, it := range items {
+		seenRefs[it.Ref] = true
+	}
+
+	// Bounded read: only turns newer than lastTurnKey (or last 64 on cold start).
+	var newTurns []Turn
+	var err error
+	if lastTurnKey != "" {
+		newTurns, err = TurnsSince(ctx, store, lastTurnKey, 64)
+	} else {
+		newTurns, err = RecentTurns(ctx, store, 64)
+	}
 	if err != nil {
 		return nil, err
 	}
-	if total == 0 {
-		return &View{HighBytes: high, LowBytes: low}, nil
-	}
-
-	_, entries, nodes, _, err := loadTreeMaps(ctx, store)
-	if err != nil {
-		return nil, err
-	}
-
-	renderPart := func(p Part) string {
-		if n, ok := nodes[p]; ok {
-			return p.Name() + ": " + n.Text
+	for _, t := range newTurns {
+		if !seenRefs[t.ID] {
+			items = append(items, turnToViewItem(t))
+			seenRefs[t.ID] = true
 		}
-		if p.Level == 0 {
-			if e, ok := entries[p.Index]; ok {
-				return p.Name() + ": " + previewLine(FormatEntryLine(e))
+		if t.ID > lastTurnKey {
+			lastTurnKey = t.ID
+		}
+	}
+
+	v := &View{
+		Items:       items,
+		LastTurnKey: lastTurnKey,
+		HighBytes:   high,
+		LowBytes:    low,
+	}
+	v.Bytes = len(v.Render())
+
+	// Hysteresis: only merge when over HighBytes, then reduce down to LowBytes.
+	if v.Bytes > high {
+		// 1. Load bounded recent summary nodes and incorporate covering nodes oldest-first.
+		nodeRecs, err := store.Scan(ctx, ScanOptions{Prefix: PrefixNode, Limit: 256, Reverse: true})
+		if err != nil {
+			return nil, err
+		}
+		nodes := make([]SummaryNode, 0, len(nodeRecs))
+		for _, r := range nodeRecs {
+			var n SummaryNode
+			if json.Unmarshal(r.Value, &n) == nil && len(n.Children) > 0 {
+				if n.ID == "" {
+					n.ID = r.Key
+				}
+				nodes = append(nodes, n)
 			}
 		}
-		return p.Name() + ": [uncompacted]"
-	}
+		// Sort oldest-first, lower-level first so merges happen deterministically from the oldest prefix.
+		slices.SortFunc(nodes, func(a, b SummaryNode) int {
+			if c := a.FirstTS.Compare(b.FirstTS); c != 0 {
+				return c
+			}
+			if c := cmp.Compare(a.Level, b.Level); c != 0 {
+				return c
+			}
+			return cmp.Compare(a.ID, b.ID)
+		})
 
-	partText := func(p Part) (string, time.Time, bool) {
-		if n, ok := nodes[p]; ok {
-			return n.Text, n.TS, true
-		}
-		if p.Level == 0 {
-			if e, ok := entries[p.Index]; ok {
-				if line := FormatEntryLine(e); len(line) <= NodeBytes {
-					return line, e.TS, true
+		for v.Bytes > low {
+			merged := false
+			for _, n := range nodes {
+				if idx, ok := findContiguousChildren(v.Items, n.Children); ok {
+					v.Items = replaceSpan(v.Items, idx, len(n.Children), nodeToViewItem(n))
+					v.Bytes = len(v.Render())
+					merged = true
+					if v.Bytes <= low {
+						break
+					}
 				}
 			}
-		}
-		return "", time.Time{}, false
-	}
-
-	var parts []Part
-	var lines []string
-	startID := 0
-	if prev != nil && prev.EntryCount <= total && isValidPartition(prev.Parts, prev.EntryCount) && len(prev.Lines) == len(prev.Parts) {
-		parts = slices.Clone(prev.Parts)
-		lines = slices.Clone(prev.Lines)
-		startID = prev.EntryCount
-	}
-	for id := startID; id < total; id++ {
-		p := Part{Level: 0, Index: id}
-		parts = append(parts, p)
-		lines = append(lines, renderPart(p))
-	}
-
-	totalBytes := renderedBytes(lines)
-	if totalBytes > high {
-		for totalBytes > low {
-			bestK, bestDue, bestStart := -1, -1.0, 0
-			var bestParent Node
-			bestNeedsStore := false
-
-			for k := 0; k+1 < len(parts); k++ {
-				a, b := parts[k], parts[k+1]
-				if a.Level != b.Level || a.Index%2 != 0 || b.Index != a.Index+1 {
-					continue
-				}
-				parentKey := NodeKey{Level: a.Level + 1, Index: a.Index / 2}
-				parentNode, ok := nodes[parentKey]
-				needsStore := false
-				if !ok {
-					textA, tsA, okA := partText(a)
-					textB, tsB, okB := partText(b)
-					if !okA || !okB {
-						continue
-					}
-					combined := textA + "\n" + textB
-					if len(combined) > NodeBytes {
-						continue
-					}
-					ts := tsB
-					if ts.IsZero() {
-						ts = tsA
-					}
-					parentNode = Node{Level: parentKey.Level, Index: parentKey.Index, Text: combined, TS: ts}
-					needsStore = true
-				}
-
-				start := a.Start()
-				due := float64(total-start) / float64(int(1)<<(a.Level+2))
-				if bestK == -1 || due > bestDue || (due == bestDue && start < bestStart) {
-					bestK, bestDue, bestStart, bestParent, bestNeedsStore = k, due, start, parentNode, needsStore
-				}
-			}
-			if bestK == -1 {
+			if !merged {
 				break
 			}
-			if bestNeedsStore {
-				nodes[bestParent.Key()] = bestParent
-				_ = store.PutNode(ctx, bestParent)
+		}
+
+		// 2. Free-node promotion (0 LLM calls): merge contiguous b=4 groups that fit in <= NodeBytes.
+		if v.Bytes > low {
+			promoted, err := promoteFreeNodes(ctx, store, &v.Items, low)
+			if err != nil {
+				return nil, err
 			}
-			mergedPart := bestParent.Key()
-			mergedLine := mergedPart.Name() + ": " + bestParent.Text
-			totalBytes = totalBytes - (len(lines[bestK]) + 1 + len(lines[bestK+1])) + len(mergedLine)
-			parts[bestK] = mergedPart
-			parts = slices.Delete(parts, bestK+1, bestK+2)
-			lines[bestK] = mergedLine
-			lines = slices.Delete(lines, bestK+1, bestK+2)
+			if promoted > 0 {
+				v.Bytes = len(v.Render())
+			}
 		}
 	}
 
-	return &View{
-		Parts:      parts,
-		EntryCount: total,
-		HighBytes:  high,
-		LowBytes:   low,
-		Lines:      lines,
-		Bytes:      totalBytes,
-	}, nil
+	// 3. HARD GUARANTEED CAP: View.Bytes <= HighBytes is an unbreakable invariant.
+	for v.Bytes > high && len(v.Items) > 1 {
+		v.Items = v.Items[1:]
+		v.OmittedCount++
+		v.Bytes = len(v.Render())
+	}
+	if v.Bytes > high && len(v.Items) == 1 {
+		// Truncate single oversized item so rendered output never exceeds high.
+		overhead := len(v.Render()) - len(v.Items[0].Text)
+		avail := high - overhead - 16
+		if avail < 16 {
+			avail = 16
+		}
+		v.Items[0].Text = TruncateUTF8(v.Items[0].Text, avail)
+		v.Bytes = len(v.Render())
+	}
+
+	// Persist m/view ONLY when items or lastTurnKey actually changed (0-write idempotency).
+	nextState := ViewState{
+		Items:       v.Items,
+		LastTurnKey: v.LastTurnKey,
+		UpdatedAt:   time.Now().UTC(),
+	}
+	if !viewStateEqual(persisted, nextState) || persistedRaw == nil {
+		if len(v.Items) > 0 || v.LastTurnKey != "" {
+			if raw, err := json.Marshal(nextState); err == nil {
+				if !bytes.Equal(persistedRaw, raw) {
+					_ = store.Put(ctx, KeyView, raw)
+				}
+			}
+		}
+	}
+
+	return v, nil
 }
 
-func renderedBytes(lines []string) int {
-	if len(lines) == 0 {
-		return 0
+func viewStateEqual(a, b ViewState) bool {
+	if a.LastTurnKey != b.LastTurnKey || len(a.Items) != len(b.Items) {
+		return false
 	}
-	n := len(lines) - 1
-	for _, l := range lines {
-		n += len(l)
+	for i := range a.Items {
+		if a.Items[i] != b.Items[i] {
+			return false
+		}
 	}
-	return n
+	return true
 }
 
-// Zoom inspects a single verbatim entry (n == 1, paged at 4096 bytes) or
-// expands a power-of-2 summary node (n > 1, aligned id%n == 0) into its
-// constituent halves up to depth (default 1, max 3).
-func Zoom(ctx context.Context, store Store, id, n, depth, offset int) (string, error) {
-	if id < 0 || n < 1 {
-		return "", ErrInvalidRef
+func findContiguousChildren(items []ViewItem, children []string) (int, bool) {
+	n := len(children)
+	if n == 0 || len(items) < n {
+		return -1, false
 	}
-	if n == 1 {
-		e, err := store.GetEntry(ctx, id)
+	for i := 0; i <= len(items)-n; i++ {
+		if items[i].Ref != children[0] {
+			continue
+		}
+		match := true
+		for j := 1; j < n; j++ {
+			if items[i+j].Ref != children[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return i, true
+		}
+	}
+	return -1, false
+}
+
+func replaceSpan(items []ViewItem, start, count int, replacement ViewItem) []ViewItem {
+	out := make([]ViewItem, 0, len(items)-count+1)
+	out = append(out, items[:start]...)
+	out = append(out, replacement)
+	out = append(out, items[start+count:]...)
+	return out
+}
+
+// promoteFreeNodes merges contiguous b=4 groups whose verbatim combined text fits in <= NodeBytes
+// into free SummaryNodes (0 LLM calls). Stops once rendered size <= targetBytes (if targetBytes > 0).
+func promoteFreeNodes(ctx context.Context, store Store, items *[]ViewItem, targetBytes int) (int, error) {
+	promoted := 0
+	for {
+		if targetBytes > 0 {
+			v := View{Items: *items}
+			if len(v.Render()) <= targetBytes {
+				break
+			}
+		}
+		idx, group := findFreeGroup(*items)
+		if idx < 0 {
+			break
+		}
+		node := buildFreeNode(group)
+		if err := PutNode(ctx, store, node); err != nil {
+			return promoted, err
+		}
+		*items = replaceSpan(*items, idx, len(group), nodeToViewItem(node))
+		promoted++
+	}
+	return promoted, nil
+}
+
+func findFreeGroup(items []ViewItem) (int, []ViewItem) {
+	if len(items) < BranchFactor {
+		return -1, nil
+	}
+	for i := 0; i <= len(items)-BranchFactor; i++ {
+		group := items[i : i+BranchFactor]
+		if !sameGroupKind(group) {
+			continue
+		}
+		combined := combineVerbatim(group)
+		if len(combined) <= NodeBytes {
+			return i, group
+		}
+	}
+	return -1, nil
+}
+
+func sameGroupKind(group []ViewItem) bool {
+	first := group[0]
+	for _, it := range group[1:] {
+		if it.Kind != first.Kind || it.Level != first.Level {
+			return false
+		}
+		// Level-1 turns MUST belong to the exact same session!
+		if first.Kind == "turn" && it.Session != first.Session {
+			return false
+		}
+	}
+	return true
+}
+
+func combineVerbatim(group []ViewItem) string {
+	parts := make([]string, len(group))
+	for i, it := range group {
+		parts[i] = strings.Join(strings.Fields(it.Text), " ")
+	}
+	return strings.Join(parts, " ; ")
+}
+
+func buildFreeNode(group []ViewItem) SummaryNode {
+	level := 1
+	session := ""
+	if group[0].Kind == "summary" {
+		level = group[0].Level + 1
+	} else {
+		session = group[0].Session
+	}
+	children := make([]string, len(group))
+	for i, it := range group {
+		children[i] = it.Ref
+	}
+	firstTS := group[0].FirstTS
+	lastTS := group[len(group)-1].LastTS
+	return SummaryNode{
+		ID:       NewNodeKey(level, firstTS),
+		Level:    level,
+		Session:  session,
+		Children: children,
+		FirstTS:  firstTS,
+		LastTS:   lastTS,
+		Text:     combineVerbatim(group),
+		TS:       time.Now().UTC(),
+	}
+}
+
+// Zoom inspects a turn ("e/...") or expands a summary node ("s/...") with UTF-8 safe paging.
+func Zoom(ctx context.Context, store Store, ref string, depth, offset int) (string, error) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return "", fmt.Errorf("memory: zoom requires a non-empty ref")
+	}
+	if depth < 1 {
+		depth = 1
+	}
+	if depth > 3 {
+		depth = 3
+	}
+	if offset < 0 {
+		offset = 0
+	}
+
+	var full string
+	switch {
+	case strings.HasPrefix(ref, PrefixTurn):
+		t, ok, err := GetTurn(ctx, store, ref)
 		if err != nil {
 			return "", err
 		}
-		header := formatEntryHeader(e)
-		full := header + "\n" + e.Text
-		offset = max(offset, 0)
-		for offset < len(full) && !utf8.RuneStart(full[offset]) {
-			offset++
+		if !ok {
+			return "", fmt.Errorf("memory: turn %q not found", ref)
 		}
-		if offset >= len(full) {
-			return header + "\n[end of entry]", nil
+		var b strings.Builder
+		fmt.Fprintf(&b, "[turn %s · %s · peer=%s session=%s]\n",
+			t.ID, t.TS.UTC().Format(time.RFC3339), t.Peer, t.Session)
+		if t.User != "" {
+			b.WriteString("User: ")
+			b.WriteString(EscapeTags(t.User))
+			b.WriteByte('\n')
 		}
-		rest := full[offset:]
-		if len(rest) <= zoomPageBytes {
-			return rest, nil
+		if t.Work != "" {
+			b.WriteString("Work: ")
+			b.WriteString(EscapeTags(t.Work))
+			b.WriteByte('\n')
 		}
-		page := truncateUTF8(rest, zoomPageBytes)
-		nextOffset := offset + len(page)
-		return fmt.Sprintf("%s\n... [more: offset=%d, remaining=%d bytes]", page, nextOffset, len(full)-nextOffset), nil
+		if t.Talk != "" {
+			b.WriteString("Assistant: ")
+			b.WriteString(EscapeTags(t.Talk))
+			b.WriteByte('\n')
+		}
+		full = strings.TrimRight(b.String(), "\n")
+
+	case strings.HasPrefix(ref, PrefixNode):
+		var b strings.Builder
+		if err := expandNode(ctx, store, ref, depth, 0, &b); err != nil {
+			return "", err
+		}
+		full = strings.TrimRight(b.String(), "\n")
+
+	default:
+		return "", fmt.Errorf("memory: unsupported ref %q (expected e/... or s/...)", ref)
 	}
 
-	if n&(n-1) != 0 || id%n != 0 {
-		return "", ErrInvalidRef
+	return pageUTF8(full, offset, ZoomPageBytes), nil
+}
+
+func expandNode(ctx context.Context, store Store, ref string, depth, indent int, b *strings.Builder) error {
+	n, ok, err := GetNode(ctx, store, ref)
+	if err != nil {
+		return err
 	}
+	if !ok {
+		return fmt.Errorf("memory: summary node %q not found", ref)
+	}
+	pad := strings.Repeat("  ", indent)
+	fmt.Fprintf(b, "%s[summary %s · L%d · %s..%s]\n%s%s\n",
+		pad, n.ID, n.Level,
+		n.FirstTS.UTC().Format(time.RFC3339),
+		n.LastTS.UTC().Format(time.RFC3339),
+		pad, EscapeTags(n.Text))
 	if depth <= 0 {
-		depth = 1
+		return nil
 	}
-	depth = min(depth, 3)
-
-	var out []string
-	var expand func(cid, cn, d int) error
-	expand = func(cid, cn, d int) error {
-		if d <= 0 || cn == 1 {
-			if cn == 1 {
-				e, err := store.GetEntry(ctx, cid)
-				if err != nil {
-					return err
+	for _, child := range n.Children {
+		if strings.HasPrefix(child, PrefixNode) {
+			if depth > 1 {
+				if err := expandNode(ctx, store, child, depth-1, indent+1, b); err != nil {
+					fmt.Fprintf(b, "%s  - %s (missing)\n", pad, child)
 				}
-				out = append(out, fmt.Sprintf("%d+1: %s", cid, FormatEntryLine(e)))
-				return nil
+			} else if cn, ok, _ := GetNode(ctx, store, child); ok {
+				fmt.Fprintf(b, "%s  - %s: %s\n", pad, cn.ID, EscapeTags(cn.Text))
 			}
-			key := NodeKey{Level: bits.TrailingZeros(uint(cn)), Index: cid / cn}
-			node, ok, err := store.GetNode(ctx, key)
-			if err != nil {
-				return err
+		} else if strings.HasPrefix(child, PrefixTurn) {
+			if t, ok, _ := GetTurn(ctx, store, child); ok {
+				preview := TruncateUTF8(formatTurnViewText(t), 240)
+				fmt.Fprintf(b, "%s  - %s: %s\n", pad, t.ID, EscapeTags(preview))
+			} else {
+				fmt.Fprintf(b, "%s  - %s (missing)\n", pad, child)
 			}
-			text := "[uncompacted]"
-			if ok {
-				text = node.Text
-			}
-			out = append(out, fmt.Sprintf("%d+%d: %s", cid, cn, text))
-			return nil
 		}
-		half := cn / 2
-		if err := expand(cid, half, d-1); err != nil {
-			return err
-		}
-		return expand(cid+half, half, d-1)
 	}
-
-	if err := expand(id, n, depth); err != nil {
-		return "", err
-	}
-	return strings.Join(out, "\n"), nil
+	return nil
 }
 
-func formatEntryHeader(e Entry) string {
-	ts := "unknown"
-	if !e.TS.IsZero() {
-		ts = e.TS.UTC().Format(time.RFC3339)
+func pageUTF8(s string, offset, pageBytes int) string {
+	if offset >= len(s) {
+		return fmt.Sprintf("[end of content; total=%d bytes]", len(s))
 	}
-	kind := e.Kind
-	if kind == "" {
-		kind = KindNote
+	// Snap offset backward to a valid UTF-8 rune boundary.
+	for offset > 0 && !utf8.RuneStart(s[offset]) {
+		offset--
 	}
-	return fmt.Sprintf("[entry #%d · %s · %s · peer=%s session=%s]", e.ID, kind, ts, e.Peer, e.Session)
+	end := offset + pageBytes
+	if end >= len(s) {
+		return s[offset:]
+	}
+	for end > offset && !utf8.RuneStart(s[end]) {
+		end--
+	}
+	return fmt.Sprintf("%s\n[truncated at %d/%d bytes — call zoom with offset=%d for more]",
+		s[offset:end], end, len(s), end)
 }
 
-// Search performs fast case-insensitive lexical search across both summary
-// nodes and verbatim entries, returning deduplicated ranked hits.
+// Search delegates to Searcher if implemented by store, otherwise runs a bounded 2-stage scan.
 func Search(ctx context.Context, store Store, query string, limit int) ([]SearchHit, error) {
-	q := strings.ToLower(strings.TrimSpace(query))
-	if q == "" {
+	query = strings.TrimSpace(query)
+	if query == "" {
 		return nil, nil
 	}
 	if limit <= 0 {
 		limit = 20
 	}
-	limit = min(limit, 50)
-	tokens := strings.Fields(q)
-
-	type scoredHit struct {
-		hit   SearchHit
-		score int
+	if limit > 50 {
+		limit = 50
 	}
-	byRef := make(map[string]scoredHit)
+	if sr, ok := store.(Searcher); ok {
+		return sr.Search(ctx, query, limit)
+	}
 
-	scoreText := func(text string) int {
-		lower := strings.ToLower(text)
-		score, matched := 0, 0
-		if strings.Contains(lower, q) {
-			score += 10
-		}
-		for _, tok := range tokens {
-			if strings.Contains(lower, tok) {
-				matched++
-				score += 2
+	qLower := strings.ToLower(query)
+	tokens := tokenize(qLower)
+	var hits []SearchHit
+
+	// Stage 1: profile (limit 100) + summaries (limit 500, newest first).
+	if recs, err := store.Scan(ctx, ScanOptions{Prefix: PrefixProfile, Limit: 100}); err == nil {
+		for _, r := range recs {
+			var p ProfileEntry
+			if json.Unmarshal(r.Value, &p) != nil {
+				continue
 			}
-		}
-		if matched == 0 {
-			return 0
-		}
-		if matched == len(tokens) {
-			score += 4
-		}
-		return score
-	}
-
-	entries, err := store.ListEntries(ctx, 0, -1)
-	if err != nil {
-		return nil, err
-	}
-	for _, e := range entries {
-		line := FormatEntryLine(e)
-		if sc := scoreText(line); sc > 0 {
-			ref := fmt.Sprintf("%d+1", e.ID)
-			byRef[ref] = scoredHit{
-				hit: SearchHit{
-					Ref: ref, ID: e.ID, Span: 1, Kind: e.Kind,
-					Snippet: previewLine(line), TS: e.TS, Peer: e.Peer, Session: e.Session,
-				},
-				score: sc,
+			if score := scoreText(p.Content, qLower, tokens); score > 0 {
+				hits = append(hits, SearchHit{
+					Key:     r.Key,
+					Kind:    "profile",
+					Snippet: TruncateUTF8(EscapeTags(p.Content), 240),
+					TS:      p.TS,
+					Score:   score + 1.5, // slight boost for curated profile facts
+				})
 			}
 		}
 	}
 
-	nodes, err := store.ListNodes(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for _, n := range nodes {
-		if n.Level == 0 {
-			continue
-		}
-		if sc := scoreText(n.Text); sc > 0 {
-			k := n.Key()
-			ref := k.Name()
-			if prev, exists := byRef[ref]; !exists || sc > prev.score {
-				byRef[ref] = scoredHit{
-					hit:   SearchHit{Ref: ref, ID: k.Start(), Span: k.Span(), Snippet: n.Text, TS: n.TS},
-					score: sc,
-				}
+	if recs, err := store.Scan(ctx, ScanOptions{Prefix: PrefixNode, Limit: 500, Reverse: true}); err == nil {
+		for _, r := range recs {
+			var n SummaryNode
+			if json.Unmarshal(r.Value, &n) != nil {
+				continue
+			}
+			if score := scoreText(n.Text, qLower, tokens); score > 0 {
+				hits = append(hits, SearchHit{
+					Key:     r.Key,
+					Kind:    "summary",
+					Session: n.Session,
+					Snippet: TruncateUTF8(EscapeTags(n.Text), 240),
+					TS:      n.LastTS,
+					Score:   score + 0.5,
+				})
 			}
 		}
 	}
 
-	results := make([]scoredHit, 0, len(byRef))
-	for _, sh := range byRef {
-		results = append(results, sh)
+	// Stage 2: recent turns (limit 500, newest first).
+	if recs, err := store.Scan(ctx, ScanOptions{Prefix: PrefixTurn, Limit: 500, Reverse: true}); err == nil {
+		for _, r := range recs {
+			var t Turn
+			if json.Unmarshal(r.Value, &t) != nil {
+				continue
+			}
+			text := formatTurnViewText(t)
+			if score := scoreText(text, qLower, tokens); score > 0 {
+				hits = append(hits, SearchHit{
+					Key:     r.Key,
+					Kind:    "turn",
+					Session: t.Session,
+					Peer:    t.Peer,
+					Snippet: TruncateUTF8(EscapeTags(text), 240),
+					TS:      t.TS,
+					Score:   score,
+				})
+			}
+		}
 	}
-	slices.SortFunc(results, func(a, b scoredHit) int {
-		if c := cmp.Compare(b.score, a.score); c != 0 {
+
+	slices.SortFunc(hits, func(a, b SearchHit) int {
+		if c := cmp.Compare(b.Score, a.Score); c != 0 {
 			return c
 		}
-		if !a.hit.TS.Equal(b.hit.TS) {
-			if a.hit.TS.After(b.hit.TS) {
-				return -1
-			}
-			return 1
-		}
-		return cmp.Compare(b.hit.ID, a.hit.ID)
+		return b.TS.Compare(a.TS)
 	})
-	if len(results) > limit {
-		results = results[:limit]
-	}
-	hits := make([]SearchHit, len(results))
-	for i, r := range results {
-		hits[i] = r.hit
+	if len(hits) > limit {
+		hits = hits[:limit]
 	}
 	return hits, nil
+}
+
+func tokenize(s string) []string {
+	return strings.FieldsFunc(s, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+}
+
+func scoreText(text, qLower string, tokens []string) float64 {
+	lower := strings.ToLower(text)
+	var score float64
+	if strings.Contains(lower, qLower) {
+		score += 4.0
+	}
+	words := tokenize(lower)
+	wordSet := make(map[string]bool, len(words))
+	for _, w := range words {
+		wordSet[w] = true
+	}
+	for _, tok := range tokens {
+		if wordSet[tok] {
+			score += 2.0
+		} else if strings.Contains(lower, tok) {
+			score += 0.5
+		}
+	}
+	return score
 }

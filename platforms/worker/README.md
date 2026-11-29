@@ -77,9 +77,9 @@ once, under an alias derived from the object name, and is attached as its
   needs the object's own instance grant for the destination, and a grant on
   the destination for the object's instance subject.
 - **Plugins.** The object's settings turn on `titles`, `tasks`, `questions` (answered by the app
-  or peer driving the object), `memory` (its journal is the document `/agent/memory/memory.jsonl`,
-  shared with the object's Mitosis sync group) and `memtree` (experimental, `docs/plugins.md`): with memtree, every prompt starts from a fixed-size view of the whole
-  conversation, and its summaries live in the session journal in object storage.
+  or peer driving the object) and `memory` (backed by the 4-method KV journal document
+  `/agent/memory/memory.jsonl` with a `b=4` summary tree and bounded Mitosis sync across the
+  object's sync group).
 - **Admin.** `POST /agents/<name>/mitosis/admin` with `{"method", "params"}`,
   behind `ORB_TOKEN`, runs the owner methods of `orb mitosis`: `status`,
   `instances`, `peers`, `grants`, `invite`, `approve`, `block`, `grant`,

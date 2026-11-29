@@ -48,7 +48,7 @@ func checkPlugins() {
 				}
 			}
 		}
-		profile, err := store.GetProfile(context.Background())
+		profile, err := memory.GetProfile(context.Background(), store)
 		if err != nil {
 			panic(err)
 		}

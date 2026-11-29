@@ -290,15 +290,14 @@ func TestMemoryCatalogUsesAgentDirStore(t *testing.T) {
 		"action": "profile", "op": "add", "content": "Local profile marker.",
 	}, nil))
 	store := must(filestore.NewFileStore(filepath.Join(agentDir, "memory")))
-	profile := must(store.GetProfile(ctx))
+	profile := must(memorysdk.GetProfile(ctx, store))
 	if len(profile) != 1 || profile[0].Content != "Local profile marker." {
 		t.Fatalf("local profile = %#v", profile)
 	}
 
-	// Verify search and zoom actions on timeline entries in the same store.
-	entry := must(store.AppendEntry(ctx, memorysdk.Entry{
-		Kind: memorysdk.KindUser,
-		Text: "Migrated auth middleware to JWT tokens.",
+	// Verify search and zoom actions on turns in the same store.
+	turn := must(memorysdk.AppendTurn(ctx, store, memorysdk.Turn{
+		User: "Migrated auth middleware to JWT tokens.",
 	}))
 	searchRes := must(tool.Execute(ctx, "search", map[string]any{
 		"action": "search", "query": "JWT",
@@ -306,10 +305,10 @@ func TestMemoryCatalogUsesAgentDirStore(t *testing.T) {
 	require(t, strings.Contains(ai.ContentText(searchRes.Content), "JWT"), "search output = %q", ai.ContentText(searchRes.Content))
 
 	zoomRes := must(tool.Execute(ctx, "zoom", map[string]any{
-		"action": "zoom", "id": entry.ID,
+		"action": "zoom", "ref": turn.ID,
 	}, nil))
 	require(t, strings.Contains(ai.ContentText(zoomRes.Content), "Migrated auth middleware"), "zoom output = %q", ai.ContentText(zoomRes.Content))
-	require(t, strings.Contains(ai.ContentText(zoomRes.Content), fmt.Sprintf("entry #%d", entry.ID)), "zoom header = %q", ai.ContentText(zoomRes.Content))
+	require(t, strings.Contains(ai.ContentText(zoomRes.Content), turn.ID), "zoom header = %q", ai.ContentText(zoomRes.Content))
 }
 
 func pluginTool(t *testing.T, plugin, tool string, options CatalogOptions, runnerOptions extensions.RunnerOptions) engine.AgentTool {
@@ -505,8 +504,8 @@ func TestMemoryOnMemoryWriteFiresAfterCommit(t *testing.T) {
 	require(t, writes == 2, "writes after profile set = %d, want 2", writes)
 
 	// Failing profile remove must not fire OnMemoryWrite.
-	if _, err := mem.Execute(ctx, "5", map[string]any{"action": "profile", "op": "remove", "old_text": "missing"}, nil); err == nil {
-		t.Fatal("expected remove of missing item to fail")
+	if _, err := mem.Execute(ctx, "5", map[string]any{"action": "profile", "op": "remove", "old_text": ""}, nil); err == nil {
+		t.Fatal("expected remove with empty old_text to fail")
 	}
 	require(t, writes == 2, "writes after failed remove = %d, want 2", writes)
 

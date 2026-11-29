@@ -224,7 +224,7 @@ func TestOpenRefusesUnsafeOrUnknownDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec("DROP TABLE foreign_sessions; DROP TABLE foreign_sources; DROP TABLE memory_items; DROP TABLE chat_pending; DROP TABLE memory_entries; DROP TABLE memory_nodes; DROP TABLE memory_profile; ALTER TABLE sessions DROP COLUMN preview; ALTER TABLE sessions DROP COLUMN message_count; ALTER TABLE sessions DROP COLUMN local_only; PRAGMA user_version=1"); err != nil {
+	if _, err := db.Exec("DROP TABLE foreign_sessions; DROP TABLE foreign_sources; DROP TABLE chat_pending; DROP TABLE memory_records; ALTER TABLE sessions DROP COLUMN preview; ALTER TABLE sessions DROP COLUMN message_count; ALTER TABLE sessions DROP COLUMN local_only; PRAGMA user_version=1"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Document("upgrade", "retained").Update(ctx, func([]byte) ([]byte, error) { return []byte("retained"), nil }); err != nil {
@@ -378,12 +378,13 @@ func TestMemoryRemovalTombstones(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 	store := db.Memory("agent")
+	shared := memory.Shared{Store: store}
 	ts := time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)
 	entry := memory.ProfileEntry{ID: "m1", Content: "secret forgotten fact", TS: ts}
-	if err := store.SaveProfile(ctx, []memory.ProfileEntry{entry}); err != nil {
+	if err := memory.SaveProfile(ctx, store, []memory.ProfileEntry{entry}); err != nil {
 		t.Fatal(err)
 	}
-	profile, err := store.GetProfile(ctx)
+	profile, err := memory.GetProfile(ctx, store)
 	if err != nil || len(profile) != 1 {
 		t.Fatalf("GetProfile = %+v, %v", profile, err)
 	}
@@ -391,37 +392,37 @@ func TestMemoryRemovalTombstones(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Removing from profile records digest tombstone under "p/<id>".
-	if err := store.SaveProfile(ctx, nil); err != nil {
+	// Removing from profile records digest tombstone under "m/del/p/<id>".
+	if err := memory.SaveProfile(ctx, store, nil); err != nil {
 		t.Fatal(err)
 	}
-	rem, err := store.Removed(ctx)
+	rem, err := shared.Removed(ctx)
 	if err != nil || rem["p/m1"] != jsonwire.Digest(itemRaw) {
 		t.Fatalf("Removed after SaveProfile(nil) = %+v, %v; want %s", rem, err, jsonwire.Digest(itemRaw))
 	}
-	// Forgotten text must not remain in orb.db documents.
-	var docContent []byte
-	if err := db.QueryRowContext(ctx, "SELECT content FROM documents WHERE namespace='agent' AND key=?", memoryRemovedKey).Scan(&docContent); err != nil {
+	// Forgotten text must not remain in memory_records.
+	var tombPayload []byte
+	if err := db.QueryRowContext(ctx, "SELECT payload FROM memory_records WHERE namespace='agent' AND key=?", memory.PrefixDelete+"p/m1").Scan(&tombPayload); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(docContent), "secret forgotten fact") {
-		t.Fatalf("orb.db documents retained forgotten text: %s", docContent)
+	if strings.Contains(string(tombPayload), "secret forgotten fact") {
+		t.Fatalf("memory_records retained forgotten text: %s", tombPayload)
 	}
 	// Local re-add clears tombstone.
-	if err := store.SaveProfile(ctx, []memory.ProfileEntry{{ID: "m1", Content: "again", TS: ts}}); err != nil {
+	if err := memory.SaveProfile(ctx, store, []memory.ProfileEntry{{ID: "m1", Content: "again", TS: ts}}); err != nil {
 		t.Fatal(err)
 	}
-	if rem, err := store.Removed(ctx); err != nil || len(rem) != 0 {
+	if rem, err := shared.Removed(ctx); err != nil || len(rem) != 0 {
 		t.Fatalf("Removed after re-add = %+v, %v", rem, err)
 	}
-	// Remove again, then Purge drops both profile row and tombstone.
-	if err := store.SaveProfile(ctx, nil); err != nil {
+	// Remove again, then delete tombstone directly.
+	if err := memory.SaveProfile(ctx, store, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Purge(ctx, "p/m1"); err != nil {
+	if err := store.Delete(ctx, memory.PrefixDelete+"p/m1"); err != nil {
 		t.Fatal(err)
 	}
-	if rem, err := store.Removed(ctx); err != nil || len(rem) != 0 {
-		t.Fatalf("Removed after Purge = %+v, %v", rem, err)
+	if rem, err := shared.Removed(ctx); err != nil || len(rem) != 0 {
+		t.Fatalf("Removed after Delete tombstone = %+v, %v", rem, err)
 	}
 }

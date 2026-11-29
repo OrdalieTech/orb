@@ -4,228 +4,165 @@ import (
 	"context"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/OrdalieTech/orb/agent/extensions"
 	"github.com/OrdalieTech/orb/ai"
-	"github.com/OrdalieTech/orb/engine"
 	memorysdk "github.com/OrdalieTech/orb/plugins/memory"
 )
 
-func strPtr(s string) *string { return &s }
-
-type captureUI struct {
-	extensions.NoopUI
-	mu      sync.Mutex
-	notices []string
+type fakeExtAPI struct {
+	extensions.API
+	mu       sync.Mutex
+	tools    map[string]extensions.ToolDefinition
+	commands map[string]extensions.Command
+	handlers map[extensions.EventType][]extensions.Handler
 }
 
-func (u *captureUI) Notify(message string, _ extensions.NotificationType) {
-	u.mu.Lock()
-	u.notices = append(u.notices, message)
-	u.mu.Unlock()
-}
-
-func (u *captureUI) lastNotice() string {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	if len(u.notices) == 0 {
-		return ""
+func newFakeExtAPI() *fakeExtAPI {
+	return &fakeExtAPI{
+		tools:    make(map[string]extensions.ToolDefinition),
+		commands: make(map[string]extensions.Command),
+		handlers: make(map[extensions.EventType][]extensions.Handler),
 	}
-	return u.notices[len(u.notices)-1]
 }
 
-// blockingStore blocks EntryCount until ctx is cancelled, simulating a locked SQLite store.
-type blockingStore struct {
-	*memorysdk.MemoryStore
-	blockEntryCount bool
+func (f *fakeExtAPI) RegisterTool(def extensions.ToolDefinition) {
+	f.mu.Lock()
+	f.tools[def.Name] = def
+	f.mu.Unlock()
 }
 
-func (s *blockingStore) EntryCount(ctx context.Context) (int, error) {
-	if s.blockEntryCount {
-		<-ctx.Done()
-		return 0, ctx.Err()
+func (f *fakeExtAPI) RegisterCommand(name string, cmd extensions.Command) {
+	f.mu.Lock()
+	f.commands[name] = cmd
+	f.mu.Unlock()
+}
+
+func (f *fakeExtAPI) On(eventType extensions.EventType, handler extensions.Handler) {
+	f.mu.Lock()
+	f.handlers[eventType] = append(f.handlers[eventType], handler)
+	f.mu.Unlock()
+}
+
+func (f *fakeExtAPI) emit(ctx context.Context, et extensions.EventType, ev extensions.Event, ec extensions.Context) (any, error) {
+	f.mu.Lock()
+	hs := append([]extensions.Handler(nil), f.handlers[et]...)
+	f.mu.Unlock()
+	var last any
+	for _, h := range hs {
+		res, err := h(ctx, ev, ec)
+		if err != nil {
+			return nil, err
+		}
+		if res != nil {
+			last = res
+		}
 	}
-	return s.MemoryStore.EntryCount(ctx)
+	return last, nil
 }
 
-func newTestRunner(t *testing.T, factory extensions.Factory) (*extensions.Runner, *captureUI) {
-	t.Helper()
-	cwd := t.TempDir()
-	reg := extensions.NewRegistry(cwd)
-	if err := reg.Register("memory", factory); err != nil {
-		t.Fatalf("Register: %v", err)
+func TestExtensionLifecycleAndCommands(t *testing.T) {
+	ctx := context.Background()
+	store := memorysdk.NewMemoryStore()
+
+	if _, err := memorysdk.ProfileAdd(ctx, store, "Likes fast tests"); err != nil {
+		t.Fatal(err)
 	}
-	ui := &captureUI{}
-	runner := extensions.NewRunner(reg, extensions.RunnerOptions{
-		CWD:  cwd,
-		Mode: extensions.Mode("tui"),
-		UI:   ui,
+
+	var sumCalls atomic.Int32
+	api := newFakeExtAPI()
+	factory := Extension(store, Options{
+		Peer:      "mac",
+		ViewBytes: memorysdk.MinViewBytes,
+		Summarizer: func(_ context.Context, _, _ string) (string, error) {
+			sumCalls.Add(1)
+			return "Summary of conversation turns.", nil
+		},
 	})
-	return runner, ui
-}
-
-func TestExtensionRegistersSingleToolAndCommand(t *testing.T) {
-	store := memorysdk.NewMemoryStore()
-	// Verify 1-arg Extension(store) still compiles and works.
-	runner, _ := newTestRunner(t, Extension(store))
-
-	tools := runner.AllRegisteredTools()
-	if len(tools) != 1 {
-		t.Fatalf("expected 1 registered tool, got %d", len(tools))
-	}
-	if tools[0].Definition.Name != "memory" {
-		t.Fatalf("expected tool 'memory', got %q", tools[0].Definition.Name)
+	if err := factory(api); err != nil {
+		t.Fatal(err)
 	}
 
-	commands := runner.RegisteredCommands()
-	if len(commands) != 1 || commands[0].InvocationName != "memory" {
-		t.Fatalf("expected /memory command to be registered, got %+v", commands)
+	if _, ok := api.tools["memory"]; !ok {
+		t.Fatal("expected 'memory' tool to be registered")
+	}
+	cmd, ok := api.commands["memory"]
+	if !ok {
+		t.Fatal("expected '/memory' command to be registered")
 	}
 
-	runner.Emit(context.Background(), extensions.SessionShutdownEvent{})
-}
-
-func TestBeforeAgentStartInjectionAndTimeoutFailOpen(t *testing.T) {
-	ctx := context.Background()
-	baseStore := memorysdk.NewMemoryStore()
-	_, _ = baseStore.AppendEntry(ctx, memorysdk.Entry{Kind: memorysdk.KindUser, Text: "Initial memory fact"})
-	store := &blockingStore{MemoryStore: baseStore}
-
-	runner, _ := newTestRunner(t, Extension(store, Options{Peer: "test-peer"}))
-	defer runner.Emit(ctx, extensions.SessionShutdownEvent{})
-
-	runner.Emit(ctx, extensions.SessionStartEvent{})
-
-	// Simulate another session appending an entry.
-	_, _ = baseStore.AppendEntry(ctx, memorysdk.Entry{Kind: memorysdk.KindTalk, Text: "Cross-session update"})
-
-	res := runner.EmitBeforeAgentStart(ctx, "hello", nil, nil, "BASE_PROMPT", extensions.SystemPromptOptions{})
-	if res == nil || res.SystemPrompt == nil || !strings.Contains(*res.SystemPrompt, "Initial memory fact") {
-		t.Fatalf("expected frozen system prompt with Initial memory fact, got %+v", res)
+	// SessionStart loads view & starts compactor.
+	if _, err := api.emit(ctx, extensions.EventSessionStart, extensions.SessionStartEvent{}, nil); err != nil {
+		t.Fatal(err)
 	}
-	if len(res.Messages) != 1 || res.Messages[0].CustomType != "orb.memory" {
-		t.Fatalf("expected 1 orb.memory custom message, got %+v", res.Messages)
-	}
-	if content, _ := res.Messages[0].Content.(string); !strings.Contains(content, "Cross-session update") {
-		t.Fatalf("expected Cross-session update in custom message, got %q", content)
-	}
+	defer func() {
+		_, _ = api.emit(ctx, extensions.EventSessionShutdown, extensions.SessionShutdownEvent{}, nil)
+	}()
 
-	// Now test fail-open on timeout.
-	oldTimeout := changesTimeout
-	changesTimeout = 25 * time.Millisecond
-	defer func() { changesTimeout = oldTimeout }()
-
-	store.blockEntryCount = true
-	res2 := runner.EmitBeforeAgentStart(ctx, "hello again", nil, nil, "BASE_PROMPT", extensions.SystemPromptOptions{})
-	if res2 == nil || res2.SystemPrompt == nil || *res2.SystemPrompt != *res.SystemPrompt {
-		t.Fatalf("expected stable system prompt on timeout, got %+v", res2)
-	}
-	if len(res2.Messages) != 0 {
-		t.Fatalf("expected no delta message on timeout, got %+v", res2.Messages)
-	}
-}
-
-func TestAgentEndAsyncRecordingAndShutdown(t *testing.T) {
-	ctx := context.Background()
-	store := memorysdk.NewMemoryStore()
-
-	runner, _ := newTestRunner(t, Extension(store, Options{Peer: "cli"}))
-	runner.Emit(ctx, extensions.SessionStartEvent{})
-
-	msgs := engine.AgentMessages{
-		&ai.UserMessage{Content: ai.UserContent{Text: strPtr("Check memory recording")}},
-		&ai.AssistantMessage{Content: ai.AssistantContent{&ai.TextContent{Text: "Recorded cleanly."}}},
-	}
-	runner.Emit(ctx, extensions.AgentEndEvent{Messages: msgs})
-
-	// SessionShutdown must drain the async recording goroutine before returning.
-	runner.Emit(ctx, extensions.SessionShutdownEvent{})
-
-	entries, err := store.ListEntries(ctx, 0, -1)
+	// BeforeAgentStart injects frozen profile.
+	res, err := api.emit(ctx, extensions.EventBeforeAgentStart, extensions.BeforeAgentStartEvent{
+		SystemPrompt: "Base prompt",
+	}, nil)
 	if err != nil {
-		t.Fatalf("ListEntries: %v", err)
+		t.Fatal(err)
 	}
-	if len(entries) != 2 {
-		t.Fatalf("expected 2 recorded entries, got %d: %+v", len(entries), entries)
-	}
-	if entries[0].Text != "Check memory recording" || entries[1].Text != "Recorded cleanly." {
-		t.Fatalf("unexpected entries: %+v", entries)
-	}
-}
-
-func TestMemorySlashCommand(t *testing.T) {
-	ctx := context.Background()
-	store := memorysdk.NewMemoryStore()
-	_, _ = store.AppendEntry(ctx, memorysdk.Entry{Kind: memorysdk.KindUser, Text: "Alpha feature spec"})
-	_, _ = store.AppendEntry(ctx, memorysdk.Entry{Kind: memorysdk.KindTalk, Text: "Implemented alpha spec"})
-
-	runner, ui := newTestRunner(t, Extension(store, Options{Peer: "tui"}))
-	defer runner.Emit(ctx, extensions.SessionShutdownEvent{})
-
-	runner.Emit(ctx, extensions.SessionStartEvent{})
-
-	commands := runner.RegisteredCommands()
-	if len(commands) != 1 {
-		t.Fatalf("/memory command missing")
-	}
-	cmd := commands[0]
-	cmdCtx := runner.CreateCommandContext()
-
-	// Bare /memory
-	if err := cmd.Handler(ctx, "", cmdCtx); err != nil {
-		t.Fatalf("bare /memory: %v", err)
-	}
-	if !strings.Contains(ui.lastNotice(), "Usage: /memory") {
-		t.Fatalf("expected usage in bare /memory, got: %s", ui.lastNotice())
+	bas, ok := res.(extensions.BeforeAgentStartResult)
+	if !ok || bas.SystemPrompt == nil || !strings.Contains(*bas.SystemPrompt, "Likes fast tests") {
+		t.Fatalf("expected system prompt to include profile, got %+v", res)
 	}
 
-	// /memory status
-	if err := cmd.Handler(ctx, "status", cmdCtx); err != nil {
-		t.Fatalf("/memory status: %v", err)
-	}
-	if !strings.Contains(ui.lastNotice(), "entries=2") {
-		t.Fatalf("expected entries=2 in status, got: %s", ui.lastNotice())
-	}
-
-	// /memory view
-	if err := cmd.Handler(ctx, "view", cmdCtx); err != nil {
-		t.Fatalf("/memory view: %v", err)
-	}
-	if !strings.Contains(ui.lastNotice(), "Alpha feature spec") {
-		t.Fatalf("expected Alpha feature spec in view, got: %s", ui.lastNotice())
+	// AgentEnd records turn asynchronously.
+	if _, err := api.emit(ctx, extensions.EventAgentEnd, extensions.AgentEndEvent{
+		Messages: []any{
+			&ai.UserMessage{Content: ai.NewUserText("What is the status?")},
+			&ai.AssistantMessage{Content: []ai.AssistantContentBlock{&ai.TextContent{Text: "Everything is green."}}},
+		},
+	}, nil); err != nil {
+		t.Fatal(err)
 	}
 
-	// /memory compact
-	if err := cmd.Handler(ctx, "compact", cmdCtx); err != nil {
-		t.Fatalf("/memory compact: %v", err)
+	// Wait briefly for async turn recording.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		turns, _ := memorysdk.RecentTurns(ctx, store, 10)
+		if len(turns) == 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	if !strings.Contains(ui.lastNotice(), "Compacted memory") {
-		t.Fatalf("expected Compacted memory, got: %s", ui.lastNotice())
-	}
-
-	// /memory search alpha
-	if err := cmd.Handler(ctx, "search alpha", cmdCtx); err != nil {
-		t.Fatalf("/memory search: %v", err)
-	}
-	if !strings.Contains(ui.lastNotice(), "0+1") {
-		t.Fatalf("expected 0+1 in search, got: %s", ui.lastNotice())
+	turns, err := memorysdk.RecentTurns(ctx, store, 10)
+	if err != nil || len(turns) != 1 {
+		t.Fatalf("expected 1 recorded turn, got %d (err=%v)", len(turns), err)
 	}
 
-	// /memory zoom 0
-	if err := cmd.Handler(ctx, "zoom 0", cmdCtx); err != nil {
-		t.Fatalf("/memory zoom 0: %v", err)
+	// /memory status, view, search, zoom commands should succeed.
+	if err := cmd.Handler(ctx, "status", nil); err != nil {
+		t.Fatalf("/memory status failed: %v", err)
 	}
-	if !strings.Contains(ui.lastNotice(), "Alpha feature spec") {
-		t.Fatalf("expected Alpha feature spec in zoom 0, got: %s", ui.lastNotice())
+	if err := cmd.Handler(ctx, "view", nil); err != nil {
+		t.Fatalf("/memory view failed: %v", err)
+	}
+	if err := cmd.Handler(ctx, "search green", nil); err != nil {
+		t.Fatalf("/memory search failed: %v", err)
+	}
+	if err := cmd.Handler(ctx, "zoom "+turns[0].ID, nil); err != nil {
+		t.Fatalf("/memory zoom failed: %v", err)
 	}
 
-	// /memory zoom 0+2
-	if err := cmd.Handler(ctx, "zoom 0+2", cmdCtx); err != nil {
-		t.Fatalf("/memory zoom 0+2: %v", err)
+	// 429 error on AgentEnd should pause compaction.
+	err429 := "HTTP 429 Too Many Requests"
+	if _, err := api.emit(ctx, extensions.EventAgentEnd, extensions.AgentEndEvent{
+		Messages: []any{
+			&ai.UserMessage{Content: ai.NewUserText("retry")},
+			&ai.AssistantMessage{ErrorMessage: &err429},
+		},
+	}, nil); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(ui.lastNotice(), "0+1:") || !strings.Contains(ui.lastNotice(), "1+1:") {
-		t.Fatalf("expected expanded 0+2 children, got: %s", ui.lastNotice())
+	if err := cmd.Handler(ctx, "compact", nil); err == nil {
+		t.Fatal("expected /memory compact to report paused after 429")
 	}
 }

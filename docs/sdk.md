@@ -328,25 +328,13 @@ Passing an `ExtensionRegistry` directly remains useful for hosts that already
 own one, but `DefaultResourceLoader.ExtensionFactories` matches the upstream
 inline-extension path and keeps extension lifecycle coupled to resource reloads.
 
-### Memtree
-
-`plugins/memtree` gives a session OptChat's memory: a tree of one-line summaries over its whole
-history, a fixed-size view of it at every prompt and `zoom`/`date` tools (`docs/plugins.md`). It
-needs no host port, since it keeps its summaries as custom entries in the session itself, so it
-runs wherever the session does, Wasm and Durable Objects included:
-
-```go
-loader, _ := agent.NewDefaultResourceLoader(agent.DefaultResourceLoaderOptions{
-    CWD: cwd,
-    ExtensionFactories: []extensions.Factory{memtree.Extension(memtree.Options{Model: "openai-codex/gpt-6-luna"})},
-})
-```
-
 ### MemoryStore
 
-`memory.Store` from `github.com/OrdalieTech/orb/plugins/memory` is the tenant-scoped durable seam.
-`filestore.NewFileStore(dir)` from `plugins/memory/filestore` is the append-only JSONL default for one local profile. A plain
-`engine.Agent` attaches the shared behavior directly:
+`memory.Store` from `github.com/OrdalieTech/orb/plugins/memory` is a 4-method portable KV seam
+(`Get`, `Put`, `Delete`, `Scan`), with optional `memory.BatchStore` and `memory.Searcher`
+fast-paths. Native Orb backs it with the 1-table SQLite `memory_records` repository (schema v7);
+`filestore.NewFileStore(dir)` from `plugins/memory/filestore` is the append-only JSONL default for
+file-backed SDKs. A plain `engine.Agent` attaches the shared runtime directly:
 
 ```go
 import (
@@ -357,30 +345,24 @@ import (
 
 store, _ := filestore.NewFileStore(dir)
 runtime := engine.NewAgent(stream, engine.WithInitialState(state))
-if err := agentmemory.Attach(ctx, runtime, store); err != nil { panic(err) }
+if _, err := agentmemory.Attach(ctx, runtime, store); err != nil { panic(err) }
 ```
 
 The bundled coding-agent plugin remains disabled by default. Local users enable
 `"plugins":{"memory":true}`; `agent` embedders register
 `memoryextension.Extension(store)` from `plugins/memory/extension`. Both paths use the
-same `plugins/memory/agent` runtime; only native product assembly chooses default file storage.
+same `plugins/memory/agent` runtime; only native product assembly chooses default storage.
 
-Enablement is the only mode. At session start the plugin freezes a bounded `USER PROFILE`
-(1,375 Unicode characters) and `MEMORY` (2,200) into the system prompt. `remember` adds a
-declarative fact, `recall` searches all items, `replace` consolidates one uniquely matched
-entry, and `forget` removes one. Capacity errors expose the bounded current section so the
-model can replace or remove entries. All behavior uses the Store's bounded 100-item window.
-The runtime reserves and hides the tags
-`orb:memory:user` and `orb:memory:memory`; existing untagged items remain `MEMORY`, while
-items tagged `user` remain in `USER PROFILE`.
+At session start the plugin freezes a bounded `USER PROFILE` and OptChat `<memory_view>` (built
+from a `b=4` session-coherent summary tree maintained by a zero-hardcoding auto-selected background
+compactor with hard guardrails) into the system prompt, and exposes one `memory` tool with three
+actions: `search`, `zoom` (`ref`, `depth`, `offset`), and `profile` (`add`, `set`, `remove`).
 
-Service backends should pass one tenant-bound Store handle per user; the interface has no tenant
-field and sharing an unscoped Store leaks memories by construction. Stores must accept concurrent
-calls. Implement `memory.TransactionalStore` when several sessions or processes can mutate one
-tenant concurrently, so remember/replace/forget run as one transaction. Without that optional
-seam, one runtime remains coherent but separate runtimes can interleave compound mutations.
-`FileStore` implements transactions across processes, but its reads scan the append-only log, so
-use an indexed database Store rather than `FileStore` for service-scale history.
+Service backends should pass one tenant-bound `Store` handle per user; the interface has no tenant
+field and sharing an unscoped `Store` leaks memories by construction. Stores must accept concurrent
+calls. Implement `memory.BatchStore` for atomic multi-key writes and `memory.Searcher` for indexed
+search; `FileStore` scans its append-only log on reads, so use an indexed database `Store` (such as
+SQLite `memory_records`) for service-scale history.
 
 ## Replaceable session runtime
 

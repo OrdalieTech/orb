@@ -27,7 +27,7 @@ func TestSharedSettingsShareDefaultsAndGates(t *testing.T) {
   "defaultModel": "gemini-4-neon",
   "defaultThinkingLevel": "high",
   "modelThinkingLevels": {"openai-codex/gpt-6.1-sol": "xhigh"},
-  "plugins": {"memory": true, "tasks": false, "permissions": {"enabled": true, "mode": "auto"}, "claude-sessions": {"model": "opus"}, "memtree": {"enabled": false, "depth": 3}}
+  "plugins": {"memory": true, "tasks": false, "permissions": {"enabled": true, "mode": "auto"}, "claude-sessions": {"model": "opus"}, "websearch": {"enabled": false, "depth": 3}}
 }`)
 	got, err := s.Shareable(context.Background())
 	if err != nil {
@@ -35,7 +35,7 @@ func TestSharedSettingsShareDefaultsAndGates(t *testing.T) {
 	}
 	want := map[string]string{
 		"model": `{"defaultModel":"gemini-4-neon","defaultProvider":"google"}`, "thinking": `{"defaultThinkingLevel":"high"}`,
-		"plugins/memory": "true", "plugins/tasks": "false", "plugins/memtree": "false",
+		"plugins/memory": "true", "plugins/tasks": "false", "plugins/websearch": "false",
 		"levels/openai-codex/gpt-6.1-sol": `"xhigh"`,
 	}
 	if len(got) != len(want) {
@@ -54,15 +54,15 @@ func TestSharedSettingsMergeKeepsDeviceSettings(t *testing.T) {
   "defaultProvider": "openai",
   "defaultModel": "old",
   "plugins": {
-    "memtree": {"enabled": true, "depth": 3},
+    "websearch": {"enabled": true, "depth": 3},
     "permissions": {"enabled": false},
     "titles": true
   }
 }`)
 	incoming := map[string]json.RawMessage{
-		"model":           json.RawMessage(`{"defaultModel":"gemini-4-neon","defaultProvider":"google"}`),
-		"defaultModel":    json.RawMessage(`"half"`), // not an entry: a model travels with its provider
-		"plugins/memtree": json.RawMessage(`false`), "plugins/memory": json.RawMessage(`true`),
+		"model":             json.RawMessage(`{"defaultModel":"gemini-4-neon","defaultProvider":"google"}`),
+		"defaultModel":      json.RawMessage(`"half"`), // not an entry: a model travels with its provider
+		"plugins/websearch": json.RawMessage(`false`), "plugins/memory": json.RawMessage(`true`),
 		"plugins/permissions": json.RawMessage(`true`), "theme": json.RawMessage(`"dark"`),
 		"levels/google/gemini-4-neon": json.RawMessage(`"low"`),
 	}
@@ -72,7 +72,7 @@ func TestSharedSettingsMergeKeepsDeviceSettings(t *testing.T) {
 	}
 	slices.Sort(changed)
 	// The group no longer holding titles' gate takes it back to its default here too.
-	if want := []string{"levels/google/gemini-4-neon", "model", "plugins/memory", "plugins/memtree", "plugins/titles"}; !slices.Equal(changed, want) {
+	if want := []string{"levels/google/gemini-4-neon", "model", "plugins/memory", "plugins/titles", "plugins/websearch"}; !slices.Equal(changed, want) {
 		t.Fatalf("changed %v, want %v", changed, want)
 	}
 	data, _ := doc.Read(context.Background())
@@ -86,13 +86,13 @@ func TestSharedSettingsMergeKeepsDeviceSettings(t *testing.T) {
 	if err := json.Unmarshal(data, &got); err != nil {
 		t.Fatal(err)
 	}
-	memtree, _ := got.Plugins["memtree"].(map[string]any)
+	websearch, _ := got.Plugins["websearch"].(map[string]any)
 	permissions, _ := got.Plugins["permissions"].(map[string]any)
 	switch {
 	case got.Theme != "light", got.DefaultModel != "gemini-4-neon", got.DefaultProvdr != "google":
 		t.Fatalf("top-level settings: %s", data)
-	case memtree["enabled"] != false || memtree["depth"] != float64(3):
-		t.Fatalf("memtree's gate changes beside its settings: %s", data)
+	case websearch["enabled"] != false || websearch["depth"] != float64(3):
+		t.Fatalf("websearch's gate changes beside its settings: %s", data)
 	case permissions["enabled"] != false, got.Plugins["memory"] != true, got.Plugins["titles"] != nil:
 		t.Fatalf("plugins: %s", data)
 	case got.Levels["google/gemini-4-neon"] != "low":

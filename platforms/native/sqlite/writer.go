@@ -125,10 +125,3 @@ func (db *DB) exec(ctx context.Context, query string, args ...any) (sql.Result, 
 	}
 	return result, tx.Commit()
 }
-
-// autocommit routes a repository's single-statement writes through the writer lock.
-type autocommit struct{ *DB }
-
-func (w autocommit) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
-	return w.exec(ctx, query, args...)
-}

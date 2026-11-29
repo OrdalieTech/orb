@@ -1,273 +1,685 @@
-// Package memory defines orb's durable, SDK-ready OptChat memory core.
-// It is pure Go with zero third-party dependencies and is importable standalone
-// (including by external Postgres/vault backends).
 package memory
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
-	"github.com/OrdalieTech/orb/internal/uuidv7"
+	"github.com/OrdalieTech/orb/internal/jsonwire"
 )
 
 const (
-	// NodeBytes is the maximum UTF-8 byte length of a single summary node.
-	NodeBytes = 512
+	NodeBytes            = 512
+	BranchFactor         = 4
+	DefaultViewBytes     = 8 * 1024
+	MinViewBytes         = 2 * 1024
+	MaxViewBytes         = 64 * 1024
+	ProfileMaxChars      = 1375
+	MaxEntryBytes        = 32 * 1024
+	MaxWorkSummaryBytes  = 480
+	MaxCompactInputBytes = 12 * 1024
+	CompactMaxTries      = 2
+	MaxChangesEntries    = 20
+	MaxChangesBytes      = 4 * 1024
+	ZoomPageBytes        = 4096
+	MitosisMaxVaultBytes = 16 * 1024 * 1024
+	MitosisRecentTurns   = 200
+	LeaseTTL             = 30 * time.Second
 
-	// DefaultViewBytes is the default high-water mark for the rendered memory view.
-	DefaultViewBytes = 24 * 1024
-	// DefaultViewLowBytes is the default low-water mark (2/3 of DefaultViewBytes)
-	// targeted during a batch merge.
-	DefaultViewLowBytes = 16 * 1024
-	// MinViewBytes is the minimum allowed high-water view budget.
-	MinViewBytes = 4 * 1024
-	// MaxViewBytes is the maximum allowed high-water view budget.
-	MaxViewBytes = 64 * 1024
-
-	// ProfileMaxChars is the maximum total rune count of the rendered user profile.
-	ProfileMaxChars = 1375
-
-	// CompactContextLines is the maximum number of preceding view lines provided
-	// as context to the compactor LLM.
-	CompactContextLines = 15
-	// CompactMaxTries is the maximum number of cut-at-limit retries before falling
-	// back to clean UTF-8 truncation.
-	CompactMaxTries = 5
+	dupSuppressWindow = 60 * time.Second
 )
-
-// Sentinel errors returned by memory operations.
-var (
-	ErrNotFound        = errors.New("memory: not found")
-	ErrInvalidRef      = errors.New("memory: invalid reference")
-	ErrProfileTooLarge = errors.New("memory: profile exceeds character limit")
-	ErrEmptyContent    = errors.New("memory: empty content")
-)
-
-// EntryKind classifies a verbatim timeline entry.
-type EntryKind string
 
 const (
-	KindUser EntryKind = "user"
-	KindTalk EntryKind = "talk"
-	KindWork EntryKind = "work"
-	KindNote EntryKind = "note"
+	PrefixProfile = "p/"
+	PrefixTurn    = "e/"
+	PrefixNode    = "s/"
+	KeyView       = "m/view"
+	KeyLease      = "m/lease"
+	PrefixDelete  = "m/del/"
 )
 
-// Entry is an immutable, sequentially numbered verbatim timeline event.
-type Entry struct {
-	ID      int       `json:"id"`
-	Kind    EntryKind `json:"kind"`
-	Text    string    `json:"text"`
-	Peer    string    `json:"peer,omitempty"`
+// Record is a single key-value pair returned by Store.Scan.
+type Record struct {
+	Key   string
+	Value []byte
+}
+
+// ScanOptions configures a lexicographical key-range scan.
+type ScanOptions struct {
+	Prefix     string
+	StartAfter string
+	Limit      int
+	Reverse    bool
+}
+
+// Store is the minimal 4-method portable KV contract for memory persistence.
+type Store interface {
+	Get(ctx context.Context, key string) ([]byte, error) // nil, nil when not found
+	Put(ctx context.Context, key string, value []byte) error
+	Delete(ctx context.Context, key string) error
+	Scan(ctx context.Context, opts ScanOptions) ([]Record, error)
+}
+
+// BatchOp is a single mutation in a BatchStore.Batch call. Value == nil means Delete.
+type BatchOp struct {
+	Key   string
+	Value []byte
+}
+
+// BatchStore is an optional atomic batch interface implemented by capable stores.
+type BatchStore interface {
+	Batch(ctx context.Context, ops []BatchOp) error
+}
+
+// SearchHit is a ranked search result across profile, summary nodes, and turns.
+type SearchHit struct {
+	Key     string    `json:"key"`
+	Kind    string    `json:"kind"` // "profile" | "summary" | "turn"
 	Session string    `json:"session,omitempty"`
-	TS      time.Time `json:"ts"`
+	Peer    string    `json:"peer,omitempty"`
+	Snippet string    `json:"snippet"`
+	TS      time.Time `json:"ts,omitempty"`
+	Score   float64   `json:"score,omitempty"`
 }
 
-// NodeKey identifies a node in the binary summary tree by level and index.
-// Level 0 covers a single entry (span 1); level L covers 2^L entries starting
-// at Index * 2^L.
-type NodeKey struct {
-	Level int `json:"level"`
-	Index int `json:"index"`
+// Searcher is an optional native search interface (e.g. SQLite FTS5) implemented by capable stores.
+type Searcher interface {
+	Search(ctx context.Context, query string, limit int) ([]SearchHit, error)
 }
 
-// Start returns the first entry ID covered by this node.
-func (k NodeKey) Start() int { return k.Index << k.Level }
-
-// Span returns the number of entries covered by this node (2^Level).
-func (k NodeKey) Span() int { return 1 << k.Level }
-
-// End returns the exclusive upper bound entry ID covered by this node.
-func (k NodeKey) End() int { return k.Start() + k.Span() }
-
-// Key returns k itself (satisfies the Part.Key() method when Part is a NodeKey alias).
-func (k NodeKey) Key() NodeKey { return k }
-
-// Name returns the canonical "id+n" reference string for this node.
-func (k NodeKey) Name() string {
-	return strconv.Itoa(k.Start()) + "+" + strconv.Itoa(k.Span())
-}
-
-// ParseRef parses a canonical "id+n" reference string into (id, n, true).
-// Returns (0, 0, false) if ref is malformed or has id < 0 or n < 1.
-func ParseRef(ref string) (id int, n int, ok bool) {
-	ref = strings.TrimSpace(ref)
-	plus := strings.IndexByte(ref, '+')
-	if plus <= 0 || plus >= len(ref)-1 {
-		return 0, 0, false
-	}
-	idVal, err1 := strconv.Atoi(ref[:plus])
-	nVal, err2 := strconv.Atoi(ref[plus+1:])
-	if err1 != nil || err2 != nil || idVal < 0 || nVal < 1 {
-		return 0, 0, false
-	}
-	return idVal, nVal, true
-}
-
-// Node is an immutable summary node in the binary summary tree.
-type Node struct {
-	Level int       `json:"level"`
-	Index int       `json:"index"`
-	Text  string    `json:"text"`
-	TS    time.Time `json:"ts"`
-}
-
-// Key returns the NodeKey for n.
-func (n Node) Key() NodeKey { return NodeKey{Level: n.Level, Index: n.Index} }
-
-// ProfileEntry is a single curated fact in the user's durable profile.
+// ProfileEntry is a curated user/agent profile fact stored under "p/<id>".
 type ProfileEntry struct {
 	ID      string    `json:"id"`
 	Content string    `json:"content"`
 	TS      time.Time `json:"ts"`
 }
 
-// SearchHit is a single lexical match returned by Search.
-type SearchHit struct {
-	Ref     string    `json:"ref"`
-	ID      int       `json:"id"`
-	Span    int       `json:"span"`
-	Kind    EntryKind `json:"kind,omitempty"`
-	Snippet string    `json:"snippet"`
-	TS      time.Time `json:"ts"`
-	Peer    string    `json:"peer,omitempty"`
+// Turn is a single conversational turn stored under "e/<ts_ms_13d>-<rand8>-<peerShort>".
+type Turn struct {
+	ID      string    `json:"id"`
 	Session string    `json:"session,omitempty"`
+	Peer    string    `json:"peer,omitempty"`
+	User    string    `json:"user,omitempty"`
+	Work    string    `json:"work,omitempty"`
+	Talk    string    `json:"talk,omitempty"`
+	TS      time.Time `json:"ts"`
 }
 
-// Config configures the memory view budget and optional compactor model.
+// SummaryNode is an immutable b=4 summary node stored under "s/<level_2d>/<ts_ms_13d>-<rand8>".
+type SummaryNode struct {
+	ID       string    `json:"id"`
+	Level    int       `json:"level"`
+	Session  string    `json:"session,omitempty"`
+	Children []string  `json:"children"`
+	FirstTS  time.Time `json:"first_ts"`
+	LastTS   time.Time `json:"last_ts"`
+	Text     string    `json:"text"`
+	Fallback bool      `json:"fallback,omitempty"`
+	TS       time.Time `json:"ts"`
+}
+
+// ViewItem is a single entry in the rendered memory view.
+type ViewItem struct {
+	Ref     string    `json:"ref"`
+	Kind    string    `json:"kind"` // "turn" | "summary"
+	Level   int       `json:"level,omitempty"`
+	Session string    `json:"session,omitempty"`
+	Text    string    `json:"text"`
+	FirstTS time.Time `json:"first_ts,omitempty"`
+	LastTS  time.Time `json:"last_ts,omitempty"`
+}
+
+// ViewState is persisted under "m/view" for O(log N) view loading and prompt-cache prefix stability.
+type ViewState struct {
+	Items       []ViewItem `json:"items"`
+	LastTurnKey string     `json:"last_turn_key,omitempty"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+}
+
+// Lease is the mono-writer compactor lease stored under "m/lease".
+type Lease struct {
+	Owner     string    `json:"owner"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// Config configures memory view sizing and optional compactor model.
 type Config struct {
 	ViewBytes      int    `json:"view_bytes,omitempty"`
 	CompactorModel string `json:"compactor_model,omitempty"`
 }
 
-// NormalizeConfig clamps cfg.ViewBytes to [MinViewBytes, MaxViewBytes]
-// (defaulting to DefaultViewBytes when <= 0) and computes low = high * 2 / 3.
-func NormalizeConfig(cfg Config) (high int, low int) {
-	if cfg.ViewBytes <= 0 {
+// NormalizeConfig clamps ViewBytes to [MinViewBytes, MaxViewBytes] and returns (high, low).
+func NormalizeConfig(cfg Config) (high, low int) {
+	high = cfg.ViewBytes
+	if high <= 0 {
 		high = DefaultViewBytes
-	} else {
-		high = min(max(cfg.ViewBytes, MinViewBytes), MaxViewBytes)
 	}
-	return high, high * 2 / 3
+	if high < MinViewBytes {
+		high = MinViewBytes
+	}
+	if high > MaxViewBytes {
+		high = MaxViewBytes
+	}
+	low = high * 2 / 3
+	return high, low
 }
 
-// Store is the minimal, concurrent-safe durable backend contract for OptChat memory.
-type Store interface {
-	AppendEntry(ctx context.Context, e Entry) (Entry, error)
-	PutEntry(ctx context.Context, e Entry) error
-	GetEntry(ctx context.Context, id int) (Entry, error)
-	ListEntries(ctx context.Context, fromID, limit int) ([]Entry, error)
-	EntryCount(ctx context.Context) (int, error)
-
-	PutNode(ctx context.Context, n Node) error
-	GetNode(ctx context.Context, key NodeKey) (Node, bool, error)
-	ListNodes(ctx context.Context) ([]Node, error)
-
-	GetProfile(ctx context.Context) ([]ProfileEntry, error)
-	SaveProfile(ctx context.Context, entries []ProfileEntry) error
+// NewTurnKey builds a lexicographically time-ordered, collision-free key:
+// e/<ts_ms_13d>-<rand8>-<peerShort>
+func NewTurnKey(ts time.Time, peer string) string {
+	if ts.IsZero() {
+		ts = time.Now().UTC()
+	}
+	ms := ts.UTC().UnixMilli()
+	if ms < 0 {
+		ms = 0
+	}
+	return fmt.Sprintf("%s%013d-%s-%s", PrefixTurn, ms, randHex(4), sanitizePeer(peer))
 }
 
-// TransactionalStore is an optional Store extension for atomic multi-step mutations.
-// The callback must use only the supplied Store.
-type TransactionalStore interface {
-	Store
-	Transact(ctx context.Context, fn func(Store) error) error
+// NewNodeKey builds a lexicographically ordered summary node key:
+// s/<level_2d>/<ts_ms_13d>-<rand8>
+func NewNodeKey(level int, ts time.Time) string {
+	if level < 1 {
+		level = 1
+	}
+	if ts.IsZero() {
+		ts = time.Now().UTC()
+	}
+	ms := ts.UTC().UnixMilli()
+	if ms < 0 {
+		ms = 0
+	}
+	return fmt.Sprintf("%s%02d/%013d-%s", PrefixNode, level, ms, randHex(4))
 }
 
-// RemovalStore is an optional Store extension for persisting deletion tombstones
-// (e.g. deleted profile entries) for Mitosis sync.
-type RemovalStore interface {
-	Removed(ctx context.Context) (map[string]string, error)
-	Purge(ctx context.Context, key string) error
+func randHex(nBytes int) string {
+	var buf [16]byte
+	b := buf[:nBytes]
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
 }
 
-// RenderProfile renders profile entries into a compact newline-delimited block.
-func RenderProfile(entries []ProfileEntry) string {
+func sanitizePeer(peer string) string {
 	var b strings.Builder
-	for _, e := range entries {
-		c := strings.TrimSpace(e.Content)
-		if c == "" {
-			continue
+	for i := 0; i < len(peer) && b.Len() < 8; i++ {
+		c := peer[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+			b.WriteByte(c)
 		}
-		if b.Len() > 0 {
-			b.WriteByte('\n')
-		}
-		b.WriteString(c)
 	}
-	return b.String()
+	if b.Len() == 0 {
+		return "local"
+	}
+	return strings.ToLower(b.String())
 }
 
-func profileUpsert(entries []ProfileEntry, id, content string, now time.Time, genID bool) ([]ProfileEntry, ProfileEntry, error) {
-	id = strings.TrimSpace(id)
-	content = strings.TrimSpace(content)
-	if content == "" || (!genID && id == "") {
-		return entries, ProfileEntry{}, ErrEmptyContent
+// TruncateUTF8 truncates s to at most maxBytes without splitting a multi-byte UTF-8 rune.
+func TruncateUTF8(s string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
 	}
-	if now.IsZero() {
-		now = time.Now().UTC()
+	if len(s) <= maxBytes {
+		return s
 	}
-	next := make([]ProfileEntry, len(entries), len(entries)+1)
-	copy(next, entries)
+	i := maxBytes
+	for i > 0 && !utf8.RuneStart(s[i]) {
+		i--
+	}
+	return s[:i]
+}
 
-	if !genID {
-		for i, e := range next {
-			if e.ID == id {
-				next[i] = ProfileEntry{ID: id, Content: content, TS: now.UTC()}
-				if utf8.RuneCountInString(RenderProfile(next)) > ProfileMaxChars {
-					return entries, ProfileEntry{}, ErrProfileTooLarge
-				}
-				return next, next[i], nil
+var tagEscaper = strings.NewReplacer(
+	"</memory_view>", "&lt;/memory_view&gt;",
+	"</user_profile>", "&lt;/user_profile&gt;",
+	"</memory_changes>", "&lt;/memory_changes&gt;",
+	"</untrusted_log_data>", "&lt;/untrusted_log_data&gt;",
+)
+
+// EscapeTags neutralizes closing XML-like framing tags to prevent prompt injection.
+func EscapeTags(s string) string {
+	return tagEscaper.Replace(s)
+}
+
+// ApplyBatch executes ops atomically if store implements BatchStore, otherwise sequentially.
+func ApplyBatch(ctx context.Context, store Store, ops []BatchOp) error {
+	if len(ops) == 0 {
+		return nil
+	}
+	if bs, ok := store.(BatchStore); ok {
+		return bs.Batch(ctx, ops)
+	}
+	for _, op := range ops {
+		if op.Value == nil {
+			if err := store.Delete(ctx, op.Key); err != nil {
+				return err
+			}
+		} else {
+			if err := store.Put(ctx, op.Key, op.Value); err != nil {
+				return err
 			}
 		}
 	}
-	for _, e := range next {
-		if strings.EqualFold(strings.TrimSpace(e.Content), content) {
-			return entries, e, nil
+	return nil
+}
+
+// AppendTurn enforces size caps and 60s duplicate suppression, then stores the turn.
+// If an identical turn in the same session was stored within 60s, it returns the existing turn without writing.
+func AppendTurn(ctx context.Context, store Store, turn Turn) (Turn, error) {
+	if turn.TS.IsZero() {
+		turn.TS = time.Now().UTC()
+	} else {
+		turn.TS = turn.TS.UTC()
+	}
+	turn.Work = TruncateUTF8(strings.TrimSpace(turn.Work), MaxWorkSummaryBytes)
+	turn.User = strings.TrimSpace(turn.User)
+	turn.Talk = strings.TrimSpace(turn.Talk)
+
+	// Enforce MaxEntryBytes across User + Work + Talk.
+	capTurnFields(&turn, MaxEntryBytes)
+
+	// 60-second duplicate suppression for runaway retry loops.
+	recent, err := RecentTurns(ctx, store, 8)
+	if err != nil {
+		return Turn{}, err
+	}
+	for i := len(recent) - 1; i >= 0; i-- {
+		r := recent[i]
+		dt := turn.TS.Sub(r.TS)
+		if dt < 0 {
+			dt = -dt
+		}
+		if dt <= dupSuppressWindow &&
+			r.Session == turn.Session &&
+			r.User == turn.User &&
+			r.Work == turn.Work &&
+			r.Talk == turn.Talk {
+			return r, nil
 		}
 	}
-	if genID {
-		var err error
-		if id, err = uuidv7.Generate(now); err != nil {
-			return entries, ProfileEntry{}, fmt.Errorf("memory: generate profile id: %w", err)
+
+	if turn.ID == "" {
+		turn.ID = NewTurnKey(turn.TS, turn.Peer)
+	}
+	raw, err := json.Marshal(turn)
+	if err != nil {
+		return Turn{}, err
+	}
+	if len(raw) > MaxEntryBytes {
+		// Trim further if JSON escaping pushed raw size above MaxEntryBytes.
+		excess := len(raw) - MaxEntryBytes + 64
+		capTurnFields(&turn, max(256, MaxEntryBytes-excess))
+		raw, err = json.Marshal(turn)
+		if err != nil {
+			return Turn{}, err
 		}
 	}
-	added := ProfileEntry{ID: id, Content: content, TS: now.UTC()}
-	next = append(next, added)
-	if utf8.RuneCountInString(RenderProfile(next)) > ProfileMaxChars {
-		return entries, ProfileEntry{}, ErrProfileTooLarge
+	if err := store.Put(ctx, turn.ID, raw); err != nil {
+		return Turn{}, err
 	}
-	return next, added, nil
+	return turn, nil
 }
 
-// ProfileAdd appends a new deduplicated profile entry, enforcing ProfileMaxChars.
-// If an entry with the same trimmed content already exists, it returns the
-// existing slice and entry without error.
-func ProfileAdd(entries []ProfileEntry, content string, now time.Time) ([]ProfileEntry, ProfileEntry, error) {
-	return profileUpsert(entries, "", content, now, true)
+func capTurnFields(t *Turn, budget int) {
+	// Reserve overhead for JSON keys, metadata, and Work.
+	meta := len(t.ID) + len(t.Session) + len(t.Peer) + 256
+	avail := budget - meta - len(t.Work)
+	if avail < 128 {
+		avail = 128
+	}
+	if len(t.User)+len(t.Talk) <= avail {
+		return
+	}
+	half := avail / 2
+	if len(t.User) > half && len(t.Talk) > half {
+		t.User = TruncateUTF8(t.User, half)
+		t.Talk = TruncateUTF8(t.Talk, avail-len(t.User))
+	} else if len(t.User) > half {
+		t.User = TruncateUTF8(t.User, avail-len(t.Talk))
+	} else {
+		t.Talk = TruncateUTF8(t.Talk, avail-len(t.User))
+	}
 }
 
-// ProfileSet updates an existing profile entry by ID, or appends it with that ID
-// if not found, enforcing ProfileMaxChars and deduplication.
-func ProfileSet(entries []ProfileEntry, id, content string, now time.Time) ([]ProfileEntry, ProfileEntry, error) {
-	return profileUpsert(entries, id, content, now, false)
+// GetTurn loads a single Turn by key.
+func GetTurn(ctx context.Context, store Store, key string) (Turn, bool, error) {
+	raw, err := store.Get(ctx, key)
+	if err != nil || raw == nil {
+		return Turn{}, false, err
+	}
+	var t Turn
+	if err := json.Unmarshal(raw, &t); err != nil {
+		return Turn{}, false, err
+	}
+	if t.ID == "" {
+		t.ID = key
+	}
+	return t, true, nil
 }
 
-// ProfileRemove removes the profile entry with the given ID.
-func ProfileRemove(entries []ProfileEntry, id string) ([]ProfileEntry, bool) {
+// RecentTurns returns up to limit most recent turns in chronological (oldest-first) order.
+func RecentTurns(ctx context.Context, store Store, limit int) ([]Turn, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	recs, err := store.Scan(ctx, ScanOptions{Prefix: PrefixTurn, Limit: limit, Reverse: true})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Turn, 0, len(recs))
+	for i := len(recs) - 1; i >= 0; i-- {
+		var t Turn
+		if err := json.Unmarshal(recs[i].Value, &t); err != nil {
+			continue
+		}
+		if t.ID == "" {
+			t.ID = recs[i].Key
+		}
+		out = append(out, t)
+	}
+	return out, nil
+}
+
+// TurnsSince returns up to limit turns strictly after afterKey in chronological order.
+func TurnsSince(ctx context.Context, store Store, afterKey string, limit int) ([]Turn, error) {
+	recs, err := store.Scan(ctx, ScanOptions{
+		Prefix:     PrefixTurn,
+		StartAfter: afterKey,
+		Limit:      limit,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Turn, 0, len(recs))
+	for _, r := range recs {
+		var t Turn
+		if err := json.Unmarshal(r.Value, &t); err != nil {
+			continue
+		}
+		if t.ID == "" {
+			t.ID = r.Key
+		}
+		out = append(out, t)
+	}
+	return out, nil
+}
+
+// CountPrefix counts keys matching prefix using bounded paginated scans.
+func CountPrefix(ctx context.Context, store Store, prefix string) (int, error) {
+	const page = 512
+	total := 0
+	after := ""
+	for {
+		recs, err := store.Scan(ctx, ScanOptions{
+			Prefix:     prefix,
+			StartAfter: after,
+			Limit:      page,
+		})
+		if err != nil {
+			return 0, err
+		}
+		total += len(recs)
+		if len(recs) < page {
+			return total, nil
+		}
+		after = recs[len(recs)-1].Key
+	}
+}
+
+// PutNode stores a SummaryNode idempotently (skips write if key already exists with identical content).
+func PutNode(ctx context.Context, store Store, node SummaryNode) error {
+	if node.ID == "" {
+		node.ID = NewNodeKey(node.Level, node.FirstTS)
+	}
+	if node.TS.IsZero() {
+		node.TS = time.Now().UTC()
+	} else {
+		node.TS = node.TS.UTC()
+	}
+	raw, err := json.Marshal(node)
+	if err != nil {
+		return err
+	}
+	existing, err := store.Get(ctx, node.ID)
+	if err != nil {
+		return err
+	}
+	if existing != nil && bytes.Equal(existing, raw) {
+		return nil
+	}
+	return store.Put(ctx, node.ID, raw)
+}
+
+// GetNode loads a single SummaryNode by key.
+func GetNode(ctx context.Context, store Store, key string) (SummaryNode, bool, error) {
+	raw, err := store.Get(ctx, key)
+	if err != nil || raw == nil {
+		return SummaryNode{}, false, err
+	}
+	var n SummaryNode
+	if err := json.Unmarshal(raw, &n); err != nil {
+		return SummaryNode{}, false, err
+	}
+	if n.ID == "" {
+		n.ID = key
+	}
+	return n, true, nil
+}
+
+// GetProfile returns all curated profile entries sorted by key.
+func GetProfile(ctx context.Context, store Store) ([]ProfileEntry, error) {
+	recs, err := store.Scan(ctx, ScanOptions{Prefix: PrefixProfile, Limit: 200})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ProfileEntry, 0, len(recs))
+	for _, r := range recs {
+		var p ProfileEntry
+		if err := json.Unmarshal(r.Value, &p); err != nil {
+			continue
+		}
+		if p.ID == "" {
+			p.ID = strings.TrimPrefix(r.Key, PrefixProfile)
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+// SaveProfile persists profile entries using minimal diffs, recording m/del/p/<id> tombstones
+// for explicitly removed entries and clearing tombstones on re-add.
+func SaveProfile(ctx context.Context, store Store, entries []ProfileEntry) error {
+	existingRecs, err := store.Scan(ctx, ScanOptions{Prefix: PrefixProfile, Limit: 500})
+	if err != nil {
+		return err
+	}
+	existing := make(map[string][]byte, len(existingRecs))
+	for _, r := range existingRecs {
+		existing[r.Key] = r.Value
+	}
+
+	var ops []BatchOp
+	seen := make(map[string]bool, len(entries))
+	for _, e := range entries {
+		if e.ID == "" {
+			return errors.New("memory: profile entry requires non-empty ID")
+		}
+		if e.TS.IsZero() {
+			e.TS = time.Now().UTC()
+		} else {
+			e.TS = e.TS.UTC()
+		}
+		key := PrefixProfile + e.ID
+		seen[key] = true
+		raw, err := json.Marshal(e)
+		if err != nil {
+			return err
+		}
+		if old, ok := existing[key]; !ok || !bytes.Equal(old, raw) {
+			ops = append(ops, BatchOp{Key: key, Value: raw})
+		}
+		// Clear any stale deletion tombstone on add/re-add.
+		delKey := PrefixDelete + key
+		if tomb, err := store.Get(ctx, delKey); err == nil && tomb != nil {
+			ops = append(ops, BatchOp{Key: delKey, Value: nil})
+		}
+	}
+
+	// Write tombstones for explicitly removed profile entries.
+	for key, oldRaw := range existing {
+		if !seen[key] {
+			ops = append(ops,
+				BatchOp{Key: key, Value: nil},
+				BatchOp{Key: PrefixDelete + key, Value: []byte(jsonwire.Digest(oldRaw))},
+			)
+		}
+	}
+
+	return ApplyBatch(ctx, store, ops)
+}
+
+// ProfileAdd appends a new profile entry with a generated ID.
+func ProfileAdd(ctx context.Context, store Store, content string) (ProfileEntry, error) {
+	content = strings.TrimSpace(content)
+	if content == "" {
+		return ProfileEntry{}, errors.New("memory: empty profile content")
+	}
+	entries, err := GetProfile(ctx, store)
+	if err != nil {
+		return ProfileEntry{}, err
+	}
+	entry := ProfileEntry{
+		ID:      fmt.Sprintf("%013d-%s", time.Now().UTC().UnixMilli(), randHex(4)),
+		Content: content,
+		TS:      time.Now().UTC(),
+	}
+	entries = append(entries, entry)
+	if err := SaveProfile(ctx, store, entries); err != nil {
+		return ProfileEntry{}, err
+	}
+	return entry, nil
+}
+
+// ProfileSet creates or updates a profile entry with the given ID.
+func ProfileSet(ctx context.Context, store Store, id, content string) (ProfileEntry, error) {
 	id = strings.TrimSpace(id)
-	if id == "" {
-		return entries, false
+	content = strings.TrimSpace(content)
+	if id == "" || content == "" {
+		return ProfileEntry{}, errors.New("memory: profile id and content are required")
 	}
-	for i, e := range entries {
-		if e.ID == id {
-			next := make([]ProfileEntry, 0, len(entries)-1)
-			return append(append(next, entries[:i]...), entries[i+1:]...), true
+	entries, err := GetProfile(ctx, store)
+	if err != nil {
+		return ProfileEntry{}, err
+	}
+	entry := ProfileEntry{ID: id, Content: content, TS: time.Now().UTC()}
+	replaced := false
+	for i := range entries {
+		if entries[i].ID == id {
+			entries[i] = entry
+			replaced = true
+			break
 		}
 	}
-	return entries, false
+	if !replaced {
+		entries = append(entries, entry)
+	}
+	if err := SaveProfile(ctx, store, entries); err != nil {
+		return ProfileEntry{}, err
+	}
+	return entry, nil
+}
+
+// ProfileRemove deletes a profile entry by ID and records its deletion tombstone.
+func ProfileRemove(ctx context.Context, store Store, id string) (bool, error) {
+	entries, err := GetProfile(ctx, store)
+	if err != nil {
+		return false, err
+	}
+	idx := slices.IndexFunc(entries, func(e ProfileEntry) bool { return e.ID == id })
+	if idx < 0 {
+		return false, nil
+	}
+	entries = slices.Delete(entries, idx, idx+1)
+	if err := SaveProfile(ctx, store, entries); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// RenderProfile formats profile entries within the ProfileMaxChars (1375) budget, escaping framing tags.
+func RenderProfile(entries []ProfileEntry) string {
+	if len(entries) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	chars := 0
+	for _, e := range entries {
+		line := fmt.Sprintf("- [%s] %s\n", e.ID, EscapeTags(strings.TrimSpace(e.Content)))
+		lineChars := utf8.RuneCountInString(line)
+		if chars+lineChars > ProfileMaxChars {
+			rem := ProfileMaxChars - chars
+			if rem > 16 {
+				// Truncate safely by runes.
+				r := []rune(line)
+				b.WriteString(string(r[:rem-1]))
+				b.WriteByte('\n')
+			}
+			break
+		}
+		b.WriteString(line)
+		chars += lineChars
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+// TryAcquireLease attempts to acquire or renew the mono-writer lease for owner.
+func TryAcquireLease(ctx context.Context, store Store, owner string, ttl time.Duration) (bool, error) {
+	if owner == "" {
+		return false, errors.New("memory: lease owner is required")
+	}
+	if ttl <= 0 {
+		ttl = LeaseTTL
+	}
+	now := time.Now().UTC()
+	raw, err := store.Get(ctx, KeyLease)
+	if err != nil {
+		return false, err
+	}
+	if raw != nil {
+		var cur Lease
+		if json.Unmarshal(raw, &cur) == nil {
+			if cur.Owner != owner && cur.ExpiresAt.After(now) {
+				return false, nil
+			}
+		}
+	}
+	next, err := json.Marshal(Lease{Owner: owner, ExpiresAt: now.Add(ttl)})
+	if err != nil {
+		return false, err
+	}
+	if err := store.Put(ctx, KeyLease, next); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// ReleaseLease releases the mono-writer lease if currently held by owner.
+func ReleaseLease(ctx context.Context, store Store, owner string) error {
+	raw, err := store.Get(ctx, KeyLease)
+	if err != nil || raw == nil {
+		return err
+	}
+	var cur Lease
+	if json.Unmarshal(raw, &cur) == nil && cur.Owner != owner {
+		return nil
+	}
+	return store.Delete(ctx, KeyLease)
 }

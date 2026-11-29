@@ -491,10 +491,10 @@ func TestLiveConversationsShareMemoryAsItChanges(t *testing.T) {
 	if after.prompt != before.prompt {
 		t.Fatalf("the channel's prompt changed:\n%s\n---\n%s", before.prompt, after.prompt)
 	}
-	if !strings.Contains(after.context, "USER PROFILE: The code of the day is tournesol.") {
+	if !strings.Contains(after.context, "[profile+]") || !strings.Contains(after.context, "The code of the day is tournesol.") {
 		t.Fatalf("the channel did not learn the saved memory: %s", after.context)
 	}
-	if strings.Contains(saver.context, "USER PROFILE: The code of the day is tournesol.") {
+	if strings.Contains(saver.context, "[profile+]") {
 		t.Fatalf("the saver was told its own change: %s", saver.context)
 	}
 }

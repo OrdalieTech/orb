@@ -123,7 +123,7 @@ func TestMemoryE2EMultiPeerMitosisSyncTorture(t *testing.T) {
 		t.Fatalf("member1 join: %v", err)
 	}
 
-	// Concurrent local writes on ALL 4 peers (colliding local entry IDs 0, 1, 2 + profile additions).
+	// Concurrent local writes on ALL 4 peers (turns + profile additions).
 	baseTS := time.Date(2026, 4, 15, 12, 0, 0, 0, time.UTC)
 	var wg sync.WaitGroup
 	for idx, p := range allPeers {
@@ -131,18 +131,17 @@ func TestMemoryE2EMultiPeerMitosisSyncTorture(t *testing.T) {
 		go func(i int, p *peerNode) {
 			defer wg.Done()
 			for j := 0; j < 3; j++ {
-				_, err := p.store.AppendEntry(ctx, memory.Entry{
-					Kind:    memory.KindUser,
-					Text:    fmt.Sprintf("peer=%s local_seq=%d", p.name, j),
+				_, err := memory.AppendTurn(ctx, p.store, memory.Turn{
+					User:    fmt.Sprintf("peer=%s local_seq=%d", p.name, j),
 					Peer:    p.name,
 					Session: fmt.Sprintf("sess-%s", p.name),
 					TS:      baseTS.Add(time.Duration(i*10+j) * time.Second),
 				})
 				if err != nil {
-					t.Errorf("%s AppendEntry %d: %v", p.name, j, err)
+					t.Errorf("%s AppendTurn %d: %v", p.name, j, err)
 				}
 			}
-			if err := p.store.SaveProfile(ctx, []memory.ProfileEntry{
+			if err := memory.SaveProfile(ctx, p.store, []memory.ProfileEntry{
 				{ID: "prof-" + p.name, Content: "fact from " + p.name, TS: baseTS.Add(time.Duration(i) * time.Minute)},
 				{ID: "prof-shared-to-delete", Content: "temporary fact to be deleted by member1", TS: baseTS},
 			}); err != nil {
@@ -189,18 +188,8 @@ func TestMemoryE2EMultiPeerMitosisSyncTorture(t *testing.T) {
 	syncGroup([]*peerNode{owner1, owner2, member1}, 4)
 
 	// Non-owner member1 deletes "prof-shared-to-delete".
-	profM1, err := member1.store.GetProfile(ctx)
-	if err != nil {
-		t.Fatalf("member1 GetProfile: %v", err)
-	}
-	var kept []memory.ProfileEntry
-	for _, pe := range profM1 {
-		if pe.ID != "prof-shared-to-delete" {
-			kept = append(kept, pe)
-		}
-	}
-	if err := member1.store.SaveProfile(ctx, kept); err != nil {
-		t.Fatalf("member1 SaveProfile delete: %v", err)
+	if ok, err := memory.ProfileRemove(ctx, member1.store, "prof-shared-to-delete"); err != nil || !ok {
+		t.Fatalf("member1 ProfileRemove: ok=%v err=%v", ok, err)
 	}
 
 	// Sync online peers so deletion propagates.
@@ -227,17 +216,17 @@ func TestMemoryE2EMultiPeerMitosisSyncTorture(t *testing.T) {
 		profileIDs []string
 	}
 	getSnap := func(p *peerNode) snapshot {
-		entries, err := p.store.ListEntries(ctx, 0, -1)
+		turns, err := memory.RecentTurns(ctx, p.store, 100)
 		if err != nil {
-			t.Fatalf("%s ListEntries: %v", p.name, err)
+			t.Fatalf("%s RecentTurns: %v", p.name, err)
 		}
 		var texts []string
-		for _, e := range entries {
-			texts = append(texts, e.Text)
+		for _, turn := range turns {
+			texts = append(texts, turn.User)
 		}
 		sort.Strings(texts)
 
-		prof, err := p.store.GetProfile(ctx)
+		prof, err := memory.GetProfile(ctx, p.store)
 		if err != nil {
 			t.Fatalf("%s GetProfile: %v", p.name, err)
 		}
@@ -339,7 +328,7 @@ func TestMemoryE2ERealOrbBinary(t *testing.T) {
 	}
 
 	// Helper to verify all memory CLI subcommands on a given backend.
-	verifyMemoryCLI := func(t *testing.T, label, agentDir, stateHome string, prefixArgs ...string) {
+	verifyMemoryCLI := func(t *testing.T, label, agentDir, stateHome, zoomRef string, prefixArgs ...string) {
 		t.Helper()
 		run := func(sub ...string) (string, string, error) {
 			full := append([]string{}, prefixArgs...)
@@ -362,7 +351,7 @@ func TestMemoryE2ERealOrbBinary(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &st); err != nil {
 			t.Fatalf("[%s] unmarshal status: %v (%s)", label, err, out)
 		}
-		if st.Entries != 4 || st.ProfileEntries != 1 {
+		if st.Turns != 4 || st.Profile != 1 {
 			t.Fatalf("[%s] unexpected status: %+v", label, st)
 		}
 
@@ -381,8 +370,8 @@ func TestMemoryE2ERealOrbBinary(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &comp); err != nil {
 			t.Fatalf("[%s] unmarshal compact: %v (%s)", label, err, out)
 		}
-		if comp.BuiltNodes < 4 {
-			t.Fatalf("[%s] expected >= 4 built nodes, got %d", label, comp.BuiltNodes)
+		if comp.BuiltNodes < 1 {
+			t.Fatalf("[%s] expected >= 1 built node, got %d", label, comp.BuiltNodes)
 		}
 
 		// 5. search <q> --json
@@ -391,8 +380,8 @@ func TestMemoryE2ERealOrbBinary(t *testing.T) {
 			t.Fatalf("[%s] memory search --json failed: err=%v out=%q errOut=%q", label, err, out, errOut)
 		}
 
-		// 6. zoom <id> [n] --json
-		out, errOut, err = run("memory", "zoom", "0", "2", "--json")
+		// 6. zoom <ref> --json
+		out, errOut, err = run("memory", "zoom", zoomRef, "--json")
 		if err != nil || !strings.Contains(out, "Tuesday") {
 			t.Fatalf("[%s] memory zoom --json failed: err=%v out=%q errOut=%q", label, err, out, errOut)
 		}
@@ -417,7 +406,7 @@ func TestMemoryE2ERealOrbBinary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("native.Open: %v", err)
 	}
-	seedMemoryStore(t, ctx, state.Memory())
+	sqliteTurns := seedMemoryStore(t, ctx, state.Memory())
 	// Also create a real session in SQLite so we can archive it and prove memory is untouched.
 	ts := time.Now().UTC().Add(-48 * time.Hour).Format(time.RFC3339Nano)
 	cwdJSON, _ := json.Marshal(tmpRoot)
@@ -435,7 +424,7 @@ func TestMemoryE2ERealOrbBinary(t *testing.T) {
 	}
 	_ = state.Close()
 
-	verifyMemoryCLI(t, "native-sqlite", sqliteAgentDir, sqliteStateHome,
+	verifyMemoryCLI(t, "native-sqlite", sqliteAgentDir, sqliteStateHome, sqliteTurns[0].ID,
 		"--agent-dir", sqliteAgentDir, "--state-home", sqliteStateHome)
 
 	// Archive the session via real `orb session archive` and verify memory entries/zoom are intact!
@@ -447,7 +436,7 @@ func TestMemoryE2ERealOrbBinary(t *testing.T) {
 	}
 	out, errOut, err = runOrb(sqliteAgentDir, sqliteStateHome,
 		"--agent-dir", sqliteAgentDir, "--state-home", sqliteStateHome,
-		"memory", "zoom", "0", "2", "--json")
+		"memory", "zoom", sqliteTurns[0].ID, "--json")
 	if err != nil || !strings.Contains(out, "Tuesday") {
 		t.Fatalf("memory zoom broken after session archive: err=%v out=%q errOut=%q", err, out, errOut)
 	}
@@ -459,9 +448,9 @@ func TestMemoryE2ERealOrbBinary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	seedMemoryStore(t, ctx, fstore)
+	piTurns := seedMemoryStore(t, ctx, fstore)
 
-	verifyMemoryCLI(t, "pi-files", piAgentDir, piStateHome,
+	verifyMemoryCLI(t, "pi-files", piAgentDir, piStateHome, piTurns[0].ID,
 		"--pi-files", "--agent-dir", piAgentDir, "--state-home", piStateHome)
 
 	// --- C. orb --mode rpc with plugins.memory: true ---

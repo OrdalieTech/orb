@@ -1033,7 +1033,7 @@ export function createMockPeer({ emit, rowCount = 2000, demo = "" }) {
       reply({});
     },
     async plugins() {
-      return JSON.stringify({ memory: true, tasks: true, titles: true, questions: true, memtree: false });
+      return JSON.stringify({ memory: true, tasks: true, titles: true, questions: true });
     },
     async models() {
       return JSON.stringify({

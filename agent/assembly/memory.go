@@ -8,7 +8,6 @@ import (
 	"github.com/OrdalieTech/orb/agent/extensions"
 	memoryextension "github.com/OrdalieTech/orb/plugins/memory/extension"
 	"github.com/OrdalieTech/orb/plugins/memory/filestore"
-	"github.com/OrdalieTech/orb/plugins/memtree"
 )
 
 // Storage is opened only when the product enables the memory plugin.
@@ -74,13 +73,4 @@ func memorySettings(settings *config.SettingsManager) (viewBytes int, compactorM
 	}
 	readMap(settings.GetPluginSettings("memory"))
 	return viewBytes, compactorModel
-}
-
-// memtreeExtension reads memtree's settings; the plugin keeps its summaries in the session.
-func memtreeExtension(settings *config.SettingsManager) extensions.Factory {
-	var configured map[string]any
-	if settings != nil {
-		configured = settings.GetPluginSettings("memtree")
-	}
-	return memtree.Extension(memtree.OptionsFrom(configured))
 }

@@ -648,18 +648,18 @@ func TestNativeMigrationPreservesCapabilitiesAndFiles(t *testing.T) {
 	if len(settings.DrainErrors()) != 0 {
 		t.Fatal("native settings failed")
 	}
-	entry, err := state.Memory().AppendEntry(ctx, memory.Entry{Kind: memory.KindNote, Text: "remembered"})
+	turn, err := memory.AppendTurn(ctx, state.Memory(), memory.Turn{User: "remembered"})
 	if err != nil {
 		t.Fatal("native memory append", err)
 	}
-	entries, err := state.Memory().ListEntries(ctx, 0, -1)
-	if err != nil || len(entries) != 1 || entries[0].ID != entry.ID || entries[0].Text != "remembered" {
-		t.Fatal("native memory entries", entries, err)
+	turns, err := memory.RecentTurns(ctx, state.Memory(), 10)
+	if err != nil || len(turns) != 1 || turns[0].ID != turn.ID || turns[0].User != "remembered" {
+		t.Fatal("native memory turns", turns, err)
 	}
-	if err := state.Memory().SaveProfile(ctx, []memory.ProfileEntry{{ID: "p1", Content: "prefers concise answers"}}); err != nil {
+	if err := memory.SaveProfile(ctx, state.Memory(), []memory.ProfileEntry{{ID: "p1", Content: "prefers concise answers"}}); err != nil {
 		t.Fatal("native memory profile save", err)
 	}
-	profile, err := state.Memory().GetProfile(ctx)
+	profile, err := memory.GetProfile(ctx, state.Memory())
 	if err != nil || len(profile) != 1 || profile[0].Content != "prefers concise answers" {
 		t.Fatal("native memory profile read", profile, err)
 	}

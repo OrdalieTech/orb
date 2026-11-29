@@ -698,8 +698,6 @@ async function validationCases(Type: any, StringEnum: any): Promise<ValidationCa
 	const fetchSchema = await goSchema("plugins/websearch/websearch.go", "fetchSchema     = ");
 	const stopSchema = await goSchema("plugins/jobs/jobs.go", "stopSchema = ");
 	const subagentSchema = await goSchema("plugins/subagents/subagents.go", "subagentSchema = ");
-	const zoomSchema = await goSchema("plugins/memtree/memtree.go", "zoomSchema = ");
-	const dateSchema = await goSchema("plugins/memtree/memtree.go", "dateSchema = ");
 	const questionSchema = await goSchema("plugins/questions/questions.go", "var schema = ");
 	const agentsSchema = await goSchema("plugins/mitosisagents/mitosisagents.go", "var schema = ");
 	const sendFileSchema = await goSchema("chat/attachment.go", 'Name: "send_file"');
@@ -770,7 +768,8 @@ async function validationCases(Type: any, StringEnum: any): Promise<ValidationCa
 		{ name: "memory-limit-zero", tool: "memory", schema: memorySchema, arguments: j({ action: "search", limit: 0 }) },
 		{ name: "memory-limit-too-large", tool: "memory", schema: memorySchema, arguments: j({ action: "search", limit: 150 }) },
 		{ name: "memory-limit-fraction", tool: "memory", schema: memorySchema, arguments: j({ action: "search", limit: 2.7 }) },
-		{ name: "memory-zoom-id-string", tool: "memory", schema: memorySchema, arguments: j({ action: "zoom", id: "2", n: "4" }) },
+		{ name: "memory-zoom-depth-string", tool: "memory", schema: memorySchema, arguments: j({ action: "zoom", ref: "s/1/0", depth: "2", offset: "100" }) },
+		{ name: "memory-zoom-depth-bounds", tool: "memory", schema: memorySchema, arguments: j({ action: "zoom", ref: "s/1/0", depth: 5, offset: -1 }) },
 		{ name: "memory-profile-bad-op", tool: "memory", schema: memorySchema, arguments: j({ action: "profile", op: "DELETE", content: "x" }) },
 		{ name: "todo-valid", tool: "todo", schema: todoSchema, arguments: j({ items: [{ text: "a", status: "pending" }] }) },
 		{ name: "todo-single-item", tool: "todo", schema: todoSchema, arguments: j({ items: { text: "a", status: "done" } }) },
@@ -798,9 +797,6 @@ async function validationCases(Type: any, StringEnum: any): Promise<ValidationCa
 			schema: subagentWithModels,
 			arguments: j({ mode: "single", task: "answer", model: "lab/huge" }),
 		},
-		{ name: "memtree-zoom-strings", tool: "zoom", schema: zoomSchema, arguments: j({ id: "3", n: "2" }) },
-		{ name: "memtree-zoom-bounds", tool: "zoom", schema: zoomSchema, arguments: j({ id: -1, n: 0 }) },
-		{ name: "memtree-date-fraction", tool: "date", schema: dateSchema, arguments: j({ id: 1.5 }) },
 		{
 			name: "question-valid",
 			tool: "question",

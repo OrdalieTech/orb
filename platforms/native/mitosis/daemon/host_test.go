@@ -339,8 +339,8 @@ func TestAPluginChangeReachesTheOrbsThisMitosisStarted(t *testing.T) {
 	script := filepath.Join(dir, "orb")
 	if err := os.WriteFile(script, []byte("#!/bin/sh\necho \"$@\" >> "+filepath.Join(dir, "calls")+"\n"+
 		"case \"$*\" in\n"+
-		"'plugins list --json') echo '{\"name\":\"memtree\",\"on\":false}' ;;\n"+
-		"*nope*) echo 'Error: memtree.mode is one of fresh, compaction' >&2; exit 1 ;;\n"+
+		"'plugins list --json') echo '{\"name\":\"permissions\",\"on\":false}' ;;\n"+
+		"*nope*) echo 'Error: permissions.mode is one of auto, enforce, log' >&2; exit 1 ;;\n"+
 		"esac\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -362,19 +362,19 @@ func TestAPluginChangeReachesTheOrbsThisMitosisStarted(t *testing.T) {
 		}
 		return string(raw)
 	}
-	if got := call("host.plugins", struct{}{}); got != `{"plugins":[{"name":"memtree","on":false}]}` {
+	if got := call("host.plugins", struct{}{}); got != `{"plugins":[{"name":"permissions","on":false}]}` {
 		t.Fatalf("plugins = %s", got)
 	}
-	call("host.plugins.set", map[string]any{"name": "memtree", "on": true})
-	call("host.plugins.set", map[string]any{"name": "memtree", "key": "mode", "value": "compaction"})
-	if got := call("host.plugins.set", map[string]any{"name": "memtree", "key": "mode", "value": "nope"}); got != `{"error":"memtree.mode is one of fresh, compaction"}` {
+	call("host.plugins.set", map[string]any{"name": "permissions", "on": true})
+	call("host.plugins.set", map[string]any{"name": "permissions", "key": "mode", "value": "enforce"})
+	if got := call("host.plugins.set", map[string]any{"name": "permissions", "key": "mode", "value": "nope"}); got != `{"error":"permissions.mode is one of auto, enforce, log"}` {
 		t.Fatalf("refused choice = %s", got)
 	}
 	if _, err := s.cli(t.Context(), "host.plugins.set", mitosis.JSON(map[string]any{"name": "--all", "on": true})); mitosis.Code(err) != "invalid_params" {
 		t.Fatalf("a flag for a name: %v", err)
 	}
 	calls, _ := os.ReadFile(filepath.Join(dir, "calls"))
-	if string(calls) != "plugins list --json\nplugins enable memtree\nplugins set memtree mode \"compaction\"\nplugins set memtree mode \"nope\"\n" {
+	if string(calls) != "plugins list --json\nplugins enable permissions\nplugins set permissions mode \"enforce\"\nplugins set permissions mode \"nope\"\n" {
 		t.Fatalf("calls:\n%s", calls)
 	}
 	if !quiet.closed.Load() || working.closed.Load() {

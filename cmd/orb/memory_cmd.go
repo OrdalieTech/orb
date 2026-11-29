@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -21,7 +20,7 @@ const memoryUsage = `Usage: orb memory <command> [options]
 
 Commands:
   status [--json]
-      Show memory entry count, node count, profile usage, and view size/budget.
+      Show memory turn count, summary count, profile usage, and view size/budget.
 
   view [--view-bytes N] [--json]
       Render the USER PROFILE and <memory_view> timeline.
@@ -30,10 +29,10 @@ Commands:
       Materialize zero-LLM summary tree nodes and report how many were built.
 
   search <query> [--limit N] [--json]
-      Lexical search across summary nodes and verbatim entries.
+      Lexical search across profile, summary nodes, and turns.
 
-  zoom <id> [n] [--depth D] [--offset O] [--json]
-      Inspect verbatim entry <id> or expand summary node <id>+<n>.`
+  zoom <ref> [--depth D] [--offset O] [--json]
+      Inspect verbatim turn e/... or expand summary node s/....`
 
 func runMemoryCommand(ctx context.Context, argv []string, streams cliStreams) int {
 	if len(argv) == 0 || argv[0] == "--help" || argv[0] == "-h" || argv[0] == "help" {
@@ -76,13 +75,14 @@ func openCLIMemoryStore(ctx context.Context) (memory.Store, error) {
 }
 
 type memoryStatusReport struct {
-	Entries         int `json:"entries"`
-	Nodes           int `json:"nodes"`
-	ProfileEntries  int `json:"profile_entries"`
+	Turns           int `json:"turns"`
+	Summaries       int `json:"summaries"`
+	Profile         int `json:"profile"`
 	ProfileChars    int `json:"profile_chars"`
 	ProfileMaxChars int `json:"profile_max_chars"`
 	ViewBytes       int `json:"view_bytes"`
-	ViewBudgetBytes int `json:"view_budget_bytes"`
+	HighBytes       int `json:"high_bytes"`
+	LowBytes        int `json:"low_bytes"`
 }
 
 func runMemoryStatus(ctx context.Context, store memory.Store, argv []string, streams cliStreams) error {
@@ -94,45 +94,47 @@ func runMemoryStatus(ctx context.Context, store memory.Store, argv []string, str
 	if fs.NArg() > 0 {
 		return fmt.Errorf("unknown flag or argument %q", fs.Arg(0))
 	}
-	entries, err := store.EntryCount(ctx)
+	turns, err := memory.CountPrefix(ctx, store, memory.PrefixTurn)
 	if err != nil {
 		return err
 	}
-	nodes, err := store.ListNodes(ctx)
+	summaries, err := memory.CountPrefix(ctx, store, memory.PrefixNode)
 	if err != nil {
 		return err
 	}
-	profile, err := store.GetProfile(ctx)
+	profile, err := memory.GetProfile(ctx, store)
 	if err != nil {
 		return err
 	}
-	view, err := memory.BuildView(ctx, store, nil, memory.DefaultViewBytes)
+	view, err := memory.BuildView(ctx, store, memory.DefaultViewBytes)
 	if err != nil {
 		return err
 	}
 	report := memoryStatusReport{
-		Entries:         entries,
-		Nodes:           len(nodes),
-		ProfileEntries:  len(profile),
+		Turns:           turns,
+		Summaries:       summaries,
+		Profile:         len(profile),
 		ProfileChars:    utf8.RuneCountInString(memory.RenderProfile(profile)),
 		ProfileMaxChars: memory.ProfileMaxChars,
 		ViewBytes:       view.Bytes,
-		ViewBudgetBytes: view.HighBytes,
+		HighBytes:       view.HighBytes,
+		LowBytes:        view.LowBytes,
 	}
 	if *asJSON {
 		return writeCLIJSON(streams.Stdout, report)
 	}
-	_, _ = fmt.Fprintf(streams.Stdout, "Entries: %d\nNodes: %d\nProfile: %d entries (%d/%d chars)\nView: %d/%d bytes\n",
-		report.Entries, report.Nodes, report.ProfileEntries, report.ProfileChars, report.ProfileMaxChars, report.ViewBytes, report.ViewBudgetBytes)
+	_, _ = fmt.Fprintf(streams.Stdout, "Turns: %d\nSummaries: %d\nProfile: %d entries (%d/%d chars)\nView: %d/%d bytes (low=%d)\n",
+		report.Turns, report.Summaries, report.Profile, report.ProfileChars, report.ProfileMaxChars, report.ViewBytes, report.HighBytes, report.LowBytes)
 	return nil
 }
 
 type memoryViewReport struct {
-	Profile         string `json:"profile"`
-	View            string `json:"view"`
-	EntryCount      int    `json:"entry_count"`
-	ViewBytes       int    `json:"view_bytes"`
-	ViewBudgetBytes int    `json:"view_budget_bytes"`
+	Profile   string `json:"profile"`
+	View      string `json:"view"`
+	ItemCount int    `json:"item_count"`
+	ViewBytes int    `json:"view_bytes"`
+	HighBytes int    `json:"high_bytes"`
+	LowBytes  int    `json:"low_bytes"`
 }
 
 func runMemoryView(ctx context.Context, store memory.Store, argv []string, streams cliStreams) error {
@@ -152,20 +154,21 @@ func runMemoryView(ctx context.Context, store memory.Store, argv []string, strea
 		}
 		budget = *viewBytes
 	}
-	profile, err := store.GetProfile(ctx)
+	profile, err := memory.GetProfile(ctx, store)
 	if err != nil {
 		return err
 	}
-	view, err := memory.BuildView(ctx, store, nil, budget)
+	view, err := memory.BuildView(ctx, store, budget)
 	if err != nil {
 		return err
 	}
 	report := memoryViewReport{
-		Profile:         memory.RenderProfile(profile),
-		View:            view.Render(),
-		EntryCount:      view.EntryCount,
-		ViewBytes:       view.Bytes,
-		ViewBudgetBytes: view.HighBytes,
+		Profile:   memory.RenderProfile(profile),
+		View:      view.Render(),
+		ItemCount: len(view.Items),
+		ViewBytes: view.Bytes,
+		HighBytes: view.HighBytes,
+		LowBytes:  view.LowBytes,
 	}
 	if *asJSON {
 		return writeCLIJSON(streams.Stdout, report)
@@ -191,7 +194,7 @@ func runMemoryCompact(ctx context.Context, store memory.Store, argv []string, st
 	if fs.NArg() > 0 {
 		return fmt.Errorf("unknown flag or argument %q", fs.Arg(0))
 	}
-	built, err := memory.MaterializeFreeNodes(ctx, store)
+	built, err := memory.NewCompactor(store, nil, memory.CompactorOptions{}).CompactForce(ctx, memory.DefaultViewBytes, 64)
 	if err != nil {
 		return err
 	}
@@ -231,15 +234,13 @@ func runMemorySearch(ctx context.Context, store memory.Store, argv []string, str
 		return nil
 	}
 	for _, hit := range hits {
-		_, _ = fmt.Fprintf(streams.Stdout, "%s  %s\n", hit.Ref, hit.Snippet)
+		_, _ = fmt.Fprintf(streams.Stdout, "%s  %s\n", hit.Key, hit.Snippet)
 	}
 	return nil
 }
 
 type memoryZoomReport struct {
 	Ref  string `json:"ref"`
-	ID   int    `json:"id"`
-	Span int    `json:"span"`
 	Text string `json:"text"`
 }
 
@@ -258,29 +259,17 @@ func runMemoryZoom(ctx context.Context, store memory.Store, argv []string, strea
 		return fmt.Errorf("invalid --offset %d", *offset)
 	}
 	pos := fs.Args()
-	if len(pos) == 0 || len(pos) > 2 {
-		return errors.New("zoom requires <id> [n] or <id>+<n>")
+	if len(pos) != 1 {
+		return errors.New("zoom requires a single <ref> (e/... or s/...)")
 	}
-	ref := pos[0]
-	if len(pos) == 2 {
-		ref = pos[0] + "+" + pos[1]
-	}
-	id, n, ok := memory.ParseRef(ref)
-	if !ok && len(pos) == 1 {
-		if parsedID, err := strconv.Atoi(pos[0]); err == nil && parsedID >= 0 {
-			id, n, ok = parsedID, 1, true
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid memory reference %q", strings.Join(pos, " "))
-	}
-	text, err := memory.Zoom(ctx, store, id, n, *depth, *offset)
+	ref := strings.TrimSpace(pos[0])
+	text, err := memory.Zoom(ctx, store, ref, *depth, *offset)
 	if err != nil {
 		return err
 	}
 	if *asJSON {
 		return writeCLIJSON(streams.Stdout, memoryZoomReport{
-			Ref: fmt.Sprintf("%d+%d", id, n), ID: id, Span: n, Text: text,
+			Ref: ref, Text: text,
 		})
 	}
 	_, _ = fmt.Fprintln(streams.Stdout, text)

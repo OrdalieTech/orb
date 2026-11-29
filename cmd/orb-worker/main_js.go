@@ -34,7 +34,6 @@ import (
 	"github.com/OrdalieTech/orb/platforms/worker"
 	"github.com/OrdalieTech/orb/platforms/worker/peer"
 	memoryextension "github.com/OrdalieTech/orb/plugins/memory/extension"
-	"github.com/OrdalieTech/orb/plugins/memtree"
 	"github.com/OrdalieTech/orb/plugins/questions"
 	"github.com/OrdalieTech/orb/plugins/tasks"
 	"github.com/OrdalieTech/orb/plugins/titles"
@@ -372,11 +371,10 @@ func (writer *frameWriter) Write(data []byte) (int, error) {
 // portable is the bundled plugins an object runs, as its settings enable them: those that need no
 // processes, files of their own or terminal (docs/plugins.md, where plugins run). Memory, over the
 // object's store, is wired where the store is known; its name is here so it can be listed and set.
-func portable(settings *config.SettingsManager) map[string]extensions.Factory {
+func portable(_ *config.SettingsManager) map[string]extensions.Factory {
 	return map[string]extensions.Factory{
 		"titles": titles.Extension(), "tasks": tasks.Extension(tasks.Draw{}), "questions": questions.Extension(questions.Draw{}),
-		"memtree": memtree.Extension(memtree.OptionsFrom(settings.GetPluginSettings("memtree"))),
-		"memory":  nil,
+		"memory": nil,
 	}
 }
 

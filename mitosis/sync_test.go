@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"slices"
 	"strings"
@@ -80,7 +81,7 @@ func TestSyncMergesAndCutsRemovedOrBlockedDevices(t *testing.T) {
 		return envelopes[x.PeerID()] != nil
 	}
 	memorized := func(x *Mitosis) []string {
-		profile, _ := memories[x].GetProfile(ctx)
+		profile, _ := memory.GetProfile(ctx, memories[x])
 		var out []string
 		for _, item := range profile {
 			out = append(out, item.ID)
@@ -90,30 +91,18 @@ func TestSyncMergesAndCutsRemovedOrBlockedDevices(t *testing.T) {
 	}
 	setProfile := func(x *Mitosis, id, content string) {
 		t.Helper()
-		cur, err := memories[x].GetProfile(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		next, _, err := memory.ProfileSet(cur, id, content, time.Now().UTC())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := memories[x].SaveProfile(ctx, next); err != nil {
+		if _, err := memory.ProfileSet(ctx, memories[x], id, content); err != nil {
 			t.Fatal(err)
 		}
 	}
 	delProfile := func(x *Mitosis, id string) {
 		t.Helper()
-		cur, err := memories[x].GetProfile(ctx)
+		ok, err := memory.ProfileRemove(ctx, memories[x], id)
 		if err != nil {
 			t.Fatal(err)
 		}
-		next, ok := memory.ProfileRemove(cur, id)
 		if !ok {
 			t.Fatalf("profile %q not found", id)
-		}
-		if err := memories[x].SaveProfile(ctx, next); err != nil {
-			t.Fatal(err)
 		}
 	}
 	if _, err := owner.Admin(ctx, "sync", json.RawMessage(`{"add":"`+b.PeerID()+`"}`)); Code(err) != "not_found" {
@@ -130,8 +119,14 @@ func TestSyncMergesAndCutsRemovedOrBlockedDevices(t *testing.T) {
 		t.Fatal("a member changed the group")
 	}
 	// Memory merges by item, and the vault outgrows one answer: it arrives in chunks.
-	_, _ = memories[owner].AppendEntry(ctx, memory.Entry{Kind: memory.KindNote, Text: strings.Repeat("o", vaultChunk), TS: time.Now().UTC()})
-	_, _ = memories[b].AppendEntry(ctx, memory.Entry{Kind: memory.KindNote, Text: "from b", TS: time.Now().UTC()})
+	const ownerTurns = 20
+	for i := range ownerTurns {
+		_, _ = memory.AppendTurn(ctx, memories[owner], memory.Turn{
+			User: fmt.Sprintf("%02d-%s", i, strings.Repeat("o", 30<<10)),
+			TS:   time.Now().UTC(),
+		})
+	}
+	_, _ = memory.AppendTurn(ctx, memories[b], memory.Turn{User: "from b", TS: time.Now().UTC()})
 	setProfile(owner, "m1", "from owner")
 	setProfile(b, "m2", "from b")
 	round()
@@ -140,8 +135,8 @@ func TestSyncMergesAndCutsRemovedOrBlockedDevices(t *testing.T) {
 			raw, _ := stores[x].Read(ctx)
 			t.Fatalf("not merged: %s", raw)
 		}
-		if count, err := memories[x].EntryCount(ctx); err != nil || count != 2 {
-			t.Fatalf("memory entries not merged: count=%d err=%v", count, err)
+		if count, err := memory.CountPrefix(ctx, memories[x], memory.PrefixTurn); err != nil || count != ownerTurns+1 {
+			t.Fatalf("memory turns not merged: count=%d err=%v", count, err)
 		}
 		if got := memorized(x); !slices.Equal(got, []string{"m1", "m2"}) {
 			t.Fatal("memory not merged", got)
@@ -777,7 +772,7 @@ func TestSyncMemberRemovals(t *testing.T) {
 		}
 	}
 	memIDs := func(n *node) []string {
-		items, err := n.memories.GetProfile(ctx)
+		items, err := memory.GetProfile(ctx, n.memories)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -790,35 +785,23 @@ func TestSyncMemberRemovals(t *testing.T) {
 	}
 	setProfile := func(n *node, id, content string) {
 		t.Helper()
-		cur, err := n.memories.GetProfile(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		next, _, err := memory.ProfileSet(cur, id, content, time.Now().UTC())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := n.memories.SaveProfile(ctx, next); err != nil {
+		if _, err := memory.ProfileSet(ctx, n.memories, id, content); err != nil {
 			t.Fatal(err)
 		}
 	}
 	delProfile := func(n *node, id string) {
 		t.Helper()
-		cur, err := n.memories.GetProfile(ctx)
+		ok, err := memory.ProfileRemove(ctx, n.memories, id)
 		if err != nil {
 			t.Fatal(err)
 		}
-		next, ok := memory.ProfileRemove(cur, id)
 		if !ok {
 			t.Fatalf("profile %q not found", id)
-		}
-		if err := n.memories.SaveProfile(ctx, next); err != nil {
-			t.Fatal(err)
 		}
 	}
 	getProfile := func(n *node, id string) (memory.ProfileEntry, bool) {
 		t.Helper()
-		cur, err := n.memories.GetProfile(ctx)
+		cur, err := memory.GetProfile(ctx, n.memories)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -854,7 +837,7 @@ func TestSyncMemberRemovals(t *testing.T) {
 		if !slices.Equal(memIDs(n), []string{"keep", "race"}) {
 			t.Fatalf("%s memories after member forget = %v, want [keep race]", name, memIDs(n))
 		}
-		if rem, err := n.memories.Removed(ctx); err != nil || len(rem) != 0 {
+		if rem, err := (memory.Shared{Store: n.memories}).Removed(ctx); err != nil || len(rem) != 0 {
 			t.Fatalf("%s lingering tombstones after sync = %v, %v", name, rem, err)
 		}
 	}
@@ -970,7 +953,7 @@ func TestSyncMemberRemovals(t *testing.T) {
 		if slices.Contains(memIDs(n), "brief") {
 			t.Fatalf("%s holds the forgotten entry: %v", name, memIDs(n))
 		}
-		if rem, err := n.memories.Removed(ctx); err != nil || len(rem) != 0 {
+		if rem, err := (memory.Shared{Store: n.memories}).Removed(ctx); err != nil || len(rem) != 0 {
 			t.Fatalf("%s lingering tombstones = %v, %v", name, rem, err)
 		}
 	}

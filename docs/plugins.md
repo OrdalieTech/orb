@@ -32,7 +32,7 @@ A plugin's value is either a boolean or an object holding its settings:
 
 `orb plugins enable <name>` / `disable <name>` toggle the gate and preserve any
 object settings; `orb plugins set <name> <key> <json>` writes one setting and leaves the gate as it
-was. Settings that take one of a few values (`permissions.mode`, `memtree.mode`) are checked
+was. Settings that take one of a few values (`permissions.mode`) are checked
 against them, and the whole object is checked as the plugin reads it before anything is saved.
 `orb plugins list --json` prints what `/plugins` lists (Mitosis and provider usage have pages of
 their own), one object per plugin with its gate and those choices, which the apps draw. `orb plugins list --all` prints the full resolved composition
@@ -53,7 +53,7 @@ An Orb reads its plugins when it starts; `/plugins` reloads the session it runs 
   what its plugins show beside it in a terminal: widget lines (the task list), statuses, and the
   last notice until the next turn; widgets drawn only for a terminal (activity) stay there.
 - **Worker:** an object, or a browser tab running the Worker runtime as a Mitosis peer, runs
-  `titles`, `tasks`, `questions`, `memtree` and `memory` (a journal in its Store) from its own
+  `titles`, `tasks`, `questions` and `memory` (a journal in its Store) from its own
   settings, its questions answered by whatever app or peer drives it; the others need processes
   or files of their own.
 - **SDK:** an embedder picks factories from `assembly.Catalog`, or registers its own.
@@ -203,52 +203,21 @@ subagents inherit containment; external CLIs retain their own internal tool poli
 use `plugins/permissions/native.ToolOptions` explicitly for local tools; browser/VFS hosts
 supply their own operations. Reads and network access are not restricted.
 
-### memtree
+### memory
 
-Experimental, and off unless `plugins.memtree` is set: its behavior and settings may change.
-[OptChat](https://gist.github.com/VictorTaelin/91837951a5ce5b38f341ec1ba1df6449), as its recipe
-gives it: every message gets a line of at most 512 bytes (a short message is its own line),
-adjacent lines merge in pairs up a tree, and a view of it covers the whole session, recent
-messages one line each and older ones many per line. The view grows one line per message from
-64 KB to 128 KB, then one batch merges its most due lines back to 64 KB, so between batches it
-only grows at its end and stays in the prompt cache; on a model whose context window is under
-256K tokens, the budget is half the window, counted in bytes. A turn waits until the view fits. The agent opens any line back down to its
-message with `zoom(id, n)` (`zoom(id, 1)` gives the message whole, with its images), and
-`date(id)` dates a message. A tool's output is logged as its first and last 15,000 characters;
-any other text longer than 30,000 characters spans several messages.
+Unified cross-session timeline memory, enabled with `"plugins": { "memory": true }`. Every turn is
+recorded in a portable 4-method KV `Store` (1-table SQLite `memory_records` on schema v7 natively,
+or a JSONL journal for file/Worker hosts) and compacted in the background into a `b=4`
+session-coherent summary tree by a zero-hardcoding auto-selected compactor with hard guardrails
+(pausing on interactive 429s and falling back cleanly on failures). At session start, `memory`
+freezes a bounded `USER PROFILE` and OptChat `<memory_view>` into the system prompt and exposes a
+single `memory` tool with three actions (`search`, `zoom`, `profile`). Mitosis syncs bounded memory
+records across the agent's sync group.
 
-```json
-{ "plugins": { "memtree": { "mode": "fresh", "model": "provider/model-id" } } }
-```
+### tasks, websearch
 
-- `mode: "fresh"` (default, OptChat's loop): each prompt starts a new context, the view and then
-  the prompt, and earlier messages are a zoom away; OptChat's system prompt, ahead of Orb's, tells
-  the agent so. A run Orb starts on its own, such as a retry after a provider error, continues
-  the prompt's turn from the same view. A run that outgrows the context window is compacted onto
-  a newer view.
-- `mode: "compaction"`: sessions run as usual, and when Orb compacts, the summary is the view of
-  everything before the kept messages: no model call, and nothing summarized twice.
-- `model`: the compactor, as `provider/id`; the session's model when unset, which lets its calls
-  read the turns' system prompt and tools from the cache. It runs at xhigh effort, or the nearest
-  the model has, about twice per message, up to 8 calls at once, each reading a coarser view of
-  16 to 32 KB, so pick a cheap model. On Anthropic, turns and compactions mark their view's last
-  whole block of 4 lines for the cache, and a turn also marks the block the previous one did.
-
-A turn, or a compaction, waits until every earlier message is summarized, showing
-`memtree: summarizing N messages`; Escape ends the wait. A line the compactor fails three times
-on (a refusal, an empty reply, no model or credentials) keeps its text cut to 512 bytes, saved
-like a summary, so the session goes on and nothing asks about it again. Summaries and the view
-are kept in the session as hidden `memtree` and `memtree-view` entries, so they follow it across
-forks, exports, hosts and restarts. Two Orb processes on one session: Orb's store refuses entries from the
-one that no longer owns it, and memtree in that process stops calling the compactor and goes on
-with lines cut to size. Claude sessions run their own loop and bypass the
-plugin.
-
-### memory, tasks, websearch
-
-Boolean gates. `memory` persists bounded remember/recall/replace/forget notes
-in native SQLite (or under the agent dir for file-backed SDKs); `tasks` adds the todo tool and live task widget;
-`websearch` adds web search and readable page fetching.
+Boolean gates. `tasks` adds the todo tool and live task widget; `websearch` adds web search and
+readable page fetching.
 
 ## MCP servers
 

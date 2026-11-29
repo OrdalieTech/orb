@@ -4,11 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"maps"
+	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,7 +14,6 @@ import (
 	"time"
 
 	"github.com/OrdalieTech/orb/internal/document"
-	"github.com/OrdalieTech/orb/internal/jsonwire"
 	"github.com/OrdalieTech/orb/plugins/memory"
 )
 
@@ -40,9 +37,14 @@ func (d *countingDocument) Update(ctx context.Context, fn func([]byte) ([]byte, 
 	})
 }
 
+type kvStore interface {
+	memory.Store
+	memory.BatchStore
+}
+
 func testStores(t *testing.T) []struct {
 	name  string
-	store memory.TransactionalStore
+	store kvStore
 } {
 	t.Helper()
 	fs, err := NewFileStore(t.TempDir())
@@ -51,428 +53,347 @@ func testStores(t *testing.T) []struct {
 	}
 	return []struct {
 		name  string
-		store memory.TransactionalStore
+		store kvStore
 	}{
 		{name: "FileStore", store: fs},
 		{name: "Journal", store: Journal{Document: &document.Memory{}}},
 	}
 }
 
-func TestEntriesAndNodesAndProfile(t *testing.T) {
+func TestCRUDAndBatch(t *testing.T) {
 	ctx := context.Background()
-	base := time.Date(2026, 7, 23, 10, 0, 0, 0, time.UTC)
-
 	for _, tc := range testStores(t) {
 		t.Run(tc.name, func(t *testing.T) {
-			store := tc.store
+			s := tc.store
 
-			// Sequential AppendEntry
-			e0, err := store.AppendEntry(ctx, memory.Entry{Kind: memory.KindUser, Text: "hello", Peer: "p1", Session: "s1", TS: base})
+			// Missing key returns (nil, nil)
+			if v, err := s.Get(ctx, "missing"); err != nil || v != nil {
+				t.Fatalf("Get(missing) = %v, %v; want nil, nil", v, err)
+			}
+
+			// Put + Get (including binary and empty slice)
+			bin := []byte{0x00, 0xff, 0x0a, '"', '\\'}
+			if err := s.Put(ctx, "k/bin", bin); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Put(ctx, "k/empty", []byte{}); err != nil {
+				t.Fatal(err)
+			}
+			gotBin, err := s.Get(ctx, "k/bin")
+			if err != nil || !bytes.Equal(gotBin, bin) {
+				t.Fatalf("Get(k/bin) = %x, %v", gotBin, err)
+			}
+			gotEmpty, err := s.Get(ctx, "k/empty")
+			if err != nil || gotEmpty == nil || len(gotEmpty) != 0 {
+				t.Fatalf("Get(k/empty) = %#v, %v; want empty non-nil slice", gotEmpty, err)
+			}
+
+			// Overwrite + Delete
+			if err := s.Put(ctx, "k/bin", []byte("updated")); err != nil {
+				t.Fatal(err)
+			}
+			got, err := s.Get(ctx, "k/bin")
+			if err != nil || string(got) != "updated" {
+				t.Fatalf("Get after overwrite = %q, %v", got, err)
+			}
+			if err := s.Delete(ctx, "k/bin"); err != nil {
+				t.Fatal(err)
+			}
+			if v, err := s.Get(ctx, "k/bin"); err != nil || v != nil {
+				t.Fatalf("Get after Delete = %v, %v; want nil, nil", v, err)
+			}
+
+			// Atomic Batch (puts + delete)
+			err = s.Batch(ctx, []memory.BatchOp{
+				{Key: "b/1", Value: []byte("one")},
+				{Key: "b/2", Value: []byte("two")},
+				{Key: "k/empty", Value: nil},
+			})
 			if err != nil {
 				t.Fatal(err)
 			}
-			e1, err := store.AppendEntry(ctx, memory.Entry{Kind: memory.KindTalk, Text: "world", Peer: "p1", Session: "s1", TS: base.Add(time.Minute)})
-			if err != nil {
-				t.Fatal(err)
+			if v, err := s.Get(ctx, "k/empty"); err != nil || v != nil {
+				t.Fatalf("k/empty should be deleted, got %v, %v", v, err)
 			}
-			if e0.ID != 0 || e1.ID != 1 {
-				t.Fatalf("sequential IDs = (%d, %d), want (0, 1)", e0.ID, e1.ID)
-			}
-
-			// GetEntry + ErrNotFound
-			got, err := store.GetEntry(ctx, 1)
-			if err != nil || got.Text != "world" {
-				t.Fatalf("GetEntry(1) = %#v, %v", got, err)
-			}
-			if _, err := store.GetEntry(ctx, 99); !errors.Is(err, memory.ErrNotFound) {
-				t.Fatalf("GetEntry(99) err = %v, want ErrNotFound", err)
-			}
-
-			// PutEntry idempotent + new ID
-			if err := store.PutEntry(ctx, e0); err != nil {
-				t.Fatal(err)
-			}
-			e2 := memory.Entry{ID: 2, Kind: memory.KindNote, Text: "note", TS: base.Add(2 * time.Minute)}
-			if err := store.PutEntry(ctx, e2); err != nil {
-				t.Fatal(err)
-			}
-
-			// EntryCount + ListEntries
-			count, err := store.EntryCount(ctx)
-			if err != nil || count != 3 {
-				t.Fatalf("EntryCount = %d, %v; want 3", count, err)
-			}
-			list, err := store.ListEntries(ctx, 1, 1)
-			if err != nil || len(list) != 1 || list[0].ID != 1 {
-				t.Fatalf("ListEntries(1, 1) = %#v, %v", list, err)
-			}
-			all, err := store.ListEntries(ctx, 0, -1)
-			if err != nil || len(all) != 3 || all[0].ID != 0 || all[1].ID != 1 || all[2].ID != 2 {
-				t.Fatalf("ListEntries(0, -1) = %#v, %v", all, err)
-			}
-
-			// PutNode / GetNode / ListNodes
-			n0 := memory.Node{Level: 1, Index: 0, Text: "summary 0+2", TS: base.Add(3 * time.Minute)}
-			n1 := memory.Node{Level: 0, Index: 2, Text: "summary 2+1", TS: base.Add(4 * time.Minute)}
-			if err := store.PutNode(ctx, n0); err != nil {
-				t.Fatal(err)
-			}
-			if err := store.PutNode(ctx, n1); err != nil {
-				t.Fatal(err)
-			}
-			if err := store.PutNode(ctx, n0); err != nil {
-				t.Fatal(err)
-			}
-			gotNode, ok, err := store.GetNode(ctx, memory.NodeKey{Level: 1, Index: 0})
-			if err != nil || !ok || gotNode.Text != "summary 0+2" {
-				t.Fatalf("GetNode = %#v, %v, %v", gotNode, ok, err)
-			}
-			if _, ok, err := store.GetNode(ctx, memory.NodeKey{Level: 2, Index: 0}); err != nil || ok {
-				t.Fatalf("missing GetNode = %v, %v", ok, err)
-			}
-			nodes, err := store.ListNodes(ctx)
-			if err != nil || len(nodes) != 2 || nodes[0].Key() != n1.Key() || nodes[1].Key() != n0.Key() {
-				t.Fatalf("ListNodes = %#v, %v", nodes, err)
-			}
-
-			// GetProfile / SaveProfile / tombstones / Purge
-			p1 := memory.ProfileEntry{ID: "p1", Content: "likes Go", TS: base}
-			p2 := memory.ProfileEntry{ID: "p2", Content: "uses Linux", TS: base.Add(time.Second)}
-			if err := store.SaveProfile(ctx, []memory.ProfileEntry{p1, p2}); err != nil {
-				t.Fatal(err)
-			}
-			prof, err := store.GetProfile(ctx)
-			if err != nil || len(prof) != 2 {
-				t.Fatalf("GetProfile = %#v, %v", prof, err)
-			}
-
-			// Remove p2 -> tombstone generated with jsonwire.Digest
-			if err := store.SaveProfile(ctx, []memory.ProfileEntry{p1}); err != nil {
-				t.Fatal(err)
-			}
-			rs := store.(memory.RemovalStore)
-			removed, err := rs.Removed(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			p2Raw, _ := json.Marshal(p2)
-			wantDigest := jsonwire.Digest(p2Raw)
-			if removed["p/p2"] != wantDigest {
-				t.Fatalf("removed[p/p2] = %q, want %q", removed["p/p2"], wantDigest)
-			}
-
-			// Re-adding p2 clears tombstone
-			if err := store.SaveProfile(ctx, []memory.ProfileEntry{p1, p2}); err != nil {
-				t.Fatal(err)
-			}
-			removed, err = rs.Removed(ctx)
-			if err != nil || len(removed) != 0 {
-				t.Fatalf("removed after re-add = %#v, %v", removed, err)
-			}
-
-			// Remove p2 again and Purge
-			if err := store.SaveProfile(ctx, []memory.ProfileEntry{p1}); err != nil {
-				t.Fatal(err)
-			}
-			if err := rs.Purge(ctx, "p/p2"); err != nil {
-				t.Fatal(err)
-			}
-			removed, err = rs.Removed(ctx)
-			if err != nil || len(removed) != 0 {
-				t.Fatalf("removed after Purge = %#v, %v", removed, err)
+			if v, err := s.Get(ctx, "b/2"); err != nil || string(v) != "two" {
+				t.Fatalf("Get(b/2) = %q, %v", v, err)
 			}
 		})
 	}
 }
 
-func TestZeroWritesOnNoOp(t *testing.T) {
+func TestScanPagination(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range testStores(t) {
+		t.Run(tc.name, func(t *testing.T) {
+			s := tc.store
+			ops := []memory.BatchOp{
+				{Key: "e/001", Value: []byte("1")},
+				{Key: "e/002", Value: []byte("2")},
+				{Key: "e/003", Value: []byte("3")},
+				{Key: "e/004", Value: []byte("4")},
+				{Key: "p/a", Value: []byte("pa")},
+				{Key: "p/b", Value: []byte("pb")},
+			}
+			if err := s.Batch(ctx, ops); err != nil {
+				t.Fatal(err)
+			}
+
+			// Forward pagination with Prefix + StartAfter + Limit
+			p1, err := s.Scan(ctx, memory.ScanOptions{Prefix: "e/", Limit: 2})
+			if err != nil || len(p1) != 2 || p1[0].Key != "e/001" || p1[1].Key != "e/002" {
+				t.Fatalf("forward page 1 = %#v, %v", p1, err)
+			}
+			p2, err := s.Scan(ctx, memory.ScanOptions{Prefix: "e/", StartAfter: p1[1].Key, Limit: 2})
+			if err != nil || len(p2) != 2 || p2[0].Key != "e/003" || p2[1].Key != "e/004" {
+				t.Fatalf("forward page 2 = %#v, %v", p2, err)
+			}
+			p3, err := s.Scan(ctx, memory.ScanOptions{Prefix: "e/", StartAfter: p2[1].Key, Limit: 2})
+			if err != nil || len(p3) != 0 {
+				t.Fatalf("forward page 3 = %#v, %v", p3, err)
+			}
+
+			// Reverse pagination with Prefix + StartAfter + Limit
+			r1, err := s.Scan(ctx, memory.ScanOptions{Prefix: "e/", Reverse: true, Limit: 2})
+			if err != nil || len(r1) != 2 || r1[0].Key != "e/004" || r1[1].Key != "e/003" {
+				t.Fatalf("reverse page 1 = %#v, %v", r1, err)
+			}
+			r2, err := s.Scan(ctx, memory.ScanOptions{Prefix: "e/", StartAfter: r1[1].Key, Reverse: true, Limit: 2})
+			if err != nil || len(r2) != 2 || r2[0].Key != "e/002" || r2[1].Key != "e/001" {
+				t.Fatalf("reverse page 2 = %#v, %v", r2, err)
+			}
+			r3, err := s.Scan(ctx, memory.ScanOptions{Prefix: "e/", StartAfter: r2[1].Key, Reverse: true, Limit: 2})
+			if err != nil || len(r3) != 0 {
+				t.Fatalf("reverse page 3 = %#v, %v", r3, err)
+			}
+		})
+	}
+}
+
+func TestZeroWriteNoOps(t *testing.T) {
+	ctx := context.Background()
+
+	// Journal with countingDocument
+	doc := &countingDocument{}
+	j := Journal{Document: doc}
+	if err := j.Put(ctx, "k1", []byte("v1")); err != nil {
+		t.Fatal(err)
+	}
+	writesAfterInit := doc.writes.Load()
+	if writesAfterInit != 1 {
+		t.Fatalf("writes after initial Put = %d, want 1", writesAfterInit)
+	}
+	if err := j.Put(ctx, "k1", []byte("v1")); err != nil {
+		t.Fatal(err)
+	}
+	if err := j.Delete(ctx, "nonexistent"); err != nil {
+		t.Fatal(err)
+	}
+	if err := j.Batch(ctx, []memory.BatchOp{
+		{Key: "k1", Value: []byte("v1")},
+		{Key: "nonexistent", Value: nil},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := doc.writes.Load(); got != writesAfterInit {
+		t.Fatalf("Journal writes after no-ops = %d, want %d", got, writesAfterInit)
+	}
+
+	// FileStore file size check
+	dir := t.TempDir()
+	fs, err := NewFileStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fs.Put(ctx, "k1", []byte("v1")); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "memory.jsonl")
+	info1, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fs.Put(ctx, "k1", []byte("v1")); err != nil {
+		t.Fatal(err)
+	}
+	if err := fs.Delete(ctx, "nonexistent"); err != nil {
+		t.Fatal(err)
+	}
+	if err := fs.Batch(ctx, []memory.BatchOp{
+		{Key: "k1", Value: []byte("v1")},
+		{Key: "nonexistent", Value: nil},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	info2, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info2.Size() != info1.Size() {
+		t.Fatalf("FileStore size grew on no-ops: %d -> %d", info1.Size(), info2.Size())
+	}
+}
+
+func TestCompactionAndReopenDurability(t *testing.T) {
+	ctx := context.Background()
+	payload := strings.Repeat("x", 2048)
+
+	// FileStore compaction + reopen
+	dir := t.TempDir()
+	fs, err := NewFileStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 200 {
+		val := fmt.Sprintf("%03d-%s", i, payload)
+		if err := fs.Put(ctx, "k/churn", []byte(val)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	info, err := os.Stat(filepath.Join(dir, "memory.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() >= compactAt {
+		t.Fatalf("FileStore did not compact: size = %d, want < %d", info.Size(), compactAt)
+	}
+	// Reopen and verify exact live value
+	reopened, err := NewFileStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf("%03d-%s", 199, payload)
+	got, err := reopened.Get(ctx, "k/churn")
+	if err != nil || string(got) != want {
+		t.Fatalf("reopened Get = %q (len %d), err=%v; want len %d", string(got[:min(16, len(got))]), len(got), err, len(want))
+	}
+
+	// Journal compaction + ParseJournal
+	doc := &document.Memory{}
+	j := Journal{Document: doc}
+	for i := range 200 {
+		val := fmt.Sprintf("%03d-%s", i, payload)
+		if err := j.Put(ctx, "k/churn", []byte(val)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw, err := doc.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(raw) >= compactAt {
+		t.Fatalf("Journal did not compact: size = %d, want < %d", len(raw), compactAt)
+	}
+	parsed, err := ParseJournal(raw)
+	if err != nil || string(parsed["k/churn"]) != want {
+		t.Fatalf("ParseJournal mismatch: err=%v, len=%d", err, len(parsed["k/churn"]))
+	}
+}
+
+func TestSharedMitosisSyncAndZeroSteadyStateWrites(t *testing.T) {
 	ctx := context.Background()
 	base := time.Date(2026, 7, 23, 12, 0, 0, 0, time.UTC)
 
-	doc := &countingDocument{}
-	j := Journal{Document: doc}
+	docA := &countingDocument{}
+	docB := &countingDocument{}
+	jA := Journal{Document: docA}
+	jB := Journal{Document: docB}
 
-	e := memory.Entry{ID: 0, Kind: memory.KindUser, Text: "same", TS: base}
-	n := memory.Node{Level: 0, Index: 0, Text: "sum", TS: base}
-	p := []memory.ProfileEntry{{ID: "id1", Content: "fact", TS: base}}
-
-	if err := j.PutEntry(ctx, e); err != nil {
-		t.Fatal(err)
-	}
-	if err := j.PutNode(ctx, n); err != nil {
-		t.Fatal(err)
-	}
-	if err := j.SaveProfile(ctx, p); err != nil {
-		t.Fatal(err)
-	}
-	before := doc.writes.Load()
-	if before != 3 {
-		t.Fatalf("initial writes = %d, want 3", before)
-	}
-
-	// Identical PutEntry, PutNode, SaveProfile, no-op Purge, no-op Transact -> 0 writes!
-	if err := j.PutEntry(ctx, e); err != nil {
-		t.Fatal(err)
-	}
-	if err := j.PutNode(ctx, n); err != nil {
-		t.Fatal(err)
-	}
-	if err := j.SaveProfile(ctx, p); err != nil {
-		t.Fatal(err)
-	}
-	if err := j.Purge(ctx, "p/nonexistent"); err != nil {
-		t.Fatal(err)
-	}
-	if err := j.Transact(ctx, func(tx memory.Store) error {
-		_, err := tx.EntryCount(ctx)
-		return err
+	// Populate peer A
+	p1, _ := json.Marshal(memory.ProfileEntry{ID: "p1", Content: "likes Go", TS: base})
+	t1Key := memory.NewTurnKey(base, "peerA")
+	t1, _ := json.Marshal(memory.Turn{ID: t1Key, Peer: "peerA", User: "hi", Talk: "hello", TS: base})
+	if err := jA.Batch(ctx, []memory.BatchOp{
+		{Key: memory.PrefixProfile + "p1", Value: p1},
+		{Key: t1Key, Value: t1},
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	if after := doc.writes.Load(); after != before {
-		t.Fatalf("no-op operations caused %d document writes, want 0", after-before)
+	// Populate peer B
+	p2, _ := json.Marshal(memory.ProfileEntry{ID: "p2", Content: "uses Linux", TS: base.Add(time.Second)})
+	n1Key := memory.NewNodeKey(1, base.Add(2*time.Second))
+	n1, _ := json.Marshal(memory.SummaryNode{ID: n1Key, Level: 1, Text: "summary", TS: base.Add(2 * time.Second)})
+	if err := jB.Batch(ctx, []memory.BatchOp{
+		{Key: memory.PrefixProfile + "p2", Value: p2},
+		{Key: n1Key, Value: n1},
+	}); err != nil {
+		t.Fatal(err)
 	}
 
-	// Same check for FileStore: file size must not grow on no-ops.
-	dir := t.TempDir()
-	fs, err := NewFileStore(dir)
+	sharedA := memory.Shared{Store: jA}
+	sharedB := memory.Shared{Store: jB}
+
+	syncOnce := func(src, dst memory.Shared) {
+		t.Helper()
+		snap, err := src.Shareable(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := dst.MergeShared(ctx, []map[string]json.RawMessage{snap}, true, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Converge A <-> B
+	syncOnce(sharedA, sharedB)
+	syncOnce(sharedB, sharedA)
+
+	snapA, err := sharedA.Shareable(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := fs.PutEntry(ctx, e); err != nil {
-		t.Fatal(err)
-	}
-	if err := fs.PutNode(ctx, n); err != nil {
-		t.Fatal(err)
-	}
-	if err := fs.SaveProfile(ctx, p); err != nil {
-		t.Fatal(err)
-	}
-	statBefore, err := os.Stat(filepath.Join(dir, "memory.jsonl"))
+	snapB, err := sharedB.Shareable(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := fs.PutEntry(ctx, e); err != nil {
-		t.Fatal(err)
+	if len(snapA) != 4 || len(snapB) != 4 {
+		t.Fatalf("converged len(A)=%d, len(B)=%d; want 4", len(snapA), len(snapB))
 	}
-	if err := fs.PutNode(ctx, n); err != nil {
-		t.Fatal(err)
+	for k, vA := range snapA {
+		if !bytes.Equal(vA, snapB[k]) {
+			t.Fatalf("key %q diverged: A=%s B=%s", k, vA, snapB[k])
+		}
 	}
-	if err := fs.SaveProfile(ctx, p); err != nil {
-		t.Fatal(err)
-	}
-	if err := fs.Transact(ctx, func(tx memory.Store) error { return nil }); err != nil {
-		t.Fatal(err)
-	}
-	statAfter, err := os.Stat(filepath.Join(dir, "memory.jsonl"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if statAfter.Size() != statBefore.Size() {
-		t.Fatalf("FileStore grew from %d to %d bytes on no-ops", statBefore.Size(), statAfter.Size())
+
+	// Steady-state sync must produce 0 writes on both peers
+	writesA := docA.writes.Load()
+	writesB := docB.writes.Load()
+	syncOnce(sharedA, sharedB)
+	syncOnce(sharedB, sharedA)
+	if docA.writes.Load() != writesA || docB.writes.Load() != writesB {
+		t.Fatalf("steady-state sync wrote: A %d->%d, B %d->%d", writesA, docA.writes.Load(), writesB, docB.writes.Load())
 	}
 }
 
-func TestTransactAtomicityAndRollback(t *testing.T) {
+func TestConcurrentAccess(t *testing.T) {
 	ctx := context.Background()
 	for _, tc := range testStores(t) {
 		t.Run(tc.name, func(t *testing.T) {
-			store := tc.store
+			s := tc.store
 			var wg sync.WaitGroup
-			for range 8 {
+			for g := range 8 {
 				wg.Add(1)
-				go func() {
+				go func(id int) {
 					defer wg.Done()
-					if err := store.Transact(ctx, func(tx memory.Store) error {
-						count, err := tx.EntryCount(ctx)
-						if err != nil || count > 0 {
-							return err
+					for i := range 10 {
+						k := fmt.Sprintf("c/%d/%02d", id, i)
+						if err := s.Put(ctx, k, []byte(k)); err != nil {
+							t.Errorf("Put(%s): %v", k, err)
+							return
 						}
-						_, err = tx.AppendEntry(ctx, memory.Entry{Kind: memory.KindNote, Text: "once"})
-						return err
-					}); err != nil {
-						t.Errorf("Transact: %v", err)
+						if _, err := s.Scan(ctx, memory.ScanOptions{Prefix: "c/", Limit: 5}); err != nil {
+							t.Errorf("Scan: %v", err)
+							return
+						}
 					}
-				}()
+				}(g)
 			}
 			wg.Wait()
-			count, err := store.EntryCount(ctx)
-			if err != nil || count != 1 {
-				t.Fatalf("EntryCount = %d, %v; want 1", count, err)
-			}
-
-			sentinel := errors.New("abort")
-			if err := store.Transact(ctx, func(tx memory.Store) error {
-				if _, err := tx.AppendEntry(ctx, memory.Entry{Kind: memory.KindNote, Text: "rolled back"}); err != nil {
-					return err
-				}
-				return sentinel
-			}); !errors.Is(err, sentinel) {
-				t.Fatalf("rollback err = %v, want %v", err, sentinel)
-			}
-			count, err = store.EntryCount(ctx)
-			if err != nil || count != 1 {
-				t.Fatalf("EntryCount after rollback = %d, %v; want 1", count, err)
+			recs, err := s.Scan(ctx, memory.ScanOptions{Prefix: "c/"})
+			if err != nil || len(recs) != 80 {
+				t.Fatalf("concurrent Scan count = %d, %v; want 80", len(recs), err)
 			}
 		})
-	}
-}
-
-func TestCompactionAndParseJournal(t *testing.T) {
-	ctx := context.Background()
-	dir := t.TempDir()
-	fs, err := NewFileStore(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc := &document.Memory{}
-	j := Journal{Document: doc}
-
-	base := time.Date(2026, 7, 23, 14, 0, 0, 0, time.UTC)
-	for _, store := range []memory.TransactionalStore{fs, j} {
-		if _, err := store.AppendEntry(ctx, memory.Entry{Kind: memory.KindUser, Text: "keep", TS: base}); err != nil {
-			t.Fatal(err)
-		}
-		if err := store.PutNode(ctx, memory.Node{Level: 0, Index: 0, Text: "keep node", TS: base}); err != nil {
-			t.Fatal(err)
-		}
-		if err := store.SaveProfile(ctx, []memory.ProfileEntry{{ID: "gone", Content: "secret", TS: base}}); err != nil {
-			t.Fatal(err)
-		}
-		if err := store.SaveProfile(ctx, nil); err != nil {
-			t.Fatal(err)
-		}
-		tombBefore, err := store.(memory.RemovalStore).Removed(ctx)
-		if err != nil || len(tombBefore) != 1 {
-			t.Fatalf("tombBefore = %#v, %v", tombBefore, err)
-		}
-
-		// Churn profile updates to exceed compactAt (256 KiB).
-		big := strings.Repeat("x", 1024)
-		for i := range 320 {
-			if err := store.SaveProfile(ctx, []memory.ProfileEntry{{ID: "keep", Content: big + strconv.Itoa(i), TS: base}}); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if err := store.SaveProfile(ctx, []memory.ProfileEntry{{ID: "keep", Content: "final", TS: base}}); err != nil {
-			t.Fatal(err)
-		}
-
-		tombAfter, err := store.(memory.RemovalStore).Removed(ctx)
-		if err != nil || !maps.Equal(tombAfter, tombBefore) {
-			t.Fatalf("tombAfter = %#v, %v; want %#v", tombAfter, err, tombBefore)
-		}
-		entries, err := store.ListEntries(ctx, 0, -1)
-		if err != nil || len(entries) != 1 || entries[0].Text != "keep" {
-			t.Fatalf("entries after compaction = %#v, %v", entries, err)
-		}
-	}
-
-	fileRaw, err := os.ReadFile(filepath.Join(dir, "memory.jsonl"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	docRaw, err := doc.Read(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(fileRaw) >= compactAt || len(docRaw) >= compactAt {
-		t.Fatalf("compacted sizes = (%d, %d), want < %d", len(fileRaw), len(docRaw), compactAt)
-	}
-
-	// ParseJournal round-trip
-	entries, nodes, profile, removed, err := ParseJournal(fileRaw)
-	if err != nil {
-		t.Fatalf("ParseJournal: %v", err)
-	}
-	if len(entries) != 1 || len(nodes) != 1 || len(profile) != 1 || len(removed) != 1 {
-		t.Fatalf("ParseJournal = (%d entries, %d nodes, %d profile, %d removed)", len(entries), len(nodes), len(profile), len(removed))
-	}
-	if _, _, _, _, err := ParseJournal([]byte("{broken json\n")); err == nil {
-		t.Fatal("ParseJournal accepted malformed JSON")
-	}
-}
-
-func TestMitosisSharedRoundTripAndSteadyStateZeroWrites(t *testing.T) {
-	ctx := context.Background()
-	base := time.Date(2026, 7, 23, 15, 0, 0, 0, time.UTC)
-
-	docA := &countingDocument{}
-	docB := &countingDocument{}
-	storeA := Journal{Document: docA}
-	storeB := Journal{Document: docB}
-
-	if _, err := storeA.AppendEntry(ctx, memory.Entry{Kind: memory.KindUser, Text: "from A", TS: base}); err != nil {
-		t.Fatal(err)
-	}
-	if err := storeA.PutNode(ctx, memory.Node{Level: 0, Index: 0, Text: "node A", TS: base}); err != nil {
-		t.Fatal(err)
-	}
-	if err := storeA.SaveProfile(ctx, []memory.ProfileEntry{{ID: "pa", Content: "A fact", TS: base}}); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := storeB.AppendEntry(ctx, memory.Entry{Kind: memory.KindTalk, Text: "from B", TS: base.Add(time.Minute)}); err != nil {
-		t.Fatal(err)
-	}
-	if err := storeB.SaveProfile(ctx, []memory.ProfileEntry{{ID: "pb", Content: "B fact", TS: base.Add(time.Minute)}}); err != nil {
-		t.Fatal(err)
-	}
-
-	sharedA := memory.Shared{Store: storeA}
-	sharedB := memory.Shared{Store: storeB}
-
-	// Owner (A) merges B with keepOwn=true, then follower (B) merges A with keepOwn=false.
-	bSnap, err := sharedB.Shareable(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := sharedA.MergeShared(ctx, []map[string]json.RawMessage{bSnap}, true, nil); err != nil {
-		t.Fatal(err)
-	}
-
-	aSnap, err := sharedA.Shareable(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := sharedB.MergeShared(ctx, []map[string]json.RawMessage{aSnap}, false, nil); err != nil {
-		t.Fatal(err)
-	}
-
-	// Verify convergence.
-	countA, _ := storeA.EntryCount(ctx)
-	countB, _ := storeB.EntryCount(ctx)
-	if countA != 2 || countB != 2 {
-		t.Fatalf("converged EntryCount = (%d, %d), want (2, 2)", countA, countB)
-	}
-
-	// Steady-state merge must perform 0 writes on both sides.
-	writesABefore := docA.writes.Load()
-	writesBBefore := docB.writes.Load()
-
-	aSnap2, err := sharedA.Shareable(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	bSnap2, err := sharedB.Shareable(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	changedA, err := sharedA.MergeShared(ctx, []map[string]json.RawMessage{bSnap2}, true, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	changedB, err := sharedB.MergeShared(ctx, []map[string]json.RawMessage{aSnap2}, false, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if len(changedA) != 0 || len(changedB) != 0 {
-		t.Fatalf("steady-state changed = (%v, %v), want empty", changedA, changedB)
-	}
-	if docA.writes.Load() != writesABefore || docB.writes.Load() != writesBBefore {
-		t.Fatalf("steady-state writes = (%d, %d), want (0, 0)", docA.writes.Load()-writesABefore, docB.writes.Load()-writesBBefore)
 	}
 }
