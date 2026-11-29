@@ -4,8 +4,12 @@ import SwiftUI
 import VisionKit
 #endif
 
+/// Where Orb says what it does with what you send, as the App Store lists it.
+let privacyPolicy = URL(string: "https://ordalietech.github.io/orb/privacy.html")!
+
 /// Settings: the providers and accounts of each machine, Mitosis and its devices, and Orb's plugins.
 struct Preferences: View {
+    @Environment(Orb.self) private var orb
     @Environment(Nav.self) private var nav
     var body: some View {
         @Bindable var nav = nav
@@ -16,6 +20,8 @@ struct Preferences: View {
             MCPView().page("MCP").tabItem { Label("MCP", systemImage: "server.rack") }.tag("mcp")
         }
         .font(.mono())
+        // The phone hosts nothing: Settings shows a machine it is paired with.
+        .onAppear { if nav.machine.isEmpty, let m = orb.home.machines.first(where: \.launch) { nav.machine = m.id } }
     }
 }
 
@@ -70,7 +76,7 @@ private struct Providers: View {
         let shown = providers.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }
         return VStack(spacing: 8) {
             Picker("Machine", selection: Bindable(nav).machine) {
-                ForEach(orb.home.machines.filter { $0.here || $0.launch }) { Text($0.name).tag($0.here ? "" : $0.id) }
+                ForEach(orb.home.machines.filter(\.launch)) { Text($0.name).tag($0.here ? "" : $0.id) }
             }
             .labelsHidden()
             TextField("Search providers", text: $search).textFieldStyle(.roundedBorder)
@@ -81,6 +87,7 @@ private struct Providers: View {
             }
             .listStyle(.sidebar)
             .overlay { if providers.isEmpty { ProgressView() } }
+            Link("Privacy policy", destination: privacyPolicy).font(.mono(Size.small)).foregroundStyle(Ink.meta)
         }
     }
 
@@ -443,7 +450,7 @@ private struct Plugins: View {
         Form {
             Section {
                 Picker("Machine", selection: Bindable(nav).machine) {
-                    ForEach(orb.home.machines.filter { $0.here || $0.launch }) { Text($0.name).tag($0.here ? "" : $0.id) }
+                    ForEach(orb.home.machines.filter(\.launch)) { Text($0.name).tag($0.here ? "" : $0.id) }
                 }
                 if !note.isEmpty { Text(note).foregroundStyle(Ink.rupture) }
             }
@@ -507,7 +514,7 @@ struct MCPView: View {
         Form {
             Section {
                 Picker("Machine", selection: Bindable(nav).machine) {
-                    ForEach(orb.home.machines.filter { $0.here || $0.launch }) { Text($0.name).tag($0.here ? "" : $0.id) }
+                    ForEach(orb.home.machines.filter(\.launch)) { Text($0.name).tag($0.here ? "" : $0.id) }
                 }
                 if !note.isEmpty { Text(note).foregroundStyle(Ink.rupture) }
                 ForEach(errors, id: \.self) { e in

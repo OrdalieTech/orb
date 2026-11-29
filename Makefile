@@ -41,6 +41,7 @@ browser-dist: browser-build
 	cd .tools && dir="$(VERSION)-$$(find browser -type f | sort | xargs cat | shasum -a 256 | cut -c1-12)" && rm -rf browser-dist && \
 	mkdir -p "browser-dist/$$dir" && cp -R browser/. "browser-dist/$$dir/" && \
 	sed "s|<head>|&<base href=\"$$dir/\">|" browser/index.html > browser-dist/index.html && \
+	cp ../platforms/ios/privacy.html browser-dist/ && \
 	tar -czf "orb_$(VERSION)_browser.tar.gz" -C browser-dist .
 
 browser-serve: browser-build

@@ -654,11 +654,14 @@ func TestConnectedPeerWithoutLaunchStopsReading(t *testing.T) {
 		c.out <- raw
 	}, Call: func(_ context.Context, method string, params, result any) error {
 		if method == "status" {
-			return json.Unmarshal([]byte(`{"peer_id":"me","peers":["old","worker"],"peer_states":{"old":"connected","worker":"connected"},
-				"group_id":"g","scopes":{"g":["me","old"]}}`), result)
+			return json.Unmarshal([]byte(`{"peer_id":"me","peers":["old","worker","phone"],"peer_states":{"old":"connected","worker":"connected","phone":"connected"},
+				"group_id":"g","scopes":{"g":["me","old","phone"]}}`), result)
 		}
 		if method == "remote" {
 			p := params.(map[string]any)
+			if p["method"] == "host.sessions" && p["peer_id"] == "phone" {
+				return mitosis.Fail("method_not_found")
+			}
 			if p["method"] == "host.sessions" {
 				return mitosis.Fail("unauthorized")
 			}
@@ -668,19 +671,19 @@ func TestConnectedPeerWithoutLaunchStopsReading(t *testing.T) {
 	}})
 	app.Do([]byte(`{"do":"visible","on":true}`))
 	// A paired machine refusing this app only follows; a group member refusing it runs an Orb
-	// from before group access, and says so.
-	c.until(t, "worker and old no longer reading", func() bool {
+	// from before group access, and says so; a member that hosts nothing, a phone, only follows.
+	c.until(t, "worker, old and phone no longer reading", func() bool {
 		list := machines.Load()
 		if list == nil {
 			return false
 		}
 		done := 0
 		for _, m := range *list {
-			if m.Connected && !m.Reading && !m.Launch && (m.ID == "worker" && !m.Outdated || m.ID == "old" && m.Outdated) {
+			if m.Connected && !m.Reading && !m.Launch && (m.ID != "old" && !m.Outdated || m.ID == "old" && m.Outdated) {
 				done++
 			}
 		}
-		return done == 2
+		return done == 3
 	})
 }
 

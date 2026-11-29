@@ -158,6 +158,57 @@ jobs:
         with:
           path: .tools/browser-dist
 
+  # The iPhone app of the release, signed with the team's Apple Distribution certificate and sent to
+  # App Store Connect, where it lands in TestFlight; nothing goes to review from here. Without the
+  # team's keys in this repository's secrets the job is skipped.
+  ios-keys:
+    runs-on: ubuntu-latest
+    outputs:
+      present: ${{ steps.keys.outputs.present }}
+    steps:
+      - id: keys
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+        run: echo "present=${ASC_KEY_ID:+yes}" >>"$GITHUB_OUTPUT"
+
+  ios:
+    needs: [release, ios-keys]
+    if: needs.ios-keys.outputs.present == 'yes'
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build, sign and upload the iPhone app
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY: ${{ secrets.ASC_KEY }}
+          APPLE_DISTRIBUTION_P12: ${{ secrets.APPLE_DISTRIBUTION_P12 }}
+          APPLE_DISTRIBUTION_P12_PASSWORD: ${{ secrets.APPLE_DISTRIBUTION_P12_PASSWORD }}
+          APPLE_APP_STORE_PROFILE: ${{ secrets.APPLE_APP_STORE_PROFILE }}
+        run: |
+          set -euo pipefail
+          # App Store Connect takes builds from Xcode 26 and its SDKs on.
+          xcodebuild -version
+          test "$(xcodebuild -version | awk 'NR == 1 { print int($2) }')" -ge 26
+          keys="${RUNNER_TEMP}/keys" keychain="${RUNNER_TEMP}/keys/orb.keychain-db"
+          mkdir -p "${keys}" ~/.appstoreconnect/private_keys
+          printf '%s' "${APPLE_DISTRIBUTION_P12}" | base64 -d > "${keys}/distribution.p12"
+          printf '%s' "${APPLE_APP_STORE_PROFILE}" | base64 -d > "${keys}/orb.mobileprovision"
+          printf '%s' "${ASC_KEY}" > ~/.appstoreconnect/private_keys/"AuthKey_${ASC_KEY_ID}.p8"
+          security create-keychain -p "" "${keychain}"
+          security set-keychain-settings "${keychain}"
+          security unlock-keychain -p "" "${keychain}"
+          security import "${keys}/distribution.p12" -k "${keychain}" -P "${APPLE_DISTRIBUTION_P12_PASSWORD}" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "" "${keychain}" > /dev/null
+          security list-keychains -d user -s "${keychain}"
+          identity="$(security find-identity -v -p codesigning "${keychain}" | awk -F '"' '/Apple Distribution/ { print $2; exit }')"
+          ipa="$(platforms/ios/build.sh "${GITHUB_REF_NAME#v}" device "${identity}" "${keys}/orb.mobileprovision" | tail -1)"
+          xcrun altool --upload-app --type ios --file "${ipa}" --apiKey "${ASC_KEY_ID}" --apiIssuer "${ASC_ISSUER_ID}"
+
   # https://ordalietech.github.io/orb/ serves the page of the latest release, which `orb mitosis
   # --browser` opens.
   pages:

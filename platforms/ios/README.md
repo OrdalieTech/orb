@@ -18,7 +18,9 @@ later; iPad comes later.
    is deeper, and unsandboxed, so there they are under `/tmp`).
 3. **What it runs.** No shell and no exec, so the phone starts no Orb of its own: a new
    conversation starts on a paired machine, and the phone's Mitosis is a peer like the Android
-   app's. Pairing is the Android app's: scan the code the desktop app shows (Mitosis, invite a
+   app's, that hosts nothing (App Store 2.5.2: an app fetches and runs no code), so its peers
+   start conversations, sign in, add MCP servers and update on other machines. The first message
+   sent asks, once, to agree that it goes to the machine and from it to an AI provider (5.1.2(i)). Pairing is the Android app's: scan the code the desktop app shows (Mitosis, invite a
    device) or that `orb mitosis pair` prints, from the app (VisionKit) or the system camera,
    whose `orb-mitosis:` link opens the app; a pasted code works too. Then approve the fingerprint
    on the other machine.
@@ -50,7 +52,9 @@ swift build --triple arm64-apple-ios18.0-macabi --scratch-path .build/catalyst \
 ## The App Store
 
 - Bundle id `tech.ordalie.orb` (the desktop app's on macOS), version from `build.sh`'s first argument, without
-  its `-dev`; each upload needs a version App Store Connect has not seen.
+  its `-dev`, and the build number from the time of the build, which each upload needs new.
+- The privacy policy, `privacy.html`, ships with the browser page (https://ordalietech.github.io/orb/privacy.html);
+  Settings links it.
 - The icon is rendered by `platforms/apple/icon.sh`, opaque at 1024 px, into the asset catalog.
 - `PrivacyInfo.xcprivacy`: no tracking, no data collected; the reasons for the file timestamps,
   boot time and disk space the Go runtime and the store read, and the app's own defaults.
@@ -70,3 +74,7 @@ provisioning profile for `tech.ordalie.orb`, and an App Store Connect API key in
 ./build.sh 0.20.0 device "Apple Distribution: …" Orb_App_Store.mobileprovision   # build/Orb.ipa
 xcrun altool --upload-app --type ios --file build/Orb.ipa --apiKey <key-id> --apiIssuer <issuer-id>
 ```
+
+A release tag does the same in `release.yml` when the repository's secrets hold the team's keys:
+`ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY` (the .p8), `APPLE_DISTRIBUTION_P12` (base64) and its
+`APPLE_DISTRIBUTION_P12_PASSWORD`, `APPLE_APP_STORE_PROFILE` (base64). The build lands in TestFlight.

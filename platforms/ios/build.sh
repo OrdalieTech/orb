@@ -40,7 +40,8 @@ echo '{"images":[{"filename":"icon.png","idiom":"universal","platform":"ios","si
 xcrun actool "$tmp/Assets.xcassets" --compile "$app" --platform $sdk --minimum-deployment-target $minimum --app-icon AppIcon \
 	--target-device iphone --output-partial-info-plist "$tmp/icon.plist" >/dev/null
 
-# Store builds carry the toolchain they were built with, as Xcode records it.
+# Store builds carry the toolchain they were built with, as Xcode records it, and a build number
+# App Store Connect has not seen, the time of the build, under one version.
 xcode=$(xcodebuild -version)
 short=${version%%-*}
 cat >"$app/Info.plist" <<EOF
@@ -54,7 +55,7 @@ cat >"$app/Info.plist" <<EOF
 	<key>CFBundleExecutable</key><string>Orb</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
 	<key>CFBundleShortVersionString</key><string>$short</string>
-	<key>CFBundleVersion</key><string>$short</string>
+	<key>CFBundleVersion</key><string>$(date -u +%Y%m%d.%H%M%S)</string>
 	<key>CFBundleSupportedPlatforms</key><array><string>$platform</string></array>
 	<key>CFBundleDevelopmentRegion</key><string>en</string>
 	<key>MinimumOSVersion</key><string>$minimum</string>
