@@ -169,7 +169,8 @@ private fun Accounts(session: Tab, c: Ctx, provider: String, list: List<Account>
     Column(Modifier.padding(start = Margin, end = Margin, top = 12.dp, bottom = 4.dp)) {
         T("account · $provider · ${session.where}", label = true, color = p.meta)
         mine.forEach { a ->
-            Row(Modifier.fillMaxWidth().press(enabled = !a.active) {
+            // The account in use stays tappable: sessions rotate across accounts, a tap pins them back to it.
+            Row(Modifier.fillMaxWidth().press {
                 scope.launch {
                     note = c.v.ask("account", "machine" to session.peer, "provider" to a.provider, "account" to a.id).error.orEmpty()
                     onRefresh()

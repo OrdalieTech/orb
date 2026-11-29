@@ -93,10 +93,11 @@ private fun ProviderRow(pr: Provider, modifier: Modifier, open: () -> Unit) = Li
     when { pr.ready -> "${pr.models} model${if (pr.models == 1) "" else "s"}"; pr.methods.any(Method::account) -> "sign in ›"; else -> "add key ›" }, pr.ready, modifier, open,
 )
 
-/** An account: tap to make it the one its provider uses; each plan-limit window below as a bar. */
+/** An account: tap to make it the one its provider uses (the one in use too: sessions rotate across
+ *  accounts, and a tap pins the running ones back to it); each plan-limit window below as a bar. */
 @Composable
 private fun AccountRow(a: Account, busy: Boolean, modifier: Modifier, use: () -> Unit) = Column(modifier) {
-    Column(Modifier.fillMaxWidth().press(enabled = !a.active && !busy, onClick = use).padding(vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth().press(enabled = !busy, onClick = use).padding(vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Dot(if (a.active) p.fg else p.rule, 8.dp)
             Column(Modifier.weight(1f)) {

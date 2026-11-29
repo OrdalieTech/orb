@@ -22,8 +22,9 @@ object Release {
         return (0 until 3).firstOrNull { a[it] != b[it] }?.let { a[it] > b[it] } ?: false
     }
 
-    /** Downloads and verifies the release's APK, then hands it to Android's installer. */
-    suspend fun install(context: Context, version: String) {
+    /** Downloads and verifies the release's APK, then hands it to Android's installer once [shown]
+     *  returns (Android doesn't let an app in the background open the installer). */
+    suspend fun install(context: Context, version: String, shown: suspend () -> Unit = {}) {
         val name = "orb_${version}_android_arm64.apk"
         val file = withContext(Dispatchers.IO) {
             val apk = fetch("$DOWNLOAD/v$version/$name")
@@ -32,6 +33,7 @@ object Release {
             check(got == want) { "the downloaded app failed its checksum" }
             File(context.cacheDir, "updates").apply { mkdirs(); listFiles()?.forEach(File::delete) }.resolve(name).apply { writeBytes(apk) }
         }
+        shown()
         val uri = FileProvider.getUriForFile(context, context.packageName + ".updates", file)
         context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))

@@ -133,7 +133,7 @@ fun ColumnScope.FolderScreen(c: Ctx, peerId: String, cwd: String) {
             }
         } else {
             items(threads, key = { it.key }) { e ->
-                SessionRow(e.title, if (e.open) "open" else "", ago(e.modified), e.live, e.asks, hue = c.v.hue(peerId), rename = { c.threadMenu(e) }) { c.open(e.key) }
+                SessionRow(named(e.title), if (e.open) "open" else "", ago(e.modified), e.live, e.asks, hue = c.v.hue(peerId), rename = { c.threadMenu(e) }) { c.open(e.key) }
             }
         }
     }

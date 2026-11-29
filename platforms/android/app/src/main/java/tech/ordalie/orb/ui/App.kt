@@ -129,7 +129,7 @@ fun App(rt: Runtime, cites: SnapshotStateList<String>, onCite: () -> Unit, share
     LaunchedEffect(shared.value) {
         val text = shared.value ?: return@LaunchedEffect
         shared.value = null
-        if (text.contains("invitation_id") || text.contains("orb-mitosis:v1:")) nav.go(Screen.Join(text))
+        if (isInvitation(text)) nav.go(Screen.Join(text))
         else java.io.File(rt.orb.cwd, "cites/shared-${System.currentTimeMillis() / 1000}.txt").apply { parentFile?.mkdirs(); writeText(text); cites += "cites/$name" }
     }
     BackHandler(nav.stack.size > 1 || nav.pager.currentPage > 0 || picker != null || menu || deck != null || renaming != null || viewing != null || overview) {

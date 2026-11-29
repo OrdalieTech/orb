@@ -11,6 +11,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
 import tech.ordalie.orb.core.*
 
 @Composable
@@ -163,7 +164,7 @@ private fun Magi(c: Ctx, device: String, pick: (String) -> Unit) {
                                 .border(1.dp, p.rule, Pane)
                                 .press {
                                     c.pick(Picker("pair device", listOf("scan QR code", "invite a computer")) { opt ->
-                                        if (opt == "scan QR code") c.nav.go(Screen.Mitosis) else c.nav.go(Screen.Invite)
+                                        if (opt == "scan QR code") c.context.scan(failed = { c.nav.go(Screen.Join()) }) { c.nav.go(Screen.Join(it)) } else c.nav.go(Screen.Invite)
                                     })
                                 }
                                 .padding(horizontal = 11.dp, vertical = 9.dp),
@@ -262,13 +263,14 @@ fun ago(ms: Long): String {
     return when { m < 1 -> "now"; m < 60 -> "${m}m"; m < 1440 -> "${m / 60}h"; else -> "${m / 1440}d" }
 }
 
+/** An app update under way: it outlives Home, so swiping to a conversation doesn't cancel the download. */
+private var updating by mutableStateOf("")
+
 /** At most one line above the list: the Linux setting up, a newer Orb, or the phone's files to allow. */
 @Composable
 private fun Notice(c: Ctx) {
     val rt = c.rt
     val linux = rt.orb.linux
-    val scope = rememberCoroutineScope()
-    var updating by remember { mutableStateOf("") }
     // Dismissed, an update waits for the next release to offer itself again.
     val prefs = remember { c.context.getSharedPreferences("orb", android.content.Context.MODE_PRIVATE) }
     var skipped by remember { mutableStateOf(prefs.getString("skip", "")) }
@@ -279,7 +281,8 @@ private fun Notice(c: Ctx) {
         next != null -> updating.ifEmpty { "Orb $next is available · update" } to {
             if (updating.isEmpty() || updating.startsWith("could")) {
                 updating = "downloading $next…"
-                scope.launch { updating = runCatching { Release.install(c.context, next) }.fold({ "" }, { "could not update · " + it.message }) }
+                val app = c.context.applicationContext
+                rt.scope.launch { updating = runCatching { Release.install(app, next) { snapshotFlow { rt.visible }.first { it } } }.fold({ "" }, { "could not update · " + it.message }) }
             }
         }
         linux.ready && !linux.storage && android.os.Build.VERSION.SDK_INT >= 30 -> "Let Orb use the phone's files · allow" to {

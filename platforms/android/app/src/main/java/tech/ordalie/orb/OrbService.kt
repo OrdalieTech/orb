@@ -44,10 +44,15 @@ class OrbService : Service() {
     override fun onDestroy() { watch?.cancel(); super.onDestroy() }
     override fun onBind(intent: Intent?) = null
 
-    /** Starts the service after a reboot; only the system can send BOOT_COMPLETED. */
+    /**
+     * Starts the service after a reboot, and after an update (installing one ends the process, and
+     * nothing restarts it until the app is opened); only the system sends either, and both may
+     * start a foreground service from the background.
+     */
     class Boot : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action == Intent.ACTION_BOOT_COMPLETED) context.startForegroundService(Intent(context, OrbService::class.java))
+            if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED)
+                context.startForegroundService(Intent(context, OrbService::class.java))
         }
     }
 

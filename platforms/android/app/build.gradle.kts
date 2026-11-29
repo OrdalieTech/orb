@@ -74,6 +74,8 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     // Google's code scanner: Play services owns the camera, so the app needs no camera permission.
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
+    // ModuleInstall: downloads the scanner module when Play services doesn't have it yet.
+    implementation("com.google.android.gms:play-services-base:18.11.1")
     // Sign-in pages open in a Custom Tab: the owner's browser session, and back to the app when done.
     implementation("androidx.browser:browser:1.9.0")
     implementation("com.github.termux.termux-app:terminal-view:v0.118.3")

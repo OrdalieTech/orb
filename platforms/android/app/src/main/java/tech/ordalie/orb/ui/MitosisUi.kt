@@ -1,6 +1,7 @@
 package tech.ordalie.orb.ui
 
 import android.content.*
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
@@ -19,17 +20,68 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.*
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import com.google.android.gms.common.moduleinstall.*
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.*
 import kotlinx.coroutines.*
 import tech.ordalie.orb.core.*
 
-/** Photographs a QR code with Play services' scanner: the camera never belongs to this app. */
-fun Context.scan(found: (String) -> Unit) {
+/** An Orb invitation, as a scanned or pasted text holds it: the code itself, its JSON, or a link around the code. */
+fun isInvitation(text: String) = text.contains("orb-mitosis:v1:") || text.contains("invitation_id")
+
+/**
+ * Photographs a QR code with Play services' scanner: the camera never belongs to this app.
+ * Play services downloads the scanner on demand (the manifest asks for it at install), so a
+ * phone without it yet gets it here first instead of a failed scan. [failed] runs when no
+ * invitation comes of it, so a caller without a paste field can open one.
+ */
+fun Context.scan(failed: () -> Unit = {}, found: (String) -> Unit) {
+    val say = { what: String -> Toast.makeText(this, what, Toast.LENGTH_LONG).show() }
+    val fail = { what: String -> say(what); failed() }
     val options = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).enableAutoZoom().build()
-    GmsBarcodeScanning.getClient(this, options).startScan()
-        .addOnSuccessListener { code -> code.rawValue?.let(found) }
-        .addOnFailureListener { Toast.makeText(this, "scanner unavailable · paste the code instead", Toast.LENGTH_LONG).show() }
+    val scanner = GmsBarcodeScanning.getClient(this, options)
+    fun start() {
+        scanner.startScan()
+            .addOnSuccessListener { code ->
+                val text = code.rawValue?.trim().orEmpty()
+                if (isInvitation(text)) found(text) else fail("that QR code isn't an Orb invitation · run orb mitosis on the computer")
+            }
+            .addOnFailureListener { fail("couldn't open the scanner (${it.message ?: "Play services"}) · paste the code instead") }
+    }
+    // A download that ends after the person moved on only says it's ready; it never opens the camera on its own.
+    val asked = SystemClock.elapsedRealtime()
+    val stillHere = {
+        SystemClock.elapsedRealtime() - asked < 60_000 &&
+            (this as? LifecycleOwner)?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) != false
+    }
+    val modules = ModuleInstall.getClient(this)
+    modules.areModulesAvailable(scanner)
+        .addOnSuccessListener {
+            if (it.areModulesAvailable()) start()
+            else install(modules, scanner, say, { fail("the QR scanner couldn't be installed · paste the code instead") }) {
+                if (stillHere()) start() else say("the QR scanner is ready · tap scan again")
+            }
+        }
+        .addOnFailureListener { start() } // the scan reports what is wrong
+}
+
+private fun install(modules: ModuleInstallClient, scanner: GmsBarcodeScanner, say: (String) -> Unit, failed: () -> Unit, ready: () -> Unit) {
+    say("getting the QR scanner from Play services…")
+    val listener = object : InstallStatusListener {
+        override fun onInstallStatusUpdated(update: ModuleInstallStatusUpdate) {
+            when (update.installState) {
+                ModuleInstallStatusUpdate.InstallState.STATE_COMPLETED -> { modules.unregisterListener(this); ready() }
+                ModuleInstallStatusUpdate.InstallState.STATE_CANCELED, ModuleInstallStatusUpdate.InstallState.STATE_FAILED -> {
+                    modules.unregisterListener(this); failed()
+                }
+            }
+        }
+    }
+    modules.installModules(ModuleInstallRequest.newBuilder().addApi(scanner).setListener(listener).build())
+        .addOnSuccessListener { if (it.areModulesAlreadyInstalled()) { modules.unregisterListener(listener); ready() } }
+        .addOnFailureListener { modules.unregisterListener(listener); failed() }
 }
 
 @Composable
@@ -290,14 +342,24 @@ fun ColumnScope.JoinScreen(c: Ctx, text: String) {
     // What the code is, as the view reads it: an invitation from which device, until when.
     var inviter by remember { mutableStateOf("") }
     var expires by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(value) { v.ask("invitation", "text" to value).obj.let { inviter = it?.optString("peer").orEmpty(); expires = it?.optLong("expires") ?: 0 } }
-    fun pair() { error = ""; scope.launch { v.ask("join", "text" to value).error?.let { if (it != "cancelled") error = it } } }
+    LaunchedEffect(value) {
+        val r = v.ask("invitation", "text" to value)
+        inviter = r.obj?.optString("peer").orEmpty(); expires = r.obj?.optLong("expires") ?: 0
+        // A code that cannot pair (expired, cut short) says why as it arrives, not only once "pair" is tapped.
+        if (value.isNotBlank()) error = r.error.orEmpty()
+    }
+    fun pair() { error = ""; scope.launch { v.ask("join", "text" to value, timeoutMs = 11 * 60_000L).error?.let { if (it != "cancelled") error = it } } }
     LaunchedEffect(v.state.joining) { if (v.state.joining == "paired") { delay(1100); v.send("join.cancel"); while (c.nav.stack.size > 1) c.nav.back() } }
+    // Leaving the screen any way (Back as its ‹ does, a notification opening a conversation) cancels its
+    // pairing: one left running shows as this screen's state the next time it opens. An activity going
+    // away keeps the screen on the stack, and the pairing with it.
+    DisposableEffect(Unit) { onDispose { if (Screen.Join(text) !in c.nav.stack && v.state.joining.isNotEmpty()) v.send("join.cancel") } }
     Header("Pair", back = { v.send("join.cancel"); c.nav.back() })
     AnimatedContent(v.state.joining, Modifier.weight(1f), transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(160)) }, label = "join") { state ->
         Column(Modifier.padding(horizontal = Margin), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (state.isEmpty()) {
-                var editing by remember { mutableStateOf(inviter.isEmpty()) }
+                // The code is read after the first frame, so the card shows once it is; "edit" shows the field.
+                var editing by remember { mutableStateOf(false) }
                 if (!editing && inviter.isNotEmpty()) {
                     // A valid code reads as what it is: an invitation from one machine, for a while.
                     val left = (expires - System.currentTimeMillis() / 1000).coerceAtLeast(0)

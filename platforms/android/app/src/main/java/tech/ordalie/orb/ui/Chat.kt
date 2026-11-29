@@ -116,26 +116,29 @@ fun ColumnScope.Chat(c: Ctx, t: Tab) {
 @Composable
 private fun Strip(t: Tab, word: String, usage: () -> Unit, terminal: () -> Unit) =
     Row(Modifier.fillMaxWidth().padding(start = Margin, end = 10.dp).height(28.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        val label = word.ifEmpty { if (t.busy) "working" else "" }
-        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (t.busy) Dot(color = if (t.ask != null) Ink.Rupture else p.fg, size = 5.dp, pulse = true)
-            T(listOfNotNull(t.where.takeIf { t.remote }, label.ifEmpty { null }).joinToString(" · "), size = 13.sp, weight = Medium, color = if (t.busy) p.fg else p.meta, lines = 1)
-        }
-        // Context as a synchronisation rate, as Evangelion reads one out.
-        if (t.context > 0) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Gauge(t.context, 0.8)
-            T("${(t.context * 100).roundToInt()}%", size = 13.sp, color = if (t.context > 0.8) Ink.Rupture else p.meta)
-        }
-        // 活動限界, the activity limit an EVA's battery counts down to: the plan's window nearest its end, and when it resets.
-        t.usage?.windows?.minByOrNull { it.left }?.let { w ->
-            val ink = if (w.left < 15) Ink.Rupture else p.meta
-            val reset = if (w.resets > 0) " · " + java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(w.resets) else ""
-            Row(Modifier.press(onClick = usage), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                T("活動限界", size = Size.Label, color = ink)
-                T("${w.name} ${w.left.roundToInt()}%$reset", size = 13.sp, color = ink, lines = 1)
+        // The readings give way on a narrow phone, never the terminal: it is measured before them.
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            val label = word.ifEmpty { if (t.busy) "working" else "" }
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (t.busy) Dot(color = if (t.ask != null) Ink.Rupture else p.fg, size = 5.dp, pulse = true)
+                T(listOfNotNull(t.where.takeIf { t.remote }, label.ifEmpty { null }).joinToString(" · "), size = 13.sp, weight = Medium, color = if (t.busy) p.fg else p.meta, lines = 1)
             }
+            // Context as a synchronisation rate, as Evangelion reads one out.
+            if (t.context > 0) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Gauge(t.context, 0.8)
+                T("${(t.context * 100).roundToInt()}%", size = 13.sp, color = if (t.context > 0.8) Ink.Rupture else p.meta)
+            }
+            // 活動限界, the activity limit an EVA's battery counts down to: the plan's window nearest its end, and when it resets.
+            t.usage?.windows?.minByOrNull { it.left }?.let { w ->
+                val ink = if (w.left < 15) Ink.Rupture else p.meta
+                val reset = if (w.resets > 0) " · " + java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(w.resets) else ""
+                Row(Modifier.press(onClick = usage), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    T("活動限界", size = Size.Label, color = ink)
+                    T("${w.name} ${w.left.roundToInt()}%$reset", size = 13.sp, color = ink, lines = 1)
+                }
+            }
+            if (t.cost > 0.0) T("$" + "%.2f".format(java.util.Locale.ROOT, t.cost), size = 13.sp, color = p.meta, lines = 1)
         }
-        if (t.cost > 0.0) T("$" + "%.2f".format(java.util.Locale.ROOT, t.cost), size = 13.sp, color = p.meta)
         Box(Modifier.press(onClick = terminal).padding(horizontal = 6.dp, vertical = 4.dp)) { T(">_", size = 15.sp, weight = Strong) }
     }
 

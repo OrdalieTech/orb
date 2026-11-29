@@ -44,7 +44,8 @@ class MainActivity : ComponentActivity() {
     override fun onStop() { runtime.visible = false; super.onStop() }
 
     private fun receive(intent: Intent?) {
-        if (intent?.action == Intent.ACTION_SEND) shared.value = intent.getStringExtra(Intent.EXTRA_TEXT)
+        // Read as any text: an app sharing styled text (ShareCompat's setText) puts a CharSequence, which getStringExtra drops.
+        if (intent?.action == Intent.ACTION_SEND) shared.value = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
         if (intent?.action == Intent.ACTION_VIEW) shared.value = intent.dataString
         intent?.getStringExtra(OrbService.TAB)?.let { runtime.show = it }
     }

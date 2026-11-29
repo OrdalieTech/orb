@@ -202,9 +202,9 @@ class View(private val scope: CoroutineScope, orb: Orb, private val budget: Int,
         scope.launch(Dispatchers.IO) { lines.send(intent(name, args)) }
     }
 
-    /** Asks the view something and waits for its reply. */
-    suspend fun ask(name: String, vararg args: Pair<String, Any?>): Reply {
-        val r = lines.call(intent(name, args), 120_000)
+    /** Asks the view something and waits for its reply (a join waits for the computer's yes, up to its code's ten minutes). */
+    suspend fun ask(name: String, vararg args: Pair<String, Any?>, timeoutMs: Long = 120_000): Reply {
+        val r = lines.call(intent(name, args), timeoutMs)
         return Reply(r.opt("result").takeUnless { it == JSONObject.NULL }, r.optJSONObject("error")?.optString("message") ?: r.optString("error").ifEmpty { null })
     }
 

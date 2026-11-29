@@ -1,6 +1,7 @@
 package tech.ordalie.orb.ui
 
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
@@ -48,8 +49,11 @@ fun ColumnScope.McpScreen(c: Ctx, initialPeer: String = "") {
     val login = c.v.state.login?.takeIf { it.provider.startsWith("mcp:") && (it.machine == peer || it.machine.isEmpty()) }
 
     fun reload() {
+        val asked = peer
         loading = true
-        c.v.mcpList(peer) { list, errs, err ->
+        c.v.mcpList(asked) { list, errs, err ->
+            // A machine shown before answering late is not the one on screen.
+            if (asked != peer) return@mcpList
             servers = list
             errors = errs
             if (err != null) note = err
@@ -57,7 +61,9 @@ fun ColumnScope.McpScreen(c: Ctx, initialPeer: String = "") {
         }
     }
 
-    LaunchedEffect(peer) { reload() }
+    // Another machine's servers never show under this one's name, where a tap would act on this one.
+    LaunchedEffect(peer) { servers = emptyList(); errors = emptyList(); reload() }
+    BackHandler(menuServer != null) { menuServer = null }
 
     LaunchedEffect(login?.state) {
         if (login?.state == "done") {
@@ -168,6 +174,7 @@ fun ColumnScope.McpScreen(c: Ctx, initialPeer: String = "") {
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Btn("add", inverted = true) {
+                                    if (busy) return@Btn
                                     val trimmedName = name.trim()
                                     val trimmedUrl = url.trim()
                                     val parts = command.trim().split(Regex("\\s+")).filter(String::isNotEmpty)
