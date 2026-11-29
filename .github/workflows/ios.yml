@@ -25,6 +25,16 @@ jobs:
           cache: true
       - name: Build Orb.app for the simulator
         run: platforms/ios/build.sh 0.0.0-ci simulator
+      # An iPhone of the newest iOS the image has; its first boot after an image update migrates its
+      # data, which has taken over 6 minutes, so the boot has its own bound.
+      - name: Boot a simulator
+        timeout-minutes: 10
+        run: |
+          set -eu
+          udid=$(xcrun simctl list devices available -j | jq -r '.devices | to_entries | map(select(.key | test("iOS"))) |
+            sort_by(.key | [scan("[0-9]+") | tonumber]) | last.value | map(select(.name | startswith("iPhone")))[0].udid')
+          echo "udid=$udid" >>$GITHUB_ENV
+          xcrun simctl bootstatus $udid -b
       - name: Launch, then pair with an Orb on the runner
         timeout-minutes: 15
         run: |
@@ -32,9 +42,6 @@ jobs:
           out=$RUNNER_TEMP/ios && mkdir -p $out
           go build -o $RUNNER_TEMP/orb ./cmd/orb
           orb=$RUNNER_TEMP/orb
-          udid=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
-          xcrun simctl boot $udid
-          xcrun simctl bootstatus $udid -b
           xcrun simctl install $udid platforms/ios/build/iphonesimulator/Orb.app
           xcrun simctl launch --stdout=$out/app.log --stderr=$out/app.log $udid tech.ordalie.orb
           # The phone's own Mitosis runs in the app; the simulator's container is too deep for its

@@ -343,8 +343,9 @@ func (a *App) loadThreads(peer string) {
 			}
 		}
 	case mitosis.Code(err) == "unauthorized", mitosis.Code(err) == "method_not_found":
-		// A member of the group lets every other one in, unless its Orb predates that (0.25).
-		m.threads, m.launch, m.loadDone, m.outdated, m.retryAt = nil, false, true, m.member, time.Time{}
+		// A member of the group lets every other one in, unless its Orb predates that (0.25); one
+		// that serves no host calls (a phone) only follows.
+		m.threads, m.launch, m.loadDone, m.outdated, m.retryAt = nil, false, true, m.member && mitosis.Code(err) == "unauthorized", time.Time{}
 	default:
 		if m.state != "connected" {
 			m.retryAt = time.Now().Add(30 * time.Second)

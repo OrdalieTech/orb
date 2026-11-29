@@ -14,6 +14,8 @@ struct PromptBox<Place: View>: View {
     @State private var picked = 0
     @State private var height: CGFloat = 22
     @State private var recalled: Int? = nil // which of the messages sent here the box holds, ↑ walking back
+    @AppStorage("consent.ai") private var consented = false
+    @State private var held: (text: String, act: (String) -> Void)? = nil // the first message, until it is agreed to
 
     init(tab: Tab?, place: Place, send: @escaping (String) -> Void) {
         self.tab = tab
@@ -101,9 +103,9 @@ struct PromptBox<Place: View>: View {
                     recalled = next < sent.count ? next : nil
                     draft.wrappedValue = recalled.map { sent[$0] } ?? ""
                 // ↩ on a command typed in full runs it; otherwise ↩ and ⇥ take the choice.
-                case .enter where commands.indices.contains(picked) && draft.wrappedValue == "/" + commands[picked].name: take().map(send)
+                case .enter where commands.indices.contains(picked) && draft.wrappedValue == "/" + commands[picked].name: submit(send)
                 case .tab where !choices.isEmpty, .enter where !choices.isEmpty: choices[min(picked, choices.count - 1)].pick()
-                case .enter: take().map(send)
+                case .enter: submit(send)
                 case .escape where !choices.isEmpty: found = []; if draft.wrappedValue.hasPrefix("/") { draft.wrappedValue = "" }
                 case .escape where busy: orb.send("abort", ["tab": tab!.id])
                 default: return false
@@ -126,10 +128,10 @@ struct PromptBox<Place: View>: View {
                 if busy && draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Pill("stop", color: Ink.rupture) { orb.send("abort", ["tab": tab!.id]) }
                 } else if busy {
-                    Pill("queue") { take().map(send) }
-                    Pill("steer", filled: true) { take().map { orb.send("steer", ["tab": tab!.id, "text": $0]) } }
+                    Pill("queue") { submit(send) }
+                    Pill("steer", filled: true) { submit { orb.send("steer", ["tab": tab!.id, "text": $0]) } }
                 } else {
-                    Pill("send", filled: true) { take().map(send) }
+                    Pill("send", filled: true) { submit(send) }
                 }
             }
             .padding(.horizontal, 14).padding(.bottom, 10)
@@ -144,11 +146,27 @@ struct PromptBox<Place: View>: View {
             return true
         }
         .onChange(of: choices.count) { picked = 0 }
+        .alert("Send to an AI provider?", isPresented: Binding { held != nil } set: { if !$0 { held = nil } }, presenting: held) { h in
+            Button("Send") { consented = true; h.act(h.text) }
+            Button("Cancel", role: .cancel) { draft.wrappedValue = h.text }
+        } message: { _ in
+            Text("What you send goes to the machine the conversation runs on, which passes it, with the files and command output the conversation reads there, to the AI provider of its model (\(provider)), under your own account with it. Orb itself collects nothing. Privacy policy: \(privacyPolicy.absoluteString)")
+        }
         .task(id: at) {
             guard let at, let tab else { found = []; return }
             try? await Task.sleep(for: .milliseconds(120))
             found = (try? await orb.ask("complete", ["tab": tab.id, "text": String(at.dropFirst())], as: [Completion].self)) ?? []
         }
+    }
+
+    private var provider: String {
+        tab.map { String($0.model.prefix { $0 != "/" }) }.flatMap { $0.isEmpty ? nil : $0 } ?? "the one it uses"
+    }
+
+    /// Sends what the box holds; the first time, once it is agreed that it leaves for an AI provider (App Store 5.1.2(i)).
+    private func submit(_ act: @escaping (String) -> Void) {
+        guard let text = take() else { return }
+        if consented { act(text) } else { held = (text, act) }
     }
 
     private func take() -> String? {

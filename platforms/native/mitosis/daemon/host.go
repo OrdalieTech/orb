@@ -59,6 +59,11 @@ type launched struct {
 // (with neither, the agent's default conversation: the thread written in last, else a new one in the home folder),
 // and answers once that Orb is on Mitosis, with the thread it holds.
 func (s *Service) host(ctx context.Context, p mitosis.Principal, method string, params json.RawMessage) (json.RawMessage, error) {
+	// iOS runs no process but the app, and the App Store takes no app that fetches code (2.5.2):
+	// an iPhone hosts nothing, so conversations, sign-ins, MCP servers and updates are other machines'.
+	if runtime.GOOS == "ios" {
+		return nil, mitosis.Fail("method_not_found")
+	}
 	if s.state == nil {
 		return nil, mitosis.Fail("unavailable")
 	}

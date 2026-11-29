@@ -5,6 +5,8 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+- The iPhone app gets ready for the App Store (`platforms/ios/`, `platforms/apple/`, `release.yml`, `ios.yml`): the phone's Mitosis hosts nothing (2.5.2), the first message asks once to agree that it goes to an AI provider (5.1.2(i)), Settings links a privacy policy the browser page now ships, each build carries a new build number, a release tag signs the app and sends it to TestFlight when the team's keys are in the repository's secrets, and the simulator job boots the newest iPhone under its own time bound.
+
 ## [0.30.0] - 2026-11-29
 
 Unified the `memory` plugin onto a single portable 4-method KV store (one SQLite `memory_records` table, zero-hardcoding version-aware compactor, 1-year scale hardening, cross-version Mitosis sync, and removal of `memtree`), added intra-provider multi-account Round-Robin, scoped the Live Activity bar strictly to the active thread, and added frictionless Settings → MCP server management with sliding toggles and remote OAuth sign-in across Desktop, Web, Android, and iOS.
