@@ -578,48 +578,64 @@ struct MCPView: View {
             if s.transport == "stdio" { return "local · stdio" }
             return s.synced ? "ready · synced" : "ready"
         }()
+        let subtitle = needsAuth ? "needs sign-in" : (target.isEmpty ? status : "\(target) · \(status)")
 
-        return VStack(alignment: .leading, spacing: 8) {
-            Toggle(isOn: Binding { s.enabled } set: { on in
+        return HStack(spacing: 12) {
+            Circle()
+                .fill(!s.enabled ? Ink.rule : (needsAuth ? Ink.rupture : Ink.fg))
+                .frame(width: 8, height: 8)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(s.name)
+                    .fontWeight(s.enabled ? .semibold : .regular)
+                    .foregroundStyle(s.enabled ? Ink.fg : Ink.mute)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.mono(Size.small))
+                    .foregroundStyle(needsAuth ? Ink.rupture : Ink.meta)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            if needsAuth {
+                Button("sign in") {
+                    note = ""
+                    orb.send("login", ["machine": here, "provider": "mcp:" + s.name, "auth": "oauth"])
+                }
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Ink.rupture)
+                .buttonStyle(.plain)
+            }
+            Toggle(s.name, isOn: Binding { s.enabled } set: { on in
                 run("mcp.toggle", ["machine": here, "name": s.name, "on": on])
-            }) {
-                HStack(spacing: 8) {
-                    Circle()
-                        .fill(!s.enabled ? Ink.rule : (needsAuth ? Ink.rupture : Ink.fg))
-                        .frame(width: 8, height: 8)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(s.name).fontWeight(s.enabled ? .semibold : .regular)
-                        if !target.isEmpty {
-                            Text(target).font(.mono(Size.small)).foregroundStyle(Ink.meta).lineLimit(1)
-                        }
-                        Text(status).font(.mono(Size.small)).foregroundStyle(needsAuth ? Ink.rupture : Ink.meta)
-                    }
-                }
-            }
-            HStack(spacing: 12) {
-                if s.oauth && !s.signed_in {
-                    Button("Sign In") {
-                        note = ""
-                        orb.send("login", ["machine": here, "provider": "mcp:" + s.name, "auth": "oauth"])
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                } else if s.oauth && s.signed_in {
-                    Button("Sign Out") {
-                        run("mcp.logout", ["machine": here, "name": s.name])
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                }
-                Button("Remove", role: .destructive) {
-                    run("mcp.remove", ["machine": here, "name": s.name])
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-            }
-            .padding(.leading, 16)
+            })
+            .labelsHidden()
         }
         .padding(.vertical, 2)
+        .contextMenu {
+            if s.oauth && !s.signed_in {
+                Button("Sign In") {
+                    note = ""
+                    orb.send("login", ["machine": here, "provider": "mcp:" + s.name, "auth": "oauth"])
+                }
+            } else if s.oauth && s.signed_in {
+                Button("Sign Out") {
+                    run("mcp.logout", ["machine": here, "name": s.name])
+                }
+            }
+            Button("Remove", role: .destructive) {
+                run("mcp.remove", ["machine": here, "name": s.name])
+            }
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button("Remove", role: .destructive) {
+                run("mcp.remove", ["machine": here, "name": s.name])
+            }
+            if s.oauth && s.signed_in {
+                Button("Sign Out") {
+                    run("mcp.logout", ["machine": here, "name": s.name])
+                }
+                .tint(.secondary)
+            }
+        }
     }
 
     private func addServer() {

@@ -220,7 +220,7 @@
       if (s.signed_in) return s.synced ? "signed in · synced" : "signed in";
       return "needs sign-in";
     }
-    if (s.command) return "local · stdio";
+    if (s.command) return "local";
     return s.synced ? "ready · synced" : "ready";
   }
 
@@ -228,6 +228,19 @@
     if (!s.enabled) return "var(--rule)";
     if (s.oauth && !s.signed_in) return "var(--rupture)";
     return "var(--hue1)";
+  }
+
+  async function openMcpMenu(s, e) {
+    e?.preventDefault();
+    const items = [];
+    if (s.oauth) {
+      items.push({ label: s.signed_in ? "sign out" : "sign in" });
+    }
+    items.push({ label: "remove" });
+    const choice = await orb.pick(s.name, items);
+    if (choice === "sign in") orb.startLogin(peerId, `mcp:${s.name}`, "oauth");
+    else if (choice === "sign out") await logoutMcp(s);
+    else if (choice === "remove") await removeMcp(s);
   }
 
   async function toggleMcp(s) {
@@ -990,10 +1003,17 @@
           {/if}
 
           <div class="sec">
-            <div class="hud-label">
+            <div class="hud-label mcp-sec-head">
               <span class="idx">01</span>
               <span>servers</span>
-              <span class="tail">{mcpServers.length} configured</span>
+              <span class="mcp-count">· {mcpServers.length}</span>
+              {#if !mcpFormOpen}
+                <button
+                  type="button"
+                  class="mcp-add-trigger"
+                  onclick={() => { mcpFormOpen = true; mcpError = ""; }}
+                >+ add</button>
+              {/if}
             </div>
 
             {#if loadingMcp && mcpServers.length === 0}
@@ -1003,35 +1023,53 @@
             {:else}
               {#each mcpServers as s (s.name)}
                 {@const target = s.url || [s.command, ...(s.args || [])].filter(Boolean).join(" ")}
-                <div class="row mcp-row">
-                  <i class="led" style="--hue: {mcpLedHue(s)}"></i>
+                {@const displayTarget = s.url ? s.url.replace(/^https?:\/\//, "") : target}
+                {@const needsSignIn = s.enabled && s.oauth && !s.signed_in}
+                <div
+                  role="group"
+                  aria-label={s.name}
+                  class="row mcp-row"
+                  class:disabled={!s.enabled}
+                  oncontextmenu={e => openMcpMenu(s, e)}
+                >
+                  <i class="led mcp-led" style="--hue: {mcpLedHue(s)}"></i>
                   <div class="row-main">
-                    <strong>{s.name}</strong>
-                    {#if target}
-                      <p class="meta mcp-target">{target}</p>
-                    {/if}
-                    <p class="meta" class:alarm={s.enabled && s.oauth && !s.signed_in}>{mcpStatusText(s)}</p>
+                    <strong class="mcp-name">{s.name}</strong>
+                    <p class="meta mcp-meta" title={target}>
+                      {#if displayTarget}
+                        <span class="mcp-target">{displayTarget}</span>
+                        {#if !needsSignIn}
+                          <span class="mcp-sep" aria-hidden="true">·</span>
+                        {/if}
+                      {/if}
+                      {#if !needsSignIn}
+                        <span class="mcp-status">{mcpStatusText(s)}</span>
+                      {/if}
+                    </p>
                   </div>
-                  <div class="row-btns mcp-btns">
+                  <div class="mcp-actions">
+                    {#if needsSignIn}
+                      <button
+                        type="button"
+                        class="mcp-signin"
+                        onclick={() => orb.startLogin(peerId, `mcp:${s.name}`, "oauth")}
+                      >sign in ›</button>
+                    {/if}
                     <button
                       type="button"
-                      class="btn"
-                      class:inverted={s.enabled}
-                      class:subtle={!s.enabled}
+                      role="switch"
+                      aria-checked={s.enabled}
+                      aria-label={s.enabled ? `Disable ${s.name}` : `Enable ${s.name}`}
+                      class="switch"
+                      class:on={s.enabled}
                       onclick={() => toggleMcp(s)}
-                    >{s.enabled ? "on" : "off"}</button>
-                    {#if s.oauth}
-                      {#if s.signed_in}
-                        <button type="button" class="btn subtle" onclick={() => logoutMcp(s)}>sign out</button>
-                      {:else}
-                        <button
-                          type="button"
-                          class="btn inverted"
-                          onclick={() => orb.startLogin(peerId, `mcp:${s.name}`, "oauth")}
-                        >sign in</button>
-                      {/if}
-                    {/if}
-                    <button type="button" class="btn danger" onclick={() => removeMcp(s)}>remove</button>
+                    ><span class="switch-thumb"></span></button>
+                    <button
+                      type="button"
+                      class="mcp-more"
+                      aria-label={`More actions for ${s.name}`}
+                      onclick={e => openMcpMenu(s, e)}
+                    >···</button>
                   </div>
                 </div>
               {/each}
@@ -1039,11 +1077,7 @@
           </div>
 
           <div class="sec">
-            {#if !mcpFormOpen}
-              <button type="button" class="btn inverted" onclick={() => { mcpFormOpen = true; mcpError = ""; }}>
-                + add MCP server
-              </button>
-            {:else}
+            {#if mcpFormOpen}
               <form class="mcp-form" onsubmit={addMcp}>
                 <div class="mcp-form-head">
                   <span class="hud-label"><span class="idx">+</span><span>add MCP server</span></span>
@@ -1538,16 +1572,150 @@
     margin-top: 16px;
   }
 
-  .mcp-target {
-    font-family: var(--font-mono);
-    font-size: 11.5px;
+  .mcp-sec-head {
+    align-items: center;
+  }
+  .mcp-count {
+    color: var(--mute);
+    font-weight: 500;
+  }
+  .mcp-add-trigger {
+    margin-left: auto;
+    border: 0;
+    background: none;
+    padding: 2px 6px;
+    border-radius: var(--radius-sm);
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--mute);
+    cursor: pointer;
+    transition: color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
+  }
+  @media (hover: hover) {
+    .mcp-add-trigger:hover {
+      color: var(--fg);
+      background: var(--hover);
+    }
+  }
+  .mcp-row {
+    flex-wrap: nowrap;
+    gap: 12px;
+  }
+  .mcp-led {
+    width: 7px;
+    height: 7px;
+    flex-shrink: 0;
+  }
+  .mcp-name {
+    display: block;
+    font-size: 14px;
+    font-weight: 550;
+    line-height: 1.3;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .mcp-btns {
-    flex-wrap: wrap;
-    justify-content: flex-end;
+  .mcp-row.disabled .mcp-name {
+    color: var(--mute);
+  }
+  .mcp-meta {
+    display: flex;
+    align-items: baseline;
+    gap: 5px;
+    margin-top: 2px;
+    min-width: 0;
+    white-space: nowrap;
+  }
+  .mcp-target {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .mcp-sep {
+    flex-shrink: 0;
+    opacity: 0.6;
+  }
+  .mcp-status {
+    flex-shrink: 0;
+  }
+  .mcp-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .mcp-signin {
+    border: 0;
+    background: none;
+    padding: 3px 6px;
+    border-radius: var(--radius-sm);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--rupture);
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease);
+  }
+  @media (hover: hover) {
+    .mcp-signin:hover {
+      background: var(--hover);
+    }
+  }
+  .switch {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    width: 34px;
+    height: 19px;
+    padding: 3px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--rule);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 150ms var(--ease);
+  }
+  .switch.on {
+    background: var(--fg);
+  }
+  .switch:focus-visible {
+    outline: 2px solid var(--rule-focus);
+    outline-offset: 2px;
+  }
+  .switch-thumb {
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    background: var(--bg);
+    transform: translateX(0);
+    transition: transform 150ms var(--ease);
+    pointer-events: none;
+  }
+  .switch.on .switch-thumb {
+    transform: translateX(15px);
+  }
+  .mcp-more {
+    border: 0;
+    background: none;
+    padding: 2px 6px;
+    border-radius: var(--radius-sm);
+    font-size: 14px;
+    line-height: 1;
+    letter-spacing: 0.08em;
+    color: var(--mute);
+    cursor: pointer;
+    transition: color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
+  }
+  @media (hover: hover) {
+    .mcp-more:hover {
+      color: var(--fg);
+      background: var(--hover);
+    }
   }
   .mcp-form {
     display: flex;
@@ -1583,8 +1751,6 @@
 
   @media (max-width: 680px) {
     .settings { flex-direction: column; }
-    .mcp-row { flex-wrap: wrap; align-items: flex-start; }
-    .mcp-btns { width: 100%; justify-content: flex-start; }
     .sidebar {
       flex-direction: row;
       width: auto;
