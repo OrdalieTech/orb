@@ -323,7 +323,7 @@ fun ColumnScope.McpScreen(c: Ctx, initialPeer: String = "") {
             }
         }
 
-        AnimatedVisibility(
+        androidx.compose.animation.AnimatedVisibility(
             visible = menuServer != null,
             enter = fadeIn(tween(180)),
             exit = fadeOut(tween(180)),
