@@ -4,11 +4,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -35,6 +36,15 @@ const (
 	LeaseTTL             = 30 * time.Second
 
 	dupSuppressWindow = 60 * time.Second
+
+	// LateTurnWindow is how far before the newest turn a view or a session's change list has
+	// taken in it still looks for turns: one another process wrote before a session's own last
+	// turn, or one synced from a device after newer local turns, joins late instead of never.
+	LateTurnWindow = 30 * time.Minute
+	// MaxClockSkew bounds how far ahead of this device's clock a turn may be dated and still
+	// join a view or change list; a later one joins once the clock catches up, so a device with
+	// a wrong clock cannot hide the turns written meanwhile.
+	MaxClockSkew = 5 * time.Minute
 )
 
 const (
@@ -77,6 +87,13 @@ type BatchOp struct {
 // BatchStore is an optional atomic batch interface implemented by capable stores.
 type BatchStore interface {
 	Batch(ctx context.Context, ops []BatchOp) error
+}
+
+// UpdateStore is an optional interface for stores that read-modify-write one key atomically,
+// across every process sharing the store. change receives the current value (nil when absent)
+// and returns the next one: nil deletes the key, the current bytes leave it untouched.
+type UpdateStore interface {
+	Update(ctx context.Context, key string, change func(cur []byte) ([]byte, error)) error
 }
 
 // SearchHit is a ranked search result across profile, summary nodes, and turns.
@@ -141,7 +158,10 @@ type ViewItem struct {
 type ViewState struct {
 	Items       []ViewItem `json:"items"`
 	LastTurnKey string     `json:"last_turn_key,omitempty"`
-	UpdatedAt   time.Time  `json:"updated_at"`
+	// Recent lists the turns after LateTurnFloor(LastTurnKey) the frontier has taken in, so a
+	// turn arriving late among them joins once. Absent (nil) in views older Orbs write.
+	Recent    []string  `json:"recent"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // Lease is the mono-writer compactor lease stored under "m/lease".
@@ -199,6 +219,49 @@ func NewNodeKey(level int, ts time.Time) string {
 		ms = 0
 	}
 	return fmt.Sprintf("%s%02d/%013d-%s", PrefixNode, level, ms, randHex(4))
+}
+
+// turnKeyTime reads the time a turn key names: e/<ts_ms_13d>-..., as every writer forms it.
+func turnKeyTime(key string) (time.Time, bool) {
+	rest, ok := strings.CutPrefix(key, PrefixTurn)
+	if !ok || len(rest) < 14 || rest[13] != '-' {
+		return time.Time{}, false
+	}
+	ms, err := strconv.ParseUint(rest[:13], 10, 64)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return time.UnixMilli(int64(ms)).UTC(), true
+}
+
+// TurnDue reports whether a turn key is well formed and dated no more than MaxClockSkew ahead
+// of now, so the turn may join views and change lists. A malformed key would sort after every
+// later turn and hide them all.
+func TurnDue(key string, now time.Time) bool {
+	ts, ok := turnKeyTime(key)
+	return ok && !ts.After(now.Add(MaxClockSkew))
+}
+
+// LateTurnFloor is the key after which turns are read again for late arrivals: LateTurnWindow
+// before last, itself held to now+MaxClockSkew. A key that names no time is returned as is.
+func LateTurnFloor(last string, now time.Time) string {
+	ts, ok := turnKeyTime(last)
+	if !ok {
+		return last
+	}
+	if limit := now.Add(MaxClockSkew); ts.After(limit) {
+		ts = limit
+	}
+	return fmt.Sprintf("%s%013d", PrefixTurn, max(0, ts.Add(-LateTurnWindow).UnixMilli()))
+}
+
+// nodeKeyFor names the summary of children in NewNodeKey's format, deterministically, so a
+// compactor summarizing the same group again (after a crash, a lost view write, or on another
+// device) finds the node already stored instead of writing a duplicate.
+func nodeKeyFor(level int, ts time.Time, children []string) string {
+	sum := sha256.Sum256([]byte(strings.Join(children, "\x00")))
+	key := NewNodeKey(level, ts)
+	return key[:len(key)-8] + hex.EncodeToString(sum[:4])
 }
 
 func randHex(nBytes int) string {
@@ -282,6 +345,10 @@ func AppendTurn(ctx context.Context, store Store, turn Turn) (Turn, error) {
 	turn.Work = TruncateUTF8(strings.TrimSpace(turn.Work), MaxWorkSummaryBytes)
 	turn.User = strings.TrimSpace(turn.User)
 	turn.Talk = strings.TrimSpace(turn.Talk)
+	if turn.User == "" && turn.Work == "" && turn.Talk == "" {
+		// Peers drop a turn without content, so it would never sync.
+		return Turn{}, errors.New("memory: empty turn")
+	}
 
 	// Enforce MaxEntryBytes across User + Work + Talk.
 	capTurnFields(&turn, MaxEntryBytes)
@@ -474,9 +541,27 @@ func GetNode(ctx context.Context, store Store, key string) (SummaryNode, bool, e
 	return n, true, nil
 }
 
+// scanAll reads every record under prefix in bounded pages.
+func scanAll(ctx context.Context, store Store, prefix string) ([]Record, error) {
+	const page = 512
+	var out []Record
+	after := ""
+	for {
+		recs, err := store.Scan(ctx, ScanOptions{Prefix: prefix, StartAfter: after, Limit: page})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, recs...)
+		if len(recs) < page {
+			return out, nil
+		}
+		after = recs[len(recs)-1].Key
+	}
+}
+
 // GetProfile returns all curated profile entries sorted by key.
 func GetProfile(ctx context.Context, store Store) ([]ProfileEntry, error) {
-	recs, err := store.Scan(ctx, ScanOptions{Prefix: PrefixProfile, Limit: 200})
+	recs, err := scanAll(ctx, store, PrefixProfile)
 	if err != nil {
 		return nil, err
 	}
@@ -486,9 +571,8 @@ func GetProfile(ctx context.Context, store Store) ([]ProfileEntry, error) {
 		if err := json.Unmarshal(r.Value, &p); err != nil {
 			continue
 		}
-		if p.ID == "" {
-			p.ID = strings.TrimPrefix(r.Key, PrefixProfile)
-		}
+		// The key names the entry: edits and removals address p/<id>.
+		p.ID = strings.TrimPrefix(r.Key, PrefixProfile)
 		out = append(out, p)
 	}
 	return out, nil
@@ -497,7 +581,7 @@ func GetProfile(ctx context.Context, store Store) ([]ProfileEntry, error) {
 // SaveProfile persists profile entries using minimal diffs, recording m/del/p/<id> tombstones
 // for explicitly removed entries and clearing tombstones on re-add.
 func SaveProfile(ctx context.Context, store Store, entries []ProfileEntry) error {
-	existingRecs, err := store.Scan(ctx, ScanOptions{Prefix: PrefixProfile, Limit: 500})
+	existingRecs, err := scanAll(ctx, store, PrefixProfile)
 	if err != nil {
 		return err
 	}
@@ -536,17 +620,41 @@ func SaveProfile(ctx context.Context, store Store, entries []ProfileEntry) error
 	// Write tombstones for explicitly removed profile entries.
 	for key, oldRaw := range existing {
 		if !seen[key] {
-			wire := oldRaw
-			if wrapped, ok := wrapSyncRecord(key, oldRaw); ok {
-				wire = wrapped
-			}
-			ops = append(ops,
-				BatchOp{Key: key, Value: nil},
-				BatchOp{Key: PrefixDelete + key, Value: []byte(jsonwire.Digest(wire))},
-			)
+			ops = append(ops, profileRemovalOps(key, oldRaw)...)
 		}
 	}
 
+	return ApplyBatch(ctx, store, ops)
+}
+
+// profileRemovalOps deletes a profile record and tombstones it with the digest of its wire form.
+func profileRemovalOps(key string, raw []byte) []BatchOp {
+	wire := raw
+	if wrapped, ok := wrapSyncRecord(key, raw); ok {
+		wire = wrapped
+	}
+	return []BatchOp{
+		{Key: key, Value: nil},
+		{Key: PrefixDelete + key, Value: []byte(jsonwire.Digest(wire))},
+	}
+}
+
+// putProfileEntry writes one profile entry and clears its tombstone, leaving every other entry
+// as it is.
+func putProfileEntry(ctx context.Context, store Store, e ProfileEntry) error {
+	raw, err := json.Marshal(e)
+	if err != nil {
+		return err
+	}
+	key := PrefixProfile + e.ID
+	ops := []BatchOp{{Key: key, Value: raw}}
+	tomb, err := store.Get(ctx, PrefixDelete+key)
+	if err != nil {
+		return err
+	}
+	if tomb != nil {
+		ops = append(ops, BatchOp{Key: PrefixDelete + key, Value: nil})
+	}
 	return ApplyBatch(ctx, store, ops)
 }
 
@@ -556,17 +664,12 @@ func ProfileAdd(ctx context.Context, store Store, content string) (ProfileEntry,
 	if content == "" {
 		return ProfileEntry{}, errors.New("memory: empty profile content")
 	}
-	entries, err := GetProfile(ctx, store)
-	if err != nil {
-		return ProfileEntry{}, err
-	}
 	entry := ProfileEntry{
 		ID:      fmt.Sprintf("%013d-%s", time.Now().UTC().UnixMilli(), randHex(4)),
 		Content: content,
 		TS:      time.Now().UTC(),
 	}
-	entries = append(entries, entry)
-	if err := SaveProfile(ctx, store, entries); err != nil {
+	if err := putProfileEntry(ctx, store, entry); err != nil {
 		return ProfileEntry{}, err
 	}
 	return entry, nil
@@ -579,23 +682,8 @@ func ProfileSet(ctx context.Context, store Store, id, content string) (ProfileEn
 	if id == "" || content == "" {
 		return ProfileEntry{}, errors.New("memory: profile id and content are required")
 	}
-	entries, err := GetProfile(ctx, store)
-	if err != nil {
-		return ProfileEntry{}, err
-	}
 	entry := ProfileEntry{ID: id, Content: content, TS: time.Now().UTC()}
-	replaced := false
-	for i := range entries {
-		if entries[i].ID == id {
-			entries[i] = entry
-			replaced = true
-			break
-		}
-	}
-	if !replaced {
-		entries = append(entries, entry)
-	}
-	if err := SaveProfile(ctx, store, entries); err != nil {
+	if err := putProfileEntry(ctx, store, entry); err != nil {
 		return ProfileEntry{}, err
 	}
 	return entry, nil
@@ -603,16 +691,15 @@ func ProfileSet(ctx context.Context, store Store, id, content string) (ProfileEn
 
 // ProfileRemove deletes a profile entry by ID and records its deletion tombstone.
 func ProfileRemove(ctx context.Context, store Store, id string) (bool, error) {
-	entries, err := GetProfile(ctx, store)
-	if err != nil {
-		return false, err
-	}
-	idx := slices.IndexFunc(entries, func(e ProfileEntry) bool { return e.ID == id })
-	if idx < 0 {
+	if id == "" {
 		return false, nil
 	}
-	entries = slices.Delete(entries, idx, idx+1)
-	if err := SaveProfile(ctx, store, entries); err != nil {
+	key := PrefixProfile + id
+	raw, err := store.Get(ctx, key)
+	if err != nil || raw == nil {
+		return false, err
+	}
+	if err := ApplyBatch(ctx, store, profileRemovalOps(key, raw)); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -626,7 +713,7 @@ func RenderProfile(entries []ProfileEntry) string {
 	var b strings.Builder
 	chars := 0
 	for _, e := range entries {
-		line := fmt.Sprintf("- [%s] %s\n", e.ID, EscapeTags(strings.TrimSpace(e.Content)))
+		line := fmt.Sprintf("- [%s] %s\n", EscapeTags(e.ID), EscapeTags(strings.TrimSpace(e.Content)))
 		lineChars := utf8.RuneCountInString(line)
 		if chars+lineChars > ProfileMaxChars {
 			rem := ProfileMaxChars - chars
@@ -653,21 +740,34 @@ func TryAcquireLease(ctx context.Context, store Store, owner string, ttl time.Du
 		ttl = LeaseTTL
 	}
 	now := time.Now().UTC()
+	next, err := json.Marshal(Lease{Owner: owner, ExpiresAt: now.Add(ttl)})
+	if err != nil {
+		return false, err
+	}
+	held := func(raw []byte) bool {
+		var cur Lease
+		// A lease expiring further out than any holder sets (a minute of slack for holders that
+		// read the clock later) was written before the clock moved back; honoring it would stop
+		// compaction until the clock caught up.
+		return raw != nil && json.Unmarshal(raw, &cur) == nil && cur.Owner != owner &&
+			cur.ExpiresAt.After(now) && !cur.ExpiresAt.After(now.Add(max(ttl, LeaseTTL)+time.Minute))
+	}
+	if us, ok := store.(UpdateStore); ok {
+		acquired := false
+		err := us.Update(ctx, KeyLease, func(cur []byte) ([]byte, error) {
+			if acquired = !held(cur); acquired {
+				return next, nil
+			}
+			return cur, nil
+		})
+		return acquired && err == nil, err
+	}
 	raw, err := store.Get(ctx, KeyLease)
 	if err != nil {
 		return false, err
 	}
-	if raw != nil {
-		var cur Lease
-		if json.Unmarshal(raw, &cur) == nil {
-			if cur.Owner != owner && cur.ExpiresAt.After(now) {
-				return false, nil
-			}
-		}
-	}
-	next, err := json.Marshal(Lease{Owner: owner, ExpiresAt: now.Add(ttl)})
-	if err != nil {
-		return false, err
+	if held(raw) {
+		return false, nil
 	}
 	if err := store.Put(ctx, KeyLease, next); err != nil {
 		return false, err
@@ -677,13 +777,21 @@ func TryAcquireLease(ctx context.Context, store Store, owner string, ttl time.Du
 
 // ReleaseLease releases the mono-writer lease if currently held by owner.
 func ReleaseLease(ctx context.Context, store Store, owner string) error {
-	raw, err := store.Get(ctx, KeyLease)
-	if err != nil || raw == nil {
-		return err
+	mine := func(raw []byte) bool {
+		var cur Lease
+		return json.Unmarshal(raw, &cur) != nil || cur.Owner == owner
 	}
-	var cur Lease
-	if json.Unmarshal(raw, &cur) == nil && cur.Owner != owner {
-		return nil
+	if us, ok := store.(UpdateStore); ok {
+		return us.Update(ctx, KeyLease, func(cur []byte) ([]byte, error) {
+			if cur != nil && mine(cur) {
+				return nil, nil
+			}
+			return cur, nil
+		})
+	}
+	raw, err := store.Get(ctx, KeyLease)
+	if err != nil || raw == nil || !mine(raw) {
+		return err
 	}
 	return store.Delete(ctx, KeyLease)
 }

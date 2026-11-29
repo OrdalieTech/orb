@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -145,61 +146,79 @@ func (s Shared) MergeShared(ctx context.Context, incoming []map[string]json.RawM
 		return nil, nil
 	}
 
-	var ops []BatchOp
-	changedSet := make(map[string]bool)
-
-	for _, peerMap := range incoming {
-		for k, raw := range peerMap {
-			if len(raw) == 0 {
-				continue
-			}
-			targetKey, canonical, ok := normalizeIncomingRecord(k, raw)
-			if !ok {
-				continue
-			}
-			existing, err := s.Store.Get(ctx, targetKey)
-			if err != nil {
-				return nil, err
-			}
-			if existing != nil {
-				if keepOwn || bytes.Equal(existing, canonical) {
-					continue
-				}
-			}
-			ops = append(ops, BatchOp{Key: targetKey, Value: canonical})
-			changedSet[targetKey] = true
-
-			// Clear any local tombstone if a profile entry is re-added.
-			if strings.HasPrefix(targetKey, PrefixProfile) {
-				delKey := PrefixDelete + targetKey
-				if tomb, err := s.Store.Get(ctx, delKey); err == nil && tomb != nil {
-					ops = append(ops, BatchOp{Key: delKey, Value: nil})
-				}
+	// The records removed entries name; a record both shared and removed is removed. A v0.28
+	// name (the bare id) is never one: a v0.30 owner re-versions those names as removed once it
+	// shares the same entries as p/<id>, and taking that for a removal of p/<id> deletes the
+	// profile across the group. A forget made on a v0.28 device doesn't travel; v0.30 ones do.
+	drop := make(map[string]bool)
+	if !keepOwn {
+		for _, k := range removed {
+			if strings.HasPrefix(k, PrefixProfile) {
+				drop[k] = true
 			}
 		}
 	}
 
-	if !keepOwn {
-		for _, k := range removed {
-			targetKey := k
-			if !strings.Contains(k, "/") && k != "" {
-				targetKey = PrefixProfile + k
-			}
-			if !strings.HasPrefix(targetKey, PrefixProfile) {
+	// One value per record whatever order vaults and entries come in, so a repeated merge writes
+	// nothing: a native entry over one converted from an older Orb's, then the later vault, then
+	// the greater entry name.
+	type candidate struct {
+		value  []byte
+		native bool
+	}
+	want := make(map[string]candidate)
+	for _, peerMap := range incoming {
+		for _, k := range slices.Sorted(maps.Keys(peerMap)) {
+			raw := peerMap[k]
+			if len(raw) == 0 {
 				continue
 			}
-			existing, err := s.Store.Get(ctx, targetKey)
-			if err != nil {
-				return nil, err
+			targetKey, canonical, ok := normalizeIncomingRecord(k, raw)
+			if !ok || drop[targetKey] {
+				continue
 			}
-			if existing != nil {
-				ops = append(ops, BatchOp{Key: targetKey, Value: nil})
-				changedSet[targetKey] = true
+			native := isSyncableKey(k)
+			if prev, seen := want[targetKey]; seen && prev.native && !native {
+				continue
 			}
+			want[targetKey] = candidate{canonical, native}
+		}
+	}
+
+	var ops []BatchOp
+	changedSet := make(map[string]bool)
+	for _, targetKey := range slices.Sorted(maps.Keys(want)) {
+		existing, err := s.Store.Get(ctx, targetKey)
+		if err != nil {
+			return nil, err
+		}
+		if existing != nil && (keepOwn || bytes.Equal(existing, want[targetKey].value)) {
+			continue
+		}
+		ops = append(ops, BatchOp{Key: targetKey, Value: want[targetKey].value})
+		changedSet[targetKey] = true
+
+		// Clear any local tombstone if a profile entry is re-added.
+		if strings.HasPrefix(targetKey, PrefixProfile) {
 			delKey := PrefixDelete + targetKey
 			if tomb, err := s.Store.Get(ctx, delKey); err == nil && tomb != nil {
 				ops = append(ops, BatchOp{Key: delKey, Value: nil})
 			}
+		}
+	}
+
+	for _, targetKey := range slices.Sorted(maps.Keys(drop)) {
+		existing, err := s.Store.Get(ctx, targetKey)
+		if err != nil {
+			return nil, err
+		}
+		if existing != nil {
+			ops = append(ops, BatchOp{Key: targetKey, Value: nil})
+			changedSet[targetKey] = true
+		}
+		delKey := PrefixDelete + targetKey
+		if tomb, err := s.Store.Get(ctx, delKey); err == nil && tomb != nil {
+			ops = append(ops, BatchOp{Key: delKey, Value: nil})
 		}
 	}
 
@@ -226,6 +245,9 @@ func isSyncableKey(k string) bool {
 
 const legacyTagUser = "orb:memory:user"
 
+// maxNodeChildren bounds a synced summary's children; a compactor writes at most BranchFactor.
+const maxNodeChildren = 64
+
 // normalizeIncomingRecord maps native v0.30 keys (wrapped or raw), v0.29 "ef/<fp>" entries,
 // and v0.28 flat memory.Item entries into validated canonical v0.30 (key, value) pairs.
 func normalizeIncomingRecord(k string, raw json.RawMessage) (string, []byte, bool) {
@@ -248,21 +270,22 @@ func normalizeIncomingRecord(k string, raw json.RawMessage) (string, []byte, boo
 		switch {
 		case strings.HasPrefix(k, PrefixProfile):
 			var pe ProfileEntry
-			if json.Unmarshal(payload, &pe) != nil || pe.ID == "" || strings.TrimSpace(pe.Content) == "" {
+			if json.Unmarshal(payload, &pe) != nil || pe.ID == "" || PrefixProfile+pe.ID != k || strings.TrimSpace(pe.Content) == "" {
 				return "", nil, false
 			}
 			canon, err := json.Marshal(pe)
 			return k, canon, err == nil
 		case strings.HasPrefix(k, PrefixNode):
 			var n SummaryNode
-			if json.Unmarshal(payload, &n) != nil || n.ID != k || strings.TrimSpace(n.Text) == "" {
+			if json.Unmarshal(payload, &n) != nil || n.ID != k || strings.TrimSpace(n.Text) == "" ||
+				len(n.Text) > NodeBytes || len(n.Children) > maxNodeChildren {
 				return "", nil, false
 			}
 			canon, err := json.Marshal(n)
 			return k, canon, err == nil
 		case strings.HasPrefix(k, PrefixTurn):
 			var t Turn
-			if json.Unmarshal(payload, &t) != nil || t.ID != k || (t.User == "" && t.Work == "" && t.Talk == "") {
+			if _, ok := turnKeyTime(k); !ok || json.Unmarshal(payload, &t) != nil || t.ID != k || (t.User == "" && t.Work == "" && t.Talk == "") {
 				return "", nil, false
 			}
 			canon, err := json.Marshal(t)

@@ -41,12 +41,17 @@ func ParseJournal(data []byte) (map[string][]byte, error) {
 		} else {
 			line, data = data, nil
 		}
+		torn := data == nil
 		line = bytes.TrimSpace(line)
 		if len(line) == 0 {
 			continue
 		}
 		var rec logLine
 		if err := json.Unmarshal(line, &rec); err != nil {
+			if torn {
+				// An append cut short by a crash never committed.
+				break
+			}
 			return nil, err
 		}
 		if len(rec.B) > 0 {
@@ -58,6 +63,21 @@ func ParseJournal(data []byte) (map[string][]byte, error) {
 		}
 	}
 	return state, nil
+}
+
+// journalTail drops a torn last line ParseJournal skipped, so the next append starts a clean
+// line, and reports whether a complete last line still lacks its newline.
+func journalTail(raw []byte) (kept []byte, newline bool) {
+	n := len(raw)
+	if n == 0 || raw[n-1] == '\n' {
+		return raw, false
+	}
+	cut := bytes.LastIndexByte(raw, '\n') + 1
+	var rec logLine
+	if json.Unmarshal(raw[cut:], &rec) == nil {
+		return raw, true
+	}
+	return raw[:cut], false
 }
 
 func applyOp(state map[string][]byte, op logOp) {
@@ -122,9 +142,12 @@ func compactSnapshot(state map[string][]byte) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// opsFunc derives the mutations to apply from the live state read under the write lock.
+type opsFunc func(state map[string][]byte) ([]memory.BatchOp, error)
+
 type kvOps struct {
 	read  func(context.Context) (map[string][]byte, error)
-	apply func(context.Context, []memory.BatchOp) error
+	apply func(context.Context, opsFunc) error
 }
 
 func (k kvOps) Get(ctx context.Context, key string) ([]byte, error) {
@@ -157,7 +180,24 @@ func (k kvOps) Batch(ctx context.Context, ops []memory.BatchOp) error {
 	if err := ctx.Err(); err != nil || len(ops) == 0 {
 		return err
 	}
-	return k.apply(ctx, ops)
+	return k.apply(ctx, func(map[string][]byte) ([]memory.BatchOp, error) { return ops, nil })
+}
+
+func (k kvOps) Update(ctx context.Context, key string, change func([]byte) ([]byte, error)) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return k.apply(ctx, func(state map[string][]byte) ([]memory.BatchOp, error) {
+		cur, ok := state[key]
+		if ok && cur == nil {
+			cur = []byte{}
+		}
+		next, err := change(slices.Clone(cur))
+		if err != nil {
+			return nil, err
+		}
+		return []memory.BatchOp{{Key: key, Value: next}}, nil
+	})
 }
 
 func (k kvOps) Scan(ctx context.Context, opts memory.ScanOptions) ([]memory.Record, error) {
@@ -206,8 +246,9 @@ type FileStore struct {
 }
 
 var (
-	_ memory.Store      = (*FileStore)(nil)
-	_ memory.BatchStore = (*FileStore)(nil)
+	_ memory.Store       = (*FileStore)(nil)
+	_ memory.BatchStore  = (*FileStore)(nil)
+	_ memory.UpdateStore = (*FileStore)(nil)
 )
 
 // NewFileStore opens or creates a FileStore in dir.
@@ -261,13 +302,17 @@ func (s *FileStore) readState(ctx context.Context) (state map[string][]byte, err
 	return state, err
 }
 
-func (s *FileStore) applyBatch(ctx context.Context, ops []memory.BatchOp) error {
+func (s *FileStore) applyBatch(ctx context.Context, opsFor opsFunc) error {
 	return s.locked(ctx, false, func() error {
 		raw, err := s.readRawLocked()
 		if err != nil {
 			return err
 		}
 		state, err := ParseJournal(raw)
+		if err != nil {
+			return err
+		}
+		ops, err := opsFor(state)
 		if err != nil {
 			return err
 		}
@@ -278,6 +323,15 @@ func (s *FileStore) applyBatch(ctx context.Context, ops []memory.BatchOp) error 
 		line, err := encodeLine(delta)
 		if err != nil {
 			return err
+		}
+		kept, newline := journalTail(raw)
+		if newline {
+			line = append([]byte{'\n'}, line...)
+		} else if len(kept) < len(raw) {
+			if err := os.Truncate(s.path, int64(len(kept))); err != nil {
+				return err
+			}
+			raw = kept
 		}
 		f, err := os.OpenFile(s.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 		if err != nil {
@@ -323,8 +377,9 @@ type Journal struct {
 }
 
 var (
-	_ memory.Store      = Journal{}
-	_ memory.BatchStore = Journal{}
+	_ memory.Store       = Journal{}
+	_ memory.BatchStore  = Journal{}
+	_ memory.UpdateStore = Journal{}
 )
 
 func (j Journal) ops() kvOps { return kvOps{read: j.readState, apply: j.applyBatch} }
@@ -337,9 +392,13 @@ func (j Journal) readState(ctx context.Context) (map[string][]byte, error) {
 	return ParseJournal(raw)
 }
 
-func (j Journal) applyBatch(ctx context.Context, ops []memory.BatchOp) error {
+func (j Journal) applyBatch(ctx context.Context, opsFor opsFunc) error {
 	return j.Document.Update(ctx, func(raw []byte) ([]byte, error) {
 		state, err := ParseJournal(raw)
+		if err != nil {
+			return nil, err
+		}
+		ops, err := opsFor(state)
 		if err != nil {
 			return nil, err
 		}
@@ -350,6 +409,10 @@ func (j Journal) applyBatch(ctx context.Context, ops []memory.BatchOp) error {
 		line, err := encodeLine(delta)
 		if err != nil {
 			return nil, err
+		}
+		raw, newline := journalTail(raw)
+		if newline {
+			line = append([]byte{'\n'}, line...)
 		}
 		next := append(slices.Clone(raw), line...)
 		if len(next) < compactAt {
@@ -370,6 +433,9 @@ func (j Journal) Put(ctx context.Context, key string, value []byte) error {
 func (j Journal) Delete(ctx context.Context, key string) error { return j.ops().Delete(ctx, key) }
 func (j Journal) Batch(ctx context.Context, ops []memory.BatchOp) error {
 	return j.ops().Batch(ctx, ops)
+}
+func (j Journal) Update(ctx context.Context, key string, change func([]byte) ([]byte, error)) error {
+	return j.ops().Update(ctx, key, change)
 }
 func (j Journal) Scan(ctx context.Context, opts memory.ScanOptions) ([]memory.Record, error) {
 	return j.ops().Scan(ctx, opts)

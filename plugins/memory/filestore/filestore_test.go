@@ -397,3 +397,53 @@ func TestConcurrentAccess(t *testing.T) {
 		})
 	}
 }
+
+func TestTornTailFromCrashedAppendIsDropped(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	fs, err := NewFileStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fs.Put(ctx, "e/1", []byte(`{"id":"e/1"}`)); err != nil {
+		t.Fatal(err)
+	}
+	// A process killed mid-append leaves half a line behind.
+	f, err := os.OpenFile(filepath.Join(dir, "memory.jsonl"), os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(`{"k":"e/2","v":"eyJp`); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := fs.Get(ctx, "e/1"); err != nil || string(got) != `{"id":"e/1"}` {
+		t.Fatalf("Get after torn append = %q, %v", got, err)
+	}
+	if err := fs.Put(ctx, "e/3", []byte(`{"id":"e/3"}`)); err != nil {
+		t.Fatalf("Put after torn append: %v", err)
+	}
+	recs, err := fs.Scan(ctx, memory.ScanOptions{})
+	if err != nil || len(recs) != 2 || recs[0].Key != "e/1" || recs[1].Key != "e/3" {
+		t.Fatalf("Scan after torn append = %+v, %v", recs, err)
+	}
+	// A complete last line that only lacks its newline is kept.
+	f, err = os.OpenFile(filepath.Join(dir, "memory.jsonl"), os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(`{"k":"e/4","v":"e30="}`); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := fs.Put(ctx, "e/5", []byte(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	if recs, err := fs.Scan(ctx, memory.ScanOptions{}); err != nil || len(recs) != 4 {
+		t.Fatalf("Scan after unterminated line = %+v, %v", recs, err)
+	}
+}

@@ -709,8 +709,15 @@ func TestMergeSharedV028LegacyItems(t *testing.T) {
 		t.Fatalf("expected 0 writes on repeated v0.28 merge, got %d", st.writes.Load()-writesBefore)
 	}
 
-	// Legacy unprefixed removed ID removes p/user-pref-1 when !keepOwn.
-	removedChanged, err := sh.MergeShared(ctx, nil, false, []string{"user-pref-1"})
+	// A removed v0.28 name never deletes p/<id>: v0.30 owners re-version those names as removed
+	// once they share p/<id> (see TestLegacyNameRemovalKeepsAProfileStillShared); p/<id> itself does.
+	if changed, err := sh.MergeShared(ctx, nil, false, []string{"user-pref-1"}); err != nil || len(changed) != 0 {
+		t.Fatalf("a v0.28 name's removal changed %v, %v", changed, err)
+	}
+	if raw, _ := base.Get(ctx, PrefixProfile+"user-pref-1"); raw == nil {
+		t.Fatalf("a v0.28 name's removal deleted p/user-pref-1")
+	}
+	removedChanged, err := sh.MergeShared(ctx, nil, false, []string{PrefixProfile + "user-pref-1"})
 	if err != nil || len(removedChanged) != 1 || removedChanged[0] != PrefixProfile+"user-pref-1" {
 		t.Fatalf("expected p/user-pref-1 removed, got %v, %v", removedChanged, err)
 	}
@@ -872,5 +879,38 @@ func TestSyncEnvelopeAndProfileTombstoneDigest(t *testing.T) {
 	gotDigest := removed[profKey]
 	if gotDigest != wantDigest {
 		t.Fatalf("tombstone digest mismatch for %s: got %q, want %q", profKey, gotDigest, wantDigest)
+	}
+}
+
+// A v0.30 owner re-versions the v0.28 names of profile entries as removed once it shares them as
+// p/<id>; neither a device taking the whole set at once nor an owner receiving only the removal
+// loses the profile, while a removal of p/<id> itself still removes it.
+func TestLegacyNameRemovalKeepsAProfileStillShared(t *testing.T) {
+	ctx := context.Background()
+	st := NewMemoryStore()
+	sh := Shared{Store: st}
+	entry, _ := json.Marshal(ProfileEntry{ID: "pref-1", Content: "Prefers sentence case.", TS: time.Unix(1_700_000_000, 0).UTC()})
+	shared, ok := wrapSyncRecord(PrefixProfile+"pref-1", entry)
+	if !ok {
+		t.Fatal("wrap")
+	}
+	incoming := []map[string]json.RawMessage{{PrefixProfile + "pref-1": shared}}
+	if _, err := sh.MergeShared(ctx, incoming, false, []string{"pref-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := st.Get(ctx, PrefixProfile+"pref-1"); raw == nil {
+		t.Fatal("a fresh device lost a profile entry the group still shares because its v0.28 name was removed")
+	}
+	if _, err := sh.MergeShared(ctx, nil, false, []string{"pref-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := st.Get(ctx, PrefixProfile+"pref-1"); raw == nil {
+		t.Fatal("an owner receiving only the v0.28 name's removal deleted the profile entry")
+	}
+	if _, err := sh.MergeShared(ctx, incoming, false, []string{"pref-1", PrefixProfile + "pref-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := st.Get(ctx, PrefixProfile+"pref-1"); raw != nil {
+		t.Fatal("an explicit removal of p/pref-1 did not remove it")
 	}
 }

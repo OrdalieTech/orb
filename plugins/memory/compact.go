@@ -31,6 +31,9 @@ type Compactor struct {
 	summarizer Summarizer
 	opts       CompactorOptions
 
+	// run serializes passes: the lease admits its owner again, so it cannot.
+	run sync.Mutex
+
 	mu                sync.Mutex
 	callTimes         []time.Time
 	dayKey            string
@@ -118,6 +121,8 @@ func (c *Compactor) compact(ctx context.Context, highBytes, maxNodes int, force 
 		maxNodes = 4
 	}
 	high, low := NormalizeConfig(Config{ViewBytes: highBytes})
+	c.run.Lock()
+	defer c.run.Unlock()
 
 	// Check circuit breaker, interactive-429 pause, and rate limits BEFORE touching DB/LLM.
 	if err := c.checkGuardrails(0); err != nil {
@@ -131,7 +136,12 @@ func (c *Compactor) compact(ctx context.Context, highBytes, maxNodes int, force 
 	if !acquired {
 		return 0, nil
 	}
-	defer func() { _ = ReleaseLease(ctx, c.store, c.opts.Owner) }()
+	defer func() {
+		// Released even when ctx was cancelled mid-pass, so other processes need not wait out the TTL.
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		_ = ReleaseLease(rctx, c.store, c.opts.Owner)
+		cancel()
+	}()
 
 	view, err := loadViewFrontier(ctx, c.store, high)
 	if err != nil {
@@ -145,11 +155,15 @@ func (c *Compactor) compact(ctx context.Context, highBytes, maxNodes int, force 
 	if err != nil {
 		return created, err
 	}
-	if promoted > 0 {
-		created += promoted
-		c.persistView(ctx, view)
+	// The summaries this pass applies, in order, to rebase onto a view another process rewrote.
+	made := promoted
+	if len(promoted) > 0 {
+		created += len(promoted)
 		if c.opts.OnWrite != nil {
 			c.opts.OnWrite()
+		}
+		if !c.persistView(ctx, view, high, made) {
+			return created, nil
 		}
 	}
 
@@ -172,6 +186,21 @@ func (c *Compactor) compact(ctx context.Context, highBytes, maxNodes int, force 
 		idxs, group := findCompactGroup(view.Items)
 		if len(idxs) == 0 {
 			break
+		}
+		node := buildSummaryNode(group, "", false, c.opts.Now())
+		if prior, ok, err := existingNode(ctx, c.store, node); err != nil {
+			return created, err
+		} else if ok {
+			view.Items = replaceIndices(view.Items, idxs, nodeToViewItem(prior))
+			made = append(made, prior)
+			if !c.persistView(ctx, view, high, made) {
+				return created, nil
+			}
+			continue
+		}
+		// The lease is renewed per LLM call, which can outlast it, and checked again before writing.
+		if held, err := TryAcquireLease(ctx, c.store, c.opts.Owner, LeaseTTL); err != nil || !held {
+			return created, err
 		}
 
 		// Only pass preceding context from the SAME session (max 2 lines) so unrelated
@@ -203,30 +232,62 @@ func (c *Compactor) compact(ctx context.Context, highBytes, maxNodes int, force 
 		}
 		c.recordSuccess()
 
-		node := buildSummaryNode(group, text, fallback, c.opts.Now())
+		if held, err := TryAcquireLease(ctx, c.store, c.opts.Owner, LeaseTTL); err != nil || !held {
+			return created, err
+		}
+		node.Text, node.Fallback, node.TS = TruncateUTF8(text, NodeBytes), fallback, c.opts.Now().UTC()
 		if err := PutNode(ctx, c.store, node); err != nil {
 			return created, err
 		}
 		view.Items = replaceIndices(view.Items, idxs, nodeToViewItem(node))
-		c.persistView(ctx, view)
+		made = append(made, node)
+		created++
 		if c.opts.OnWrite != nil {
 			c.opts.OnWrite()
 		}
-		created++
+		if !c.persistView(ctx, view, high, made) {
+			break
+		}
 	}
 
 	return created, nil
 }
 
-func (c *Compactor) persistView(ctx context.Context, view *View) {
-	state := ViewState{
-		Items:       view.Items,
-		LastTurnKey: view.LastTurnKey,
-		UpdatedAt:   c.opts.Now(),
+// persistView writes the pass's frontier over the m/view it was derived from. When another
+// process rewrote m/view meanwhile (taking in new turns), the pass rebases: it reloads the view
+// and applies the summaries it made whose children that view still holds, so none is left out.
+// It reports false when the view could not be written.
+func (c *Compactor) persistView(ctx context.Context, view *View, high int, made []SummaryNode) bool {
+	for range 3 {
+		raw, err := json.Marshal(ViewState{
+			Items:       view.Items,
+			LastTurnKey: view.LastTurnKey,
+			Recent:      view.Recent,
+			UpdatedAt:   c.opts.Now(),
+		})
+		if err != nil {
+			return false
+		}
+		wrote, err := swapView(ctx, c.store, view.base, raw)
+		if err != nil {
+			return false
+		}
+		if wrote {
+			view.base = raw
+			return true
+		}
+		fresh, err := loadViewFrontier(ctx, c.store, high)
+		if err != nil {
+			return false
+		}
+		for _, n := range made {
+			if idxs, ok := findChildrenIndices(fresh.Items, n.Children); ok {
+				fresh.Items = replaceIndices(fresh.Items, idxs, nodeToViewItem(n))
+			}
+		}
+		*view = *fresh
 	}
-	if raw, err := json.Marshal(state); err == nil {
-		_ = c.store.Put(ctx, KeyView, raw)
-	}
+	return false
 }
 
 func (c *Compactor) checkGuardrails(estInputTok int) error {
@@ -495,7 +556,7 @@ func buildSummaryNode(group []ViewItem, text string, fallback bool, now time.Tim
 		children[i] = it.Ref
 	}
 	return SummaryNode{
-		ID:       NewNodeKey(level, group[0].FirstTS),
+		ID:       nodeKeyFor(level, group[0].FirstTS, children),
 		Level:    level,
 		Session:  session,
 		Children: children,

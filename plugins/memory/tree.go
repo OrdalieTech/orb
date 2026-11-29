@@ -15,12 +15,16 @@ import (
 
 // View is the rendered, budget-capped memory view built from persisted state + recent turns/summaries.
 type View struct {
-	Items        []ViewItem
-	LastTurnKey  string
+	Items       []ViewItem
+	LastTurnKey string
+	// Recent lists the turns after LateTurnFloor(LastTurnKey) the view has taken in.
+	Recent       []string
 	HighBytes    int
 	LowBytes     int
 	Bytes        int
 	OmittedCount int
+
+	base []byte // the m/view bytes this view was derived from or last wrote
 }
 
 // Render formats the view into a prompt-cache-stable, tag-escaped string.
@@ -86,13 +90,28 @@ const maxFrontierItems = 256
 // applies existing covering summary nodes and zero-LLM free nodes, and persists the
 // logical frontier (capped at maxFrontierItems) WITHOUT truncating uncompacted turns
 // prematurely for display.
+// maxLegacyWindowTurns bounds the one read that upgrades an older Orb's view: the turns of its
+// late-arrival window (30 minutes), far more than a person or a few sessions write in that time.
+const maxLegacyWindowTurns = 4096
+
 func loadViewFrontier(ctx context.Context, store Store, highBytes int) (*View, error) {
+	// A process that rewrote m/view meanwhile wins; this one derives its frontier again from
+	// that view, reusing the summaries it already stored, so none is left out of the view.
+	for attempt := 1; ; attempt++ {
+		v, conflict, err := loadViewFrontierOnce(ctx, store, highBytes)
+		if err != nil || !conflict || attempt == 3 {
+			return v, err
+		}
+	}
+}
+
+func loadViewFrontierOnce(ctx context.Context, store Store, highBytes int) (_ *View, conflict bool, _ error) {
 	high, low := NormalizeConfig(Config{ViewBytes: highBytes})
 
 	var persisted ViewState
 	var persistedRaw []byte
 	if raw, err := store.Get(ctx, KeyView); err != nil {
-		return nil, err
+		return nil, false, err
 	} else if raw != nil {
 		persistedRaw = raw
 		_ = json.Unmarshal(raw, &persisted)
@@ -104,31 +123,64 @@ func loadViewFrontier(ctx context.Context, store Store, highBytes int) (*View, e
 	for _, it := range items {
 		seenRefs[it.Ref] = true
 	}
+	handled := make(map[string]bool, len(persisted.Recent))
+	for _, id := range persisted.Recent {
+		handled[id] = true
+	}
+	// A view an older Orb wrote lists no recent turns: those up to its lastTurnKey count as taken in.
+	legacy := persisted.Recent == nil
 
-	// Bounded read: only turns newer than lastTurnKey (or last 64 on cold start).
+	// Bounded read: up to 64 turns not yet taken in, from a little before lastTurnKey so late
+	// arrivals join too (or the last 64 on cold start). Turns dated ahead of the clock wait.
+	now := time.Now().UTC()
 	var newTurns []Turn
 	var err error
 	if lastTurnKey != "" {
-		newTurns, err = TurnsSince(ctx, store, lastTurnKey, 64)
+		limit := len(handled) + 64
+		if legacy {
+			// Every turn of the window up to lastTurnKey must be marked taken in once, or a later
+			// load counts the ones past the first 64 as new and takes summarized turns back.
+			limit = maxLegacyWindowTurns
+		}
+		newTurns, err = TurnsSince(ctx, store, LateTurnFloor(lastTurnKey, now), limit)
 	} else {
 		newTurns, err = RecentTurns(ctx, store, 64)
 	}
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
+	added := 0
 	for _, t := range newTurns {
-		if !seenRefs[t.ID] {
-			items = append(items, turnToViewItem(t))
-			seenRefs[t.ID] = true
+		if !TurnDue(t.ID, now) {
+			continue
 		}
+		if seenRefs[t.ID] || handled[t.ID] || legacy && t.ID <= lastTurnKey {
+			handled[t.ID] = true
+			continue
+		}
+		if added == 64 {
+			break
+		}
+		items = append(items, turnToViewItem(t))
+		seenRefs[t.ID], handled[t.ID] = true, true
+		added++
 		if t.ID > lastTurnKey {
 			lastTurnKey = t.ID
 		}
 	}
+	floor := LateTurnFloor(lastTurnKey, now)
+	recent := make([]string, 0, len(handled))
+	for id := range handled {
+		if id > floor {
+			recent = append(recent, id)
+		}
+	}
+	slices.Sort(recent)
 
 	v := &View{
 		Items:       items,
 		LastTurnKey: lastTurnKey,
+		Recent:      recent,
 		HighBytes:   high,
 		LowBytes:    low,
 	}
@@ -138,7 +190,7 @@ func loadViewFrontier(ctx context.Context, store Store, highBytes int) (*View, e
 	if v.Bytes > high {
 		nodeRecs, err := store.Scan(ctx, ScanOptions{Prefix: PrefixNode, Limit: 256, Reverse: true})
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		nodes := make([]SummaryNode, 0, len(nodeRecs))
 		for _, r := range nodeRecs {
@@ -181,9 +233,9 @@ func loadViewFrontier(ctx context.Context, store Store, highBytes int) (*View, e
 		if v.Bytes > low {
 			promoted, err := promoteFreeNodes(ctx, store, &v.Items, low)
 			if err != nil {
-				return nil, err
+				return nil, false, err
 			}
-			if promoted > 0 {
+			if len(promoted) > 0 {
 				v.Bytes = len(v.Render())
 			}
 		}
@@ -199,19 +251,48 @@ func loadViewFrontier(ctx context.Context, store Store, highBytes int) (*View, e
 	nextState := ViewState{
 		Items:       v.Items,
 		LastTurnKey: v.LastTurnKey,
+		Recent:      v.Recent,
 		UpdatedAt:   time.Now().UTC(),
 	}
+	v.base = persistedRaw
 	if !viewStateEqual(persisted, nextState) || persistedRaw == nil {
 		if len(v.Items) > 0 || v.LastTurnKey != "" {
 			if raw, err := json.Marshal(nextState); err == nil {
 				if !bytes.Equal(persistedRaw, raw) {
-					_ = store.Put(ctx, KeyView, raw)
+					wrote, err := swapView(ctx, store, persistedRaw, raw)
+					if err != nil {
+						return nil, false, err
+					}
+					if !wrote {
+						return v, true, nil
+					}
+					v.base = raw
 				}
 			}
 		}
 	}
 
-	return v, nil
+	return v, false, nil
+}
+
+// swapView writes next over m/view only while it still holds base: a frontier derived from a
+// view another process has since rewritten would drop that process's summaries from it.
+func swapView(ctx context.Context, store Store, base, next []byte) (bool, error) {
+	if us, ok := store.(UpdateStore); ok {
+		wrote := false
+		err := us.Update(ctx, KeyView, func(cur []byte) ([]byte, error) {
+			if wrote = bytes.Equal(cur, base); wrote {
+				return next, nil
+			}
+			return cur, nil
+		})
+		return wrote && err == nil, err
+	}
+	cur, err := store.Get(ctx, KeyView)
+	if err != nil || !bytes.Equal(cur, base) {
+		return false, err
+	}
+	return true, store.Put(ctx, KeyView, next)
 }
 
 // BuildView constructs the O(log N) bounded memory view with hysteresis and an unbreakable
@@ -227,8 +308,16 @@ func BuildView(ctx context.Context, store Store, highBytes int) (*View, error) {
 	display := slices.Clone(v.Items)
 	lineLens := make([]int, len(display))
 	totalBytes := 0
-	for i, it := range display {
-		n := len(renderViewLine(it))
+	// No item takes more than a quarter of the budget, so one long turn cannot push every earlier
+	// item out. It is cut as it renders: whitespace runs collapse and framing tags expand.
+	maxLine := v.HighBytes / BranchFactor
+	for i := range display {
+		it := &display[i]
+		if len(renderViewLine(*it)) > maxLine {
+			it.Text = strings.Join(strings.Fields(EscapeTags(it.Text)), " ")
+			it.Text = TruncateUTF8(it.Text, max(16, maxLine-len(it.Ref)-len(": ")))
+		}
+		n := len(renderViewLine(*it))
 		lineLens[i] = n
 		if i > 0 {
 			totalBytes++ // '\n'
@@ -253,17 +342,18 @@ func BuildView(ctx context.Context, store Store, highBytes int) (*View, error) {
 	v.Items = display[start:]
 	v.OmittedCount = omitted
 	v.Bytes = len(v.Render())
-	if v.Bytes > v.HighBytes && len(v.Items) == 1 {
-		overhead := v.Bytes - len(v.Items[0].Text)
-		avail := max(16, v.HighBytes-overhead-16)
-		v.Items[0].Text = TruncateUTF8(v.Items[0].Text, avail)
+	if v.Bytes > v.HighBytes {
+		// Only a synced ref longer than the budget gets here.
+		v.OmittedCount += len(v.Items)
+		v.Items = nil
 		v.Bytes = len(v.Render())
 	}
 	return v, nil
 }
 
 func viewStateEqual(a, b ViewState) bool {
-	if a.LastTurnKey != b.LastTurnKey || len(a.Items) != len(b.Items) {
+	if a.LastTurnKey != b.LastTurnKey || len(a.Items) != len(b.Items) ||
+		(a.Recent == nil) != (b.Recent == nil) || !slices.Equal(a.Recent, b.Recent) {
 		return false
 	}
 	for i := range a.Items {
@@ -319,8 +409,8 @@ func replaceIndices(items []ViewItem, idxs []int, replacement ViewItem) []ViewIt
 
 // promoteFreeNodes merges b=4 groups whose verbatim combined text fits in <= NodeBytes
 // into free SummaryNodes (0 LLM calls). Stops once rendered size <= targetBytes (if targetBytes > 0).
-func promoteFreeNodes(ctx context.Context, store Store, items *[]ViewItem, targetBytes int) (int, error) {
-	promoted := 0
+func promoteFreeNodes(ctx context.Context, store Store, items *[]ViewItem, targetBytes int) ([]SummaryNode, error) {
+	var promoted []SummaryNode
 	for {
 		if targetBytes > 0 {
 			v := View{Items: *items}
@@ -333,11 +423,15 @@ func promoteFreeNodes(ctx context.Context, store Store, items *[]ViewItem, targe
 			break
 		}
 		node := buildFreeNode(group)
-		if err := PutNode(ctx, store, node); err != nil {
+		if prior, ok, err := existingNode(ctx, store, node); err != nil {
+			return promoted, err
+		} else if ok {
+			node = prior
+		} else if err := PutNode(ctx, store, node); err != nil {
 			return promoted, err
 		}
 		*items = replaceIndices(*items, idxs, nodeToViewItem(node))
-		promoted++
+		promoted = append(promoted, node)
 	}
 	return promoted, nil
 }
@@ -396,6 +490,20 @@ func findFreeGroup(items []ViewItem) ([]int, []ViewItem) {
 	return nil, nil
 }
 
+// existingNode returns the stored summary already covering exactly node's children under its key.
+func existingNode(ctx context.Context, store Store, node SummaryNode) (SummaryNode, bool, error) {
+	raw, err := store.Get(ctx, node.ID)
+	if err != nil || raw == nil {
+		return SummaryNode{}, false, err
+	}
+	var prior SummaryNode
+	if json.Unmarshal(raw, &prior) != nil || prior.ID != node.ID || prior.Level != node.Level ||
+		!slices.Equal(prior.Children, node.Children) || strings.TrimSpace(prior.Text) == "" {
+		return SummaryNode{}, false, nil
+	}
+	return prior, true, nil
+}
+
 func pickItems(items []ViewItem, idxs []int) []ViewItem {
 	out := make([]ViewItem, len(idxs))
 	for i, idx := range idxs {
@@ -427,7 +535,7 @@ func buildFreeNode(group []ViewItem) SummaryNode {
 	firstTS := group[0].FirstTS
 	lastTS := group[len(group)-1].LastTS
 	return SummaryNode{
-		ID:       NewNodeKey(level, firstTS),
+		ID:       nodeKeyFor(level, firstTS, children),
 		Level:    level,
 		Session:  session,
 		Children: children,
@@ -586,7 +694,7 @@ func Search(ctx context.Context, store Store, query string, limit int) ([]Search
 				hits = append(hits, SearchHit{
 					Key:     r.Key,
 					Kind:    "profile",
-					Snippet: TruncateUTF8(EscapeTags(p.Content), 240),
+					Snippet: snippet(p.Content),
 					TS:      p.TS,
 					Score:   score + 1.5, // slight boost for curated profile facts
 				})
@@ -605,7 +713,7 @@ func Search(ctx context.Context, store Store, query string, limit int) ([]Search
 					Key:     r.Key,
 					Kind:    "summary",
 					Session: n.Session,
-					Snippet: TruncateUTF8(EscapeTags(n.Text), 240),
+					Snippet: snippet(n.Text),
 					TS:      n.LastTS,
 					Score:   score + 0.5,
 				})
@@ -627,7 +735,7 @@ func Search(ctx context.Context, store Store, query string, limit int) ([]Search
 					Kind:    "turn",
 					Session: t.Session,
 					Peer:    t.Peer,
-					Snippet: TruncateUTF8(EscapeTags(text), 240),
+					Snippet: snippet(text),
 					TS:      t.TS,
 					Score:   score,
 				})
@@ -645,6 +753,11 @@ func Search(ctx context.Context, store Store, query string, limit int) ([]Search
 		hits = hits[:limit]
 	}
 	return hits, nil
+}
+
+// snippet is one line of a search hit: whitespace runs collapse, so a hit never spans lines.
+func snippet(text string) string {
+	return TruncateUTF8(strings.Join(strings.Fields(EscapeTags(text)), " "), 240)
 }
 
 func tokenize(s string) []string {

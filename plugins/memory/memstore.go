@@ -55,6 +55,25 @@ func (m *MemoryStore) Batch(_ context.Context, ops []BatchOp) error {
 	return nil
 }
 
+func (m *MemoryStore) Update(_ context.Context, key string, change func([]byte) ([]byte, error)) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cur, ok := m.data[key]
+	if !ok {
+		cur = nil
+	}
+	next, err := change(slices.Clone(cur))
+	if err != nil {
+		return err
+	}
+	if next == nil {
+		delete(m.data, key)
+	} else {
+		m.data[key] = slices.Clone(next)
+	}
+	return nil
+}
+
 func (m *MemoryStore) Scan(_ context.Context, opts ScanOptions) ([]Record, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()

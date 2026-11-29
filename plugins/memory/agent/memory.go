@@ -77,10 +77,12 @@ type Runtime struct {
 
 	storeMu sync.Mutex
 
+	// stateMu nests inside storeMu wherever both are held.
 	stateMu         sync.RWMutex
 	frozenPrompt    string
 	view            *memorysdk.View
 	seenLastTurnKey string
+	seenTurns       map[string]bool // turns after LateTurnFloor(seenLastTurnKey) in the view, recorded or reported
 	seenProfile     map[string]string
 
 	compMu     sync.Mutex
@@ -101,6 +103,7 @@ func New(store memorysdk.Store, opts ...Option) (*Runtime, error) {
 	r := &Runtime{
 		store:       store,
 		viewBytes:   memorysdk.DefaultViewBytes,
+		seenTurns:   make(map[string]bool),
 		seenProfile: make(map[string]string),
 	}
 	for _, opt := range opts {
@@ -196,8 +199,8 @@ func (r *Runtime) runBackgroundCompact(ctx context.Context) {
 	if c == nil {
 		return
 	}
-	r.storeMu.Lock()
-	defer r.storeMu.Unlock()
+	// Not under storeMu: the lease keeps compactors apart, and a session's prompts, tools and
+	// turn records must not wait out the compactor's model calls.
 	_, _ = c.CompactOnce(ctx, r.viewBytes, 4)
 }
 
@@ -209,21 +212,18 @@ func (r *Runtime) CompactNow(ctx context.Context) (int, error) {
 	if c == nil {
 		return 0, nil
 	}
-	r.storeMu.Lock()
-	defer r.storeMu.Unlock()
 	return c.CompactForce(ctx, r.viewBytes, 4)
 }
 
 // Load builds the current memory view and profile, freezing the system prompt block.
 func (r *Runtime) Load(ctx context.Context) error {
 	r.storeMu.Lock()
+	defer r.storeMu.Unlock()
 	view, err := memorysdk.BuildView(ctx, r.store, r.viewBytes)
 	if err != nil {
-		r.storeMu.Unlock()
 		return err
 	}
 	profile, err := memorysdk.GetProfile(ctx, r.store)
-	r.storeMu.Unlock()
 	if err != nil {
 		return err
 	}
@@ -232,12 +232,17 @@ func (r *Runtime) Load(ctx context.Context) error {
 	for _, p := range profile {
 		seenProf[p.ID] = p.Content
 	}
+	seenTurns := make(map[string]bool, len(view.Recent))
+	for _, id := range view.Recent {
+		seenTurns[id] = true
+	}
 	frozen := formatFrozenPrompt(profile, view)
 
 	r.stateMu.Lock()
 	r.view = view
 	r.frozenPrompt = frozen
 	r.seenLastTurnKey = view.LastTurnKey
+	r.seenTurns = seenTurns
 	r.seenProfile = seenProf
 	r.stateMu.Unlock()
 	return nil
@@ -286,25 +291,55 @@ func (r *Runtime) SystemPrompt(base string) string {
 // Changes returns a bounded cross-session delta of turns and profile edits written
 // since the last Load/RecordTurn/Changes call, without re-echoing own writes.
 func (r *Runtime) Changes(ctx context.Context) (string, error) {
+	// storeMu is held throughout so a write this session makes is marked seen before it is read.
+	r.storeMu.Lock()
+	defer r.storeMu.Unlock()
 	r.stateMu.RLock()
 	lastKey := r.seenLastTurnKey
+	limit := len(r.seenTurns) + memorysdk.MaxChangesEntries
 	prevProf := make(map[string]string, len(r.seenProfile))
 	for k, v := range r.seenProfile {
 		prevProf[k] = v
 	}
 	r.stateMu.RUnlock()
 
-	r.storeMu.Lock()
-	turns, err := memorysdk.TurnsSince(ctx, r.store, lastKey, memorysdk.MaxChangesEntries)
+	// Turns are read from a little before the newest one seen: another session's turn can end
+	// before this session's own last one, and a synced turn can arrive after newer local ones.
+	now := time.Now().UTC()
+	all, err := memorysdk.TurnsSince(ctx, r.store, memorysdk.LateTurnFloor(lastKey, now), limit)
 	if err != nil {
-		r.storeMu.Unlock()
 		return "", err
 	}
 	profile, err := memorysdk.GetProfile(ctx, r.store)
-	r.storeMu.Unlock()
 	if err != nil {
 		return "", err
 	}
+	r.stateMu.Lock()
+	newLastKey := lastKey
+	var turns []memorysdk.Turn
+	for _, t := range all {
+		if !memorysdk.TurnDue(t.ID, now) {
+			continue
+		}
+		if !r.seenTurns[t.ID] {
+			if len(turns) == memorysdk.MaxChangesEntries {
+				break
+			}
+			turns = append(turns, t)
+			r.seenTurns[t.ID] = true
+		}
+		if t.ID > newLastKey {
+			newLastKey = t.ID
+		}
+	}
+	r.seenLastTurnKey = newLastKey
+	floor := memorysdk.LateTurnFloor(newLastKey, now)
+	for id := range r.seenTurns {
+		if id <= floor {
+			delete(r.seenTurns, id)
+		}
+	}
+	r.stateMu.Unlock()
 
 	curProf := make(map[string]string, len(profile))
 	for _, p := range profile {
@@ -316,23 +351,19 @@ func (r *Runtime) Changes(ctx context.Context) (string, error) {
 	for _, p := range profile {
 		old, existed := prevProf[p.ID]
 		if !existed {
-			lines = append(lines, fmt.Sprintf("[profile+] [%s] %s", p.ID, memorysdk.EscapeTags(p.Content)))
+			lines = append(lines, fmt.Sprintf("[profile+] [%s] %s", memorysdk.EscapeTags(p.ID), memorysdk.EscapeTags(p.Content)))
 		} else if old != p.Content {
-			lines = append(lines, fmt.Sprintf("[profile~] [%s] %s", p.ID, memorysdk.EscapeTags(p.Content)))
+			lines = append(lines, fmt.Sprintf("[profile~] [%s] %s", memorysdk.EscapeTags(p.ID), memorysdk.EscapeTags(p.Content)))
 		}
 	}
 	for id := range prevProf {
 		if _, ok := curProf[id]; !ok {
-			lines = append(lines, fmt.Sprintf("[profile-] [%s]", id))
+			lines = append(lines, fmt.Sprintf("[profile-] [%s]", memorysdk.EscapeTags(id)))
 		}
 	}
 
 	// New turns.
-	newLastKey := lastKey
 	for _, t := range turns {
-		if t.ID > newLastKey {
-			newLastKey = t.ID
-		}
 		var parts []string
 		if t.User != "" {
 			parts = append(parts, "U: "+t.User)
@@ -348,9 +379,6 @@ func (r *Runtime) Changes(ctx context.Context) (string, error) {
 	}
 
 	r.stateMu.Lock()
-	if newLastKey > r.seenLastTurnKey {
-		r.seenLastTurnKey = newLastKey
-	}
 	r.seenProfile = curProf
 	r.stateMu.Unlock()
 
@@ -395,18 +423,19 @@ func (r *Runtime) RecordTurn(ctx context.Context, messages []ai.Message) error {
 		return nil
 	}
 
+	// The turn is marked seen, not the turns before it: another session's turn that ended while
+	// this one ran still reaches the next Changes.
 	r.storeMu.Lock()
 	saved, err := memorysdk.AppendTurn(ctx, r.store, turn)
+	if err == nil {
+		r.stateMu.Lock()
+		r.seenTurns[saved.ID] = true
+		r.stateMu.Unlock()
+	}
 	r.storeMu.Unlock()
 	if err != nil {
 		return err
 	}
-
-	r.stateMu.Lock()
-	if saved.ID > r.seenLastTurnKey {
-		r.seenLastTurnKey = saved.ID
-	}
-	r.stateMu.Unlock()
 
 	if r.onWrite != nil {
 		r.onWrite()
@@ -604,10 +633,11 @@ func (t *memoryTool) execProfile(ctx context.Context, args memoryToolArgs) (engi
 	t.rt.storeMu.Lock()
 	var msg string
 	var err error
+	var entry memorysdk.ProfileEntry // the entry this call wrote
+	removedID := ""
 
 	switch op {
 	case "add":
-		var entry memorysdk.ProfileEntry
 		entry, err = memorysdk.ProfileAdd(ctx, t.rt.store, args.Content)
 		if err == nil {
 			msg = fmt.Sprintf("Added profile entry [%s].", entry.ID)
@@ -615,7 +645,6 @@ func (t *memoryTool) execProfile(ctx context.Context, args memoryToolArgs) (engi
 	case "set":
 		target := strings.TrimSpace(args.OldText)
 		if target == "" {
-			var entry memorysdk.ProfileEntry
 			entry, err = memorysdk.ProfileAdd(ctx, t.rt.store, args.Content)
 			if err == nil {
 				msg = fmt.Sprintf("Added profile entry [%s].", entry.ID)
@@ -624,7 +653,6 @@ func (t *memoryTool) execProfile(ctx context.Context, args memoryToolArgs) (engi
 			var id string
 			id, err = resolveProfileTarget(ctx, t.rt.store, target)
 			if err == nil {
-				var entry memorysdk.ProfileEntry
 				entry, err = memorysdk.ProfileSet(ctx, t.rt.store, id, args.Content)
 				if err == nil {
 					msg = fmt.Sprintf("Updated profile entry [%s].", entry.ID)
@@ -646,6 +674,7 @@ func (t *memoryTool) execProfile(ctx context.Context, args memoryToolArgs) (engi
 				removed, err = memorysdk.ProfileRemove(ctx, t.rt.store, id)
 				if err == nil {
 					if removed {
+						removedID = id
 						msg = fmt.Sprintf("Removed profile entry [%s].", id)
 					} else {
 						msg = fmt.Sprintf("Profile entry [%s] not found.", id)
@@ -657,22 +686,20 @@ func (t *memoryTool) execProfile(ctx context.Context, args memoryToolArgs) (engi
 		err = fmt.Errorf("memory profile: unsupported op %q (expected add, set, or remove)", args.Op)
 	}
 
-	var updatedProfile []memorysdk.ProfileEntry
-	if err == nil {
-		updatedProfile, err = memorysdk.GetProfile(ctx, t.rt.store)
+	// Only this call's own edit is marked seen: another session's edit made since the last
+	// Changes still reaches this session.
+	t.rt.stateMu.Lock()
+	if err == nil && entry.ID != "" {
+		t.rt.seenProfile[entry.ID] = entry.Content
 	}
+	if err == nil && removedID != "" {
+		delete(t.rt.seenProfile, removedID)
+	}
+	t.rt.stateMu.Unlock()
 	t.rt.storeMu.Unlock()
 	if err != nil {
 		return engine.AgentToolResult{}, err
 	}
-
-	seen := make(map[string]string, len(updatedProfile))
-	for _, p := range updatedProfile {
-		seen[p.ID] = p.Content
-	}
-	t.rt.stateMu.Lock()
-	t.rt.seenProfile = seen
-	t.rt.stateMu.Unlock()
 
 	if t.rt.onWrite != nil {
 		t.rt.onWrite()

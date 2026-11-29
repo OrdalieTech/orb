@@ -20,9 +20,46 @@ type Memory struct {
 func (db *DB) Memory(namespace string) *Memory { return &Memory{db, namespace} }
 
 var (
-	_ memory.Store      = (*Memory)(nil)
-	_ memory.BatchStore = (*Memory)(nil)
+	_ memory.Store       = (*Memory)(nil)
+	_ memory.BatchStore  = (*Memory)(nil)
+	_ memory.UpdateStore = (*Memory)(nil)
 )
+
+// Update reads and rewrites key in one write transaction, so it is atomic across processes.
+func (m *Memory) Update(ctx context.Context, key string, change func([]byte) ([]byte, error)) error {
+	tx, err := m.db.begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var cur []byte
+	err = tx.QueryRowContext(ctx, "SELECT payload FROM memory_records WHERE namespace=? AND key=?", m.namespace, key).Scan(&cur)
+	missing := errors.Is(err, sql.ErrNoRows)
+	if err != nil && !missing {
+		return err
+	}
+	if missing {
+		cur = nil
+	} else if cur == nil {
+		cur = []byte{}
+	}
+	next, err := change(bytes.Clone(cur))
+	if err != nil {
+		return err
+	}
+	switch {
+	case next == nil && missing, next != nil && !missing && bytes.Equal(cur, next):
+		return nil
+	case next == nil:
+		_, err = tx.ExecContext(ctx, "DELETE FROM memory_records WHERE namespace=? AND key=?", m.namespace, key)
+	default:
+		_, err = tx.ExecContext(ctx, "INSERT OR REPLACE INTO memory_records(namespace, key, payload) VALUES(?,?,?)", m.namespace, key, next)
+	}
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}
 
 func (m *Memory) Get(ctx context.Context, key string) ([]byte, error) {
 	var payload []byte

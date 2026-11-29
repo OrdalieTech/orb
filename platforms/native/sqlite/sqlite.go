@@ -403,7 +403,9 @@ func migrateLegacyMemoryToV7(ctx context.Context, tx *writeTx) error {
 			if ms < 0 {
 				ms = 0
 			}
-			sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d\x00%s\x00%s", er.namespace, er.id, er.kind, er.text)))
+			// Named by the entry's v0.29 sync fingerprint, as converting its ef/<fp> form names
+			// it: devices that held the entry under different local IDs migrate it to one turn.
+			sum := sha256.Sum256(fmt.Appendf(nil, "%d\x00%s\x00%s\x00%s\x00%s", ts.UTC().UnixNano(), er.kind, er.peer, er.session, er.text))
 			hash8 := hex.EncodeToString(sum[:4])
 			key := fmt.Sprintf("%s%013d-%s-%s", memory.PrefixTurn, ms, hash8, sanitizeLegacyPeer(er.peer))
 			turn := memory.Turn{
