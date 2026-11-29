@@ -203,7 +203,7 @@ test("createMockPeer handles mcp, mcp.add, mcp.toggle, mcp.logout, and mcp.remov
   assert.equal(replyFor("mcp-add").result.ok, true);
 
   // Toggle notion off
-  peer.app(JSON.stringify({ do: "mcp.toggle", id: "mcp-toggle", name: "notion", enabled: false }));
+  peer.app(JSON.stringify({ do: "mcp.toggle", id: "mcp-toggle", name: "notion", on: false }));
   assert.equal(replyFor("mcp-toggle").result.enabled, false);
 
   // Sign out notion
@@ -229,3 +229,47 @@ test("createMockPeer handles mcp, mcp.add, mcp.toggle, mcp.logout, and mcp.remov
   assert.equal(sentry.synced, true);
 });
 
+
+test("createMockPeer answers as the view does: per-tab answer, invitation in state, mcp.toggle `on`, sign-in, nav, start", () => {
+  globalThis.window ??= {};
+  const frames = [];
+  const peer = createMockPeer({ emit: raw => frames.push(JSON.parse(raw)), demo: "running" });
+  const state = () => frames.filter(f => f.t === "state").at(-1);
+  const reply = id => frames.find(f => f.t === "reply" && f.id === id);
+  peer.app(JSON.stringify({ do: "hello" }));
+
+  // The answer clears the ask of the tab it names, not the first tab's.
+  assert.deepEqual(state().tabs.find(t => t.id === "tab-ask").ask.choices, ["Approve dry-run", "Skip"]);
+  peer.app(JSON.stringify({ do: "answer", tab: "tab-ask", value: "Skip" }));
+  assert.equal(state().tabs.find(t => t.id === "tab-ask").ask, null);
+
+  // invite keeps {code, expires} in the state, before its reply.
+  peer.app(JSON.stringify({ do: "invite", id: "inv" }));
+  const at = frames.findIndex(f => f.t === "reply" && f.id === "inv");
+  const inv = frames.slice(0, at).filter(f => f.t === "state").at(-1).invitation;
+  assert.match(inv.code, /^orb-mitosis:v1:/);
+  assert.ok(inv.expires > Date.now() / 1000);
+
+  // mcp.toggle takes the wanted state in `on` and refuses without it, as the view does.
+  peer.app(JSON.stringify({ do: "mcp.toggle", id: "t1", name: "notion", enabled: false }));
+  assert.match(reply("t1").error, /enabled state/);
+  peer.app(JSON.stringify({ do: "mcp.toggle", id: "t2", name: "notion", on: false }));
+  assert.equal(reply("t2").result.enabled, false);
+
+  // An MCP sign-in runs through the state's login and leaves the server signed in.
+  peer.app(JSON.stringify({ do: "login", machine: "m", provider: "mcp:linear", auth: "oauth" }));
+  assert.equal(state().login.state, "starting");
+  peer.app(JSON.stringify({ do: "login.answer", text: "code-123" }));
+  assert.equal(state().login.state, "done");
+  peer.app(JSON.stringify({ do: "mcp", id: "l" }));
+  assert.equal(reply("l").result.find(s => s.name === "linear").signed_in, true);
+  peer.app(JSON.stringify({ do: "login.cancel" }));
+  assert.equal(state().login, undefined);
+
+  // Commands that open a screen answer {nav}; start opens a tab with the first message.
+  peer.app(JSON.stringify({ do: "send", id: "n", text: "/mcp" }));
+  assert.equal(reply("n").result.nav, "mcp");
+  peer.app(JSON.stringify({ do: "start", id: "s", machine: "orb:ed25519:ORDLAB0300000000000000000000000000000000004", text: "hello there" }));
+  const id = reply("s").result.tab;
+  assert.equal(state().tabs.find(t => t.id === id).where, "ordalie-lab-3");
+});

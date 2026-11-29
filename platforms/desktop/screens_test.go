@@ -1,0 +1,468 @@
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+)
+
+// testOrb is an Orb no `orb app` runs behind: what it asks fails at once, and its state is the
+// test's. What the window would run on the main thread waits in o.later's queue for drain.
+func testOrb(s State, h Home, rows map[string][]Row) *Orb {
+	if rows == nil {
+		rows = map[string][]Row{}
+	}
+	o := &Orb{state: s, home: h, rows: rows, replies: map[string]chan reply{}, ready: make(chan struct{}), began: time.Now().Add(-time.Minute)}
+	close(o.ready)
+	q := make(chan func(), 4096)
+	o.later = func(fn func()) { q <- fn }
+	queues.Store(o, q)
+	return o
+}
+
+var queues sync.Map // each test Orb's queue of what the main thread runs
+
+// drain runs what waits for the main thread, as the window would between frames.
+func drain(o *Orb) (ran bool) {
+	q, _ := queues.Load(o)
+	for {
+		select {
+		case fn := <-q.(chan func()):
+			fn()
+			ran = true
+		default:
+			return ran
+		}
+	}
+}
+
+// fakeView answers what o asks as `orb app` would, with answer (on its own goroutine).
+func fakeView(t *testing.T, o *Orb, answer func(in map[string]any) (any, error)) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.in = w
+	t.Cleanup(func() { _ = w.Close() })
+	go func() {
+		defer r.Close()
+		lines := bufio.NewScanner(r)
+		for lines.Scan() {
+			var in map[string]any
+			if json.Unmarshal(lines.Bytes(), &in) != nil {
+				continue
+			}
+			id, _ := in["id"].(string)
+			if id == "" {
+				continue
+			}
+			result, err := answer(in)
+			m := map[string]any{"t": "reply", "id": id, "result": result}
+			if err != nil {
+				m["error"] = err.Error()
+			}
+			b, _ := json.Marshal(m)
+			o.heard(b)
+		}
+	}()
+}
+
+// until draws the app, running what its asks bring back, until ok holds.
+func until(t *testing.T, tt *ui.Tester, o *Orb, what string, ok func() bool) {
+	t.Helper()
+	for end := time.Now().Add(10 * time.Second); !ok(); {
+		if time.Now().After(end) {
+			t.Fatalf("never %s", what)
+		}
+		if !drain(o) {
+			time.Sleep(5 * time.Millisecond)
+		}
+		tt.Frame()
+	}
+}
+
+// testApp is the app as main makes it, over o, its layout a lone tile and its files in a temporary folder.
+func testApp(t *testing.T, o *Orb) *app {
+	t.Helper()
+	mygo.App.SetPath(mygo.PathUserData, t.TempDir())
+	providerPages, vendorPages, pluginPages, mcpPages = map[string]*providerPage{}, map[string]*vendorPage{}, map[string]*pluginPage{}, map[string]*mcpPage{}
+	pairing.code, pairing.from, pairing.read, pairing.inviter, pairing.expires = "", "", "", "", 0
+	pairing.editing, pairing.err, pairing.paired, pairing.inviting, pairing.invited = false, "", time.Time{}, false, false
+	pairing.updating, pairing.spreadLoaded, pairing.spreadLoading, pairing.spread = nil, false, false, SpreadInfo{}
+	pairing.sshTarget, pairing.sshBusy, pairing.sshStatus, pairing.sshErr = "", false, "", ""
+	a := &app{
+		drafts: map[string]string{}, found: map[string][]Completion{}, foundFor: map[string]string{}, lists: map[string]*ui.ListState{}, shells: map[string]*shell{},
+		answer: map[string]string{}, expanded: map[string]bool{}, details: map[string]map[string]string{},
+		pics: map[string]*ui.Bitmap{}, loading: map[string]bool{}, asked: map[string]time.Time{},
+		defaults: map[string]*Tab{},
+	}
+	a.root = &tile{}
+	a.active = a.root
+	a.o = o
+	return a
+}
+
+// frames draws the app a few times over a second of the tester's clock, what its asks brought
+// back (refusals, here) run in between.
+func frames(tt *ui.Tester, o *Orb) {
+	tt.Frame()
+	for range 2 {
+		drain(o)
+		tt.Advance(500 * time.Millisecond)
+	}
+}
+
+const self = "orb:SELFSELFSELFSELF"
+
+var long = strings.Repeat("a-very-long-name-", 12)
+
+func machines(n int) []Machine {
+	ms := []Machine{{ID: self, Name: "lab", Self: true, Connected: true, Launch: true, Version: "0.30.0", Folders: []Folder{{CWD: "/home/me/orb", Threads: 3}}}}
+	for i := range n {
+		ms = append(ms, Machine{ID: fmt.Sprintf("orb:PEER%03d", i), Name: fmt.Sprintf("peer %d", i), Connected: i%2 == 0, Launch: i%3 == 0, Version: "0.29.0", Hue: i + 1,
+			Running: []Running{{Instance: fmt.Sprintf("in%d", i), Busy: i%2 == 0, Open: true}}})
+	}
+	return ms
+}
+
+func TestScreensRenderAdversarialState(t *testing.T) {
+	now := time.Now()
+	manyTabs := func(n int) []Tab {
+		var tabs []Tab
+		for i := range n {
+			tabs = append(tabs, Tab{ID: fmt.Sprintf("t%d", i), Title: fmt.Sprintf("tab %d %s", i, map[bool]string{true: long}[i%7 == 0]), Peer: self, Where: device,
+				CWD: "/home/me/" + strings.Repeat("deep/", 40), Loaded: i%2 == 0, Busy: i%3 == 0, Streaming: i%5 == 0, Asleep: i%4 == 0, Unread: i * 37})
+		}
+		return tabs
+	}
+	transcript := []Row{
+		{Key: "1", Kind: "you", Text: "hello @file.go #tag /skill:x"},
+		{Key: "2", Kind: "run", Live: true, What: "2 reads", Actions: []Action{{Key: "a", Verb: "read", Live: true}, {Key: "b", Verb: "bash", Target: long, Failed: true}}},
+		{Key: "3", Kind: "md", Block: &Block{Type: "table", Rows: [][][]Span{{{{Text: "a"}}, {{Text: "b"}}}, {{{Text: long}}}, {}}}},
+		{Key: "4", Kind: "md", Block: &Block{Type: "quote", Blocks: []Block{{Type: "code", Text: "x\ty"}, {Type: "li", Mark: "·"}}}},
+		{Key: "5", Kind: "peer", Exchange: &Exchange{Scope: "subagent", Who: "scout", Live: true, Steps: "a\nb"}},
+		{Key: "6", Kind: "peer", Exchange: &Exchange{Scope: "peer", Peer: "orb:GONE", Session: "s", Failed: true}},
+		{Key: "7", Kind: "note", Text: "\x1b[31m" + long, Alarm: true},
+		{Key: "8", Kind: "md"},
+		{Key: "9", Kind: "run"},
+		{Key: "10", Kind: "peer"},
+	}
+	cases := []struct {
+		name  string
+		state State
+		home  Home
+		rows  map[string][]Row
+		setup func(a *app)
+	}{
+		{name: "starting, nothing known"},
+		{name: "ended", state: State{Summary: "orb app ended: exit status 1"}},
+		{name: "up, no machines", state: State{Self: self, Up: true}},
+		{name: "up, many machines", state: State{Self: self, Up: true, Latest: "0.31.0"}, home: Home{Machines: machines(30)}},
+		{name: "duplicate machine names", state: State{Self: self, Up: true}, home: Home{Machines: append(machines(2), Machine{ID: "orb:DUP", Name: "peer 0", Launch: true})},
+			setup: func(a *app) { a.chooseWhere() }},
+		{name: "many tabs", state: State{Self: self, Up: true, Tabs: manyTabs(60)}, home: Home{Machines: machines(3)}, setup: func(a *app) { a.syncTabs() }},
+		{name: "overview", state: State{Self: self, Up: true, Tabs: manyTabs(25)}, rows: map[string][]Row{"t1": transcript}, setup: func(a *app) { a.overview = true }},
+		{name: "transcript", state: State{Self: self, Up: true, Tabs: []Tab{{ID: "x", Peer: self, Loaded: true, Busy: true, Streaming: true, Earlier: true,
+			Context: 0.93, Cost: 12.5, Usage: &Usage{Windows: []Window{{Name: "5h", Left: 3, Resets: now.Add(time.Hour).UnixMilli()}, {Name: "7d", Left: 50}}},
+			Slots: []Slot{{Key: "s", Lines: []string{"\x1b[0m"}}, {Key: "t", Lines: []string{"task 1"}, Alarm: true}}}}},
+			rows: map[string][]Row{"x": transcript}, setup: func(a *app) { a.show("x"); a.toggleToolOutputs() }},
+		{name: "empty transcript, not loaded", state: State{Self: self, Up: true, Tabs: []Tab{{ID: "x", Peer: self}}}, setup: func(a *app) { a.show("x") }},
+		{name: "empty transcript, asleep", state: State{Self: self, Up: true, Tabs: []Tab{{ID: "x", Peer: self, Loaded: true, Asleep: true}}}, setup: func(a *app) { a.show("x") }},
+		{name: "tab of a vanished peer", state: State{Self: self, Up: true, Tabs: []Tab{{ID: "x", Peer: "orb:GONE", Remote: true, Where: "gone", Loaded: true}}}, setup: func(a *app) { a.show("x") }},
+		{name: "ask", state: State{Self: self, Up: true, Tabs: []Tab{{ID: "x", Peer: self, Ask: &Ask{ID: "q", Owner: "permissions", Title: "run?\n" + long, Choices: []string{"y approve", "n deny", "allow", "x"}, Free: true}}}},
+			setup: func(a *app) { a.show("x") }},
+		{name: "pair request", state: State{Self: self, Up: true, Claim: &Claim{Claimant: "orb:CLAIMANT"}}},
+		{name: "palette", state: State{Self: self, Up: true, Tabs: manyTabs(5)}, home: Home{Machines: machines(4), Entries: []Entry{{Key: "k1", Title: long, Machine: "orb:PEER000"}, {Key: "k2", Machine: "orb:GONE"}}},
+			setup: func(a *app) { a.openPalette(); a.showArchived = true; a.archived = []Entry{{Key: "z"}} }},
+		{name: "model sheet, no models", state: State{Self: self, Up: true, Tabs: []Tab{{ID: "x", Peer: self, Loaded: true}}}, setup: func(a *app) { a.show("x"); a.chooseModel(a.o.tab("x"), true) }},
+		{name: "model sheet, default", state: State{Self: self, Up: true}, setup: func(a *app) {
+			a.fresh = &Tab{Peer: self, Models: []string{"a/b", "c/d", "nos"}, Levels: []string{"off"}, Loaded: true}
+			a.chooseModel(nil, true)
+		}},
+		{name: "explorer on a vanished peer", state: State{Self: self, Up: true}, setup: func(a *app) { a.explore("orb:GONE") }},
+		{name: "explorer", state: State{Self: self, Up: true}, home: Home{Machines: machines(1)}, setup: func(a *app) {
+			a.explore(self)
+			a.dirOf, a.dir = self, Dirs{Path: "/home/me/" + strings.Repeat("x/", 20), Parent: "/home/me"}
+		}},
+	}
+	settings := []screen{
+		{kind: "general", peer: self}, {kind: "providers", peer: self}, {kind: "providers", peer: "orb:GONE"}, {kind: "vendor", peer: self, arg: "anthropic"},
+		{kind: "vendor", peer: "orb:GONE", arg: "x"}, {kind: "plugins", peer: self}, {kind: "plugins", peer: "orb:GONE"}, {kind: "mcp", peer: self}, {kind: "mcp", peer: "orb:GONE"},
+		{kind: "mcp"}, {kind: "mitosis"}, {kind: "invite"}, {kind: "join"}, {kind: "join", arg: "garbage"}, {kind: "join", arg: "orb-mitosis:v1:expired"},
+	}
+	for _, s := range settings {
+		cases = append(cases, struct {
+			name  string
+			state State
+			home  Home
+			rows  map[string][]Row
+			setup func(a *app)
+		}{name: "settings " + s.kind + " " + s.peer + " " + s.arg, state: State{Self: self, Up: true, Invitation: &Invitation{Code: "orb-mitosis:v1:" + long, Expires: now.Add(-time.Minute).Unix()}}, home: Home{Machines: machines(3)},
+			setup: func(a *app) { a.stack = []screen{s} }})
+	}
+	// MCP: an empty and a huge list, every state of a server, and a sign-in in each state.
+	var servers []MCPServer
+	for i := range 80 {
+		servers = append(servers, MCPServer{Name: fmt.Sprintf("srv%d%s", i, map[bool]string{true: long}[i%40 == 0]), Transport: []string{"http", "stdio", ""}[i%3],
+			Target: map[bool]string{true: "https://" + long + ".example/mcp"}[i%4 == 0], Enabled: i%5 != 0, OAuth: i%2 == 0, SignedIn: i%4 == 0, Synced: i%3 == 0})
+	}
+	type mcpCase struct {
+		peer, flow string
+		list       []MCPServer
+		prompt     *Prompt
+	}
+	mcps := []mcpCase{{self, "", nil, nil}, {self, "", servers, nil}, {"orb:GONE", "", servers, nil}, {"orb:PEER000", "browser", servers[:3], &Prompt{Kind: "manual_code"}}, {"orb:GONE", "failed", nil, nil}}
+	for _, flow := range []string{"starting", "browser", "code", "asking", "done", "failed", "unknown"} {
+		for _, pr := range []*Prompt{nil, {Kind: "manual_code", Message: "paste", Placeholder: "code"}, {Kind: "secret"}, {Kind: "text", Message: "pick", Options: []Option{{ID: "a", Label: "A"}, {ID: "b", Label: "B"}}}} {
+			if pr == nil || flow == "browser" || flow == "asking" {
+				mcps = append(mcps, mcpCase{self, flow, servers[:3], pr})
+			}
+			if pr == nil {
+				mcps = append(mcps, mcpCase{self, flow, nil, nil}) // a provider's sign-in screen, below
+			}
+		}
+	}
+	for _, m := range mcps {
+		peer, flow, list, pr := m.peer, m.flow, m.list, m.prompt
+		cases = append(cases, struct {
+			name  string
+			state State
+			home  Home
+			rows  map[string][]Row
+			setup func(a *app)
+		}{name: fmt.Sprintf("mcp %s %v servers login %q %v", peer, list != nil, flow, pr != nil), home: Home{Machines: machines(2)},
+			state: State{Self: self, Up: true, Login: map[bool]*Login{true: {Machine: peer, Provider: "mcp:srv0", State: flow, URL: "https://x/" + long, Code: "ABCD-EFGH", Detail: long, Prompt: pr}}[flow != ""]},
+			setup: func(a *app) {
+				a.stack = []screen{{kind: "mcp", peer: peer}}
+				// What the page opened in the browser and put on the clipboard, which off the main thread would wait for it.
+				opened := map[string]string{"browser": "https://x/" + long, "code": "ABCD-EFGH" + "https://x/" + long}[flow]
+				*a.mcpPage(peer) = mcpPage{loaded: true, servers: list, errors: []string{"bad config", long}, adding: len(list) == 0, local: flow == "code", note: map[bool]string{true: long}[flow == "failed"], loginVP: vendorPage{opened: opened}}
+				vendorPages[peer+"/mcp:srv0"] = &vendorPage{opened: opened}
+				// A provider's sign-in screen takes the same flows.
+				if flow != "" && peer == self && list == nil {
+					a.stack = append(a.stack, screen{kind: "vendor", peer: peer, arg: "mcp:srv0"})
+				}
+			}})
+	}
+	// Providers with accounts, plugins with choices, Spread with its hosts, devices updating.
+	cases = append(cases, []struct {
+		name  string
+		state State
+		home  Home
+		rows  map[string][]Row
+		setup func(a *app)
+	}{
+		{name: "providers full", state: State{Self: self, Up: true}, setup: func(a *app) {
+			a.stack = []screen{{kind: "providers", peer: self}}
+			*a.providerPage(self) = providerPage{loaded: true, switching: "anthropic/2", note: "x", providers: []Provider{{ID: "anthropic", Name: "Anthropic", Ready: true, Models: 1, Methods: []Method{{Auth: "oauth", Account: true}}},
+				{ID: "openai", Name: "OpenAI", Methods: []Method{{Auth: "api_key"}}}, {ID: "x", Name: long, Methods: []Method{{Account: true}}}},
+				accounts: []Account{{Provider: "anthropic", ProviderName: "Anthropic (Claude)", ID: "1", Name: "me", Active: true, Plan: "max", Windows: []Window{{Name: "5h", Left: 4, Resets: now.Add(time.Hour).UnixMilli()}, {Name: "7d", Left: 140, Resets: now.Add(-time.Hour).UnixMilli()}}},
+					{Provider: "anthropic", ID: "2", Name: long, Plan: "é"}}}
+			a.defaults[self] = &Tab{Peer: self, Model: "anthropic/opus", Models: []string{"anthropic/opus"}, Thinking: "high", Loaded: true}
+		}},
+		{name: "vendor ready", state: State{Self: self, Up: true}, setup: func(a *app) {
+			a.stack = []screen{{kind: "providers", peer: self}, {kind: "vendor", peer: self, arg: "anthropic"}}
+			*a.providerPage(self) = providerPage{loaded: true, providers: []Provider{{ID: "anthropic", Name: "Anthropic", Ready: true, Status: "oauth", Methods: []Method{{Auth: "oauth", Account: true}, {Auth: "api_key"}}}}}
+		}},
+		{name: "plugins full", state: State{Self: self, Up: true}, setup: func(a *app) {
+			a.stack = []screen{{kind: "plugins", peer: self}}
+			pluginPages[self] = &pluginPage{loaded: true, note: "x", list: []Plugin{{Name: "a", On: true, About: long, Choices: []Choice{{Key: "k", Values: []string{"1", "2"}, Value: "2"}, {Key: "j"}}}, {Name: "b"}}}
+		}},
+		{name: "invite with spread", state: State{Self: self, Up: true, Latest: "0.31.0", Invitation: &Invitation{Code: "orb-mitosis:v1:abc", Expires: now.Add(time.Hour).Unix()}}, setup: func(a *app) {
+			a.stack = []screen{{kind: "mitosis"}, {kind: "invite"}}
+			pairing.invited, pairing.spreadLoaded, pairing.sshBusy, pairing.sshStatus, pairing.sshErr = true, true, true, long, long
+			pairing.spread = SpreadInfo{SSHHosts: []SSHHost{{Alias: "box", Port: 2222}, {Alias: "u", User: "me"}, {Alias: long, Hostname: "h"}}, Clients: []DetectedClient{{ID: "claude", Found: true}, {ID: "x"}}}
+		}},
+		{name: "join claiming", state: State{Self: self, Up: true, Joining: "claiming"}, setup: func(a *app) { a.stack = []screen{{kind: "join", arg: "c"}} }},
+		{name: "join waiting", state: State{Self: self, Up: true, Joining: "waiting"}, setup: func(a *app) { a.stack = []screen{{kind: "join", arg: "c"}} }},
+		{name: "join paired", state: State{Self: self, Up: true, Joining: "paired"}, setup: func(a *app) { a.stack = []screen{{kind: "join", arg: "c"}} }},
+		{name: "join valid code", state: State{Self: self, Up: true}, setup: func(a *app) {
+			a.stack = []screen{{kind: "join", arg: "c"}}
+			pairing.from, pairing.code, pairing.read, pairing.inviter, pairing.expires = "c", "c", "c", "orb:INVITER", now.Add(-time.Second).Unix()
+		}},
+		{name: "devices updating", state: State{Self: self, Up: true, Latest: "0.31.0"}, home: Home{Machines: machines(4)}, setup: func(a *app) {
+			a.stack = []screen{{kind: "mitosis"}}
+			pairing.updating = map[string]string{"orb:PEER000": "updating to 0.31.0…", "orb:PEER002": "updated · Mitosis restarting"}
+		}},
+	}...)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			defer func() {
+				if r := recover(); r != nil {
+					t.Errorf("panic: %v", r)
+				}
+			}()
+			a := testApp(t, testOrb(tc.state, tc.home, tc.rows))
+			if tc.setup != nil {
+				tc.setup(a)
+			}
+			tt := ui.NewTester(a.view, 1080, 760)
+			frames(tt, a.o)
+			tt.SetSize(320, 400)
+			tt.SetDark(true)
+			frames(tt, a.o)
+		})
+	}
+}
+
+// Spread lists the SSH hosts of ~/.ssh/config, a Port among them: the host sends it as a number.
+func TestSpreadHostsWithAPort(t *testing.T) {
+	const reply = `{"machine":"m","ssh_hosts":[{"alias":"box","hostname":"10.0.0.2","port":2222},{"alias":"plain"}],"clients":[{"id":"claude","name":"Claude Code","found":true}]}`
+	var info SpreadInfo
+	if err := json.Unmarshal([]byte(reply), &info); err != nil {
+		t.Fatalf("spread.info reply: %v", err)
+	}
+	a := testApp(t, testOrb(State{Self: self, Up: true, Invitation: &Invitation{Code: "orb-mitosis:v1:x", Expires: time.Now().Add(time.Hour).Unix()}}, Home{}, nil))
+	pairing.invited, pairing.spreadLoaded, pairing.spread = true, true, info
+	a.stack = []screen{{kind: "invite"}}
+	tt := ui.NewTester(a.view, 1080, 760)
+	if !tt.HasText("box") || !tt.HasText("hand to Claude Code") {
+		t.Fatalf("Spread shows %q", tt.Texts())
+	}
+}
+
+// Home aimed at another machine shows, and changes, that machine's default model: the one its
+// next conversation starts on.
+func TestHomeModelIsTheTargetMachines(t *testing.T) {
+	const peer = "orb:PEER000"
+	a := testApp(t, testOrb(State{Self: self, Up: true}, Home{Machines: machines(1)}, nil))
+	a.fresh = &Tab{Peer: self, Where: device, Model: "local/lab-model", Models: []string{"local/lab-model"}, Loaded: true}
+	a.defaults[self] = a.fresh
+	a.defaults[peer] = &Tab{Peer: peer, Where: "peer 0", Model: "remote/there-model", Models: []string{"remote/there-model"}, Loaded: true}
+	a.target = [2]string{peer, ""} // as aimHome leaves it
+	tt := ui.NewTester(a.view, 1080, 760)
+	if !tt.HasText("there-model") || tt.HasText("lab-model") {
+		t.Fatalf("Home aimed at %s shows %q", peer, tt.Texts())
+	}
+	a.chooseModel(nil, true)
+	if a.model != next || a.defaultOf != peer {
+		t.Fatalf("model sheet for %q on %q, want the default on %s", a.model, a.defaultOf, peer)
+	}
+	// Settings' General is this computer's.
+	a.model = ""
+	a.chooseModel(a.nextOn(self), false)
+	if a.defaultOf != self {
+		t.Fatalf("General's default model sheet is %q's", a.defaultOf)
+	}
+}
+
+// The folder explorer opened on a machine never shows the folders it last listed on another, nor
+// offers to start there in one of them.
+func TestExplorerShowsOnlyItsMachinesFolders(t *testing.T) {
+	const peer = "orb:PEER000"
+	ms := machines(1)
+	ms[1].Launch = true
+	a := testApp(t, testOrb(State{Self: self, Up: true}, Home{Machines: ms}, nil))
+	a.dirOf, a.dir = self, Dirs{Path: "/home/me/lab-only", Parent: "/home/me", Dirs: []struct {
+		Name string `json:"name"`
+		Git  bool   `json:"git"`
+	}{{Name: "only-on-lab"}}}
+	a.deviceFilter = peer // Home narrowed to the peer: its folders' "browse ›"
+	tt := ui.NewTester(a.view, 1080, 760)
+	if err := tt.Click("browse ›"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.exploring != peer {
+		t.Fatalf("exploring %q, want %s", a.exploring, peer)
+	}
+	if tt.HasText("only-on-lab") || tt.HasText("use this folder") || a.dir.Path != "" {
+		t.Fatalf("the explorer on %s shows %q (dir %q)", peer, tt.Texts(), a.dir.Path)
+	}
+}
+
+// The slash palette lists a command once when the Orb has one of the app's names (/mcp, /plugins).
+func TestSlashPaletteListsEachCommandOnce(t *testing.T) {
+	st := State{Self: self, Up: true, Commands: []Command{{Name: "model", Now: true}, {Name: "plugins", Now: true}, {Name: "mcp", Now: true}},
+		Tabs: []Tab{{ID: "x", Peer: self, Loaded: true, Commands: []Command{{Name: "plugins"}, {Name: "mitosis"}, {Name: "mcp"}, {Name: "skill:orb"}}}}}
+	a := testApp(t, testOrb(st, Home{}, nil))
+	a.show("x")
+	a.drafts["x"] = "/m"
+	tt := ui.NewTester(a.view, 1080, 760)
+	n := 0
+	for _, s := range tt.Texts() {
+		if s == "/mcp" {
+			n++
+		}
+	}
+	if n != 1 || !tt.HasText("/mitosis") || !tt.HasText("/model") {
+		t.Fatalf("/mcp listed %d times in %q", n, tt.Texts())
+	}
+}
+
+// Two machines of one name are two choices of where to start, each its own.
+func TestStartOnTellsSameNamedMachinesApart(t *testing.T) {
+	ms := []Machine{{ID: self, Name: "lab", Self: true, Connected: true}, {ID: "orb:AAAAAAAA", Name: "box", Connected: true, Launch: true}, {ID: "orb:BBBBBBBB", Name: "box", Connected: true, Launch: true}}
+	a := testApp(t, testOrb(State{Self: self, Up: true}, Home{Machines: ms}, nil))
+	tt := ui.NewTester(a.view, 1080, 760)
+	a.chooseWhere()
+	tt.Frame()
+	pk := a.picker
+	if pk == nil || len(pk.options) != 3 || pk.options[1] == pk.options[2] {
+		t.Fatalf("start on %+v", pk)
+	}
+	pk.pick(pk.options[2])
+	if a.exploring != "orb:BBBBBBBB" {
+		t.Fatalf("chose the second box, explores %q", a.exploring)
+	}
+}
+
+// The model sheet reads its machine's accounts each time it opens: their quotas move, and a new
+// one signed in from Providers shows.
+func TestModelSheetReadsAccountsAsItOpens(t *testing.T) {
+	st := State{Self: self, Up: true, Tabs: []Tab{{ID: "x", Peer: self, Loaded: true, Model: "anthropic/opus", Models: []string{"anthropic/opus"}}}}
+	o := testOrb(st, Home{Machines: machines(0)}, nil)
+	var mu sync.Mutex
+	accounts := []Account{{Provider: "anthropic", ID: "1", Name: "first", Active: true}}
+	fakeView(t, o, func(in map[string]any) (any, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if in["do"] == "accounts" {
+			return accounts, nil
+		}
+		return nil, nil
+	})
+	a := testApp(t, o)
+	a.show("x")
+	tt := ui.NewTester(a.view, 1080, 760)
+	a.chooseModel(o.tab("x"), true)
+	until(t, tt, o, "read the accounts", func() bool { return len(a.accounts) == 1 })
+	a.model = ""
+	tt.Frame()
+	mu.Lock()
+	accounts = append(accounts, Account{Provider: "anthropic", ID: "2", Name: "second"})
+	mu.Unlock()
+	a.chooseModel(o.tab("x"), true)
+	until(t, tt, o, "read the accounts again", func() bool { return len(a.accounts) == 2 })
+	if !tt.HasText("second") {
+		t.Fatalf("the sheet shows %q", tt.Texts())
+	}
+}
+
+// A machine that cannot list its MCP servers or plugins (gone, refusing, too old) says so, never
+// that it has none or that it is still reading.
+func TestSettingsOfAMachineThatCannotSay(t *testing.T) {
+	const gone = "orb:GONE"
+	o := testOrb(State{Self: self, Up: true}, Home{Machines: machines(0)}, nil)
+	fakeView(t, o, func(map[string]any) (any, error) { return nil, fmt.Errorf("not_a_peer") })
+	a := testApp(t, o)
+	tt := ui.NewTester(a.view, 1080, 760)
+	a.stack = []screen{{kind: "mcp", peer: gone}}
+	until(t, tt, o, "say why MCP is empty", func() bool { return tt.HasText("not_a_peer") })
+	if tt.HasText("No MCP servers configured") || tt.HasText("no servers") {
+		t.Fatalf("MCP of a machine that could not list them: %q", tt.Texts())
+	}
+	a.stack = []screen{{kind: "plugins", peer: gone}}
+	until(t, tt, o, "say why Plugins is empty", func() bool { return tt.HasText("not_a_peer") })
+	if tt.HasText("reading") {
+		t.Fatalf("Plugins of a machine that could not list them: %q", tt.Texts())
+	}
+}

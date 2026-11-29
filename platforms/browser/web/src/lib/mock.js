@@ -12,7 +12,14 @@ const BUILTIN_COMMANDS = [
   { name: "pair", hint: "Mitosis: scan or share a code", now: true },
   { name: "login", hint: "providers and accounts", now: true },
   { name: "plugins", hint: "turn plugins on and off", now: true },
+  { name: "mcp", hint: "manage MCP servers", now: true },
 ];
+
+// The screen a command opens, as the view's navigation() answers it ({nav}); the rest go to the Orb.
+const NAVIGATION = {
+  model: "model", sessions: "home", resume: "home", mitosis: "pair", pair: "pair",
+  login: "providers", providers: "providers", accounts: "providers", plugins: "plugins", mcp: "mcp",
+};
 
 export function generateHeavyRows(count = 2000, prefix = "r") {
   const rows = [];
@@ -520,12 +527,12 @@ export function createMockPeer({ emit, rowCount = 2000, demo = "" }) {
         cost: 0.14,
         usage: null,
         ask: {
+          id: "ask-preflight",
+          owner: "questions",
           title: "Approve migration lock check?",
-          question: "Run ALTER TABLE dry-run on staging?",
-          options: [
-            { label: "Approve dry-run", description: "Run read-only lock check against staging" },
-            { label: "Skip", description: "Continue without staging dry-run" },
-          ],
+          message: "Run ALTER TABLE dry-run on staging?",
+          choices: ["Approve dry-run", "Skip"],
+          free: true,
         },
         slots: [],
         unread: 1,
@@ -627,6 +634,15 @@ export function createMockPeer({ emit, rowCount = 2000, demo = "" }) {
 
     rowMap.set("tab-bg", [
       { k: "bg-1", kind: "you", text: "Check migration 042 for any table locks on orders." },
+      {
+        k: "bg-2",
+        kind: "run",
+        live: true,
+        what: "read 1 file",
+        now: "",
+        failed: 0,
+        actions: [{ k: "bg-2-a1", verb: "read", target: "migrations/042_orders.sql", result: "", live: true, failed: false }],
+      },
     ]);
 
     rowMap.set("tab-idle", [
@@ -638,6 +654,9 @@ export function createMockPeer({ emit, rowCount = 2000, demo = "" }) {
   }
 
   let streamTimer = null;
+  let invitation = null; // { code, expires (seconds) }, as the view's state holds it
+  let login = null; // the sign-in the view runs: { machine, provider, state, url, prompt, detail }
+  let loginTimer = null;
 
   function emitState() {
     emit(JSON.stringify({
@@ -645,10 +664,17 @@ export function createMockPeer({ emit, rowCount = 2000, demo = "" }) {
       self: selfId,
       up: true,
       tabs,
+      ...(invitation ? { invitation } : {}),
+      ...(login ? { login } : {}),
       summary: summaryText,
       latest: "0.27.0",
       commands: BUILTIN_COMMANDS,
     }));
+  }
+
+  function setLogin(next) {
+    login = next && { ...login, ...next };
+    emitState();
   }
 
   function emitHome() {
@@ -1010,13 +1036,50 @@ export function createMockPeer({ emit, rowCount = 2000, demo = "" }) {
         return;
       }
       if (m.do === "mcp.toggle") {
+        if (!m.name || typeof m.on !== "boolean") {
+          reply(null, "missing server name or enabled state");
+          return;
+        }
         const s = mcpServers.find(x => x.name === m.name);
         if (!s) {
           reply(null, `unknown MCP server: ${m.name}`);
           return;
         }
-        s.enabled = typeof m.enabled === "boolean" ? m.enabled : !s.enabled;
+        s.enabled = m.on;
         reply({ ok: true, enabled: s.enabled });
+        return;
+      }
+      if (m.do === "login") {
+        // A sign-in as the view runs it: starting, then the browser with a pasted-code fallback.
+        clearTimeout(loginTimer);
+        login = null;
+        setLogin({ machine: m.machine || selfId, provider: m.provider, state: "starting", detail: "starting sign-in…" });
+        loginTimer = setTimeout(() => {
+          if (login?.state !== "starting") return;
+          setLogin({
+            state: "browser",
+            detail: "",
+            url: `https://auth.example.com/authorize?client=${encodeURIComponent(m.provider)}`,
+            prompt: { kind: "manual_code", message: "paste the code", placeholder: "paste code or redirect URL" },
+          });
+        }, 250);
+        return;
+      }
+      if (m.do === "login.answer") {
+        if (!login) return;
+        if (!(m.text || "").trim() || /fail/i.test(m.text)) {
+          setLogin({ state: "failed", prompt: null, detail: "the code did not match" });
+          return;
+        }
+        const s = login.provider?.startsWith("mcp:") && mcpServers.find(x => x.name === login.provider.slice(4));
+        if (s) s.signed_in = true;
+        setLogin({ state: "done", prompt: null, detail: "" });
+        return;
+      }
+      if (m.do === "login.cancel") {
+        clearTimeout(loginTimer);
+        login = null;
+        emitState();
         return;
       }
       if (m.do === "mcp.logout") {
@@ -1071,11 +1134,17 @@ export function createMockPeer({ emit, rowCount = 2000, demo = "" }) {
         return;
       }
       if (m.do === "answer") {
-        tabs[0].ask = null;
+        const t = tabs.find(x => x.id === m.tab);
+        if (t) t.ask = null;
         emitState();
         return;
       }
       if (m.do === "send") {
+        const nav = NAVIGATION[/^\/(\S+)/.exec(m.text || "")?.[1]];
+        if (nav) {
+          reply({ nav });
+          return;
+        }
         const list = rowMap.get(m.tab) || [];
         const at = list.length;
         const msg = { k: `sent-${at}`, kind: "you", text: m.text };
@@ -1109,10 +1178,47 @@ export function createMockPeer({ emit, rowCount = 2000, demo = "" }) {
         });
         return;
       }
-      if (m.do === "invite") {
-        reply({
-          code: "orb-mitosis:v1:DEMO-INVITE-CODE-0001",
+      if (m.do === "start") {
+        // A new conversation on a machine, its first message sent: the view answers with its tab.
+        const machine = machines.find(x => x.id === m.machine) || machines[0];
+        const id = `tab-new-${tabs.length + closedTabs.size + 1}`;
+        const text = (m.text || "").trim();
+        tabs.push({
+          ...(tabs.at(-1) || {}),
+          id,
+          title: text.slice(0, 40),
+          peer: machine.id,
+          where: machine.name,
+          remote: !machine.self,
+          cwd: m.cwd || "",
+          busy: !!text,
+          acting: false,
+          online: true,
+          asleep: false,
+          loaded: true,
+          earlier: false,
+          streaming: false,
+          ask: null,
+          status: "",
+          unread: 0,
+          context: 0,
+          cost: 0,
+          slots: [],
+          commands: [],
         });
+        entries.unshift({ key: `t:${id}`, title: text.slice(0, 40), machine: machine.id, cwd: m.cwd || "", modified: Date.now(), live: !!text, asks: false, open: true, tab: id, deletable: false });
+        rowMap.set(id, text ? [{ k: `${id}-0`, kind: "you", text }] : []);
+        emitHome();
+        emitState();
+        emitRows(id);
+        reply({ tab: id });
+        return;
+      }
+      if (m.do === "invite") {
+        // The view keeps the minted invitation in its state, which goes out before the reply.
+        invitation = { code: "orb-mitosis:v1:DEMO-INVITE-CODE-0001", expires: Math.floor(Date.now() / 1000) + 600 };
+        emitState();
+        reply({ code: invitation.code });
         return;
       }
       reply({});

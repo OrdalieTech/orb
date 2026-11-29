@@ -17,9 +17,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OrdalieTech/orb/agent/config"
+	"github.com/OrdalieTech/orb/agent/extensions"
 	"github.com/OrdalieTech/orb/ai/providers/faux"
 	"github.com/OrdalieTech/orb/engine/harness"
 	"github.com/OrdalieTech/orb/engine/harness/envtest"
+	"github.com/OrdalieTech/orb/host"
 	"github.com/OrdalieTech/orb/platforms/memory"
 )
 
@@ -434,6 +437,99 @@ func serve(t *testing.T, instance *Instance, commands ...string) []string {
 		t.Fatalf("Serve exit %d with responses %v", code, responses)
 	}
 	return responses
+}
+
+// TestControllerReplacementStartsExtensions replaces the session as a Mitosis controller does
+// (a browser tab's /new, through peer's host), outside any RPC command: the new session's
+// extensions must start, as the memory plugin loads its view and session on session_start, and
+// the RPC server already serving must stream the new session's events.
+func TestControllerReplacementStartsExtensions(t *testing.T) {
+	ctx := t.Context()
+	var mu sync.Mutex
+	var started []string
+	probe := func(api extensions.API) error {
+		api.On(extensions.EventSessionStart, func(_ context.Context, _ extensions.Event, session extensions.Context) (any, error) {
+			mu.Lock()
+			started = append(started, session.SessionManager().GetSessionID())
+			mu.Unlock()
+			return nil, nil
+		})
+		return nil
+	}
+	startedIDs := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(started)
+	}
+	provider := faux.New(faux.Options{})
+	instance, err := Open(ctx, Options{KV: newMemKV(), Model: provider.GetModel(), StreamFn: provider.StreamSimple,
+		Extensions: func(*config.SettingsManager, host.Store) map[string]extensions.Factory {
+			return map[string]extensions.Factory{"probe": probe}
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer instance.Dispose()
+	first := instance.Session().Manager()
+	if _, err := instance.NewSessionContext(ctx, ""); err != nil {
+		t.Fatal(err)
+	}
+	created := instance.Session().Manager().GetSessionID()
+	if got := startedIDs(); !slices.Equal(got, []string{created}) {
+		t.Fatalf("session_start after a controller's new session = %v, want [%s]", got, created)
+	}
+	if _, err := instance.SwitchSessionContext(ctx, first.GetSessionFile()); err != nil {
+		t.Fatal(err)
+	}
+	if got := startedIDs(); !slices.Equal(got, []string{created, first.GetSessionID()}) {
+		t.Fatalf("session_start after a controller's switch = %v, want [%s %s]", got, created, first.GetSessionID())
+	}
+
+	commands, input := io.Pipe()
+	output, frames := io.Pipe()
+	done := make(chan int, 1)
+	go func() {
+		done <- instance.Serve(context.Background(), commands, frames, io.Discard)
+		_ = frames.Close()
+	}()
+	lines := make(chan string, 256)
+	go func() {
+		defer close(lines)
+		scanner := bufio.NewScanner(output)
+		scanner.Buffer(nil, 1<<20)
+		for scanner.Scan() {
+			lines <- scanner.Text()
+		}
+	}()
+	await := func(want string) {
+		t.Helper()
+		for deadline := time.After(10 * time.Second); ; {
+			select {
+			case line := <-lines:
+				if strings.Contains(line, want) {
+					return
+				}
+			case <-deadline:
+				t.Fatalf("no %s frame", want)
+			}
+		}
+	}
+	if _, err := fmt.Fprintln(input, `{"id":"s","type":"get_state"}`); err != nil {
+		t.Fatal(err)
+	}
+	await(`"id":"s"`)
+	if _, err := instance.NewSessionContext(ctx, ""); err != nil {
+		t.Fatal(err)
+	}
+	provider.SetResponses([]faux.ResponseStep{faux.AssistantMessage("hello")})
+	if _, err := fmt.Fprintln(input, `{"id":"p","type":"prompt","message":"hi"}`); err != nil {
+		t.Fatal(err)
+	}
+	await(`"type":"agent_end"`)
+	_ = input.Close()
+	if code := <-done; code != 0 {
+		t.Fatalf("Serve exit %d", code)
+	}
 }
 
 // TestSetDefaultModelPersistsAcrossNewSessionAndRestart checks that choosing a default model on a

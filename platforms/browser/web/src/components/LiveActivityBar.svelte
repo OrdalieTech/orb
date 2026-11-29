@@ -9,7 +9,10 @@
     typeof location !== "undefined" &&
     new URLSearchParams(location.search).get("expand") === "activity";
 
-  let open = $state(untrack(() => defaultOpen) || (urlExpand && orb.isBench));
+  // Folded or not per conversation (as the apps keep it): a pane that switches tabs shows each its own.
+  const initialOpen = untrack(() => defaultOpen) || (urlExpand && orb.isBench);
+  let openByTab = $state({});
+  let open = $derived(openByTab[tab?.id || ""] ?? initialOpen);
   let expandedProc = $state({});
   let procDetail = $state({});
   let procLoading = $state({});
@@ -45,7 +48,7 @@
       type="button"
       class="la-toggle"
       aria-expanded={open}
-      onclick={() => (open = !open)}
+      onclick={() => (openByTab = { ...openByTab, [tab?.id || ""]: !open })}
     >
       <i class="led" class:live={!hasInput} class:asks={hasInput} aria-hidden="true"></i>
       <span class="la-summary" class:asks={hasInput}>{activity.summary}</span>

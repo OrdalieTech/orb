@@ -245,6 +245,8 @@
       }
       if (e.shiftKey && e.key === "Enter" && orb.isSplit) {
         e.preventDefault();
+        // The prompt box reads Ctrl/⌘+Enter as send (or stop, when empty on a running turn).
+        e.stopPropagation();
         orb.toggleZoomTile();
         return;
       }
@@ -419,7 +421,10 @@
       {/if}
 
       {#if termTab}
-        <TerminalDrawer tab={termTab} onClose={() => (orb.terminalTab = "")} />
+        <!-- A drawer opens its terminal on its conversation's machine: another conversation gets its own. -->
+        {#key termTab.id}
+          <TerminalDrawer tab={termTab} onClose={() => (orb.terminalTab = "")} />
+        {/key}
       {/if}
     </div>
 

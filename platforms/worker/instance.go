@@ -83,6 +83,7 @@ type Instance struct {
 
 	mu               sync.Mutex
 	session          *agent.AgentSession
+	rebind           func(*agent.SessionRuntime) error
 	control          *agent.SessionControl
 	observers        map[uint64]func(*agent.AgentSession)
 	nextObserver     uint64
@@ -197,8 +198,18 @@ func (instance *Instance) start(ctx context.Context, journal *harness.Session) (
 	return result.Session, nil
 }
 
+// SetRebindSession installs what binds each replacement session to the RPC server (agent/rpc
+// installs its extension UI and event stream). A replacement a Mitosis controller asks for never
+// passes through the server's own new_session or switch_session, so the instance runs it itself.
+func (instance *Instance) SetRebindSession(rebind func(*agent.SessionRuntime) error) {
+	instance.mu.Lock()
+	instance.rebind = rebind
+	instance.mu.Unlock()
+}
+
 // replaceContext swaps the session inside a control transition, so an attached
-// controller sees a new revision, and tells session observers.
+// controller sees a new revision, tells session observers, and starts the new session's
+// extensions before a controller can prompt it.
 func (instance *Instance) replaceContext(ctx context.Context, journal *harness.Session, err error) (bool, error) {
 	if err != nil {
 		return false, err
@@ -215,12 +226,18 @@ func (instance *Instance) replaceContext(ctx context.Context, journal *harness.S
 	instance.mu.Lock()
 	previous := instance.session
 	instance.session = next
+	rebind := instance.rebind
 	instance.mu.Unlock()
 	instance.notify(next)
 	if previous != nil {
 		previous.Dispose()
 	}
-	return false, nil
+	if rebind != nil {
+		if err := rebind(next); err != nil {
+			return false, err
+		}
+	}
+	return false, next.BindExtensions(ctx)
 }
 
 func (instance *Instance) Session() *agent.SessionRuntime {

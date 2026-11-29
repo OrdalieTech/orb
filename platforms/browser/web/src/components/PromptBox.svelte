@@ -171,7 +171,8 @@
   async function submit(mode = "send") {
     const raw = textarea?.value ?? draft;
     const text = raw.trim();
-    if (tab?.busy && !text) {
+    // An empty box stops a running turn on send; an empty queue (Alt/Ctrl+Enter) has nothing to do.
+    if (tab?.busy && !text && mode !== "queue") {
       orb.send({ do: "abort", tab: tab.id });
       return;
     }

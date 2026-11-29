@@ -431,9 +431,10 @@ func tools(calls worker.ToolsFunc, run js.Value) worker.ToolsFunc {
 					return string(answer), err
 				})
 			})
-			defer call.Release()
 			listed, _ := json.Marshal(names)
-			answer, err := worker.Await(run.Invoke(input.Code, string(listed), call))
+			// A stopped turn stops waiting on its run, which goes on in the sandbox (2 min at most)
+			// and may still call its tools, so call is released only once the run ends.
+			answer, err := worker.AwaitContext(ctx, run.Invoke(input.Code, string(listed), call), call.Release)
 			if err != nil {
 				return engine.AgentToolResult{}, err
 			}

@@ -122,7 +122,7 @@ func (b *mitosisPeer) app(emit func(any)) (*view.App, error) {
 			}
 			return rel, nil
 		},
-		Tabs:     saved, SaveTabs: keep(tabs),
+		Tabs: saved, SaveTabs: keep(tabs),
 		Names: named, SaveNames: keep(names),
 		Name: "this tab", Emit: emit,
 	}), nil

@@ -392,6 +392,9 @@ func (a *app) explore(peer string) { a.exploring, a.dirOf, a.dir = peer, "", Dir
 
 // readDirs lists a folder of a machine, its home for "", into the explorer.
 func (a *app) readDirs(peer, dir string) {
+	if a.dirOf != peer {
+		a.dir = Dirs{} // another machine's folders are not this one's, nor a place to start on it
+	}
 	a.dirOf, a.path, a.dirErr = peer, "", ""
 	then(a.o, func(r Dirs, err error) {
 		if a.dirOf != peer {

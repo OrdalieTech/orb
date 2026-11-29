@@ -298,7 +298,21 @@ export const PLUGIN_ABOUT = {
   memory: "Bounded persistent remember, recall, replace, and forget tools",
 };
 
-export const HOME_COMMANDS = new Set(["new", "model", "sessions", "pair", "login", "plugins"]);
+// Commands Home takes: /new, which starts a session, and those the view answers with a screen ({nav}).
+export const HOME_COMMANDS = new Set([
+  "new", "model", "sessions", "resume", "pair", "mitosis", "login", "providers", "accounts", "plugins", "mcp",
+]);
+
+// The view's mcp.toggle intent reads the wanted state from `on`, as every app sends it.
+export function mcpToggle(machine, server) {
+  return { machine, name: server.name, on: !server.enabled };
+}
+
+// The code of the invitation a view state holds ({code, expires in seconds}); "" once it lapses.
+export function invitationCode(invitation, now = Date.now()) {
+  const { code = "", expires = 0 } = invitation || {};
+  return typeof code === "string" && (!expires || expires * 1000 > now) ? code : "";
+}
 
 export const SHORTCUT_GROUPS = [
   {

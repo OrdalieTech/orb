@@ -87,7 +87,10 @@ func (a *app) mcpScreen(c *ui.Context, peer string) {
 	}
 	sub := a.machineName(peer) + " · reading…"
 	if !pg.loading {
-		if len(pg.servers) == 0 {
+		// A machine that could not say (gone, refusing, too old) is not one with none.
+		if len(pg.servers) == 0 && pg.note != "" {
+			sub = a.machineName(peer)
+		} else if len(pg.servers) == 0 {
 			sub = a.machineName(peer) + " · no servers"
 		} else {
 			sub = fmt.Sprintf("%s · %d of %d ready", a.machineName(peer), ready, len(pg.servers))
@@ -148,7 +151,7 @@ func (a *app) mcpScreen(c *ui.Context, peer string) {
 			ui.Text(c.Key(fmt.Sprintf("err:%d", i)), e).FontSize(small).TextColor(rupture).PaddingY(2)
 		}
 
-		if !pg.loading && len(pg.servers) == 0 && !pg.adding {
+		if !pg.loading && len(pg.servers) == 0 && !pg.adding && pg.note == "" {
 			empty(c, "No MCP servers configured on "+a.machineName(peer))
 		}
 

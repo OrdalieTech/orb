@@ -641,7 +641,9 @@ func (a *app) pluginsScreen(c *ui.Context, peer string) {
 		}
 	}
 	sub := a.machineName(peer) + " · reading"
-	if len(pg.list) > 0 {
+	if pg.note != "" && len(pg.list) == 0 {
+		sub = a.machineName(peer) // it could not say: the note says why
+	} else if len(pg.list) > 0 {
 		sub = fmt.Sprintf("%s · %d of %d on", a.machineName(peer), on, len(pg.list))
 	}
 	page(c, func() { header(c, "Plugins", sub, a.up(), nil) }, func() {
@@ -776,7 +778,7 @@ func (a *app) generalScreen(c *ui.Context) {
 				ui.Text(c, "change ›").FontWeight(medium)
 			})
 			if press(row) {
-				a.chooseModel(nil, false)
+				a.chooseModel(a.nextOn(a.o.state.Self), false)
 			}
 		}
 		hudLabel(c, 2, "machines", "").Padding(18, 0, 4)

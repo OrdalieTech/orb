@@ -3,9 +3,12 @@
 package worker
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"syscall/js"
 	"testing"
+	"time"
 
 	"github.com/OrdalieTech/orb/engine/harness"
 	"github.com/OrdalieTech/orb/engine/harness/envtest"
@@ -119,5 +122,39 @@ func TestDurableInstanceResumesAfterRestart(t *testing.T) {
 	}
 	if !slices.Contains(names, metaKey(filesNamespace, Workspace+"/notes/hello.txt")) || !slices.Contains(names, metaKey(documentsNamespace, currentSession)) {
 		t.Fatalf("Durable Object storage keys = %v", names)
+	}
+}
+
+// TestAwaitContextStopsWaiting stops waiting on a promise that never settles when its context
+// ends, as a stopped turn stops waiting on a browser tab's code-mode run, and runs settled only
+// once the promise does, since the run may still call back until then.
+func TestAwaitContextStopsWaiting(t *testing.T) {
+	var resolve js.Value
+	executor := js.FuncOf(func(_ js.Value, args []js.Value) any {
+		resolve = args[0]
+		return nil
+	})
+	defer executor.Release()
+	pending := js.Global().Get("Promise").New(executor)
+	ctx, cancel := context.WithCancel(t.Context())
+	time.AfterFunc(20*time.Millisecond, cancel)
+	settled := make(chan struct{})
+	if _, err := AwaitContext(ctx, pending, func() { close(settled) }); !errors.Is(err, context.Canceled) {
+		t.Fatalf("AwaitContext on an unsettled promise = %v, want context.Canceled", err)
+	}
+	select {
+	case <-settled:
+		t.Fatal("settled ran before the promise settled")
+	default:
+	}
+	resolve.Invoke("late")
+	select {
+	case <-settled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("settled did not run once the promise settled")
+	}
+	value, err := AwaitContext(t.Context(), js.Global().Get("Promise").Call("resolve", "now"), nil)
+	if err != nil || value.String() != "now" {
+		t.Fatalf("AwaitContext on a settled promise = %v, %v", value, err)
 	}
 }

@@ -36,6 +36,16 @@ type Orb struct {
 	asked   int
 	replies map[string]chan reply
 	ready   chan struct{} // closed once win is set: what `orb app` says waits for it
+	later   func(func())  // takes what update runs in place of the window, for tests
+}
+
+// update runs fn on the main thread, then draws the window again.
+func (o *Orb) update(fn func()) {
+	if o.later != nil {
+		o.later(fn)
+		return
+	}
+	o.win.Update(fn)
 }
 
 type reply struct {
@@ -223,7 +233,7 @@ func (o *Orb) heard(line []byte) {
 	case "state":
 		var s State
 		_ = json.Unmarshal(line, &s)
-		o.win.Update(func() {
+		o.update(func() {
 			o.state = s
 			for id := range o.rows {
 				if o.tab(id) == nil {
@@ -235,16 +245,16 @@ func (o *Orb) heard(line []byte) {
 		// Whole each time, and never decoded into what the window draws: the view leaves out what is false.
 		var home Home
 		_ = json.Unmarshal(line, &home)
-		o.win.Update(func() { o.home = home })
+		o.update(func() { o.home = home })
 	case "rows":
-		o.win.Update(func() {
+		o.update(func() {
 			rows := o.rows[m.Tab]
 			o.rows[m.Tab] = append(rows[:min(m.At, len(rows)):min(m.At, len(rows))], m.Rows...)
 		})
 	case "alert":
 		var a struct{ Tab, Title, Text string }
 		_ = json.Unmarshal(line, &a)
-		o.win.Update(func() { o.alert(a.Tab, a.Title, a.Text) })
+		o.update(func() { o.alert(a.Tab, a.Title, a.Text) })
 	}
 }
 
@@ -296,12 +306,24 @@ func (o *Orb) ask(name string, args ...any) (json.RawMessage, error) {
 			return nil, errors.New(r.Error)
 		}
 		return r.Result, nil
-	case <-time.After(2 * time.Minute):
+	case <-time.After(askLimit(name)):
 		o.mu.Lock()
 		delete(o.replies, id)
 		o.mu.Unlock()
 		return nil, errors.New("no answer")
 	}
+}
+
+// askLimit is how long an ask waits: the view's own limit for the slow ones (an update downloads
+// for up to 5 minutes then restarts; a join waits for the other device's yes), 2 minutes otherwise.
+func askLimit(name string) time.Duration {
+	switch name {
+	case "update":
+		return 8 * time.Minute
+	case "join":
+		return 11 * time.Minute
+	}
+	return 2 * time.Minute
 }
 
 // then asks on a goroutine of its own and hands the reply, decoded into a T, to done on the main thread.
@@ -312,7 +334,7 @@ func then[T any](o *Orb, done func(T, error), name string, args ...any) {
 		if err == nil && len(raw) > 0 && string(raw) != "null" {
 			err = json.Unmarshal(raw, &v)
 		}
-		o.win.Update(func() { done(v, err) })
+		o.update(func() { done(v, err) })
 	}()
 }
 

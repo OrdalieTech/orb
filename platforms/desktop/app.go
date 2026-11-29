@@ -180,6 +180,24 @@ func (a *app) readDefault(peer string, done func(*Tab)) {
 	}, "models", "machine", peer)
 }
 
+// nextOn is what a new conversation on a machine starts on, as it last said; until it says, a
+// stand-in the model sheet fills.
+func (a *app) nextOn(peer string) *Tab {
+	if peer == a.o.state.Self {
+		if t := a.starts(); t != nil {
+			return t
+		}
+	}
+	if t := a.defaults[peer]; t != nil {
+		return t
+	}
+	t := &Tab{Peer: peer, Where: device}
+	if peer != a.o.state.Self {
+		t.Where = a.machineName(peer)
+	}
+	return t
+}
+
 // makeDefault makes a model, at a reasoning level ("" keeps the level), the default for new
 // conversations on a machine.
 func (a *app) makeDefault(peer, model, level string) {
@@ -546,7 +564,12 @@ func (a *app) chooseWhere() {
 	options, hosts, hues := []string{device}, []string{}, []int{o.hue(o.state.Self)}
 	for _, m := range o.home.Machines {
 		if m.Launch {
-			options = append(options, "a folder on "+m.Name+"  ›")
+			// Two machines of one name (one hostname, say) are told apart, so each choice is its own.
+			name := m.Name
+			if slices.ContainsFunc(o.home.Machines, func(x Machine) bool { return x.ID != m.ID && x.Name == m.Name }) {
+				name += " · " + fingerprint(m.ID, 6)
+			}
+			options = append(options, "a folder on "+name+"  ›")
 			hosts = append(hosts, m.ID)
 			hues = append(hues, o.hue(m.ID))
 		}
@@ -561,11 +584,11 @@ func (a *app) chooseWhere() {
 }
 
 // chooseModel opens the model sheet of a conversation, or with no id of a machine's default (t
-// nil: this computer's), at once: models not read yet fill it as they come.
+// nil: the machine Home's next message starts on), at once: models not read yet fill it as they come.
 func (a *app) chooseModel(t *Tab, keyed bool) {
 	a.keyed = keyed
 	if t == nil {
-		t = cmp.Or(a.starts(), a.defaults[a.o.state.Self], &Tab{Peer: a.o.state.Self, Where: device})
+		t = a.nextOn(cmp.Or(a.target[0], a.o.state.Self))
 	}
 	a.model, a.defaultOf = cmp.Or(t.ID, next), t.Peer
 	if t.ID == "" {
@@ -856,7 +879,8 @@ func (a *app) overlays(c *ui.Context) {
 	if t != nil {
 		a.modelSheet(c, t)
 	} else {
-		a.model = ""
+		// Closed, it reads its machine's accounts again as it opens: their quotas move, new ones sign in.
+		a.model, a.accountsOf, a.providersOf = "", "", ""
 	}
 	if a.rename != nil && a.rename.row == "" {
 		a.renameSheet(c)

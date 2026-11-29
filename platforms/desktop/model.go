@@ -287,7 +287,7 @@ type SSHHost struct {
 	Alias    string `json:"alias"`
 	Hostname string `json:"hostname"`
 	User     string `json:"user"`
-	Port     string `json:"port"`
+	Port     int    `json:"port"` // a number, as the host sends it
 }
 
 type DetectedClient struct {

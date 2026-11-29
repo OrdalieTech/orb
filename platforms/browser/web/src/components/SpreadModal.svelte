@@ -1,6 +1,7 @@
 <script>
   import { untrack } from "svelte";
   import { orb } from "../lib/store.svelte.js";
+  import { invitationCode } from "../lib/utils.js";
 
   let mode = $state("spread"); // spread | join
   let info = $state(null);
@@ -47,24 +48,20 @@
     loading = true;
     loadError = "";
     try {
-      const existing = typeof orb.state?.invitation === "string" ? orb.state.invitation : "";
-      if (existing) code = existing;
+      const existing = invitationCode(orb.state?.invitation);
+      code = existing;
 
-      const [infoRes, invRes] = await Promise.all([
+      // invite answers with nothing: the minted invitation arrives in the state before the reply.
+      const [infoRes, inviteErr] = await Promise.all([
         orb.ask("spread.info", {}).catch(() => null),
-        existing ? Promise.resolve(null) : orb.ask("invite", {}).catch(() => null),
+        existing ? null : orb.ask("invite", {}).then(() => null, err => err),
       ]);
 
       if (infoRes && typeof infoRes === "object") {
         info = infoRes;
       }
-      const minted =
-        invRes?.code ||
-        invRes?.invitation ||
-        (typeof invRes === "string" ? invRes : "") ||
-        orb.state?.invitation ||
-        "";
-      if (minted) code = minted;
+      code = invitationCode(orb.state?.invitation) || code;
+      if (!code && inviteErr) loadError = inviteErr.message || String(inviteErr);
     } catch (err) {
       loadError = err?.message || String(err);
     } finally {

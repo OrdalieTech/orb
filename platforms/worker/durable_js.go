@@ -73,13 +73,33 @@ func wait() (int, <-chan []js.Value) {
 // yields to the JavaScript event loop meanwhile. A rejection settles with an
 // undefined value and its reason's message.
 func Await(promise js.Value) (js.Value, error) {
+	return AwaitContext(context.Background(), promise, nil)
+}
+
+// AwaitContext is Await that stops waiting when ctx ends, leaving the promise to run on. settled,
+// when not nil, runs once the promise settles either way, so what its work still calls back into
+// stays alive until then.
+func AwaitContext(ctx context.Context, promise js.Value, settled func()) (js.Value, error) {
 	id, done := wait()
 	helpers.await.Invoke(promise, id, settle)
-	results := <-done
-	if len(results) > 1 {
-		return js.Value{}, errors.New(results[1].String())
+	select {
+	case results := <-done:
+		if settled != nil {
+			settled()
+		}
+		if len(results) > 1 {
+			return js.Value{}, errors.New(results[1].String())
+		}
+		return argument(results), nil
+	case <-ctx.Done():
+		if settled != nil {
+			go func() {
+				<-done
+				settled()
+			}()
+		}
+		return js.Value{}, ctx.Err()
 	}
-	return argument(results), nil
 }
 
 func argument(args []js.Value) js.Value {

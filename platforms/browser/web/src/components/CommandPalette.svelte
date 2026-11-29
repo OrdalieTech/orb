@@ -415,6 +415,9 @@
     inset: 0;
     z-index: 25;
     display: grid;
+    /* One track the width of the screen: an auto track grows to the rows' unwrapped width, and
+       the sheet's 100% with it, past a phone's edge. */
+    grid-template-columns: minmax(0, 1fr);
     place-items: center;
     padding: var(--margin);
     background: var(--backdrop);

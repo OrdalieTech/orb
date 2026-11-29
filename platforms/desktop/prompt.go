@@ -5,6 +5,7 @@ import (
 	"path"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -56,7 +57,13 @@ func (a *app) promptBox(c *ui.Context, t *Tab, placeholder string) {
 			}
 			var choices []choice
 			if q, ok := strings.CutPrefix(draft, "/"); ok && !strings.ContainsFunc(draft, unicode.IsSpace) {
-				commands := append(append([]Command(nil), o.state.Commands...), tabCommands(t)...)
+				// An Orb's command named as one of the app's (its /mcp, /plugins) runs as the app's: listed once.
+				commands := slices.Clone(o.state.Commands)
+				for _, cm := range tabCommands(t) {
+					if !slices.ContainsFunc(commands, func(x Command) bool { return x.Name == cm.Name }) {
+						commands = append(commands, cm)
+					}
+				}
 				for _, pass := range []bool{true, false} {
 					for _, cm := range commands {
 						if starts := strings.HasPrefix(strings.ToLower(cm.Name), strings.ToLower(q)); starts == pass && (pass || strings.Contains(strings.ToLower(cm.Name), strings.ToLower(q))) {
@@ -227,7 +234,7 @@ func (a *app) promptBox(c *ui.Context, t *Tab, placeholder string) {
 				model := control(c, func() {
 					name, on := "model", t
 					if on == nil {
-						on = a.starts()
+						on = a.nextOn(peer) // the machine Home starts on
 					}
 					if on != nil {
 						_, id, _ := strings.Cut(on.Model, "/")

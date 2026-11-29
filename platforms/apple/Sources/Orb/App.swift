@@ -254,7 +254,8 @@ private struct Start: View {
                 }
             }
         }
-        .menuStyle(.borderlessButton).fixedSize()
+        // A long machine name gives way, or it would widen Home past the screen and push send off it.
+        .menuStyle(.borderlessButton).lineLimit(1).truncationMode(.middle)
     }
 }
 

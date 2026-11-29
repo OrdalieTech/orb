@@ -8,6 +8,15 @@
   let litSegments = $derived(Math.round(contextShare * 10));
   let contextOpen = $state(false);
   let contextWrap = $state(null);
+  let strip = $state(null);
+
+  // The conversation on screen keeps its chip in sight when the strip scrolls (phones).
+  let shownId = $derived(orb.overview ? "" : orb.activeTabId());
+  let tabCount = $derived(tabs.length);
+  $effect(() => {
+    void tabCount;
+    if (shownId) strip?.querySelector('.tab-chip[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  });
 
   $effect(() => {
     if (!contextOpen) return;
@@ -58,7 +67,7 @@
     <b class="stretch">ORB</b>
   </button>
 
-  <div class="tab-strip scroll">
+  <div class="tab-strip scroll" bind:this={strip}>
     {#each tabs as c, i (c.id)}
       {@const isActive = !orb.overview && c.id === orb.activeTabId()}
       {@const isVisible = !orb.overview && orb.visibleTabs.includes(c.id)}
@@ -523,5 +532,11 @@
   }
   @media (max-width: 720px) {
     .cmd-k, .split-btn, .sync-bars { display: none; }
+    /* Too narrow to squeeze names: chips keep a readable name and the strip scrolls; a hidden ×
+       on a background chip (no hover on a phone) leaves its room to the name. */
+    .tab-chip { flex-shrink: 0; min-width: 0; max-width: 136px; }
+    .tab-chip:not(.on) .tab-x { display: none; }
+    /* Hung from the screen's edge: from the button, it reaches past the left of a 360px phone. */
+    .ctx-pop { position: fixed; top: 44px; right: 8px; width: min(280px, calc(100vw - 16px)); }
   }
 </style>

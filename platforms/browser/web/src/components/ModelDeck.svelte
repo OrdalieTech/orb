@@ -410,6 +410,8 @@
     inset: 0;
     z-index: 20;
     display: grid;
+    /* One screen-wide track: an auto one grows to a long model id, and the deck's 100% with it. */
+    grid-template-columns: minmax(0, 1fr);
     place-items: center;
     padding: var(--margin);
     background: var(--backdrop);

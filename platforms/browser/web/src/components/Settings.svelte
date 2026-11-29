@@ -2,6 +2,7 @@
   import { untrack } from "svelte";
   import { orb } from "../lib/store.svelte.js";
   import {
+    mcpToggle,
     newerVersion,
     PLUGIN_ABOUT,
     resetsAt,
@@ -163,12 +164,13 @@
       if (!m || m.self) {
         tabPlugins = (await orb.rawTab.plugins()) || {};
       } else {
-        remotePlugins = (await orb.ask("plugins", { machine: peer })) || [];
+        const list = (await orb.ask("plugins", { machine: peer })) || [];
+        if (peer === peerId) remotePlugins = list;
       }
     } catch (err) {
-      orb.showError(err.message);
+      if (peer === peerId) orb.showError(err.message);
     } finally {
-      loadingPlugins = false;
+      if (peer === peerId) loadingPlugins = false;
     }
   }
 
@@ -182,11 +184,13 @@
     loadingMcp = true;
     try {
       const res = await orb.ask("mcp", { machine: peer });
+      // A slower device's answer must not land on the one picked since.
+      if (peer !== peerId) return;
       mcpServers = Array.isArray(res) ? res : (res?.servers || []);
     } catch (err) {
-      orb.showError(err.message);
+      if (peer === peerId) orb.showError(err.message);
     } finally {
-      loadingMcp = false;
+      if (peer === peerId) loadingMcp = false;
     }
   }
 
@@ -245,7 +249,7 @@
 
   async function toggleMcp(s) {
     try {
-      await orb.ask("mcp.toggle", { machine: peerId, name: s.name, enabled: !s.enabled });
+      await orb.ask("mcp.toggle", mcpToggle(peerId, s));
       await loadMcp(peerId);
     } catch (err) {
       orb.showError(err.message);

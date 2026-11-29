@@ -329,8 +329,8 @@ func (a *app) inviteScreen(c *ui.Context) {
 						} else if h.User != "" {
 							tip = h.User + "@" + h.Alias
 						}
-						if h.Port != "" && h.Port != "22" {
-							tip += ":" + h.Port
+						if h.Port != 0 && h.Port != 22 {
+							tip += ":" + strconv.Itoa(h.Port)
 						}
 						if tip == "" {
 							tip = h.Alias

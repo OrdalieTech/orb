@@ -80,6 +80,17 @@ function stored(name) {
   const chunks = [...storage.map].filter(([key]) => key.startsWith(prefix)).sort(([a], [b]) => Number(a.slice(prefix.length)) - Number(b.slice(prefix.length)));
   return Buffer.concat(chunks.map(([, value]) => value)).toString();
 }
+// The memory plugin's journal (plugins/memory/filestore): {k, v} lines and {b: [...]} batches, each
+// value a JSON object in base64, an absent v a removal.
+function journal(text) {
+  const live = new Map();
+  for (const line of text.split("\n").filter(Boolean)) {
+    const record = JSON.parse(line);
+    for (const op of record.b ?? [record]) op.v === undefined ? live.delete(op.k) : live.set(op.k, JSON.parse(Buffer.from(op.v, "base64")));
+  }
+  return live;
+}
+const memoryLine = (key, value) => `${JSON.stringify({ k: key, v: Buffer.from(JSON.stringify(value)).toString("base64") })}\n`;
 const decoder = new TextDecoder();
 // The tab's catalog names no key of its own: it can use the fake provider only once a credential arrives.
 const KEYLESS = (() => {
@@ -110,7 +121,9 @@ rmSync(args.laptop, { recursive: true, force: true });
 for (const dir of ["home", "agent/memory"]) mkdirSync(join(args.laptop, dir), { recursive: true, mode: 0o700 });
 writeFileSync(join(args.laptop, "agent", "models.json"), MODELS("http://127.0.0.1:9/v1"));
 writeFileSync(join(args.laptop, "agent", "auth.json"), JSON.stringify({ fake: { type: "api_key", key: OWNER_KEY } }), { mode: 0o600 });
-writeFileSync(join(args.laptop, "agent", "memory", "memory.jsonl"), `${JSON.stringify({ item: { id: "owner-1", time: new Date().toISOString(), content: OWNER_MEMORY } })}\n`);
+// A turn key is e/<ms, 13 digits>-<8 hex>-<peer> (plugins/memory NewTurnKey).
+const ownerTurn = `e/${String(Date.now()).padStart(13, "0")}-0e2e0e2e-owner`;
+writeFileSync(join(args.laptop, "agent", "memory", "memory.jsonl"), memoryLine(ownerTurn, { id: ownerTurn, user: OWNER_MEMORY, ts: new Date().toISOString() }));
 const port = await freePort();
 const url = `ws://127.0.0.1:${port}/mitosis`;
 const daemon = spawn(args.orb, ["--pi-files", "mitosis", "--profile", args.profile, "run", "--web-listen", `127.0.0.1:${port}`, "--web-url", url], { env, stdio: ["ignore", "ignore", "pipe"] });
@@ -137,7 +150,7 @@ try {
   check(joined.owners?.includes(owner), "the tab joined another group", joined);
   const began = Date.now();
   await until("the owner's provider in the tab", async () => (await peer.models()).includes("fake/scripted"));
-  await until("the owner's memory in the tab", async () => stored("/agent/memory/memory.jsonl").includes(OWNER_MEMORY));
+  await until("the owner's memory in the tab", async () => journal(stored("/agent/memory/memory.jsonl")).get(ownerTurn)?.user === OWNER_MEMORY);
   check(JSON.parse(stored("/agent/auth.json")).fake?.key === OWNER_KEY, "the tab holds another credential");
   report.joined = { owner, tab: self.peer_id, receivedMs: Date.now() - began };
 
