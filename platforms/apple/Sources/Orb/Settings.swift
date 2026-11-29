@@ -20,8 +20,10 @@ struct Preferences: View {
             MCPView().page("MCP").tabItem { Label("MCP", systemImage: "server.rack") }.tag("mcp")
         }
         .font(.mono())
-        // The phone hosts nothing: Settings shows a machine it is paired with.
-        .onAppear { if nav.machine.isEmpty, let m = orb.home.machines.first(where: \.launch) { nav.machine = m.id } }
+        // The phone hosts nothing: Settings shows a machine it is paired with, once there is one.
+        .onChange(of: orb.home.machines.first(where: \.launch)?.id, initial: true) { _, host in
+            if nav.machine.isEmpty, let host { nav.machine = host }
+        }
     }
 }
 
