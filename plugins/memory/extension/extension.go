@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/OrdalieTech/orb/agent/extensions"
@@ -166,9 +167,34 @@ func isRateLimitError(errMsg *string) bool {
 	return strings.Contains(lower, "429") || strings.Contains(lower, "rate limit") || strings.Contains(lower, "too many requests")
 }
 
-// buildLazySummarizer resolves the compactor model dynamically at compaction time
-// using SelectCompactorModel and invokes either streamFn (in tests) or registry.StreamSimple.
+const compactorProviderCooldown = 5 * time.Minute
+
+func isUnsupportedProviderError(err error) bool {
+	if err == nil {
+		return false
+	}
+	lower := strings.ToLower(err.Error())
+	return strings.Contains(lower, "unavailable") ||
+		strings.Contains(lower, "does not support") ||
+		strings.Contains(lower, "not supported") ||
+		strings.Contains(lower, "unsupported api") ||
+		strings.Contains(lower, "permission_error") ||
+		strings.Contains(lower, "(403)") ||
+		strings.Contains(lower, "forbidden")
+}
+
+// buildLazySummarizer resolves the compactor pool dynamically at compaction time
+// using SelectCompactorPool and round-robins across healthy providers with
+// automatic failover, 5-minute transient cooldown, and permanent skip for
+// non-streamable/unsupported providers.
 func buildLazySummarizer(extCtx extensions.Context, streamFn engine.StreamFn, explicit string) memorysdk.Summarizer {
+	var (
+		mu            sync.Mutex
+		rrCursor      uint64
+		cooldownUntil = make(map[string]time.Time)
+		unsupported   = make(map[string]bool)
+	)
+
 	return func(ctx context.Context, systemPrompt, userPrompt string) (string, error) {
 		if extCtx == nil {
 			return "", errors.New("memory: no extension context available for compaction")
@@ -178,8 +204,8 @@ func buildLazySummarizer(extCtx extensions.Context, streamFn engine.StreamFn, ex
 		if registry != nil {
 			available = registry.Available(nil)
 		}
-		model := agentmemory.SelectCompactorModel(extCtx.Model(), available, explicit)
-		if model == nil {
+		pool := agentmemory.SelectCompactorPool(extCtx.Model(), available, explicit)
+		if len(pool) == 0 {
 			return "", errors.New("memory: compactor model disabled or unavailable")
 		}
 
@@ -194,46 +220,79 @@ func buildLazySummarizer(extCtx extensions.Context, streamFn engine.StreamFn, ex
 			},
 		}
 
+		mu.Lock()
+		start := int(rrCursor % uint64(len(pool)))
+		rrCursor++
+		mu.Unlock()
+
 		maxTok := float64(200)
-		if streamFn != nil {
-			opts := &ai.SimpleStreamOptions{
-				StreamOptions: ai.StreamOptions{MaxTokens: &maxTok},
+		var lastErr error
+		now := time.Now()
+
+		for i := 0; i < len(pool); i++ {
+			candidate := pool[(start+i)%len(pool)]
+			prov := string(candidate.Provider)
+
+			mu.Lock()
+			isUnsup := unsupported[prov]
+			cdUntil := cooldownUntil[prov]
+			mu.Unlock()
+			if isUnsup || now.Before(cdUntil) {
+				continue
 			}
-			stream, err := streamFn(ctx, model, aiCtx, opts)
-			if err != nil {
-				return "", err
+
+			var (
+				stream ai.AssistantMessageEventStream
+				err    error
+			)
+			if streamFn != nil {
+				opts := &ai.SimpleStreamOptions{
+					StreamOptions: ai.StreamOptions{MaxTokens: &maxTok},
+				}
+				stream, err = streamFn(ctx, &candidate, aiCtx, opts)
+			} else {
+				if registry == nil {
+					return "", errors.New("memory: no model registry available for compaction")
+				}
+				request, opts := toolutil.ModelRequest(ctx, registry, &candidate)
+				if opts == nil {
+					opts = &ai.SimpleStreamOptions{}
+				}
+				opts.MaxTokens = &maxTok
+				opts.SessionID = new("orb-memory-compact")
+				opts.Reasoning = nil
+				stream, err = registry.StreamSimple(ctx, &request, aiCtx, opts)
 			}
-			reply, err := ai.Collect(stream)
-			if err != nil {
-				return "", err
+
+			var reply *ai.AssistantMessage
+			if err == nil {
+				reply, err = ai.Collect(stream)
 			}
-			if reply == nil || reply.StopReason == ai.StopReasonError || reply.StopReason == ai.StopReasonAborted {
-				return "", errors.New("memory: compactor stream failed")
+			if err == nil && (reply == nil || reply.StopReason == ai.StopReasonError || reply.StopReason == ai.StopReasonAborted) {
+				if reply != nil && reply.ErrorMessage != nil && *reply.ErrorMessage != "" {
+					err = errors.New(*reply.ErrorMessage)
+				} else {
+					err = errors.New("memory: compactor stream failed")
+				}
 			}
-			return strings.TrimSpace(ai.ContentText(reply.Content)), nil
+			if err == nil {
+				return strings.TrimSpace(ai.ContentText(reply.Content)), nil
+			}
+
+			lastErr = err
+			mu.Lock()
+			if isUnsupportedProviderError(err) {
+				unsupported[prov] = true
+			} else {
+				cooldownUntil[prov] = time.Now().Add(compactorProviderCooldown)
+			}
+			mu.Unlock()
 		}
 
-		if registry == nil {
-			return "", errors.New("memory: no model registry available for compaction")
+		if lastErr != nil {
+			return "", fmt.Errorf("memory: all compactor providers failed (last: %w)", lastErr)
 		}
-		request, opts := toolutil.ModelRequest(ctx, registry, model)
-		if opts == nil {
-			opts = &ai.SimpleStreamOptions{}
-		}
-		opts.MaxTokens = &maxTok
-		opts.Reasoning = nil
-		stream, err := registry.StreamSimple(ctx, &request, aiCtx, opts)
-		if err != nil {
-			return "", err
-		}
-		reply, err := ai.Collect(stream)
-		if err != nil {
-			return "", err
-		}
-		if reply == nil || reply.StopReason == ai.StopReasonError || reply.StopReason == ai.StopReasonAborted {
-			return "", errors.New("memory: compactor stream failed")
-		}
-		return strings.TrimSpace(ai.ContentText(reply.Content)), nil
+		return "", errors.New("memory: all compactor providers are on cooldown or unsupported")
 	}
 }
 

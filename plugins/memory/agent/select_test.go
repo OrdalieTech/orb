@@ -2,6 +2,7 @@ package agentmemory
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/OrdalieTech/orb/ai"
@@ -114,5 +115,90 @@ func TestSelectCompactorModel(t *testing.T) {
 		t.Logf("provider=%-16s session=%-42s ($%.2f/$%.2f) -> picked=%-42s ($%.2f/$%.2f, ctx=%.0f)",
 			prov, session.ID, session.Cost.Input, session.Cost.Output,
 			picked.ID, picked.Cost.Input, picked.Cost.Output, picked.ContextWindow)
+	}
+}
+
+func TestSelectCompactorPool(t *testing.T) {
+	cat, err := models.Builtin()
+	if err != nil {
+		t.Fatalf("models.Builtin() failed: %v", err)
+	}
+	catalog := cat.Models()
+
+	filterProviders := func(provs ...ai.ProviderID) []ai.Model {
+		var out []ai.Model
+		for _, m := range catalog {
+			if slices.Contains(provs, m.Provider) {
+				out = append(out, m)
+			}
+		}
+		return out
+	}
+
+	scenarios := []struct {
+		name      string
+		providers []ai.ProviderID
+		sessProv  ai.ProviderID
+	}{
+		{
+			name:      "multi-subscription (claude-sessions + openai-codex + google + opencode-go + xai)",
+			providers: []ai.ProviderID{"claude-sessions", "openai-codex", "google", "opencode-go", "xai"},
+			sessProv:  "openai-codex",
+		},
+		{
+			name:      "multi-api (anthropic + openai + google)",
+			providers: []ai.ProviderID{"anthropic", "openai", "google"},
+			sessProv:  "anthropic",
+		},
+	}
+
+	for _, sc := range scenarios {
+		t.Run(sc.name, func(t *testing.T) {
+			avail := filterProviders(sc.providers...)
+			if len(avail) == 0 {
+				t.Fatalf("no models found for providers %v", sc.providers)
+			}
+			var session *ai.Model
+			for i := range avail {
+				if avail[i].Provider == sc.sessProv && (avail[i].Type == "" || avail[i].Type == "chat") && slices.Contains(avail[i].Input, ai.InputText) {
+					if session == nil || blendedCost(avail[i]) > blendedCost(*session) {
+						cp := avail[i]
+						session = &cp
+					}
+				}
+			}
+
+			pool := SelectCompactorPool(session, avail, "")
+			if len(pool) == 0 {
+				t.Fatalf("SelectCompactorPool returned empty pool")
+			}
+
+			seenProv := make(map[ai.ProviderID]bool)
+			for i, m := range pool {
+				b := blendedCost(m)
+				t.Logf("[%d] provider=%-16s id=%-40s ($%.2f/$%.2f, blended=$%.3f, ctx=%.0f, maxTok=%.0f)",
+					i, m.Provider, m.ID, m.Cost.Input, m.Cost.Output, b, m.ContextWindow, m.MaxTokens)
+
+				if seenProv[m.Provider] {
+					t.Errorf("duplicate provider %s in pool", m.Provider)
+				}
+				seenProv[m.Provider] = true
+
+				lower := strings.ToLower(m.ID)
+				if strings.HasSuffix(lower, ":batch") || strings.HasSuffix(lower, "-batch") ||
+					strings.HasSuffix(lower, ":free") || strings.HasSuffix(lower, ":beta") {
+					t.Errorf("non-interactive variant selected: %s/%s", m.Provider, m.ID)
+				}
+				if m.ContextWindow < 64000 {
+					t.Errorf("legacy/small context model selected: %s/%s (ctx=%.0f)", m.Provider, m.ID, m.ContextWindow)
+				}
+				if b > 5.0 {
+					t.Errorf("unexpectedly expensive model in compactor pool: %s/%s (blended=$%.2f)", m.Provider, m.ID, b)
+				}
+			}
+			if session != nil && seenProv[session.Provider] && pool[0].Provider != session.Provider {
+				t.Errorf("expected session provider %s first in pool, got %s", session.Provider, pool[0].Provider)
+			}
+		})
 	}
 }

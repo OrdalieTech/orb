@@ -243,8 +243,29 @@ func TestSessionCoherentCompactionAndFreeNodes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CompactForce interleaved: %v", err)
 	}
-	if created2 != 0 {
-		t.Fatalf("expected 0 nodes when sessions strictly alternate (no contiguous same-session run >=2), got %d", created2)
+	if created2 != 2 {
+		t.Fatalf("expected 2 session-coherent nodes (one for sessA, one for sessB), got %d", created2)
+	}
+	recs2, _ := st2.Scan(ctx, ScanOptions{Prefix: PrefixNode})
+	seenSess := map[string]bool{}
+	for _, r := range recs2 {
+		var n SummaryNode
+		if err := json.Unmarshal(r.Value, &n); err != nil {
+			t.Fatal(err)
+		}
+		if n.Session != "sessA" && n.Session != "sessB" {
+			t.Fatalf("unexpected node session %q", n.Session)
+		}
+		seenSess[n.Session] = true
+		for _, childRef := range n.Children {
+			tr, ok, err := GetTurn(ctx, st2, childRef)
+			if err != nil || !ok || tr.Session != n.Session {
+				t.Fatalf("node %s (%s) mixed child %s from session %q", n.ID, n.Session, childRef, tr.Session)
+			}
+		}
+	}
+	if !seenSess["sessA"] || !seenSess["sessB"] {
+		t.Fatalf("expected both sessA and sessB nodes, got %v", seenSess)
 	}
 }
 

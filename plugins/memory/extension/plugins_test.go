@@ -2,6 +2,7 @@ package extension
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -165,4 +166,149 @@ func TestExtensionLifecycleAndCommands(t *testing.T) {
 	if err := cmd.Handler(ctx, "compact", nil); err == nil {
 		t.Fatal("expected /memory compact to report paused after 429")
 	}
+}
+
+type fakeModelRegistry struct {
+	extensions.ModelRegistry
+	models []ai.Model
+}
+
+func (f *fakeModelRegistry) Available(_ map[string]string) []ai.Model {
+	return f.models
+}
+
+type fakeExtContext struct {
+	extensions.Context
+	model    *ai.Model
+	registry extensions.ModelRegistry
+}
+
+func (f *fakeExtContext) Model() *ai.Model                        { return f.model }
+func (f *fakeExtContext) ModelRegistry() extensions.ModelRegistry { return f.registry }
+
+func okStream(text string) ai.AssistantMessageEventStream {
+	msg := &ai.AssistantMessage{
+		Content:    []ai.AssistantContentBlock{&ai.TextContent{Text: text}},
+		StopReason: ai.StopReasonStop,
+	}
+	return func(yield func(ai.AssistantMessageEvent, error) bool) {
+		yield(&ai.DoneEvent{Reason: ai.StopReasonStop, Message: msg}, nil)
+	}
+}
+
+func TestRoundRobinSummarizer(t *testing.T) {
+	mkModel := func(prov ai.ProviderID, id string, cost float64) ai.Model {
+		return ai.Model{
+			ID:            id,
+			API:           ai.APIOpenAICompletions,
+			Provider:      prov,
+			Type:          "chat",
+			Input:         ai.InputModalities{ai.InputText},
+			ContextWindow: 128000,
+			MaxTokens:     8192,
+			Cost:          ai.ModelCost{Input: cost, Output: cost},
+		}
+	}
+
+	mA := mkModel("provA", "model-a-2.0", 0.10)
+	mB := mkModel("provB", "model-b-2.0", 0.20)
+	mC := mkModel("provC", "model-c-2.0", 0.30)
+
+	extCtx := &fakeExtContext{
+		model:    &mA,
+		registry: &fakeModelRegistry{models: []ai.Model{mA, mB, mC}},
+	}
+
+	t.Run("rotates round-robin across 3 providers", func(t *testing.T) {
+		var mu sync.Mutex
+		var order []ai.ProviderID
+		sum := buildLazySummarizer(extCtx, func(_ context.Context, model *ai.Model, _ ai.Context, _ *ai.SimpleStreamOptions) (ai.AssistantMessageEventStream, error) {
+			mu.Lock()
+			order = append(order, model.Provider)
+			mu.Unlock()
+			return okStream("summary from " + string(model.Provider)), nil
+		}, "")
+
+		for i := 0; i < 4; i++ {
+			out, err := sum(context.Background(), "sys", "user")
+			if err != nil {
+				t.Fatalf("call %d failed: %v", i, err)
+			}
+			if !strings.HasPrefix(out, "summary from ") {
+				t.Fatalf("unexpected output: %q", out)
+			}
+		}
+
+		want := []ai.ProviderID{"provA", "provB", "provC", "provA"}
+		if len(order) != len(want) {
+			t.Fatalf("order=%v, want %v", order, want)
+		}
+		for i := range want {
+			if order[i] != want[i] {
+				t.Fatalf("order[%d]=%s, want %s (full: %v)", i, order[i], want[i], order)
+			}
+		}
+	})
+
+	t.Run("skips non-streamable provider permanently after 1 attempt", func(t *testing.T) {
+		var mu sync.Mutex
+		attempts := make(map[ai.ProviderID]int)
+		sum := buildLazySummarizer(extCtx, func(_ context.Context, model *ai.Model, _ ai.Context, _ *ai.SimpleStreamOptions) (ai.AssistantMessageEventStream, error) {
+			mu.Lock()
+			attempts[model.Provider]++
+			mu.Unlock()
+			if model.Provider == "provA" {
+				return nil, errors.New("provider provA is unavailable for direct streaming")
+			}
+			return okStream("ok-" + string(model.Provider)), nil
+		}, "")
+
+		for i := 0; i < 4; i++ {
+			out, err := sum(context.Background(), "sys", "user")
+			if err != nil {
+				t.Fatalf("call %d failed: %v", i, err)
+			}
+			if out == "" {
+				t.Fatalf("call %d returned empty summary", i)
+			}
+		}
+
+		if attempts["provA"] != 1 {
+			t.Fatalf("expected provA to be attempted exactly once before permanent skip, got %d", attempts["provA"])
+		}
+		if attempts["provB"] == 0 || attempts["provC"] == 0 {
+			t.Fatalf("expected failover to provB and provC, got attempts=%v", attempts)
+		}
+	})
+
+	t.Run("429 places provider on cooldown and fails over immediately", func(t *testing.T) {
+		var mu sync.Mutex
+		attempts := make(map[ai.ProviderID]int)
+		sum := buildLazySummarizer(extCtx, func(_ context.Context, model *ai.Model, _ ai.Context, _ *ai.SimpleStreamOptions) (ai.AssistantMessageEventStream, error) {
+			mu.Lock()
+			attempts[model.Provider]++
+			mu.Unlock()
+			if model.Provider == "provA" {
+				return nil, errors.New("HTTP 429 Too Many Requests")
+			}
+			return okStream("ok-" + string(model.Provider)), nil
+		}, "")
+
+		for i := 0; i < 4; i++ {
+			out, err := sum(context.Background(), "sys", "user")
+			if err != nil {
+				t.Fatalf("call %d failed: %v", i, err)
+			}
+			if out == "" {
+				t.Fatalf("call %d returned empty summary", i)
+			}
+		}
+
+		if attempts["provA"] != 1 {
+			t.Fatalf("expected provA to be placed on cooldown after 1st 429, got %d attempts", attempts["provA"])
+		}
+		if attempts["provB"] == 0 || attempts["provC"] == 0 {
+			t.Fatalf("expected failover to provB and provC, got attempts=%v", attempts)
+		}
+	})
 }

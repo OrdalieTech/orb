@@ -80,8 +80,13 @@ func nodeToViewItem(n SummaryNode) ViewItem {
 	}
 }
 
-// BuildView constructs the O(log N) bounded memory view with hysteresis and a hard byte cap.
-func BuildView(ctx context.Context, store Store, highBytes int) (*View, error) {
+const maxFrontierItems = 256
+
+// loadViewFrontier loads the persisted logical view frontier plus recent unmerged turns,
+// applies existing covering summary nodes and zero-LLM free nodes, and persists the
+// logical frontier (capped at maxFrontierItems) WITHOUT truncating uncompacted turns
+// prematurely for display.
+func loadViewFrontier(ctx context.Context, store Store, highBytes int) (*View, error) {
 	high, low := NormalizeConfig(Config{ViewBytes: highBytes})
 
 	var persisted ViewState
@@ -131,7 +136,6 @@ func BuildView(ctx context.Context, store Store, highBytes int) (*View, error) {
 
 	// Hysteresis: only merge when over HighBytes, then reduce down to LowBytes.
 	if v.Bytes > high {
-		// 1. Load bounded recent summary nodes and incorporate covering nodes oldest-first.
 		nodeRecs, err := store.Scan(ctx, ScanOptions{Prefix: PrefixNode, Limit: 256, Reverse: true})
 		if err != nil {
 			return nil, err
@@ -146,7 +150,6 @@ func BuildView(ctx context.Context, store Store, highBytes int) (*View, error) {
 				nodes = append(nodes, n)
 			}
 		}
-		// Sort oldest-first, lower-level first so merges happen deterministically from the oldest prefix.
 		slices.SortFunc(nodes, func(a, b SummaryNode) int {
 			if c := a.FirstTS.Compare(b.FirstTS); c != 0 {
 				return c
@@ -160,8 +163,8 @@ func BuildView(ctx context.Context, store Store, highBytes int) (*View, error) {
 		for v.Bytes > low {
 			merged := false
 			for _, n := range nodes {
-				if idx, ok := findContiguousChildren(v.Items, n.Children); ok {
-					v.Items = replaceSpan(v.Items, idx, len(n.Children), nodeToViewItem(n))
+				if idxs, ok := findChildrenIndices(v.Items, n.Children); ok {
+					v.Items = replaceIndices(v.Items, idxs, nodeToViewItem(n))
 					v.Bytes = len(v.Render())
 					merged = true
 					if v.Bytes <= low {
@@ -174,7 +177,7 @@ func BuildView(ctx context.Context, store Store, highBytes int) (*View, error) {
 			}
 		}
 
-		// 2. Free-node promotion (0 LLM calls): merge contiguous b=4 groups that fit in <= NodeBytes.
+		// Free-node promotion (0 LLM calls): merge b=4 groups that fit in <= NodeBytes.
 		if v.Bytes > low {
 			promoted, err := promoteFreeNodes(ctx, store, &v.Items, low)
 			if err != nil {
@@ -186,20 +189,9 @@ func BuildView(ctx context.Context, store Store, highBytes int) (*View, error) {
 		}
 	}
 
-	// 3. HARD GUARANTEED CAP: View.Bytes <= HighBytes is an unbreakable invariant.
-	for v.Bytes > high && len(v.Items) > 1 {
-		v.Items = v.Items[1:]
-		v.OmittedCount++
-		v.Bytes = len(v.Render())
-	}
-	if v.Bytes > high && len(v.Items) == 1 {
-		// Truncate single oversized item so rendered output never exceeds high.
-		overhead := len(v.Render()) - len(v.Items[0].Text)
-		avail := high - overhead - 16
-		if avail < 16 {
-			avail = 16
-		}
-		v.Items[0].Text = TruncateUTF8(v.Items[0].Text, avail)
+	// Keep persisted logical frontier bounded even if compactor is offline for months.
+	if len(v.Items) > maxFrontierItems {
+		v.Items = v.Items[len(v.Items)-maxFrontierItems:]
 		v.Bytes = len(v.Render())
 	}
 
@@ -222,6 +214,54 @@ func BuildView(ctx context.Context, store Store, highBytes int) (*View, error) {
 	return v, nil
 }
 
+// BuildView constructs the O(log N) bounded memory view with hysteresis and an unbreakable
+// display byte cap (View.Bytes <= HighBytes).
+func BuildView(ctx context.Context, store Store, highBytes int) (*View, error) {
+	v, err := loadViewFrontier(ctx, store, highBytes)
+	if err != nil {
+		return nil, err
+	}
+
+	// Clone items before applying display-only hard cap (O(N), never re-rendering in a loop)
+	// so the persisted frontier stays intact for background compaction.
+	display := slices.Clone(v.Items)
+	lineLens := make([]int, len(display))
+	totalBytes := 0
+	for i, it := range display {
+		n := len(renderViewLine(it))
+		lineLens[i] = n
+		if i > 0 {
+			totalBytes++ // '\n'
+		}
+		totalBytes += n
+	}
+
+	omitted := 0
+	start := 0
+	for len(display)-start > 1 {
+		omitHeader := 0
+		if omitted > 0 {
+			omitHeader = len(fmt.Sprintf("[+%d earlier items — use memory(search/zoom)]\n", omitted))
+		}
+		if totalBytes+omitHeader <= v.HighBytes {
+			break
+		}
+		totalBytes -= lineLens[start] + 1
+		start++
+		omitted++
+	}
+	v.Items = display[start:]
+	v.OmittedCount = omitted
+	v.Bytes = len(v.Render())
+	if v.Bytes > v.HighBytes && len(v.Items) == 1 {
+		overhead := v.Bytes - len(v.Items[0].Text)
+		avail := max(16, v.HighBytes-overhead-16)
+		v.Items[0].Text = TruncateUTF8(v.Items[0].Text, avail)
+		v.Bytes = len(v.Render())
+	}
+	return v, nil
+}
+
 func viewStateEqual(a, b ViewState) bool {
 	if a.LastTurnKey != b.LastTurnKey || len(a.Items) != len(b.Items) {
 		return false
@@ -234,38 +274,50 @@ func viewStateEqual(a, b ViewState) bool {
 	return true
 }
 
-func findContiguousChildren(items []ViewItem, children []string) (int, bool) {
-	n := len(children)
-	if n == 0 || len(items) < n {
-		return -1, false
+func findChildrenIndices(items []ViewItem, children []string) ([]int, bool) {
+	if len(children) == 0 || len(items) < len(children) {
+		return nil, false
 	}
-	for i := 0; i <= len(items)-n; i++ {
-		if items[i].Ref != children[0] {
-			continue
-		}
-		match := true
-		for j := 1; j < n; j++ {
-			if items[i+j].Ref != children[j] {
-				match = false
-				break
-			}
-		}
-		if match {
-			return i, true
-		}
+	pos := make(map[string]int, len(items))
+	for i, it := range items {
+		pos[it.Ref] = i
 	}
-	return -1, false
+	idxs := make([]int, 0, len(children))
+	for _, ref := range children {
+		i, ok := pos[ref]
+		if !ok {
+			return nil, false
+		}
+		idxs = append(idxs, i)
+	}
+	slices.Sort(idxs)
+	return idxs, true
 }
 
-func replaceSpan(items []ViewItem, start, count int, replacement ViewItem) []ViewItem {
-	out := make([]ViewItem, 0, len(items)-count+1)
-	out = append(out, items[:start]...)
-	out = append(out, replacement)
-	out = append(out, items[start+count:]...)
+func replaceIndices(items []ViewItem, idxs []int, replacement ViewItem) []ViewItem {
+	if len(idxs) == 0 {
+		return items
+	}
+	drop := make(map[int]bool, len(idxs)-1)
+	for _, i := range idxs[1:] {
+		drop[i] = true
+	}
+	first := idxs[0]
+	out := make([]ViewItem, 0, len(items)-len(idxs)+1)
+	for i, it := range items {
+		if i == first {
+			out = append(out, replacement)
+			continue
+		}
+		if drop[i] {
+			continue
+		}
+		out = append(out, it)
+	}
 	return out
 }
 
-// promoteFreeNodes merges contiguous b=4 groups whose verbatim combined text fits in <= NodeBytes
+// promoteFreeNodes merges b=4 groups whose verbatim combined text fits in <= NodeBytes
 // into free SummaryNodes (0 LLM calls). Stops once rendered size <= targetBytes (if targetBytes > 0).
 func promoteFreeNodes(ctx context.Context, store Store, items *[]ViewItem, targetBytes int) (int, error) {
 	promoted := 0
@@ -276,49 +328,80 @@ func promoteFreeNodes(ctx context.Context, store Store, items *[]ViewItem, targe
 				break
 			}
 		}
-		idx, group := findFreeGroup(*items)
-		if idx < 0 {
+		idxs, group := findFreeGroup(*items)
+		if len(idxs) == 0 {
 			break
 		}
 		node := buildFreeNode(group)
 		if err := PutNode(ctx, store, node); err != nil {
 			return promoted, err
 		}
-		*items = replaceSpan(*items, idx, len(group), nodeToViewItem(node))
+		*items = replaceIndices(*items, idxs, nodeToViewItem(node))
 		promoted++
 	}
 	return promoted, nil
 }
 
-func findFreeGroup(items []ViewItem) (int, []ViewItem) {
+func findFreeGroup(items []ViewItem) ([]int, []ViewItem) {
 	if len(items) < BranchFactor {
-		return -1, nil
+		return nil, nil
 	}
-	for i := 0; i <= len(items)-BranchFactor; i++ {
-		group := items[i : i+BranchFactor]
-		if !sameGroupKind(group) {
+	// 1. Check same-session turn groups of size BranchFactor (supports interleaved sessions!).
+	bySess := make(map[string][]int)
+	var sessOrder []string
+	for i, it := range items {
+		if it.Kind != "turn" {
 			continue
 		}
-		combined := combineVerbatim(group)
-		if len(combined) <= NodeBytes {
-			return i, group
+		if _, ok := bySess[it.Session]; !ok {
+			sessOrder = append(sessOrder, it.Session)
+		}
+		bySess[it.Session] = append(bySess[it.Session], i)
+	}
+	for _, sess := range sessOrder {
+		idxs := bySess[sess]
+		if len(idxs) < BranchFactor {
+			continue
+		}
+		pick := idxs[:BranchFactor]
+		group := pickItems(items, pick)
+		if len(combineVerbatim(group)) <= NodeBytes {
+			return pick, group
 		}
 	}
-	return -1, nil
+	// 2. Check same-level summary groups of size BranchFactor.
+	byLevel := make(map[int][]int)
+	var levels []int
+	for i, it := range items {
+		if it.Kind != "summary" {
+			continue
+		}
+		if _, ok := byLevel[it.Level]; !ok {
+			levels = append(levels, it.Level)
+		}
+		byLevel[it.Level] = append(byLevel[it.Level], i)
+	}
+	slices.Sort(levels)
+	for _, lvl := range levels {
+		idxs := byLevel[lvl]
+		if len(idxs) < BranchFactor {
+			continue
+		}
+		pick := idxs[:BranchFactor]
+		group := pickItems(items, pick)
+		if len(combineVerbatim(group)) <= NodeBytes {
+			return pick, group
+		}
+	}
+	return nil, nil
 }
 
-func sameGroupKind(group []ViewItem) bool {
-	first := group[0]
-	for _, it := range group[1:] {
-		if it.Kind != first.Kind || it.Level != first.Level {
-			return false
-		}
-		// Level-1 turns MUST belong to the exact same session!
-		if first.Kind == "turn" && it.Session != first.Session {
-			return false
-		}
+func pickItems(items []ViewItem, idxs []int) []ViewItem {
+	out := make([]ViewItem, len(idxs))
+	for i, idx := range idxs {
+		out[i] = items[idx]
 	}
-	return true
+	return out
 }
 
 func combineVerbatim(group []ViewItem) string {

@@ -10,44 +10,125 @@ import (
 	"github.com/OrdalieTech/orb/ai"
 )
 
-// SelectCompactorModel selects a cheap, modern, same-provider compactor model
-// without hardcoding any model IDs or version numbers.
+// SelectCompactorModel selects a cheap, modern compactor model without
+// hardcoding any model IDs or version numbers. It returns the first model
+// of SelectCompactorPool.
 func SelectCompactorModel(session *ai.Model, available []ai.Model, explicit string) *ai.Model {
+	if session == nil && strings.TrimSpace(explicit) == "" {
+		return nil
+	}
+	pool := SelectCompactorPool(session, available, explicit)
+	if len(pool) == 0 {
+		return nil
+	}
+	cp := pool[0]
+	return &cp
+}
+
+// SelectCompactorPool returns a deterministic, budget-filtered pool of one
+// lightweight modern compactor model per eligible provider, ordered with the
+// session's provider first (if eligible), then by blended cost ascending and
+// provider ID ascending.
+func SelectCompactorPool(session *ai.Model, available []ai.Model, explicit string) []ai.Model {
 	exp := strings.TrimSpace(explicit)
 	if strings.EqualFold(exp, "off") || strings.EqualFold(exp, "none") {
 		return nil
 	}
 	if exp != "" {
 		if m := findExplicitModel(available, exp); m != nil {
-			return m
+			return []ai.Model{*m}
 		}
 		return nil
 	}
-	if session == nil {
+
+	byProvider := make(map[ai.ProviderID][]ai.Model)
+	for _, m := range available {
+		byProvider[m.Provider] = append(byProvider[m.Provider], m)
+	}
+	if session != nil {
+		if _, ok := byProvider[session.Provider]; !ok {
+			byProvider[session.Provider] = []ai.Model{*session}
+		}
+	}
+	if len(byProvider) == 0 {
 		return nil
 	}
 
-	// When the session itself has zero catalog cost (e.g. OAuth subscription or
-	// local proxy), stay on the session model to avoid billing surprises.
-	if session.Cost.Input <= 0 {
-		cp := *session
-		return &cp
+	providers := make([]ai.ProviderID, 0, len(byProvider))
+	for p := range byProvider {
+		providers = append(providers, p)
+	}
+	slices.Sort(providers)
+
+	var picked []ai.Model
+	for _, p := range providers {
+		if best := selectBestInProvider(session, p, byProvider[p]); best != nil {
+			picked = append(picked, *best)
+		}
+	}
+	if len(picked) == 0 {
+		if session != nil {
+			return []ai.Model{*session}
+		}
+		return nil
 	}
 
-	ctxFloor := min(session.ContextWindow/2, 128000)
-	maxTokFloor := min(session.MaxTokens/2, 8192)
-	isAggregator := isMultiVendorAggregator(session.Provider)
-
-	type candidate struct {
-		model   ai.Model
-		major   int
-		minor   int
-		blended float64
+	// Compute cheapest positive blended cost across all providers in the pool.
+	var minPos float64
+	for _, m := range picked {
+		if b := blendedCost(m); b > 0 && (minPos == 0 || b < minPos) {
+			minPos = b
+		}
 	}
 
-	var pool []candidate
-	for _, m := range available {
-		if m.Provider != session.Provider {
+	var filtered []ai.Model
+	for _, m := range picked {
+		b := blendedCost(m)
+		if b == 0 || b <= 0.60 || (minPos > 0 && b <= minPos*4) || len(picked) == 1 {
+			filtered = append(filtered, m)
+		}
+	}
+	if len(filtered) == 0 {
+		// Nothing passed the budget filter; keep session's provider if present,
+		// otherwise keep all picked so we can sort and return them.
+		if session != nil {
+			for _, m := range picked {
+				if m.Provider == session.Provider {
+					filtered = append(filtered, m)
+					break
+				}
+			}
+		}
+		if len(filtered) == 0 {
+			filtered = picked
+		}
+	}
+
+	// Deterministic sort: session provider first, then blended cost ascending, then provider name ascending.
+	slices.SortFunc(filtered, func(a, b ai.Model) int {
+		if session != nil {
+			aSess := a.Provider == session.Provider
+			bSess := b.Provider == session.Provider
+			if aSess != bSess {
+				if aSess {
+					return -1
+				}
+				return 1
+			}
+		}
+		if c := cmp.Compare(blendedCost(a), blendedCost(b)); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Provider, b.Provider)
+	})
+
+	return filtered
+}
+
+func selectBestInProvider(session *ai.Model, prov ai.ProviderID, provModels []ai.Model) *ai.Model {
+	var chatModels []ai.Model
+	for _, m := range provModels {
+		if m.API == "" {
 			continue
 		}
 		if m.Type != "" && m.Type != "chat" {
@@ -56,47 +137,78 @@ func SelectCompactorModel(session *ai.Model, available []ai.Model, explicit stri
 		if !slices.Contains(m.Input, ai.InputText) {
 			continue
 		}
-		if m.ContextWindow < ctxFloor || m.MaxTokens < maxTokFloor {
-			continue
-		}
-		if m.Cost.Input <= 0 {
-			continue
-		}
 		if isNonInteractiveVariant(m.ID) {
 			continue
 		}
-		b := blendedCost(m)
-		if isAggregator && b < 0.05 {
-			continue
-		}
+		chatModels = append(chatModels, m)
+	}
+	if len(chatModels) == 0 {
+		return nil
+	}
+
+	// Modern capability floor: ContextWindow >= 128000 (fallback >= 64000).
+	ctxFiltered := filterModels(chatModels, func(m ai.Model) bool { return m.ContextWindow >= 128000 })
+	if len(ctxFiltered) == 0 {
+		ctxFiltered = filterModels(chatModels, func(m ai.Model) bool { return m.ContextWindow >= 64000 })
+	}
+	if len(ctxFiltered) == 0 {
+		ctxFiltered = chatModels
+	}
+
+	// MaxTokens >= 8192 (fallback >= 4096).
+	tokFiltered := filterModels(ctxFiltered, func(m ai.Model) bool { return m.MaxTokens >= 8192 })
+	if len(tokFiltered) == 0 {
+		tokFiltered = filterModels(ctxFiltered, func(m ai.Model) bool { return m.MaxTokens >= 4096 })
+	}
+	if len(tokFiltered) == 0 {
+		tokFiltered = ctxFiltered
+	}
+
+	// When a provider lists paid models, exclude $0 free/experimental tiers; on
+	// multi-vendor aggregators also require a $0.05/1M floor.
+	minFloor := 0.0
+	if isMultiVendorAggregator(prov) {
+		minFloor = 0.05
+	}
+	if paid := filterModels(tokFiltered, func(m ai.Model) bool {
+		return m.Cost.Input > 0 && blendedCost(m) >= minFloor
+	}); len(paid) > 0 {
+		tokFiltered = paid
+	}
+
+	type candidate struct {
+		model   ai.Model
+		major   int
+		minor   int
+		blended float64
+	}
+
+	pool := make([]candidate, 0, len(tokFiltered))
+	for _, m := range tokFiltered {
 		maj, minV := parseModelVersion(m.ID)
 		pool = append(pool, candidate{
 			model:   m,
 			major:   maj,
 			minor:   minV,
-			blended: b,
+			blended: blendedCost(m),
 		})
 	}
 
-	if len(pool) == 0 {
-		cp := *session
-		return &cp
-	}
-
-	// Narrow to the same vendor family when available on multi-vendor providers.
-	if fam := extractVendorFamily(session.ID); fam != "" {
-		var sameFam []candidate
-		for _, c := range pool {
-			if extractVendorFamily(c.model.ID) == fam {
-				sameFam = append(sameFam, c)
+	// Narrow to the session's vendor family when this is the session's provider.
+	if session != nil && session.Provider == prov {
+		if fam := extractVendorFamily(session.ID); fam != "" {
+			var sameFam []candidate
+			for _, c := range pool {
+				if extractVendorFamily(c.model.ID) == fam {
+					sameFam = append(sameFam, c)
+				}
+			}
+			if len(sameFam) > 0 {
+				pool = sameFam
 			}
 		}
-		if len(sameFam) > 0 {
-			pool = sameFam
-		}
 	}
 
-	// Find maxMajor among surviving candidates.
 	maxMajor := 0
 	for _, c := range pool {
 		if c.major > maxMajor {
@@ -104,9 +216,7 @@ func SelectCompactorModel(session *ai.Model, available []ai.Model, explicit stri
 		}
 	}
 
-	sessionBlended := blendedCost(*session)
-
-	pickFrom := func(minMajor int) *ai.Model {
+	pickFrom := func(minMajor int) *candidate {
 		var tier []candidate
 		for _, c := range pool {
 			if c.major >= minMajor {
@@ -131,31 +241,47 @@ func SelectCompactorModel(session *ai.Model, available []ai.Model, explicit stri
 			}
 			return cmp.Compare(a.model.ID, b.model.ID)
 		})
-		top := tier[0]
-		if top.blended*2 <= sessionBlended {
-			cp := top.model
-			return &cp
-		}
-		return nil
+		cp := tier[0]
+		return &cp
 	}
 
 	if maxMajor > 0 {
-		if m := pickFrom(maxMajor); m != nil {
-			return m
+		top := pickFrom(maxMajor)
+		if top != nil {
+			// If maxMajor has no affordable mini/light tier (> $0.60/1M blended),
+			// check maxMajor-1 for a significantly cheaper light tier.
+			if top.blended > 0.60 && maxMajor-1 >= 1 {
+				if prev := pickFrom(maxMajor - 1); prev != nil && (prev.blended <= 0.60 || prev.blended*2 <= top.blended) {
+					cp := prev.model
+					return &cp
+				}
+			}
+			cp := top.model
+			return &cp
 		}
 		if maxMajor-1 >= 1 {
-			if m := pickFrom(maxMajor - 1); m != nil {
-				return m
+			if prev := pickFrom(maxMajor - 1); prev != nil {
+				cp := prev.model
+				return &cp
 			}
-		}
-	} else {
-		if m := pickFrom(0); m != nil {
-			return m
 		}
 	}
 
-	cp := *session
-	return &cp
+	if top := pickFrom(0); top != nil {
+		cp := top.model
+		return &cp
+	}
+	return nil
+}
+
+func filterModels(models []ai.Model, keep func(ai.Model) bool) []ai.Model {
+	var out []ai.Model
+	for _, m := range models {
+		if keep(m) {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 func findExplicitModel(available []ai.Model, explicit string) *ai.Model {
