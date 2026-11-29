@@ -121,150 +121,101 @@ func TestTabBusyLabel(t *testing.T) {
 	}
 }
 
-func TestCollectLiveActivity(t *testing.T) {
-	hueFn := func(peer string) int {
-		if peer == "mac-mini" {
-			return 2
+func TestCollectTabActivity(t *testing.T) {
+	t.Run("nil or idle tab is empty", func(t *testing.T) {
+		if snap := collectTabActivity(nil, nil); !snap.empty() {
+			t.Fatalf("expected empty snapshot for nil tab, got %+v", snap)
 		}
-		return 0
-	}
-
-	t.Run("empty idle state", func(t *testing.T) {
-		tabs := []Tab{
-			{ID: "t1", Title: "idle", Busy: false},
+		tab := &Tab{ID: "t1", Title: "idle", Busy: false}
+		rows := []Row{
+			{Kind: "run", Live: true, Actions: []Action{{Key: "a1", Verb: "bash", Target: "go test", Live: true}}},
 		}
-		home := Home{
-			Machines: []Machine{
-				{ID: "m1", Name: "local", Running: []Running{{Instance: "i1", Busy: false, Open: true}}},
-			},
-		}
-		snap := collectLiveActivity(tabs, nil, home, hueFn)
+		snap := collectTabActivity(tab, rows)
 		if !snap.empty() {
-			t.Fatalf("expected empty snapshot, got %+v", snap)
+			t.Fatalf("expected empty snapshot for idle tab, got %+v", snap)
 		}
-		if got := liveActivitySummary(snap); got != "" {
-			t.Fatalf("liveActivitySummary(empty) = %q, want empty", got)
+		if got := tabActivitySummary(snap); got != "" {
+			t.Fatalf("tabActivitySummary(empty) = %q, want empty", got)
 		}
 	})
 
-	t.Run("pending inputs, live tools, live subagents, thinking agent, and unopened remote", func(t *testing.T) {
-		tabs := []Tab{
-			{
-				ID:    "t-ask",
-				Title: "deploy",
-				Peer:  "mac-mini",
-				Where: "mac-mini",
-				Ask:   &Ask{ID: "a1", Title: "Approve production push?"},
-			},
-			{
-				ID:    "t-tools",
-				Title: "tests",
-				Peer:  "local",
-				Where: "local",
-				Busy:  true,
-			},
-			{
-				ID:     "t-think",
-				Title:  "planning",
-				Peer:   "local",
-				Where:  "local",
-				Busy:   true,
-				Status: "thinking…",
-			},
+	t.Run("busy main thread with no live tools/subagents/input is empty", func(t *testing.T) {
+		tab := &Tab{ID: "t-think", Title: "planning", Busy: true, Streaming: true, Status: "thinking…"}
+		rows := []Row{
+			{Kind: "run", Live: true, Now: "thinking…", Actions: []Action{{Key: "a1", Verb: "read", Target: "main.go", Live: false}}},
 		}
-		rows := map[string][]Row{
-			"t-tools": {
-				{
-					Kind: "run",
-					Live: true,
-					Actions: []Action{
-						{Verb: "read", Target: "main.go", Live: false},
-						{Verb: "bash", Target: "go test ./...", Live: true},
-					},
-				},
-				{
-					Kind: "peer",
-					Exchange: &Exchange{
-						Scope:  "subagent",
-						Who:    "researcher",
-						Text:   "inspecting activity_bar.go",
-						Steps:  "reading model.go\ngrep ui.Row",
-						Status: "working",
-						Live:   true,
-					},
+		snap := collectTabActivity(tab, rows)
+		if !snap.empty() {
+			t.Fatalf("expected empty snapshot when no child process is live, got %+v", snap)
+		}
+		if got := tabActivitySummary(snap); got != "" {
+			t.Fatalf("tabActivitySummary() = %q, want empty", got)
+		}
+	})
+
+	t.Run("captures live tools and live subagents on the active tab only", func(t *testing.T) {
+		tab := &Tab{ID: "t-tools", Title: "tests", Busy: true}
+		rows := []Row{
+			{
+				Kind: "run",
+				Live: true,
+				Actions: []Action{
+					{Key: "a1", Verb: "read", Target: "main.go", Live: false},
+					{Key: "a2", Verb: "bash", Target: "go test ./...", Live: true},
 				},
 			},
-		}
-		home := Home{
-			Machines: []Machine{
-				{
-					ID:   "m-remote",
-					Name: "gpu-box",
-					Hue:  3,
-					Running: []Running{
-						{Instance: "inst-1", Label: "train-model", Busy: true, Open: false},
-						{Instance: "inst-2", Label: "already-open", Busy: true, Open: true},
-						{Instance: "inst-3", Label: "idle-remote", Busy: false, Open: false},
-					},
+			{
+				Kind: "peer",
+				Key:  "p1",
+				Exchange: &Exchange{
+					Scope:  "subagent",
+					Who:    "scout",
+					Text:   "inspecting activity_bar.go",
+					Steps:  "reading model.go\ngrep ui.Row",
+					Status: "working",
+					Live:   true,
 				},
 			},
 		}
 
-		snap := collectLiveActivity(tabs, rows, home, hueFn)
+		snap := collectTabActivity(tab, rows)
 		if snap.empty() {
 			t.Fatal("expected non-empty snapshot")
 		}
-		if len(snap.Inputs) != 1 {
-			t.Fatalf("len(Inputs) = %d, want 1", len(snap.Inputs))
+		if snap.Input != nil {
+			t.Fatalf("expected nil Input, got %+v", snap.Input)
 		}
-		if snap.Inputs[0].TabID != "t-ask" || snap.Inputs[0].Prompt != "Approve production push?" || snap.Inputs[0].Hue != 2 {
-			t.Fatalf("unexpected input: %+v", snap.Inputs[0])
+		if len(snap.Processes) != 2 {
+			t.Fatalf("len(Processes) = %d, want 2", len(snap.Processes))
 		}
-
-		if len(snap.Agents) != 2 {
-			t.Fatalf("len(Agents) = %d, want 2", len(snap.Agents))
+		if snap.Processes[0].Verb != "bash" || snap.Processes[0].Target != "go test ./..." || snap.Processes[0].Kind != "action" {
+			t.Fatalf("unexpected first process: %+v", snap.Processes[0])
 		}
-		if len(snap.Agents[0].Processes) != 2 {
-			t.Fatalf("len(Agents[0].Processes) = %d, want 2", len(snap.Agents[0].Processes))
-		}
-		if snap.Agents[0].Processes[0].Verb != "bash" || snap.Agents[0].Processes[0].Target != "go test ./..." {
-			t.Fatalf("unexpected first process: %+v", snap.Agents[0].Processes[0])
-		}
-		if snap.Agents[0].Processes[1].Verb != "researcher" || snap.Agents[0].Processes[1].Target != "inspecting activity_bar.go" || snap.Agents[0].Processes[1].Detail != "reading model.go" {
-			t.Fatalf("unexpected subagent process: %+v", snap.Agents[0].Processes[1])
-		}
-		if len(snap.Agents[1].Processes) != 0 || snap.Agents[1].Status != "thinking…" {
-			t.Fatalf("unexpected thinking agent: %+v", snap.Agents[1])
+		if snap.Processes[1].Verb != "scout" || snap.Processes[1].Target != "inspecting activity_bar.go" || snap.Processes[1].Detail != "reading model.go" || snap.Processes[1].Kind != "subagent" {
+			t.Fatalf("unexpected subagent process: %+v", snap.Processes[1])
 		}
 
-		if len(snap.Remotes) != 1 {
-			t.Fatalf("len(Remotes) = %d, want 1", len(snap.Remotes))
-		}
-		if snap.Remotes[0].Instance != "inst-1" || snap.Remotes[0].Peer != "gpu-box" || snap.Remotes[0].Label != "train-model" || snap.Remotes[0].Hue != 3 {
-			t.Fatalf("unexpected remote: %+v", snap.Remotes[0])
-		}
-
-		wantSummary := "3 running · 1 input · bash: go test ./..."
-		if got := liveActivitySummary(snap); got != wantSummary {
-			t.Fatalf("liveActivitySummary() = %q, want %q", got, wantSummary)
+		wantSummary := "bash: go test ./... · scout"
+		if got := tabActivitySummary(snap); got != wantSummary {
+			t.Fatalf("tabActivitySummary() = %q, want %q", got, wantSummary)
 		}
 	})
 
-	t.Run("summary with only input", func(t *testing.T) {
-		snap := liveActivitySnapshot{
-			Inputs: []liveInput{{TabID: "t1", Prompt: "Confirm deletion?"}},
+	t.Run("captures pending input on active tab", func(t *testing.T) {
+		tab := &Tab{
+			ID:    "t-ask",
+			Title: "deploy",
+			Ask:   &Ask{ID: "a1", Title: "Approve production push?"},
 		}
-		if got := liveActivitySummary(snap); got != "1 input · Confirm deletion?" {
-			t.Fatalf("liveActivitySummary() = %q, want %q", got, "1 input · Confirm deletion?")
+		snap := collectTabActivity(tab, nil)
+		if snap.empty() || snap.Input == nil {
+			t.Fatalf("expected input in snapshot, got %+v", snap)
 		}
-	})
-
-	t.Run("summary with only unopened remote", func(t *testing.T) {
-		snap := liveActivitySnapshot{
-			Remotes: []liveRemote{{Instance: "i1", Peer: "box", Label: "indexing repo"}},
+		if snap.Input.Prompt != "Approve production push?" {
+			t.Fatalf("Input.Prompt = %q, want %q", snap.Input.Prompt, "Approve production push?")
 		}
-		if got := liveActivitySummary(snap); got != "1 running · indexing repo" {
-			t.Fatalf("liveActivitySummary() = %q, want %q", got, "1 running · indexing repo")
+		if got := tabActivitySummary(snap); got != "input · Approve production push?" {
+			t.Fatalf("tabActivitySummary() = %q, want %q", got, "input · Approve production push?")
 		}
 	})
 }

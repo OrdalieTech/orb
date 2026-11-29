@@ -10,26 +10,27 @@ import (
 	"github.com/OrdalieTech/orb/ai"
 )
 
-// SelectCompactorModel selects a cheap, modern compactor model without
-// hardcoding any model IDs or version numbers. It returns the first model
-// of SelectCompactorPool.
+// SelectCompactorModel selects a single cheap, modern compactor model without
+// hardcoding any model IDs or version numbers. It returns the first candidate
+// from SelectCompactorCandidates: the session's own provider's best light model
+// (if direct-API streamable), or the cheapest capable modern fallback model
+// when the session is nil or its provider cannot stream directly.
 func SelectCompactorModel(session *ai.Model, available []ai.Model, explicit string) *ai.Model {
-	if session == nil && strings.TrimSpace(explicit) == "" {
+	candidates := SelectCompactorCandidates(session, available, explicit)
+	if len(candidates) == 0 {
 		return nil
 	}
-	pool := SelectCompactorPool(session, available, explicit)
-	if len(pool) == 0 {
-		return nil
-	}
-	cp := pool[0]
+	cp := candidates[0]
 	return &cp
 }
 
-// SelectCompactorPool returns a deterministic, budget-filtered pool of one
-// lightweight modern compactor model per eligible provider, ordered with the
-// session's provider first (if eligible), then by blended cost ascending and
-// provider ID ascending.
-func SelectCompactorPool(session *ai.Model, available []ai.Model, explicit string) []ai.Model {
+// SelectCompactorCandidates returns an ordered, deterministic failover list of
+// one lightweight modern compactor model per eligible provider. The session's
+// provider is always placed first (when direct-API streamable), followed by
+// fallback providers ordered by blended cost ascending and provider ID
+// ascending. Callers should always try index 0 first and only fail over to
+// subsequent entries on error/cooldown (never round-robin across providers).
+func SelectCompactorCandidates(session *ai.Model, available []ai.Model, explicit string) []ai.Model {
 	exp := strings.TrimSpace(explicit)
 	if strings.EqualFold(exp, "off") || strings.EqualFold(exp, "none") {
 		return nil
@@ -245,6 +246,7 @@ func selectBestInProvider(session *ai.Model, prov ai.ProviderID, provModels []ai
 		return &cp
 	}
 
+	var chosen *ai.Model
 	if maxMajor > 0 {
 		top := pickFrom(maxMajor)
 		if top != nil {
@@ -253,25 +255,42 @@ func selectBestInProvider(session *ai.Model, prov ai.ProviderID, provModels []ai
 			if top.blended > 0.60 && maxMajor-1 >= 1 {
 				if prev := pickFrom(maxMajor - 1); prev != nil && (prev.blended <= 0.60 || prev.blended*2 <= top.blended) {
 					cp := prev.model
-					return &cp
+					chosen = &cp
 				}
 			}
-			cp := top.model
-			return &cp
-		}
-		if maxMajor-1 >= 1 {
+			if chosen == nil {
+				cp := top.model
+				chosen = &cp
+			}
+		} else if maxMajor-1 >= 1 {
 			if prev := pickFrom(maxMajor - 1); prev != nil {
 				cp := prev.model
-				return &cp
+				chosen = &cp
 			}
 		}
 	}
 
-	if top := pickFrom(0); top != nil {
-		cp := top.model
-		return &cp
+	if chosen == nil {
+		if top := pickFrom(0); top != nil {
+			cp := top.model
+			chosen = &cp
+		}
 	}
-	return nil
+	if chosen == nil {
+		return nil
+	}
+
+	// On the session's own provider, only switch away from the session model
+	// when the candidate is at least 2x cheaper; otherwise keep the session model.
+	if session != nil && session.Provider == prov && session.API != "" {
+		sessCost := blendedCost(*session)
+		if sessCost > 0 && blendedCost(*chosen)*2 > sessCost {
+			cp := *session
+			return &cp
+		}
+	}
+
+	return chosen
 }
 
 func filterModels(models []ai.Model, keep func(ai.Model) bool) []ai.Model {

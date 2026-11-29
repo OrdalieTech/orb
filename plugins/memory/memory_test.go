@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/OrdalieTech/orb/internal/jsonwire"
 )
 
 // writeCountingStore wraps a Store to count Put/Delete/Batch writes for idempotency assertions.
@@ -633,5 +635,242 @@ func TestMitosisSharedBoundedSyncAndMultiPeerUnion(t *testing.T) {
 	}
 	if raw, _ := peerB.Get(ctx, PrefixProfile+"pref-b"); raw != nil {
 		t.Fatalf("expected p/pref-b deleted on peerB")
+	}
+}
+
+func TestMergeSharedV028LegacyItems(t *testing.T) {
+	ctx := context.Background()
+	base := NewMemoryStore()
+	st := &writeCountingStore{Store: base}
+	sh := Shared{Store: st}
+
+	ts := time.Date(2026, 3, 15, 10, 30, 0, 0, time.UTC)
+	userItem, _ := json.Marshal(map[string]any{
+		"id":      "user-pref-1",
+		"time":    ts,
+		"content": "Prefers concise answers",
+		"tags":    []string{"orb:memory:user"},
+	})
+	memItem, _ := json.Marshal(map[string]any{
+		"id":      "mem-note-1",
+		"time":    ts.Add(time.Minute),
+		"content": "Discussed SQLite migration plan",
+		"tags":    []string{"orb:memory:memory"},
+	})
+	incoming := []map[string]json.RawMessage{{
+		"user-pref-1": userItem,
+		"mem-note-1":  memItem,
+	}}
+
+	changed, err := sh.MergeShared(ctx, incoming, false, nil)
+	if err != nil {
+		t.Fatalf("MergeShared v0.28: %v", err)
+	}
+	if len(changed) != 2 {
+		t.Fatalf("expected 2 changed keys, got %v", changed)
+	}
+
+	// Verify profile entry p/user-pref-1.
+	rawProf, err := base.Get(ctx, PrefixProfile+"user-pref-1")
+	if err != nil || rawProf == nil {
+		t.Fatalf("expected p/user-pref-1, got %v, %v", rawProf, err)
+	}
+	var pe ProfileEntry
+	if err := json.Unmarshal(rawProf, &pe); err != nil {
+		t.Fatalf("unmarshal ProfileEntry: %v", err)
+	}
+	if pe.ID != "user-pref-1" || pe.Content != "Prefers concise answers" || !pe.TS.Equal(ts) {
+		t.Fatalf("unexpected ProfileEntry: %+v", pe)
+	}
+
+	// Verify legacy turn entry e/...-legacy.
+	turns, err := base.Scan(ctx, ScanOptions{Prefix: PrefixTurn, Limit: 10})
+	if err != nil || len(turns) != 1 {
+		t.Fatalf("expected 1 turn, got %d, %v", len(turns), err)
+	}
+	if !strings.HasSuffix(turns[0].Key, "-legacy") {
+		t.Fatalf("expected -legacy turn key, got %q", turns[0].Key)
+	}
+	var turn Turn
+	if err := json.Unmarshal(turns[0].Value, &turn); err != nil {
+		t.Fatalf("unmarshal Turn: %v", err)
+	}
+	if turn.ID != turns[0].Key || turn.Session != "legacy" || turn.Peer != "legacy" || turn.User != "Discussed SQLite migration plan" {
+		t.Fatalf("unexpected Turn: %+v", turn)
+	}
+
+	// Repeated merge must perform 0 writes and return 0 changed keys.
+	writesBefore := st.writes.Load()
+	changedAgain, err := sh.MergeShared(ctx, incoming, false, nil)
+	if err != nil || len(changedAgain) != 0 {
+		t.Fatalf("expected 0 changes on repeated v0.28 merge, got %v, %v", changedAgain, err)
+	}
+	if st.writes.Load() != writesBefore {
+		t.Fatalf("expected 0 writes on repeated v0.28 merge, got %d", st.writes.Load()-writesBefore)
+	}
+
+	// Legacy unprefixed removed ID removes p/user-pref-1 when !keepOwn.
+	removedChanged, err := sh.MergeShared(ctx, nil, false, []string{"user-pref-1"})
+	if err != nil || len(removedChanged) != 1 || removedChanged[0] != PrefixProfile+"user-pref-1" {
+		t.Fatalf("expected p/user-pref-1 removed, got %v, %v", removedChanged, err)
+	}
+	if raw, _ := base.Get(ctx, PrefixProfile+"user-pref-1"); raw != nil {
+		t.Fatalf("expected p/user-pref-1 to be deleted")
+	}
+}
+
+func TestMergeSharedV029EFEntries(t *testing.T) {
+	ctx := context.Background()
+	base := NewMemoryStore()
+	st := &writeCountingStore{Store: base}
+	sh := Shared{Store: st}
+
+	ts := time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)
+	efUser, _ := json.Marshal(map[string]any{
+		"kind":    "user",
+		"text":    "hello from v0.29",
+		"peer":    "Mac-Book",
+		"session": "sess-1",
+		"ts":      ts,
+	})
+	efWork, _ := json.Marshal(map[string]any{
+		"kind":    "work",
+		"text":    "ran go test",
+		"peer":    "Mac-Book",
+		"session": "sess-1",
+		"ts":      ts.Add(time.Second),
+	})
+	efTalk, _ := json.Marshal(map[string]any{
+		"kind":    "talk",
+		"text":    "all tests pass",
+		"peer":    "Mac-Book",
+		"session": "sess-1",
+		"ts":      ts.Add(2 * time.Second),
+	})
+	incoming := []map[string]json.RawMessage{{
+		"ef/abcdef0123456789": efUser,
+		"ef/12345678deadbeef": efWork,
+		"ef/99887766aabbccdd": efTalk,
+	}}
+
+	changed, err := sh.MergeShared(ctx, incoming, false, nil)
+	if err != nil {
+		t.Fatalf("MergeShared v0.29: %v", err)
+	}
+	if len(changed) != 3 {
+		t.Fatalf("expected 3 changed keys, got %v", changed)
+	}
+
+	turns, err := base.Scan(ctx, ScanOptions{Prefix: PrefixTurn, Limit: 10})
+	if err != nil || len(turns) != 3 {
+		t.Fatalf("expected 3 turns, got %d, %v", len(turns), err)
+	}
+	var t0, t1, t2 Turn
+	_ = json.Unmarshal(turns[0].Value, &t0)
+	_ = json.Unmarshal(turns[1].Value, &t1)
+	_ = json.Unmarshal(turns[2].Value, &t2)
+	if t0.User != "hello from v0.29" || !strings.HasSuffix(t0.ID, "-abcdef01-macbook") {
+		t.Fatalf("unexpected user turn: %+v", t0)
+	}
+	if t1.Work != "ran go test" || !strings.HasSuffix(t1.ID, "-12345678-macbook") {
+		t.Fatalf("unexpected work turn: %+v", t1)
+	}
+	if t2.Talk != "all tests pass" || !strings.HasSuffix(t2.ID, "-99887766-macbook") {
+		t.Fatalf("unexpected talk turn: %+v", t2)
+	}
+
+	// Repeated merge must perform 0 writes and return 0 changed keys.
+	writesBefore := st.writes.Load()
+	changedAgain, err := sh.MergeShared(ctx, incoming, false, nil)
+	if err != nil || len(changedAgain) != 0 {
+		t.Fatalf("expected 0 changes on repeated v0.29 merge, got %v, %v", changedAgain, err)
+	}
+	if st.writes.Load() != writesBefore {
+		t.Fatalf("expected 0 writes on repeated v0.29 merge, got %d", st.writes.Load()-writesBefore)
+	}
+}
+
+func TestSyncEnvelopeAndProfileTombstoneDigest(t *testing.T) {
+	ctx := context.Background()
+	st := NewMemoryStore()
+	sh := Shared{Store: st}
+
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	turn, err := AppendTurn(ctx, st, Turn{
+		Session: "s1",
+		Peer:    "alpha",
+		User:    "important user message",
+		Talk:    "important reply",
+		TS:      now,
+	})
+	if err != nil {
+		t.Fatalf("AppendTurn: %v", err)
+	}
+	if _, err := ProfileSet(ctx, st, "theme", "prefers dark mode"); err != nil {
+		t.Fatalf("ProfileSet: %v", err)
+	}
+
+	// 1. Shareable() output must NOT have a top-level "id" key so v0.28 peers ignore it safely.
+	exported, err := sh.Shareable(ctx)
+	if err != nil {
+		t.Fatalf("Shareable: %v", err)
+	}
+	profKey := PrefixProfile + "theme"
+	profWire, ok := exported[profKey]
+	if !ok {
+		t.Fatalf("expected %s in Shareable()", profKey)
+	}
+	if _, ok := exported[turn.ID]; !ok {
+		t.Fatalf("expected %s in Shareable()", turn.ID)
+	}
+	for k, raw := range exported {
+		var top map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &top); err != nil {
+			t.Fatalf("unmarshal exported[%q]: %v", k, err)
+		}
+		if _, hasID := top["id"]; hasID {
+			t.Fatalf("exported[%q] must not have top-level \"id\" key: %s", k, string(raw))
+		}
+	}
+
+	// 2. A corrupted v0.28 empty echo ({"id":"e/...","content":""}) passed to MergeShared
+	//    must be rejected and NEVER overwrite an existing valid Turn.
+	corruptedEcho, _ := json.Marshal(map[string]any{
+		"id":      turn.ID,
+		"content": "",
+	})
+	changed, err := sh.MergeShared(ctx, []map[string]json.RawMessage{{
+		turn.ID: corruptedEcho,
+	}}, false, nil)
+	if err != nil {
+		t.Fatalf("MergeShared corrupted echo: %v", err)
+	}
+	if len(changed) != 0 {
+		t.Fatalf("expected corrupted v0.28 echo to be rejected, got changed=%v", changed)
+	}
+	rawTurn, err := st.Get(ctx, turn.ID)
+	if err != nil || rawTurn == nil {
+		t.Fatalf("Get turn after corrupted echo: %v, %v", rawTurn, err)
+	}
+	var gotTurn Turn
+	if err := json.Unmarshal(rawTurn, &gotTurn); err != nil {
+		t.Fatalf("unmarshal Turn: %v", err)
+	}
+	if gotTurn.User != "important user message" || gotTurn.Talk != "important reply" {
+		t.Fatalf("existing Turn was corrupted: %+v", gotTurn)
+	}
+
+	// 3. Profile removal tombstone digest from Removed() must match jsonwire.Digest(Shareable()["p/"+id]) exactly.
+	wantDigest := jsonwire.Digest(profWire)
+	if _, err := ProfileRemove(ctx, st, "theme"); err != nil {
+		t.Fatalf("ProfileRemove: %v", err)
+	}
+	removed, err := sh.Removed(ctx)
+	if err != nil {
+		t.Fatalf("Removed: %v", err)
+	}
+	gotDigest := removed[profKey]
+	if gotDigest != wantDigest {
+		t.Fatalf("tombstone digest mismatch for %s: got %q, want %q", profKey, gotDigest, wantDigest)
 	}
 }

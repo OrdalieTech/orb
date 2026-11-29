@@ -183,14 +183,14 @@ func isUnsupportedProviderError(err error) bool {
 		strings.Contains(lower, "forbidden")
 }
 
-// buildLazySummarizer resolves the compactor pool dynamically at compaction time
-// using SelectCompactorPool and round-robins across healthy providers with
-// automatic failover, 5-minute transient cooldown, and permanent skip for
-// non-streamable/unsupported providers.
+// buildLazySummarizer resolves ordered compactor candidates dynamically at
+// compaction time using SelectCompactorCandidates. It always prefers
+// candidates[0] (the session's own provider) on every call and only fails over
+// to candidates[1..] when a provider is on 5-minute transient cooldown (e.g.
+// 429) or permanently marked unsupported (e.g. non-streamable/403).
 func buildLazySummarizer(extCtx extensions.Context, streamFn engine.StreamFn, explicit string) memorysdk.Summarizer {
 	var (
 		mu            sync.Mutex
-		rrCursor      uint64
 		cooldownUntil = make(map[string]time.Time)
 		unsupported   = make(map[string]bool)
 	)
@@ -204,8 +204,8 @@ func buildLazySummarizer(extCtx extensions.Context, streamFn engine.StreamFn, ex
 		if registry != nil {
 			available = registry.Available(nil)
 		}
-		pool := agentmemory.SelectCompactorPool(extCtx.Model(), available, explicit)
-		if len(pool) == 0 {
+		candidates := agentmemory.SelectCompactorCandidates(extCtx.Model(), available, explicit)
+		if len(candidates) == 0 {
 			return "", errors.New("memory: compactor model disabled or unavailable")
 		}
 
@@ -220,17 +220,11 @@ func buildLazySummarizer(extCtx extensions.Context, streamFn engine.StreamFn, ex
 			},
 		}
 
-		mu.Lock()
-		start := int(rrCursor % uint64(len(pool)))
-		rrCursor++
-		mu.Unlock()
-
 		maxTok := float64(200)
 		var lastErr error
 		now := time.Now()
 
-		for i := 0; i < len(pool); i++ {
-			candidate := pool[(start+i)%len(pool)]
+		for _, candidate := range candidates {
 			prov := string(candidate.Provider)
 
 			mu.Lock()

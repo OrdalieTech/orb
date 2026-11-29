@@ -536,9 +536,13 @@ func SaveProfile(ctx context.Context, store Store, entries []ProfileEntry) error
 	// Write tombstones for explicitly removed profile entries.
 	for key, oldRaw := range existing {
 		if !seen[key] {
+			wire := oldRaw
+			if wrapped, ok := wrapSyncRecord(key, oldRaw); ok {
+				wire = wrapped
+			}
 			ops = append(ops,
 				BatchOp{Key: key, Value: nil},
-				BatchOp{Key: PrefixDelete + key, Value: []byte(jsonwire.Digest(oldRaw))},
+				BatchOp{Key: PrefixDelete + key, Value: []byte(jsonwire.Digest(wire))},
 			)
 		}
 	}

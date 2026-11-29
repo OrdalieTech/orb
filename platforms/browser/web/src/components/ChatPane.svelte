@@ -200,7 +200,7 @@
     {/if}
 
     <div class="composer-activity">
-      <LiveActivityBar currentTabId={tab.id} />
+      <LiveActivityBar {tab} />
     </div>
 
     <PromptBox {tab} onSent={() => transcriptRef?.scrollToBottom()} />

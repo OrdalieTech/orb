@@ -43,6 +43,7 @@ type document struct {
 	Ambient  map[string]bool   `json:"ambient,omitempty"`
 	Names    map[string]string `json:"names,omitempty"`
 	Removed  map[string]string `json:"removed,omitempty"`
+	Rotation map[string]int    `json:"rotation,omitempty"`
 }
 
 type Store struct {
@@ -346,6 +347,110 @@ func (s *Store) Remove(ctx context.Context, provider, id string) error {
 		}
 		return nil
 	})
+}
+
+// ActiveID returns the currently active account ID for provider.
+func (s *Store) ActiveID(ctx context.Context, provider string) (string, error) {
+	d, err := s.load()
+	if err != nil {
+		return "", err
+	}
+	if id := d.Active[provider]; id != "" {
+		return id, nil
+	}
+	if d.Ambient[provider] {
+		return DefaultID, nil
+	}
+	base, err := s.base.Read(ctx, provider)
+	if err != nil {
+		return "", err
+	}
+	if base != nil {
+		return DefaultID, nil
+	}
+	for _, a := range d.Accounts {
+		if a.Provider == provider {
+			return a.ID, nil
+		}
+	}
+	return "", nil
+}
+
+func (s *Store) providerAccounts(ctx context.Context, d *document, provider string) ([]Account, error) {
+	base, err := s.base.Read(ctx, provider)
+	if err != nil {
+		return nil, err
+	}
+	var list []Account
+	if base != nil {
+		name := d.Names[provider]
+		if name == "" {
+			name = credentialName(base)
+		}
+		list = append(list, Account{
+			ID:       DefaultID,
+			Provider: provider,
+			Name:     name,
+			Type:     base.Type,
+			Active:   d.Active[provider] == "",
+		})
+	}
+	for _, a := range d.Accounts {
+		if a.Provider == provider {
+			list = append(list, Account{
+				ID:       a.ID,
+				Provider: a.Provider,
+				Name:     a.Name,
+				Type:     a.Credential.Type,
+				Active:   d.Active[provider] == a.ID,
+			})
+		}
+	}
+	return list, nil
+}
+
+// NextAccount advances the local round-robin cursor for provider and returns
+// the chosen account. When fewer than two accounts exist for provider, it
+// returns (Account{}, false, nil) without writing to the accounts document.
+func (s *Store) NextAccount(ctx context.Context, provider string) (Account, bool, error) {
+	d, err := s.load()
+	if err != nil {
+		return Account{}, false, err
+	}
+	list, err := s.providerAccounts(ctx, &d, provider)
+	if err != nil {
+		return Account{}, false, err
+	}
+	if len(list) < 2 {
+		return Account{}, false, nil
+	}
+	var chosen Account
+	var rotated bool
+	err = s.update(ctx, func(d *document) error {
+		list, err := s.providerAccounts(ctx, d, provider)
+		if err != nil {
+			return err
+		}
+		if len(list) < 2 {
+			rotated = false
+			return nil
+		}
+		idx := d.Rotation[provider] % len(list)
+		if idx < 0 {
+			idx = 0
+		}
+		chosen = list[idx]
+		rotated = true
+		if d.Rotation == nil {
+			d.Rotation = map[string]int{}
+		}
+		d.Rotation[provider] = (idx + 1) % len(list)
+		return nil
+	})
+	if err != nil {
+		return Account{}, false, err
+	}
+	return chosen, rotated, nil
 }
 
 // ForProvider pins account identity across read/refresh/write. Switching the

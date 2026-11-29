@@ -196,7 +196,7 @@ func okStream(text string) ai.AssistantMessageEventStream {
 	}
 }
 
-func TestRoundRobinSummarizer(t *testing.T) {
+func TestCompactorSameProviderWithFailover(t *testing.T) {
 	mkModel := func(prov ai.ProviderID, id string, cost float64) ai.Model {
 		return ai.Model{
 			ID:            id,
@@ -219,7 +219,7 @@ func TestRoundRobinSummarizer(t *testing.T) {
 		registry: &fakeModelRegistry{models: []ai.Model{mA, mB, mC}},
 	}
 
-	t.Run("rotates round-robin across 3 providers", func(t *testing.T) {
+	t.Run("stays on session provider when healthy", func(t *testing.T) {
 		var mu sync.Mutex
 		var order []ai.ProviderID
 		sum := buildLazySummarizer(extCtx, func(_ context.Context, model *ai.Model, _ ai.Context, _ *ai.SimpleStreamOptions) (ai.AssistantMessageEventStream, error) {
@@ -234,12 +234,12 @@ func TestRoundRobinSummarizer(t *testing.T) {
 			if err != nil {
 				t.Fatalf("call %d failed: %v", i, err)
 			}
-			if !strings.HasPrefix(out, "summary from ") {
-				t.Fatalf("unexpected output: %q", out)
+			if out != "summary from provA" {
+				t.Fatalf("call %d: unexpected output %q", i, out)
 			}
 		}
 
-		want := []ai.ProviderID{"provA", "provB", "provC", "provA"}
+		want := []ai.ProviderID{"provA", "provA", "provA", "provA"}
 		if len(order) != len(want) {
 			t.Fatalf("order=%v, want %v", order, want)
 		}
@@ -250,7 +250,7 @@ func TestRoundRobinSummarizer(t *testing.T) {
 		}
 	})
 
-	t.Run("skips non-streamable provider permanently after 1 attempt", func(t *testing.T) {
+	t.Run("skips non-streamable provider permanently and uses provB consistently", func(t *testing.T) {
 		var mu sync.Mutex
 		attempts := make(map[ai.ProviderID]int)
 		sum := buildLazySummarizer(extCtx, func(_ context.Context, model *ai.Model, _ ai.Context, _ *ai.SimpleStreamOptions) (ai.AssistantMessageEventStream, error) {
@@ -268,20 +268,23 @@ func TestRoundRobinSummarizer(t *testing.T) {
 			if err != nil {
 				t.Fatalf("call %d failed: %v", i, err)
 			}
-			if out == "" {
-				t.Fatalf("call %d returned empty summary", i)
+			if out != "ok-provB" {
+				t.Fatalf("call %d: expected ok-provB, got %q", i, out)
 			}
 		}
 
 		if attempts["provA"] != 1 {
 			t.Fatalf("expected provA to be attempted exactly once before permanent skip, got %d", attempts["provA"])
 		}
-		if attempts["provB"] == 0 || attempts["provC"] == 0 {
-			t.Fatalf("expected failover to provB and provC, got attempts=%v", attempts)
+		if attempts["provB"] != 4 {
+			t.Fatalf("expected all 4 calls to fail over consistently to provB, got attempts=%v", attempts)
+		}
+		if attempts["provC"] != 0 {
+			t.Fatalf("expected provC not to be called while provB is healthy, got attempts=%v", attempts)
 		}
 	})
 
-	t.Run("429 places provider on cooldown and fails over immediately", func(t *testing.T) {
+	t.Run("429 places provider on cooldown and fails over to provB", func(t *testing.T) {
 		var mu sync.Mutex
 		attempts := make(map[ai.ProviderID]int)
 		sum := buildLazySummarizer(extCtx, func(_ context.Context, model *ai.Model, _ ai.Context, _ *ai.SimpleStreamOptions) (ai.AssistantMessageEventStream, error) {
@@ -299,16 +302,19 @@ func TestRoundRobinSummarizer(t *testing.T) {
 			if err != nil {
 				t.Fatalf("call %d failed: %v", i, err)
 			}
-			if out == "" {
-				t.Fatalf("call %d returned empty summary", i)
+			if out != "ok-provB" {
+				t.Fatalf("call %d: expected ok-provB, got %q", i, out)
 			}
 		}
 
 		if attempts["provA"] != 1 {
 			t.Fatalf("expected provA to be placed on cooldown after 1st 429, got %d attempts", attempts["provA"])
 		}
-		if attempts["provB"] == 0 || attempts["provC"] == 0 {
-			t.Fatalf("expected failover to provB and provC, got attempts=%v", attempts)
+		if attempts["provB"] != 4 {
+			t.Fatalf("expected all 4 calls to fail over to provB during cooldown, got attempts=%v", attempts)
+		}
+		if attempts["provC"] != 0 {
+			t.Fatalf("expected provC not to be called while provB is healthy, got attempts=%v", attempts)
 		}
 	})
 }

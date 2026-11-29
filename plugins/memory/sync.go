@@ -3,9 +3,13 @@ package memory
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Shared adapts Store to the Mitosis sync class contract (mitosis.Class) with strict vault caps.
@@ -31,6 +35,38 @@ func (s Shared) limits() (maxBytes, recentTurns int) {
 	return maxBytes, recentTurns
 }
 
+// syncEnvelope wraps v0.30 records on the Mitosis wire without a top-level "id" field
+// so older v0.28 peers (which check item.ID == mapKey) ignore them cleanly instead of
+// echoing back empty-content items and overwriting valid turns.
+type syncEnvelope struct {
+	V       int             `json:"v"`
+	Profile json.RawMessage `json:"profile,omitempty"`
+	Node    json.RawMessage `json:"node,omitempty"`
+	Turn    json.RawMessage `json:"turn,omitempty"`
+}
+
+func wrapSyncRecord(k string, val []byte) (json.RawMessage, bool) {
+	env := syncEnvelope{V: 2}
+	switch {
+	case strings.HasPrefix(k, PrefixProfile):
+		env.Profile = json.RawMessage(val)
+	case strings.HasPrefix(k, PrefixNode):
+		env.Node = json.RawMessage(val)
+	case strings.HasPrefix(k, PrefixTurn):
+		if strings.HasSuffix(k, "-legacy") {
+			return nil, false // already held under original <uuid> on legacy owners
+		}
+		env.Turn = json.RawMessage(val)
+	default:
+		return nil, false
+	}
+	raw, err := json.Marshal(env)
+	if err != nil {
+		return nil, false
+	}
+	return raw, true
+}
+
 // Shareable exports profile entries, recent summary nodes, and a rolling window of recent turns,
 // strictly bounded by MaxVaultBytes. Never exports m/view, m/lease, or m/del/*.
 func (s Shared) Shareable(ctx context.Context) (map[string]json.RawMessage, error) {
@@ -40,11 +76,15 @@ func (s Shared) Shareable(ctx context.Context) (map[string]json.RawMessage, erro
 
 	addRecords := func(recs []Record) bool {
 		for _, r := range recs {
-			entryBytes := len(r.Key) + len(r.Value) + 8
+			wire, ok := wrapSyncRecord(r.Key, r.Value)
+			if !ok {
+				continue
+			}
+			entryBytes := len(r.Key) + len(wire) + 8
 			if totalBytes+entryBytes > maxBytes {
 				return false
 			}
-			out[r.Key] = json.RawMessage(slices.Clone(r.Value))
+			out[r.Key] = wire
 			totalBytes += entryBytes
 		}
 		return true
@@ -110,24 +150,28 @@ func (s Shared) MergeShared(ctx context.Context, incoming []map[string]json.RawM
 
 	for _, peerMap := range incoming {
 		for k, raw := range peerMap {
-			if !isSyncableKey(k) || len(raw) == 0 {
+			if len(raw) == 0 {
 				continue
 			}
-			existing, err := s.Store.Get(ctx, k)
+			targetKey, canonical, ok := normalizeIncomingRecord(k, raw)
+			if !ok {
+				continue
+			}
+			existing, err := s.Store.Get(ctx, targetKey)
 			if err != nil {
 				return nil, err
 			}
 			if existing != nil {
-				if keepOwn || bytes.Equal(existing, raw) {
+				if keepOwn || bytes.Equal(existing, canonical) {
 					continue
 				}
 			}
-			ops = append(ops, BatchOp{Key: k, Value: slices.Clone(raw)})
-			changedSet[k] = true
+			ops = append(ops, BatchOp{Key: targetKey, Value: canonical})
+			changedSet[targetKey] = true
 
 			// Clear any local tombstone if a profile entry is re-added.
-			if strings.HasPrefix(k, PrefixProfile) {
-				delKey := PrefixDelete + k
+			if strings.HasPrefix(targetKey, PrefixProfile) {
+				delKey := PrefixDelete + targetKey
 				if tomb, err := s.Store.Get(ctx, delKey); err == nil && tomb != nil {
 					ops = append(ops, BatchOp{Key: delKey, Value: nil})
 				}
@@ -137,18 +181,22 @@ func (s Shared) MergeShared(ctx context.Context, incoming []map[string]json.RawM
 
 	if !keepOwn {
 		for _, k := range removed {
-			if !strings.HasPrefix(k, PrefixProfile) {
+			targetKey := k
+			if !strings.Contains(k, "/") && k != "" {
+				targetKey = PrefixProfile + k
+			}
+			if !strings.HasPrefix(targetKey, PrefixProfile) {
 				continue
 			}
-			existing, err := s.Store.Get(ctx, k)
+			existing, err := s.Store.Get(ctx, targetKey)
 			if err != nil {
 				return nil, err
 			}
 			if existing != nil {
-				ops = append(ops, BatchOp{Key: k, Value: nil})
-				changedSet[k] = true
+				ops = append(ops, BatchOp{Key: targetKey, Value: nil})
+				changedSet[targetKey] = true
 			}
-			delKey := PrefixDelete + k
+			delKey := PrefixDelete + targetKey
 			if tomb, err := s.Store.Get(ctx, delKey); err == nil && tomb != nil {
 				ops = append(ops, BatchOp{Key: delKey, Value: nil})
 			}
@@ -174,4 +222,161 @@ func isSyncableKey(k string) bool {
 	return strings.HasPrefix(k, PrefixProfile) ||
 		strings.HasPrefix(k, PrefixNode) ||
 		strings.HasPrefix(k, PrefixTurn)
+}
+
+const legacyTagUser = "orb:memory:user"
+
+// normalizeIncomingRecord maps native v0.30 keys (wrapped or raw), v0.29 "ef/<fp>" entries,
+// and v0.28 flat memory.Item entries into validated canonical v0.30 (key, value) pairs.
+func normalizeIncomingRecord(k string, raw json.RawMessage) (string, []byte, bool) {
+	if isSyncableKey(k) {
+		payload := raw
+		var env syncEnvelope
+		if json.Unmarshal(raw, &env) == nil && env.V == 2 {
+			switch {
+			case strings.HasPrefix(k, PrefixProfile) && len(env.Profile) > 0:
+				payload = env.Profile
+			case strings.HasPrefix(k, PrefixNode) && len(env.Node) > 0:
+				payload = env.Node
+			case strings.HasPrefix(k, PrefixTurn) && len(env.Turn) > 0:
+				payload = env.Turn
+			default:
+				return "", nil, false
+			}
+		}
+		// Validate payload strictly so empty/corrupted echoes from older peers are rejected.
+		switch {
+		case strings.HasPrefix(k, PrefixProfile):
+			var pe ProfileEntry
+			if json.Unmarshal(payload, &pe) != nil || pe.ID == "" || strings.TrimSpace(pe.Content) == "" {
+				return "", nil, false
+			}
+			canon, err := json.Marshal(pe)
+			return k, canon, err == nil
+		case strings.HasPrefix(k, PrefixNode):
+			var n SummaryNode
+			if json.Unmarshal(payload, &n) != nil || n.ID != k || strings.TrimSpace(n.Text) == "" {
+				return "", nil, false
+			}
+			canon, err := json.Marshal(n)
+			return k, canon, err == nil
+		case strings.HasPrefix(k, PrefixTurn):
+			var t Turn
+			if json.Unmarshal(payload, &t) != nil || t.ID != k || (t.User == "" && t.Work == "" && t.Talk == "") {
+				return "", nil, false
+			}
+			canon, err := json.Marshal(t)
+			return k, canon, err == nil
+		}
+		return "", nil, false
+	}
+
+	// v0.29 "ef/<fp>" entry: {kind, text, peer, session, ts}
+	if strings.HasPrefix(k, "ef/") {
+		var entry struct {
+			Kind    string    `json:"kind"`
+			Text    string    `json:"text"`
+			Peer    string    `json:"peer"`
+			Session string    `json:"session"`
+			TS      time.Time `json:"ts"`
+		}
+		if err := json.Unmarshal(raw, &entry); err != nil || entry.Text == "" {
+			return "", nil, false
+		}
+		ts := entry.TS.UTC()
+		ms := ts.UnixMilli()
+		if ms < 0 {
+			ms = 0
+		}
+		fp := strings.TrimPrefix(k, "ef/")
+		fp8 := shortHex8(fp)
+		targetKey := fmt.Sprintf("%s%013d-%s-%s", PrefixTurn, ms, fp8, sanitizePeer(entry.Peer))
+		turn := Turn{
+			ID:      targetKey,
+			Session: entry.Session,
+			Peer:    entry.Peer,
+			TS:      ts,
+		}
+		switch entry.Kind {
+		case "user":
+			turn.User = entry.Text
+		case "work":
+			turn.Work = entry.Text
+		case "talk":
+			turn.Talk = entry.Text
+		default:
+			turn.User = entry.Text
+		}
+		val, err := json.Marshal(turn)
+		if err != nil {
+			return "", nil, false
+		}
+		return targetKey, val, true
+	}
+
+	// v0.28 flat memory.Item: key with no "/", {id, time, content, tags} where id == k && content != ""
+	if !strings.Contains(k, "/") && k != "" {
+		var item struct {
+			ID      string    `json:"id"`
+			Time    time.Time `json:"time"`
+			Content string    `json:"content"`
+			Tags    []string  `json:"tags"`
+		}
+		if err := json.Unmarshal(raw, &item); err != nil || item.ID != k || item.Content == "" {
+			return "", nil, false
+		}
+		ts := item.Time.UTC()
+		if slices.Contains(item.Tags, legacyTagUser) {
+			targetKey := PrefixProfile + item.ID
+			pe := ProfileEntry{
+				ID:      item.ID,
+				Content: item.Content,
+				TS:      ts,
+			}
+			val, err := json.Marshal(pe)
+			if err != nil {
+				return "", nil, false
+			}
+			return targetKey, val, true
+		}
+		ms := ts.UnixMilli()
+		if ms < 0 {
+			ms = 0
+		}
+		sum := sha256.Sum256([]byte(item.ID))
+		hash8 := hex.EncodeToString(sum[:4])
+		targetKey := fmt.Sprintf("%s%013d-%s-legacy", PrefixTurn, ms, hash8)
+		turn := Turn{
+			ID:      targetKey,
+			Session: "legacy",
+			Peer:    "legacy",
+			User:    item.Content,
+			TS:      ts,
+		}
+		val, err := json.Marshal(turn)
+		if err != nil {
+			return "", nil, false
+		}
+		return targetKey, val, true
+	}
+
+	return "", nil, false
+}
+
+func shortHex8(s string) string {
+	if len(s) >= 8 {
+		isHex := true
+		for i := 0; i < 8; i++ {
+			c := s[i]
+			if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
+				isHex = false
+				break
+			}
+		}
+		if isHex {
+			return strings.ToLower(s[:8])
+		}
+	}
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:4])
 }

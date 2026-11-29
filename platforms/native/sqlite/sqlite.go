@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/OrdalieTech/orb/engine/harness"
 	"github.com/OrdalieTech/orb/internal/filelock"
+	"github.com/OrdalieTech/orb/plugins/memory"
 	"github.com/gofrs/flock"
 
 	_ "modernc.org/sqlite"
@@ -281,8 +283,14 @@ PRAGMA user_version=6;`)
  key TEXT NOT NULL,
  payload BLOB NOT NULL,
  PRIMARY KEY(namespace, key)
-) WITHOUT ROWID;
-DROP TABLE IF EXISTS memory_entries;
+) WITHOUT ROWID;`)
+		if err != nil {
+			return nil, err
+		}
+		if err = migrateLegacyMemoryToV7(ctx, tx); err != nil {
+			return nil, err
+		}
+		_, err = tx.ExecContext(ctx, `DROP TABLE IF EXISTS memory_entries;
 DROP TABLE IF EXISTS memory_nodes;
 DROP TABLE IF EXISTS memory_profile;
 DROP INDEX IF EXISTS memory_recent;
@@ -309,6 +317,220 @@ PRAGMA user_version=7;`)
 		return nil, errors.New("SQLite WAL unavailable")
 	}
 	return db, nil
+}
+
+func migrateLegacyMemoryToV7(ctx context.Context, tx *writeTx) error {
+	existingTables := make(map[string]bool)
+	rows, err := tx.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type='table' AND name IN ('memory_items','memory_profile','memory_entries')`)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		existingTables[name] = true
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	insertStmt, err := tx.PrepareContext(ctx, `INSERT OR IGNORE INTO memory_records(namespace, key, payload) VALUES(?, ?, ?)`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = insertStmt.Close() }()
+
+	if existingTables["memory_profile"] {
+		type profRow struct {
+			namespace, id, content, ts string
+		}
+		profRows, err := queryRows(ctx, tx, `SELECT namespace, id, content, ts FROM memory_profile`, func(r *sql.Rows) (profRow, error) {
+			var pr profRow
+			return pr, r.Scan(&pr.namespace, &pr.id, &pr.content, &pr.ts)
+		})
+		if err != nil {
+			return err
+		}
+		for _, pr := range profRows {
+			if pr.id == "" || pr.content == "" {
+				continue
+			}
+			ts := parseLegacyTS(pr.ts)
+			pe := memory.ProfileEntry{
+				ID:      pr.id,
+				Content: pr.content,
+				TS:      ts,
+			}
+			payload, err := json.Marshal(pe)
+			if err != nil {
+				return err
+			}
+			if _, err := insertStmt.ExecContext(ctx, pr.namespace, memory.PrefixProfile+pr.id, payload); err != nil {
+				return err
+			}
+		}
+	}
+
+	if existingTables["memory_entries"] {
+		type entryRow struct {
+			namespace string
+			id        int64
+			kind      string
+			text      string
+			peer      string
+			session   string
+			ts        string
+		}
+		entryRows, err := queryRows(ctx, tx, `SELECT namespace, id, kind, text, peer, session, ts FROM memory_entries`, func(r *sql.Rows) (entryRow, error) {
+			var er entryRow
+			return er, r.Scan(&er.namespace, &er.id, &er.kind, &er.text, &er.peer, &er.session, &er.ts)
+		})
+		if err != nil {
+			return err
+		}
+		for _, er := range entryRows {
+			if er.text == "" {
+				continue
+			}
+			ts := parseLegacyTS(er.ts)
+			ms := ts.UnixMilli()
+			if ms < 0 {
+				ms = 0
+			}
+			sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d\x00%s\x00%s", er.namespace, er.id, er.kind, er.text)))
+			hash8 := hex.EncodeToString(sum[:4])
+			key := fmt.Sprintf("%s%013d-%s-%s", memory.PrefixTurn, ms, hash8, sanitizeLegacyPeer(er.peer))
+			turn := memory.Turn{
+				ID:      key,
+				Session: er.session,
+				Peer:    er.peer,
+				TS:      ts,
+			}
+			switch er.kind {
+			case "user":
+				turn.User = er.text
+			case "work":
+				turn.Work = er.text
+			case "talk":
+				turn.Talk = er.text
+			default:
+				turn.User = er.text
+			}
+			payload, err := json.Marshal(turn)
+			if err != nil {
+				return err
+			}
+			if _, err := insertStmt.ExecContext(ctx, er.namespace, key, payload); err != nil {
+				return err
+			}
+		}
+	}
+
+	if existingTables["memory_items"] {
+		type itemRow struct {
+			namespace string
+			id        string
+			ts        string
+			payload   []byte
+		}
+		itemRows, err := queryRows(ctx, tx, `SELECT namespace, id, time, payload FROM memory_items`, func(r *sql.Rows) (itemRow, error) {
+			var ir itemRow
+			return ir, r.Scan(&ir.namespace, &ir.id, &ir.ts, &ir.payload)
+		})
+		if err != nil {
+			return err
+		}
+		for _, ir := range itemRows {
+			var item struct {
+				ID      string    `json:"id"`
+				Time    time.Time `json:"time"`
+				Content string    `json:"content"`
+				Tags    []string  `json:"tags"`
+			}
+			if err := json.Unmarshal(ir.payload, &item); err != nil || item.Content == "" {
+				continue
+			}
+			id := item.ID
+			if id == "" {
+				id = ir.id
+			}
+			ts := item.Time.UTC()
+			if ts.IsZero() {
+				ts = parseLegacyTS(ir.ts)
+			}
+			if slices.Contains(item.Tags, "orb:memory:user") {
+				pe := memory.ProfileEntry{
+					ID:      id,
+					Content: item.Content,
+					TS:      ts,
+				}
+				payload, err := json.Marshal(pe)
+				if err != nil {
+					return err
+				}
+				if _, err := insertStmt.ExecContext(ctx, ir.namespace, memory.PrefixProfile+id, payload); err != nil {
+					return err
+				}
+				continue
+			}
+			ms := ts.UnixMilli()
+			if ms < 0 {
+				ms = 0
+			}
+			sum := sha256.Sum256([]byte(id))
+			hash8 := hex.EncodeToString(sum[:4])
+			key := fmt.Sprintf("%s%013d-%s-legacy", memory.PrefixTurn, ms, hash8)
+			turn := memory.Turn{
+				ID:      key,
+				Session: "legacy",
+				Peer:    "legacy",
+				User:    item.Content,
+				TS:      ts,
+			}
+			payload, err := json.Marshal(turn)
+			if err != nil {
+				return err
+			}
+			if _, err := insertStmt.ExecContext(ctx, ir.namespace, key, payload); err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
+}
+
+func parseLegacyTS(s string) time.Time {
+	if s == "" {
+		return time.Time{}
+	}
+	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		return t.UTC()
+	}
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t.UTC()
+	}
+	return time.Time{}
+}
+
+func sanitizeLegacyPeer(peer string) string {
+	var b strings.Builder
+	for i := 0; i < len(peer) && b.Len() < 8; i++ {
+		c := peer[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+			b.WriteByte(c)
+		}
+	}
+	if b.Len() == 0 {
+		return "local"
+	}
+	return strings.ToLower(b.String())
 }
 
 type sqlQueryer interface {

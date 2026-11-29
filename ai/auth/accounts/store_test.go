@@ -202,3 +202,101 @@ func TestSynthesizedNamesSurviveReopeningAndStayScopedToIdentity(t *testing.T) {
 		t.Fatal("clearing retained the old override")
 	}
 }
+
+func TestAccountRoundRobin(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("single account does not rotate or write", func(t *testing.T) {
+		doc := &memoryDocument{}
+		base := auth.NewMemoryStore(map[string]*auth.Credential{
+			"openai-codex": auth.APIKeyCredential("only-key"),
+		})
+		store := NewStoreWithDocument(doc, base)
+
+		chosen, rotated, err := store.NextAccount(ctx, "openai-codex")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rotated || chosen.ID != "" {
+			t.Fatalf("expected no rotation for single account, got chosen=%#v rotated=%v", chosen, rotated)
+		}
+		if len(doc.data) != 0 {
+			t.Fatalf("expected zero writes to accounts document, got %s", doc.data)
+		}
+		active, err := store.ActiveID(ctx, "openai-codex")
+		if err != nil || active != DefaultID {
+			t.Fatalf("ActiveID = %q, %v; want %q", active, err, DefaultID)
+		}
+	})
+
+	t.Run("two accounts default plus named rotates cleanly without changing active", func(t *testing.T) {
+		doc := &memoryDocument{}
+		base := auth.NewMemoryStore(map[string]*auth.Credential{
+			"openai-codex": auth.APIKeyCredential("default-key"),
+		})
+		store := NewStoreWithDocument(doc, base)
+		acct2, err := store.Add(ctx, "openai-codex", "Second", auth.APIKeyCredential("second-key"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		activeBefore, err := store.ActiveID(ctx, "openai-codex")
+		if err != nil || activeBefore != acct2.ID {
+			t.Fatalf("ActiveID before = %q, %v; want %q", activeBefore, err, acct2.ID)
+		}
+
+		want := []string{DefaultID, acct2.ID, DefaultID, acct2.ID}
+		for i, wantID := range want {
+			chosen, rotated, err := store.NextAccount(ctx, "openai-codex")
+			if err != nil {
+				t.Fatalf("step %d: %v", i, err)
+			}
+			if !rotated || chosen.ID != wantID {
+				t.Fatalf("step %d: got (%q, %v), want (%q, true)", i, chosen.ID, rotated, wantID)
+			}
+		}
+
+		activeAfter, err := store.ActiveID(ctx, "openai-codex")
+		if err != nil || activeAfter != activeBefore {
+			t.Fatalf("NextAccount mutated ActiveID: got %q, want %q", activeAfter, activeBefore)
+		}
+
+		// Verify Shareable does NOT include Rotation.
+		shared, err := store.Shareable(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for k, v := range shared {
+			if strings.Contains(k, "rotation") || strings.Contains(string(v), "rotation") {
+				t.Fatalf("Shareable leaked rotation state: %s = %s", k, v)
+			}
+		}
+	})
+
+	t.Run("three named accounts rotate in slice order", func(t *testing.T) {
+		doc := &memoryDocument{}
+		store := NewStoreWithDocument(doc, nil)
+		acct1, err := store.Add(ctx, "claude-sessions", "One", auth.APIKeyCredential("k1"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		acct2, err := store.Add(ctx, "claude-sessions", "Two", auth.APIKeyCredential("k2"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		acct3, err := store.Add(ctx, "claude-sessions", "Three", auth.APIKeyCredential("k3"))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		want := []string{acct1.ID, acct2.ID, acct3.ID, acct1.ID}
+		for i, wantID := range want {
+			chosen, rotated, err := store.NextAccount(ctx, "claude-sessions")
+			if err != nil {
+				t.Fatalf("step %d: %v", i, err)
+			}
+			if !rotated || chosen.ID != wantID {
+				t.Fatalf("step %d: got (%q, %v), want (%q, true)", i, chosen.ID, rotated, wantID)
+			}
+		}
+	})
+}

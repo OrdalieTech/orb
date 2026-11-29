@@ -158,11 +158,7 @@ func (a *app) conversation(c *ui.Context, t *Tab) {
 				}
 			})
 		}
-		if !collectLiveActivity(a.o.state.Tabs, a.o.rows, a.o.home, a.o.hue).empty() {
-			reading(c).Padding(0, margin+6, 4).Children(func() {
-				a.liveActivityBar(c, "chat:"+t.ID, t.ID)
-			})
-		}
+		a.liveActivityBar(c, t)
 		railColor := pal.fg
 		if t.Ask != nil {
 			railColor = rupture

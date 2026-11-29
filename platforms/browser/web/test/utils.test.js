@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { stripAnsi, hasVisibleText, named, tidy, peerActivity, busyActivity, collectLiveActivity } from "../src/lib/utils.js";
+import { stripAnsi, hasVisibleText, named, tidy, peerActivity, busyActivity, collectTabActivity } from "../src/lib/utils.js";
 
 test("stripAnsi removes CSI escape sequences and bare SGR codes", () => {
   assert.equal(stripAnsi("\x1b[1;32mhello\x1b[0m world"), "hello world");
@@ -73,85 +73,61 @@ test("busyActivity returns active tool verb, live run now, tab status, or workin
   );
 });
 
-test("collectLiveActivity returns empty structure when idle", () => {
-  const res = collectLiveActivity(
-    [{ id: "t1", title: "idle", peer: "p1", busy: false, ask: null }],
-    {},
-    { machines: [{ id: "p1", name: "lab", hue: 2, running: [{ instance: "i1", busy: false, open: true }] }] },
+test("collectTabActivity returns empty when idle or plain thinking with no child processes", () => {
+  assert.deepEqual(collectTabActivity(null, []), { input: null, processes: [], summary: "" });
+
+  const idle = collectTabActivity(
+    { id: "t1", title: "idle", busy: false, ask: null },
+    [{ k: "r1", kind: "run", live: true, actions: [{ k: "a1", verb: "bash", target: "go test", live: true }] }],
   );
-  assert.deepEqual(res.inputs, []);
-  assert.deepEqual(res.agents, []);
-  assert.deepEqual(res.remotes, []);
-  assert.equal(res.totalRunning, 0);
-  assert.equal(res.summary, "");
+  assert.equal(idle.input, null);
+  assert.deepEqual(idle.processes, []);
+  assert.equal(idle.summary, "");
+
+  const thinking = collectTabActivity(
+    { id: "t-bg", title: "audit SQL", busy: true, streaming: true, ask: null, status: "analyzing diff…" },
+    [{ k: "r1", kind: "run", live: true, actions: [{ k: "a1", verb: "read", target: "a.go", live: false }] }],
+  );
+  assert.equal(thinking.input, null);
+  assert.deepEqual(thinking.processes, []);
+  assert.equal(thinking.summary, "");
 });
 
-test("collectLiveActivity collects inputs, running agents with processes, and unopened remotes", () => {
-  const home = {
-    machines: [
-      { id: "lab", name: "ordalie-lab-3", hue: 2, running: [{ instance: "i1", label: "open", busy: true, open: true }] },
-      {
-        id: "mac",
-        name: "macbook-pro",
-        hue: 1,
-        running: [{ instance: "i-remote", label: "Deploy worker", busy: true, open: false }],
-      },
-    ],
-  };
-  const tabs = [
-    { id: "t-run", title: "refactor auth", peer: "lab", where: "ordalie-lab-3", busy: true, ask: null, status: "" },
-    { id: "t-bg", title: "audit SQL", peer: "lab", where: "ordalie-lab-3", busy: true, ask: null, status: "analyzing diff…" },
+test("collectTabActivity collects live tools, live subagents, and pending input for a single tab", () => {
+  const tab = { id: "t-run", title: "refactor auth", busy: true, ask: null, status: "" };
+  const rows = [
     {
-      id: "t-ask",
-      title: "release preflight",
-      peer: "mac",
-      where: "macbook-pro",
-      busy: false,
-      ask: { title: "Approve migration lock check?" },
+      k: "r1",
+      kind: "run",
+      live: true,
+      actions: [
+        { k: "a1", verb: "read", target: "auth.go", live: false },
+        { k: "a2", verb: "bash", target: "go test -race ./internal/auth/...", live: true },
+      ],
+    },
+    {
+      k: "r2",
+      kind: "peer",
+      live: true,
+      exchange: { scope: "subagent", who: "scout", text: "inspect locks", steps: "read auth.go", live: true },
     },
   ];
-  const rowsByTab = {
-    "t-run": [
-      {
-        k: "r1",
-        kind: "run",
-        live: true,
-        actions: [
-          { k: "a1", verb: "read", target: "auth.go", live: false },
-          { k: "a2", verb: "bash", target: "go test -race ./internal/auth/...", live: true },
-        ],
-      },
-      {
-        k: "r2",
-        kind: "peer",
-        live: true,
-        exchange: { scope: "subagent", who: "scout", text: "inspect locks", steps: "read auth.go", live: true },
-      },
-    ],
-    "t-bg": [],
-  };
 
-  const res = collectLiveActivity(tabs, rowsByTab, home);
-  assert.equal(res.inputs.length, 1);
-  assert.equal(res.inputs[0].tabId, "t-ask");
-  assert.equal(res.inputs[0].prompt, "Approve migration lock check?");
-  assert.equal(res.inputs[0].hue, 1);
+  const res = collectTabActivity(tab, rows);
+  assert.equal(res.input, null);
+  assert.equal(res.processes.length, 2);
+  assert.equal(res.processes[0].verb, "bash");
+  assert.equal(res.processes[0].target, "go test -race ./internal/auth/...");
+  assert.equal(res.processes[0].kind, "action");
+  assert.equal(res.processes[1].kind, "subagent");
+  assert.equal(res.processes[1].verb, "scout");
+  assert.equal(res.summary, "bash: go test -race ./internal/auth/... · scout");
 
-  assert.equal(res.agents.length, 2);
-  assert.equal(res.agents[0].processes.length, 2);
-  assert.equal(res.agents[0].processes[0].verb, "bash");
-  assert.equal(res.agents[0].processes[0].target, "go test -race ./internal/auth/...");
-  assert.equal(res.agents[0].processes[1].kind, "subagent");
-  assert.equal(res.agents[0].processes[1].verb, "scout");
-
-  assert.equal(res.agents[1].processes.length, 1);
-  assert.equal(res.agents[1].processes[0].kind, "status");
-  assert.equal(res.agents[1].processes[0].target, "analyzing diff…");
-
-  assert.equal(res.remotes.length, 1);
-  assert.equal(res.remotes[0].instance, "i-remote");
-  assert.equal(res.remotes[0].label, "Deploy worker");
-
-  assert.equal(res.totalRunning, 3);
-  assert.equal(res.summary, "3 running · 1 input · bash: go test -race ./internal/auth/...");
+  const askRes = collectTabActivity(
+    { id: "t-ask", title: "release preflight", busy: false, ask: { title: "Approve migration lock check?" } },
+    [],
+  );
+  assert.deepEqual(askRes.input, { prompt: "Approve migration lock check?" });
+  assert.deepEqual(askRes.processes, []);
+  assert.equal(askRes.summary, "input · Approve migration lock check?");
 });

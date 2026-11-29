@@ -65,13 +65,22 @@ type runtimeCredentials struct {
 	mu            sync.RWMutex
 	overrides     map[string]string
 	overrideOrder []string
+	pinned        map[string]string
+	activeAtPin   map[string]string
+	checked       map[string]bool
 }
 
 func newRuntimeCredentials(store aiauth.CredentialStore) *runtimeCredentials {
 	if store == nil {
 		store = aiauth.NewMemoryStore(nil)
 	}
-	return &runtimeCredentials{store: store, overrides: make(map[string]string)}
+	return &runtimeCredentials{
+		store:       store,
+		overrides:   make(map[string]string),
+		pinned:      make(map[string]string),
+		activeAtPin: make(map[string]string),
+		checked:     make(map[string]bool),
+	}
 }
 
 func (credentials *runtimeCredentials) SetRuntimeAPIKey(providerID, apiKey string) {
@@ -101,13 +110,11 @@ func (credentials *runtimeCredentials) HasRuntimeAPIKey(providerID string) bool 
 }
 
 func (credentials *runtimeCredentials) Read(ctx context.Context, providerID string) (*aiauth.Credential, error) {
-	credentials.mu.RLock()
-	apiKey, exists := credentials.overrides[providerID]
-	credentials.mu.RUnlock()
-	if exists {
-		return aiauth.APIKeyCredential(apiKey), nil
+	bound, err := credentials.ForProvider(ctx, providerID)
+	if err != nil {
+		return nil, err
 	}
-	return credentials.store.Read(ctx, providerID)
+	return bound.Read(ctx, providerID)
 }
 
 func (credentials *runtimeCredentials) List(ctx context.Context) ([]aiauth.CredentialInfo, error) {
@@ -144,6 +151,45 @@ func (credentials *runtimeCredentials) ForProvider(ctx context.Context, provider
 	if override {
 		return aiauth.NewMemoryStore(map[string]*aiauth.Credential{provider: aiauth.APIKeyCredential(key)}), nil
 	}
+	if accStore, ok := credentials.store.(*accounts.Store); ok {
+		credentials.mu.Lock()
+		if pinnedID, isPinned := credentials.pinned[provider]; isPinned {
+			atPin := credentials.activeAtPin[provider]
+			credentials.mu.Unlock()
+			curActive, err := accStore.ActiveID(ctx, provider)
+			if err == nil && curActive != atPin {
+				credentials.mu.Lock()
+				delete(credentials.pinned, provider)
+				delete(credentials.activeAtPin, provider)
+				credentials.mu.Unlock()
+				return aiauth.BindCredentialStore(ctx, credentials.store, provider)
+			}
+			return accStore.View(provider, pinnedID), nil
+		}
+		if !credentials.checked[provider] {
+			chosen, rotated, err := accStore.NextAccount(ctx, provider)
+			if err == nil {
+				if credentials.checked == nil {
+					credentials.checked = make(map[string]bool)
+				}
+				credentials.checked[provider] = true
+				if rotated {
+					curActive, _ := accStore.ActiveID(ctx, provider)
+					if credentials.pinned == nil {
+						credentials.pinned = make(map[string]string)
+					}
+					if credentials.activeAtPin == nil {
+						credentials.activeAtPin = make(map[string]string)
+					}
+					credentials.pinned[provider] = chosen.ID
+					credentials.activeAtPin[provider] = curActive
+					credentials.mu.Unlock()
+					return accStore.View(provider, chosen.ID), nil
+				}
+			}
+		}
+		credentials.mu.Unlock()
+	}
 	return aiauth.BindCredentialStore(ctx, credentials.store, provider)
 }
 
@@ -152,12 +198,20 @@ func (credentials *runtimeCredentials) Modify(
 	providerID string,
 	modify aiauth.ModifyFunc,
 ) (*aiauth.Credential, error) {
-	return credentials.store.Modify(ctx, providerID, modify)
+	bound, err := credentials.ForProvider(ctx, providerID)
+	if err != nil {
+		return nil, err
+	}
+	return bound.Modify(ctx, providerID, modify)
 }
 
 func (credentials *runtimeCredentials) Delete(ctx context.Context, providerID string) error {
 	credentials.RemoveRuntimeAPIKey(providerID)
-	return credentials.store.Delete(ctx, providerID)
+	bound, err := credentials.ForProvider(ctx, providerID)
+	if err != nil {
+		return err
+	}
+	return bound.Delete(ctx, providerID)
 }
 
 func createRuntimeInputs(cwd string, args CLIArgs, priorMessages engine.AgentMessages) (runtimeInputs, error) {

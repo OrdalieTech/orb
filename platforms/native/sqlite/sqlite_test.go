@@ -2,8 +2,10 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -388,17 +390,18 @@ func TestMemoryRemovalTombstones(t *testing.T) {
 	if err != nil || len(profile) != 1 {
 		t.Fatalf("GetProfile = %+v, %v", profile, err)
 	}
-	itemRaw, err := json.Marshal(profile[0])
-	if err != nil {
-		t.Fatal(err)
+	snap, err := shared.Shareable(ctx)
+	if err != nil || len(snap["p/m1"]) == 0 {
+		t.Fatalf("Shareable = %+v, %v", snap, err)
 	}
-	// Removing from profile records digest tombstone under "m/del/p/<id>".
+	wantDigest := jsonwire.Digest(snap["p/m1"])
+	// Removing from profile records digest tombstone under "m/del/p/<id>" matching Shareable().
 	if err := memory.SaveProfile(ctx, store, nil); err != nil {
 		t.Fatal(err)
 	}
 	rem, err := shared.Removed(ctx)
-	if err != nil || rem["p/m1"] != jsonwire.Digest(itemRaw) {
-		t.Fatalf("Removed after SaveProfile(nil) = %+v, %v; want %s", rem, err, jsonwire.Digest(itemRaw))
+	if err != nil || rem["p/m1"] != wantDigest {
+		t.Fatalf("Removed after SaveProfile(nil) = %+v, %v; want %s", rem, err, wantDigest)
 	}
 	// Forgotten text must not remain in memory_records.
 	var tombPayload []byte
@@ -424,5 +427,116 @@ func TestMemoryRemovalTombstones(t *testing.T) {
 	}
 	if rem, err := shared.Removed(ctx); err != nil || len(rem) != 0 {
 		t.Fatalf("Removed after Delete tombstone = %+v, %v", rem, err)
+	}
+}
+
+func TestUpgradeV4MemoryItemsToV7(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	if err := os.Chmod(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(root, "orb.db")
+	f, err := os.OpenFile(dbPath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	raw, err := sql.Open("sqlite", fileURI(dbPath, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := time.Date(2026, 3, 20, 9, 15, 0, 0, time.UTC)
+	userPayload, err := json.Marshal(map[string]any{
+		"id":      "user-1",
+		"time":    ts,
+		"content": "Lives in Paris",
+		"tags":    []string{"orb:memory:user"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	memPayload, err := json.Marshal(map[string]any{
+		"id":      "mem-1",
+		"time":    ts.Add(2 * time.Minute),
+		"content": "Fixed Mitosis sync bug",
+		"tags":    []string{"orb:memory:memory"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := raw.ExecContext(ctx, fmt.Sprintf(`
+CREATE TABLE sessions (
+ namespace TEXT NOT NULL, id TEXT NOT NULL, header BLOB NOT NULL,
+ cwd TEXT NOT NULL, created TEXT NOT NULL, modified TEXT NOT NULL,
+ name TEXT NOT NULL DEFAULT '', revision INTEGER NOT NULL DEFAULT 0,
+ parent_id TEXT, archived INTEGER NOT NULL DEFAULT 0,
+ preview TEXT NOT NULL DEFAULT '', message_count INTEGER NOT NULL DEFAULT 0,
+ PRIMARY KEY(namespace,id)
+);
+CREATE TABLE memory_items(namespace TEXT NOT NULL,id TEXT NOT NULL,time TEXT NOT NULL,payload BLOB NOT NULL,PRIMARY KEY(namespace,id));
+CREATE INDEX memory_recent ON memory_items(namespace,time DESC);
+PRAGMA application_id=%d;
+PRAGMA user_version=4;`, applicationID)); err != nil {
+		_ = raw.Close()
+		t.Fatal(err)
+	}
+	if _, err := raw.ExecContext(ctx, `INSERT INTO memory_items(namespace, id, time, payload) VALUES(?, ?, ?, ?)`,
+		"agent", "user-1", ts.Format(time.RFC3339Nano), userPayload); err != nil {
+		_ = raw.Close()
+		t.Fatal(err)
+	}
+	if _, err := raw.ExecContext(ctx, `INSERT INTO memory_items(namespace, id, time, payload) VALUES(?, ?, ?, ?)`,
+		"agent", "mem-1", ts.Add(2*time.Minute).Format(time.RFC3339Nano), memPayload); err != nil {
+		_ = raw.Close()
+		t.Fatal(err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	db, err := Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("Open(v4 -> v7): %v", err)
+	}
+	defer func() { _ = db.Close() }()
+
+	var version int
+	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	if version != 7 {
+		t.Fatalf("user_version = %d, want 7", version)
+	}
+
+	store := db.Memory("agent")
+	prof, err := memory.GetProfile(ctx, store)
+	if err != nil {
+		t.Fatalf("GetProfile: %v", err)
+	}
+	if len(prof) != 1 || prof[0].ID != "user-1" || prof[0].Content != "Lives in Paris" || !prof[0].TS.Equal(ts) {
+		t.Fatalf("unexpected migrated profile: %+v", prof)
+	}
+
+	turns, err := store.Scan(ctx, memory.ScanOptions{Prefix: memory.PrefixTurn, Limit: 10})
+	if err != nil {
+		t.Fatalf("Scan turns: %v", err)
+	}
+	if len(turns) != 1 {
+		t.Fatalf("expected 1 migrated turn, got %d", len(turns))
+	}
+	if !strings.HasSuffix(turns[0].Key, "-legacy") {
+		t.Fatalf("expected -legacy turn key, got %q", turns[0].Key)
+	}
+	var turn memory.Turn
+	if err := json.Unmarshal(turns[0].Value, &turn); err != nil {
+		t.Fatalf("unmarshal Turn: %v", err)
+	}
+	if turn.ID != turns[0].Key || turn.Session != "legacy" || turn.Peer != "legacy" || turn.User != "Fixed Mitosis sync bug" {
+		t.Fatalf("unexpected migrated turn: %+v", turn)
 	}
 }

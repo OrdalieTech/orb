@@ -60,9 +60,51 @@ func TestSelectCompactorModel(t *testing.T) {
 		t.Fatalf("explicit provider/id failed: got %v, want %s/%s", got, target.Provider, target.ID)
 	}
 
-	// 3. Nil session returns nil.
-	if got := SelectCompactorModel(nil, catalog, ""); got != nil {
-		t.Fatalf("nil session returned %v, want nil", got.ID)
+	// 3. Nil session with empty catalog returns nil; with catalog falls back deterministically.
+	if got := SelectCompactorModel(nil, nil, ""); got != nil {
+		t.Fatalf("nil session + empty catalog returned %v, want nil", got.ID)
+	}
+	if got := SelectCompactorModel(nil, catalog, ""); got == nil {
+		t.Fatalf("nil session + non-empty catalog returned nil, want deterministic fallback")
+	}
+
+	// 3b. Non-streamable session provider (API == "") falls back to cheapest direct-API model.
+	nonStreamable := ai.Model{
+		ID:            "claude-session-1",
+		API:           "",
+		Provider:      "claude-sessions",
+		Type:          "chat",
+		Input:         ai.InputModalities{ai.InputText},
+		ContextWindow: 200000,
+		MaxTokens:     8192,
+	}
+	if got := SelectCompactorModel(&nonStreamable, catalog, ""); got == nil || got.API == "" {
+		t.Fatalf("non-streamable session fallback failed: got %v", got)
+	}
+
+	// 3c. Same provider keeps session when no candidate is >= 2x cheaper.
+	expensive := ai.Model{
+		ID:            "model-2.0-pro",
+		API:           ai.APIOpenAICompletions,
+		Provider:      "testprov",
+		Type:          "chat",
+		Input:         ai.InputModalities{ai.InputText},
+		ContextWindow: 128000,
+		MaxTokens:     8192,
+		Cost:          ai.ModelCost{Input: 1.0, Output: 1.0},
+	}
+	slightlyCheaper := ai.Model{
+		ID:            "model-2.0-mini",
+		API:           ai.APIOpenAICompletions,
+		Provider:      "testprov",
+		Type:          "chat",
+		Input:         ai.InputModalities{ai.InputText},
+		ContextWindow: 128000,
+		MaxTokens:     8192,
+		Cost:          ai.ModelCost{Input: 0.6, Output: 0.6},
+	}
+	if got := SelectCompactorModel(&expensive, []ai.Model{expensive, slightlyCheaper}, ""); got == nil || got.ID != expensive.ID {
+		t.Fatalf("expected to keep session when candidate is < 2x cheaper, got %v", got)
 	}
 
 	// 4. Test across real providers in the built-in catalog.
@@ -118,7 +160,7 @@ func TestSelectCompactorModel(t *testing.T) {
 	}
 }
 
-func TestSelectCompactorPool(t *testing.T) {
+func TestSelectCompactorCandidates(t *testing.T) {
 	cat, err := models.Builtin()
 	if err != nil {
 		t.Fatalf("models.Builtin() failed: %v", err)
@@ -168,19 +210,19 @@ func TestSelectCompactorPool(t *testing.T) {
 				}
 			}
 
-			pool := SelectCompactorPool(session, avail, "")
-			if len(pool) == 0 {
-				t.Fatalf("SelectCompactorPool returned empty pool")
+			candidates := SelectCompactorCandidates(session, avail, "")
+			if len(candidates) == 0 {
+				t.Fatalf("SelectCompactorCandidates returned empty list")
 			}
 
 			seenProv := make(map[ai.ProviderID]bool)
-			for i, m := range pool {
+			for i, m := range candidates {
 				b := blendedCost(m)
 				t.Logf("[%d] provider=%-16s id=%-40s ($%.2f/$%.2f, blended=$%.3f, ctx=%.0f, maxTok=%.0f)",
 					i, m.Provider, m.ID, m.Cost.Input, m.Cost.Output, b, m.ContextWindow, m.MaxTokens)
 
 				if seenProv[m.Provider] {
-					t.Errorf("duplicate provider %s in pool", m.Provider)
+					t.Errorf("duplicate provider %s in candidates", m.Provider)
 				}
 				seenProv[m.Provider] = true
 
@@ -193,11 +235,11 @@ func TestSelectCompactorPool(t *testing.T) {
 					t.Errorf("legacy/small context model selected: %s/%s (ctx=%.0f)", m.Provider, m.ID, m.ContextWindow)
 				}
 				if b > 5.0 {
-					t.Errorf("unexpectedly expensive model in compactor pool: %s/%s (blended=$%.2f)", m.Provider, m.ID, b)
+					t.Errorf("unexpectedly expensive model in compactor candidates: %s/%s (blended=$%.2f)", m.Provider, m.ID, b)
 				}
 			}
-			if session != nil && seenProv[session.Provider] && pool[0].Provider != session.Provider {
-				t.Errorf("expected session provider %s first in pool, got %s", session.Provider, pool[0].Provider)
+			if session != nil && seenProv[session.Provider] && candidates[0].Provider != session.Provider {
+				t.Errorf("expected session provider %s first in candidates, got %s", session.Provider, candidates[0].Provider)
 			}
 		})
 	}
