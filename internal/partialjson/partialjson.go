@@ -168,7 +168,14 @@ type parser struct {
 	index               int
 	allow               Allow
 	preserveObjectOrder bool
+	depth               int
 }
+
+// maxDepth is encoding/json's nesting limit. Past it a nested value fails as
+// upstream's recursion does at the JavaScript stack limit, and the enclosing
+// collection ends there; unbounded recursion would exhaust Go's stack, which
+// is fatal, on a few megabytes of streamed brackets.
+const maxDepth = 10000
 
 func (p *parser) parseAny() (any, error) {
 	p.skipBlank()
@@ -179,9 +186,15 @@ func (p *parser) parseAny() (any, error) {
 	switch p.input[p.index] {
 	case '"':
 		return p.parseString()
-	case '{':
-		return p.parseObject()
-	case '[':
+	case '{', '[':
+		if p.depth >= maxDepth {
+			return nil, p.malformed("Maximum nesting depth exceeded")
+		}
+		p.depth++
+		defer func() { p.depth-- }()
+		if p.input[p.index] == '{' {
+			return p.parseObject()
+		}
 		return p.parseArray()
 	}
 

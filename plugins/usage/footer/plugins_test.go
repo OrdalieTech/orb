@@ -145,6 +145,63 @@ func (ui *pickUI) Select(_ context.Context, _ string, options []string, _ *exten
 	return options[0], true, nil
 }
 
+// slowBook reads quota the way Claude's accounts do, a CLI start per account,
+// slow enough for the owner to leave the session meanwhile.
+type slowBook struct {
+	limitBook
+	asked, cancelled chan struct{}
+}
+
+func (book *slowBook) Usage(ctx context.Context, provider, id string) (usage.Snapshot, error) {
+	select {
+	case book.asked <- struct{}{}:
+	default:
+	}
+	select {
+	case <-ctx.Done():
+		select {
+		case book.cancelled <- struct{}{}:
+		default:
+		}
+		return usage.Snapshot{}, ctx.Err()
+	case <-time.After(10 * time.Second):
+	}
+	return book.limitBook.Usage(ctx, provider, id)
+}
+
+// An offer still reading quota when its session ends is dropped: the ended session's
+// UI and API panic once stale, and from the offer's goroutine that ends the process.
+func TestLimitOfferPendingWhenTheSessionEndsIsDropped(t *testing.T) {
+	registry := extensions.NewRegistry(t.TempDir())
+	book := &slowBook{asked: make(chan struct{}, 1), cancelled: make(chan struct{}, 1)}
+	mustOK(registry.Register("quota", Extension(usage.Client{}, book)))
+	ui := &pickUI{quotaUI: quotaUI{statuses: make(chan string, 20)}, offered: make(chan []string, 1)}
+	runner := extensions.NewRunner(registry, extensions.RunnerOptions{
+		Mode: extensions.ModeTUI, UI: ui, ModelRegistry: &quotaRegistry{},
+		ContextActions: extensions.ContextActions{GetModel: func() *ai.Model { return &ai.Model{Provider: "opencode-go"} }},
+	})
+	reason := "GoUsageLimitError: usage limit reached"
+	runner.Emit(t.Context(), extensions.AgentEndEvent{Messages: engine.AgentMessages{&ai.AssistantMessage{StopReason: ai.StopReasonError, ErrorMessage: &reason}}})
+	runner.Emit(t.Context(), extensions.AgentSettledEvent{})
+	select {
+	case <-book.asked:
+	case <-time.After(2 * time.Second):
+		t.Fatal("no quota read after a usage limit")
+	}
+	runner.Emit(t.Context(), extensions.SessionShutdownEvent{Reason: extensions.SessionShutdownQuit})
+	runner.Invalidate("")
+	select {
+	case <-book.cancelled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the offer outlived its session")
+	}
+	select {
+	case options := <-ui.offered:
+		t.Fatalf("an ended session was offered %q", options)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
 func TestLimitOffersOtherAccountsMostQuotaFirstAndContinuesOnTheChosenOne(t *testing.T) {
 	registry := extensions.NewRegistry(t.TempDir())
 	book := &limitBook{}

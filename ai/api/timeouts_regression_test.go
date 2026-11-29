@@ -372,3 +372,35 @@ func TestRetryProviderRequestAbortReplacesRequestError(t *testing.T) {
 		t.Fatalf("err = %v, want the upstream createAbortError text", err)
 	}
 }
+
+func TestOpenAICodexAbortMidStreamPersistsUpstreamAbortText(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	withCodexHTTPClient(t, func(request *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK, Status: "200 OK",
+			Header: http.Header{"Content-Type": []string{"text/event-stream"}},
+			Body: &abortMidReadBody{
+				reader: strings.NewReader("data: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"message\",\"id\":\"m\"}}\n\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"delta\":\"hel\"}\n\n"),
+				cancel: cancel,
+			},
+			Request: request,
+		}, nil
+	})
+	model := codexTestModel()
+	token := codexAPITestToken(t, "account")
+	transport := ai.TransportSSE
+	stream, err := StreamOpenAICodexResponsesWithOptions(ctx, &model, ai.Context{Messages: ai.MessageList{}}, &OpenAICodexResponsesOptions{
+		StreamOptions: ai.StreamOptions{APIKey: &token, Transport: &transport},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	message, err := ai.Collect(stream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if message.StopReason != ai.StopReasonAborted || message.ErrorMessage == nil || *message.ErrorMessage != "Request was aborted" {
+		t.Fatalf("stop reason = %q, errorMessage = %v, want upstream's abort text", message.StopReason, message.ErrorMessage)
+	}
+}

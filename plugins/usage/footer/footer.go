@@ -32,6 +32,8 @@ func Extension(client usage.Client, book usage.Accounts) extensions.Factory {
 		var stop, requestCancel context.CancelFunc
 		var done chan struct{}
 		var generation uint64
+		// An offer still reading quota when the session ends is dropped with it.
+		ended, end := context.WithCancel(context.Background())
 		readings := map[string]usage.Snapshot{}
 		wake := make(chan struct{}, 1)
 		poke := func() {
@@ -111,11 +113,15 @@ func Extension(client usage.Client, book usage.Accounts) extensions.Factory {
 			limited = false
 			mu.Unlock()
 			if hit && book != nil && settled.Mode() == extensions.ModeTUI && settled.HasUI() && settled.Model() != nil {
-				go offer(api, book, settled, string(settled.Model().Provider))
+				go offer(ended, api, book, settled, string(settled.Model().Provider))
 			}
 			return nil, nil
 		})
-		api.On(extensions.EventSessionShutdown, func(context.Context, extensions.Event, extensions.Context) (any, error) { shutdown(); return nil, nil })
+		api.On(extensions.EventSessionShutdown, func(context.Context, extensions.Event, extensions.Context) (any, error) {
+			end()
+			shutdown()
+			return nil, nil
+		})
 		api.On(extensions.EventSessionStart, func(_ context.Context, _ extensions.Event, started extensions.Context) (any, error) {
 			shutdown()
 			if started.Mode() != extensions.ModeTUI || !started.HasUI() {
@@ -203,9 +209,15 @@ func hitLimit(message any) bool {
 
 // offer lets the user pick another account of the provider, most quota left first, then switches to
 // it and continues the turn there. Accounts known to be spent are left out; nothing is asked when
-// the provider has no other account.
-func offer(api extensions.API, book usage.Accounts, session extensions.Context, provider string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+// the provider has no other account. It ends with the session, which ended cancels.
+func offer(ended context.Context, api extensions.API, book usage.Accounts, session extensions.Context, provider string) {
+	// ponytail: the session's UI and API panic once it is replaced; an offer racing that is dropped.
+	defer func() {
+		if r := recover(); r != nil && !extensions.Stale(r) {
+			panic(r)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(ended, 5*time.Minute)
 	defer cancel()
 	rows, err := book.List(ctx)
 	if err != nil {
@@ -235,7 +247,7 @@ func offer(api extensions.API, book usage.Accounts, session extensions.Context, 
 			candidates = append(candidates, option)
 		}
 	}
-	if len(candidates) == 0 {
+	if len(candidates) == 0 || ctx.Err() != nil {
 		return
 	}
 	slices.SortStableFunc(candidates, func(a, b candidate) int { return cmp.Compare(b.left, a.left) })
@@ -246,7 +258,7 @@ func offer(api extensions.API, book usage.Accounts, session extensions.Context, 
 	options = append(options, "Not now")
 	choice, ok, err := session.UI().Select(ctx, current+" hit its limit", options, nil)
 	index := slices.Index(options, choice)
-	if err != nil || !ok || index < 0 || index == len(candidates) {
+	if err != nil || !ok || index < 0 || index == len(candidates) || ctx.Err() != nil {
 		return
 	}
 	chosen := candidates[index]

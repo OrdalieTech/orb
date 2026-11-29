@@ -163,3 +163,26 @@ func decodeCodexClientFrame(frame []byte) (byte, []byte, int, error) {
 	}
 	return opcode, contents, offset + length, nil
 }
+
+// A frame header is only the server's claim: one announcing 2^62 bytes used
+// to allocate them before reading, a fatal out-of-memory error, and one that
+// sends less than it announces must still fail as a cut stream.
+func TestCodexWebSocketFrameLengthIsNotPreallocated(t *testing.T) {
+	for name, test := range map[string]struct {
+		payload []byte
+		want    error
+	}{
+		"nothing sent": {nil, io.EOF},
+		"cut short":    {[]byte("partial"), io.ErrUnexpectedEOF},
+	} {
+		t.Run(name, func(t *testing.T) {
+			frame := []byte{0x81, 127}
+			frame = binary.BigEndian.AppendUint64(frame, 1<<62)
+			connection := &codexCodecBuffer{reader: bytes.NewReader(append(frame, test.payload...))}
+			socket := &codexWebSocket{connection: connection, reader: bufioNewReader(connection), cancel: func() {}}
+			if _, err := socket.ReadMessage(context.Background(), 0); err != test.want {
+				t.Fatalf("err = %v, want %v", err, test.want)
+			}
+		})
+	}
+}

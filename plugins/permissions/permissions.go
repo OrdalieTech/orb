@@ -746,11 +746,14 @@ func permissionScope(current, parent extensions.Context) string {
 	return ""
 }
 
+// permissionUI is where an ask is put: the terminal, or an RPC client's
+// extension UI dialogs, as for Claude's own approvals and questions.
 func permissionUI(current, parent extensions.Context) (extensions.UI, bool) {
 	if parent != nil {
-		return parent.UI(), parent.Mode() == extensions.ModeTUI && parent.HasUI()
+		current = parent
 	}
-	return current.UI(), current.Mode() == extensions.ModeTUI && current.HasUI()
+	mode := current.Mode()
+	return current.UI(), (mode == extensions.ModeTUI || mode == extensions.ModeRPC) && current.HasUI()
 }
 
 func permissionPrompt(info ToolCallInfo, decision Decision) string {

@@ -64,7 +64,7 @@ func NewBashExecutionComponent(command string, ui tui.RenderRequester, excludeFr
 	c.loader = tui.NewLoader(ui,
 		func(s string) string { return theme.FG("bashMode", s) },
 		func(s string) string { return theme.Shimmer(s, time.Since(start)) },
-		"Running... ("+KeyText("tui.select.cancel")+" to cancel)", nil,
+		"Running... ("+KeyText("app.interrupt")+" to cancel)", nil,
 	)
 	c.rebuild()
 	return c

@@ -384,3 +384,61 @@ func TestPiMessagesKeepsTheGatewayArgumentsError(t *testing.T) {
 		t.Fatalf("persisted call = %s", encoded)
 	}
 }
+
+// Ports upstream's "rejects content indexes that are not the next or an
+// existing block": the index keys the content array, so a negative one
+// panicked the process and a huge one appended billions of nil blocks.
+func TestPiMessagesRejectsContentIndexesThatAreNotTheNextOrAnExistingBlock(t *testing.T) {
+	cases := map[string][]string{
+		"huge":            {`{"type":"text_start","contentIndex":4294967000}`},
+		"negative":        {`{"type":"text_start","contentIndex":-1}`},
+		"fractional":      {`{"type":"thinking_start","contentIndex":0.5}`},
+		"string":          {`{"type":"text_start","contentIndex":"__proto__"}`},
+		"string on end":   {`{"type":"text_start","contentIndex":0}`, `{"type":"toolcall_end","contentIndex":"__proto__","toolCall":{"type":"toolCall","id":"c","name":"read","arguments":{}}}`},
+		"missing block":   {`{"type":"text_delta","contentIndex":0,"delta":"x"}`},
+		"skipped a block": {`{"type":"toolcall_start","contentIndex":1,"id":"c","toolName":"read"}`},
+	}
+	for name, events := range cases {
+		t.Run(name, func(t *testing.T) {
+			var body strings.Builder
+			for _, event := range append(append([]string{`{"type":"start"}`}, events...), `{"type":"done","reason":"stop"}`) {
+				body.WriteString("data: " + event + "\n\n")
+			}
+			server := piMessagesEventServer(t, body.String())
+			defer server.Close()
+			message := collectPiMessages(t, context.Background(), piMessagesTestModel(server.URL, nil), piMessagesTestContext(), "key")
+			if message.StopReason != ai.StopReasonError || message.ErrorMessage == nil || !strings.Contains(*message.ErrorMessage, "Invalid contentIndex") {
+				t.Fatalf("message = %#v", message)
+			}
+			if len(message.Content) > 1 {
+				t.Fatalf("content = %d blocks", len(message.Content))
+			}
+		})
+	}
+	server := piMessagesEventServer(t, "data: {\"type\":\"start\"}\n\ndata: {\"type\":\"text_start\",\"contentIndex\":4294967000}\n\n")
+	defer server.Close()
+	message := collectPiMessages(t, context.Background(), piMessagesTestModel(server.URL, nil), piMessagesTestContext(), "key")
+	if want := "Invalid contentIndex 4294967000 in pi-messages text_start event"; message.ErrorMessage == nil || *message.ErrorMessage != want {
+		t.Fatalf("errorMessage = %v, want %q", message.ErrorMessage, want)
+	}
+
+	// Valid indexes still reach OnProviderStreamEvent as sent.
+	valid := piMessagesEventServer(t, "data: {\"type\":\"start\"}\n\ndata: {\"type\":\"text_start\",\"contentIndex\":0}\n\ndata: {\"type\":\"thinking_start\",\"contentIndex\":1}\n\ndata: {\"type\":\"done\",\"reason\":\"stop\"}\n\n")
+	defer valid.Close()
+	key := "key"
+	var seen []string
+	stream, err := StreamPiMessagesWithOptions(context.Background(), piMessagesTestModel(valid.URL, nil), piMessagesTestContext(), &PiMessagesOptions{
+		StreamOptions: ai.StreamOptions{APIKey: &key, OnProviderStreamEvent: func(_ context.Context, raw json.RawMessage, _ *ai.Model) {
+			seen = append(seen, string(raw))
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if message, err := ai.Collect(stream); err != nil || message.StopReason != ai.StopReasonStop || len(message.Content) != 2 {
+		t.Fatalf("message = %#v, %v", message, err)
+	}
+	if len(seen) != 4 || !strings.Contains(seen[2], `"contentIndex":1`) {
+		t.Fatalf("provider stream events = %q", seen)
+	}
+}

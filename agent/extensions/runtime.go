@@ -6,6 +6,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/OrdalieTech/orb/ai"
@@ -250,6 +251,14 @@ func (runtime *runtimeState) invalidate(message string) {
 		runtime.staleMessage = message
 	}
 	runtime.mu.Unlock()
+}
+
+// Stale reports whether a value recovered from an extension API call is the panic of an API
+// that is no longer active (its session replaced or reloaded, or its extension failed to
+// load), the one a call racing a session's end may hit; any other panic is a real bug.
+func Stale(recovered any) bool {
+	message, ok := recovered.(string)
+	return ok && (message == defaultStaleContextMessage || strings.HasSuffix(message, "failed to load and its API is no longer active."))
 }
 
 func (runtime *runtimeState) mustBeActive() {

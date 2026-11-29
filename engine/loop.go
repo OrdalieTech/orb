@@ -742,11 +742,10 @@ func executeToolCallsSequential(
 		if immediate != nil {
 			outcome = *immediate
 		} else {
-			executed, err := executePreparedToolCall(ctx, prepared, emitter)
-			if err != nil {
+			var err error
+			if outcome, err = runSequentialToolCall(ctx, currentContext, assistantMessage, prepared, config, emitter); err != nil {
 				return executedToolBatch{}, err
 			}
-			outcome = finalizeExecutedToolCall(ctx, currentContext, assistantMessage, prepared, executed, config)
 		}
 		if err := emitToolExecutionEnd(ctx, outcome, emitter); err != nil {
 			return executedToolBatch{}, err
@@ -762,6 +761,29 @@ func executeToolCallsSequential(
 		messages = append(messages, message)
 	}
 	return executedToolBatch{messages: messages, terminate: shouldTerminate(finalized)}, nil
+}
+
+// runSequentialToolCall runs one prepared call as a parallel worker does: a
+// panicking tool fails the run instead of unwinding past the loop, which
+// would exit the process or leave the Agent reserved for good.
+func runSequentialToolCall(
+	ctx context.Context,
+	currentContext *AgentContext,
+	assistantMessage *ai.AssistantMessage,
+	prepared *preparedToolCall,
+	config AgentLoopConfig,
+	emitter *eventEmitter,
+) (outcome finalizedToolCall, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = fmt.Errorf("agent: tool %s panicked: %v", prepared.toolCall.Name, recovered)
+		}
+	}()
+	executed, err := executePreparedToolCall(ctx, prepared, emitter)
+	if err != nil {
+		return finalizedToolCall{}, err
+	}
+	return finalizeExecutedToolCall(ctx, currentContext, assistantMessage, prepared, executed, config), nil
 }
 
 func executeToolCallsParallel(
@@ -954,6 +976,12 @@ func executePreparedToolCall(
 	}
 	var updateMu sync.Mutex
 	acceptingUpdates := true
+	// A tool that panics never reaches the close below; its goroutines' late updates are dropped.
+	defer func() {
+		updateMu.Lock()
+		acceptingUpdates = false
+		updateMu.Unlock()
+	}()
 	updateState := &toolUpdateState{}
 	// The lock keeps enqueue order well defined for tools that call onUpdate from
 	// several goroutines; the queue, not the sink, is what the tool waits on.

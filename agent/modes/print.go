@@ -47,6 +47,11 @@ type printSessionSubscriber interface {
 func RunPrintMode(ctx context.Context, session printSession, options PrintModeOptions) int {
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, printModeSignals()...)
+	// Ctrl+C would end the process without its shutdown, orphaning the tool commands it started in
+	// their own process groups; a background job that inherited SIGINT ignored keeps ignoring it.
+	if !signal.Ignored(os.Interrupt) {
+		signal.Notify(signals, os.Interrupt)
+	}
 	return runPrintMode(ctx, session, options, printModeControl{
 		signals:              signals,
 		stopSignals:          func() { signal.Stop(signals) },

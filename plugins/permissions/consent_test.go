@@ -299,3 +299,39 @@ func TestDefaultAutoApprovesAsks(t *testing.T) {
 		t.Fatalf("SDK default mode prompted or denied: %#v", got)
 	}
 }
+
+// rpcUI answers approval selects as an RPC client does, through extension_ui_response.
+type rpcUI struct {
+	extensions.NoopUI
+	reply  string
+	titles []string
+}
+
+func (ui *rpcUI) Select(_ context.Context, title string, _ []string, _ *extensions.DialogOptions) (string, bool, error) {
+	ui.titles = append(ui.titles, title)
+	return ui.reply, ui.reply != "", nil
+}
+
+// RPC mode has a UI, the client's extension_ui_request dialogs, so an ask is put
+// to the client as in the terminal, not resolved by askFallback: Orb asks there
+// for Claude's own approvals and its questions as well.
+func TestRPCClientAnswersApprovals(t *testing.T) {
+	for _, tc := range []struct {
+		reply   string
+		blocked bool
+	}{{"y approve once", false}, {"n deny", true}, {"", true}} {
+		ui := &rpcUI{reply: tc.reply}
+		registry := extensions.NewRegistry(t.TempDir())
+		if err := registry.Register("permissions", Extension(askPolicy(), nil, nil)); err != nil {
+			t.Fatal(err)
+		}
+		manager, err := sessionstore.InMemory(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := extensions.NewRunner(registry, extensions.RunnerOptions{SessionManager: manager, Mode: extensions.ModeRPC, UI: ui})
+		if got := emit(r, t.Context(), "bash", map[string]any{"command": "echo probe"}); blocked(got) != tc.blocked || len(ui.titles) != 1 || !strings.Contains(ui.titles[0], "echo probe") {
+			t.Fatalf("reply %q: result %#v, asked %q", tc.reply, got, ui.titles)
+		}
+	}
+}

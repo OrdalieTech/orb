@@ -194,7 +194,7 @@ func credentialLabel(credential *aiauth.Credential) string {
 // shared is a runtime as the CLI builds it: an Orb model, Claude's turns through
 // Configure, and the extensions register adds. live runs the official SDK
 // (ORB_CLAUDE_LIVE_SDK) and Claude Code on this machine's account instead of fakes.
-func shared(t *testing.T, live bool, register func(*extensions.Registry) error) (*agent.SessionRuntime, *faux.Provider, string) {
+func shared(t *testing.T, live bool, register func(*extensions.Registry) error, configure ...func(*agent.SessionRuntimeConfig)) (*agent.SessionRuntime, *faux.Provider, string) {
 	t.Helper()
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -235,6 +235,9 @@ func shared(t *testing.T, live bool, register func(*extensions.Registry) error) 
 		if err := register(cfg.ExtensionRegistry); err != nil {
 			t.Fatal(err)
 		}
+	}
+	for _, change := range configure {
+		change(&cfg)
 	}
 	bind, err := Configure(&cfg, dir, env)
 	if err != nil {
@@ -294,6 +297,56 @@ func TestOneConversationMovesBetweenOrbAndClaude(t *testing.T) {
 	// The conversation stays one Claude Code session, under its own ID.
 	files, _ := filepath.Glob(filepath.Join(dir, "claude-config", "projects", "*", "*.jsonl"))
 	if len(files) != 1 || filepath.Base(files[0]) != nativeSessionID(manager.GetSessionID())+".jsonl" {
+		t.Fatalf("Claude Code sessions = %v", files)
+	}
+}
+
+// A conversation continues when its Claude account changes, as round-robin or the
+// account switcher changes it: each turn runs with the account Orb's auth resolves,
+// in that account's own configuration, and resumes the one transcript the accounts share.
+func TestAConversationContinuesAcrossClaudeAccounts(t *testing.T) {
+	var accounts []string
+	t.Cleanup(func() {
+		for _, account := range accounts {
+			awaitHosts(account)
+		}
+	})
+	var selected atomic.Pointer[string]
+	runtime, _, dir := shared(t, false, nil, func(cfg *agent.SessionRuntimeConfig) {
+		cfg.GetRequestAuth = func(_ context.Context, provider ai.ProviderID) (*engine.RequestAuth, error) {
+			if provider != Name {
+				return nil, nil
+			}
+			return &engine.RequestAuth{Headers: map[string]*string{accountDirHeader: selected.Load()}}, nil
+		}
+	})
+	accounts = []string{filepath.Join(accountsDir(dir), "first"), filepath.Join(accountsDir(dir), "second")}
+	reply := func() string {
+		messages := runtime.State().Messages
+		raw, _ := json.Marshal(messages[len(messages)-1])
+		return string(raw)
+	}
+	if err := runtime.SetModel(t.Context(), ai.Model{ID: "default", Provider: Name, API: Name}); err != nil {
+		t.Fatal(err)
+	}
+	selected.Store(&accounts[0])
+	if err := runtime.Prompt(t.Context(), "plain-fixture remember mandarine"); err != nil {
+		t.Fatal(err)
+	}
+	selected.Store(&accounts[1])
+	if err := runtime.Prompt(t.Context(), "plain-fixture which word?"); err != nil {
+		t.Fatal(err)
+	}
+	if got := reply(); !strings.Contains(got, `\"user:plain-fixture remember mandarine\"`) {
+		t.Fatalf("the second account did not resume the conversation: %s", got)
+	}
+	for _, account := range accounts {
+		if hosts, err := os.ReadFile(filepath.Join(account, "hosts")); err != nil || !strings.Contains(string(hosts), "+") {
+			t.Fatalf("no Claude host ran with %s: %q, %v", account, hosts, err)
+		}
+	}
+	files, _ := filepath.Glob(filepath.Join(dir, "claude-config", "projects", "*", "*.jsonl"))
+	if len(files) != 1 || filepath.Base(files[0]) != nativeSessionID(runtime.Manager().GetSessionID())+".jsonl" {
 		t.Fatalf("Claude Code sessions = %v", files)
 	}
 }

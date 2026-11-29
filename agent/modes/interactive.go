@@ -114,6 +114,8 @@ type InteractiveMode struct {
 	// turnAnswered reports whether the running turn has shown anything yet;
 	// until it does, interrupting takes the prompt back (see abortAndRestore).
 	turnAnswered bool
+	// userBash counts the user's ! commands still running; escape cancels them.
+	userBash int
 	// turnStart and turnModel feed the footer that closes each turn.
 	turnStart         time.Time
 	turnModel         string
@@ -1603,6 +1605,13 @@ func (mode *InteractiveMode) setupKeyHandlers() {
 			mode.abortAndRestore(answered)
 			return
 		}
+		mode.mu.Lock()
+		bashRunning := mode.userBash > 0
+		mode.mu.Unlock()
+		if bashRunning {
+			mode.session.AbortBash()
+			return
+		}
 		if mode.bashMode {
 			mode.setActiveEditorText("")
 			mode.setBashMode(false)
@@ -2150,7 +2159,15 @@ func (mode *InteractiveMode) executeUserBash(command string, excludeFromContext 
 	mode.chat.AddChild(comp)
 	mode.ui.RequestRender()
 
+	mode.mu.Lock()
+	mode.userBash++
+	mode.mu.Unlock()
 	go func() {
+		defer func() {
+			mode.mu.Lock()
+			mode.userBash--
+			mode.mu.Unlock()
+		}()
 		result, err := mode.session.ExecuteUserBash(
 			context.Background(),
 			command,
@@ -2624,7 +2641,7 @@ func pathCommandArgument(text, command string) string {
 
 func (mode *InteractiveMode) showUserMessageSelector() {
 	messages := mode.session.GetUserMessagesForForking()
-	options := make([]string, 0, len(messages))
+	items := make([]tui.SelectItem, 0, len(messages))
 	ids := make(map[string]string, len(messages))
 	for _, message := range messages {
 		preview := strings.ReplaceAll(skillPreview(message.Text), "\n", " ")
@@ -2632,15 +2649,16 @@ func (mode *InteractiveMode) showUserMessageSelector() {
 			preview = preview[:runeBoundary(preview, 57)] + "..."
 		}
 		label := preview + "  [" + message.EntryID[:min(8, len(message.EntryID))] + "]"
-		options = append(options, label)
+		items = append(items, tui.SelectItem{Value: label, Label: label})
 		ids[label] = message.EntryID
 	}
-	if len(options) == 0 {
+	if len(items) == 0 {
 		mode.showStatusMessage("No messages to fork from")
 		return
 	}
 	go func() {
-		selected, ok, _ := mode.interactiveUI.Select(context.Background(), "Fork from message", options, nil)
+		// The latest message first, as upstream's user message selector.
+		selected, ok, _ := mode.interactiveUI.selectItemsFrom(context.Background(), "Fork from message", items, nil, len(items)-1)
 		if !ok {
 			return
 		}

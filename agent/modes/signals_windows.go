@@ -11,7 +11,12 @@ func printModeSignals() []os.Signal {
 	return []os.Signal{syscall.SIGTERM}
 }
 
-func printModeSignalExitCode(os.Signal) int { return 143 }
+func printModeSignalExitCode(received os.Signal) int {
+	if received == os.Interrupt {
+		return 130
+	}
+	return 143
+}
 
 func (mode *InteractiveMode) suspend() {
 	mode.showStatusMessage("Suspend to background is not supported on Windows")

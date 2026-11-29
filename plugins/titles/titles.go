@@ -23,6 +23,13 @@ const prompt = "Name this conversation for a list of conversations: at most six 
 func Extension() extensions.Factory {
 	return func(api extensions.API) error {
 		var tried sync.Map // session IDs already named or attempted
+		// A title still being asked for when the session ends is dropped: past its
+		// shutdown the session's extension API panics, from a goroutine fatally.
+		ended, end := context.WithCancel(context.Background())
+		api.On(extensions.EventSessionShutdown, func(context.Context, extensions.Event, extensions.Context) (any, error) {
+			end()
+			return nil, nil
+		})
 		api.On(extensions.EventAgentEnd, func(_ context.Context, raw extensions.Event, ec extensions.Context) (any, error) {
 			event, ok := raw.(extensions.AgentEndEvent)
 			sessions, model := ec.SessionManager(), ec.Model()
@@ -37,13 +44,20 @@ func Extension() extensions.Factory {
 			if exchange == "" {
 				return nil, nil
 			}
+			registry := ec.ModelRegistry()
 			// Off the turn's path: the owner sees the answer at once and the title a moment later.
 			go func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+				// ponytail: a title racing the session's shutdown is dropped, as jobs' reports are.
+				defer func() {
+					if r := recover(); r != nil && !extensions.Stale(r) {
+						panic(r)
+					}
+				}()
+				ctx, cancel := context.WithTimeout(ended, 45*time.Second)
 				defer cancel()
-				title := ask(ctx, ec.ModelRegistry(), model, exchange)
+				title := ask(ctx, registry, model, exchange)
 				// The owner may have named it, or moved to another session, in the meantime.
-				if title != "" && sessions.GetSessionID() == id && sessions.GetSessionName() == nil {
+				if title != "" && ctx.Err() == nil && sessions.GetSessionID() == id && sessions.GetSessionName() == nil {
 					_ = api.SetSessionName(ctx, title)
 				}
 			}()

@@ -45,6 +45,13 @@ const fixedNow = 1_700_000_000_000
 
 func newPipeRuntime(t *testing.T) *agent.AgentSessionRuntime {
 	t.Helper()
+	provider := faux.New(faux.Options{API: "faux", Provider: "faux", TokenSize: faux.FixedTokenSize(4), Now: func() int64 { return fixedNow }})
+	provider.SetResponses([]faux.ResponseStep{faux.AssistantMessage("hello over a pipe")})
+	return newPipeRuntimeWith(t, provider)
+}
+
+func newPipeRuntimeWith(t *testing.T, provider *faux.Provider) *agent.AgentSessionRuntime {
+	t.Helper()
 	const cwd, agentDir = "/orb-rpc-pipe/workspace", "/orb-rpc-pipe/agent"
 	now := func() int64 { return fixedNow }
 	settings, err := config.NewSettingsManager(cwd, config.WithAgentDir(agentDir), config.WithGlobalDocument(&memoryDocument{}), config.WithProjectTrusted(false))
@@ -63,8 +70,6 @@ func newPipeRuntime(t *testing.T) *agent.AgentSessionRuntime {
 	if err != nil {
 		t.Fatal(err)
 	}
-	provider := faux.New(faux.Options{API: "faux", Provider: "faux", TokenSize: faux.FixedTokenSize(4), Now: now})
-	provider.SetResponses([]faux.ResponseStep{faux.AssistantMessage("hello over a pipe")})
 	runtime, err := agent.NewAgentSessionRuntime(context.Background(), agent.AgentSessionOptions{
 		CWD: cwd, AgentDir: agentDir, Model: provider.GetModel(), ThinkingLevel: ai.ModelThinkingOff,
 		StreamFn: provider.StreamSimple, Clock: now, NoTools: "all",

@@ -7,7 +7,18 @@ import (
 	"testing"
 )
 
+// isolateUserSkillHomes clears the variables that move other agents' skill
+// homes, so skills of the developer's Claude Code or Codex (CLAUDE_CONFIG_DIR
+// is set inside a Claude Code session) never reach a test.
+func isolateUserSkillHomes(t *testing.T) {
+	t.Helper()
+	for _, name := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "OPENCODE_CONFIG_DIR", "XDG_CONFIG_HOME", "GEMINI_CLI_HOME", "COPILOT_HOME", "COPILOT_SKILLS_DIRS"} {
+		t.Setenv(name, "")
+	}
+}
+
 func TestCommandResourceDiscoveryLocationsPrecedenceAndTrust(t *testing.T) {
+	isolateUserSkillHomes(t)
 	root := t.TempDir()
 	home := filepath.Join(root, "home")
 	t.Setenv("HOME", home)
@@ -207,6 +218,7 @@ func TestExplicitCommandResourcesRemainAdditiveWhenDiscoveryDisabled(t *testing.
 }
 
 func TestPackageCommandResourcesCarryPackageProvenance(t *testing.T) {
+	isolateUserSkillHomes(t)
 	root := t.TempDir()
 	home := filepath.Join(root, "home")
 	t.Setenv("HOME", home)

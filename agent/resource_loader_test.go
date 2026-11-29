@@ -198,6 +198,7 @@ func TestDefaultResourceLoaderPromptSources(t *testing.T) {
 }
 
 func TestDefaultResourceLoaderExtendResourcesLoadsImmediately(t *testing.T) {
+	isolateUserSkillHomes(t)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("CODEX_HOME", t.TempDir())
 	cwd, agentDir := t.TempDir(), t.TempDir()
@@ -231,6 +232,7 @@ func TestDefaultResourceLoaderExtendResourcesLoadsImmediately(t *testing.T) {
 }
 
 func TestDefaultResourceLoaderExtendResourcesNormalizesMergesAndRetags(t *testing.T) {
+	isolateUserSkillHomes(t)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
@@ -366,6 +368,7 @@ func TestAgentSessionInstallsExtensionDiscoveredThemesIntoResourceLoader(t *test
 }
 
 func TestSessionRuntimeReloadReplacesExtensionDiscoveredResourcesAndSharesLoaderRegistry(t *testing.T) {
+	isolateUserSkillHomes(t)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("CODEX_HOME", t.TempDir())
 	cwd, agentDir := t.TempDir(), t.TempDir()

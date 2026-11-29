@@ -684,6 +684,10 @@ func scanSSE(body io.Reader, handle func(*sseEvent) error) error {
 	*event = sseEvent{name: event.name[:0], data: event.data[:0], raw: event.raw[:0]}
 	buffer, afterCR := scanner.buffer[:0], false
 	defer func() { scanner.buffer = buffer }()
+	// pending counts the bytes of an unfinished line carried to the front of
+	// buffer, known to hold no line break; they are not searched again, so a
+	// long line arriving in small reads costs linear time.
+	pending := 0
 	for {
 		if len(buffer) == cap(buffer) {
 			buffer = slices.Grow(buffer, len(buffer))
@@ -699,13 +703,17 @@ func scanSSE(body io.Reader, handle func(*sseEvent) error) error {
 					continue
 				}
 			}
-			line := buffer[start:]
-			end := bytes.IndexByte(line, '\n')
+			line, searched := buffer[start:], 0
+			if start == 0 {
+				searched = pending
+			}
+			end := bytes.IndexByte(line[searched:], '\n')
 			if end >= 0 {
+				end += searched
 				line = line[:end]
 			}
-			if cr := bytes.IndexByte(line, '\r'); cr >= 0 {
-				end, afterCR = cr, true
+			if cr := bytes.IndexByte(line[searched:], '\r'); cr >= 0 {
+				end, afterCR = searched+cr, true
 			}
 			if end < 0 {
 				break
@@ -715,7 +723,10 @@ func scanSSE(body io.Reader, handle func(*sseEvent) error) error {
 			}
 			start += end + 1
 		}
-		buffer = buffer[:copy(buffer, buffer[start:])]
+		if start > 0 {
+			buffer = buffer[:copy(buffer, buffer[start:])]
+		}
+		pending = len(buffer)
 		if readErr == nil {
 			continue
 		}

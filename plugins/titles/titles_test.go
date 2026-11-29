@@ -15,12 +15,21 @@ import (
 
 type fakeAPI struct {
 	extensions.API
-	handler extensions.Handler
-	mu      sync.Mutex
-	named   []string
+	handlers map[extensions.EventType]extensions.Handler
+	mu       sync.Mutex
+	named    []string
 }
 
-func (api *fakeAPI) On(_ extensions.EventType, h extensions.Handler) { api.handler = h }
+func (api *fakeAPI) On(event extensions.EventType, h extensions.Handler) {
+	if api.handlers == nil {
+		api.handlers = map[extensions.EventType]extensions.Handler{}
+	}
+	api.handlers[event] = h
+}
+
+func (api *fakeAPI) handler(ctx context.Context, event extensions.Event, ec extensions.Context) (any, error) {
+	return api.handlers[extensions.EventAgentEnd](ctx, event, ec)
+}
 func (api *fakeAPI) SetSessionName(_ context.Context, name string) error {
 	api.mu.Lock()
 	defer api.mu.Unlock()

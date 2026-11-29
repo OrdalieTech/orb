@@ -322,6 +322,11 @@ func StreamOpenAICodexResponsesWithOptions(
 		if errors.Is(err, errCodexTerminal) {
 			err = nil
 		}
+		if err != nil && ctx.Err() != nil {
+			// Upstream's parseSSE throws its plain abort Error once the signal
+			// fires, never the transport error the cancelled read returned.
+			err = errors.New("Request was aborted") //nolint:staticcheck // Upstream capitalization is observable.
+		}
 		if err == nil && !processor.sawTerminalResponseEvent {
 			err = errors.New("OpenAI Codex Responses stream ended before a terminal response event")
 		}

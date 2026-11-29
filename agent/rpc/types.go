@@ -104,6 +104,9 @@ type Command struct {
 	Since              *string            `json:"since,omitempty"`
 	Name               string             `json:"name,omitempty"`
 	HasID              bool               `json:"-"`
+	// dispatched, for prompt, steer and follow_up, lets the next such command
+	// through (server.inputTail); it is idempotent.
+	dispatched func()
 }
 
 type ExtensionUIResponse struct {

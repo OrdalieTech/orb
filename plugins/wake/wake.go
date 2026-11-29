@@ -220,17 +220,33 @@ func (s *Scheduler) Advance(ctx context.Context) (time.Time, error) {
 			errs = append(errs, err)
 			continue
 		}
+		err := errClosed
 		if api != nil {
-			errs = append(errs, send(ctx, api, w.Text(), true))
-		} else {
-			errs = append(errs, s.deliver(ctx, w))
+			err = send(ctx, api, w.Text(), true)
 		}
+		// The session closed since it was looked up: deliver opens it again.
+		if errors.Is(err, errClosed) && s.deliver != nil {
+			err = s.deliver(ctx, w)
+		}
+		errs = append(errs, err)
 	}
 	next, err := s.store.Next(ctx)
 	return next, errors.Join(append(errs, err)...)
 }
 
-func send(ctx context.Context, api extensions.API, text string, trigger bool) error {
+var errClosed = errors.New("wake: its session closed")
+
+func send(ctx context.Context, api extensions.API, text string, trigger bool) (err error) {
+	// A closed session's API panics; the session may close between its lookup and the send.
+	// A triggered turn runs inside the send, so only the closed API's panic means closed.
+	defer func() {
+		if r := recover(); r != nil {
+			if !extensions.Stale(r) {
+				panic(r)
+			}
+			err = errClosed
+		}
+	}()
 	return api.SendMessage(ctx, extensions.CustomMessage{CustomType: "wake", Content: text, Display: true},
 		&extensions.SendMessageOptions{TriggerTurn: &trigger, DeliverAs: extensions.DeliverFollowUp})
 }

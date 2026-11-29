@@ -2,6 +2,7 @@ package api
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha1" //nolint:gosec // RFC 6455 mandates SHA-1 for the handshake accept value.
@@ -314,11 +315,21 @@ func (socket *codexWebSocket) readFrame() (bool, byte, []byte, error) {
 	if length > uint64(^uint(0)>>1) {
 		return false, 0, nil, errors.New("WebSocket frame is too large") //nolint:staticcheck // Upstream capitalization is observable.
 	}
-	contents := make([]byte, int(length))
-	if _, err := io.ReadFull(socket.reader, contents); err != nil {
+	// The length is only the server's claim: the buffer grows as the payload
+	// arrives, so a frame announcing terabytes allocates what it sends instead
+	// of failing the process out of memory up front.
+	var contents bytes.Buffer
+	contents.Grow(int(min(length, 1<<16)))
+	if _, err := contents.ReadFrom(io.LimitReader(socket.reader, int64(length))); err != nil {
 		return false, 0, nil, err
 	}
-	return final, opcode, contents, nil
+	if uint64(contents.Len()) != length {
+		if contents.Len() == 0 {
+			return false, 0, nil, io.EOF
+		}
+		return false, 0, nil, io.ErrUnexpectedEOF
+	}
+	return final, opcode, contents.Bytes(), nil
 }
 
 type codexWebSocketCloseError struct {

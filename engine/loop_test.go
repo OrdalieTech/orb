@@ -873,3 +873,29 @@ func TestParallelToolCallsRecoverWorkerPanics(t *testing.T) {
 		t.Fatalf("panic error = %v, want recovered tool panic", err)
 	}
 }
+
+// A sequential tool panicked through Prompt: the process exited, or a caller
+// that recovered found the Agent reserved for good.
+func TestSequentialToolCallPanicFailsTheRun(t *testing.T) {
+	responses := &loopResponseQueue{messages: []*ai.AssistantMessage{
+		loopAssistant(ai.StopReasonToolUse, &ai.ToolCall{ID: "boom", Name: "boom", Arguments: map[string]any{}}),
+		loopAssistant(ai.StopReasonStop, &ai.TextContent{Text: "done"}),
+	}}
+	panicTool := AgentToolFunc{
+		AgentToolSpec: AgentToolSpec{Name: "boom", Parameters: jsonschema.Schema(`{"type":"object"}`)},
+		Run: func(context.Context, string, any, AgentToolUpdateCallback) (AgentToolResult, error) {
+			panic("nil pointer")
+		},
+	}
+	agent := NewAgent(responses.stream, WithInitialState(AgentState{Model: loopModel(), Tools: []AgentTool{panicTool}}), WithToolExecution(ToolExecutionSequential))
+	if err := agent.Prompt(context.Background(), "go"); err != nil {
+		t.Fatal(err)
+	}
+	state := agent.State()
+	if !agent.IsIdle() || state.ErrorMessage == nil || !strings.Contains(*state.ErrorMessage, "tool boom panicked") {
+		t.Fatalf("idle = %v, error = %v, want the run failed by the panic", agent.IsIdle(), state.ErrorMessage)
+	}
+	if err := agent.Prompt(context.Background(), "again"); err != nil {
+		t.Fatalf("next prompt = %v", err)
+	}
+}

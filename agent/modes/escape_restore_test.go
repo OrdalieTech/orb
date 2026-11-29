@@ -3,8 +3,11 @@ package modes
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/OrdalieTech/orb/agent/extensions"
 	"github.com/OrdalieTech/orb/agent/modes/theme"
@@ -135,5 +138,43 @@ func TestFollowUpSubmitsExpandedTextWithImages(t *testing.T) {
 	entry := <-mode.inputCh
 	if entry.text != "see [Image #1] "+paste || !entry.followUp || len(entry.images) != 1 || entry.images[0] != image {
 		t.Fatalf("follow-up = %+v, want the expanded text with its image", entry)
+	}
+}
+
+// Escape cancels a running ! command, as its "Running... (escape to cancel)"
+// line says (upstream onEscape: isBashRunning -> abortBash).
+func TestEscapeCancelsRunningUserBash(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell command")
+	}
+	mode := newRestoreMode(t)
+	mode.editorContainer = &tui.Container{}
+	mode.setupKeyHandlers()
+	started := filepath.Join(t.TempDir(), "started")
+	mode.executeUserBash("touch '"+started+"'; sleep 30", false)
+	children := mode.chat.Children()
+	bash := children[len(children)-1].(*BashExecutionComponent)
+	deadline := time.Now().Add(10 * time.Second)
+	for _, err := os.Stat(started); err != nil; _, err = os.Stat(started) {
+		if time.Now().After(deadline) {
+			t.Fatal("the command did not start")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	mode.editor.OnEscape()
+	for {
+		bash.mu.Lock()
+		complete, cancelled := bash.complete, bash.cancelled
+		bash.mu.Unlock()
+		if complete {
+			if !cancelled {
+				t.Fatal("the command completed without being cancelled")
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("escape did not cancel the running command")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }

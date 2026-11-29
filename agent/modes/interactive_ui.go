@@ -83,6 +83,11 @@ func (ui *InteractiveUI) Select(ctx context.Context, title string, options []str
 }
 
 func (ui *InteractiveUI) selectItems(ctx context.Context, title string, items []tui.SelectItem, opts *extensions.DialogOptions) (string, bool, error) {
+	return ui.selectItemsFrom(ctx, title, items, opts, 0)
+}
+
+// selectItemsFrom is selectItems with the cursor starting on items[selected].
+func (ui *InteractiveUI) selectItemsFrom(ctx context.Context, title string, items []tui.SelectItem, opts *extensions.DialogOptions, selected int) (string, bool, error) {
 	signal := dialogSignal(opts)
 	if signal.Err() != nil {
 		return "", false, nil
@@ -98,6 +103,10 @@ func (ui *InteractiveUI) selectItems(ctx context.Context, title string, items []
 			ui.SetToolsExpanded(!ui.GetToolsExpanded())
 		}},
 	)
+	if selected > 0 && selected < len(items) {
+		dialog.selected = selected
+		dialog.updateList()
+	}
 	closeDialog := ui.showDialog(dialog, dialog.cancel, title)
 	defer func() {
 		dialog.Dispose()

@@ -360,6 +360,45 @@ func openTreeSelector(t *testing.T, mode *InteractiveMode) *TreeSelectorComponen
 	return nil
 }
 
+// /fork opens on the latest user message, as upstream's user message
+// selector does, so confirming right away forks from where the user is.
+func TestForkSelectorStartsAtLatestMessage(t *testing.T) {
+	initTestTheme(t)
+	manager, err := sessionstore.InMemory(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"first", "second", "third"} {
+		if _, err := manager.AppendMessage(json.RawMessage(`{"role":"user","content":"` + text + `"}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runtime := newCacheStatsRuntime(t, manager)
+	t.Cleanup(runtime.Dispose)
+	modeUI := tui.NewTUI(newFakeTerminal(80, 24))
+	mode := &InteractiveMode{session: runtime, ui: modeUI, editorContainer: &tui.Container{}, chat: &tui.Container{}}
+	mode.interactiveUI = NewInteractiveUI(mode)
+	mode.showUserMessageSelector()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		for _, component := range mode.ui.VisibleOverlayComponents() {
+			if frame, ok := component.(*tui.Frame); ok {
+				if selector, ok := frame.Child.(*ExtensionSelectorComponent); ok {
+					defer selector.cancel()
+					if label := selector.options[selector.selected].Value; !strings.HasPrefix(label, "third") {
+						t.Fatalf("fork selector starts on %q, want the latest message", label)
+					}
+					return
+				}
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("fork selector did not open")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func TestTreeSelectionChecksCurrentLeafAtCommitTime(t *testing.T) {
 	initTestTheme(t)
 	manager, err := sessionstore.InMemory(t.TempDir())

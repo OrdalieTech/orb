@@ -81,6 +81,15 @@ type server struct {
 	promptPreflight   chan struct{}
 	promptDone        chan struct{} // closed when the running prompt returns
 	promptEnded       bool          // its run sent agent_end and is only returning
+	// inputTail is closed once the last prompt, steer or follow_up read is
+	// dispatched: queued, handled, refused, or its run has begun. Each waits
+	// for the one read before it, so the session takes input in the order it
+	// was sent, as upstream's single-threaded command loop does.
+	inputTail <-chan struct{}
+	// startingInput dispatches the input whose run is starting; that run's
+	// agent_start calls it, so input sent behind it is queued into the run
+	// instead of racing it to start one.
+	startingInput func()
 }
 
 // requestExtensionShutdown is the RPC shutdownHandler for extension
@@ -211,6 +220,15 @@ func (mode *server) bindReplacement(session *agent.SessionRuntime) error {
 		mode.unsub()
 	}
 	mode.unsub = session.Subscribe(func(event any) {
+		if _, ok := event.(engine.AgentStartEvent); ok {
+			mode.mu.Lock()
+			dispatched := mode.startingInput
+			mode.startingInput = nil
+			mode.mu.Unlock()
+			if dispatched != nil {
+				dispatched()
+			}
+		}
 		// Marked before the client can hear it: a prompt sent on agent_end waits for the run to return.
 		if end, ok := event.(agent.SessionAgentEndEvent); ok && !end.WillRetry {
 			mode.promptMu.Lock()
@@ -317,7 +335,13 @@ func (mode *server) handleLine(line []byte, commands *sync.WaitGroup) {
 		}
 		mode.promptMu.Unlock()
 	}
+	var previousInput <-chan struct{}
 	mode.mu.Lock()
+	if command.Type == "prompt" || command.Type == "steer" || command.Type == "follow_up" {
+		next := make(chan struct{})
+		command.dispatched = sync.OnceFunc(func() { close(next) })
+		previousInput, mode.inputTail = mode.inputTail, next
+	}
 	mode.activeCommands++
 	mode.mu.Unlock()
 	execute := func() {
@@ -327,9 +351,20 @@ func (mode *server) handleLine(line []byte, commands *sync.WaitGroup) {
 			case <-mode.ctx.Done():
 			}
 		}
+		if previousInput != nil {
+			select {
+			case <-previousInput:
+			case <-mode.ctx.Done():
+			}
+			// A new_session or switch_session may have finished while it waited its turn.
+			session = mode.host.Session()
+		}
 		response := mode.handleCommand(session, command)
 		if response != nil {
 			_ = mode.writeObject(*response)
+		}
+		if command.dispatched != nil {
+			command.dispatched()
 		}
 		mode.mu.Lock()
 		mode.activeCommands--
@@ -379,7 +414,7 @@ func (mode *server) answer(session *agent.SessionRuntime, command Command) *Resp
 		var disposition agent.InputDisposition
 		if err := session.PromptWithOptions(mode.ctx, command.Message, &agent.PromptOptions{
 			Images: command.Images, StreamingBehavior: extensions.DeliverSteer, Source: extensions.InputRPC,
-			PreflightResult: func(value agent.InputDisposition) { disposition = value },
+			PreflightResult: func(value agent.InputDisposition) { disposition = value; mode.inputDispatched(command, value) },
 		}); err != nil {
 			return failure(err)
 		}
@@ -388,7 +423,7 @@ func (mode *server) answer(session *agent.SessionRuntime, command Command) *Resp
 		var disposition agent.InputDisposition
 		if err := session.PromptWithOptions(mode.ctx, command.Message, &agent.PromptOptions{
 			Images: command.Images, StreamingBehavior: extensions.DeliverFollowUp, Source: extensions.InputRPC,
-			PreflightResult: func(value agent.InputDisposition) { disposition = value },
+			PreflightResult: func(value agent.InputDisposition) { disposition = value; mode.inputDispatched(command, value) },
 		}); err != nil {
 			return failure(err)
 		}
@@ -696,6 +731,7 @@ func (mode *server) prompt(session *agent.SessionRuntime, command Command) *Resp
 			responded = true
 			_ = mode.writeObject(*success(dispositionData{disposition}))
 			finishPreflight()
+			mode.inputDispatched(command, disposition)
 		},
 	})
 	if err != nil && !responded {
@@ -703,6 +739,18 @@ func (mode *server) prompt(session *agent.SessionRuntime, command Command) *Resp
 		finishPreflight()
 	}
 	return nil
+}
+
+// inputDispatched lets the input command after command through once a run
+// command started is going (its agent_start); input that was queued or handled
+// lets it through when its response is written.
+func (mode *server) inputDispatched(command Command, disposition agent.InputDisposition) {
+	if command.dispatched == nil || disposition != agent.DispositionStarted {
+		return
+	}
+	mode.mu.Lock()
+	mode.startingInput = command.dispatched
+	mode.mu.Unlock()
 }
 
 func (command Command) success(data ...any) *Response {

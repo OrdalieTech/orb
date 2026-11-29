@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/OrdalieTech/orb/ai"
@@ -105,11 +107,17 @@ type piMessagesWireEvent struct {
 	ResponseID            *string                  `json:"responseId,omitempty"`
 	Rewrite               *PiMessagesRewriteImpact `json:"rewrite,omitempty"`
 	Raw                   json.RawMessage          `json:"-"`
+	// contentIndexJSON is the wire contentIndex, which the converter
+	// validates before it keys content (upstream pi-messages.ts).
+	contentIndexJSON json.RawMessage
 }
 
 func (event *piMessagesWireEvent) UnmarshalJSON(data []byte) error {
 	type plainEvent piMessagesWireEvent
-	var decoded plainEvent
+	var decoded struct {
+		plainEvent
+		ContentIndex json.RawMessage `json:"contentIndex"`
+	}
 	if err := json.Unmarshal(data, &decoded); err != nil {
 		return err
 	}
@@ -117,9 +125,48 @@ func (event *piMessagesWireEvent) UnmarshalJSON(data []byte) error {
 	if err != nil {
 		return err
 	}
-	*event = piMessagesWireEvent(decoded)
+	*event = piMessagesWireEvent(decoded.plainEvent)
+	event.contentIndexJSON = decoded.ContentIndex
+	// An index keying content fails in the converter with upstream's message;
+	// any other event keeps encoding/json's decoding of it.
+	if decoded.ContentIndex != nil {
+		if err := json.Unmarshal(decoded.ContentIndex, &event.ContentIndex); err != nil && !piMessagesKeysContent(event.Type) {
+			return err
+		}
+	}
 	event.Raw = normalized
 	return nil
+}
+
+func piMessagesKeysContent(eventType string) bool {
+	switch eventType {
+	case "text_start", "text_delta", "text_end", "thinking_start", "thinking_delta", "thinking_end",
+		"toolcall_start", "toolcall_delta", "toolcall_end":
+		return true
+	}
+	return false
+}
+
+// piMessagesContentIndex mirrors upstream's check: the index comes from the
+// wire and keys the content array, so it must be an integer naming the next
+// block for a start event and an existing block otherwise; a negative or huge
+// index would otherwise panic or allocate without bound.
+func piMessagesContentIndex(wire piMessagesWireEvent, blocks int) (int, error) {
+	limit := blocks - 1
+	if strings.HasSuffix(wire.Type, "_start") {
+		limit = blocks
+	}
+	raw := bytes.TrimSpace(wire.contentIndexJSON)
+	if len(raw) > 0 && (raw[0] == '-' || raw[0] >= '0' && raw[0] <= '9') {
+		if value, err := strconv.ParseFloat(string(raw), 64); err == nil && value == math.Trunc(value) && value >= 0 && value <= float64(limit) {
+			return int(value), nil
+		}
+	}
+	spelled, err := ai.NormalizeJSONStringifyJSON(raw)
+	if err != nil {
+		spelled = raw
+	}
+	return 0, fmt.Errorf("Invalid contentIndex %s in pi-messages %s event", spelled, wire.Type) //nolint:staticcheck // Exact upstream error text is observable.
 }
 
 type piMessagesErrorBody struct {
@@ -298,6 +345,13 @@ func newPiMessagesEventConverter(model *ai.Model) *piMessagesEventConverter {
 
 func (converter *piMessagesEventConverter) convert(wire piMessagesWireEvent) (ai.AssistantMessageEvent, bool, error) {
 	partial := converter.partial
+	if wire.contentIndexJSON != nil && piMessagesKeysContent(wire.Type) {
+		index, err := piMessagesContentIndex(wire, len(partial.Content))
+		if err != nil {
+			return nil, false, err
+		}
+		wire.ContentIndex = index
+	}
 	switch wire.Type {
 	case "done":
 		partial.StopReason = wire.Reason

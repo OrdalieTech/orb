@@ -12,8 +12,11 @@ func printModeSignals() []os.Signal {
 }
 
 func printModeSignalExitCode(received os.Signal) int {
-	if received == syscall.SIGHUP {
+	switch received {
+	case syscall.SIGHUP:
 		return 129
+	case syscall.SIGINT:
+		return 130
 	}
 	return 143
 }
