@@ -262,3 +262,70 @@ func TestAccountRemoveStoresDigestOnlyNoSecret(t *testing.T) {
 		t.Fatalf("Removed = %v, %v; want %s", rem, err, jsonwire.Digest(before[added.ID]))
 	}
 }
+
+// The round-robin cursor is this device's: the accounts class neither carries it nor lets a
+// merge move it, so sessions on two devices rotate on their own.
+func TestRotationStaysOnItsDevice(t *testing.T) {
+	ctx := context.Background()
+	laptopDoc := &memoryDocument{}
+	laptop := NewStoreWithDocument(laptopDoc, nil)
+	var last Account
+	for _, key := range []string{"k1", "k2", "k3"} {
+		added, err := laptop.Add(ctx, "openai", "", auth.APIKeyCredential(key))
+		if err != nil {
+			t.Fatal(err)
+		}
+		last = added
+	}
+	before, err := laptop.Shareable(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := laptop.NextAccount(ctx, "openai"); err != nil {
+		t.Fatal(err)
+	}
+	if err := laptop.Select(ctx, "openai", last.ID); err != nil {
+		t.Fatal(err)
+	}
+	after, err := laptop.Shareable(ctx)
+	if err != nil || len(after) != len(before) {
+		t.Fatalf("shareable after a rotation = %v, %v", after, err)
+	}
+	for key, value := range after {
+		if string(before[key]) != string(value) || strings.Contains(key, "rotation") || strings.Contains(string(value), "rotation") || strings.Contains(string(value), "chosen") {
+			t.Fatalf("a rotation or a choice changed what the laptop shares: %s = %s", key, value)
+		}
+	}
+	if removed, err := laptop.Removed(ctx); err != nil || len(removed) != 0 {
+		t.Fatalf("removed after a rotation = %v, %v", removed, err)
+	}
+
+	serverDoc := &memoryDocument{}
+	server := NewStoreWithDocument(serverDoc, nil)
+	if _, err := server.MergeShared(ctx, []map[string]json.RawMessage{after}, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, _, err := server.NextAccount(ctx, "openai"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The laptop takes the server's accounts back; each keeps its own cursor.
+	shared, err := server.Shareable(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := laptop.MergeShared(ctx, []map[string]json.RawMessage{shared}, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	cursor := func(doc *memoryDocument) int {
+		var d document
+		if err := json.Unmarshal(doc.data, &d); err != nil {
+			t.Fatal(err)
+		}
+		return d.Rotation["openai"]
+	}
+	if cursor(laptopDoc) != 1 || cursor(serverDoc) != 2 {
+		t.Fatalf("cursors laptop=%d server=%d, want 1 and 2", cursor(laptopDoc), cursor(serverDoc))
+	}
+}

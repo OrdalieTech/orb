@@ -44,6 +44,8 @@ type document struct {
 	Names    map[string]string `json:"names,omitempty"`
 	Removed  map[string]string `json:"removed,omitempty"`
 	Rotation map[string]int    `json:"rotation,omitempty"`
+	// Chosen counts each provider's explicit choices of an account on this device.
+	Chosen map[string]int `json:"chosen,omitempty"`
 }
 
 type Store struct {
@@ -297,17 +299,26 @@ func (s *Store) Select(ctx context.Context, provider, id string) error {
 			}
 			delete(d.Active, provider)
 			delete(d.Ambient, provider)
+			choose(d, provider)
 			return nil
 		}
 		for _, a := range d.Accounts {
 			if a.Provider == provider && a.ID == id {
 				d.Active[provider] = id
 				delete(d.Ambient, provider)
+				choose(d, provider)
 				return nil
 			}
 		}
 		return errors.New("account no longer exists")
 	})
+}
+
+func choose(d *document, provider string) {
+	if d.Chosen == nil {
+		d.Chosen = map[string]int{}
+	}
+	d.Chosen[provider]++
 }
 
 // Deselect returns a provider to its default source, the credential it had
@@ -319,6 +330,7 @@ func (s *Store) Deselect(ctx context.Context, provider string) error {
 			d.Ambient = map[string]bool{}
 		}
 		d.Ambient[provider] = true
+		choose(d, provider)
 		return nil
 	})
 }
@@ -355,6 +367,26 @@ func (s *Store) ActiveID(ctx context.Context, provider string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return s.activeID(ctx, &d, provider)
+}
+
+// Choice is a provider's active account and the count of explicit choices on this device, which
+// changes with every choice, the account already active included.
+type Choice struct {
+	ID    string
+	Count int
+}
+
+func (s *Store) Choice(ctx context.Context, provider string) (Choice, error) {
+	d, err := s.load()
+	if err != nil {
+		return Choice{}, err
+	}
+	id, err := s.activeID(ctx, &d, provider)
+	return Choice{ID: id, Count: d.Chosen[provider]}, err
+}
+
+func (s *Store) activeID(ctx context.Context, d *document, provider string) (string, error) {
 	if id := d.Active[provider]; id != "" {
 		return id, nil
 	}
@@ -374,6 +406,19 @@ func (s *Store) ActiveID(ctx context.Context, provider string) (string, error) {
 		}
 	}
 	return "", nil
+}
+
+// Holds reports whether provider still has the account id, the default one included.
+func (s *Store) Holds(ctx context.Context, provider, id string) (bool, error) {
+	if id == DefaultID {
+		base, err := s.base.Read(ctx, provider)
+		return base != nil, err
+	}
+	d, err := s.load()
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(d.Accounts, func(a record) bool { return a.Provider == provider && a.ID == id }), nil
 }
 
 func (s *Store) providerAccounts(ctx context.Context, d *document, provider string) ([]Account, error) {

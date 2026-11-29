@@ -71,6 +71,16 @@ func (b accountBook) list(ctx context.Context) ([]accounts.Account, error) {
 	if claudeLogin != nil {
 		rows = append(rows, *claudeLogin)
 	}
+	// A session shows the account the round-robin gave it, which is the one it uses.
+	for provider := range seen {
+		if pinned, ok := b.runtime.pinnedAccount(provider); ok && slices.ContainsFunc(rows, func(row accounts.Account) bool { return row.Provider == provider && row.ID == pinned }) {
+			for i := range rows {
+				if rows[i].Provider == provider {
+					rows[i].Active = rows[i].ID == pinned
+				}
+			}
+		}
+	}
 	if b.runtime != nil {
 		for provider := range seen {
 			if b.runtime.HasRuntimeAPIKey(provider) {
@@ -103,10 +113,17 @@ func (b accountBook) use(ctx context.Context, provider, id string) error {
 	if b.runtime != nil && b.runtime.HasRuntimeAPIKey(provider) {
 		return errors.New("restart without --api-key to switch this provider account")
 	}
+	var err error
 	if provider == claudesessions.Name && id == "ambient" {
-		return b.store.Deselect(ctx, provider)
+		err = b.store.Deselect(ctx, provider)
+	} else {
+		err = b.store.Select(ctx, provider, id)
 	}
-	return b.store.Select(ctx, provider, id)
+	if err == nil {
+		// Choosing an account, even the one already selected, is what this session uses next.
+		b.runtime.unpin(provider)
+	}
+	return err
 }
 
 func (b accountBook) remove(ctx context.Context, provider, id string) error {
@@ -137,9 +154,15 @@ func (b accountBook) usage(ctx context.Context, provider, id string) (usage.Snap
 		}
 		// A Claude conversation's turns already carry its account's limits.
 		if b.session != nil && b.session.State().Model != nil && b.session.State().Model.Provider == claudesessions.Name {
+			current := "ambient"
 			rows, _ := b.store.Accounts(ctx)
-			active := slices.IndexFunc(rows, func(row accounts.Account) bool { return row.Provider == provider && row.Active })
-			if (active >= 0 && rows[active].ID == id) || (active < 0 && id == "ambient") {
+			if active := slices.IndexFunc(rows, func(row accounts.Account) bool { return row.Provider == provider && row.Active }); active >= 0 {
+				current = rows[active].ID
+			}
+			if pinned, ok := b.runtime.pinnedAccount(provider); ok {
+				current = pinned
+			}
+			if current == id {
 				if limits := claudesessions.Limits(b.session.Manager(), time.Now()); limits != nil && time.Since(limits.CheckedAt) <= 5*time.Minute {
 					return *limits, nil
 				}

@@ -66,7 +66,7 @@ type runtimeCredentials struct {
 	overrides     map[string]string
 	overrideOrder []string
 	pinned        map[string]string
-	activeAtPin   map[string]string
+	activeAtPin   map[string]accounts.Choice
 	checked       map[string]bool
 }
 
@@ -78,7 +78,7 @@ func newRuntimeCredentials(store aiauth.CredentialStore) *runtimeCredentials {
 		store:       store,
 		overrides:   make(map[string]string),
 		pinned:      make(map[string]string),
-		activeAtPin: make(map[string]string),
+		activeAtPin: make(map[string]accounts.Choice),
 		checked:     make(map[string]bool),
 	}
 }
@@ -107,6 +107,28 @@ func (credentials *runtimeCredentials) HasRuntimeAPIKey(providerID string) bool 
 	_, exists := credentials.overrides[providerID]
 	credentials.mu.RUnlock()
 	return exists
+}
+
+// pinnedAccount is the account the round-robin gave this session for provider.
+func (credentials *runtimeCredentials) pinnedAccount(provider string) (string, bool) {
+	if credentials == nil {
+		return "", false
+	}
+	credentials.mu.RLock()
+	defer credentials.mu.RUnlock()
+	id, pinned := credentials.pinned[provider]
+	return id, pinned
+}
+
+// unpin hands provider back to its selected account for the rest of the session.
+func (credentials *runtimeCredentials) unpin(provider string) {
+	if credentials == nil {
+		return
+	}
+	credentials.mu.Lock()
+	delete(credentials.pinned, provider)
+	delete(credentials.activeAtPin, provider)
+	credentials.mu.Unlock()
 }
 
 func (credentials *runtimeCredentials) Read(ctx context.Context, providerID string) (*aiauth.Credential, error) {
@@ -156,15 +178,20 @@ func (credentials *runtimeCredentials) ForProvider(ctx context.Context, provider
 		if pinnedID, isPinned := credentials.pinned[provider]; isPinned {
 			atPin := credentials.activeAtPin[provider]
 			credentials.mu.Unlock()
-			curActive, err := accStore.ActiveID(ctx, provider)
-			if err == nil && curActive != atPin {
-				credentials.mu.Lock()
-				delete(credentials.pinned, provider)
-				delete(credentials.activeAtPin, provider)
-				credentials.mu.Unlock()
-				return aiauth.BindCredentialStore(ctx, credentials.store, provider)
+			// An account chosen since, the active one again included, takes the session to the
+			// active account, and so does the removal of its own, here or by the sync group; a
+			// failed read keeps the pin.
+			current, err := accStore.Choice(ctx, provider)
+			stay := err != nil || current == atPin
+			if stay && err == nil {
+				held, err := accStore.Holds(ctx, provider, pinnedID)
+				stay = err != nil || held
 			}
-			return accStore.View(provider, pinnedID), nil
+			if stay {
+				return accStore.View(provider, pinnedID), nil
+			}
+			credentials.unpin(provider)
+			return aiauth.BindCredentialStore(ctx, credentials.store, provider)
 		}
 		if !credentials.checked[provider] {
 			chosen, rotated, err := accStore.NextAccount(ctx, provider)
@@ -174,15 +201,15 @@ func (credentials *runtimeCredentials) ForProvider(ctx context.Context, provider
 				}
 				credentials.checked[provider] = true
 				if rotated {
-					curActive, _ := accStore.ActiveID(ctx, provider)
+					current, _ := accStore.Choice(ctx, provider)
 					if credentials.pinned == nil {
 						credentials.pinned = make(map[string]string)
 					}
 					if credentials.activeAtPin == nil {
-						credentials.activeAtPin = make(map[string]string)
+						credentials.activeAtPin = make(map[string]accounts.Choice)
 					}
 					credentials.pinned[provider] = chosen.ID
-					credentials.activeAtPin[provider] = curActive
+					credentials.activeAtPin[provider] = current
 					credentials.mu.Unlock()
 					return accStore.View(provider, chosen.ID), nil
 				}
