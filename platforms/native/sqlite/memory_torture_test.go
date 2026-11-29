@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -356,7 +357,8 @@ func TestMemoryKilledMidCompactionReopens(t *testing.T) {
 	if err := c.cmd.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
-	if err := <-c.done; err == nil || !strings.Contains(err.Error(), "killed") {
+	// Windows ends a killed process with exit status 1 rather than a signal.
+	if err := <-c.done; err == nil || runtime.GOOS != "windows" && !strings.Contains(err.Error(), "killed") {
 		t.Fatalf("child wait = %v", err)
 	}
 	db, err := Open(ctx, dbPath)
