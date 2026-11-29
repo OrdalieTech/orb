@@ -54,6 +54,7 @@ sealed interface Screen {
     data class Providers(val peer: String) : Screen
     data class Vendor(val id: String, val peer: String) : Screen
     data class Plugins(val peer: String) : Screen
+    data class Mcp(val peer: String = "") : Screen
     data class Device(val peer: String) : Screen
     data class Folder(val peer: String, val cwd: String) : Screen
     /** The terminal where [on] runs: this phone's Linux, or its machine over Mitosis. */
@@ -247,6 +248,7 @@ fun App(rt: Runtime, cites: SnapshotStateList<String>, onCite: () -> Unit, share
                         is Screen.Providers -> ProvidersScreen(ctx, s.peer)
                         is Screen.Vendor -> VendorScreen(ctx, s.id, s.peer)
                         is Screen.Plugins -> PluginsScreen(ctx, s.peer)
+                        is Screen.Mcp -> McpScreen(ctx, s.peer)
                         is Screen.Device -> DeviceScreen(ctx, s.peer)
                         is Screen.Folder -> FolderScreen(ctx, s.peer, s.cwd)
                         is Screen.Terminal -> TerminalScreen(ctx, s.on)
@@ -482,6 +484,7 @@ fun AnimatedVisibilityScope.MenuSheet(c: Ctx, t: Tab?, dismiss: () -> Unit) = Sh
     Section(if (peer == v.state.self) "this phone" else v.machine(peer)?.name ?: "its machine")
     Item("providers") { c.nav.go(Screen.Providers(peer)) }
     Item("plugins") { c.nav.go(Screen.Plugins(peer)) }
+    Item("MCP") { c.nav.go(Screen.Mcp(peer)) }
     if (t == null) Item("terminal") { c.nav.go(Screen.Terminal()) }
     Rule(Modifier.padding(top = 6.dp))
     Section("mitosis")

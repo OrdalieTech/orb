@@ -493,7 +493,7 @@ func (a *app) send(t *Tab, text string) {
 			a.show("")
 		case "pair":
 			a.push(screen{kind: "mitosis"})
-		case "providers", "plugins":
+		case "providers", "plugins", "mcp":
 			a.push(screen{kind: r.Nav, peer: peer})
 		}
 	}, "send", "tab", id, "text", text)
@@ -1043,6 +1043,8 @@ func (a *app) screen(c *ui.Context, top screen) {
 		a.vendorScreen(c, top.arg, top.peer)
 	case "plugins":
 		a.pluginsScreen(c, top.peer)
+	case "mcp":
+		a.mcpScreen(c, top.peer)
 	}
 }
 

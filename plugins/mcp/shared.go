@@ -266,23 +266,33 @@ func shared(server member) json.RawMessage {
 	return value
 }
 
-// shareableServer is a server entry as it travels, and its configuration, or false when it stays.
-func shareableServer(name string, raw json.RawMessage) (json.RawMessage, ServerConfig, bool) {
-	var config ServerConfig
-	if json.Unmarshal(raw, &config) != nil || Validate(name, &config) != nil || config.Command != "" || config.Auth != nil || !publicHTTPS(config.URL) {
-		return nil, config, false
+// IsShareableServer reports whether a server configuration can sync across devices
+// via Mitosis: a public https:// Streamable HTTP server with no command, no ${VAR}
+// or !command values, no provider auth, and no loopback/LAN/private IP host.
+func IsShareableServer(config ServerConfig) bool {
+	if config.Command != "" || config.Auth != nil || !publicHTTPS(config.URL) {
+		return false
 	}
 	values := slices.Collect(maps.Values(config.Headers))
 	if config.OAuth != nil {
 		if config.OAuth.AuthServerMetadataURL != "" && !publicHTTPS(config.OAuth.AuthServerMetadataURL) {
-			return nil, config, false
+			return false
 		}
 		values = append(values, config.OAuth.ClientSecret)
 	}
 	for _, value := range values {
 		if configpkg.IsCommandConfigValue(value) || len(configpkg.GetConfigValueEnvVarNames(value)) > 0 {
-			return nil, config, false
+			return false
 		}
+	}
+	return true
+}
+
+// shareableServer is a server entry as it travels, and its configuration, or false when it stays.
+func shareableServer(name string, raw json.RawMessage) (json.RawMessage, ServerConfig, bool) {
+	var config ServerConfig
+	if json.Unmarshal(raw, &config) != nil || Validate(name, &config) != nil || !IsShareableServer(config) {
+		return nil, config, false
 	}
 	value, err := json.Marshal(config)
 	return value, config, err == nil

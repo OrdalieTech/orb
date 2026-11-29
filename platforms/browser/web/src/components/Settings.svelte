@@ -14,7 +14,8 @@
     { id: "general", idx: "01", label: "General" },
     { id: "providers", idx: "02", label: "Providers" },
     { id: "plugins", idx: "03", label: "Plugins" },
-    { id: "mitosis", idx: "04", label: "Mitosis" },
+    { id: "mcp", idx: "04", label: "MCP" },
+    { id: "mitosis", idx: "05", label: "Mitosis" },
   ];
 
   let pageName = $derived(orb.settingsPage.name);
@@ -41,6 +42,19 @@
   let remotePlugins = $state([]);
   let loadingPlugins = $state(false);
 
+  // MCP state
+  let mcpServers = $state([]);
+  let loadingMcp = $state(false);
+  let mcpFormOpen = $state(false);
+  let mcpMode = $state("url"); // "url" | "stdio"
+  let mcpName = $state("");
+  let mcpUrl = $state("");
+  let mcpCommand = $state("");
+  let mcpToken = $state("");
+  let mcpError = $state("");
+  let mcpSaving = $state(false);
+  let lastMcpLoginDone = "";
+
   // Mitosis state
   let syncGroup = $state(null);
   let updatingPeer = $state({});
@@ -62,18 +76,31 @@
         loadProviders(peer, vendor);
       } else if (p === "plugins") {
         loadPlugins(peer);
+      } else if (p === "mcp") {
+        loadMcp(peer);
       } else if (p === "mitosis") {
         loadMitosis();
       }
     });
   });
 
-  // Auto-copy device code on first appearance
+  // Auto-copy device code on first appearance & reload MCP list on mcp:* login completion
   $effect(() => {
     const f = orb.state.login;
     if (f?.state === "code" && f.code && f.code !== autoCopiedCode) {
       autoCopiedCode = f.code;
       navigator.clipboard?.writeText(f.code).then(() => orb.showToast("code copied")).catch(() => {});
+    }
+    if (f?.state === "done" && f.provider?.startsWith("mcp:")) {
+      const key = `${f.machine}:${f.provider}`;
+      if (key !== lastMcpLoginDone) {
+        lastMcpLoginDone = key;
+        untrack(() => {
+          if (pageName === "mcp" && f.machine === peerId) loadMcp(peerId);
+        });
+      }
+    } else if (!f) {
+      lastMcpLoginDone = "";
     }
   });
 
@@ -142,6 +169,136 @@
       orb.showError(err.message);
     } finally {
       loadingPlugins = false;
+    }
+  }
+
+  async function loadMcp(peer) {
+    const m = orb.getMachine(peer);
+    if (!m || m.self) {
+      mcpServers = [];
+      loadingMcp = false;
+      return;
+    }
+    loadingMcp = true;
+    try {
+      const res = await orb.ask("mcp", { machine: peer });
+      mcpServers = Array.isArray(res) ? res : (res?.servers || []);
+    } catch (err) {
+      orb.showError(err.message);
+    } finally {
+      loadingMcp = false;
+    }
+  }
+
+  function splitCommand(raw) {
+    const parts = [];
+    let cur = "";
+    let quote = "";
+    for (let i = 0; i < raw.length; i++) {
+      const ch = raw[i];
+      if (quote) {
+        if (ch === quote) quote = "";
+        else cur += ch;
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (/\s/.test(ch)) {
+        if (cur) {
+          parts.push(cur);
+          cur = "";
+        }
+      } else {
+        cur += ch;
+      }
+    }
+    if (cur) parts.push(cur);
+    return parts;
+  }
+
+  function mcpStatusText(s) {
+    if (!s.enabled) return "disabled";
+    if (s.oauth) {
+      if (s.signed_in) return s.synced ? "signed in · synced" : "signed in";
+      return "needs sign-in";
+    }
+    if (s.command) return "local · stdio";
+    return s.synced ? "ready · synced" : "ready";
+  }
+
+  function mcpLedHue(s) {
+    if (!s.enabled) return "var(--rule)";
+    if (s.oauth && !s.signed_in) return "var(--rupture)";
+    return "var(--hue1)";
+  }
+
+  async function toggleMcp(s) {
+    try {
+      await orb.ask("mcp.toggle", { machine: peerId, name: s.name, enabled: !s.enabled });
+      await loadMcp(peerId);
+    } catch (err) {
+      orb.showError(err.message);
+    }
+  }
+
+  async function logoutMcp(s) {
+    try {
+      await orb.ask("mcp.logout", { machine: peerId, name: s.name });
+      await loadMcp(peerId);
+    } catch (err) {
+      orb.showError(err.message);
+    }
+  }
+
+  async function removeMcp(s) {
+    try {
+      await orb.ask("mcp.remove", { machine: peerId, name: s.name });
+      await loadMcp(peerId);
+    } catch (err) {
+      orb.showError(err.message);
+    }
+  }
+
+  async function addMcp(e) {
+    e?.preventDefault();
+    mcpError = "";
+    const name = mcpName.trim();
+    if (!name) {
+      mcpError = "Enter a server name.";
+      return;
+    }
+    const payload = { machine: peerId, name };
+    if (mcpMode === "url") {
+      const url = mcpUrl.trim();
+      if (!url) {
+        mcpError = "Enter a server URL (e.g. https://mcp.notion.com/mcp).";
+        return;
+      }
+      payload.url = url;
+      const tok = mcpToken.trim();
+      if (tok) {
+        payload.headers = { Authorization: tok.startsWith("Bearer ") ? tok : `Bearer ${tok}` };
+      }
+    } else {
+      const parts = splitCommand(mcpCommand.trim());
+      if (parts.length === 0) {
+        mcpError = "Enter a local command (e.g. npx -y @modelcontextprotocol/server-filesystem /tmp).";
+        return;
+      }
+      payload.command = parts[0];
+      if (parts.length > 1) payload.args = parts.slice(1);
+    }
+    mcpSaving = true;
+    try {
+      await orb.ask("mcp.add", payload);
+      mcpName = "";
+      mcpUrl = "";
+      mcpCommand = "";
+      mcpToken = "";
+      mcpFormOpen = false;
+      await loadMcp(peerId);
+    } catch (err) {
+      mcpError = err.message || "Failed to add MCP server.";
+    } finally {
+      mcpSaving = false;
     }
   }
 
@@ -245,6 +402,9 @@
   let loginFlow = $derived(
     orb.state.login?.machine === peerId && orb.state.login?.provider === vendorId ? orb.state.login : null,
   );
+  let mcpLoginFlow = $derived(
+    orb.state.login?.machine === peerId && orb.state.login?.provider?.startsWith("mcp:") ? orb.state.login : null,
+  );
   let generalDefault = $derived.by(() => {
     const m = orb.getAim().machine;
     return m ? { machine: m, def: orb.defaultsByPeer[m.id] } : null;
@@ -276,7 +436,7 @@
         type="button"
         class="side-item"
         class:on={pageName === p.id}
-        onclick={() => orb.openSettings(p.id, peerId)}
+        onclick={() => orb.openSettings(p.id, p.id === "mcp" && activeMachine?.self ? "" : peerId)}
       >
         <span class="side-idx">{p.idx}</span>
         <span>{p.label}</span>
@@ -711,7 +871,264 @@
           <p class="meta sub-gap">An Orb reads its plugins when it starts: those open here reopen with a change at their next message.</p>
         {/if}
 
-      <!-- 04 · MITOSIS -->
+      <!-- 04 · MCP -->
+      {:else if pageName === "mcp"}
+        <h2>MCP</h2>
+        <div class="chips">
+          {#each deviceList as d (d.id)}
+            <button
+              type="button"
+              class="chip"
+              class:on={d.id === peerId}
+              onclick={() => orb.openSettings("mcp", d.id)}
+            >
+              <i class="led" style="--hue: var(--hue{d.hue || 0})"></i>
+              <span>{d.self ? "this tab" : d.name}</span>
+            </button>
+          {/each}
+        </div>
+
+        {#if !activeMachine || activeMachine.self}
+          <p class="meta sub-gap">Browser tabs don't run local MCP servers. Pick a connected device to manage its MCP servers:</p>
+          {#if deviceList.filter(d => !d.self).length > 0}
+            <div class="chips">
+              {#each deviceList.filter(d => !d.self) as d (d.id)}
+                <button
+                  type="button"
+                  class="chip"
+                  onclick={() => orb.openSettings("mcp", d.id)}
+                >
+                  <i class="led" style="--hue: var(--hue{d.hue || 0})"></i>
+                  <span>manage on {d.name} ›</span>
+                </button>
+              {/each}
+            </div>
+          {:else}
+            <p class="meta sub-gap">No native devices connected yet.</p>
+          {/if}
+        {:else}
+          <p class="meta sub-gap">
+            {activeMachine.name} · {loadingMcp ? "loading…" : `${mcpServers.filter(s => s.enabled).length} of ${mcpServers.length} enabled`}
+          </p>
+
+          {#if mcpLoginFlow}
+            <div class="flow-card">
+              <span class="hud-label"><span class="idx">OAUTH</span><span>{mcpLoginFlow.provider.slice(4)}</span></span>
+              {#if mcpLoginFlow.state === "starting"}
+                <p class="meta">{mcpLoginFlow.detail || "starting…"}</p>
+              {:else if mcpLoginFlow.state === "browser"}
+                <h3>Continue in the browser</h3>
+                {#if mcpLoginFlow.url}
+                  <a class="btn inverted" href={mcpLoginFlow.url} target="_blank" rel="noreferrer">open the sign-in page</a>
+                {/if}
+                <p class="meta">Finish on the page, then paste the code it shows or the final redirect URL here.</p>
+                {#if mcpLoginFlow.prompt}
+                  <div class="ans-row">
+                    <input
+                      type="text"
+                      bind:value={secretText}
+                      placeholder={mcpLoginFlow.prompt.placeholder || "paste code or redirect URL"}
+                      onkeydown={e => { if (e.key === "Enter") sendLoginAnswer(); }}
+                    />
+                    <button type="button" class="btn inverted" onclick={sendLoginAnswer}>save</button>
+                  </div>
+                {/if}
+              {:else if mcpLoginFlow.state === "code"}
+                <span class="hud-label"><span class="idx">CODE</span><span>enter this code (copied)</span></span>
+                <button
+                  type="button"
+                  class="code-big"
+                  onclick={() => navigator.clipboard?.writeText(mcpLoginFlow.code).then(() => orb.showToast("code copied"))}
+                >{mcpLoginFlow.code}</button>
+                {#if mcpLoginFlow.url}
+                  <a class="btn inverted" href={mcpLoginFlow.url} target="_blank" rel="noreferrer">open sign-in page</a>
+                {/if}
+                {#if mcpLoginFlow.detail}<p class="meta">{mcpLoginFlow.detail}</p>{/if}
+              {:else if mcpLoginFlow.state === "asking"}
+                <p class="meta">{mcpLoginFlow.prompt?.message || ""}</p>
+                {#if mcpLoginFlow.prompt?.options?.length}
+                  <div class="actions">
+                    {#each mcpLoginFlow.prompt.options as opt, idx}
+                      <button
+                        type="button"
+                        class="btn"
+                        class:inverted={idx === 0}
+                        onclick={() => orb.send({ do: "login.answer", text: opt.id })}
+                      >{opt.label}</button>
+                    {/each}
+                  </div>
+                {:else}
+                  {@const isSec = mcpLoginFlow.prompt?.kind === "secret"}
+                  <div class="ans-row">
+                    <input
+                      type={isSec && !secretVisible ? "password" : "text"}
+                      bind:value={secretText}
+                      placeholder={mcpLoginFlow.prompt?.placeholder || (isSec ? "paste it here" : "")}
+                      autocomplete="off"
+                      onkeydown={e => { if (e.key === "Enter") sendLoginAnswer(); }}
+                    />
+                    {#if isSec}
+                      <button type="button" class="btn subtle" onclick={() => (secretVisible = !secretVisible)}>
+                        {secretVisible ? "hide" : "show"}
+                      </button>
+                    {/if}
+                    <button type="button" class="btn inverted" onclick={sendLoginAnswer}>save</button>
+                  </div>
+                {/if}
+              {:else if mcpLoginFlow.state === "done"}
+                <h3>Signed in</h3>
+                <p class="meta">{mcpLoginFlow.provider.slice(4)} is ready on {activeMachine.name}.</p>
+                <button type="button" class="btn inverted" onclick={() => orb.send({ do: "login.cancel" })}>done</button>
+              {:else if mcpLoginFlow.state === "failed"}
+                <p class="meta alarm">{mcpLoginFlow.detail || "sign-in failed"}</p>
+              {/if}
+
+              {#if mcpLoginFlow.state !== "done"}
+                <button type="button" class="btn subtle" onclick={() => orb.send({ do: "login.cancel" })}>cancel</button>
+              {/if}
+            </div>
+          {/if}
+
+          <div class="sec">
+            <div class="hud-label">
+              <span class="idx">01</span>
+              <span>servers</span>
+              <span class="tail">{mcpServers.length} configured</span>
+            </div>
+
+            {#if loadingMcp && mcpServers.length === 0}
+              <p class="meta sub-gap">loading MCP servers…</p>
+            {:else if mcpServers.length === 0}
+              <p class="meta sub-gap">no MCP servers configured on {activeMachine.name} yet</p>
+            {:else}
+              {#each mcpServers as s (s.name)}
+                {@const target = s.url || [s.command, ...(s.args || [])].filter(Boolean).join(" ")}
+                <div class="row mcp-row">
+                  <i class="led" style="--hue: {mcpLedHue(s)}"></i>
+                  <div class="row-main">
+                    <strong>{s.name}</strong>
+                    {#if target}
+                      <p class="meta mcp-target">{target}</p>
+                    {/if}
+                    <p class="meta" class:alarm={s.enabled && s.oauth && !s.signed_in}>{mcpStatusText(s)}</p>
+                  </div>
+                  <div class="row-btns mcp-btns">
+                    <button
+                      type="button"
+                      class="btn"
+                      class:inverted={s.enabled}
+                      class:subtle={!s.enabled}
+                      onclick={() => toggleMcp(s)}
+                    >{s.enabled ? "on" : "off"}</button>
+                    {#if s.oauth}
+                      {#if s.signed_in}
+                        <button type="button" class="btn subtle" onclick={() => logoutMcp(s)}>sign out</button>
+                      {:else}
+                        <button
+                          type="button"
+                          class="btn inverted"
+                          onclick={() => orb.startLogin(peerId, `mcp:${s.name}`, "oauth")}
+                        >sign in</button>
+                      {/if}
+                    {/if}
+                    <button type="button" class="btn danger" onclick={() => removeMcp(s)}>remove</button>
+                  </div>
+                </div>
+              {/each}
+            {/if}
+          </div>
+
+          <div class="sec">
+            {#if !mcpFormOpen}
+              <button type="button" class="btn inverted" onclick={() => { mcpFormOpen = true; mcpError = ""; }}>
+                + add MCP server
+              </button>
+            {:else}
+              <form class="mcp-form" onsubmit={addMcp}>
+                <div class="mcp-form-head">
+                  <span class="hud-label"><span class="idx">+</span><span>add MCP server</span></span>
+                  <div class="seg">
+                    <button
+                      type="button"
+                      class:on={mcpMode === "url"}
+                      onclick={() => { mcpMode = "url"; mcpError = ""; }}
+                    >Remote URL</button>
+                    <button
+                      type="button"
+                      class:on={mcpMode === "stdio"}
+                      onclick={() => { mcpMode = "stdio"; mcpError = ""; }}
+                    >Local command</button>
+                  </div>
+                </div>
+
+                <label class="mcp-field">
+                  <span class="meta">name</span>
+                  <input
+                    type="text"
+                    bind:value={mcpName}
+                    placeholder={mcpMode === "url" ? "notion" : "filesystem"}
+                    autocomplete="off"
+                    spellcheck="false"
+                  />
+                </label>
+
+                {#if mcpMode === "url"}
+                  <label class="mcp-field">
+                    <span class="meta">url</span>
+                    <input
+                      type="url"
+                      bind:value={mcpUrl}
+                      placeholder="https://mcp.notion.com/mcp"
+                      autocomplete="off"
+                      spellcheck="false"
+                    />
+                  </label>
+                  <label class="mcp-field">
+                    <span class="meta">bearer token / API key (optional — leave blank for OAuth)</span>
+                    <input
+                      type="password"
+                      bind:value={mcpToken}
+                      placeholder="optional"
+                      autocomplete="off"
+                    />
+                  </label>
+                {:else}
+                  <label class="mcp-field">
+                    <span class="meta">command</span>
+                    <input
+                      type="text"
+                      bind:value={mcpCommand}
+                      placeholder="npx -y @modelcontextprotocol/server-filesystem /tmp"
+                      autocomplete="off"
+                      spellcheck="false"
+                    />
+                  </label>
+                {/if}
+
+                {#if mcpError}
+                  <p class="meta alarm" role="alert">{mcpError}</p>
+                {/if}
+
+                <div class="actions">
+                  <button type="submit" class="btn inverted" disabled={mcpSaving}>
+                    {mcpSaving ? "adding…" : "add"}
+                  </button>
+                  <button
+                    type="button"
+                    class="btn subtle"
+                    onclick={() => { mcpFormOpen = false; mcpError = ""; }}
+                  >cancel</button>
+                </div>
+              </form>
+            {/if}
+
+            <p class="meta sub-gap">
+              Public https:// servers and their OAuth sign-ins sync automatically across your Mitosis devices.
+            </p>
+          </div>
+        {/if}
+
+      <!-- 05 · MITOSIS -->
       {:else if pageName === "mitosis"}
         <h2>Mitosis</h2>
         <p class="meta">peer-to-peer mesh, device updates, and encrypted sync group</p>
@@ -1121,8 +1538,53 @@
     margin-top: 16px;
   }
 
+  .mcp-target {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .mcp-btns {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .mcp-form {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px;
+    border: 1px solid var(--rule);
+    border-radius: var(--radius-md);
+    background: var(--raised);
+  }
+  .mcp-form-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .mcp-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .mcp-field input {
+    width: 100%;
+    padding: 7px 10px;
+    border: 1px solid var(--rule);
+    border-radius: var(--radius-sm);
+    background: var(--bg);
+    font-size: var(--small);
+    transition: border-color var(--t-fast) var(--ease);
+  }
+  .mcp-field input:focus-visible { outline: 0; border-color: var(--rule-focus); }
+
   @media (max-width: 680px) {
     .settings { flex-direction: column; }
+    .mcp-row { flex-wrap: wrap; align-items: flex-start; }
+    .mcp-btns { width: 100%; justify-content: flex-start; }
     .sidebar {
       flex-direction: row;
       width: auto;

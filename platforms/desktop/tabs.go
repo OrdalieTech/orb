@@ -271,6 +271,10 @@ func (a *app) menuMark(c *ui.Context) {
 			reread()
 			a.stack = []screen{{kind: "plugins", peer: peer}}
 		}
+		if m.Item("MCP · " + a.machineName(peer)).Chosen() {
+			reread()
+			a.stack = []screen{{kind: "mcp", peer: peer}}
+		}
 		if m.Item("A folder on " + a.machineName(peer) + "…").Chosen() {
 			a.explore(peer)
 		}
@@ -386,7 +390,24 @@ func (a *app) paletteSheet(c *ui.Context) {
 		add(hit{title: "Even out tiles", meta: keys("⌃="),
 			here: func() { a.root.even(true); a.reshape() }, right: func() { a.root.even(true); a.reshape() }}, "even equalize tiles split")
 	}
-	add(hit{title: "Settings", meta: keys(","), here: a.settings, right: a.settings}, "settings preferences providers plugins mitosis")
+	add(hit{title: "MCP servers", meta: "Settings → MCP",
+		here: func() {
+			peer := o.state.Self
+			if cur := o.tab(a.tab); cur != nil {
+				peer = cur.Peer
+			}
+			reread()
+			a.stack = []screen{{kind: "mcp", peer: peer}}
+		},
+		right: func() {
+			peer := o.state.Self
+			if cur := o.tab(a.tab); cur != nil {
+				peer = cur.Peer
+			}
+			reread()
+			a.stack = []screen{{kind: "mcp", peer: peer}}
+		}}, "mcp servers tools oauth remote stdio")
+	add(hit{title: "Settings", meta: keys(","), here: a.settings, right: a.settings}, "settings preferences providers plugins mcp mitosis")
 
 	for _, m := range o.home.Machines {
 		m := m

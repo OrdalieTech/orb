@@ -41,6 +41,7 @@ class Ctx(
             "pair" -> nav.go(Screen.Mitosis)
             "providers" -> nav.go(Screen.Providers(t?.peer ?: v.state.self))
             "plugins" -> nav.go(Screen.Plugins(t?.peer ?: v.state.self))
+            "mcp" -> nav.go(Screen.Mcp(t?.peer ?: v.state.self))
         }
     }
 

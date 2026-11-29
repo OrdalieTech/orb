@@ -79,9 +79,27 @@ type Prompt struct {
 	Options     []Option `json:"options,omitempty"`
 }
 
+// Option is a choice in a sign-in prompt.
 type Option struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
+}
+
+// MCPServer is an MCP server configured on a machine, as host.mcp.list returns it.
+type MCPServer struct {
+	Name        string   `json:"name"`
+	Transport   string   `json:"transport"` // "http" | "stdio"
+	Target      string   `json:"target"`
+	URL         string   `json:"url,omitempty"`
+	Command     string   `json:"command,omitempty"`
+	Args        []string `json:"args,omitempty"`
+	Enabled     bool     `json:"enabled"`
+	OAuth       bool     `json:"oauth,omitempty"`
+	SignedIn    bool     `json:"signed_in,omitempty"`
+	Synced      bool     `json:"synced,omitempty"`
+	Description string   `json:"description,omitempty"`
+	Exposure    string   `json:"exposure,omitempty"`
+	Headers     []string `json:"headers,omitempty"`
 }
 
 // Completion is what an `@` token completes to: the text that replaces it, and how to show it.
@@ -486,6 +504,62 @@ func (a *App) slow(in intent) func() (any, error) {
 				return nil, err
 			}
 			return nil, errors.New(r.Error)
+		})
+	case "mcp":
+		return call(func() (any, error) {
+			var r struct {
+				Servers []MCPServer `json:"servers"`
+				Errors  []string    `json:"errors,omitempty"`
+			}
+			if err := host("host.mcp.list", "list its MCP servers", struct{}{}, &r); err != nil {
+				return nil, err
+			}
+			if r.Servers == nil {
+				r.Servers = []MCPServer{}
+			}
+			return r, nil
+		})
+	case "mcp.add":
+		return call(func() (any, error) {
+			if strings.TrimSpace(in.Name) == "" {
+				return nil, errors.New("missing server name")
+			}
+			params := map[string]any{
+				"name":        in.Name,
+				"url":         in.URL,
+				"command":     in.Command,
+				"args":        in.Args,
+				"headers":     in.Headers,
+				"token":       in.Token,
+				"description": in.Description,
+				"exposure":    in.Exposure,
+			}
+			var r json.RawMessage
+			return r, host("host.mcp.add", "add an MCP server", params, &r)
+		})
+	case "mcp.remove":
+		return call(func() (any, error) {
+			if strings.TrimSpace(in.Name) == "" {
+				return nil, errors.New("missing server name")
+			}
+			var r json.RawMessage
+			return r, host("host.mcp.remove", "remove an MCP server", map[string]any{"name": in.Name}, &r)
+		})
+	case "mcp.toggle":
+		return call(func() (any, error) {
+			if strings.TrimSpace(in.Name) == "" || in.On == nil {
+				return nil, errors.New("missing server name or enabled state")
+			}
+			var r json.RawMessage
+			return r, host("host.mcp.toggle", "toggle an MCP server", map[string]any{"name": in.Name, "enabled": *in.On}, &r)
+		})
+	case "mcp.logout":
+		return call(func() (any, error) {
+			if strings.TrimSpace(in.Name) == "" {
+				return nil, errors.New("missing server name")
+			}
+			var r json.RawMessage
+			return r, host("host.mcp.logout", "sign out of an MCP server", map[string]any{"name": in.Name}, &r)
 		})
 	case "spread.info":
 		return call(func() (any, error) {

@@ -309,3 +309,23 @@ struct Completion: Decodable, Equatable, Hashable {
     @D var label: String
     @D var detail: String
 }
+
+struct MCPServer: Decodable, Identifiable, Equatable {
+    @D var name: String
+    @D var transport: String
+    @D var target: String
+    @D var url: String
+    @D var command: String
+    @D var args: [String]
+    @D var enabled: Bool
+    @D var oauth: Bool
+    @D var signed_in: Bool
+    @D var synced: Bool
+    @D var description: String
+    var id: String { name }
+}
+
+struct MCPListReply: Decodable, Equatable {
+    @D var servers: [MCPServer]
+    @D var errors: [String]
+}

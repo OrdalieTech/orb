@@ -403,6 +403,40 @@ func RemoveServer(path, name string) (bool, error) {
 	})
 }
 
+// SetServerEnabled enables or disables a configured server in mcp.json and
+// reports whether the file defined it. Disabling sets "enabled": false;
+// re-enabling removes "enabled" (and any legacy "disabled" key) to keep the
+// file clean.
+func SetServerEnabled(path, name string, enabled bool) (bool, error) {
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	found := false
+	return found, editServers(path, func(servers []member, removed map[string]string) ([]member, bool) {
+		index := slices.IndexFunc(servers, func(entry member) bool { return entry.name == name })
+		if found = index >= 0; !found {
+			return servers, false
+		}
+		fields, err := orderedMembers(servers[index].value)
+		if err != nil {
+			return servers, false
+		}
+		fields = slices.DeleteFunc(fields, func(f member) bool { return f.name == "disabled" })
+		if enabled {
+			fields = slices.DeleteFunc(fields, func(f member) bool { return f.name == "enabled" })
+		} else if ei := slices.IndexFunc(fields, func(f member) bool { return f.name == "enabled" }); ei >= 0 {
+			fields[ei].value = json.RawMessage("false")
+		} else {
+			fields = append(fields, member{name: "enabled", value: json.RawMessage("false")})
+		}
+		servers[index].value = encodeMembers(fields)
+		if shared(servers[index]) != nil {
+			delete(removed, name)
+		}
+		return servers, true
+	})
+}
+
 type member struct {
 	name  string
 	value json.RawMessage

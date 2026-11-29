@@ -48,6 +48,9 @@ func reread() {
 	for _, pg := range pluginPages {
 		pg.loaded = false
 	}
+	for _, pg := range mcpPages {
+		pg.loaded = false
+	}
 }
 
 func (a *app) providerPage(peer string) *providerPage {
@@ -692,7 +695,7 @@ func (a *app) pluginsScreen(c *ui.Context, peer string) {
 }
 
 // settingsKinds are the tabs of Settings (⌘,), in order.
-var settingsKinds = []struct{ kind, name string }{{"general", "General"}, {"providers", "Providers"}, {"plugins", "Plugins"}, {"mitosis", "Mitosis"}}
+var settingsKinds = []struct{ kind, name string }{{"general", "General"}, {"providers", "Providers"}, {"plugins", "Plugins"}, {"mcp", "MCP"}, {"mitosis", "Mitosis"}}
 
 // settings toggles the floating Settings modal on its first tab.
 func (a *app) settings() {

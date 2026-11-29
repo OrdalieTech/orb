@@ -60,6 +60,18 @@ data class Plugin(val name: String, val on: Boolean, val about: String, val choi
 /** A plugin setting that takes one of a few values. */
 data class Choice(val key: String, val values: List<String>, val value: String)
 data class Completion(val text: String, val label: String, val detail: String)
+data class MCPServer(
+    val name: String,
+    val transport: String,
+    val target: String,
+    val url: String,
+    val command: String,
+    val enabled: Boolean,
+    val oauth: Boolean,
+    val signedIn: Boolean,
+    val synced: Boolean,
+    val description: String,
+)
 
 private fun <T> JSONArray?.map(f: (JSONObject) -> T): List<T> = this?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it)?.let(f) } }.orEmpty()
 private fun <T> JSONObject.list(name: String, f: (JSONObject) -> T): List<T> = optJSONArray(name).map(f)
@@ -119,6 +131,24 @@ fun providers(a: JSONArray?) = a.map { p ->
 fun accounts(a: JSONArray?) = a.map { Account(it.optString("provider"), it.optString("provider_name"), it.optString("id"), it.optString("name"), it.optBoolean("active"), it.optString("plan"), it.list("windows", ::window)) }
 fun plugins(a: JSONArray?) = a.map { Plugin(it.optString("name"), it.optBoolean("on"), it.optString("about"), it.list("choices") { c -> Choice(c.optString("key"), c.strings("values"), c.optString("value")) }) }
 fun completions(a: JSONArray?) = a.map { Completion(it.optString("text"), it.optString("label"), it.optString("detail")) }
+fun parseMCPServers(r: Reply): Pair<List<MCPServer>, List<String>> {
+    val o = r.obj ?: return emptyList<MCPServer>() to emptyList()
+    val servers = o.list("servers") { s ->
+        MCPServer(
+            name = s.optString("name"),
+            transport = s.optString("transport"),
+            target = s.optString("target"),
+            url = s.optString("url"),
+            command = s.optString("command"),
+            enabled = s.optBoolean("enabled"),
+            oauth = s.optBoolean("oauth"),
+            signedIn = s.optBoolean("signed_in"),
+            synced = s.optBoolean("synced"),
+            description = s.optString("description"),
+        )
+    }
+    return servers to o.strings("errors")
+}
 
 /** A reply to an intent: its result, or the words of why it failed. */
 class Reply(val result: Any?, val error: String?) {
@@ -232,4 +262,61 @@ class View(private val scope: CoroutineScope, orb: Orb, private val budget: Int,
 
     /** Stops this machine's Mitosis: it starts again with the current environment (the Linux). */
     fun restart() = send("restart")
+
+    /** Lists MCP servers configured on a machine. */
+    fun mcpList(machine: String = "", onDone: (List<MCPServer>, List<String>, String?) -> Unit) {
+        scope.launch(Dispatchers.IO) {
+            val r = ask("mcp", "machine" to machine)
+            val (servers, errors) = parseMCPServers(r)
+            withContext(Dispatchers.Main) { onDone(servers, errors, r.error) }
+        }
+    }
+
+    /** Adds an MCP server (remote HTTP URL or local stdio command) on a machine. */
+    fun mcpAdd(
+        machine: String = "",
+        name: String,
+        url: String = "",
+        command: String = "",
+        args: List<String> = emptyList(),
+        token: String = "",
+        onDone: (String?) -> Unit = {},
+    ) {
+        scope.launch(Dispatchers.IO) {
+            val r = ask(
+                "mcp.add",
+                "machine" to machine,
+                "name" to name,
+                "url" to url,
+                "command" to command,
+                "args" to JSONArray(args),
+                "token" to token,
+            )
+            withContext(Dispatchers.Main) { onDone(r.error) }
+        }
+    }
+
+    /** Enables or disables an MCP server on a machine. */
+    fun mcpToggle(machine: String = "", name: String, enabled: Boolean, onDone: (String?) -> Unit = {}) {
+        scope.launch(Dispatchers.IO) {
+            val r = ask("mcp.toggle", "machine" to machine, "name" to name, "on" to enabled)
+            withContext(Dispatchers.Main) { onDone(r.error) }
+        }
+    }
+
+    /** Signs out of an OAuth-backed MCP server on a machine. */
+    fun mcpLogout(machine: String = "", name: String, onDone: (String?) -> Unit = {}) {
+        scope.launch(Dispatchers.IO) {
+            val r = ask("mcp.logout", "machine" to machine, "name" to name)
+            withContext(Dispatchers.Main) { onDone(r.error) }
+        }
+    }
+
+    /** Removes an MCP server from a machine. */
+    fun mcpRemove(machine: String = "", name: String, onDone: (String?) -> Unit = {}) {
+        scope.launch(Dispatchers.IO) {
+            val r = ask("mcp.remove", "machine" to machine, "name" to name)
+            withContext(Dispatchers.Main) { onDone(r.error) }
+        }
+    }
 }

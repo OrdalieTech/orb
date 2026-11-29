@@ -182,3 +182,50 @@ test("createMockPeer supports demo=running preset with working and idle peers", 
   assert.ok(detReply?.result?.args?.includes("go test -race"));
   assert.ok(detReply?.result?.output?.includes("TestMiddlewareKeyRotation"));
 });
+
+test("createMockPeer handles mcp, mcp.add, mcp.toggle, mcp.logout, and mcp.remove", () => {
+  const { peer, replyFor } = makePeer();
+
+  // Default 3 mock MCP servers
+  peer.app(JSON.stringify({ do: "mcp", id: "mcp-1" }));
+  const initial = replyFor("mcp-1").result;
+  assert.deepEqual(
+    initial.map(s => s.name),
+    ["notion", "linear", "filesystem"],
+  );
+  assert.equal(initial[0].signed_in, true);
+  assert.equal(initial[1].signed_in, false);
+  assert.equal(initial[2].command, "npx");
+  assert.equal(initial[2].synced, false);
+
+  // Add a remote URL server
+  peer.app(JSON.stringify({ do: "mcp.add", id: "mcp-add", name: "sentry", url: "https://mcp.sentry.dev/mcp" }));
+  assert.equal(replyFor("mcp-add").result.ok, true);
+
+  // Toggle notion off
+  peer.app(JSON.stringify({ do: "mcp.toggle", id: "mcp-toggle", name: "notion", enabled: false }));
+  assert.equal(replyFor("mcp-toggle").result.enabled, false);
+
+  // Sign out notion
+  peer.app(JSON.stringify({ do: "mcp.logout", id: "mcp-logout", name: "notion" }));
+  assert.equal(replyFor("mcp-logout").result.ok, true);
+
+  // Remove linear
+  peer.app(JSON.stringify({ do: "mcp.remove", id: "mcp-remove", name: "linear" }));
+  assert.equal(replyFor("mcp-remove").result.ok, true);
+
+  // Verify updated list
+  peer.app(JSON.stringify({ do: "mcp", id: "mcp-2" }));
+  const after = replyFor("mcp-2").result;
+  assert.deepEqual(
+    after.map(s => s.name),
+    ["notion", "filesystem", "sentry"],
+  );
+  const notion = after.find(s => s.name === "notion");
+  assert.equal(notion.enabled, false);
+  assert.equal(notion.signed_in, false);
+  const sentry = after.find(s => s.name === "sentry");
+  assert.equal(sentry.oauth, true);
+  assert.equal(sentry.synced, true);
+});
+

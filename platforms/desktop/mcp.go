@@ -1,0 +1,339 @@
+package main
+
+import (
+	"cmp"
+	"fmt"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+)
+
+// mcpPage is a machine's MCP servers as it last listed them, plus the add-server form state.
+type mcpPage struct {
+	loaded   bool
+	loading  bool
+	servers  []MCPServer
+	errors   []string
+	note     string
+	adding   bool
+	local    bool // false = Remote (URL), true = Local (Command)
+	name     string
+	url      string
+	command  string
+	token    string
+	busy     bool
+	reloaded bool // reloaded once an mcp:* login reached "done"
+	loginVP  vendorPage
+}
+
+var mcpPages = map[string]*mcpPage{}
+
+func (a *app) mcpPage(peer string) *mcpPage {
+	pg := mcpPages[peer]
+	if pg == nil {
+		pg = &mcpPage{}
+		mcpPages[peer] = pg
+	}
+	return pg
+}
+
+func (a *app) reloadMCP(peer string) {
+	pg := a.mcpPage(peer)
+	pg.loading = true
+	then(a.o, func(r struct {
+		Servers []MCPServer `json:"servers"`
+		Errors  []string    `json:"errors"`
+	}, err error) {
+		pg.loading = false
+		if err != nil {
+			pg.note = err.Error()
+			return
+		}
+		pg.note = ""
+		pg.servers = r.Servers
+		pg.errors = r.Errors
+	}, "mcp", "machine", peer)
+}
+
+// mcpScreen is Settings → MCP: configured MCP servers on a machine, OAuth sign-in, and adding new ones.
+func (a *app) mcpScreen(c *ui.Context, peer string) {
+	peer = cmp.Or(peer, a.o.state.Self)
+	pal, pg := p(c), a.mcpPage(peer)
+	if !pg.loaded {
+		pg.loaded = true
+		a.reloadMCP(peer)
+	}
+
+	// Track any active mcp:* OAuth login flow for this machine.
+	var flow *Login
+	if l := a.o.state.Login; l != nil && l.Machine == peer && strings.HasPrefix(l.Provider, "mcp:") {
+		flow = l
+	}
+	if flow != nil && flow.State == "done" {
+		if !pg.reloaded {
+			pg.reloaded = true
+			pg.note = ""
+			a.reloadMCP(peer)
+		}
+	} else {
+		pg.reloaded = false
+	}
+
+	ready := 0
+	for _, s := range pg.servers {
+		if s.Enabled && (!s.OAuth || s.SignedIn) {
+			ready++
+		}
+	}
+	sub := a.machineName(peer) + " · reading…"
+	if !pg.loading {
+		if len(pg.servers) == 0 {
+			sub = a.machineName(peer) + " · no servers"
+		} else {
+			sub = fmt.Sprintf("%s · %d of %d ready", a.machineName(peer), ready, len(pg.servers))
+		}
+	}
+
+	page(c, func() {
+		header(c, "MCP", sub, a.up(), nil)
+		// Device selector chips when multiple machines are available.
+		if len(a.o.home.Machines) > 1 {
+			ui.Row(c).FillWidth().Padding(0, margin, 8).Gap(6).Wrap().Children(func() {
+				for _, m := range a.o.home.Machines {
+					if !m.Self && !m.Connected {
+						continue
+					}
+					kind := outline
+					if m.ID == peer {
+						kind = inverted
+					}
+					if press(chip(c.Key("m:"+m.ID), m.Name, kind)) && m.ID != peer {
+						if len(a.stack) > 0 {
+							a.stack[len(a.stack)-1].peer = m.ID
+						}
+					}
+				}
+			})
+		}
+	}, func() {
+		if flow != nil {
+			serverName := strings.TrimPrefix(flow.Provider, "mcp:")
+			if flow.State == "failed" {
+				ui.Text(c, cmp.Or(flow.Detail, "sign-in failed for "+serverName)).FontSize(small).TextColor(rupture).PaddingY(6)
+			} else {
+				ui.Column(c).FillWidth().Padding(14, 16).Margin(6, 0, 12).Radius(pane).Border(1, pal.rule).Gap(8).Children(func() {
+					label(c, "sign in · "+serverName).TextColor(pal.meta)
+					a.loginFlow(c, flow, &pg.loginVP, peer != a.o.state.Self)
+				})
+			}
+		}
+
+		if pg.note != "" {
+			ui.Text(c, pg.note).FontSize(small).TextColor(rupture).PaddingY(6)
+		}
+		for i, e := range pg.errors {
+			ui.Text(c.Key(fmt.Sprintf("err:%d", i)), e).FontSize(small).TextColor(rupture).PaddingY(2)
+		}
+
+		if !pg.loading && len(pg.servers) == 0 {
+			empty(c, "No MCP servers configured on "+a.machineName(peer))
+		}
+
+		for _, s := range pg.servers {
+			a.mcpServerRow(c.Key("s:"+s.Name), peer, pg, s)
+		}
+
+		a.mcpAddForm(c, peer, pg)
+
+		ui.Text(c, "Public https:// servers and OAuth sign-ins sync automatically across Mitosis.").FontSize(labelSize + 1).TextColor(pal.meta).Padding(20, 4, 0)
+	})
+}
+
+func (a *app) mcpServerRow(c *ui.Context, peer string, pg *mcpPage, s MCPServer) {
+	pal := p(c)
+	lit := s.Enabled && (!s.OAuth || s.SignedIn)
+	needsSignIn := s.Enabled && s.OAuth && !s.SignedIn
+
+	dotInk := pal.rule
+	switch {
+	case lit:
+		dotInk = pal.fg
+	case needsSignIn:
+		dotInk = rupture
+	}
+
+	status, statusInk := "disabled", pal.meta
+	switch {
+	case !s.Enabled:
+		status, statusInk = "disabled", pal.meta
+	case needsSignIn:
+		status, statusInk = "needs sign-in", rupture
+	case s.OAuth && s.SignedIn && s.Synced:
+		status, statusInk = "signed in · synced", pal.meta
+	case s.OAuth && s.SignedIn:
+		status, statusInk = "signed in", pal.meta
+	case s.Transport == "stdio":
+		status, statusInk = "local · stdio", pal.meta
+	case s.Synced:
+		status, statusInk = "synced", pal.meta
+	default:
+		status, statusInk = cmp.Or(s.Transport, "enabled"), pal.meta
+	}
+
+	target := cmp.Or(s.Target, s.URL, s.Command)
+
+	ui.Column(c).FillWidth().Children(func() {
+		ui.Row(c).FillWidth().PaddingY(10).Gap(12).AlignItems(ui.Center).Children(func() {
+			dot(c, dotInk, 8, false, false)
+			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
+				w := 400
+				ink := pal.mute
+				if s.Enabled {
+					w = strong
+					ink = pal.fg
+				}
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, s.Name).FontSize(15).FontWeight(w).TextColor(ink).SingleLine()
+					ui.Text(c, status).FontSize(12).TextColor(statusInk).SingleLine()
+				})
+				if target != "" {
+					ui.Text(c, target).FontSize(12).TextColor(pal.meta).SingleLine()
+				}
+			})
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				toggleLabel := "enable"
+				if s.Enabled {
+					toggleLabel = "disable"
+				}
+				if btn(c, toggleLabel, false, pal.fg, pal.bg) {
+					pg.note = ""
+					then(a.o, func(_ struct{}, err error) {
+						if err != nil {
+							pg.note = err.Error()
+						}
+						a.reloadMCP(peer)
+					}, "mcp.toggle", "machine", peer, "name", s.Name, "on", !s.Enabled)
+				}
+				if s.OAuth && !s.SignedIn {
+					if btn(c, "sign in", true, pal.fg, pal.bg) {
+						pg.note = ""
+						pg.loginVP = vendorPage{}
+						a.o.send("login", "machine", peer, "provider", "mcp:"+s.Name, "auth", "oauth")
+					}
+				} else if s.OAuth && s.SignedIn {
+					if btn(c, "sign out", false, pal.fg, pal.bg) {
+						pg.note = ""
+						then(a.o, func(_ struct{}, err error) {
+							if err != nil {
+								pg.note = err.Error()
+							}
+							a.reloadMCP(peer)
+						}, "mcp.logout", "machine", peer, "name", s.Name)
+					}
+				}
+				if btn(c, "remove", false, rupture, pal.bg) {
+					pg.note = ""
+					then(a.o, func(_ struct{}, err error) {
+						if err != nil {
+							pg.note = err.Error()
+						}
+						a.reloadMCP(peer)
+					}, "mcp.remove", "machine", peer, "name", s.Name)
+				}
+			})
+		})
+		rule(c, pal.rule)
+	})
+}
+
+func (a *app) mcpAddForm(c *ui.Context, peer string, pg *mcpPage) {
+	pal := p(c)
+	ui.Column(c).FillWidth().Padding(16, 0, 0).Gap(10).Children(func() {
+		if !pg.adding {
+			ui.Row(c).Children(func() {
+				if btn(c, "+ Add MCP server", false, pal.fg, pal.bg) {
+					pg.adding = true
+					pg.note = ""
+				}
+			})
+			return
+		}
+		ui.Column(c).FillWidth().Padding(16).Radius(pane).Border(1, pal.rule).Gap(10).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+				label(c, "add mcp server").Grow(1).TextColor(pal.meta)
+				if press(chip(c.Key("remote"), "Remote (URL)", map[bool]int{true: inverted, false: outline}[!pg.local])) {
+					pg.local = false
+				}
+				if press(chip(c.Key("local"), "Local (Command)", map[bool]int{true: inverted, false: outline}[pg.local])) {
+					pg.local = true
+				}
+			})
+			field(c, &pg.name, "Name (e.g. notion, linear)", false)
+			submit := false
+			if !pg.local {
+				if field(c, &pg.url, "https://mcp.example.com/mcp", false).Submitted() {
+					submit = true
+				}
+				if field(c, &pg.token, "Bearer token (optional — leave empty for OAuth)", true).Submitted() {
+					submit = true
+				}
+			} else {
+				if field(c, &pg.command, "Command (e.g. npx -y @modelcontextprotocol/server-filesystem /tmp)", false).Submitted() {
+					submit = true
+				}
+			}
+			ui.Row(c).Gap(8).Children(func() {
+				addLabel := "Add"
+				if pg.busy {
+					addLabel = "Adding…"
+				}
+				if (btn(c, addLabel, true, pal.fg, pal.bg) || submit) && !pg.busy {
+					a.submitMCPAdd(peer, pg)
+				}
+				if btn(c, "Cancel", false, pal.fg, pal.bg) {
+					pg.adding = false
+					pg.note = ""
+				}
+			})
+		})
+	})
+}
+
+func (a *app) submitMCPAdd(peer string, pg *mcpPage) {
+	name := strings.TrimSpace(pg.name)
+	if name == "" {
+		pg.note = "enter a server name"
+		return
+	}
+	args := []any{"machine", peer, "name", name}
+	if pg.local {
+		parts := strings.Fields(pg.command)
+		if len(parts) == 0 {
+			pg.note = "enter a command"
+			return
+		}
+		args = append(args, "command", parts[0], "args", parts[1:])
+	} else {
+		u := strings.TrimSpace(pg.url)
+		if u == "" {
+			pg.note = "enter a server URL"
+			return
+		}
+		args = append(args, "url", u)
+		if tok := strings.TrimSpace(pg.token); tok != "" {
+			args = append(args, "token", tok)
+		}
+	}
+	pg.busy = true
+	pg.note = ""
+	then(a.o, func(_ struct{}, err error) {
+		pg.busy = false
+		if err != nil {
+			pg.note = err.Error()
+			return
+		}
+		pg.name, pg.url, pg.command, pg.token = "", "", "", ""
+		pg.adding = false
+		a.reloadMCP(peer)
+	}, "mcp.add", args...)
+}

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/OrdalieTech/orb/agent"
+	aiauth "github.com/OrdalieTech/orb/ai/auth"
 	"github.com/OrdalieTech/orb/plugins/mcp"
 )
 
@@ -25,7 +26,7 @@ const mcpCommandUsage = `Usage:
   orb mcp add <server> [options] --url <url>
   orb mcp remove <server> [-l]
   orb mcp list [--json]
-  orb mcp login <server> [--timeout <seconds>]
+  orb mcp login <server> [--timeout <seconds>] [--json]
   orb mcp logout <server>
 
 Configure and check MCP servers and sign in to OAuth servers without starting
@@ -168,6 +169,7 @@ func Run(ctx context.Context, args []string, streams IO, dirs func() (cwd, agent
 		known := map[string]string{}
 		if command == "login" {
 			known["timeout"] = "value"
+			known["json"] = "flag"
 		}
 		parsed, err := parseMCPOptions(rest, known, 1<<30)
 		if err != nil {
@@ -176,7 +178,7 @@ func Run(ctx context.Context, args []string, streams IO, dirs func() (cwd, agent
 		if len(parsed.positional) != 1 {
 			return fail("Usage: orb mcp " + command + " <server>\n" + mcpHelpHint)
 		}
-		return signInMCPServer(ctx, cwd, agentDir, isTrusted, command, parsed.positional[0], parsed.values["timeout"], streams)
+		return signInMCPServer(ctx, cwd, agentDir, isTrusted, command, parsed.positional[0], parsed.values["timeout"], parsed.values["json"] != "", streams)
 	}
 	return fail(fmt.Sprintf("Unknown mcp command %q.\n%s", command, mcpHelpHint))
 }
@@ -414,7 +416,19 @@ func listMCPServers(ctx context.Context, cwd, agentDir string, isTrusted func() 
 	return code
 }
 
-func signInMCPServer(ctx context.Context, cwd, agentDir string, isTrusted func() bool, command, name, timeout string, streams IO) int {
+func signInMCPServer(ctx context.Context, cwd, agentDir string, isTrusted func() bool, command, name, timeout string, asJSON bool, streams IO) int {
+	var out *aiauth.JSONLines
+	if asJSON {
+		out = aiauth.NewJSONLines(streams.Stdout)
+	}
+	fail := func(message string) int {
+		if asJSON {
+			out.Emit(map[string]string{"type": "error", "message": message})
+		} else {
+			_, _ = fmt.Fprintln(streams.Stderr, message)
+		}
+		return 1
+	}
 	trusted := isTrusted()
 	entries, _ := mcp.Load(agentDir, cwd, trusted)
 	index := slices.IndexFunc(entries, func(entry mcp.Entry) bool { return entry.Name == name })
@@ -423,19 +437,16 @@ func signInMCPServer(ctx context.Context, cwd, agentDir string, isTrusted func()
 		for _, entry := range entries {
 			names = append(names, entry.Name)
 		}
-		_, _ = fmt.Fprintf(streams.Stderr, "No MCP server named %q. Configured: %s.\n", name, cmp.Or(strings.Join(names, ", "), "none"))
-		return 1
+		return fail(fmt.Sprintf("No MCP server named %q. Configured: %s.", name, cmp.Or(strings.Join(names, ", "), "none")))
 	}
 	entry := entries[index]
 	if !entry.Config.UsesOAuth() {
-		_, _ = fmt.Fprintf(streams.Stderr, "MCP server %q does not use OAuth. Only HTTP servers without an Authorization header do.\n", name)
-		return 1
+		return fail(fmt.Sprintf("MCP server %q does not use OAuth. Only HTTP servers without an Authorization header do.", name))
 	}
 	if command == "logout" {
 		removed, err := mcp.RemoveCredentials(agentDir, name, entry.Config.URL)
 		if err != nil {
-			_, _ = fmt.Fprintln(streams.Stderr, "Error: "+err.Error())
-			return 1
+			return fail("Error: " + err.Error())
 		}
 		if removed {
 			_, _ = fmt.Fprintf(streams.Stdout, "Signed out of MCP server %q.\n", name)
@@ -448,46 +459,79 @@ func signInMCPServer(ctx context.Context, cwd, agentDir string, isTrusted func()
 	if timeout != "" {
 		parsed, err := strconv.ParseFloat(timeout, 64)
 		if err != nil || parsed <= 0 {
-			_, _ = fmt.Fprintln(streams.Stderr, "--timeout must be a positive number of seconds.")
-			return 1
+			return fail("--timeout must be a positive number of seconds.")
 		}
 		seconds = parsed
 	}
 	loginCtx, cancel := context.WithTimeout(ctx, time.Duration(seconds*float64(time.Second)))
 	defer cancel()
 	tools, already, err := mcp.Login(loginCtx, cwd, agentDir, entry, func(target string) {
+		if asJSON {
+			out.Emit(map[string]any{
+				"type":         "auth_url",
+				"url":          target,
+				"instructions": fmt.Sprintf("Sign in to MCP server %q in your browser.", name),
+			})
+			return
+		}
 		_, _ = fmt.Fprintf(streams.Stdout, "Sign in to MCP server %q in your browser:\n%s\n", name, target)
 		agent.OpenBrowser(target)
 	}, func(pasteCtx context.Context) (string, error) {
-		// Without a terminal only the browser callback can finish the sign-in.
-		if !streams.StdinTTY {
+		// Without a terminal only the browser callback can finish the sign-in,
+		// except in --json mode where stdin carries host.login.answer lines.
+		if !asJSON && !streams.StdinTTY {
 			<-pasteCtx.Done()
 			return "", nil
 		}
-		_, _ = fmt.Fprint(streams.Stderr, "If the browser cannot reach this machine, paste the URL it was redirected to: ")
-		line := make(chan string, 1)
+		if asJSON {
+			out.Emit(map[string]any{
+				"type":        "prompt",
+				"kind":        "manual_code",
+				"message":     "If the browser cannot reach this machine, paste the URL it was redirected to:",
+				"placeholder": "http://127.0.0.1:.../callback?code=...",
+			})
+		} else {
+			_, _ = fmt.Fprint(streams.Stderr, "If the browser cannot reach this machine, paste the URL it was redirected to: ")
+		}
+		type readResult struct {
+			text string
+			err  error
+		}
+		line := make(chan readResult, 1)
 		go func() {
-			text, _ := bufio.NewReader(streams.Stdin).ReadString('\n')
-			line <- text
+			text, readErr := bufio.NewReader(streams.Stdin).ReadString('\n')
+			line <- readResult{text, readErr}
 		}()
 		select {
-		case text := <-line:
-			return text, nil
+		case res := <-line:
+			if res.err != nil && strings.TrimSpace(res.text) == "" {
+				if asJSON {
+					return "", mcp.ErrSignInCancelled
+				}
+				return "", nil
+			}
+			return res.text, nil
 		case <-pasteCtx.Done():
 			return "", nil
 		}
 	})
 	switch {
 	case errors.Is(err, mcp.ErrSignInCancelled):
-		_, _ = fmt.Fprintf(streams.Stderr, "Sign-in to MCP server %q was cancelled or not completed within %g seconds.\n", name, seconds)
-		return 1
+		return fail(fmt.Sprintf("Sign-in to MCP server %q was cancelled or not completed within %g seconds.", name, seconds))
 	case err != nil:
-		_, _ = fmt.Fprintf(streams.Stderr, "Sign-in to MCP server %q failed: %v\n", name, err)
-		return 1
+		return fail(fmt.Sprintf("Sign-in to MCP server %q failed: %v", name, err))
 	case already:
-		_, _ = fmt.Fprintf(streams.Stdout, "Already signed in to MCP server %q (%d tools).\n", name, tools)
+		if asJSON {
+			out.Emit(map[string]any{"type": "done", "provider": "mcp:" + name, "message": fmt.Sprintf("Already signed in to MCP server %q (%d tools).", name, tools)})
+		} else {
+			_, _ = fmt.Fprintf(streams.Stdout, "Already signed in to MCP server %q (%d tools).\n", name, tools)
+		}
 	default:
-		_, _ = fmt.Fprintf(streams.Stdout, "Signed in to MCP server %q (%d tools).\n", name, tools)
+		if asJSON {
+			out.Emit(map[string]any{"type": "done", "provider": "mcp:" + name, "message": fmt.Sprintf("Signed in to MCP server %q (%d tools).", name, tools)})
+		} else {
+			_, _ = fmt.Fprintf(streams.Stdout, "Signed in to MCP server %q (%d tools).\n", name, tools)
+		}
 	}
 	return 0
 }

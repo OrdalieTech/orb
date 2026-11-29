@@ -624,3 +624,125 @@ func TestHostSessionArchiveAndLocalOnlyVisibility(t *testing.T) {
 		t.Fatalf("remote archived after unarchive = %v, want []", got)
 	}
 }
+
+func TestHostMCPManagement(t *testing.T) {
+	root := t.TempDir()
+	agentDir := filepath.Join(root, "agent")
+	t.Setenv(config.EnvAgentDir, agentDir)
+	t.Setenv("ORB_STATE_HOME", filepath.Join(root, "state"))
+	t.Setenv("ORB_MITOSIS_HOME", filepath.Join(root, "mitosis"))
+	t.Setenv("ORB_OFFLINE", "1")
+
+	state, err := native.Open(t.Context(), agentDir, true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = state.Close() }()
+	b, err := mitosis.Open(&document.Memory{}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = b.Close() }()
+	s := New(t.Context(), state, "personal", "dev", b, nil, "")
+	p := mitosis.Principal{PeerID: "orb:ed25519:x", Subject: mitosis.Subject{Kind: "controller"}}
+
+	// 1. Add remote HTTPS OAuth server.
+	raw, err := s.host(t.Context(), p, "host.mcp.add", mitosis.JSON(map[string]any{
+		"name":        "sentry",
+		"url":         "https://mcp.sentry.dev/mcp",
+		"description": "Sentry issues",
+	}))
+	if err != nil {
+		t.Fatalf("add sentry: %v", err)
+	}
+	var added mcpServerInfo
+	if err := json.Unmarshal(raw, &added); err != nil || added.Name != "sentry" || !added.OAuth || !added.Synced || !added.Enabled {
+		t.Fatalf("add sentry response: %s (%v)", raw, err)
+	}
+
+	// 2. Add remote HTTPS server with bearer token + custom secret header.
+	const secretToken = "super-secret-bearer-token-value"
+	const secretAPIKey = "super-secret-x-api-key-value"
+	raw, err = s.host(t.Context(), p, "host.mcp.add", mitosis.JSON(map[string]any{
+		"name":    "docs",
+		"url":     "https://docs.example.com/mcp",
+		"token":   secretToken,
+		"headers": map[string]string{"X-Api-Key": secretAPIKey},
+	}))
+	if err != nil {
+		t.Fatalf("add docs: %v", err)
+	}
+	if strings.Contains(string(raw), secretToken) || strings.Contains(string(raw), secretAPIKey) {
+		t.Fatalf("add response leaked secret header values: %s", raw)
+	}
+
+	// 3. Add local stdio server.
+	raw, err = s.host(t.Context(), p, "host.mcp.add", mitosis.JSON(map[string]any{
+		"name":    "localfs",
+		"command": "npx",
+		"args":    []string{"-y", "@modelcontextprotocol/server-filesystem", "."},
+	}))
+	if err != nil {
+		t.Fatalf("add localfs: %v", err)
+	}
+	var addedStdio mcpServerInfo
+	if err := json.Unmarshal(raw, &addedStdio); err != nil || addedStdio.Transport != "stdio" || addedStdio.OAuth || addedStdio.Synced {
+		t.Fatalf("add localfs response: %s (%v)", raw, err)
+	}
+
+	// 4. List servers and verify secret header values are NEVER returned.
+	raw, err = s.host(t.Context(), p, "host.mcp.list", mitosis.JSON(struct{}{}))
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if strings.Contains(string(raw), secretToken) || strings.Contains(string(raw), secretAPIKey) {
+		t.Fatalf("host.mcp.list leaked secret header values: %s", raw)
+	}
+	var listRes struct {
+		Servers []mcpServerInfo `json:"servers"`
+		Errors  []string        `json:"errors"`
+	}
+	if err := json.Unmarshal(raw, &listRes); err != nil || len(listRes.Servers) != 3 || len(listRes.Errors) != 0 {
+		t.Fatalf("list response: %s (%v)", raw, err)
+	}
+	var docsInfo mcpServerInfo
+	for _, srv := range listRes.Servers {
+		if srv.Name == "docs" {
+			docsInfo = srv
+		}
+	}
+	if len(docsInfo.Headers) != 2 || docsInfo.Headers[0] != "Authorization" || docsInfo.Headers[1] != "X-Api-Key" {
+		t.Fatalf("docs headers = %v, want [Authorization X-Api-Key]", docsInfo.Headers)
+	}
+
+	// 5. Toggle server off and back on.
+	if _, err := s.host(t.Context(), p, "host.mcp.toggle", mitosis.JSON(map[string]any{"name": "sentry", "enabled": false})); err != nil {
+		t.Fatalf("toggle off: %v", err)
+	}
+	raw, err = s.host(t.Context(), p, "host.mcp.list", mitosis.JSON(struct{}{}))
+	if err != nil || json.Unmarshal(raw, &listRes) != nil {
+		t.Fatalf("list after toggle: %s (%v)", raw, err)
+	}
+	for _, srv := range listRes.Servers {
+		if srv.Name == "sentry" && srv.Enabled {
+			t.Fatalf("expected sentry disabled after toggle")
+		}
+	}
+	if _, err := s.host(t.Context(), p, "host.mcp.toggle", mitosis.JSON(map[string]any{"name": "sentry", "enabled": true})); err != nil {
+		t.Fatalf("toggle on: %v", err)
+	}
+
+	// 6. Logout server (even with no credentials stored, succeeds cleanly).
+	if _, err := s.host(t.Context(), p, "host.mcp.logout", mitosis.JSON(map[string]any{"name": "sentry"})); err != nil {
+		t.Fatalf("logout: %v", err)
+	}
+
+	// 7. Remove server.
+	if _, err := s.host(t.Context(), p, "host.mcp.remove", mitosis.JSON(map[string]any{"name": "docs"})); err != nil {
+		t.Fatalf("remove docs: %v", err)
+	}
+	raw, err = s.host(t.Context(), p, "host.mcp.list", mitosis.JSON(struct{}{}))
+	if err != nil || json.Unmarshal(raw, &listRes) != nil || len(listRes.Servers) != 2 {
+		t.Fatalf("list after remove: %s (%v)", raw, err)
+	}
+}

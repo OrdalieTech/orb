@@ -21,6 +21,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -1222,6 +1223,31 @@ func (manager *Manager) SignOut(name string) (bool, error) {
 // RemoveCredentials deletes a server's stored OAuth credentials outside a session.
 func RemoveCredentials(agentDir, name, serverURL string) (bool, error) {
 	return newCredentialStore(agentDir).remove(name, serverURL)
+}
+
+// HasStoredCredentials reports whether mcp-auth.json holds stored OAuth tokens
+// for the given server without opening any network connections or mutating disk.
+func HasStoredCredentials(agentDir, serverName, serverURL string) bool {
+	if agentDir == "" || serverURL == "" {
+		return false
+	}
+	data, err := os.ReadFile(AuthPath(agentDir))
+	if err != nil {
+		return false
+	}
+	states, err := parseStates(data)
+	if err != nil {
+		return false
+	}
+	key, legacy := credentialKeys(serverName, serverURL)
+	state := states[key]
+	if state == nil {
+		state = states[legacy]
+	}
+	if state == nil || state.ServerURL != normalizeServerURL(serverURL) || state.Tokens == nil {
+		return false
+	}
+	return state.Tokens.AccessToken != "" || state.Tokens.RefreshToken != ""
 }
 
 // ErrSignInCancelled reports a sign-in the user abandoned or did not finish in time.

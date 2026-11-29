@@ -736,7 +736,7 @@ function createOrbStore() {
     if (r?.nav) {
       if (r.nav === "model") openModelDeck();
       else if (r.nav === "home") focus("");
-      else openSettings({ providers: "providers", plugins: "plugins", pair: "mitosis" }[r.nav] || "general", defaultPeer());
+      else openSettings({ providers: "providers", plugins: "plugins", mcp: "mcp", pair: "mitosis" }[r.nav] || "general", defaultPeer());
     }
   }
 
@@ -877,9 +877,18 @@ function createOrbStore() {
     if (peer) refreshPeerMeta(peer);
   }
 
+  function startLogin(machine, provider, auth = "oauth") {
+    send({ do: "login", machine, provider, auth });
+  }
+
   function openSettings(name = "general", peer = "", vendor = "") {
     showError("");
-    settingsPage = { name, peer: peer || defaultPeer(), vendor };
+    let targetPeer = peer || defaultPeer();
+    if (name === "mcp" && !peer && (!targetPeer || targetPeer === state.self)) {
+      const remote = (home.machines || []).find(m => !m.self && m.connected);
+      if (remote) targetPeer = remote.id;
+    }
+    settingsPage = { name, peer: targetPeer, vendor };
     screen = "settings";
     if (name === "mitosis" && !latestRelease && !isBench) {
       fetch("https://api.github.com/repos/OrdalieTech/orb/releases/latest", { headers: { Accept: "application/vnd.github+json" } })
@@ -1043,6 +1052,10 @@ function createOrbStore() {
         setTimeout(() => focus("tab-heavy"), 30);
       } else if (openParam) {
         setTimeout(() => focus(openParam), 30);
+      }
+      const settingsParam = params.get("settings");
+      if (settingsParam && ["general", "providers", "plugins", "mcp", "mitosis"].includes(settingsParam)) {
+        setTimeout(() => openSettings(settingsParam, ""), 30);
       }
       return true;
     }
@@ -1394,6 +1407,7 @@ function createOrbStore() {
     cycleReasoning,
     toggleToolsExpanded,
     openModelDeck,
+    startLogin,
     openSettings,
     pick,
     renamePrompt,

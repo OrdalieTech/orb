@@ -72,6 +72,7 @@ var builtins = []Command{
 	{Name: "name", Hint: "name this session"}, {Name: "model", Hint: "model and reasoning", Now: true}, {Name: "copy", Hint: "copy the last answer", Now: true},
 	{Name: "sessions", Hint: "all sessions", Now: true}, {Name: "pair", Hint: "Mitosis: scan or share a code", Now: true},
 	{Name: "login", Hint: "providers and accounts", Now: true}, {Name: "plugins", Hint: "turn plugins on and off", Now: true},
+	{Name: "mcp", Hint: "manage MCP servers", Now: true},
 }
 
 type App struct {
@@ -135,32 +136,39 @@ func (a *App) remote(ctx context.Context, peer, method string, params, result an
 
 // intent is one thing an app asks; each "do" reads only the fields it needs.
 type intent struct {
-	ID        string   `json:"id"`
-	Do        string   `json:"do"`
-	Tab       string   `json:"tab"`
-	Key       string   `json:"key"`
-	Machine   string   `json:"machine"`
-	CWD       string   `json:"cwd"`
-	Text      string   `json:"text"`
-	Value     *string  `json:"value"`
-	Ticked    []string `json:"ticked"`
-	Name      string   `json:"name"`
-	Ref       string   `json:"ref"`
-	Px        int      `json:"px"`
-	On        *bool    `json:"on"`
-	Tabs      []string `json:"tabs"`
-	Budget    int      `json:"budget"`
-	To        int      `json:"to"`
-	Provider  string   `json:"provider"`
-	Account   string   `json:"account"`
-	Auth      string   `json:"auth"`
-	Level     string   `json:"level"`
-	Path      string   `json:"path"`
-	Data      []byte   `json:"data"`
-	Target    string   `json:"target"`
-	Code      string   `json:"code"`
-	Archived  *bool    `json:"archived,omitempty"`
-	SessionID string   `json:"session_id,omitempty"`
+	ID          string            `json:"id"`
+	Do          string            `json:"do"`
+	Tab         string            `json:"tab"`
+	Key         string            `json:"key"`
+	Machine     string            `json:"machine"`
+	CWD         string            `json:"cwd"`
+	Text        string            `json:"text"`
+	Value       *string           `json:"value"`
+	Ticked      []string          `json:"ticked"`
+	Name        string            `json:"name"`
+	Ref         string            `json:"ref"`
+	Px          int               `json:"px"`
+	On          *bool             `json:"on"`
+	Tabs        []string          `json:"tabs"`
+	Budget      int               `json:"budget"`
+	To          int               `json:"to"`
+	Provider    string            `json:"provider"`
+	Account     string            `json:"account"`
+	Auth        string            `json:"auth"`
+	Level       string            `json:"level"`
+	Path        string            `json:"path"`
+	Data        []byte            `json:"data"`
+	Target      string            `json:"target"`
+	Code        string            `json:"code"`
+	Archived    *bool             `json:"archived,omitempty"`
+	SessionID   string            `json:"session_id,omitempty"`
+	URL         string            `json:"url,omitempty"`
+	Command     string            `json:"command,omitempty"`
+	Args        []string          `json:"args,omitempty"`
+	Headers     map[string]string `json:"headers,omitempty"`
+	Token       string            `json:"token,omitempty"`
+	Description string            `json:"description,omitempty"`
+	Exposure    string            `json:"exposure,omitempty"`
 }
 
 // Do runs one intent. Those that wait on a machine run on their own; the rest apply at once and
@@ -364,6 +372,8 @@ func navigation(command string) string {
 		return "providers"
 	case "plugins":
 		return "plugins"
+	case "mcp":
+		return "mcp"
 	}
 	return ""
 }

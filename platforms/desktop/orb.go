@@ -43,6 +43,23 @@ type reply struct {
 	Error  string          `json:"error"`
 }
 
+// MCPServer is an MCP server configured on a machine, as `do: "mcp"` returns it.
+type MCPServer struct {
+	Name        string   `json:"name"`
+	Transport   string   `json:"transport"`
+	Target      string   `json:"target"`
+	URL         string   `json:"url,omitempty"`
+	Command     string   `json:"command,omitempty"`
+	Args        []string `json:"args,omitempty"`
+	Enabled     bool     `json:"enabled"`
+	OAuth       bool     `json:"oauth,omitempty"`
+	SignedIn    bool     `json:"signed_in,omitempty"`
+	Synced      bool     `json:"synced,omitempty"`
+	Description string   `json:"description,omitempty"`
+	Exposure    string   `json:"exposure,omitempty"`
+	Headers     []string `json:"headers,omitempty"`
+}
+
 // device is what the view calls this machine.
 const device = "this computer"
 

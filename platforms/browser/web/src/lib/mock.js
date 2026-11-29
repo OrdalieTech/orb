@@ -717,6 +717,33 @@ export function createMockPeer({ emit, rowCount = 2000, demo = "" }) {
 
   const closedTabs = new Map();
   const archivedEntries = [];
+  const mcpServers = [
+    {
+      name: "notion",
+      url: "https://mcp.notion.com/mcp",
+      oauth: true,
+      signed_in: true,
+      synced: true,
+      enabled: true,
+    },
+    {
+      name: "linear",
+      url: "https://mcp.linear.app/mcp",
+      oauth: true,
+      signed_in: false,
+      synced: true,
+      enabled: true,
+    },
+    {
+      name: "filesystem",
+      command: "npx",
+      args: ["-y", "@modelcontextprotocol/server-filesystem"],
+      oauth: false,
+      signed_in: false,
+      synced: false,
+      enabled: true,
+    },
+  ];
   let termBuf = "\x1b[1;32morb@macbook\x1b[0m:\x1b[1;34m~/orb\x1b[0m$ ";
   let termLine = "";
   let termWaiters = [];
@@ -952,6 +979,64 @@ export function createMockPeer({ emit, rowCount = 2000, demo = "" }) {
           { name: "tasks", on: true, about: "Live task list", choices: [] },
           { name: "permissions", on: true, about: "Tool approval policy", choices: [{ key: "mode", value: "auto", values: ["enforce", "auto", "log"] }] },
         ]);
+        return;
+      }
+      if (m.do === "mcp") {
+        reply(mcpServers.map(s => ({ ...s, ...(s.args ? { args: [...s.args] } : {}) })));
+        return;
+      }
+      if (m.do === "mcp.add") {
+        const name = (m.name || "").trim();
+        if (!name) {
+          reply(null, "server name is required");
+          return;
+        }
+        if (!m.url && !m.command) {
+          reply(null, "url or command is required");
+          return;
+        }
+        const entry = {
+          name,
+          ...(m.url ? { url: m.url } : { command: m.command, args: Array.isArray(m.args) ? [...m.args] : [] }),
+          oauth: !!m.url && !m.headers?.Authorization,
+          signed_in: false,
+          synced: typeof m.url === "string" && m.url.startsWith("https://"),
+          enabled: true,
+        };
+        const idx = mcpServers.findIndex(s => s.name === name);
+        if (idx >= 0) mcpServers[idx] = entry;
+        else mcpServers.push(entry);
+        reply({ ok: true, server: entry });
+        return;
+      }
+      if (m.do === "mcp.toggle") {
+        const s = mcpServers.find(x => x.name === m.name);
+        if (!s) {
+          reply(null, `unknown MCP server: ${m.name}`);
+          return;
+        }
+        s.enabled = typeof m.enabled === "boolean" ? m.enabled : !s.enabled;
+        reply({ ok: true, enabled: s.enabled });
+        return;
+      }
+      if (m.do === "mcp.logout") {
+        const s = mcpServers.find(x => x.name === m.name);
+        if (!s) {
+          reply(null, `unknown MCP server: ${m.name}`);
+          return;
+        }
+        s.signed_in = false;
+        reply({ ok: true });
+        return;
+      }
+      if (m.do === "mcp.remove") {
+        const idx = mcpServers.findIndex(x => x.name === m.name);
+        if (idx < 0) {
+          reply(null, `unknown MCP server: ${m.name}`);
+          return;
+        }
+        mcpServers.splice(idx, 1);
+        reply({ ok: true });
         return;
       }
       if (m.do === "complete") {

@@ -87,7 +87,7 @@ struct Main: View {
             case "home": nav.tab = nil
             // A conversation's models are in its picker; with none shown, they come from the providers.
             case "model" where nav.tab != nil: nav.picking = true
-            case "model", "providers", "plugins": nav.providers(of: orb.tab(nav.tab), pane: outcome.nav == "plugins" ? "plugins" : "providers")
+            case "model", "providers", "plugins", "mcp": nav.providers(of: orb.tab(nav.tab), pane: outcome.nav == "model" ? "providers" : outcome.nav)
             case "pair":
                 nav.pane = outcome.nav
                 nav.settings = true
@@ -135,6 +135,7 @@ private struct Bar: View {
                 if let t = orb.tab(nav.tab) { Button("Details") { nav.inspector = true }; Button("Providers") { nav.providers(of: t) } }
                 Button("Mitosis") { nav.pane = "pair"; nav.settings = true }
                 Button("Plugins") { nav.providers(of: orb.tab(nav.tab), pane: "plugins") }
+                Button("MCP") { nav.providers(of: orb.tab(nav.tab), pane: "mcp") }
             } label: { Image(systemName: "line.3.horizontal").frame(width: 44, height: 44) }.accessibilityLabel("Menu")
         }
         .frame(height: 46).buttonStyle(.plain).foregroundStyle(Ink.fg)

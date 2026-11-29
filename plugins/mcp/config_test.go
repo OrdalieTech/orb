@@ -98,3 +98,70 @@ func TestProjectConfigDoesNotReadOrWritePi(t *testing.T) {
 		t.Fatalf("Orb MCP config = %v, %v", entries, problems)
 	}
 }
+
+func TestSetServerEnabledAndHelpers(t *testing.T) {
+	agentDir := t.TempDir()
+	path := GlobalPath(agentDir)
+	if found, err := SetServerEnabled(path, "missing", false); err != nil || found {
+		t.Fatalf("missing file: found=%v err=%v", found, err)
+	}
+	if _, err := AddServer(path, "sentry", ServerConfig{URL: "https://mcp.sentry.dev/mcp"}); err != nil {
+		t.Fatal(err)
+	}
+	// Disable sets "enabled": false.
+	if found, err := SetServerEnabled(path, "sentry", false); err != nil || !found {
+		t.Fatalf("disable: found=%v err=%v", found, err)
+	}
+	entries, problems := Load(agentDir, "", false)
+	if len(problems) != 0 || len(entries) != 1 || entries[0].Config.IsEnabled() {
+		t.Fatalf("after disable: entries=%+v problems=%v", entries, problems)
+	}
+	// Re-enable removes "enabled" to keep config clean.
+	if found, err := SetServerEnabled(path, "sentry", true); err != nil || !found {
+		t.Fatalf("enable: found=%v err=%v", found, err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), `"enabled"`) || strings.Contains(string(data), `"disabled"`) {
+		t.Fatalf("expected clean config after re-enable, got:\n%s", data)
+	}
+	entries, problems = Load(agentDir, "", false)
+	if len(problems) != 0 || len(entries) != 1 || !entries[0].Config.IsEnabled() {
+		t.Fatalf("after enable: entries=%+v problems=%v", entries, problems)
+	}
+
+	// IsShareableServer checks.
+	if !IsShareableServer(ServerConfig{URL: "https://mcp.sentry.dev/mcp"}) {
+		t.Fatal("public HTTPS server should be shareable")
+	}
+	if IsShareableServer(ServerConfig{Command: "npx", Args: []string{"-y", "server"}}) {
+		t.Fatal("stdio server should not be shareable")
+	}
+	if IsShareableServer(ServerConfig{URL: "https://127.0.0.1/mcp"}) {
+		t.Fatal("loopback server should not be shareable")
+	}
+	if IsShareableServer(ServerConfig{URL: "https://mcp.sentry.dev/mcp", Headers: map[string]string{"Authorization": "Bearer ${TOKEN}"}}) {
+		t.Fatal("env-var header server should not be shareable")
+	}
+
+	// HasStoredCredentials checks.
+	if HasStoredCredentials(agentDir, "sentry", "https://mcp.sentry.dev/mcp") {
+		t.Fatal("expected no stored credentials initially")
+	}
+	if err := newCredentialStore(agentDir).update("sentry", "https://mcp.sentry.dev/mcp", func(s *oauthState) {
+		s.Tokens = &oauthTokens{AccessToken: "tok_123"}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !HasStoredCredentials(agentDir, "sentry", "https://mcp.sentry.dev/mcp") {
+		t.Fatal("expected stored credentials after update")
+	}
+	if _, err := RemoveCredentials(agentDir, "sentry", "https://mcp.sentry.dev/mcp"); err != nil {
+		t.Fatal(err)
+	}
+	if HasStoredCredentials(agentDir, "sentry", "https://mcp.sentry.dev/mcp") {
+		t.Fatal("expected no stored credentials after remove")
+	}
+}

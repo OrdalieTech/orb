@@ -13,6 +13,7 @@ struct Preferences: View {
             Providers().page("Providers").tabItem { Label("Providers", systemImage: "key") }.tag("providers")
             Devices().page("Mitosis").tabItem { Label("Mitosis", systemImage: "point.3.connected.trianglepath.dotted") }.tag("pair")
             Plugins().page("Plugins").tabItem { Label("Plugins", systemImage: "puzzlepiece.extension") }.tag("plugins")
+            MCPView().page("MCP").tabItem { Label("MCP", systemImage: "server.rack") }.tag("mcp")
         }
         .font(.mono())
     }
@@ -482,5 +483,195 @@ private struct Plugins: View {
 
     private func load() async {
         do { list = try await orb.ask("plugins", ["machine": here], as: [Plugin].self) } catch { note = error.localizedDescription }
+    }
+}
+
+/// MCP servers configured on a machine: enable/disable, OAuth sign-in/out, remove, and add remote or local servers.
+struct MCPView: View {
+    @Environment(Orb.self) private var orb
+    @Environment(Nav.self) private var nav
+    @State private var servers: [MCPServer] = []
+    @State private var errors: [String] = []
+    @State private var loading = true
+    @State private var note = ""
+    @State private var adding = false
+    @State private var remoteMode = true
+    @State private var name = ""
+    @State private var url = ""
+    @State private var command = ""
+    @State private var token = ""
+
+    private var here: String { nav.machine.isEmpty ? orb.state.here : nav.machine }
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Machine", selection: Bindable(nav).machine) {
+                    ForEach(orb.home.machines.filter { $0.here || $0.launch }) { Text($0.name).tag($0.here ? "" : $0.id) }
+                }
+                if !note.isEmpty { Text(note).foregroundStyle(Ink.rupture) }
+                ForEach(errors, id: \.self) { e in
+                    Text(e).font(.mono(Size.small)).foregroundStyle(Ink.rupture)
+                }
+            }
+
+            Section("Servers") {
+                if !loading && servers.isEmpty {
+                    Text("No MCP servers configured.").foregroundStyle(Ink.meta)
+                }
+                ForEach(servers) { s in
+                    serverRow(s)
+                }
+            }
+
+            Section {
+                DisclosureGroup("Add MCP server", isExpanded: $adding) {
+                    Picker("Type", selection: $remoteMode) {
+                        Text("Remote URL").tag(true)
+                        Text("Local command").tag(false)
+                    }
+                    .pickerStyle(.segmented)
+                    TextField("Name (e.g. linear)", text: $name)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                    if remoteMode {
+                        TextField("https://mcp.example.com", text: $url)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                            .keyboardType(.URL)
+                        SecureField("Bearer token (optional)", text: $token)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                    } else {
+                        TextField("Command (e.g. npx -y @modelcontextprotocol/server-filesystem .)", text: $command)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                    }
+                    Button("Add") { addServer() }
+                        .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || (remoteMode ? url.trimmingCharacters(in: .whitespaces).isEmpty : command.trimmingCharacters(in: .whitespaces).isEmpty))
+                }
+            } footer: {
+                Text("Public https:// servers and OAuth sign-ins sync automatically across Mitosis.")
+                    .font(.mono(Size.small)).foregroundStyle(Ink.meta)
+            }
+        }
+        .formStyle(.grouped)
+        .overlay { if loading && servers.isEmpty && note.isEmpty { ProgressView() } }
+        .task(id: here) { await load() }
+        .onChange(of: orb.state.login?.state) {
+            if orb.state.login?.state == "done", orb.state.login?.provider.hasPrefix("mcp:") == true {
+                Task { await load() }
+            }
+        }
+        .sheet(isPresented: .constant(orb.state.login?.provider.hasPrefix("mcp:") == true)) {
+            if let l = orb.state.login { SignIn(l: l, remote: l.machine != orb.state.here) }
+        }
+    }
+
+    private func serverRow(_ s: MCPServer) -> some View {
+        let needsAuth = s.enabled && s.oauth && !s.signed_in
+        let target = !s.target.isEmpty ? s.target : (!s.url.isEmpty ? s.url : s.command)
+        let status: String = {
+            if !s.enabled { return "disabled" }
+            if s.oauth && s.signed_in { return s.synced ? "signed in · synced" : "signed in" }
+            if s.oauth { return "needs sign-in" }
+            if s.transport == "stdio" { return "local · stdio" }
+            return s.synced ? "ready · synced" : "ready"
+        }()
+
+        return VStack(alignment: .leading, spacing: 8) {
+            Toggle(isOn: Binding { s.enabled } set: { on in
+                run("mcp.toggle", ["machine": here, "name": s.name, "on": on])
+            }) {
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(!s.enabled ? Ink.rule : (needsAuth ? Ink.rupture : Ink.fg))
+                        .frame(width: 8, height: 8)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(s.name).fontWeight(s.enabled ? .semibold : .regular)
+                        if !target.isEmpty {
+                            Text(target).font(.mono(Size.small)).foregroundStyle(Ink.meta).lineLimit(1)
+                        }
+                        Text(status).font(.mono(Size.small)).foregroundStyle(needsAuth ? Ink.rupture : Ink.meta)
+                    }
+                }
+            }
+            HStack(spacing: 12) {
+                if s.oauth && !s.signed_in {
+                    Button("Sign In") {
+                        note = ""
+                        orb.send("login", ["machine": here, "provider": "mcp:" + s.name, "auth": "oauth"])
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                } else if s.oauth && s.signed_in {
+                    Button("Sign Out") {
+                        run("mcp.logout", ["machine": here, "name": s.name])
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+                Button("Remove", role: .destructive) {
+                    run("mcp.remove", ["machine": here, "name": s.name])
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+            .padding(.leading, 16)
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func addServer() {
+        let trimmedName = name.trimmingCharacters(in: .whitespaces)
+        let trimmedUrl = url.trimmingCharacters(in: .whitespaces)
+        let parts = command.trimmingCharacters(in: .whitespaces).split(whereSeparator: \.isWhitespace).map(String.init)
+        let args: [String: Any] = [
+            "machine": here,
+            "name": trimmedName,
+            "url": remoteMode ? trimmedUrl : "",
+            "command": remoteMode ? "" : (parts.first ?? ""),
+            "args": remoteMode ? [] : Array(parts.dropFirst()),
+            "token": remoteMode ? token.trimmingCharacters(in: .whitespaces) : "",
+        ]
+        Task {
+            do {
+                _ = try await orb.ask("mcp.add", args)
+                note = ""
+                name = ""
+                url = ""
+                command = ""
+                token = ""
+                adding = false
+                await load()
+            } catch {
+                note = error.localizedDescription
+            }
+        }
+    }
+
+    private func run(_ intent: String, _ args: [String: Any]) {
+        Task {
+            do {
+                _ = try await orb.ask(intent, args)
+                note = ""
+            } catch {
+                note = error.localizedDescription
+            }
+            await load()
+        }
+    }
+
+    private func load() async {
+        loading = true
+        do {
+            let reply = try await orb.ask("mcp", ["machine": here], as: MCPListReply.self)
+            servers = reply.servers
+            errors = reply.errors
+            note = ""
+        } catch {
+            note = error.localizedDescription
+        }
+        loading = false
     }
 }

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/OrdalieTech/orb/agent/config"
 	"github.com/OrdalieTech/orb/engine/harness"
 	"github.com/OrdalieTech/orb/internal/lazyregexp"
 	"github.com/OrdalieTech/orb/mitosis"
@@ -27,6 +29,7 @@ import (
 	"github.com/OrdalieTech/orb/mitosis/relay"
 	"github.com/OrdalieTech/orb/platforms/native/selfupdate"
 	"github.com/OrdalieTech/orb/platforms/native/sqlite"
+	"github.com/OrdalieTech/orb/plugins/mcp"
 	"github.com/creack/pty"
 )
 
@@ -274,6 +277,8 @@ func (s *Service) host(ctx context.Context, p mitosis.Principal, method string, 
 		return s.login(ctx, method, params)
 	case "host.accounts", "host.accounts.use", "host.models", "host.models.use", "host.plugins", "host.plugins.set", "host.logout":
 		return s.cli(ctx, method, params)
+	case "host.mcp.list", "host.mcp.add", "host.mcp.remove", "host.mcp.toggle", "host.mcp.logout":
+		return s.mcpHost(ctx, method, params)
 	case "host.terminal.open", "host.terminal.read", "host.terminal.write", "host.terminal.resize", "host.terminal.close":
 		return s.terminal(ctx, method, params)
 	case "host.spread.info":
@@ -433,6 +438,12 @@ func (s *Service) login(ctx context.Context, method string, params json.RawMessa
 		if err := protocol.Decode(params, &q); err != nil {
 			return nil, err
 		}
+		if serverName, ok := strings.CutPrefix(q.Provider, "mcp:"); ok {
+			if serverName == "" || strings.HasPrefix(serverName, "-") || !mcpServerName().MatchString(serverName) {
+				return nil, mitosis.Fail("invalid_params")
+			}
+			return s.startLogin(exe, q.Provider, q.Method)
+		}
 		if !providerName().MatchString(q.Provider) || q.Method != "oauth" && q.Method != "api_key" {
 			return nil, mitosis.Fail("invalid_params")
 		}
@@ -500,7 +511,12 @@ func (s *Service) startLogin(exe, provider, method string) (json.RawMessage, err
 	l := &hostLogin{cancel: cancel, wake: make(chan struct{})}
 	s.logins[id] = l
 	s.mu.Unlock()
-	command := exec.CommandContext(ctx, exe, "login", "--json", provider, method)
+	var command *exec.Cmd
+	if serverName, ok := strings.CutPrefix(provider, "mcp:"); ok {
+		command = exec.CommandContext(ctx, exe, "mcp", "login", "--json", serverName)
+	} else {
+		command = exec.CommandContext(ctx, exe, "login", "--json", provider, method)
+	}
 	stdin, err := command.StdinPipe()
 	var stdout io.ReadCloser
 	if err == nil {
@@ -980,3 +996,217 @@ var machineName = sync.OnceValue(func() string {
 	host, _ := os.Hostname()
 	return strings.Split(host, ".")[0]
 })
+
+var mcpServerName = lazyregexp.New(`^[A-Za-z0-9_-]+$`)
+
+func (s *Service) agentDir() string {
+	if s.state != nil && s.state.AgentDir != "" {
+		return s.state.AgentDir
+	}
+	dir, _ := config.GetAgentDir()
+	return dir
+}
+
+type mcpServerInfo struct {
+	Name        string   `json:"name"`
+	Transport   string   `json:"transport"`
+	Target      string   `json:"target"`
+	URL         string   `json:"url,omitempty"`
+	Command     string   `json:"command,omitempty"`
+	Args        []string `json:"args,omitempty"`
+	Enabled     bool     `json:"enabled"`
+	OAuth       bool     `json:"oauth"`
+	SignedIn    bool     `json:"signed_in"`
+	Synced      bool     `json:"synced"`
+	Description string   `json:"description,omitempty"`
+	Exposure    string   `json:"exposure"`
+	Headers     []string `json:"headers,omitempty"`
+}
+
+func mcpServerSummary(agentDir string, entry mcp.Entry) mcpServerInfo {
+	transport := "stdio"
+	target := strings.TrimSpace(entry.Config.Command + " " + strings.Join(entry.Config.Args, " "))
+	if entry.Config.IsHTTP() {
+		transport = "http"
+		target = entry.Config.URL
+	}
+	var headerKeys []string
+	if len(entry.Config.Headers) > 0 {
+		headerKeys = slices.Sorted(maps.Keys(entry.Config.Headers))
+	}
+	usesOAuth := entry.Config.UsesOAuth()
+	return mcpServerInfo{
+		Name:        entry.Name,
+		Transport:   transport,
+		Target:      target,
+		URL:         entry.Config.URL,
+		Command:     entry.Config.Command,
+		Args:        entry.Config.Args,
+		Enabled:     entry.Config.IsEnabled(),
+		OAuth:       usesOAuth,
+		SignedIn:    usesOAuth && mcp.HasStoredCredentials(agentDir, entry.Name, entry.Config.URL),
+		Synced:      mcp.IsShareableServer(entry.Config),
+		Description: entry.Config.Description,
+		Exposure:    string(entry.Config.ExposureOf()),
+		Headers:     headerKeys,
+	}
+}
+
+func (s *Service) mcpHost(_ context.Context, method string, params json.RawMessage) (json.RawMessage, error) {
+	agentDir := s.agentDir()
+	if agentDir == "" {
+		return nil, mitosis.Fail("unavailable")
+	}
+	globalPath := mcp.GlobalPath(agentDir)
+	switch method {
+	case "host.mcp.list":
+		var q struct{}
+		if err := protocol.Decode(params, &q); err != nil {
+			return nil, err
+		}
+		entries, problems := mcp.Load(agentDir, "", false)
+		servers := make([]mcpServerInfo, 0, len(entries))
+		for _, entry := range entries {
+			servers = append(servers, mcpServerSummary(agentDir, entry))
+		}
+		if problems == nil {
+			problems = []string{}
+		}
+		return mitosis.JSON(map[string]any{
+			"servers": servers,
+			"errors":  problems,
+		}), nil
+	case "host.mcp.add":
+		var q struct {
+			Name        string            `json:"name"`
+			URL         string            `json:"url,omitempty"`
+			Command     string            `json:"command,omitempty"`
+			Args        []string          `json:"args,omitempty"`
+			Headers     map[string]string `json:"headers,omitempty"`
+			Token       string            `json:"token,omitempty"`
+			Description string            `json:"description,omitempty"`
+			Exposure    string            `json:"exposure,omitempty"`
+		}
+		if err := protocol.Decode(params, &q); err != nil {
+			return nil, err
+		}
+		q.Name = strings.TrimSpace(q.Name)
+		q.URL = strings.TrimSpace(q.URL)
+		q.Command = strings.TrimSpace(q.Command)
+		if q.Name == "" || !mcpServerName().MatchString(q.Name) || (q.URL == "") == (q.Command == "") {
+			return nil, mitosis.Fail("invalid_params")
+		}
+		cfg := mcp.ServerConfig{
+			URL:         q.URL,
+			Command:     q.Command,
+			Args:        q.Args,
+			Description: q.Description,
+			Exposure:    mcp.Exposure(q.Exposure),
+		}
+		if len(q.Headers) > 0 {
+			cfg.Headers = maps.Clone(q.Headers)
+		}
+		if q.Token != "" {
+			if cfg.URL == "" {
+				return nil, mitosis.Fail("invalid_params")
+			}
+			if cfg.Headers == nil {
+				cfg.Headers = map[string]string{}
+			}
+			if strings.HasPrefix(q.Token, "Bearer ") || strings.HasPrefix(q.Token, "Basic ") {
+				cfg.Headers["Authorization"] = q.Token
+			} else {
+				cfg.Headers["Authorization"] = "Bearer " + q.Token
+			}
+		}
+		if err := mcp.Validate(q.Name, &cfg); err != nil {
+			return nil, mitosis.Fail("invalid_params")
+		}
+		if _, err := mcp.AddServer(globalPath, q.Name, cfg); err != nil {
+			return nil, err
+		}
+		s.endLaunched(false)
+		s.notify()
+		return mitosis.JSON(mcpServerSummary(agentDir, mcp.Entry{
+			Name:   q.Name,
+			Config: cfg,
+			Source: globalPath,
+			Scope:  "global",
+		})), nil
+	case "host.mcp.remove":
+		var q struct {
+			Name string `json:"name"`
+		}
+		if err := protocol.Decode(params, &q); err != nil {
+			return nil, err
+		}
+		q.Name = strings.TrimSpace(q.Name)
+		if q.Name == "" || !mcpServerName().MatchString(q.Name) {
+			return nil, mitosis.Fail("invalid_params")
+		}
+		var existingURL string
+		entries, _ := mcp.Load(agentDir, "", false)
+		for _, entry := range entries {
+			if entry.Name == q.Name {
+				existingURL = entry.Config.URL
+				break
+			}
+		}
+		removed, err := mcp.RemoveServer(globalPath, q.Name)
+		if err != nil {
+			return nil, err
+		}
+		if existingURL != "" {
+			_, _ = mcp.RemoveCredentials(agentDir, q.Name, existingURL)
+		}
+		s.endLaunched(false)
+		s.notify()
+		return mitosis.JSON(map[string]any{"name": q.Name, "removed": removed}), nil
+	case "host.mcp.toggle":
+		var q struct {
+			Name    string `json:"name"`
+			Enabled bool   `json:"enabled"`
+		}
+		if err := protocol.Decode(params, &q); err != nil {
+			return nil, err
+		}
+		q.Name = strings.TrimSpace(q.Name)
+		if q.Name == "" || !mcpServerName().MatchString(q.Name) {
+			return nil, mitosis.Fail("invalid_params")
+		}
+		found, err := mcp.SetServerEnabled(globalPath, q.Name, q.Enabled)
+		if err != nil {
+			return nil, err
+		}
+		if !found {
+			return nil, mitosis.Fail("not_found")
+		}
+		s.endLaunched(false)
+		s.notify()
+		return mitosis.JSON(map[string]any{"name": q.Name, "enabled": q.Enabled}), nil
+	case "host.mcp.logout":
+		var q struct {
+			Name string `json:"name"`
+		}
+		if err := protocol.Decode(params, &q); err != nil {
+			return nil, err
+		}
+		q.Name = strings.TrimSpace(q.Name)
+		if q.Name == "" || !mcpServerName().MatchString(q.Name) {
+			return nil, mitosis.Fail("invalid_params")
+		}
+		entries, _ := mcp.Load(agentDir, "", false)
+		idx := slices.IndexFunc(entries, func(e mcp.Entry) bool { return e.Name == q.Name })
+		if idx < 0 {
+			return nil, mitosis.Fail("not_found")
+		}
+		removed, err := mcp.RemoveCredentials(agentDir, q.Name, entries[idx].Config.URL)
+		if err != nil {
+			return nil, err
+		}
+		s.endLaunched(false)
+		s.notify()
+		return mitosis.JSON(map[string]any{"name": q.Name, "removed": removed}), nil
+	}
+	return nil, mitosis.Fail("method_not_found")
+}
