@@ -692,10 +692,7 @@ async function validationCases(Type: any, StringEnum: any): Promise<ValidationCa
 	const grepSchema = await goSchema("agent/tools/grep.go", "grepSchema = ");
 	const findSchema = await goSchema("agent/tools/find.go", "findSchema = ");
 	const lsSchema = await goSchema("agent/tools/ls.go", "lsSchema = ");
-	const rememberSchema = await goSchema("plugins/memory/agent/memory.go", "rememberSchema = ");
-	const recallSchema = await goSchema("plugins/memory/agent/memory.go", "recallSchema   = ");
-	const replaceSchema = await goSchema("plugins/memory/agent/memory.go", "replaceSchema  = ");
-	const forgetSchema = await goSchema("plugins/memory/agent/memory.go", "forgetSchema   = ");
+	const memorySchema = await goSchema("plugins/memory/agent/memory.go", "memoryToolSchema = ");
 	const todoSchema = await goSchema("plugins/tasks/tasks.go", "todoSchema = ");
 	const webSearchSchema = await goSchema("plugins/websearch/websearch.go", "webSearchSchema = ");
 	const fetchSchema = await goSchema("plugins/websearch/websearch.go", "fetchSchema     = ");
@@ -766,16 +763,15 @@ async function validationCases(Type: any, StringEnum: any): Promise<ValidationCa
 		{ name: "find-limit-string", tool: "find", schema: findSchema, arguments: j({ pattern: "*.go", limit: "50" }) },
 		{ name: "ls-empty", tool: "ls", schema: lsSchema, arguments: j({}) },
 		{ name: "ls-null-path", tool: "ls", schema: lsSchema, arguments: j({ path: null, limit: "5" }) },
-		{ name: "remember-tag-string", tool: "remember", schema: rememberSchema, arguments: j({ content: "x", tags: "pref" }) },
-		{ name: "remember-bad-target", tool: "remember", schema: rememberSchema, arguments: j({ content: "x", target: "USER" }) },
-		{ name: "remember-missing-content", tool: "remember", schema: rememberSchema, arguments: j({ target: "user" }) },
-		{ name: "recall-limit-string", tool: "recall", schema: recallSchema, arguments: j({ query: "q", limit: "5" }) },
-		{ name: "recall-limit-zero", tool: "recall", schema: recallSchema, arguments: j({ limit: 0 }) },
-		{ name: "recall-limit-too-large", tool: "recall", schema: recallSchema, arguments: j({ limit: 150 }) },
-		{ name: "recall-limit-fraction", tool: "recall", schema: recallSchema, arguments: j({ limit: 2.7 }) },
-		{ name: "recall-limit-word", tool: "recall", schema: recallSchema, arguments: j({ limit: "all" }) },
-		{ name: "replace-missing", tool: "replace", schema: replaceSchema, arguments: j({ target: "memory", content: "x" }) },
-		{ name: "forget-tag-string", tool: "forget", schema: forgetSchema, arguments: j({ query: "q", tags: "x" }) },
+		{ name: "memory-valid-search", tool: "memory", schema: memorySchema, arguments: j({ action: "search", query: "auth" }) },
+		{ name: "memory-bad-action", tool: "memory", schema: memorySchema, arguments: j({ action: "date", id: 0 }) },
+		{ name: "memory-missing-action", tool: "memory", schema: memorySchema, arguments: j({ query: "q" }) },
+		{ name: "memory-limit-string", tool: "memory", schema: memorySchema, arguments: j({ action: "search", query: "q", limit: "5" }) },
+		{ name: "memory-limit-zero", tool: "memory", schema: memorySchema, arguments: j({ action: "search", limit: 0 }) },
+		{ name: "memory-limit-too-large", tool: "memory", schema: memorySchema, arguments: j({ action: "search", limit: 150 }) },
+		{ name: "memory-limit-fraction", tool: "memory", schema: memorySchema, arguments: j({ action: "search", limit: 2.7 }) },
+		{ name: "memory-zoom-id-string", tool: "memory", schema: memorySchema, arguments: j({ action: "zoom", id: "2", n: "4" }) },
+		{ name: "memory-profile-bad-op", tool: "memory", schema: memorySchema, arguments: j({ action: "profile", op: "DELETE", content: "x" }) },
 		{ name: "todo-valid", tool: "todo", schema: todoSchema, arguments: j({ items: [{ text: "a", status: "pending" }] }) },
 		{ name: "todo-single-item", tool: "todo", schema: todoSchema, arguments: j({ items: { text: "a", status: "done" } }) },
 		{ name: "todo-bad-status", tool: "todo", schema: todoSchema, arguments: j({ items: [{ text: "a", status: "in-progress" }] }) },

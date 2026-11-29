@@ -5,6 +5,10 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-11-29
+
+Synced the upstream pi kernel to `v1.7.0`, added session archiving and controlled Mitosis visibility with zero new LLM tools, replaced `memory` in place with a minimal OptChat summary tree (one unified 3-action tool), shipped the collapsible Live Activity bar and subtle running-agent indicators across Android, Desktop, Web, and iOS, and added multi-channel Mitosis Spread, bottom-anchored Home, Desktop pinch-to-overview, floating Settings modal, and ranked fuzzy model search.
+
 - Collapsible & expandable Live Activity bar across Android, Desktop, Web, and Apple iOS (`LiveActivityBar` / `liveActivityBar` / `LiveActivityBar.svelte`): hidden (`0px`) when idle so the app interface stays unchanged; collapses by default to one quiet hairline summary line (`3 running · 1 input · bash: …`) and expands cleanly in place with a `1px` left rail showing pending inputs, running agents, live tool/command processes with their inputs (and expandable live detail/steps, including live subagents), and unopened remote running agents with one-click jump/open.
 - Subtle running-agent indicators across Android, Desktop, Web, and Apple iOS: added a razor-thin `1.5px` animated activity hairline (`ActivityRail` / `activityRail` / `.activity-rail`, respecting Reduce Motion) above the prompt/strip dock, on busy tabs (active and background), and on actively working MAGI peer cards; fixed Android and iOS conversations showing a blank tail or static `"ready"` while an agent is busy before text streams (`WorkingCue`); distinguished `"N working"` (pulsing) from idle `"N open"` (steady) on MAGI peer cards across all clients; highlighted live `"working"` Home rows and summary bars with subtle breathing LEDs; surfaced live step activity (`bash · running`, `analyzing diff…`) in the conversation strip; and fixed Web `VirtualTranscript` misclassifying active progress statuses as red alarms.
 

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -309,15 +310,14 @@ func TestMemoryE2EMultiPeerMitosisSyncTorture(t *testing.T) {
 //   - orb --mode rpc with plugins.memory: true
 //   - orb session archive does NOT delete or break orb memory entries/zoom
 func TestMemoryE2ERealOrbBinary(t *testing.T) {
-	tmpRoot, err := os.MkdirTemp("/tmp", "orb-mem-stress-2-*")
-	if err != nil {
-		t.Fatalf("MkdirTemp: %v", err)
-	}
-	defer func() { _ = os.RemoveAll(tmpRoot) }()
+	tmpRoot := t.TempDir()
 
 	binPath := filepath.Join(tmpRoot, "orb")
+	if runtime.GOOS == "windows" {
+		binPath += ".exe"
+	}
 	buildCmd := exec.Command("go", "build", "-o", binPath, ".")
-	buildCmd.Env = append(os.Environ(), "CGO_ENABLED=1")
+	buildCmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := buildCmd.CombinedOutput(); err != nil {
 		t.Fatalf("go build orb: %v\n%s", err, string(out))
 	}

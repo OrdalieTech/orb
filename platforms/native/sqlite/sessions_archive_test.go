@@ -38,11 +38,18 @@ func createTestSession(t *testing.T, r *Sessions, id, cwd, name, userMsg string)
 
 func TestSchemaV5MigrationDefaults(t *testing.T) {
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "state", "v5.db")
+	root := t.TempDir()
+	path := filepath.Join(root, "state", "v5.db")
 	db, err := Open(ctx, path)
 	if err != nil {
 		t.Fatal(err)
 	}
+	closed := false
+	defer func() {
+		if !closed {
+			_ = db.Close()
+		}
+	}()
 	var version int
 	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		t.Fatal(err)
@@ -52,7 +59,7 @@ func TestSchemaV5MigrationDefaults(t *testing.T) {
 	}
 
 	r := db.Sessions("default")
-	createTestSession(t, r, "sess-1", "/tmp/work", "first", "hello world")
+	createTestSession(t, r, "sess-1", filepath.Join(root, "work"), "first", "hello world")
 
 	var archived, localOnly int
 	if err := db.QueryRowContext(ctx, "SELECT archived, local_only FROM sessions WHERE id='sess-1'").Scan(&archived, &localOnly); err != nil {
@@ -67,6 +74,7 @@ func TestSchemaV5MigrationDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = db.Close()
+	closed = true
 
 	db, err = Open(ctx, path)
 	if err != nil {
@@ -89,16 +97,17 @@ func TestSchemaV5MigrationDefaults(t *testing.T) {
 
 func TestArchiveSessionAndListAndLatest(t *testing.T) {
 	ctx := context.Background()
-	db, err := Open(ctx, filepath.Join(t.TempDir(), "state", "archive.db"))
+	root := t.TempDir()
+	db, err := Open(ctx, filepath.Join(root, "state", "archive.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
 
 	r := db.Sessions("default")
-	createTestSession(t, r, "s1", "/tmp/a", "alpha", "first message")
+	createTestSession(t, r, "s1", filepath.Join(root, "a"), "alpha", "first message")
 	time.Sleep(5 * time.Millisecond)
-	createTestSession(t, r, "s2", "/tmp/b", "beta", "second message")
+	createTestSession(t, r, "s2", filepath.Join(root, "b"), "beta", "second message")
 
 	// Missing ID returns sql.ErrNoRows.
 	if err := r.ArchiveSession(ctx, "does-not-exist", true); !errors.Is(err, sql.ErrNoRows) {
@@ -143,17 +152,19 @@ func TestArchiveSessionAndListAndLatest(t *testing.T) {
 
 func TestCatalogArchiveAndLocalOnlyFiltering(t *testing.T) {
 	ctx := context.Background()
-	db, err := Open(ctx, filepath.Join(t.TempDir(), "state", "catalog.db"))
+	root := t.TempDir()
+	db, err := Open(ctx, filepath.Join(root, "state", "catalog.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
 
 	r := db.Sessions("default")
-	createTestSession(t, r, "s1", "/tmp/p", "active-public", "msg1")
-	createTestSession(t, r, "s2", "/tmp/p", "active-local", "msg2")
-	createTestSession(t, r, "s3", "/tmp/p", "archived-public", "msg3")
-	createTestSession(t, r, "s4", "/tmp/p", "archived-local", "msg4")
+	pDir := filepath.Join(root, "p")
+	createTestSession(t, r, "s1", pDir, "active-public", "msg1")
+	createTestSession(t, r, "s2", pDir, "active-local", "msg2")
+	createTestSession(t, r, "s3", pDir, "archived-public", "msg3")
+	createTestSession(t, r, "s4", pDir, "archived-local", "msg4")
 
 	if err := r.SetSessionLocalOnly(ctx, "missing", true); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("expected sql.ErrNoRows, got %v", err)
@@ -238,16 +249,20 @@ func TestCatalogArchiveAndLocalOnlyFiltering(t *testing.T) {
 
 func TestMatchSessionsAndArchiveMatching(t *testing.T) {
 	ctx := context.Background()
-	db, err := Open(ctx, filepath.Join(t.TempDir(), "state", "match.db"))
+	root := t.TempDir()
+	db, err := Open(ctx, filepath.Join(root, "state", "match.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
 
 	r := db.Sessions("default")
-	createTestSession(t, r, "abc-111", "/tmp/scratch", "Deploy Script", "fix prod")
-	createTestSession(t, r, "abc-222", "/tmp/scratch/sub", "Cleanup", "remove temp files")
-	createTestSession(t, r, "xyz-999", "/tmp/scratch2", "Other", "unrelated work")
+	scratch := filepath.Join(root, "scratch")
+	scratchSub := filepath.Join(scratch, "sub")
+	scratch2 := filepath.Join(root, "scratch2")
+	createTestSession(t, r, "abc-111", scratch, "Deploy Script", "fix prod")
+	createTestSession(t, r, "abc-222", scratchSub, "Cleanup", "remove temp files")
+	createTestSession(t, r, "xyz-999", scratch2, "Other", "unrelated work")
 
 	// Set explicit modified timestamps for deterministic Before testing.
 	tOld := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -270,10 +285,10 @@ func TestMatchSessionsAndArchiveMatching(t *testing.T) {
 		t.Fatal("expected error for ambiguous prefix 'abc'")
 	}
 
-	// CWD matches exact and subdir, NOT /tmp/scratch2.
-	got, err = r.MatchSessions(ctx, SessionFilter{CWD: "/tmp/scratch"})
+	// CWD matches exact and subdir, NOT scratch2.
+	got, err = r.MatchSessions(ctx, SessionFilter{CWD: scratch})
 	if err != nil || len(got) != 2 {
-		t.Fatalf("expected 2 matches for /tmp/scratch, got %+v err=%v", got, err)
+		t.Fatalf("expected 2 matches for %s, got %+v err=%v", scratch, got, err)
 	}
 
 	// Case-insensitive substring match against name/preview/cwd/id.
@@ -293,7 +308,7 @@ func TestMatchSessionsAndArchiveMatching(t *testing.T) {
 	}
 
 	// ArchiveMatching archives matched sessions and returns them with Archived=true.
-	archived, err := r.ArchiveMatching(ctx, SessionFilter{CWD: "/tmp/scratch"}, true)
+	archived, err := r.ArchiveMatching(ctx, SessionFilter{CWD: scratch}, true)
 	if err != nil || len(archived) != 2 {
 		t.Fatalf("expected 2 archived sessions, got %+v err=%v", archived, err)
 	}
@@ -305,14 +320,14 @@ func TestMatchSessionsAndArchiveMatching(t *testing.T) {
 
 	// Idempotency: re-running with Archived=false filter matches 0.
 	activeOnly := false
-	archivedAgain, err := r.ArchiveMatching(ctx, SessionFilter{CWD: "/tmp/scratch", Archived: &activeOnly}, true)
+	archivedAgain, err := r.ArchiveMatching(ctx, SessionFilter{CWD: scratch, Archived: &activeOnly}, true)
 	if err != nil || len(archivedAgain) != 0 {
-		t.Fatalf("expected 0 active sessions left in /tmp/scratch, got %+v err=%v", archivedAgain, err)
+		t.Fatalf("expected 0 active sessions left in %s, got %+v err=%v", scratch, archivedAgain, err)
 	}
 
 	// Unarchive via ArchiveMatching with Limit=1.
 	archivedOnly := true
-	unarchived, err := r.ArchiveMatching(ctx, SessionFilter{CWD: "/tmp/scratch", Archived: &archivedOnly, Limit: 1}, false)
+	unarchived, err := r.ArchiveMatching(ctx, SessionFilter{CWD: scratch, Archived: &archivedOnly, Limit: 1}, false)
 	if err != nil || len(unarchived) != 1 || unarchived[0].Archived {
 		t.Fatalf("expected 1 unarchived session, got %+v err=%v", unarchived, err)
 	}
