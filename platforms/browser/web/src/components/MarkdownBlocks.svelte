@@ -1,6 +1,7 @@
 <script>
   import MarkdownBlocks from "./MarkdownBlocks.svelte";
   import { tableToMarkdown } from "../lib/markdownCopy.js";
+  import { isSafeHref } from "../lib/utils.js";
 
   let { blocks = [] } = $props();
   let copiedKey = $state("");
@@ -105,7 +106,7 @@
 {/each}
 
 {#snippet spanNode(s)}
-  {#if s.h}
+  {#if s.h && isSafeHref(s.h)}
     <a class="md-link" href={s.h} target="_blank" rel="noreferrer">{@render styledText(s)}</a>
   {:else}
     {@render styledText(s)}

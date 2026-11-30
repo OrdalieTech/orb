@@ -131,7 +131,7 @@ class ScreensStabilityTest {
         draw {
             val scope = rememberCoroutineScope()
             val nav = remember { Nav(rt, scope) }
-            val c = remember { Ctx(rt, nav, mutableStateListOf(), {}, app, null, {}, {}, {}) { _, _ -> } }
+            val c = remember { Ctx(rt, nav, mutableStateListOf(), {}, app, null, {}, {}, {}) {} }
             Column(Modifier.fillMaxSize()) { content(c) }
         }
     }
@@ -233,7 +233,7 @@ class ScreensStabilityTest {
             McpScreen(it, "me")
         }
         until("the servers never showed") { shown("linear") }
-        compose.onNodeWithText("···").performClick()
+        compose.onNodeWithContentDescription("more").performClick()
         until("the menu never opened") { shown("remove") }
         compose.runOnUiThread { activity!!.onBackPressedDispatcher.onBackPressed() }
         compose.waitForIdle()
@@ -248,7 +248,7 @@ class ScreensStabilityTest {
         reply("mcp.add", JSONObject(), delay = 2)
         screen(JSONObject().put("self", "me").put("up", true), home(machine("me", "Pixel", self = true))) { McpScreen(it, "me") }
         until("the list never came") { shown("No MCP servers configured on Pixel.") }
-        compose.onNodeWithText("+ add").performClick()
+        compose.onNodeWithText("add").performClick()
         compose.waitForIdle()
         val fields = compose.onAllNodes(hasSetTextAction())
         fields[0].performTextInput("linear")
@@ -301,7 +301,7 @@ class ScreensStabilityTest {
         screen(JSONObject().put("self", "me").put("up", true).put("summary", "starting")) { Home(it) }
         assertTrue(shown("reading conversations…"))
         assertTrue(shown("this phone"))
-        assertTrue(shown("+ pair device"))
+        assertTrue(shown("pair device"))
         assertTrue(shown("What should we work on?"))
     }
 
@@ -310,7 +310,7 @@ class ScreensStabilityTest {
             home(machine("me", "Pixel", self = true), entries = JSONArray().put(entry("t:me|1", "", "me")))) { Home(it) }
         assertTrue(shown("No paired devices"))
         assertTrue(shown("New session"))
-        compose.onNodeWithText("+ pair device").performClick()
+        compose.onNodeWithText("pair device").performClick()
     }
 
     @Test fun homeWithManyMachinesListsEachAndNarrowsToOne() {
@@ -348,9 +348,9 @@ class ScreensStabilityTest {
         picture("chat-streaming")
         assertTrue(shown("bash: make test"))
         assertTrue(shown("steer or queue a message"))
-        assertTrue(shown("■"))
+        compose.onNodeWithContentDescription("stop").assertIsDisplayed()
         // Everything the strip says fits a phone, its terminal included.
-        assertTrue("the strip lost its terminal", shown(">_"))
+        compose.onNodeWithContentDescription("terminal").assertIsDisplayed()
         assertTrue(shown("42%"))
         compose.onNodeWithText("bash: make test").performClick()
         compose.waitForIdle()
@@ -360,7 +360,7 @@ class ScreensStabilityTest {
         compose.onAllNodes(hasSetTextAction())[0].performTextInput("also run lint")
         compose.waitForIdle()
         assertTrue(shown("queue"))
-        compose.onNodeWithText("↑").performClick()
+        compose.onNodeWithContentDescription("send").performClick()
         until("the steer never went") { sent("steer").isNotEmpty() }
         assertEquals("also run lint", sent("steer").single().optString("text"))
 

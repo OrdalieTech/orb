@@ -19,6 +19,8 @@ import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.*
 import tech.ordalie.orb.MainActivity
@@ -98,13 +100,19 @@ fun ColumnScope.McpScreen(c: Ctx, initialPeer: String = "") {
                 sub = sub,
                 back = c.nav::back,
                 right = {
-                    T(
-                        if (adding) "done" else "+ add",
+                    Row(
                         Modifier.press { adding = !adding }.padding(horizontal = 8.dp, vertical = 6.dp),
-                        size = 14.sp,
-                        weight = Medium,
-                        color = p.fg,
-                    )
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (!adding) PlusIcon(p.fg, size = 13.dp)
+                        T(
+                            if (adding) "done" else "add",
+                            size = 14.sp,
+                            weight = Medium,
+                            color = p.fg,
+                        )
+                    }
                 },
             )
 
@@ -306,15 +314,15 @@ fun ColumnScope.McpScreen(c: Ctx, initialPeer: String = "") {
                                 reload()
                             }
                         }
-                        T(
-                            "···",
+                        Box(
                             Modifier
                                 .press(enabled = !busy) { menuServer = s }
+                                .semantics { contentDescription = "more" }
                                 .padding(horizontal = 4.dp, vertical = 4.dp),
-                            size = 15.sp,
-                            color = p.meta,
-                            lines = 1,
-                        )
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            MoreIcon(p.meta, size = 18.dp)
+                        }
                     }
                     Rule(Modifier.padding(horizontal = 20.dp))
                 }

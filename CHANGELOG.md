@@ -5,6 +5,10 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+- Clickable links across all clients (`platforms/android/.../ui/{Markdown,Chat}.kt`, `platforms/browser/web`, `platforms/desktop/chat.go`, `platforms/apple/.../Conversation.swift`): Markdown links (paragraphs, headings, lists, quotes, tables) and bare `http(s)://` URLs in user messages now open cleanly on tap on Android (`LinkAnnotation.Url` + safe `ACTION_VIEW`) as well as on Web, Desktop, and iOS.
+- Faster progressive image loading and swipeable gallery viewer (`agent/tools/image.go`, `agent/mitosis/attachment.go`, Android, Web, Desktop, iOS): `ResizeImage` now stops encoding lower JPEG qualities once a candidate fits and uses fast pixel unpacking in `resizeLanczos3`; `Attachment` caches resized images with in-flight deduplication (16 MiB bound); every client displays cached `384px` thumbnails immediately while `2048px` upgrades (also fixing Web's `px: 0` → `64px` viewer bug and hardcoded `image/png` MIME type), prefetches adjacent images, and lets you navigate across all conversation images by swiping left/right (Android `HorizontalPager` + pinch/double-tap zoom, iOS paged `TabView`, Web touch swipe + arrow keys, Desktop arrow keys + prev/next) with an index counter.
+- Android Home keyboard layout and reworked vector icons (`platforms/android/.../ui/{Home,Prompt,Icons}.kt` and call sites, plus Desktop `prompt.go`): moved Home's machine cards and header chips into the scrollable `LazyColumn`, fixed IME/navigation-bar double padding, and bounded the prompt input height with internal scrolling so `PromptBox` and its Send/Model/Where button row stay visible when the soft keyboard is up; replaced thin, off-center Unicode text glyphs (`↑`, `■`, `×`, `‹`, `›`, `⌄`, `>_`, `···`, `@`) with crisp, optically centered vector icons on Android and Desktop.
+
 ## [0.30.2] - 2026-11-30
 
 Adds multi-account Anthropic Claude Pro/Max logins with plan limits and intra-provider round-robin, and enables the `wake` plugin by default across every built-in Orb host (native CLI/TUI, Mitosis daemon, Cloudflare Durable Object alarms, and browser tabs).

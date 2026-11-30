@@ -78,7 +78,7 @@ class OverviewTest {
             it.setContent {
                 val scope = rememberCoroutineScope()
                 val nav = remember { Nav(rt, scope) }
-                val c = remember { Ctx(rt, nav, mutableStateListOf(), {}, app, null, {}, {}, {}) { _, _ -> } }
+                val c = remember { Ctx(rt, nav, mutableStateListOf(), {}, app, null, {}, {}, {}) {} }
                 OrbTheme { Column { Overview(c) {} } }
             }
         }

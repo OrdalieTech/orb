@@ -85,6 +85,21 @@ type Attachment struct {
 	pictures                 map[string]picture // images the stream carried, by reference (see swapImages)
 	pictureOrder             []string
 	pictureBytes             int
+	resizedCache             map[string]json.RawMessage
+	resizedOrder             []string
+	resizedBytes             int
+	resizedFlights           map[string]*imageFlight
+}
+
+const (
+	maxResizedImageCacheBytes   = 16 << 20
+	maxResizedImageCacheEntries = 64
+)
+
+type imageFlight struct {
+	done chan struct{}
+	res  json.RawMessage
+	err  error
 }
 
 type picture struct{ data, mime string }
@@ -104,7 +119,7 @@ func Attach(lifetime context.Context, host Host, options Options) (*Attachment, 
 	if err != nil {
 		return nil, err
 	}
-	a := &Attachment{host: host, control: control, options: options, lifetime: lifetime, ledger: ledger, closedCh: make(chan struct{}), inflight: make(chan struct{}, 64), snapshots: map[string]frozen{}, pictures: map[string]picture{}}
+	a := &Attachment{host: host, control: control, options: options, lifetime: lifetime, ledger: ledger, closedCh: make(chan struct{}), inflight: make(chan struct{}, 64), snapshots: map[string]frozen{}, pictures: map[string]picture{}, resizedCache: map[string]json.RawMessage{}, resizedFlights: map[string]*imageFlight{}}
 	a.stopSessions = host.ObserveSessions(a.bind)
 	return a, nil
 }
@@ -339,19 +354,62 @@ func (a *Attachment) image(args json.RawMessage) (json.RawMessage, error) {
 	if err := protocol.Decode(args, &p); err != nil {
 		return nil, err
 	}
+	size := min(max(p.Size, 64), 4096)
+	key := p.Ref + ":" + strconv.Itoa(size)
+
 	a.mu.Lock()
+	if cached, ok := a.resizedCache[key]; ok {
+		a.mu.Unlock()
+		return cached, nil
+	}
+	if flight, ok := a.resizedFlights[key]; ok {
+		a.mu.Unlock()
+		<-flight.done
+		return flight.res, flight.err
+	}
 	pic, ok := a.pictures[p.Ref]
-	a.mu.Unlock()
-	raw, err := base64.StdEncoding.DecodeString(pic.data)
-	if !ok || err != nil {
+	if !ok {
+		a.mu.Unlock()
 		return nil, mitosis.Fail("not_found")
 	}
-	size := min(max(p.Size, 64), 4096)
-	fitted := tools.ResizeImage(raw, pic.mime, &tools.ImageResizeOptions{MaxWidth: size, MaxHeight: size, MaxBytes: protocol.MaxFrame / 2})
-	if fitted == nil {
-		return nil, mitosis.Fail("unavailable")
+	flight := &imageFlight{done: make(chan struct{})}
+	a.resizedFlights[key] = flight
+	a.mu.Unlock()
+
+	var res json.RawMessage
+	var err error
+	raw, decErr := base64.StdEncoding.DecodeString(pic.data)
+	if decErr != nil {
+		err = mitosis.Fail("not_found")
+	} else {
+		fitted := tools.ResizeImage(raw, pic.mime, &tools.ImageResizeOptions{MaxWidth: size, MaxHeight: size, MaxBytes: protocol.MaxFrame / 2})
+		if fitted == nil {
+			err = mitosis.Fail("unavailable")
+		} else {
+			res = mitosis.JSON(map[string]string{"data": fitted.Data, "mime_type": fitted.MimeType})
+		}
 	}
-	return mitosis.JSON(map[string]string{"data": fitted.Data, "mime_type": fitted.MimeType}), nil
+
+	a.mu.Lock()
+	delete(a.resizedFlights, key)
+	if err == nil && !a.closed {
+		if _, exists := a.resizedCache[key]; !exists {
+			a.resizedCache[key] = res
+			a.resizedOrder = append(a.resizedOrder, key)
+			a.resizedBytes += len(res)
+			for (a.resizedBytes > maxResizedImageCacheBytes || len(a.resizedOrder) > maxResizedImageCacheEntries) && len(a.resizedOrder) > 1 {
+				oldest := a.resizedOrder[0]
+				a.resizedBytes -= len(a.resizedCache[oldest])
+				delete(a.resizedCache, oldest)
+				a.resizedOrder = a.resizedOrder[1:]
+			}
+		}
+	}
+	a.mu.Unlock()
+
+	flight.res, flight.err = res, err
+	close(flight.done)
+	return res, err
 }
 
 func (a *Attachment) SetGeneration(generation string) error {
@@ -370,6 +428,9 @@ func (a *Attachment) Close() error {
 		return nil
 	}
 	a.closed = true
+	a.resizedCache = nil
+	a.resizedOrder = nil
+	a.resizedBytes = 0
 	close(a.closedCh)
 	stopSessions, stopEvents := a.stopSessions, a.stopEvents
 	a.mu.Unlock()

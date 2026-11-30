@@ -137,10 +137,10 @@ private fun Keys() {
         Key("tab") { Shell.session?.write("\t") }
         Key("ctrl", Shell.ctrl) { Shell.ctrl = !Shell.ctrl }
         Key("alt", Shell.alt) { Shell.alt = !Shell.alt }
-        Key("←") { Shell.view?.handleKeyCode(KeyEvent.KEYCODE_DPAD_LEFT, 0) }
-        Key("↓") { Shell.view?.handleKeyCode(KeyEvent.KEYCODE_DPAD_DOWN, 0) }
-        Key("↑") { Shell.view?.handleKeyCode(KeyEvent.KEYCODE_DPAD_UP, 0) }
-        Key("→") { Shell.view?.handleKeyCode(KeyEvent.KEYCODE_DPAD_RIGHT, 0) }
+        IconKey({ ArrowIcon(IconDir.Left, DarkPalette.fg, size = 15.dp) }) { Shell.view?.handleKeyCode(KeyEvent.KEYCODE_DPAD_LEFT, 0) }
+        IconKey({ ArrowIcon(IconDir.Down, DarkPalette.fg, size = 15.dp) }) { Shell.view?.handleKeyCode(KeyEvent.KEYCODE_DPAD_DOWN, 0) }
+        IconKey({ ArrowIcon(IconDir.Up, DarkPalette.fg, size = 15.dp) }) { Shell.view?.handleKeyCode(KeyEvent.KEYCODE_DPAD_UP, 0) }
+        IconKey({ ArrowIcon(IconDir.Right, DarkPalette.fg, size = 15.dp) }) { Shell.view?.handleKeyCode(KeyEvent.KEYCODE_DPAD_RIGHT, 0) }
         for (k in listOf("-", "/", "|", "~")) Key(k) { Shell.session?.write(k) }
         Key("paste") { Shell.session?.let(Shell::onPasteTextFromClipboard) }
     }
@@ -150,6 +150,12 @@ private fun Keys() {
 private fun Key(label: String, on: Boolean = false, press: () -> Unit) =
     Box(Modifier.background(if (on) DarkPalette.fg else DarkPalette.raised).press(onClick = press).padding(horizontal = 12.dp, vertical = 8.dp)) {
         T(label, size = 15.sp, color = if (on) DarkPalette.bg else DarkPalette.fg)
+    }
+
+@Composable
+private fun IconKey(icon: @Composable () -> Unit, press: () -> Unit) =
+    Box(Modifier.background(DarkPalette.raised).press(onClick = press).padding(horizontal = 12.dp, vertical = 9.dp), contentAlignment = Alignment.Center) {
+        icon()
     }
 
 private fun TerminalSession.write(text: String) = text.toByteArray().let { write(it, 0, it.size) }

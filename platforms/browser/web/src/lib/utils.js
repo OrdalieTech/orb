@@ -1,7 +1,33 @@
 // Pure formatting, tokenizing, ANSI stripping, and keyboard helper utilities.
 
 const ANSI_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]|\[[0-9;]+m/g;
-const TOKEN_RE = /(?:^|\s)(\/skill:[\w.-]+|@[^\s]+|#[\w-]+)/g;
+const TOKEN_RE = /(https?:\/\/[^\s<>"]+)|(?:^|\s)(\/skill:[\w.-]+|@[^\s]+|#[\w-]+)/g;
+
+export function isSafeHref(href) {
+  return typeof href === "string" && /^(https?:|mailto:)/i.test(href.trim());
+}
+
+function trimUrlTrailing(raw) {
+  let url = raw;
+  while (url.length > 0) {
+    const last = url[url.length - 1];
+    if (".,;:!?'\"]".includes(last)) {
+      url = url.slice(0, -1);
+    } else if (last === ")") {
+      let opens = 0;
+      let closes = 0;
+      for (let i = 0; i < url.length; i++) {
+        if (url[i] === "(") opens++;
+        else if (url[i] === ")") closes++;
+      }
+      if (closes > opens) url = url.slice(0, -1);
+      else break;
+    } else {
+      break;
+    }
+  }
+  return url;
+}
 
 export function stripAnsi(text) {
   return (text || "").replace(ANSI_RE, "");
@@ -195,22 +221,122 @@ export function newerVersion(a, b) {
   return false;
 }
 
-// Split user message text into plain and highlighted token segments (/skill:…, @file, #ref).
+// Split user message text into plain, link, and highlighted token segments (/skill:…, @file, #ref).
 export function tokenizeText(text) {
+  const src = text || "";
   const out = [];
   let at = 0;
   TOKEN_RE.lastIndex = 0;
   let m;
-  while ((m = TOKEN_RE.exec(text)) !== null) {
-    const tok = m[1];
-    const start = m.index + m[0].length - tok.length;
-    if (start > at) out.push({ kind: "text", text: text.slice(at, start) });
-    const kind = tok.startsWith("/skill:") ? "skill" : tok.startsWith("@") ? "file" : "ref";
-    out.push({ kind, text: tok });
-    at = start + tok.length;
+  while ((m = TOKEN_RE.exec(src)) !== null) {
+    if (m[1]) {
+      const start = m.index;
+      const url = trimUrlTrailing(m[1]);
+      const minLen = url.startsWith("https://") ? 8 : 7;
+      if (url.length <= minLen) continue;
+      if (start > at) out.push({ kind: "text", text: src.slice(at, start) });
+      out.push({ kind: "link", text: url, href: url });
+      at = start + url.length;
+    } else {
+      const tok = m[2];
+      const start = m.index + m[0].length - tok.length;
+      if (start > at) out.push({ kind: "text", text: src.slice(at, start) });
+      const kind = tok.startsWith("/skill:") ? "skill" : tok.startsWith("@") ? "file" : "ref";
+      out.push({ kind, text: tok });
+      at = start + tok.length;
+    }
   }
-  if (at < text.length) out.push({ kind: "text", text: text.slice(at) });
+  if (at < src.length) out.push({ kind: "text", text: src.slice(at) });
   return out;
+}
+
+// Bounded LRU image data-URL cache with in-flight request deduplication.
+export function createImageCache(maxEntries = 128) {
+  const cache = new Map();
+  const inFlight = new Map();
+
+  function getExact(ref, px) {
+    const key = `${ref}@${px}`;
+    if (!cache.has(key)) return "";
+    const val = cache.get(key);
+    cache.delete(key);
+    cache.set(key, val);
+    return val;
+  }
+
+  function get(ref, px = 384) {
+    const exact = getExact(ref, px);
+    if (exact) return exact;
+    if (px > 384) return getExact(ref, 384);
+    return "";
+  }
+
+  function set(ref, px, url) {
+    if (!url) return;
+    const key = `${ref}@${px}`;
+    if (cache.has(key)) cache.delete(key);
+    cache.set(key, url);
+    while (cache.size > maxEntries) {
+      const oldest = cache.keys().next().value;
+      cache.delete(oldest);
+    }
+  }
+
+  function load(ref, px, fetcher) {
+    const exact = getExact(ref, px);
+    if (exact) return Promise.resolve(exact);
+    const key = `${ref}@${px}`;
+    if (inFlight.has(key)) return inFlight.get(key);
+    const p = Promise.resolve()
+      .then(() => fetcher())
+      .then(r => {
+        if (!r?.data) return "";
+        const url = `data:${r.mime_type || "image/png"};base64,${r.data}`;
+        set(ref, px, url);
+        return url;
+      })
+      .finally(() => {
+        inFlight.delete(key);
+      });
+    inFlight.set(key, p);
+    return p;
+  }
+
+  return {
+    get,
+    getExact,
+    set,
+    load,
+    size: () => cache.size,
+  };
+}
+
+// Collect all image refs in a tab's transcript rows in order.
+export function collectTabImages(rows) {
+  const refs = [];
+  for (const r of rows || []) {
+    if (r?.images?.length) {
+      for (const ref of r.images) refs.push(ref);
+    }
+  }
+  return refs;
+}
+
+export function openGalleryState(tabId, rows, clickedRef) {
+  const refs = collectTabImages(rows);
+  let index = refs.indexOf(clickedRef);
+  if (index === -1 && clickedRef) {
+    refs.push(clickedRef);
+    index = refs.length - 1;
+  }
+  return { tabId, refs, index: Math.max(0, index) };
+}
+
+export function stepGallery(viewer, delta) {
+  if (!viewer?.refs?.length) return viewer;
+  const next = viewer.index + delta;
+  if (next < 0 || next >= viewer.refs.length) return viewer;
+  return { ...viewer, index: next };
 }
 
 // Tail preview lines of a conversation for Overview / Home live cards.

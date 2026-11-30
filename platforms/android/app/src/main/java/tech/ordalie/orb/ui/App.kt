@@ -8,8 +8,16 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.pager.*
@@ -113,7 +121,7 @@ fun App(rt: Runtime, cites: SnapshotStateList<String>, onCite: () -> Unit, share
     var menu by remember { mutableStateOf(false) }
     var deck by remember { mutableStateOf<Tab?>(null) } // the model sheet's conversation, or with no id a machine's default
     var renaming by remember { mutableStateOf<Rename?>(null) }
-    var viewing by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var viewing by remember { mutableStateOf<ImageGallery?>(null) }
     var overview by rememberSaveable { mutableStateOf(false) } // every conversation at once, in place of the deck
     val kept = rememberSaveableStateHolder() // the deck's pages and drafts, while the overview or another screen shows
     var zoom by rememberSaveable { mutableFloatStateOf(1f) } // ⌘= and ⌘-, as a browser's
@@ -147,7 +155,7 @@ fun App(rt: Runtime, cites: SnapshotStateList<String>, onCite: () -> Unit, share
         if (rt.view.state.up && deck == null && targetPeer.isNotEmpty()) rt.view.readDefault(targetPeer)
     }
     val fresh = rt.view.defaults[targetPeer] ?: rt.view.defaults[rt.view.state.self]
-    val ctx = Ctx(rt, nav, cites, onCite, LocalContext.current, fresh, { deck = it }, { renaming = it }, { picker = it }) { ref, tab -> viewing = ref to tab }
+    val ctx = Ctx(rt, nav, cites, onCite, LocalContext.current, fresh, { deck = it }, { renaming = it }, { picker = it }) { viewing = it }
     // A keyboard's shortcuts, the desktop's: Ctrl or Meta is ⌘ (⌃⌘ is both; Android keeps most Meta
     // letters for itself). In the terminal Ctrl and Esc are the shell's (^W, ^D, vim), so ⌘ is
     // Ctrl+Shift there, as in a Linux terminal.
@@ -275,7 +283,7 @@ fun App(rt: Runtime, cites: SnapshotStateList<String>, onCite: () -> Unit, share
         Overlay(true.takeIf { menu }) { MenuSheet(ctx, nav.open) { menu = false } }
         Overlay(deck?.let { if (it.id.isEmpty()) it else rt.view.tab(it.id) }) { t -> ModelSheet(t, ctx) { deck = null } }
         Overlay(renaming) { r -> RenameSheet(r) { renaming = null } }
-        Overlay(viewing) { (ref, tab) -> Viewer(ref, tab, ctx) { viewing = null } }
+        Overlay(viewing) { gallery -> Viewer(gallery, ctx) { viewing = null } }
     } }
 }
 
@@ -286,7 +294,7 @@ private fun GridMark(on: Boolean, onClick: () -> Unit) = Box(Modifier.press(onCl
     val fill by animateFloatAsState(if (on) 1f else 0f, tween(200), label = "grid")
     Canvas(Modifier.size(13.dp)) {
         val s = size.width * 0.42f
-        val line = 1.2.dp.toPx()
+        val line = 1.7.dp.toPx()
         listOf(Offset.Zero, Offset(size.width - s, 0f), Offset(0f, size.height - s), Offset(size.width - s, size.height - s)).forEach { o ->
             drawRect(ink, o + Offset(line / 2, line / 2), androidx.compose.ui.geometry.Size(s - line, s - line), style = Stroke(line))
             drawRect(ink.copy(alpha = fill), o, androidx.compose.ui.geometry.Size(s, s))
@@ -294,15 +302,146 @@ private fun GridMark(on: Boolean, onClick: () -> Unit) = Box(Modifier.press(onCl
     }
 }
 
-/** An image full screen, fetched at screen size: pinch to zoom, drag to look around, a tap closes it. */
+/** Full-screen swipeable image gallery: pinch or double-tap to zoom, swipe between images at 1x, tap to close. */
 @Composable
-private fun Viewer(ref: String, tab: String, c: Ctx, close: () -> Unit) {
+fun Viewer(gallery: ImageGallery, c: Ctx, close: () -> Unit) {
+    if (gallery.refs.isEmpty()) return
+    val initial = gallery.index.coerceIn(0, gallery.refs.lastIndex)
+    val pagerState = rememberPagerState(initialPage = initial) { gallery.refs.size }
     var zoom by remember { mutableFloatStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
-    Box(Modifier.fillMaxSize().background(Color.Black).pointerInput(Unit) {
-        detectTransformGestures { _, move, scale, _ -> zoom = (zoom * scale).coerceIn(1f, 8f); pan = if (zoom == 1f) Offset.Zero else pan + move }
-    }.press(onClick = close), contentAlignment = Alignment.Center) {
-        Picture(ref, 2048, { c.image(tab, ref, it) }, Modifier.fillMaxSize().graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y })
+    var viewport by remember { mutableStateOf(IntSize.Zero) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(pagerState.currentPage) {
+        zoom = 1f
+        pan = Offset.Zero
+        val page = pagerState.currentPage
+        listOf(page - 1, page + 1).forEach { adj ->
+            gallery.refs.getOrNull(adj)?.let { adjRef ->
+                prefetchPicture(adjRef, 2048, scope) { c.image(gallery.tab, adjRef, it) }
+            }
+        }
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .onSizeChanged { viewport = it },
+    ) {
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.fillMaxSize(),
+            userScrollEnabled = zoom <= 1.01f,
+        ) { page ->
+            val ref = gallery.refs[page]
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .pointerInput(page) {
+                        detectTapGestures(
+                            onTap = { if (zoom <= 1.01f) close() },
+                            onDoubleTap = {
+                                if (zoom > 1.01f) {
+                                    zoom = 1f
+                                    pan = Offset.Zero
+                                } else {
+                                    zoom = 2.5f
+                                }
+                            },
+                        )
+                    }
+                    .pointerInput(page) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            do {
+                                val event = awaitPointerEvent()
+                                val pressedCount = event.changes.count { it.pressed }
+                                if (pressedCount >= 2) {
+                                    val zoomChange = event.calculateZoom()
+                                    val panChange = event.calculatePan()
+                                    val nextZoom = (zoom * zoomChange).coerceIn(1f, 8f)
+                                    zoom = nextZoom
+                                    if (nextZoom <= 1.01f) {
+                                        pan = Offset.Zero
+                                    } else {
+                                        val maxX = viewport.width * (nextZoom - 1f) / 2f
+                                        val maxY = viewport.height * (nextZoom - 1f) / 2f
+                                        pan = Offset(
+                                            (pan.x + panChange.x).coerceIn(-maxX, maxX),
+                                            (pan.y + panChange.y).coerceIn(-maxY, maxY),
+                                        )
+                                    }
+                                    event.changes.forEach { it.consume() }
+                                } else if (zoom > 1.01f) {
+                                    val panChange = event.calculatePan()
+                                    if (panChange != Offset.Zero) {
+                                        val maxX = viewport.width * (zoom - 1f) / 2f
+                                        val maxY = viewport.height * (zoom - 1f) / 2f
+                                        pan = Offset(
+                                            (pan.x + panChange.x).coerceIn(-maxX, maxX),
+                                            (pan.y + panChange.y).coerceIn(-maxY, maxY),
+                                        )
+                                        event.changes.forEach { it.consume() }
+                                    }
+                                }
+                            } while (event.changes.any { it.pressed })
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                val active = pagerState.currentPage == page
+                Picture(
+                    ref = ref,
+                    px = 2048,
+                    load = { c.image(gallery.tab, ref, it) },
+                    modifier = Modifier.fillMaxSize().graphicsLayer {
+                        if (active) {
+                            scaleX = zoom
+                            scaleY = zoom
+                            translationX = pan.x
+                            translationY = pan.y
+                        }
+                    },
+                )
+            }
+        }
+
+        // Non-intrusive overlay header: page counter at top-left (when > 1 image) and close button at top-right.
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .align(Alignment.TopCenter),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            if (gallery.refs.size > 1) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(Color(0x99000000))
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    T("${pagerState.currentPage + 1} / ${gallery.refs.size}", size = 13.sp, weight = Medium, color = Color.White)
+                }
+            } else {
+                Spacer(Modifier.width(1.dp))
+            }
+            Box(
+                Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(Color(0x99000000))
+                    .press(onClick = close)
+                    .semantics { contentDescription = "close" },
+                contentAlignment = Alignment.Center,
+            ) {
+                CloseIcon(Color.White, size = 15.dp)
+            }
+        }
     }
 }
 
@@ -411,7 +550,9 @@ private fun TabMark(s: Tab, word: String, hue: Int, on: Boolean, near: () -> Flo
             // A run stopped short says so until the next one (on screen, its page does); working and asking show in its square.
             else if (word == "stopped" && !on) T(word, Modifier.padding(start = 6.dp), size = Size.Label, color = p.meta)
             // The tab on screen closes from its own ×; any tab from its menu, held down.
-            if (on) Box(Modifier.press(onClick = close).padding(start = 8.dp, end = 2.dp, top = 6.dp, bottom = 6.dp)) { T("×", size = 16.sp, color = p.meta) }
+            if (on) Box(Modifier.press(onClick = close).semantics { contentDescription = "close" }.padding(start = 8.dp, end = 2.dp, top = 6.dp, bottom = 6.dp), contentAlignment = Alignment.Center) {
+                CloseIcon(p.meta, size = 12.dp)
+            }
         }
         Box(Modifier.fillMaxWidth().height(2.dp), contentAlignment = Alignment.BottomCenter) {
             Box(Modifier.fillMaxWidth().height(2.dp).graphicsLayer { alpha = near() * if (s.busy) 0.35f else 1f }.background(p.fg))

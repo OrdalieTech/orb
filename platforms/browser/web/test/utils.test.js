@@ -1,6 +1,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { stripAnsi, hasVisibleText, named, tidy, peerActivity, busyActivity, collectTabActivity } from "../src/lib/utils.js";
+import {
+  stripAnsi,
+  hasVisibleText,
+  named,
+  tidy,
+  peerActivity,
+  busyActivity,
+  collectTabActivity,
+  isSafeHref,
+  tokenizeText,
+  createImageCache,
+  collectTabImages,
+  openGalleryState,
+  stepGallery,
+} from "../src/lib/utils.js";
 
 test("stripAnsi removes CSI escape sequences and bare SGR codes", () => {
   assert.equal(stripAnsi("\x1b[1;32mhello\x1b[0m world"), "hello world");
@@ -130,4 +144,104 @@ test("collectTabActivity collects live tools, live subagents, and pending input 
   assert.deepEqual(askRes.input, { prompt: "Approve migration lock check?" });
   assert.deepEqual(askRes.processes, []);
   assert.equal(askRes.summary, "input · Approve migration lock check?");
+});
+
+test("isSafeHref allows http, https, and mailto and rejects unsafe schemes", () => {
+  assert.equal(isSafeHref("https://example.com"), true);
+  assert.equal(isSafeHref("http://localhost:8080/a"), true);
+  assert.equal(isSafeHref("mailto:team@example.com"), true);
+  assert.equal(isSafeHref("javascript:alert(1)"), false);
+  assert.equal(isSafeHref("data:text/html,hi"), false);
+  assert.equal(isSafeHref(""), false);
+});
+
+test("tokenizeText linkifies bare URLs with trailing punctuation and balanced parens without breaking tokens", () => {
+  assert.deepEqual(
+    tokenizeText("check https://example.com/a, and http://orb.dev/docs#top!"),
+    [
+      { kind: "text", text: "check " },
+      { kind: "link", text: "https://example.com/a", href: "https://example.com/a" },
+      { kind: "text", text: ", and " },
+      { kind: "link", text: "http://orb.dev/docs#top", href: "http://orb.dev/docs#top" },
+      { kind: "text", text: "!" },
+    ],
+  );
+
+  assert.deepEqual(
+    tokenizeText("see (https://en.wikipedia.org/wiki/Rust_(programming_language))."),
+    [
+      { kind: "text", text: "see (" },
+      {
+        kind: "link",
+        text: "https://en.wikipedia.org/wiki/Rust_(programming_language)",
+        href: "https://en.wikipedia.org/wiki/Rust_(programming_language)",
+      },
+      { kind: "text", text: ")." },
+    ],
+  );
+
+  assert.deepEqual(
+    tokenizeText("use @src/app.js /skill:commit #42 https://example.com/x;"),
+    [
+      { kind: "text", text: "use " },
+      { kind: "file", text: "@src/app.js" },
+      { kind: "text", text: " " },
+      { kind: "skill", text: "/skill:commit" },
+      { kind: "text", text: " " },
+      { kind: "ref", text: "#42" },
+      { kind: "text", text: " " },
+      { kind: "link", text: "https://example.com/x", href: "https://example.com/x" },
+      { kind: "text", text: ";" },
+    ],
+  );
+});
+
+test("createImageCache deduplicates in-flight loads, respects mime_type, falls back to 384px, and bounds size", async () => {
+  const cache = createImageCache(2);
+  let calls = 0;
+  const fetcher = async () => {
+    calls++;
+    return { data: "QUJD", mime_type: "image/jpeg" };
+  };
+
+  const [u1, u2] = await Promise.all([
+    cache.load("img1", 384, fetcher),
+    cache.load("img1", 384, fetcher),
+  ]);
+  assert.equal(calls, 1);
+  assert.equal(u1, "data:image/jpeg;base64,QUJD");
+  assert.equal(u2, u1);
+
+  // 2048px falls back to 384px until loaded
+  assert.equal(cache.get("img1", 2048), "data:image/jpeg;base64,QUJD");
+
+  const hi = await cache.load("img1", 2048, async () => ({ data: "WFla" }));
+  assert.equal(hi, "data:image/png;base64,WFla");
+  assert.equal(cache.get("img1", 2048), "data:image/png;base64,WFla");
+
+  // Bounded eviction at maxEntries = 2
+  cache.set("img2", 384, "data:image/png;base64,MQ==");
+  assert.equal(cache.size(), 2);
+  assert.equal(cache.getExact("img1", 384), "");
+  assert.equal(cache.getExact("img1", 2048), "data:image/png;base64,WFla");
+});
+
+test("gallery helpers collect tab images in order and step with clamping", () => {
+  const rows = [
+    { kind: "you", images: ["a", "b"] },
+    { kind: "md", block: { type: "p", spans: [] } },
+    { kind: "run", images: ["c"] },
+  ];
+  assert.deepEqual(collectTabImages(rows), ["a", "b", "c"]);
+
+  const v = openGalleryState("t1", rows, "b");
+  assert.deepEqual(v, { tabId: "t1", refs: ["a", "b", "c"], index: 1 });
+
+  const next = stepGallery(v, 1);
+  assert.equal(next.index, 2);
+  assert.equal(stepGallery(next, 1), next); // clamped at end
+
+  const prev = stepGallery(v, -1);
+  assert.equal(prev.index, 0);
+  assert.equal(stepGallery(prev, -1), prev); // clamped at start
 });

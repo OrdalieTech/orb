@@ -14,6 +14,9 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.*
@@ -139,18 +142,21 @@ private fun Strip(t: Tab, word: String, usage: () -> Unit, terminal: () -> Unit)
             }
             if (t.cost > 0.0) T("$" + "%.2f".format(java.util.Locale.ROOT, t.cost), size = 13.sp, color = p.meta, lines = 1)
         }
-        Box(Modifier.press(onClick = terminal).padding(horizontal = 6.dp, vertical = 4.dp)) { T(">_", size = 15.sp, weight = Strong) }
+        Box(Modifier.press(onClick = terminal).semantics { contentDescription = "terminal" }.padding(horizontal = 6.dp, vertical = 4.dp), contentAlignment = Alignment.Center) {
+            TerminalIcon(p.fg, size = 18.dp)
+        }
     }
 
 /** What the person said sits at right on a soft ground (a peer's says it came by Mitosis); Orb
  *  just speaks, full width, its actions inline. */
 @Composable
 private fun Turn(rows: List<Row>, first: Boolean, t: Tab, c: Ctx) {
+    val ctx = LocalContext.current
     val you = rows.singleOrNull()?.takeIf { it.kind == "you" }
     if (you != null) Column(Modifier.fillMaxWidth().padding(start = 48.dp, end = Margin, top = if (first) 12.dp else 28.dp, bottom = 16.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (you.via.isNotEmpty()) T("from a peer", size = Size.Label, color = Ink.Blue)
         Pictures(you.images, t, c)
-        if (you.text.isNotBlank()) BasicText(tokens(you.text, p.fg, p.bg), Modifier.background(p.fg.copy(alpha = 0.07f), Pane).padding(horizontal = 12.dp, vertical = 8.dp), type(SIZE.sp, p.fg))
+        if (you.text.isNotBlank()) BasicText(tokens(you.text, p.fg, p.bg) { openExternalLink(ctx, it) }, Modifier.background(p.fg.copy(alpha = 0.07f), Pane).padding(horizontal = 12.dp, vertical = 8.dp), type(SIZE.sp, p.fg))
     } else Column(Modifier.fillMaxWidth().padding(start = Margin, end = Margin, top = 4.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         rows.forEach { r ->
             when (r.kind) {
@@ -176,15 +182,15 @@ private fun PeerExchangeView(ex: Exchange) = Column(Modifier.fillMaxWidth().anim
     }
     Column(Modifier.fillMaxWidth().background(p.fg.copy(alpha = 0.045f), Soft).padding(horizontal = 10.dp, vertical = 7.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            T(if (ex.dir == "in") "←" else "→", size = Size.Label, color = accent)
+            ArrowIcon(if (ex.dir == "in") IconDir.Left else IconDir.Right, accent, size = 12.dp)
             T(ex.who, size = Size.Label, color = p.fg, modifier = Modifier.weight(1f))
             if (ex.status.isNotEmpty()) T(ex.status, size = Size.Label, color = if (ex.failed) Ink.Rupture else p.meta)
         }
         if (ex.text.isNotBlank()) BasicText(ex.text, style = type(SIZE.sp, p.fg))
         if (ex.scope == "subagent" && (ex.reply.isNotBlank() || ex.steps.isNotBlank())) {
             val preview = if (open) "hide reply" else ex.reply.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: "view details"
-            Row(Modifier.press { open = !open }, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                T("←", size = Size.Label, color = p.meta)
+            Row(Modifier.press { open = !open }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                ArrowIcon(IconDir.Left, p.meta, size = 12.dp)
                 T(preview, size = Size.Label, color = p.meta)
             }
             if (open) Column(Modifier.fillMaxWidth().background(p.fg.copy(alpha = 0.05f), Soft).padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -195,11 +201,20 @@ private fun PeerExchangeView(ex: Exchange) = Column(Modifier.fillMaxWidth().anim
     }
 }
 
-/** A row of thumbnails, fetched small from the Orb; a tap opens one full screen. */
+/** A row of thumbnails, fetched small from the Orb; a tap opens the conversation's image gallery at that image. */
 @Composable
 private fun Pictures(images: List<String>, t: Tab, c: Ctx) {
     if (images.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        images.forEach { ref -> Picture(ref, 384, { c.image(t.id, ref, it) }, Modifier.height(112.dp).clip(Soft).press { c.view(ref, t.id) }) }
+        images.forEach { ref ->
+            Picture(ref, 384, { c.image(t.id, ref, it) }, Modifier.height(112.dp).clip(Soft).press {
+                val all = c.v.rows[t.id].orEmpty().flatMap { r ->
+                    if (r.kind == "you" || r.kind == "run") r.images else emptyList()
+                }
+                val refs = if (all.isNotEmpty()) all else images
+                val index = refs.indexOf(ref).coerceAtLeast(0)
+                c.view(ImageGallery(t.id, refs, index))
+            })
+        }
     }
 }
 
@@ -268,11 +283,41 @@ private fun Folded(text: String, color: Color) {
     Box(Modifier.press { open = !open }.animateContentSize()) { T(text, size = 14.sp, color = color, lines = if (open) Int.MAX_VALUE else 3) }
 }
 
-/** Cited files, skills and references stay recognisable after sending. */
-private fun tokens(text: String, fg: Color, bg: Color): AnnotatedString = buildAnnotatedString {
+private val TOKEN_RE = Regex("""(?<=^|\s)(/skill:[\w.-]+|@[^\s]+|#[\w-]+)""")
+private val URL_RE = Regex("""(?<![@/\w])https?://[^\s<>]+""")
+
+/** Cited files, skills, references, and clickable bare URLs stay recognisable after sending. */
+fun tokens(text: String, fg: Color, bg: Color, onLink: ((String) -> Unit)? = null): AnnotatedString = buildAnnotatedString {
     append(text)
-    Regex("""(?<=^|\s)(/skill:[\w.-]+|@[^\s]+|#[\w-]+)""").findAll(text).forEach { m ->
+    TOKEN_RE.findAll(text).forEach { m ->
         addStyle(if (m.value[0] == '/') SpanStyle(color = bg, background = fg) else SpanStyle(textDecoration = TextDecoration.Underline), m.range.first, m.range.last + 1)
+    }
+    URL_RE.findAll(text).forEach { m ->
+        var url = m.value
+        while (url.isNotEmpty()) {
+            val last = url.last()
+            val strip = when (last) {
+                '.', ',', ';', ':', '!', '?' -> true
+                ')' -> url.count { it == ')' } > url.count { it == '(' }
+                else -> false
+            }
+            if (!strip) break
+            url = url.dropLast(1)
+        }
+        if (url.length > "https://".length || (url.startsWith("http://") && url.length > "http://".length)) {
+            val start = m.range.first
+            val end = start + url.length
+            val clean = url
+            addLink(
+                LinkAnnotation.Url(
+                    url = clean,
+                    styles = TextLinkStyles(style = SpanStyle(textDecoration = TextDecoration.Underline)),
+                    linkInteractionListener = onLink?.let { fn -> LinkInteractionListener { fn(clean) } },
+                ),
+                start = start,
+                end = end,
+            )
+        }
     }
 }
 
@@ -291,8 +336,8 @@ private fun PatternBlueBody(stop: () -> Unit, dismiss: (() -> Unit)? = null) {
         T("A peer is prompting this phone", Modifier.weight(1f), color = Ink.Texte, weight = Medium)
         Btn("stop", inverted = true, color = Ink.Texte, on = Ink.Blue, onClick = stop)
         if (dismiss != null) {
-            Box(Modifier.clip(Soft).press(onClick = dismiss).padding(horizontal = 8.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
-                T("×", size = 18.sp, weight = Strong, color = Ink.Texte)
+            Box(Modifier.clip(Soft).press(onClick = dismiss).semantics { contentDescription = "close" }.padding(horizontal = 8.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
+                CloseIcon(Ink.Texte, size = 14.dp)
             }
         }
     }

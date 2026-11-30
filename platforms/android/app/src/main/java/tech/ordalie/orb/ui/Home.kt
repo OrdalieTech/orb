@@ -9,6 +9,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
@@ -17,7 +19,6 @@ import tech.ordalie.orb.core.*
 @Composable
 fun ColumnScope.Home(c: Ctx) {
     val v = c.v
-    Notice(c)
     var device by rememberSaveable { mutableStateOf("") }
     var folder by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(c.nav.target) {
@@ -27,53 +28,9 @@ fun ColumnScope.Home(c: Ctx) {
             if (folder != target.second) folder = target.second
         }
     }
-    Magi(c, device) { id ->
-        if (device == id) {
-            device = ""
-            folder = ""
-            c.aim(v.state.self)
-        } else {
-            device = id
-            val m = v.machine(id)
-            val keepFolder = folder.takeIf { it.isNotEmpty() && m?.folders?.any { f -> f.cwd == it } == true }.orEmpty()
-            folder = keepFolder
-            if (m == null || m.self) c.aim(v.state.self, keepFolder)
-            else if (m.connected || m.launch) c.aim(m.id, keepFolder)
-            else c.aim(v.state.self)
-        }
-    }
     val selectedMachine = v.machine(device)
-    if (selectedMachine != null && (selectedMachine.folders.isNotEmpty() || (!selectedMachine.self && selectedMachine.launch))) {
-        val targetId = if (selectedMachine.self || selectedMachine.connected || selectedMachine.launch) selectedMachine.id else v.state.self
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Margin, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            FolderChip("all", selected = folder.isEmpty()) {
-                folder = ""
-                c.aim(targetId)
-            }
-            selectedMachine.folders.take(8).forEach { f ->
-                val label = f.cwd.substringAfterLast('/').ifEmpty { "/" }
-                FolderChip(label, selected = folder == f.cwd) {
-                    val next = if (folder == f.cwd) "" else f.cwd
-                    folder = next
-                    c.aim(targetId, next)
-                }
-            }
-            if (!selectedMachine.self && selectedMachine.launch) {
-                FolderChip("browse ›", selected = false) { c.nav.go(Screen.Device(selectedMachine.id)) }
-            }
-        }
-    }
-    // What runs, as the desktop's sidebar says it under the same cards: "2 working · …", "needs you · …".
     val anyBusy = v.home.machines.any { m -> m.running.any { it.busy } } || v.state.tabs.any { it.busy }
     val needs = v.state.summary.startsWith("needs")
-    Row(Modifier.padding(horizontal = Margin + 2.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (anyBusy) Dot(color = if (needs) Ink.Rupture else p.fg, size = 6.dp, pulse = true)
-        T(v.state.summary, size = 13.sp, weight = if (anyBusy || needs) Medium else Regular, color = if (needs) Ink.Rupture else if (anyBusy) p.fg else p.meta, lines = 1)
-    }
     // Every thread on every machine in one list, newest first: where it lives is a detail of the row.
     // A machine's card narrows the list to it (and its folders open from here). New conversations
     // start from the prompt box, which also chooses where.
@@ -84,12 +41,64 @@ fun ColumnScope.Home(c: Ctx) {
     var browsed by remember { mutableStateOf(false) } // the reader scrolled down on purpose
     LaunchedEffect(list) { snapshotFlow { list.isScrollInProgress }.collect { if (!it) browsed = list.firstVisibleItemIndex > 0 } }
     LaunchedEffect(shown.firstOrNull()?.key) { if (!browsed) list.scrollToItem(0) }
-    Box(Modifier.padding(horizontal = Margin)) { Launching(c) }
-    LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = Margin), state = list) {
+    LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list) {
+        item(key = "notice") { Notice(c) }
+        item(key = "magi") {
+            Magi(c, device) { id ->
+                if (device == id) {
+                    device = ""
+                    folder = ""
+                    c.aim(v.state.self)
+                } else {
+                    device = id
+                    val m = v.machine(id)
+                    val keepFolder = folder.takeIf { it.isNotEmpty() && m?.folders?.any { f -> f.cwd == it } == true }.orEmpty()
+                    folder = keepFolder
+                    if (m == null || m.self) c.aim(v.state.self, keepFolder)
+                    else if (m.connected || m.launch) c.aim(m.id, keepFolder)
+                    else c.aim(v.state.self)
+                }
+            }
+        }
+        if (selectedMachine != null && (selectedMachine.folders.isNotEmpty() || (!selectedMachine.self && selectedMachine.launch))) {
+            item(key = "folder-chips") {
+                val targetId = if (selectedMachine.self || selectedMachine.connected || selectedMachine.launch) selectedMachine.id else v.state.self
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Margin, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FolderChip("all", selected = folder.isEmpty()) {
+                        folder = ""
+                        c.aim(targetId)
+                    }
+                    selectedMachine.folders.take(8).forEach { f ->
+                        val label = f.cwd.substringAfterLast('/').ifEmpty { "/" }
+                        FolderChip(label, selected = folder == f.cwd) {
+                            val next = if (folder == f.cwd) "" else f.cwd
+                            folder = next
+                            c.aim(targetId, next)
+                        }
+                    }
+                    if (!selectedMachine.self && selectedMachine.launch) {
+                        FolderChip("browse", selected = false, trailingChevron = true) { c.nav.go(Screen.Device(selectedMachine.id)) }
+                    }
+                }
+            }
+        }
+        // What runs, as the desktop's sidebar says it under the same cards: "2 working · …", "needs you · …".
+        item(key = "summary") {
+            Row(Modifier.padding(horizontal = Margin + 2.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (anyBusy) Dot(color = if (needs) Ink.Rupture else p.fg, size = 6.dp, pulse = true)
+                T(v.state.summary, size = 13.sp, weight = if (anyBusy || needs) Medium else Regular, color = if (needs) Ink.Rupture else if (anyBusy) p.fg else p.meta, lines = 1)
+            }
+        }
+        item(key = "launching") { Box(Modifier.padding(horizontal = Margin)) { Launching(c) } }
         browsable?.let { m ->
             item(key = "folders") {
-                Row(Modifier.fillMaxWidth().press { c.nav.go(Screen.Device(m.id)) }.padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    T("Folders on ${m.name}", Modifier.weight(1f), weight = Medium); T("›", size = 20.sp, color = p.mute)
+                Row(Modifier.fillMaxWidth().padding(horizontal = Margin).press { c.nav.go(Screen.Device(m.id)) }.padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    T("Folders on ${m.name}", Modifier.weight(1f), weight = Medium)
+                    ChevronIcon(IconDir.Right, p.mute, size = 15.dp)
                 }
             }
         }
@@ -98,13 +107,19 @@ fun ColumnScope.Home(c: Ctx) {
             // An open one says its state as its tab does, its age once at rest; a re-sort slides it into place.
             val state = v.tab(e.tab)?.let(v::word).orEmpty().ifEmpty { if (e.live) "working" else if (e.unstored) "open" else ago(e.modified) }
             SessionRow(named(e.title), m?.name.takeIf { device.isEmpty() }.orEmpty(), state,
-                e.live, e.asks, e.open, Modifier.animateItem(), hue = v.hue(e.machine), rename = { c.threadMenu(e) }) { c.open(e.key) }
+                e.live, e.asks, e.open, Modifier.padding(horizontal = Margin).animateItem(), hue = v.hue(e.machine), rename = { c.threadMenu(e) }) { c.open(e.key) }
         }
         // Until the view sends Home (its Mitosis starting), a loader rather than an empty list.
         if (v.home.machines.isEmpty()) item(key = "loading") {
-            Row(Modifier.padding(vertical = 22.dp), verticalAlignment = Alignment.CenterVertically) { Dot(p.mute, pulse = true); Spacer(Modifier.width(10.dp)); T("reading conversations…", color = p.mute) }
+            Row(Modifier.padding(horizontal = Margin, vertical = 22.dp), verticalAlignment = Alignment.CenterVertically) { Dot(p.mute, pulse = true); Spacer(Modifier.width(10.dp)); T("reading conversations…", color = p.mute) }
         } else if (v.home.machines.size < 2) item(key = "pair") {
-            Row(Modifier.fillMaxWidth().press { c.nav.go(Screen.Mitosis) }.padding(vertical = 22.dp)) { T("No paired devices", Modifier.weight(1f), color = p.mute); T("Pair ›", weight = Medium) }
+            Row(Modifier.fillMaxWidth().padding(horizontal = Margin).press { c.nav.go(Screen.Mitosis) }.padding(vertical = 22.dp), verticalAlignment = Alignment.CenterVertically) {
+                T("No paired devices", Modifier.weight(1f), color = p.mute)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    T("Pair", weight = Medium)
+                    ChevronIcon(IconDir.Right, p.fg, size = 13.dp)
+                }
+            }
         }
         item { Spacer(Modifier.height(12.dp)) }
     }
@@ -121,13 +136,16 @@ fun ColumnScope.Home(c: Ctx) {
 }
 
 @Composable
-private fun FolderChip(label: String, selected: Boolean, onClick: () -> Unit) =
-    Box(
+private fun FolderChip(label: String, selected: Boolean, trailingChevron: Boolean = false, onClick: () -> Unit) =
+    Row(
         Modifier.clip(Pane).background(if (selected) p.raised else Color.Transparent)
             .border(1.dp, if (selected) p.mute else p.rule, Pane).press(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         T(label, size = 12.sp, weight = if (selected) Strong else Medium, color = if (selected) p.fg else p.mute, lines = 1)
+        if (trailingChevron) ChevronIcon(IconDir.Right, if (selected) p.fg else p.mute, size = 11.dp)
     }
 
 /**
@@ -170,7 +188,10 @@ private fun Magi(c: Ctx, device: String, pick: (String) -> Unit) {
                                 .padding(horizontal = 11.dp, vertical = 9.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            T("+ pair device", size = 14.sp, weight = Medium, color = p.mute, lines = 1)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                PlusIcon(p.mute, size = 13.dp)
+                                T("pair device", size = 14.sp, weight = Medium, color = p.mute, lines = 1)
+                            }
                             T("QR or invite", size = 12.sp, color = p.meta, lines = 1)
                         }
                         return@forEach
@@ -293,7 +314,9 @@ private fun Notice(c: Ctx) {
     Row(Modifier.fillMaxWidth().press(onClick = act).padding(start = Margin, end = Margin, top = 12.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         Dot(if (failed || next != null) Ink.Rupture else p.mute, pulse = !failed && (linux.state.isNotEmpty() || updating.startsWith("downloading"))); Spacer(Modifier.width(10.dp))
         T(text, Modifier.weight(1f), size = 14.sp, weight = Medium, color = if (failed) Ink.Rupture else p.mute, lines = 2)
-        if (next != null && linux.state.isEmpty()) Box(Modifier.press { prefs.edit().putString("skip", next).apply(); skipped = next }.padding(start = 10.dp, top = 4.dp, bottom = 4.dp)) { T("×", size = 18.sp, color = p.meta) }
+        if (next != null && linux.state.isEmpty()) Box(Modifier.press { prefs.edit().putString("skip", next).apply(); skipped = next }.semantics { contentDescription = "close" }.padding(start = 10.dp, top = 4.dp, bottom = 4.dp), contentAlignment = Alignment.Center) {
+            CloseIcon(p.meta, size = 14.dp)
+        }
     }
 }
 

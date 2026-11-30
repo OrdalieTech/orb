@@ -324,14 +324,35 @@ func control(c *ui.Context, body func()) ui.Element {
 	return hover(ui.Row(c).Height(30).Padding(0, 9).Gap(7).Radius(8), p(c).bg).Children(body)
 }
 
-// round is the prompt box's one action: a filled circle with its mark.
+// round is the prompt box's one action: a filled circle with its painted mark.
 func round(c *ui.Context, mark string, fill, ink ui.Color) ui.Element {
-	return ui.Row(c).Size(30, 30).Radius(15).Background(fill).Justify(ui.Center).Children(func() {
-		ui.Text(c, mark).FontSize(15).FontWeight(strong).TextColor(ink)
+	return ui.Row(c).Size(30, 30).Radius(15).Background(fill).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
+		ui.Box(c).Size(16, 16).Draw(func(pt *ui.Painter, r ui.Rect) {
+			cx, cy := r.X+r.W/2, r.Y+r.H/2
+			switch mark {
+			case "■":
+				pt.Fill(ui.Rect{X: cx - 5, Y: cy - 5, W: 10, H: 10}, ink, 2)
+			case "↑":
+				pt.Line(cx, cy+5, cx, cy-4.5, 2.2, ink)
+				pt.StrokePolyline([][2]float32{
+					{cx - 4.5, cy - 0.5},
+					{cx, cy - 5},
+					{cx + 4.5, cy - 0.5},
+				}, 2.2, ink)
+			}
+		})
 	})
 }
 
 // caretDown says a control opens a list.
 func caretDown(c *ui.Context) {
-	ui.Text(c, "⌄").FontSize(12).TextColor(p(c).meta).Margin(-4, 0, 0, 0)
+	ink := p(c).meta
+	ui.Box(c).Size(10, 10).Draw(func(pt *ui.Painter, r ui.Rect) {
+		cx, cy := r.X+r.W/2, r.Y+r.H/2
+		pt.StrokePolyline([][2]float32{
+			{cx - 3.2, cy - 1.4},
+			{cx, cy + 1.8},
+			{cx + 3.2, cy - 1.4},
+		}, 1.4, ink)
+	})
 }

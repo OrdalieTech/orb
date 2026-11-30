@@ -241,14 +241,11 @@ func ResizeImage(input []byte, mimeType string, options *ImageResizeOptions) *Re
 	qualities := uniqueInts([]int{opts.JPEGQuality, 85, 70, 55, 40})
 	for {
 		resized := resizeLanczos3(oriented, targetWidth, targetHeight)
-		for _, candidate := range encodeImageCandidates(resized, qualities) {
-			encoded := base64.StdEncoding.EncodeToString(candidate.data)
-			if len(encoded) < opts.MaxBytes {
-				return &ResizedImage{
-					Data: encoded, MimeType: candidate.mimeType,
-					OriginalWidth: originalWidth, OriginalHeight: originalHeight,
-					Width: targetWidth, Height: targetHeight, WasResized: true,
-				}
+		if candidate, ok := encodeFittingImage(resized, qualities, opts.MaxBytes); ok {
+			return &ResizedImage{
+				Data: base64.StdEncoding.EncodeToString(candidate.data), MimeType: candidate.mimeType,
+				OriginalWidth: originalWidth, OriginalHeight: originalHeight,
+				Width: targetWidth, Height: targetHeight, WasResized: true,
 			}
 		}
 		if targetWidth == 1 && targetHeight == 1 {
@@ -279,14 +276,7 @@ func resizeLanczos3(source image.Image, width, height int) *image.NRGBA {
 	if sourceWidth < 1 || sourceHeight < 1 || width < 1 || height < 1 {
 		return nil
 	}
-	sourcePixels := make([]uint8, sourceWidth*sourceHeight*4)
-	for y := range sourceHeight {
-		for x := range sourceWidth {
-			pixel := color.NRGBAModel.Convert(source.At(bounds.Min.X+x, bounds.Min.Y+y)).(color.NRGBA)
-			offset := (y*sourceWidth + x) * 4
-			sourcePixels[offset], sourcePixels[offset+1], sourcePixels[offset+2], sourcePixels[offset+3] = pixel.R, pixel.G, pixel.B, pixel.A
-		}
-	}
+	sourcePixels := unpackNRGBA(source, bounds, sourceWidth, sourceHeight)
 	if sourceWidth == width && sourceHeight == height {
 		result := image.NewNRGBA(image.Rect(0, 0, width, height))
 		copy(result.Pix, sourcePixels)
@@ -322,6 +312,61 @@ func resizeLanczos3(source image.Image, width, height int) *image.NRGBA {
 		}
 	}
 	return result
+}
+
+func unpackNRGBA(source image.Image, bounds image.Rectangle, width, height int) []uint8 {
+	pixels := make([]uint8, width*height*4)
+	switch src := source.(type) {
+	case *image.NRGBA:
+		rowBytes := width * 4
+		for y := range height {
+			srcOff := src.PixOffset(bounds.Min.X, bounds.Min.Y+y)
+			copy(pixels[y*rowBytes:(y+1)*rowBytes], src.Pix[srcOff:srcOff+rowBytes])
+		}
+	case *image.RGBA:
+		for y := range height {
+			srcRow := src.PixOffset(bounds.Min.X, bounds.Min.Y+y)
+			dstRow := y * width * 4
+			for x := range width {
+				s := srcRow + x*4
+				d := dstRow + x*4
+				a := src.Pix[s+3]
+				switch a {
+				case 0xff:
+					pixels[d], pixels[d+1], pixels[d+2], pixels[d+3] = src.Pix[s], src.Pix[s+1], src.Pix[s+2], 0xff
+				case 0:
+					// already zero-initialized
+				default:
+					a32 := uint32(a)
+					pixels[d] = uint8(((uint32(src.Pix[s]) * 0xffff) / a32) >> 8)
+					pixels[d+1] = uint8(((uint32(src.Pix[s+1]) * 0xffff) / a32) >> 8)
+					pixels[d+2] = uint8(((uint32(src.Pix[s+2]) * 0xffff) / a32) >> 8)
+					pixels[d+3] = a
+				}
+			}
+		}
+	case *image.YCbCr:
+		for y := range height {
+			sy := bounds.Min.Y + y
+			yi := src.YOffset(bounds.Min.X, sy)
+			dstRow := y * width * 4
+			for x := range width {
+				ci := src.COffset(bounds.Min.X+x, sy)
+				r, g, b := color.YCbCrToRGB(src.Y[yi+x], src.Cb[ci], src.Cr[ci])
+				d := dstRow + x*4
+				pixels[d], pixels[d+1], pixels[d+2], pixels[d+3] = r, g, b, 0xff
+			}
+		}
+	default:
+		for y := range height {
+			for x := range width {
+				pixel := color.NRGBAModel.Convert(source.At(bounds.Min.X+x, bounds.Min.Y+y)).(color.NRGBA)
+				offset := (y*width + x) * 4
+				pixels[offset], pixels[offset+1], pixels[offset+2], pixels[offset+3] = pixel.R, pixel.G, pixel.B, pixel.A
+			}
+		}
+	}
+	return pixels
 }
 
 func precomputeLanczos3Weights(sourceSize, targetSize int) [][]lanczosWeight {
@@ -377,23 +422,41 @@ type encodedImage struct {
 	mimeType string
 }
 
-func encodeImageCandidates(value image.Image, qualities []int) []encodedImage {
-	result := make([]encodedImage, 0, len(qualities)+1)
+// encodeFittingImage preserves upstream #11551 semantics: compare PNG and the
+// first (configured) JPEG quality, returning the smaller immediately if it fits
+// under maxBytes; only try lower JPEG qualities when neither fits.
+func encodeFittingImage(value image.Image, qualities []int, maxBytes int) (encodedImage, bool) {
+	var best encodedImage
+	hasBest := false
+
 	var pngOutput bytes.Buffer
 	if png.Encode(&pngOutput, value) == nil {
-		result = append(result, encodedImage{data: pngOutput.Bytes(), mimeType: "image/png"})
+		best = encodedImage{data: pngOutput.Bytes(), mimeType: "image/png"}
+		hasBest = true
 	}
-	for _, quality := range qualities {
+	if len(qualities) > 0 {
 		var jpegOutput bytes.Buffer
-		if jpeg.Encode(&jpegOutput, value, &jpeg.Options{Quality: quality}) == nil {
-			result = append(result, encodedImage{data: jpegOutput.Bytes(), mimeType: "image/jpeg"})
+		if jpeg.Encode(&jpegOutput, value, &jpeg.Options{Quality: qualities[0]}) == nil {
+			cand := encodedImage{data: jpegOutput.Bytes(), mimeType: "image/jpeg"}
+			if !hasBest || base64.StdEncoding.EncodedLen(len(cand.data)) < base64.StdEncoding.EncodedLen(len(best.data)) {
+				best = cand
+				hasBest = true
+			}
 		}
 	}
-	// The smaller of PNG and the configured-quality JPEG goes first; lower qualities only if neither fits (upstream #11551).
-	if len(result) > 1 && result[0].mimeType == "image/png" && base64.StdEncoding.EncodedLen(len(result[1].data)) < base64.StdEncoding.EncodedLen(len(result[0].data)) {
-		result[0], result[1] = result[1], result[0]
+	if hasBest && base64.StdEncoding.EncodedLen(len(best.data)) < maxBytes {
+		return best, true
 	}
-	return result
+	for _, quality := range qualities[min(1, len(qualities)):] {
+		var jpegOutput bytes.Buffer
+		if jpeg.Encode(&jpegOutput, value, &jpeg.Options{Quality: quality}) == nil {
+			cand := encodedImage{data: jpegOutput.Bytes(), mimeType: "image/jpeg"}
+			if base64.StdEncoding.EncodedLen(len(cand.data)) < maxBytes {
+				return cand, true
+			}
+		}
+	}
+	return encodedImage{}, false
 }
 
 func uniqueInts(values []int) []int {

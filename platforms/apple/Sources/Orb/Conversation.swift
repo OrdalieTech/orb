@@ -222,16 +222,28 @@ private struct Turn: View, Equatable {
         }
     }
 
-    /// Cited files, skills and references stay recognisable after sending.
+    /// Cited files, skills, references and bare URLs stay recognisable after sending.
     private func tokens(_ text: String) -> AttributedString {
         var out = AttributedString(text)
-        for m in text.matches(of: /(?:^|\s)(\/skill:[\w.-]+|@\S+|#[\w-]+)/) {
+        for m in text.matches(of: /(?:^|\s)(\/skill:[\w.-]+|@\S+|#[\w-]+|https?:\/\/[^\s<>]+)/) {
             let token = m.output.1
-            guard let range = Range(token.startIndex..<token.endIndex, in: out) else { continue }
-            if token.hasPrefix("/") {
-                out[range].foregroundColor = Ink.bg
-                out[range].backgroundColor = Ink.fg
-            } else { out[range].underlineStyle = .single }
+            if token.hasPrefix("http://") || token.hasPrefix("https://") {
+                var trimmed = token
+                while let last = trimmed.last, ".,;:!?)".contains(last) {
+                    trimmed = trimmed.dropLast()
+                }
+                guard !trimmed.isEmpty,
+                      let url = URL(string: String(trimmed)),
+                      let range = Range(trimmed.startIndex..<trimmed.endIndex, in: out) else { continue }
+                out[range].link = url
+                out[range].underlineStyle = .single
+            } else {
+                guard let range = Range(token.startIndex..<token.endIndex, in: out) else { continue }
+                if token.hasPrefix("/") {
+                    out[range].foregroundColor = Ink.bg
+                    out[range].backgroundColor = Ink.fg
+                } else { out[range].underlineStyle = .single }
+            }
         }
         return out
     }
@@ -383,23 +395,85 @@ private struct Table: View {
     }
 }
 
-/// Thumbnails fetched small from the Orb, decoded once; a click opens one large.
+/// Thumbnails fetched small from the Orb, decoded once; a click opens a swipeable gallery of all
+/// images in the conversation.
 private struct Pictures: View {
+    @Environment(Orb.self) private var orb
     let refs: [String], tab: String
-    @State private var shown: String? = nil
+    @State private var gallery: Gallery? = nil
     var body: some View {
         if !refs.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
-                    ForEach(refs, id: \.self) { ref in Picture(ref: ref, tab: tab, px: 384).frame(height: 112).onTapGesture { shown = ref } }
+                    ForEach(refs, id: \.self) { ref in
+                        Picture(ref: ref, tab: tab, px: 384).frame(height: 112).onTapGesture {
+                            let all = orb.feed(tab).rows.flatMap(\.images)
+                            let items = all.contains(ref) ? all : [ref]
+                            gallery = Gallery(refs: items, index: items.firstIndex(of: ref) ?? 0)
+                        }
+                    }
                 }
             }
-            .sheet(item: Binding { shown.map(Shown.init) } set: { shown = $0?.ref }) { s in
-                Picture(ref: s.ref, tab: tab, px: 2048).frame(minWidth: 480, idealWidth: 900, minHeight: 360, idealHeight: 700).padding().onTapGesture { shown = nil }
+            .sheet(item: $gallery) { g in
+                PictureGallery(refs: g.refs, tab: tab, initialIndex: g.index) { gallery = nil }
             }
         }
     }
-    private struct Shown: Identifiable { let ref: String; var id: String { ref } }
+    private struct Gallery: Identifiable {
+        let id = UUID()
+        let refs: [String]
+        let index: Int
+    }
+}
+
+private struct PictureGallery: View {
+    let refs: [String], tab: String
+    let close: () -> Void
+    @State private var index: Int
+
+    init(refs: [String], tab: String, initialIndex: Int, close: @escaping () -> Void) {
+        self.refs = refs
+        self.tab = tab
+        self.close = close
+        self._index = State(initialValue: initialIndex)
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            TabView(selection: $index) {
+                ForEach(Array(refs.enumerated()), id: \.offset) { idx, ref in
+                    Picture(ref: ref, tab: tab, px: 2048)
+                        .padding()
+                        .tag(idx)
+                }
+            }
+            #if os(iOS)
+            .tabViewStyle(.page(indexDisplayMode: .automatic))
+            #endif
+        }
+        .overlay(alignment: .top) {
+            HStack {
+                if refs.count > 1 {
+                    Text("\(index + 1) / \(refs.count)")
+                        .font(.mono(Size.small, .medium))
+                        .foregroundStyle(.white.opacity(0.85))
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(.black.opacity(0.45), in: .capsule)
+                }
+                Spacer()
+                Button(action: close) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 32, height: 32)
+                        .background(.white.opacity(0.16), in: .circle)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(16)
+        }
+    }
 }
 
 @MainActor private let pictures = NSCache<NSString, NativeImage>()
@@ -415,6 +489,9 @@ struct Picture: View {
         .task(id: ref + "\(px)") {
             let key = "\(ref):\(px)" as NSString
             if let cached = pictures.object(forKey: key) { image = cached; return }
+            if px > 384, let thumb = pictures.object(forKey: "\(ref):384" as NSString) {
+                image = thumb
+            }
             struct Data64: Decodable { @D var data = "" }
             guard let r = try? await orb.ask("image", ["tab": tab, "ref": ref, "px": px], as: Data64.self), let bytes = Data(base64Encoded: r.data), let decoded = NativeImage(data: bytes) else { return }
             pictures.setObject(decoded, forKey: key)

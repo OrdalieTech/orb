@@ -75,7 +75,7 @@ fun LiveActivityBar(t: Tab, rows: List<Row>, modifier: Modifier = Modifier) {
             Spacer(Modifier.width(7.dp))
             T(snap.summary, Modifier.weight(1f), size = 12.5.sp, weight = Medium, color = ink, lines = 1)
             Spacer(Modifier.width(6.dp))
-            T(if (open) "⌄" else "›", size = 14.sp, color = p.mute)
+            ChevronIcon(if (open) IconDir.Down else IconDir.Right, p.mute, size = 12.dp)
         }
 
         if (open) {

@@ -466,3 +466,53 @@ func TestSettingsOfAMachineThatCannotSay(t *testing.T) {
 		t.Fatalf("Plugins of a machine that could not list them: %q", tt.Texts())
 	}
 }
+
+func TestUserMessageLinksAndTrailingPunctuation(t *testing.T) {
+	u, trail := trimURLTrailing("https://example.com/path?a=1).")
+	if u != "https://example.com/path?a=1" || trail != ")." {
+		t.Fatalf("trimURLTrailing = (%q, %q)", u, trail)
+	}
+	rows := map[string][]Row{
+		"x": {
+			{Key: "1", Kind: "you", Text: "check https://example.com/docs, and @file/https://not-a-link"},
+		},
+	}
+	st := State{Self: self, Up: true, Tabs: []Tab{{ID: "x", Peer: self, Loaded: true}}}
+	o := testOrb(st, Home{Machines: machines(0)}, rows)
+	a := testApp(t, o)
+	a.show("x")
+	tt := ui.NewTester(a.view, 1080, 760)
+	tt.Frame()
+	if !tt.HasText("https://example.com/docs") {
+		t.Fatalf("expected user message URL to render, got %q", tt.Texts())
+	}
+}
+
+func TestImageGalleryViewerAndNavigation(t *testing.T) {
+	rows := map[string][]Row{
+		"x": {
+			{Key: "1", Kind: "you", Images: []string{"img1", "img2"}},
+			{Key: "2", Kind: "run", Images: []string{"img3"}},
+		},
+	}
+	all := conversationImages(rows["x"])
+	if len(all) != 3 || all[0] != "img1" || all[1] != "img2" || all[2] != "img3" {
+		t.Fatalf("conversationImages = %v", all)
+	}
+	st := State{Self: self, Up: true, Tabs: []Tab{{ID: "x", Peer: self, Loaded: true}}}
+	o := testOrb(st, Home{Machines: machines(0)}, rows)
+	a := testApp(t, o)
+	a.show("x")
+	a.viewing = [2]string{"img2", "x"}
+	a.viewRefs = all
+	a.viewIndex = 1
+	tt := ui.NewTester(a.view, 1080, 760)
+	tt.Frame()
+	if !tt.HasText("2 / 3") {
+		t.Fatalf("expected gallery counter '2 / 3', got %q", tt.Texts())
+	}
+	// Prefetch should have been requested for neighbours img1 and img3 at 2048px.
+	if !a.loading["img1:2048"] || !a.loading["img3:2048"] {
+		t.Fatalf("expected neighbours prefetched, loading = %v", a.loading)
+	}
+}

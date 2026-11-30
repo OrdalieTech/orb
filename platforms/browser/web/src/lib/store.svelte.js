@@ -1,4 +1,13 @@
-import { HOME_COMMANDS, named, quotePath, shortPeer, tabName, toBase64 } from "./utils.js";
+import {
+  HOME_COMMANDS,
+  createImageCache,
+  named,
+  openGalleryState,
+  quotePath,
+  shortPeer,
+  tabName,
+  toBase64,
+} from "./utils.js";
 import { createMockPeer } from "./mock.js";
 import {
   closeTile as closeTileNode,
@@ -170,7 +179,7 @@ function createOrbStore() {
   let spreadModalOpen = $state(false);
   let explorerPeer = $state("");
   let terminalTab = $state("");
-  let viewerImage = $state(null); // { src, tabId, ref }
+  let viewerImage = $state(null); // { tabId, refs, index }
   let pickerState = $state(null); // { title, options, field, value, hint, resolve }
   let inlinePaletteOpen = $state(false);
   let toolsToggleSeq = $state(0);
@@ -245,6 +254,20 @@ function createOrbStore() {
       replies.set(id, m => (m.error ? reject(new Error(m.error)) : resolve(m.result)));
       send({ do: name, id, ...args });
     });
+  }
+
+  const imageCache = createImageCache(128);
+
+  function getCachedImage(ref, px = 384) {
+    return imageCache.get(ref, px);
+  }
+
+  function getImage(tabId, ref, px = 384) {
+    return imageCache.load(ref, px, () => ask("image", { tab: tabId, ref, px }));
+  }
+
+  function openImageViewer(tabId, ref) {
+    viewerImage = openGalleryState(tabId, rowsByTab[tabId] || [], ref);
   }
 
   function flushRows() {
@@ -1369,6 +1392,9 @@ function createOrbStore() {
     dismissToast,
     send,
     ask,
+    getCachedImage,
+    getImage,
+    openImageViewer,
     getTab,
     getMachine,
     activeTabId,

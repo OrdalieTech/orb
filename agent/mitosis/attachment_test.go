@@ -11,6 +11,7 @@ import (
 	"regexp"
 	goruntime "runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -458,5 +459,67 @@ func TestAFollowerOpensALongConversationAtItsEnd(t *testing.T) {
 	}
 	if all := read("", 0); all.From != 0 || len(all.Messages) != 10 {
 		t.Fatalf("whole: from %d, %d messages", all.From, len(all.Messages))
+	}
+}
+
+func TestResizedImageCacheAndDeduplication(t *testing.T) {
+	a, host := attached(t, faux.AssistantMessage("cached"))
+	var original bytes.Buffer
+	_ = png.Encode(&original, image.NewRGBA(image.Rect(0, 0, 400, 200)))
+	data := base64.StdEncoding.EncodeToString(original.Bytes())
+	if err := host.Session().Prompt(t.Context(), "look", &ai.ImageContent{Data: data, MimeType: "image/png"}); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := a.observe("", "", "", 0)
+	ref := regexp.MustCompile(`"ref":"([\w-]+)"`).FindSubmatch(raw)
+	if ref == nil {
+		t.Fatalf("no ref in snapshot: %s", raw)
+	}
+	args := mitosis.JSON(map[string]any{"ref": string(ref[1]), "size": 200})
+
+	// Concurrent requests for the same (ref, size) deduplicate via in-flight map and populate cache.
+	const workers = 6
+	results := make([]json.RawMessage, workers)
+	errs := make([]error, workers)
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for i := range workers {
+		go func(idx int) {
+			defer wg.Done()
+			results[idx], errs[idx] = a.image(args)
+		}(i)
+	}
+	wg.Wait()
+	for i := range workers {
+		if errs[i] != nil {
+			t.Fatalf("worker %d: %v", i, errs[i])
+		}
+		if !bytes.Equal(results[i], results[0]) {
+			t.Fatalf("worker %d mismatch", i)
+		}
+	}
+
+	// Verify cache entry exists and subsequent call hits cache even if source picture is removed.
+	key := string(ref[1]) + ":200"
+	a.mu.Lock()
+	_, cached := a.resizedCache[key]
+	delete(a.pictures, string(ref[1]))
+	a.mu.Unlock()
+	if !cached {
+		t.Fatalf("expected cache entry for %s", key)
+	}
+	hit, err := a.image(args)
+	if err != nil || !bytes.Equal(hit, results[0]) {
+		t.Fatalf("cache hit failed: %v", err)
+	}
+
+	// Close clears the cache.
+	_ = a.Close()
+	a.mu.Lock()
+	cacheLen := len(a.resizedCache)
+	cacheBytes := a.resizedBytes
+	a.mu.Unlock()
+	if cacheLen != 0 || cacheBytes != 0 {
+		t.Fatalf("Close did not clear cache: len=%d bytes=%d", cacheLen, cacheBytes)
 	}
 }

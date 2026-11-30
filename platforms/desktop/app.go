@@ -40,87 +40,89 @@ type renaming struct {
 // app is everything the window shows that the view does not say: where it is, each conversation's
 // draft, the sheets open.
 type app struct {
-	o          *Orb
-	stack      []screen
+	o            *Orb
+	stack        []screen
 	tab          string               // the conversation shown, "" for Home
 	allOpen      bool                 // Home shows every open conversation, not the first few
 	target       [2]string            // the machine and folder Home's next message starts in; none, this computer
 	deviceFilter string               // Home peer filter (synced with target when picked from MAGI)
 	folderFilter string               // Home folder filter (synced with target when picked from folder pills)
-	instant    bool                 // a key acted: the frame shows what it did at once, nothing a key does animates
-	closed     []string             // the threads of the tabs closed, newest last, which ⌘⇧T reopens
-	scale      float32              // the window's zoom (⌘= ⌘- ⌘0), 0 for 1
-	entering   ui.ElementTransition // how the tile being built shows what it switched to
-	drafts     map[string]string    // each conversation's draft, "" for Home's
-	focus      int                  // asked to focus the prompt box, each time it grows
-	picker     *picker
-	rename     *renaming
-	root       *tile     // the window's tiles
-	active     *tile     // the tile the keys act on; a.tab is its conversation
-	building   *tile     // the tile being built
-	corner     bool      // it reaches the window's top right, where the window's controls are
-	left       bool      // or its top left, where the traffic lights are
-	narrow     bool      // it is too narrow for its bar's details
-	tight      bool      // and for its gauges: a column among four or five
-	barHover   bool      // the pointer is on its bar, which shows its controls
-	tools      bool      // they are drawn: left of its readings, which then stay put
-	dragging   bool      // something is dragged: the tiles show where it would drop
-	dragNow    bool      // a source said so in this frame
-	linger     int       // frames the tiles keep taking a drop after the drag, which arrives after release
-	morph      time.Time // until when the tiles glide to new places
-	zoomed     *tile     // the tile shown alone, nil for the layout
-	savedTiles []byte    // the layout as last saved
-	model      string    // the conversation whose model sheet shows, next for a machine's default
-	defaultOf  string    // that machine
-	fresh      *Tab      // what a new conversation starts on: this computer's models and default, nil until read
-	reading    bool      // fresh is being read
-	viewing    [2]string // an image shown whole: its reference and conversation
-	notice     string    // one line that fades: copied, or why something failed
-	undo       func()    // what takes back what it says, while it shows
-	lists      map[string]*ui.ListState
-	shells     map[string]*shell // each conversation's terminal, while it lives
-	answer     map[string]string // the free answer typed to an interrupt
-	defaults   map[string]*Tab   // what a new conversation on each machine starts on, as it last said
+	instant      bool                 // a key acted: the frame shows what it did at once, nothing a key does animates
+	closed       []string             // the threads of the tabs closed, newest last, which ⌘⇧T reopens
+	scale        float32              // the window's zoom (⌘= ⌘- ⌘0), 0 for 1
+	entering     ui.ElementTransition // how the tile being built shows what it switched to
+	drafts       map[string]string    // each conversation's draft, "" for Home's
+	focus        int                  // asked to focus the prompt box, each time it grows
+	picker       *picker
+	rename       *renaming
+	root         *tile     // the window's tiles
+	active       *tile     // the tile the keys act on; a.tab is its conversation
+	building     *tile     // the tile being built
+	corner       bool      // it reaches the window's top right, where the window's controls are
+	left         bool      // or its top left, where the traffic lights are
+	narrow       bool      // it is too narrow for its bar's details
+	tight        bool      // and for its gauges: a column among four or five
+	barHover     bool      // the pointer is on its bar, which shows its controls
+	tools        bool      // they are drawn: left of its readings, which then stay put
+	dragging     bool      // something is dragged: the tiles show where it would drop
+	dragNow      bool      // a source said so in this frame
+	linger       int       // frames the tiles keep taking a drop after the drag, which arrives after release
+	morph        time.Time // until when the tiles glide to new places
+	zoomed       *tile     // the tile shown alone, nil for the layout
+	savedTiles   []byte    // the layout as last saved
+	model        string    // the conversation whose model sheet shows, next for a machine's default
+	defaultOf    string    // that machine
+	fresh        *Tab      // what a new conversation starts on: this computer's models and default, nil until read
+	reading      bool      // fresh is being read
+	viewing      [2]string // an image shown whole: its reference and conversation
+	viewRefs     []string  // all image references in the conversation for gallery navigation
+	viewIndex    int       // current index in viewRefs
+	notice       string    // one line that fades: copied, or why something failed
+	undo         func()    // what takes back what it says, while it shows
+	lists        map[string]*ui.ListState
+	shells       map[string]*shell // each conversation's terminal, while it lives
+	answer       map[string]string // the free answer typed to an interrupt
+	defaults     map[string]*Tab   // what a new conversation on each machine starts on, as it last said
 
 	expanded map[string]bool              // the actions open, by tab and key
 	details  map[string]map[string]string // what an open action was given and returned
 	pics     map[string]*ui.Bitmap        // pictures by reference and size
 	loading  map[string]bool              // pictures asked for
 
-	query         string                  // the model sheet's search
-	modelProvider string                  // selected provider filter inside modelSheet
-	accounts      []Account               // the accounts of the machine the model sheet shows
-	accountsOf    string                  // that machine
-	providers     []Provider              // the providers of the machine the model sheet shows
-	providersOf   string                  // that machine
-	dismissedBlue map[string]bool         // tabs whose PATTERN BLUE banner was dismissed while acting
-	hiddenPeers   map[string]bool         // peers hidden from the Home peer grid
-	showHiddenPeers bool                  // whether hidden peers are currently revealed in the Home peer grid
-	found      map[string][]Completion // each conversation's @ completions
-	foundFor   map[string]string       // the @ token they were asked for
-	focused    int                     // the last focus request the prompt box took
-	path       string                  // what filters the explorer, or a path typed into it
-	dir        Dirs                    // the folder it shows
-	dirOf      string                  // on that machine
-	dirErr     string                  // why it could not list it
-	exploring  string                  // the machine the explorer shows, "" closed
-	gone       map[string]bool         // tabs closed here, until the view says so too
+	query           string                  // the model sheet's search
+	modelProvider   string                  // selected provider filter inside modelSheet
+	accounts        []Account               // the accounts of the machine the model sheet shows
+	accountsOf      string                  // that machine
+	providers       []Provider              // the providers of the machine the model sheet shows
+	providersOf     string                  // that machine
+	dismissedBlue   map[string]bool         // tabs whose PATTERN BLUE banner was dismissed while acting
+	hiddenPeers     map[string]bool         // peers hidden from the Home peer grid
+	showHiddenPeers bool                    // whether hidden peers are currently revealed in the Home peer grid
+	found           map[string][]Completion // each conversation's @ completions
+	foundFor        map[string]string       // the @ token they were asked for
+	focused         int                     // the last focus request the prompt box took
+	path            string                  // what filters the explorer, or a path typed into it
+	dir             Dirs                    // the folder it shows
+	dirOf           string                  // on that machine
+	dirErr          string                  // why it could not list it
+	exploring       string                  // the machine the explorer shows, "" closed
+	gone            map[string]bool         // tabs closed here, until the view says so too
 	palette         bool                    // Go to (⌘K) shows
 	search          string                  // what it looks for
 	pick            int                     // the line ↩ chooses
 	showArchived    bool                    // Go to (⌘K): whether archived threads are shown
 	archived        []Entry                 // Go to (⌘K): archived threads fetched via threads.archived
 	archivedLoading bool                    // Go to (⌘K): true while fetching archived threads
-	listing    time.Time               // until when a tab shown waits for the view to list it
-	answered   string                  // the pairing claim answered, until the view drops it
-	asked      map[string]time.Time    // when each question showed: its keys arm a moment later
-	keyed      bool                    // what shows now was opened by a key, so it shows at once
-	carded       bool                 // the start screen's title has wiped in, once a launch
-	opening      string               // the thread being opened, until its Orb answers
-	overview     bool                 // live agent grid view (pinch out or ⌘G)
-	pinchScale   float32              // live cumulative trackpad pinch scale (1.0 at rest)
-	pinchAt      time.Time            // timestamp of last trackpad InputZoom event
-	pinchCool    time.Time            // short cooldown after pinch commits so momentum doesn't re-trigger
+	listing         time.Time               // until when a tab shown waits for the view to list it
+	answered        string                  // the pairing claim answered, until the view drops it
+	asked           map[string]time.Time    // when each question showed: its keys arm a moment later
+	keyed           bool                    // what shows now was opened by a key, so it shows at once
+	carded          bool                    // the start screen's title has wiped in, once a launch
+	opening         string                  // the thread being opened, until its Orb answers
+	overview        bool                    // live agent grid view (pinch out or ⌘G)
+	pinchScale      float32                 // live cumulative trackpad pinch scale (1.0 at rest)
+	pinchAt         time.Time               // timestamp of last trackpad InputZoom event
+	pinchCool       time.Time               // short cooldown after pinch commits so momentum doesn't re-trigger
 }
 
 // cmd is the key that goes with the app's shortcuts: Command on macOS, Control elsewhere.

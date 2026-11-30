@@ -16,6 +16,8 @@ import androidx.compose.ui.focus.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.*
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.text.style.TextDecoration
@@ -78,10 +80,10 @@ fun PromptBox(
         value = TextFieldValue(""); cites.clear()
         return text
     }
-    // Its corners follow the screen's, from where it floats: above the navigation bar.
+    // Its corners follow the screen's, from where it floats: above the navigation bar (excluding IME so there's no double gap).
     val shape = bezel(8.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())
     Column(
-        modifier.fillMaxWidth().navigationBarsPadding().padding(start = 8.dp, end = 8.dp, bottom = 8.dp)
+        modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars.exclude(WindowInsets.ime)).padding(start = 8.dp, end = 8.dp, bottom = 8.dp)
             .clip(shape).background(p.raised).border(1.dp, p.rule, shape).animateContentSize(spring(stiffness = 500f)),
     ) {
         // The top edge is a handle, unmarked until used: drag it to give the draft more room.
@@ -89,8 +91,24 @@ fun PromptBox(
             detectVerticalDragGestures { _, dy -> extra = (extra - dy / density.density).coerceIn(0f, 320f) }
         }, contentAlignment = Alignment.Center) { Box(Modifier.size(36.dp, 3.dp).clip(RoundedCornerShape(2.dp)).background(if (extra > 0f) p.fg else Color.Transparent)) }
         if (cites.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            cites.toList().forEach { c -> Box(Modifier.press { cites.remove(c) }) { Chip("@ ${c.substringAfterLast('/')}  ×", caps = false) } }
-            Box(Modifier.press(onClick = c.onCite)) { Chip("+ cite", ChipKind.Quiet) }
+            cites.toList().forEach { cite ->
+                Row(
+                    Modifier.press { cites.remove(cite) }.clip(Soft).border(1.dp, p.rule, Soft).padding(horizontal = 8.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    T("@ ${cite.substringAfterLast('/')}", size = 12.sp, color = p.fg, weight = Medium)
+                    CloseIcon(p.meta, size = 10.dp)
+                }
+            }
+            Row(
+                Modifier.press(onClick = c.onCite).semantics { contentDescription = "attach" }.clip(Soft).border(1.dp, p.rule, Soft).padding(horizontal = 8.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                PlusIcon(p.mute, size = 10.dp)
+                T("cite", size = 12.sp, color = p.mute, weight = Medium)
+            }
         }
         // Typing / opens the palette: the app's commands and the core's, filtered as you type.
         val query = value.text.takeIf { it.startsWith("/") && it.none(Char::isWhitespace) }?.drop(1)
@@ -123,7 +141,13 @@ fun PromptBox(
                 }
             }
         }
-        Box(Modifier.fillMaxWidth().heightIn(min = ((if (rows.isEmpty()) 52 else 40) + extra).dp, max = (240 + extra).dp).padding(horizontal = 14.dp, vertical = 6.dp)) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = ((if (rows.isEmpty()) 44 else 38) + extra).dp, max = (148 + extra).dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+        ) {
             BasicTextField(
                 value, { value = it }, Modifier.fillMaxWidth().focusRequester(focus), textStyle = type(16.sp, p.fg), cursorBrush = SolidColor(p.fg),
                 visualTransformation = tokens,
@@ -131,7 +155,7 @@ fun PromptBox(
             )
         }
         Row(
-            Modifier.fillMaxWidth().padding(start = 14.dp, end = 8.dp, top = 2.dp, bottom = 8.dp),
+            Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(start = 14.dp, end = 8.dp, top = 2.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // Where it runs is chosen on Home; a conversation stays where it started, as on the desktop.
@@ -154,12 +178,18 @@ fun PromptBox(
                     }
                 } ?: "phone"
                 val shownWhere = if (whereLabel.length > 20) whereLabel.take(19) + "…" else whereLabel
-                T(shownWhere + if (session == null && targetOverride == null) " ▾" else "", size = 14.sp, weight = Strong, lines = 1)
+                T(shownWhere, size = 14.sp, weight = Strong, lines = 1)
+                if (session == null && targetOverride == null) {
+                    Spacer(Modifier.width(4.dp))
+                    ChevronIcon(IconDir.Down, p.fg, size = 11.dp)
+                }
             }
             Row(Modifier.weight(1f).press { c.chooseModel(session) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 val on = session ?: c.fresh
                 val name = on?.model?.substringAfter('/')?.ifEmpty { null } ?: if (on?.loaded == true && !on.asleep && on.models.isEmpty()) "connect a provider" else "model"
-                T("$name ▾", Modifier.weight(1f, fill = false), size = 14.sp, weight = Medium, color = p.mute, lines = 1)
+                T(name, Modifier.weight(1f, fill = false), size = 14.sp, weight = Medium, color = p.mute, lines = 1)
+                Spacer(Modifier.width(4.dp))
+                ChevronIcon(IconDir.Down, p.mute, size = 11.dp)
                 // Reasoning as a small meter: one bar per level the model takes, lit up to the current one.
                 val levels = on?.levels.orEmpty()
                 val at = levels.indexOf(on?.thinking)
@@ -167,17 +197,19 @@ fun PromptBox(
                     levels.forEachIndexed { i, l -> Box(Modifier.size(3.dp, (5 + 2 * i).dp).background(if (i <= at && l != "off") p.fg else p.rule)) }
                 }
             }
-            if (cites.isEmpty()) Box(Modifier.press(onClick = c.onCite).padding(6.dp)) { T("@", size = 19.sp, color = p.mute) }
+            if (cites.isEmpty()) Box(Modifier.press(onClick = c.onCite).semantics { contentDescription = "attach" }.padding(6.dp), contentAlignment = Alignment.Center) {
+                AttachIcon(p.mute, size = 18.dp)
+            }
             val mode = when { busy && value.text.isBlank() -> 0; busy -> 1; else -> 2 }
             AnimatedContent(mode, transitionSpec = { (fadeIn(tween(180)) + scaleIn(tween(180), 0.9f)) togetherWith fadeOut(tween(120)) }, label = "act") { m ->
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     when (m) {
-                        0 -> Round("■", Ink.Rupture) { session?.let { c.v.send("abort", "tab" to it.id) } }
+                        0 -> Round("stop", Ink.Rupture, { session?.let { c.v.send("abort", "tab" to it.id) } }) { StopIcon(p.bg) }
                         1 -> {
                             Box(Modifier.press { take()?.let(onSend) }.padding(horizontal = 8.dp, vertical = 6.dp)) { T("queue", size = 14.sp, weight = Medium, color = p.mute) }
-                            Round("↑", p.fg) { take()?.let { text -> session?.let { c.v.send("steer", "tab" to it.id, "text" to text) } } }
+                            Round("send", p.fg, { take()?.let { text -> session?.let { c.v.send("steer", "tab" to it.id, "text" to text) } } }) { SendIcon(p.bg) }
                         }
-                        else -> Round("↑", if (value.text.isBlank() && cites.isEmpty()) p.rule else p.fg) { take()?.let(onSend) }
+                        else -> Round("send", if (value.text.isBlank() && cites.isEmpty()) p.rule else p.fg, { take()?.let(onSend) }) { SendIcon(p.bg) }
                     }
                 }
             }
@@ -187,7 +219,8 @@ fun PromptBox(
 
 /** The box's one action, as on the desktop: a filled circle with its mark. */
 @Composable
-private fun Round(mark: String, fill: Color, onClick: () -> Unit) =
-    Box(Modifier.press(onClick = onClick).size(36.dp).clip(Pill).background(fill), contentAlignment = Alignment.Center) {
-        T(mark, size = 17.sp, weight = Strong, color = p.bg)
-    }
+private fun Round(description: String, fill: Color, onClick: () -> Unit, icon: @Composable () -> Unit) =
+    Box(
+        Modifier.press(onClick = onClick).semantics { contentDescription = description }.size(36.dp).clip(Pill).background(fill),
+        contentAlignment = Alignment.Center,
+    ) { icon() }

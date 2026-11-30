@@ -14,22 +14,22 @@
     if (!imgs?.length) return;
     for (const ref of imgs) {
       if (thumbs[ref]) continue;
+      const cached = orb.getCachedImage(ref, 384);
+      if (cached) {
+        thumbs = { ...thumbs, [ref]: cached };
+        continue;
+      }
       orb
-        .ask("image", { tab: tabId, ref, px: 384 })
-        .then(r => {
-          if (r?.data) thumbs = { ...thumbs, [ref]: `data:image/png;base64,${r.data}` };
+        .getImage(tabId, ref, 384)
+        .then(url => {
+          if (url) thumbs = { ...thumbs, [ref]: url };
         })
         .catch(() => {});
     }
   });
 
   function openViewer(ref) {
-    orb
-      .ask("image", { tab: tabId, ref, px: 0 })
-      .then(r => {
-        if (r?.data) orb.viewerImage = { src: `data:image/png;base64,${r.data}`, tabId, ref };
-      })
-      .catch(() => {});
+    orb.openImageViewer(tabId, ref);
   }
 </script>
 
@@ -60,6 +60,8 @@
             <span class="tok-file">{seg.text}</span>
           {:else if seg.kind === "ref"}
             <span class="tok-ref">{seg.text}</span>
+          {:else if seg.kind === "link"}
+            <a class="md-link" href={seg.href} target="_blank" rel="noreferrer">{seg.text}</a>
           {:else}
             {seg.text}
           {/if}
@@ -244,6 +246,14 @@
     color: var(--meta);
     font-weight: 500;
   }
+  .md-link {
+    color: inherit;
+    text-decoration: underline;
+    text-decoration-color: var(--rule-strong);
+    text-underline-offset: 3px;
+    transition: text-decoration-color var(--t-fast) var(--ease);
+  }
+  .md-link:hover { text-decoration-color: var(--rupture); }
   .row-said {
     padding: 4px 0;
   }

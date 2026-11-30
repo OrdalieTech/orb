@@ -1,6 +1,6 @@
 <script>
   import { orb } from "../lib/store.svelte.js";
-  import { named, SHORTCUT_GROUPS } from "../lib/utils.js";
+  import { named, SHORTCUT_GROUPS, stepGallery } from "../lib/utils.js";
 
   // 1. Universal Cmd/Ctrl+K Command Palette
   let palQuery = $state("");
@@ -167,11 +167,60 @@
     if (orb.shortcutsOpen) requestAnimationFrame(() => shortcutsBackdrop?.focus());
   });
 
-  $effect(() => {
-    if (orb.viewerImage) {
-      imgZoom = 1;
-      requestAnimationFrame(() => imgBackdrop?.focus());
+  // 3. Zoomable Swipeable Image Gallery Viewer
+  let imgZoom = $state(1);
+  let viewerSrc = $state("");
+  let touchStartX = 0;
+  let touchStartY = 0;
+
+  function stepViewer(delta) {
+    const next = stepGallery(orb.viewerImage, delta);
+    if (next !== orb.viewerImage) orb.viewerImage = next;
+  }
+
+  function onImgTouchStart(e) {
+    if (imgZoom > 1 || e.touches.length !== 1) return;
+    touchStartX = e.touches[0].clientX;
+    touchStartY = e.touches[0].clientY;
+  }
+
+  function onImgTouchEnd(e) {
+    if (imgZoom > 1 || !touchStartX || e.changedTouches.length !== 1) return;
+    const dx = e.changedTouches[0].clientX - touchStartX;
+    const dy = e.changedTouches[0].clientY - touchStartY;
+    touchStartX = 0;
+    touchStartY = 0;
+    if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+      stepViewer(dx < 0 ? 1 : -1);
     }
+  }
+
+  $effect(() => {
+    const v = orb.viewerImage;
+    if (!v || !v.refs?.length) {
+      viewerSrc = "";
+      return;
+    }
+    imgZoom = 1;
+    requestAnimationFrame(() => imgBackdrop?.focus());
+    const ref = v.refs[v.index];
+    if (!ref) {
+      viewerSrc = "";
+      return;
+    }
+    viewerSrc = orb.getCachedImage(ref, 2048) || "";
+    let stale = false;
+    orb
+      .getImage(v.tabId, ref, 2048)
+      .then(url => {
+        if (!stale && url) viewerSrc = url;
+      })
+      .catch(() => {});
+    if (v.index > 0) orb.getImage(v.tabId, v.refs[v.index - 1], 2048).catch(() => {});
+    if (v.index + 1 < v.refs.length) orb.getImage(v.tabId, v.refs[v.index + 1], 2048).catch(() => {});
+    return () => {
+      stale = true;
+    };
   });
 
   function onPickKey(e) {
@@ -190,8 +239,7 @@
     }
   }
 
-  // 3. Zoomable Image Viewer
-  let imgZoom = $state(1);
+  // (Image viewer state & effects are defined above)
 </script>
 
 <!-- Command Palette (Cmd/Ctrl+K) -->
@@ -375,8 +423,10 @@
   </div>
 {/if}
 
-<!-- Zoomable Image Viewer -->
+<!-- Zoomable Image Gallery Viewer -->
 {#if orb.viewerImage}
+  {@const viewerCount = orb.viewerImage.refs?.length || 0}
+  {@const viewerIndex = orb.viewerImage.index || 0}
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <div
     bind:this={imgBackdrop}
@@ -388,24 +438,49 @@
     onclick={e => { if (e.target === e.currentTarget) orb.viewerImage = null; }}
     onkeydown={e => {
       if (e.key === "Escape") orb.viewerImage = null;
-      if (e.key === "+" || e.key === "=") imgZoom = Math.min(4, imgZoom + 0.5);
-      if (e.key === "-") imgZoom = Math.max(0.5, imgZoom - 0.5);
-      if (e.key === "0") imgZoom = 1;
+      else if (e.key === "ArrowLeft") { e.preventDefault(); stepViewer(-1); }
+      else if (e.key === "ArrowRight") { e.preventDefault(); stepViewer(1); }
+      else if (e.key === "+" || e.key === "=") imgZoom = Math.min(4, imgZoom + 0.5);
+      else if (e.key === "-") imgZoom = Math.max(0.5, imgZoom - 0.5);
+      else if (e.key === "0") imgZoom = 1;
     }}
     onwheel={e => { e.preventDefault(); imgZoom = Math.max(0.5, Math.min(4, imgZoom + (e.deltaY < 0 ? 0.2 : -0.2))); }}
+    ontouchstart={onImgTouchStart}
+    ontouchend={onImgTouchEnd}
   >
     <div class="img-bar">
+      {#if viewerCount > 1}
+        <span class="img-count">{viewerIndex + 1} / {viewerCount}</span>
+      {/if}
       <button type="button" class="btn" onclick={() => (imgZoom = Math.max(0.5, imgZoom - 0.5))}>−</button>
       <button type="button" class="btn" onclick={() => (imgZoom = 1)}>{Math.round(imgZoom * 100)}%</button>
       <button type="button" class="btn" onclick={() => (imgZoom = Math.min(4, imgZoom + 0.5))}>+</button>
       <button type="button" class="btn inverted" onclick={() => (orb.viewerImage = null)}>close</button>
     </div>
-    <img
-      src={orb.viewerImage.src}
-      alt=""
-      style="transform: scale({imgZoom});"
-      ondblclick={() => (imgZoom = imgZoom > 1 ? 1 : 2)}
-    />
+    {#if viewerCount > 1}
+      <button
+        type="button"
+        class="img-nav prev"
+        aria-label="Previous image"
+        disabled={viewerIndex <= 0}
+        onclick={() => stepViewer(-1)}
+      >‹</button>
+      <button
+        type="button"
+        class="img-nav next"
+        aria-label="Next image"
+        disabled={viewerIndex >= viewerCount - 1}
+        onclick={() => stepViewer(1)}
+      >›</button>
+    {/if}
+    {#if viewerSrc}
+      <img
+        src={viewerSrc}
+        alt=""
+        style="transform: scale({imgZoom});"
+        ondblclick={() => (imgZoom = imgZoom > 1 ? 1 : 2)}
+      />
+    {/if}
   </div>
 {/if}
 
@@ -604,8 +679,41 @@
     right: 16px;
     z-index: 2;
     display: flex;
+    align-items: center;
     gap: 6px;
   }
+  .img-count {
+    padding: 4px 9px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: #fff;
+    background: rgba(255, 255, 255, 0.12);
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    border-radius: var(--radius-sm);
+    user-select: none;
+  }
+  .img-nav {
+    position: fixed;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 2;
+    width: 40px;
+    height: 56px;
+    display: grid;
+    place-items: center;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    border-radius: var(--radius-sm);
+    background: rgba(0, 0, 0, 0.55);
+    color: #fff;
+    font-size: 26px;
+    line-height: 1;
+    cursor: pointer;
+    transition: background-color var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease);
+  }
+  .img-nav.prev { left: 16px; }
+  .img-nav.next { right: 16px; }
+  .img-nav:hover:not(:disabled) { background: rgba(255, 255, 255, 0.18); }
+  .img-nav:disabled { opacity: 0.28; cursor: default; }
   .img-backdrop img {
     max-width: 92vw;
     max-height: 88dvh;

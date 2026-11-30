@@ -32,6 +32,7 @@ import androidx.compose.ui.res.painterResource
 import tech.ordalie.orb.R
 import kotlin.math.roundToInt
 import kotlinx.coroutines.*
+import java.util.concurrent.ConcurrentHashMap
 
 /** A hairline separates regions — turns, table rows, the prompt — never words. */
 @Composable
@@ -166,7 +167,7 @@ fun Ordalie(size: Dp = 26.dp, color: Color = p.rule) = Image(painterResource(R.d
 fun MenuMark(onClick: () -> Unit) = Box(Modifier.press(onClick = onClick).semantics { contentDescription = "menu" }.padding(10.dp)) {
     val ink = p.fg
     Canvas(Modifier.size(16.dp, 11.dp)) {
-        listOf(0f, 0.5f, 1f).forEach { f -> drawLine(ink, Offset(0f, size.height * f), Offset(size.width, size.height * f), 1.4.dp.toPx(), StrokeCap.Round) }
+        listOf(0f, 0.5f, 1f).forEach { f -> drawLine(ink, Offset(0f, size.height * f), Offset(size.width, size.height * f), 1.7.dp.toPx(), StrokeCap.Round) }
     }
 }
 
@@ -218,7 +219,10 @@ fun Stretch(text: String, height: Dp, color: Color = p.fg, squeeze: Float = 1f, 
 @Composable
 fun ActionLine(verb: String, target: String, result: String, live: Boolean = false, failed: Boolean = false, open: Boolean? = null) = Column(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.width(16.dp)) { if (live) Dot(pulse = true, size = 6.dp) else if (open != null) T(if (open) "⌄" else "›", size = 14.sp, color = p.meta) }
+        Box(Modifier.width(16.dp), contentAlignment = Alignment.CenterStart) {
+            if (live) Dot(pulse = true, size = 6.dp)
+            else if (open != null) ChevronIcon(if (open) IconDir.Down else IconDir.Right, p.meta, size = 12.dp)
+        }
         T(verb, Modifier.width(72.dp), size = 14.sp, weight = Medium, color = if (live) p.fg else p.mute, lines = 1)
         T(target, Modifier.weight(1f), size = 14.sp, color = if (live) p.fg else p.mute, lines = 1)
         if (!failed) { Spacer(Modifier.width(8.dp)); T(result, Modifier.fillMaxWidth(0.3f), size = 13.sp, color = p.meta, lines = 1) }
@@ -240,7 +244,9 @@ fun Slot(name: String, state: String = "", modifier: Modifier = Modifier, body: 
 @Composable
 fun Header(title: String, sub: String = "", back: () -> Unit, hue: Int? = null, right: @Composable RowScope.() -> Unit = {}) =
     Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Box(Modifier.press(onClick = back).padding(horizontal = 10.dp, vertical = 2.dp)) { T("‹", size = 28.sp, color = p.fg) }
+        Box(Modifier.press(onClick = back).semantics { contentDescription = "back" }.padding(horizontal = 10.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+            BackIcon(p.fg, size = 20.dp)
+        }
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 if (hue != null) Where(hue)
@@ -256,16 +262,68 @@ private val pictures = object : LruCache<String, ImageBitmap>((java.lang.Runtime
     override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4
 }
 
-/** An image [load]ed at [px], already fitted by its Orb, when it first comes on screen; decoded off the main thread. */
-@Composable
-fun Picture(ref: String, px: Int, load: suspend (Int) -> String?, modifier: Modifier = Modifier) {
+/** Deduplicates concurrent fetches for the same (ref, px) across scrolling, recomposition, and prefetch. */
+private val inflightPictures = ConcurrentHashMap<String, Deferred<ImageBitmap?>>()
+
+/** Returns the cached bitmap for [ref] at [px], falling back to the 384px thumbnail while larger sizes load. */
+fun cachedPicture(ref: String, px: Int): ImageBitmap? =
+    pictures.get("$ref:$px") ?: if (px > 384) pictures.get("$ref:384") else null
+
+private suspend fun fetchPicture(ref: String, px: Int, load: suspend (Int) -> String?): ImageBitmap? {
     val key = "$ref:$px"
-    val image by produceState(pictures.get(key), key) {
-        if (value == null) value = withContext(Dispatchers.Default) {
-            load(px)?.let { runCatching { java.util.Base64.getDecoder().decode(it) }.getOrNull() }?.let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }
-        }?.also { pictures.put(key, it) }
+    pictures.get(key)?.let { return it }
+    val created = CompletableDeferred<ImageBitmap?>()
+    val existing = inflightPictures.putIfAbsent(key, created)
+    if (existing != null) return existing.await()
+    return try {
+        val decoded = withContext(Dispatchers.Default) {
+            load(px)?.let { runCatching { java.util.Base64.getDecoder().decode(it) }.getOrNull() }
+                ?.let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }
+        }
+        if (decoded != null) pictures.put(key, decoded)
+        created.complete(decoded)
+        decoded
+    } catch (e: Throwable) {
+        created.complete(null)
+        if (e is CancellationException) throw e
+        null
+    } finally {
+        inflightPictures.remove(key, created)
     }
-    image?.let { Image(it, null, modifier, contentScale = ContentScale.Fit) } ?: Box(modifier.size(96.dp).background(p.raised, Soft))
+}
+
+/** Warms [ref] at [px] in the background without blocking the caller. */
+fun prefetchPicture(ref: String, px: Int, scope: CoroutineScope, load: suspend (Int) -> String?) {
+    val key = "$ref:$px"
+    if (pictures.get(key) != null || inflightPictures.containsKey(key)) return
+    scope.launch(Dispatchers.Default) { runCatching { fetchPicture(ref, px, load) } }
+}
+
+/** An image [load]ed at [px], already fitted by its Orb, showing any cached thumbnail immediately and cross-fading in. */
+@Composable
+fun Picture(ref: String, px: Int, load: suspend (Int) -> String?, modifier: Modifier = Modifier, showLoading: Boolean = true) {
+    val key = "$ref:$px"
+    val image by produceState(cachedPicture(ref, px), key) {
+        if (pictures.get(key) == null) {
+            fetchPicture(ref, px, load)?.let { value = it }
+        }
+    }
+    val img = image
+    if (img != null) {
+        val alpha by animateFloatAsState(1f, tween(180), label = "pictureAlpha")
+        Image(img, null, modifier.graphicsLayer { this.alpha = alpha }, contentScale = ContentScale.Fit)
+    } else if (showLoading) {
+        val pulse = rememberInfiniteTransition(label = "picturePlaceholder")
+        val a by pulse.animateFloat(
+            initialValue = 0.45f,
+            targetValue = 0.90f,
+            animationSpec = infiniteRepeatable(tween(800, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "placeholderAlpha",
+        )
+        Box(modifier.size(96.dp).clip(Soft).background(p.raised.copy(alpha = a)).border(1.dp, p.rule.copy(alpha = 0.45f), Soft))
+    } else {
+        Box(modifier.size(96.dp))
+    }
 }
 
 fun Context.copy(text: String, what: String = "copied") {

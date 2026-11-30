@@ -29,7 +29,7 @@ fun Launching(c: Ctx) {
         Row(Modifier.fillMaxWidth().press(enabled = !starting) { gone = text }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Dot(if (starting) p.mute else Ink.Rupture, pulse = starting); Spacer(Modifier.width(10.dp))
             T(text, Modifier.weight(1f), size = 13.sp, color = if (starting) p.mute else Ink.Rupture, lines = 3)
-            if (!starting) T("×", Modifier.padding(start = 10.dp), size = 16.sp, color = p.meta)
+            if (!starting) Box(Modifier.padding(start = 10.dp), contentAlignment = Alignment.Center) { CloseIcon(p.meta, size = 13.dp) }
         }
     }
 }

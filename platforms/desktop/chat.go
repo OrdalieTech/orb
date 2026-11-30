@@ -654,8 +654,13 @@ func (a *app) folded(c *ui.Context, text string, ink ui.Color) ui.Element {
 	return e
 }
 
-// tokenPattern finds cited files, skills and references, which stay recognisable after sending.
-var tokenPattern = regexp.MustCompile(`(^|\s)(/skill:[\w.-]+|@[^\s]+|#[\w-]+)`)
+// tokenPattern finds cited files, skills, references, and bare URLs, which stay recognisable after sending.
+var tokenPattern = regexp.MustCompile(`(^|\s)(/skill:[\w.-]+|@[^\s]+|#[\w-]+|https?://[^\s<>]+)`)
+
+func trimURLTrailing(raw string) (string, string) {
+	trimmed := strings.TrimRight(raw, ".,;:!?)")
+	return trimmed, raw[len(trimmed):]
+}
 
 func tokens(c *ui.Context, text string) ui.Element {
 	pal := p(c)
@@ -663,16 +668,31 @@ func tokens(c *ui.Context, text string) ui.Element {
 		at := 0
 		for _, m := range tokenPattern.FindAllStringSubmatchIndex(text, -1) {
 			ui.Text(c, text[at:m[4]])
-			tok := ui.Text(c, text[m[4]:m[5]])
-			if text[m[4]] == '/' {
-				tok.TextColor(pal.bg).TextBackground(pal.fg)
-			} else {
-				tok.Underline()
+			raw := text[m[4]:m[5]]
+			switch {
+			case strings.HasPrefix(raw, "http://") || strings.HasPrefix(raw, "https://"):
+				u, trail := trimURLTrailing(raw)
+				ui.Link(c, u, u)
+				if trail != "" {
+					ui.Text(c, trail)
+				}
+			case raw[0] == '/':
+				ui.Text(c, raw).TextColor(pal.bg).TextBackground(pal.fg)
+			default:
+				ui.Text(c, raw).Underline()
 			}
 			at = m[5]
 		}
 		ui.Text(c, text[at:])
 	})
+}
+
+func conversationImages(rows []Row) []string {
+	var all []string
+	for _, r := range rows {
+		all = append(all, r.Images...)
+	}
+	return all
 }
 
 // pictures is a row of thumbnails, fetched small from the Orb; a click shows one whole.
@@ -684,7 +704,15 @@ func (a *app) pictures(c *ui.Context, refs []string, t *Tab) {
 		ui.Row(c).Gap(6).Children(func() {
 			for _, ref := range refs {
 				if press(a.picture(c.Key(ref), ref, t.ID, 384).Height(112).Radius(soft).Clip()) {
+					all := conversationImages(a.o.rows[t.ID])
+					idx := slices.Index(all, ref)
+					if idx < 0 {
+						all = []string{ref}
+						idx = 0
+					}
 					a.viewing = [2]string{ref, t.ID}
+					a.viewRefs = all
+					a.viewIndex = idx
 				}
 			}
 		})
@@ -707,38 +735,107 @@ func (p *decoded) UnmarshalJSON(b []byte) error {
 	return err
 }
 
+// ensurePicture starts fetching ref at px if not already cached or in flight.
+func (a *app) ensurePicture(ref, tab string, px int) {
+	key := fmt.Sprint(ref, ":", px)
+	if a.pics[key] != nil || a.loading[key] {
+		return
+	}
+	a.loading[key] = true
+	then(a.o, func(r decoded, err error) {
+		if err == nil {
+			a.pics[key] = r.b
+		}
+		if a.pics[key] == nil { // asked again a while later, not each frame: an evicted image stays not found
+			time.AfterFunc(10*time.Second, func() { a.o.win.Update(func() { delete(a.loading, key) }) })
+		}
+	}, "image", "tab", tab, "ref", ref, "px", px)
+}
+
 // picture is an image fetched at px, already fitted by its Orb, the first time it shows.
 func (a *app) picture(c *ui.Context, ref, tab string, px int) ui.Element {
 	key := fmt.Sprint(ref, ":", px)
 	if b := a.pics[key]; b != nil {
 		return ui.Image(c, b)
 	}
-	if !a.loading[key] {
-		a.loading[key] = true
-		then(a.o, func(r decoded, err error) {
-			if err == nil {
-				a.pics[key] = r.b
-			}
-			if a.pics[key] == nil { // asked again a while later, not each frame: an evicted image stays not found
-				time.AfterFunc(10*time.Second, func() { a.o.win.Update(func() { delete(a.loading, key) }) })
-			}
-		}, "image", "tab", tab, "ref", ref, "px", px)
+	a.ensurePicture(ref, tab, px)
+	return ui.Box(c).Size(96, 96).Background(p(c).raised)
+}
+
+// viewerPicture displays the full-resolution 2048px image when ready, falling back immediately to
+// the cached 384px thumbnail while 2048px loads.
+func (a *app) viewerPicture(c *ui.Context, ref, tab string) ui.Element {
+	a.ensurePicture(ref, tab, 2048)
+	if b := a.pics[fmt.Sprint(ref, ":", 2048)]; b != nil {
+		return ui.Image(c, b)
+	}
+	if thumb := a.pics[fmt.Sprint(ref, ":", 384)]; thumb != nil {
+		return ui.Image(c, thumb)
 	}
 	return ui.Box(c).Size(96, 96).Background(p(c).raised)
 }
 
-// viewer shows an image whole, fetched at the window's size; a click or Escape closes it.
+// viewer shows an image whole, fetched at the window's size; a click or Escape closes it, and
+// ArrowLeft/ArrowRight or prev/next controls step through all images in the conversation.
 func (a *app) viewer(c *ui.Context) {
+	refs := a.viewRefs
+	if len(refs) == 0 {
+		refs = []string{a.viewing[0]}
+	}
+	a.viewIndex = min(max(a.viewIndex, 0), len(refs)-1)
+	ref, tab := refs[a.viewIndex], a.viewing[1]
+	a.viewing[0] = ref
+
+	if a.viewIndex > 0 {
+		a.ensurePicture(refs[a.viewIndex-1], tab, 2048)
+	}
+	if a.viewIndex+1 < len(refs) {
+		a.ensurePicture(refs[a.viewIndex+1], tab, 2048)
+	}
+
+	step := func(delta int) {
+		next := a.viewIndex + delta
+		if next >= 0 && next < len(refs) {
+			a.viewIndex = next
+			a.viewing[0] = refs[next]
+		}
+	}
+	if len(refs) > 1 {
+		c.OnShortcut(0, ui.KeyLeft, func() { step(-1) })
+		c.OnShortcut(0, ui.KeyRight, func() { step(1) })
+	}
+
 	open := true
 	ui.DialogBase(c, &open, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.92))
 		panel.FillWidth().FillHeight().Padding(24)
-		if press(a.picture(c, a.viewing[0], a.viewing[1], 2048).Fill().Fit(ui.Contain)) {
-			open = false
-		}
+		ui.Column(c).Fill().Gap(12).AlignItems(ui.Center).Children(func() {
+			if press(a.viewerPicture(c, ref, tab).Grow(1).Basis(0).FillWidth().Fit(ui.Contain)) {
+				open = false
+			}
+			if len(refs) > 1 {
+				ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+					prev := ui.Row(c).Size(32, 32).Radius(16).Background(ui.RGBA(255, 255, 255, 0.14)).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, "‹").FontSize(18).FontWeight(strong).TextColor(texte.Alpha(map[bool]float32{true: 1, false: 0.35}[a.viewIndex > 0]))
+					})
+					if a.viewIndex > 0 && press(prev) {
+						step(-1)
+					}
+					ui.Textf(c, "%d / %d", a.viewIndex+1, len(refs)).FontSize(small).FontWeight(medium).TextColor(texte.Alpha(0.85))
+					next := ui.Row(c).Size(32, 32).Radius(16).Background(ui.RGBA(255, 255, 255, 0.14)).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, "›").FontSize(18).FontWeight(strong).TextColor(texte.Alpha(map[bool]float32{true: 1, false: 0.35}[a.viewIndex+1 < len(refs)]))
+					})
+					if a.viewIndex+1 < len(refs) && press(next) {
+						step(1)
+					}
+				})
+			}
+		})
 	})
 	if !open {
 		a.viewing = [2]string{}
+		a.viewRefs = nil
+		a.viewIndex = 0
 	}
 }
 

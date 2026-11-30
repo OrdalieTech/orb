@@ -9,10 +9,13 @@ import kotlinx.coroutines.flow.first
 import tech.ordalie.orb.Runtime
 import tech.ordalie.orb.core.*
 
+/** A gallery of images opened from a conversation, starting at [index]. */
+data class ImageGallery(val tab: String, val refs: List<String>, val index: Int)
+
 /** What every screen needs, passed as one value, and the app's actions on conversations. */
 class Ctx(
     val rt: Runtime, val nav: Nav, val cites: SnapshotStateList<String>, val onCite: () -> Unit, val context: Context, val fresh: Tab?,
-    val deck: (Tab) -> Unit, val rename: (Rename) -> Unit, val pick: (Picker) -> Unit, val view: (ref: String, tab: String) -> Unit,
+    val deck: (Tab) -> Unit, val rename: (Rename) -> Unit, val pick: (Picker) -> Unit, val view: (ImageGallery) -> Unit,
 ) {
     val v get() = rt.view
 
