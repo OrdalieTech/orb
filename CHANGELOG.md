@@ -5,6 +5,10 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+## [0.30.1] - 2026-11-30
+
+A stability pass across every client and layer: Android QR pairing works again (Play services' scanner module is fetched instead of failing), short invitation codes pair in every app, and about ninety bugs are fixed in Mitosis pairing and sync, memory compaction, account round-robin, the agent runtime and providers, and the Android, web, desktop, browser-tab and iOS clients.
+
 - Android QR pairing: the scanner now asks Play services for its on-demand module (preloaded at install, downloaded on first use otherwise) instead of failing with "scanner unavailable"; Home's "+ pair device → scan QR code" opens the camera directly; a scanned code shows as its invitation card, an expired one says so at once, leaving Pair cancels the pairing, a join waits the code's full ten minutes, shared styled text and non-invitation QR codes are handled, and the phone rejoins Mitosis after an app update without being opened.
 - Short invitation codes (`XXXX-XXXX-XXXX`) pasted in any app now pair, read through the relay; pasting `orb-mitosis:v1:` alone no longer crashes `orb app`, and a code followed by punctuation parses.
 - Mitosis: Spread (`host.spread.info`/`host.spread.ssh`) is routed to the host again; remote calls get per-method time limits so a quiet OAuth sign-in poll, an SSH spread or an update no longer times out and drops the peer; joins and sign-ins cancelled or replaced mid-way stop on their machine; local-only sessions can no longer be read, archived or launched by peers; Orbs starting together on a fresh machine wait for one migration instead of failing; a member's change to a shared MCP server (switching it off) now reaches the group instead of reverting; `host.mcp.list` hides passwords in server URLs; archiving a running, not-yet-stored thread from Home works; join errors say what happened; and the Windows sync-efficiency test flake is fixed at its root.
