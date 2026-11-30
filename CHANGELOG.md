@@ -5,6 +5,13 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+## [0.30.2] - 2026-11-30
+
+Adds multi-account Anthropic Claude Pro/Max logins with plan limits and intra-provider round-robin, and enables the `wake` plugin by default across every built-in Orb host (native CLI/TUI, Mitosis daemon, Cloudflare Durable Object alarms, and browser tabs).
+
+- Wake everywhere by default (`plugins/wake`, `agent/assembly`, `platforms/native/mitosis/daemon`, `cmd/orb`, `cmd/orb-worker`, `platforms/worker/deploy/worker.mjs`, `platforms/browser/web/peer.js`): `wake` (`schedule_wake`, `list_wakes`, `cancel_wake`) is now wired and enabled by default across every built-in Orb host while keeping the plugin pure and SDK embedders opt-in (`Options.Wake`). On native machines (Linux, macOS, Windows, Android, iOS, Desktop), the Mitosis daemon advances unrouted wakes in the shared `wake.json` store — delivering into open sessions (prompt or follow-up) and reopening closed ones via `host.launch` without stealing `orb chat`'s routed wakes — while standalone TUI, RPC, and ACP sessions deliver their own wakes in-process while open. On Cloudflare Workers, `wake` drives native Durable Object alarms (`storage.setAlarm` / `alarm()`) so evicted objects wake on schedule; in browser tabs it drives a single timer over IndexedDB. Disable anytime with `orb plugins disable wake` (`plugins.wake: false`) or `--no-extensions`.
+- Several Claude Pro/Max logins: `orb login anthropic` (and the apps' sign-in) adds another Claude account beside the one already signed in instead of replacing it, each login is named by its Claude email and signing in again updates it rather than adding a duplicate, new sessions take turns on them, and their 5-hour and weekly limits (Sonnet and other per-model weeks included) show in the Providers view, `orb accounts`, the apps' accounts screens and the footer, where a turn that hits a limit offers the other Claude accounts. With Claude sessions on, your own Claude Code login takes its turn among the added Claude accounts when it is a different account, and choosing it (or any account) before a session's first turn is honoured.
+
 ## [0.30.1] - 2026-11-30
 
 A stability pass across every client and layer: Android QR pairing works again (Play services' scanner module is fetched instead of failing), short invitation codes pair in every app, and about ninety bugs are fixed in Mitosis pairing and sync, memory compaction, account round-robin, the agent runtime and providers, and the Android, web, desktop, browser-tab and iOS clients.
