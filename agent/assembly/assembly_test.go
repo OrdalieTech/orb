@@ -5,10 +5,13 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/OrdalieTech/orb/agent/assembly"
 	"github.com/OrdalieTech/orb/agent/config"
 	"github.com/OrdalieTech/orb/agent/extensions"
+	"github.com/OrdalieTech/orb/internal/document"
+	"github.com/OrdalieTech/orb/plugins/wake"
 )
 
 func newTestSettings(t *testing.T, settingsJSON string) (*config.SettingsManager, string, string) {
@@ -184,5 +187,46 @@ func TestMitosisFactoryRemainsOptInForExistingAssemblies(t *testing.T) {
 		if row.ID == "mitosis" && row.Enabled {
 			t.Fatal("host factory enabled without explicit management opt-in")
 		}
+	}
+}
+
+func TestWakeDefaultsOnOnlyWhenHostSuppliesScheduler(t *testing.T) {
+	find := func(resolved []assembly.Resolved, id string) assembly.Resolved {
+		for _, row := range resolved {
+			if row.ID == id {
+				return row
+			}
+		}
+		t.Fatalf("missing row %q", id)
+		return assembly.Resolved{}
+	}
+	scheduler := wake.New(wake.InDocument(&document.Memory{}), time.Now, nil)
+
+	// SDK embedder with no Wake scheduler: stays off by default.
+	settings, root, dir := newTestSettings(t, `{}`)
+	rows := assembly.Rows(assembly.Options{CWD: root, AgentDir: dir, Settings: settings})
+	if row := find(assembly.Resolve(rows, settings, false), "wake"); row.Enabled || row.DecidedBy != "default" {
+		t.Fatalf("without scheduler: %+v", row)
+	}
+
+	// Host with a Wake scheduler: on by default, disableable via settings and --no-extensions.
+	rows = assembly.Rows(assembly.Options{CWD: root, AgentDir: dir, Settings: settings, Wake: scheduler})
+	if row := find(assembly.Resolve(rows, settings, false), "wake"); !row.Enabled || row.DecidedBy != "default" {
+		t.Fatalf("with scheduler: %+v", row)
+	}
+	if row := find(assembly.Resolve(rows, settings, true), "wake"); row.Enabled || row.DecidedBy != "--no-extensions" {
+		t.Fatalf("with --no-extensions: %+v", row)
+	}
+	if !assembly.Enabled(settings, "wake") {
+		t.Fatal("assembly.Enabled(default, wake) = false")
+	}
+
+	settingsOff, rootOff, dirOff := newTestSettings(t, `{"plugins":{"wake":false}}`)
+	rows = assembly.Rows(assembly.Options{CWD: rootOff, AgentDir: dirOff, Settings: settingsOff, Wake: scheduler})
+	if row := find(assembly.Resolve(rows, settingsOff, false), "wake"); row.Enabled || row.DecidedBy != "plugins" {
+		t.Fatalf("explicitly disabled: %+v", row)
+	}
+	if assembly.Enabled(settingsOff, "wake") {
+		t.Fatal("assembly.Enabled(off, wake) = true")
 	}
 }

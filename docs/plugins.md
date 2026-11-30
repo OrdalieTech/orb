@@ -53,10 +53,12 @@ An Orb reads its plugins when it starts; `/plugins` reloads the session it runs 
   what its plugins show beside it in a terminal: widget lines (the task list), statuses, and the
   last notice until the next turn; widgets drawn only for a terminal (activity) stay there.
 - **Worker:** an object, or a browser tab running the Worker runtime as a Mitosis peer, runs
-  `titles`, `tasks`, `questions` and `memory` (a journal in its Store) from its own
-  settings, its questions answered by whatever app or peer drives it; the others need processes
-  or files of their own.
-- **SDK:** an embedder picks factories from `assembly.Catalog`, or registers its own.
+  `titles`, `tasks`, `questions`, `memory` (a journal in its Store) and `wake` (on by default,
+  backed by Durable Object alarms on Cloudflare or a timer over IndexedDB in a browser tab) from
+  its own settings, its questions answered by whatever app or peer drives it; the others need
+  processes or files of their own.
+- **SDK:** an embedder picks factories from `assembly.Catalog`, or registers its own (`wake` stays
+  off by default unless the embedder supplies `CatalogOptions.Wake` and advances it).
 
 Bundled plugins are named `builtin:<name>` in errors and diagnostics, and
 `-e builtin:<name>` loads one for a single run, even with `--no-extensions`.

@@ -101,8 +101,8 @@ func handlePluginsCommand(ctx context.Context, argv []string, streams cliStreams
 		return true, listFullComposition(cwd, agentDir, settings, streams)
 	}
 	if action == "list" {
-		enabled := settings.GetPlugins()
 		for _, name := range assembly.Names() {
+			on := assembly.Enabled(settings, name)
 			if listJSON {
 				if assembly.Paged(name) {
 					continue
@@ -117,7 +117,7 @@ func handlePluginsCommand(ctx context.Context, argv []string, streams cliStreams
 					On      bool     `json:"on"`
 					About   string   `json:"about"`
 					Choices []choice `json:"choices,omitempty"`
-				}{name, enabled[name], assembly.Description(name), nil}
+				}{name, on, assembly.Description(name), nil}
 				for _, c := range assembly.Choices(name) {
 					value, _ := settings.GetPluginSettings(name)[c.Key].(string)
 					plugin.Choices = append(plugin.Choices, choice{c, cmp.Or(value, c.Values[0])})
@@ -127,7 +127,7 @@ func handlePluginsCommand(ctx context.Context, argv []string, streams cliStreams
 				continue
 			}
 			state := "off"
-			if enabled[name] {
+			if on {
 				state = "on"
 			}
 			_, _ = fmt.Fprintf(streams.Stdout, "%s\t%s\t%s\n", name, state, assembly.Description(name))
@@ -181,6 +181,7 @@ func listFullComposition(cwd, agentDir string, settings *config.SettingsManager,
 		Compiled: compiledExtensionsForEnvironment(os.Getenv), MCP: true,
 		ClaudeSessions: claudesessions.Management(settings, agentDir, os.Environ()),
 		Mitosis:        mitosisExtension(CLIArgs{}, settings), MitosisManagement: true,
+		Wake: newLocalWake(nil, agentDir),
 	})
 	for _, row := range assembly.Resolve(rows, settings, false) {
 		state := "off"

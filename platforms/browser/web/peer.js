@@ -83,7 +83,24 @@ export async function openPeer({ wasm, storage, name = "browser", env = {}, emit
   });
   stopped.catch(() => {});
   const orb = await Promise.race([ready, stopped]);
-  return orb.open({ storage, env, name, emit, exit, run, dial: true });
+  let alarmTimer, api;
+  const clearAlarm = () => {
+    clearTimeout(alarmTimer);
+    alarmTimer = undefined;
+  };
+  const setAlarm = ms => {
+    clearAlarm();
+    if (ms == null) return;
+    // Cap setTimeout at 2^31-1 (~24.8 days) so far-future wakes re-check instead of firing immediately.
+    const delay = Math.min(Math.max(0, ms - Date.now()), 0x7fffffff);
+    alarmTimer = setTimeout(() => api?.wakeAdvance().catch(() => {}), delay);
+  };
+  api = await orb.open({
+    storage, env, name, emit, run, dial: true, setAlarm,
+    exit: code => { clearAlarm(); exit(code); },
+  });
+  api.wakeAdvance().catch(() => {});
+  return api;
 }
 
 // spawnPeer opens the tab's Orb, as openPeer does, in a Web Worker running this file, so what Orb

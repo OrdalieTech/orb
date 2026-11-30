@@ -40,6 +40,7 @@ import (
 	"github.com/OrdalieTech/orb/plugins/mcp"
 	"github.com/OrdalieTech/orb/plugins/memory"
 	"github.com/OrdalieTech/orb/plugins/memory/filestore"
+	"github.com/OrdalieTech/orb/plugins/wake"
 )
 
 // Cache is the profile's previews of peers' conversations: in the native
@@ -382,6 +383,13 @@ func Run(ctx context.Context, state *native.State, profile, version string, web 
 		return err
 	}
 	defer closeAttach()
+	if agentDir != "" {
+		var wakeDoc document.Document = filelock.File{Path: filepath.Join(agentDir, "wake.json"), Perm: 0o600, Atomic: true}
+		if state != nil {
+			wakeDoc = state.Document(filepath.Join(agentDir, "wake.json"))
+		}
+		go service.runWakes(serviceCtx, wake.New(wake.InDocument(wakeDoc), time.Now, service.deliverWake), wakePoll)
+	}
 	// Anyone holding an old invitation can reach this listener, so peers it does not know yet
 	// (a device pairing) also hold a place in a small pool of their own while they are unknown,
 	// and only for an invitation's lifetime: throwaway identities can fill that pool, never the

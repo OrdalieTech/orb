@@ -162,12 +162,14 @@ func (d inDocument) Next(ctx context.Context) (time.Time, error) {
 // Scheduler keeps wakes in a Store. Routes, set by the host, tag the wakes a
 // session schedules (a chat conversation, say) for its deliver.
 type Scheduler struct {
-	store   Store
-	now     func() time.Time
-	deliver func(context.Context, Wake) error
-	mu      sync.Mutex
-	live    map[string]extensions.API
-	routes  map[string]string
+	store    Store
+	now      func() time.Time
+	deliver  func(context.Context, Wake) error
+	mu       sync.Mutex
+	live     map[string]extensions.API
+	routes   map[string]string
+	match    func(Wake) bool
+	onChange func(time.Time)
 }
 
 // New keeps wakes in store. A wake whose session is open in this process is
@@ -175,6 +177,42 @@ type Scheduler struct {
 // their session opens.
 func New(store Store, now func() time.Time, deliver func(context.Context, Wake) error) *Scheduler {
 	return &Scheduler{store: store, now: now, deliver: deliver, live: map[string]extensions.API{}, routes: map[string]string{}}
+}
+
+// Match limits Advance to wakes fn accepts, checked before claiming: a host
+// sharing a store with another (Mitosis beside orb chat, say) leaves wakes it
+// does not own untouched.
+func (s *Scheduler) Match(fn func(Wake) bool) {
+	s.mu.Lock()
+	s.match = fn
+	s.mu.Unlock()
+}
+
+// OnChange calls fn with the earliest due time (zero when none) whenever a
+// wake is scheduled, cancelled, deferred or claimed, so event-driven hosts
+// (Durable Object alarms, browser timers, live TUI sessions) can re-arm
+// without polling.
+func (s *Scheduler) OnChange(fn func(time.Time)) {
+	s.mu.Lock()
+	s.onChange = fn
+	s.mu.Unlock()
+}
+
+// Next returns the earliest due time in store, or zero when none are scheduled.
+func (s *Scheduler) Next(ctx context.Context) (time.Time, error) {
+	return s.store.Next(ctx)
+}
+
+func (s *Scheduler) notify(ctx context.Context) {
+	s.mu.Lock()
+	fn := s.onChange
+	s.mu.Unlock()
+	if fn == nil {
+		return
+	}
+	if next, err := s.store.Next(ctx); err == nil {
+		fn(next)
+	}
 }
 
 // Route tags the wakes session schedules from now on.
@@ -199,15 +237,23 @@ func (s *Scheduler) Advance(ctx context.Context) (time.Time, error) {
 		return time.Time{}, err
 	}
 	var errs []error
+	changed, skipped := false, false
 	for _, w := range wakes {
-		// A routed wake goes to deliver, which owns its conversation's replies.
 		s.mu.Lock()
+		match := s.match
 		api := s.live[w.Session]
 		s.mu.Unlock()
-		if w.Route != "" && s.deliver != nil {
+		if match != nil && !match(w) {
+			skipped = true
+			continue
+		}
+		// A routed wake goes to deliver, which owns its conversation's replies;
+		// a host with no deliver never steals one.
+		if w.Route != "" {
 			api = nil
 		}
 		if api == nil && s.deliver == nil {
+			skipped = true
 			continue
 		}
 		var next *Wake
@@ -220,6 +266,7 @@ func (s *Scheduler) Advance(ctx context.Context) (time.Time, error) {
 			errs = append(errs, err)
 			continue
 		}
+		changed = true
 		err := errClosed
 		if api != nil {
 			err = send(ctx, api, w.Text(), true)
@@ -231,6 +278,19 @@ func (s *Scheduler) Advance(ctx context.Context) (time.Time, error) {
 		errs = append(errs, err)
 	}
 	next, err := s.store.Next(ctx)
+	if changed && err == nil {
+		s.mu.Lock()
+		fn := s.onChange
+		s.mu.Unlock()
+		if fn != nil {
+			fn(next)
+		}
+	}
+	// An overdue wake skipped for another host would otherwise make this host
+	// spin at its minimum wait; fall back to its normal poll interval.
+	if skipped && !next.IsZero() && !next.After(now) {
+		next = time.Time{}
+	}
 	return next, errors.Join(append(errs, err)...)
 }
 
@@ -271,6 +331,9 @@ func (s *Scheduler) Defer(ctx context.Context, session, cwd, tool string, args a
 		err = fmt.Errorf("%d wakes are already scheduled", maxWakes)
 	default:
 		err = s.store.Put(ctx, w)
+		if err == nil {
+			s.notify(ctx)
+		}
 	}
 	if err != nil {
 		return "This call needs the user's approval, which could not be requested: " + err.Error()
@@ -316,6 +379,9 @@ func (s *Scheduler) decide(ctx context.Context, session, text string, runner ext
 		} else if err != nil {
 			reports = append(reports, fmt.Sprintf("The %s call could not be settled, so it did not run: %v", w.Call.Tool, err))
 		}
+	}
+	if len(taken) > 0 {
+		s.notify(ctx)
 	}
 	yes := approves(text)
 	for _, w := range taken {
@@ -367,13 +433,8 @@ func approves(text string) bool {
 }
 
 var (
-	scheduleSchema = ai.JSONSchema(`{"type":"object","required":["prompt"],"properties":{
-"prompt":{"type":"string","description":"What to do when it fires, written for yourself: it comes back as a message in this conversation"},
-"at":{"type":"string","description":"One-shot time, RFC 3339 (2026-11-15T20:00:00+01:00) or local 2026-11-15T20:00"},
-"delay":{"type":"string","description":"One-shot delay from now: 90s, 30m, 2h, 1h30m"},
-"cron":{"type":"string","description":"Recurring schedule, 5 cron fields (minute hour day month weekday), e.g. 0 9 * * 1-5"},
-"timezone":{"type":"string","description":"IANA zone for at and cron, e.g. Europe/Paris; default the host's"}}}`)
-	idSchema = ai.JSONSchema(`{"type":"object","required":["id"],"properties":{"id":{"type":"string","description":"The wake ID schedule_wake returned"}}}`)
+	scheduleSchema = ai.JSONSchema(`{"type":"object","required":["prompt"],"properties":{"prompt":{"type":"string","description":"Task or reminder delivered to you when due"},"at":{"type":"string","description":"One-shot RFC 3339 or local YYYY-MM-DDTHH:MM"},"delay":{"type":"string","description":"One-shot duration, e.g. 90s, 30m, 2h"},"cron":{"type":"string","description":"5-field cron (min hr dom mon dow), e.g. 0 9 * * 1-5"},"timezone":{"type":"string","description":"IANA zone for at/cron (default: host)"}}}`)
+	idSchema       = ai.JSONSchema(`{"type":"object","required":["id"],"properties":{"id":{"type":"string","description":"Wake ID from schedule_wake or list_wakes"}}}`)
 )
 
 // tools are wake's tools, run for a session and its working directory.
@@ -382,15 +443,14 @@ var tools = []struct {
 	parameters                        ai.JSONSchema
 	run                               func(s *Scheduler, ctx context.Context, session, cwd string, raw any) (engine.AgentToolResult, error)
 }{
-	{"schedule_wake", "Schedule wake", "Wake yourself later, once or on a schedule",
-		"Schedule a prompt to come back to you in this conversation, as a message that starts a turn: once (at or delay) or recurring (cron). " +
-			"Give exactly one of at, delay, cron. Use it for follow-ups, reminders and recurring work instead of waiting; a recurring wake runs at most every 5 minutes.",
+	{"schedule_wake", "Schedule wake", "Schedule a follow-up prompt in this conversation (at, delay, or cron)",
+		"Schedule a prompt to trigger a future turn in this conversation (give exactly one of at, delay, or cron; min cron interval 5m). Prefer this over polling or sleeping.",
 		scheduleSchema, (*Scheduler).schedule},
 	{"list_wakes", "List wakes", "List this conversation's scheduled wakes",
-		"List the wakes scheduled in this conversation: ID, next time, schedule and prompt.",
+		"List scheduled wakes for this conversation (ID, due time, schedule, prompt).",
 		ai.JSONSchema(`{"type":"object","properties":{}}`), (*Scheduler).list},
-	{"cancel_wake", "Cancel wake", "Cancel a scheduled wake",
-		"Cancel a wake scheduled in this conversation, one-shot or recurring.", idSchema, (*Scheduler).cancel},
+	{"cancel_wake", "Cancel wake", "Cancel a scheduled wake by ID",
+		"Cancel a scheduled wake in this conversation.", idSchema, (*Scheduler).cancel},
 }
 
 // Tools are schedule_wake, list_wakes and cancel_wake for session, whose wakes
@@ -499,6 +559,7 @@ func (s *Scheduler) schedule(ctx context.Context, session, cwd string, raw any) 
 	if err := s.store.Put(ctx, w); err != nil {
 		return engine.AgentToolResult{}, err
 	}
+	s.notify(ctx)
 	return toolutil.TextResult(fmt.Sprintf("Scheduled wake %s, next at %s.", w.ID, w.Due.In(location).Format(time.RFC3339))), nil
 }
 
@@ -535,6 +596,7 @@ func (s *Scheduler) cancel(ctx context.Context, session, _ string, raw any) (eng
 		if claimed, err := s.store.Claim(ctx, wakes[index], nil); err != nil {
 			return engine.AgentToolResult{}, err
 		} else if claimed {
+			s.notify(ctx)
 			return toolutil.TextResult("Cancelled wake " + in.ID + "."), nil
 		}
 	}

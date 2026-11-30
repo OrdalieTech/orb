@@ -44,18 +44,18 @@ func statePill(th extensions.Theme, on bool) string {
 // the one-line description, and — when the plugin actually carries
 // configuration — its values in a last column.
 func pluginGridRows(settings *config.SettingsManager, th extensions.Theme) []tui.GridRow {
-	enabled := settings.GetPlugins()
 	rows := make([]tui.GridRow, 0, len(names))
 	for _, name := range names {
 		if Paged(name) {
 			continue
 		}
+		on := Enabled(settings, name)
 		// Disabled plugins recede: the whole row goes dim, not just the pill.
 		nameStyle, descriptionStyle, valueStyle := "text", "muted", "accent"
-		if !enabled[name] {
+		if !on {
 			nameStyle, descriptionStyle, valueStyle = "dim", "dim", "dim"
 		}
-		cells := []string{statePill(th, enabled[name]), th.FG(nameStyle, name), th.FG(descriptionStyle, shortDescription(name))}
+		cells := []string{statePill(th, on), th.FG(nameStyle, name), th.FG(descriptionStyle, shortDescription(name))}
 		if value := pluginConfigSummary(name, settings); value != "" {
 			cells = append(cells, th.FG(valueStyle, value))
 		}
@@ -80,6 +80,8 @@ func shortDescription(name string) string {
 		return "rules, audit, and sandbox"
 	case "memory":
 		return "persistent memory tools"
+	case "wake":
+		return "schedule follow-ups and reminders"
 	}
 	return descriptions[name]
 }
@@ -176,7 +178,7 @@ func pluginsWindow(ctx context.Context, command extensions.CommandContext, cwd, 
 					}
 				})
 			default:
-				settings.SetPluginEnabled(value, !settings.GetPlugins()[value])
+				settings.SetPluginEnabled(value, !Enabled(settings, value))
 				bump(func() { state.dirty = true })
 			}
 		}
@@ -387,7 +389,6 @@ func externalCLIRows(settings *config.SettingsManager, th extensions.Theme) []tu
 func legacyPluginsSelect(ctx context.Context, command extensions.CommandContext, settings *config.SettingsManager) error {
 	dirty := false
 	for {
-		enabled := settings.GetPlugins()
 		choices := make([]string, 0, len(names)+1)
 		choiceNames := make(map[string]string, len(names))
 		for _, name := range names {
@@ -395,7 +396,7 @@ func legacyPluginsSelect(ctx context.Context, command extensions.CommandContext,
 				continue
 			}
 			mark := " "
-			if enabled[name] {
+			if Enabled(settings, name) {
 				mark = "x"
 			}
 			label := fmt.Sprintf("[%s] %s — %s", mark, name, descriptions[name])
@@ -414,7 +415,7 @@ func legacyPluginsSelect(ctx context.Context, command extensions.CommandContext,
 		if name == "" {
 			continue
 		}
-		settings.SetPluginEnabled(name, !enabled[name])
+		settings.SetPluginEnabled(name, !Enabled(settings, name))
 		dirty = true
 	}
 	if !dirty {

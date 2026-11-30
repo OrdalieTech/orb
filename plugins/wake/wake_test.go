@@ -87,3 +87,112 @@ func TestAWakeWhoseSessionClosesAsItFiresIsDeliveredByTheHost(t *testing.T) {
 		t.Fatal("the wake was lost with its session")
 	}
 }
+
+func TestMatchSkipsOtherHostsWakesWithoutSpinning(t *testing.T) {
+	ctx := t.Context()
+	now := time.Date(2026, 11, 15, 9, 0, 0, 0, time.UTC)
+	store := InDocument(&document.Memory{})
+	var delivered []string
+	scheduler := New(store, func() time.Time { return now }, func(_ context.Context, w Wake) error {
+		delivered = append(delivered, w.ID)
+		return nil
+	})
+	scheduler.Match(func(w Wake) bool { return w.Route == "" })
+	if err := store.Put(ctx, Wake{ID: "routed", Session: "s1", Route: `{"platform":"buzz"}`, Prompt: "chat", Due: now.Add(-time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Put(ctx, Wake{ID: "local", Session: "s2", Prompt: "mitosis", Due: now}); err != nil {
+		t.Fatal(err)
+	}
+	next, err := scheduler.Advance(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(delivered) != 1 || delivered[0] != "local" {
+		t.Fatalf("delivered = %v, want [local]", delivered)
+	}
+	if !next.IsZero() {
+		t.Fatalf("next = %v, want zero (overdue skipped wake must not force 1s spinning)", next)
+	}
+	remaining, err := store.Due(ctx, now)
+	if err != nil || len(remaining) != 1 || remaining[0].ID != "routed" {
+		t.Fatalf("routed wake should remain untouched: %+v, err=%v", remaining, err)
+	}
+}
+
+func TestLiveOnlySchedulerNeverStealsRoutedWakes(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	now := time.Date(2026, 11, 15, 9, 0, 0, 0, time.UTC)
+	store := InDocument(&document.Memory{})
+	scheduler := New(store, func() time.Time { return now }, nil)
+	provider := faux.New()
+	registry := extensions.NewRegistry(root)
+	if err := registry.Register("wake", scheduler.Extension()); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := config.NewSettingsManager(root, config.WithAgentDir(filepath.Join(root, "agent")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager, err := session.InMemory(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompt := "system"
+	result, err := agent.NewAgentSession(agent.AgentSessionOptions{
+		CWD: root, AgentDir: filepath.Join(root, "agent"), Settings: settings, SessionManager: manager,
+		Model: provider.GetModel(), StreamFn: provider.StreamSimple, Resources: &agent.Resources{SystemPrompt: &prompt},
+		ExtensionRegistry: registry,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer result.Session.Dispose()
+	id := manager.GetSessionID()
+	if err := store.Put(ctx, Wake{ID: "routed", Session: id, Route: `{"platform":"buzz"}`, Prompt: "chat", Due: now}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := scheduler.Advance(ctx); err != nil {
+		t.Fatal(err)
+	}
+	remaining, err := store.Due(ctx, now)
+	if err != nil || len(remaining) != 1 || remaining[0].ID != "routed" {
+		t.Fatalf("live-only scheduler stole routed wake: %+v, err=%v", remaining, err)
+	}
+}
+
+func TestOnChangeNotifiesOnScheduleCancelAndAdvance(t *testing.T) {
+	ctx := t.Context()
+	now := time.Date(2026, 11, 15, 9, 0, 0, 0, time.UTC)
+	store := InDocument(&document.Memory{})
+	scheduler := New(store, func() time.Time { return now }, func(context.Context, Wake) error { return nil })
+	var seen []time.Time
+	scheduler.OnChange(func(next time.Time) { seen = append(seen, next) })
+	if _, err := scheduler.schedule(ctx, "s1", "/tmp", map[string]any{"delay": "2m", "prompt": "check"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 1 || !seen[0].Equal(now.Add(2*time.Minute)) {
+		t.Fatalf("after schedule: seen = %v", seen)
+	}
+	wakes, err := store.List(ctx, "s1")
+	if err != nil || len(wakes) != 1 {
+		t.Fatalf("wakes = %+v, err=%v", wakes, err)
+	}
+	if _, err := scheduler.cancel(ctx, "s1", "/tmp", map[string]any{"id": wakes[0].ID}); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 2 || !seen[1].IsZero() {
+		t.Fatalf("after cancel: seen = %v", seen)
+	}
+	if _, err := scheduler.schedule(ctx, "s1", "/tmp", map[string]any{"delay": "1m", "prompt": "fire"}); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(2 * time.Minute)
+	if _, err := scheduler.Advance(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 4 || !seen[3].IsZero() {
+		t.Fatalf("after advance: seen = %v", seen)
+	}
+}

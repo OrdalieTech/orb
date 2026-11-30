@@ -14,6 +14,7 @@ import (
 
 	"github.com/OrdalieTech/orb/agent"
 	"github.com/OrdalieTech/orb/agent/acp"
+	"github.com/OrdalieTech/orb/agent/config"
 	"github.com/OrdalieTech/orb/agent/extensions"
 	"github.com/OrdalieTech/orb/agent/session"
 	"github.com/OrdalieTech/orb/chat"
@@ -170,6 +171,17 @@ func (host acpHost) serve(ctx context.Context, in io.Reader, out io.Writer) erro
 
 func runACP(ctx context.Context, args CLIArgs, dependencies cliDependencies, streams cliStreams) int {
 	args.useUnknownModel = true
+	if args.wake == nil {
+		wakeDir, _ := config.GetAgentDir()
+		if args.native != nil && args.native.AgentDir != "" {
+			wakeDir = args.native.AgentDir
+		}
+		if args.wake = newLocalWake(args.native, wakeDir); args.wake != nil {
+			wakeCtx, stopWakes := context.WithCancel(ctx)
+			defer stopWakes()
+			go runLiveWakes(wakeCtx, args.wake)
+		}
+	}
 	if err := (acpHost{args: args, dependencies: dependencies, streams: streams}).serve(ctx, streams.Stdin, streams.Stdout); err != nil {
 		return reportCLIError(streams.Stderr, err)
 	}

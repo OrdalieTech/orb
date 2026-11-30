@@ -17,19 +17,23 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path"
 	"runtime"
 	"runtime/debug"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall/js"
 	"time"
 
+	"github.com/OrdalieTech/orb/agent"
 	"github.com/OrdalieTech/orb/agent/config"
 	"github.com/OrdalieTech/orb/agent/extensions"
 	"github.com/OrdalieTech/orb/ai"
 	"github.com/OrdalieTech/orb/ai/providers"
 	"github.com/OrdalieTech/orb/engine"
+	"github.com/OrdalieTech/orb/engine/harness"
 	"github.com/OrdalieTech/orb/host"
 	"github.com/OrdalieTech/orb/platforms/worker"
 	"github.com/OrdalieTech/orb/platforms/worker/peer"
@@ -37,6 +41,7 @@ import (
 	"github.com/OrdalieTech/orb/plugins/questions"
 	"github.com/OrdalieTech/orb/plugins/tasks"
 	"github.com/OrdalieTech/orb/plugins/titles"
+	"github.com/OrdalieTech/orb/plugins/wake"
 )
 
 func main() {
@@ -96,6 +101,21 @@ func open(object js.Value) js.Value {
 	}
 	var stopped, disposed atomic.Bool
 	var opened atomic.Pointer[worker.Instance]
+	var wakes atomic.Pointer[wake.Scheduler]
+	var wakeOnce, readyOnce sync.Once
+	ready := make(chan struct{})
+	markReady := func() { readyOnce.Do(func() { close(ready) }) }
+	setAlarmJS := object.Get("setAlarm")
+	armAlarm := func(next time.Time) {
+		if setAlarmJS.Type() != js.TypeFunction {
+			return
+		}
+		if next.IsZero() {
+			setAlarmJS.Invoke(js.Null())
+			return
+		}
+		setAlarmJS.Invoke(next.UnixMilli())
+	}
 	set("command", func(_ js.Value, args []js.Value) any {
 		if stopped.Load() || disposed.Load() {
 			return "the object's Orb has stopped"
@@ -134,10 +154,33 @@ func open(object js.Value) js.Value {
 			}
 			on, state := settings.GetPlugins(), map[string]bool{}
 			for name := range names {
-				state[name] = on[name]
+				v, exists := on[name]
+				if !exists {
+					v = name == "wake"
+				}
+				state[name] = v
 			}
 			raw, err := json.Marshal(state)
 			return string(raw), err
+		})
+	})
+	// wakeAdvance delivers any wakes due in this object's store and re-arms the host's alarm
+	// (a Durable Object alarm or a browser timer) for the next one.
+	set("wakeAdvance", func(js.Value, []js.Value) any {
+		return promise(func() (any, error) {
+			<-ready
+			if stopped.Load() || disposed.Load() {
+				return nil, nil
+			}
+			scheduler := wakes.Load()
+			if scheduler == nil {
+				return nil, nil
+			}
+			next, err := scheduler.Advance(context.Background())
+			if err == nil {
+				armAlarm(next)
+			}
+			return nil, err
 		})
 	})
 	// models resolves to the models a new session of this object can start on, its persisted
@@ -251,6 +294,38 @@ func open(object js.Value) js.Value {
 	if mitosis.dial { // a tab's model calls the browser refuses go through a device of its group
 		http.DefaultTransport = peer.Relay(worker.FetchTransport(), mitosis.open)
 	}
+	deliverWake := func(ctx context.Context, w wake.Wake) error {
+		instance := opened.Load()
+		if instance == nil || w.Session == "" {
+			return nil
+		}
+		s := instance.Session()
+		if s == nil || s.Manager().GetSessionID() != w.Session {
+			entries, err := instance.Host.Sessions.List(ctx, harness.SessionListOptions{CWD: worker.Workspace})
+			if err != nil {
+				return err
+			}
+			var found string
+			for _, entry := range entries {
+				if entry.ID == w.Session {
+					found = entry.Path
+					break
+				}
+			}
+			if found == "" {
+				return nil // conversation was deleted
+			}
+			if _, err := instance.SwitchSessionContext(ctx, found); err != nil {
+				return err
+			}
+			s = instance.Session()
+		}
+		if s == nil {
+			return nil
+		}
+		trigger := true
+		return s.SendCustomMessage(ctx, agent.CustomMessage{CustomType: "wake", Content: w.Text(), Display: true}, &agent.SendCustomMessageOptions{TriggerTurn: &trigger, DeliverAs: extensions.DeliverFollowUp})
+	}
 	return promise(func() (any, error) {
 		ctx := context.Background()
 		instance, err := worker.Open(ctx, worker.Options{
@@ -274,16 +349,33 @@ func open(object js.Value) js.Value {
 					}
 				}
 				portable["memory"] = memoryextension.Extension(peer.Memory(store), memOpts)
+				wakeOnce.Do(func() {
+					scheduler := wake.New(wake.InDocument(store.Document(path.Join(worker.AgentDir, "wake.json"))), time.Now, deliverWake)
+					scheduler.OnChange(armAlarm)
+					wakes.Store(scheduler)
+				})
+				if scheduler := wakes.Load(); scheduler != nil {
+					portable["wake"] = scheduler.Extension()
+				}
 				chosen := map[string]extensions.Factory{}
-				for name, on := range settings.GetPlugins() {
-					if on && portable[name] != nil {
-						chosen["builtin:"+name] = portable[name]
+				gates := settings.GetPlugins()
+				for name, factory := range portable {
+					if factory == nil {
+						continue
+					}
+					on, exists := gates[name]
+					if !exists {
+						on = name == "wake"
+					}
+					if on {
+						chosen["builtin:"+name] = factory
 					}
 				}
 				return chosen
 			},
 		})
 		if err != nil {
+			markReady()
 			for _, fn := range funcs {
 				fn.Release()
 			}
@@ -295,7 +387,8 @@ func open(object js.Value) js.Value {
 		mitosis.mu.Unlock()
 		go func() { _ = instance.RefreshModels(ctx, false) }()
 		go func() {
-			code := instance.Serve(ctx, &commandReader{commands: commands}, &frameWriter{emit: object.Get("emit")}, os.Stderr)
+			defer markReady()
+			code := instance.Serve(ctx, &commandReader{commands: commands, onReady: markReady}, &frameWriter{emit: object.Get("emit")}, os.Stderr)
 			stopped.Store(true)
 			mitosis.close()
 			// Only a disposed object is past calling its entry points; one that
@@ -312,13 +405,18 @@ func open(object js.Value) js.Value {
 }
 
 // commandReader turns queued command frames into the LF-delimited stream
-// agent/rpc reads.
+// agent/rpc reads. Its first Read runs right after rpc.Serve binds extensions.
 type commandReader struct {
 	commands <-chan string
 	pending  []byte
+	onReady  func()
 }
 
 func (reader *commandReader) Read(buffer []byte) (int, error) {
+	if reader.onReady != nil {
+		reader.onReady()
+		reader.onReady = nil
+	}
 	if len(reader.pending) == 0 {
 		command, open := <-reader.commands
 		if !open {
@@ -369,12 +467,13 @@ func (writer *frameWriter) Write(data []byte) (int, error) {
 }
 
 // portable is the bundled plugins an object runs, as its settings enable them: those that need no
-// processes, files of their own or terminal (docs/plugins.md, where plugins run). Memory, over the
-// object's store, is wired where the store is known; its name is here so it can be listed and set.
+// processes, files of their own or terminal (docs/plugins.md, where plugins run). Memory and wake,
+// over the object's store, are wired where the store is known; their names are here so they can be
+// listed and set.
 func portable(_ *config.SettingsManager) map[string]extensions.Factory {
 	return map[string]extensions.Factory{
 		"titles": titles.Extension(), "tasks": tasks.Extension(tasks.Draw{}), "questions": questions.Extension(questions.Draw{}),
-		"memory": nil,
+		"memory": nil, "wake": nil,
 	}
 }
 

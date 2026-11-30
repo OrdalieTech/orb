@@ -88,7 +88,7 @@ function orbRuntime() {
 }
 
 // start opens one object's Orb in the isolate's runtime.
-async function start(storage, env, name, emit, exited) {
+async function start(storage, env, name, emit, exited, setAlarm) {
   const began = Date.now();
   const { api: orb, memoryBytes } = await orbRuntime();
   const exit = code => {
@@ -97,7 +97,7 @@ async function start(storage, env, name, emit, exited) {
   };
   running.add(exit);
   try {
-    const api = await orb.open({ storage, env, name, emit, exit });
+    const api = await orb.open({ storage, env, name, emit, exit, setAlarm });
     return { api, memoryBytes, bootMs: Date.now() - began, bootId: crypto.randomUUID() };
   } catch (error) {
     running.delete(exit);
@@ -129,8 +129,14 @@ export class OrbAgent {
 
   boot() {
     const self = new WeakRef(this);
+    const setAlarm = ms => {
+      const target = self.deref();
+      if (!target) return;
+      const op = ms == null ? target.ctx.storage.deleteAlarm() : target.ctx.storage.setAlarm(ms);
+      target.ctx.waitUntil(Promise.resolve(op).catch(() => {}));
+    };
     this.orb ??= start(this.ctx.storage, this.env, this.ctx.id?.name ?? "",
-      (array, length) => self.deref()?.frame(array.slice(0, length)), code => self.deref()?.exited(code)).then(orb => {
+      (array, length) => self.deref()?.frame(array.slice(0, length)), code => self.deref()?.exited(code), setAlarm).then(orb => {
       collected.register(this, () => orb.api.dispose(), orb);
       return orb;
     }, error => {
@@ -297,6 +303,12 @@ export class OrbAgent {
   async stats() {
     const { api, memoryBytes, bootMs, bootId } = await this.boot();
     return Response.json({ bootId, bootMs, wasmMemoryBytes: memoryBytes(), go: api.stats(), busy: this.busy, pending: this.pending });
+  }
+
+  async alarm() {
+    const { api } = await this.boot();
+    await api.wakeAdvance();
+    await this.idle();
   }
 
   async webSocketMessage(socket, message) {

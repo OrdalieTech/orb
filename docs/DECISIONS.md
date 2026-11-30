@@ -296,11 +296,16 @@ changes outside the kernel are cherry-picked on merit, never ported by obligatio
   schedule, and the wake comes back as a message in the conversation that scheduled it, delivered
   once, a missed one once at restart. An ask no UI can answer is held the same way: the user's next
   message approves it (the plugin runs the call) or denies it, and without an answer in 30 minutes
-  it does not run. The plugin has no goroutine or timer: its host advances it and delivers to
-  sessions it has not open, `orb chat` for team agents (where it is on) or an SDK host. The wakes
-  live in the host's own store (a file, a table, Redis), whose conditional claim keeps delivery
-  once across replicas. It replaces the systemd timer that started turns through the ACP socket.
-  Owner, 2026-11-14.
+  it does not run. The plugin stays pure with no goroutine or timer: each host platform adapts the
+  trigger to its own model — the Mitosis daemon advances unrouted wakes on native machines (reusing
+  an open Orb or reopening a closed conversation via `host.launch`), `orb chat` advances routed chat
+  wakes, live CLI/TUI/RPC/ACP sessions deliver their own wakes in-process while open, Cloudflare
+  Durable Objects arm native `storage.setAlarm` / `alarm()`, and browser tab peers arm a single
+  `setTimeout` over IndexedDB. Built-in hosts enable `wake` by default (opt-out via
+  `plugins.wake: false` or `--no-extensions`); custom SDK embedders stay off until they supply
+  `Options.Wake`. The wakes live in the host's own store (SQLite, a file, Durable Object KV,
+  IndexedDB, Postgres, Redis), whose conditional claim keeps delivery once across replicas and
+  coexisting hosts. Owner, 2026-11-14; default-on across all built-in hosts, 2026-11-30.
 - **A browser is a capability of the agent's image, not of Orb.** The `browser` image adds
   agent-browser, which the agent drives from its shell with its skill, and Lightpanda, its default
   engine (small, no rendering, partial Web APIs); built with `CHROMIUM=1` it adds headless
@@ -538,6 +543,7 @@ changes outside the kernel are cherry-picked on merit, never ported by obligatio
 | Named account display labels | addition | pi keeps one credential per provider; Orb lists several accounts and persists a label per account, ambient and runtime identities included, in the accounts store. Clearing restores the source label; credentials and selection are unchanged |
 | RPC untyped-dispatch residual | gap | a known command with a mistyped member answers `success:false` with Go decoder text where upstream surfaces a JS `TypeError`; frame shape and the missing/non-string/null `type` path are byte-exact |
 | `OAuthCredentials` extra members serialize sorted | Go API adaptation | Go maps have no insertion order; declared members keep upstream order and extras follow sorted |
+| Anthropic OAuth logins keep their Claude account | addition | the token response names the account and organization signed in; Orb stores them as extra members (`accountUuid`, `email`, `organizationUuid`, `organizationName`) after upstream's, and a refresh that omits them keeps them, so several Claude logins are told apart, named and deduplicated. pi reads the same credential and drops the members on its own refresh |
 | Markdown session export | addition | an `--export` path ending in `.md` uses the markdown exporter; every other path keeps upstream's HTML |
 | Concurrent `AfterToolCall` hooks and `EventSink` in parallel tool mode | Go API adaptation | orb's parallel workers invoke both concurrently, so a hook mutating shared state needs its own locking (documented at `engine/types.go`) |
 | Parallel tool fan-out bounded at 16 | Go resource adaptation | each Go tool call is a goroutine that may spawn subprocesses; result ordering is unchanged |

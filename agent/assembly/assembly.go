@@ -73,8 +73,9 @@ func Rows(options Options) []Row {
 		rows = append(rows, Row{
 			ID: name, Description: Description(name),
 			Source: SourcePlugin, Factory: catalog[name],
-			Hidden:         Paged(name),
-			DefaultEnabled: name == "mitosis" && options.MitosisManagement && options.Mitosis != nil,
+			Hidden: Paged(name),
+			DefaultEnabled: (name == "mitosis" && options.MitosisManagement && options.Mitosis != nil) ||
+				(DefaultOn(name) && (name != "wake" || options.Wake != nil)),
 		})
 	}
 	rows = append(rows, Row{
@@ -118,9 +119,8 @@ func Resolve(rows []Row, settings *config.SettingsManager, disableAll bool) []Re
 			} else if gate, exists := pluginGates[row.ID]; exists {
 				entry.Enabled, entry.DecidedBy = gate, "plugins"
 			} else {
-				// Off because plugins default off, not because settings said so
-				// (a stray goExtensions override is clobbered here, as at boot).
-				entry.Enabled, entry.DecidedBy = false, "default"
+				// Use the row's catalog default, clobbering any stray goExtensions override.
+				entry.Enabled, entry.DecidedBy = row.DefaultEnabled, "default"
 			}
 		}
 		if disableAll {

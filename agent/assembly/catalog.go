@@ -88,6 +88,19 @@ func Paged(name string) bool {
 	return name == "mitosis" || name == "provider-usage"
 }
 
+// DefaultOn reports whether a catalog plugin is on by default when its host supplies what it needs.
+func DefaultOn(name string) bool { return name == "wake" }
+
+// Enabled reports whether a catalog plugin is effectively on in settings, falling back to DefaultOn.
+func Enabled(settings *config.SettingsManager, name string) bool {
+	if settings != nil {
+		if on, set := settings.GetPlugins()[name]; set {
+			return on
+		}
+	}
+	return DefaultOn(name)
+}
+
 // Choices returns the plugin's settings that take one of a few values.
 func Choices(name string) []Choice { return choices[name] }
 
@@ -135,7 +148,7 @@ func Catalog(options CatalogOptions) map[string]extensions.Factory {
 	}
 	if options.Wake != nil {
 		wakeRow = options.Wake.Extension()
-		if options.Settings != nil && options.Settings.GetPlugins()["wake"] {
+		if Enabled(options.Settings, "wake") {
 			policy.Defer = options.Wake
 		}
 	}

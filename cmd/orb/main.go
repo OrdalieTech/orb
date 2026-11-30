@@ -462,6 +462,20 @@ func runCLIWithDependencies(ctx context.Context, argv []string, streams cliStrea
 	} else {
 		args.useUnknownModel = true
 	}
+	// Wire a default wake scheduler for every persistent session and every long-lived CLI mode
+	// (TUI, RPC, Mitosis-launched); ephemeral one-shot print/json runs cannot be woken later.
+	if args.wake == nil && (!args.NoSession || isInteractive || args.Mode == "rpc") {
+		wakeDir, _ := config.GetAgentDir()
+		if args.native != nil && args.native.AgentDir != "" {
+			wakeDir = args.native.AgentDir
+		}
+		args.wake = newLocalWake(args.native, wakeDir)
+		if args.wake != nil && (isInteractive || args.Mode == "rpc") {
+			wakeCtx, stopWakes := context.WithCancel(ctx)
+			defer stopWakes()
+			go runLiveWakes(wakeCtx, args.wake)
+		}
+	}
 	baseArgs := args
 	manager, sessionContext, err := createCLISession(cwd, args, streams, dependencies.selectSession)
 	// A conversation another Orb here holds opens as a live view of that Orb, and here once it lets go.
