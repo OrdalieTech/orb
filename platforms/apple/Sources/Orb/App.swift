@@ -191,7 +191,7 @@ private struct Start: View {
                     let anyBusy = orb.home.machines.contains { $0.running.contains { $0.busy } } || orb.state.tabs.contains { $0.busy }
                     let needs = summary.hasPrefix("needs")
                     HStack(spacing: 6) {
-                        if anyBusy { Dot(color: needs ? Ink.rupture : Ink.fg, size: 6, pulse: true) }
+                        if anyBusy { TelemetryLoader(color: needs ? Ink.rupture : Ink.fg, width: 13, height: 10) }
                         Text(summary)
                             .font(.mono(Size.small, anyBusy || needs ? .medium : .regular))
                             .foregroundStyle(needs ? Ink.rupture : anyBusy ? Ink.fg : Ink.meta)
@@ -226,7 +226,7 @@ private struct Start: View {
                 Dot()
             } else if live {
                 HStack(spacing: 5) {
-                    Dot(color: Ink.fg, size: 5, pulse: true)
+                    TelemetryLoader(color: Ink.fg, width: 12, height: 10)
                     Text("working").font(.mono(Size.small, .medium)).foregroundStyle(Ink.fg)
                 }
             }

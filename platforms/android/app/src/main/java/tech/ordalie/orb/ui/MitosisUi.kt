@@ -94,7 +94,7 @@ fun ColumnScope.MitosisScreen(c: Ctx) {
         item {
             // One gesture pairs a computer: it shows a QR code, this phone photographs it, the computer says yes.
             Column(Modifier.fillMaxWidth().padding(bottom = 18.dp).press { context.scan { c.nav.go(Screen.Join(it)) } }
-                .border(1.dp, p.fg, Pane).padding(16.dp)) {
+                .border(1.dp, p.mute, Pane).padding(16.dp)) {
                 T("Pair a computer", size = Size.Title, weight = Strong)
                 T("On the computer, run", Modifier.padding(top = 10.dp), color = p.mute)
                 Box(Modifier.padding(vertical = 8.dp).border(1.dp, p.rule, Soft).padding(horizontal = 12.dp, vertical = 8.dp)) { T("orb mitosis", weight = Strong) }
@@ -126,7 +126,7 @@ private fun PeerRow(peer: Machine, c: Ctx) = Column(Modifier.animateContentSize(
         Modifier.fillMaxWidth().press { peer.running.firstOrNull()?.let { c.open("i:" + it.instance) } }.padding(vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Dot(if (peer.connected) p.fg else p.rule, 8.dp, pulse = peer.running.any { it.busy })
+        Where(c.v.hue(peer.id), live = peer.running.any { it.busy }, phone = if (peer.connected) p.fg else p.rule)
         Column(Modifier.weight(1f)) {
             T(peer.name, size = 17.sp, weight = if (peer.connected) Strong else Regular, color = if (peer.connected) p.fg else p.meta)
             T(listOfNotNull(if (peer.connected) "${peer.running.size} session" + (if (peer.running.size == 1) "" else "s") else "disconnected", peer.id.substringAfterLast(":").take(6), peer.version.ifEmpty { null }?.let { "orb $it" }).joinToString(" · "), size = Size.Label, color = p.meta)
@@ -136,13 +136,29 @@ private fun PeerRow(peer: Machine, c: Ctx) = Column(Modifier.animateContentSize(
         c.v.state.latest.takeIf { it.isNotEmpty() && peer.version.isNotEmpty() && peer.connected && Release.newer(it, peer.version) && updating.isEmpty() }?.let { next ->
             Btn("update") { updating = "updating to $next…"; scope.launch { c.v.ask("update", "machine" to peer.id).let { updating = it.error ?: it.result?.toString().orEmpty() } } }
         }
-        // Named here (it may not say its own name), or forgotten.
+        // Named here (it may not say its own name), color-pinned, or forgotten.
         Box(Modifier.press {
-            c.pick(Picker(peer.name, listOf("rename", "forget · revoke its access")) {
-                if (it == "rename") c.rename(Rename(peer.name) { name -> c.v.send("rename", "machine" to peer.id, "name" to name) })
-                else c.v.send("forget", "machine" to peer.id)
+            c.pick(Picker(peer.name, listOf("change color", "rename", "forget · revoke its access")) { opt ->
+                when (opt) {
+                    "change color" -> {
+                        val currentLabel = if (peer.hue in 1..HueNames.size) HueNames[peer.hue - 1] else "auto"
+                        c.pick(
+                            Picker(
+                                title = "color · ${peer.name}",
+                                options = listOf("auto") + HueNames,
+                                selected = currentLabel,
+                                hues = listOf(0) + (1..HueNames.size).toList(),
+                            ) { chosen ->
+                                val nextHue = if (chosen == "auto") 0 else HueNames.indexOf(chosen) + 1
+                                c.v.setHue(peer.id, nextHue)
+                            },
+                        )
+                    }
+                    "rename" -> c.rename(Rename(peer.name) { name -> c.v.send("rename", "machine" to peer.id, "name" to name) })
+                    else -> c.v.send("forget", "machine" to peer.id)
+                }
             })
-        }.padding(8.dp)) { T("⋯", size = 20.sp, color = p.meta) }
+        }.padding(8.dp)) { MoreIcon(p.meta, size = 18.dp) }
     }
     Rule()
 }

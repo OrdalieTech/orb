@@ -528,138 +528,45 @@ func (a *app) homeScopeBar(c *ui.Context) {
 	ui.Column(c).FillWidth().Margin(0, 0, 10).Gap(6).Children(func() {
 		if len(visible) > 0 {
 			ui.Grid(c).FillWidth().Columns(map[bool]int{true: 2, false: 3}[a.narrow]).Gap(8).Children(func() {
-					for _, m := range visible {
-						m := m
-						up := m.Connected
-						if m.Self {
-							up = o.state.Up
-						}
-						on := a.deviceFilter == m.ID
-						hidden := a.hiddenPeers[m.ID]
-						name := m.Name
-						if m.Self {
-							name = device
-						}
-						statusText, working := peerActivityLabel(m.Running)
-						if !up {
-							statusText = map[bool]string{true: "starting…", false: "offline"}[m.Self]
-						}
-						border := pal.rule.Alpha(0.55)
+				for _, m := range visible {
+					m := m
+					up := m.Connected
+					if m.Self {
+						up = o.state.Up
+					}
+					on := a.deviceFilter == m.ID
+					hidden := a.hiddenPeers[m.ID]
+					name := m.Name
+					if m.Self {
+						name = device
+					}
+					statusText, working := peerActivityLabel(m.Running)
+					if !up {
+						statusText = map[bool]string{true: "starting…", false: "offline"}[m.Self]
+					}
+					border := pal.rule.Alpha(0.55)
+					if on {
+						border = pal.fg.Alpha(0.55)
+					}
+					card := ui.Column(c.Key("peer:"+m.ID)).FillWidth().Height(68).Padding(10, 12).Radius(8).
+						Background(pal.raised).Border(1, border).Justify(ui.SpaceBetween)
+					hover(card, pal.hover)
+					if up && working > 0 {
+						railColor := hue(c, o.hue(m.ID), pal.fg)
+						reduceMotion := c.Preferences().ReduceMotion
+						card.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+							rail := ui.Rect{X: r.X + 6, Y: r.Y + r.H - 1.5, W: max(r.W-12, 0), H: 1.5}
+							paintActivityRail(pt, rail, railColor, reduceMotion)
+						})
+					}
+					card.ContextMenu(func(menu *ui.Menu) {
 						if on {
-							border = pal.fg.Alpha(0.55)
-						}
-						card := ui.Column(c.Key("peer:"+m.ID)).FillWidth().Height(68).Padding(10, 12).Radius(8).
-							Background(pal.raised).Border(1, border).Justify(ui.SpaceBetween)
-						hover(card, pal.hover)
-						if up && working > 0 {
-							railColor := hue(c, o.hue(m.ID), pal.fg)
-							reduceMotion := c.Preferences().ReduceMotion
-							card.DrawOver(func(pt *ui.Painter, r ui.Rect) {
-								rail := ui.Rect{X: r.X + 6, Y: r.Y + r.H - 1.5, W: max(r.W-12, 0), H: 1.5}
-								paintActivityRail(pt, rail, railColor, reduceMotion)
-							})
-						}
-						card.ContextMenu(func(menu *ui.Menu) {
-							if on {
-								if menu.Item("Clear filter").Chosen() {
-									a.deviceFilter, a.folderFilter = "", ""
-									a.aimHome("", "")
-								}
-							} else {
-								if menu.Item("Target for new sessions").Chosen() {
-									a.deviceFilter, a.folderFilter = m.ID, ""
-									if m.Self {
-										a.aimHome("", "")
-									} else {
-										a.aimHome(m.ID, "")
-									}
-								}
-							}
-							if m.Launch {
-								if menu.Item("Browse folders…").Chosen() {
-									a.exploring = m.ID
-								}
-							}
-							if menu.Item("Providers & accounts…").Chosen() {
-								a.push(screen{kind: "providers", peer: m.ID})
-							}
-							if menu.Item("Plugins…").Chosen() {
-								a.push(screen{kind: "plugins", peer: m.ID})
-							}
-							menu.Separator()
-							if !m.Self {
-								if menu.Item("Rename…").Chosen() {
-									a.rename = &renaming{name: m.Name, apply: func(newName string) {
-										o.send("rename", "machine", m.ID, "name", newName)
-									}}
-								}
-							}
-							hideLabel := "Hide peer"
-							if hidden {
-								hideLabel = "Unhide peer"
-							}
-							if menu.Item(hideLabel).Chosen() {
-								if a.hiddenPeers == nil {
-									a.hiddenPeers = map[string]bool{}
-								}
-								if hidden {
-									delete(a.hiddenPeers, m.ID)
-								} else {
-									a.hiddenPeers[m.ID] = true
-									if a.deviceFilter == m.ID {
-										a.deviceFilter, a.folderFilter = "", ""
-										a.aimHome("", "")
-									}
-								}
-							}
-							if !m.Self {
-								if menu.Item("Forget device…").Chosen() {
-									a.picker = &picker{
-										title:   "Forget " + m.Name + "?",
-										options: []string{"forget · revoke its access"},
-										pick: func(string) {
-											o.send("forget", "machine", m.ID)
-										},
-									}
-								}
-							}
-						})
-						card.Children(func() {
-							ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
-								where(c, o.hue(m.ID), up && working > 0, !up && !m.Self, map[bool]ui.Color{true: pal.fg, false: pal.mute}[on])
-								ui.Text(c, name).Grow(1).Basis(0).MinWidth(0).FontSize(13).FontWeight(strong).TextColor(pal.fg).SingleLine()
-								verdict, vInk := "承認", pal.meta
-								if !up {
-									verdict, vInk = "否決", rupture
-								}
-								ui.Text(c, verdict).FontSize(10.5).TextColor(vInk).SingleLine()
-							})
-							ui.Row(c).FillWidth().Gap(5).AlignItems(ui.Center).Children(func() {
-								statusInk, statusWeight := pal.meta, 400
-								switch {
-								case !up:
-									statusInk = rupture
-								case working > 0:
-									statusInk, statusWeight = pal.fg, medium
-								}
-								ui.Text(c, statusText).FontSize(11).FontWeight(statusWeight).TextColor(statusInk).SingleLine()
-								if len(m.Folders) > 0 {
-									fLabel := fmt.Sprintf("· %d folders", len(m.Folders))
-									if len(m.Folders) == 1 {
-										fLabel = "· 1 folder"
-									}
-									ui.Text(c, fLabel).FontSize(11).TextColor(pal.meta).SingleLine()
-								}
-								if hidden {
-									ui.Text(c, "· hidden").FontSize(10.5).TextColor(pal.meta).SingleLine()
-								}
-							})
-						})
-						if press(card.Tooltip("Click to target " + name + " · right-click for options")) {
-							if on {
+							if menu.Item("Clear filter").Chosen() {
 								a.deviceFilter, a.folderFilter = "", ""
 								a.aimHome("", "")
-							} else {
+							}
+						} else {
+							if menu.Item("Target for new sessions").Chosen() {
 								a.deviceFilter, a.folderFilter = m.ID, ""
 								if m.Self {
 									a.aimHome("", "")
@@ -668,45 +575,151 @@ func (a *app) homeScopeBar(c *ui.Context) {
 								}
 							}
 						}
-					}
-					pairCard := ui.Column(c.Key("peer:pair")).FillWidth().Height(68).Padding(10, 12).Radius(8).
-						Border(1, pal.rule.Alpha(0.45)).Justify(ui.Center).AlignItems(ui.Center).Gap(2)
-					hover(pairCard, pal.hover)
-					pairCard.Children(func() {
-						ui.Text(c, "+ pair device").FontSize(12.5).FontWeight(medium).TextColor(pal.mute).SingleLine()
-						ui.Text(c, "invite · join").FontSize(10.5).TextColor(pal.meta).SingleLine()
-					})
-					if press(pairCard.Tooltip("Pair another computer with this Orb")) {
-						a.picker = &picker{
-							title:   "pair device",
-							options: []string{"invite a device · QR & command", "join a device · paste code"},
-							pick: func(s string) {
-								if strings.HasPrefix(s, "invite") {
-									a.push(screen{kind: "invite"})
-								} else {
-									a.push(screen{kind: "join"})
+						if m.Launch {
+							if menu.Item("Browse folders…").Chosen() {
+								a.exploring = m.ID
+							}
+						}
+						if menu.Item("Providers & accounts…").Chosen() {
+							a.push(screen{kind: "providers", peer: m.ID})
+						}
+						if menu.Item("Plugins…").Chosen() {
+							a.push(screen{kind: "plugins", peer: m.ID})
+						}
+						menu.Submenu("Change color", func(sub *ui.Menu) {
+							if sub.Item("Auto").Checked(m.Hue == 0).Chosen() {
+								o.send("hue", "machine", m.ID, "hue", 0)
+							}
+							sub.Separator()
+							for idx, cname := range hueNames {
+								hueIdx := idx + 1
+								title := strings.ToUpper(cname[:1]) + cname[1:]
+								if sub.Item(title).Checked(m.Hue == hueIdx).Chosen() {
+									o.send("hue", "machine", m.ID, "hue", hueIdx)
 								}
-							},
+							}
+						})
+						menu.Separator()
+						if !m.Self {
+							if menu.Item("Rename…").Chosen() {
+								a.rename = &renaming{name: m.Name, apply: func(newName string) {
+									o.send("rename", "machine", m.ID, "name", newName)
+								}}
+							}
+						}
+						hideLabel := "Hide peer"
+						if hidden {
+							hideLabel = "Unhide peer"
+						}
+						if menu.Item(hideLabel).Chosen() {
+							if a.hiddenPeers == nil {
+								a.hiddenPeers = map[string]bool{}
+							}
+							if hidden {
+								delete(a.hiddenPeers, m.ID)
+							} else {
+								a.hiddenPeers[m.ID] = true
+								if a.deviceFilter == m.ID {
+									a.deviceFilter, a.folderFilter = "", ""
+									a.aimHome("", "")
+								}
+							}
+						}
+						if !m.Self {
+							if menu.Item("Forget device…").Chosen() {
+								a.picker = &picker{
+									title:   "Forget " + m.Name + "?",
+									options: []string{"forget · revoke its access"},
+									pick: func(string) {
+										o.send("forget", "machine", m.ID)
+									},
+								}
+							}
+						}
+					})
+					card.Children(func() {
+						ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
+							where(c, o.hue(m.ID), up && working > 0, !up && !m.Self, map[bool]ui.Color{true: pal.fg, false: pal.mute}[on])
+							ui.Text(c, name).Grow(1).Basis(0).MinWidth(0).FontSize(13).FontWeight(strong).TextColor(pal.fg).SingleLine()
+							verdict, vInk := "承認", pal.meta
+							if !up {
+								verdict, vInk = "否決", rupture
+							}
+							ui.Text(c, verdict).FontSize(10.5).TextColor(vInk).SingleLine()
+						})
+						ui.Row(c).FillWidth().Gap(5).AlignItems(ui.Center).Children(func() {
+							statusInk, statusWeight := pal.meta, 400
+							switch {
+							case !up:
+								statusInk = rupture
+							case working > 0:
+								statusInk, statusWeight = pal.fg, medium
+							}
+							ui.Text(c, statusText).FontSize(11).FontWeight(statusWeight).TextColor(statusInk).SingleLine()
+							if len(m.Folders) > 0 {
+								fLabel := fmt.Sprintf("· %d folders", len(m.Folders))
+								if len(m.Folders) == 1 {
+									fLabel = "· 1 folder"
+								}
+								ui.Text(c, fLabel).FontSize(11).TextColor(pal.meta).SingleLine()
+							}
+							if hidden {
+								ui.Text(c, "· hidden").FontSize(10.5).TextColor(pal.meta).SingleLine()
+							}
+						})
+					})
+					if press(card.Tooltip("Click to target " + name + " · right-click for options")) {
+						if on {
+							a.deviceFilter, a.folderFilter = "", ""
+							a.aimHome("", "")
+						} else {
+							a.deviceFilter, a.folderFilter = m.ID, ""
+							if m.Self {
+								a.aimHome("", "")
+							} else {
+								a.aimHome(m.ID, "")
+							}
 						}
 					}
+				}
+				pairCard := ui.Column(c.Key("peer:pair")).FillWidth().Height(68).Padding(10, 12).Radius(8).
+					Border(1, pal.rule.Alpha(0.45)).Justify(ui.Center).AlignItems(ui.Center).Gap(2)
+				hover(pairCard, pal.hover)
+				pairCard.Children(func() {
+					ui.Text(c, "+ pair device").FontSize(12.5).FontWeight(medium).TextColor(pal.mute).SingleLine()
+					ui.Text(c, "invite · join").FontSize(10.5).TextColor(pal.meta).SingleLine()
 				})
-			}
-			if hiddenCount > 0 {
-				ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
-					toggleText := fmt.Sprintf("%d hidden · show", hiddenCount)
-					if a.showHiddenPeers {
-						toggleText = "hide hidden"
+				if press(pairCard.Tooltip("Pair another computer with this Orb")) {
+					a.picker = &picker{
+						title:   "pair device",
+						options: []string{"invite a device · QR & command", "join a device · paste code"},
+						pick: func(s string) {
+							if strings.HasPrefix(s, "invite") {
+								a.push(screen{kind: "invite"})
+							} else {
+								a.push(screen{kind: "join"})
+							}
+						},
 					}
-					link := hover(ui.Row(c.Key("peers:hidden-toggle")).Padding(2, 6).Radius(4), pal.hover)
-					link.Children(func() {
-						ui.Text(c, toggleText).FontSize(11).TextColor(pal.meta).SingleLine()
-					})
-					if press(link) {
-						a.showHiddenPeers = !a.showHiddenPeers
-					}
+				}
+			})
+		}
+		if hiddenCount > 0 {
+			ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
+				toggleText := fmt.Sprintf("%d hidden · show", hiddenCount)
+				if a.showHiddenPeers {
+					toggleText = "hide hidden"
+				}
+				link := hover(ui.Row(c.Key("peers:hidden-toggle")).Padding(2, 6).Radius(4), pal.hover)
+				link.Children(func() {
+					ui.Text(c, toggleText).FontSize(11).TextColor(pal.meta).SingleLine()
 				})
-			}
-		})
+				if press(link) {
+					a.showHiddenPeers = !a.showHiddenPeers
+				}
+			})
+		}
+	})
 }
 
 // homeFolders shows inline recent folder scope pills for the selected or aimed peer.

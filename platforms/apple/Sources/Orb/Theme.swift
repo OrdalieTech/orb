@@ -11,20 +11,33 @@ let device = "this iPhone", local = false
 /// Ordalie tokens, as on Android (ui/Theme.kt), Desktop and Web: pure teenage engineering
 /// (OP-1 field aluminum light & OP-XY matte-black dark) × Evangelion NERV.
 enum Ink {
-    static let bg = tone(0xECEBE6, 0x0C0C0C)
-    static let fg = tone(0x161614, 0xEAE9E4)
-    static let mute = tone(0x4E4D48, 0x9E9D97)
-    static let meta = tone(0x76746E, 0x6D6C67)
-    static let rule = tone(0xD1CEC6, 0x292926)
-    static let raised = tone(0xF5F4F0, 0x141413)
+    static let bg = tone(0xECEAE3, 0x111211)
+    static let fg = tone(0x1C1C19, 0xE5E3DD)
+    static let mute = tone(0x575650, 0xA19F98)
+    static let meta = tone(0x7F7D76, 0x73726C)
+    static let rule = tone(0xD3CFC6, 0x2B2D29)
+    static let raised = tone(0xF6F5F0, 0x191A18)
+    static let hover = tone(0xDDD9CF, 0x232522)
+    static let recessed = tone(0xE3E0D8, 0x0D0E0D)
     static let rupture = tone(0xEB431E, 0xFF4E26)
     static let blue = tone(0x0044CC, 0x2968FF)
     static let paper = Color(rgb: 0xFFFFFF)
 
-    /// A peer's hue, as the view assigns it (1 to 6; this machine, 0, takes the ink): six vivid
+    static let hueNames = ["Cobalt", "Emerald", "Amber", "Violet", "Cyan", "Magenta", "Tangerine", "Lime"]
+
+    /// A peer's hue, as the view assigns it (1 to 8; 0 = auto / ink): eight distinct
     /// hardware channel LED tones apart from signal vermilion.
     static func hue(_ n: Int) -> Color {
-        let tones: [(UInt32, UInt32)] = [(0x0052E0, 0x3E9BFF), (0x008256, 0x12D687), (0xB86800, 0xE5A00D), (0x6534CC, 0xAC85FF), (0x1B7A34, 0x4BD65A), (0xBE2574, 0xF554A4)]
+        let tones: [(UInt32, UInt32)] = [
+            (0x0052E0, 0x4A9EFF),
+            (0x008558, 0x1CD48C),
+            (0xC26D00, 0xF0A820),
+            (0x6D38D6, 0xB18CFF),
+            (0x00809B, 0x26D4EC),
+            (0xC42878, 0xF560AC),
+            (0xCC5218, 0xFF8243),
+            (0x5C8200, 0xB4E328),
+        ]
         return n > 0 ? tone(tones[(n - 1) % tones.count].0, tones[(n - 1) % tones.count].1) : fg
     }
 
@@ -133,13 +146,41 @@ struct ActivityRail: View {
     }
 }
 
+/// 4 staggered vertical micro-bars animating in a smooth harmonic wave.
+struct TelemetryLoader: View {
+    var color: Color = Ink.fg
+    var width: CGFloat = 14
+    var height: CGFloat = 11
+
+    var body: some View {
+        TimelineView(.animation) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            Canvas { ctx, size in
+                let bars = 4
+                let gap = max(size.width * 0.12, 1.25)
+                let bw = max((size.width - gap * CGFloat(bars - 1)) / CGFloat(bars), 1)
+                let rad = min(bw / 2, 1)
+                for i in 0..<bars {
+                    let phase = t * 4.2 - Double(i) * 0.75
+                    let norm = 0.22 + 0.78 * (0.5 + 0.5 * sin(phase))
+                    let bh = max(size.height * CGFloat(norm), 2)
+                    let rect = CGRect(x: CGFloat(i) * (bw + gap), y: size.height - bh, width: bw, height: bh)
+                    let path = Path(roundedRect: rect, cornerRadius: rad)
+                    ctx.fill(path, with: .color(color.opacity(0.45 + 0.55 * norm)))
+                }
+            }
+        }
+        .frame(width: width, height: height)
+    }
+}
+
 /// A quiet inline indicator for when an agent is working before text streams or tool rows appear.
 struct WorkingCue: View {
     var text: String = "working…"
 
     var body: some View {
         HStack(spacing: 8) {
-            Dot(color: Ink.fg, size: 5, pulse: true)
+            TelemetryLoader(color: Ink.fg, width: 14, height: 11)
             Text(text).font(.mono(Size.small)).foregroundStyle(Ink.mute).lineLimit(1)
         }
     }

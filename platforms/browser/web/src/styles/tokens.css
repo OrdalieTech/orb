@@ -14,18 +14,18 @@
   --font-mono: "Ubuntu Sans Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
   /* Light — OP-1 field bead-blasted warm aluminum paper */
-  --bg: #ECEBE6;
-  --fg: #161614;
-  --mute: #4E4D48;
-  --meta: #76746E;
-  --rule: #D1CEC6;
+  --bg: #ECEAE3;
+  --fg: #1C1C19;
+  --mute: #575650;
+  --meta: #7F7D76;
+  --rule: #D3CFC6;
   --rule-focus: #8B8880;
-  --rule-strong: #161614;
+  --rule-strong: #1C1C19;
   --rule-soft: #E0DDD6;
-  --raised: #F5F4F0;
-  --recessed: #E2E0D9;
-  --hover: #DFDDD5;
-  --backdrop: rgba(22, 22, 20, 0.44);
+  --raised: #F6F5F0;
+  --recessed: #E3E0D8;
+  --hover: #DDD9CF;
+  --backdrop: rgba(28, 28, 25, 0.44);
 
   /* Signal colors: TE Field Vermilion, NERV MAGI Amber, Pattern Blue */
   --rupture: #EB431E;
@@ -34,14 +34,16 @@
   --blue: #0044CC;
   --paper-ink: #FFFFFF;
 
-  /* Hardware peer channel LEDs */
-  --hue0: #161614;
+  /* Hardware peer channel LEDs — 8 maximally distinct hues */
+  --hue0: #1C1C19;
   --hue1: #0052E0;
-  --hue2: #008256;
-  --hue3: #B86800;
-  --hue4: #6534CC;
-  --hue5: #1B7A34;
-  --hue6: #BE2574;
+  --hue2: #008558;
+  --hue3: #C26D00;
+  --hue4: #6D38D6;
+  --hue5: #00809B;
+  --hue6: #C42878;
+  --hue7: #CC5218;
+  --hue8: #5C8200;
 
   /* Scale — crisp dense technical readout */
   --title: 18px;
@@ -69,57 +71,61 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     /* Dark — OP-XY light-absorbing matte-black anodized aluminum */
-    --bg: #0C0C0C;
-    --fg: #EAE9E4;
-    --mute: #9E9D97;
-    --meta: #6D6C67;
-    --rule: #292926;
+    --bg: #111211;
+    --fg: #E5E3DD;
+    --mute: #A19F98;
+    --meta: #73726C;
+    --rule: #2B2D29;
     --rule-focus: #56554F;
-    --rule-strong: #EAE9E4;
-    --rule-soft: #1D1D1B;
-    --raised: #141413;
-    --recessed: #1B1B19;
-    --hover: #222220;
+    --rule-strong: #E5E3DD;
+    --rule-soft: #1D1E1C;
+    --raised: #191A18;
+    --recessed: #0D0E0D;
+    --hover: #232522;
     --backdrop: rgba(0, 0, 0, 0.68);
     --rupture: #FF4E26;
     --rupture-soft: rgba(255, 78, 38, 0.14);
     --amber: #E5A00D;
     --blue: #2968FF;
-    --hue0: #EAE9E4;
-    --hue1: #3E9BFF;
-    --hue2: #12D687;
-    --hue3: #E5A00D;
-    --hue4: #AC85FF;
-    --hue5: #4BD65A;
-    --hue6: #F554A4;
+    --hue0: #E5E3DD;
+    --hue1: #4A9EFF;
+    --hue2: #1CD48C;
+    --hue3: #F0A820;
+    --hue4: #B18CFF;
+    --hue5: #26D4EC;
+    --hue6: #F560AC;
+    --hue7: #FF8243;
+    --hue8: #B4E328;
   }
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #0C0C0C;
-  --fg: #EAE9E4;
-  --mute: #9E9D97;
-  --meta: #6D6C67;
-  --rule: #292926;
+  --bg: #111211;
+  --fg: #E5E3DD;
+  --mute: #A19F98;
+  --meta: #73726C;
+  --rule: #2B2D29;
   --rule-focus: #56554F;
-  --rule-strong: #EAE9E4;
-  --rule-soft: #1D1D1B;
-  --raised: #141413;
-  --recessed: #1B1B19;
-  --hover: #222220;
+  --rule-strong: #E5E3DD;
+  --rule-soft: #1D1E1C;
+  --raised: #191A18;
+  --recessed: #0D0E0D;
+  --hover: #232522;
   --backdrop: rgba(0, 0, 0, 0.68);
   --rupture: #FF4E26;
   --rupture-soft: rgba(255, 78, 38, 0.14);
   --amber: #E5A00D;
   --blue: #2968FF;
-  --hue0: #EAE9E4;
-  --hue1: #3E9BFF;
-  --hue2: #12D687;
-  --hue3: #E5A00D;
-  --hue4: #AC85FF;
-  --hue5: #4BD65A;
-  --hue6: #F554A4;
+  --hue0: #E5E3DD;
+  --hue1: #4A9EFF;
+  --hue2: #1CD48C;
+  --hue3: #F0A820;
+  --hue4: #B18CFF;
+  --hue5: #26D4EC;
+  --hue6: #F560AC;
+  --hue7: #FF8243;
+  --hue8: #B4E328;
 }
 
 :root[data-theme="light"] {
@@ -317,6 +323,28 @@ kbd {
   animation: led-step 0.55s steps(1) infinite;
 }
 
+/* 4-bar staggered harmonic CSS telemetry loader */
+.sig-loader {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 1.5px;
+  height: 10px;
+  flex-shrink: 0;
+}
+.sig-loader i {
+  display: block;
+  width: 2px;
+  height: 100%;
+  background: var(--hue, var(--fg));
+  transform-origin: bottom center;
+  transform: scaleY(0.28);
+  animation: sig-bar 1.05s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+.sig-loader i:nth-child(1) { animation-delay: 0ms; }
+.sig-loader i:nth-child(2) { animation-delay: 140ms; }
+.sig-loader i:nth-child(3) { animation-delay: 280ms; }
+.sig-loader i:nth-child(4) { animation-delay: 420ms; }
+
 /* Subtle 1.5px indeterminate activity hairline */
 .activity-rail {
   position: relative;
@@ -396,6 +424,10 @@ kbd {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.28; }
 }
+@keyframes sig-bar {
+  0%, 100% { transform: scaleY(0.28); opacity: 0.45; }
+  45% { transform: scaleY(1); opacity: 1; }
+}
 @keyframes rail-sweep {
   0% { transform: translateX(-110%); }
   100% { transform: translateX(310%); }
@@ -443,5 +475,9 @@ kbd {
   }
   .activity-rail.active.asks::after {
     background: var(--rupture);
+  }
+  .sig-loader i {
+    transform: scaleY(0.75);
+    opacity: 0.85;
   }
 }

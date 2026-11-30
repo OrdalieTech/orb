@@ -307,6 +307,17 @@ private struct Devices: View {
                         Button("Rename…") { name = m.name; naming = m }
                         Button("Forget…") { forgetting = m }
                     }
+                    .contextMenu {
+                        Menu("Color") {
+                            Button("Auto") { orb.send("hue", ["machine": m.id, "hue": 0]) }
+                            Divider()
+                            ForEach(Array(Ink.hueNames.enumerated()), id: \.offset) { idx, cname in
+                                Button(cname) { orb.send("hue", ["machine": m.id, "hue": idx + 1]) }
+                            }
+                        }
+                        Button("Rename…") { name = m.name; naming = m }
+                        Button("Forget…", role: .destructive) { forgetting = m }
+                    }
                 }
             }
             if local {

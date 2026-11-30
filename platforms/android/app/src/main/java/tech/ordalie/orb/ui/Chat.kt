@@ -71,7 +71,7 @@ fun ColumnScope.Chat(c: Ctx, t: Tab) {
             if (t.busy) {
                 WorkingCue(t.status.ifBlank { "working…" })
             } else {
-                if (!t.loaded) Dot(p.mute, pulse = true) else if (!t.asleep) Ordalie()
+                if (!t.loaded) TelemetryLoader(p.mute, size = 16.dp) else if (!t.asleep) Ordalie()
                 T(t.empty, label = true, color = p.meta)
             }
         }

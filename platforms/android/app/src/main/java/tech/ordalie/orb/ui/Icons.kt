@@ -220,3 +220,71 @@ fun ArrowIcon(dir: IconDir, color: Color, modifier: Modifier = Modifier, size: D
             style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round),
         )
     }
+
+/** Crisp vector folder outline for directory headers and chips. */
+@Composable
+fun FolderIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 15.dp) =
+    Canvas(modifier.size(size)) {
+        val stroke = 1.6.dp.toPx()
+        val w = this.size.width
+        val h = this.size.height
+        val path = Path().apply {
+            moveTo(w * 0.12f, h * 0.28f)
+            lineTo(w * 0.42f, h * 0.28f)
+            lineTo(w * 0.52f, h * 0.38f)
+            lineTo(w * 0.88f, h * 0.38f)
+            lineTo(w * 0.88f, h * 0.80f)
+            lineTo(w * 0.12f, h * 0.80f)
+            close()
+        }
+        drawPath(
+            path = path,
+            color = color,
+            style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+    }
+
+/** Crisp 2x2 swatch icon for machine channel color selection. */
+@Composable
+fun PaletteIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 15.dp) =
+    Canvas(modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val cell = w * 0.34f
+        val gap = w * 0.10f
+        val startX = (w - (cell * 2 + gap)) / 2f
+        val startY = (h - (cell * 2 + gap)) / 2f
+        val r = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx())
+        listOf(
+            Offset(startX, startY) to 1f,
+            Offset(startX + cell + gap, startY) to 0.65f,
+            Offset(startX, startY + cell + gap) to 0.65f,
+            Offset(startX + cell + gap, startY + cell + gap) to 0.35f,
+        ).forEach { (pos, alpha) ->
+            drawRoundRect(color.copy(alpha = alpha), topLeft = pos, size = Size(cell, cell), cornerRadius = r)
+        }
+    }
+
+/** Minimalist CPU / node icon for machine telemetry headers. */
+@Composable
+fun CpuIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 15.dp) =
+    Canvas(modifier.size(size)) {
+        val stroke = 1.5.dp.toPx()
+        val w = this.size.width
+        val h = this.size.height
+        val pad = w * 0.26f
+        val body = w - pad * 2
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(pad, pad),
+            size = Size(body, body),
+            cornerRadius = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx()),
+            style = Stroke(width = stroke),
+        )
+        listOf(0.40f, 0.60f).forEach { f ->
+            drawLine(color, Offset(w * f, h * 0.10f), Offset(w * f, pad), stroke, StrokeCap.Round)
+            drawLine(color, Offset(w * f, h - pad), Offset(w * f, h * 0.90f), stroke, StrokeCap.Round)
+            drawLine(color, Offset(w * 0.10f, h * f), Offset(pad, h * f), stroke, StrokeCap.Round)
+            drawLine(color, Offset(w - pad, h * f), Offset(w * 0.90f, h * f), stroke, StrokeCap.Round)
+        }
+    }

@@ -370,14 +370,14 @@ func (o *Orb) machine(id string) *Machine {
 	return nil
 }
 
-// hue is what a machine's sessions are told apart by: 0 for this computer, 1 to 6 for a peer, as
-// the view assigns them.
+// hue is what a machine's sessions are told apart by: 0 for auto (ink on this computer), 1 to 8
+// for a pinned or peer hue, as the view assigns them.
 func (o *Orb) hue(peer string) int {
+	if m := o.machine(peer); m != nil && m.Hue > 0 {
+		return m.Hue
+	}
 	if peer == "" || peer == o.state.Self {
 		return 0
-	}
-	if m := o.machine(peer); m != nil {
-		return max(m.Hue, 1)
 	}
 	return 1
 }

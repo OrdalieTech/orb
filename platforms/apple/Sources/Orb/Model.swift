@@ -74,6 +74,8 @@ struct Tab: Decodable, Equatable, Identifiable {
     @D var thinking: String
     @D var levels: [String]
     @D var context: Double
+    @D var tokens: Int64
+    @D var context_window: Int64
     @D var cost: Double
     var usage: Usage?
     var ask: Ask?

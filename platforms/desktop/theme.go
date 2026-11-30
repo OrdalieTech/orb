@@ -4,6 +4,7 @@ import (
 	"bytes"
 	_ "embed"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -36,11 +37,39 @@ var (
 type palette struct{ bg, fg, mute, meta, rule, raised, hover, recessed ui.Color }
 
 var (
-	light = palette{ui.Hex("#ECEBE6"), charcoal, ui.Hex("#4E4D48"), ui.Hex("#76746E"), ui.Hex("#D1CEC6"), ui.Hex("#F5F4F0"), ui.Hex("#DFDDD5"), ui.Hex("#E2E0D9")}
-	dark  = palette{ui.Hex("#0C0C0C"), ui.Hex("#EAE9E4"), ui.Hex("#9E9D97"), ui.Hex("#6D6C67"), ui.Hex("#292926"), ui.Hex("#141413"), ui.Hex("#222220"), ui.Hex("#1B1B19")}
-	// A peer's hue (1 to 6, as the view assigns them; 0, this computer, takes the ink): six vivid
+	light = palette{
+		bg:       ui.Hex("#ECEAE3"),
+		fg:       ui.Hex("#1C1C19"),
+		mute:     ui.Hex("#575650"),
+		meta:     ui.Hex("#7F7D76"),
+		rule:     ui.Hex("#D3CFC6"),
+		raised:   ui.Hex("#F6F5F0"),
+		hover:    ui.Hex("#DDD9CF"),
+		recessed: ui.Hex("#E3E0D8"),
+	}
+	dark = palette{
+		bg:       ui.Hex("#111211"),
+		fg:       ui.Hex("#E5E3DD"),
+		mute:     ui.Hex("#A19F98"),
+		meta:     ui.Hex("#73726C"),
+		rule:     ui.Hex("#2B2D29"),
+		raised:   ui.Hex("#191A18"),
+		hover:    ui.Hex("#232522"),
+		recessed: ui.Hex("#0D0E0D"),
+	}
+	// A peer's hue (1 to 8, as the view assigns them; 0 = auto / ink): eight distinct
 	// hardware channel LED tones apart from signal vermilion, light then dark.
-	hues = [][2]string{{"#0052E0", "#3E9BFF"}, {"#008256", "#12D687"}, {"#B86800", "#E5A00D"}, {"#6534CC", "#AC85FF"}, {"#1B7A34", "#4BD65A"}, {"#BE2574", "#F554A4"}}
+	hues = [][2]string{
+		{"#0052E0", "#4A9EFF"}, // 1. cobalt
+		{"#008558", "#1CD48C"}, // 2. emerald
+		{"#C26D00", "#F0A820"}, // 3. amber
+		{"#6D38D6", "#B18CFF"}, // 4. violet
+		{"#00809B", "#26D4EC"}, // 5. cyan
+		{"#C42878", "#F560AC"}, // 6. magenta
+		{"#CC5218", "#FF8243"}, // 7. tangerine
+		{"#5C8200", "#B4E328"}, // 8. lime
+	}
+	hueNames = []string{"cobalt", "emerald", "amber", "violet", "cyan", "magenta", "tangerine", "lime"}
 )
 
 // One scale, denser than the phone's: title 18 · body 14 · small 13 · label 10; three weights:
@@ -320,6 +349,43 @@ func tabBusyLabel(t Tab, rows []Row) string {
 	return "working"
 }
 
+// telemetryLoader draws 4 crisp vertical micro-bars animating smoothly in a staggered harmonic
+// wave (or a calm static level meter when Reduce Motion is enabled). Painted directly so it
+// never rebuilds the view tree.
+func telemetryLoader(c *ui.Context, color ui.Color, w, h float32) ui.Element {
+	reduceMotion := c.Preferences().ReduceMotion
+	return ui.Box(c).Size(w, h).Draw(func(pt *ui.Painter, r ui.Rect) {
+		if r.W <= 0 || r.H <= 0 {
+			return
+		}
+		const bars = 4
+		gap := max(r.W*0.12, 1.25)
+		bw := (r.W - gap*float32(bars-1)) / float32(bars)
+		if bw < 1 {
+			bw = 1
+		}
+		rad := min(bw/2, 1)
+		t := float64(pt.Now().UnixNano()) / 1e9
+		for i := range bars {
+			var norm float64
+			if reduceMotion {
+				norm = []float64{0.45, 0.85, 0.65, 0.35}[i]
+			} else {
+				phase := t*4.2 - float64(i)*0.75
+				norm = 0.22 + 0.78*(0.5+0.5*math.Sin(phase))
+			}
+			bh := max(r.H*float32(norm), 2)
+			x := r.X + float32(i)*(bw+gap)
+			y := r.Y + r.H - bh
+			alpha := float32(0.45 + 0.55*norm)
+			pt.Fill(ui.Rect{X: x, Y: y, W: bw, H: bh}, color.Alpha(alpha), rad)
+		}
+		if !reduceMotion {
+			pt.AnimationFrame()
+		}
+	})
+}
+
 // dot marks what lives: round, or square for where a session runs; it pulses while it works.
 func dot(c *ui.Context, color ui.Color, size float32, pulse, square bool) ui.Element {
 	e := ui.Box(c).Size(size, size)
@@ -428,7 +494,7 @@ func actionLine(c *ui.Context, verb, target, result string, live, failed bool, o
 		ui.Row(c).Width(16).AlignItems(ui.Center).Children(func() {
 			switch {
 			case live:
-				dot(c, rupture, 5, true, false)
+				telemetryLoader(c, rupture, 12, 10)
 			case failed:
 				ui.Text(c, "×").FontSize(12).TextColor(rupture)
 			case open != nil:

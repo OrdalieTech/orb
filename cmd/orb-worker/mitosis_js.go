@@ -86,9 +86,10 @@ func (b *mitosisPeer) app(emit func(any)) (*view.App, error) {
 		return nil, errors.New("orb-worker: the object's Orb is not open")
 	}
 	ctx := context.Background()
-	tabs, names := instance.Host.Store.Document("app-tabs.json"), instance.Host.Store.Document("app-names.json")
+	tabs, names, hues := instance.Host.Store.Document("app-tabs.json"), instance.Host.Store.Document("app-names.json"), instance.Host.Store.Document("app-hues.json")
 	saved, _ := tabs.Read(ctx)
 	named, _ := names.Read(ctx)
+	hued, _ := hues.Read(ctx)
 	keep := func(d document.Document) func([]byte) {
 		return func(data []byte) { _ = document.Replace(ctx, d, data) }
 	}
@@ -124,6 +125,7 @@ func (b *mitosisPeer) app(emit func(any)) (*view.App, error) {
 		},
 		Tabs: saved, SaveTabs: keep(tabs),
 		Names: named, SaveNames: keep(names),
+		Hues: hued, SaveHues: keep(hues),
 		Name: "this tab", Emit: emit,
 	}), nil
 }

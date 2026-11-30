@@ -26,6 +26,7 @@ import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.*
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -196,37 +197,96 @@ fun PinchOverviewHost(
 }
 
 /**
- * Every open conversation at once, each a live card: where it runs, its title, its state, and the
- * end of its transcript as it streams. A tap opens it, a hold its menu; the last card starts a
- * new one. Cards fill the width two by two on a phone, more on a wider screen.
+ * Every open conversation at once, strictly in tab order, each a live digital-instrument tile:
+ * channel hue stripe, status, recessed LCD output well, and token/context/cost telemetry.
+ * Adapts columns and card height to tab count and screen width.
  */
 @Composable
 fun Overview(c: Ctx, done: () -> Unit) {
     val tabs = c.v.state.tabs
+    val working = tabs.count { it.busy }
+    val asking = tabs.count { it.ask != null }
     LaunchedEffect(Unit) { c.nav.fromOverview = false }
     // It opens on the conversation that was on screen.
     val grid = rememberLazyGridState(tabs.indexOfFirst { it.id == c.nav.open?.id }.coerceAtLeast(0))
-    LazyVerticalGrid(GridCells.Adaptive(168.dp), Modifier.fillMaxSize().background(p.bg), grid, contentPadding = PaddingValues(Margin - 4.dp, 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(tabs, key = { it.id }) { t ->
-            // Its page shows before the overview goes, so the card grows into it.
-            val scope = rememberCoroutineScope()
-            Card(t, c, Modifier.animateItem()) { scope.launch { c.nav.pager.scrollToPage(1 + c.v.state.tabs.indexOfFirst { it.id == t.id }); done(); c.nav.fromOverview = true } }
+
+    BoxWithConstraints(Modifier.fillMaxSize().background(p.bg)) {
+        val wide = maxWidth >= 520.dp
+        val columns = when {
+            wide -> GridCells.Adaptive(196.dp)
+            tabs.size <= 2 -> GridCells.Fixed(1)
+            else -> GridCells.Fixed(2)
         }
-        item(key = "new") {
-            Box(Modifier.height(72.dp).border(1.dp, p.rule, Soft).press { done(); c.nav.home(); c.nav.compose = true }, contentAlignment = Alignment.Center) {
-                T("+ new session", size = 14.sp, weight = Medium, color = p.mute)
+        val tileHeight = when {
+            wide -> if (tabs.size <= 4) 224.dp else 168.dp
+            tabs.size <= 2 -> ((maxHeight - 108.dp) / tabs.size.coerceAtLeast(1)).coerceIn(190.dp, 300.dp)
+            tabs.size <= 4 -> ((maxHeight - 112.dp) / 2).coerceIn(160.dp, 240.dp)
+            tabs.size <= 6 -> ((maxHeight - 120.dp) / 3).coerceIn(124.dp, 168.dp)
+            else -> 138.dp
+        }
+        val compact = tileHeight < 156.dp
+
+        Column(Modifier.fillMaxSize()) {
+            // Compact telemetry header bar
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = Margin, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (working > 0) TelemetryLoader(color = if (asking > 0) Ink.Rupture else p.fg, size = 11.dp)
+                val summary = buildList {
+                    add("${tabs.size} open")
+                    if (working > 0) add("$working working")
+                    if (asking > 0) add("$asking asking")
+                }.joinToString(" · ")
+                T(summary, Modifier.weight(1f), label = true, color = if (asking > 0) Ink.Rupture else p.mute, lines = 1)
+                Box(
+                    Modifier.clip(Soft)
+                        .background(p.raised)
+                        .border(1.dp, p.rule, Soft)
+                        .press { done(); c.nav.home(); c.nav.compose = true }
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                ) {
+                    T("+ new session", size = 12.sp, weight = Medium, color = p.fg, lines = 1)
+                }
+            }
+
+            LazyVerticalGrid(
+                columns = columns,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                state = grid,
+                contentPadding = PaddingValues(start = Margin - 4.dp, end = Margin - 4.dp, top = 4.dp, bottom = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(tabs, key = { it.id }) { t ->
+                    val scope = rememberCoroutineScope()
+                    Card(t, c, tileHeight, compact, Modifier.animateItem()) {
+                        scope.launch {
+                            c.nav.pager.scrollToPage(1 + c.v.state.tabs.indexOfFirst { it.id == t.id })
+                            done()
+                            c.nav.fromOverview = true
+                        }
+                    }
+                }
             }
         }
     }
 }
 
-private val Tall = 216.dp
-
 @Composable
-private fun Card(t: Tab, c: Ctx, modifier: Modifier, open: () -> Unit) {
-    // Its border says its state at a glance: red while it asks, ink while it works, quiet at rest.
-    val ink by animateColorAsState(if (t.ask != null) Ink.Rupture else if (t.busy) p.fg else p.rule, tween(240), label = "ink")
+private fun Card(t: Tab, c: Ctx, tileHeight: Dp, compact: Boolean, modifier: Modifier, open: () -> Unit) {
+    val tabHue = c.v.hue(t.peer)
+    val channelColor = hue(tabHue, p.fg)
+    val borderInk by animateColorAsState(
+        when {
+            t.ask != null -> Ink.Rupture
+            t.busy -> channelColor.copy(alpha = 0.55f)
+            else -> p.rule
+        },
+        tween(240),
+        label = "cardBorder",
+    )
     // Swiped aside, it closes its conversation, as an app switcher's card does.
     val swipe = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
@@ -237,49 +297,120 @@ private fun Card(t: Tab, c: Ctx, modifier: Modifier, open: () -> Unit) {
             detectHorizontalDragGestures(
                 onDragEnd = {
                     scope.launch {
-                        if (abs(swipe.value) > width * 0.35f) { swipe.animateTo(if (swipe.value > 0) width * 1.2f else -width * 1.2f, tween(160)); c.close(t)
-                            // Still here a moment later, its close did not take: it comes back.
-                            delay(1500); swipe.animateTo(0f, spring(0.7f, 600f)) }
-                        else swipe.animateTo(0f, spring(0.7f, 600f))
+                        if (abs(swipe.value) > width * 0.35f) {
+                            swipe.animateTo(if (swipe.value > 0) width * 1.2f else -width * 1.2f, tween(160))
+                            c.close(t)
+                            delay(1500)
+                            swipe.animateTo(0f, spring(0.7f, 600f))
+                        } else {
+                            swipe.animateTo(0f, spring(0.7f, 600f))
+                        }
                     }
                 },
                 onDragCancel = { scope.launch { swipe.animateTo(0f, spring(0.7f, 600f)) } },
             ) { change, dx -> change.consume(); scope.launch { swipe.snapTo(swipe.value + dx) } }
         }
-    Column(modifier.then(away).morph("tab-${t.id}").alpha(if (t.asleep) 0.6f else 1f).height(Tall).clip(Soft).background(p.raised).border(1.dp, ink, Soft).press(onLong = { c.tabMenu(t) }, onClick = open).padding(10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Where(c.v.hue(t.peer), t.busy, t.ask != null, p.fg)
-            Spacer(Modifier.width(7.dp))
-            T(t.name, Modifier.weight(1f), size = 13.sp, weight = Strong, lines = 1)
-            if (t.unread > 0) T("${t.unread}", Modifier.padding(start = 6.dp), size = Size.Label, weight = Strong)
-        }
-        val state = if (t.ask != null) "asks · " + t.ask.title.ifEmpty { "approval" } else c.v.word(t).ifEmpty { t.model.substringAfter('/') }
-        // Where it runs, named as its prompt box names it, then its state; a new state rises into the last one's place.
-        AnimatedContent(listOf(t.where.takeIf { t.remote } ?: "phone", state).filter(String::isNotEmpty).joinToString(" · "), Modifier.padding(top = 2.dp),
-            transitionSpec = { (fadeIn(tween(200)) + slideInVertically(tween(200)) { it / 2 }) togetherWith fadeOut(tween(120)) }, label = "state") { line ->
-            T(line, size = Size.Label, color = if (t.ask != null) Ink.Rupture else p.meta, lines = 1)
-        }
-        // The end of the transcript, its oldest lines fading under the card's head.
-        val lines = tail(c.v.rows[t.id].orEmpty())
-        val ground = p.raised
-        Box(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp).clipToBounds().drawWithContent {
-            drawContent()
-            drawRect(Brush.verticalGradient(listOf(ground, Color.Transparent), endY = size.height * 0.35f))
-        }, contentAlignment = Alignment.BottomStart) {
-            // Measured whole, so the box shows its last lines, not the first that fit with an ellipsis.
-            T(lines.ifEmpty { t.empty }, Modifier.wrapContentHeight(Alignment.Bottom, unbounded = true), size = 11.sp, color = p.mute)
-        }
-        if (t.context > 0) Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            val rule = p.rule
-            val fill by animateColorAsState(if (t.context > 0.8) Ink.Rupture else p.fg, tween(240), label = "fill")
-            val full by animateFloatAsState(t.context.toFloat(), tween(400, easing = FastOutSlowInEasing), label = "context")
-            Canvas(Modifier.width(40.dp).height(3.dp)) {
-                drawRect(rule)
-                drawRect(fill, size = size.copy(width = size.width * full))
+
+    Column(
+        modifier.then(away)
+            .morph("tab-${t.id}")
+            .alpha(if (t.asleep) 0.62f else 1f)
+            .height(tileHeight)
+            .clip(Pane)
+            .background(p.raised)
+            .border(1.dp, borderInk, Pane)
+            .press(onLong = { c.tabMenu(t) }, onClick = open),
+    ) {
+        // Top 2.5dp channel-hue bar
+        Box(Modifier.fillMaxWidth().height(2.5.dp).background(if (t.ask != null) Ink.Rupture else channelColor.copy(alpha = if (t.busy) 0.24f else 0.55f))) {
+            if (t.busy && t.ask == null) {
+                ActivityRail(active = true, color = channelColor, modifier = Modifier.fillMaxSize())
             }
-            T("${(t.context * 100).roundToInt()}%", Modifier.padding(start = 6.dp), size = Size.Label, color = p.meta)
+        }
+
+        Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = if (compact) 8.dp else 10.dp, vertical = if (compact) 6.dp else 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (t.busy && t.ask == null) TelemetryLoader(color = channelColor, size = 10.dp)
+                else Where(tabHue, live = false, asks = t.ask != null, phone = p.fg)
+                Spacer(Modifier.width(6.dp))
+                T(t.name, Modifier.weight(1f), size = if (compact) 12.sp else 13.sp, weight = Strong, lines = 1)
+                if (t.unread > 0) {
+                    Box(
+                        Modifier.padding(start = 5.dp).clip(Soft).background(p.fg).padding(horizontal = 5.dp, vertical = 1.dp),
+                    ) {
+                        T("${t.unread}", size = 10.sp, weight = Strong, color = p.bg, lines = 1)
+                    }
+                }
+            }
+
+            val state = if (t.ask != null) "asks · " + t.ask.title.ifEmpty { "approval" } else c.v.word(t).ifEmpty { t.model.substringAfter('/') }
+            AnimatedContent(
+                listOf(t.where.takeIf { t.remote } ?: "phone", state).filter(String::isNotEmpty).joinToString(" · "),
+                Modifier.padding(top = 2.dp),
+                transitionSpec = { (fadeIn(tween(200)) + slideInVertically(tween(200)) { it / 2 }) togetherWith fadeOut(tween(120)) },
+                label = "state",
+            ) { line ->
+                T(line, size = Size.Label, color = if (t.ask != null) Ink.Rupture else p.meta, lines = 1)
+            }
+
+            // Recessed LCD preview well showing the latest output / active tool
+            val lines = tail(c.v.rows[t.id].orEmpty())
+            val wellGround = p.recessed
+            Box(
+                Modifier.weight(1f).fillMaxWidth().padding(top = if (compact) 5.dp else 7.dp)
+                    .clip(Soft)
+                    .background(wellGround)
+                    .padding(horizontal = 7.dp, vertical = 5.dp)
+                    .clipToBounds()
+                    .drawWithContent {
+                        drawContent()
+                        drawRect(Brush.verticalGradient(listOf(wellGround, Color.Transparent), endY = size.height * 0.35f))
+                    },
+                contentAlignment = Alignment.BottomStart,
+            ) {
+                T(lines.ifEmpty { t.empty }, Modifier.wrapContentHeight(Alignment.Bottom, unbounded = true), size = if (compact) 10.sp else 11.sp, color = p.mute)
+            }
+
+            // Telemetry footer row: context gauge + formatted tokens + context% + cost
+            val hasTelemetry = t.tokens > 0L || t.context > 0.0 || t.cost >= 0.005
+            if (hasTelemetry) {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = if (compact) 4.dp else 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    if (t.context > 0.0) {
+                        val rule = p.rule
+                        val fill by animateColorAsState(if (t.context > 0.8) Ink.Rupture else channelColor, tween(240), label = "fill")
+                        val full by animateFloatAsState(t.context.toFloat().coerceIn(0f, 1f), tween(400, easing = FastOutSlowInEasing), label = "context")
+                        Canvas(Modifier.width(if (compact) 26.dp else 34.dp).height(3.dp)) {
+                            drawRect(rule)
+                            drawRect(fill, size = size.copy(width = size.width * full))
+                        }
+                    }
+                    val stats = buildList {
+                        if (t.tokens > 0L) add(formatTokens(t.tokens))
+                        if (t.context > 0.0) add("${(t.context * 100).roundToInt()}%")
+                    }.joinToString(" · ")
+                    if (stats.isNotEmpty()) T(stats, Modifier.weight(1f), size = 10.sp, color = p.meta, lines = 1)
+                    else Spacer(Modifier.weight(1f))
+                    if (t.cost >= 0.005) {
+                        T("$%.2f".format(Locale.US, t.cost), size = 10.sp, color = p.meta, lines = 1)
+                    }
+                }
+            }
         }
     }
+}
+
+/** Formats a token count compactly for instrument readouts (e.g. 42000 -> "42k", 42100 -> "42.1k"). */
+internal fun formatTokens(tokens: Long): String = when {
+    tokens < 1_000L -> tokens.toString()
+    tokens < 1_000_000L -> {
+        val tenths = (tokens / 100L)
+        if (tenths % 10L == 0L) "${tenths / 10L}k" else "%.1fk".format(Locale.US, tenths / 10.0)
+    }
+    else -> "%.1fM".format(Locale.US, tokens / 1_000_000.0)
 }
 
 /** The last lines a conversation shows, as plain text: what you asked, what it wrote, what it did. */

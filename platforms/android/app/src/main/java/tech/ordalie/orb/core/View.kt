@@ -17,7 +17,7 @@ data class Usage(val plan: String, val at: Long, val windows: List<Window>)
 data class Tab(
     val id: String = "", val title: String = "", val peer: String = "", val where: String = "", val remote: Boolean = false, val cwd: String = "", val busy: Boolean = false,
     val online: Boolean = true, val loaded: Boolean = true, val earlier: Boolean = false, val streaming: Boolean = false, val status: String = "", val model: String = "",
-    val thinking: String = "", val levels: List<String> = emptyList(), val context: Double = 0.0, val cost: Double = 0.0, val usage: Usage? = null, val ask: Ask? = null,
+    val thinking: String = "", val levels: List<String> = emptyList(), val context: Double = 0.0, val tokens: Long = 0L, val contextWindow: Long = 0L, val cost: Double = 0.0, val usage: Usage? = null, val ask: Ask? = null,
     val unread: Int = 0, val commands: List<Command> = emptyList(), val models: List<String> = emptyList(), val slots: List<PluginSlot> = emptyList(),
     val asleep: Boolean = false, val acting: Boolean = false,
 ) {
@@ -83,7 +83,7 @@ private fun window(o: JSONObject) = Window(o.optString("name"), o.optDouble("lef
 private fun tab(o: JSONObject) = Tab(
     o.optString("id"), o.optString("title"), o.optString("peer"), o.optString("where"), o.optBoolean("remote"), o.optString("cwd"), o.optBoolean("busy"), o.optBoolean("online"),
     o.optBoolean("loaded"), o.optBoolean("earlier"), o.optBoolean("streaming"), o.optString("status"), o.optString("model"), o.optString("thinking"), o.strings("levels"),
-    o.optDouble("context", 0.0), o.optDouble("cost", 0.0), o.obj("usage")?.let { Usage(it.optString("plan"), it.optLong("at"), it.list("windows", ::window)) },
+    o.optDouble("context", 0.0), o.optLong("tokens"), o.optLong("context_window"), o.optDouble("cost", 0.0), o.obj("usage")?.let { Usage(it.optString("plan"), it.optLong("at"), it.list("windows", ::window)) },
     o.obj("ask")?.let { Ask(it.optString("id"), it.optString("owner"), it.optString("title"), it.optString("message"), it.strings("choices"), it.optBoolean("free")) },
     o.optInt("unread"), o.list("commands", ::command), o.strings("models"),
     o.list("slots") { PluginSlot(it.optString("key"), it.strings("lines"), it.optBoolean("alarm")) }, o.optBoolean("asleep"), o.optBoolean("acting"),
@@ -240,8 +240,15 @@ class View(private val scope: CoroutineScope, orb: Orb, private val budget: Int,
         else -> ""
     }
     fun machine(id: String) = home.machines.firstOrNull { it.id == id }
-    /** The hue a machine's sessions are told apart by: 0 for this phone, 1 to 6 for a peer, as the view assigns them. */
-    fun hue(peer: String?) = if (peer == null || peer == state.self) 0 else machine(peer)?.hue?.coerceAtLeast(1) ?: 1
+    /** The hue a machine's sessions are told apart by: 0 for this phone's default, 1 to 8 for a pinned or peer color. */
+    fun hue(peer: String?): Int {
+        if (peer == null) return 0
+        val h = machine(peer)?.hue ?: 0
+        return if (peer == state.self) h else h.coerceAtLeast(1)
+    }
+
+    /** Pins a machine's channel hue (1..8) or resets to auto (0). */
+    fun setHue(machine: String, hue: Int) = send("hue", "machine" to machine, "hue" to hue)
 
     /** Archives or unarchives a thread by key. */
     fun archive(key: String, archived: Boolean = true, onDone: (String?) -> Unit = {}) {

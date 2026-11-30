@@ -20,31 +20,33 @@ import (
 // Tab is a conversation an app has open, as it draws its header, strip and prompt box; its
 // conversation comes as rows.
 type Tab struct {
-	ID        string    `json:"id"`
-	Title     string    `json:"title"`
-	Peer      string    `json:"peer"`
-	Where     string    `json:"where"` // the machine's name
-	Remote    bool      `json:"remote,omitempty"`
-	CWD       string    `json:"cwd,omitempty"`
-	Busy      bool      `json:"busy,omitempty"`
-	Acting    bool      `json:"acting,omitempty"` // a peer's prompt is running in it, on this machine
-	Online    bool      `json:"online"`
-	Asleep    bool      `json:"asleep,omitempty"` // its Orb ended (or never started since a restart): a message wakes it
-	Loaded    bool      `json:"loaded,omitempty"` // an empty conversation is ready, not still coming
-	Earlier   bool      `json:"earlier,omitempty"`
-	Streaming bool      `json:"streaming,omitempty"`
-	Status    string    `json:"status,omitempty"`
-	Model     string    `json:"model,omitempty"` // provider/id
-	Thinking  string    `json:"thinking,omitempty"`
-	Levels    []string  `json:"levels,omitempty"`  // reasoning levels the model takes, lowest first
-	Context   float64   `json:"context,omitempty"` // share of the context window in use
-	Cost      float64   `json:"cost,omitempty"`
-	Usage     *Usage    `json:"usage,omitempty"`
-	Ask       *Ask      `json:"ask,omitempty"`
-	Slots     []Slot    `json:"slots,omitempty"`  // what its plugins show beside it: the task list, a status, the last notice
-	Unread    int       `json:"unread,omitempty"` // answers that finished out of sight since it was last shown
-	Commands  []Command `json:"commands,omitempty"`
-	Models    []string  `json:"models,omitempty"`
+	ID            string    `json:"id"`
+	Title         string    `json:"title"`
+	Peer          string    `json:"peer"`
+	Where         string    `json:"where"` // the machine's name
+	Remote        bool      `json:"remote,omitempty"`
+	CWD           string    `json:"cwd,omitempty"`
+	Busy          bool      `json:"busy,omitempty"`
+	Acting        bool      `json:"acting,omitempty"` // a peer's prompt is running in it, on this machine
+	Online        bool      `json:"online"`
+	Asleep        bool      `json:"asleep,omitempty"` // its Orb ended (or never started since a restart): a message wakes it
+	Loaded        bool      `json:"loaded,omitempty"` // an empty conversation is ready, not still coming
+	Earlier       bool      `json:"earlier,omitempty"`
+	Streaming     bool      `json:"streaming,omitempty"`
+	Status        string    `json:"status,omitempty"`
+	Model         string    `json:"model,omitempty"` // provider/id
+	Thinking      string    `json:"thinking,omitempty"`
+	Levels        []string  `json:"levels,omitempty"`  // reasoning levels the model takes, lowest first
+	Context       float64   `json:"context,omitempty"` // share of the context window in use
+	Tokens        int64     `json:"tokens,omitempty"`  // context tokens (or total tokens) used
+	ContextWindow int64     `json:"context_window,omitempty"`
+	Cost          float64   `json:"cost,omitempty"`
+	Usage         *Usage    `json:"usage,omitempty"`
+	Ask           *Ask      `json:"ask,omitempty"`
+	Slots         []Slot    `json:"slots,omitempty"`  // what its plugins show beside it: the task list, a status, the last notice
+	Unread        int       `json:"unread,omitempty"` // answers that finished out of sight since it was last shown
+	Commands      []Command `json:"commands,omitempty"`
+	Models        []string  `json:"models,omitempty"`
 }
 
 // Usage is the plan limits of a conversation's provider account, as its Orb last read them;
@@ -104,9 +106,16 @@ type descriptor struct {
 	}
 	Commands []struct{ Name, Description string }
 	Stats    *struct {
-		Cost              float64
-		ContextUsage      *struct{ Percent float64 } `json:"contextUsage"`
-		AssistantMessages int                        `json:"assistantMessages"`
+		Cost   float64
+		Tokens struct {
+			Total int64 `json:"total"`
+		} `json:"tokens"`
+		ContextUsage *struct {
+			Tokens        *int64  `json:"tokens"`
+			ContextWindow int64   `json:"contextWindow"`
+			Percent       float64 `json:"percent"`
+		} `json:"contextUsage"`
+		AssistantMessages int `json:"assistantMessages"`
 	}
 	Usage *struct {
 		Plan    string
@@ -333,11 +342,16 @@ func (t *tab) describe() bool {
 		t.said = d.Stats.AssistantMessages
 	}
 	t.ended = t.ended || same && t.said > said && !t.watched && !t.follows
-	t.Cost, t.Context = 0, 0
+	t.Cost, t.Context, t.Tokens, t.ContextWindow = 0, 0, 0, 0
 	if d.Stats != nil {
 		t.Cost = d.Stats.Cost
+		t.Tokens = d.Stats.Tokens.Total
 		if d.Stats.ContextUsage != nil {
 			t.Context = d.Stats.ContextUsage.Percent / 100
+			t.ContextWindow = d.Stats.ContextUsage.ContextWindow
+			if d.Stats.ContextUsage.Tokens != nil && *d.Stats.ContextUsage.Tokens > 0 {
+				t.Tokens = *d.Stats.ContextUsage.Tokens
+			}
 		}
 	}
 	t.Usage = nil

@@ -578,3 +578,49 @@ func TestAJoinCancelledWhileItsShortCodeIsFetchedStops(t *testing.T) {
 		}
 	})
 }
+
+func TestMachineHueOverrideAndEightDistinctAutoHues(t *testing.T) {
+	var saved []byte
+	a := &App{
+		ctx:        t.Context(),
+		self:       "self",
+		asked:      map[*tab]bool{},
+		refreshNow: make(chan struct{}, 1),
+		o: Options{
+			Emit:     func(any) {},
+			SaveHues: func(b []byte) { saved = append([]byte(nil), b...) },
+		},
+	}
+	a.machines = []*machine{{id: "self"}}
+	for i := range 8 {
+		a.machines = append(a.machines, &machine{id: "peer-" + string(rune('a'+i))})
+	}
+	// All 8 peers get 8 distinct hues in 1..HueCount.
+	initial := hues(a.machines, a.self, nil)
+	seen := map[int]bool{}
+	for _, m := range a.machines {
+		if m.id == a.self {
+			continue
+		}
+		h := initial[m.id]
+		if h < 1 || h > HueCount || seen[h] {
+			t.Fatalf("duplicate or invalid auto hue %d for %s (all=%v)", h, m.id, initial)
+		}
+		seen[h] = true
+	}
+
+	// Explicit hue intent persists and pins a machine (even self) without auto peers colliding.
+	a.Do([]byte(`{"do":"hue","machine":"peer-a","hue":5}`))
+	if a.hues["peer-a"] != 5 || len(saved) == 0 {
+		t.Fatalf("hue override not saved: hues=%v saved=%s", a.hues, saved)
+	}
+	over := hues(a.machines, a.self, a.hues)
+	if over["peer-a"] != 5 {
+		t.Fatalf("peer-a hue = %d, want 5", over["peer-a"])
+	}
+	// Reset with hue=0 restores auto.
+	a.Do([]byte(`{"do":"hue","machine":"peer-a","hue":0}`))
+	if _, ok := a.hues["peer-a"]; ok {
+		t.Fatalf("hue=0 did not clear override: %v", a.hues)
+	}
+}

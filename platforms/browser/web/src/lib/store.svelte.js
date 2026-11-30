@@ -1,5 +1,6 @@
 import {
   HOME_COMMANDS,
+  HUE_NAMES,
   createImageCache,
   named,
   openGalleryState,
@@ -1013,10 +1014,43 @@ function createOrbStore() {
     saveHiddenPeers(hiddenPeers.filter(x => x !== id));
   }
 
+  function setMachineHue(machineId, hue) {
+    if (!machineId) return;
+    const n = Number.isInteger(hue) && hue >= 0 && hue <= 8 ? hue : 0;
+    send({ do: "hue", machine: machineId, hue: n });
+    if (isBench) {
+      home = {
+        ...home,
+        machines: (home.machines || []).map(m => (m.id === machineId ? { ...m, hue: n } : m)),
+      };
+    }
+  }
+
+  async function pickMachineHue(m) {
+    if (!m) return;
+    const opts = [
+      { label: "auto", detail: !m.hue ? "current" : "default", hue: 0 },
+      ...HUE_NAMES.map((name, i) => ({
+        label: name,
+        detail: m.hue === i + 1 ? "current" : "",
+        hue: i + 1,
+      })),
+    ];
+    const what = await pick(`color · ${m.self ? "this tab" : m.name}`, opts);
+    if (!what) return;
+    if (what === "auto") {
+      setMachineHue(m.id, 0);
+      return;
+    }
+    const idx = HUE_NAMES.indexOf(what);
+    if (idx >= 0) setMachineHue(m.id, idx + 1);
+  }
+
   async function openDeviceMenu(m) {
     const hidden = isPeerHidden(m.id);
     const what = await pick(m.self ? "this tab" : m.name, [
       ...(!m.self && m.launch && m.connected ? [{ label: "browse folders" }] : []),
+      { label: "change color", detail: m.hue ? HUE_NAMES[m.hue - 1] || "" : "auto", hue: m.hue || 0 },
       { label: "providers & accounts" },
       { label: "plugins" },
       ...(m.self ? [] : [{ label: "rename" }]),
@@ -1024,6 +1058,7 @@ function createOrbStore() {
       ...(m.self ? [] : [{ label: "forget", detail: "takes it out of this tab's view" }]),
     ]);
     if (what === "browse folders") explorerPeer = m.id;
+    if (what === "change color") pickMachineHue(m);
     if (what === "providers & accounts") openSettings("providers", m.id);
     if (what === "plugins") openSettings("plugins", m.id);
     if (what === "rename") renamePrompt(m.name, name => send({ do: "rename", machine: m.id, name }));
@@ -1440,6 +1475,8 @@ function createOrbStore() {
     openTabMenu,
     openThreadMenu,
     openDeviceMenu,
+    setMachineHue,
+    pickMachineHue,
     hidePeer,
     unhidePeer,
     isPeerHidden,

@@ -159,7 +159,7 @@ func (a *app) mcpScreen(c *ui.Context, peer string) {
 			a.mcpServerRow(c.Key("s:"+s.Name), peer, pg, s)
 		}
 
-		ui.Text(c, "Public https:// servers and OAuth sign-ins sync automatically across Mitosis.").FontSize(labelSize + 1).TextColor(pal.meta).Padding(20, 4, 0)
+		ui.Text(c, "Public https:// servers and OAuth sign-ins sync automatically across Mitosis.").FontSize(labelSize+1).TextColor(pal.meta).Padding(20, 4, 0)
 	})
 }
 

@@ -96,7 +96,12 @@ fun ColumnScope.Home(c: Ctx) {
         item(key = "launching") { Box(Modifier.padding(horizontal = Margin)) { Launching(c) } }
         browsable?.let { m ->
             item(key = "folders") {
-                Row(Modifier.fillMaxWidth().padding(horizontal = Margin).press { c.nav.go(Screen.Device(m.id)) }.padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = Margin).press { c.nav.go(Screen.Device(m.id)) }.padding(vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FolderIcon(p.mute, size = 15.dp)
                     T("Folders on ${m.name}", Modifier.weight(1f), weight = Medium)
                     ChevronIcon(IconDir.Right, p.mute, size = 15.dp)
                 }
@@ -111,7 +116,7 @@ fun ColumnScope.Home(c: Ctx) {
         }
         // Until the view sends Home (its Mitosis starting), a loader rather than an empty list.
         if (v.home.machines.isEmpty()) item(key = "loading") {
-            Row(Modifier.padding(horizontal = Margin, vertical = 22.dp), verticalAlignment = Alignment.CenterVertically) { Dot(p.mute, pulse = true); Spacer(Modifier.width(10.dp)); T("reading conversations…", color = p.mute) }
+            Row(Modifier.padding(horizontal = Margin, vertical = 22.dp), verticalAlignment = Alignment.CenterVertically) { TelemetryLoader(p.mute, size = 14.dp); Spacer(Modifier.width(10.dp)); T("reading conversations…", color = p.mute) }
         } else if (v.home.machines.size < 2) item(key = "pair") {
             Row(Modifier.fillMaxWidth().padding(horizontal = Margin).press { c.nav.go(Screen.Mitosis) }.padding(vertical = 22.dp), verticalAlignment = Alignment.CenterVertically) {
                 T("No paired devices", Modifier.weight(1f), color = p.mute)
@@ -204,13 +209,22 @@ private fun Magi(c: Ctx, device: String, pick: (String) -> Unit) {
                     val working = m.running.count { it.busy }
                     val open = m.running.size
                     val folders = if (m.folders.isNotEmpty()) "${m.folders.size} folder" + if (m.folders.size == 1) "" else "s" else ""
+                    val machineHue = v.hue(m.id)
+                    val channelColor = hue(machineHue, p.mute)
+                    val borderColor = if (on) channelColor.copy(alpha = 0.60f) else p.rule
+                    val stripeColor = when {
+                        !yes -> Ink.Rupture.copy(alpha = 0.75f)
+                        on -> channelColor
+                        else -> channelColor.copy(alpha = 0.42f)
+                    }
                     Column(
                         Modifier.weight(1f).clip(Pane)
                             .background(if (on) p.raised else p.fg.copy(alpha = 0.03f))
-                            .border(1.dp, if (on) p.fg else p.rule, Pane)
+                            .border(1.dp, borderColor, Pane)
                             .press(onLong = {
                                 val opts = buildList {
                                     if (!m.self && m.launch) add("browse folders")
+                                    add("change color")
                                     add("providers & accounts")
                                     add("plugins")
                                     if (!m.self) add("rename")
@@ -220,6 +234,20 @@ private fun Magi(c: Ctx, device: String, pick: (String) -> Unit) {
                                 c.pick(Picker(if (m.self) "this phone" else m.name, opts) { opt ->
                                     when (opt) {
                                         "browse folders" -> c.nav.go(Screen.Device(m.id))
+                                        "change color" -> {
+                                            val currentLabel = if (m.hue in 1..HueNames.size) HueNames[m.hue - 1] else "auto"
+                                            c.pick(
+                                                Picker(
+                                                    title = "color · ${if (m.self) "this phone" else m.name}",
+                                                    options = listOf("auto") + HueNames,
+                                                    selected = currentLabel,
+                                                    hues = listOf(0) + (1..HueNames.size).toList(),
+                                                ) { chosen ->
+                                                    val nextHue = if (chosen == "auto") 0 else HueNames.indexOf(chosen) + 1
+                                                    v.setHue(m.id, nextHue)
+                                                },
+                                            )
+                                        }
                                         "providers & accounts" -> c.nav.go(Screen.Providers(m.id))
                                         "plugins" -> c.nav.go(Screen.Plugins(m.id))
                                         "rename" -> c.rename(Rename(m.name) { name -> c.v.send("rename", "machine" to m.id, "name" to name) })
@@ -233,7 +261,8 @@ private fun Magi(c: Ctx, device: String, pick: (String) -> Unit) {
                                 })
                             }) { pick(m.id) },
                     ) {
-                        Column(Modifier.padding(horizontal = 11.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Box(Modifier.fillMaxWidth().height(2.5.dp).background(stripeColor))
+                        Column(Modifier.padding(horizontal = 11.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                                 Where(v.hue(m.id), live = working > 0)
                                 T(if (m.self) "this phone" else m.name, Modifier.weight(1f), size = 14.sp, weight = Strong, color = if (on) p.fg else if (isHidden) p.meta else p.fg.copy(alpha = 0.88f), lines = 1)
@@ -341,7 +370,10 @@ fun SessionRow(title: String, meta: String, age: String, live: Boolean, asks: Bo
     }
 
 /** Where a session runs, as a square: the ink for this phone, a paired device's own hue, red while
- *  it asks you something; it pulses while it works. Tabs, rows and the prompt box share it. */
+ *  it asks you something; it steps as a 2x2 micro-matrix while it works. Tabs, rows and the prompt box share it. */
 @Composable
-fun Where(hue: Int, live: Boolean = false, asks: Boolean = false, phone: Color = p.mute) =
-    Dot(if (asks) Ink.Rupture else hue(hue, phone), 7.dp, pulse = live, square = true)
+fun Where(hue: Int, live: Boolean = false, asks: Boolean = false, phone: Color = p.mute) {
+    val color = if (asks) Ink.Rupture else hue(hue, phone)
+    if (live) MatrixPulse(color, size = 8.dp)
+    else Dot(color, 7.dp, pulse = false, square = true)
+}

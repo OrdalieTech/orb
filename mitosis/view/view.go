@@ -36,6 +36,9 @@ type Options struct {
 	// Names is what SaveNames last kept: the names given to machines here, over their own.
 	Names     []byte
 	SaveNames func([]byte)
+	// Hues is what SaveHues last kept: explicit machine channel hues (1..8), by peer id.
+	Hues     []byte
+	SaveHues func([]byte)
 	// ReadFile reads a file of this device, one a message cites, to copy it to another machine.
 	ReadFile func(path string) ([]byte, error)
 	// WriteFile stores an inline-attached file on this host (for hosts without disk paths, like a browser tab)
@@ -98,6 +101,7 @@ type App struct {
 	latest     string
 	sent, home []byte            // the last state and home the app received
 	names      map[string]string // machines named here, by peer id
+	hues       map[string]int    // explicit machine channel hues (1..8), by peer id
 	saved      []byte            // the tabs last kept
 	asked      map[*tab]bool     // whether each tab had a question pending at the last flush
 	threadsAt  time.Time         // when every machine's threads were read
@@ -110,6 +114,7 @@ func New(ctx context.Context, o Options) *App {
 	var saved []struct{ ID, Peer, Session, Title, Where string }
 	_ = json.Unmarshal(o.Tabs, &saved)
 	_ = json.Unmarshal(o.Names, &a.names)
+	_ = json.Unmarshal(o.Hues, &a.hues)
 	a.mu.Lock()
 	for _, s := range saved {
 		t := a.newTab(s.Peer, s.Where, s.Session, false)
@@ -157,6 +162,7 @@ type intent struct {
 	Tabs        []string          `json:"tabs"`
 	Budget      int               `json:"budget"`
 	To          int               `json:"to"`
+	Hue         int               `json:"hue"`
 	Provider    string            `json:"provider"`
 	Account     string            `json:"account"`
 	Auth        string            `json:"auth"`
@@ -232,6 +238,10 @@ func (a *App) tab(id string) *tab {
 func (a *App) now(in intent) (any, error) {
 	if in.Do == "rename" && in.Machine != "" {
 		a.nameMachine(in.Machine, strings.TrimSpace(in.Name))
+		return nil, nil
+	}
+	if in.Do == "hue" && in.Machine != "" {
+		a.hueMachine(in.Machine, in.Hue)
 		return nil, nil
 	}
 	t := a.tab(in.Tab)

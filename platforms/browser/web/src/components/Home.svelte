@@ -93,21 +93,39 @@
         {@const folderCount = m.folders?.length || 0}
         {@const activity = peerActivity(m)}
         {@const isWorking = ok && activity.working > 0}
-        <button
-          type="button"
+        <div
+          role="button"
+          tabindex="0"
           class="magi-unit"
           class:on={orb.deviceFilter === m.id}
           class:down={!ok}
           class:working={isWorking}
           class:hidden-peer={isHidden}
           onclick={() => selectPeer(m)}
+          onkeydown={e => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              selectPeer(m);
+            }
+          }}
           oncontextmenu={e => { e.preventDefault(); orb.openDeviceMenu(m); }}
           title="Click to filter · Right-click for options"
         >
           <span class="magi-top">
-            <i class="led" class:live={isWorking} style="--hue: var(--hue{m.hue || 0})"></i>
+            {#if isWorking}
+              <span class="sig-loader" style="--hue: var(--hue{m.hue || 0})" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+            {:else}
+              <i class="led" style="--hue: var(--hue{m.hue || 0})"></i>
+            {/if}
             <span class="magi-name">{m.self ? "this tab" : m.name}</span>
             <b class="magi-verdict">{ok ? "承認" : "否決"}</b>
+            <button
+              type="button"
+              class="magi-more"
+              aria-label="Machine options"
+              title="Machine options · change color"
+              onclick={e => { e.stopPropagation(); orb.openDeviceMenu(m); }}
+            >⋯</button>
           </span>
           <span class="magi-bot">
             <span>
@@ -127,7 +145,7 @@
           {#if isWorking}
             <span class="magi-rail activity-rail active" aria-hidden="true"></span>
           {/if}
-        </button>
+        </div>
       {/each}
       <button
         type="button"
@@ -143,7 +161,7 @@
     <div class="summary-bar">
       <p class="summary" class:asks={summaryAsks} class:live={hasWorking && !summaryAsks}>
         {#if hasWorking && !summaryAsks && orb.state.summary}
-          <i class="led round live summary-led" aria-hidden="true"></i>
+          <span class="sig-loader" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
         {/if}
         <span>{orb.state.summary || ""}</span>
       </p>
@@ -210,7 +228,11 @@
         class:alarm={!starting}
         onclick={() => { if (!starting) orb.dismissedLaunch = launching; }}
       >
-        <i class="led round" class:live={starting} style="--hue: {starting ? 'var(--mute)' : 'var(--rupture)'}"></i>
+        {#if starting}
+          <span class="sig-loader" style="--hue: var(--mute)" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        {:else}
+          <i class="led round" style="--hue: var(--rupture)"></i>
+        {/if}
         <span>{launching}</span>
         {#if !starting}<span class="x">×</span>{/if}
       </button>
@@ -274,7 +296,7 @@
                 <span>asks</span>
               {:else if isLive}
                 <span class="meta-live">
-                  <i class="led round live" style="--hue: var(--hue{m?.hue || 0})" aria-hidden="true"></i>
+                  <span class="sig-loader" style="--hue: var(--hue{m?.hue || 0})" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
                   <span>working</span>
                 </span>
               {:else}
@@ -309,9 +331,9 @@
         {/each}
 
         {#if (orb.home.machines || []).length === 0}
-          <p class="meta reading"><i class="led live"></i> reading conversations…</p>
+          <p class="meta reading"><span class="sig-loader" aria-hidden="true"><i></i><i></i><i></i><i></i></span> reading conversations…</p>
         {:else if reading.length > 0}
-          <p class="meta reading"><i class="led live"></i> reading {reading.map(m => m.name).join(", ")}…</p>
+          <p class="meta reading"><span class="sig-loader" aria-hidden="true"><i></i><i></i><i></i><i></i></span> reading {reading.map(m => m.name).join(", ")}…</p>
         {:else if entries.length === 0}
           <p class="meta empty-msg">{threadFilter ? `no thread matches "${threadFilter}"` : "no conversations here yet"}</p>
         {/if}
@@ -407,6 +429,24 @@
     letter-spacing: 0.06em;
     color: var(--amber);
   }
+  .magi-more {
+    flex-shrink: 0;
+    padding: 0 3px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: none;
+    color: var(--meta);
+    font-size: 13px;
+    line-height: 1;
+    cursor: pointer;
+    opacity: 0.55;
+    transition: opacity var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+  }
+  .magi-more:hover {
+    opacity: 1;
+    background: var(--hover);
+    color: var(--fg);
+  }
   .magi-bot {
     display: flex;
     align-items: center;
@@ -488,10 +528,6 @@
   }
   .summary.live { color: var(--fg); }
   .summary.asks { color: var(--rupture); font-weight: 700; }
-  .summary-led {
-    width: 6px;
-    height: 6px;
-  }
   .browse-btn { font-size: 12px; color: var(--fg); }
 
   .folder-strip {
@@ -639,10 +675,6 @@
     gap: 5px;
     color: var(--fg);
     font-weight: 500;
-  }
-  .meta-live .led {
-    width: 5px;
-    height: 5px;
   }
   .entry-act,
   .entry-x {

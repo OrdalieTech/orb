@@ -3,6 +3,16 @@
 const ANSI_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]|\[[0-9;]+m/g;
 const TOKEN_RE = /(https?:\/\/[^\s<>"]+)|(?:^|\s)(\/skill:[\w.-]+|@[^\s]+|#[\w-]+)/g;
 
+export const HUE_NAMES = ["cobalt", "emerald", "amber", "violet", "cyan", "magenta", "tangerine", "lime"];
+
+export function formatTokens(n) {
+  if (!Number.isFinite(n) || n <= 0) return "";
+  if (n < 1000) return `${Math.round(n)}`;
+  if (n < 10000) return `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k`;
+  if (n < 1000000) return `${Math.round(n / 1000)}k`;
+  return `${(n / 1000000).toFixed(1).replace(/\.0$/, "")}M`;
+}
+
 export function isSafeHref(href) {
   return typeof href === "string" && /^(https?:|mailto:)/i.test(href.trim());
 }

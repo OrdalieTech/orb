@@ -87,10 +87,16 @@
     <div class="strip" class:busy={tab.busy} oncontextmenu={openTileMenu}>
       <span class="strip-where" title={tidy(tab.cwd || tab.where)}>
         {#if orb.isSplit}
-          <i class="led" class:live={tab.busy} class:asks={!!tab.ask} style="--hue: var(--hue{orb.getMachine(tab.peer)?.hue || 0})"></i>
+          {#if tab.busy && !tab.ask}
+            <span class="sig-loader" style="--hue: var(--hue{orb.getMachine(tab.peer)?.hue || 0})" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+          {:else}
+            <i class="led" class:asks={!!tab.ask} style="--hue: var(--hue{orb.getMachine(tab.peer)?.hue || 0})"></i>
+          {/if}
           <b class="strip-title">{tab.title || "new session"}</b>
-        {:else if tab.busy || tab.ask}
-          <i class="led" class:live={tab.busy} class:asks={!!tab.ask} style="--hue: var(--hue{orb.getMachine(tab.peer)?.hue || 0})"></i>
+        {:else if tab.busy && !tab.ask}
+          <span class="sig-loader" style="--hue: var(--hue{orb.getMachine(tab.peer)?.hue || 0})" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        {:else if tab.ask}
+          <i class="led asks" style="--hue: var(--hue{orb.getMachine(tab.peer)?.hue || 0})"></i>
         {/if}
         {#if stripLoc}
           <span class="strip-loc">{stripLoc}</span>

@@ -22,16 +22,44 @@ object Ink {
 }
 
 @Immutable
-data class Palette(val bg: Color, val fg: Color, val mute: Color, val meta: Color, val rule: Color, val raised: Color)
+data class Palette(val bg: Color, val fg: Color, val mute: Color, val meta: Color, val rule: Color, val raised: Color, val recessed: Color)
 
 /** OP-1 field bead-blasted aluminum paper light & OP-XY matte-black dark. */
-val LightPalette = Palette(Color(0xFFECEBE6), Ink.Charcoal, Color(0xFF4E4D48), Color(0xFF76746E), Color(0xFFD1CEC6), Color(0xFFF5F4F0))
-val DarkPalette = Palette(Color(0xFF0C0C0C), Color(0xFFEAE9E4), Color(0xFF9E9D97), Color(0xFF6D6C67), Color(0xFF292926), Color(0xFF141413))
+val LightPalette = Palette(
+    bg = Color(0xFFECEAE3),
+    fg = Color(0xFF1C1C19),
+    mute = Color(0xFF575650),
+    meta = Color(0xFF7F7D76),
+    rule = Color(0xFFD3CFC6),
+    raised = Color(0xFFF6F5F0),
+    recessed = Color(0xFFE3E0D8),
+)
+val DarkPalette = Palette(
+    bg = Color(0xFF111211),
+    fg = Color(0xFFE5E3DD),
+    mute = Color(0xFFA19F98),
+    meta = Color(0xFF73726C),
+    rule = Color(0xFF2B2D29),
+    raised = Color(0xFF191A18),
+    recessed = Color(0xFF0D0E0D),
+)
 val LocalPalette = staticCompositionLocalOf { LightPalette }
 
-/** A peer's hue (1 to 6, as the view assigns them; 0, this phone, takes the ink): six vivid hardware
- *  channel LED tones apart from signal vermilion, as on desktop and web. */
-private val Hues = listOf(0xFF0052E0 to 0xFF3E9BFF, 0xFF008256 to 0xFF12D687, 0xFFB86800 to 0xFFE5A00D, 0xFF6534CC to 0xFFAC85FF, 0xFF1B7A34 to 0xFF4BD65A, 0xFFBE2574 to 0xFFF554A4)
+/** Machine channel color names (1..8; 0 is auto/default for this phone). */
+val HueNames = listOf("cobalt", "emerald", "amber", "violet", "cyan", "magenta", "tangerine", "lime")
+
+/** A machine's hue (1 to 8, as the view assigns or pins them; 0, this phone's default, takes the ink):
+ *  eight maximally distinct hardware channel LED tones apart from signal vermilion. */
+internal val Hues = listOf(
+    0xFF0052E0 to 0xFF4A9EFF, // 1. Cobalt
+    0xFF008558 to 0xFF1CD48C, // 2. Emerald
+    0xFFC26D00 to 0xFFF0A820, // 3. Amber
+    0xFF6D38D6 to 0xFFB18CFF, // 4. Violet
+    0xFF00809B to 0xFF26D4EC, // 5. Cyan
+    0xFFC42878 to 0xFFF560AC, // 6. Magenta
+    0xFFCC5218 to 0xFFFF8243, // 7. Tangerine
+    0xFF5C8200 to 0xFFB4E328, // 8. Lime
+)
 @Composable
 fun hue(n: Int, phone: Color = p.mute): Color = if (n <= 0) phone else Hues[(n - 1) % Hues.size].let { (light, dark) -> Color(if (p == DarkPalette) dark else light) }
 val p: Palette @Composable get() = LocalPalette.current
@@ -46,9 +74,9 @@ val Regular = FontWeight.Normal
 val Medium = FontWeight.Medium
 val Strong = FontWeight.SemiBold
 
-/** Machined teenage engineering chamfer: 2dp / 3dp precision geometry. */
-val Soft = RoundedCornerShape(2.dp)
-val Pane = RoundedCornerShape(3.dp)
+/** Machined teenage engineering chamfer: 3dp / 5dp precision geometry. */
+val Soft = RoundedCornerShape(3.dp)
+val Pane = RoundedCornerShape(5.dp)
 val Margin = 16.dp
 
 /** The display's corner radius, as the platform reports it; none where the screen is square. */

@@ -30,7 +30,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import tech.ordalie.orb.R
+import kotlin.math.PI
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlinx.coroutines.*
 import java.util.concurrent.ConcurrentHashMap
 
@@ -136,11 +138,74 @@ fun ActivityRail(active: Boolean, color: Color = p.fg, modifier: Modifier = Modi
     }
 }
 
+/** Signature 4-bar harmonic telemetry loader (NERV MAGI / OP-1 LCD meter aesthetic). */
+@Composable
+fun TelemetryLoader(color: Color, modifier: Modifier = Modifier, size: Dp = 14.dp) {
+    val transition = rememberInfiniteTransition(label = "telemetryLoader")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(tween(1150, easing = LinearEasing), RepeatMode.Restart),
+        label = "telemetryPhase",
+    )
+    Canvas(modifier.size(size)) {
+        val bars = 4
+        val gap = this.size.width * 0.12f
+        val barW = (this.size.width - gap * (bars - 1)) / bars
+        val maxH = this.size.height
+        val minH = maxH * 0.26f
+        val corner = androidx.compose.ui.geometry.CornerRadius(barW * 0.35f, barW * 0.35f)
+        for (i in 0 until bars) {
+            val wave = ((sin(phase - i * 0.85f) + 1f) * 0.5f).coerceIn(0f, 1f)
+            val h = minH + (maxH - minH) * wave
+            val x = i * (barW + gap)
+            val y = maxH - h
+            drawRoundRect(
+                color = color.copy(alpha = 0.32f + 0.68f * wave),
+                topLeft = Offset(x, y),
+                size = androidx.compose.ui.geometry.Size(barW, h),
+                cornerRadius = corner,
+            )
+        }
+    }
+}
+
+/** Compact 2x2 micro-matrix stepping clockwise in soft opacity phases for live machine indicators. */
+@Composable
+fun MatrixPulse(color: Color, modifier: Modifier = Modifier, size: Dp = 8.dp) {
+    val transition = rememberInfiniteTransition(label = "matrixPulse")
+    val step by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 4f,
+        animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing), RepeatMode.Restart),
+        label = "matrixStep",
+    )
+    Canvas(modifier.size(size)) {
+        val gap = this.size.width * 0.14f
+        val cell = (this.size.width - gap) / 2f
+        val coords = listOf(
+            Offset(0f, 0f),
+            Offset(cell + gap, 0f),
+            Offset(cell + gap, cell + gap),
+            Offset(0f, cell + gap),
+        )
+        coords.forEachIndexed { idx, pos ->
+            val d = ((step - idx) % 4f + 4f) % 4f
+            val alpha = when {
+                d < 1f -> 1f - 0.35f * d
+                d < 2f -> 0.65f - 0.35f * (d - 1f)
+                else -> 0.28f
+            }
+            drawRect(color.copy(alpha = alpha), topLeft = pos, size = androidx.compose.ui.geometry.Size(cell, cell))
+        }
+    }
+}
+
 /** A quiet inline indicator for when an agent is working before text streams or tool rows appear. */
 @Composable
 fun WorkingCue(text: String = "working…", modifier: Modifier = Modifier) =
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Dot(color = p.fg, size = 5.dp, pulse = true)
+        TelemetryLoader(color = p.fg, size = 12.dp)
         T(text, size = 13.sp, color = p.mute, lines = 1)
     }
 
@@ -220,7 +285,7 @@ fun Stretch(text: String, height: Dp, color: Color = p.fg, squeeze: Float = 1f, 
 fun ActionLine(verb: String, target: String, result: String, live: Boolean = false, failed: Boolean = false, open: Boolean? = null) = Column(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.width(16.dp), contentAlignment = Alignment.CenterStart) {
-            if (live) Dot(pulse = true, size = 6.dp)
+            if (live) TelemetryLoader(color = Ink.Rupture, size = 11.dp)
             else if (open != null) ChevronIcon(if (open) IconDir.Down else IconDir.Right, p.meta, size = 12.dp)
         }
         T(verb, Modifier.width(72.dp), size = 14.sp, weight = Medium, color = if (live) p.fg else p.mute, lines = 1)
@@ -313,14 +378,12 @@ fun Picture(ref: String, px: Int, load: suspend (Int) -> String?, modifier: Modi
         val alpha by animateFloatAsState(1f, tween(180), label = "pictureAlpha")
         Image(img, null, modifier.graphicsLayer { this.alpha = alpha }, contentScale = ContentScale.Fit)
     } else if (showLoading) {
-        val pulse = rememberInfiniteTransition(label = "picturePlaceholder")
-        val a by pulse.animateFloat(
-            initialValue = 0.45f,
-            targetValue = 0.90f,
-            animationSpec = infiniteRepeatable(tween(800, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-            label = "placeholderAlpha",
-        )
-        Box(modifier.size(96.dp).clip(Soft).background(p.raised.copy(alpha = a)).border(1.dp, p.rule.copy(alpha = 0.45f), Soft))
+        Box(
+            modifier.size(96.dp).clip(Soft).background(p.recessed).border(1.dp, p.rule.copy(alpha = 0.55f), Soft),
+            contentAlignment = Alignment.Center,
+        ) {
+            TelemetryLoader(color = p.meta, size = 16.dp)
+        }
     } else {
         Box(modifier.size(96.dp))
     }

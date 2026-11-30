@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  HUE_NAMES,
+  formatTokens,
   stripAnsi,
   hasVisibleText,
   named,
@@ -244,4 +246,35 @@ test("gallery helpers collect tab images in order and step with clamping", () =>
   const prev = stepGallery(v, -1);
   assert.equal(prev.index, 0);
   assert.equal(stepGallery(prev, -1), prev); // clamped at start
+});
+
+test("HUE_NAMES exposes 8 distinct channel hue names", () => {
+  assert.deepEqual(HUE_NAMES, [
+    "cobalt",
+    "emerald",
+    "amber",
+    "violet",
+    "cyan",
+    "magenta",
+    "tangerine",
+    "lime",
+  ]);
+  assert.equal(new Set(HUE_NAMES).size, 8);
+});
+
+test("formatTokens formats token counts compactly", () => {
+  assert.equal(formatTokens(0), "");
+  assert.equal(formatTokens(-10), "");
+  assert.equal(formatTokens(null), "");
+  assert.equal(formatTokens(undefined), "");
+  assert.equal(formatTokens(NaN), "");
+  assert.equal(formatTokens(42), "42");
+  assert.equal(formatTokens(999), "999");
+  assert.equal(formatTokens(1000), "1k");
+  assert.equal(formatTokens(1250), "1.3k");
+  assert.equal(formatTokens(9500), "9.5k");
+  assert.equal(formatTokens(12400), "12k");
+  assert.equal(formatTokens(128400), "128k");
+  assert.equal(formatTokens(1000000), "1M");
+  assert.equal(formatTokens(1500000), "1.5M");
 });

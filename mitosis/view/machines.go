@@ -25,7 +25,7 @@ type Machine struct {
 	Version   string    `json:"version,omitempty"`
 	Launch    bool      `json:"launch,omitempty"`   // it lets this app start Orb there
 	Outdated  bool      `json:"outdated,omitempty"` // in this app's sync group, but its Orb predates group access
-	Hue       int       `json:"hue,omitempty"`      // 1 to 6 for a peer, its own while hues last; 0 for this machine
+	Hue       int       `json:"hue,omitempty"`      // 1 to 8 for a peer (or pinned self), its own while hues last; 0 for default this machine
 	Running   []Running `json:"running,omitempty"`
 	Folders   []Folder  `json:"folders,omitempty"`
 }
@@ -118,6 +118,25 @@ func (a *App) nameMachine(id, name string) {
 	}
 	if a.o.SaveNames != nil {
 		a.o.SaveNames(mitosis.JSON(a.names))
+	}
+}
+
+// HueCount is the number of distinct hardware channel hues assigned to machines.
+const HueCount = 8
+
+// hueMachine pins a machine's channel hue (1..HueCount); 0 or out of range restores auto assignment.
+// Called with the lock held.
+func (a *App) hueMachine(id string, hue int) {
+	if a.hues == nil {
+		a.hues = map[string]int{}
+	}
+	if hue < 1 || hue > HueCount {
+		delete(a.hues, id)
+	} else {
+		a.hues[id] = hue
+	}
+	if a.o.SaveHues != nil {
+		a.o.SaveHues(mitosis.JSON(a.hues))
 	}
 }
 
@@ -358,7 +377,7 @@ func (a *App) machinesState() ([]Machine, []Entry) {
 	machines, home := []Machine{}, []Entry{}
 	// To the next minute: still "now" in an app, and Home is not sent again on every flush.
 	now := time.Now().Truncate(time.Minute).Add(time.Minute).UnixMilli()
-	hues := hues(a.machines, a.self)
+	hues := hues(a.machines, a.self, a.hues)
 	for _, m := range a.machines {
 		name := a.name(m)
 		out := Machine{ID: m.id, Name: name, Self: m.id == a.self, Connected: m.state == "connected", Reading: m.id != a.self && m.state == "connected" && !m.loadDone, Version: m.version, Launch: m.launch, Outdated: m.outdated, Hue: hues[m.id]}
@@ -416,13 +435,18 @@ func (a *App) machinesState() ([]Machine, []Entry) {
 	return machines, home
 }
 
-// hues gives each peer a hue of its own while there are enough: its id picks one, the next free
-// one when taken, the peers taken in id order so each keeps its hue as others come and go.
-func hues(machines []*machine, self string) map[string]int {
-	const n = 6
+// hues gives each machine a distinct hue from 1..HueCount: user-pinned hues are reserved first so
+// auto-assigned peers never collide with them, and unpinned peers take their hashed hue or the
+// next free one in id order so each keeps its color as others come and go.
+func hues(machines []*machine, self string, custom map[string]int) map[string]int {
+	const n = HueCount
 	out, taken := map[string]int{}, map[int]bool{}
 	ids := []string{}
 	for _, m := range machines {
+		if h := custom[m.id]; h >= 1 && h <= n {
+			out[m.id], taken[h] = h, true
+			continue
+		}
 		if m.id != self {
 			ids = append(ids, m.id)
 		}
