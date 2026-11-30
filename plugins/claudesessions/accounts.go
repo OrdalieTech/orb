@@ -477,12 +477,15 @@ func (method claudeCode) Check(ctx context.Context, authContext aiauth.AuthConte
 	return &aiauth.AuthCheck{Source: result.Source, Type: aiauth.CredentialOAuth}, nil
 }
 
-// AmbientAccount is the user's own Claude Code login as an account row, or
-// false when it is signed out.
-func AmbientAccount(ctx context.Context, settings *config.SettingsManager, env []string) (string, bool) {
+// AmbientAccount is the user's own Claude Code login as an account row, with the email it signed
+// in with (which tells it apart from added accounts), or false when it is signed out.
+func AmbientAccount(ctx context.Context, settings *config.SettingsManager, env []string) (label, email string, ok bool) {
 	p := newProvider(settings, "", env)
 	status := p.ambientStatus(ctx)
-	return status.label(), status.LoggedIn
+	if !status.LoggedIn {
+		return status.label(), "", false
+	}
+	return status.label(), status.Email, true
 }
 
 // Usage reads an account's plan limits as Claude's /usage shows them; a nil

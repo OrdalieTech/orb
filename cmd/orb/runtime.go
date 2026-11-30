@@ -68,6 +68,16 @@ type runtimeCredentials struct {
 	pinned        map[string]string
 	activeAtPin   map[string]accounts.Choice
 	checked       map[string]bool
+	// ambient is the email of the login provider's default source holds outside Orb (the user's
+	// own Claude Code sign-in), or "": it takes a turn in the rotation as the default account.
+	ambient func(ctx context.Context, provider string) string
+}
+
+func (credentials *runtimeCredentials) ambientLogin(ctx context.Context, provider string) string {
+	if credentials == nil || credentials.ambient == nil {
+		return ""
+	}
+	return credentials.ambient(ctx, provider)
 }
 
 func newRuntimeCredentials(store aiauth.CredentialStore) *runtimeCredentials {
@@ -120,7 +130,8 @@ func (credentials *runtimeCredentials) pinnedAccount(provider string) (string, b
 	return id, pinned
 }
 
-// unpin hands provider back to its selected account for the rest of the session.
+// unpin hands provider back to its selected account for the rest of the session; a session that
+// chose an account before its first request keeps that choice instead of taking a rotation turn.
 func (credentials *runtimeCredentials) unpin(provider string) {
 	if credentials == nil {
 		return
@@ -128,6 +139,10 @@ func (credentials *runtimeCredentials) unpin(provider string) {
 	credentials.mu.Lock()
 	delete(credentials.pinned, provider)
 	delete(credentials.activeAtPin, provider)
+	if credentials.checked == nil {
+		credentials.checked = make(map[string]bool)
+	}
+	credentials.checked[provider] = true
 	credentials.mu.Unlock()
 }
 
@@ -174,6 +189,15 @@ func (credentials *runtimeCredentials) ForProvider(ctx context.Context, provider
 		return aiauth.NewMemoryStore(map[string]*aiauth.Credential{provider: aiauth.APIKeyCredential(key)}), nil
 	}
 	if accStore, ok := credentials.store.(*accounts.Store); ok {
+		credentials.mu.RLock()
+		_, isPinned := credentials.pinned[provider]
+		decided := isPinned || credentials.checked[provider]
+		credentials.mu.RUnlock()
+		ambient := ""
+		if !decided {
+			// Asking who is signed in outside Orb can take a CLI start; no lock is held meanwhile.
+			ambient = credentials.ambientLogin(ctx, provider)
+		}
 		credentials.mu.Lock()
 		if pinnedID, isPinned := credentials.pinned[provider]; isPinned {
 			atPin := credentials.activeAtPin[provider]
@@ -185,7 +209,8 @@ func (credentials *runtimeCredentials) ForProvider(ctx context.Context, provider
 			stay := err != nil || current == atPin
 			if stay && err == nil {
 				held, err := accStore.Holds(ctx, provider, pinnedID)
-				stay = err != nil || held
+				// A default account the rotation gave from the login held outside Orb.
+				stay = err != nil || held || pinnedID == accounts.DefaultID && credentials.ambientLogin(ctx, provider) != ""
 			}
 			if stay {
 				return accStore.View(provider, pinnedID), nil
@@ -194,7 +219,7 @@ func (credentials *runtimeCredentials) ForProvider(ctx context.Context, provider
 			return aiauth.BindCredentialStore(ctx, credentials.store, provider)
 		}
 		if !credentials.checked[provider] {
-			chosen, rotated, err := accStore.NextAccount(ctx, provider)
+			chosen, rotated, err := accStore.NextAccount(ctx, provider, ambient)
 			if err == nil {
 				if credentials.checked == nil {
 					credentials.checked = make(map[string]bool)
@@ -397,6 +422,9 @@ func createRuntimeInputs(cwd string, args CLIArgs, priorMessages engine.AgentMes
 
 	accountStore := args.native.Accounts(agentDir, authStorage)
 	runtimeAuth := newRuntimeCredentials(accountStore)
+	if !args.NoExtensions {
+		runtimeAuth.ambient = claudeAmbientLogin(settings)
+	}
 	registry, err := args.native.Models(agentDir, runtimeAuth, os.Getenv("ORB_OFFLINE") != "")
 	if err != nil {
 		return runtimeInputs{}, err
@@ -519,6 +547,18 @@ func createRuntimeInputs(cwd string, args CLIArgs, priorMessages engine.AgentMes
 		ResourceDiagnostics: resourceDiagnostics,
 		ResourceLoader:      resourceLoader,
 	}, nil
+}
+
+// claudeAmbientLogin is the email of the user's own Claude Code login while Claude sessions are
+// on: the login Claude's default account stands for in the rotation.
+func claudeAmbientLogin(settings *config.SettingsManager) func(context.Context, string) string {
+	return func(ctx context.Context, provider string) string {
+		if provider != claudesessions.Name || settings == nil || !settings.GetPlugins()[claudesessions.Name] {
+			return ""
+		}
+		_, email, _ := claudesessions.AmbientAccount(ctx, settings, os.Environ())
+		return email
+	}
 }
 
 // startupResourceDiagnostic keeps the structure a resource diagnostic is born

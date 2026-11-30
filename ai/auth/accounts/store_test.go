@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -213,7 +214,7 @@ func TestAccountRoundRobin(t *testing.T) {
 		})
 		store := NewStoreWithDocument(doc, base)
 
-		chosen, rotated, err := store.NextAccount(ctx, "openai-codex")
+		chosen, rotated, err := store.NextAccount(ctx, "openai-codex", "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -246,7 +247,7 @@ func TestAccountRoundRobin(t *testing.T) {
 
 		want := []string{DefaultID, acct2.ID, DefaultID, acct2.ID}
 		for i, wantID := range want {
-			chosen, rotated, err := store.NextAccount(ctx, "openai-codex")
+			chosen, rotated, err := store.NextAccount(ctx, "openai-codex", "")
 			if err != nil {
 				t.Fatalf("step %d: %v", i, err)
 			}
@@ -290,7 +291,7 @@ func TestAccountRoundRobin(t *testing.T) {
 
 		want := []string{acct1.ID, acct2.ID, acct3.ID, acct1.ID}
 		for i, wantID := range want {
-			chosen, rotated, err := store.NextAccount(ctx, "claude-sessions")
+			chosen, rotated, err := store.NextAccount(ctx, "claude-sessions", "")
 			if err != nil {
 				t.Fatalf("step %d: %v", i, err)
 			}
@@ -299,4 +300,148 @@ func TestAccountRoundRobin(t *testing.T) {
 			}
 		}
 	})
+}
+
+// claudeLogin is a Claude Pro/Max sign-in as the anthropic OAuth flow stores it: an opaque token
+// and the account its login recorded.
+func claudeLogin(refresh, account, email string) *auth.Credential {
+	credential := auth.OAuthCredential(refresh, "sk-ant-oat01-"+refresh, 1<<50)
+	for name, value := range map[string]string{"accountUuid": account, "email": email, "organizationUuid": "org-" + account} {
+		if value != "" {
+			encoded, _ := json.Marshal(value)
+			credential.SetExtra(name, encoded)
+		}
+	}
+	return credential
+}
+
+// Claude tokens carry no claims: logins are told apart and named by the account their login
+// recorded, so a second and third account are added while signing in again updates its own.
+func TestClaudeLoginsAreToldApartByTheirAccount(t *testing.T) {
+	ctx := t.Context()
+	base := auth.NewMemoryStore(nil)
+	store := NewStoreWithDocument(&memoryDocument{}, base)
+	first, err := store.Login(ctx, "anthropic", claudeLogin("r1", "acct-1", "one@example.com"))
+	if err != nil || first.ID != DefaultID || first.Name != "one@example.com" {
+		t.Fatalf("first login = %#v, %v", first, err)
+	}
+	second, err := store.Login(ctx, "anthropic", claudeLogin("r2", "acct-2", "two@example.com"))
+	if err != nil || second.ID == DefaultID || second.Name != "two@example.com" {
+		t.Fatalf("second login = %#v, %v", second, err)
+	}
+	third, err := store.Login(ctx, "anthropic", claudeLogin("r3", "acct-3", "three@example.com"))
+	if err != nil || third.ID == second.ID || third.ID == DefaultID {
+		t.Fatalf("third login = %#v, %v", third, err)
+	}
+	// Signing in again with a fresh token updates the account instead of adding one.
+	again, err := store.Login(ctx, "anthropic", claudeLogin("r1-new", "acct-1", "one@example.com"))
+	if err != nil || again.ID != DefaultID {
+		t.Fatalf("first account again = %#v, %v", again, err)
+	}
+	if current, _ := base.Read(ctx, "anthropic"); current.Refresh != "r1-new" {
+		t.Fatalf("default credential = %#v", current)
+	}
+	again, err = store.Login(ctx, "anthropic", claudeLogin("r2-new", "acct-2", "two@example.com"))
+	if err != nil || again.ID != second.ID {
+		t.Fatalf("second account again = %#v, %v", again, err)
+	}
+	rows, err := store.Accounts(ctx)
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("accounts = %#v, %v", rows, err)
+	}
+	names := []string{}
+	for _, row := range rows {
+		names = append(names, row.Name)
+	}
+	if strings.Join(names, ",") != "one@example.com,two@example.com,three@example.com" {
+		t.Fatalf("names = %q", names)
+	}
+	if active, _ := store.ActiveID(ctx, "anthropic"); active != second.ID {
+		t.Fatalf("signing in again did not select the account: %q", active)
+	}
+	// The same account in another organization is another subscription.
+	other := claudeLogin("r4", "acct-1", "one@example.com")
+	other.SetExtra("organizationUuid", []byte(`"org-team"`))
+	if added, err := store.Login(ctx, "anthropic", other); err != nil || added.ID == DefaultID {
+		t.Fatalf("another organization = %#v, %v", added, err)
+	}
+	// A login is recognized when it names its account: a Claude login's record, a token's subject.
+	jwt := auth.OAuthCredential("jwt", "header."+base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"user"}`))+".signature", 0)
+	for _, item := range []struct {
+		credential *auth.Credential
+		identified bool
+	}{
+		{claudeLogin("a", "acct-1", ""), true},
+		{jwt, true},
+		{auth.OAuthCredential("legacy", "sk-ant-oat01-legacy", 0), false},
+		{auth.APIKeyCredential("key"), false},
+	} {
+		if Identified(item.credential) != item.identified {
+			t.Errorf("Identified(%#v) != %v", item.credential, item.identified)
+		}
+	}
+}
+
+// A login stored before Orb recorded accounts is named "Default" until a refresh tells its account.
+func TestAGeneratedNameFollowsItsCredential(t *testing.T) {
+	ctx := t.Context()
+	store := NewStoreWithDocument(&memoryDocument{}, nil)
+	legacy, err := store.Add(ctx, "anthropic", "", auth.OAuthCredential("old", "sk-ant-oat01-old", 0))
+	if err != nil || legacy.Name != "Default" {
+		t.Fatalf("legacy = %#v, %v", legacy, err)
+	}
+	named, err := store.Add(ctx, "anthropic", "Work", auth.OAuthCredential("work", "sk-ant-oat01-work", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{legacy.ID, named.ID} {
+		if _, err := store.View("anthropic", id).Modify(ctx, "anthropic", func(*auth.Credential) (*auth.Credential, error) {
+			return claudeLogin("refreshed-"+id, "acct-"+id, id+"@example.com"), nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := store.Accounts(ctx)
+	if err != nil || len(rows) != 2 || rows[0].Name != legacy.ID+"@example.com" || rows[1].Name != "Work" {
+		t.Fatalf("names after refresh = %#v, %v", rows, err)
+	}
+}
+
+// The user's own Claude Code login takes the default account's turn unless an added account
+// signed in with the same email.
+func TestRotationIncludesTheAmbientLogin(t *testing.T) {
+	ctx := t.Context()
+	store := NewStoreWithDocument(&memoryDocument{}, nil)
+	var ids []string
+	for _, email := range []string{"work@example.com", "spare@example.com"} {
+		credential := &auth.Credential{Type: auth.CredentialOAuth}
+		credential.SetExtra("email", []byte(`"`+email+`"`))
+		credential.SetExtra("claudeConfigDir", []byte(`"/accounts/`+email+`"`))
+		added, err := store.Add(ctx, "claude-sessions", "", credential)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, added.ID)
+	}
+	turns := func(ambient string, n int) []string {
+		t.Helper()
+		var got []string
+		for range n {
+			chosen, rotated, err := store.NextAccount(ctx, "claude-sessions", ambient)
+			if err != nil || !rotated {
+				t.Fatalf("next = %#v, %v, %v", chosen, rotated, err)
+			}
+			got = append(got, chosen.ID)
+		}
+		return got
+	}
+	if got := turns("me@example.com", 4); !slices.Equal(got, []string{DefaultID, ids[0], ids[1], DefaultID}) {
+		t.Fatalf("turns with the ambient login = %q", got)
+	}
+	if got := turns("WORK@example.com", 2); slices.Contains(got, DefaultID) {
+		t.Fatalf("an ambient login that is an added account took a turn: %q", got)
+	}
+	if got := turns("", 2); slices.Contains(got, DefaultID) {
+		t.Fatalf("a signed-out ambient login took a turn: %q", got)
+	}
 }

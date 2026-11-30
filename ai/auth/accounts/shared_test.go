@@ -281,7 +281,7 @@ func TestRotationStaysOnItsDevice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := laptop.NextAccount(ctx, "openai"); err != nil {
+	if _, _, err := laptop.NextAccount(ctx, "openai", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := laptop.Select(ctx, "openai", last.ID); err != nil {
@@ -306,7 +306,7 @@ func TestRotationStaysOnItsDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		if _, _, err := server.NextAccount(ctx, "openai"); err != nil {
+		if _, _, err := server.NextAccount(ctx, "openai", ""); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -2,14 +2,19 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,10 +22,12 @@ import (
 	"github.com/OrdalieTech/orb/ai"
 	aiauth "github.com/OrdalieTech/orb/ai/auth"
 	"github.com/OrdalieTech/orb/ai/auth/accounts"
+	"github.com/OrdalieTech/orb/ai/auth/oauth"
 	"github.com/OrdalieTech/orb/engine"
 	"github.com/OrdalieTech/orb/internal/toolenv"
 	"github.com/OrdalieTech/orb/platforms/native"
 	nativeaccounts "github.com/OrdalieTech/orb/platforms/native/accounts"
+	"github.com/OrdalieTech/orb/plugins/usage"
 )
 
 func TestCreateRuntimeInputsScopesCLIAPIKeyToSelectedProvider(t *testing.T) {
@@ -475,7 +482,7 @@ func TestRuntimeRoundRobinAcrossProcesses(t *testing.T) {
 				t.Fatalf("selection after the sessions = %q, %v; want %q", active, err, selected.ID)
 			}
 			// The cursor took every step: the next session starts the cycle again.
-			if next, rotated, err := store.NextAccount(t.Context(), "local"); err != nil || !rotated || next.ID != accounts.DefaultID {
+			if next, rotated, err := store.NextAccount(t.Context(), "local", ""); err != nil || !rotated || next.ID != accounts.DefaultID {
 				t.Fatalf("next = %#v, %v, %v", next, rotated, err)
 			}
 		})
@@ -494,4 +501,144 @@ func TestRuntimeRoundRobinChild(t *testing.T) {
 		t.Fatalf("read = %#v, %v", credential, err)
 	}
 	fmt.Printf("round-robin key: %s\n", *credential.Key)
+}
+
+// claudeSubscription is a Claude Pro/Max login of the anthropic provider as its OAuth flow stores
+// it: an opaque token and the account the login recorded.
+func claudeSubscription(name string, expires int64) *aiauth.Credential {
+	credential := aiauth.OAuthCredential(name, "sk-ant-oat01-"+name, expires)
+	for key, value := range map[string]string{"accountUuid": "acct-" + name, "email": name + "@example.com", "organizationUuid": "org-" + name} {
+		encoded, _ := json.Marshal(value)
+		credential.SetExtra(key, encoded)
+	}
+	return credential
+}
+
+// New sessions take turns on the anthropic provider's Claude Pro/Max logins, each keeps its own,
+// a token refresh writes the session's account, and choosing an account moves the session to it.
+func TestRuntimeRoundRobinAcrossClaudeSubscriptions(t *testing.T) {
+	ctx := t.Context()
+	base := aiauth.NewMemoryStore(nil)
+	store := accounts.NewStoreWithDocument(&testAccountsDoc{}, base)
+	later := time.Now().Add(time.Hour).UnixMilli()
+	var ids []string
+	for _, login := range []*aiauth.Credential{claudeSubscription("one", later), claudeSubscription("two", 0), claudeSubscription("three", later)} {
+		added, err := store.Login(ctx, "anthropic", login)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, added.ID)
+	}
+	if ids[0] != accounts.DefaultID || ids[1] == accounts.DefaultID || ids[1] == ids[2] {
+		t.Fatalf("logins stored as %q", ids)
+	}
+	var refreshes atomic.Int32
+	tokens := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		refreshes.Add(1)
+		var body map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		_, _ = io.WriteString(w, `{"access_token":"sk-ant-oat01-`+body["refresh_token"]+`-refreshed","refresh_token":"`+body["refresh_token"]+`-next","expires_in":3600}`)
+	}))
+	defer tokens.Close()
+	method := aiauth.ProviderAuth{OAuth: oauth.NewAnthropic(&oauth.AnthropicOptions{TokenURL: tokens.URL})}
+	token := func(session *runtimeCredentials) string {
+		t.Helper()
+		result, err := aiauth.ResolveProviderAuth(ctx, "anthropic", method, session, aiauth.EnvironmentContext{}, nil)
+		if err != nil || result == nil || result.Auth.APIKey == nil {
+			t.Fatalf("resolved = %#v, %v", result, err)
+		}
+		return *result.Auth.APIKey
+	}
+	sessions := []*runtimeCredentials{newRuntimeCredentials(store), newRuntimeCredentials(store), newRuntimeCredentials(store), newRuntimeCredentials(store)}
+	want := []string{"sk-ant-oat01-one", "sk-ant-oat01-two-refreshed", "sk-ant-oat01-three", "sk-ant-oat01-one"}
+	for range 3 {
+		for i, session := range sessions {
+			if got := token(session); got != want[i] {
+				t.Fatalf("session %d uses %q, want %q", i, got, want[i])
+			}
+		}
+	}
+	if refreshes.Load() != 1 {
+		t.Fatalf("%d refreshes, want 1", refreshes.Load())
+	}
+	refreshed, err := store.View("anthropic", ids[1]).Read(ctx, "anthropic")
+	if err != nil || refreshed.Refresh != "two-next" || string(refreshed.Extra["email"]) != `"two@example.com"` {
+		t.Fatalf("refreshed account = %#v, %v", refreshed, err)
+	}
+	if first, _ := base.Read(ctx, "anthropic"); first.Refresh != "one" {
+		t.Fatalf("the refresh wrote the default account: %#v", first)
+	}
+	if third, _ := store.View("anthropic", ids[2]).Read(ctx, "anthropic"); third.Refresh != "three" {
+		t.Fatalf("the refresh wrote another account: %#v", third)
+	}
+	if active, _ := store.ActiveID(ctx, "anthropic"); active != ids[2] {
+		t.Fatalf("a refresh moved the selection to %q", active)
+	}
+	book := accountBook{store: store, credentials: sessions[0], runtime: sessions[0]}
+	if err := book.use(ctx, "anthropic", ids[2]); err != nil {
+		t.Fatal(err)
+	}
+	if got := token(sessions[0]); got != "sk-ant-oat01-three" {
+		t.Fatalf("after choosing the third account the session uses %q", got)
+	}
+	rows, err := book.list(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []string{}
+	for _, row := range rows {
+		if row.Provider == "anthropic" {
+			names = append(names, fmt.Sprint(row.Name, row.Active))
+		}
+	}
+	if strings.Join(names, " ") != "one@example.comfalse two@example.comfalse three@example.comtrue" {
+		t.Fatalf("anthropic rows = %q", names)
+	}
+}
+
+// The accounts book behind the Providers view, `orb accounts` and the usage-limit offer reads each
+// Claude Pro/Max login's own limits, none for an API key, and switches between the logins.
+func TestAccountBookReadsEachClaudeSubscriptionsLimits(t *testing.T) {
+	ctx := t.Context()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		used := map[string]string{"Bearer sk-ant-oat01-one": "95", "Bearer sk-ant-oat01-two": "10"}[r.Header.Get("Authorization")]
+		if used == "" {
+			http.Error(w, "unknown token", http.StatusUnauthorized)
+			return
+		}
+		_, _ = io.WriteString(w, `{"five_hour":{"utilization":`+used+`,"resets_at":"2030-01-01T00:00:00Z"},"seven_day":{"utilization":50,"resets_at":"2030-01-05T00:00:00Z"}}`)
+	}))
+	defer server.Close()
+	store := accounts.NewStoreWithDocument(&testAccountsDoc{}, aiauth.NewMemoryStore(nil))
+	later := time.Now().Add(time.Hour).UnixMilli()
+	var ids []string
+	for _, login := range []*aiauth.Credential{claudeSubscription("one", later), claudeSubscription("two", later), aiauth.APIKeyCredential("sk-ant-api03-key")} {
+		added, err := store.Login(ctx, "anthropic", login)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, added.ID)
+	}
+	session := newRuntimeCredentials(store)
+	registry, err := config.NewModelRegistryWithCredentials(t.TempDir(), session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	book := accountBook{store: store, credentials: session, registry: registry, runtime: session, requests: &usage.Cache{}, quota: usage.Client{AnthropicURL: server.URL}}
+	for i, want := range []string{"5h 5% · 7d 50% left", "5h 90% · 7d 50% left", ""} {
+		snapshot, err := book.usage(ctx, "anthropic", ids[i])
+		switch {
+		case want == "" && !errors.Is(err, usage.ErrUnavailable):
+			t.Fatalf("API key account usage = %+v, %v", snapshot, err)
+		case want != "" && (err != nil || snapshot.Summary() != want):
+			t.Fatalf("account %d usage = %q, %v; want %q", i, snapshot.Summary(), err, want)
+		}
+	}
+	if err := book.use(ctx, "anthropic", ids[1]); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := registry.ResolveProviderAuth(ctx, "anthropic", nil)
+	if err != nil || resolved == nil || *resolved.Auth.APIKey != "sk-ant-oat01-two" {
+		t.Fatalf("after switching the session resolves %#v, %v", resolved, err)
+	}
 }

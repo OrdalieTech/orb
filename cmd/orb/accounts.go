@@ -32,6 +32,9 @@ type accountBook struct {
 	settings    *config.SettingsManager
 	agentDir    string
 	requests    *usage.Cache
+	// quota reads the plan limits providers report over HTTP; its endpoints are the providers' own
+	// unless a test points them elsewhere.
+	quota usage.Client
 	// session, when set, is the conversation whose Claude turns report the active account's limits.
 	session *agent.AgentSession
 }
@@ -53,7 +56,7 @@ func (b accountBook) list(ctx context.Context) ([]accounts.Account, error) {
 	// how Claude returns to that login.
 	var claudeLogin *accounts.Account
 	if b.settings != nil && b.settings.GetPlugins()[claudesessions.Name] {
-		if label, ok := claudesessions.AmbientAccount(ctx, b.settings, os.Environ()); ok {
+		if label, _, ok := claudesessions.AmbientAccount(ctx, b.settings, os.Environ()); ok {
 			active := !slices.ContainsFunc(rows, func(row accounts.Account) bool { return row.Provider == claudesessions.Name && row.Active })
 			claudeLogin = &accounts.Account{ID: "ambient", Provider: claudesessions.Name, Name: label, Type: aiauth.CredentialOAuth, Active: active}
 		}
@@ -73,7 +76,7 @@ func (b accountBook) list(ctx context.Context) ([]accounts.Account, error) {
 	}
 	// A session shows the account the round-robin gave it, which is the one it uses.
 	for provider := range seen {
-		if pinned, ok := b.runtime.pinnedAccount(provider); ok && slices.ContainsFunc(rows, func(row accounts.Account) bool { return row.Provider == provider && row.ID == pinned }) {
+		if pinned, ok := b.pinnedRow(provider); ok && slices.ContainsFunc(rows, func(row accounts.Account) bool { return row.Provider == provider && row.ID == pinned }) {
 			for i := range rows {
 				if rows[i].Provider == provider {
 					rows[i].Active = rows[i].ID == pinned
@@ -95,6 +98,16 @@ func (b accountBook) list(ctx context.Context) ([]accounts.Account, error) {
 	}
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].Provider < rows[j].Provider })
 	return rows, b.store.ApplyNames(rows)
+}
+
+// pinnedRow is the row of the account the round-robin gave this session: Claude's default
+// account is the user's own Claude Code login, listed as "ambient".
+func (b accountBook) pinnedRow(provider string) (string, bool) {
+	pinned, ok := b.runtime.pinnedAccount(provider)
+	if ok && provider == claudesessions.Name && pinned == accounts.DefaultID {
+		pinned = "ambient"
+	}
+	return pinned, ok
 }
 
 func (b accountBook) name(provider string) string {
@@ -159,7 +172,7 @@ func (b accountBook) usage(ctx context.Context, provider, id string) (usage.Snap
 			if active := slices.IndexFunc(rows, func(row accounts.Account) bool { return row.Provider == provider && row.Active }); active >= 0 {
 				current = rows[active].ID
 			}
-			if pinned, ok := b.runtime.pinnedAccount(provider); ok {
+			if pinned, ok := b.pinnedRow(provider); ok {
 				current = pinned
 			}
 			if current == id {
@@ -170,7 +183,8 @@ func (b accountBook) usage(ctx context.Context, provider, id string) (usage.Snap
 		}
 		return claudesessions.Usage(ctx, b.settings, b.agentDir, os.Environ(), credential)
 	}
-	client := usage.Client{Cache: b.requests}
+	client := b.quota
+	client.Cache = cmp.Or(client.Cache, b.requests)
 	if b.registry == nil || !client.Reads(provider) {
 		return usage.Snapshot{}, usage.ErrUnavailable
 	}

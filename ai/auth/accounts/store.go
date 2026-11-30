@@ -3,6 +3,7 @@
 package accounts
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -197,8 +198,9 @@ func (s *Store) Add(ctx context.Context, provider, name string, credential *auth
 		for i, a := range d.Accounts {
 			if a.Provider == provider && sameCredential(a.Credential, credential) {
 				result.ID = a.ID
+				generated := a.Name == "" || a.Name == credentialName(a.Credential)
 				d.Accounts[i].Credential = credential.Clone()
-				if explicitName != "" || d.Accounts[i].Name == "" {
+				if explicitName != "" || generated {
 					d.Accounts[i].Name = name
 				}
 				result.Name = d.Accounts[i].Name
@@ -213,6 +215,30 @@ func (s *Store) Add(ctx context.Context, provider, name string, credential *auth
 		return nil
 	})
 	return result, err
+}
+
+// Login stores a fresh sign-in and selects it: as the provider's default credential, the one pi
+// reads too, while the provider has none and no account is this login; otherwise as Add does, so
+// another login becomes another account and the same one again updates its own.
+func (s *Store) Login(ctx context.Context, provider string, credential *auth.Credential) (Account, error) {
+	base, err := s.base.Read(ctx, provider)
+	if err != nil {
+		return Account{}, err
+	}
+	d, err := s.load()
+	if err != nil {
+		return Account{}, err
+	}
+	if base != nil || credential == nil || slices.ContainsFunc(d.Accounts, func(a record) bool { return a.Provider == provider && sameCredential(a.Credential, credential) }) {
+		return s.Add(ctx, provider, "", credential)
+	}
+	if _, err := s.base.Modify(ctx, provider, func(*auth.Credential) (*auth.Credential, error) { return credential, nil }); err != nil {
+		return Account{}, err
+	}
+	if err := s.Select(ctx, provider, DefaultID); err != nil {
+		return Account{}, err
+	}
+	return Account{ID: DefaultID, Provider: provider, Name: cmp.Or(d.Names[provider], credentialName(credential)), Type: credential.Type, Active: true}, nil
 }
 
 // ApplyNames overlays stored display names on accounts synthesized by a host.
@@ -421,7 +447,7 @@ func (s *Store) Holds(ctx context.Context, provider, id string) (bool, error) {
 	return slices.ContainsFunc(d.Accounts, func(a record) bool { return a.Provider == provider && a.ID == id }), nil
 }
 
-func (s *Store) providerAccounts(ctx context.Context, d *document, provider string) ([]Account, error) {
+func (s *Store) providerAccounts(ctx context.Context, d *document, provider, ambient string) ([]Account, error) {
 	base, err := s.base.Read(ctx, provider)
 	if err != nil {
 		return nil, err
@@ -439,6 +465,10 @@ func (s *Store) providerAccounts(ctx context.Context, d *document, provider stri
 			Type:     base.Type,
 			Active:   d.Active[provider] == "",
 		})
+	} else if ambient != "" && !slices.ContainsFunc(d.Accounts, func(a record) bool {
+		return a.Provider == provider && strings.EqualFold(extraString(a.Credential, "email"), ambient)
+	}) {
+		list = append(list, Account{ID: DefaultID, Provider: provider, Name: ambient, Type: auth.CredentialOAuth, Active: d.Active[provider] == ""})
 	}
 	for _, a := range d.Accounts {
 		if a.Provider == provider {
@@ -457,12 +487,16 @@ func (s *Store) providerAccounts(ctx context.Context, d *document, provider stri
 // NextAccount advances the local round-robin cursor for provider and returns
 // the chosen account. When fewer than two accounts exist for provider, it
 // returns (Account{}, false, nil) without writing to the accounts document.
-func (s *Store) NextAccount(ctx context.Context, provider string) (Account, bool, error) {
+//
+// ambient is the email of a login the provider's default source holds outside Orb, such as the
+// user's own Claude Code sign-in, or "". With no default credential stored, that login takes
+// the default account's turn unless a stored account signed in with the same email.
+func (s *Store) NextAccount(ctx context.Context, provider, ambient string) (Account, bool, error) {
 	d, err := s.load()
 	if err != nil {
 		return Account{}, false, err
 	}
-	list, err := s.providerAccounts(ctx, &d, provider)
+	list, err := s.providerAccounts(ctx, &d, provider, ambient)
 	if err != nil {
 		return Account{}, false, err
 	}
@@ -472,7 +506,7 @@ func (s *Store) NextAccount(ctx context.Context, provider string) (Account, bool
 	var chosen Account
 	var rotated bool
 	err = s.update(ctx, func(d *document) error {
-		list, err := s.providerAccounts(ctx, d, provider)
+		list, err := s.providerAccounts(ctx, d, provider, ambient)
 		if err != nil {
 			return err
 		}
@@ -611,6 +645,11 @@ func (v *accountView) Modify(ctx context.Context, provider string, fn auth.Modif
 					return err
 				}
 				if next != nil {
+					// A name the account took from its credential follows it, so a login that
+					// learns its email on refresh is named by it.
+					if name := credentialName(next); a.Name == credentialName(a.Credential) && len(name) <= 128 {
+						d.Accounts[i].Name = name
+					}
 					d.Accounts[i].Credential = next.Clone()
 				}
 				result = d.Accounts[i].Credential.Clone()
@@ -654,15 +693,40 @@ func credentialName(c *auth.Credential) string {
 			return email
 		}
 	}
-	// A credential held by another program names itself.
-	if c != nil {
-		var label string
-		if json.Unmarshal(c.Extra["label"], &label) == nil && label != "" {
-			return label
+	// A credential held by another program names itself; an opaque token (a Claude login) is
+	// named by the account its login recorded.
+	for _, name := range []string{"label", "email", "organizationName"} {
+		if value := extraString(c, name); value != "" {
+			return value
 		}
 	}
 	return "Default"
 }
+
+func extraString(c *auth.Credential, name string) string {
+	var value string
+	if c != nil {
+		_ = json.Unmarshal(c.Extra[name], &value)
+	}
+	return value
+}
+
+// loginIdentity is the account and organization an opaque OAuth token (a Claude login) signed in
+// as, or "" when its login recorded none.
+func loginIdentity(c *auth.Credential) string {
+	account := extraString(c, "accountUuid")
+	if account == "" {
+		return ""
+	}
+	return account + "\x00" + extraString(c, "organizationUuid")
+}
+
+// Identified reports whether an OAuth login names the account it signed in as (the account a
+// Claude login recorded, a token's subject), so the same account signing in again is recognized.
+func Identified(c *auth.Credential) bool {
+	return c != nil && c.Type == auth.CredentialOAuth && (loginIdentity(c) != "" || credentialClaims(c)["sub"] != nil)
+}
+
 func sameCredential(a, b *auth.Credential) bool {
 	if a.Type != b.Type {
 		return false
@@ -671,6 +735,9 @@ func sameCredential(a, b *auth.Credential) bool {
 		return reflect.DeepEqual(a.Key, b.Key) && reflect.DeepEqual(a.Env, b.Env)
 	}
 	if a.Refresh != "" && a.Refresh == b.Refresh {
+		return true
+	}
+	if identity := loginIdentity(a); identity != "" && identity == loginIdentity(b) {
 		return true
 	}
 	ac, bc := credentialClaims(a), credentialClaims(b)

@@ -16,6 +16,7 @@ import (
 	"github.com/OrdalieTech/orb/agent/config"
 	"github.com/OrdalieTech/orb/ai"
 	aiauth "github.com/OrdalieTech/orb/ai/auth"
+	"github.com/OrdalieTech/orb/ai/auth/accounts"
 	"github.com/OrdalieTech/orb/ai/providers"
 	"github.com/OrdalieTech/orb/platforms/native"
 	"github.com/OrdalieTech/orb/plugins/claudesessions"
@@ -407,13 +408,23 @@ func runAuthCommand(ctx context.Context, args CLIArgs, streams cliStreams) int {
 	if err != nil {
 		return reportCLIError(streams.Stderr, err)
 	}
-	if _, err := storage.Modify(ctx, provider, func(*aiauth.Credential) (*aiauth.Credential, error) {
-		return credential, nil
-	}); err != nil {
+	// A login that names its account is added beside the provider's others, or updates its own; one
+	// that does not replaces the stored login, as signing in again always did.
+	account := accounts.Account{ID: accounts.DefaultID}
+	if stored, _ := storage.Read(ctx, provider); stored == nil || accounts.Identified(credential) {
+		account, err = accountStore.Login(ctx, provider, credential)
+	} else if _, err = storage.Modify(ctx, provider, func(*aiauth.Credential) (*aiauth.Credential, error) { return credential, nil }); err == nil {
+		err = accountStore.Select(ctx, provider, accounts.DefaultID)
+	}
+	if err != nil {
 		return reportCLIError(streams.Stderr, err)
 	}
 	notifyMitosis(ctx, stateFromContext(ctx), "personal")
-	_, _ = fmt.Fprintf(streams.Stdout, "Logged in to %s. Credentials saved to %s.\n", provider, authStorageLocation(ctx, agentDir, storage))
+	if account.ID == accounts.DefaultID {
+		_, _ = fmt.Fprintf(streams.Stdout, "Logged in to %s. Credentials saved to %s.\n", provider, authStorageLocation(ctx, agentDir, storage))
+	} else {
+		_, _ = fmt.Fprintf(streams.Stdout, "Logged in to %s as %s, now its selected account.\n", provider, account.Name)
+	}
 	return 0
 }
 

@@ -658,3 +658,21 @@ func TestAmbientLoginAnswersWhileRechecking(t *testing.T) {
 		t.Fatalf("status was not refreshed: %+v", status)
 	}
 }
+
+// The user's own Claude Code login is told apart from added accounts by its email, read from the
+// CLI as `claude auth status --json` prints it.
+func TestAmbientAccountNamesItsEmail(t *testing.T) {
+	p, base := accountFixture(t)
+	if label, email, ok := AmbientAccount(t.Context(), p.settings, p.env); ok || email != "" {
+		t.Fatalf("signed-out login = %q, %q, %v", label, email, ok)
+	}
+	if err := os.WriteFile(filepath.Join(base, "login"), []byte("main@example.com"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ambient.Lock()
+	ambient.checked = time.Time{}
+	ambient.Unlock()
+	if label, email, ok := AmbientAccount(t.Context(), p.settings, p.env); !ok || email != "main@example.com" || label != "main@example.com · Max" {
+		t.Fatalf("signed-in login = %q, %q, %v", label, email, ok)
+	}
+}

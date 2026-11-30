@@ -258,6 +258,56 @@ func TestAnthropicRefreshUsesRotatedToken(t *testing.T) {
 	}
 }
 
+// The token response names the Claude account and organization signed in, as Claude Code reads
+// them; Orb keeps them so several logins are told apart, and a refresh that omits part keeps it.
+func TestAnthropicLoginRecordsTheClaudeAccountAndRefreshKeepsIt(t *testing.T) {
+	var mu sync.Mutex
+	response := `{"access_token":"sk-ant-oat01-a","refresh_token":"r1","expires_in":3600,"account":{"uuid":"acct-1","email_address":"me@example.com"},"organization":{"uuid":"org-1","name":"Me's Organization"}}`
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		_, _ = io.WriteString(writer, response)
+	}))
+	defer server.Close()
+	flow := NewAnthropic(&AnthropicOptions{TokenURL: server.URL, Random: bytes.NewReader(make([]byte, 32))})
+	credential, err := flow.Login(t.Context(), &manualInteraction{method: "copy_code", input: "code#AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity := func(credential *auth.Credential) string {
+		t.Helper()
+		var values []string
+		for _, name := range anthropicIdentity {
+			var value string
+			_ = json.Unmarshal(credential.Extra[name], &value)
+			values = append(values, value)
+		}
+		return strings.Join(values, "|")
+	}
+	if got := identity(credential); got != "acct-1|me@example.com|org-1|Me's Organization" {
+		t.Fatalf("login identity = %q", got)
+	}
+	// auth.json keeps the upstream members first and the identity after them.
+	encoded, err := json.Marshal(credential)
+	if err != nil || !strings.HasPrefix(string(encoded), `{"type":"oauth","refresh":"r1","access":"sk-ant-oat01-a","expires":`) || !strings.Contains(string(encoded), `"email":"me@example.com"`) {
+		t.Fatalf("stored credential = %s, %v", encoded, err)
+	}
+	mu.Lock()
+	response = `{"access_token":"sk-ant-oat01-b","refresh_token":"r2","expires_in":3600,"account":{"uuid":"acct-1","email_address":"me@example.com"},"organization":{"uuid":"org-1"}}`
+	mu.Unlock()
+	refreshed, err := flow.Refresh(t.Context(), credential)
+	if err != nil || refreshed.Access != "sk-ant-oat01-b" || identity(refreshed) != "acct-1|me@example.com|org-1|Me's Organization" {
+		t.Fatalf("refresh with a partial account = %q, %v", identity(refreshed), err)
+	}
+	mu.Lock()
+	response = `{"access_token":"sk-ant-oat01-c","refresh_token":"r3","expires_in":3600}`
+	mu.Unlock()
+	refreshed, err = flow.Refresh(t.Context(), refreshed)
+	if err != nil || refreshed.Refresh != "r3" || identity(refreshed) != "acct-1|me@example.com|org-1|Me's Organization" {
+		t.Fatalf("refresh without an account = %q, %v", identity(refreshed), err)
+	}
+}
+
 func TestAnthropicLoginRefusesWhenAnotherProgramHoldsIPv6Loopback(t *testing.T) {
 	squatter, err := net.Listen("tcp", "[::1]:0")
 	if err != nil {

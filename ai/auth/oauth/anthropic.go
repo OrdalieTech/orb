@@ -217,8 +217,23 @@ func (flow *Anthropic) Refresh(ctx context.Context, credential *auth.Credential)
 		"client_id", anthropicClientID,
 		"refresh_token", credential.Refresh,
 	)
-	return flow.exchange(ctx, body, "Anthropic token refresh")
+	refreshed, err := flow.exchange(ctx, body, "Anthropic token refresh")
+	if err != nil {
+		return nil, err
+	}
+	// The account a refresh token belongs to never changes; a response that leaves part of it out
+	// keeps what the login recorded.
+	for _, name := range anthropicIdentity {
+		if _, answered := refreshed.Extra[name]; !answered && len(credential.Extra[name]) > 0 {
+			refreshed.SetExtra(name, credential.Extra[name])
+		}
+	}
+	return refreshed, nil
 }
+
+// anthropicIdentity names the Claude account and organization a login signed in as, which Orb
+// keeps beside the token so several logins are told apart and named. Upstream keeps none of it.
+var anthropicIdentity = []string{"accountUuid", "email", "organizationUuid", "organizationName"}
 
 func (*Anthropic) ToAuth(credential *auth.Credential) (auth.ModelAuth, error) {
 	if credential == nil || credential.Type != auth.CredentialOAuth {
@@ -268,12 +283,28 @@ func (flow *Anthropic) exchange(ctx context.Context, body []byte, label string) 
 		AccessToken  string `json:"access_token"`
 		RefreshToken string `json:"refresh_token"`
 		ExpiresIn    int64  `json:"expires_in"`
+		Account      struct {
+			UUID  string `json:"uuid"`
+			Email string `json:"email_address"`
+		} `json:"account"`
+		Organization struct {
+			UUID string `json:"uuid"`
+			Name string `json:"name"`
+		} `json:"organization"`
 	}
 	if err := json.Unmarshal(responseBody, &token); err != nil {
 		return nil, fmt.Errorf("%s returned invalid JSON. url=%s; body=%s; details=%s", label, flow.options.TokenURL, responseBody, formatOAuthErrorDetails(err))
 	}
 	expires := flow.options.Now().UnixMilli() + token.ExpiresIn*1000 - int64(5*time.Minute/time.Millisecond)
-	return auth.OAuthCredential(token.RefreshToken, token.AccessToken, expires), nil
+	credential := auth.OAuthCredential(token.RefreshToken, token.AccessToken, expires)
+	// Field order matches anthropicIdentity.
+	for index, value := range []string{token.Account.UUID, token.Account.Email, token.Organization.UUID, token.Organization.Name} {
+		if value != "" {
+			encoded, _ := json.Marshal(value)
+			credential.SetExtra(anthropicIdentity[index], encoded)
+		}
+	}
+	return credential, nil
 }
 
 func (flow *Anthropic) postJSON(ctx context.Context, body []byte) ([]byte, error) {

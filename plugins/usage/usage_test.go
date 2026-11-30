@@ -3,6 +3,8 @@ package usage
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -113,5 +115,67 @@ func TestClientsShareQuotaCacheAndSeparateCredentials(t *testing.T) {
 	}
 	if calls.Load() != 3 {
 		t.Fatalf("account changes/invalidation made %d requests, want 3", calls.Load())
+	}
+}
+
+// A Claude Pro/Max login's limits read as Claude Code's /usage shows them: the session and weekly
+// windows, the model-specific weekly ones, the percent used turned into what is left.
+func TestAnthropicSubscriptionUsage(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.Method != http.MethodGet || r.Header.Get("Authorization") != "Bearer sk-ant-oat01-token" || r.Header.Get("anthropic-beta") != "oauth-2025-04-20" {
+			t.Errorf("request %s %v", r.Method, r.Header)
+		}
+		_, _ = io.WriteString(w, `{
+			"five_hour":{"utilization":12.5,"resets_at":"2030-01-01T05:00:00.123456+00:00"},
+			"seven_day":{"utilization":40,"resets_at":"2030-01-06T00:00:00Z"},
+			"seven_day_oauth_apps":null,
+			"seven_day_opus":{"utilization":null,"resets_at":null},
+			"seven_day_sonnet":{"utilization":3,"resets_at":null},
+			"extra_usage":{"is_enabled":false},
+			"limits":[{"kind":"weekly_scoped","scope":{"model":{"display_name":"Fable"}},"percent":120,"resets_at":"2030-01-07T00:00:00Z"},{"kind":"other"},"junk",
+				{"kind":"weekly_scoped","scope":{"model":{"display_name":"Sonnet"}},"percent":99,"resets_at":null}]
+		}`)
+	}))
+	defer server.Close()
+	client := Client{AnthropicURL: server.URL, Cache: &Cache{}}
+	if !client.Reads("anthropic") {
+		t.Fatal("anthropic logins read no limits")
+	}
+	token := "sk-ant-oat01-token"
+	snapshot, err := client.Fetch(t.Context(), "anthropic", auth.ModelAuth{APIKey: &token})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := []string{}
+	for _, window := range snapshot.Windows {
+		got = append(got, fmt.Sprintf("%s=%.1f@%s", window.Name, window.Remaining, window.ResetsAt.UTC().Format(time.RFC3339)))
+	}
+	want := "5h=87.5@2030-01-01T05:00:00Z 7d=60.0@2030-01-06T00:00:00Z Sonnet 7d=97.0@0001-01-01T00:00:00Z Fable 7d=0.0@2030-01-07T00:00:00Z"
+	if strings.Join(got, " ") != want {
+		t.Fatalf("windows = %q\nwant      %q", strings.Join(got, " "), want)
+	}
+	// Read once a minute at most, whichever screen asks.
+	if _, err := client.Fetch(t.Context(), "anthropic", auth.ModelAuth{APIKey: &token}); err != nil || requests.Load() != 1 {
+		t.Fatalf("cached read made %d requests, %v", requests.Load(), err)
+	}
+	// An API key has no subscription and never goes to the endpoint.
+	key := "sk-ant-api03-key"
+	if _, err := client.Fetch(t.Context(), "anthropic", auth.ModelAuth{APIKey: &key}); !errors.Is(err, ErrUnavailable) || requests.Load() != 1 {
+		t.Fatalf("API key: %v after %d requests", err, requests.Load())
+	}
+}
+
+func TestAnthropicUsageDoesNotFollowRedirects(t *testing.T) {
+	leaked := false
+	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { leaked = true }))
+	defer target.Close()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, target.URL, http.StatusFound) }))
+	defer server.Close()
+	token := "sk-ant-oat01-secret"
+	_, err := Client{AnthropicURL: server.URL}.Fetch(t.Context(), "anthropic", auth.ModelAuth{APIKey: &token})
+	if err == nil || strings.Contains(err.Error(), token) || leaked {
+		t.Fatalf("unsafe redirect: %v", err)
 	}
 }
