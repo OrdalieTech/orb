@@ -110,34 +110,6 @@ fun Dot(color: Color = Ink.Rupture, size: Dp = 8.dp, pulse: Boolean = false, squ
     Box(Modifier.size(size).graphicsLayer { this.alpha = alpha }.background(color, if (square) RoundedCornerShape(0) else CircleShape))
 }
 
-/** A razor-thin 1.5dp hairline that stays invisible at rest and sweeps a quiet sheen while active. */
-@Composable
-fun ActivityRail(active: Boolean, color: Color = p.fg, modifier: Modifier = Modifier) {
-    if (!active) {
-        Box(modifier.fillMaxWidth().height(1.5.dp))
-        return
-    }
-    val transition = rememberInfiniteTransition(label = "rail")
-    val pos by transition.animateFloat(
-        initialValue = -0.35f,
-        targetValue = 1.35f,
-        animationSpec = infiniteRepeatable(tween(1600, easing = FastOutSlowInEasing), RepeatMode.Restart),
-        label = "railSweep",
-    )
-    Canvas(modifier.fillMaxWidth().height(1.5.dp)) {
-        drawRect(color.copy(alpha = 0.10f))
-        val span = size.width * 0.35f
-        val center = pos * size.width
-        drawRect(
-            Brush.horizontalGradient(
-                colors = listOf(Color.Transparent, color.copy(alpha = 0.48f), Color.Transparent),
-                startX = center - span,
-                endX = center + span,
-            ),
-        )
-    }
-}
-
 /** Signature 4-bar harmonic telemetry loader (NERV MAGI / OP-1 LCD meter aesthetic), strictly monochrome. */
 @Composable
 fun TelemetryLoader(color: Color = p.fg, modifier: Modifier = Modifier, size: Dp = 14.dp) {

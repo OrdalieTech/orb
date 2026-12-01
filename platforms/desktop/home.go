@@ -555,13 +555,6 @@ func (a *app) homeScopeBar(c *ui.Context) {
 					card := ui.Row(c.Key("peer:"+m.ID)).FillWidth().Height(42).Padding(0, 10).Gap(7).Radius(6).
 						Background(pal.raised).Border(1, border).AlignItems(ui.Center)
 					hover(card, pal.hover)
-					if up && working > 0 {
-						reduceMotion := c.Preferences().ReduceMotion
-						card.DrawOver(func(pt *ui.Painter, r ui.Rect) {
-							rail := ui.Rect{X: r.X + 6, Y: r.Y + r.H - 1.5, W: max(r.W-12, 0), H: 1.5}
-							paintActivityRail(pt, rail, pal.fg, reduceMotion)
-						})
-					}
 					card.ContextMenu(func(menu *ui.Menu) {
 						if on {
 							if menu.Item("Clear filter").Chosen() {

@@ -159,12 +159,7 @@ func (a *app) conversation(c *ui.Context, t *Tab) {
 			})
 		}
 		a.liveActivityBar(c, t)
-		railColor := pal.fg
-		if t.Ask != nil {
-			railColor = rupture
-		}
-		activityRail(c, t.Busy || t.Streaming, railColor)
-		a.promptBox(c, t, "What next?")
+		a.promptBox(c, t, "Message…")
 	})
 }
 

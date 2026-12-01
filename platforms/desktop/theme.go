@@ -254,43 +254,6 @@ func field(c *ui.Context, value *string, hint string, secret bool) ui.Element {
 // at as at the display's: something works for minutes, and the window draws only the dot meanwhile.
 const beat, beatRate = 1400 * time.Millisecond, 20
 
-const railPeriod = 1600 * time.Millisecond
-
-// paintActivityRail draws a subtle travelling sheen over a faint track, or a calm steady hairline
-// when Reduce Motion is enabled. Painted directly so it never rebuilds the view tree.
-func paintActivityRail(pt *ui.Painter, r ui.Rect, color ui.Color, reduceMotion bool) {
-	if r.W <= 0 || r.H <= 0 {
-		return
-	}
-	if reduceMotion {
-		pt.Fill(r, color.Alpha(0.35), 0)
-		return
-	}
-	pt.Fill(r, color.Alpha(0.12), 0)
-	at := float32(pt.Now().UnixNano()%int64(railPeriod)) / float32(railPeriod)
-	sw := min(max(r.W*0.32, 24), r.W)
-	x0 := r.X - sw + (r.W+sw)*ui.EaseInOut(at)
-	cx0 := max(x0, r.X)
-	cx1 := min(x0+sw, r.X+r.W)
-	if cx1 > cx0 {
-		pt.Fill(ui.Rect{X: cx0, Y: r.Y, W: cx1 - cx0, H: r.H}, color.Alpha(0.50), 0)
-	}
-	pt.AnimationFrameRate(beatRate)
-}
-
-// activityRail is a razor-thin 1.5-DIP full-width horizontal hairline that sweeps gently while
-// active, and stays a transparent spacer of the same height when inactive (zero layout jump).
-func activityRail(c *ui.Context, active bool, color ui.Color) ui.Element {
-	e := ui.Box(c).Height(1.5).FillWidth()
-	if !active {
-		return e
-	}
-	reduceMotion := c.Preferences().ReduceMotion
-	return e.Draw(func(pt *ui.Painter, r ui.Rect) {
-		paintActivityRail(pt, r, color, reduceMotion)
-	})
-}
-
 // peerActivityLabel summarizes a peer's running processes, separating actively working agents
 // from idle open sessions.
 func peerActivityLabel(running []Running) (text string, working int) {

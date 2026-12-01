@@ -78,12 +78,6 @@
   />
 
   <div class="strip-dock">
-    <div
-      class="activity-rail"
-      class:active={!!tab.busy || !!tab.streaming}
-      class:asks={!!tab.ask}
-      aria-hidden="true"
-    ></div>
     <div class="strip" class:busy={tab.busy} oncontextmenu={openTileMenu}>
       <span class="strip-where" title={tidy(tab.cwd || tab.where)}>
         {#if orb.isSplit}

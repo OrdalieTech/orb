@@ -156,10 +156,7 @@ private struct Bar: View {
         }
         .foregroundStyle(on ? Ink.fg : Ink.mute).padding(.horizontal, 8)
         .overlay(alignment: .bottom) {
-            ZStack(alignment: .bottom) {
-                Rectangle().fill(on ? Ink.fg.opacity(t.busy ? 0.35 : 1) : .clear).frame(height: 2)
-                if t.busy { ActivityRail(active: true, color: t.ask != nil ? Ink.rupture : Ink.fg) }
-            }
+            Rectangle().fill(on ? Ink.fg : .clear).frame(height: 2)
         }
     }
 }

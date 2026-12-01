@@ -106,26 +106,15 @@ func (a *app) tabChips(c *ui.Context, x *tile) {
 			a.carry(e, carried{tab: id})
 			over, isDragOver := ui.DragOver[carried](e)
 			showDrag := isDragOver && over.tab != "" && over.tab != id
-			if t.Busy || showDrag {
-				railColor := pal.fg
-				if t.Ask != nil {
-					railColor = rupture
-				}
-				reduceMotion := c.Preferences().ReduceMotion
+			if showDrag {
 				from := slices.Index(x.tabs, over.tab)
 				after := from >= 0 && from < i
 				e.DrawOver(func(pt *ui.Painter, r ui.Rect) {
-					if t.Busy {
-						rail := ui.Rect{X: r.X + 4, Y: r.Y + r.H - 1.5, W: max(r.W-8, 0), H: 1.5}
-						paintActivityRail(pt, rail, railColor, reduceMotion)
+					lx := r.X
+					if after {
+						lx = r.X + r.W - 2
 					}
-					if showDrag {
-						lx := r.X
-						if after {
-							lx = r.X + r.W - 2
-						}
-						pt.Fill(ui.Rect{X: lx, Y: r.Y + 4, W: 2, H: r.H - 8}, pal.fg, 1)
-					}
+					pt.Fill(ui.Rect{X: lx, Y: r.Y + 4, W: 2, H: r.H - 8}, pal.fg, 1)
 				})
 			}
 			if v, ok := ui.Drop[carried](e); ok && v.tab != "" && v.tab != id {

@@ -117,35 +117,6 @@ struct Dot: View {
     }
 }
 
-/// A razor-thin 1.5pt hairline that stays invisible at rest and sweeps a quiet sheen while active.
-struct ActivityRail: View {
-    var active: Bool
-    var color: Color = Ink.fg
-
-    var body: some View {
-        if active {
-            TimelineView(.animation) { timeline in
-                let t = timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.6) / 1.6
-                let eased = t < 0.5 ? 2 * t * t : 1 - pow(-2 * t + 2, 2) / 2
-                let pos = -0.35 + 1.7 * eased
-                Canvas { ctx, size in
-                    ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(color.opacity(0.10)))
-                    let span = size.width * 0.35
-                    let center = pos * size.width
-                    let gradient = Gradient(colors: [.clear, color.opacity(0.48), .clear])
-                    ctx.fill(
-                        Path(CGRect(origin: .zero, size: size)),
-                        with: .linearGradient(gradient, startPoint: CGPoint(x: center - span, y: 0), endPoint: CGPoint(x: center + span, y: 0))
-                    )
-                }
-            }
-            .frame(maxWidth: .infinity).frame(height: 1.5)
-        } else {
-            Color.clear.frame(maxWidth: .infinity).frame(height: 1.5)
-        }
-    }
-}
-
 /// 4 staggered vertical micro-bars animating in a smooth harmonic wave.
 struct TelemetryLoader: View {
     var color: Color = Ink.fg

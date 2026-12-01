@@ -136,9 +136,6 @@
               </span>
             </span>
           {/if}
-          {#if isWorking}
-            <span class="magi-rail activity-rail active" aria-hidden="true"></span>
-          {/if}
         </div>
       {/each}
       <button
@@ -362,12 +359,6 @@
     background: var(--raised);
     cursor: pointer;
     transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
-  }
-  .magi-rail {
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
   }
   .magi-working {
     color: var(--fg);
