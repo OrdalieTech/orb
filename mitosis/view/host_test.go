@@ -144,7 +144,6 @@ func TestASignInLeavesNothingRunningHere(t *testing.T) {
 				}
 			})
 			synctest.Wait()
-			before := runtime.NumGoroutine()
 			a.Do([]byte(`{"do":"login","provider":"anthropic","auth":"oauth"}`))
 			time.Sleep(time.Minute) // a quiet poll or three
 			if outcome == "cancel" {
@@ -152,9 +151,12 @@ func TestASignInLeavesNothingRunningHere(t *testing.T) {
 			}
 			time.Sleep(2 * time.Minute)
 			synctest.Wait()
-			if n := runtime.NumGoroutine(); n > before {
-				buf := make([]byte, 1<<16)
-				t.Fatalf("%s: %d goroutines before the sign-in, %d after\n%s", outcome, before, n, buf[:runtime.Stack(buf, true)])
+			// synctest.Test already fails if any goroutine spawned in this bubble is still alive;
+			// also verify no signIn goroutine appears in the stack (ignoring unrelated Go runtime GC goroutines).
+			buf := make([]byte, 1<<16)
+			stack := string(buf[:runtime.Stack(buf, true)])
+			if strings.Contains(stack, "(*signIn).") || strings.Contains(stack, "(*App).signIn") {
+				t.Fatalf("%s: sign-in goroutine still running:\n%s", outcome, stack)
 			}
 			if runs := h.runs(); outcome != "gone" && len(runs) > 0 {
 				t.Fatalf("%s: still running on the machine: %v", outcome, runs)

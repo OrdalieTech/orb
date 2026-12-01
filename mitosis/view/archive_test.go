@@ -109,10 +109,11 @@ func TestArchiveAndUnarchiveIntents(t *testing.T) {
 		},
 	})
 
-	// Wait until initial threads are loaded in Home.
+	// Wait until initial threads from both p0 and p1 are loaded in Home.
 	c.until(t, "initial threads loaded", func() bool {
 		return slices.ContainsFunc(c.home, func(e Entry) bool { return e.Key == "t:p0|s1" }) &&
-			slices.ContainsFunc(c.home, func(e Entry) bool { return e.Key == "t:p0|s2" })
+			slices.ContainsFunc(c.home, func(e Entry) bool { return e.Key == "t:p0|s2" }) &&
+			slices.ContainsFunc(c.home, func(e Entry) bool { return e.Key == "t:p1|s-remote-active" })
 	})
 
 	// 1. Archive s1 via key.
