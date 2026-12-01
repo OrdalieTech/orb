@@ -1,0 +1,283 @@
+// Package dirstore provides a native filesystem Store for plugins/files.
+// Files live directly on disk under a root directory (e.g. ~/.orb/shared/) so
+// agents, skills, and editors can read them as normal files.
+package dirstore
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/OrdalieTech/orb/plugins/files"
+)
+
+const metaFileName = ".orb-pack.json"
+
+type metaDoc struct {
+	Version    int               `json:"v"`
+	Tombstones map[string]string `json:"tombstones,omitempty"`
+}
+
+// DirStore stores pack files directly under root with atomic writes and
+// symlink-escape protection.
+type DirStore struct {
+	root string
+	mu   sync.Mutex
+}
+
+// Open ensures root exists and returns a DirStore rooted at root.
+func Open(root string) (*DirStore, error) {
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(abs, 0o700); err != nil {
+		return nil, err
+	}
+	return &DirStore{root: abs}, nil
+}
+
+// Root returns the absolute root directory path.
+func (d *DirStore) Root() string { return d.root }
+
+// resolve safely maps a cleaned POSIX relative path into d.root, rejecting
+// any symlink along the path or any escape outside d.root.
+func (d *DirStore) resolve(relPath string) (string, error) {
+	clean, err := files.CleanPath(relPath)
+	if err != nil {
+		return "", err
+	}
+	target := filepath.Join(d.root, filepath.FromSlash(clean))
+	rel, err := filepath.Rel(d.root, target)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", files.ErrInvalidPath
+	}
+	// Verify no existing path component is a symlink.
+	cur := d.root
+	for _, seg := range strings.Split(clean, "/") {
+		cur = filepath.Join(cur, seg)
+		info, err := os.Lstat(cur)
+		if errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		if err != nil {
+			return "", err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return "", files.ErrInvalidPath
+		}
+	}
+	return target, nil
+}
+
+func (d *DirStore) Get(_ context.Context, relPath string) (files.Entry, bool, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	target, err := d.resolve(relPath)
+	if err != nil {
+		return files.Entry{}, false, err
+	}
+	info, err := os.Lstat(target)
+	if errors.Is(err, os.ErrNotExist) {
+		return files.Entry{}, false, nil
+	}
+	if err != nil {
+		return files.Entry{}, false, err
+	}
+	if !info.Mode().IsRegular() {
+		return files.Entry{}, false, nil
+	}
+	data, err := os.ReadFile(target)
+	if err != nil {
+		return files.Entry{}, false, err
+	}
+	return files.Entry{
+		Path:    relPath,
+		Data:    data,
+		ModTime: info.ModTime().UnixMilli(),
+	}, true, nil
+}
+
+func (d *DirStore) Put(_ context.Context, entry files.Entry) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	target, err := d.resolve(entry.Path)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(target)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	// Re-verify after MkdirAll that no symlink was introduced.
+	if _, err := d.resolve(entry.Path); err != nil {
+		return err
+	}
+	if err := atomicWriteFile(target, entry.Data, 0o600); err != nil {
+		return err
+	}
+	if entry.ModTime > 0 {
+		mt := time.UnixMilli(entry.ModTime)
+		_ = os.Chtimes(target, mt, mt)
+	}
+	return nil
+}
+
+func (d *DirStore) Delete(_ context.Context, relPath string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	target, err := d.resolve(relPath)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(target); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	// Prune empty parent directories up to d.root.
+	for dir := filepath.Dir(target); dir != d.root && strings.HasPrefix(dir, d.root+string(filepath.Separator)); dir = filepath.Dir(dir) {
+		if err := os.Remove(dir); err != nil {
+			break
+		}
+	}
+	return nil
+}
+
+func (d *DirStore) List(_ context.Context) ([]files.Entry, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	var out []files.Entry
+	err := filepath.WalkDir(d.root, func(p string, de fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return nil
+		}
+		if p == d.root {
+			return nil
+		}
+		name := de.Name()
+		if de.Type()&os.ModeSymlink != 0 {
+			if de.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if name == ".git" {
+			if de.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if name == metaFileName || strings.HasPrefix(name, ".orb-tmp-") {
+			return nil
+		}
+		if de.IsDir() {
+			return nil
+		}
+		if !de.Type().IsRegular() {
+			return nil
+		}
+		rel, err := filepath.Rel(d.root, p)
+		if err != nil {
+			return nil
+		}
+		clean, err := files.CleanPath(filepath.ToSlash(rel))
+		if err != nil {
+			return nil
+		}
+		info, err := de.Info()
+		if err != nil {
+			return nil
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return nil
+		}
+		out = append(out, files.Entry{
+			Path:    clean,
+			Data:    data,
+			ModTime: info.ModTime().UnixMilli(),
+		})
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (d *DirStore) metaPath() string {
+	return filepath.Join(d.root, metaFileName)
+}
+
+func (d *DirStore) GetTombstones(_ context.Context) (map[string]string, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	raw, err := os.ReadFile(d.metaPath())
+	if errors.Is(err, os.ErrNotExist) {
+		return map[string]string{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var m metaDoc
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return map[string]string{}, nil
+	}
+	if m.Tombstones == nil {
+		return map[string]string{}, nil
+	}
+	return m.Tombstones, nil
+}
+
+func (d *DirStore) PutTombstones(_ context.Context, tombstones map[string]string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	m := metaDoc{Version: 1, Tombstones: tombstones}
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	return atomicWriteFile(d.metaPath(), raw, 0o600)
+}
+
+func atomicWriteFile(target string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(target)
+	tmp, err := os.CreateTemp(dir, ".orb-tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	ok := false
+	defer func() {
+		if !ok {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if err := tmp.Chmod(perm); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, target); err != nil {
+		return err
+	}
+	ok = true
+	return nil
+}

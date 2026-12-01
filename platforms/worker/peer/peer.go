@@ -35,6 +35,7 @@ import (
 	"github.com/OrdalieTech/orb/mitosis/protocol"
 	"github.com/OrdalieTech/orb/mitosis/relay"
 	"github.com/OrdalieTech/orb/platforms/worker"
+	"github.com/OrdalieTech/orb/plugins/files"
 	"github.com/OrdalieTech/orb/plugins/memory"
 	"github.com/OrdalieTech/orb/plugins/memory/filestore"
 )
@@ -98,6 +99,9 @@ func Open(instance *worker.Instance, alias string) (*Peer, error) {
 	b.SetClass("accounts", accounts.NewStoreWithDocument(store.Document(path.Join(worker.AgentDir, "accounts.json")), creds))
 	b.SetClass("memory", memory.Shared{Store: Memory(store)})
 	b.SetClass("settings", config.SharedSettings{Document: store.Document(path.Join(worker.AgentDir, "settings.json"))})
+	pack := files.New(files.NewDocumentStore(store.Document("shared-files.json")), files.Config{})
+	b.SetClass("files", pack)
+	b.SetHost(hostFSHandler(pack, b, instance))
 	if ws, ok := store.(*worker.Store); ok {
 		ws.OnWrite = func(name string) {
 			switch name {
@@ -107,7 +111,8 @@ func Open(instance *worker.Instance, alias string) (*Peer, error) {
 				b.Notify()
 				go func() { _ = instance.RefreshModels(context.Background(), false) }()
 			case path.Join(worker.AgentDir, "memory", "memory.jsonl"),
-				path.Join(worker.AgentDir, "settings.json"):
+				path.Join(worker.AgentDir, "settings.json"),
+				"shared-files.json":
 				b.Notify()
 			}
 		}

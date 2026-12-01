@@ -37,6 +37,8 @@ import (
 	"github.com/OrdalieTech/orb/platforms/native/sqlite"
 	transport "github.com/OrdalieTech/orb/platforms/native/tailcat"
 	webtransport "github.com/OrdalieTech/orb/platforms/websocket"
+	"github.com/OrdalieTech/orb/plugins/files"
+	"github.com/OrdalieTech/orb/plugins/files/dirstore"
 	"github.com/OrdalieTech/orb/plugins/mcp"
 	"github.com/OrdalieTech/orb/plugins/memory"
 	"github.com/OrdalieTech/orb/plugins/memory/filestore"
@@ -174,6 +176,8 @@ type Service struct {
 	terminals map[string]*hostTerminal
 	// relay sends HTTP for a peer that cannot, a browser tab refused by CORS (host.fetch).
 	relay *relay.Server
+	// files is the Mitosis shared file pack synced across peers (scope="shared" in host.fs.*).
+	files *files.Pack
 	// restart ends the service so its process can exec the binary at path (host.update).
 	restart func(path string)
 	ctx     context.Context
@@ -336,6 +340,25 @@ func Run(ctx context.Context, state *native.State, profile, version string, web 
 	} else if agentDir != "" {
 		if journal, err := filestore.NewFileStore(filepath.Join(agentDir, "memory")); err == nil {
 			b.SetClass("memory", memory.Shared{Store: journal})
+		}
+	}
+	// Shared file pack stored directly under <agentDir>/shared/.
+	if agentDir != "" {
+		if store, err := dirstore.Open(filepath.Join(agentDir, "shared")); err == nil {
+			var cfg files.Config
+			if raw, err := state.Read(serviceCtx, filepath.Join(agentDir, "settings.json")); err == nil && len(raw) > 0 {
+				var s struct {
+					Mitosis struct {
+						FilesMaxBytes int64 `json:"filesMaxBytes"`
+					} `json:"mitosis"`
+				}
+				if json.Unmarshal(raw, &s) == nil && s.Mitosis.FilesMaxBytes > 0 {
+					cfg.MaxBytes = s.Mitosis.FilesMaxBytes
+				}
+			}
+			pack := files.New(store, cfg)
+			b.SetClass("files", pack)
+			service.files = pack
 		}
 	}
 	defer service.stopLaunched()

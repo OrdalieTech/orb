@@ -500,3 +500,100 @@ func TestDialPeerRetriesSyncJoinUntilApproved(t *testing.T) {
 	}
 	t.Fatal("dialling peer never joined inviter's sync group or received synced accounts after approval")
 }
+
+func TestPeerSharedFilesHostRPC(t *testing.T) {
+	ctx := t.Context()
+	kv := &mapKV{data: map[string][]byte{}}
+	provider := faux.New(faux.Options{TokenSize: faux.FixedTokenSize(1000)})
+	instance, open := object(t, kv, provider)
+	defer instance.Dispose()
+	self, err := open(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	laptop, err := mitosis.Open(&document.Memory{}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = laptop.Close() }()
+
+	invitation, err := self.mitosis.Invite([]mitosis.Grant{mitosis.FullGrant("")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	channel := dial(t, self, laptop)
+	if err = channel.Call(ctx, "pair.claim", map[string]string{"invitation_id": invitation.ID, "token": invitation.Token}, &struct{}{}); err != nil {
+		t.Fatal(err)
+	}
+	if err = self.mitosis.Approve(invitation.ID, laptop.PeerID()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Write a shared file via host.fs.write
+	var wrote struct {
+		Path    string `json:"path"`
+		Size    int64  `json:"size"`
+		ModTime int64  `json:"mod_time"`
+	}
+	if err = channel.Call(ctx, "host.fs.write", map[string]any{
+		"scope":   "shared",
+		"path":    "notes/todo.md",
+		"content": "# Hello\n",
+	}, &wrote); err != nil {
+		t.Fatalf("host.fs.write: %v", err)
+	}
+	if wrote.Path != "notes/todo.md" || wrote.Size != 8 || wrote.ModTime == 0 {
+		t.Fatalf("unexpected write result: %+v", wrote)
+	}
+
+	// Conflict detection on stale expected_mod_time
+	if err = channel.Call(ctx, "host.fs.write", map[string]any{
+		"scope":             "shared",
+		"path":              "notes/todo.md",
+		"content":           "# Stale\n",
+		"expected_mod_time": wrote.ModTime - 1,
+	}, &struct{}{}); err == nil || !strings.Contains(err.Error(), "conflict") {
+		t.Fatalf("expected conflict, got %v", err)
+	}
+
+	// List root and notes/
+	var rootList struct {
+		Path    string    `json:"path"`
+		Entries []fsEntry `json:"entries"`
+	}
+	if err = channel.Call(ctx, "host.fs.list", map[string]any{"scope": "shared", "path": ""}, &rootList); err != nil {
+		t.Fatalf("host.fs.list root: %v", err)
+	}
+	if len(rootList.Entries) != 1 || rootList.Entries[0].Name != "notes" || !rootList.Entries[0].Dir {
+		t.Fatalf("unexpected root list: %+v", rootList)
+	}
+
+	// Read back
+	var readRes struct {
+		Path    string `json:"path"`
+		Name    string `json:"name"`
+		Size    int64  `json:"size"`
+		ModTime int64  `json:"mod_time"`
+		Binary  bool   `json:"binary"`
+		MIME    string `json:"mime"`
+		Content string `json:"content"`
+	}
+	if err = channel.Call(ctx, "host.fs.read", map[string]any{"scope": "shared", "path": "notes/todo.md"}, &readRes); err != nil {
+		t.Fatalf("host.fs.read: %v", err)
+	}
+	if readRes.Name != "todo.md" || readRes.Content != "# Hello\n" || readRes.Binary {
+		t.Fatalf("unexpected read result: %+v", readRes)
+	}
+
+	// Delete
+	var delRes struct {
+		Path    string `json:"path"`
+		Deleted bool   `json:"deleted"`
+	}
+	if err = channel.Call(ctx, "host.fs.delete", map[string]any{"scope": "shared", "path": "notes/todo.md"}, &delRes); err != nil || !delRes.Deleted {
+		t.Fatalf("host.fs.delete: %+v, %v", delRes, err)
+	}
+	if err = channel.Call(ctx, "host.fs.read", map[string]any{"scope": "shared", "path": "notes/todo.md"}, &readRes); err == nil || !strings.Contains(err.Error(), "not_found") {
+		t.Fatalf("expected not_found after delete, got %v", err)
+	}
+}
