@@ -425,6 +425,11 @@ func loadCommandSkills(options commandResourceOptions) LoadSkillsResult {
 			loadAutomaticSkills(filepath.Join(options.agentDir, "skills"), "user", true),
 			options.metadata.skills, "user", options.agentDir, "auto", "top-level",
 		))
+		// Skills synced through the Mitosis shared file pack (<agentDir>/shared/skills).
+		inputs = append(inputs, retagSkills(
+			loadAutomaticSkills(filepath.Join(options.agentDir, "shared", "skills"), "user", true),
+			options.metadata.skills, "user", filepath.Join(options.agentDir, "shared"), "auto", "top-level",
+		))
 		for _, dir := range userAutomaticSkillDirs(homeDir) {
 			inputs = append(inputs, retagSkills(
 				loadAutomaticSkills(dir, "user", false, skilllocations.Managed(homeDir, dir)...), options.metadata.skills,

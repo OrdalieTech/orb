@@ -34,6 +34,8 @@ func TestCommandResourceDiscoveryLocationsPrecedenceAndTrust(t *testing.T) {
 		mustWriteResource(t, path, "---\nname: "+name+"\ndescription: "+description+"\n---\nBody for "+name)
 	}
 	writeSkill(filepath.Join(agentDir, "skills", "global", "SKILL.md"), "global", "global")
+	writeSkill(filepath.Join(agentDir, "shared", "skills", "synced", "SKILL.md"), "synced", "mitosis shared")
+	writeSkill(filepath.Join(agentDir, "shared", "skills", "override", "SKILL.md"), "global", "shared loses to local")
 	writeSkill(filepath.Join(home, ".agents", "skills", "home", "SKILL.md"), "home", "home")
 	writeSkill(filepath.Join(repo, ".agents", "skills", "repo", "SKILL.md"), "repo", "repo")
 	writeSkill(filepath.Join(repo, "packages", ".agents", "skills", "nested", "SKILL.md"), "nested", "nested")
@@ -51,7 +53,7 @@ func TestCommandResourceDiscoveryLocationsPrecedenceAndTrust(t *testing.T) {
 	for index, skill := range resources.Skills {
 		names[index] = skill.Name
 	}
-	wantNames := []string{"global", "project", "cwd", "nested", "repo", "home"}
+	wantNames := []string{"global", "project", "cwd", "nested", "repo", "synced", "home"}
 	if !reflect.DeepEqual(names, wantNames) {
 		t.Fatalf("skill order = %#v, want %#v", names, wantNames)
 	}
