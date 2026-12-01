@@ -871,12 +871,14 @@ func keys(k string) string {
 func (a *app) overlays(c *ui.Context) {
 	o := a.o
 	var asking *Tab
-	if t := o.tab(a.tab); t != nil && t.Ask != nil && a.top().kind == "" {
-		asking = t
-	}
-	for i := range o.state.Tabs {
-		if t := &o.state.Tabs[i]; asking == nil && t.Ask != nil && slices.Contains(o.shown, t.ID) {
+	if !a.overview {
+		if t := o.tab(a.tab); t != nil && t.Ask != nil && a.top().kind == "" {
 			asking = t
+		}
+		for i := range o.state.Tabs {
+			if t := &o.state.Tabs[i]; asking == nil && t.Ask != nil && slices.Contains(o.shown, t.ID) {
+				asking = t
+			}
 		}
 	}
 	if asking != nil {

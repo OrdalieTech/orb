@@ -225,25 +225,16 @@ func (a *app) overviewCard(c *ui.Context, t Tab, cardH float32) {
 				preview = "ready"
 			}
 		}
-		maxLines := 7
+		maxLines := 9
 		if cardH <= 176 {
-			maxLines = 5
+			maxLines = 6
 		}
 		if cardH <= 148 {
-			maxLines = 3
+			maxLines = 4
 		}
 		tail := ui.Column(c).Grow(1).Basis(0).FillWidth().Justify(ui.End).Clip()
-		tail.DrawOver(func(pt *ui.Painter, r ui.Rect) {
-			fadeH := min(r.H*0.26, 18)
-			if fadeH > 2 {
-				pt.FillPathGradient(
-					(&ui.Path{}).MoveTo(r.X, r.Y).LineTo(r.X+r.W, r.Y).LineTo(r.X+r.W, r.Y+fadeH).LineTo(r.X, r.Y+fadeH).Close(),
-					ui.LinearGradient{From: pal.raised, To: pal.raised.Alpha(0), Angle: 180},
-				)
-			}
-		})
 		tail.Children(func() {
-			ui.Text(c, preview).FontSize(11.5).LineHeight(1.38).TextColor(pal.mute).MaxLines(maxLines)
+			ui.Text(c, preview).MaxWidthPercent(100).FontSize(11.5).LineHeight(1.42).TextColor(pal.mute).MaxLines(maxLines)
 		})
 
 		// Ultra-minimal 1-line footer: left "asks" when asking; right tokens + pct + 24px hairline bar.
@@ -286,20 +277,21 @@ func (a *app) overviewCard(c *ui.Context, t Tab, cardH float32) {
 	}
 }
 
-// overviewTail builds a compact multi-line excerpt of the latest activity in a conversation.
+// overviewTail builds a multi-line excerpt of the latest activity in a conversation.
 func overviewTail(rows []Row) string {
-	start := max(0, len(rows)-6)
+	start := max(0, len(rows)-8)
 	var out []string
 	for _, r := range rows[start:] {
 		switch r.Kind {
 		case "you":
 			if s := strings.TrimSpace(r.Text); s != "" {
-				out = append(out, "› "+firstLinePreview(s))
+				line, _, _ := strings.Cut(s, "\n")
+				out = append(out, "› "+excerptText(line, 160))
 			}
 		case "md":
 			if r.Block != nil {
 				if s := strings.TrimSpace(blockToMarkdown(*r.Block)); s != "" {
-					out = append(out, firstLinePreview(s))
+					out = append(out, excerptText(s, 420))
 				}
 			}
 		case "run":
@@ -311,23 +303,23 @@ func overviewTail(rows []Row) string {
 				out = append(out, verb+" · "+r.What)
 			} else if len(r.Actions) == 1 {
 				a := r.Actions[0]
-				out = append(out, strings.TrimSpace(a.Verb+" "+a.Target))
+				out = append(out, excerptText(strings.TrimSpace(a.Verb+" "+a.Target), 140))
 			}
 		case "note":
 			if s := strings.TrimSpace(r.Text); s != "" {
-				out = append(out, firstLinePreview(s))
+				out = append(out, excerptText(s, 200))
 			}
 		}
 	}
 	return strings.Join(out, "\n")
 }
 
-func firstLinePreview(s string) string {
-	line, _, _ := strings.Cut(s, "\n")
-	if r := []rune(line); len(r) > 90 {
-		return string(r[:90]) + "…"
+func excerptText(s string, maxRunes int) string {
+	s = strings.TrimSpace(s)
+	if r := []rune(s); len(r) > maxRunes {
+		return string(r[:maxRunes]) + "…"
 	}
-	return line
+	return s
 }
 
 // overviewButton draws the quiet 4-square grid icon in the title bar.
