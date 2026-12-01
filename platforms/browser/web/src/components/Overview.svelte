@@ -119,7 +119,6 @@
   @media (hover: hover) {
     .ov-card:hover {
       background: var(--hover);
-      border-color: var(--rule-focus);
     }
   }
 

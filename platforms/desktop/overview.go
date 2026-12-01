@@ -166,12 +166,12 @@ func (a *app) overviewScreen(c *ui.Context) {
 func (a *app) overviewCard(c *ui.Context, t Tab, cardH float32) {
 	o, pal := a.o, p(c)
 	active := t.ID == a.tab
-	border := pal.rule.Alpha(0.75)
+	bg := pal.raised
 	if active {
-		border = pal.fg.Alpha(0.55)
+		bg = pal.recessed
 	}
 	card := ui.Column(c.Key("ov:"+t.ID)).Height(cardH).Padding(10, 12).Gap(6).Radius(8).
-		Background(pal.raised).Border(1, border).Clip()
+		Background(bg).Border(1, pal.rule.Alpha(0.75)).Clip()
 	if t.Asleep {
 		card.Opacity(0.72)
 	}

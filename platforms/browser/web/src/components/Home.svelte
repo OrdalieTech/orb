@@ -378,7 +378,6 @@
   }
   .magi-unit.on {
     background: var(--recessed);
-    border-color: var(--fg);
     color: var(--fg);
   }
   .magi-top {
@@ -530,12 +529,12 @@
     opacity: 0.85;
   }
   .folder-pill.on {
-    background: var(--recessed);
-    border-color: var(--rule-focus);
-    color: var(--fg);
+    background: var(--fg);
+    border-color: transparent;
+    color: var(--bg);
     font-weight: 600;
   }
-  .folder-pill.on small { color: var(--mute); }
+  .folder-pill.on small { color: var(--bg); opacity: 0.72; }
   .folder-pill.browse {
     background: transparent;
     color: var(--mute);
@@ -543,7 +542,6 @@
   @media (hover: hover) {
     .folder-pill:hover:not(.on) {
       background: var(--hover);
-      border-color: var(--rule);
       color: var(--fg);
     }
   }

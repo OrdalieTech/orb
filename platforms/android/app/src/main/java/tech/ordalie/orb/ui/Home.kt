@@ -134,14 +134,15 @@ fun ColumnScope.Home(c: Ctx) {
 @Composable
 private fun FolderChip(label: String, selected: Boolean, trailingChevron: Boolean = false, onClick: () -> Unit) =
     Row(
-        Modifier.clip(Pane).background(if (selected) p.raised else Color.Transparent)
-            .border(1.dp, if (selected) p.mute else p.rule, Pane).press(onClick = onClick)
+        Modifier.clip(Pane).background(if (selected) p.fg else p.raised)
+            .border(1.dp, if (selected) Color.Transparent else p.rule, Pane).press(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        T(label, size = 12.sp, weight = if (selected) Strong else Medium, color = if (selected) p.fg else p.mute, lines = 1)
-        if (trailingChevron) ChevronIcon(IconDir.Right, if (selected) p.fg else p.mute, size = 11.dp)
+        val ink = if (selected) p.bg else p.mute
+        T(label, size = 12.sp, weight = if (selected) Strong else Medium, color = ink, lines = 1)
+        if (trailingChevron) ChevronIcon(IconDir.Right, ink, size = 11.dp)
     }
 
 /**
@@ -197,11 +198,10 @@ private fun Magi(c: Ctx, device: String, pick: (String) -> Unit) {
                         val yes = up && (!m.self || current)
                         val on = device == m.id
                         val working = m.running.count { it.busy }
-                        val borderColor = if (on) p.mute else p.rule
                         Row(
                             Modifier.weight(1f).clip(Pane)
-                                .background(if (on) p.raised else p.fg.copy(alpha = 0.025f))
-                                .border(1.dp, borderColor, Pane)
+                                .background(if (on) p.recessed else p.raised)
+                                .border(1.dp, p.rule, Pane)
                                 .press(onLong = {
                                     val opts = buildList {
                                         if (!m.self && m.launch) add("browse folders")

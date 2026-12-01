@@ -630,12 +630,12 @@ func (a *app) homeScopeBar(c *ui.Context) {
 					case len(m.Running) > 0:
 						statusText = fmt.Sprintf("%d live", len(m.Running))
 					}
-					border := pal.rule.Alpha(0.55)
+					bg := pal.raised
 					if on {
-						border = pal.fg.Alpha(0.55)
+						bg = pal.recessed
 					}
 					card := ui.Row(c.Key("peer:"+m.ID)).FillWidth().Height(42).Padding(0, 10).Gap(7).Radius(6).
-						Background(pal.raised).Border(1, border).AlignItems(ui.Center)
+						Background(bg).Border(1, pal.rule.Alpha(0.7)).AlignItems(ui.Center)
 					hover(card, pal.hover)
 					card.ContextMenu(func(menu *ui.Menu) {
 						if on {

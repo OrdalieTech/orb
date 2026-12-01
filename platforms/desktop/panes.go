@@ -125,12 +125,11 @@ func (a *app) openFile(machine, filePath, splitSide string) {
 	}
 	id := fileTabID(machine, filePath)
 	if a.files[id] == nil {
-		ext := strings.ToLower(path.Ext(filePath))
 		a.files[id] = &filePaneState{
 			machine:   machine,
 			path:      filePath,
 			name:      path.Base(filePath),
-			previewMD: ext == ".md" || ext == ".markdown",
+			previewMD: false, // open directly editable, no Edit-button gate
 			zoom:      1,
 		}
 		a.loadFilePane(id)
@@ -375,12 +374,12 @@ func (a *app) filePane(c *ui.Context, id string, x *tile) {
 				ui.Text(c, "•").FontSize(small).FontWeight(strong).TextColor(rupture)
 			}
 			if isMD && !st.binary {
-				modeLabel := "Edit"
-				if !st.previewMD {
-					modeLabel = "Preview"
+				modeLabel := "Preview"
+				if st.previewMD {
+					modeLabel = "Source"
 				}
 				btn := hover(ui.Row(c.Key("md-toggle")).Padding(2, 8).Radius(6).Border(1, pal.rule), pal.hover).Children(func() {
-					ui.Text(c, modeLabel).FontSize(12).TextColor(pal.fg)
+					ui.Text(c, modeLabel).FontSize(12).TextColor(pal.mute)
 				}).Tooltip(modeLabel + "  " + keys("E"))
 				if press(btn) {
 					st.previewMD = !st.previewMD

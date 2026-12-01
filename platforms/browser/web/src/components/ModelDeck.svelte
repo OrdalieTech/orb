@@ -498,9 +498,8 @@
   .place-chip:hover:not(.on) { color: var(--fg); }
   .place-chip.on {
     background: var(--raised);
-    border-color: var(--rule);
+    border-color: transparent;
     color: var(--fg);
-    box-shadow: 0 1px 1px rgba(0, 0, 0, 0.06);
   }
 
   /* Recessed LCD search input */
@@ -508,16 +507,13 @@
     width: 100%;
     padding: 7px 10px;
     margin-bottom: 8px;
-    border: 1px solid var(--rule-soft);
+    border: 1px solid var(--rule);
     border-radius: 5px;
     background: var(--recessed);
     font-size: var(--small);
-    transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
   }
   .deck-filter:focus-visible {
     outline: 0;
-    border-color: var(--rule-focus);
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--fg) 8%, transparent);
   }
 
   .prov-pills {
@@ -546,10 +542,10 @@
     color: var(--meta);
   }
   .prov-pill small.alarm { color: var(--rupture); font-weight: 700; }
-  .prov-pill:hover:not(.on) { border-color: var(--rule-focus); color: var(--fg); }
+  .prov-pill:hover:not(.on) { background: var(--hover); color: var(--fg); }
   .prov-pill.on {
     background: var(--fg);
-    border-color: var(--fg);
+    border-color: transparent;
     color: var(--bg);
   }
   .prov-pill.on small { color: var(--bg); opacity: 0.8; }

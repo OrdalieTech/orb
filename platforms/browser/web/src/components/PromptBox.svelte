@@ -617,13 +617,6 @@
     border: 1px solid var(--rule);
     border-radius: 14px;
     background: var(--raised);
-    transition: border-color var(--t-fast) var(--ease);
-  }
-  .prompt-deck:focus-within {
-    border-color: var(--rule-focus);
-  }
-  .prompt-deck.dragging {
-    border-color: var(--rupture);
   }
   .attach-strip {
     display: flex;

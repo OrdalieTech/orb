@@ -186,7 +186,7 @@ func TestTopBarGroupedSubTabsAndCleanFilePane(t *testing.T) {
 		name:         "todo.md",
 		content:      "# Todo\n- ship it\n",
 		savedContent: "# Todo\n- ship it\n",
-		previewMD:    true,
+		previewMD:    false,
 	}
 
 	a.show("t1")
@@ -199,9 +199,9 @@ func TestTopBarGroupedSubTabsAndCleanFilePane(t *testing.T) {
 	if !tt.HasText("Folio API") || !tt.HasText("todo.md") || !tt.HasText("Other") {
 		t.Fatalf("expected Top Bar grouped sub-tabs, got texts=%q", tt.Texts())
 	}
-	// Clean FilePane header: tidy path + Edit toggle for .md, NO Reload button, NO Save when clean.
-	if !tt.HasText("notes/todo.md") || !tt.HasText("Edit") {
-		t.Fatalf("expected tidy path and Edit toggle, got texts=%q", tt.Texts())
+	// Clean FilePane header: opens directly editable with tidy path + optional Preview toggle for .md, NO Reload or MITOSIS badge.
+	if !tt.HasText("notes/todo.md") || !tt.HasText("Preview") {
+		t.Fatalf("expected tidy path and Preview toggle, got texts=%q", tt.Texts())
 	}
 	if tt.HasText("Reload") || tt.HasText("MITOSIS") {
 		t.Fatalf("unexpected Reload or MITOSIS badge in FilePane header: %q", tt.Texts())

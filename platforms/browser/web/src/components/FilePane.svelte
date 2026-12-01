@@ -20,7 +20,7 @@
   let binary = $state(false);
   let mime = $state("text/plain");
   let size = $state(0);
-  let mdMode = $state("preview"); // "preview" | "edit"
+  let mdMode = $state("edit"); // direct editing by default; optional preview toggle
   let imgZoom = $state(1);
 
   let dirty = $derived(!binary && content !== savedContent);
@@ -56,9 +56,7 @@
       mime = res.mime || "text/plain";
       size = res.size || 0;
       imgZoom = 1;
-      if (/\.(md|markdown|mdx)$/i.test(path) || mime === "text/markdown") {
-        mdMode = "preview";
-      }
+      mdMode = "edit";
     } catch (err) {
       error = err?.message || "Failed to load file";
     } finally {
@@ -186,7 +184,7 @@
           class="btn-subtle"
           onclick={() => (mdMode = mdMode === "preview" ? "edit" : "preview")}
         >
-          {mdMode === "preview" ? "Edit" : "Preview"}
+          {mdMode === "preview" ? "Source" : "Preview"}
         </button>
       {/if}
       {#if isImage}

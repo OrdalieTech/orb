@@ -206,12 +206,12 @@ func (a *app) workspaceTabs(c *ui.Context) {
 				continue
 			}
 
-			// Multi-pane split workspace: ONE unified Arc-style grouped pill with 1px vertical hairlines.
-			pill := ui.Row(c.Key(ws.id)).Height(28).Radius(7).Shrink(1).MinWidth(0).AlignItems(ui.Center).Clip()
+			// Multi-pane split workspace: ONE unified Arc-style grouped pill with uniform hairline border.
+			pill := ui.Row(c.Key(ws.id)).Height(28).Radius(7).Shrink(1).MinWidth(0).AlignItems(ui.Center).Border(1, pal.rule).Clip()
 			if wsActive {
-				pill.Background(pal.raised).Border(1, pal.fg.Alpha(0.35))
+				pill.Background(pal.raised)
 			} else {
-				pill.Background(pal.recessed).Border(1, pal.rule)
+				pill.Background(pal.recessed)
 			}
 			pill.Children(func() {
 				for pi, pane := range panes {

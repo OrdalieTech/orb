@@ -264,11 +264,10 @@
     border-radius: 7px;
     background: var(--recessed);
     overflow: hidden;
-    transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+    transition: background-color var(--t-fast) var(--ease);
   }
   .tab-group.on {
     background: var(--raised);
-    border-color: var(--rule-strong, var(--rule));
   }
   .sub-tab {
     display: flex;
