@@ -37,22 +37,34 @@ type renaming struct {
 	took      bool // its field took the keys: losing them saves it
 }
 
+// pendingAttachment is a dropped or pasted file/image waiting to be sent with the next message.
+type pendingAttachment struct {
+	id        string
+	name      string
+	path      string     // resolved path on the target machine once attach completes
+	thumb     *ui.Bitmap // optional thumbnail for image files
+	uploading bool
+}
+
 // app is everything the window shows that the view does not say: where it is, each conversation's
 // draft, the sheets open.
 type app struct {
 	o            *Orb
 	stack        []screen
-	tab          string               // the conversation shown, "" for Home
-	allOpen      bool                 // Home shows every open conversation, not the first few
-	target       [2]string            // the machine and folder Home's next message starts in; none, this computer
-	deviceFilter string               // Home peer filter (synced with target when picked from MAGI)
-	folderFilter string               // Home folder filter (synced with target when picked from folder pills)
-	instant      bool                 // a key acted: the frame shows what it did at once, nothing a key does animates
-	closed       []string             // the threads of the tabs closed, newest last, which ⌘⇧T reopens
-	scale        float32              // the window's zoom (⌘= ⌘- ⌘0), 0 for 1
-	entering     ui.ElementTransition // how the tile being built shows what it switched to
-	drafts       map[string]string    // each conversation's draft, "" for Home's
-	focus        int                  // asked to focus the prompt box, each time it grows
+	tab          string                         // the conversation shown, "" for Home
+	allOpen      bool                           // Home shows every open conversation, not the first few
+	target       [2]string                      // the machine and folder Home's next message starts in; none, this computer
+	deviceFilter string                         // Home peer filter (synced with target when picked from MAGI)
+	folderFilter string                         // Home folder filter (synced with target when picked from folder pills)
+	instant      bool                           // a key acted: the frame shows what it did at once, nothing a key does animates
+	closed       []string                       // the threads of the tabs closed, newest last, which ⌘⇧T reopens
+	scale        float32                        // the window's zoom (⌘= ⌘- ⌘0), 0 for 1
+	entering     ui.ElementTransition           // how the tile being built shows what it switched to
+	drafts       map[string]string              // each conversation's draft, "" for Home's
+	attachments  map[string][]pendingAttachment // per-tab pending attachments, "" for Home
+	attachSeq    int                            // monotonic id for pendingAttachment
+	focus        int                            // asked to focus the prompt box, each time it grows
+	typed        string                         // printable text typed while unfocused, forwarded into the active prompt box
 	picker       *picker
 	rename       *renaming
 	root         *tile     // the window's tiles
@@ -313,11 +325,23 @@ func (a *app) view(c *ui.Context) {
 	}
 	pinchTarget := a.settlePinch(c)
 	root := ui.Column(c).Fill().Background(pal.recessed).LineHeight(1.45).HandleInput(func(ev ui.InputEvent) bool {
-		if ev.Kind != ui.InputZoom {
-			return false
+		if ev.Kind == ui.InputZoom {
+			a.onPinch(ev)
+			return true
 		}
-		a.onPinch(ev)
-		return true
+		// Type-to-focus: starting to type printable text while no input, modal, overview, or
+		// terminal is active focuses the active prompt box and carries the typed characters in.
+		// Shift+Arrow and other navigation/modifier keys come as InputKey, so they stay untouched.
+		if ev.Kind == ui.InputText && ev.Text != "" && ev.Text != " " &&
+			!a.overview && a.picker == nil && !a.palette && a.exploring == "" && a.model == "" &&
+			a.rename == nil && a.viewing[0] == "" && len(a.stack) == 0 &&
+			(a.active == nil || (!a.active.shell && !c.FocusWithin(a.active.boxAt))) &&
+			(a.tab == "" || o.tab(a.tab) == nil || o.tab(a.tab).Ask == nil) {
+			a.typed += ev.Text
+			a.focus++
+			return true
+		}
+		return false
 	})
 	visualScale := root.Spring("pinchScale", pinchTarget, ui.SpringOptions{Duration: 220 * time.Millisecond})
 	root.Children(func() {

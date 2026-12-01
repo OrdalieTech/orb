@@ -2,13 +2,18 @@ package main
 
 import (
 	"cmp"
+	"fmt"
+	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -25,7 +30,7 @@ func (a *app) promptBox(c *ui.Context, t *Tab, placeholder string) {
 	}
 	draft := a.drafts[id]
 	take := func() string {
-		text := strings.TrimSpace(draft)
+		text := a.composeMessage(id, draft)
 		draft = ""
 		a.drafts[id] = ""
 		return text
@@ -124,6 +129,31 @@ func (a *app) promptBox(c *ui.Context, t *Tab, placeholder string) {
 					}
 				})
 			}
+			if atts := a.attachments[id]; len(atts) > 0 {
+				ui.Row(c).FillWidth().Wrap().Padding(10, inset, 0).Gap(6).AlignItems(ui.Center).Children(func() {
+					for _, att := range atts {
+						att := att
+						chip := ui.Row(c.Key("att:"+att.id)).Padding(3, 6, 3, 4).Gap(6).Radius(7).
+							Background(pal.recessed).Border(1, pal.rule).AlignItems(ui.Center)
+						chip.Children(func() {
+							if att.thumb != nil {
+								ui.Image(c, att.thumb).Size(24, 24).Radius(4)
+							}
+							ui.Text(c, att.name).MaxWidth(150).FontSize(11.5).FontWeight(medium).TextColor(pal.fg).SingleLine()
+							if att.uploading {
+								ui.Text(c, "…").FontSize(11).TextColor(pal.meta).SingleLine()
+							}
+							rm := hover(ui.Row(c.Key("rm")).Size(16, 16).Radius(4).Justify(ui.Center).AlignItems(ui.Center), pal.hover)
+							rm.Children(func() {
+								ui.Text(c, "×").FontSize(12).FontWeight(medium).TextColor(pal.meta).SingleLine()
+							})
+							if press(rm.Tooltip("Remove attachment")) {
+								a.removeAttachment(id, att.id)
+							}
+						})
+					}
+				})
+			}
 			hint := placeholder
 			if hint == "" || hint == "What next?" {
 				hint = "Message…"
@@ -163,7 +193,7 @@ func (a *app) promptBox(c *ui.Context, t *Tab, placeholder string) {
 					}
 					return true
 				case k.Key == ui.KeyEnter && k.Mods == 0:
-					text := strings.TrimSpace(k.Text())
+					text := a.composeMessage(id, k.Text())
 					k.SetText("")
 					a.drafts[id] = ""
 					if busy && text != "" {
@@ -181,24 +211,39 @@ func (a *app) promptBox(c *ui.Context, t *Tab, placeholder string) {
 				}
 				return false
 			})
-			// Files dropped on the box are cited, as the TUI cites them with @: a copy of them when
-			// the conversation runs on another machine.
+			// Files dropped on the box (fallback for pane-wide drop) and clipboard images pasted
+			// into it become visual attachment chips, cited with @ on send.
 			machine := a.target[0]
 			if t != nil {
 				machine = t.Peer
 			}
+			in.OnPaste(func(string) bool {
+				data := c.Services().ReadClipboardData(transfer.PNG, transfer.Format("image/jpeg"))
+				if raw, err := data.Read(transfer.PNG); err == nil && len(raw) > 0 {
+					name := fmt.Sprintf("orb-paste-%d.png", time.Now().UnixNano())
+					a.attachImageData(id, machine, name, raw)
+					return true
+				}
+				if raw, err := data.Read(transfer.Format("image/jpeg")); err == nil && len(raw) > 0 {
+					name := fmt.Sprintf("orb-paste-%d.jpg", time.Now().UnixNano())
+					a.attachImageData(id, machine, name, raw)
+					return true
+				}
+				return false
+			})
 			for _, f := range in.DroppedFiles() {
-				then(a.o, func(r struct{ Path string }, err error) {
-					if err != nil {
-						a.say(err.Error())
-						return
-					}
-					a.drafts[id] = strings.TrimRight(a.drafts[id], " ") + " @" + quotePath(r.Path) + " "
-				}, "attach", "machine", machine, "path", f)
+				a.attachFile(id, machine, f)
 			}
 			if a.focus != a.focused && a.building == a.active {
 				a.focused = a.focus
 				in.Focus()
+			}
+			if a.typed != "" && a.building == a.active {
+				n := len(draft)
+				in.ReplaceText(n, n, a.typed)
+				draft += a.typed
+				a.drafts[id] = draft
+				a.typed = ""
 			}
 			// Below the text, on one line: where it runs and its model, as quiet controls that open out of
 			// themselves, and at right the one action, round, filled when there is something to send.
@@ -272,7 +317,7 @@ func (a *app) promptBox(c *ui.Context, t *Tab, placeholder string) {
 					a.chooseModel(t, false)
 				}
 				ui.Spacer(c)
-				empty := strings.TrimSpace(draft) == ""
+				empty := strings.TrimSpace(draft) == "" && len(a.readyAttachments(id)) == 0
 				switch {
 				case busy && empty:
 					if press(round(c, "■", rupture, pal.bg).Tooltip("Stop  " + keys("."))) {
@@ -358,4 +403,217 @@ func caretDown(c *ui.Context) {
 			{cx + 3.2, cy - 1.4},
 		}, 1.4, ink)
 	})
+}
+
+// isImageFile reports whether name has a common image extension that can be thumbnailed.
+func isImageFile(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".png", ".jpg", ".jpeg", ".webp", ".gif":
+		return true
+	}
+	return false
+}
+
+// attachFile adds a dropped local file as a pending attachment chip and starts attaching it to machine.
+func (a *app) attachFile(tabID, machine, localPath string) {
+	a.attachSeq++
+	aid := fmt.Sprintf("att-%d", a.attachSeq)
+	if a.attachments == nil {
+		a.attachments = map[string][]pendingAttachment{}
+	}
+	name := filepath.Base(localPath)
+	a.attachments[tabID] = append(a.attachments[tabID], pendingAttachment{
+		id:        aid,
+		name:      name,
+		uploading: true,
+	})
+	if isImageFile(localPath) {
+		go func() {
+			raw, err := os.ReadFile(localPath)
+			if err != nil {
+				return
+			}
+			bmp, err := ui.DecodeBitmapScaled(raw, 56)
+			if err != nil || bmp == nil {
+				return
+			}
+			if a.o != nil && a.o.win != nil {
+				a.o.win.Update(func() { a.setAttachmentThumb(tabID, aid, bmp) })
+			}
+		}()
+	}
+	then(a.o, func(r struct{ Path string }, err error) {
+		if err != nil {
+			a.removeAttachment(tabID, aid)
+			a.say(err.Error())
+			return
+		}
+		a.finishAttachment(tabID, aid, r.Path)
+	}, "attach", "machine", machine, "path", localPath)
+}
+
+// attachImageData adds pasted clipboard image bytes as a pending attachment chip.
+// For local self it writes a temp file; for remote peers it streams inline data + name.
+func (a *app) attachImageData(tabID, machine, name string, data []byte) {
+	a.attachSeq++
+	aid := fmt.Sprintf("att-%d", a.attachSeq)
+	if a.attachments == nil {
+		a.attachments = map[string][]pendingAttachment{}
+	}
+	a.attachments[tabID] = append(a.attachments[tabID], pendingAttachment{
+		id:        aid,
+		name:      name,
+		uploading: true,
+	})
+	go func(raw []byte) {
+		bmp, err := ui.DecodeBitmapScaled(raw, 56)
+		if err != nil || bmp == nil {
+			return
+		}
+		if a.o != nil && a.o.win != nil {
+			a.o.win.Update(func() { a.setAttachmentThumb(tabID, aid, bmp) })
+		}
+	}(data)
+	isLocal := machine == "" || (a.o != nil && machine == a.o.state.Self)
+	if isLocal {
+		tmpPath := filepath.Join(os.TempDir(), name)
+		if err := os.WriteFile(tmpPath, data, 0o600); err != nil {
+			a.removeAttachment(tabID, aid)
+			a.say(err.Error())
+			return
+		}
+		then(a.o, func(r struct{ Path string }, err error) {
+			if err != nil {
+				a.removeAttachment(tabID, aid)
+				a.say(err.Error())
+				return
+			}
+			a.finishAttachment(tabID, aid, r.Path)
+		}, "attach", "machine", machine, "path", tmpPath)
+		return
+	}
+	then(a.o, func(r struct{ Path string }, err error) {
+		if err != nil {
+			a.removeAttachment(tabID, aid)
+			a.say(err.Error())
+			return
+		}
+		a.finishAttachment(tabID, aid, r.Path)
+	}, "attach", "machine", machine, "name", name, "data", data)
+}
+
+func (a *app) setAttachmentThumb(tabID, aid string, bmp *ui.Bitmap) {
+	atts := a.attachments[tabID]
+	for i := range atts {
+		if atts[i].id == aid {
+			atts[i].thumb = bmp
+			return
+		}
+	}
+}
+
+func (a *app) finishAttachment(tabID, aid, resolvedPath string) {
+	atts := a.attachments[tabID]
+	for i := range atts {
+		if atts[i].id == aid {
+			atts[i].path = resolvedPath
+			atts[i].uploading = false
+			return
+		}
+	}
+}
+
+func (a *app) removeAttachment(tabID, aid string) {
+	atts := a.attachments[tabID]
+	for i := range atts {
+		if atts[i].id == aid {
+			atts = slices.Delete(atts, i, i+1)
+			if len(atts) == 0 {
+				delete(a.attachments, tabID)
+			} else {
+				a.attachments[tabID] = atts
+			}
+			return
+		}
+	}
+}
+
+func (a *app) readyAttachments(tabID string) []pendingAttachment {
+	var out []pendingAttachment
+	for _, att := range a.attachments[tabID] {
+		if !att.uploading && att.path != "" {
+			out = append(out, att)
+		}
+	}
+	return out
+}
+
+// composeMessage prepends all ready attachment @citations to text and clears those ready chips.
+func (a *app) composeMessage(tabID, text string) string {
+	text = strings.TrimSpace(text)
+	atts := a.attachments[tabID]
+	var cites []string
+	var kept []pendingAttachment
+	for _, att := range atts {
+		if !att.uploading && att.path != "" {
+			cites = append(cites, "@"+quotePath(att.path))
+		} else {
+			kept = append(kept, att)
+		}
+	}
+	if len(kept) == 0 {
+		delete(a.attachments, tabID)
+	} else {
+		a.attachments[tabID] = kept
+	}
+	prefix := strings.Join(cites, " ")
+	switch {
+	case prefix != "" && text != "":
+		return prefix + " " + text
+	case prefix != "":
+		return prefix
+	default:
+		return text
+	}
+}
+
+// handleDroppedFiles attaches any files dropped onto pane to tabID/machine.
+func (a *app) handleDroppedFiles(pane ui.Element, tabID, machine string) {
+	for _, f := range pane.DroppedFiles() {
+		a.attachFile(tabID, machine, f)
+	}
+}
+
+// dropOverlay paints a tactile Teenage Engineering drop-zone overlay when files are dragged over pane.
+func (a *app) dropOverlay(c *ui.Context, pane ui.Element) {
+	if !pane.FileDragOver() {
+		return
+	}
+	pal := p(c)
+	pane.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+		pt.Fill(r, pal.bg.Alpha(0.72), 0)
+		insetRect := ui.Rect{X: r.X + 16, Y: r.Y + 16, W: max(0, r.W-32), H: max(0, r.H-32)}
+		drawDashedRect(pt, insetRect, 1.5, 8, 6, pal.fg.Alpha(0.65))
+	})
+	ui.Row(c).Attach(ui.AnchorCenter, ui.AnchorCenter).Padding(10, 18).Radius(8).
+		Background(pal.raised).Border(1, pal.fg).Children(func() {
+		ui.Text(c, "Drop files or images").FontSize(13).FontWeight(medium).TextColor(pal.fg).SingleLine()
+	})
+}
+
+func drawDashedRect(pt *ui.Painter, r ui.Rect, stroke, dash, gap float32, ink ui.Color) {
+	if r.W <= 0 || r.H <= 0 {
+		return
+	}
+	step := dash + gap
+	for x := r.X; x < r.X+r.W; x += step {
+		x2 := min(x+dash, r.X+r.W)
+		pt.Line(x, r.Y, x2, r.Y, stroke, ink)
+		pt.Line(x, r.Y+r.H, x2, r.Y+r.H, stroke, ink)
+	}
+	for y := r.Y; y < r.Y+r.H; y += step {
+		y2 := min(y+dash, r.Y+r.H)
+		pt.Line(r.X, y, r.X, y2, stroke, ink)
+		pt.Line(r.X+r.W, y, r.X+r.W, y2, stroke, ink)
+	}
 }

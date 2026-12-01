@@ -83,17 +83,21 @@ fun Field(value: String, hint: String, modifier: Modifier = Modifier, secret: Bo
         if (value.isEmpty()) T(hint, size = 15.sp, color = p.meta, lines = 1)
     }
 
-/** A card rising from the bottom over a dimmed screen, its corners following the screen's; a tap outside closes it. */
+/** A machined sheet rising from the bottom over a dimmed screen; a tap outside closes it. */
 @Composable
 fun AnimatedVisibilityScope.Sheet(dismiss: () -> Unit, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) =
     Box(Modifier.fillMaxSize().background(Color(0x66000000)).press(onClick = dismiss), contentAlignment = Alignment.BottomCenter) {
-        val shape = bezel(8.dp)
+        val shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp)
         Column(
             Modifier.animateEnterExit(enter = slideInVertically(spring(dampingRatio = 0.86f, stiffness = 420f)) { it }, exit = slideOutVertically(tween(220)) { it })
-                .fillMaxWidth().padding(8.dp).then(modifier).clip(shape).background(p.bg).border(1.dp, p.rule, shape)
+                .fillMaxWidth().then(modifier).clip(shape).background(p.bg).border(1.dp, p.rule, shape)
                 .navigationBarsPadding().imePadding().press {},
-            content = content,
-        )
+        ) {
+            Box(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(32.dp, 3.dp).clip(RoundedCornerShape(2.dp)).background(p.rule))
+            }
+            content()
+        }
     }
 
 @Composable

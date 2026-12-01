@@ -2,7 +2,6 @@
   import { untrack } from "svelte";
   import { orb } from "../lib/store.svelte.js";
   import { fuzzyFilterModels } from "../lib/modelSearch.js";
-  import { REASONING } from "../lib/utils.js";
 
   let query = $state("");
   let providerFilter = $state("");
@@ -83,15 +82,6 @@
     fuzzyFilterModels(scopedModels, query, id => providerInfo(id)?.name || ""),
   );
 
-  let usedModels = $derived.by(() => {
-    if (isSearching) return [];
-    const set = new Set([
-      def?.default,
-      ...(orb.state.tabs || []).filter(c => c.peer === peerId).map(c => c.model),
-    ]);
-    return [...set].filter(id => id && filteredModels.includes(id));
-  });
-
   let grouped = $derived.by(() => {
     if (isSearching) return [];
     const map = new Map();
@@ -114,11 +104,8 @@
   // Flat list of selectable model entries for keyboard ↑/↓/Enter
   let flatList = $derived(
     isSearching
-      ? filteredModels.map(id => ({ id, full: false }))
-      : [
-          ...usedModels.map(id => ({ id, full: true })),
-          ...grouped.flatMap(g => g.models.map(id => ({ id, full: false }))),
-        ],
+      ? filteredModels.map(id => ({ id }))
+      : grouped.flatMap(g => g.models.map(id => ({ id }))),
   );
 
   let focusedProvider = $derived(providerFilter || mineProvider);
@@ -181,9 +168,10 @@
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <div class="backdrop" role="dialog" aria-modal="true" aria-label="Model and reasoning" tabindex="-1" onclick={e => { if (e.target === e.currentTarget) close(); }} onkeydown={onKeyDown}>
     <div class="deck">
+      <div class="drag-handle" aria-hidden="true"></div>
       <div class="deck-head">
         <div class="head-left">
-          <span class="hud-label"><span class="idx">MDL</span><span>{activeTab ? "model" : `default · ${whereLabel}`}</span></span>
+          <i class="led round" style="--hue: var(--hue{targetMachine?.hue || 0})"></i>
           <strong>{source.model?.split("/").slice(1).join("/") || "none"}</strong>
         </div>
         <div class="head-right">
@@ -205,7 +193,7 @@
       </div>
 
       {#if !activeTab && places.length > 1}
-        <div class="places">
+        <div class="places" role="group" aria-label="Target machine">
           {#each places as d (d.id)}
             <button
               type="button"
@@ -213,7 +201,8 @@
               class:on={d.id === peerId}
               onclick={() => { orb.aimAt(d.id); orb.refreshPeerMeta(d.id); }}
             >
-              {d.self ? "this tab" : d.name}
+              <i class="led round" style="--hue: var(--hue{d.hue || 0})"></i>
+              <span>{d.self ? "this tab" : d.name}</span>
             </button>
           {/each}
         </div>
@@ -224,7 +213,7 @@
         class="deck-filter"
         bind:value={query}
         oninput={() => (deckAt = query.trim() ? 0 : -1)}
-        placeholder="Search models…"
+        placeholder="Search…"
         autocomplete="off"
         spellcheck="false"
       />
@@ -273,49 +262,22 @@
                     <small class="mdl-prov">{pLabel}</small>
                   </span>
                 </button>
-                {#if id === def?.default}
-                  <small class="mdl-badge">default</small>
-                {:else if activeTab && peerId}
+                {#if activeTab && peerId && id !== def?.default}
                   <button
                     type="button"
                     class="mdl-set-def"
                     onclick={e => { e.stopPropagation(); orb.setDefaultModel(peerId, id); orb.showToast("default model updated"); }}
                   >set default</button>
                 {/if}
-                {#if id === source.model}<i class="led round" style="--hue: var(--fg)"></i>{/if}
+                {#if id === source.model}<span class="mdl-check" aria-hidden="true">✓</span>{/if}
               </div>
             {/each}
           {/if}
         {:else}
-          {#if usedModels.length > 0}
-            <p class="sec-lbl">in use</p>
-            {#each usedModels as id, idx (id)}
-              <div
-                class="mdl-row"
-                class:on={id === source.model}
-                class:hi={idx === deckAt}
-              >
-                <button type="button" class="mdl-pick" onclick={() => chooseModel(id)}>
-                  <span>{id}</span>
-                </button>
-                {#if id === def?.default}
-                  <small class="mdl-badge">default</small>
-                {:else if activeTab && peerId}
-                  <button
-                    type="button"
-                    class="mdl-set-def"
-                    onclick={e => { e.stopPropagation(); orb.setDefaultModel(peerId, id); orb.showToast("default model updated"); }}
-                  >set default</button>
-                {/if}
-                {#if id === source.model}<i class="led round" style="--hue: var(--fg)"></i>{/if}
-              </div>
-            {/each}
-          {/if}
-
           {#each grouped as g (g.provider)}
             <p class="sec-lbl">{[g.info?.name || g.provider, g.info?.holds, `${g.models.length}`].filter(Boolean).join(" · ")}</p>
             {#each g.models as id (id)}
-              {@const flatIdx = flatList.findIndex((f, i) => i >= usedModels.length && f.id === id)}
+              {@const flatIdx = flatList.findIndex(f => f.id === id)}
               <div
                 class="mdl-row"
                 class:on={id === source.model}
@@ -324,16 +286,14 @@
                 <button type="button" class="mdl-pick" onclick={() => chooseModel(id)}>
                   <span>{id.split("/").slice(1).join("/")}</span>
                 </button>
-                {#if id === def?.default}
-                  <small class="mdl-badge">default</small>
-                {:else if activeTab && peerId}
+                {#if activeTab && peerId && id !== def?.default}
                   <button
                     type="button"
                     class="mdl-set-def"
                     onclick={e => { e.stopPropagation(); orb.setDefaultModel(peerId, id); orb.showToast("default model updated"); }}
                   >set default</button>
                 {/if}
-                {#if id === source.model}<i class="led round" style="--hue: var(--fg)"></i>{/if}
+                {#if id === source.model}<span class="mdl-check" aria-hidden="true">✓</span>{/if}
               </div>
             {/each}
           {/each}
@@ -360,21 +320,26 @@
           {#each providerAccounts as a (a.id)}
             {@const tight = tightestAcctWindow(a)}
             {@const resetStr = tight ? formatReset(tight.resets) : ""}
+            {@const pct = tight ? Math.max(0, Math.min(100, Math.round(tight.left))) : null}
             <button
               type="button"
-              class="mdl-row acct-row"
+              class="acct-row"
               class:on={a.active}
               onclick={() => orb.switchAccount(peerId, a.provider, a.id)}
             >
-              <i class="led round" style="--hue: {a.active ? 'var(--fg)' : 'var(--rule)'}"></i>
-              <span class="acct-main">
+              <div class="acct-top">
+                <i class="led round" style="--hue: {a.active ? 'var(--fg)' : 'var(--rule)'}"></i>
                 <span class="acct-name">{a.name}</span>
-                {#if a.plan}<small class="acct-plan">{a.plan}</small>{/if}
-              </span>
-              {#if tight}
-                <small class="acct-quota" class:alarm={tight.left < 15}>
-                  {Math.round(tight.left)}%{resetStr ? ` · ${resetStr}` : ""}
-                </small>
+                {#if pct !== null}
+                  <small class="acct-quota" class:alarm={pct < 15}>
+                    {pct}%{resetStr ? ` · ${resetStr}` : ""}
+                  </small>
+                {/if}
+              </div>
+              {#if pct !== null}
+                <div class="acct-bar" aria-hidden="true">
+                  <div class="acct-fill" class:alarm={pct < 15} style="width: {pct}%"></div>
+                </div>
               {/if}
             </button>
           {/each}
@@ -383,10 +348,7 @@
 
       {#if (source.levels || []).length > 0}
         <div class="levels-sec">
-          <div class="lvl-head">
-            <span class="sec-lbl">reasoning</span>
-            <small>{REASONING[source.thinking] || source.thinking || ""}</small>
-          </div>
+          <span class="sec-lbl">reasoning</span>
           <div class="lvl-seg">
             {#each source.levels as l (l)}
               <button
@@ -418,8 +380,8 @@
     animation: backdrop-in 100ms var(--ease);
   }
   .deck {
-    width: min(480px, 100%);
-    max-height: min(620px, 84dvh);
+    width: min(460px, 100%);
+    max-height: min(600px, 84dvh);
     display: flex;
     flex-direction: column;
     padding: 14px;
@@ -428,19 +390,56 @@
     background: var(--raised);
     animation: sheet-in 120ms var(--ease);
   }
+  .drag-handle {
+    display: none;
+    width: 32px;
+    height: 3px;
+    margin: -4px auto 10px;
+    border-radius: 99px;
+    background: var(--rule);
+    flex-shrink: 0;
+  }
+  @keyframes sheet-up {
+    from { transform: translateY(100%); }
+    to { transform: translateY(0); }
+  }
+  @media (max-width: 640px) {
+    .backdrop {
+      align-items: end;
+      padding: 0;
+    }
+    .deck {
+      width: 100%;
+      max-height: 82dvh;
+      border-radius: 14px 14px 0 0;
+      border-bottom: 0;
+      padding-bottom: max(14px, env(safe-area-inset-bottom));
+      animation: sheet-up 180ms var(--ease);
+    }
+    .drag-handle {
+      display: block;
+    }
+  }
   .deck-head {
     display: flex;
-    align-items: flex-end;
+    align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: 2px 4px 12px;
+    padding: 2px 2px 10px;
+  }
+  .head-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
   }
   .head-left strong {
-    display: block;
-    margin-top: 3px;
-    font-size: 18px;
+    font-size: 15px;
     font-weight: 600;
-    letter-spacing: -0.025em;
+    letter-spacing: -0.02em;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
   .head-right {
     display: inline-flex;
@@ -453,6 +452,64 @@
     color: var(--mute);
   }
   .prov-head-btn:hover { color: var(--fg); }
+
+  /* Machined segmented machine selector */
+  .places {
+    display: flex;
+    gap: 2px;
+    padding: 2px;
+    margin-bottom: 8px;
+    background: var(--recessed);
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+  }
+  .place-chip {
+    flex: 1;
+    min-width: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 5px 8px;
+    font-size: 11.5px;
+    font-weight: 600;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--mute);
+    cursor: pointer;
+    transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+  }
+  .place-chip span {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .place-chip:hover:not(.on) { color: var(--fg); }
+  .place-chip.on {
+    background: var(--raised);
+    border-color: var(--rule);
+    color: var(--fg);
+    box-shadow: 0 1px 1px rgba(0, 0, 0, 0.06);
+  }
+
+  /* Recessed LCD search input */
+  .deck-filter {
+    width: 100%;
+    padding: 7px 10px;
+    margin-bottom: 8px;
+    border: 1px solid var(--rule-soft);
+    border-radius: 5px;
+    background: var(--recessed);
+    font-size: var(--small);
+    transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+  }
+  .deck-filter:focus-visible {
+    outline: 0;
+    border-color: var(--rule-focus);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--fg) 8%, transparent);
+  }
+
   .prov-pills {
     display: flex;
     flex-wrap: wrap;
@@ -487,60 +544,6 @@
   }
   .prov-pill.on small { color: var(--bg); opacity: 0.8; }
   .prov-pill.on small.alarm { color: var(--rupture); opacity: 1; }
-  .acct-main {
-    display: flex;
-    align-items: baseline;
-    gap: 7px;
-  }
-  .acct-name { flex: 0 1 auto !important; }
-  .acct-plan {
-    flex-shrink: 0;
-    font-size: 10.5px;
-    color: var(--meta);
-  }
-  .acct-quota {
-    flex-shrink: 0;
-    font-size: 11px;
-    color: var(--meta);
-  }
-  .acct-quota.alarm {
-    color: var(--rupture);
-    font-weight: 700;
-  }
-  .places {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    margin-bottom: 10px;
-  }
-  .place-chip {
-    padding: 4px 10px;
-    font-size: 12px;
-    font-weight: 600;
-    border: 1px solid var(--rule);
-    border-radius: var(--radius-sm);
-    background: var(--raised);
-    color: var(--mute);
-    cursor: pointer;
-    transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
-  }
-  .place-chip:hover:not(.on) { border-color: var(--rule-focus); color: var(--fg); }
-  .place-chip.on {
-    color: var(--bg);
-    background: var(--fg);
-    border-color: var(--fg);
-  }
-  .deck-filter {
-    width: 100%;
-    padding: 8px 10px;
-    margin-bottom: 8px;
-    border: 1px solid var(--rule);
-    border-radius: var(--radius-sm);
-    background: var(--bg);
-    font-size: var(--small);
-    transition: border-color var(--t-fast) var(--ease);
-  }
-  .deck-filter:focus-visible { outline: 0; border-color: var(--rule-focus); }
 
   .deck-list {
     flex: 1;
@@ -549,9 +552,9 @@
     padding-right: 2px;
   }
   .sec-lbl {
-    margin: 12px 6px 4px;
-    font-size: 12px;
-    font-weight: 700;
+    margin: 10px 6px 4px;
+    font-size: 11px;
+    font-weight: 600;
     color: var(--meta);
   }
   .mdl-row {
@@ -562,16 +565,11 @@
     padding: 0 9px 0 0;
     border: 0;
     border-bottom: 1px solid var(--rule-soft);
-    border-radius: 0;
+    border-radius: 4px;
     background: none;
     text-align: left;
     font-size: 12.5px;
     transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
-  }
-  .mdl-row.acct-row {
-    gap: 10px;
-    padding: 7px 9px;
-    cursor: pointer;
   }
   .mdl-pick {
     flex: 1;
@@ -586,8 +584,7 @@
     text-align: left;
     cursor: pointer;
   }
-  .mdl-pick > span,
-  .mdl-row > span {
+  .mdl-pick > span {
     flex: 1;
     min-width: 0;
     overflow: hidden;
@@ -607,11 +604,11 @@
     font-size: 11px;
     color: var(--meta);
   }
-  .mdl-row small,
-  .mdl-badge {
-    font-size: 11px;
-    color: var(--meta);
+  .mdl-check {
     flex-shrink: 0;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--fg);
   }
   .mdl-set-def {
     flex-shrink: 0;
@@ -649,44 +646,101 @@
   .empty-note { padding: 12px 8px; }
   .add-prov { margin-top: 6px; }
 
+  /* Compact account row with thin monochrome hairline bar */
   .acct-sec {
-    margin-top: 10px;
+    margin-top: 8px;
     padding-top: 6px;
     border-top: 1px solid var(--rule-soft);
   }
-  .levels-sec {
-    margin-top: 12px;
-    padding-top: 10px;
-    border-top: 1px solid var(--rule);
+  .acct-sec .sec-lbl {
+    margin: 2px 4px 5px;
   }
-  .lvl-head {
+  .acct-row {
     display: flex;
-    justify-content: space-between;
-    align-items: baseline;
-    padding: 0 4px 8px;
+    flex-direction: column;
+    gap: 5px;
+    width: 100%;
+    padding: 6px 8px;
+    border: 0;
+    border-radius: 4px;
+    background: none;
+    text-align: left;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background-color var(--t-fast) var(--ease);
   }
-  .lvl-head .sec-lbl { margin: 0; }
-  .lvl-head small { font-size: 12px; color: var(--mute); }
+  .acct-row.on { background: var(--recessed); font-weight: 600; }
+  @media (hover: hover) { .acct-row:hover:not(.on) { background: var(--hover); } }
+  .acct-top {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+  }
+  .acct-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .acct-quota {
+    flex-shrink: 0;
+    font-size: 11px;
+    color: var(--meta);
+    font-variant-numeric: tabular-nums;
+  }
+  .acct-quota.alarm {
+    color: var(--rupture);
+    font-weight: 700;
+  }
+  .acct-bar {
+    width: 100%;
+    height: 2px;
+    background: var(--rule-soft);
+    border-radius: 1px;
+    overflow: hidden;
+  }
+  .acct-fill {
+    height: 100%;
+    background: var(--fg);
+  }
+  .acct-fill.alarm {
+    background: var(--rupture);
+  }
+
+  /* Machined TE Reasoning Step Track */
+  .levels-sec {
+    margin-top: 10px;
+    padding-top: 8px;
+    border-top: 1px solid var(--rule-soft);
+  }
+  .levels-sec .sec-lbl {
+    display: block;
+    margin: 0 2px 6px;
+  }
   .lvl-seg {
     display: flex;
+    gap: 2px;
+    padding: 2px;
+    background: var(--recessed);
     border: 1px solid var(--rule);
-    border-radius: var(--radius-sm);
-    overflow: hidden;
+    border-radius: 6px;
   }
   .lvl-seg button {
     flex: 1;
-    padding: 7px 0;
+    padding: 6px 0;
     border: 0;
-    border-right: 1px solid var(--rule);
-    background: var(--raised);
+    border-radius: 4px;
+    background: transparent;
     font-size: 11.5px;
-    font-weight: 700;
+    font-weight: 600;
     color: var(--mute);
     cursor: pointer;
     transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
   }
-  .lvl-seg button:last-child { border-right: 0; }
-  .lvl-seg button:hover:not(.on) { color: var(--fg); background: var(--hover); }
+  .lvl-seg button:hover:not(.on) { color: var(--fg); }
   .lvl-seg button.on {
     color: var(--bg);
     background: var(--fg);

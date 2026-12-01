@@ -5,10 +5,13 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.unit.*
 import kotlin.math.roundToInt
@@ -43,18 +46,35 @@ fun AnimatedVisibilityScope.ModelSheet(session: Tab, c: Ctx, dismiss: () -> Unit
     }
     val searching = query.isNotBlank()
     val ranked = remember(scopedModels, query) { if (searching) fuzzyFilterModels(scopedModels, query) else emptyList() }
-    val used = (listOfNotNull(def?.model) + c.v.state.tabs.filter { it.peer == s.peer }.map { it.model }).distinct().filter { it in scopedModels }
-    val groups = if (providerFilter.isEmpty()) mapOf("in use" to used) + scopedModels.groupBy { it.substringBefore('/') }
+    val groups = if (providerFilter.isEmpty()) scopedModels.groupBy { it.substringBefore('/') }
     else mapOf(providerFilter to scopedModels)
-    Row(Modifier.fillMaxWidth().padding(start = Margin, end = Margin, top = 18.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Column(Modifier.weight(1f)) {
-            T(if (!home) "model" else "default · " + if (s.peer == c.v.state.self) "this phone" else s.where, label = true, color = p.meta, lines = 1)
-            T(s.model.substringAfter('/').ifEmpty { "none" }, size = 19.sp, weight = Strong, lines = 1)
+    Row(
+        Modifier.fillMaxWidth().padding(start = Margin, end = Margin, top = 8.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Where(c.v.hue(s.peer), size = 7.dp)
+        T(s.model.substringAfter('/').ifEmpty { "none" }, Modifier.weight(1f), size = 16.sp, weight = Strong, lines = 1)
+        if (!home && def != null && s.model.isNotEmpty() && s.model != def.model) {
+            T("make default", Modifier.press { default(s.model, s.thinking) }.padding(horizontal = 4.dp, vertical = 4.dp), size = 12.sp, weight = Medium, color = p.mute, lines = 1)
         }
-        if (!home && def != null && s.model.isNotEmpty() && s.model != def.model) Btn("make default") { default(s.model, s.thinking) }
-        Btn("providers ›") { dismiss(); c.nav.go(Screen.Providers(s.peer)) }
+        T("providers ›", Modifier.press { dismiss(); c.nav.go(Screen.Providers(s.peer)) }.padding(start = 4.dp, top = 4.dp, bottom = 4.dp), size = 12.sp, weight = Medium, color = p.mute, lines = 1)
     }
-    Field(query, "Search models", Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) { query = it }
+    Box(
+        Modifier.fillMaxWidth().padding(horizontal = Margin, vertical = 6.dp)
+            .clip(Soft).background(p.recessed).border(1.dp, p.rule, Soft)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+    ) {
+        BasicTextField(
+            query,
+            { query = it },
+            Modifier.fillMaxWidth(),
+            textStyle = type(15.sp, p.fg),
+            cursorBrush = SolidColor(p.fg),
+            singleLine = true,
+        )
+        if (query.isEmpty()) T("Search…", size = 15.sp, color = p.meta, lines = 1)
+    }
     if (providers.isNotEmpty()) {
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = Margin, end = Margin, bottom = 6.dp),
@@ -103,14 +123,14 @@ fun AnimatedVisibilityScope.ModelSheet(session: Tab, c: Ctx, dismiss: () -> Unit
             }
         } else {
             groups.filterValues { it.isNotEmpty() }.forEach { (group, ids) ->
-                item(key = "h:$group") { T(if (group == "in use") group else "$group · ${ids.size}", Modifier.padding(start = Margin, top = 12.dp, bottom = 2.dp), label = true, color = p.meta) }
+                item(key = "h:$group") { T("$group · ${ids.size}", Modifier.padding(start = Margin, top = 12.dp, bottom = 2.dp), label = true, color = p.meta) }
                 items(ids, key = { "$group:$it" }) { id ->
                     val on = id == s.model
                     Row(Modifier.fillMaxWidth().press {
                         if (home) default(id) else c.v.send("model", "tab" to s.id, "name" to id)
                         dismiss()
                     }.padding(horizontal = Margin, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-                        T(if (group == "in use") id else id.substringAfter('/'), Modifier.weight(1f), size = 16.sp, weight = if (on) Strong else Regular, lines = 1)
+                        T(id.substringAfter('/'), Modifier.weight(1f), size = 16.sp, weight = if (on) Strong else Regular, lines = 1)
                         if (id == def?.model) T("default", Modifier.padding(start = 10.dp, end = 10.dp), label = true, color = p.meta)
                         else if (!home) T("set default", Modifier.press {
                             default(id)
@@ -187,22 +207,24 @@ private fun Accounts(session: Tab, c: Ctx, provider: String, list: List<Account>
     }
 }
 
-/** Reasoning as one segmented control: the levels this model takes, the chosen one said in words. */
+/** Reasoning as a Teenage Engineering machined step track: flush keycaps in a recessed housing. */
 @Composable
 private fun Reasoning(levels: List<String>, level: String, pick: (String) -> Unit) = Column(Modifier.padding(start = Margin, end = Margin, top = 12.dp, bottom = 16.dp)) {
-    Row {
-        T("reasoning", Modifier.weight(1f), label = true, color = p.meta)
-        T(REASONING[level] ?: level, size = 13.sp, color = p.mute)
-    }
-    Row(Modifier.padding(top = 8.dp).fillMaxWidth().clip(Soft).border(1.dp, p.fg, Soft)) {
+    T("reasoning", label = true, color = p.meta)
+    Row(
+        Modifier.padding(top = 6.dp).fillMaxWidth()
+            .clip(RoundedCornerShape(6.dp)).background(p.recessed)
+            .border(1.dp, p.rule, RoundedCornerShape(6.dp)).padding(2.dp),
+    ) {
         levels.forEach { l ->
             val on = l == level
             val fill by animateColorAsState(if (on) p.fg else Color.Transparent, tween(160), label = "level")
-            Box(Modifier.weight(1f).press { pick(l) }.background(fill).padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
-                T(l.replace("minimal", "min").replace("medium", "med"), size = 13.sp, weight = if (on) Strong else Medium, color = if (on) p.bg else p.fg, lines = 1)
+            Box(
+                Modifier.weight(1f).clip(RoundedCornerShape(4.dp)).background(fill).press { pick(l) }.padding(vertical = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                T(l.replace("minimal", "min").replace("medium", "med"), size = 12.sp, weight = if (on) Strong else Medium, color = if (on) p.bg else p.mute, lines = 1)
             }
         }
     }
 }
-
-private val REASONING = mapOf("off" to "no thinking", "minimal" to "barely", "low" to "light", "medium" to "balanced", "high" to "thorough", "xhigh" to "very thorough", "max" to "as long as it takes")

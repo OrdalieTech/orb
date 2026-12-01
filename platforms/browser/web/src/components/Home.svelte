@@ -181,7 +181,7 @@
     {/if}
 
     {#if scopeMachine && scopeFolders.length > 0}
-      <div class="folder-strip scroll" role="group" aria-label="Folder scope">
+      <div class="folder-strip" role="group" aria-label="Folder scope">
         <button
           type="button"
           class="folder-pill"
@@ -491,42 +491,51 @@
 
   .folder-strip {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 4px;
-    overflow-x: auto;
-    scrollbar-width: none;
-    padding: 2px 0 8px;
+    gap: 5px;
+    padding: 4px 0 8px;
   }
   .folder-pill {
     display: inline-flex;
     align-items: baseline;
     gap: 5px;
-    flex-shrink: 0;
+    max-width: 100%;
     padding: 3px 9px;
-    border: 0;
-    border-radius: var(--radius-sm);
-    background: transparent;
-    color: var(--meta);
-    font-size: 12px;
+    border: 1px solid var(--rule-soft);
+    border-radius: 5px;
+    background: var(--raised);
+    color: var(--mute);
+    font-size: 11.5px;
     font-weight: 500;
     cursor: pointer;
-    transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+    transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+  }
+  .folder-pill span {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
   .folder-pill small {
-    font-size: 10.5px;
+    font-size: 10px;
     color: var(--meta);
-    opacity: 0.8;
+    opacity: 0.85;
   }
   .folder-pill.on {
     background: var(--recessed);
+    border-color: var(--rule-focus);
     color: var(--fg);
     font-weight: 600;
   }
   .folder-pill.on small { color: var(--mute); }
-  .folder-pill.browse { color: var(--mute); }
+  .folder-pill.browse {
+    background: transparent;
+    color: var(--mute);
+  }
   @media (hover: hover) {
     .folder-pill:hover:not(.on) {
       background: var(--hover);
+      border-color: var(--rule);
       color: var(--fg);
     }
   }

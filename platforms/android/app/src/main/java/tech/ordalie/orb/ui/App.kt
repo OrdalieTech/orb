@@ -82,6 +82,10 @@ class Nav(private val rt: Runtime, private val scope: CoroutineScope) {
     var target by mutableStateOf<Pair<String, String>?>(null)
     /** Home's prompt box takes the keyboard when it next shows (the overview's new-session card). */
     var compose by mutableStateOf(false)
+    /** Whether the active prompt box currently holds keyboard focus. */
+    var promptFocused by mutableStateOf(false)
+    /** Printable text typed on a hardware keyboard while unfocused, forwarded into the active prompt box. */
+    var typed by mutableStateOf("")
     /** The page on screen was opened from the overview, which Back returns to. */
     var fromOverview by mutableStateOf(false)
     /** The conversation just closed, by name, and what opens it again, while its undo shows. */
@@ -172,12 +176,27 @@ fun App(rt: Runtime, cites: SnapshotStateList<String>, onCite: () -> Unit, share
             }
             // F11 too, since Android takes ⌃⌘F before the app sees it.
             if (e.keyCode == KeyEvent.KEYCODE_F11) { if (e.action == KeyEvent.ACTION_DOWN) full = !full; return@shortcuts true }
-            if (!cmd || e.action != KeyEvent.ACTION_DOWN) return@shortcuts false
             val tabs = rt.view.state.tabs
             // What a shortcut opens takes the place of any sheet up.
             fun calm() { picker = null; menu = false; deck = null; renaming = null; viewing = null }
             fun show(tab: String?) { calm(); overview = false; nav.show(tab) }
             fun step(by: Int) = (tabs.size + 1).let { n -> show(tabs.getOrNull(((nav.pager.currentPage + by) % n + n) % n - 1)?.id) }
+            val inDeck = top is Screen.Home && !overview && picker == null && !menu && deck == null && renaming == null && viewing == null && nav.open?.ask == null
+            if (e.action == KeyEvent.ACTION_DOWN && !cmd && !e.isAltPressed && inDeck && !nav.promptFocused) {
+                // Shift+Left / Shift+Right switch tabs when not focused in a text field.
+                if (e.isShiftPressed && (e.keyCode == KeyEvent.KEYCODE_DPAD_LEFT || e.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)) {
+                    step(if (e.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) 1 else -1)
+                    return@shortcuts true
+                }
+                // Type-to-focus: printable text on a hardware keyboard focuses the active prompt box.
+                val ch = e.unicodeChar
+                if (ch != 0 && !Character.isISOControl(ch) && ch != ' '.code) {
+                    nav.typed += ch.toChar()
+                    nav.compose = true
+                    return@shortcuts true
+                }
+            }
+            if (!cmd || e.action != KeyEvent.ACTION_DOWN) return@shortcuts false
             when (e.keyCode) {
                 KeyEvent.KEYCODE_T -> if (!shift) { show(null); nav.compose = true } else nav.reopen.removeLastOrNull()?.let { if (nav.closed?.second == it) nav.closed = null; calm(); overview = false; it() }
                 KeyEvent.KEYCODE_W -> { calm(); if (top !is Screen.Home) nav.back() else nav.open?.let(ctx::close) }

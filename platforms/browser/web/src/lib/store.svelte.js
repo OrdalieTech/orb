@@ -197,6 +197,7 @@ function createOrbStore() {
 
   // Drafts & Prompt history (non-reactive map for zero keystroke re-render churn, plus reactive mirror for active)
   const drafts = new Map();
+  const promptDropHandlers = new Map();
   let promptHistory = [];
   let reopenStack = [];
   let focusTick = $state(0);
@@ -764,23 +765,52 @@ function createOrbStore() {
     }
   }
 
-  // File & Image attachment (supports remote machines via host.attach AND this tab's /workspace).
-  async function attachFiles(peerId, files) {
-    const paths = [];
-    for (const file of files) {
-      if (file.size > 12 * 1024 * 1024) {
-        showError(`${file.name} is over 12 MiB`);
-        continue;
+  function registerPromptDrop(tabKey, handler) {
+    const key = tabKey || "";
+    promptDropHandlers.set(key, handler);
+    return () => {
+      if (promptDropHandlers.get(key) === handler) {
+        promptDropHandlers.delete(key);
       }
-      const buf = new Uint8Array(await file.arrayBuffer());
-      const r = await ask("attach", {
-        machine: peerId || state.self,
-        name: file.name || "attachment",
-        data: toBase64(buf),
-      });
-      if (r?.path) paths.push(quotePath(r.path));
-    }
-    return paths;
+    };
+  }
+
+  function dispatchDroppedFiles(files) {
+    const list = [...(files || [])];
+    if (!list.length) return false;
+    const key = activeTabId() || "";
+    const handler = promptDropHandlers.get(key) || promptDropHandlers.values().next().value;
+    if (!handler) return false;
+    handler(list);
+    return true;
+  }
+
+  // File & Image attachment (supports remote machines via host.attach, this tab's /workspace, and mock/bench mode).
+  async function attachFiles(peerId, files) {
+    const list = [...(files || [])];
+    return Promise.all(
+      list.map(async file => {
+        const name = file.name || "attachment";
+        if (file.size > 12 * 1024 * 1024) {
+          return { name, path: "", error: `${name} is over 12 MiB` };
+        }
+        if (isBench) {
+          return { name, path: quotePath(`attachments/${name}`), error: "" };
+        }
+        try {
+          const buf = new Uint8Array(await file.arrayBuffer());
+          const r = await ask("attach", {
+            machine: peerId || state.self,
+            name,
+            data: toBase64(buf),
+          });
+          if (r?.path) return { name, path: quotePath(r.path), error: "" };
+          return { name, path: "", error: `failed to attach ${name}` };
+        } catch (err) {
+          return { name, path: "", error: err?.message || `failed to attach ${name}` };
+        }
+      }),
+    );
   }
 
   // Defaults / Providers / Accounts caching
@@ -1459,6 +1489,8 @@ function createOrbStore() {
     setDraft,
     getHistory,
     submitMessage,
+    registerPromptDrop,
+    dispatchDroppedFiles,
     attachFiles,
     loadTabDefaults,
     ensureDefaults,

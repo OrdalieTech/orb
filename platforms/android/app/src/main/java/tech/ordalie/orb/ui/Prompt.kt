@@ -68,6 +68,14 @@ fun PromptBox(
         if (value.text.isEmpty()) value = TextFieldValue(text, TextRange(text.length))
         c.nav.unsent = null
     }
+    // Type-to-focus on hardware keyboard: carry characters typed while unfocused into this box.
+    LaunchedEffect(c.nav.typed, c.nav.open?.id) {
+        val text = c.nav.typed
+        if (text.isEmpty() || session?.id != c.nav.open?.id) return@LaunchedEffect
+        val next = value.text + text
+        value = TextFieldValue(next, TextRange(next.length))
+        c.nav.typed = ""
+    }
     var extra by remember { mutableFloatStateOf(0f) }
     val density = LocalDensity.current
     val busy = session?.busy == true
@@ -149,7 +157,7 @@ fun PromptBox(
                 .padding(horizontal = 14.dp, vertical = 6.dp),
         ) {
             BasicTextField(
-                value, { value = it }, Modifier.fillMaxWidth().focusRequester(focus), textStyle = type(16.sp, p.fg), cursorBrush = SolidColor(p.fg),
+                value, { value = it }, Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { c.nav.promptFocused = it.isFocused }, textStyle = type(16.sp, p.fg), cursorBrush = SolidColor(p.fg),
                 visualTransformation = tokens,
                 decorationBox = { inner -> if (value.text.isEmpty()) T(if (busy) "Steer…" else placeholder, size = 16.sp, color = p.meta); inner() },
             )

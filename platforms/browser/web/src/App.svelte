@@ -201,8 +201,10 @@
 
     // Type-to-focus: starting to type any printable character anywhere in the app
     // focuses the active tile's prompt box and lets the character land in it naturally.
+    // Shift+Arrow and other non-printable / modified keys pass through untouched.
     if (
       !orb.overview &&
+      !orb.mitosisMap &&
       !isEditable(e.target) &&
       !e.ctrlKey && !e.metaKey && !e.altKey &&
       e.key && e.key.length === 1 && e.key !== " "
@@ -395,8 +397,60 @@
     }
   }
 
+  let dragDepth = 0;
+  let fileDragging = $state(false);
+
+  function isExternalFileDrag(e) {
+    const types = e.dataTransfer?.types;
+    if (!types) return false;
+    const arr = Array.from(types);
+    if (arr.includes("text/orb-tab")) return false;
+    return arr.includes("Files");
+  }
+
+  function onWindowDragEnter(e) {
+    if (orb.screen !== "app" || !isExternalFileDrag(e)) return;
+    dragDepth++;
+    fileDragging = true;
+  }
+
+  function onWindowDragOver(e) {
+    if (!isExternalFileDrag(e)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+    if (orb.screen === "app") fileDragging = true;
+  }
+
+  function onWindowDragLeave(e) {
+    if (!isExternalFileDrag(e)) return;
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) fileDragging = false;
+  }
+
+  function onWindowDrop(e) {
+    if (!isExternalFileDrag(e)) return;
+    e.preventDefault();
+    dragDepth = 0;
+    fileDragging = false;
+    if (orb.screen !== "app") return;
+    if (e.target?.closest?.(".prompt-deck")) return;
+    if (e.dataTransfer?.files?.length) {
+      orb.dispatchDroppedFiles(e.dataTransfer.files);
+    }
+  }
+
   window.addEventListener("keydown", onGlobalKeyDown, true);
-  onDestroy(() => window.removeEventListener("keydown", onGlobalKeyDown, true));
+  window.addEventListener("dragenter", onWindowDragEnter);
+  window.addEventListener("dragover", onWindowDragOver);
+  window.addEventListener("dragleave", onWindowDragLeave);
+  window.addEventListener("drop", onWindowDrop);
+  onDestroy(() => {
+    window.removeEventListener("keydown", onGlobalKeyDown, true);
+    window.removeEventListener("dragenter", onWindowDragEnter);
+    window.removeEventListener("dragover", onWindowDragOver);
+    window.removeEventListener("dragleave", onWindowDragLeave);
+    window.removeEventListener("drop", onWindowDrop);
+  });
 </script>
 
 {#if orb.screen === "boot"}
@@ -448,6 +502,15 @@
 <FolderExplorer />
 <CommandPalette />
 <SpreadModal />
+
+{#if fileDragging}
+  <div class="drop-overlay" aria-hidden="true">
+    <div class="drop-frame">
+      <i class="led round" style="--hue: var(--rupture)"></i>
+      <span>Drop files or images</span>
+    </div>
+  </div>
+{/if}
 
 {#if orb.toastState}
   <div class="toast" role="status">
@@ -515,6 +578,31 @@
     background: var(--rupture-soft);
     border-top: 1px solid color-mix(in srgb, var(--rupture) 35%, transparent);
     animation: drop-in var(--t-fast) var(--ease);
+  }
+  .drop-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    display: grid;
+    place-items: center;
+    padding: 18px;
+    background: color-mix(in srgb, var(--bg) 72%, transparent);
+    backdrop-filter: blur(2px);
+    pointer-events: none;
+    animation: backdrop-in 90ms var(--ease);
+  }
+  .drop-frame {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 18px;
+    border: 1px dashed var(--rule-focus);
+    border-radius: 10px;
+    background: var(--raised);
+    color: var(--fg);
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
   }
   .toast {
     position: fixed;

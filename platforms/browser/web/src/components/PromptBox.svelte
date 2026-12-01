@@ -1,5 +1,5 @@
 <script>
-  import { untrack } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import { orb } from "../lib/store.svelte.js";
   import { base, HOME_COMMANDS, tidy } from "../lib/utils.js";
 
@@ -13,7 +13,39 @@
   let tabKey = $derived(tab?.id || "");
   let draft = $state("");
   let dragging = $state(false);
-  let uploading = $state(false);
+  let localDragDepth = 0;
+  let attachments = $state([]); // { id, name, path, previewUrl, uploading, error }
+  let attachSeq = 0;
+  let uploading = $derived(attachments.some(a => a.uploading));
+
+  function revokePreview(att) {
+    if (att?.previewUrl) {
+      try {
+        URL.revokeObjectURL(att.previewUrl);
+      } catch {}
+    }
+  }
+
+  function clearAttachments() {
+    for (const att of attachments) revokePreview(att);
+    attachments = [];
+  }
+
+  function removeAttachment(id) {
+    const target = attachments.find(a => a.id === id);
+    if (target) revokePreview(target);
+    attachments = attachments.filter(a => a.id !== id);
+  }
+
+  onDestroy(() => {
+    clearAttachments();
+  });
+
+  // Register this PromptBox as the drop target for its tabKey (Home or conversation).
+  $effect(() => {
+    const key = tabKey;
+    return orb.registerPromptDrop(key, files => handleFiles(files));
+  });
 
   // History navigation index (-1 = current draft)
   let histIdx = -1;
@@ -169,20 +201,25 @@
   async function submit(mode = "send") {
     const raw = textarea?.value ?? draft;
     const text = raw.trim();
+    const ready = attachments.filter(a => a.path && !a.uploading && !a.error);
+    const hasReady = ready.length > 0;
     // An empty box stops a running turn on send; an empty queue (Alt/Ctrl+Enter) has nothing to do.
-    if (tab?.busy && !text && mode !== "queue") {
+    if (tab?.busy && !text && !hasReady && mode !== "queue") {
       orb.send({ do: "abort", tab: tab.id });
       return;
     }
-    if (!text) return;
+    if (!text && !hasReady) return;
+    const prefix = ready.map(a => `@${a.path}`).join(" ");
+    const payload = prefix ? (text ? `${prefix} ${text}` : prefix) : text;
     draft = "";
     if (textarea) textarea.value = "";
     orb.setDraft(tabKey, "");
+    clearAttachments();
     histIdx = -1;
     dismissed = null;
     onSent();
     try {
-      await orb.submitMessage(tab?.id || "", text, mode);
+      await orb.submitMessage(tab?.id || "", payload, mode);
     } catch (err) {
       if (!orb.error) orb.showError(err?.message || String(err));
       if (!draft) {
@@ -222,6 +259,17 @@
         dismissed = draft;
         return;
       }
+    }
+
+    // Shift+Left / Shift+Right: switch tabs when prompt is empty (select text normally when non-empty)
+    if (
+      e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey &&
+      (e.key === "ArrowLeft" || e.key === "ArrowRight") &&
+      draft === ""
+    ) {
+      e.preventDefault();
+      orb.stepTab(e.key === "ArrowRight" ? 1 : -1);
+      return;
     }
 
     // History recall with ↑ / ↓
@@ -323,33 +371,89 @@
     picked?.();
   }
 
-  async function handleFiles(fileList) {
-    const files = [...(fileList || [])];
-    if (!files.length) return;
-    uploading = true;
+  function isExternalFileDrag(e) {
+    const types = e.dataTransfer?.types;
+    if (!types) return false;
+    const arr = Array.from(types);
+    if (arr.includes("text/orb-tab")) return false;
+    return arr.includes("Files");
+  }
+
+  function normalizeFile(file) {
+    if (file.name) return file;
+    const ext = file.type === "image/jpeg" ? "jpg" : file.type === "image/webp" ? "webp" : file.type === "image/gif" ? "gif" : "png";
+    const fallbackName = file.type?.startsWith("image/") ? `pasted-image-${Date.now()}.${ext}` : `attachment-${Date.now()}`;
     try {
-      const paths = await orb.attachFiles(targetPeer, files);
-      if (paths.length) {
-        const prefix = draft && !draft.endsWith(" ") ? " " : "";
-        draft = `${draft}${prefix}${paths.map(p => `@${p}`).join(" ")} `;
-        orb.setDraft(tabKey, draft);
-        textarea?.focus();
-      }
-    } catch (err) {
-      orb.showError(err.message);
-    } finally {
-      uploading = false;
+      return new File([file], fallbackName, { type: file.type || "application/octet-stream" });
+    } catch {
+      return Object.assign(file, { name: fallbackName });
     }
   }
 
-  function onDrop(e) {
+  async function handleFiles(fileList) {
+    const rawFiles = [...(fileList || [])];
+    if (!rawFiles.length) return;
+    const files = rawFiles.map(normalizeFile);
+    const pending = files.map(file => {
+      const id = ++attachSeq;
+      const previewUrl = file.type?.startsWith("image/") ? URL.createObjectURL(file) : "";
+      return { id, name: file.name || "attachment", path: "", previewUrl, uploading: true, error: "" };
+    });
+    attachments = [...attachments, ...pending];
+    textarea?.focus();
+    const results = await orb.attachFiles(targetPeer, files);
+    const byId = new Map(pending.map((p, i) => [p.id, results[i] || { path: "", error: "upload failed" }]));
+    let firstErr = "";
+    attachments = attachments.map(att => {
+      const res = byId.get(att.id);
+      if (!res) return att;
+      if (res.error && !firstErr) firstErr = res.error;
+      return { ...att, path: res.path || "", error: res.error || "", uploading: false };
+    });
+    if (firstErr) orb.showError(firstErr);
+  }
+
+  function onDragEnter(e) {
+    if (!isExternalFileDrag(e)) return;
+    localDragDepth++;
+    dragging = true;
+  }
+
+  function onDragOver(e) {
+    if (!isExternalFileDrag(e)) return;
     e.preventDefault();
+    dragging = true;
+  }
+
+  function onDragLeave(e) {
+    if (!isExternalFileDrag(e)) return;
+    localDragDepth = Math.max(0, localDragDepth - 1);
+    if (localDragDepth === 0) dragging = false;
+  }
+
+  function onDrop(e) {
+    if (!isExternalFileDrag(e)) return;
+    e.preventDefault();
+    localDragDepth = 0;
     dragging = false;
     if (e.dataTransfer?.files?.length) handleFiles(e.dataTransfer.files);
   }
 
   function onPaste(e) {
-    const files = [...(e.clipboardData?.files || [])];
+    const cd = e.clipboardData;
+    if (!cd) return;
+    const files = [];
+    if (cd.items?.length) {
+      for (const item of cd.items) {
+        if (item.kind === "file") {
+          const f = item.getAsFile();
+          if (f) files.push(f);
+        }
+      }
+    }
+    if (files.length === 0 && cd.files?.length) {
+      for (const f of cd.files) files.push(f);
+    }
     if (files.length > 0) {
       e.preventDefault();
       handleFiles(files);
@@ -358,14 +462,17 @@
 
   let busy = $derived(!!tab?.busy);
   let hasText = $derived(draft.trim().length > 0);
+  let hasReadyAttachments = $derived(attachments.some(a => a.path && !a.uploading && !a.error));
+  let canSend = $derived(hasText || hasReadyAttachments);
 </script>
 
 <form
   class="prompt-deck"
   class:dragging
   onsubmit={e => { e.preventDefault(); submit("send"); }}
-  ondragover={e => { e.preventDefault(); dragging = true; }}
-  ondragleave={() => (dragging = false)}
+  ondragenter={onDragEnter}
+  ondragover={onDragOver}
+  ondragleave={onDragLeave}
   ondrop={onDrop}
 >
   {#if paletteChoices.length > 0}
@@ -381,6 +488,28 @@
           <b>{ch.label}</b>
           <span>{ch.detail}</span>
         </button>
+      {/each}
+    </div>
+  {/if}
+
+  {#if attachments.length > 0}
+    <div class="attach-strip" aria-label="Attachments">
+      {#each attachments as att (att.id)}
+        <div class="attach-chip" class:err={!!att.error} title={att.error || att.name}>
+          {#if att.previewUrl}
+            <img class="attach-thumb" src={att.previewUrl} alt={att.name} />
+          {/if}
+          <span class="attach-name">{att.name}</span>
+          {#if att.uploading}
+            <span class="sig-loader" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+          {/if}
+          <button
+            type="button"
+            class="attach-x"
+            aria-label="Remove {att.name}"
+            onclick={() => removeAttachment(att.id)}
+          >×</button>
+        </div>
       {/each}
     </div>
   {/if}
@@ -448,7 +577,7 @@
       {uploading ? "…" : "@"}
     </button>
 
-    {#if busy && hasText}
+    {#if busy && canSend}
       <button type="button" class="deck-queue" onclick={() => submit("queue")} title="Queue for after this turn (Alt+Enter)">
         queue
       </button>
@@ -457,10 +586,10 @@
     <button
       type="submit"
       class="te-action"
-      class:stop={busy && !hasText}
-      disabled={!hasText && !busy}
-      aria-label={busy && !hasText ? "Stop" : busy ? "Steer" : "Send"}
-      title={busy && !hasText ? "Stop (Esc)" : busy ? "Steer (Enter)" : "Send (Enter · Shift+Enter newline)"}
+      class:stop={busy && !canSend}
+      disabled={!canSend && !busy}
+      aria-label={busy && !canSend ? "Stop" : busy ? "Steer" : "Send"}
+      title={busy && !canSend ? "Stop (Esc)" : busy ? "Steer (Enter)" : "Send (Enter · Shift+Enter newline)"}
     ></button>
   </div>
 </form>
@@ -483,6 +612,56 @@
   }
   .prompt-deck.dragging {
     border-color: var(--rupture);
+  }
+  .attach-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 10px 14px 0;
+  }
+  .attach-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 220px;
+    padding: 3px 6px 3px 5px;
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    background: var(--recessed);
+    font-size: 11.5px;
+    color: var(--fg);
+  }
+  .attach-chip.err {
+    border-color: var(--rupture);
+    color: var(--rupture);
+  }
+  .attach-thumb {
+    width: 28px;
+    height: 28px;
+    border-radius: 4px;
+    object-fit: cover;
+    flex-shrink: 0;
+  }
+  .attach-name {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .attach-x {
+    flex-shrink: 0;
+    padding: 0 3px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: none;
+    color: var(--meta);
+    font-size: 14px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .attach-x:hover {
+    background: var(--hover);
+    color: var(--fg);
   }
   .input-row {
     display: flex;

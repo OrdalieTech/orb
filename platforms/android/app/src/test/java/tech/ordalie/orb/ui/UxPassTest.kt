@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -199,5 +200,97 @@ class UxPassTest {
         busy = true
         compose.waitForIdle()
         compose.onNodeWithContentDescription("stop").assertIsDisplayed()
+    }
+
+    @Test
+    fun homeFolderChipsWrapAcrossRowsWithoutHorizontalScroll() {
+        setupStubOrb()
+        val foldersJson = JSONArray()
+        listOf("/work/alpha-service", "/work/beta-platform", "/work/gamma-engine", "/work/delta-studio", "/work/epsilon-core", "/work/zeta-mobile").forEach {
+            foldersJson.put(JSONObject().put("cwd", it))
+        }
+        feed.appendText(
+            JSONObject()
+                .put("t", "state")
+                .put("self", "me")
+                .put("up", true)
+                .put("tabs", JSONArray())
+                .toString() + "\n",
+        )
+        feed.appendText(
+            JSONObject()
+                .put("t", "home")
+                .put(
+                    "machines",
+                    JSONArray()
+                        .put(JSONObject().put("id", "me").put("name", "phone").put("self", true).put("connected", true))
+                        .put(
+                            JSONObject()
+                                .put("id", "mac")
+                                .put("name", "macbook")
+                                .put("self", false)
+                                .put("connected", true)
+                                .put("launch", true)
+                                .put("folders", foldersJson),
+                        ),
+                )
+                .put("entries", JSONArray())
+                .toString() + "\n",
+        )
+        val until = System.currentTimeMillis() + 10_000
+        while (rt.view.home.machines.size < 2) {
+            check(System.currentTimeMillis() < until) { "view never received home machines" }
+            ShadowLooper.idleMainLooper()
+            Thread.sleep(20)
+        }
+
+        launch {
+            val scope = rememberCoroutineScope()
+            val nav = remember { Nav(rt, scope) }
+            val c = remember { Ctx(rt, nav, mutableStateListOf(), {}, app, null, {}, {}, {}) {} }
+            Column(Modifier.fillMaxSize()) {
+                Home(c)
+            }
+        }
+
+        compose.onNodeWithText("macbook").performClick()
+        compose.waitForIdle()
+
+        val allBounds = compose.onNodeWithText("all").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val browseBounds = compose.onNodeWithText("browse").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        compose.onNodeWithText("alpha-service").assertIsDisplayed()
+        compose.onNodeWithText("zeta-mobile").assertIsDisplayed()
+        assertTrue("wrapping FlowRow should place browse below first row", browseBounds.top > allBounds.top)
+    }
+
+    @Test
+    fun modelSheetShowsCleanHeaderRecessedSearchAndStepTrackWithoutDuplicateInUse() {
+        setupStubOrb()
+        val tab = Tab(
+            id = "t1",
+            title = "chat",
+            where = "this phone",
+            cwd = "/",
+            peer = "me",
+            model = "anthropic/claude-sonnet-4",
+            thinking = "medium",
+            models = listOf("anthropic/claude-sonnet-4", "openai/gpt-5"),
+            levels = listOf("off", "low", "medium", "high", "max"),
+        )
+        launch {
+            val scope = rememberCoroutineScope()
+            val nav = remember { Nav(rt, scope) }
+            val c = remember { Ctx(rt, nav, mutableStateListOf(), {}, app, null, {}, {}, {}) {} }
+            AnimatedVisibility(visible = true) {
+                ModelSheet(tab, c) {}
+            }
+        }
+
+        compose.onNodeWithText("providers ›").assertIsDisplayed()
+        compose.onNodeWithText("Search…").assertIsDisplayed()
+        compose.onAllNodesWithText("in use").assertCountEquals(0)
+        compose.onNodeWithText("off").assertIsDisplayed()
+        compose.onNodeWithText("med").assertIsDisplayed()
+        compose.onNodeWithText("max").assertIsDisplayed()
     }
 }

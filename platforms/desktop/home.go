@@ -18,14 +18,17 @@ func (a *app) homeScreen(c *ui.Context) {
 	a.titleBar(c, func() {})
 	// A small tile keeps Home minimal above its prompt box.
 	small := a.narrow || a.building != nil && a.building.height > 0 && a.building.height < 480
-	ui.Column(c.Key("in:home")).Grow(1).Basis(0).FillWidth().Transition(a.entering).Children(func() {
+	pane := ui.Column(c.Key("in:home")).Grow(1).Basis(0).FillWidth().Transition(a.entering)
+	pane.Children(func() {
 		ui.Scroll(c.Key("in:home:scroll")).Grow(1).Basis(0).FillWidth().Children(func() {
 			ui.Column(c).FillWidth().MaxWidth(column).Margin(0, ui.Auto).Padding(20, margin, 24).Children(func() {
 				a.homeBody(c, small)
 			})
 		})
 		a.promptBox(c, nil, a.homePlaceholder())
+		a.dropOverlay(c, pane)
 	})
+	a.handleDroppedFiles(pane, "", a.target[0])
 }
 
 // homePlaceholder reflects where Home's next session will start: folder, remote peer, or default.
@@ -716,63 +719,61 @@ func (a *app) homeFolders(c *ui.Context) {
 		return
 	}
 	ui.Column(c).FillWidth().Margin(0, 0, 10).Children(func() {
-		ui.ScrollHorizontal(c).FillWidth().Children(func() {
-			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-				if len(folders) > 0 {
-					allOn := a.folderFilter == ""
-					allBtn := ui.Row(c.Key("dir:all")).Padding(3, 8).Radius(6)
-					if allOn {
-						allBtn.Background(pal.recessed)
-					} else {
-						hover(allBtn, pal.hover)
+		ui.Row(c).FillWidth().Wrap().Gap(5).AlignItems(ui.Center).Children(func() {
+			if len(folders) > 0 {
+				allOn := a.folderFilter == ""
+				allBtn := ui.Row(c.Key("dir:all")).Padding(3, 8).Radius(6)
+				if allOn {
+					allBtn.Background(pal.recessed)
+				} else {
+					hover(allBtn, pal.hover)
+				}
+				allBtn.Children(func() {
+					ui.Text(c, "all").FontSize(11.5).FontWeight(map[bool]int{true: medium, false: 400}[allOn]).TextColor(map[bool]ui.Color{true: pal.fg, false: pal.meta}[allOn]).SingleLine()
+				})
+				if press(allBtn) {
+					a.folderFilter = ""
+					a.aimHome(map[bool]string{true: "", false: m.ID}[m.Self], "")
+				}
+			}
+			for _, f := range folders {
+				f := f
+				on := a.folderFilter == f.CWD
+				labelText := path.Base(f.CWD)
+				if labelText == "." || labelText == "" {
+					labelText = f.CWD
+				}
+				pill := ui.Row(c.Key("dir:"+f.CWD)).Padding(3, 8).Gap(5).Radius(6).AlignItems(ui.Center)
+				if on {
+					pill.Background(pal.recessed)
+				} else {
+					hover(pill, pal.hover)
+				}
+				pill.Children(func() {
+					ui.Text(c, labelText).FontSize(11.5).FontWeight(map[bool]int{true: medium, false: 400}[on]).TextColor(map[bool]ui.Color{true: pal.fg, false: pal.mute}[on]).SingleLine()
+					if f.Threads > 0 {
+						ui.Text(c, fmt.Sprint(f.Threads)).FontSize(10.5).TextColor(pal.meta).SingleLine()
 					}
-					allBtn.Children(func() {
-						ui.Text(c, "all").FontSize(11.5).FontWeight(map[bool]int{true: medium, false: 400}[allOn]).TextColor(map[bool]ui.Color{true: pal.fg, false: pal.meta}[allOn]).SingleLine()
-					})
-					if press(allBtn) {
+				})
+				if press(pill.Tooltip(tidy(f.CWD))) {
+					if on {
 						a.folderFilter = ""
 						a.aimHome(map[bool]string{true: "", false: m.ID}[m.Self], "")
-					}
-				}
-				for _, f := range folders {
-					f := f
-					on := a.folderFilter == f.CWD
-					labelText := path.Base(f.CWD)
-					if labelText == "." || labelText == "" {
-						labelText = f.CWD
-					}
-					pill := ui.Row(c.Key("dir:"+f.CWD)).Padding(3, 8).Gap(5).Radius(6).AlignItems(ui.Center)
-					if on {
-						pill.Background(pal.recessed)
 					} else {
-						hover(pill, pal.hover)
-					}
-					pill.Children(func() {
-						ui.Text(c, labelText).FontSize(11.5).FontWeight(map[bool]int{true: medium, false: 400}[on]).TextColor(map[bool]ui.Color{true: pal.fg, false: pal.mute}[on]).SingleLine()
-						if f.Threads > 0 {
-							ui.Text(c, fmt.Sprint(f.Threads)).FontSize(10.5).TextColor(pal.meta).SingleLine()
-						}
-					})
-					if press(pill.Tooltip(tidy(f.CWD))) {
-						if on {
-							a.folderFilter = ""
-							a.aimHome(map[bool]string{true: "", false: m.ID}[m.Self], "")
-						} else {
-							a.folderFilter = f.CWD
-							a.aimHome(m.ID, f.CWD)
-						}
+						a.folderFilter = f.CWD
+						a.aimHome(m.ID, f.CWD)
 					}
 				}
-				if m.Launch {
-					browse := hover(ui.Row(c.Key("dir:browse")).Padding(3, 8).Radius(6), pal.hover)
-					browse.Children(func() {
-						ui.Text(c, "browse ›").FontSize(11.5).TextColor(pal.meta).SingleLine()
-					})
-					if press(browse) {
-						a.exploring = m.ID
-					}
+			}
+			if m.Launch {
+				browse := hover(ui.Row(c.Key("dir:browse")).Padding(3, 8).Radius(6), pal.hover)
+				browse.Children(func() {
+					ui.Text(c, "browse ›").FontSize(11.5).TextColor(pal.meta).SingleLine()
+				})
+				if press(browse) {
+					a.exploring = m.ID
 				}
-			})
+			}
 		})
 	})
 }

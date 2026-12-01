@@ -63,10 +63,10 @@ fun ColumnScope.Home(c: Ctx) {
         if (selectedMachine != null && (selectedMachine.folders.isNotEmpty() || (!selectedMachine.self && selectedMachine.launch))) {
             item(key = "folder-chips") {
                 val targetId = if (selectedMachine.self || selectedMachine.connected || selectedMachine.launch) selectedMachine.id else v.state.self
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Margin, vertical = 4.dp),
+                FlowRow(
+                    Modifier.fillMaxWidth().padding(horizontal = Margin, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     FolderChip("all", selected = folder.isEmpty()) {
                         folder = ""

@@ -5,6 +5,11 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+- Model selector bottom sheet, wrapping folders, pane-wide drag-and-drop / image paste, and type-to-focus (`platforms/browser/web`, `platforms/desktop`, `platforms/android`):
+  - Reworked the model selector into a Teenage Engineering machined panel (and a true bottom sheet with drag handle on mobile), removing duplicate `"in use"` rows and adding recessed segmented tracks for machine switching and reasoning steps.
+  - Replaced horizontal-scroll folder strips on Home with clean wrapping chip grids across Web, Android (`FlowRow`), and Desktop.
+  - Added window/pane-wide file and image drag-and-drop with a drop-zone overlay, clipboard image paste (`⌘V`/`Ctrl+V`), and visual attachment chips with image thumbnails and 1-click removal on Web and Desktop (supporting sending files/images without text).
+  - Added type-to-focus across Desktop, Web, and Android hardware keyboards while preserving `Shift+Arrow` tab switching and text selection.
 - Teenage Engineering instrument-screen UI, 8 distinct switchable machine colors, monochrome telemetry loaders, and minimalist content-first Overview tiles (`mitosis/view`, `cmd/orb/app.go`, `cmd/orb-worker/mitosis_js.go`, Android, Web, Desktop, iOS):
   - Calibrated OP-1 Field warm bone light (`#ECEAE3`/`#1C1C19`) and OP-XY matte graphite dark (`#111211`/`#E5E3DD`) palettes, rationing color strictly to tiny 6px matte encoder-cap channel pips and genuine alerts (`Stop`, `asks`, >80% context) while keeping loaders, reasoning meters, progress bars, and card borders calm monochrome.
   - Replaced the duplicate forest-green peer hue with 8 distinct matte channel LEDs (`cobalt`, `emerald`, `amber`, `violet`, `cyan`, `magenta`, `tangerine`, `lime`), adding a persisted `hue` intent (`app-hues.json`) and a `"change color"` picker on every machine (including self) across all four clients.

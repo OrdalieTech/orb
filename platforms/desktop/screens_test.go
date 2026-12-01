@@ -516,3 +516,102 @@ func TestImageGalleryViewerAndNavigation(t *testing.T) {
 		t.Fatalf("expected neighbours prefetched, loading = %v", a.loading)
 	}
 }
+
+func TestPendingAttachmentsComposeAndRemove(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		want bool
+	}{
+		{"shot.png", true},
+		{"photo.JPG", true},
+		{"pic.jpeg", true},
+		{"anim.webp", true},
+		{"loop.gif", true},
+		{"notes.txt", false},
+		{"main.go", false},
+	} {
+		if got := isImageFile(tc.name); got != tc.want {
+			t.Fatalf("isImageFile(%q) = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+
+	st := State{Self: self, Up: true, Tabs: []Tab{{ID: "x", Peer: self, Loaded: true}}}
+	a := testApp(t, testOrb(st, Home{Machines: machines(0)}, nil))
+	a.show("x")
+	a.attachments = map[string][]pendingAttachment{
+		"x": {
+			{id: "a1", name: "screen shot.png", path: "/tmp/screen shot.png"},
+			{id: "a2", name: "log.txt", path: "/tmp/log.txt"},
+			{id: "a3", name: "uploading.png", uploading: true},
+		},
+	}
+
+	// Chips render in the prompt box.
+	tt := ui.NewTester(a.view, 1080, 760)
+	tt.Frame()
+	if !tt.HasText("screen shot.png") || !tt.HasText("log.txt") || !tt.HasText("uploading.png") {
+		t.Fatalf("expected attachment chips to render, got %q", tt.Texts())
+	}
+
+	// Removing one chip leaves the others.
+	a.removeAttachment("x", "a2")
+	if len(a.attachments["x"]) != 2 {
+		t.Fatalf("after removeAttachment got %d attachments, want 2", len(a.attachments["x"]))
+	}
+
+	// Composing with text prepends ready @citations and keeps still-uploading chips.
+	msg := a.composeMessage("x", "check this out")
+	if want := `@"/tmp/screen shot.png" check this out`; msg != want {
+		t.Fatalf("composeMessage = %q, want %q", msg, want)
+	}
+	if len(a.attachments["x"]) != 1 || a.attachments["x"][0].id != "a3" {
+		t.Fatalf("expected uploading chip a3 to remain, got %+v", a.attachments["x"])
+	}
+
+	// Empty-text send with a ready attachment produces just the @citation and clears attachments.
+	a.finishAttachment("x", "a3", "/tmp/uploading.png")
+	if len(a.readyAttachments("x")) != 1 {
+		t.Fatalf("expected 1 ready attachment")
+	}
+	only := a.composeMessage("x", "   ")
+	if want := "@/tmp/uploading.png"; only != want {
+		t.Fatalf("empty-text composeMessage = %q, want %q", only, want)
+	}
+	if len(a.attachments["x"]) != 0 {
+		t.Fatalf("expected attachments cleared after send, got %+v", a.attachments["x"])
+	}
+}
+
+func TestModelSelectorNoDuplicateInUse(t *testing.T) {
+	tab := Tab{
+		ID:       "x",
+		Peer:     self,
+		Where:    device,
+		Loaded:   true,
+		Model:    "anthropic/claude-sonnet-4",
+		Thinking: "medium",
+		Levels:   []string{"off", "low", "medium", "high"},
+		Models:   []string{"anthropic/claude-sonnet-4", "anthropic/claude-opus-4", "openai/gpt-5"},
+	}
+	st := State{Self: self, Up: true, Tabs: []Tab{tab}}
+	a := testApp(t, testOrb(st, Home{Machines: machines(0)}, nil))
+	a.show("x")
+	a.chooseModel(a.o.tab("x"), true)
+
+	tt := ui.NewTester(a.view, 1080, 760)
+	tt.Frame()
+	texts := tt.Texts()
+	if !tt.HasText("providers ›") || !tt.HasText("IN USE") || !tt.HasText("med") {
+		t.Fatalf("model sheet missing expected UI elements, got %q", texts)
+	}
+	// claude-sonnet-4 appears in the prompt bar + sheet header + once in the list (not twice in the list).
+	count := 0
+	for _, s := range texts {
+		if s == "claude-sonnet-4" {
+			count++
+		}
+	}
+	if count > 3 {
+		t.Fatalf("claude-sonnet-4 appeared %d times (expected <= 3: prompt bar, header, single list row), texts=%q", count, texts)
+	}
+}

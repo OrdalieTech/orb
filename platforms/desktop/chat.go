@@ -55,7 +55,8 @@ func (a *app) chat(c *ui.Context, t *Tab) {
 
 func (a *app) conversation(c *ui.Context, t *Tab) {
 	o, pal := a.o, p(c)
-	ui.Column(c.Key("in:" + t.ID)).Grow(1).Basis(0).FillWidth().Transition(a.entering).Children(func() {
+	pane := ui.Column(c.Key("in:" + t.ID)).Grow(1).Basis(0).FillWidth().Transition(a.entering)
+	pane.Children(func() {
 		if !t.Acting {
 			delete(a.dismissedBlue, t.ID)
 		} else if !a.dismissedBlue[t.ID] {
@@ -160,7 +161,9 @@ func (a *app) conversation(c *ui.Context, t *Tab) {
 		}
 		a.liveActivityBar(c, t)
 		a.promptBox(c, t, "Message…")
+		a.dropOverlay(c, pane)
 	})
+	a.handleDroppedFiles(pane, t.ID, t.Peer)
 }
 
 // strip is the conversation's title bar: its tile's tabs (its own named and marked shown); at
@@ -1135,20 +1138,19 @@ func (a *app) modelSheet(c *ui.Context, t *Tab) {
 		a.modelProvider = ""
 	}
 	body := func() {
-		ui.Row(c).FillWidth().Padding(14, 16, 0).AlignItems(ui.End).Children(func() {
-			ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
-				label(c, map[bool]string{true: "default · " + t.Where, false: "model"}[home]).TextColor(pal.meta)
-				ui.Text(c, cmp.Or(name, "none")).FontSize(16).FontWeight(strong).SingleLine()
-			})
+		ui.Row(c).FillWidth().Padding(12, 14, 0).Gap(8).AlignItems(ui.Center).Children(func() {
+			dot(c, pal.fg, 6, false, false)
+			ui.Text(c, cmp.Or(name, "no model")).FontSize(14).FontWeight(strong).SingleLine().Shrink(1)
+			if sub := strings.Join(nonEmpty(provider, map[bool]string{true: t.Where}[home]), " · "); sub != "" {
+				ui.Text(c, sub).FontSize(11.5).TextColor(pal.meta).SingleLine().Shrink(1)
+			}
+			ui.Spacer(c)
 			if !home && def != nil && t.Model != "" && t.Model != def.Model {
 				if btn(c, "make default", false, pal.fg, pal.bg) {
 					a.makeDefault(t.Peer, t.Model, t.Thinking)
 				}
-			} else {
-				ui.Text(c, strings.Join(slices.DeleteFunc([]string{provider, map[bool]string{false: t.Where}[home]}, func(s string) bool { return s == "" }), " · ")).
-					Margin(0, 0, 2, 12).FontSize(12).TextColor(pal.meta).SingleLine()
 			}
-			if press(control(c, func() { ui.Text(c, "providers ›").FontSize(small).FontWeight(medium).TextColor(pal.mute) }).MarginStart(8).Tooltip("Connect and edit providers  " + keys(","))) {
+			if press(control(c, func() { ui.Text(c, "providers ›").FontSize(small).FontWeight(medium).TextColor(pal.mute) }).Tooltip("Connect and edit providers  " + keys(","))) {
 				a.model, a.query, a.modelProvider = "", "", ""
 				a.push(screen{kind: "providers", peer: t.Peer})
 			}
@@ -1308,10 +1310,24 @@ func (a *app) modelSheet(c *ui.Context, t *Tab) {
 					}
 				}
 				var last string
-				for i, id := range append(used, models...) {
-					group, short, _ := strings.Cut(id, "/")
-					if i < len(used) {
-						group, short = "in use", id
+				for _, id := range used {
+					if last != "in use" {
+						last = "in use"
+						label(c.Key("h:in use"), "in use").TextColor(pal.meta).Padding(10, 12, 2)
+					}
+					prov, short, hasSlash := strings.Cut(id, "/")
+					if !hasSlash {
+						short, prov = id, ""
+					}
+					modelRow("in use:"+id, short, prov, id)
+				}
+				for _, id := range models {
+					if slices.Contains(used, id) {
+						continue
+					}
+					group, short, hasSlash := strings.Cut(id, "/")
+					if !hasSlash {
+						group, short = "models", id
 					}
 					if group != last {
 						last = group
@@ -1333,10 +1349,10 @@ func (a *app) modelSheet(c *ui.Context, t *Tab) {
 					label(c, "reasoning").Grow(1).TextColor(pal.meta)
 					ui.Text(c, cmp.Or(reasoning[t.Thinking], t.Thinking)).FontSize(small).TextColor(pal.mute)
 				})
-				ui.Row(c).FillWidth().Margin(8, 0, 0).Radius(soft).Border(1, pal.fg).Clip().Children(func() {
+				ui.Row(c).FillWidth().Margin(8, 0, 0).Padding(3).Gap(3).Radius(8).Background(pal.recessed).Border(1, pal.rule).Children(func() {
 					for _, l := range t.Levels {
 						on := l == t.Thinking
-						seg := ui.Row(c.Key(l)).Grow(1).Basis(0).PaddingY(9).Justify(ui.Center)
+						seg := ui.Row(c.Key(l)).Grow(1).Basis(0).PaddingY(7).Radius(6).Justify(ui.Center).AlignItems(ui.Center)
 						// Its ground and its word change together.
 						seg.Background(seg.AnimateColor("on", map[bool]ui.Color{true: pal.fg, false: ui.Transparent}[on], pressing))
 						ink := seg.AnimateColor("ink", map[bool]ui.Color{true: pal.bg, false: pal.fg}[on], pressing)
