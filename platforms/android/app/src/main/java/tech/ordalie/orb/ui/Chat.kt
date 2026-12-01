@@ -155,7 +155,13 @@ private fun Turn(rows: List<Row>, first: Boolean, t: Tab, c: Ctx) {
     if (you != null) Column(Modifier.fillMaxWidth().padding(start = 48.dp, end = Margin, top = if (first) 12.dp else 28.dp, bottom = 16.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (you.via.isNotEmpty()) T("from a peer", size = Size.Label, color = Ink.Blue)
         Pictures(you.images, t, c)
-        if (you.text.isNotBlank()) BasicText(tokens(you.text, p.fg, p.bg) { openExternalLink(ctx, it) }, Modifier.background(p.fg.copy(alpha = 0.07f), Pane).padding(horizontal = 12.dp, vertical = 8.dp), type(SIZE.sp, p.fg))
+        if (you.text.isNotBlank()) BasicText(
+            tokens(you.text, p.fg, p.bg) { openExternalLink(ctx, it) },
+            Modifier.background(p.recessed, androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
+                .border(1.dp, p.rule.copy(alpha = 0.55f), androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            type(SIZE.sp, p.fg),
+        )
     } else Column(Modifier.fillMaxWidth().padding(start = Margin, end = Margin, top = 4.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         rows.forEach { r ->
             when (r.kind) {
@@ -283,7 +289,7 @@ private fun Folded(text: String, color: Color) {
 }
 
 private val TOKEN_RE = Regex("""(?<=^|\s)(/skill:[\w.-]+|@[^\s]+|#[\w-]+)""")
-private val URL_RE = Regex("""(?<![@/\w])https?://[^\s<>]+""")
+private val URL_RE = Regex("""(?<![@/\w])https?://[^\s<>"]+""")
 
 /** Cited files, skills, references, and clickable bare URLs stay recognisable after sending. */
 fun tokens(text: String, fg: Color, bg: Color, onLink: ((String) -> Unit)? = null): AnnotatedString = buildAnnotatedString {
@@ -296,7 +302,7 @@ fun tokens(text: String, fg: Color, bg: Color, onLink: ((String) -> Unit)? = nul
         while (url.isNotEmpty()) {
             val last = url.last()
             val strip = when (last) {
-                '.', ',', ';', ':', '!', '?' -> true
+                '.', ',', ';', ':', '!', '?', '\'', '>', ']', '}' -> true
                 ')' -> url.count { it == ')' } > url.count { it == '(' }
                 else -> false
             }

@@ -366,7 +366,7 @@ func (a *app) turn(c *ui.Context, rows []Row, first bool, t *Tab) {
 			}
 			a.pictures(c, you.Images, t)
 			if strings.TrimSpace(you.Text) != "" {
-				tokens(c, you.Text).Padding(9, 13).Radius(10).Background(pal.recessed).FontSize(size)
+				tokens(c, you.Text).MaxWidthPercent(100).Padding(9, 13).Radius(8).Background(pal.recessed).Border(1, pal.rule.Alpha(0.55)).FontSize(size)
 			}
 		})
 		return
@@ -618,7 +618,7 @@ func (a *app) action(c *ui.Context, x Action, t *Tab) {
 						if !strings.HasPrefix(args, "$ ") && x.Verb != "write" {
 							label(c, "input").TextColor(pal.meta).Unselectable()
 						}
-						ui.Text(c, args).FontSize(12).TextColor(pal.mute)
+						ui.Text(c, args).MaxWidthPercent(100).FontSize(12).TextColor(pal.mute)
 						ui.Box(c).FillWidth().Height(1).Margin(2, 0).Background(pal.rule.Alpha(0.6))
 					}
 					out, ink := d["output"], pal.mute
@@ -628,7 +628,7 @@ func (a *app) action(c *ui.Context, x Action, t *Tab) {
 					if x.Failed {
 						ink = rupture
 					}
-					ui.Text(c, out).FontSize(12).TextColor(ink)
+					ui.Text(c, out).MaxWidthPercent(100).FontSize(12).TextColor(ink)
 				})
 			})
 		})
@@ -637,7 +637,7 @@ func (a *app) action(c *ui.Context, x Action, t *Tab) {
 
 // folded is a long note or error folded to three lines; a click opens it.
 func (a *app) folded(c *ui.Context, text string, ink ui.Color) ui.Element {
-	e := ui.Text(c, ansi.ReplaceAllString(text, "")).FontSize(small + 1).TextColor(ink)
+	e := ui.Text(c, ansi.ReplaceAllString(text, "")).MaxWidthPercent(100).FontSize(small + 1).TextColor(ink)
 	open := ui.Local(e, "open", func() bool { return false })
 	if !*open {
 		e.MaxLines(3)
@@ -648,11 +648,26 @@ func (a *app) folded(c *ui.Context, text string, ink ui.Color) ui.Element {
 	return e
 }
 
-// tokenPattern finds cited files, skills, references, and bare URLs, which stay recognisable after sending.
-var tokenPattern = regexp.MustCompile(`(^|\s)(/skill:[\w.-]+|@[^\s]+|#[\w-]+|https?://[^\s<>]+)`)
+// tokenPattern finds cited files, skills, references, and bare/quoted URLs, which stay recognisable after sending.
+var tokenPattern = regexp.MustCompile(`(?:^|\s)(/skill:[\w.-]+|@[^\s]+|#[\w-]+)|(?:^|[\s("'<\[\{])(https?://[^\s<>"]+)`)
 
 func trimURLTrailing(raw string) (string, string) {
-	trimmed := strings.TrimRight(raw, ".,;:!?)")
+	trimmed := raw
+	for len(trimmed) > 0 {
+		last := trimmed[len(trimmed)-1]
+		switch last {
+		case '.', ',', ';', ':', '!', '?', '"', '\'', '>', ']', '}':
+			trimmed = trimmed[:len(trimmed)-1]
+		case ')':
+			if strings.Count(trimmed, ")") > strings.Count(trimmed, "(") {
+				trimmed = trimmed[:len(trimmed)-1]
+			} else {
+				return trimmed, raw[len(trimmed):]
+			}
+		default:
+			return trimmed, raw[len(trimmed):]
+		}
+	}
 	return trimmed, raw[len(trimmed):]
 }
 
@@ -661,8 +676,14 @@ func tokens(c *ui.Context, text string) ui.Element {
 	return ui.RichText(c).Children(func() {
 		at := 0
 		for _, m := range tokenPattern.FindAllStringSubmatchIndex(text, -1) {
-			ui.Text(c, text[at:m[4]])
-			raw := text[m[4]:m[5]]
+			start, end := m[2], m[3]
+			if start < 0 {
+				start, end = m[4], m[5]
+			}
+			if start > at {
+				ui.Text(c, text[at:start])
+			}
+			raw := text[start:end]
 			switch {
 			case strings.HasPrefix(raw, "http://") || strings.HasPrefix(raw, "https://"):
 				u, trail := trimURLTrailing(raw)
@@ -675,9 +696,11 @@ func tokens(c *ui.Context, text string) ui.Element {
 			default:
 				ui.Text(c, raw).Underline()
 			}
-			at = m[5]
+			at = end
 		}
-		ui.Text(c, text[at:])
+		if at < len(text) {
+			ui.Text(c, text[at:])
+		}
 	})
 }
 
@@ -840,14 +863,14 @@ func markdown(c *ui.Context, b Block, size float32, ink ui.Color, rec *copyRecor
 	indent := float32(b.Depth * 18)
 	switch b.Type {
 	case "p":
-		e := spans(c, b.Spans).MarginStart(indent).FontSize(size).TextColor(ink)
+		e := spans(c, b.Spans).MaxWidthPercent(100).MarginStart(indent).FontSize(size).TextColor(ink)
 		rec.record(e, mdPart{kind: "p", depth: b.Depth, quoteDepth: quoteDepth, spans: b.Spans})
 	case "h":
 		s := size + 1
 		if b.Level <= 2 {
 			s = size + 3
 		}
-		e := spans(c, b.Spans).Margin(6, 0, 0, indent).FontSize(s).FontWeight(strong).LetterSpacing(-0.02 * s).LineHeight(1.25).TextColor(ink)
+		e := spans(c, b.Spans).MaxWidthPercent(100).Margin(6, 0, 0, indent).FontSize(s).FontWeight(strong).LetterSpacing(-0.02 * s).LineHeight(1.25).TextColor(ink)
 		rec.record(e, mdPart{kind: "h", level: b.Level, depth: b.Depth, quoteDepth: quoteDepth, spans: b.Spans})
 	case "li":
 		ui.Row(c).FillWidth().PaddingStart(indent).AlignItems(ui.Start).Children(func() {
@@ -856,7 +879,7 @@ func markdown(c *ui.Context, b Block, size float32, ink ui.Color, rec *copyRecor
 				w = size + 1
 			}
 			ui.Text(c, b.Mark).Width(w).FontSize(size).FontWeight(medium).TextColor(pal.meta).Unselectable()
-			e := spans(c, b.Spans).Grow(1).Basis(0).FontSize(size).TextColor(ink)
+			e := spans(c, b.Spans).Grow(1).Basis(0).MinWidth(0).FontSize(size).TextColor(ink)
 			rec.record(e, mdPart{kind: "li", mark: b.Mark, depth: b.Depth, quoteDepth: quoteDepth, spans: b.Spans})
 		})
 	case "quote":
@@ -883,7 +906,7 @@ func markdown(c *ui.Context, b Block, size float32, ink ui.Color, rec *copyRecor
 				})
 			} else {
 				// Tabs draw as nothing in a text: code keeps its indentation as spaces.
-				e := ui.Text(c, strings.ReplaceAll(b.Text, "\t", "    ")).FontSize(size - 3).LineHeight(1.5).TextColor(pal.fg)
+				e := ui.Text(c, strings.ReplaceAll(b.Text, "\t", "    ")).MaxWidthPercent(100).FontSize(size - 3).LineHeight(1.5).TextColor(pal.fg)
 				rec.record(e, mdPart{kind: "code", lang: b.Lang, quoteDepth: quoteDepth, text: b.Text})
 			}
 		})

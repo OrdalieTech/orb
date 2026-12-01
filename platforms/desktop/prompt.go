@@ -161,7 +161,7 @@ func (a *app) promptBox(c *ui.Context, t *Tab, placeholder string) {
 			if busy {
 				hint = "Steer…"
 			}
-			in := ui.TextAreaBase(c.Key("prompt"+id), &draft).Lines(2, 14).FillWidth().Padding(14, inset, 4)
+			in := ui.TextAreaBase(c.Key("prompt"+id), &draft).Lines(1, 12).FillWidth().Padding(11, inset, 4)
 			if short {
 				in.Lines(1, 4).Padding(8, inset, 2)
 			}
@@ -379,7 +379,7 @@ func round(c *ui.Context, mark string, fill, ink ui.Color) ui.Element {
 			cx, cy := r.X+r.W/2, r.Y+r.H/2
 			switch mark {
 			case "■":
-				pt.Fill(ui.Rect{X: cx - 5, Y: cy - 5, W: 10, H: 10}, ink, 2)
+				pt.Fill(ui.Rect{X: cx - 5.25, Y: cy - 5.25, W: 10.5, H: 10.5}, ink, 2.2)
 			case "↑":
 				pt.Line(cx, cy+5, cx, cy-4.5, 2.2, ink)
 				pt.StrokePolyline([][2]float32{

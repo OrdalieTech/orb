@@ -130,7 +130,7 @@
 {/snippet}
 
 <style>
-  .md-p { white-space: pre-wrap; margin: 0 0 6px; line-height: 1.62; }
+  .md-p { white-space: pre-wrap; margin: 0 0 6px; line-height: 1.62; overflow-wrap: anywhere; word-break: break-word; }
   .md-p:last-child { margin-bottom: 0; }
   .md-h3 { margin: 14px 0 5px; font-size: 17px; font-weight: 600; letter-spacing: -0.025em; }
   .md-h4 { margin: 10px 0 4px; font-size: 15px; font-weight: 600; letter-spacing: -0.015em; }
@@ -251,6 +251,8 @@
     text-decoration: underline;
     text-decoration-color: var(--rule-strong);
     text-underline-offset: 3px;
+    overflow-wrap: anywhere;
+    word-break: break-word;
     transition: text-decoration-color var(--t-fast) var(--ease);
   }
   .md-link:hover { text-decoration-color: var(--rupture); }

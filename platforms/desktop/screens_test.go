@@ -615,3 +615,37 @@ func TestModelSelectorNoDuplicateInUse(t *testing.T) {
 		t.Fatalf("claude-sonnet-4 appeared %d times (expected <= 3: prompt bar, header, single list row), texts=%q", count, texts)
 	}
 }
+
+func TestUserBubbleWrapsLongUnbrokenQuotedURLWithinColumn(t *testing.T) {
+	longURL := "https://folio.ordalie.com/?kind=company&country_code=FR&status=active&department=75&date_of_creation_min=2026-11-15"
+	msg := `Trying to run something like that "` + longURL + `" with minimum capital of 1000`
+	matches := tokenPattern.FindAllStringSubmatchIndex(msg, -1)
+	if len(matches) != 1 {
+		t.Fatalf("quoted URL not matched by tokenPattern: matches=%v", matches)
+	}
+	s, e := matches[0][4], matches[0][5]
+	if got, _ := trimURLTrailing(msg[s:e]); got != longURL {
+		t.Fatalf("parsed URL = %q, want %q", got, longURL)
+	}
+
+	tab := Tab{ID: "x", Peer: self, Where: device, Loaded: true}
+	st := State{Self: self, Up: true, Tabs: []Tab{tab}}
+	rows := map[string][]Row{
+		"x": {{Key: "r1", Kind: "you", Text: msg}},
+	}
+	a := testApp(t, testOrb(st, Home{Machines: machines(0)}, rows))
+	a.show("x")
+	tt := ui.NewTester(a.view, 1080, 760)
+	tt.Frame()
+	if !tt.HasText(longURL) {
+		t.Fatalf("quoted URL did not render as a link element; texts=%q", tt.Texts())
+	}
+	info, ok := tt.Access(longURL)
+	if !ok {
+		t.Fatalf("missing access node for link %q", longURL)
+	}
+	// Reading column is 720px centered inside 1080px (left edge 180px, right edge 900px) with 48px left padding.
+	if info.Bounds.X < 180 || info.Bounds.X+info.Bounds.W > 901 || info.Bounds.W > column {
+		t.Fatalf("link bounds %+v overflowed reading column [180..900] (max width %d)", info.Bounds, column)
+	}
+}

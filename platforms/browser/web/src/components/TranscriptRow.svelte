@@ -205,6 +205,8 @@
     align-items: flex-start;
     gap: 4px;
     padding: 18px 0 12px 0;
+    min-width: 0;
+    max-width: 100%;
   }
   .via {
     font-size: 11.5px;
@@ -214,9 +216,14 @@
   .you-bubble {
     margin: 0;
     width: 100%;
+    max-width: 100%;
+    min-width: 0;
     padding: 9px 13px;
     white-space: pre-wrap;
-    border-radius: var(--radius-md);
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    border-radius: 8px;
+    border: 1px solid var(--rule-soft);
     background: var(--recessed);
     line-height: 1.5;
   }
@@ -251,11 +258,16 @@
     text-decoration: underline;
     text-decoration-color: var(--rule-strong);
     text-underline-offset: 3px;
+    overflow-wrap: anywhere;
+    word-break: break-word;
     transition: text-decoration-color var(--t-fast) var(--ease);
   }
   .md-link:hover { text-decoration-color: var(--rupture); }
   .row-said {
     padding: 4px 0;
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
   }
   .row-peer {
     margin: 6px 0;

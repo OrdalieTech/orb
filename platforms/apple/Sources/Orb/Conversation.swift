@@ -221,14 +221,14 @@ private struct Turn: View, Equatable {
         }
     }
 
-    /// Cited files, skills, references and bare URLs stay recognisable after sending.
+    /// Cited files, skills, references and bare/quoted URLs stay recognisable after sending.
     private func tokens(_ text: String) -> AttributedString {
         var out = AttributedString(text)
-        for m in text.matches(of: /(?:^|\s)(\/skill:[\w.-]+|@\S+|#[\w-]+|https?:\/\/[^\s<>]+)/) {
+        for m in text.matches(of: /(?:^|[\s("'<\[\{])(\/skill:[\w.-]+|@\S+|#[\w-]+|https?:\/\/[^\s<>"]+)/) {
             let token = m.output.1
             if token.hasPrefix("http://") || token.hasPrefix("https://") {
                 var trimmed = token
-                while let last = trimmed.last, ".,;:!?)".contains(last) {
+                while let last = trimmed.last, ".,;:!?'\">]}".contains(last) || (last == ")" && trimmed.filter({ $0 == ")" }).count > trimmed.filter({ $0 == "(" }).count) {
                     trimmed = trimmed.dropLast()
                 }
                 guard !trimmed.isEmpty,

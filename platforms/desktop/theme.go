@@ -459,13 +459,32 @@ func actionLine(c *ui.Context, verb, target, result string, live, failed bool, o
 			case live:
 				telemetryLoader(c, pal.fg, 12, 10)
 			case failed:
-				ui.Text(c, "×").FontSize(12).TextColor(rupture)
+				ink := rupture
+				ui.Box(c).Size(10, 10).Draw(func(pt *ui.Painter, r ui.Rect) {
+					p0, p1 := r.X+2.2, r.X+r.W-2.2
+					q0, q1 := r.Y+2.2, r.Y+r.H-2.2
+					pt.Line(p0, q0, p1, q1, 1.5, ink)
+					pt.Line(p1, q0, p0, q1, 1.5, ink)
+				})
 			case open != nil:
-				mark := "›"
-				if *open {
-					mark = "⌄"
-				}
-				ui.Text(c, mark).TextColor(pal.meta.Alpha(0.75))
+				opened := *open
+				ink := pal.meta.Alpha(0.8)
+				ui.Box(c).Size(10, 10).Draw(func(pt *ui.Painter, r ui.Rect) {
+					cx, cy := r.X+r.W/2, r.Y+r.H/2
+					if opened {
+						pt.StrokePolyline([][2]float32{
+							{cx - 3.2, cy - 1.5},
+							{cx, cy + 1.8},
+							{cx + 3.2, cy - 1.5},
+						}, 1.5, ink)
+					} else {
+						pt.StrokePolyline([][2]float32{
+							{cx - 1.5, cy - 3.2},
+							{cx + 1.8, cy},
+							{cx - 1.5, cy + 3.2},
+						}, 1.5, ink)
+					}
+				})
 			}
 		})
 		ui.Text(c, verb).MinWidth(68).MarginEnd(8).FontSize(small).FontWeight(medium).TextColor(verbInk).SingleLine()
