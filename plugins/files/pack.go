@@ -71,6 +71,14 @@ type Store interface {
 	PutTombstones(ctx context.Context, tombstones map[string]string) error
 }
 
+// SyncedStore is an optional interface implemented by Stores that record the
+// last synced SHA-256 hash per path, distinguishing normal remote updates from
+// genuine concurrent local edits.
+type SyncedStore interface {
+	GetSynced(ctx context.Context) (map[string]string, error)
+	PutSynced(ctx context.Context, synced map[string]string) error
+}
+
 // wireEntry is the compact JSON wire envelope (v: 1) synced across Mitosis peers.
 type wireEntry struct {
 	V      int    `json:"v"`
@@ -85,7 +93,7 @@ type wireEntry struct {
 // It rejects empty paths, leading/trailing slashes, backslashes, "..", ".",
 // NUL/control characters, ".orb-pack.json", and ".git".
 func CleanPath(p string) (string, error) {
-	if p == "" || strings.HasPrefix(p, "/") || strings.HasSuffix(p, "/") || strings.Contains(p, "\\") {
+	if p == "" || !utf8.ValidString(p) || strings.HasPrefix(p, "/") || strings.HasSuffix(p, "/") || strings.Contains(p, "\\") {
 		return "", ErrInvalidPath
 	}
 	for i := 0; i < len(p); i++ {
@@ -396,13 +404,27 @@ func (p *Pack) MergeShared(ctx context.Context, incoming []map[string]json.RawMe
 		return nil, err
 	}
 	tombstonesDirty := false
+
+	var synced map[string]string
+	syncedStore, hasSynced := p.store.(SyncedStore)
+	if hasSynced {
+		if synced, err = syncedStore.GetSynced(ctx); err != nil {
+			return nil, err
+		}
+	}
+	if synced == nil {
+		synced = map[string]string{}
+	}
+	syncedDirty := false
 	changedSet := map[string]struct{}{}
 
+	dropSet := make(map[string]bool, len(removed))
 	for _, r := range removed {
 		clean, err := CleanPath(r)
 		if err != nil {
 			continue
 		}
+		dropSet[clean] = true
 		if cur, ok := localMap[clean]; ok {
 			if err := p.store.Delete(ctx, clean); err != nil {
 				return nil, err
@@ -415,9 +437,13 @@ func (p *Pack) MergeShared(ctx context.Context, incoming []map[string]json.RawMe
 			delete(tombstones, clean)
 			tombstonesDirty = true
 		}
+		if _, ok := synced[clean]; ok {
+			delete(synced, clean)
+			syncedDirty = true
+		}
 	}
 
-	putEntry := func(e Entry) (bool, error) {
+	putEntry := func(e Entry, recordSynced bool) (bool, error) {
 		prev, exists := localMap[e.Path]
 		var nextBytes int64
 		if exists {
@@ -441,10 +467,21 @@ func (p *Pack) MergeShared(ctx context.Context, incoming []map[string]json.RawMe
 			delete(tombstones, e.Path)
 			tombstonesDirty = true
 		}
+		if recordSynced {
+			h := sha256Hex(e.Data)
+			if synced[e.Path] != h {
+				synced[e.Path] = h
+				syncedDirty = true
+			}
+		}
 		return true, nil
 	}
 
 	preserveConflict := func(relPath string, displaced Entry, hash string) error {
+		// Never spawn recursive conflict copies of an existing conflict sibling.
+		if strings.Contains(path.Base(relPath), ".conflict-") {
+			return nil
+		}
 		cPath := conflictPath(relPath, hash[:8])
 		if existing, ok := localMap[cPath]; ok && sha256Hex(existing.Data) == hash {
 			return nil // already preserved idempotently
@@ -453,9 +490,13 @@ func (p *Pack) MergeShared(ctx context.Context, incoming []map[string]json.RawMe
 			Path:    cPath,
 			Data:    displaced.Data,
 			ModTime: displaced.ModTime,
-		})
+		}, false)
 		return err
 	}
+
+	// Track files already updated by an earlier batch in this same MergeShared call
+	// (e.g. two members handing in divergent edits of the same file in one round).
+	updatedInCall := map[string]bool{}
 
 	for _, batch := range incoming {
 		keys := make([]string, 0, len(batch))
@@ -466,7 +507,7 @@ func (p *Pack) MergeShared(ctx context.Context, incoming []map[string]json.RawMe
 
 		for _, k := range keys {
 			clean, err := CleanPath(k)
-			if err != nil {
+			if err != nil || dropSet[clean] {
 				continue
 			}
 			w, data, err := decodeWire(batch[k])
@@ -477,29 +518,54 @@ func (p *Pack) MergeShared(ctx context.Context, incoming []map[string]json.RawMe
 
 			local, exists := localMap[clean]
 			if !exists {
-				if _, err := putEntry(inEntry); err != nil {
+				if ok, err := putEntry(inEntry, true); err != nil {
 					return nil, err
+				} else if ok {
+					updatedInCall[clean] = true
 				}
 				continue
 			}
 
 			localHash := sha256Hex(local.Data)
 			if localHash == w.SHA256 {
-				continue // converged: zero writes
+				updatedInCall[clean] = true
+				if synced[clean] != localHash {
+					synced[clean] = localHash
+					syncedDirty = true
+				}
+				continue // converged: zero file writes
 			}
 
 			if keepOwn {
-				// Owner keeps its own version and preserves incoming as conflict sibling.
-				if err := preserveConflict(clean, inEntry, w.SHA256); err != nil {
-					return nil, err
+				// Owner folding member hand-ins (EditableClass): mitosis/sync already dropped
+				// member edits made over a version the owner changed since. Accept the first
+				// hand-in for this path; preserve any second concurrent member's divergent edit
+				// in the same call as a conflict sibling.
+				if updatedInCall[clean] {
+					if err := preserveConflict(clean, inEntry, w.SHA256); err != nil {
+						return nil, err
+					}
+				} else {
+					if ok, err := putEntry(inEntry, true); err != nil {
+						return nil, err
+					} else if ok {
+						updatedInCall[clean] = true
+					}
 				}
 			} else {
-				// Member takes group's version and preserves displaced local version.
-				if err := preserveConflict(clean, local, localHash); err != nil {
-					return nil, err
+				// Member taking group's version: if local differs from the last synced hash,
+				// this device edited or created the file offline concurrently, so preserve local
+				// as a conflict sibling before taking the group's version. A normal remote update
+				// (localHash == synced[clean]) updates cleanly with no bogus conflict file.
+				if localHash != synced[clean] {
+					if err := preserveConflict(clean, local, localHash); err != nil {
+						return nil, err
+					}
 				}
-				if _, err := putEntry(inEntry); err != nil {
+				if ok, err := putEntry(inEntry, true); err != nil {
 					return nil, err
+				} else if ok {
+					updatedInCall[clean] = true
 				}
 			}
 		}
@@ -507,6 +573,11 @@ func (p *Pack) MergeShared(ctx context.Context, incoming []map[string]json.RawMe
 
 	if tombstonesDirty {
 		if err := p.store.PutTombstones(ctx, tombstones); err != nil {
+			return nil, err
+		}
+	}
+	if hasSynced && syncedDirty {
+		if err := syncedStore.PutSynced(ctx, synced); err != nil {
 			return nil, err
 		}
 	}

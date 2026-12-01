@@ -18,6 +18,7 @@ type docPayload struct {
 	Version    int                 `json:"v"`
 	Files      map[string]docEntry `json:"files,omitempty"`
 	Tombstones map[string]string   `json:"tombstones,omitempty"`
+	Synced     map[string]string   `json:"synced,omitempty"`
 }
 
 // DocumentStore is a portable Store backed by a document.Document
@@ -44,6 +45,9 @@ func (s *DocumentStore) load(raw []byte) docPayload {
 	}
 	if p.Tombstones == nil {
 		p.Tombstones = map[string]string{}
+	}
+	if p.Synced == nil {
+		p.Synced = map[string]string{}
 	}
 	return p
 }
@@ -141,6 +145,30 @@ func (s *DocumentStore) PutTombstones(ctx context.Context, tombstones map[string
 		p.Tombstones = make(map[string]string, len(tombstones))
 		for k, v := range tombstones {
 			p.Tombstones[k] = v
+		}
+		return json.Marshal(p)
+	})
+}
+
+func (s *DocumentStore) GetSynced(ctx context.Context) (map[string]string, error) {
+	raw, err := s.doc.Read(ctx)
+	if err != nil {
+		return nil, err
+	}
+	p := s.load(raw)
+	out := make(map[string]string, len(p.Synced))
+	for k, v := range p.Synced {
+		out[k] = v
+	}
+	return out, nil
+}
+
+func (s *DocumentStore) PutSynced(ctx context.Context, synced map[string]string) error {
+	return s.doc.Update(ctx, func(raw []byte) ([]byte, error) {
+		p := s.load(raw)
+		p.Synced = make(map[string]string, len(synced))
+		for k, v := range synced {
+			p.Synced[k] = v
 		}
 		return json.Marshal(p)
 	})

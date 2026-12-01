@@ -22,6 +22,7 @@ const metaFileName = ".orb-pack.json"
 type metaDoc struct {
 	Version    int               `json:"v"`
 	Tombstones map[string]string `json:"tombstones,omitempty"`
+	Synced     map[string]string `json:"synced,omitempty"`
 }
 
 // DirStore stores pack files directly under root with atomic writes and
@@ -218,32 +219,58 @@ func (d *DirStore) metaPath() string {
 	return filepath.Join(d.root, metaFileName)
 }
 
-func (d *DirStore) GetTombstones(_ context.Context) (map[string]string, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-
+func (d *DirStore) readMetaLocked() metaDoc {
 	raw, err := os.ReadFile(d.metaPath())
-	if errors.Is(err, os.ErrNotExist) {
-		return map[string]string{}, nil
-	}
 	if err != nil {
-		return nil, err
+		return metaDoc{Version: 1, Tombstones: map[string]string{}, Synced: map[string]string{}}
 	}
 	var m metaDoc
 	if err := json.Unmarshal(raw, &m); err != nil {
-		return map[string]string{}, nil
+		return metaDoc{Version: 1, Tombstones: map[string]string{}, Synced: map[string]string{}}
+	}
+	if m.Version == 0 {
+		m.Version = 1
 	}
 	if m.Tombstones == nil {
-		return map[string]string{}, nil
+		m.Tombstones = map[string]string{}
 	}
-	return m.Tombstones, nil
+	if m.Synced == nil {
+		m.Synced = map[string]string{}
+	}
+	return m
+}
+
+func (d *DirStore) GetTombstones(_ context.Context) (map[string]string, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.readMetaLocked().Tombstones, nil
 }
 
 func (d *DirStore) PutTombstones(_ context.Context, tombstones map[string]string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	m := metaDoc{Version: 1, Tombstones: tombstones}
+	m := d.readMetaLocked()
+	m.Tombstones = tombstones
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	return atomicWriteFile(d.metaPath(), raw, 0o600)
+}
+
+func (d *DirStore) GetSynced(_ context.Context) (map[string]string, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.readMetaLocked().Synced, nil
+}
+
+func (d *DirStore) PutSynced(_ context.Context, synced map[string]string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	m := d.readMetaLocked()
+	m.Synced = synced
 	raw, err := json.Marshal(m)
 	if err != nil {
 		return err

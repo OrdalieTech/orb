@@ -157,39 +157,63 @@ func TestZeroWriteIdempotentConvergence(t *testing.T) {
 func TestConflictPreservationIdempotent(t *testing.T) {
 	ctx := t.Context()
 	owner := files.New(files.NewDocumentStore(&document.Memory{}), files.Config{})
-	member := files.New(files.NewDocumentStore(&document.Memory{}), files.Config{})
+	memberA := files.New(files.NewDocumentStore(&document.Memory{}), files.Config{})
+	memberB := files.New(files.NewDocumentStore(&document.Memory{}), files.Config{})
 
-	if _, err := owner.WriteFile(ctx, "notes/plan.md", []byte("owner version"), 1000); err != nil {
+	// Initial synced version reaches both members cleanly.
+	if _, err := owner.WriteFile(ctx, "notes/plan.md", []byte("v1 base"), 1000); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := member.WriteFile(ctx, "notes/plan.md", []byte("member version"), 2000); err != nil {
+	baseShared, _ := owner.Shareable(ctx)
+	if _, err := memberA.MergeShared(ctx, []map[string]json.RawMessage{baseShared}, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := memberB.MergeShared(ctx, []map[string]json.RawMessage{baseShared}, false, nil); err != nil {
 		t.Fatal(err)
 	}
 
-	// Owner folds member hand-in (keepOwn=true): owner keeps its file and preserves member's as conflict sibling.
-	memberShared, _ := member.Shareable(ctx)
-	changed, err := owner.MergeShared(ctx, []map[string]json.RawMessage{memberShared}, true, nil)
+	// Normal sequential update from owner -> memberA takes it with ZERO conflict files.
+	if _, err := owner.WriteFile(ctx, "notes/plan.md", []byte("v2 owner"), 1500); err != nil {
+		t.Fatal(err)
+	}
+	v2Shared, _ := owner.Shareable(ctx)
+	if mChanged, err := memberA.MergeShared(ctx, []map[string]json.RawMessage{v2Shared}, false, nil); err != nil || len(mChanged) != 1 || mChanged[0] != "notes/plan.md" {
+		t.Fatalf("normal remote update spawned unexpected changes: %v, err=%v", mChanged, err)
+	}
+
+	// Two members edit concurrently offline: owner takes first batch and preserves second as conflict sibling.
+	if _, err := memberA.WriteFile(ctx, "notes/plan.md", []byte("member A version"), 2000); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := memberB.WriteFile(ctx, "notes/plan.md", []byte("member B version"), 2100); err != nil {
+		t.Fatal(err)
+	}
+	sharedA, _ := memberA.Shareable(ctx)
+	sharedB, _ := memberB.Shareable(ctx)
+	changed, err := owner.MergeShared(ctx, []map[string]json.RawMessage{sharedA, sharedB}, true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(changed) != 1 || !strings.HasPrefix(changed[0], "notes/plan.conflict-") || !strings.HasSuffix(changed[0], ".md") {
-		t.Fatalf("owner conflict sibling = %v", changed)
+	var conflictName string
+	for _, c := range changed {
+		if strings.HasPrefix(c, "notes/plan.conflict-") && strings.HasSuffix(c, ".md") {
+			conflictName = c
+		}
 	}
-	conflictName := changed[0]
-
-	// Owner's original is untouched.
+	if conflictName == "" {
+		t.Fatalf("expected conflict sibling in %v", changed)
+	}
 	e, ok, _ := owner.ReadFile(ctx, "notes/plan.md")
-	if !ok || string(e.Data) != "owner version" {
-		t.Fatalf("owner original = %q, want owner version", e.Data)
+	if !ok || string(e.Data) != "member A version" {
+		t.Fatalf("owner primary = %q, want member A version", e.Data)
 	}
-	// Conflict sibling holds member's version.
 	ce, ok, _ := owner.ReadFile(ctx, conflictName)
-	if !ok || string(ce.Data) != "member version" {
-		t.Fatalf("conflict sibling = %q, want member version", ce.Data)
+	if !ok || string(ce.Data) != "member B version" {
+		t.Fatalf("conflict sibling = %q, want member B version", ce.Data)
 	}
 
 	// Repeating the same merge does NOT duplicate or rewrite the conflict sibling.
-	changed2, err := owner.MergeShared(ctx, []map[string]json.RawMessage{memberShared}, true, nil)
+	changed2, err := owner.MergeShared(ctx, []map[string]json.RawMessage{sharedA, sharedB}, true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,18 +221,18 @@ func TestConflictPreservationIdempotent(t *testing.T) {
 		t.Fatalf("repeat conflict merge changed = %v, want empty", changed2)
 	}
 
-	// Member taking owner's version (keepOwn=false): member takes owner's file and preserves its own as conflict sibling.
+	// Member B (holding uncommitted offline edit) takes owner's version: preserves its own as conflict sibling.
 	ownerShared, _ := owner.Shareable(ctx)
-	mChanged, err := member.MergeShared(ctx, []map[string]json.RawMessage{ownerShared}, false, nil)
+	mChanged, err := memberB.MergeShared(ctx, []map[string]json.RawMessage{ownerShared}, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(mChanged) < 1 {
-		t.Fatalf("expected member changes, got %v", mChanged)
+	if len(mChanged) < 2 {
+		t.Fatalf("member conflict merge changed = %v, want main file + conflict sibling", mChanged)
 	}
-	me, ok, _ := member.ReadFile(ctx, "notes/plan.md")
-	if !ok || !bytes.Equal(me.Data, []byte("owner version")) {
-		t.Fatalf("member plan.md = %q, want owner version", me.Data)
+	me, ok, _ := memberB.ReadFile(ctx, "notes/plan.md")
+	if !ok || !bytes.Equal(me.Data, []byte("member A version")) {
+		t.Fatalf("member plan.md = %q, want member A version", me.Data)
 	}
 }
 
