@@ -95,13 +95,13 @@ fun OrbTheme(corner: Int = 0, content: @Composable () -> Unit) = CompositionLoca
 fun type(size: TextUnit = Size.Body, color: Color = Color.Unspecified, weight: FontWeight = FontWeight.Normal) =
     TextStyle(fontFamily = Mono, fontSize = size, color = color, fontWeight = weight, letterSpacing = if (size >= Size.Title) (-0.02).em else 0.em, lineHeight = 1.45.em)
 
-/** The only text primitive. Labels are small caps in medium weight; everything else is sentence case. */
+/** The only text primitive. Labels stay in natural case at label size in medium weight. */
 @Composable
 fun T(
     text: String, modifier: Modifier = Modifier, size: TextUnit = Size.Body, color: Color = p.fg, bold: Boolean = false,
     weight: FontWeight = if (bold) Strong else Regular, label: Boolean = false, lines: Int = Int.MAX_VALUE,
 ) = BasicText(
-    if (label) text.uppercase() else text, modifier,
-    if (label) type(Size.Label, color, Medium).copy(letterSpacing = 0.06.em) else type(size, color, weight),
+    text, modifier,
+    if (label) type(Size.Label, color, Medium) else type(size, color, weight),
     overflow = TextOverflow.Ellipsis, maxLines = lines,
 )

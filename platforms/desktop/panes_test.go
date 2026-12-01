@@ -157,18 +157,10 @@ func TestUpdatePrefsAndVersionComparison(t *testing.T) {
 	}
 }
 
-func TestHighlightCodeAndSimpleMarkdown(t *testing.T) {
+func TestHighlightCode(t *testing.T) {
 	ranges := highlightCode("package main\n// comment\nfunc main() { x := \"hi\" + 42 }\n", ".go", light)
 	if len(ranges) < 4 {
 		t.Fatalf("expected syntax highlight ranges, got %d", len(ranges))
-	}
-
-	blocks := parseSimpleMarkdown("# Title\n\nHello **world** and `code`.\n\n- item 1\n\n```go\nfmt.Println()\n```\n")
-	if len(blocks) != 4 {
-		t.Fatalf("expected 4 markdown blocks, got %d", len(blocks))
-	}
-	if blocks[0].Type != "h" || blocks[1].Type != "p" || blocks[2].Type != "li" || blocks[3].Type != "code" {
-		t.Fatalf("unexpected block types: %+v", blocks)
 	}
 }
 
@@ -186,7 +178,6 @@ func TestTopBarGroupedSubTabsAndCleanFilePane(t *testing.T) {
 		name:         "todo.md",
 		content:      "# Todo\n- ship it\n",
 		savedContent: "# Todo\n- ship it\n",
-		previewMD:    false,
 	}
 
 	a.show("t1")
@@ -199,11 +190,11 @@ func TestTopBarGroupedSubTabsAndCleanFilePane(t *testing.T) {
 	if !tt.HasText("Folio API") || !tt.HasText("todo.md") || !tt.HasText("Other") {
 		t.Fatalf("expected Top Bar grouped sub-tabs, got texts=%q", tt.Texts())
 	}
-	// Clean FilePane header: opens directly editable with tidy path + optional Preview toggle for .md, NO Reload or MITOSIS badge.
-	if !tt.HasText("notes/todo.md") || !tt.HasText("Preview") {
-		t.Fatalf("expected tidy path and Preview toggle, got texts=%q", tt.Texts())
+	// Clean FilePane header: direct editor with tidy path only, NO Preview/Edit/Reload/MITOSIS clutter.
+	if !tt.HasText("notes/todo.md") {
+		t.Fatalf("expected tidy path, got texts=%q", tt.Texts())
 	}
-	if tt.HasText("Reload") || tt.HasText("MITOSIS") {
-		t.Fatalf("unexpected Reload or MITOSIS badge in FilePane header: %q", tt.Texts())
+	if tt.HasText("Preview") || tt.HasText("Edit") || tt.HasText("Reload") || tt.HasText("MITOSIS") {
+		t.Fatalf("unexpected Preview/Edit/Reload/MITOSIS clutter in FilePane header: %q", tt.Texts())
 	}
 }

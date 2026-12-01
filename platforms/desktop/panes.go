@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
@@ -89,7 +88,6 @@ type filePaneState struct {
 	saving       bool
 	conflict     bool
 	err          string
-	previewMD    bool
 	bitmap       *ui.Bitmap
 	video        *ui.VideoPlayer
 	tempPath     string
@@ -126,11 +124,10 @@ func (a *app) openFile(machine, filePath, splitSide string) {
 	id := fileTabID(machine, filePath)
 	if a.files[id] == nil {
 		a.files[id] = &filePaneState{
-			machine:   machine,
-			path:      filePath,
-			name:      path.Base(filePath),
-			previewMD: false, // open directly editable, no Edit-button gate
-			zoom:      1,
+			machine: machine,
+			path:    filePath,
+			name:    path.Base(filePath),
+			zoom:    1,
 		}
 		a.loadFilePane(id)
 	}
@@ -175,13 +172,11 @@ func (a *app) loadFilePane(id string) {
 		if !ok {
 			return
 		}
-		ext := strings.ToLower(path.Ext(p))
 		st = &filePaneState{
-			machine:   machine,
-			path:      p,
-			name:      path.Base(p),
-			previewMD: ext == ".md" || ext == ".markdown",
-			zoom:      1,
+			machine: machine,
+			path:    p,
+			name:    path.Base(p),
+			zoom:    1,
 		}
 		a.files[id] = st
 	}
@@ -349,7 +344,6 @@ func (a *app) filePane(c *ui.Context, id string, x *tile) {
 	}
 	pal := p(c)
 	ext := strings.ToLower(path.Ext(st.name))
-	isMD := ext == ".md" || ext == ".markdown"
 	dirty := !st.binary && st.content != st.savedContent
 
 	if x == a.active {
@@ -358,32 +352,14 @@ func (a *app) filePane(c *ui.Context, id string, x *tile) {
 				a.saveFilePane(id, false)
 			}
 		})
-		if isMD {
-			c.OnShortcut(cmd, ui.KeyE, func() {
-				st.previewMD = !st.previewMD
-			})
-		}
 	}
 
 	ui.Column(c).Fill().Background(pal.bg).Children(func() {
-		// Ultra-clean 32px file bar: single tidy path + dirty dot on left; Save (when modified)
-		// and Edit/Preview (for .md) on right.
+		// Ultra-clean 32px file bar: single tidy path + dirty dot on left; Save only when modified.
 		ui.Row(c).FillWidth().Height(32).Padding(0, margin).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.rule.Alpha(0.55)).Children(func() {
 			ui.Text(c, tidy(st.path)).Grow(1).Basis(0).MinWidth(0).FontSize(12).TextColor(pal.meta).SingleLine().Tooltip(st.path)
 			if dirty {
 				ui.Text(c, "•").FontSize(small).FontWeight(strong).TextColor(rupture)
-			}
-			if isMD && !st.binary {
-				modeLabel := "Preview"
-				if st.previewMD {
-					modeLabel = "Source"
-				}
-				btn := hover(ui.Row(c.Key("md-toggle")).Padding(2, 8).Radius(6).Border(1, pal.rule), pal.hover).Children(func() {
-					ui.Text(c, modeLabel).FontSize(12).TextColor(pal.mute)
-				}).Tooltip(modeLabel + "  " + keys("E"))
-				if press(btn) {
-					st.previewMD = !st.previewMD
-				}
 			}
 			if dirty {
 				saveLbl := "Save " + keys("S")
@@ -440,15 +416,6 @@ func (a *app) filePane(c *ui.Context, id string, x *tile) {
 			ui.Column(c).Grow(1).FillWidth().Justify(ui.Center).AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Text(c, st.name).FontSize(15).FontWeight(strong).TextColor(pal.fg)
 				ui.Text(c, fmt.Sprintf("Binary file · %s · %s", cmp.Or(st.mime, "application/octet-stream"), formatBytes(st.size))).FontSize(12).TextColor(pal.meta)
-			})
-		case isMD && st.previewMD:
-			blocks := parseSimpleMarkdown(st.content)
-			ui.Scroll(c.Key("md-scroll:" + id)).Grow(1).Basis(0).FillWidth().Children(func() {
-				ui.Column(c).FillWidth().MaxWidth(760).Padding(20, margin, 40).Gap(10).Children(func() {
-					for i, b := range blocks {
-						markdown(c.Key(fmt.Sprint(i)), b, size, pal.fg, nil, 0)
-					}
-				})
 			})
 		default:
 			ranges := highlightCode(st.content, ext, *pal)
@@ -744,120 +711,6 @@ func highlightCode(src, ext string, pal palette) []ui.TextRange {
 
 func isIdentStart(r rune) bool { return unicode.IsLetter(r) || r == '_' }
 func isIdentRune(r rune) bool  { return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' }
-
-// --- Lightweight Markdown block parser for .md file preview ---
-
-func parseSimpleMarkdown(src string) []Block {
-	lines := strings.Split(strings.ReplaceAll(src, "\r\n", "\n"), "\n")
-	var out []Block
-	for i := 0; i < len(lines); {
-		line := lines[i]
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" {
-			i++
-			continue
-		}
-		// Fenced code block
-		if strings.HasPrefix(trimmed, "```") {
-			lang := strings.TrimSpace(strings.TrimPrefix(trimmed, "```"))
-			i++
-			var body []string
-			for i < len(lines) && !strings.HasPrefix(strings.TrimSpace(lines[i]), "```") {
-				body = append(body, lines[i])
-				i++
-			}
-			if i < len(lines) {
-				i++
-			}
-			out = append(out, Block{Type: "code", Lang: lang, Text: strings.Join(body, "\n")})
-			continue
-		}
-		// Horizontal rule
-		if trimmed == "---" || trimmed == "***" || trimmed == "___" {
-			out = append(out, Block{Type: "rule"})
-			i++
-			continue
-		}
-		// Heading
-		if strings.HasPrefix(trimmed, "#") {
-			lvl := 0
-			for lvl < len(trimmed) && lvl < 6 && trimmed[lvl] == '#' {
-				lvl++
-			}
-			if lvl < len(trimmed) && trimmed[lvl] == ' ' {
-				out = append(out, Block{Type: "h", Level: lvl, Spans: parseInlineSpans(strings.TrimSpace(trimmed[lvl+1:]))})
-				i++
-				continue
-			}
-		}
-		// Blockquote
-		if strings.HasPrefix(trimmed, ">") {
-			var q []string
-			for i < len(lines) && strings.HasPrefix(strings.TrimSpace(lines[i]), ">") {
-				q = append(q, strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(lines[i]), ">")))
-				i++
-			}
-			out = append(out, Block{Type: "quote", Blocks: []Block{{Type: "p", Spans: parseInlineSpans(strings.Join(q, " "))}}})
-			continue
-		}
-		// List item
-		if strings.HasPrefix(trimmed, "- ") || strings.HasPrefix(trimmed, "* ") {
-			out = append(out, Block{Type: "li", Mark: "•", Spans: parseInlineSpans(strings.TrimSpace(trimmed[2:]))})
-			i++
-			continue
-		}
-		// Paragraph
-		var para []string
-		for i < len(lines) {
-			t := strings.TrimSpace(lines[i])
-			if t == "" || strings.HasPrefix(t, "#") || strings.HasPrefix(t, "```") || strings.HasPrefix(t, ">") || strings.HasPrefix(t, "- ") || strings.HasPrefix(t, "* ") || t == "---" {
-				break
-			}
-			para = append(para, lines[i])
-			i++
-		}
-		if len(para) > 0 {
-			out = append(out, Block{Type: "p", Spans: parseInlineSpans(strings.Join(para, " "))})
-		} else {
-			i++
-		}
-	}
-	return out
-}
-
-func parseInlineSpans(s string) []Span {
-	var out []Span
-	var buf strings.Builder
-	flush := func() {
-		if buf.Len() > 0 {
-			out = append(out, Span{Text: buf.String()})
-			buf.Reset()
-		}
-	}
-	for i := 0; i < len(s); {
-		if s[i] == '`' {
-			if end := strings.IndexByte(s[i+1:], '`'); end >= 0 {
-				flush()
-				out = append(out, Span{Text: s[i+1 : i+1+end], Code: true})
-				i += end + 2
-				continue
-			}
-		}
-		if strings.HasPrefix(s[i:], "**") {
-			if end := strings.Index(s[i+2:], "**"); end >= 0 {
-				flush()
-				out = append(out, Span{Text: s[i+2 : i+2+end], Bold: true})
-				i += end + 4
-				continue
-			}
-		}
-		r, sz := utf8.DecodeRuneInString(s[i:])
-		buf.WriteRune(r)
-		i += sz
-	}
-	flush()
-	return out
-}
 
 func clampIndex(i, n int) int {
 	if n <= 0 {

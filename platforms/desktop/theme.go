@@ -156,7 +156,7 @@ func theme(c *ui.Context) {
 // label is small caps in medium weight, tracked out as small text wants; everything else is
 // sentence case.
 func label(c *ui.Context, s string) ui.Element {
-	return ui.Text(c, strings.ToUpper(s)).FontSize(labelSize + 1).FontWeight(medium).LetterSpacing(0.9).TextColor(p(c).mute).SingleLine()
+	return ui.Text(c, s).FontSize(labelSize + 1).FontWeight(medium).TextColor(p(c).meta).SingleLine()
 }
 
 // press makes e give way under the pointer the moment it goes down (scaled to 0.97), and reports a

@@ -6,9 +6,6 @@
   let { fileId } = $props();
 
   let parsed = $derived(parseFileTabId(fileId));
-  let isMarkdown = $derived(
-    /\.(md|markdown|mdx)$/i.test(parsed?.name || "") || mime === "text/markdown",
-  );
 
   let loading = $state(true);
   let saving = $state(false);
@@ -20,7 +17,6 @@
   let binary = $state(false);
   let mime = $state("text/plain");
   let size = $state(0);
-  let mdMode = $state("edit"); // direct editing by default; optional preview toggle
   let imgZoom = $state(1);
 
   let dirty = $derived(!binary && content !== savedContent);
@@ -56,7 +52,6 @@
       mime = res.mime || "text/plain";
       size = res.size || 0;
       imgZoom = 1;
-      mdMode = "edit";
     } catch (err) {
       error = err?.message || "Failed to load file";
     } finally {
@@ -105,61 +100,6 @@
       if (dirty || conflict) saveFile(false);
     }
   }
-
-  // Minimal, safe Markdown block parser for preview (no raw HTML injection).
-  function parseMdLines(src) {
-    const lines = (src || "").split(/\r?\n/);
-    const blocks = [];
-    let i = 0;
-    while (i < lines.length) {
-      const line = lines[i];
-      if (line.startsWith("```")) {
-        const lang = line.slice(3).trim();
-        const code = [];
-        i++;
-        while (i < lines.length && !lines[i].startsWith("```")) {
-          code.push(lines[i]);
-          i++;
-        }
-        blocks.push({ type: "code", lang, text: code.join("\n") });
-        i++;
-        continue;
-      }
-      const h = /^(#{1,4})\s+(.*)$/.exec(line);
-      if (h) {
-        blocks.push({ type: "h", level: h[1].length, text: h[2] });
-        i++;
-        continue;
-      }
-      if (/^\s*[-*+]\s+/.test(line)) {
-        const items = [];
-        while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
-          items.push(lines[i].replace(/^\s*[-*+]\s+/, ""));
-          i++;
-        }
-        blocks.push({ type: "ul", items });
-        continue;
-      }
-      if (/^---+$/.test(line.trim())) {
-        blocks.push({ type: "hr" });
-        i++;
-        continue;
-      }
-      if (!line.trim()) {
-        i++;
-        continue;
-      }
-      const para = [];
-      while (i < lines.length && lines[i].trim() && !lines[i].startsWith("#") && !lines[i].startsWith("```") && !/^\s*[-*+]\s+/.test(lines[i])) {
-        para.push(lines[i]);
-        i++;
-      }
-      blocks.push({ type: "p", text: para.join(" ") });
-    }
-    return blocks;
-  }
-
-  let mdBlocks = $derived(isMarkdown && mdMode === "preview" ? parseMdLines(content) : []);
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -176,15 +116,6 @@
       {#if dirty && !binary}
         <button type="button" class="btn-save" disabled={saving} onclick={() => saveFile(false)}>
           {saving ? "Saving…" : "Save ⌘S"}
-        </button>
-      {/if}
-      {#if isMarkdown && !binary}
-        <button
-          type="button"
-          class="btn-subtle"
-          onclick={() => (mdMode = mdMode === "preview" ? "edit" : "preview")}
-        >
-          {mdMode === "preview" ? "Source" : "Preview"}
         </button>
       {/if}
       {#if isImage}
@@ -228,29 +159,6 @@
     </div>
   {:else if binary}
     <div class="file-state">Binary file · {mime} · {size} bytes</div>
-  {:else if isMarkdown && mdMode === "preview"}
-    <article class="md-preview scroll">
-      {#each mdBlocks as b}
-        {#if b.type === "h"}
-          {#if b.level === 1}<h1>{b.text}</h1>
-          {:else if b.level === 2}<h2>{b.text}</h2>
-          {:else if b.level === 3}<h3>{b.text}</h3>
-          {:else}<h4>{b.text}</h4>{/if}
-        {:else if b.type === "code"}
-          <pre><code>{b.text}</code></pre>
-        {:else if b.type === "ul"}
-          <ul>
-            {#each b.items as item}
-              <li>{item}</li>
-            {/each}
-          </ul>
-        {:else if b.type === "hr"}
-          <hr />
-        {:else}
-          <p>{b.text}</p>
-        {/if}
-      {/each}
-    </article>
   {:else}
     <textarea
       class="code-editor scroll"
@@ -380,40 +288,6 @@
     font-size: 12.5px;
     line-height: 1.6;
     tab-size: 2;
-  }
-  .md-preview {
-    flex: 1;
-    min-height: 0;
-    overflow: auto;
-    padding: 24px 32px;
-    max-width: 780px;
-    line-height: 1.65;
-    font-size: 14px;
-  }
-  .md-preview h1,
-  .md-preview h2,
-  .md-preview h3 {
-    font-weight: 600;
-    margin: 1.2em 0 0.5em;
-  }
-  .md-preview h1 { font-size: 1.45em; }
-  .md-preview h2 { font-size: 1.2em; }
-  .md-preview pre {
-    background: var(--well);
-    border: 1px solid var(--hair);
-    border-radius: 6px;
-    padding: 12px 14px;
-    overflow: auto;
-    font-family: var(--mono);
-    font-size: 12px;
-  }
-  .md-preview ul {
-    padding-left: 20px;
-  }
-  .md-preview hr {
-    border: 0;
-    border-top: 1px solid var(--hair);
-    margin: 16px 0;
   }
   .media-stage {
     flex: 1;

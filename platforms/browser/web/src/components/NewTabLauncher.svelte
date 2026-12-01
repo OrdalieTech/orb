@@ -395,11 +395,9 @@
     flex-shrink: 0;
   }
   .badge {
-    font-size: 9px;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
+    font-size: 10px;
     padding: 1px 5px;
-    border-radius: 999px;
+    border-radius: 4px;
     border: 1px solid var(--line);
     color: var(--accent);
   }

@@ -222,7 +222,7 @@ class ScreensStabilityTest {
         say(JSONObject().put("t", "state").put("self", "me").put("up", true)
             .put("login", JSONObject().put("machine", "me").put("provider", "mcp:linear").put("state", "starting").put("detail", "asking linear…")))
         until("the sign-in never showed") { shown("asking linear…") }
-        assertTrue(shown("SIGN IN · LINEAR"))
+        assertTrue(shown("sign in · linear"))
     }
 
     @Test fun backClosesAServersMenuBeforeTheScreen() {

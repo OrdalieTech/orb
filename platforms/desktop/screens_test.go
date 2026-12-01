@@ -601,7 +601,7 @@ func TestModelSelectorNoDuplicateInUse(t *testing.T) {
 	tt := ui.NewTester(a.view, 1080, 760)
 	tt.Frame()
 	texts := tt.Texts()
-	if !tt.HasText("providers ›") || !tt.HasText("IN USE") || !tt.HasText("med") {
+	if !tt.HasText("providers ›") || !tt.HasText("in use") || !tt.HasText("med") {
 		t.Fatalf("model sheet missing expected UI elements, got %q", texts)
 	}
 	// claude-sonnet-4 appears in the prompt bar + sheet header + once in the list (not twice in the list).
