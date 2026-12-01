@@ -52,7 +52,11 @@ data class Exchange(
 data class Row(
     val key: String, val kind: String, val text: String, val via: String, val alarm: Boolean, val images: List<String>, val block: Block?,
     val exchange: Exchange?, val live: Boolean, val what: String, val now: String, val failed: Int, val actions: List<Action>,
+    val entryId: String = "", val branch: Int = 0, val branches: List<String> = emptyList(),
 )
+data class FsEntry(val name: String, val dir: Boolean, val size: Long, val modTime: Long, val git: String = "")
+data class FsList(val path: String, val parent: String, val entries: List<FsEntry>)
+data class FsFile(val path: String, val name: String, val size: Long, val modTime: Long, val binary: Boolean, val mime: String, val content: String)
 data class Method(val auth: String, val label: String, val about: String, val account: Boolean)
 data class Provider(val id: String, val name: String, val methods: List<Method>, val models: Int, val ready: Boolean, val holds: String, val status: String, val source: String)
 data class Account(val provider: String, val providerName: String, val id: String, val name: String, val active: Boolean, val plan: String, val windows: List<Window>)
@@ -122,7 +126,35 @@ private fun row(o: JSONObject) = Row(
     o.optString("k"), o.optString("kind"), o.optString("text"), o.optString("via"), o.optBoolean("alarm"), o.strings("images"), o.obj("block")?.let(::block),
     o.obj("exchange")?.let(::exchange), o.optBoolean("live"), o.optString("what"), o.optString("now"), o.optInt("failed"),
     o.list("actions") { Action(it.optString("k"), it.optString("verb"), it.optString("target"), it.optString("result"), it.optBoolean("live"), it.optBoolean("failed")) },
+    o.optString("entry_id"), o.optInt("branch"), o.strings("branches"),
 )
+fun parseRow(o: JSONObject): Row = row(o)
+fun parseFsList(r: Reply): FsList? = r.obj?.let { o ->
+    FsList(
+        path = o.optString("path"),
+        parent = o.optString("parent"),
+        entries = o.list("entries") { e ->
+            FsEntry(
+                name = e.optString("name"),
+                dir = e.optBoolean("dir"),
+                size = e.optLong("size"),
+                modTime = e.optLong("mod_time"),
+                git = e.optString("git"),
+            )
+        },
+    )
+}
+fun parseFsFile(r: Reply): FsFile? = r.obj?.let { o ->
+    FsFile(
+        path = o.optString("path"),
+        name = o.optString("name"),
+        size = o.optLong("size"),
+        modTime = o.optLong("mod_time"),
+        binary = o.optBoolean("binary"),
+        mime = o.optString("mime"),
+        content = o.optString("content"),
+    )
+}
 
 fun providers(a: JSONArray?) = a.map { p ->
     Provider(p.optString("id"), p.optString("name"), p.list("methods") { Method(it.optString("auth"), it.optString("label"), it.optString("about"), it.optBoolean("account")) },
@@ -326,4 +358,35 @@ class View(private val scope: CoroutineScope, orb: Orb, private val budget: Int,
             withContext(Dispatchers.Main) { onDone(r.error) }
         }
     }
+
+    /** Edits a previous user message in a conversation, forking a clean branch. */
+    suspend fun editMessage(tabId: String, entryId: String, text: String): Reply =
+        ask("edit", "tab" to tabId, "entry_id" to entryId, "text" to text)
+
+    /** Switches a conversation to a sibling branch entry. */
+    fun switchBranch(tabId: String, entryId: String) =
+        send("branch", "tab" to tabId, "entry_id" to entryId)
+
+    /** Lists files on a machine (or "mitosis" for the Mitosis shared file pack). */
+    suspend fun fsList(machine: String, path: String = ""): Pair<FsList?, String?> {
+        val r = ask("fs.list", "machine" to machine, "path" to path)
+        return parseFsList(r) to r.error
+    }
+
+    /** Reads a file from a machine (or "mitosis" for the Mitosis shared file pack). */
+    suspend fun fsRead(machine: String, path: String): Pair<FsFile?, String?> {
+        val r = ask("fs.read", "machine" to machine, "path" to path)
+        return parseFsFile(r) to r.error
+    }
+
+    /** Writes a file on a machine (or "mitosis" for the Mitosis shared file pack). */
+    suspend fun fsWrite(machine: String, path: String, content: String, modTime: Long = 0L, binary: Boolean = false): Pair<Long?, String?> {
+        val r = ask("fs.write", "machine" to machine, "path" to path, "content" to content, "binary" to binary, "mod_time" to modTime)
+        val newMod = r.obj?.optLong("mod_time")
+        return newMod to r.error
+    }
+
+    /** Deletes a file from the Mitosis shared file pack (or machine). */
+    suspend fun fsDelete(machine: String, path: String): String? =
+        ask("fs.delete", "machine" to machine, "path" to path).error
 }

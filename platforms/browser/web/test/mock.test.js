@@ -273,3 +273,54 @@ test("createMockPeer answers as the view does: per-tab answer, invitation in sta
   const id = reply("s").result.tab;
   assert.equal(state().tabs.find(t => t.id === id).where, "ordalie-lab-3");
 });
+
+test("createMockPeer handles fs.list, fs.read, fs.write with conflict, and fs.delete", () => {
+  const { peer, replyFor } = makePeer();
+
+  peer.app(JSON.stringify({ do: "fs.list", id: "fl1", machine: "mitosis", path: "" }));
+  const root = replyFor("fl1").result;
+  assert.equal(root.entries.some(e => e.name === "notes" && e.dir), true);
+
+  peer.app(JSON.stringify({ do: "fs.read", id: "fr1", machine: "mitosis", path: "notes/todo.md" }));
+  const read1 = replyFor("fr1").result;
+  assert.equal(read1.name, "todo.md");
+  assert.equal(read1.mime, "text/markdown");
+  assert.ok(read1.content.includes("Mitosis Shared Notes"));
+
+  // Stale mod_time triggers conflict
+  peer.app(JSON.stringify({ do: "fs.write", id: "fw-conflict", machine: "mitosis", path: "notes/todo.md", content: "stale", mod_time: read1.mod_time - 1 }));
+  assert.equal(replyFor("fw-conflict").result.error, "conflict");
+
+  // Matching mod_time succeeds
+  peer.app(JSON.stringify({ do: "fs.write", id: "fw-ok", machine: "mitosis", path: "notes/todo.md", content: "# Updated\n", mod_time: read1.mod_time }));
+  assert.equal(replyFor("fw-ok").result.path, "notes/todo.md");
+
+  peer.app(JSON.stringify({ do: "fs.delete", id: "fd1", machine: "mitosis", path: "notes/todo.md" }));
+  assert.equal(replyFor("fd1").result.ok, true);
+
+  peer.app(JSON.stringify({ do: "fs.read", id: "fr2", machine: "mitosis", path: "notes/todo.md" }));
+  assert.equal(replyFor("fr2").result.error, "not_found");
+});
+
+test("createMockPeer handles edit and branch rotation on user messages", () => {
+  const { peer, frames, replyFor } = makePeer();
+  peer.app(JSON.stringify({ do: "send", id: "s1", tab: "tab-heavy", text: "original prompt" }));
+  const sentFrame = [...frames].reverse().find(f => f.t === "rows" && f.tab === "tab-heavy");
+  const entryId = sentFrame.rows.at(-1).entry_id;
+  assert.ok(entryId);
+
+  peer.app(JSON.stringify({ do: "edit", id: "e1", tab: "tab-heavy", entry_id: entryId, text: "edited prompt" }));
+  const editRes = replyFor("e1").result;
+  assert.equal(editRes.ok, true);
+  assert.notEqual(editRes.entry_id, entryId);
+
+  const editedFrame = [...frames].reverse().find(f => f.t === "rows" && f.tab === "tab-heavy");
+  const editedRow = editedFrame.rows.at(-1);
+  assert.equal(editedRow.text, "edited prompt");
+  assert.deepEqual(editedRow.branches, [entryId, editRes.entry_id]);
+
+  peer.app(JSON.stringify({ do: "branch", id: "b1", tab: "tab-heavy", entry_id: entryId }));
+  assert.equal(replyFor("b1").result.ok, true);
+  const switchedFrame = [...frames].reverse().find(f => f.t === "rows" && f.tab === "tab-heavy");
+  assert.equal(switchedFrame.rows.at(-1).text, "original prompt");
+});

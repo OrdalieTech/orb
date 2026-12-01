@@ -66,6 +66,78 @@ func (a *app) tabChips(c *ui.Context, x *tile) {
 		}
 		for _, id := range shown {
 			i := slices.Index(x.tabs, id)
+			if isClientTab(id) {
+				title, tip, hue, dirty := a.clientTabMeta(id)
+				on := x.tab == id
+				e := chip(id, on, func(hovered bool) {
+					ink := pal.mute
+					if on {
+						ink = pal.fg
+					}
+					if isFileTab(id) {
+						if m, _, ok := parseFileTab(id); ok && m == "mitosis" {
+							ui.Text(c, "◈").FontSize(11).TextColor(pal.meta)
+						} else {
+							where(c, hue, false, false, ink)
+						}
+					} else {
+						where(c, hue, false, false, ink)
+					}
+					w := 400
+					if on {
+						w = strong
+					}
+					ui.Text(c, title).MaxWidth(170).Shrink(1).MinWidth(36).FontSize(small).FontWeight(w).TextColor(ink).SingleLine()
+					if dirty {
+						ui.Text(c, "•").FontSize(small).FontWeight(strong).TextColor(rupture)
+					}
+					if on || hovered {
+						if closeX("Close  " + keys("W")) {
+							a.close(id)
+						}
+					} else {
+						ui.Box(c).Size(18, 18)
+					}
+				}).Tooltip(tip)
+				a.carry(e, carried{tab: id})
+				over, isDragOver := ui.DragOver[carried](e)
+				if isDragOver && over.tab != "" && over.tab != id {
+					from := slices.Index(x.tabs, over.tab)
+					after := from >= 0 && from < i
+					e.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+						lx := r.X
+						if after {
+							lx = r.X + r.W - 2
+						}
+						pt.Fill(ui.Rect{X: lx, Y: r.Y + 4, W: 2, H: r.H - 8}, pal.fg, 1)
+					})
+				}
+				if v, ok := ui.Drop[carried](e); ok && v.tab != "" && v.tab != id {
+					a.reorderTab(x, v.tab, i)
+				}
+				e.ContextMenu(func(m *ui.Menu) {
+					if m.Item("Open to the right").Chosen() {
+						a.place(x, "right", id, false)
+					}
+					if i > 0 && m.Item("Move left").Chosen() {
+						a.reorderTab(x, id, i-1)
+					}
+					if i+1 < len(x.tabs) && m.Item("Move right").Chosen() {
+						a.reorderTab(x, id, i+1)
+					}
+					if m.Item("Close").Shortcut(cmd, ui.KeyW).Chosen() {
+						a.close(id)
+					}
+				})
+				if press(e) {
+					if sp := clickSplit(e); sp != "" {
+						a.place(x, sp, id, false)
+					} else {
+						a.show(id)
+					}
+				}
+				continue
+			}
 			t := o.tab(id)
 			if t == nil {
 				continue
@@ -151,7 +223,12 @@ func (a *app) tabChips(c *ui.Context, x *tile) {
 			hover(more, pal.hover)
 			more.Menu(func(m *ui.Menu) {
 				for _, id := range hidden {
-					if t := o.tab(id); t != nil && m.Item(cmp.Or(t.Title, "new session")).Chosen() {
+					if isClientTab(id) {
+						title, _, _, _ := a.clientTabMeta(id)
+						if m.Item(title).Chosen() {
+							a.show(id)
+						}
+					} else if t := o.tab(id); t != nil && m.Item(cmp.Or(t.Title, "new session")).Chosen() {
 						a.show(id)
 					}
 				}
@@ -173,7 +250,7 @@ func (a *app) tabChips(c *ui.Context, x *tile) {
 			plus := ui.Row(c.Key("+")).Size(28, 28).Radius(6).Justify(ui.Center).Shrink(0).Children(func() { ui.Text(c, "+").FontSize(18).TextColor(pal.mute) }).Tooltip("New tab  " + keys("T"))
 			if press(hover(plus, pal.hover)) {
 				a.activate(x)
-				a.show("")
+				a.openLauncher()
 			}
 		}
 		// Dropping a tab on the empty end of the bar moves it to the last slot of this tile.
@@ -204,7 +281,7 @@ func (a *app) reorderTab(x *tile, tabID string, to int) {
 		x.tabs = slices.Insert(x.tabs, max(0, to), tabID)
 		x.tab = tabID
 		a.activate(x)
-		if a.o != nil {
+		if a.o != nil && !isClientTab(tabID) {
 			a.o.send("move", "tab", tabID, "to", max(0, to))
 		}
 		return
@@ -324,15 +401,16 @@ func (a *app) unarchiveThread(e Entry) {
 	}, "archive", "key", e.Key, "archived", false)
 }
 
-// hit is one line of Go to, and what choosing it does: here, or (⌘↩) in a tile at the right.
+// hit is one line of Go to, and what choosing it does: here, or (⌘↩ / ⌥↩) in a tile at the right,
+// or (⌥⇧↩) in a tile below.
 type hit struct {
-	title, meta string
-	score       int
-	live, asks  bool
-	archived    bool
-	hue         int
-	here, right func()
-	thread      *Entry // a closed thread: its menu renames, archives/unarchives, or deletes it
+	title, meta        string
+	score              int
+	live, asks         bool
+	archived           bool
+	hue                int
+	here, right, below func()
+	thread             *Entry // a closed thread: its menu renames, archives/unarchives, or deletes it
 }
 
 func (a *app) paletteSheet(c *ui.Context) {
@@ -355,7 +433,39 @@ func (a *app) paletteSheet(c *ui.Context) {
 	for _, t := range o.state.Tabs {
 		t := t
 		add(hit{title: cmp.Or(t.Title, "new session"), meta: strings.Join(nonEmpty("open", map[bool]string{true: t.Where}[t.Remote]), " · "), live: t.Busy, asks: t.Ask != nil, hue: o.hue(t.Peer),
-			here: func() { a.show(t.ID) }, right: func() { a.place(a.active, "right", t.ID, false) }}, t.Title, t.Where, t.CWD, "open")
+			here:  func() { a.show(t.ID) },
+			right: func() { a.place(a.active, "right", t.ID, false) },
+			below: func() { a.place(a.active, "bottom", t.ID, false) }}, t.Title, t.Where, t.CWD, "open")
+	}
+	// Open file & terminal tabs and recent files
+	seenFiles := map[string]bool{}
+	for _, x := range a.root.tiles(nil) {
+		for _, id := range x.tabs {
+			if isClientTab(id) && !seenFiles[id] {
+				seenFiles[id] = true
+				id := id
+				title, tip, hue, _ := a.clientTabMeta(id)
+				add(hit{title: title, meta: "open", hue: hue,
+					here:  func() { a.show(id) },
+					right: func() { a.place(a.active, "right", id, false) },
+					below: func() { a.place(a.active, "bottom", id, false) }}, title, tip, "open file terminal")
+			}
+		}
+	}
+	for _, rf := range a.recentFiles {
+		rf := rf
+		id := fileTabID(rf.Machine, rf.Path)
+		if seenFiles[id] {
+			continue
+		}
+		hue := o.hue(rf.Machine)
+		if rf.Machine == "mitosis" {
+			hue = -1
+		}
+		add(hit{title: tidy(rf.Path), meta: a.machineLabel(rf.Machine), hue: hue,
+			here:  func() { a.openFile(rf.Machine, rf.Path, "") },
+			right: func() { a.openFile(rf.Machine, rf.Path, "right") },
+			below: func() { a.openFile(rf.Machine, rf.Path, "bottom") }}, rf.Path, a.machineLabel(rf.Machine), "file")
 	}
 	// Quick workspace & model actions (aligned with Web CommandPalette).
 	if len(o.state.Tabs) > 0 || a.overview {
@@ -420,7 +530,10 @@ func (a *app) paletteSheet(c *ui.Context) {
 				meta = m.Name + " · " + meta
 			}
 			add(hit{title: e.Title, meta: meta, live: e.Live, asks: e.Asks, hue: o.hue(e.Machine),
-				here: func() { a.open(e.Key) }, right: func() { a.dropped(a.active, "right", carried{key: e.Key}) }, thread: &e}, e.Title, e.CWD, mName)
+				here:   func() { a.open(e.Key) },
+				right:  func() { a.dropped(a.active, "right", carried{key: e.Key}) },
+				below:  func() { a.dropped(a.active, "bottom", carried{key: e.Key}) },
+				thread: &e}, e.Title, e.CWD, mName)
 		}
 	}
 	if a.showArchived {
@@ -446,27 +559,45 @@ func (a *app) paletteSheet(c *ui.Context) {
 		}
 	}
 	a.pick = min(max(a.pick, 0), max(len(hits)-1, 0))
-	choose := func(right bool) {
+	choose := func(splitSide string) {
 		if a.pick < len(hits) {
 			a.palette = false
-			if right {
-				hits[a.pick].right()
-			} else {
-				hits[a.pick].here()
+			h := hits[a.pick]
+			switch splitSide {
+			case "bottom":
+				if h.below != nil {
+					h.below()
+				} else if h.right != nil {
+					h.right()
+				} else {
+					h.here()
+				}
+			case "right":
+				if h.right != nil {
+					h.right()
+				} else {
+					h.here()
+				}
+			default:
+				h.here()
 			}
 		}
 	}
 	modal(c, &open, 600, func() {
-		in := field(c, &a.search, "Go to a conversation, a thread, a new session…", false).Margin(12, 12, 6).AutoFocus()
+		in := field(c, &a.search, "Go to a conversation, a thread, a file, a new session…", false).Margin(12, 12, 6).AutoFocus()
 		if in.Changed() {
 			a.pick = 0
 		}
 		if in.Submitted() {
-			choose(false)
+			choose("")
 		}
 		c.OnShortcut(0, ui.KeyDown, func() { a.pick++ })
 		c.OnShortcut(0, ui.KeyUp, func() { a.pick-- })
-		c.OnShortcut(cmd, ui.KeyEnter, func() { choose(true) })
+		c.OnShortcut(ui.Ctrl, ui.KeyN, func() { a.pick++ })
+		c.OnShortcut(ui.Ctrl, ui.KeyP, func() { a.pick-- })
+		c.OnShortcut(cmd, ui.KeyEnter, func() { choose("right") })
+		c.OnShortcut(ui.Alt, ui.KeyEnter, func() { choose("right") })
+		c.OnShortcut(ui.Alt|ui.Shift, ui.KeyEnter, func() { choose("bottom") })
 		ui.Scroll(c).FillWidth().MaxHeight(440).Shrink(1).Padding(0, 6, 8).Children(func() {
 			if len(hits) == 0 {
 				ui.Text(c, "Nothing matches “"+strings.TrimSpace(a.search)+"”").Padding(12, 10).FontSize(12).TextColor(pal.meta)
@@ -503,7 +634,8 @@ func (a *app) paletteSheet(c *ui.Context) {
 					}
 				}
 				if press(row) {
-					choose(false)
+					a.pick = i
+					choose(clickSplit(row))
 				}
 			}
 		})

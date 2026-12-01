@@ -346,6 +346,40 @@ func copyButton(c *ui.Context, text string) {
 	}
 }
 
+func (a *app) startEditMessage(tabID, entryID, text string) {
+	if tabID == "" || entryID == "" {
+		return
+	}
+	a.editingTab = tabID
+	a.editingEntry = entryID
+	a.editingText = text
+	a.editingFocus = true
+}
+
+func (a *app) cancelEditMessage() {
+	a.editingTab, a.editingEntry, a.editingText, a.editingFocus = "", "", "", false
+}
+
+func (a *app) submitEditMessage() {
+	tabID, entryID, text := a.editingTab, a.editingEntry, strings.TrimSpace(a.editingText)
+	a.cancelEditMessage()
+	if tabID == "" || entryID == "" || text == "" {
+		return
+	}
+	then(a.o, func(_ struct{}, err error) {
+		if err != nil {
+			a.say(err.Error())
+		}
+	}, "edit", "tab", tabID, "entry_id", entryID, "text", text)
+}
+
+func (a *app) rotateBranch(tabID, siblingID string) {
+	if tabID == "" || siblingID == "" {
+		return
+	}
+	a.o.send("branch", "tab", tabID, "entry_id", siblingID)
+}
+
 // turn: what the person said sits at right on a soft ground (a peer's says it came by Mitosis); Orb
 // just speaks, full width, its actions inline.
 func (a *app) turn(c *ui.Context, rows []Row, first bool, t *Tab) {
@@ -356,7 +390,11 @@ func (a *app) turn(c *ui.Context, rows []Row, first bool, t *Tab) {
 		if first {
 			top = 12
 		}
+		editing := you.EntryID != "" && a.editingTab == t.ID && a.editingEntry == you.EntryID
 		reading(c).Padding(top, margin, 16, 48).Gap(6).AlignItems(ui.End).Selectable().ContextMenu(func(m *ui.Menu) {
+			if you.EntryID != "" && m.Item("Edit message").Chosen() {
+				a.startEditMessage(t.ID, you.EntryID, you.Text)
+			}
 			if strings.TrimSpace(you.Text) != "" && m.Item("Copy message").Chosen() {
 				mygo.Clipboard.WriteText(you.Text)
 			}
@@ -365,8 +403,73 @@ func (a *app) turn(c *ui.Context, rows []Row, first bool, t *Tab) {
 				ui.Text(c, "from a peer").FontSize(labelSize).TextColor(blue).Unselectable()
 			}
 			a.pictures(c, you.Images, t)
-			if strings.TrimSpace(you.Text) != "" {
-				tokens(c, you.Text).MaxWidthPercent(100).Padding(9, 13).Radius(8).Background(pal.recessed).Border(1, pal.rule.Alpha(0.55)).FontSize(size)
+			if editing {
+				ui.Column(c.Key("edit:"+you.EntryID)).FillWidth().MaxWidth(560).Padding(8, 10).Gap(6).Radius(8).Background(pal.recessed).Border(1, pal.fg.Alpha(0.45)).Unselectable().Children(func() {
+					ed := ui.TextAreaBase(c.Key("edit-in:"+you.EntryID), &a.editingText).Lines(1, 8).FillWidth().FontSize(size).TextColor(pal.fg)
+					if a.editingFocus {
+						ed.AutoFocus()
+						a.editingFocus = false
+					}
+					ed.OnTextKey(func(k ui.TextKey) bool {
+						if k.Key == ui.KeyEscape {
+							a.cancelEditMessage()
+							return true
+						}
+						if k.Key == ui.KeyEnter && k.Mods == 0 {
+							a.submitEditMessage()
+							return true
+						}
+						return false
+					})
+					ui.Row(c).FillWidth().Gap(6).Justify(ui.End).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, "↩ send · ⇧↩ newline · esc cancel").Grow(1).FontSize(11).TextColor(pal.meta)
+						cancelBtn := hover(ui.Row(c.Key("edit-cancel")).Padding(3, 8).Radius(6).Border(1, pal.rule), pal.hover).Children(func() {
+							ui.Text(c, "Cancel").FontSize(12).TextColor(pal.mute)
+						})
+						if press(cancelBtn) {
+							a.cancelEditMessage()
+						}
+						sendBtn := hover(ui.Row(c.Key("edit-send")).Padding(3, 10).Radius(6).Background(pal.fg), pal.fg.Alpha(0.85)).Children(func() {
+							ui.Text(c, "Send").FontSize(12).FontWeight(medium).TextColor(pal.bg)
+						})
+						if press(sendBtn) {
+							a.submitEditMessage()
+						}
+					})
+				})
+			} else if strings.TrimSpace(you.Text) != "" {
+				bubble := tokensForTab(c, you.Text, func(p, splitSide string) {
+					if full := resolveFilePath(t.CWD, p); full != "" {
+						a.openFile(t.Peer, full, splitSide)
+					}
+				}).MaxWidthPercent(100).Padding(9, 13).Radius(8).Background(pal.recessed).Border(1, pal.rule.Alpha(0.55)).FontSize(size)
+				if you.EntryID != "" && bubble.DoubleClicked() {
+					a.startEditMessage(t.ID, you.EntryID, you.Text)
+				}
+			}
+			// Branch rotation switcher: [‹]  2 / 3  [›]
+			if len(you.Branches) > 1 {
+				cur := max(you.Branch-1, 0)
+				if cur >= len(you.Branches) {
+					cur = 0
+				}
+				prevIdx := (cur - 1 + len(you.Branches)) % len(you.Branches)
+				nextIdx := (cur + 1) % len(you.Branches)
+				ui.Row(c.Key("br:" + you.EntryID)).Gap(4).AlignItems(ui.Center).Unselectable().Children(func() {
+					prevBtn := hover(ui.Row(c.Key("br-prev")).Padding(1, 6).Radius(4), pal.hover).Children(func() {
+						ui.Text(c, "‹").FontSize(12).TextColor(pal.meta)
+					})
+					if press(prevBtn) {
+						a.rotateBranch(t.ID, you.Branches[prevIdx])
+					}
+					ui.Textf(c, "%d / %d", cur+1, len(you.Branches)).FontSize(11).TextColor(pal.meta)
+					nextBtn := hover(ui.Row(c.Key("br-next")).Padding(1, 6).Radius(4), pal.hover).Children(func() {
+						ui.Text(c, "›").FontSize(12).TextColor(pal.meta)
+					})
+					if press(nextBtn) {
+						a.rotateBranch(t.ID, you.Branches[nextIdx])
+					}
+				})
 			}
 		})
 		return
@@ -558,7 +661,14 @@ func (a *app) action(c *ui.Context, x Action, t *Tab) {
 	key := t.ID + "\x00" + x.Key
 	open := a.expanded[key]
 	ui.Column(c).FillWidth().Children(func() {
-		if press(actionLine(c, x.Verb, x.Target, x.Result, x.Live, x.Failed, &open)) {
+		line := actionLine(c, x.Verb, x.Target, x.Result, x.Live, x.Failed, &open)
+		if press(line) {
+			if sp := clickSplit(line); sp != "" && (x.Verb == "read" || x.Verb == "edit" || x.Verb == "write") && x.Target != "" {
+				if full := resolveFilePath(t.CWD, x.Target); full != "" {
+					a.openFile(t.Peer, full, sp)
+					return
+				}
+			}
 			a.expanded[key] = !open
 			if !open {
 				// Read again each time it opens: a live action's output grows.
@@ -672,6 +782,10 @@ func trimURLTrailing(raw string) (string, string) {
 }
 
 func tokens(c *ui.Context, text string) ui.Element {
+	return tokensForTab(c, text, nil)
+}
+
+func tokensForTab(c *ui.Context, text string, onFile func(path, splitSide string)) ui.Element {
 	pal := p(c)
 	return ui.RichText(c).Children(func() {
 		at := 0
@@ -694,7 +808,13 @@ func tokens(c *ui.Context, text string) ui.Element {
 			case raw[0] == '/':
 				ui.Text(c, raw).TextColor(pal.bg).TextBackground(pal.fg)
 			default:
-				ui.Text(c, raw).Underline()
+				el := ui.Text(c, raw).Underline()
+				if onFile != nil && strings.HasPrefix(raw, "@") && len(raw) > 1 {
+					p := raw[1:]
+					if press(el) {
+						onFile(p, clickSplit(el))
+					}
+				}
 			}
 			at = end
 		}
@@ -1254,17 +1374,78 @@ func (a *app) modelSheet(c *ui.Context, t *Tab) {
 			}
 		}
 		q := strings.TrimSpace(a.query)
-		var matches []string
+		var visible []string
+		var used []string
 		if q != "" {
-			matches = fuzzyFilterModels(models, q)
-			if in.Submitted() && len(matches) > 0 {
-				pick(matches[0])
+			visible = fuzzyFilterModels(models, q)
+		} else {
+			use := func(id string) {
+				if slices.Contains(models, id) && !slices.Contains(used, id) {
+					used = append(used, id)
+				}
+			}
+			if def != nil {
+				use(def.Model)
+			}
+			for _, x := range o.state.Tabs {
+				if x.Peer == t.Peer {
+					use(x.Model)
+				}
+			}
+			visible = append(visible, used...)
+			for _, id := range models {
+				if !slices.Contains(used, id) {
+					visible = append(visible, id)
+				}
 			}
 		}
-		modelRow := func(key, short, prov, id string) {
+		if in.Changed() {
+			a.modelPick = 0
+		}
+		a.modelPick = clampIndex(a.modelPick, len(visible))
+		if in.Submitted() && len(visible) > 0 {
+			pick(visible[a.modelPick])
+		}
+		moveModel := func(delta int) {
+			if len(visible) > 0 {
+				a.modelPick = (a.modelPick + delta + len(visible)) % len(visible)
+			}
+		}
+		shiftReasoning := func(delta int) {
+			if len(t.Levels) < 2 {
+				return
+			}
+			curIdx := slices.Index(t.Levels, t.Thinking)
+			if curIdx < 0 {
+				curIdx = 0
+			}
+			nextLvl := t.Levels[(curIdx+delta+len(t.Levels))%len(t.Levels)]
+			if home {
+				a.makeDefault(t.Peer, "", nextLvl)
+			} else {
+				o.send("thinking", "tab", t.ID, "name", nextLvl)
+			}
+		}
+		c.OnShortcut(0, ui.KeyDown, func() { moveModel(1) })
+		c.OnShortcut(0, ui.KeyUp, func() { moveModel(-1) })
+		c.OnShortcut(ui.Ctrl, ui.KeyN, func() { moveModel(1) })
+		c.OnShortcut(ui.Ctrl, ui.KeyP, func() { moveModel(-1) })
+		c.OnShortcut(ui.Shift, ui.KeyTab, func() { shiftReasoning(1) })
+		if q == "" {
+			c.OnShortcut(0, ui.KeyLeft, func() { shiftReasoning(-1) })
+			c.OnShortcut(0, ui.KeyRight, func() { shiftReasoning(1) })
+		}
+		c.OnShortcut(0, ui.KeyEscape, func() { a.model, a.query, a.modelProvider = "", "", "" })
+		modelRow := func(idx int, key, short, prov, id string) {
 			isDef := def != nil && id == def.Model
 			chosen := id == t.Model
 			row := hover(ui.Row(c.Key(key)).FillWidth().Padding(8, 12).Radius(8).Gap(10).AlignItems(ui.Center), pal.hover)
+			if idx == a.modelPick {
+				row.Background(pal.raised)
+			}
+			if row.Hovered() {
+				a.modelPick = idx
+			}
 			setDef := false
 			row.Children(func() {
 				w := 400
@@ -1306,33 +1487,19 @@ func (a *app) modelSheet(c *ui.Context, t *Tab) {
 		}
 		ui.Scroll(c).FillWidth().MaxHeight(300).Shrink(1).Padding(0, 4, 4).Children(func() {
 			if q != "" {
-				for _, id := range matches {
+				for idx, id := range visible {
 					prov, short, hasSlash := strings.Cut(id, "/")
 					if !hasSlash {
 						short, prov = id, ""
 					}
-					modelRow("q:"+id, short, prov, id)
+					modelRow(idx, "q:"+id, short, prov, id)
 				}
-				if len(matches) == 0 && len(models) > 0 {
+				if len(visible) == 0 && len(models) > 0 {
 					label(c, "no matching models").TextColor(pal.meta).Padding(10, 12)
 				}
 			} else {
-				// The default and what the machine's open conversations run on, above the rest.
-				var used []string
-				use := func(id string) {
-					if slices.Contains(models, id) && !slices.Contains(used, id) {
-						used = append(used, id)
-					}
-				}
-				if def != nil {
-					use(def.Model)
-				}
-				for _, x := range o.state.Tabs {
-					if x.Peer == t.Peer {
-						use(x.Model)
-					}
-				}
 				var last string
+				idx := 0
 				for _, id := range used {
 					if last != "in use" {
 						last = "in use"
@@ -1342,7 +1509,8 @@ func (a *app) modelSheet(c *ui.Context, t *Tab) {
 					if !hasSlash {
 						short, prov = id, ""
 					}
-					modelRow("in use:"+id, short, prov, id)
+					modelRow(idx, "in use:"+id, short, prov, id)
+					idx++
 				}
 				for _, id := range models {
 					if slices.Contains(used, id) {
@@ -1356,7 +1524,8 @@ func (a *app) modelSheet(c *ui.Context, t *Tab) {
 						last = group
 						label(c.Key("h:"+group), group).TextColor(pal.meta).Padding(10, 12, 2)
 					}
-					modelRow(group+":"+id, short, "", id)
+					modelRow(idx, group+":"+id, short, "", id)
+					idx++
 				}
 			}
 			if len(t.Models) == 0 {

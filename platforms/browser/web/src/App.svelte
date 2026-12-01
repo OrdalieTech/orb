@@ -13,6 +13,7 @@
   import ModelDeck from "./components/ModelDeck.svelte";
   import FolderExplorer from "./components/FolderExplorer.svelte";
   import CommandPalette from "./components/CommandPalette.svelte";
+  import NewTabLauncher from "./components/NewTabLauncher.svelte";
   import SpreadModal from "./components/SpreadModal.svelte";
 
   onMount(() => {
@@ -72,6 +73,7 @@
     if (orb.pickerState) { orb.pickerState.resolve(null); return true; }
     if (orb.shortcutsOpen) { orb.shortcutsOpen = false; return true; }
     if (orb.spreadModalOpen) { orb.spreadModalOpen = false; return true; }
+    if (orb.launcherOpen) { orb.launcherOpen = false; return true; }
     if (orb.paletteOpen) { orb.paletteOpen = false; return true; }
     if (orb.modelDeckOpen) { orb.modelDeckOpen = false; return true; }
     if (orb.explorerPeer) { orb.explorerPeer = ""; return true; }
@@ -143,6 +145,18 @@
     // Primary TUI palette & model toggles work even from Settings or another non-blocking modal
     // (layout-independent e.key match so AZERTY Ctrl+M / Ctrl+P work reliably).
     if (!askingTab && !orb.pickerState && !orb.viewerImage && inAppOrSettings) {
+      if (alt && !e.shiftKey && altMatches(e, "t", "KeyT")) {
+        e.preventDefault();
+        if (orb.screen === "settings") orb.screen = "app";
+        orb.paletteOpen = false;
+        orb.modelDeckOpen = false;
+        orb.shortcutsOpen = false;
+        orb.spreadModalOpen = false;
+        orb.explorerPeer = "";
+        orb.launcherOpen = !orb.launcherOpen;
+        if (!orb.launcherOpen) orb.bumpFocus();
+        return;
+      }
       if ((ctrlOnly && key === "p") || (mod && (key === "k" || key === "p"))) {
         e.preventDefault();
         if (orb.screen === "settings") orb.screen = "app";
@@ -183,7 +197,7 @@
     }
 
     // Let active modal / interrupt handle its own navigation keys (↑/↓/Enter/etc.)
-    if (askingTab || orb.pickerState || orb.viewerImage || orb.explorerPeer || orb.modelDeckOpen || orb.paletteOpen || orb.shortcutsOpen || orb.spreadModalOpen) {
+    if (askingTab || orb.pickerState || orb.viewerImage || orb.explorerPeer || orb.modelDeckOpen || orb.paletteOpen || orb.launcherOpen || orb.shortcutsOpen || orb.spreadModalOpen) {
       return;
     }
 
@@ -501,6 +515,7 @@
 <ModelDeck />
 <FolderExplorer />
 <CommandPalette />
+<NewTabLauncher />
 <SpreadModal />
 
 {#if fileDragging}

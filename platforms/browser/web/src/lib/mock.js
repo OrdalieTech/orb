@@ -29,6 +29,7 @@ export function generateHeavyRows(count = 2000, prefix = "r") {
     if (mod === 0) {
       rows.push({
         k: `${prefix}-${i}`,
+        entry_id: `e-${prefix}-${i}`,
         kind: "you",
         text: `Turn #${(i / 6) | 0}: inspect @platforms/browser/web/src/App.svelte and /skill:perf-audit for frame budget regressions (#${i})`,
       });
@@ -163,6 +164,48 @@ export function createMockPeer({ emit, rowCount = 2000, demo = "" }) {
       ],
     },
   ];
+
+  const branchSnapshots = new Map();
+  const mockSharedFiles = new Map([
+    [
+      "notes/todo.md",
+      {
+        content: "# Mitosis Shared Notes\n\n- [x] Wire shared file pack\n- [ ] Test offline edits\n- [ ] Sync across MacBook Pro and browser\n",
+        binary: false,
+        mime: "text/markdown",
+        mod_time: now - 120000,
+      },
+    ],
+    [
+      "notes/design.md",
+      {
+        content: "# Architecture\n\nShared files sync via Mitosis class `files`.\n",
+        binary: false,
+        mime: "text/markdown",
+        mod_time: now - 360000,
+      },
+    ],
+  ]);
+  const mockPeerFiles = new Map([
+    [
+      "~/orb/README.md",
+      {
+        content: "# Orb\n\nDistributed AI agent workspace.\n",
+        binary: false,
+        mime: "text/markdown",
+        mod_time: now - 600000,
+      },
+    ],
+    [
+      "~/orb/src/main.go",
+      {
+        content: "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"hello orb\")\n}\n",
+        binary: false,
+        mime: "text/x-go",
+        mod_time: now - 900000,
+      },
+    ],
+  ]);
 
   const tabs = [
     {
@@ -1154,10 +1197,126 @@ export function createMockPeer({ emit, rowCount = 2000, demo = "" }) {
         }
         const list = rowMap.get(m.tab) || [];
         const at = list.length;
-        const msg = { k: `sent-${at}`, kind: "you", text: m.text };
+        const msg = { k: `sent-${at}`, entry_id: `e-sent-${at}`, kind: "you", text: m.text };
         list.push(msg);
         emitRows(m.tab, at, [msg]);
         reply({});
+        return;
+      }
+      if (m.do === "edit") {
+        const list = rowMap.get(m.tab) || [];
+        const idx = list.findIndex(r => r.entry_id === m.entry_id || r.k === m.entry_id);
+        if (idx < 0) {
+          reply({ error: "not_found" });
+          return;
+        }
+        const orig = list[idx];
+        const origId = orig.entry_id || orig.k;
+        const branchId = `${origId}-b${(orig.branches?.length || 1) + 1}`;
+        const prevBranches = orig.branches?.length ? [...orig.branches] : [origId];
+        if (!branchSnapshots.has(origId)) {
+          branchSnapshots.set(origId, list.slice(idx).map(r => ({ ...r })));
+        }
+        const branches = [...prevBranches, branchId];
+        // Update branches list on all sibling snapshots
+        for (const bid of prevBranches) {
+          const snap = branchSnapshots.get(bid);
+          if (snap?.[0]) snap[0] = { ...snap[0], branches };
+        }
+        const edited = { ...orig, k: branchId, entry_id: branchId, text: m.text, branch: branchId, branches };
+        const nextList = [...list.slice(0, idx), edited];
+        branchSnapshots.set(branchId, [edited]);
+        rowMap.set(m.tab, nextList);
+        emitRows(m.tab, 0, nextList);
+        reply({ ok: true, entry_id: branchId });
+        return;
+      }
+      if (m.do === "branch") {
+        const list = rowMap.get(m.tab) || [];
+        const snap = branchSnapshots.get(m.entry_id);
+        if (!snap) {
+          reply({ error: "not_found" });
+          return;
+        }
+        const idx = list.findIndex(r => r.branches?.includes(m.entry_id));
+        if (idx < 0) {
+          reply({ error: "not_found" });
+          return;
+        }
+        const nextList = [...list.slice(0, idx), ...snap.map(r => ({ ...r }))];
+        rowMap.set(m.tab, nextList);
+        emitRows(m.tab, 0, nextList);
+        reply({ ok: true });
+        return;
+      }
+      if (m.do === "fs.list") {
+        const isShared = m.machine === "mitosis";
+        const store = isShared ? mockSharedFiles : mockPeerFiles;
+        const rawPath = (m.path || (isShared ? "" : "~/orb")).replace(/\/+$/, "");
+        const dirs = new Map();
+        const entriesOut = [];
+        for (const [p, f] of store.entries()) {
+          let rest = "";
+          if (!rawPath) rest = p;
+          else if (p.startsWith(rawPath + "/")) rest = p.slice(rawPath.length + 1);
+          else continue;
+          const slash = rest.indexOf("/");
+          if (slash >= 0) {
+            const name = rest.slice(0, slash);
+            dirs.set(name, Math.max(dirs.get(name) || 0, f.mod_time));
+          } else {
+            entriesOut.push({ name: rest, dir: false, size: f.content.length, mod_time: f.mod_time });
+          }
+        }
+        for (const [name, mod_time] of dirs.entries()) {
+          entriesOut.push({ name, dir: true, size: 0, mod_time });
+        }
+        entriesOut.sort((a, b) => (a.dir !== b.dir ? (a.dir ? -1 : 1) : a.name.localeCompare(b.name)));
+        const parent = rawPath.includes("/") ? rawPath.slice(0, rawPath.lastIndexOf("/")) : "";
+        reply({ path: rawPath, parent, entries: entriesOut });
+        return;
+      }
+      if (m.do === "fs.read") {
+        const isShared = m.machine === "mitosis";
+        const store = isShared ? mockSharedFiles : mockPeerFiles;
+        const f = store.get(m.path);
+        if (!f) {
+          reply({ error: "not_found" });
+          return;
+        }
+        const name = m.path.split("/").filter(Boolean).pop() || m.path;
+        reply({
+          path: m.path,
+          name,
+          size: f.content.length,
+          mod_time: f.mod_time,
+          binary: !!f.binary,
+          mime: f.mime || "text/plain",
+          content: f.content,
+        });
+        return;
+      }
+      if (m.do === "fs.write") {
+        const isShared = m.machine === "mitosis";
+        const store = isShared ? mockSharedFiles : mockPeerFiles;
+        const existing = store.get(m.path);
+        if (m.mod_time && existing && existing.mod_time !== m.mod_time) {
+          reply({ error: "conflict" });
+          return;
+        }
+        const mod_time = Date.now();
+        const mime = m.path.endsWith(".md") ? "text/markdown" : m.path.endsWith(".go") ? "text/x-go" : "text/plain";
+        store.set(m.path, { content: m.content ?? "", binary: !!m.binary, mime, mod_time });
+        reply({ path: m.path, size: (m.content ?? "").length, mod_time });
+        return;
+      }
+      if (m.do === "fs.delete") {
+        if (m.machine !== "mitosis") {
+          reply({ error: "unauthorized" });
+          return;
+        }
+        mockSharedFiles.delete(m.path);
+        reply({ ok: true });
         return;
       }
       if (m.do === "attach") {

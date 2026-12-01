@@ -140,6 +140,32 @@ func (a *app) homeBody(c *ui.Context, small bool) {
 		}
 	}
 
+	if !a.upd.dismissedPill && a.updateAvailable() {
+		ver := a.latestKnownVersion()
+		ui.Row(c.Key("update-pill")).FillWidth().Padding(0, 0, 8).Justify(ui.Center).Children(func() {
+			pill := ui.Row(c).Padding(4, 10).Gap(8).Radius(99).Background(pal.recessed).Border(1, pal.rule).AlignItems(ui.Center)
+			pill.Children(func() {
+				dot(c, pal.fg, 5, false, false)
+				ui.Text(c, "Orb "+ver).FontSize(12).FontWeight(medium).TextColor(pal.fg)
+				updLbl := "Update"
+				if a.upd.updating {
+					updLbl = "Updating…"
+				}
+				updBtn := hover(ui.Row(c.Key("upd-go")).Padding(1, 7).Radius(99).Background(pal.fg), pal.fg.Alpha(0.85)).Children(func() {
+					ui.Text(c, updLbl).FontSize(11).FontWeight(medium).TextColor(pal.bg)
+				})
+				if press(updBtn) && !a.upd.updating {
+					a.runUpdate()
+				}
+				dis := hover(ui.Row(c.Key("upd-dismiss")).Size(18, 18).Radius(99).Justify(ui.Center).AlignItems(ui.Center), pal.hover).Children(func() {
+					ui.Text(c, "×").FontSize(13).TextColor(pal.meta)
+				})
+				if press(dis) {
+					a.upd.dismissedPill = true
+				}
+			})
+		})
+	}
 	if (len(openTabs) > 0 || len(recent) > 0) && o.state.Up {
 		ui.Column(c).FillWidth().Margin(10, 0, 0).Children(func() {
 			ui.Row(c).FillWidth().Margin(0, 0, 6).AlignItems(ui.Center).Children(func() {
@@ -177,7 +203,11 @@ func (a *app) homeBody(c *ui.Context, small bool) {
 				})
 				a.carry(row, carried{tab: t.ID})
 				if press(row) {
-					a.show(t.ID)
+					if sp := clickSplit(row); sp != "" {
+						a.place(a.active, sp, t.ID, false)
+					} else {
+						a.show(t.ID)
+					}
 				}
 			}
 			for _, e := range recent {
@@ -188,7 +218,11 @@ func (a *app) homeBody(c *ui.Context, small bool) {
 				row := sessionRow(c.Key(e.Key), e.Title, meta, ago(e.Modified), e.Live, e.Asks, false, o.hue(e.Machine))
 				row.ContextMenu(func(m *ui.Menu) { a.threadMenu(m, e) })
 				if press(row) {
-					a.open(e.Key)
+					if sp := clickSplit(row); sp != "" {
+						a.dropped(a.active, sp, carried{key: e.Key})
+					} else {
+						a.open(e.Key)
+					}
 				}
 			}
 		})
@@ -278,13 +312,23 @@ func (a *app) explorer(c *ui.Context) {
 	if a.dirOf != peer {
 		a.readDirs(peer, "")
 	}
-	d := a.dir
+	d := a.dirFiles
 	q := strings.ToLower(strings.TrimSpace(a.path))
-	var shown []string
-	for _, x := range d.Dirs {
+	var shown []FSEntry
+	for _, x := range d.Entries {
 		if q == "" || strings.Contains(strings.ToLower(x.Name), q) {
-			shown = append(shown, x.Name)
+			shown = append(shown, x)
 		}
+	}
+	a.dirPick = clampIndex(a.dirPick, len(shown))
+	openEntry := func(e FSEntry, splitSide string) {
+		at := path.Join(d.Path, e.Name)
+		if e.Dir {
+			a.readDirs(peer, at)
+			return
+		}
+		a.exploring = ""
+		a.openFile(peer, at, splitSide)
 	}
 	body := func() {
 		ui.Row(c).FillWidth().Padding(12, 12, 2, 8).Gap(2).AlignItems(ui.Center).Children(func() {
@@ -316,14 +360,40 @@ func (a *app) explorer(c *ui.Context) {
 			}
 		})
 		in := field(c, &a.path, "filter · or a path, ↩", false).Margin(6, 10, 4).FontSize(small).AutoFocus()
+		if in.Changed() {
+			a.dirPick = 0
+		}
 		if in.Submitted() {
 			switch t := strings.TrimSpace(a.path); {
 			case strings.HasPrefix(t, "/") || strings.HasPrefix(t, "~"):
 				a.readDirs(peer, t)
 			case len(shown) > 0:
-				a.readDirs(peer, path.Join(d.Path, shown[0]))
+				openEntry(shown[a.dirPick], "")
 			}
 		}
+		moveDir := func(delta int) {
+			if len(shown) > 0 {
+				a.dirPick = (a.dirPick + delta + len(shown)) % len(shown)
+			}
+		}
+		c.OnShortcut(0, ui.KeyDown, func() { moveDir(1) })
+		c.OnShortcut(0, ui.KeyUp, func() { moveDir(-1) })
+		c.OnShortcut(ui.Ctrl, ui.KeyN, func() { moveDir(1) })
+		c.OnShortcut(ui.Ctrl, ui.KeyP, func() { moveDir(-1) })
+		c.OnShortcut(ui.Alt, ui.KeyEnter, func() {
+			if len(shown) > 0 {
+				openEntry(shown[a.dirPick], "right")
+			}
+		})
+		c.OnShortcut(ui.Alt|ui.Shift, ui.KeyEnter, func() {
+			if len(shown) > 0 {
+				openEntry(shown[a.dirPick], "bottom")
+			}
+		})
+		if q == "" && d.Parent != "" && d.Parent != d.Path {
+			c.OnShortcut(0, ui.KeyBackspace, func() { a.readDirs(peer, d.Parent) })
+		}
+		c.OnShortcut(0, ui.KeyEscape, func() { a.exploring = "" })
 		ui.Scroll(c).FillWidth().MaxHeight(340).Shrink(1).Padding(2, 10, 4).Children(func() {
 			if a.dirErr != "" {
 				ui.Text(c, a.dirErr).FontSize(12).TextColor(rupture).Padding(6, 4)
@@ -333,26 +403,33 @@ func (a *app) explorer(c *ui.Context) {
 					a.readDirs(peer, d.Parent)
 				}
 			}
-			for _, x := range d.Dirs {
-				if q != "" && !strings.Contains(strings.ToLower(x.Name), q) {
-					continue
-				}
+			for i, x := range shown {
 				at := path.Join(d.Path, x.Name)
-				row := dirRow(c.Key(x.Name), x.Name, x.Git)
-				if row.DoubleClicked() {
+				labelName := x.Name
+				if x.Dir {
+					labelName += "/"
+				}
+				row := dirRow(c.Key(x.Name), labelName, x.Git)
+				if i == a.dirPick {
+					row.Background(pal.raised)
+				}
+				if row.Hovered() {
+					a.dirPick = i
+				}
+				if x.Dir && row.DoubleClicked() {
 					a.exploring = ""
 					a.start(peer, at)
 				} else if press(row) {
-					a.readDirs(peer, at)
+					openEntry(x, clickSplit(row))
 				}
 			}
 			switch {
 			case d.Path == "" && a.dirErr == "":
 				empty(c, "reading…").PaddingX(8)
 			case d.Path != "" && len(shown) == 0 && q != "":
-				empty(c, "no folder here matches · ↩ opens a path").PaddingX(8)
-			case d.Path != "" && len(d.Dirs) == 0:
-				empty(c, "no folders in here").PaddingX(8)
+				empty(c, "nothing here matches · ↩ opens a path").PaddingX(8)
+			case d.Path != "" && len(d.Entries) == 0:
+				empty(c, "empty folder").PaddingX(8)
 			}
 			if q == "" && d.Parent != "" && tidy(d.Path) == "~" && len(m.Folders) > 0 {
 				label(c, "recent").Padding(12, 0, 2).TextColor(pal.meta)
@@ -368,7 +445,7 @@ func (a *app) explorer(c *ui.Context) {
 		})
 		rule(c, pal.rule)
 		ui.Row(c).FillWidth().Padding(8, 10, 10, 14).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "a click opens a folder").Grow(1).Basis(0).MinWidth(0).FontSize(12).TextColor(pal.meta).SingleLine()
+			ui.Text(c, "↩ open · ⌥↩ split right · ⌫ up").Grow(1).Basis(0).MinWidth(0).FontSize(12).TextColor(pal.meta).SingleLine()
 			if d.Path != "" && btn(c, "use this folder", true, pal.fg, pal.bg) {
 				a.exploring = ""
 				a.start(peer, d.Path)
@@ -391,15 +468,18 @@ func (a *app) explorer(c *ui.Context) {
 }
 
 // explore opens the explorer on a machine, at its home.
-func (a *app) explore(peer string) { a.exploring, a.dirOf, a.dir = peer, "", Dirs{} }
+func (a *app) explore(peer string) {
+	a.exploring, a.dirOf, a.dir, a.dirFiles, a.dirPick = peer, "", Dirs{}, FSList{}, 0
+}
 
-// readDirs lists a folder of a machine, its home for "", into the explorer.
+// readDirs lists a folder and its files on a machine, its home for "", into the explorer.
 func (a *app) readDirs(peer, dir string) {
 	if a.dirOf != peer {
-		a.dir = Dirs{} // another machine's folders are not this one's, nor a place to start on it
+		a.dir = Dirs{}
+		a.dirFiles = FSList{}
 	}
-	a.dirOf, a.path, a.dirErr = peer, "", ""
-	then(a.o, func(r Dirs, err error) {
+	a.dirOf, a.path, a.dirErr, a.dirPick = peer, "", "", 0
+	then(a.o, func(r FSList, err error) {
 		if a.dirOf != peer {
 			return
 		}
@@ -407,8 +487,8 @@ func (a *app) readDirs(peer, dir string) {
 			a.dirErr = err.Error()
 			return
 		}
-		a.dir = r
-	}, "dirs", "machine", peer, "cwd", dir)
+		a.dirFiles = r
+	}, "fs.list", "machine", peer, "path", dir)
 }
 
 // dirRow is a folder in the explorer, a line tight: its name, git when it is a repository.

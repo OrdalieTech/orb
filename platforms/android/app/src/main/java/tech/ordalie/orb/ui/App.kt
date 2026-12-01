@@ -65,6 +65,8 @@ sealed interface Screen {
     data class Mcp(val peer: String = "") : Screen
     data class Device(val peer: String) : Screen
     data class Folder(val peer: String, val cwd: String) : Screen
+    data class Files(val peer: String, val path: String = "") : Screen
+    data class File(val peer: String, val path: String) : Screen
     /** The terminal where [on] runs: this phone's Linux, or its machine over Mitosis. */
     data class Terminal(val on: Tab? = null) : Screen
 }
@@ -278,6 +280,8 @@ fun App(rt: Runtime, cites: SnapshotStateList<String>, onCite: () -> Unit, share
                         is Screen.Mcp -> McpScreen(ctx, s.peer)
                         is Screen.Device -> DeviceScreen(ctx, s.peer)
                         is Screen.Folder -> FolderScreen(ctx, s.peer, s.cwd)
+                        is Screen.Files -> FilesScreen(ctx, s.peer, s.path)
+                        is Screen.File -> FileScreen(ctx, s.peer, s.path)
                         is Screen.Terminal -> TerminalScreen(ctx, s.on)
                     }
                 }
@@ -639,12 +643,14 @@ fun AnimatedVisibilityScope.MenuSheet(c: Ctx, t: Tab?, dismiss: () -> Unit) = Sh
         Rule(Modifier.padding(top = 6.dp))
     }
     Section(if (peer == v.state.self) "this phone" else v.machine(peer)?.name ?: "its machine")
+    Item("files") { c.nav.go(Screen.Files(peer)) }
     Item("providers") { c.nav.go(Screen.Providers(peer)) }
     Item("plugins") { c.nav.go(Screen.Plugins(peer)) }
     Item("MCP") { c.nav.go(Screen.Mcp(peer)) }
     if (t == null) Item("terminal") { c.nav.go(Screen.Terminal()) }
     Rule(Modifier.padding(top = 6.dp))
     Section("mitosis")
+    Item("shared files") { c.nav.go(Screen.Files("mitosis")) }
     Item("devices", v.state.summary) { c.nav.go(Screen.Mitosis) }
     Row(Modifier.padding(start = Margin, top = 8.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
         Ordalie(11.dp, p.meta)

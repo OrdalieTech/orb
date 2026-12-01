@@ -272,6 +272,18 @@
       return;
     }
 
+    // Edit last user message on ArrowUp in an empty PromptBox (or fall back to history recall)
+    if (e.key === "ArrowUp" && draft === "" && histIdx < 0 && tab?.id && e.currentTarget.selectionStart === 0) {
+      const rows = orb.rowsByTab[tab.id] || [];
+      for (let i = rows.length - 1; i >= 0; i--) {
+        if (rows[i]?.kind === "you" && rows[i]?.entry_id) {
+          e.preventDefault();
+          orb.startEditingEntry(tab.id, rows[i].entry_id);
+          return;
+        }
+      }
+    }
+
     // History recall with ↑ / ↓
     const hist = orb.getHistory();
     if (e.key === "ArrowUp" && hist.length > 0 && (draft === "" || histIdx >= 0)) {

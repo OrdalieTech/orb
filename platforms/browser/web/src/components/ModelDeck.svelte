@@ -152,14 +152,24 @@
       close();
       return;
     }
+    if (!query && (e.key === "ArrowLeft" || e.key === "ArrowRight") && source.levels?.length) {
+      e.preventDefault();
+      const idx = Math.max(0, source.levels.indexOf(source.thinking));
+      const next = source.levels[(idx + (e.key === "ArrowRight" ? 1 : -1) + source.levels.length) % source.levels.length];
+      if (next) chooseLevel(next);
+      return;
+    }
     if (!flatList.length) return;
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    if (e.key === "ArrowDown" || (e.ctrlKey && e.key.toLowerCase() === "n")) {
       e.preventDefault();
-      if (deckAt < 0) deckAt = e.key === "ArrowDown" ? 0 : flatList.length - 1;
-      else deckAt = (deckAt + (e.key === "ArrowDown" ? 1 : -1) + flatList.length) % flatList.length;
-    } else if (e.key === "Enter" && deckAt >= 0 && flatList[deckAt]) {
+      deckAt = deckAt < 0 ? 0 : (deckAt + 1) % flatList.length;
+    } else if (e.key === "ArrowUp" || (e.ctrlKey && e.key.toLowerCase() === "p")) {
       e.preventDefault();
-      chooseModel(flatList[deckAt].id);
+      deckAt = deckAt < 0 ? flatList.length - 1 : (deckAt - 1 + flatList.length) % flatList.length;
+    } else if (e.key === "Enter" && flatList.length) {
+      e.preventDefault();
+      const target = flatList[deckAt >= 0 ? deckAt : 0];
+      if (target) chooseModel(target.id);
     }
   }
 </script>

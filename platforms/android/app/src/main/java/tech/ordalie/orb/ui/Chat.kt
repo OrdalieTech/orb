@@ -6,7 +6,9 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -14,6 +16,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -152,16 +155,118 @@ private fun Strip(t: Tab, word: String, usage: () -> Unit, terminal: () -> Unit)
 private fun Turn(rows: List<Row>, first: Boolean, t: Tab, c: Ctx) {
     val ctx = LocalContext.current
     val you = rows.singleOrNull()?.takeIf { it.kind == "you" }
-    if (you != null) Column(Modifier.fillMaxWidth().padding(start = 48.dp, end = Margin, top = if (first) 12.dp else 28.dp, bottom = 16.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (you.via.isNotEmpty()) T("from a peer", size = Size.Label, color = Ink.Blue)
-        Pictures(you.images, t, c)
-        if (you.text.isNotBlank()) BasicText(
-            tokens(you.text, p.fg, p.bg) { openExternalLink(ctx, it) },
-            Modifier.background(p.recessed, androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
-                .border(1.dp, p.rule.copy(alpha = 0.55f), androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            type(SIZE.sp, p.fg),
-        )
+    if (you != null) {
+        val scope = rememberCoroutineScope()
+        var editing by remember(you.key, you.entryId) { mutableStateOf(false) }
+        var draft by remember(you.key, you.text) { mutableStateOf(you.text) }
+        var saving by remember(you.key) { mutableStateOf(false) }
+        var editError by remember(you.key) { mutableStateOf<String?>(null) }
+        Column(
+            Modifier.fillMaxWidth().padding(start = 48.dp, end = Margin, top = if (first) 12.dp else 28.dp, bottom = 16.dp),
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (you.via.isNotEmpty()) T("from a peer", size = Size.Label, color = Ink.Blue)
+            Pictures(you.images, t, c)
+            if (editing) {
+                Column(
+                    Modifier.fillMaxWidth()
+                        .background(p.raised, RoundedCornerShape(8.dp))
+                        .border(1.dp, p.fg.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    BasicTextField(
+                        value = draft,
+                        onValueChange = { draft = it; editError = null },
+                        modifier = Modifier.fillMaxWidth().semantics { contentDescription = "edit message" },
+                        textStyle = type(SIZE.sp, p.fg),
+                        cursorBrush = SolidColor(p.fg),
+                    )
+                    if (editError != null) T(editError!!, size = 12.sp, color = Ink.Rupture)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                        Btn("cancel") { if (!saving) { editing = false; draft = you.text; editError = null } }
+                        Spacer(Modifier.width(8.dp))
+                        Btn("save", inverted = true) {
+                            if (saving || draft.trim().isEmpty()) return@Btn
+                            saving = true
+                            editError = null
+                            scope.launch {
+                                val r = c.v.editMessage(t.id, you.entryId, draft.trim())
+                                saving = false
+                                if (r.error != null) editError = r.error else editing = false
+                            }
+                        }
+                    }
+                }
+            } else if (you.text.isNotBlank()) {
+                BasicText(
+                    tokens(
+                        you.text,
+                        p.fg,
+                        p.bg,
+                        onLink = { openExternalLink(ctx, it) },
+                        onFile = { raw ->
+                            val resolved = when {
+                                raw.startsWith("/") || raw.startsWith("~") -> raw
+                                t.cwd.isNotEmpty() -> "${t.cwd.trimEnd('/')}/$raw"
+                                else -> raw
+                            }
+                            c.nav.go(Screen.File(t.peer, resolved))
+                        },
+                    ),
+                    Modifier.background(p.recessed, RoundedCornerShape(8.dp))
+                        .border(1.dp, p.rule.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    type(SIZE.sp, p.fg),
+                )
+            }
+            if (!editing && (you.branches.size > 1 || you.entryId.isNotEmpty())) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (you.branches.size > 1) {
+                        val total = you.branches.size
+                        val current = you.branch.coerceIn(1, total)
+                        val idx = current - 1
+                        Row(
+                            Modifier.clip(RoundedCornerShape(6.dp))
+                                .background(p.recessed)
+                                .border(1.dp, p.rule.copy(alpha = 0.65f), RoundedCornerShape(6.dp))
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Box(
+                                Modifier.press {
+                                    val prevId = you.branches[(idx - 1 + total) % total]
+                                    c.v.switchBranch(t.id, prevId)
+                                }.semantics { contentDescription = "previous branch" }.padding(horizontal = 4.dp, vertical = 2.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                ChevronIcon(IconDir.Left, p.fg, size = 12.dp)
+                            }
+                            T("$current / $total", size = 12.sp, weight = Medium, color = p.fg)
+                            Box(
+                                Modifier.press {
+                                    val nextId = you.branches[(idx + 1) % total]
+                                    c.v.switchBranch(t.id, nextId)
+                                }.semantics { contentDescription = "next branch" }.padding(horizontal = 4.dp, vertical = 2.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                ChevronIcon(IconDir.Right, p.fg, size = 12.dp)
+                            }
+                        }
+                    }
+                    if (you.entryId.isNotEmpty()) {
+                        Box(
+                            Modifier.press { draft = you.text; editError = null; editing = true }
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                        ) {
+                            T("edit", size = 12.sp, color = p.meta)
+                        }
+                    }
+                }
+            }
+        }
     } else Column(Modifier.fillMaxWidth().padding(start = Margin, end = Margin, top = 4.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         rows.forEach { r ->
             when (r.kind) {
@@ -292,10 +397,23 @@ private val TOKEN_RE = Regex("""(?<=^|\s)(/skill:[\w.-]+|@[^\s]+|#[\w-]+)""")
 private val URL_RE = Regex("""(?<![@/\w])https?://[^\s<>"]+""")
 
 /** Cited files, skills, references, and clickable bare URLs stay recognisable after sending. */
-fun tokens(text: String, fg: Color, bg: Color, onLink: ((String) -> Unit)? = null): AnnotatedString = buildAnnotatedString {
+fun tokens(text: String, fg: Color, bg: Color, onLink: ((String) -> Unit)? = null, onFile: ((String) -> Unit)? = null): AnnotatedString = buildAnnotatedString {
     append(text)
     TOKEN_RE.findAll(text).forEach { m ->
-        addStyle(if (m.value[0] == '/') SpanStyle(color = bg, background = fg) else SpanStyle(textDecoration = TextDecoration.Underline), m.range.first, m.range.last + 1)
+        if (m.value[0] == '@' && onFile != null) {
+            val filePath = m.value.drop(1)
+            addLink(
+                LinkAnnotation.Clickable(
+                    tag = "file",
+                    styles = TextLinkStyles(style = SpanStyle(textDecoration = TextDecoration.Underline)),
+                    linkInteractionListener = LinkInteractionListener { onFile(filePath) },
+                ),
+                start = m.range.first,
+                end = m.range.last + 1,
+            )
+        } else {
+            addStyle(if (m.value[0] == '/') SpanStyle(color = bg, background = fg) else SpanStyle(textDecoration = TextDecoration.Underline), m.range.first, m.range.last + 1)
+        }
     }
     URL_RE.findAll(text).forEach { m ->
         var url = m.value

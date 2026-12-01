@@ -80,7 +80,7 @@
         label: named(c.title),
         detail: c.where,
         hue: orb.getMachine(c.peer)?.hue || 0,
-        run: () => orb.focus(c.id),
+        run: split => (split ? orb.splitActiveTile(split, c.id) : orb.focus(c.id)),
       })),
       ...(orb.launchers() || []).map(m => ({
         group: "devices",
@@ -98,7 +98,7 @@
           detail: orb.getMachine(e.machine)?.name || "",
           hue: orb.getMachine(e.machine)?.hue || 0,
           entry: e,
-          run: () => orb.openEntry(e.key),
+          run: split => orb.openEntry(e.key, split),
         })),
     ];
     if (!q) return items.slice(0, 40);
@@ -121,20 +121,21 @@
       e.preventDefault();
       orb.paletteOpen = false;
       orb.bumpFocus();
-    } else if (e.key === "ArrowDown" && paletteItems.length) {
+    } else if ((e.key === "ArrowDown" || (e.ctrlKey && e.key.toLowerCase() === "n")) && paletteItems.length) {
       e.preventDefault();
       palAt = (palAt + 1) % paletteItems.length;
-    } else if (e.key === "ArrowUp" && paletteItems.length) {
+    } else if ((e.key === "ArrowUp" || (e.ctrlKey && e.key.toLowerCase() === "p")) && paletteItems.length) {
       e.preventDefault();
       palAt = (palAt - 1 + paletteItems.length) % paletteItems.length;
     } else if (e.key === "Enter" && paletteItems[palAt]) {
       e.preventDefault();
       const it = paletteItems[palAt];
+      const split = e.altKey ? (e.shiftKey ? "bottom" : "right") : "";
       if (it.group === "archived") {
-        it.run();
+        it.run(split);
       } else {
         orb.paletteOpen = false;
-        it.run();
+        it.run(split);
       }
     }
   }

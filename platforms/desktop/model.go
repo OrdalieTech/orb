@@ -196,6 +196,42 @@ type Row struct {
 	Now      string    `json:"now"`
 	Failed   int       `json:"failed"`
 	Actions  []Action  `json:"actions"`
+	EntryID  string    `json:"entry_id,omitempty"`
+	Branch   int       `json:"branch,omitempty"`
+	Branches []string  `json:"branches,omitempty"`
+}
+
+// FSList is what `fs.list` returns for a directory on a machine or the Mitosis shared pack.
+type FSList struct {
+	Path    string    `json:"path"`
+	Parent  string    `json:"parent"`
+	Entries []FSEntry `json:"entries"`
+}
+
+type FSEntry struct {
+	Name    string `json:"name"`
+	Dir     bool   `json:"dir"`
+	Size    int64  `json:"size"`
+	ModTime int64  `json:"mod_time"`
+	Git     bool   `json:"git"`
+}
+
+// FSRead is what `fs.read` returns for a file on a machine or the Mitosis shared pack.
+type FSRead struct {
+	Path    string `json:"path"`
+	Name    string `json:"name"`
+	Size    int64  `json:"size"`
+	ModTime int64  `json:"mod_time"`
+	Binary  bool   `json:"binary"`
+	MIME    string `json:"mime"`
+	Content string `json:"content"`
+}
+
+// FSWrite is what `fs.write` returns on success.
+type FSWrite struct {
+	Path    string `json:"path"`
+	Size    int64  `json:"size"`
+	ModTime int64  `json:"mod_time"`
 }
 
 type Action struct {

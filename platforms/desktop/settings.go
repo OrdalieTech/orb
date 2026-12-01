@@ -783,7 +783,75 @@ func (a *app) generalScreen(c *ui.Context) {
 		}
 		hudLabel(c, 2, "machines", "").Padding(18, 0, 4)
 		a.magi(c)
-		hudLabel(c, 3, "keys", "").Padding(18, 0, 4)
+
+		a.ensurePrefs()
+		hudLabel(c, 3, "updates", "").Padding(18, 0, 4)
+		curVer := cmp.Or(a.currentOrbVersion(), "—")
+		latVer := a.latestKnownVersion()
+		behind := a.updateAvailable()
+		statusText := a.upd.status
+		if statusText == "" {
+			if behind {
+				statusText = "Orb " + latVer + " is available"
+			} else if curVer != "—" {
+				statusText = "Up to date"
+			}
+		}
+		ui.Column(c.Key("updates")).FillWidth().Gap(8).PaddingY(4).Children(func() {
+			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+				ui.Column(c).Grow(1).Basis(0).Children(func() {
+					ui.Text(c, "Orb "+curVer).FontSize(15).FontWeight(strong).SingleLine()
+					if a.upd.err != "" {
+						ui.Text(c, a.upd.err).FontSize(small).TextColor(rupture).SingleLine()
+					} else if statusText != "" {
+						ui.Text(c, statusText).FontSize(small).TextColor(pal.meta).SingleLine()
+					}
+				})
+				chkLbl := "Check for updates"
+				if a.upd.checking {
+					chkLbl = "Checking…"
+				}
+				if btn(c, chkLbl, false, pal.fg, pal.bg) && !a.upd.checking {
+					a.checkForUpdates()
+				}
+				if behind {
+					updLbl := "Update now"
+					if a.upd.updating {
+						updLbl = "Updating…"
+					}
+					if btn(c, updLbl, true, pal.fg, pal.bg) && !a.upd.updating {
+						a.runUpdate()
+					}
+				}
+			})
+			ui.Row(c.Key("auto-update")).FillWidth().PaddingY(4).Gap(10).AlignItems(ui.Center).Children(func() {
+				ui.Column(c).Grow(1).Basis(0).Children(func() {
+					ui.Text(c, "Auto-update on startup").FontSize(small).FontWeight(medium)
+					ui.Text(c, "Automatically update the local Orb CLI when idle").FontSize(12).TextColor(pal.meta)
+				})
+				on := a.upd.prefs.AutoUpdate
+				toggleLbl := "Off"
+				if on {
+					toggleLbl = "On"
+				}
+				tBtn := hover(ui.Row(c.Key("auto-toggle")).Padding(3, 10).Radius(99).Border(1, pal.rule), pal.hover)
+				if on {
+					tBtn.Background(pal.fg).Border(1, pal.fg)
+				}
+				tBtn.Children(func() {
+					ink := pal.mute
+					if on {
+						ink = pal.bg
+					}
+					ui.Text(c, toggleLbl).FontSize(12).FontWeight(medium).TextColor(ink)
+				})
+				if press(tBtn) {
+					a.setAutoUpdate(!on)
+				}
+			})
+		})
+
+		hudLabel(c, 4, "keys", "").Padding(18, 0, 4)
 		for _, k := range [][2]string{
 			{keys("K") + " · " + keys("P"), "go to a conversation, a thread"}, {keys("G") + " · pinch", "overview · live agent grid"}, {keys("T") + " · " + keys("N"), "new tab"}, {keys("W"), "close the tab (it runs on)"},
 			{keys("⇧T"), "reopen the tab closed last"}, {keys("⇧W"), "close the tile"}, {keys("D") + " · " + keys("⇧D"), "split right · down"},

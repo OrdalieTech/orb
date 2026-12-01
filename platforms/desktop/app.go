@@ -135,6 +135,34 @@ type app struct {
 	pinchScale      float32                 // live cumulative trackpad pinch scale (1.0 at rest)
 	pinchAt         time.Time               // timestamp of last trackpad InputZoom event
 	pinchCool       time.Time               // short cooldown after pinch commits so momentum doesn't re-trigger
+
+	// Generalized file & standalone terminal tabs
+	files       map[string]*filePaneState
+	terms       map[string]*termPaneState
+	termSeq     int
+	recentFiles []recentFile
+
+	// ⌘T centered new-tab launcher
+	launcher launcherState
+
+	// Picker keyboard selection index
+	pickerPick int
+
+	// Model sheet keyboard selection index
+	modelPick int
+
+	// Explorer file+folder list & keyboard selection
+	dirFiles FSList
+	dirPick  int
+
+	// Inline message editing
+	editingTab   string
+	editingEntry string
+	editingText  string
+	editingFocus bool
+
+	// Auto-update & manual update
+	upd updateState
 }
 
 // cmd is the key that goes with the app's shortcuts: Command on macOS, Control elsewhere.
@@ -288,12 +316,13 @@ func (a *app) view(c *ui.Context) {
 	o, pal := a.o, p(c)
 	if o.state.Up {
 		a.syncTabs()
+		a.maybeAutoUpdate()
 	}
 	// What the app keeps for a conversation the view no longer lists, closed elsewhere, goes.
 	if o.state.Up && time.Now().After(a.listing) {
 		for _, ids := range []iter.Seq[string]{maps.Keys(a.shells), maps.Keys(a.lists), maps.Keys(a.drafts)} {
 			for id := range ids {
-				if id != "" && id != a.tab && o.tab(id) == nil {
+				if id != "" && id != a.tab && !isClientTab(id) && o.tab(id) == nil {
 					a.forget(id)
 				}
 			}
@@ -313,7 +342,7 @@ func (a *app) view(c *ui.Context) {
 		}
 	} else {
 		for _, t := range a.onScreen().tiles(nil) {
-			if t.tab != "" && !slices.Contains(shown, t.tab) {
+			if t.tab != "" && !isClientTab(t.tab) && !slices.Contains(shown, t.tab) {
 				shown = append(shown, t.tab)
 			}
 		}
@@ -344,8 +373,9 @@ func (a *app) view(c *ui.Context) {
 		// terminal is active focuses the active prompt box and carries the typed characters in.
 		// Shift+Arrow and other navigation/modifier keys come as InputKeyDown, so they stay untouched.
 		if ev.Kind == ui.InputText && ev.Text != "" && ev.Text != " " &&
-			!a.overview && a.picker == nil && !a.palette && a.exploring == "" && a.model == "" &&
-			a.rename == nil && a.viewing[0] == "" && len(a.stack) == 0 &&
+			!a.overview && a.picker == nil && !a.palette && !a.launcher.open && a.exploring == "" && a.model == "" &&
+			a.rename == nil && a.viewing[0] == "" && len(a.stack) == 0 && a.editingEntry == "" &&
+			!isClientTab(a.tab) &&
 			(a.active == nil || (!a.active.shell && !c.FocusWithin(a.active.boxAt))) &&
 			(a.tab == "" || o.tab(a.tab) == nil || o.tab(a.tab).Ask == nil) {
 			a.typed += ev.Text
@@ -434,6 +464,16 @@ func (a *app) titleBar(c *ui.Context, body func()) {
 // close stops following a conversation, its Orb running on: its tab goes, its neighbour shows in
 // its place, Home after the last; its terminal closes.
 func (a *app) close(id string) {
+	if isClientTab(id) {
+		for _, t := range a.root.tiles(nil) {
+			if !t.shell {
+				a.drop(t, id)
+			}
+		}
+		a.activate(a.active)
+		a.forget(id)
+		return
+	}
 	if a.gone == nil {
 		a.gone = map[string]bool{}
 	}
@@ -462,6 +502,13 @@ func (a *app) forget(id string) {
 	if s := a.shells[id]; s != nil {
 		s.close()
 	}
+	if st := a.files[id]; st != nil {
+		if st.video != nil {
+			st.video.Close()
+		}
+		delete(a.files, id)
+	}
+	delete(a.terms, id)
 	if t := a.o.tab(id); t != nil && t.Ask != nil {
 		delete(a.asked, t.Ask.ID)
 		delete(a.answer, t.Ask.ID)
@@ -654,7 +701,7 @@ func (a *app) menu() *mygo.Menu {
 	return mygo.NewMenu([]*mygo.MenuItem{
 		{Role: mygo.RoleAppMenu},
 		{Label: "File", Submenu: []*mygo.MenuItem{
-			{Label: "New Tab", Accelerator: "Cmd+T", Click: do(a.newSession)},
+			{Label: "New Tab…", Accelerator: "Cmd+T", Click: do(a.openLauncher)},
 			{Label: "New Session", Accelerator: "Cmd+N", Click: do(a.newSession)},
 			{Label: "Close Tab", Accelerator: "Cmd+W", Click: do(a.closeTab)},
 			{Label: "Close Tile", Accelerator: "Shift+Cmd+W", Click: do(func() { a.unsplit(a.active) })},
@@ -731,7 +778,7 @@ func (a *app) shortcuts(c *ui.Context) {
 	on(cmd, ui.KeyK, a.openPalette)
 	on(cmd, ui.KeyP, a.openPalette)
 	on(cmd|ui.Shift, ui.KeyP, a.openPalette)
-	on(cmd, ui.KeyT, a.newSession)
+	on(cmd, ui.KeyT, a.openLauncher)
 	on(cmd|ui.Shift, ui.KeyT, a.reopen)
 	on(cmd, ui.KeyW, a.closeTab)
 	on(cmd|ui.Shift, ui.KeyW, func() { a.unsplit(a.active) })
@@ -907,6 +954,9 @@ func (a *app) overlays(c *ui.Context) {
 	if a.picker != nil {
 		a.pickerSheet(c)
 	}
+	if a.launcher.open {
+		a.launcherSheet(c)
+	}
 	if a.palette {
 		a.paletteSheet(c)
 	}
@@ -1000,7 +1050,30 @@ func menuRow(c *ui.Context, text, note string, chosen bool) ui.Element {
 func (a *app) pickerSheet(c *ui.Context) {
 	pk, pal := a.picker, p(c)
 	open := true
+	n := len(pk.options)
+	if n > 0 {
+		a.pickerPick = min(max(a.pickerPick, 0), n-1)
+	} else {
+		a.pickerPick = 0
+	}
+	move := func(delta int) {
+		if n > 0 {
+			a.pickerPick = (a.pickerPick + delta + n) % n
+		}
+	}
 	list := func() {
+		c.OnShortcut(0, ui.KeyDown, func() { move(1) })
+		c.OnShortcut(0, ui.KeyUp, func() { move(-1) })
+		c.OnShortcut(ui.Ctrl, ui.KeyN, func() { move(1) })
+		c.OnShortcut(ui.Ctrl, ui.KeyP, func() { move(-1) })
+		c.OnShortcut(0, ui.KeyEnter, func() {
+			if n > 0 {
+				chosen := pk.options[a.pickerPick]
+				a.picker = nil
+				pk.pick(chosen)
+			}
+		})
+		c.OnShortcut(0, ui.KeyEscape, func() { a.picker = nil })
 		label(c, pk.title).Padding(12, 16, 6)
 		ui.Scroll(c).MaxHeight(420).Shrink(1).Padding(0, 4, 6).Children(func() {
 			for i, o := range pk.options {
@@ -1024,6 +1097,12 @@ func (a *app) pickerSheet(c *ui.Context) {
 					})
 				} else {
 					row = menuRow(c.Key(o), o, "", o == pk.selected)
+				}
+				if i == a.pickerPick {
+					row.Background(pal.raised)
+				}
+				if row.Hovered() {
+					a.pickerPick = i
 				}
 				if press(row) {
 					a.picker = nil

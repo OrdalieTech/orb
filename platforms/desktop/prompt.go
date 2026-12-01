@@ -185,6 +185,15 @@ func (a *app) promptBox(c *ui.Context, t *Tab, placeholder string) {
 			// line; Tab takes the first choice; Shift+Left/Right switches tabs when the draft is empty.
 			in.OnTextKey(func(k ui.TextKey) bool {
 				switch {
+				case k.Key == ui.KeyUp && k.Mods == 0 && k.Text() == "" && t != nil:
+					rows := o.rows[t.ID]
+					for i := len(rows) - 1; i >= 0; i-- {
+						if rows[i].Kind == "you" && rows[i].EntryID != "" {
+							a.startEditMessage(t.ID, rows[i].EntryID, rows[i].Text)
+							return true
+						}
+					}
+					return false
 				case k.Mods == ui.Shift && (k.Key == ui.KeyLeft || k.Key == ui.KeyRight) && k.Text() == "":
 					if k.Key == ui.KeyLeft {
 						a.move(-1)

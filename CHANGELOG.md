@@ -5,6 +5,17 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+- Decentralized Mitosis Shared File Pack (`plugins/files`, `plugins/files/dirstore`, `mitosis/transport.go`, `platforms/native/mitosis/daemon`, `platforms/worker/peer`):
+  - Added a low-level, pure-Go portable `files.Pack` sync class (`"files"`, implementing `EditableClass` + `RemovalClass`) with configurable size/file caps (default 16 MiB total / 4 MiB per file, optional `mitosis.filesMaxBytes`), zero-write idempotent convergence, deterministic `.conflict-<hash>` sibling preservation on concurrent offline edits, and digest tombstones for removals. Backed by real files in `~/.orb/shared/` on native machines and `DocumentStore` on browser tabs / Cloudflare Workers.
+  - Added `host.fs.{list,read,write,delete}` RPCs (under `hostAllowed`) and unified `mitosis/view` intents `fs.{list,read,write,delete}` serving both live local/remote machine files AND `machine: "mitosis"` shared pack files (with optimistic `expected_mod_time` conflict detection and atomic writes).
+- Conversation message editing and branch rotation (`agent/mitosis`, `mitosis/mitosis.go`, `mitosis/view`, Desktop, Web, Android):
+  - Added `session.edit` and `session.branch` RPCs + `edit`/`branch` view intents and additive `entry_id`/`branch`/`branches` metadata on user rows.
+  - Edit any user message inline (click/double-click user bubble, right-click → Edit, or press `↑` on an empty prompt box on Desktop & Web) to fork a clean branch without losing the original conversation, and rotate between sibling branches with an inline `[‹] 2 / 3 [›]` switcher across Desktop, Web, and Android.
+- Generalized workspace tabs, `⌘T` launcher, keyboard-first selectors, `⌥Click` splits, and Desktop updates (`platforms/desktop`, `platforms/browser/web`, `platforms/android`):
+  - Desktop & Web tiling grids now host first-class `file:<machine>|<path>` tabs (code/text editor with syntax highlighting & `⌘S` save, Markdown Preview/Edit toggle, zoomable images, animated GIF/APNG & video playback) and standalone `term:<id>` terminals (local or remote Mitosis) alongside conversations; Android adds `FilesScreen` & `FileScreen` for browsing and editing local, remote, and Mitosis-shared files.
+  - Added a centered `⌘T` (Desktop) / `Alt+T` (Web) New-Tab Launcher popup with fuzzy search, live file browsing, and shared-file creation; wired full `↑`/`↓`/`Enter`/`Esc` keyboard navigation in Model Selector, Picker, Explorer, Palette, and Launcher; added `⌥Click` / `⌥Enter` (right horizontal split) and `⌥⇧Click` / `⌥⇧Enter` (bottom vertical split) across `@file` tokens, tool paths, Home threads, Explorer, Palette, and Launcher.
+  - Added manual & startup auto-update controls to Desktop (Settings → General + quiet Home update pill, updating CLI + Mitosis and rebuilding/installing the desktop app when available, with a persisted `auto_update` toggle).
+
 ## [0.30.3] - 2026-12-01
 
 A major UI and usability pass across Android, Web, Desktop, and iOS: clickable links everywhere, faster cached progressive image loading with a swipeable gallery viewer, Teenage Engineering instrument-screen minimalism (calibrated contrast, 8 distinct switchable machine colors, monochrome telemetry loaders, no shimmer rail, content-first tab-ordered Overview tiles), mobile bottom-sheet model selector, wrapping folder pills, pane-wide file/image drag-and-drop and clipboard image paste, strict column wrapping for long unbroken URLs, type-to-focus, and French AZERTY `⌘'` tab shortcuts.

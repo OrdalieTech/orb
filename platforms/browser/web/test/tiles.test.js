@@ -11,6 +11,9 @@ import {
   pruneTree,
   serializeTree,
   deserializeTree,
+  makeFileTabId,
+  isFileTabId,
+  parseFileTabId,
 } from "../src/lib/tiles.js";
 
 test("makeLeaf creates leaf nodes with defaults and explicit ids", () => {
@@ -152,4 +155,26 @@ test("serializeTree and deserializeTree round-trip structure and clamped ratios"
   // Out-of-range ratios in serialized payload are clamped on deserialize.
   const clamped = deserializeTree({ dir: "h", ratio: 0.05, a: { tab: "a" }, b: { tab: "b" } });
   assert.equal(clamped.ratio, 0.18);
+});
+
+test("file tab ID helpers build, detect, and parse file:<machine>|<path>", () => {
+  const shared = makeFileTabId("mitosis", "notes/todo.md");
+  assert.equal(shared, "file:mitosis|notes/todo.md");
+  assert.equal(isFileTabId(shared), true);
+  assert.deepEqual(parseFileTabId(shared), {
+    machine: "mitosis",
+    path: "notes/todo.md",
+    name: "todo.md",
+  });
+
+  const peerFile = makeFileTabId("orb:ed25519:ABC", "/Users/me/orb/main.go");
+  assert.equal(isFileTabId(peerFile), true);
+  assert.deepEqual(parseFileTabId(peerFile), {
+    machine: "orb:ed25519:ABC",
+    path: "/Users/me/orb/main.go",
+    name: "main.go",
+  });
+
+  assert.equal(isFileTabId("tab-1"), false);
+  assert.equal(parseFileTabId("tab-1"), null);
 });

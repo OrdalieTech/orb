@@ -105,9 +105,40 @@
         >×</button>
       </div>
     {/each}
+    {#each orb.openFiles as f (f.id)}
+      {@const isActive = !orb.overview && f.id === orb.activeTabId()}
+      {@const isVisible = !orb.overview && orb.visibleTabs.includes(f.id)}
+      {@const m = f.machine === "mitosis" ? null : orb.getMachine(f.machine)}
+      <div
+        class="tab-chip file-chip"
+        class:on={isActive || isVisible}
+        class:secondary={isVisible && !isActive}
+        role="tab"
+        tabindex="0"
+        aria-selected={isActive}
+        title="{f.machine === 'mitosis' ? 'mitosis shared' : (m?.name || f.machine)} · {f.path}"
+        draggable="true"
+        onclick={e => {
+          if (e.altKey) orb.splitActiveTile(e.shiftKey ? "bottom" : "right", f.id);
+          else orb.focus(f.id);
+        }}
+        onkeydown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); orb.focus(f.id); } }}
+        onauxclick={e => { if (e.button === 1) orb.closeFileTab(f.id); }}
+        ondragstart={e => onDragStart(e, f.id)}
+      >
+        <i class="led" style="--hue: {f.machine === 'mitosis' ? 'var(--accent)' : `var(--hue${m?.hue || 0})`}"></i>
+        <span class="tab-label">{f.name}{f.dirty ? " •" : ""}</span>
+        <button
+          type="button"
+          class="tab-x"
+          aria-label="Close {f.name}"
+          onclick={e => { e.stopPropagation(); orb.closeFileTab(f.id); }}
+        >×</button>
+      </div>
+    {/each}
   </div>
 
-  <button type="button" class="bar-btn plus" onclick={() => orb.focus("")} title="New session (Ctrl+N)" aria-label="New session">+</button>
+  <button type="button" class="bar-btn plus" onclick={() => (orb.launcherOpen = true)} title="New tab / file (Alt+T)" aria-label="New tab">+</button>
 
   <div class="bar-right">
     {#if contextShare > 0 && !orb.overview}

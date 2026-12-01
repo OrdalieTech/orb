@@ -248,7 +248,15 @@
             class:asks={isAsks}
             role="button"
             tabindex="0"
-            onclick={() => (followed ? orb.focus(followed.id) : orb.openEntry(e.key))}
+            onclick={ev => {
+              const split = ev.altKey ? (ev.shiftKey ? "bottom" : "right") : "";
+              if (followed) {
+                if (split) orb.splitActiveTile(split, followed.id);
+                else orb.focus(followed.id);
+              } else {
+                orb.openEntry(e.key, split);
+              }
+            }}
             onkeydown={ev => {
               if (ev.key === "Enter" || ev.key === " ") {
                 ev.preventDefault();

@@ -2,6 +2,27 @@
 // A node is either a leaf { id, tab } (tab === "" renders Home) or a split
 // { id, dir: "h" | "v", ratio: 0.18..0.82, a, b }.
 
+export const FILE_TAB_PREFIX = "file:";
+
+export function makeFileTabId(machine, path) {
+  return `${FILE_TAB_PREFIX}${machine || "mitosis"}|${path || ""}`;
+}
+
+export function isFileTabId(id) {
+  return typeof id === "string" && id.startsWith(FILE_TAB_PREFIX) && id.includes("|");
+}
+
+export function parseFileTabId(id) {
+  if (!isFileTabId(id)) return null;
+  const rest = id.slice(FILE_TAB_PREFIX.length);
+  const idx = rest.indexOf("|");
+  if (idx < 0) return null;
+  const machine = rest.slice(0, idx);
+  const path = rest.slice(idx + 1);
+  const name = path.split("/").filter(Boolean).pop() || path || "file";
+  return { machine, path, name };
+}
+
 let seq = 1;
 function nextId(prefix = "t") {
   return `${prefix}${seq++}`;

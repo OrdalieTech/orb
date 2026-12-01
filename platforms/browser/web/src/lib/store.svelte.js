@@ -16,9 +16,12 @@ import {
   equalizeTree,
   findLeaf,
   findLeafByTab,
+  isFileTabId,
   isLeaf,
   listLeaves,
+  makeFileTabId,
   makeLeaf,
+  parseFileTabId,
   pruneTree,
   serializeTree,
   setSplitRatio as setSplitRatioNode,
@@ -176,6 +179,7 @@ function createOrbStore() {
   let modelDeckOpen = $state(false);
   let modelDeckTab = $state(null); // null = use active conversation or Home aim
   let paletteOpen = $state(false);
+  let launcherOpen = $state(false);
   let shortcutsOpen = $state(false);
   let spreadModalOpen = $state(false);
   let explorerPeer = $state("");
@@ -183,6 +187,27 @@ function createOrbStore() {
   let viewerImage = $state(null); // { tabId, refs, index }
   let pickerState = $state(null); // { title, options, field, value, hint, resolve }
   let inlinePaletteOpen = $state(false);
+  let editingEntry = $state(null); // { tabId, entryId }
+  let openFiles = $state.raw(
+    (() => {
+      try {
+        const raw = JSON.parse(localStorage.getItem("orb.tab.openFiles") || "[]");
+        return Array.isArray(raw) ? raw.filter(f => f && isFileTabId(f.id)).map(f => ({ ...f, dirty: false })) : [];
+      } catch {
+        return [];
+      }
+    })(),
+  );
+  let recentFiles = $state.raw(
+    (() => {
+      try {
+        const raw = JSON.parse(localStorage.getItem("orb.tab.recentFiles") || "[]");
+        return Array.isArray(raw) ? raw.filter(f => f && f.machine && f.path).slice(0, 12) : [];
+      } catch {
+        return [];
+      }
+    })(),
+  );
   let toolsToggleSeq = $state(0);
   let toolsDefaultExpanded = $state(false);
 
@@ -305,11 +330,12 @@ function createOrbStore() {
     }
     if (pruned) rowsByTab = { ...rowsByTab };
 
+    const validIds = new Set([...tabIds, ...openFiles.map(f => f.id)]);
     if (restoreLayout) {
       const restored = deserializeTree(restoreLayout);
       restoreLayout = null;
       if (restored) {
-        const prunedTree = pruneTree(restored, tabIds);
+        const prunedTree = pruneTree(restored, validIds);
         const leaves = listLeaves(prunedTree);
         if (leaves.some(l => l.tab)) {
           tileTree = prunedTree;
@@ -320,11 +346,11 @@ function createOrbStore() {
         }
       }
     }
-    if (restoreTab && tabIds.has(restoreTab)) {
+    if (restoreTab && validIds.has(restoreTab)) {
       focus(restoreTab);
     }
     restoreTab = "";
-    const prunedTree = pruneTree(tileTree, tabIds);
+    const prunedTree = pruneTree(tileTree, validIds);
     if (prunedTree !== tileTree) {
       tileTree = prunedTree;
       persistLayout();
@@ -595,10 +621,18 @@ function createOrbStore() {
     return new Promise(resolve => waitingOnline.push({ id, resolve }));
   }
 
-  async function openEntry(key, pane = "primary") {
+  async function openEntry(keyOrEntry, pane = "") {
+    const key = typeof keyOrEntry === "string" ? keyOrEntry : keyOrEntry?.key;
+    if (!key) return;
     try {
       const r = await ask("open", { key });
-      if (r?.tab) focus(r.tab, pane);
+      if (r?.tab) {
+        if (pane === "right" || pane === "bottom" || pane === "left" || pane === "top") {
+          splitActiveTile(pane, r.tab);
+        } else {
+          focus(r.tab, pane === "primary" ? "" : pane);
+        }
+      }
     } catch (err) {
       if (err.message !== state.launching) showError(err.message);
     }
@@ -1426,6 +1460,11 @@ function createOrbStore() {
     get modelDeckTab() { return modelDeckTab; },
     get paletteOpen() { return paletteOpen; },
     set paletteOpen(v) { paletteOpen = v; },
+    get launcherOpen() { return launcherOpen; },
+    set launcherOpen(v) { launcherOpen = v; },
+    get editingEntry() { return editingEntry; },
+    get openFiles() { return openFiles; },
+    get recentFiles() { return recentFiles; },
     get shortcutsOpen() { return shortcutsOpen; },
     set shortcutsOpen(v) { shortcutsOpen = v; },
     get spreadModalOpen() { return spreadModalOpen; },
@@ -1524,6 +1563,74 @@ function createOrbStore() {
       const copy = { ...accountsByPeer };
       delete copy[peer];
       accountsByPeer = copy;
+    },
+    fsList(machine, path = "") {
+      return ask("fs.list", { machine, path });
+    },
+    fsRead(machine, path) {
+      return ask("fs.read", { machine, path });
+    },
+    fsWrite(machine, path, content, { binary = false, modTime = 0 } = {}) {
+      return ask("fs.write", { machine, path, content, binary, mod_time: modTime });
+    },
+    fsDelete(machine, path) {
+      return ask("fs.delete", { machine, path });
+    },
+    openFile(machine, path, splitSide = "") {
+      const id = makeFileTabId(machine, path);
+      const parsed = parseFileTabId(id);
+      if (!openFiles.some(f => f.id === id)) {
+        openFiles = [...openFiles, { id, machine: parsed.machine, path: parsed.path, name: parsed.name, dirty: false }];
+        try {
+          localStorage.setItem("orb.tab.openFiles", JSON.stringify(openFiles.map(({ dirty: _d, ...rest }) => rest)));
+        } catch {}
+      }
+      const nextRecent = [{ machine: parsed.machine, path: parsed.path, name: parsed.name }, ...recentFiles.filter(f => !(f.machine === parsed.machine && f.path === parsed.path))].slice(0, 12);
+      recentFiles = nextRecent;
+      try {
+        localStorage.setItem("orb.tab.recentFiles", JSON.stringify(nextRecent));
+      } catch {}
+      if (splitSide === "right" || splitSide === "bottom" || splitSide === "left" || splitSide === "top") {
+        splitActiveTile(splitSide, id);
+      } else {
+        focus(id);
+      }
+      return id;
+    },
+    closeFileTab(id) {
+      openFiles = openFiles.filter(f => f.id !== id);
+      try {
+        localStorage.setItem("orb.tab.openFiles", JSON.stringify(openFiles.map(({ dirty: _d, ...rest }) => rest)));
+      } catch {}
+      const leaves = listLeaves(tileTree).filter(l => l.tab === id);
+      for (const l of leaves) {
+        if (listLeaves(tileTree).length > 1) {
+          closeTileById(l.id);
+        } else {
+          tileTree = setTileTab(tileTree, l.id, "");
+          shown = "";
+          persistLayout();
+        }
+      }
+    },
+    setFileDirty(id, dirty) {
+      if (!openFiles.some(f => f.id === id && f.dirty === !!dirty)) {
+        openFiles = openFiles.map(f => (f.id === id ? { ...f, dirty: !!dirty } : f));
+      }
+    },
+    async editMessage(tabId, entryId, text) {
+      const res = await ask("edit", { tab: tabId, entry_id: entryId, text });
+      editingEntry = null;
+      return res;
+    },
+    async switchBranch(tabId, entryId) {
+      return ask("branch", { tab: tabId, entry_id: entryId });
+    },
+    startEditingEntry(tabId, entryId) {
+      editingEntry = { tabId, entryId };
+    },
+    stopEditingEntry() {
+      editingEntry = null;
     },
   };
 }

@@ -252,12 +252,24 @@ func (a *app) syncTabs() {
 			continue
 		}
 		for _, id := range slices.Clone(x.tabs) {
+			if isClientTab(id) {
+				if held[id] {
+					a.drop(x, id)
+				}
+				continue
+			}
 			if held[id] || !listed[id] && !wait {
 				a.drop(x, id)
 			}
 		}
 		if x.tab != "" && !slices.Contains(x.tabs, x.tab) {
-			if held[x.tab] || !listed[x.tab] && !wait {
+			if isClientTab(x.tab) {
+				if held[x.tab] {
+					x.tab = ""
+				} else {
+					x.tabs = append(x.tabs, x.tab)
+				}
+			} else if held[x.tab] || !listed[x.tab] && !wait {
 				x.tab = ""
 			} else {
 				x.tabs = append(x.tabs, x.tab)
@@ -530,6 +542,10 @@ func (a *app) layout(c *ui.Context, x *tile, corner, left bool) {
 	e.Children(func() {
 		t := o.tab(x.tab)
 		switch {
+		case isFileTab(x.tab):
+			a.filePane(c, x.tab, x)
+		case isTermTab(x.tab):
+			a.termPane(c, x.tab, x)
 		case t != nil && x.shell:
 			a.terminal(c, t, x)
 		case t != nil:
@@ -719,7 +735,20 @@ type kept struct {
 
 func (a *app) keep(x *tile) *kept {
 	if x.leaf() {
-		return &kept{Tab: x.tab, Tabs: x.tabs, Shell: x.shell, Active: x == a.active}
+		var savedTabs []string
+		for _, id := range x.tabs {
+			if !isTermTab(id) {
+				savedTabs = append(savedTabs, id)
+			}
+		}
+		savedTab := x.tab
+		if isTermTab(savedTab) {
+			savedTab = ""
+			if len(savedTabs) > 0 {
+				savedTab = savedTabs[0]
+			}
+		}
+		return &kept{Tab: savedTab, Tabs: savedTabs, Shell: x.shell, Active: x == a.active}
 	}
 	return &kept{A: a.keep(x.a), B: a.keep(x.b), Below: x.below, Share: x.share}
 }

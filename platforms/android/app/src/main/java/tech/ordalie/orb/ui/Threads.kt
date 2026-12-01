@@ -41,6 +41,7 @@ fun ColumnScope.DeviceScreen(c: Ctx, peerId: String) {
     val folders = peer.folders
     var path by remember { mutableStateOf("") }
     Header(peer.name, sub = listOfNotNull("${folders.size} folder" + (if (folders.size == 1) "" else "s") + " · ${folders.sumOf { it.threads }} threads", peer.version.ifEmpty { null }?.let { "orb $it" }).joinToString(" · "), back = c.nav::back, hue = c.v.hue(peerId)) {
+        Btn("files") { c.nav.go(Screen.Files(peer.id)) }
         Btn("providers") { c.nav.go(Screen.Providers(peer.id)) }
         Btn("plugins") { c.nav.go(Screen.Plugins(peer.id)) }
     }

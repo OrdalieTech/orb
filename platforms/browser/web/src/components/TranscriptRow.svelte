@@ -8,6 +8,76 @@
 
   let noteExpanded = $state(false);
   let thumbs = $state({});
+  let editDraft = $state("");
+  let editEl = $state(null);
+
+  let isEditing = $derived(
+    row.kind === "you" &&
+      !!row.entry_id &&
+      orb.editingEntry?.tabId === tabId &&
+      orb.editingEntry?.entryId === row.entry_id,
+  );
+
+  $effect(() => {
+    if (isEditing) {
+      editDraft = row.text || "";
+      queueMicrotask(() => {
+        editEl?.focus();
+        editEl?.setSelectionRange(editDraft.length, editDraft.length);
+      });
+    }
+  });
+
+  function beginEdit() {
+    if (!row.entry_id) return;
+    orb.startEditingEntry(tabId, row.entry_id);
+  }
+
+  async function saveEdit() {
+    const trimmed = editDraft.trim();
+    if (!trimmed || !row.entry_id) {
+      orb.stopEditingEntry();
+      return;
+    }
+    try {
+      await orb.editMessage(tabId, row.entry_id, trimmed);
+    } catch (err) {
+      orb.showError(err?.message || "Failed to edit message");
+    }
+  }
+
+  function onEditKeydown(e) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      orb.stopEditingEntry();
+    } else if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      saveEdit();
+    }
+  }
+
+  function openFileToken(rawToken, e) {
+    e.stopPropagation();
+    const clean = rawToken.replace(/^@/, "").replace(/^["']|["']$/g, "");
+    if (!clean) return;
+    const tab = orb.getTab(tabId);
+    const machine = tab?.peer || "mitosis";
+    let full = clean;
+    if (!clean.startsWith("/") && !clean.startsWith("~") && tab?.cwd) {
+      full = `${tab.cwd.replace(/\/+$/, "")}/${clean}`;
+    }
+    const split = e.altKey ? (e.shiftKey ? "bottom" : "right") : "";
+    orb.openFile(machine, full, split);
+  }
+
+  function stepBranch(delta) {
+    const branches = row.branches || [];
+    if (branches.length < 2) return;
+    const cur = branches.indexOf(row.entry_id || row.branch);
+    const nextIdx = (cur + delta + branches.length) % branches.length;
+    const targetId = branches[nextIdx];
+    if (targetId) orb.switchBranch(tabId, targetId).catch(err => orb.showError(err?.message || "Branch switch failed"));
+  }
 
   $effect(() => {
     const imgs = row.images;
@@ -51,13 +121,46 @@
         {/each}
       </div>
     {/if}
-    {#if row.text?.trim()}
-      <p class="you-bubble">
+    {#if isEditing}
+      <div class="you-edit-box">
+        <textarea
+          bind:this={editEl}
+          bind:value={editDraft}
+          class="you-edit-input"
+          rows="3"
+          onkeydown={onEditKeydown}
+          aria-label="Edit message"
+        ></textarea>
+        <div class="you-edit-actions">
+          <span class="you-edit-hint">Enter to branch · Shift+Enter newline · Esc cancel</span>
+          <div class="you-edit-btns">
+            <button type="button" class="edit-btn" onclick={() => orb.stopEditingEntry()}>Cancel</button>
+            <button type="button" class="edit-btn primary" onclick={saveEdit}>Save</button>
+          </div>
+        </div>
+      </div>
+    {:else if row.text?.trim()}
+      <!-- svelte-ignore a11y_click_events_have_key_events -->
+      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+      <p
+        class="you-bubble"
+        class:editable={!!row.entry_id}
+        title={row.entry_id ? "Click to edit & branch" : ""}
+        onclick={e => {
+          if (e.target.closest("a, button")) return;
+          if (row.entry_id) beginEdit();
+        }}
+        oncontextmenu={e => {
+          if (!row.entry_id) return;
+          e.preventDefault();
+          beginEdit();
+        }}
+      >
         {#each tokenizeText(row.text) as seg}
           {#if seg.kind === "skill"}
             <span class="tok-skill">{seg.text}</span>
           {:else if seg.kind === "file"}
-            <span class="tok-file">{seg.text}</span>
+            <button type="button" class="tok-file tok-file-btn" title="Open file (⌥Click to split)" onclick={e => openFileToken(seg.text, e)}>{seg.text}</button>
           {:else if seg.kind === "ref"}
             <span class="tok-ref">{seg.text}</span>
           {:else if seg.kind === "link"}
@@ -67,6 +170,14 @@
           {/if}
         {/each}
       </p>
+    {/if}
+    {#if row.branches?.length > 1}
+      {@const bIdx = Math.max(0, row.branches.indexOf(row.entry_id || row.branch))}
+      <div class="branch-pill" role="group" aria-label="Message branches">
+        <button type="button" class="branch-btn" onclick={() => stepBranch(-1)} aria-label="Previous branch">‹</button>
+        <span class="branch-count">{bIdx + 1} / {row.branches.length}</span>
+        <button type="button" class="branch-btn" onclick={() => stepBranch(1)} aria-label="Next branch">›</button>
+      </div>
     {/if}
   </div>
 {:else if row.kind === "md"}
@@ -489,5 +600,100 @@
     background: var(--recessed);
     border: 1px solid var(--rule);
     flex-shrink: 0;
+  }
+  .you-bubble.editable {
+    cursor: pointer;
+  }
+  .you-bubble.editable:hover {
+    outline: 1px solid var(--line, var(--rule));
+  }
+  .tok-file-btn {
+    background: none;
+    border: 0;
+    padding: 0;
+    font: inherit;
+    color: inherit;
+    cursor: pointer;
+    text-decoration: underline dotted;
+  }
+  .you-edit-box {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: min(540px, 100%);
+    background: var(--well, var(--recessed));
+    border: 1px solid var(--accent);
+    border-radius: 6px;
+    padding: 8px 10px;
+  }
+  .you-edit-input {
+    width: 100%;
+    border: 0;
+    outline: 0;
+    resize: vertical;
+    background: transparent;
+    color: var(--ink, var(--fg));
+    font-family: var(--mono);
+    font-size: 12.5px;
+    line-height: 1.5;
+  }
+  .you-edit-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .you-edit-hint {
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--ink3, var(--meta));
+  }
+  .you-edit-btns {
+    display: flex;
+    gap: 6px;
+  }
+  .edit-btn {
+    font-family: var(--mono);
+    font-size: 10px;
+    padding: 3px 8px;
+    border: 1px solid var(--line, var(--rule));
+    border-radius: 4px;
+    background: var(--bg);
+    color: var(--ink2, var(--fg));
+    cursor: pointer;
+  }
+  .edit-btn.primary {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: #fff;
+  }
+  .branch-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-top: 4px;
+    padding: 1px 6px;
+    border: 1px solid var(--line, var(--rule));
+    border-radius: 999px;
+    background: var(--well, var(--recessed));
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--ink2, var(--meta));
+  }
+  .branch-btn {
+    border: 0;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    padding: 0 3px;
+    font-size: 12px;
+    line-height: 1;
+  }
+  .branch-btn:hover {
+    color: var(--accent);
+  }
+  .branch-count {
+    min-width: 28px;
+    text-align: center;
   }
 </style>

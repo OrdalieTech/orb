@@ -1,8 +1,10 @@
 <script>
   import TileTree from "./TileTree.svelte";
   import ChatPane from "./ChatPane.svelte";
+  import FilePane from "./FilePane.svelte";
   import Home from "./Home.svelte";
   import { orb } from "../lib/store.svelte.js";
+  import { isFileTabId } from "../lib/tiles.js";
 
   let { node } = $props();
 
@@ -112,7 +114,9 @@
     ondragleave={onDragLeave}
     ondrop={onDrop}
   >
-    {#if tab}
+    {#if isFileTabId(node.tab)}
+      <FilePane fileId={node.tab} tileId={node.id} />
+    {:else if tab}
       <ChatPane {tab} tileId={node.id} />
     {:else}
       {#if orb.isSplit}
