@@ -84,9 +84,9 @@ class OverviewTest {
         }
         compose.waitForIdle()
         compose.onNodeWithText("Fix flaky e2e").assertIsDisplayed()
-        compose.onNodeWithText("phone · asks · run tests?").assertIsDisplayed()
+        compose.onNodeWithText("asks").assertIsDisplayed()
         compose.onNodeWithText("Tiles on the desktop", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("+ new session").assertIsDisplayed()
+        compose.onNodeWithText("+ new").assertIsDisplayed()
         System.getenv("ORB_OVERVIEW_PNG")?.let { path ->
             File(path).outputStream().use { out -> compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, out) }
         }

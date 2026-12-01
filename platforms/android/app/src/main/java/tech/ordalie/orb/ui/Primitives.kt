@@ -138,9 +138,9 @@ fun ActivityRail(active: Boolean, color: Color = p.fg, modifier: Modifier = Modi
     }
 }
 
-/** Signature 4-bar harmonic telemetry loader (NERV MAGI / OP-1 LCD meter aesthetic). */
+/** Signature 4-bar harmonic telemetry loader (NERV MAGI / OP-1 LCD meter aesthetic), strictly monochrome. */
 @Composable
-fun TelemetryLoader(color: Color, modifier: Modifier = Modifier, size: Dp = 14.dp) {
+fun TelemetryLoader(color: Color = p.fg, modifier: Modifier = Modifier, size: Dp = 14.dp) {
     val transition = rememberInfiniteTransition(label = "telemetryLoader")
     val phase by transition.animateFloat(
         initialValue = 0f,
@@ -285,7 +285,7 @@ fun Stretch(text: String, height: Dp, color: Color = p.fg, squeeze: Float = 1f, 
 fun ActionLine(verb: String, target: String, result: String, live: Boolean = false, failed: Boolean = false, open: Boolean? = null) = Column(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.width(16.dp), contentAlignment = Alignment.CenterStart) {
-            if (live) TelemetryLoader(color = Ink.Rupture, size = 11.dp)
+            if (live) TelemetryLoader(color = p.fg, size = 11.dp)
             else if (open != null) ChevronIcon(if (open) IconDir.Down else IconDir.Right, p.meta, size = 12.dp)
         }
         T(verb, Modifier.width(72.dp), size = 14.sp, weight = Medium, color = if (live) p.fg else p.mute, lines = 1)

@@ -184,6 +184,7 @@ export function createMockPeer({ emit, rowCount = 2000, demo = "" }) {
       thinking: "high",
       levels: ["off", "low", "medium", "high", "max"],
       context: 0.64,
+      tokens: 128000,
       cost: 1.42,
       usage: {
         plan: "Max 20x",
@@ -224,6 +225,7 @@ export function createMockPeer({ emit, rowCount = 2000, demo = "" }) {
       thinking: "medium",
       levels: ["off", "low", "medium", "high"],
       context: 0.86,
+      tokens: 172000,
       cost: 0.38,
       usage: {
         plan: "Pro",
@@ -285,6 +287,7 @@ export function createMockPeer({ emit, rowCount = 2000, demo = "" }) {
       thinking: "high",
       levels: ["off", "low", "medium", "high"],
       context: opts.context || 0.28,
+      tokens: opts.tokens || Math.round((opts.context || 0.28) * 200000),
       cost: opts.cost || 0.24,
       usage: null,
       ask: opts.ask || null,
@@ -466,6 +469,7 @@ export function createMockPeer({ emit, rowCount = 2000, demo = "" }) {
         thinking: "high",
         levels: ["off", "low", "medium", "high", "max"],
         context: 0.42,
+        tokens: 84000,
         cost: 0.56,
         usage: {
           plan: "Max 20x",
@@ -497,6 +501,7 @@ export function createMockPeer({ emit, rowCount = 2000, demo = "" }) {
         thinking: "medium",
         levels: ["off", "low", "medium", "high"],
         context: 0.31,
+        tokens: 62000,
         cost: 0.19,
         usage: null,
         ask: null,
@@ -524,6 +529,7 @@ export function createMockPeer({ emit, rowCount = 2000, demo = "" }) {
         thinking: "medium",
         levels: ["off", "low", "medium", "high"],
         context: 0.24,
+        tokens: 48000,
         cost: 0.14,
         usage: null,
         ask: {
@@ -558,6 +564,7 @@ export function createMockPeer({ emit, rowCount = 2000, demo = "" }) {
         thinking: "medium",
         levels: ["off", "low", "medium", "high"],
         context: 0.18,
+        tokens: 36000,
         cost: 0.08,
         usage: null,
         ask: null,

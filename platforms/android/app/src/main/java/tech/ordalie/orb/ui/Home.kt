@@ -176,133 +176,128 @@ private fun Magi(c: Ctx, device: String, pick: (String) -> Unit) {
     // A development build is the newest there is, whatever its number.
     val current = v.state.latest.isEmpty() || !Release.newer(v.state.latest, c.rt.version) || c.rt.version.endsWith("-dev")
     val cards: List<Machine?> = visibleMachines + null
-    Column(Modifier.fillMaxWidth().padding(start = Margin, end = Margin, top = 10.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        cards.chunked(2).forEach { row ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                row.forEach { m ->
-                    if (m == null) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(start = Margin, end = Margin, top = 8.dp, bottom = 4.dp)) {
+        val cols = if (maxWidth >= 520.dp) 3 else 2
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            cards.chunked(cols).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    row.forEach { m ->
+                        if (m == null) {
+                            Column(
+                                Modifier.weight(1f).clip(Pane)
+                                    .background(p.fg.copy(alpha = 0.02f))
+                                    .border(1.dp, p.rule, Pane)
+                                    .press {
+                                        c.pick(Picker("pair device", listOf("scan QR code", "invite a computer")) { opt ->
+                                            if (opt == "scan QR code") c.context.scan(failed = { c.nav.go(Screen.Join()) }) { c.nav.go(Screen.Join(it)) } else c.nav.go(Screen.Invite)
+                                        })
+                                    }
+                                    .padding(horizontal = 9.dp, vertical = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    PlusIcon(p.mute, size = 11.dp)
+                                    T("pair", size = 13.sp, weight = Medium, color = p.mute, lines = 1)
+                                }
+                                T("QR or invite", size = 11.sp, color = p.meta, lines = 1)
+                            }
+                            return@forEach
+                        }
+                        val isHidden = m.id in hidden
+                        val up = if (m.self) v.state.up else m.connected
+                        val yes = up && (!m.self || current)
+                        val on = device == m.id
+                        val working = m.running.count { it.busy }
+                        val open = m.running.size
+                        val dirs = if (m.folders.isNotEmpty()) "${m.folders.size} dir" + if (m.folders.size == 1) "" else "s" else ""
+                        val borderColor = if (on) p.mute else p.rule
                         Column(
                             Modifier.weight(1f).clip(Pane)
-                                .background(p.fg.copy(alpha = 0.02f))
-                                .border(1.dp, p.rule, Pane)
-                                .press {
-                                    c.pick(Picker("pair device", listOf("scan QR code", "invite a computer")) { opt ->
-                                        if (opt == "scan QR code") c.context.scan(failed = { c.nav.go(Screen.Join()) }) { c.nav.go(Screen.Join(it)) } else c.nav.go(Screen.Invite)
-                                    })
-                                }
-                                .padding(horizontal = 11.dp, vertical = 9.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                PlusIcon(p.mute, size = 13.dp)
-                                T("pair device", size = 14.sp, weight = Medium, color = p.mute, lines = 1)
-                            }
-                            T("QR or invite", size = 12.sp, color = p.meta, lines = 1)
-                        }
-                        return@forEach
-                    }
-                    val isHidden = m.id in hidden
-                    val up = if (m.self) v.state.up else m.connected
-                    val yes = up && (!m.self || current)
-                    val ink = if (yes) p.mute else Ink.Rupture
-                    val on = device == m.id
-                    val working = m.running.count { it.busy }
-                    val open = m.running.size
-                    val folders = if (m.folders.isNotEmpty()) "${m.folders.size} folder" + if (m.folders.size == 1) "" else "s" else ""
-                    val machineHue = v.hue(m.id)
-                    val channelColor = hue(machineHue, p.mute)
-                    val borderColor = if (on) channelColor.copy(alpha = 0.60f) else p.rule
-                    val stripeColor = when {
-                        !yes -> Ink.Rupture.copy(alpha = 0.75f)
-                        on -> channelColor
-                        else -> channelColor.copy(alpha = 0.42f)
-                    }
-                    Column(
-                        Modifier.weight(1f).clip(Pane)
-                            .background(if (on) p.raised else p.fg.copy(alpha = 0.03f))
-                            .border(1.dp, borderColor, Pane)
-                            .press(onLong = {
-                                val opts = buildList {
-                                    if (!m.self && m.launch) add("browse folders")
-                                    add("change color")
-                                    add("providers & accounts")
-                                    add("plugins")
-                                    if (!m.self) add("rename")
-                                    add(if (isHidden) "unhide peer" else "hide peer")
-                                    if (!m.self) add("forget · revoke access")
-                                }
-                                c.pick(Picker(if (m.self) "this phone" else m.name, opts) { opt ->
-                                    when (opt) {
-                                        "browse folders" -> c.nav.go(Screen.Device(m.id))
-                                        "change color" -> {
-                                            val currentLabel = if (m.hue in 1..HueNames.size) HueNames[m.hue - 1] else "auto"
-                                            c.pick(
-                                                Picker(
-                                                    title = "color · ${if (m.self) "this phone" else m.name}",
-                                                    options = listOf("auto") + HueNames,
-                                                    selected = currentLabel,
-                                                    hues = listOf(0) + (1..HueNames.size).toList(),
-                                                ) { chosen ->
-                                                    val nextHue = if (chosen == "auto") 0 else HueNames.indexOf(chosen) + 1
-                                                    v.setHue(m.id, nextHue)
-                                                },
-                                            )
-                                        }
-                                        "providers & accounts" -> c.nav.go(Screen.Providers(m.id))
-                                        "plugins" -> c.nav.go(Screen.Plugins(m.id))
-                                        "rename" -> c.rename(Rename(m.name) { name -> c.v.send("rename", "machine" to m.id, "name" to name) })
-                                        "hide peer" -> {
-                                            setHidden(hidden + m.id)
-                                            if (device == m.id) pick(m.id)
-                                        }
-                                        "unhide peer" -> setHidden(hidden - m.id)
-                                        "forget · revoke access" -> c.v.send("forget", "machine" to m.id)
+                                .background(if (on) p.raised else p.fg.copy(alpha = 0.025f))
+                                .border(1.dp, borderColor, Pane)
+                                .press(onLong = {
+                                    val opts = buildList {
+                                        if (!m.self && m.launch) add("browse folders")
+                                        add("change color")
+                                        add("providers & accounts")
+                                        add("plugins")
+                                        if (!m.self) add("rename")
+                                        add(if (isHidden) "unhide peer" else "hide peer")
+                                        if (!m.self) add("forget · revoke access")
                                     }
-                                })
-                            }) { pick(m.id) },
-                    ) {
-                        Box(Modifier.fillMaxWidth().height(2.5.dp).background(stripeColor))
-                        Column(Modifier.padding(horizontal = 11.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                                Where(v.hue(m.id), live = working > 0)
-                                T(if (m.self) "this phone" else m.name, Modifier.weight(1f), size = 14.sp, weight = Strong, color = if (on) p.fg else if (isHidden) p.meta else p.fg.copy(alpha = 0.88f), lines = 1)
-                                T(if (yes) "承認" else "否決", size = Size.Label, weight = Strong, color = ink)
-                            }
-                            if (!up) {
-                                T(if (m.self) "starting…" else "offline", size = 12.sp, color = ink, lines = 1)
-                            } else if (!yes) {
-                                T("update", size = 12.sp, color = ink, lines = 1)
-                            } else if (working > 0) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    T("$working working", size = 12.sp, weight = Medium, color = p.fg, lines = 1)
-                                    val rest = buildList {
-                                        if (open > working) add("${open - working} open")
-                                        if (folders.isNotEmpty()) add(folders)
-                                    }.joinToString(" · ")
-                                    if (rest.isNotEmpty()) T(" · $rest", size = 12.sp, color = p.meta, lines = 1)
+                                    c.pick(Picker(if (m.self) "this phone" else m.name, opts) { opt ->
+                                        when (opt) {
+                                            "browse folders" -> c.nav.go(Screen.Device(m.id))
+                                            "change color" -> {
+                                                val currentLabel = if (m.hue in 1..HueNames.size) HueNames[m.hue - 1] else "auto"
+                                                c.pick(
+                                                    Picker(
+                                                        title = "color · ${if (m.self) "this phone" else m.name}",
+                                                        options = listOf("auto") + HueNames,
+                                                        selected = currentLabel,
+                                                        hues = listOf(0) + (1..HueNames.size).toList(),
+                                                    ) { chosen ->
+                                                        val nextHue = if (chosen == "auto") 0 else HueNames.indexOf(chosen) + 1
+                                                        v.setHue(m.id, nextHue)
+                                                    },
+                                                )
+                                            }
+                                            "providers & accounts" -> c.nav.go(Screen.Providers(m.id))
+                                            "plugins" -> c.nav.go(Screen.Plugins(m.id))
+                                            "rename" -> c.rename(Rename(m.name) { name -> c.v.send("rename", "machine" to m.id, "name" to name) })
+                                            "hide peer" -> {
+                                                setHidden(hidden + m.id)
+                                                if (device == m.id) pick(m.id)
+                                            }
+                                            "unhide peer" -> setHidden(hidden - m.id)
+                                            "forget · revoke access" -> c.v.send("forget", "machine" to m.id)
+                                        }
+                                    })
+                                }) { pick(m.id) }
+                                .padding(horizontal = 9.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Where(v.hue(m.id), live = working > 0, size = 6.dp)
+                                T(
+                                    if (m.self) "this phone" else m.name,
+                                    Modifier.weight(1f),
+                                    size = 13.sp,
+                                    weight = Strong,
+                                    color = if (on) p.fg else if (isHidden) p.meta else p.fg.copy(alpha = 0.88f),
+                                    lines = 1,
+                                )
+                                if (!yes) {
+                                    T("否決", size = 10.sp, weight = Strong, color = Ink.Rupture, lines = 1)
+                                } else if (working > 0) {
+                                    T("$working live", size = 10.sp, weight = Medium, color = p.fg, lines = 1)
+                                } else {
+                                    T("承認", size = 10.sp, weight = Medium, color = p.meta, lines = 1)
                                 }
-                            } else {
-                                val sub = buildList {
-                                    if (open > 0) add("$open open")
-                                    if (folders.isNotEmpty()) add(folders)
-                                }.joinToString(" · ").ifEmpty { "0 open" }
-                                T(sub, size = 12.sp, color = p.meta, lines = 1)
                             }
+                            val sub = when {
+                                !up -> if (m.self) "starting…" else "offline"
+                                !yes -> "update"
+                                else -> buildList {
+                                    if (open > 0) add("$open open")
+                                    if (dirs.isNotEmpty()) add(dirs)
+                                }.joinToString(" · ").ifEmpty { "idle" }
+                            }
+                            T(sub, size = 11.sp, color = if (!yes) Ink.Rupture else p.meta, lines = 1)
                         }
-                        ActivityRail(active = working > 0, color = hue(v.hue(m.id), p.fg))
                     }
+                    repeat(cols - row.size) { Spacer(Modifier.weight(1f)) }
                 }
-                if (row.size == 1) Spacer(Modifier.weight(1f))
             }
-        }
-        if (hiddenCount > 0) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                T(
-                    if (showHidden) "$hiddenCount hidden · hide" else "$hiddenCount hidden · show",
-                    Modifier.press { showHidden = !showHidden }.padding(horizontal = 4.dp, vertical = 2.dp),
-                    size = 12.sp,
-                    color = p.meta,
-                )
+            if (hiddenCount > 0) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    T(
+                        if (showHidden) "$hiddenCount hidden · hide" else "$hiddenCount hidden · show",
+                        Modifier.press { showHidden = !showHidden }.padding(horizontal = 4.dp, vertical = 2.dp),
+                        size = 12.sp,
+                        color = p.meta,
+                    )
+                }
             }
         }
     }
@@ -372,8 +367,8 @@ fun SessionRow(title: String, meta: String, age: String, live: Boolean, asks: Bo
 /** Where a session runs, as a square: the ink for this phone, a paired device's own hue, red while
  *  it asks you something; it steps as a 2x2 micro-matrix while it works. Tabs, rows and the prompt box share it. */
 @Composable
-fun Where(hue: Int, live: Boolean = false, asks: Boolean = false, phone: Color = p.mute) {
+fun Where(hue: Int, live: Boolean = false, asks: Boolean = false, phone: Color = p.mute, size: Dp = 7.dp) {
     val color = if (asks) Ink.Rupture else hue(hue, phone)
-    if (live) MatrixPulse(color, size = 8.dp)
-    else Dot(color, 7.dp, pulse = false, square = true)
+    if (live) MatrixPulse(color, size = (size + 1.dp))
+    else Dot(color, size, pulse = false, square = true)
 }

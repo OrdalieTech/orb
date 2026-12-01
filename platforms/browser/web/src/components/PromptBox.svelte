@@ -572,7 +572,7 @@
   .meter i:nth-child(4) { height: 10px; }
   .meter i:nth-child(5) { height: 12px; }
   .meter i:nth-child(6) { height: 14px; }
-  .meter i.lit { background: var(--rupture); }
+  .meter i.lit { background: var(--fg); }
 
   .deck-icon {
     display: grid;

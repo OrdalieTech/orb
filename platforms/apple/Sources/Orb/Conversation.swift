@@ -306,7 +306,7 @@ private struct ActionLine: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            Group { if live { TelemetryLoader(color: Ink.rupture, width: 12, height: 10) } else { Text(open ? "⌄" : "›").foregroundStyle(Ink.meta) } }.frame(width: 16, alignment: .leading)
+            Group { if live { TelemetryLoader(color: Ink.fg, width: 12, height: 10) } else { Text(open ? "⌄" : "›").foregroundStyle(Ink.meta) } }.frame(width: 16, alignment: .leading)
             Text(verb).font(.mono(Size.body, .medium)).frame(width: 76, alignment: .leading)
             Text(target).frame(maxWidth: .infinity, alignment: .leading)
             Text(result).font(.mono(Size.small)).foregroundStyle(failed ? Ink.rupture : Ink.meta).frame(maxWidth: 220, alignment: .trailing).padding(.leading, 8)

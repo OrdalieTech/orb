@@ -177,20 +177,11 @@ func (a *app) overviewScreen(c *ui.Context) {
 func (a *app) overviewCard(c *ui.Context, t Tab, cardH float32) {
 	o, pal := a.o, p(c)
 	active := t.ID == a.tab
-	channelColor := hue(c, o.hue(t.Peer), pal.fg)
-	if t.Ask != nil {
-		channelColor = rupture
-	}
-	border := pal.rule.Alpha(0.6)
-	switch {
-	case t.Ask != nil:
-		border = rupture
-	case active:
+	border := pal.rule.Alpha(0.75)
+	if active {
 		border = pal.fg.Alpha(0.55)
-	case t.Busy:
-		border = pal.mute
 	}
-	card := ui.Column(c.Key("ov:"+t.ID)).Height(cardH).Radius(10).
+	card := ui.Column(c.Key("ov:"+t.ID)).Height(cardH).Padding(10, 12).Gap(6).Radius(8).
 		Background(pal.raised).Border(1, border).Clip()
 	if t.Asleep {
 		card.Opacity(0.72)
@@ -215,114 +206,96 @@ func (a *app) overviewCard(c *ui.Context, t Tab, cardH float32) {
 		}
 	})
 	card.Children(func() {
-		// Top 2.5px channel-hue bar (animated when busy).
-		bar := ui.Box(c).FillWidth().Height(2.5)
-		if t.Busy {
-			reduceMotion := c.Preferences().ReduceMotion
-			bar.Draw(func(pt *ui.Painter, r ui.Rect) {
-				paintActivityRail(pt, r, channelColor, reduceMotion)
-			})
-		} else {
-			bar.Background(channelColor.Alpha(map[bool]float32{true: 0.9, false: 0.45}[active || t.Ask != nil]))
-		}
-
-		ui.Column(c).Grow(1).Basis(0).FillWidth().Padding(10, 12, 10).Gap(6).Children(func() {
-			// Header: telemetry loader when busy (else channel square), title, unread badge, close button on hover.
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				if t.Busy {
-					telemetryLoader(c, channelColor, 14, 11)
-				} else {
-					where(c, o.hue(t.Peer), false, t.Ask != nil, map[bool]ui.Color{true: pal.fg, false: pal.mute}[active])
-				}
-				ui.Text(c, cmp.Or(t.Title, "new session")).Grow(1).Basis(0).MinWidth(0).FontSize(13.5).FontWeight(strong).TextColor(pal.fg).SingleLine()
-				if t.Unread > 0 {
-					ui.Text(c, fmt.Sprintf("%d", t.Unread)).FontSize(11).FontWeight(strong).TextColor(pal.fg)
-				}
-				if hovered {
-					if press(ui.Row(c).Size(20, 20).Radius(4).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, "×").FontSize(14).TextColor(pal.meta)
-					}).Tooltip("Close · it runs on")) {
-						a.close(t.ID)
-					}
-				}
-			})
-
-			// Meta line: machine · folder · state.
-			state, stateInk := "", pal.meta
+		// Slim 1-line header: channel pip + title + neutral loader / asks label + unread + quiet ×.
+		ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
+			where(c, o.hue(t.Peer), false, t.Ask != nil, map[bool]ui.Color{true: pal.fg, false: pal.mute}[active])
+			ui.Text(c, cmp.Or(t.Title, "new session")).Grow(1).Basis(0).MinWidth(0).FontSize(13).FontWeight(strong).TextColor(pal.fg).SingleLine()
 			switch {
 			case t.Ask != nil:
-				state, stateInk = "asks · "+cmp.Or(t.Ask.Title, "approval"), rupture
+				ui.Text(c, "asks").FontSize(11).FontWeight(medium).TextColor(rupture).SingleLine()
 			case t.Busy:
-				state, stateInk = cmp.Or(tabBusyLabel(t, o.rows[t.ID]), "working"), pal.fg
-			case strings.TrimSpace(t.Status) != "":
-				state = strings.Split(t.Status, " · ")[0]
-			case t.Asleep:
-				state = "asleep"
-			default:
-				_, short, _ := strings.Cut(t.Model, "/")
-				state = cmp.Or(short, t.Model)
+				telemetryLoader(c, pal.mute, 12, 9)
 			}
-			meta := strings.Join(nonEmpty(map[bool]string{true: t.Where}[t.Remote], tidy(t.CWD), state), " · ")
-			ui.Text(c, meta).FontSize(11).TextColor(stateInk).SingleLine()
-
-			// Recessed LCD preview well showing the latest output / active tool.
-			preview := overviewTail(o.rows[t.ID])
-			if preview == "" {
-				preview = map[bool]string{true: "working…", false: "ready"}[t.Busy]
+			if t.Unread > 0 {
+				ui.Text(c, fmt.Sprintf("%d", t.Unread)).FontSize(11).FontWeight(strong).TextColor(pal.fg)
 			}
-			maxLines := 5
-			if cardH <= 176 {
-				maxLines = 3
-			}
-			if cardH <= 148 {
-				maxLines = 2
-			}
-			well := ui.Column(c).Grow(1).Basis(0).FillWidth().Justify(ui.End).Clip().
-				Padding(6, 8).Radius(5).Background(pal.recessed).Border(1, pal.rule.Alpha(0.5))
-			well.DrawOver(func(pt *ui.Painter, r ui.Rect) {
-				fadeH := min(r.H*0.32, 22)
-				if fadeH > 2 {
-					pt.FillPathGradient(
-						(&ui.Path{}).MoveTo(r.X, r.Y).LineTo(r.X+r.W, r.Y).LineTo(r.X+r.W, r.Y+fadeH).LineTo(r.X, r.Y+fadeH).Close(),
-						ui.LinearGradient{From: pal.recessed, To: pal.recessed.Alpha(0), Angle: 180},
-					)
+			if hovered {
+				if press(ui.Row(c).Size(18, 18).Radius(4).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, "×").FontSize(13).TextColor(pal.meta)
+				}).Tooltip("Close · it runs on")) {
+					a.close(t.ID)
 				}
-			})
-			well.Children(func() {
-				ui.Text(c, preview).FontSize(11).LineHeight(1.38).TextColor(pal.mute).MaxLines(maxLines)
-			})
-
-			// Telemetry footer: compact progress bar + "42.1k tok · 18% · $0.14".
-			if t.Tokens > 0 || t.Context > 0 || t.Cost > 0 {
-				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-					if t.Context > 0 {
-						fillInk := channelColor
-						if t.Context > 0.8 {
-							fillInk = rupture
-						}
-						pct := min(max(t.Context, 0), 1)
-						ui.Box(c).Width(42).Height(3).Radius(1.5).Background(pal.rule).Clip().Children(func() {
-							ui.Box(c).Width(float32(42 * pct)).Height(3).Background(fillInk)
-						})
-					}
-					var parts []string
-					if t.Tokens > 0 {
-						parts = append(parts, formatTokens(t.Tokens)+" tok")
-					}
-					if t.Context > 0 {
-						parts = append(parts, fmt.Sprintf("%d%%", int(math.Round(t.Context*100))))
-					}
-					if t.Cost > 0 {
-						parts = append(parts, fmt.Sprintf("$%.2f", t.Cost))
-					}
-					ink := pal.meta
-					if t.Context > 0.8 {
-						ink = rupture
-					}
-					ui.Text(c, strings.Join(parts, " · ")).FontSize(10.5).TextColor(ink).SingleLine()
-				})
 			}
 		})
+
+		// Live transcript tail directly on pal.raised (~80% of the tile is readable live text).
+		preview := overviewTail(o.rows[t.ID])
+		if preview == "" {
+			switch {
+			case t.Ask != nil:
+				preview = cmp.Or(t.Ask.Title, "waiting for approval")
+			case t.Busy:
+				preview = cmp.Or(tabBusyLabel(t, o.rows[t.ID]), "working…")
+			case t.Asleep:
+				preview = "asleep"
+			default:
+				preview = "ready"
+			}
+		}
+		maxLines := 7
+		if cardH <= 176 {
+			maxLines = 5
+		}
+		if cardH <= 148 {
+			maxLines = 3
+		}
+		tail := ui.Column(c).Grow(1).Basis(0).FillWidth().Justify(ui.End).Clip()
+		tail.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+			fadeH := min(r.H*0.26, 18)
+			if fadeH > 2 {
+				pt.FillPathGradient(
+					(&ui.Path{}).MoveTo(r.X, r.Y).LineTo(r.X+r.W, r.Y).LineTo(r.X+r.W, r.Y+fadeH).LineTo(r.X, r.Y+fadeH).Close(),
+					ui.LinearGradient{From: pal.raised, To: pal.raised.Alpha(0), Angle: 180},
+				)
+			}
+		})
+		tail.Children(func() {
+			ui.Text(c, preview).FontSize(11.5).LineHeight(1.38).TextColor(pal.mute).MaxLines(maxLines)
+		})
+
+		// Compact 1-line monochrome telemetry footer: hairline bar + "lab-3 · 42.1k · 18% · $0.14".
+		if t.Remote || t.Tokens > 0 || t.Context > 0 || t.Cost > 0 {
+			ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
+				if t.Context > 0 {
+					fillInk := pal.mute
+					if t.Context > 0.8 {
+						fillInk = rupture
+					}
+					pct := min(max(t.Context, 0), 1)
+					ui.Box(c).Width(36).Height(2).Radius(1).Background(pal.rule).Clip().Children(func() {
+						ui.Box(c).Width(float32(36 * pct)).Height(2).Background(fillInk)
+					})
+				}
+				var parts []string
+				if t.Remote && t.Where != "" {
+					parts = append(parts, t.Where)
+				}
+				if t.Tokens > 0 {
+					parts = append(parts, formatTokens(t.Tokens))
+				}
+				if t.Context > 0 {
+					parts = append(parts, fmt.Sprintf("%d%%", int(math.Round(t.Context*100))))
+				}
+				if t.Cost > 0 {
+					parts = append(parts, fmt.Sprintf("$%.2f", t.Cost))
+				}
+				ink := pal.meta
+				if t.Context > 0.8 {
+					ink = rupture
+				}
+				ui.Text(c, strings.Join(parts, " · ")).FontSize(10.5).TextColor(ink).SingleLine()
+			})
+		}
 	})
 	if press(card) {
 		a.overview = false

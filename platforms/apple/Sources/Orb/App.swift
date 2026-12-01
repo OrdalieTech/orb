@@ -158,7 +158,7 @@ private struct Bar: View {
         .overlay(alignment: .bottom) {
             ZStack(alignment: .bottom) {
                 Rectangle().fill(on ? Ink.fg.opacity(t.busy ? 0.35 : 1) : .clear).frame(height: 2)
-                if t.busy { ActivityRail(active: true, color: t.ask != nil ? Ink.rupture : orb.hue(t.peer)) }
+                if t.busy { ActivityRail(active: true, color: t.ask != nil ? Ink.rupture : Ink.fg) }
             }
         }
     }
@@ -191,7 +191,7 @@ private struct Start: View {
                     let anyBusy = orb.home.machines.contains { $0.running.contains { $0.busy } } || orb.state.tabs.contains { $0.busy }
                     let needs = summary.hasPrefix("needs")
                     HStack(spacing: 6) {
-                        if anyBusy { TelemetryLoader(color: needs ? Ink.rupture : Ink.fg, width: 13, height: 10) }
+                        if anyBusy { TelemetryLoader(color: Ink.fg, width: 13, height: 10) }
                         Text(summary)
                             .font(.mono(Size.small, anyBusy || needs ? .medium : .regular))
                             .foregroundStyle(needs ? Ink.rupture : anyBusy ? Ink.fg : Ink.meta)

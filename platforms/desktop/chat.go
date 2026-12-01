@@ -113,7 +113,7 @@ func (a *app) conversation(c *ui.Context, t *Tab) {
 						caret(c)
 					case t.Busy && !t.Streaming && !lastLive:
 						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-							telemetryLoader(c, rupture, 14, 11)
+							telemetryLoader(c, pal.fg, 14, 11)
 							ui.Text(c, cmp.Or(strings.TrimSpace(t.Status), "working…")).FontSize(small).TextColor(pal.meta)
 						})
 					}
@@ -126,7 +126,7 @@ func (a *app) conversation(c *ui.Context, t *Tab) {
 			a.pending(c)
 		case t.Busy:
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Attach(ui.AnchorCenter, ui.AnchorCenter).Children(func() {
-				telemetryLoader(c, rupture, 16, 12)
+				telemetryLoader(c, pal.fg, 16, 12)
 				label(c, "working…").TextColor(pal.meta)
 			})
 		case t.Asleep:
@@ -176,13 +176,9 @@ func (a *app) strip(c *ui.Context, t *Tab) {
 	a.titleBar(c, func() {
 		a.tileTools(c)
 		if t.Busy && !(a.tight && a.corner) {
-			dotColor := pal.fg
-			if t.Ask != nil {
-				dotColor = rupture
-			}
 			status := cmp.Or(tabBusyLabel(*t, a.o.rows[t.ID]), "working")
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-				telemetryLoader(c, dotColor, 13, 10)
+				telemetryLoader(c, pal.fg, 13, 10)
 				ui.Text(c, status).MaxWidth(160).FontSize(12).FontWeight(medium).TextColor(pal.mute).SingleLine()
 			})
 		}

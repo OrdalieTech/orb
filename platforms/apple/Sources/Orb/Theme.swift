@@ -26,17 +26,17 @@ enum Ink {
     static let hueNames = ["Cobalt", "Emerald", "Amber", "Violet", "Cyan", "Magenta", "Tangerine", "Lime"]
 
     /// A peer's hue, as the view assigns it (1 to 8; 0 = auto / ink): eight distinct
-    /// hardware channel LED tones apart from signal vermilion.
+    /// matte Teenage Engineering encoder-cap tones apart from signal vermilion.
     static func hue(_ n: Int) -> Color {
         let tones: [(UInt32, UInt32)] = [
-            (0x0052E0, 0x4A9EFF),
-            (0x008558, 0x1CD48C),
-            (0xC26D00, 0xF0A820),
-            (0x6D38D6, 0xB18CFF),
-            (0x00809B, 0x26D4EC),
-            (0xC42878, 0xF560AC),
-            (0xCC5218, 0xFF8243),
-            (0x5C8200, 0xB4E328),
+            (0x2563BE, 0x5B9BE6),
+            (0x1E7E5B, 0x3DBB86),
+            (0xB27219, 0xDDA43B),
+            (0x6D4BB8, 0xA78BE8),
+            (0x177B8F, 0x45BED4),
+            (0xAD3A72, 0xDC6EA3),
+            (0xBF5A2B, 0xE48554),
+            (0x657D1E, 0xA5CA42),
         ]
         return n > 0 ? tone(tones[(n - 1) % tones.count].0, tones[(n - 1) % tones.count].1) : fg
     }

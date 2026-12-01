@@ -112,13 +112,13 @@
           title="Click to filter · Right-click for options"
         >
           <span class="magi-top">
-            {#if isWorking}
-              <span class="sig-loader" style="--hue: var(--hue{m.hue || 0})" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
-            {:else}
-              <i class="led" style="--hue: var(--hue{m.hue || 0})"></i>
-            {/if}
+            <i class="led" style="--hue: var(--hue{m.hue || 0})"></i>
             <span class="magi-name">{m.self ? "this tab" : m.name}</span>
-            <b class="magi-verdict">{ok ? "承認" : "否決"}</b>
+            {#if isWorking}
+              <span class="sig-loader" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+            {:else}
+              <b class="magi-verdict">{ok ? "承認" : "否決"}</b>
+            {/if}
             <button
               type="button"
               class="magi-more"
@@ -134,12 +134,14 @@
               {:else if m.outdated}
                 update Orb
               {:else if activity.working > 0}
-                <strong class="magi-working">{activity.working} working</strong>{#if activity.open > 0}{" · "}{activity.open} open{/if}
+                <strong class="magi-working">{activity.working} live</strong>{#if folderCount > 0}{" · "}{folderCount} {folderCount === 1 ? "dir" : "dirs"}{/if}
               {:else if activity.open > 0}
-                {activity.open} open
+                {activity.open} open{#if folderCount > 0}{" · "}{folderCount} {folderCount === 1 ? "dir" : "dirs"}{/if}
+              {:else if folderCount > 0}
+                online · {folderCount} {folderCount === 1 ? "dir" : "dirs"}
               {:else}
-                0 open
-              {/if}{#if folderCount > 0}{" · "}{folderCount} {folderCount === 1 ? "folder" : "folders"}{/if}
+                online
+              {/if}
             </span>
           </span>
           {#if isWorking}
@@ -153,7 +155,7 @@
         onclick={() => (orb.spreadModalOpen = true)}
         title="Spread or pair another device with Mitosis"
       >
-        <span class="magi-pair-title">+ pair device</span>
+        <span class="magi-pair-title">+ pair</span>
         <span class="magi-pair-sub">ssh · link · code</span>
       </button>
     </div>
@@ -229,7 +231,7 @@
         onclick={() => { if (!starting) orb.dismissedLaunch = launching; }}
       >
         {#if starting}
-          <span class="sig-loader" style="--hue: var(--mute)" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+          <span class="sig-loader" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
         {:else}
           <i class="led round" style="--hue: var(--rupture)"></i>
         {/if}
@@ -296,7 +298,7 @@
                 <span>asks</span>
               {:else if isLive}
                 <span class="meta-live">
-                  <span class="sig-loader" style="--hue: var(--hue{m?.hue || 0})" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+                  <span class="sig-loader" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
                   <span>working</span>
                 </span>
               {:else}
@@ -366,11 +368,11 @@
     mask-image: linear-gradient(#000 calc(100% - 14px), transparent);
   }
 
-  /* Wrapping peer grid */
+  /* Wrapping peer grid: compact 2-column on mobile, auto-fill on desktop */
   .magi {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(188px, 1fr));
-    gap: 8px;
+    grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+    gap: 6px;
   }
   .magi-unit {
     position: relative;
@@ -378,12 +380,12 @@
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    gap: 8px;
-    min-height: 70px;
-    padding: 11px 13px;
+    gap: 4px;
+    min-height: 46px;
+    padding: 7px 9px;
     text-align: left;
     border: 1px solid var(--rule-soft);
-    border-radius: 8px;
+    border-radius: 6px;
     background: var(--raised);
     cursor: pointer;
     transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
@@ -410,11 +412,11 @@
   .magi-top {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
     min-width: 0;
   }
   .magi-name {
-    font-size: 13px;
+    font-size: 12.5px;
     font-weight: 700;
     color: inherit;
     overflow: hidden;
@@ -424,10 +426,10 @@
   .magi-verdict {
     margin-left: auto;
     flex-shrink: 0;
-    font-size: 10.5px;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    color: var(--amber);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    color: var(--meta);
   }
   .magi-more {
     flex-shrink: 0;
@@ -450,7 +452,7 @@
   .magi-bot {
     display: flex;
     align-items: center;
-    font-size: 11.5px;
+    font-size: 11px;
     color: var(--meta);
     min-width: 0;
   }
@@ -464,21 +466,33 @@
   .magi-unit.down .magi-verdict { color: var(--rupture); }
   .magi-pair {
     justify-content: center;
-    align-items: center;
-    gap: 3px;
-    text-align: center;
-    border-style: dashed;
+    align-items: flex-start;
+    gap: 2px;
+    text-align: left;
+    border: 1px solid var(--rule-soft);
     background: transparent;
     color: var(--mute);
   }
   .magi-pair-title {
-    font-size: 12.5px;
+    font-size: 12px;
     font-weight: 600;
     color: var(--mute);
   }
   .magi-pair-sub {
-    font-size: 11px;
+    font-size: 10.5px;
     color: var(--meta);
+  }
+  @media (max-width: 640px) {
+    .magi {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px;
+    }
+    .magi-verdict {
+      display: none;
+    }
+    .magi-more {
+      margin-left: auto;
+    }
   }
   @media (hover: hover) {
     .magi-unit:hover:not(.on) {
@@ -656,9 +670,6 @@
   }
   .entry-row.open .entry-title { font-weight: 650; color: var(--fg); }
   .entry-row.live .entry-title { font-weight: 700; }
-  .entry-row.asks {
-    background: var(--rupture-soft);
-  }
   .entry-row.asks .entry-title { font-weight: 700; color: var(--fg); }
   .entry-meta {
     display: inline-flex;

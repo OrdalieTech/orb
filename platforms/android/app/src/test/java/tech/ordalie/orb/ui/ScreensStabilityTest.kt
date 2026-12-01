@@ -301,7 +301,7 @@ class ScreensStabilityTest {
         screen(JSONObject().put("self", "me").put("up", true).put("summary", "starting")) { Home(it) }
         assertTrue(shown("reading conversations…"))
         assertTrue(shown("this phone"))
-        assertTrue(shown("pair device"))
+        assertTrue(shown("pair"))
         assertTrue(shown("What should we work on?"))
     }
 
@@ -310,7 +310,7 @@ class ScreensStabilityTest {
             home(machine("me", "Pixel", self = true), entries = JSONArray().put(entry("t:me|1", "", "me")))) { Home(it) }
         assertTrue(shown("No paired devices"))
         assertTrue(shown("New session"))
-        compose.onNodeWithText("pair device").performClick()
+        compose.onNodeWithText("pair").performClick()
     }
 
     @Test fun homeWithManyMachinesListsEachAndNarrowsToOne() {

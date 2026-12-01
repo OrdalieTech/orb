@@ -548,15 +548,14 @@ func (a *app) homeScopeBar(c *ui.Context) {
 					if on {
 						border = pal.fg.Alpha(0.55)
 					}
-					card := ui.Column(c.Key("peer:"+m.ID)).FillWidth().Height(68).Padding(10, 12).Radius(8).
+					card := ui.Column(c.Key("peer:"+m.ID)).FillWidth().Height(60).Padding(8, 10).Radius(6).
 						Background(pal.raised).Border(1, border).Justify(ui.SpaceBetween)
 					hover(card, pal.hover)
 					if up && working > 0 {
-						railColor := hue(c, o.hue(m.ID), pal.fg)
 						reduceMotion := c.Preferences().ReduceMotion
 						card.DrawOver(func(pt *ui.Painter, r ui.Rect) {
 							rail := ui.Rect{X: r.X + 6, Y: r.Y + r.H - 1.5, W: max(r.W-12, 0), H: 1.5}
-							paintActivityRail(pt, rail, railColor, reduceMotion)
+							paintActivityRail(pt, rail, pal.fg, reduceMotion)
 						})
 					}
 					card.ContextMenu(func(menu *ui.Menu) {

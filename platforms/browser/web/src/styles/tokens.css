@@ -34,16 +34,16 @@
   --blue: #0044CC;
   --paper-ink: #FFFFFF;
 
-  /* Hardware peer channel LEDs — 8 maximally distinct hues */
+  /* Hardware peer channel LEDs — 8 refined matte TE encoder-cap hues */
   --hue0: #1C1C19;
-  --hue1: #0052E0;
-  --hue2: #008558;
-  --hue3: #C26D00;
-  --hue4: #6D38D6;
-  --hue5: #00809B;
-  --hue6: #C42878;
-  --hue7: #CC5218;
-  --hue8: #5C8200;
+  --hue1: #2563BE;
+  --hue2: #1E7E5B;
+  --hue3: #B27219;
+  --hue4: #6D4BB8;
+  --hue5: #177B8F;
+  --hue6: #AD3A72;
+  --hue7: #BF5A2B;
+  --hue8: #657D1E;
 
   /* Scale — crisp dense technical readout */
   --title: 18px;
@@ -88,14 +88,14 @@
     --amber: #E5A00D;
     --blue: #2968FF;
     --hue0: #E5E3DD;
-    --hue1: #4A9EFF;
-    --hue2: #1CD48C;
-    --hue3: #F0A820;
-    --hue4: #B18CFF;
-    --hue5: #26D4EC;
-    --hue6: #F560AC;
-    --hue7: #FF8243;
-    --hue8: #B4E328;
+    --hue1: #5B9BE6;
+    --hue2: #3DBB86;
+    --hue3: #DDA43B;
+    --hue4: #A78BE8;
+    --hue5: #45BED4;
+    --hue6: #DC6EA3;
+    --hue7: #E48554;
+    --hue8: #A5CA42;
   }
 }
 
@@ -118,14 +118,14 @@
   --amber: #E5A00D;
   --blue: #2968FF;
   --hue0: #E5E3DD;
-  --hue1: #4A9EFF;
-  --hue2: #1CD48C;
-  --hue3: #F0A820;
-  --hue4: #B18CFF;
-  --hue5: #26D4EC;
-  --hue6: #F560AC;
-  --hue7: #FF8243;
-  --hue8: #B4E328;
+  --hue1: #5B9BE6;
+  --hue2: #3DBB86;
+  --hue3: #DDA43B;
+  --hue4: #A78BE8;
+  --hue5: #45BED4;
+  --hue6: #DC6EA3;
+  --hue7: #E48554;
+  --hue8: #A5CA42;
 }
 
 :root[data-theme="light"] {
@@ -305,8 +305,8 @@ kbd {
 /* Raw square hardware LED pixel */
 .led {
   display: inline-block;
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   flex-shrink: 0;
   border-radius: 0;
   background: var(--hue, var(--fg));
@@ -320,10 +320,9 @@ kbd {
 }
 .led.asks {
   background: var(--rupture);
-  animation: led-step 0.55s steps(1) infinite;
 }
 
-/* 4-bar staggered harmonic CSS telemetry loader */
+/* 4-bar staggered harmonic CSS telemetry loader (strictly monochrome) */
 .sig-loader {
   display: inline-flex;
   align-items: flex-end;
@@ -335,7 +334,7 @@ kbd {
   display: block;
   width: 2px;
   height: 100%;
-  background: var(--hue, var(--fg));
+  background: var(--fg);
   transform-origin: bottom center;
   transform: scaleY(0.28);
   animation: sig-bar 1.05s cubic-bezier(0.4, 0, 0.2, 1) infinite;

@@ -556,7 +556,7 @@ private fun TabMark(s: Tab, word: String, hue: Int, on: Boolean, near: () -> Flo
         }
         Box(Modifier.fillMaxWidth().height(2.dp), contentAlignment = Alignment.BottomCenter) {
             Box(Modifier.fillMaxWidth().height(2.dp).graphicsLayer { alpha = near() * if (s.busy) 0.35f else 1f }.background(p.fg))
-            if (s.busy) ActivityRail(active = true, color = if (s.ask != null) Ink.Rupture else hue(hue, p.fg))
+            if (s.busy) ActivityRail(active = true, color = if (s.ask != null) Ink.Rupture else p.fg)
         }
     }
 }

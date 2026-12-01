@@ -49,16 +49,16 @@ val LocalPalette = staticCompositionLocalOf { LightPalette }
 val HueNames = listOf("cobalt", "emerald", "amber", "violet", "cyan", "magenta", "tangerine", "lime")
 
 /** A machine's hue (1 to 8, as the view assigns or pins them; 0, this phone's default, takes the ink):
- *  eight maximally distinct hardware channel LED tones apart from signal vermilion. */
+ *  eight refined matte Teenage Engineering encoder-cap shades apart from signal vermilion. */
 internal val Hues = listOf(
-    0xFF0052E0 to 0xFF4A9EFF, // 1. Cobalt
-    0xFF008558 to 0xFF1CD48C, // 2. Emerald
-    0xFFC26D00 to 0xFFF0A820, // 3. Amber
-    0xFF6D38D6 to 0xFFB18CFF, // 4. Violet
-    0xFF00809B to 0xFF26D4EC, // 5. Cyan
-    0xFFC42878 to 0xFFF560AC, // 6. Magenta
-    0xFFCC5218 to 0xFFFF8243, // 7. Tangerine
-    0xFF5C8200 to 0xFFB4E328, // 8. Lime
+    0xFF2563BE to 0xFF5B9BE6, // 1. Cobalt
+    0xFF1E7E5B to 0xFF3DBB86, // 2. Emerald
+    0xFFB27219 to 0xFFDDA43B, // 3. Amber
+    0xFF6D4BB8 to 0xFFA78BE8, // 4. Violet
+    0xFF177B8F to 0xFF45BED4, // 5. Cyan
+    0xFFAD3A72 to 0xFFDC6EA3, // 6. Magenta
+    0xFFBF5A2B to 0xFFE48554, // 7. Tangerine
+    0xFF657D1E to 0xFFA5CA42, // 8. Lime
 )
 @Composable
 fun hue(n: Int, phone: Color = p.mute): Color = if (n <= 0) phone else Hues[(n - 1) % Hues.size].let { (light, dark) -> Color(if (p == DarkPalette) dark else light) }

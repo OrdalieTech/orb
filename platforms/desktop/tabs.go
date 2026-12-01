@@ -107,7 +107,7 @@ func (a *app) tabChips(c *ui.Context, x *tile) {
 			over, isDragOver := ui.DragOver[carried](e)
 			showDrag := isDragOver && over.tab != "" && over.tab != id
 			if t.Busy || showDrag {
-				railColor := hue(c, o.hue(t.Peer), pal.fg)
+				railColor := pal.fg
 				if t.Ask != nil {
 					railColor = rupture
 				}

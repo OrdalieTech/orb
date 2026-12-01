@@ -58,16 +58,16 @@ var (
 		recessed: ui.Hex("#0D0E0D"),
 	}
 	// A peer's hue (1 to 8, as the view assigns them; 0 = auto / ink): eight distinct
-	// hardware channel LED tones apart from signal vermilion, light then dark.
+	// matte Teenage Engineering encoder-cap tones apart from signal vermilion, light then dark.
 	hues = [][2]string{
-		{"#0052E0", "#4A9EFF"}, // 1. cobalt
-		{"#008558", "#1CD48C"}, // 2. emerald
-		{"#C26D00", "#F0A820"}, // 3. amber
-		{"#6D38D6", "#B18CFF"}, // 4. violet
-		{"#00809B", "#26D4EC"}, // 5. cyan
-		{"#C42878", "#F560AC"}, // 6. magenta
-		{"#CC5218", "#FF8243"}, // 7. tangerine
-		{"#5C8200", "#B4E328"}, // 8. lime
+		{"#2563BE", "#5B9BE6"}, // 1. cobalt
+		{"#1E7E5B", "#3DBB86"}, // 2. emerald
+		{"#B27219", "#DDA43B"}, // 3. amber
+		{"#6D4BB8", "#A78BE8"}, // 4. violet
+		{"#177B8F", "#45BED4"}, // 5. cyan
+		{"#AD3A72", "#DC6EA3"}, // 6. magenta
+		{"#BF5A2B", "#E48554"}, // 7. tangerine
+		{"#657D1E", "#A5CA42"}, // 8. lime
 	}
 	hueNames = []string{"cobalt", "emerald", "amber", "violet", "cyan", "magenta", "tangerine", "lime"}
 )
@@ -494,7 +494,7 @@ func actionLine(c *ui.Context, verb, target, result string, live, failed bool, o
 		ui.Row(c).Width(16).AlignItems(ui.Center).Children(func() {
 			switch {
 			case live:
-				telemetryLoader(c, rupture, 12, 10)
+				telemetryLoader(c, pal.fg, 12, 10)
 			case failed:
 				ui.Text(c, "×").FontSize(12).TextColor(rupture)
 			case open != nil:
