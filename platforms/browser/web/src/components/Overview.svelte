@@ -9,31 +9,16 @@
 </script>
 
 <div class="overview scroll">
-  <div class="ov-head">
-    <div class="hud-label">
-      <span class="idx">OV</span>
-      <span>overview · {tabs.length} open</span>
-    </div>
-    <div class="ov-head-actions">
-      <button type="button" class="btn plain" onclick={() => orb.focus("")} title="New session (Alt+N)">
-        + new
-      </button>
-      <button type="button" class="btn plain" onclick={() => orb.toggleOverview()}>
-        done <kbd>Esc</kbd>
-      </button>
-    </div>
-  </div>
-
   <div class="ov-grid" class:compact class:dense class:spacious>
     {#each tabs as t (t.id)}
       {@const m = orb.getMachine(t.peer)}
       {@const hue = m?.hue || 0}
       {@const rows = orb.rowsByTab[t.id] || []}
-      {@const tail = tailPreview(rows, 12)}
+      {@const tail = tailPreview(rows, 14)}
       {@const tok = formatTokens(t.tokens)}
       {@const pct = t.context > 0 ? Math.min(100, Math.round(t.context * 100)) : 0}
-      {@const peerLabel = t.remote ? t.where : "this tab"}
-      {@const metrics = [tok, t.context > 0 ? `${pct}%` : "", t.cost > 0 ? `$${t.cost.toFixed(2)}` : ""].filter(Boolean).join(" · ")}
+      {@const metrics = [tok, t.context > 0 ? `${pct}%` : ""].filter(Boolean).join(" · ")}
+      {@const showFoot = !!t.ask || !!metrics || t.context > 0}
       <div
         class="ov-card"
         class:asks={!!t.ask}
@@ -48,13 +33,11 @@
         <div class="ov-top">
           <i class="led" class:asks={!!t.ask} style="--hue: var(--hue{hue})"></i>
           <span class="ov-name">{named(t.title)}</span>
-          {#if t.ask}
-            <span class="ov-ask-tag">asks</span>
-          {:else if t.busy}
+          {#if t.busy}
             <span class="sig-loader" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
           {/if}
           {#if t.unread > 0}
-            <span class="ov-unread">({t.unread})</span>
+            <span class="ov-unread">{t.unread}</span>
           {/if}
           <button
             type="button"
@@ -68,21 +51,25 @@
           <pre>{tail || (t.asleep ? "asleep · a message wakes it" : t.loaded ? "ready" : "loading…")}</pre>
         </div>
 
-        <div class="ov-foot">
-          <span class="ov-peer" class:alarm={!!t.ask}>{t.ask ? "asks" : peerLabel}</span>
-          {#if metrics || t.context > 0}
-            <span class="ov-metrics">
-              {#if metrics}
-                <span class:alarm={t.context > 0.8}>{metrics}</span>
-              {/if}
-              {#if t.context > 0}
-                <span class="ov-bar" aria-hidden="true">
-                  <i class:alarm={t.context > 0.8} style="width:{pct}%"></i>
-                </span>
-              {/if}
-            </span>
-          {/if}
-        </div>
+        {#if showFoot}
+          <div class="ov-foot">
+            {#if t.ask}
+              <span class="ov-ask">asks</span>
+            {/if}
+            {#if metrics || t.context > 0}
+              <span class="ov-metrics">
+                {#if metrics}
+                  <span class:alarm={t.context > 0.8}>{metrics}</span>
+                {/if}
+                {#if t.context > 0}
+                  <span class="ov-bar" aria-hidden="true">
+                    <i class:alarm={t.context > 0.8} style="width:{pct}%"></i>
+                  </span>
+                {/if}
+              </span>
+            {/if}
+          </div>
+        {/if}
       </div>
     {/each}
   </div>
@@ -93,22 +80,8 @@
     flex: 1;
     min-height: 0;
     overflow-y: auto;
-    padding: 14px var(--margin) 24px;
+    padding: 10px var(--margin) 16px;
     animation: view-in var(--t-med) var(--ease);
-  }
-  .ov-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    max-width: 1180px;
-    margin: 0 auto 12px;
-  }
-  .ov-head-actions {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    flex-shrink: 0;
   }
   .ov-grid {
     display: grid;
@@ -168,14 +141,8 @@
     white-space: nowrap;
     text-overflow: ellipsis;
   }
-  .ov-ask-tag {
-    font-size: 10.5px;
-    font-weight: 700;
-    color: var(--rupture);
-    flex-shrink: 0;
-  }
   .ov-unread {
-    font-size: 11px;
+    font-size: 10.5px;
     font-weight: 600;
     color: var(--mute);
     flex-shrink: 0;
@@ -233,19 +200,20 @@
     overflow: hidden;
     flex-shrink: 0;
   }
-  .ov-peer {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
+  .ov-ask {
+    font-weight: 700;
+    color: var(--rupture);
+    flex-shrink: 0;
   }
   .ov-metrics {
+    margin-left: auto;
     display: inline-flex;
     align-items: center;
     gap: 6px;
     flex-shrink: 0;
   }
   .ov-bar {
-    width: 28px;
+    width: 24px;
     height: 2px;
     flex-shrink: 0;
     background: var(--rule);

@@ -125,8 +125,11 @@ func (a *app) promptBox(c *ui.Context, t *Tab, placeholder string) {
 				})
 			}
 			hint := placeholder
+			if hint == "" || hint == "What next?" {
+				hint = "Message…"
+			}
 			if busy {
-				hint = map[bool]string{true: "steer or queue", false: "steer or queue a message"}[a.narrow]
+				hint = "Steer…"
 			}
 			in := ui.TextAreaBase(c.Key("prompt"+id), &draft).Lines(2, 14).FillWidth().Padding(14, inset, 4)
 			if short {

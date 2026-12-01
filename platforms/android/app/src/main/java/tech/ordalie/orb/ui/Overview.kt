@@ -204,8 +204,6 @@ fun PinchOverviewHost(
 @Composable
 fun Overview(c: Ctx, done: () -> Unit) {
     val tabs = c.v.state.tabs
-    val working = tabs.count { it.busy }
-    val asking = tabs.count { it.ask != null }
     LaunchedEffect(Unit) { c.nav.fromOverview = false }
     // It opens on the conversation that was on screen.
     val grid = rememberLazyGridState(tabs.indexOfFirst { it.id == c.nav.open?.id }.coerceAtLeast(0))
@@ -219,54 +217,28 @@ fun Overview(c: Ctx, done: () -> Unit) {
         }
         val tileHeight = when {
             wide -> if (tabs.size <= 4) 224.dp else 168.dp
-            tabs.size <= 2 -> ((maxHeight - 108.dp) / tabs.size.coerceAtLeast(1)).coerceIn(190.dp, 300.dp)
-            tabs.size <= 4 -> ((maxHeight - 112.dp) / 2).coerceIn(160.dp, 240.dp)
-            tabs.size <= 6 -> ((maxHeight - 120.dp) / 3).coerceIn(124.dp, 168.dp)
-            else -> 138.dp
+            tabs.size <= 2 -> ((maxHeight - 36.dp) / tabs.size.coerceAtLeast(1)).coerceIn(210.dp, 340.dp)
+            tabs.size <= 4 -> ((maxHeight - 36.dp) / 2).coerceIn(180.dp, 280.dp)
+            tabs.size <= 6 -> ((maxHeight - 44.dp) / 3).coerceIn(136.dp, 196.dp)
+            else -> 148.dp
         }
         val compact = tileHeight < 156.dp
 
-        Column(Modifier.fillMaxSize()) {
-            // Compact telemetry header bar
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = Margin, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (working > 0) TelemetryLoader(color = p.fg, size = 11.dp)
-                val summary = buildList {
-                    add("${tabs.size} open")
-                    if (working > 0) add("$working working")
-                    if (asking > 0) add("$asking asking")
-                }.joinToString(" · ")
-                T(summary, Modifier.weight(1f), label = true, color = if (asking > 0) Ink.Rupture else p.mute, lines = 1)
-                Box(
-                    Modifier.clip(Soft)
-                        .background(p.raised)
-                        .border(1.dp, p.rule, Soft)
-                        .press { done(); c.nav.home(); c.nav.compose = true }
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                ) {
-                    T("+ new", size = 12.sp, weight = Medium, color = p.fg, lines = 1)
-                }
-            }
-
-            LazyVerticalGrid(
-                columns = columns,
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                state = grid,
-                contentPadding = PaddingValues(start = Margin - 4.dp, end = Margin - 4.dp, top = 4.dp, bottom = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(tabs, key = { it.id }) { t ->
-                    val scope = rememberCoroutineScope()
-                    Card(t, c, tileHeight, compact, Modifier.animateItem()) {
-                        scope.launch {
-                            c.nav.pager.scrollToPage(1 + c.v.state.tabs.indexOfFirst { it.id == t.id })
-                            done()
-                            c.nav.fromOverview = true
-                        }
+        LazyVerticalGrid(
+            columns = columns,
+            modifier = Modifier.fillMaxSize(),
+            state = grid,
+            contentPadding = PaddingValues(start = Margin - 4.dp, end = Margin - 4.dp, top = 10.dp, bottom = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(tabs, key = { it.id }) { t ->
+                val scope = rememberCoroutineScope()
+                Card(t, c, tileHeight, compact, Modifier.animateItem()) {
+                    scope.launch {
+                        c.nav.pager.scrollToPage(1 + c.v.state.tabs.indexOfFirst { it.id == t.id })
+                        done()
+                        c.nav.fromOverview = true
                     }
                 }
             }
@@ -339,29 +311,33 @@ private fun Card(t: Tab, c: Ctx, tileHeight: Dp, compact: Boolean, modifier: Mod
             T(lines.ifEmpty { t.empty }, Modifier.wrapContentHeight(Alignment.Bottom, unbounded = true), size = if (compact) 10.sp else 11.sp, color = p.mute)
         }
 
-        // Slim 1-line monochrome telemetry footer: machine name (or "asks") on left, tabular telemetry + hairline gauge on right
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            val leftLabel = if (t.ask != null) "asks" else (t.where.takeIf { t.remote } ?: "phone")
-            T(leftLabel, Modifier.weight(1f), size = 10.sp, weight = if (t.ask != null) Medium else Regular, color = if (t.ask != null) Ink.Rupture else p.meta, lines = 1)
-            val stats = buildList {
-                if (t.tokens > 0L) add(formatTokens(t.tokens))
-                if (t.context > 0.0) add("${(t.context * 100).roundToInt()}%")
-                if (t.cost >= 0.005) add("$%.2f".format(Locale.US, t.cost))
-            }.joinToString(" · ")
-            if (stats.isNotEmpty()) {
-                T(stats, size = 10.sp, color = p.meta, lines = 1)
-            }
-            if (t.context > 0.0) {
-                val rule = p.rule
-                val fill by animateColorAsState(if (t.context > 0.8) Ink.Rupture else p.mute, tween(240), label = "fill")
-                val full by animateFloatAsState(t.context.toFloat().coerceIn(0f, 1f), tween(400, easing = FastOutSlowInEasing), label = "context")
-                Canvas(Modifier.width(28.dp).height(2.5.dp)) {
-                    drawRect(rule)
-                    drawRect(fill, size = size.copy(width = size.width * full))
+        // Ultra-minimal 1-line footer, shown ONLY when there's an ask, token count, or context gauge
+        if (t.ask != null || t.tokens > 0L || t.context > 0.0) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (t.ask != null) {
+                    T("asks", Modifier.weight(1f), size = 10.sp, weight = Medium, color = Ink.Rupture, lines = 1)
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+                val stats = buildList {
+                    if (t.tokens > 0L) add(formatTokens(t.tokens))
+                    if (t.context > 0.0) add("${(t.context * 100).roundToInt()}%")
+                }.joinToString(" · ")
+                if (stats.isNotEmpty()) {
+                    T(stats, size = 10.sp, color = p.meta, lines = 1)
+                }
+                if (t.context > 0.0) {
+                    val rule = p.rule
+                    val fill by animateColorAsState(if (t.context > 0.8) Ink.Rupture else p.mute, tween(240), label = "fill")
+                    val full by animateFloatAsState(t.context.toFloat().coerceIn(0f, 1f), tween(400, easing = FastOutSlowInEasing), label = "context")
+                    Canvas(Modifier.width(24.dp).height(2.dp)) {
+                        drawRect(rule)
+                        drawRect(fill, size = size.copy(width = size.width * full))
+                    }
                 }
             }
         }

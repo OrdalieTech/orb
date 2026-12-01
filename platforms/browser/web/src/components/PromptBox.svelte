@@ -90,10 +90,8 @@
     return `${name}${aim.cwd ? ` · ${base(aim.cwd)}` : ""}`;
   });
   let homePlaceholder = $derived.by(() => {
-    if (!aim.machine) return "start session…";
-    const peerName = aim.machine.self ? "this tab" : aim.machine.name;
-    if (aim.cwd) return `Work in ${base(aim.cwd)} on ${peerName}…`;
-    return `New session on ${peerName}…`;
+    if (aim.cwd) return `${base(aim.cwd)}…`;
+    return "Message…";
   });
 
   // Compute slash / @ palette choices
@@ -398,7 +396,7 @@
       onkeyup={onKeyUp}
       onkeydown={onKeyDown}
       onpaste={onPaste}
-      placeholder={tab ? (busy ? "steer or queue a message" : "command or prompt...") : homePlaceholder}
+      placeholder={tab ? (busy ? "Steer…" : "Message…") : homePlaceholder}
       aria-label="Message"
     ></textarea>
   </div>

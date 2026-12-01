@@ -195,8 +195,6 @@ class DesignPassTest {
         assertTrue(bounds[0].top < bounds[2].top)
         assertTrue(bounds[2].top < bounds[4].top)
         compose.onNodeWithText("42k", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("$0.14", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("+ new").assertIsDisplayed()
 
         dir.deleteRecursively()
     }

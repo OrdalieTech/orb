@@ -302,7 +302,7 @@ class ScreensStabilityTest {
         assertTrue(shown("reading conversations…"))
         assertTrue(shown("this phone"))
         assertTrue(shown("pair"))
-        assertTrue(shown("What should we work on?"))
+        assertTrue(shown("Message…"))
     }
 
     @Test fun homeWithOnlyThisPhoneOffersToPair() {
@@ -321,13 +321,12 @@ class ScreensStabilityTest {
             home(machine("me", "Pixel", self = true), *names.mapIndexed { i, n -> machine("m$i", n, running = if (i == 0) 2 else 0) }.toTypedArray(), entries = entries)) { Home(it) }
         picture("home-many")
         names.forEach { assertTrue("$it has no card", compose.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty()) }
-        assertTrue(shown("2 working · on MacBook"))
-        assertTrue("the prompt box went off screen", shown("What should we work on?"))
+        assertTrue("the prompt box went off screen", shown("Message…"))
         compose.onNodeWithText("Thread on MacBook").assertExists()
         compose.onAllNodesWithText("MacBook")[0].performClick()
         compose.waitForIdle()
         assertTrue(gone("Thread on lab-3"))
-        assertTrue(shown("New session on MacBook…"))
+        assertTrue(shown("Message…"))
     }
 
     // A conversation
@@ -347,7 +346,7 @@ class ScreensStabilityTest {
         screen { Chat(it, tab) }
         picture("chat-streaming")
         assertTrue(shown("bash: make test"))
-        assertTrue(shown("steer or queue a message"))
+        assertTrue(shown("Steer…"))
         compose.onNodeWithContentDescription("stop").assertIsDisplayed()
         // Everything the strip says fits a phone, its terminal included.
         compose.onNodeWithContentDescription("terminal").assertIsDisplayed()

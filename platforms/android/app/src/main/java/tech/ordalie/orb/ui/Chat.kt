@@ -108,7 +108,7 @@ fun ColumnScope.Chat(c: Ctx, t: Tab) {
     t.slots.forEach { s -> Box(Modifier.padding(horizontal = Margin + 6.dp, vertical = 2.dp)) { Folded(s.lines.joinToString("\n"), if (s.alarm) Ink.Rupture else p.meta) } }
     LiveActivityBar(t, rows, modifier = Modifier.padding(horizontal = Margin + 2.dp))
     ActivityRail(active = t.busy || t.streaming, color = if (t.ask != null) Ink.Rupture else p.fg)
-    PromptBox(t, c, c.palette(t), placeholder = "What next?") { follow = true; c.send(t, it) }
+    PromptBox(t, c, c.palette(t), placeholder = "Message…") { follow = true; c.send(t, it) }
 }
 
 /**

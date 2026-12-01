@@ -46,7 +46,7 @@ private class Tokens(val fg: Color, val bg: Color, val meta: Color) : VisualTran
 
 @Composable
 fun PromptBox(
-    session: Tab?, c: Ctx, commands: List<Command>, placeholder: String = "What should we work on?", modifier: Modifier = Modifier,
+    session: Tab?, c: Ctx, commands: List<Command>, placeholder: String = "Message…", modifier: Modifier = Modifier,
     targetOverride: Pair<String, String>? = null,
     onSend: (String) -> Unit,
 ) {
@@ -151,7 +151,7 @@ fun PromptBox(
             BasicTextField(
                 value, { value = it }, Modifier.fillMaxWidth().focusRequester(focus), textStyle = type(16.sp, p.fg), cursorBrush = SolidColor(p.fg),
                 visualTransformation = tokens,
-                decorationBox = { inner -> if (value.text.isEmpty()) T(if (busy) "steer or queue a message" else placeholder, size = 16.sp, color = p.meta); inner() },
+                decorationBox = { inner -> if (value.text.isEmpty()) T(if (busy) "Steer…" else placeholder, size = 16.sp, color = p.meta); inner() },
             )
         }
         Row(

@@ -86,11 +86,11 @@ fun ColumnScope.Home(c: Ctx) {
                 }
             }
         }
-        // What runs, as the desktop's sidebar says it under the same cards: "2 working · …", "needs you · …".
-        item(key = "summary") {
+        // Only show summary when something explicitly needs the user's attention.
+        if (needs) item(key = "summary") {
             Row(Modifier.padding(horizontal = Margin + 2.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (anyBusy) Dot(color = if (needs) Ink.Rupture else p.fg, size = 6.dp, pulse = true)
-                T(v.state.summary, size = 13.sp, weight = if (anyBusy || needs) Medium else Regular, color = if (needs) Ink.Rupture else if (anyBusy) p.fg else p.meta, lines = 1)
+                if (anyBusy) Dot(color = Ink.Rupture, size = 6.dp, pulse = true)
+                T(v.state.summary, size = 13.sp, weight = Medium, color = Ink.Rupture, lines = 1)
             }
         }
         item(key = "launching") { Box(Modifier.padding(horizontal = Margin)) { Launching(c) } }
@@ -128,16 +128,7 @@ fun ColumnScope.Home(c: Ctx) {
         }
         item { Spacer(Modifier.height(12.dp)) }
     }
-    val target = c.nav.target
-    val targetPeer = target?.first?.let(v::machine)
-    val targetFolder = target?.second.orEmpty().substringAfterLast('/').ifEmpty { target?.second.orEmpty() }
-    val placeholder = when {
-        targetPeer != null && !targetPeer.self && targetFolder.isNotEmpty() -> "Work in $targetFolder on ${targetPeer.name}…"
-        targetPeer != null && !targetPeer.self -> "New session on ${targetPeer.name}…"
-        targetFolder.isNotEmpty() -> "Work in $targetFolder…"
-        else -> "What should we work on?"
-    }
-    PromptBox(null, c, c.palette(null), placeholder = placeholder) { c.send(null, it) }
+    PromptBox(null, c, c.palette(null), placeholder = "Message…") { c.send(null, it) }
 }
 
 @Composable
@@ -183,7 +174,7 @@ private fun Magi(c: Ctx, device: String, pick: (String) -> Unit) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     row.forEach { m ->
                         if (m == null) {
-                            Column(
+                            Row(
                                 Modifier.weight(1f).clip(Pane)
                                     .background(p.fg.copy(alpha = 0.02f))
                                     .border(1.dp, p.rule, Pane)
@@ -192,14 +183,12 @@ private fun Magi(c: Ctx, device: String, pick: (String) -> Unit) {
                                             if (opt == "scan QR code") c.context.scan(failed = { c.nav.go(Screen.Join()) }) { c.nav.go(Screen.Join(it)) } else c.nav.go(Screen.Invite)
                                         })
                                     }
-                                    .padding(horizontal = 9.dp, vertical = 6.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    .padding(horizontal = 9.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    PlusIcon(p.mute, size = 11.dp)
-                                    T("pair", size = 13.sp, weight = Medium, color = p.mute, lines = 1)
-                                }
-                                T("QR or invite", size = 11.sp, color = p.meta, lines = 1)
+                                PlusIcon(p.mute, size = 11.dp)
+                                T("pair", size = 13.sp, weight = Medium, color = p.mute, lines = 1)
                             }
                             return@forEach
                         }
@@ -208,10 +197,8 @@ private fun Magi(c: Ctx, device: String, pick: (String) -> Unit) {
                         val yes = up && (!m.self || current)
                         val on = device == m.id
                         val working = m.running.count { it.busy }
-                        val open = m.running.size
-                        val dirs = if (m.folders.isNotEmpty()) "${m.folders.size} dir" + if (m.folders.size == 1) "" else "s" else ""
                         val borderColor = if (on) p.mute else p.rule
-                        Column(
+                        Row(
                             Modifier.weight(1f).clip(Pane)
                                 .background(if (on) p.raised else p.fg.copy(alpha = 0.025f))
                                 .border(1.dp, borderColor, Pane)
@@ -254,36 +241,26 @@ private fun Magi(c: Ctx, device: String, pick: (String) -> Unit) {
                                         }
                                     })
                                 }) { pick(m.id) }
-                                .padding(horizontal = 9.dp, vertical = 6.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                                .padding(horizontal = 9.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Where(v.hue(m.id), live = working > 0, size = 6.dp)
-                                T(
-                                    if (m.self) "this phone" else m.name,
-                                    Modifier.weight(1f),
-                                    size = 13.sp,
-                                    weight = Strong,
-                                    color = if (on) p.fg else if (isHidden) p.meta else p.fg.copy(alpha = 0.88f),
-                                    lines = 1,
-                                )
-                                if (!yes) {
-                                    T("否決", size = 10.sp, weight = Strong, color = Ink.Rupture, lines = 1)
-                                } else if (working > 0) {
-                                    T("$working live", size = 10.sp, weight = Medium, color = p.fg, lines = 1)
-                                } else {
-                                    T("承認", size = 10.sp, weight = Medium, color = p.meta, lines = 1)
-                                }
+                            Where(v.hue(m.id), live = working > 0, size = 6.dp)
+                            T(
+                                if (m.self) "this phone" else m.name,
+                                Modifier.weight(1f),
+                                size = 13.sp,
+                                weight = Strong,
+                                color = if (on) p.fg else if (isHidden) p.meta else p.fg.copy(alpha = 0.88f),
+                                lines = 1,
+                            )
+                            if (!up) {
+                                T(if (m.self) "starting…" else "offline", size = 10.sp, weight = Medium, color = Ink.Rupture, lines = 1)
+                            } else if (!yes) {
+                                T("update", size = 10.sp, weight = Medium, color = Ink.Rupture, lines = 1)
+                            } else if (working > 0) {
+                                T("$working live", size = 10.sp, weight = Medium, color = p.fg, lines = 1)
                             }
-                            val sub = when {
-                                !up -> if (m.self) "starting…" else "offline"
-                                !yes -> "update"
-                                else -> buildList {
-                                    if (open > 0) add("$open open")
-                                    if (dirs.isNotEmpty()) add(dirs)
-                                }.joinToString(" · ").ifEmpty { "idle" }
-                            }
-                            T(sub, size = 11.sp, color = if (!yes) Ink.Rupture else p.meta, lines = 1)
                         }
                     }
                     repeat(cols - row.size) { Spacer(Modifier.weight(1f)) }

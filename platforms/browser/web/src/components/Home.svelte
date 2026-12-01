@@ -3,7 +3,6 @@
   import { ago, base, named, peerActivity, tidy, word } from "../lib/utils.js";
   import PromptBox from "./PromptBox.svelte";
 
-  let threadFilter = $state("");
   let folderFilter = $state("");
   let showHiddenPeers = $state(false);
 
@@ -24,7 +23,6 @@
   let machines = $derived(
     showHiddenPeers ? allMachines : allMachines.filter(m => !orb.isPeerHidden(m.id)),
   );
-  let openTabs = $derived(orb.state.tabs || []);
   let selectedMachine = $derived(orb.deviceFilter ? orb.getMachine(orb.deviceFilter) : null);
   let scopeMachine = $derived(selectedMachine || aim.machine);
   let scopeFolders = $derived((scopeMachine?.folders || []).filter(f => f.cwd).slice(0, 8));
@@ -33,14 +31,11 @@
   );
 
   let entries = $derived.by(() => {
-    const q = threadFilter.trim().toLowerCase();
     const filtered = (orb.home.entries || []).filter(e => {
       if (orb.deviceFilter && e.machine !== orb.deviceFilter) return false;
       if (folderFilter && e.cwd !== folderFilter) return false;
       if (!showOwn && e.machine === orb.state.self && !e.open) return false;
-      if (!q) return true;
-      const m = orb.getMachine(e.machine);
-      return `${e.title || ""} ${e.cwd || ""} ${m?.name || ""}`.toLowerCase().includes(q);
+      return true;
     });
     const rank = e => {
       const t = e.tab ? orb.getTab(e.tab) : null;
@@ -75,11 +70,12 @@
 
   let launching = $derived(orb.state.launching || "");
   let starting = $derived(launching.startsWith("starting"));
-  let hasWorking = $derived(
-    (orb.state.tabs || []).some(t => t.busy) ||
-    (orb.home.machines || []).some(m => (m.running || []).some(r => r.busy)),
+  let summaryText = $derived(orb.state.summary || "");
+  let summaryAsks = $derived(summaryText.startsWith("needs"));
+  let showSummary = $derived(summaryAsks || !orb.state.up);
+  let showBrowseBtn = $derived(
+    !!(selectedMachine && !selectedMachine.self && selectedMachine.launch && selectedMachine.connected && scopeFolders.length === 0),
   );
-  let summaryAsks = $derived((orb.state.summary || "").startsWith("needs"));
 </script>
 
 <div class="home">
@@ -90,9 +86,9 @@
         {@const up = m.self ? orb.state.up : m.connected}
         {@const ok = up && !m.outdated}
         {@const isHidden = orb.isPeerHidden(m.id)}
-        {@const folderCount = m.folders?.length || 0}
         {@const activity = peerActivity(m)}
         {@const isWorking = ok && activity.working > 0}
+        {@const hasBot = !up || m.outdated || activity.working > 0 || activity.open > 0}
         <div
           role="button"
           tabindex="0"
@@ -116,8 +112,6 @@
             <span class="magi-name">{m.self ? "this tab" : m.name}</span>
             {#if isWorking}
               <span class="sig-loader" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
-            {:else}
-              <b class="magi-verdict">{ok ? "承認" : "否決"}</b>
             {/if}
             <button
               type="button"
@@ -127,23 +121,21 @@
               onclick={e => { e.stopPropagation(); orb.openDeviceMenu(m); }}
             >⋯</button>
           </span>
-          <span class="magi-bot">
-            <span>
-              {#if !up}
-                offline
-              {:else if m.outdated}
-                update Orb
-              {:else if activity.working > 0}
-                <strong class="magi-working">{activity.working} live</strong>{#if folderCount > 0}{" · "}{folderCount} {folderCount === 1 ? "dir" : "dirs"}{/if}
-              {:else if activity.open > 0}
-                {activity.open} open{#if folderCount > 0}{" · "}{folderCount} {folderCount === 1 ? "dir" : "dirs"}{/if}
-              {:else if folderCount > 0}
-                online · {folderCount} {folderCount === 1 ? "dir" : "dirs"}
-              {:else}
-                online
-              {/if}
+          {#if hasBot}
+            <span class="magi-bot">
+              <span>
+                {#if !up}
+                  offline
+                {:else if m.outdated}
+                  update Orb
+                {:else if activity.working > 0}
+                  <strong class="magi-working">{activity.working} live</strong>
+                {:else if activity.open > 0}
+                  {activity.open} open
+                {/if}
+              </span>
             </span>
-          </span>
+          {/if}
           {#if isWorking}
             <span class="magi-rail activity-rail active" aria-hidden="true"></span>
           {/if}
@@ -156,38 +148,40 @@
         title="Spread or pair another device with Mitosis"
       >
         <span class="magi-pair-title">+ pair</span>
-        <span class="magi-pair-sub">ssh · link · code</span>
       </button>
     </div>
 
-    <div class="summary-bar">
-      <p class="summary" class:asks={summaryAsks} class:live={hasWorking && !summaryAsks}>
-        {#if hasWorking && !summaryAsks && orb.state.summary}
-          <span class="sig-loader" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+    {#if (showSummary && summaryText) || hiddenCount > 0 || showBrowseBtn}
+      <div class="summary-bar">
+        {#if showSummary && summaryText}
+          <p class="summary" class:asks={summaryAsks}>
+            <span>{summaryText}</span>
+          </p>
+        {:else}
+          <span></span>
         {/if}
-        <span>{orb.state.summary || ""}</span>
-      </p>
-      <div class="summary-actions">
-        {#if hiddenCount > 0}
-          <button
-            type="button"
-            class="hidden-toggle"
-            onclick={() => (showHiddenPeers = !showHiddenPeers)}
-          >
-            {hiddenCount} hidden · {showHiddenPeers ? "hide" : "show"}
-          </button>
-        {/if}
-        {#if selectedMachine && !selectedMachine.self && selectedMachine.launch && selectedMachine.connected && scopeFolders.length === 0}
-          <button
-            type="button"
-            class="btn plain browse-btn"
-            onclick={() => (orb.explorerPeer = selectedMachine.id)}
-          >
-            folders on {selectedMachine.name} ›
-          </button>
-        {/if}
+        <div class="summary-actions">
+          {#if hiddenCount > 0}
+            <button
+              type="button"
+              class="hidden-toggle"
+              onclick={() => (showHiddenPeers = !showHiddenPeers)}
+            >
+              {hiddenCount} hidden · {showHiddenPeers ? "hide" : "show"}
+            </button>
+          {/if}
+          {#if showBrowseBtn}
+            <button
+              type="button"
+              class="btn plain browse-btn"
+              onclick={() => (orb.explorerPeer = selectedMachine.id)}
+            >
+              folders on {selectedMachine.name} ›
+            </button>
+          {/if}
+        </div>
       </div>
-    </div>
+    {/if}
 
     {#if scopeMachine && scopeFolders.length > 0}
       <div class="folder-strip scroll" role="group" aria-label="Folder scope">
@@ -242,27 +236,6 @@
 
     <!-- Unified threads list (open/live/asking at top, then recent stored threads) -->
     <section class="home-section">
-      <div class="hud-label">
-        <span class="idx">01</span>
-        <span>threads · {entries.length}</span>
-        <div class="hud-tools">
-          {#if openTabs.length > 0}
-            <button type="button" class="hud-action" onclick={() => orb.toggleOverview()}>
-              overview <kbd>^G</kbd>
-            </button>
-          {/if}
-          {#if (orb.home.entries || []).length > 10}
-            <input
-              class="thread-search"
-              type="search"
-              bind:value={threadFilter}
-              placeholder="filter threads…"
-              aria-label="Filter threads"
-            />
-          {/if}
-        </div>
-      </div>
-
       <div class="entries">
         {#each entries.slice(0, 200) as e (e.key)}
           {@const m = orb.getMachine(e.machine)}
@@ -337,7 +310,7 @@
         {:else if reading.length > 0}
           <p class="meta reading"><span class="sig-loader" aria-hidden="true"><i></i><i></i><i></i><i></i></span> reading {reading.map(m => m.name).join(", ")}…</p>
         {:else if entries.length === 0}
-          <p class="meta empty-msg">{threadFilter ? `no thread matches "${threadFilter}"` : "no conversations here yet"}</p>
+          <p class="meta empty-msg">no conversations here yet</p>
         {/if}
       </div>
     </section>
@@ -379,9 +352,9 @@
     overflow: hidden;
     display: flex;
     flex-direction: column;
-    justify-content: space-between;
-    gap: 4px;
-    min-height: 46px;
+    justify-content: center;
+    gap: 3px;
+    min-height: 36px;
     padding: 7px 9px;
     text-align: left;
     border: 1px solid var(--rule-soft);
@@ -416,20 +389,14 @@
     min-width: 0;
   }
   .magi-name {
+    flex: 1;
+    min-width: 0;
     font-size: 12.5px;
     font-weight: 700;
     color: inherit;
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
-  }
-  .magi-verdict {
-    margin-left: auto;
-    flex-shrink: 0;
-    font-size: 10px;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    color: var(--meta);
   }
   .magi-more {
     flex-shrink: 0;
@@ -462,13 +429,11 @@
     text-overflow: ellipsis;
   }
   .magi-unit.on .magi-bot { color: var(--mute); }
-  .magi-unit.down .magi-bot,
-  .magi-unit.down .magi-verdict { color: var(--rupture); }
+  .magi-unit.down .magi-bot { color: var(--rupture); }
   .magi-pair {
     justify-content: center;
-    align-items: flex-start;
-    gap: 2px;
-    text-align: left;
+    align-items: center;
+    text-align: center;
     border: 1px solid var(--rule-soft);
     background: transparent;
     color: var(--mute);
@@ -478,20 +443,10 @@
     font-weight: 600;
     color: var(--mute);
   }
-  .magi-pair-sub {
-    font-size: 10.5px;
-    color: var(--meta);
-  }
   @media (max-width: 640px) {
     .magi {
       grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 6px;
-    }
-    .magi-verdict {
-      display: none;
-    }
-    .magi-more {
-      margin-left: auto;
     }
   }
   @media (hover: hover) {
@@ -540,7 +495,6 @@
     font-weight: 500;
     color: var(--meta);
   }
-  .summary.live { color: var(--fg); }
   .summary.asks { color: var(--rupture); font-weight: 700; }
   .browse-btn { font-size: 12px; color: var(--fg); }
 
@@ -607,42 +561,6 @@
   .home-section {
     margin-top: 10px;
   }
-  .hud-tools {
-    margin-left: auto;
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-  }
-  .hud-action {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 1px 6px;
-    border: 0;
-    border-radius: var(--radius-sm);
-    background: none;
-    font-size: 11.5px;
-    font-weight: 500;
-    color: var(--mute);
-    cursor: pointer;
-    transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
-  }
-  @media (hover: hover) {
-    .hud-action:hover { background: var(--hover); color: var(--fg); }
-  }
-
-  .thread-search {
-    width: 170px;
-    padding: 2px 8px;
-    font-size: 12px;
-    text-transform: none;
-    letter-spacing: 0;
-    border: 1px solid var(--rule);
-    border-radius: var(--radius-sm);
-    background: var(--bg);
-    transition: border-color var(--t-fast) var(--ease);
-  }
-  .thread-search:focus-visible { outline: 0; border-color: var(--rule-focus); }
 
   .entries {
     margin-top: 0;

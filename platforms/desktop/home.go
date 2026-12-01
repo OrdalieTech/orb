@@ -42,7 +42,7 @@ func (a *app) homePlaceholder() string {
 	case remote:
 		return fmt.Sprintf("New session on %s…", m.Name)
 	default:
-		return "What should we work on?"
+		return "Message…"
 	}
 }
 
@@ -540,16 +540,20 @@ func (a *app) homeScopeBar(c *ui.Context) {
 					if m.Self {
 						name = device
 					}
-					statusText, working := peerActivityLabel(m.Running)
-					if !up {
+					_, working := peerActivityLabel(m.Running)
+					statusText := ""
+					switch {
+					case !up:
 						statusText = map[bool]string{true: "starting…", false: "offline"}[m.Self]
+					case len(m.Running) > 0:
+						statusText = fmt.Sprintf("%d live", len(m.Running))
 					}
 					border := pal.rule.Alpha(0.55)
 					if on {
 						border = pal.fg.Alpha(0.55)
 					}
-					card := ui.Column(c.Key("peer:"+m.ID)).FillWidth().Height(60).Padding(8, 10).Radius(6).
-						Background(pal.raised).Border(1, border).Justify(ui.SpaceBetween)
+					card := ui.Row(c.Key("peer:"+m.ID)).FillWidth().Height(42).Padding(0, 10).Gap(7).Radius(6).
+						Background(pal.raised).Border(1, border).AlignItems(ui.Center)
 					hover(card, pal.hover)
 					if up && working > 0 {
 						reduceMotion := c.Preferences().ReduceMotion
@@ -637,16 +641,9 @@ func (a *app) homeScopeBar(c *ui.Context) {
 						}
 					})
 					card.Children(func() {
-						ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
-							where(c, o.hue(m.ID), up && working > 0, !up && !m.Self, map[bool]ui.Color{true: pal.fg, false: pal.mute}[on])
-							ui.Text(c, name).Grow(1).Basis(0).MinWidth(0).FontSize(13).FontWeight(strong).TextColor(pal.fg).SingleLine()
-							verdict, vInk := "承認", pal.meta
-							if !up {
-								verdict, vInk = "否決", rupture
-							}
-							ui.Text(c, verdict).FontSize(10.5).TextColor(vInk).SingleLine()
-						})
-						ui.Row(c).FillWidth().Gap(5).AlignItems(ui.Center).Children(func() {
+						where(c, o.hue(m.ID), up && working > 0, !up && !m.Self, map[bool]ui.Color{true: pal.fg, false: pal.mute}[on])
+						ui.Text(c, name).Grow(1).Basis(0).MinWidth(0).FontSize(13).FontWeight(strong).TextColor(pal.fg).SingleLine()
+						if statusText != "" {
 							statusInk, statusWeight := pal.meta, 400
 							switch {
 							case !up:
@@ -655,17 +652,7 @@ func (a *app) homeScopeBar(c *ui.Context) {
 								statusInk, statusWeight = pal.fg, medium
 							}
 							ui.Text(c, statusText).FontSize(11).FontWeight(statusWeight).TextColor(statusInk).SingleLine()
-							if len(m.Folders) > 0 {
-								fLabel := fmt.Sprintf("· %d folders", len(m.Folders))
-								if len(m.Folders) == 1 {
-									fLabel = "· 1 folder"
-								}
-								ui.Text(c, fLabel).FontSize(11).TextColor(pal.meta).SingleLine()
-							}
-							if hidden {
-								ui.Text(c, "· hidden").FontSize(10.5).TextColor(pal.meta).SingleLine()
-							}
-						})
+						}
 					})
 					if press(card.Tooltip("Click to target " + name + " · right-click for options")) {
 						if on {
@@ -681,12 +668,11 @@ func (a *app) homeScopeBar(c *ui.Context) {
 						}
 					}
 				}
-				pairCard := ui.Column(c.Key("peer:pair")).FillWidth().Height(68).Padding(10, 12).Radius(8).
-					Border(1, pal.rule.Alpha(0.45)).Justify(ui.Center).AlignItems(ui.Center).Gap(2)
+				pairCard := ui.Row(c.Key("peer:pair")).FillWidth().Height(42).Padding(0, 10).Radius(6).
+					Border(1, pal.rule.Alpha(0.45)).Justify(ui.Center).AlignItems(ui.Center)
 				hover(pairCard, pal.hover)
 				pairCard.Children(func() {
-					ui.Text(c, "+ pair device").FontSize(12.5).FontWeight(medium).TextColor(pal.mute).SingleLine()
-					ui.Text(c, "invite · join").FontSize(10.5).TextColor(pal.meta).SingleLine()
+					ui.Text(c, "+ pair device").FontSize(12).FontWeight(medium).TextColor(pal.mute).SingleLine()
 				})
 				if press(pairCard.Tooltip("Pair another computer with this Orb")) {
 					a.picker = &picker{

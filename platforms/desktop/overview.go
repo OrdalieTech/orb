@@ -117,8 +117,8 @@ func (a *app) overviewScreen(c *ui.Context) {
 		Exit:      &ui.Motion{Scale: 1.04, Opacity: 0},
 		Animation: &overviewAnim,
 	}).Children(func() {
-		// Minimal top bar with Overview title, live summary, and back/grid toggle.
-		ui.Row(c).FillWidth().Height(max(tb.Height, 48)).Padding(0, right, 0, left).Gap(12).AlignItems(ui.Center).
+		// Minimal window titlebar: ORB (Home), compact +, and quiet Esc.
+		ui.Row(c).FillWidth().Height(max(tb.Height, 44)).Padding(0, right, 0, left).Gap(8).AlignItems(ui.Center).
 			BorderWidth(0, 0, 1, 0).BorderColor(pal.rule.Alpha(0.65)).DragWindow().Children(func() {
 			if press(hover(ui.Row(c).Height(28).Padding(0, 8).Radius(6).AlignItems(ui.Center), pal.hover).Children(func() {
 				stretch(c, "ORB", 15, pal.fg, 1)
@@ -126,18 +126,18 @@ func (a *app) overviewScreen(c *ui.Context) {
 				a.overview = false
 				a.show("")
 			}
-			ui.Text(c, fmt.Sprintf("overview · %d open", len(tabs))).FontSize(small).FontWeight(medium).TextColor(pal.mute).SingleLine()
-			if s := strings.TrimSpace(o.state.Summary); s != "" {
-				ink := pal.meta
-				if strings.HasPrefix(s, "needs") {
-					ink = rupture
-				}
-				ui.Text(c, s).FontSize(12).TextColor(ink).SingleLine().Shrink(1)
-			}
 			ui.Spacer(c)
-			ui.Text(c, "pinch or esc to return").FontSize(11).TextColor(pal.meta).SingleLine()
-			a.overviewButton(c)
-			a.menuMark(c)
+			if press(hover(ui.Row(c).Size(28, 28).Radius(6).Justify(ui.Center).AlignItems(ui.Center), pal.hover).Children(func() {
+				ui.Text(c, "+").FontSize(17).TextColor(pal.mute)
+			}).Tooltip("New session  " + keys("N"))) {
+				a.overview = false
+				a.newSession()
+			}
+			if press(hover(ui.Row(c).Height(28).Padding(0, 8).Radius(6).AlignItems(ui.Center), pal.hover).Children(func() {
+				ui.Text(c, "Esc").FontSize(11.5).TextColor(pal.meta).SingleLine()
+			}).Tooltip("Close overview  Esc")) {
+				a.overview = false
+			}
 		})
 
 		w, _ := c.Size()
@@ -156,17 +156,6 @@ func (a *app) overviewScreen(c *ui.Context) {
 				ui.Grid(c).FillWidth().Columns(cols).Gap(12).Children(func() {
 					for _, t := range tabs {
 						a.overviewCard(c, t, cardH)
-					}
-					// "+ new session" card at the end of the grid.
-					addCard := hover(ui.Column(c.Key("ov:new")).Height(cardH).Padding(16).Radius(10).
-						Border(1, pal.rule.Alpha(0.75)).Justify(ui.Center).AlignItems(ui.Center).Gap(6), pal.hover)
-					addCard.Children(func() {
-						ui.Text(c, "+").FontSize(22).TextColor(pal.meta)
-						ui.Text(c, "new session").FontSize(small).FontWeight(medium).TextColor(pal.mute)
-					})
-					if press(addCard) {
-						a.overview = false
-						a.newSession()
 					}
 				})
 			})
@@ -206,18 +195,12 @@ func (a *app) overviewCard(c *ui.Context, t Tab, cardH float32) {
 		}
 	})
 	card.Children(func() {
-		// Slim 1-line header: channel pip + title + neutral loader / asks label + unread + quiet ×.
+		// Slim 1-line header: channel pip + title + monochrome loader if busy + quiet hover ×.
 		ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
 			where(c, o.hue(t.Peer), false, t.Ask != nil, map[bool]ui.Color{true: pal.fg, false: pal.mute}[active])
 			ui.Text(c, cmp.Or(t.Title, "new session")).Grow(1).Basis(0).MinWidth(0).FontSize(13).FontWeight(strong).TextColor(pal.fg).SingleLine()
-			switch {
-			case t.Ask != nil:
-				ui.Text(c, "asks").FontSize(11).FontWeight(medium).TextColor(rupture).SingleLine()
-			case t.Busy:
+			if t.Busy {
 				telemetryLoader(c, pal.mute, 12, 9)
-			}
-			if t.Unread > 0 {
-				ui.Text(c, fmt.Sprintf("%d", t.Unread)).FontSize(11).FontWeight(strong).TextColor(pal.fg)
 			}
 			if hovered {
 				if press(ui.Row(c).Size(18, 18).Radius(4).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
@@ -263,37 +246,37 @@ func (a *app) overviewCard(c *ui.Context, t Tab, cardH float32) {
 			ui.Text(c, preview).FontSize(11.5).LineHeight(1.38).TextColor(pal.mute).MaxLines(maxLines)
 		})
 
-		// Compact 1-line monochrome telemetry footer: hairline bar + "lab-3 · 42.1k · 18% · $0.14".
-		if t.Remote || t.Tokens > 0 || t.Context > 0 || t.Cost > 0 {
-			ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
-				if t.Context > 0 {
-					fillInk := pal.mute
-					if t.Context > 0.8 {
-						fillInk = rupture
-					}
-					pct := min(max(t.Context, 0), 1)
-					ui.Box(c).Width(36).Height(2).Radius(1).Background(pal.rule).Clip().Children(func() {
-						ui.Box(c).Width(float32(36 * pct)).Height(2).Background(fillInk)
-					})
+		// Ultra-minimal 1-line footer: left "asks" when asking; right tokens + pct + 24px hairline bar.
+		if t.Ask != nil || t.Tokens > 0 || t.Context > 0 {
+			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+				if t.Ask != nil {
+					ui.Text(c, "asks").FontSize(10.5).FontWeight(medium).TextColor(rupture).SingleLine()
 				}
+				ui.Spacer(c)
 				var parts []string
-				if t.Remote && t.Where != "" {
-					parts = append(parts, t.Where)
-				}
 				if t.Tokens > 0 {
 					parts = append(parts, formatTokens(t.Tokens))
 				}
 				if t.Context > 0 {
 					parts = append(parts, fmt.Sprintf("%d%%", int(math.Round(t.Context*100))))
 				}
-				if t.Cost > 0 {
-					parts = append(parts, fmt.Sprintf("$%.2f", t.Cost))
+				if len(parts) > 0 {
+					ink := pal.meta
+					if t.Context > 0.8 {
+						ink = rupture
+					}
+					ui.Text(c, strings.Join(parts, " · ")).FontSize(10.5).TextColor(ink).SingleLine()
 				}
-				ink := pal.meta
-				if t.Context > 0.8 {
-					ink = rupture
+				if t.Context > 0 {
+					fillInk := pal.mute
+					if t.Context > 0.8 {
+						fillInk = rupture
+					}
+					pct := min(max(t.Context, 0), 1)
+					ui.Box(c).Width(24).Height(2).Radius(1).Background(pal.rule).Clip().Children(func() {
+						ui.Box(c).Width(float32(24 * pct)).Height(2).Background(fillInk)
+					})
 				}
-				ui.Text(c, strings.Join(parts, " · ")).FontSize(10.5).TextColor(ink).SingleLine()
 			})
 		}
 	})
