@@ -346,7 +346,7 @@ func ValidateCall(c Call) error {
 	}
 	switch c.Method {
 	case "inspect", "session.list", "complete", "image":
-	case "input.reply", "prompt", "steer", "follow_up", "cancel", "session.new", "session.switch", "session.fork", "session.model", "session.name", "session.compact", "shell":
+	case "input.reply", "prompt", "steer", "follow_up", "cancel", "session.new", "session.switch", "session.fork", "session.edit", "session.branch", "session.model", "session.name", "session.compact", "shell":
 		if _, err := protocol.Counter(c.Expected.Generation); err != nil {
 			return Fail("stale_target")
 		}

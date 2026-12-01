@@ -733,7 +733,7 @@ func permission(method string) string {
 	switch method {
 	case "inspect", "image": // an image the conversation carried is part of what inspection reads
 		return "agent.inspect"
-	case "session.list", "session.new", "session.switch", "session.fork", "session.model", "session.name", "session.compact":
+	case "session.list", "session.new", "session.switch", "session.fork", "session.edit", "session.branch", "session.model", "session.name", "session.compact":
 		return "agent.session.manage"
 	case "shell", "complete": // a command in its shell, or the files `@` lists, is what a prompt can already reach
 		return "agent.prompt"

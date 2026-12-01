@@ -624,3 +624,129 @@ func TestMachineHueOverrideAndEightDistinctAutoHues(t *testing.T) {
 		t.Fatalf("hue=0 did not clear override: %v", a.hues)
 	}
 }
+
+func TestEditBranchAndFSIntents(t *testing.T) {
+	type recorded struct {
+		peer, method string
+		params       map[string]any
+	}
+	var (
+		mu    sync.Mutex
+		calls []recorded
+	)
+	replies := make(chan map[string]any, 16)
+	a := &App{
+		ctx:  t.Context(),
+		self: "self-peer",
+		o: Options{
+			Call: func(ctx context.Context, method string, params, result any) error {
+				if method != "remote" {
+					return mitosis.Fail("unavailable")
+				}
+				var req struct {
+					PeerID string         `json:"peer_id"`
+					Method string         `json:"method"`
+					Params map[string]any `json:"params"`
+				}
+				_ = json.Unmarshal(mitosis.JSON(params), &req)
+				mu.Lock()
+				calls = append(calls, recorded{peer: req.PeerID, method: req.Method, params: req.Params})
+				mu.Unlock()
+				switch req.Method {
+				case "agent.call":
+					return json.Unmarshal([]byte(`{"session_id":"s1","operation_id":"op1","status":"succeeded"}`), result)
+				case "host.fs.list", "host.fs.read", "host.fs.write", "host.fs.delete":
+					return json.Unmarshal([]byte(`{"ok":true}`), result)
+				}
+				return nil
+			},
+			Emit: func(msg any) {
+				if m, ok := msg.(map[string]any); ok && m["t"] == "reply" {
+					replies <- m
+				}
+			},
+		},
+	}
+	tb := &tab{
+		a:       a,
+		Tab:     Tab{ID: "t1", Peer: "peer-1"},
+		session: "s1",
+		wake:    make(chan struct{}, 1),
+	}
+	tb.info.Generation = "1"
+	tb.info.Target.Session = "s1"
+	tb.info.Target.Revision = "r1"
+	a.tabs = []*tab{tb}
+
+	send := func(body string) map[string]any {
+		t.Helper()
+		a.Do([]byte(body))
+		select {
+		case r := <-replies:
+			return r
+		case <-time.After(3 * time.Second):
+			t.Fatalf("timed out waiting for reply to %s", body)
+			return nil
+		}
+	}
+
+	// edit & branch intents.
+	if r := send(`{"id":"1","do":"edit","tab":"t1","entry_id":"e1","text":"updated"}`); r["error"] != nil {
+		t.Fatalf("edit failed: %v", r)
+	}
+	if r := send(`{"id":"2","do":"branch","tab":"t1","entry_id":"e2"}`); r["error"] != nil {
+		t.Fatalf("branch failed: %v", r)
+	}
+
+	// fs.* intents: remote peer.
+	if r := send(`{"id":"3","do":"fs.list","machine":"peer-1","path":"/tmp"}`); r["error"] != nil {
+		t.Fatalf("fs.list remote failed: %v", r)
+	}
+	if r := send(`{"id":"4","do":"fs.read","machine":"peer-1","path":"/tmp/a"}`); r["error"] != nil {
+		t.Fatalf("fs.read remote failed: %v", r)
+	}
+	if r := send(`{"id":"5","do":"fs.write","machine":"peer-1","path":"/tmp/a","content":"hi","mod_time":42}`); r["error"] != nil {
+		t.Fatalf("fs.write remote failed: %v", r)
+	}
+	if r := send(`{"id":"6","do":"fs.delete","machine":"peer-1","path":"/tmp/a"}`); r["error"] == nil {
+		t.Fatalf("expected fs.delete on remote peer to fail")
+	}
+
+	// fs.* intents: mitosis shared scope (routes to self with scope="shared").
+	if r := send(`{"id":"7","do":"fs.list","machine":"mitosis","path":"/"}`); r["error"] != nil {
+		t.Fatalf("fs.list mitosis failed: %v", r)
+	}
+	if r := send(`{"id":"8","do":"fs.read","machine":"mitosis","path":"/a"}`); r["error"] != nil {
+		t.Fatalf("fs.read mitosis failed: %v", r)
+	}
+	if r := send(`{"id":"9","do":"fs.write","machine":"mitosis","path":"/a","content":"x","binary":true,"mod_time":99}`); r["error"] != nil {
+		t.Fatalf("fs.write mitosis failed: %v", r)
+	}
+	if r := send(`{"id":"10","do":"fs.delete","machine":"mitosis","path":"/a"}`); r["error"] != nil {
+		t.Fatalf("fs.delete mitosis failed: %v", r)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(calls) < 9 {
+		t.Fatalf("expected at least 9 RPC calls, got %d: %+v", len(calls), calls)
+	}
+	if calls[0].method != "agent.call" || calls[0].params["method"] != "session.edit" {
+		t.Fatalf("call[0] = %+v, want session.edit", calls[0])
+	}
+	if calls[1].method != "agent.call" || calls[1].params["method"] != "session.branch" {
+		t.Fatalf("call[1] = %+v, want session.branch", calls[1])
+	}
+	if calls[2].peer != "peer-1" || calls[2].method != "host.fs.list" || calls[2].params["scope"] != nil {
+		t.Fatalf("call[2] = %+v, want peer-1 host.fs.list without scope", calls[2])
+	}
+	if calls[4].peer != "peer-1" || calls[4].method != "host.fs.write" || calls[4].params["expected_mod_time"] != float64(42) {
+		t.Fatalf("call[4] = %+v, want peer-1 host.fs.write with expected_mod_time=42", calls[4])
+	}
+	if calls[5].peer != "self-peer" || calls[5].method != "host.fs.list" || calls[5].params["scope"] != "shared" {
+		t.Fatalf("call[5] = %+v, want self-peer host.fs.list scope=shared", calls[5])
+	}
+	if calls[8].peer != "self-peer" || calls[8].method != "host.fs.delete" || calls[8].params["scope"] != "shared" {
+		t.Fatalf("call[8] = %+v, want self-peer host.fs.delete scope=shared", calls[8])
+	}
+}

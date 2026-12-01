@@ -180,6 +180,10 @@ type intent struct {
 	Token       string            `json:"token,omitempty"`
 	Description string            `json:"description,omitempty"`
 	Exposure    string            `json:"exposure,omitempty"`
+	EntryID     string            `json:"entry_id,omitempty"`
+	Content     string            `json:"content,omitempty"`
+	Binary      bool              `json:"binary,omitempty"`
+	ModTime     int64             `json:"mod_time,omitempty"`
 }
 
 // Do runs one intent. Those that wait on a machine run on their own; the rest apply at once and

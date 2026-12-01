@@ -576,6 +576,76 @@ func (a *App) slow(in intent) func() (any, error) {
 			var r json.RawMessage
 			return r, host("host.mcp.logout", "sign out of an MCP server", map[string]any{"name": in.Name}, &r)
 		})
+	case "edit":
+		return call(func() (any, error) {
+			if t == nil {
+				return nil, errNoTab
+			}
+			if strings.TrimSpace(in.EntryID) == "" {
+				return nil, errors.New("missing entry_id")
+			}
+			t.call("session.edit", map[string]any{"entry_id": in.EntryID, "text": in.Text})
+			t.wakeUp()
+			return nil, nil
+		})
+	case "branch":
+		return call(func() (any, error) {
+			if t == nil {
+				return nil, errNoTab
+			}
+			if strings.TrimSpace(in.EntryID) == "" {
+				return nil, errors.New("missing entry_id")
+			}
+			t.call("session.branch", map[string]any{"entry_id": in.EntryID})
+			t.wakeUp()
+			return nil, nil
+		})
+	case "fs.list":
+		return call(func() (any, error) {
+			target := machine
+			params := map[string]any{"path": in.Path}
+			if in.Machine == "mitosis" {
+				target = self
+				params["scope"] = "shared"
+			}
+			var r json.RawMessage
+			return r, a.refused(target, "list files", a.remote(ctx, target, "host.fs.list", params, &r))
+		})
+	case "fs.read":
+		return call(func() (any, error) {
+			target := machine
+			params := map[string]any{"path": in.Path}
+			if in.Machine == "mitosis" {
+				target = self
+				params["scope"] = "shared"
+			}
+			var r json.RawMessage
+			return r, a.refused(target, "read a file", a.remote(ctx, target, "host.fs.read", params, &r))
+		})
+	case "fs.write":
+		return call(func() (any, error) {
+			target := machine
+			params := map[string]any{
+				"path":              in.Path,
+				"content":           in.Content,
+				"binary":            in.Binary,
+				"expected_mod_time": in.ModTime,
+			}
+			if in.Machine == "mitosis" {
+				target = self
+				params["scope"] = "shared"
+			}
+			var r json.RawMessage
+			return r, a.refused(target, "write a file", a.remote(ctx, target, "host.fs.write", params, &r))
+		})
+	case "fs.delete":
+		return call(func() (any, error) {
+			if in.Machine != "mitosis" {
+				return nil, errors.New("delete is only supported for mitosis shared files")
+			}
+			var r json.RawMessage
+			return r, a.refused(self, "delete a shared file", a.remote(ctx, self, "host.fs.delete", map[string]any{"path": in.Path, "scope": "shared"}, &r))
+		})
 	case "spread.info":
 		return call(func() (any, error) {
 			var r struct {

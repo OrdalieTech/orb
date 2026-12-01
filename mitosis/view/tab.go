@@ -135,6 +135,8 @@ type descriptor struct {
 			Data struct{ Questions []question }
 		}
 	}
+	EntryIDs []string              `json:"entry_ids,omitempty"`
+	Branches map[string]branchInfo `json:"branches,omitempty"`
 }
 
 type question struct {
@@ -312,6 +314,7 @@ func (t *tab) describe() bool {
 	}
 	same := d.Target.Session == t.info.Target.Session
 	t.info, t.Online, t.gone = d, true, false
+	t.tr.entryIDs, t.tr.branches = d.EntryIDs, d.Branches
 	// The next long poll waits for a change since what this describes, not since the last page:
 	// a turn begun and ended in between would otherwise leave the tab working.
 	t.pulse = cmp.Or(d.State, t.pulse)

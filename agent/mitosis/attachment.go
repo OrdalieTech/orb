@@ -526,6 +526,14 @@ type Descriptor struct {
 	Methods    []string              `json:"methods"`
 	Input      *runtime.InputRequest `json:"input,omitempty"`
 	Slots      []extensions.Slot     `json:"slots,omitempty"`
+	EntryIDs   []string              `json:"entry_ids,omitempty"`
+	Branches   map[string]BranchInfo `json:"branches,omitempty"`
+}
+
+// BranchInfo describes the sibling branches at a user message entry.
+type BranchInfo struct {
+	Index    int      `json:"index"`
+	Siblings []string `json:"siblings"`
 }
 
 // Command is a slash command the instance runs: an extension's, a prompt template or a skill.
@@ -542,7 +550,7 @@ type Completion struct {
 }
 
 // methods are the calls an instance takes, before each principal's permissions filter them.
-var methods = []string{"inspect", "prompt", "steer", "follow_up", "cancel", "session.list", "session.new", "session.switch", "session.fork", "input.reply", "session.model", "session.name", "session.compact", "shell", "complete", "image"}
+var methods = []string{"inspect", "prompt", "steer", "follow_up", "cancel", "session.list", "session.new", "session.switch", "session.fork", "session.edit", "session.branch", "input.reply", "session.model", "session.name", "session.compact", "shell", "complete", "image"}
 
 // inspect describes the instance. Its models and commands, most of a descriptor and rarely
 // changed, are left out when [known] is their digest: a client sends the one it holds.
@@ -582,6 +590,7 @@ func (a *Attachment) inspect(known string) json.RawMessage {
 		if title := session.Manager().GetSessionName(); title != nil {
 			d.Name = *title
 		}
+		d.EntryIDs, d.Branches = branchMetadata(session.Manager())
 		sum := sha256.Sum256(mitosis.JSON([]any{d.Models, d.Commands}))
 		if d.Catalog = base64.RawURLEncoding.EncodeToString(sum[:12]); d.Catalog == known {
 			d.Models, d.Commands = nil, nil
@@ -672,6 +681,13 @@ type switchArgs struct {
 type forkArgs struct {
 	EntryID string `json:"entry_id"`
 }
+type editArgs struct {
+	EntryID string `json:"entry_id"`
+	Text    string `json:"text"`
+}
+type branchArgs struct {
+	EntryID string `json:"entry_id"`
+}
 type nameArgs struct {
 	Name string `json:"name"`
 }
@@ -742,6 +758,22 @@ func (a *Attachment) validateArgs(c mitosis.Call) error {
 		}
 	case "session.fork":
 		var p forkArgs
+		if err := protocol.Decode(c.Args, &p); err != nil {
+			return err
+		}
+		if p.EntryID == "" || len(p.EntryID) > 128 {
+			return mitosis.Fail("invalid_params")
+		}
+	case "session.edit":
+		var p editArgs
+		if err := protocol.Decode(c.Args, &p); err != nil {
+			return err
+		}
+		if p.EntryID == "" || len(p.EntryID) > 128 {
+			return mitosis.Fail("invalid_params")
+		}
+	case "session.branch":
+		var p branchArgs
 		if err := protocol.Decode(c.Args, &p); err != nil {
 			return err
 		}
@@ -890,6 +922,66 @@ func (a *Attachment) dispatch(r mitosis.Request) {
 		var p forkArgs
 		_ = json.Unmarshal(r.Call.Args, &p)
 		result, err = a.host.Fork(ctx, p.EntryID, &extensions.ForkOptions{Position: extensions.ForkBefore})
+	case "session.edit":
+		var p editArgs
+		_ = json.Unmarshal(r.Call.Args, &p)
+		s := a.host.Session()
+		if s == nil {
+			err = runtime.ErrSessionDisposed
+			break
+		}
+		entry := s.Manager().GetEntry(p.EntryID)
+		if entry == nil {
+			err = mitosis.Fail("not_found")
+			break
+		}
+		if !isUserMessageEntry(*entry) {
+			err = mitosis.Fail("invalid_params")
+			break
+		}
+		oldLeaf := s.Manager().GetLeafID()
+		if oldLeaf != nil && *oldLeaf == p.EntryID {
+			if entry.ParentID == nil || *entry.ParentID == "" {
+				s.Manager().ResetLeaf()
+			} else {
+				err = s.Manager().Branch(*entry.ParentID)
+			}
+			if err == nil {
+				s.RefreshContext()
+			}
+		} else {
+			_, err = s.NavigateTree(ctx, p.EntryID, runtime.NavigateTreeOptions{})
+		}
+		if err == nil {
+			a.bind(s)
+			promptCtx := runtime.WithControlTarget(a.lifetime, a.control.Target())
+			err = s.PromptControlled(promptCtx, p.Text)
+		}
+	case "session.branch":
+		var p branchArgs
+		_ = json.Unmarshal(r.Call.Args, &p)
+		s := a.host.Session()
+		if s == nil {
+			err = runtime.ErrSessionDisposed
+			break
+		}
+		if s.Manager().GetEntry(p.EntryID) == nil {
+			err = mitosis.Fail("not_found")
+			break
+		}
+		leafID := latestLeafDescendant(s.Manager(), p.EntryID)
+		leaf := s.Manager().GetEntry(leafID)
+		if leaf != nil && isUserMessageEntry(*leaf) {
+			err = s.Manager().Branch(leafID)
+			if err == nil {
+				s.RefreshContext()
+			}
+		} else {
+			_, err = s.NavigateTree(ctx, leafID, runtime.NavigateTreeOptions{})
+		}
+		if err == nil {
+			a.bind(s)
+		}
 	case "session.compact", "shell":
 		s := a.host.Session()
 		if s == nil {
@@ -1194,8 +1286,76 @@ func (a *Attachment) pulse() string {
 			limits = u.CheckedAt.String()
 		}
 	}
-	sum := sha256.Sum256([]byte(strings.Join([]string{t.SessionID, t.Revision, t.ExecutionID, input, name, model, string(state.ThinkingLevel), limits, strconv.FormatUint(s.ModelRevision(), 10), string(mitosis.JSON(s.Slots()))}, "\x00")))
+	leaf := ""
+	if l := s.Manager().GetLeafID(); l != nil {
+		leaf = *l
+	}
+	sum := sha256.Sum256([]byte(strings.Join([]string{t.SessionID, t.Revision, t.ExecutionID, leaf, input, name, model, string(state.ThinkingLevel), limits, strconv.FormatUint(s.ModelRevision(), 10), string(mitosis.JSON(s.Slots()))}, "\x00")))
 	return base64.RawURLEncoding.EncodeToString(sum[:12])
+}
+
+func isUserMessageEntry(e session.SessionEntry) bool {
+	if e.Type != "message" || len(e.Message) == 0 {
+		return false
+	}
+	var env struct {
+		Role string `json:"role"`
+	}
+	return json.Unmarshal(e.Message, &env) == nil && env.Role == "user"
+}
+
+func branchMetadata(mgr *session.SessionManager) ([]string, map[string]BranchInfo) {
+	if mgr == nil {
+		return nil, nil
+	}
+	all := mgr.GetEntries()
+	byParent := map[string][]string{}
+	for _, e := range all {
+		if !isUserMessageEntry(e) {
+			continue
+		}
+		pk := ""
+		if e.ParentID != nil {
+			pk = *e.ParentID
+		}
+		byParent[pk] = append(byParent[pk], e.ID)
+	}
+	branch := mgr.GetBranch()
+	var entryIDs []string
+	var branches map[string]BranchInfo
+	for _, e := range branch {
+		if !isUserMessageEntry(e) {
+			continue
+		}
+		entryIDs = append(entryIDs, e.ID)
+		pk := ""
+		if e.ParentID != nil {
+			pk = *e.ParentID
+		}
+		if sibs := byParent[pk]; len(sibs) > 1 {
+			if branches == nil {
+				branches = map[string]BranchInfo{}
+			}
+			branches[e.ID] = BranchInfo{
+				Index:    slices.Index(sibs, e.ID) + 1,
+				Siblings: sibs,
+			}
+		}
+	}
+	return entryIDs, branches
+}
+
+func latestLeafDescendant(mgr *session.SessionManager, startID string) string {
+	entries := mgr.GetEntries()
+	desc := map[string]bool{startID: true}
+	latest := startID
+	for _, e := range entries {
+		if e.ParentID != nil && desc[*e.ParentID] {
+			desc[e.ID] = true
+			latest = e.ID
+		}
+	}
+	return latest
 }
 
 func positivePage(n int) int {

@@ -31,6 +31,14 @@ type Row struct {
 	Now      string            `json:"now,omitempty"`  // what a run is doing now
 	Failed   int               `json:"failed,omitempty"`
 	Actions  []Action          `json:"actions,omitempty"`
+	EntryID  string            `json:"entry_id,omitempty"`
+	Branch   int               `json:"branch,omitempty"`
+	Branches []string          `json:"branches,omitempty"`
+}
+
+type branchInfo struct {
+	Index    int      `json:"index"`
+	Siblings []string `json:"siblings"`
 }
 
 // Action is one line of a run: a thought or a tool call, its target and what came of it. What
@@ -86,6 +94,8 @@ type transcript struct {
 	sent                []string // texts this side sent: a user message not among them came by Mitosis
 	userOpen, replaying bool
 	index, last         int
+	entryIDs            []string
+	branches            map[string]branchInfo
 }
 
 const outputKept = 8000
@@ -100,7 +110,9 @@ var (
 	message = regexp.MustCompile(`"message"\s*:\s*"((?:[^"\\]|\\.)*)"`)
 )
 
-func (t *transcript) clear() { *t = transcript{sent: t.sent} }
+func (t *transcript) clear() {
+	*t = transcript{sent: t.sent, entryIDs: t.entryIDs, branches: t.branches}
+}
 
 func (t *transcript) add(it *item) *item {
 	t.items = append(t.items, t.keyed(it))
@@ -598,11 +610,28 @@ func (t *transcript) rows() (rows []Row, last []int) {
 			rows, last, run = append(rows, runRow(run)), append(last, end), nil
 		}
 	}
+	totalYou := 0
+	for _, it := range t.items {
+		if it.kind == "y" {
+			totalYou++
+		}
+	}
+	youOffset := max(len(t.entryIDs)-totalYou, 0)
+	youIdx := 0
 	for i, it := range t.items {
 		switch it.kind {
 		case "y":
 			flush()
-			rows, last = append(rows, Row{Key: it.key, Kind: "you", Text: it.text, Via: it.via, Images: it.images}), append(last, i)
+			row := Row{Key: it.key, Kind: "you", Text: it.text, Via: it.via, Images: it.images}
+			if pos := youOffset + youIdx; pos < len(t.entryIDs) {
+				row.EntryID = t.entryIDs[pos]
+				if b, ok := t.branches[row.EntryID]; ok && len(b.Siblings) > 1 {
+					row.Branch = b.Index
+					row.Branches = b.Siblings
+				}
+			}
+			youIdx++
+			rows, last = append(rows, row), append(last, i)
 		case "p":
 			flush()
 			ex := *it.exchange

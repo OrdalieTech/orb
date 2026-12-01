@@ -523,3 +523,90 @@ func TestResizedImageCacheAndDeduplication(t *testing.T) {
 		t.Fatalf("Close did not clear cache: len=%d bytes=%d", cacheLen, cacheBytes)
 	}
 }
+
+func TestSessionEditAndBranchRotation(t *testing.T) {
+	a, host := attached(t,
+		faux.AssistantMessage("reply-1"),
+		faux.AssistantMessage("reply-2a"),
+		faux.AssistantMessage("reply-2b"),
+		faux.AssistantMessage("reply-root-2"),
+	)
+	callAndSettle := func(method string, args any) {
+		t.Helper()
+		r := request(a, method, args)
+		if _, err := a.call(t.Context(), r); err != nil {
+			t.Fatalf("%s call: %v", method, err)
+		}
+		receipt := settle(t, a, r)
+		if receipt.Status != "succeeded" {
+			t.Fatalf("%s failed: status=%s error=%s detail=%s", method, receipt.Status, receipt.Error, receipt.Result)
+		}
+	}
+	inspectDesc := func() Descriptor {
+		t.Helper()
+		var d Descriptor
+		if err := json.Unmarshal(a.inspect(""), &d); err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+
+	// Turn 1 and Turn 2a.
+	callAndSettle("prompt", map[string]any{"text": "hello-1"})
+	callAndSettle("prompt", map[string]any{"text": "hello-2a"})
+
+	d := inspectDesc()
+	if len(d.EntryIDs) != 2 {
+		t.Fatalf("expected 2 user entry IDs, got %v", d.EntryIDs)
+	}
+	u1, u2a := d.EntryIDs[0], d.EntryIDs[1]
+	if len(d.Branches) != 0 {
+		t.Fatalf("expected no branches before edit, got %v", d.Branches)
+	}
+
+	// Edit Turn 2a -> creates sibling Turn 2b while preserving Turn 2a.
+	callAndSettle("session.edit", map[string]any{"entry_id": u2a, "text": "hello-2b"})
+	d = inspectDesc()
+	if len(d.EntryIDs) != 2 || d.EntryIDs[0] != u1 {
+		t.Fatalf("unexpected entry IDs after edit: %v", d.EntryIDs)
+	}
+	u2b := d.EntryIDs[1]
+	if u2b == u2a {
+		t.Fatalf("expected new entry ID for edited message")
+	}
+	bi, ok := d.Branches[u2b]
+	if !ok || bi.Index != 2 || len(bi.Siblings) != 2 || bi.Siblings[0] != u2a || bi.Siblings[1] != u2b {
+		t.Fatalf("unexpected branch info after edit: %+v", d.Branches)
+	}
+
+	// Rotate back to branch 1 (u2a): restores full continuation including reply-2a.
+	callAndSettle("session.branch", map[string]any{"entry_id": u2a})
+	d = inspectDesc()
+	if len(d.EntryIDs) != 2 || d.EntryIDs[1] != u2a {
+		t.Fatalf("expected branch 1 active, got %v", d.EntryIDs)
+	}
+	if bi := d.Branches[u2a]; bi.Index != 1 || len(bi.Siblings) != 2 {
+		t.Fatalf("unexpected branch info on branch 1: %+v", bi)
+	}
+	msgs := host.Session().Agent().State().Messages
+	rawMsgs, _ := json.Marshal(msgs)
+	if !strings.Contains(string(rawMsgs), "reply-2a") || strings.Contains(string(rawMsgs), "reply-2b") {
+		t.Fatalf("branch 1 did not restore full continuation: %s", rawMsgs)
+	}
+
+	// Edit the very first (root) user message u1 -> creates a second root branch cleanly.
+	callAndSettle("session.edit", map[string]any{"entry_id": u1, "text": "hello-root-2"})
+	d = inspectDesc()
+	if len(d.EntryIDs) != 1 || d.EntryIDs[0] == u1 {
+		t.Fatalf("expected single new root user entry, got %v", d.EntryIDs)
+	}
+	u1b := d.EntryIDs[0]
+	if bi := d.Branches[u1b]; bi.Index != 2 || len(bi.Siblings) != 2 || bi.Siblings[0] != u1 || bi.Siblings[1] != u1b {
+		t.Fatalf("unexpected root branch info: %+v", d.Branches)
+	}
+	msgs = host.Session().Agent().State().Messages
+	rawMsgs, _ = json.Marshal(msgs)
+	if !strings.Contains(string(rawMsgs), "reply-root-2") || strings.Contains(string(rawMsgs), "reply-1") {
+		t.Fatalf("root edit did not start clean root branch: %s", rawMsgs)
+	}
+}
