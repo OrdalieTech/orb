@@ -649,3 +649,28 @@ func TestUserBubbleWrapsLongUnbrokenQuotedURLWithinColumn(t *testing.T) {
 		t.Fatalf("link bounds %+v overflowed reading column [180..900] (max width %d)", info.Bounds, column)
 	}
 }
+
+func TestCmdQuoteSelectsFourthTabForFrenchAZERTY(t *testing.T) {
+	tabs := []Tab{
+		{ID: "t1", Title: "One", Peer: self, Where: device, Loaded: true},
+		{ID: "t2", Title: "Two", Peer: self, Where: device, Loaded: true},
+		{ID: "t3", Title: "Three", Peer: self, Where: device, Loaded: true},
+		{ID: "t4", Title: "Four", Peer: self, Where: device, Loaded: true},
+	}
+	a := testApp(t, testOrb(State{Self: self, Up: true, Tabs: tabs}, Home{Machines: machines(0)}, nil))
+	a.show("t1")
+	tt := ui.NewTester(a.view, 1080, 760)
+	tt.Frame()
+	// French AZERTY top-row digit 4 reports KeyQuote (') with Cmd.
+	tt.Key(cmd, ui.KeyQuote)
+	tt.Frame()
+	if a.tab != "t4" {
+		t.Fatalf("tab after cmd+KeyQuote = %q, want t4", a.tab)
+	}
+	// Standard Cmd+2 switches back to t2.
+	tt.Key(cmd, ui.Key2)
+	tt.Frame()
+	if a.tab != "t2" {
+		t.Fatalf("tab after cmd+Key2 = %q, want t2", a.tab)
+	}
+}

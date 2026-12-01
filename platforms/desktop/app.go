@@ -329,9 +329,20 @@ func (a *app) view(c *ui.Context) {
 			a.onPinch(ev)
 			return true
 		}
+		return false
+	}).ObserveInput(func(ev ui.InputEvent) {
+		// Physical digit row for ⌘1..⌘9 across non-US layouts (e.g. AZERTY where top-row keys
+		// report punctuation keys like KeyQuote or KeyMinus instead of Key1..Key9).
+		if ev.Kind == ui.InputKeyDown && ev.Mods == cmd &&
+			ev.Code >= ui.CodeDigit1 && ev.Code <= ui.CodeDigit9 &&
+			(ev.Key < ui.Key1 || ev.Key > ui.Key9) && ev.Key != ui.KeyQuote {
+			a.instant = true
+			a.showTabIndex(int(ev.Code - ui.CodeDigit1))
+			return
+		}
 		// Type-to-focus: starting to type printable text while no input, modal, overview, or
 		// terminal is active focuses the active prompt box and carries the typed characters in.
-		// Shift+Arrow and other navigation/modifier keys come as InputKey, so they stay untouched.
+		// Shift+Arrow and other navigation/modifier keys come as InputKeyDown, so they stay untouched.
 		if ev.Kind == ui.InputText && ev.Text != "" && ev.Text != " " &&
 			!a.overview && a.picker == nil && !a.palette && a.exploring == "" && a.model == "" &&
 			a.rename == nil && a.viewing[0] == "" && len(a.stack) == 0 &&
@@ -339,9 +350,7 @@ func (a *app) view(c *ui.Context) {
 			(a.tab == "" || o.tab(a.tab) == nil || o.tab(a.tab).Ask == nil) {
 			a.typed += ev.Text
 			a.focus++
-			return true
 		}
-		return false
 	})
 	visualScale := root.Spring("pinchScale", pinchTarget, ui.SpringOptions{Duration: 220 * time.Millisecond})
 	root.Children(func() {
@@ -761,16 +770,20 @@ func (a *app) shortcuts(c *ui.Context) {
 	on(cmd, ui.KeyComma, a.settings)
 	on(cmd|ui.Shift, ui.KeyBracketLeft, func() { a.move(-1) })
 	on(cmd|ui.Shift, ui.KeyBracketRight, func() { a.move(1) })
-	// ⌘1…⌘8 a tile's tabs, ⌘9 its last, as a browser's.
+	// ⌘1…⌘8 a tile's tabs, ⌘9 its last, as a browser's. On French AZERTY, physical Digit4
+	// produces KeyQuote (') rather than KeyUnknown, so bind it directly alongside Key1..Key9.
 	for i := range 9 {
-		on(cmd, ui.Key1+ui.Key(i), func() {
-			x := a.tabsTile()
-			if i == 8 && len(x.tabs) > 0 {
-				a.show(x.tabs[len(x.tabs)-1])
-			} else if i < len(x.tabs) {
-				a.show(x.tabs[i])
-			}
-		})
+		on(cmd, ui.Key1+ui.Key(i), func() { a.showTabIndex(i) })
+	}
+	on(cmd, ui.KeyQuote, func() { a.showTabIndex(3) })
+}
+
+func (a *app) showTabIndex(i int) {
+	x := a.tabsTile()
+	if i == 8 && len(x.tabs) > 0 {
+		a.show(x.tabs[len(x.tabs)-1])
+	} else if i >= 0 && i < len(x.tabs) {
+		a.show(x.tabs[i])
 	}
 }
 
