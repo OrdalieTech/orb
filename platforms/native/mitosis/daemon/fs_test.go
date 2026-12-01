@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/OrdalieTech/orb/internal/document"
@@ -121,7 +122,7 @@ func TestHostFSLocalListReadWriteConflict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0o640 {
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o640 {
 		t.Fatalf("perm = %o, want 0640", info.Mode().Perm())
 	}
 

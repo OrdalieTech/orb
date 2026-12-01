@@ -101,9 +101,9 @@ func TestMemoryTortureProcess(t *testing.T) {
 			// A peer whose clock runs hours ahead or behind shares a turn, a node and a profile fact.
 			skew := time.Duration((i%3)-1) * 3 * time.Hour
 			ts := time.Now().UTC().Add(skew)
-			key := fmt.Sprintf("e/%013d-%08x-skewpeer", ts.UnixMilli(), i)
-			turn, _ := json.Marshal(memory.Turn{ID: key, Session: "skew", Peer: "skewpeer", User: fmt.Sprintf("%s skewed %d", role, i), TS: ts})
-			nodeKey := fmt.Sprintf("s/01/%013d-%08x", ts.UnixMilli(), i)
+			key := fmt.Sprintf("e/%013d-%08x-%s", ts.UnixMilli(), i, role)
+			turn, _ := json.Marshal(memory.Turn{ID: key, Session: "skew", Peer: role, User: fmt.Sprintf("%s skewed %d", role, i), TS: ts})
+			nodeKey := fmt.Sprintf("s/01/%013d-%08x-%s", ts.UnixMilli(), i, role)
 			node, _ := json.Marshal(memory.SummaryNode{ID: nodeKey, Level: 1, Children: []string{key}, FirstTS: ts, LastTS: ts, Text: "peer node", TS: ts})
 			prof, _ := json.Marshal(memory.ProfileEntry{ID: role + "-fact", Content: fmt.Sprintf("fact %d", i), TS: ts})
 			if _, err := shared.MergeShared(ctx, []map[string]json.RawMessage{{key: turn, nodeKey: node, "p/" + role + "-fact": prof}}, false, nil); err != nil {
