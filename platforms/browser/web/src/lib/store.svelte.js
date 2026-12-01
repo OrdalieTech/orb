@@ -11,22 +11,23 @@ import {
 } from "./utils.js";
 import { createMockPeer } from "./mock.js";
 import {
-  closeTile as closeTileNode,
-  deserializeTree,
+  closeWorkspaceLeaf,
+  deserializeWorkspaces,
   equalizeTree,
   findLeaf,
   findLeafByTab,
+  focusWorkspaceTab,
   isFileTabId,
   isLeaf,
   listLeaves,
   makeFileTabId,
   makeLeaf,
   parseFileTabId,
-  pruneTree,
-  serializeTree,
+  removeTabFromWorkspaces,
+  serializeWorkspaces,
   setSplitRatio as setSplitRatioNode,
-  setTileTab,
-  splitTile as splitTileNode,
+  splitWorkspace,
+  syncWorkspaces,
   visibleTabIds,
 } from "./tiles.js";
 
@@ -141,12 +142,11 @@ function createOrbStore() {
   // the affected tab's VirtualTranscript re-evaluates.
   let rowsByTab = $state({});
 
-  // UI Navigation & Layout state (recursive binary split-tile tree, aligned with Desktop)
-  const initialLeaf = makeLeaf("");
-  let tileTree = $state(initialLeaf);
-  let activeTileId = $state(initialLeaf.id);
+  // UI Navigation & Layout state (Arc-style Workspace Groups: splits live inside top-level tabs)
+  const homeLeaf = makeLeaf("", "home");
+  let workspaces = $state.raw([]);
+  let activeWorkspaceId = $state("");
   let zoomedTileId = $state("");
-  let shown = $state(""); // active tile's conversation id, "" = Home
   let restoreLayout = (() => {
     try {
       return JSON.parse(localStorage.getItem("orb.tab.layout") || "null");
@@ -330,36 +330,35 @@ function createOrbStore() {
     }
     if (pruned) rowsByTab = { ...rowsByTab };
 
-    const validIds = new Set([...tabIds, ...openFiles.map(f => f.id)]);
+    const orderedIds = [...next.tabs.map(t => t.id), ...openFiles.map(f => f.id)];
+    const validIds = new Set(orderedIds);
     if (restoreLayout) {
-      const restored = deserializeTree(restoreLayout);
+      const restored = deserializeWorkspaces(restoreLayout);
       restoreLayout = null;
       if (restored) {
-        const prunedTree = pruneTree(restored, validIds);
-        const leaves = listLeaves(prunedTree);
-        if (leaves.some(l => l.tab)) {
-          tileTree = prunedTree;
-          activeTileId = (leaves.find(l => l.tab === restoreTab) || leaves[0]).id;
-          shown = findLeaf(tileTree, activeTileId)?.tab || "";
-          restoreTab = "";
-          syncVisibleTabs();
+        workspaces = syncWorkspaces(restored.workspaces, orderedIds);
+        if (restored.activeWorkspaceId && workspaces.some(w => w.id === restored.activeWorkspaceId)) {
+          activeWorkspaceId = restored.activeWorkspaceId;
+        } else if (restoreTab && validIds.has(restoreTab)) {
+          const res = focusWorkspaceTab(workspaces, activeWorkspaceId, restoreTab);
+          workspaces = res.workspaces;
+          activeWorkspaceId = res.activeWorkspaceId;
         }
+        restoreTab = "";
+        syncVisibleTabs();
       }
     }
+    workspaces = syncWorkspaces(workspaces, orderedIds);
     if (restoreTab && validIds.has(restoreTab)) {
-      focus(restoreTab);
+      const res = focusWorkspaceTab(workspaces, activeWorkspaceId, restoreTab);
+      workspaces = res.workspaces;
+      activeWorkspaceId = res.activeWorkspaceId;
     }
     restoreTab = "";
-    const prunedTree = pruneTree(tileTree, validIds);
-    if (prunedTree !== tileTree) {
-      tileTree = prunedTree;
-      persistLayout();
+    if (activeWorkspaceId && !workspaces.some(w => w.id === activeWorkspaceId)) {
+      activeWorkspaceId = "";
     }
-    if (!findLeaf(tileTree, activeTileId)) {
-      activeTileId = listLeaves(tileTree)[0]?.id || "";
-    }
-    if (zoomedTileId && !findLeaf(tileTree, zoomedTileId)) zoomedTileId = "";
-    shown = findLeaf(tileTree, activeTileId)?.tab || "";
+    if (zoomedTileId && !findLeaf(currentTree(), zoomedTileId)) zoomedTileId = "";
     if (terminalTab && !tabIds.has(terminalTab)) terminalTab = "";
 
     for (const w of waitingOnline.splice(0)) {
@@ -430,17 +429,31 @@ function createOrbStore() {
     return (home.machines || []).find(m => m.id === id) || null;
   }
 
+  function activeWorkspace() {
+    return workspaces.find(w => w.id === activeWorkspaceId) || null;
+  }
+
+  function currentTree() {
+    return activeWorkspace()?.tree || homeLeaf;
+  }
+
+  function currentActiveTileId() {
+    return activeWorkspace()?.activeTileId || homeLeaf.id;
+  }
+
   function activeTabId() {
-    return findLeaf(tileTree, activeTileId)?.tab || shown || "";
+    const ws = activeWorkspace();
+    return ws ? (findLeaf(ws.tree, ws.activeTileId)?.tab || "") : "";
   }
 
   function isSplit() {
-    return !isLeaf(tileTree);
+    const ws = activeWorkspace();
+    return ws ? !isLeaf(ws.tree) : false;
   }
 
   function persistLayout() {
     try {
-      localStorage.setItem("orb.tab.layout", JSON.stringify(serializeTree(tileTree)));
+      localStorage.setItem("orb.tab.layout", JSON.stringify(serializeWorkspaces(workspaces, activeWorkspaceId)));
       localStorage.setItem("orb.tab.shown", activeTabId());
     } catch {}
   }
@@ -450,23 +463,65 @@ function createOrbStore() {
       send({ do: "show", tabs: (state.tabs || []).map(t => t.id) });
       return;
     }
-    const visible = visibleTabIds(tileTree);
+    const visible = visibleTabIds(currentTree());
     send({ do: "show", tabs: visible });
   }
 
   function focusTile(tileId) {
-    const leaf = findLeaf(tileTree, tileId);
+    const ws = activeWorkspace();
+    if (!ws) return;
+    const leaf = findLeaf(ws.tree, tileId);
     if (!leaf) return;
-    activeTileId = leaf.id;
-    shown = leaf.tab || "";
+    workspaces = workspaces.map(w => (w.id === ws.id ? { ...w, activeTileId: leaf.id } : w));
     updateTitle();
     persistLayout();
   }
 
+  function focusWorkspacePane(workspaceId, leafId) {
+    showError("");
+    if (toastState?.undo) dismissToast();
+    overview = false;
+    mitosisMap = false;
+    if (screen === "settings") screen = "app";
+    const ws = workspaces.find(w => w.id === workspaceId);
+    if (!ws) return;
+    const leaf = (leafId && findLeaf(ws.tree, leafId)) || listLeaves(ws.tree)[0];
+    if (!leaf) return;
+    workspaces = workspaces.map(w => (w.id === ws.id ? { ...w, activeTileId: leaf.id } : w));
+    activeWorkspaceId = ws.id;
+    if (zoomedTileId && !findLeaf(ws.tree, zoomedTileId)) zoomedTileId = "";
+    syncVisibleTabs();
+    persistLayout();
+    updateTitle();
+  }
+
+  function closeWorkspacePane(workspaceId, leafId) {
+    const res = closeWorkspaceLeaf(workspaces, activeWorkspaceId, workspaceId, leafId);
+    workspaces = res.workspaces;
+    activeWorkspaceId = res.activeWorkspaceId;
+    if (zoomedTileId && !findLeaf(currentTree(), zoomedTileId)) zoomedTileId = "";
+    if (res.closedTab) {
+      if (isFileTabId(res.closedTab)) {
+        openFiles = openFiles.filter(f => f.id !== res.closedTab);
+        try {
+          localStorage.setItem("orb.tab.openFiles", JSON.stringify(openFiles.map(({ dirty: _d, ...rest }) => rest)));
+        } catch {}
+      } else {
+        const c = getTab(res.closedTab);
+        if (c) closeTab(c, false);
+      }
+    }
+    syncVisibleTabs();
+    persistLayout();
+    updateTitle();
+  }
+
   function cycleTile(delta) {
-    const leaves = listLeaves(tileTree);
+    const ws = activeWorkspace();
+    if (!ws) return;
+    const leaves = listLeaves(ws.tree);
     if (leaves.length < 2) return;
-    const at = Math.max(0, leaves.findIndex(l => l.id === activeTileId));
+    const at = Math.max(0, leaves.findIndex(l => l.id === ws.activeTileId));
     const next = leaves[(at + delta + leaves.length) % leaves.length];
     if (next) {
       if (zoomedTileId) zoomedTileId = next.id;
@@ -480,23 +535,10 @@ function createOrbStore() {
     overview = false;
     mitosisMap = false;
     if (screen === "settings") screen = "app";
-    // If clicking a tab already shown in another tile (and no explicit tileId target), jump to that tile.
-    if (id && !tileId && !isLeaf(tileTree)) {
-      const existing = findLeafByTab(tileTree, id);
-      if (existing) {
-        activeTileId = existing.id;
-        if (zoomedTileId) zoomedTileId = existing.id;
-        shown = existing.tab;
-        syncVisibleTabs();
-        persistLayout();
-        updateTitle();
-        return;
-      }
-    }
-    const targetId = tileId && findLeaf(tileTree, tileId) ? tileId : activeTileId;
-    tileTree = setTileTab(tileTree, targetId, id || "");
-    activeTileId = targetId;
-    shown = id || "";
+    const res = focusWorkspaceTab(workspaces, activeWorkspaceId, id || "", tileId || "");
+    workspaces = res.workspaces;
+    activeWorkspaceId = res.activeWorkspaceId;
+    if (zoomedTileId && !findLeaf(currentTree(), zoomedTileId)) zoomedTileId = "";
     syncVisibleTabs();
     persistLayout();
     updateTitle();
@@ -519,66 +561,65 @@ function createOrbStore() {
   }
 
   function splitActiveTile(side = "right", targetTab = "", tileId = "") {
-    const fromId = tileId && findLeaf(tileTree, tileId) ? tileId : activeTileId;
     let pickTab = targetTab;
     if (!pickTab) {
-      const shownSet = new Set(visibleTabIds(tileTree));
+      const shownSet = new Set(visibleTabIds(currentTree()));
       pickTab = (state.tabs || []).find(t => !shownSet.has(t.id))?.id || "";
     }
-    const res = splitTileNode(tileTree, fromId, side, pickTab);
+    const res = splitWorkspace(workspaces, activeWorkspaceId, side, pickTab, tileId);
     if (!res.createdId) {
       showToast("maximum split tiles reached");
       return;
     }
-    tileTree = res.tree;
-    activeTileId = res.createdId;
+    workspaces = res.workspaces;
+    activeWorkspaceId = res.activeWorkspaceId;
     zoomedTileId = "";
-    shown = pickTab;
     overview = false;
+    mitosisMap = false;
     syncVisibleTabs();
     persistLayout();
     updateTitle();
   }
 
   function closeTileById(tileId = "") {
-    const targetId = tileId && findLeaf(tileTree, tileId) ? tileId : activeTileId;
-    const res = closeTileNode(tileTree, targetId);
-    tileTree = res.tree;
-    activeTileId = res.nextActiveId;
-    if (zoomedTileId === targetId || isLeaf(tileTree)) zoomedTileId = "";
-    shown = findLeaf(tileTree, activeTileId)?.tab || "";
-    syncVisibleTabs();
-    persistLayout();
-    updateTitle();
+    const ws = activeWorkspace();
+    if (!ws) return;
+    const targetId = tileId && findLeaf(ws.tree, tileId) ? tileId : ws.activeTileId;
+    closeWorkspacePane(ws.id, targetId);
   }
 
   function toggleSplit(targetId = "") {
-    if (!targetId && !isLeaf(tileTree)) {
-      closeTileById(activeTileId);
+    if (!targetId && isSplit()) {
+      closeTileById(currentActiveTileId());
       return;
     }
     splitActiveTile("right", targetId);
   }
 
   function setSplitRatioById(splitId, ratio) {
-    tileTree = setSplitRatioNode(tileTree, splitId, ratio);
+    const ws = activeWorkspace();
+    if (!ws) return;
+    workspaces = workspaces.map(w =>
+      w.id === ws.id ? { ...w, tree: setSplitRatioNode(w.tree, splitId, ratio) } : w,
+    );
     persistLayout();
   }
 
   function equalizeTiles() {
-    if (isLeaf(tileTree)) return;
-    tileTree = equalizeTree(tileTree);
+    const ws = activeWorkspace();
+    if (!ws || isLeaf(ws.tree)) return;
+    workspaces = workspaces.map(w => (w.id === ws.id ? { ...w, tree: equalizeTree(w.tree) } : w));
     persistLayout();
   }
 
   function toggleZoomTile(tileId = "") {
-    if (isLeaf(tileTree)) return;
-    const targetId = tileId || activeTileId;
+    if (!isSplit()) return;
+    const targetId = tileId || currentActiveTileId();
     zoomedTileId = zoomedTileId === targetId ? "" : targetId;
   }
 
   function dropTabOnTile(tabId, tileId, zone = "center") {
-    if (!tabId || !findLeaf(tileTree, tileId)) return;
+    if (!tabId || !findLeaf(currentTree(), tileId)) return;
     if (zone === "center") {
       focus(tabId, tileId);
       return;
@@ -665,30 +706,22 @@ function createOrbStore() {
     await ask("send", { tab: id, text: `/new ${text}` });
   }
 
-  function closeTab(c) {
+  function closeTab(c, updateWorkspaces = true) {
     if (!c) return;
     const list = state.tabs || [];
     const at = list.findIndex(x => x.id === c.id);
     const entry = (home.entries || []).find(e => e.tab === c.id);
     send({ do: "close", tab: c.id });
     state = { ...state, tabs: list.filter(x => x.id !== c.id) };
-    const shownElsewhere = new Set(visibleTabIds(tileTree));
-    shownElsewhere.delete(c.id);
-    const replacement =
-      [list[at + 1], list[at - 1], ...list].find(x => x && x.id !== c.id && !shownElsewhere.has(x.id))?.id || "";
-    for (const leaf of listLeaves(tileTree)) {
-      if (leaf.tab === c.id) {
-        if (!isLeaf(tileTree) && !replacement) {
-          const res = closeTileNode(tileTree, leaf.id);
-          tileTree = res.tree;
-          if (activeTileId === leaf.id) activeTileId = res.nextActiveId;
-        } else {
-          tileTree = setTileTab(tileTree, leaf.id, replacement);
-        }
+    if (updateWorkspaces) {
+      const prevIdx = workspaces.findIndex(w => findLeafByTab(w.tree, c.id));
+      workspaces = removeTabFromWorkspaces(workspaces, c.id);
+      if (activeWorkspaceId && !workspaces.some(w => w.id === activeWorkspaceId)) {
+        const fallback = workspaces[prevIdx] || workspaces[prevIdx - 1] || null;
+        activeWorkspaceId = fallback ? fallback.id : "";
       }
     }
-    if (zoomedTileId && !findLeaf(tileTree, zoomedTileId)) zoomedTileId = "";
-    shown = findLeaf(tileTree, activeTileId)?.tab || "";
+    if (zoomedTileId && !findLeaf(currentTree(), zoomedTileId)) zoomedTileId = "";
     syncVisibleTabs();
     persistLayout();
     updateTitle();
@@ -727,7 +760,7 @@ function createOrbStore() {
     } else {
       nextId = list[(at + by + list.length) % list.length];
     }
-    focus(nextId, activeTileId);
+    focus(nextId);
   }
 
   function getDraft(id) {
@@ -1010,7 +1043,8 @@ function createOrbStore() {
   }
 
   async function openTabMenu(c) {
-    const inSplit = !!findLeafByTab(tileTree, c.id) && !isLeaf(tileTree);
+    const tree = currentTree();
+    const inSplit = !!findLeafByTab(tree, c.id) && !isLeaf(tree);
     const what = await pick(named(c.title), [
       { label: "rename" },
       ...(c.remote ? [{ label: "open terminal" }] : []),
@@ -1024,7 +1058,7 @@ function createOrbStore() {
     if (what === "split right") splitActiveTile("right", c.id);
     if (what === "split down") splitActiveTile("bottom", c.id);
     if (what === "close tile") {
-      const leaf = findLeafByTab(tileTree, c.id);
+      const leaf = findLeafByTab(tree, c.id);
       if (leaf) closeTileById(leaf.id);
     }
     if (what === "close conversation") closeTab(c);
@@ -1435,15 +1469,27 @@ function createOrbStore() {
     get state() { return state; },
     get home() { return home; },
     get rowsByTab() { return rowsByTab; },
-    get tileTree() { return tileTree; },
-    get activeTileId() { return activeTileId; },
+    get workspaces() {
+      return workspaces.map(ws => ({
+        id: ws.id,
+        tree: ws.tree,
+        activeTileId: ws.activeTileId,
+        leaves: listLeaves(ws.tree),
+        isSplit: !isLeaf(ws.tree),
+      }));
+    },
+    get activeWorkspaceId() { return activeWorkspaceId; },
+    get tileTree() { return currentTree(); },
+    get activeTileId() { return currentActiveTileId(); },
     get zoomedTileId() { return zoomedTileId; },
     get isSplit() { return isSplit(); },
-    get visibleTabs() { return visibleTabIds(tileTree); },
-    get shown() { return shown; },
+    get visibleTabs() { return visibleTabIds(currentTree()); },
+    get shown() { return activeTabId(); },
     get splitTab() {
-      const leaves = listLeaves(tileTree);
-      return leaves.length > 1 ? (leaves.find(l => l.id !== activeTileId)?.tab || leaves[1]?.tab || "") : "";
+      const tree = currentTree();
+      const actId = currentActiveTileId();
+      const leaves = listLeaves(tree);
+      return leaves.length > 1 ? (leaves.find(l => l.id !== actId)?.tab || leaves[1]?.tab || "") : "";
     },
     get overview() { return overview; },
     get mitosisMap() { return mitosisMap; },
@@ -1504,6 +1550,8 @@ function createOrbStore() {
     activeTabId,
     focus,
     focusTile,
+    focusWorkspacePane,
+    closeWorkspacePane,
     cycleTile,
     toggleOverview,
     toggleMitosisMap,
@@ -1602,16 +1650,16 @@ function createOrbStore() {
       try {
         localStorage.setItem("orb.tab.openFiles", JSON.stringify(openFiles.map(({ dirty: _d, ...rest }) => rest)));
       } catch {}
-      const leaves = listLeaves(tileTree).filter(l => l.tab === id);
-      for (const l of leaves) {
-        if (listLeaves(tileTree).length > 1) {
-          closeTileById(l.id);
-        } else {
-          tileTree = setTileTab(tileTree, l.id, "");
-          shown = "";
-          persistLayout();
-        }
+      const prevIdx = workspaces.findIndex(w => findLeafByTab(w.tree, id));
+      workspaces = removeTabFromWorkspaces(workspaces, id);
+      if (activeWorkspaceId && !workspaces.some(w => w.id === activeWorkspaceId)) {
+        const fallback = workspaces[prevIdx] || workspaces[prevIdx - 1] || null;
+        activeWorkspaceId = fallback ? fallback.id : "";
       }
+      if (zoomedTileId && !findLeaf(currentTree(), zoomedTileId)) zoomedTileId = "";
+      syncVisibleTabs();
+      persistLayout();
+      updateTitle();
     },
     setFileDirty(id, dirty) {
       if (!openFiles.some(f => f.id === id && f.dirty === !!dirty)) {

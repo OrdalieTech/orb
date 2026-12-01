@@ -11,6 +11,276 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// topBar is the window's ONE single Arc-style Top Bar: ORB (Home), top-level workspace tabs
+// (single chips or unified grouped split pills), +, and on the right ONLY Overview Grid + Menu.
+func (a *app) topBar(c *ui.Context) {
+	tb := c.TitleBar()
+	pal := p(c)
+	left, right := float32(10), float32(margin)
+	if tb.Left > 0 {
+		left = tb.Left + 16
+	}
+	if tb.Right > 0 {
+		right = tb.Right + 12
+	}
+	bar := ui.Row(c.Key("window-topbar")).FillWidth().Height(max(tb.Height, 44)).Padding(0, right, 0, left).Gap(8).AlignItems(ui.Center).
+		BorderWidth(0, 0, 1, 0).BorderColor(pal.rule.Alpha(0.65)).Clip().DragWindow()
+	bar.Children(func() {
+		a.workspaceTabs(c)
+		if len(a.o.state.Tabs) > 0 {
+			a.overviewButton(c)
+		}
+		a.menuMark(c)
+	})
+}
+
+// workspaceTabs renders ORB + all top-level workspace tabs (single chips or Arc-style grouped
+// split pills) + the + launcher button.
+func (a *app) workspaceTabs(c *ui.Context) {
+	o, pal := a.o, p(c)
+	closeX := func(tip string) bool {
+		return press(ui.Row(c).Size(16, 16).Radius(soft).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "×").FontSize(13).TextColor(pal.meta)
+		}).Tooltip(tip))
+	}
+
+	paneLabel := func(t *tile, activePane, compact bool) (title, tip string, asking bool, unread int, dirty bool, drawPip func()) {
+		ink := pal.mute
+		if activePane {
+			ink = pal.fg
+		}
+		if t.shell {
+			title = ">_"
+			tip = "Terminal"
+			drawPip = func() {}
+			return
+		}
+		if t.tab == "" {
+			title = "new session"
+			tip = "New session"
+			drawPip = func() {
+				dot(c, pal.meta, 5, false, false)
+			}
+			return
+		}
+		if isClientTab(t.tab) {
+			var hue int
+			title, tip, hue, dirty = a.clientTabMeta(t.tab)
+			if isTermTab(t.tab) && compact {
+				title = ">_"
+			}
+			drawPip = func() {
+				if isFileTab(t.tab) {
+					if m, _, ok := parseFileTab(t.tab); ok && m == "mitosis" {
+						ui.Text(c, "◈").FontSize(11).TextColor(pal.meta)
+						return
+					}
+				}
+				where(c, hue, false, false, ink)
+			}
+			return
+		}
+		if tab := o.tab(t.tab); tab != nil {
+			title = cmp.Or(tab.Title, "new session")
+			tip = strings.Join(nonEmpty(tab.Title, strings.Join(nonEmpty(tab.Where, tidy(tab.CWD)), " · "), tab.Status), "\n")
+			asking = tab.Ask != nil
+			unread = tab.Unread
+			if tab.Asleep && !activePane {
+				ink = pal.meta
+			}
+			drawPip = func() {
+				where(c, o.hue(tab.Peer), tab.Busy || strings.TrimSpace(tab.Status) != "", tab.Ask != nil, ink)
+			}
+			return
+		}
+		title = "opening…"
+		tip = "Opening…"
+		drawPip = func() { dot(c, pal.meta, 5, true, false) }
+		return
+	}
+
+	ui.Row(c.Key("ws-strip")).Gap(4).Grow(1).Basis(0).MinWidth(0).Clip().AlignItems(ui.Center).Children(func() {
+		// ORB (Home)
+		orbBtn := ui.Row(c.Key("orb")).Height(28).Padding(0, 7).Radius(6).Shrink(0).AlignItems(ui.Center)
+		if a.home {
+			orbBtn.Background(pal.recessed)
+		} else {
+			hover(orbBtn, pal.hover)
+		}
+		orbBtn.Children(func() {
+			stretch(c, "ORB", 15, map[bool]ui.Color{true: pal.fg, false: pal.meta}[a.home], 1)
+		}).Tooltip("Home  " + keys("N"))
+		if press(orbBtn) {
+			a.show("")
+		}
+
+		// Top-level workspace tabs
+		for i, ws := range a.workspaces {
+			wsIdx := i
+			panes := ws.root.tiles(nil)
+			wsActive := !a.home && a.activeWS == wsIdx
+
+			if len(panes) <= 1 {
+				pane := panes[0]
+				title, tip, asking, unread, dirty, drawPip := paneLabel(pane, wsActive, false)
+				e := ui.Row(c.Key(ws.id)).Height(28).Padding(0, 6, 0, 9).Gap(6).Radius(6).Shrink(1).MinWidth(0).AlignItems(ui.Center)
+				hovered := e.Hovered()
+				if wsActive {
+					e.Background(pal.recessed)
+				} else {
+					hover(e, pal.hover)
+				}
+				e.Children(func() {
+					ink := pal.mute
+					if wsActive {
+						ink = pal.fg
+					}
+					drawPip()
+					if !a.renameField(c, pane.tab) {
+						w := 400
+						if wsActive || unread > 0 {
+							w = strong
+						}
+						ui.Text(c, title).MaxWidth(160).Shrink(1).MinWidth(32).FontSize(small).FontWeight(w).TextColor(ink).SingleLine()
+					}
+					if dirty {
+						ui.Text(c, "•").FontSize(small).FontWeight(strong).TextColor(rupture)
+					}
+					switch {
+					case asking:
+						ui.Text(c, "asks").FontSize(11).TextColor(rupture)
+					case unread > 0 && !wsActive:
+						ui.Text(c, "("+map[bool]string{true: "99+", false: strconv.Itoa(unread)}[unread > 99]+")").TextColor(pal.meta).FontSize(labelSize + 1).FontWeight(strong)
+					}
+					if wsActive || hovered {
+						if closeX("Close  " + keys("W")) {
+							a.closeWorkspacePane(wsIdx, pane)
+						}
+					} else {
+						ui.Box(c).Size(16, 16)
+					}
+				}).Tooltip(tip)
+				a.carry(e, carried{tab: pane.tab, ws: wsIdx + 1})
+				if over, ok := ui.DragOver[carried](e); ok && over.ws > 0 && over.ws-1 != wsIdx {
+					after := over.ws-1 < wsIdx
+					e.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+						lx := r.X
+						if after {
+							lx = r.X + r.W - 2
+						}
+						pt.Fill(ui.Rect{X: lx, Y: r.Y + 4, W: 2, H: r.H - 8}, pal.fg, 1)
+					})
+				}
+				if v, ok := ui.Drop[carried](e); ok && v.ws > 0 && v.ws-1 != wsIdx {
+					a.reorderWorkspace(v.ws-1, wsIdx)
+				}
+				e.ContextMenu(func(m *ui.Menu) {
+					if t := o.tab(pane.tab); t != nil && m.Item("Rename…").Chosen() {
+						a.renameTab(*t)
+					}
+					if pane.tab != "" && m.Item("Split into current tab").Chosen() {
+						a.place(a.active, "right", pane.tab, false)
+					}
+					if wsIdx > 0 && m.Item("Move left").Chosen() {
+						a.reorderWorkspace(wsIdx, wsIdx-1)
+					}
+					if wsIdx+1 < len(a.workspaces) && m.Item("Move right").Chosen() {
+						a.reorderWorkspace(wsIdx, wsIdx+1)
+					}
+					if m.Item("Close").Shortcut(cmd, ui.KeyW).Chosen() {
+						a.closeWorkspacePane(wsIdx, pane)
+					}
+				})
+				if press(e) {
+					if sp := clickSplit(e); sp != "" && pane.tab != "" {
+						a.place(a.active, sp, pane.tab, false)
+					} else {
+						a.selectWorkspace(wsIdx, true)
+					}
+				}
+				if e.DoubleClicked() {
+					if t := o.tab(pane.tab); t != nil {
+						a.renameTab(*t)
+					}
+				}
+				continue
+			}
+
+			// Multi-pane split workspace: ONE unified Arc-style grouped pill with 1px vertical hairlines.
+			pill := ui.Row(c.Key(ws.id)).Height(28).Radius(7).Shrink(1).MinWidth(0).AlignItems(ui.Center).Clip()
+			if wsActive {
+				pill.Background(pal.raised).Border(1, pal.fg.Alpha(0.35))
+			} else {
+				pill.Background(pal.recessed).Border(1, pal.rule)
+			}
+			pill.Children(func() {
+				for pi, pane := range panes {
+					if pi > 0 {
+						ui.Box(c).Width(1).Height(16).Background(pal.rule)
+					}
+					panePtr := pane
+					paneFocused := wsActive && a.active == panePtr
+					title, tip, asking, _, dirty, drawPip := paneLabel(panePtr, paneFocused, true)
+					sub := ui.Row(c.Key(fmt.Sprintf("%s-%d", ws.id, pi))).Height(26).Padding(0, 5, 0, 7).Gap(5).Shrink(1).MinWidth(0).AlignItems(ui.Center)
+					subHovered := sub.Hovered()
+					if !paneFocused {
+						hover(sub, pal.hover)
+					}
+					sub.Children(func() {
+						ink := pal.mute
+						if paneFocused {
+							ink = pal.fg
+						}
+						drawPip()
+						w := 400
+						if paneFocused {
+							w = strong
+						}
+						ui.Text(c, title).MaxWidth(110).Shrink(1).MinWidth(24).FontSize(small).FontWeight(w).TextColor(ink).SingleLine()
+						if dirty {
+							ui.Text(c, "•").FontSize(small).FontWeight(strong).TextColor(rupture)
+						}
+						if asking {
+							ui.Text(c, "asks").FontSize(11).TextColor(rupture)
+						}
+						if paneFocused || subHovered {
+							if closeX("Close pane  " + keys("W")) {
+								a.closeWorkspacePane(wsIdx, panePtr)
+							}
+						}
+					}).Tooltip(tip)
+					if press(sub) {
+						a.selectWorkspace(wsIdx, true)
+						a.activate(panePtr)
+					}
+				}
+			})
+			a.carry(pill, carried{ws: wsIdx + 1})
+			if over, ok := ui.DragOver[carried](pill); ok && over.ws > 0 && over.ws-1 != wsIdx {
+				after := over.ws-1 < wsIdx
+				pill.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+					lx := r.X
+					if after {
+						lx = r.X + r.W - 2
+					}
+					pt.Fill(ui.Rect{X: lx, Y: r.Y + 4, W: 2, H: r.H - 8}, pal.fg, 1)
+				})
+			}
+			if v, ok := ui.Drop[carried](pill); ok && v.ws > 0 && v.ws-1 != wsIdx {
+				a.reorderWorkspace(v.ws-1, wsIdx)
+			}
+		}
+
+		// + opens ⌘T Launcher
+		plus := ui.Row(c.Key("+")).Size(28, 28).Radius(6).Justify(ui.Center).AlignItems(ui.Center).Shrink(0).Children(func() {
+			ui.Text(c, "+").FontSize(18).TextColor(pal.mute)
+		}).Tooltip("New tab  " + keys("T"))
+		if press(hover(plus, pal.hover)) {
+			a.openLauncher()
+		}
+	})
+}
+
 // tabChips are a tile's tabs, at the left of its bar: the conversations open in it, as a
 // browser's. Each says what it does (asks, unread, working, opening); a click shows it, a double
 // click renames it, × closes it (its Orb runs on), a drag takes it to another tile or a side.

@@ -17,7 +17,7 @@
 
   let rows = $derived(orb.rowsByTab[tab.id] || []);
   let statusWord = $derived(tab.ask ? "asks" : tab.busy ? busyActivity(tab, rows) : word(tab));
-  let stripLoc = $derived([tab.remote && tab.where, tab.cwd && tidy(tab.cwd)].filter(Boolean).join(" · "));
+  let contextPct = $derived(tab.context > 0 ? Math.round(tab.context * 100) : 0);
   let tightWin = $derived(tightestWindow(tab.usage));
   let visibleSlots = $derived((tab.slots || []).filter(s => hasVisibleText(s.lines)));
   let isFocusedPane = $derived(orb.isSplit && orb.activeTileId === tileId);
@@ -80,25 +80,19 @@
   <div class="strip-dock">
     <div class="strip" class:busy={tab.busy} oncontextmenu={openTileMenu}>
       <span class="strip-where" title={tidy(tab.cwd || tab.where)}>
-        {#if orb.isSplit}
-          <i class="led" class:asks={!!tab.ask} style="--hue: var(--hue{orb.getMachine(tab.peer)?.hue || 0})"></i>
-          <b class="strip-title">{tab.title || "new session"}</b>
-          {#if tab.busy && !tab.ask}
-            <span class="sig-loader" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
-          {/if}
-        {:else if tab.busy && !tab.ask}
+        {#if tab.busy && !tab.ask}
           <span class="sig-loader" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
         {:else if tab.ask}
           <i class="led asks" style="--hue: var(--hue{orb.getMachine(tab.peer)?.hue || 0})"></i>
         {/if}
-        {#if stripLoc}
-          <span class="strip-loc">{stripLoc}</span>
-        {/if}
         {#if statusWord}
-          {#if stripLoc}<span class="strip-sep" aria-hidden="true">·</span>{/if}
           <span class="strip-status" class:live={tab.busy} class:asks={!!tab.ask}>{statusWord}</span>
         {/if}
       </span>
+
+      {#if contextPct > 0}
+        <span class="strip-ctx" class:alarm={tab.context > 0.8} title="Context window used">{contextPct}%</span>
+      {/if}
 
       {#if tightWin}
         <button
@@ -108,13 +102,8 @@
           onclick={showPlan}
           title="Activity limit · click for all windows"
         >
-          <span class="jp">活動限界</span>
           <span>{usageLabel(tab.usage)}</span>
         </button>
-      {/if}
-
-      {#if tab.cost > 0}
-        <span class="strip-cost">${tab.cost.toFixed(2)}</span>
       {/if}
 
       {#if tab.remote}
@@ -126,40 +115,6 @@
           title="Remote terminal (Ctrl/Alt+J)"
         >&gt;_</button>
       {/if}
-
-      <div class="strip-tile-tools">
-        <button
-          type="button"
-          class="strip-tile-btn"
-          onclick={() => orb.splitActiveTile("right", "", tileId)}
-          title="Split right (⌘/Alt+D)"
-          aria-label="Split right"
-        ><span class="ico-split-h"><i></i><i></i></span></button>
-        <button
-          type="button"
-          class="strip-tile-btn"
-          onclick={() => orb.splitActiveTile("bottom", "", tileId)}
-          title="Split down (⌘/Alt+Shift+D)"
-          aria-label="Split down"
-        ><span class="ico-split-v"><i></i><i></i></span></button>
-        {#if orb.isSplit}
-          <button
-            type="button"
-            class="strip-tile-btn"
-            class:on={isZoomed}
-            onclick={() => orb.toggleZoomTile(tileId)}
-            title={isZoomed ? "Restore split (⌘⇧↩)" : "Zoom tile (⌘⇧↩)"}
-            aria-label={isZoomed ? "Restore split" : "Zoom tile"}
-          >{isZoomed ? "⊟" : "⊞"}</button>
-          <button
-            type="button"
-            class="strip-close"
-            onclick={() => orb.closeTile(tileId)}
-            title="Close tile (Alt+Shift+W)"
-            aria-label="Close tile"
-          >×</button>
-        {/if}
-      </div>
     </div>
 
     {#if tab.acting && !dismissedActing}
@@ -272,15 +227,6 @@
     white-space: nowrap;
     text-overflow: ellipsis;
   }
-  .strip-loc {
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .strip-sep {
-    flex-shrink: 0;
-    color: var(--meta);
-    opacity: 0.65;
-  }
   .strip-status {
     min-width: 0;
     overflow: hidden;
@@ -297,19 +243,20 @@
     color: var(--rupture);
     font-weight: 700;
   }
-  .strip-title {
-    font-size: 12px;
-    color: var(--fg);
-    font-weight: 700;
-    max-width: 200px;
-    overflow: hidden;
-    text-overflow: ellipsis;
+  .strip-ctx {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--meta);
     flex-shrink: 0;
+  }
+  .strip-ctx.alarm {
+    color: var(--rupture);
+    font-weight: 600;
   }
   .strip-pill {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 4px;
     padding: 2px 6px;
     border: 0;
     border-radius: var(--radius-sm);
@@ -321,19 +268,8 @@
     flex-shrink: 0;
     transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
   }
-  .strip-pill .jp {
-    font-size: 10px;
-    letter-spacing: 0.04em;
-    color: var(--meta);
-  }
   .strip-pill.alarm {
     color: var(--rupture);
-  }
-  .strip-cost {
-    font-size: 11.5px;
-    font-weight: 500;
-    color: var(--meta);
-    flex-shrink: 0;
   }
   .strip-term {
     padding: 2px 6px;
@@ -351,73 +287,11 @@
     color: var(--fg);
     background: var(--recessed);
   }
-  .strip-close {
-    padding: 0 5px;
-    border: 0;
-    background: none;
-    color: var(--meta);
-    font-size: 14px;
-    cursor: pointer;
-    transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
-  }
   @media (hover: hover) {
     .strip-pill:hover, .strip-term:hover:not(.on) {
       background: var(--hover);
       color: var(--fg);
     }
-    .strip-pill:hover .jp { color: var(--fg); }
-    .strip-close:hover { background: var(--hover); color: var(--fg); }
-  }
-  .strip-tile-tools {
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
-    flex-shrink: 0;
-    opacity: 0.45;
-    transition: opacity var(--t-fast) var(--ease);
-  }
-  .strip:hover .strip-tile-tools,
-  .chat-pane.split-focus .strip-tile-tools {
-    opacity: 1;
-  }
-  .strip-tile-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 22px;
-    height: 20px;
-    padding: 0;
-    border: 0;
-    border-radius: var(--radius-sm);
-    background: none;
-    color: var(--meta);
-    font-size: 12px;
-    cursor: pointer;
-    transition: color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
-  }
-  .strip-tile-btn:hover,
-  .strip-tile-btn.on {
-    color: var(--fg);
-    background: var(--hover);
-  }
-  .ico-split-h {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 1.5px;
-    width: 11px;
-    height: 9px;
-  }
-  .ico-split-v {
-    display: grid;
-    grid-template-rows: 1fr 1fr;
-    gap: 1.5px;
-    width: 11px;
-    height: 9px;
-  }
-  .ico-split-h i,
-  .ico-split-v i {
-    border: 1px solid currentColor;
-    border-radius: 1px;
   }
   .acting {
     pointer-events: auto;
@@ -498,10 +372,5 @@
     -webkit-line-clamp: 3;
     -webkit-box-orient: vertical;
     overflow: hidden;
-  }
-  @media (max-width: 600px) {
-    .strip-pill .jp,
-    .strip.busy .strip-loc,
-    .strip.busy .strip-sep { display: none; }
   }
 </style>

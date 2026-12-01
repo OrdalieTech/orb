@@ -67,30 +67,34 @@ type app struct {
 	typed        string                         // printable text typed while unfocused, forwarded into the active prompt box
 	picker       *picker
 	rename       *renaming
-	root         *tile     // the window's tiles
-	active       *tile     // the tile the keys act on; a.tab is its conversation
-	building     *tile     // the tile being built
-	corner       bool      // it reaches the window's top right, where the window's controls are
-	left         bool      // or its top left, where the traffic lights are
-	narrow       bool      // it is too narrow for its bar's details
-	tight        bool      // and for its gauges: a column among four or five
-	barHover     bool      // the pointer is on its bar, which shows its controls
-	tools        bool      // they are drawn: left of its readings, which then stay put
-	dragging     bool      // something is dragged: the tiles show where it would drop
-	dragNow      bool      // a source said so in this frame
-	linger       int       // frames the tiles keep taking a drop after the drag, which arrives after release
-	morph        time.Time // until when the tiles glide to new places
-	zoomed       *tile     // the tile shown alone, nil for the layout
-	savedTiles   []byte    // the layout as last saved
-	model        string    // the conversation whose model sheet shows, next for a machine's default
-	defaultOf    string    // that machine
-	fresh        *Tab      // what a new conversation starts on: this computer's models and default, nil until read
-	reading      bool      // fresh is being read
-	viewing      [2]string // an image shown whole: its reference and conversation
-	viewRefs     []string  // all image references in the conversation for gallery navigation
-	viewIndex    int       // current index in viewRefs
-	notice       string    // one line that fades: copied, or why something failed
-	undo         func()    // what takes back what it says, while it shows
+	root         *tile        // the active workspace's tile tree (or Home leaf when a.home)
+	active       *tile        // the tile the keys act on; a.tab is its conversation
+	workspaces   []*workspace // Arc-style top-level tabs, each owning its own split tree
+	activeWS     int          // index into workspaces
+	home         bool         // true when showing Home (ORB) instead of a workspace
+	wsSeq        int          // monotonic id generator for workspaces
+	building     *tile        // the tile being built
+	corner       bool         // it reaches the window's top right, where the window's controls are
+	left         bool         // or its top left, where the traffic lights are
+	narrow       bool         // it is too narrow for its bar's details
+	tight        bool         // and for its gauges: a column among four or five
+	barHover     bool         // the pointer is on its bar, which shows its controls
+	tools        bool         // they are drawn: left of its readings, which then stay put
+	dragging     bool         // something is dragged: the tiles show where it would drop
+	dragNow      bool         // a source said so in this frame
+	linger       int          // frames the tiles keep taking a drop after the drag, which arrives after release
+	morph        time.Time    // until when the tiles glide to new places
+	zoomed       *tile        // the tile shown alone, nil for the layout
+	savedTiles   []byte       // the layout as last saved
+	model        string       // the conversation whose model sheet shows, next for a machine's default
+	defaultOf    string       // that machine
+	fresh        *Tab         // what a new conversation starts on: this computer's models and default, nil until read
+	reading      bool         // fresh is being read
+	viewing      [2]string    // an image shown whole: its reference and conversation
+	viewRefs     []string     // all image references in the conversation for gallery navigation
+	viewIndex    int          // current index in viewRefs
+	notice       string       // one line that fades: copied, or why something failed
+	undo         func()       // what takes back what it says, while it shows
 	lists        map[string]*ui.ListState
 	shells       map[string]*shell // each conversation's terminal, while it lives
 	answer       map[string]string // the free answer typed to an interrupt
@@ -261,7 +265,7 @@ func (a *app) makeDefault(peer, model, level string) {
 }
 
 // show shows a conversation by its tab id, Home for "", closing any screen above them: in the
-// tile that has it as a tab, else as a new tab of the focused tile.
+// workspace that has it, else as a new top-level workspace tab.
 func (a *app) show(tab string) {
 	a.showTab(tab, true)
 }
@@ -270,23 +274,28 @@ func (a *app) showTab(tab string, focusPrompt bool) {
 	a.overview = false
 	a.stack, a.fresh = nil, nil
 	a.listing = time.Now().Add(5 * time.Second)
-	if focusPrompt {
-		a.focus++ // its prompt box takes the keys, and with them its tile
-	}
-	for _, x := range a.root.tiles(nil) {
-		if tab != "" && !x.shell && slices.Contains(x.tabs, tab) {
-			x.tab = tab
-			a.activate(x)
-			return
-		}
-	}
-	x := a.tabsTile()
 	if tab == "" {
-		x.tab = ""
-	} else {
-		a.own(x, tab)
+		a.showHome(focusPrompt)
+		return
 	}
-	a.activate(x)
+	if i, t := a.workspaceOf(tab); i >= 0 {
+		a.selectWorkspace(i, focusPrompt)
+		a.activate(t)
+		return
+	}
+	a.syncWorkspace()
+	leaf := &tile{tab: tab, tabs: []string{tab}}
+	ws := a.newWorkspace(leaf)
+	a.workspaces = append(a.workspaces, ws)
+	a.home = false
+	a.activeWS = len(a.workspaces) - 1
+	a.root = ws.root
+	a.active = ws.active
+	a.tab = a.active.tab
+	a.zoomed = nil
+	if focusPrompt {
+		a.focus++
+	}
 }
 
 // say shows a line for a moment.
@@ -417,11 +426,14 @@ func (a *app) view(c *ui.Context) {
 				a.overviewScreen(c)
 				return
 			}
+			a.topBar(c)
 			top := a.onScreen()
 			if top != a.zoomed {
 				a.zoomed = nil
 			}
-			a.layout(c, top, true, true)
+			ui.Column(c).Grow(1).Basis(0).FillWidth().Children(func() {
+				a.layout(c, top, true, true)
+			})
 			a.building = nil
 			a.saveTiles()
 		})
@@ -461,16 +473,42 @@ func (a *app) titleBar(c *ui.Context, body func()) {
 	a.tileMenu(bar)
 }
 
-// close stops following a conversation, its Orb running on: its tab goes, its neighbour shows in
-// its place, Home after the last; its terminal closes.
+// close stops following a conversation or client tab: its pane un-splits cleanly (or its
+// workspace closes if it was the last pane); its terminal closes.
 func (a *app) close(id string) {
-	if isClientTab(id) {
-		for _, t := range a.root.tiles(nil) {
-			if !t.shell {
-				a.drop(t, id)
+	removeAll := func() {
+		// Remove from non-active workspaces first.
+		for i := len(a.workspaces) - 1; i >= 0; i-- {
+			if !a.home && i == a.activeWS {
+				continue
+			}
+			ws := a.workspaces[i]
+			for _, t := range ws.root.tiles(nil) {
+				if t.tab == id {
+					a.removeFromWorkspace(i, t)
+					if i >= len(a.workspaces) || a.workspaces[i] != ws {
+						break
+					}
+				}
 			}
 		}
-		a.activate(a.active)
+		// Remove from active workspace / root.
+		if a.root != nil {
+			for _, t := range a.root.tiles(nil) {
+				if t.tab == id {
+					a.unsplit(t)
+					if a.root == nil {
+						break
+					}
+				}
+			}
+		}
+		if a.active != nil {
+			a.tab = a.active.tab
+		}
+	}
+	if isClientTab(id) {
+		removeAll()
 		a.forget(id)
 		return
 	}
@@ -479,22 +517,19 @@ func (a *app) close(id string) {
 	}
 	a.gone[id] = true
 	// A closed conversation can come back for a moment: its thread reopens where New session would show.
-	for _, e := range a.o.home.Entries {
-		if e.Tab == id {
-			a.closed = append(a.closed[max(0, len(a.closed)-19):], e.Key)
-			a.offer("closed “"+cmp.Or(e.Title, "new session")+"”", func() { a.newSession(); a.open(e.Key) })
+	if a.o != nil {
+		for _, e := range a.o.home.Entries {
+			if e.Tab == id {
+				a.closed = append(a.closed[max(0, len(a.closed)-19):], e.Key)
+				a.offer("closed “"+cmp.Or(e.Title, "new session")+"”", func() { a.newSession(); a.open(e.Key) })
+			}
 		}
 	}
-	for _, t := range a.root.tiles(nil) {
-		if t.shell && t.tab == id {
-			a.unsplit(t)
-		} else if !t.shell {
-			a.drop(t, id)
-		}
-	}
-	a.activate(a.active)
+	removeAll()
 	a.forget(id)
-	a.o.send("close", "tab", id)
+	if a.o != nil {
+		a.o.send("close", "tab", id)
+	}
 }
 
 // forget drops what the app keeps for conversation id, its terminal included.
@@ -509,9 +544,11 @@ func (a *app) forget(id string) {
 		delete(a.files, id)
 	}
 	delete(a.terms, id)
-	if t := a.o.tab(id); t != nil && t.Ask != nil {
-		delete(a.asked, t.Ask.ID)
-		delete(a.answer, t.Ask.ID)
+	if a.o != nil {
+		if t := a.o.tab(id); t != nil && t.Ask != nil {
+			delete(a.asked, t.Ask.ID)
+			delete(a.answer, t.Ask.ID)
+		}
 	}
 	delete(a.shells, id)
 	delete(a.drafts, id)
@@ -680,14 +717,19 @@ func (a *app) chooseModel(t *Tab, keyed bool) {
 	a.readDefault(t.Peer, nil)
 }
 
-// closeTab closes a screen, else the tab shown (its Orb runs on), else the tile it leaves empty.
+// closeTab closes a screen, else ONLY the active pane (un-splitting cleanly; closing the last
+// pane closes the workspace).
 func (a *app) closeTab() {
 	switch x := a.active; {
 	case len(a.stack) > 0:
 		a.back()
-	case x.tab != "" && !x.shell:
+	case x == nil:
+		return
+	case x.shell:
+		a.unsplit(x)
+	case x.tab != "":
 		a.close(x.tab)
-	case !a.root.leaf() || x.shell:
+	case !a.root.leaf() || (!a.home && a.activeWS >= 0 && a.activeWS < len(a.workspaces)):
 		a.unsplit(x)
 	}
 }
@@ -826,11 +868,10 @@ func (a *app) shortcuts(c *ui.Context) {
 }
 
 func (a *app) showTabIndex(i int) {
-	x := a.tabsTile()
-	if i == 8 && len(x.tabs) > 0 {
-		a.show(x.tabs[len(x.tabs)-1])
-	} else if i >= 0 && i < len(x.tabs) {
-		a.show(x.tabs[i])
+	if i == 8 && len(a.workspaces) > 0 {
+		a.selectWorkspace(len(a.workspaces)-1, true)
+	} else if i >= 0 && i < len(a.workspaces) {
+		a.selectWorkspace(i, true)
 	}
 }
 
@@ -905,17 +946,21 @@ func (a *app) zoomBy(step int) {
 	a.scale = steps[min(max(at+step, 0), len(steps)-1)]
 }
 
-// move shows the focused tile's next tab, or the previous one (⇧⌘] ⇧⌘[).
+// move switches to the next or previous top-level workspace tab (⇧⌘] ⇧⌘[ / Shift+Arrows).
 func (a *app) move(by int) {
-	tabs := a.tabsTile().tabs
-	if len(tabs) == 0 {
+	if len(a.workspaces) == 0 {
 		return
 	}
-	at := slices.Index(tabs, a.tab)
-	if at < 0 && by < 0 {
-		at = 0 // from Home, back to the last
+	if a.home {
+		if by < 0 {
+			a.selectWorkspace(len(a.workspaces)-1, false)
+		} else {
+			a.selectWorkspace(0, false)
+		}
+		return
 	}
-	a.showTab(tabs[(at+by+len(tabs))%len(tabs)], false)
+	next := (a.activeWS + by + len(a.workspaces)) % len(a.workspaces)
+	a.selectWorkspace(next, false)
 }
 
 // keys names a shortcut as the platform writes it.

@@ -3,11 +3,9 @@
   import { parseFileTabId } from "../lib/tiles.js";
   import { tidy } from "../lib/utils.js";
 
-  let { fileId, tileId = "" } = $props();
+  let { fileId } = $props();
 
   let parsed = $derived(parseFileTabId(fileId));
-  let isShared = $derived(parsed?.machine === "mitosis");
-  let machineObj = $derived(isShared ? null : orb.getMachine(parsed?.machine || ""));
   let isMarkdown = $derived(
     /\.(md|markdown|mdx)$/i.test(parsed?.name || "") || mime === "text/markdown",
   );
@@ -170,24 +168,26 @@
 <section class="file-pane" onkeydown={onKeydown}>
   <header class="file-head">
     <div class="file-head-left">
-      {#if isShared}
-        <span class="shared-badge">mitosis</span>
-      {:else}
-        <i class="led" style="--hue: var(--hue{machineObj?.hue || 0})"></i>
-      {/if}
-      <strong class="file-name">{parsed?.name || "file"}</strong>
+      <span class="file-path">{tidy(parsed?.path || parsed?.name || "file")}</span>
       {#if dirty}
-        <span class="dirty-dot" title="Unsaved changes"></span>
+        <span class="dirty-dot" title="Unsaved changes">•</span>
       {/if}
-      <span class="file-path">{tidy(parsed?.path || "")}</span>
     </div>
 
     <div class="file-head-actions">
+      {#if dirty && !binary}
+        <button type="button" class="btn-save" disabled={saving} onclick={() => saveFile(false)}>
+          {saving ? "Saving…" : "Save ⌘S"}
+        </button>
+      {/if}
       {#if isMarkdown && !binary}
-        <div class="seg">
-          <button type="button" class:on={mdMode === "preview"} onclick={() => (mdMode = "preview")}>Preview</button>
-          <button type="button" class:on={mdMode === "edit"} onclick={() => (mdMode = "edit")}>Edit</button>
-        </div>
+        <button
+          type="button"
+          class="btn-subtle"
+          onclick={() => (mdMode = mdMode === "preview" ? "edit" : "preview")}
+        >
+          {mdMode === "preview" ? "Edit" : "Preview"}
+        </button>
       {/if}
       {#if isImage}
         <div class="seg">
@@ -195,17 +195,6 @@
           <button type="button" onclick={() => (imgZoom = 1)}>{Math.round(imgZoom * 100)}%</button>
           <button type="button" onclick={() => (imgZoom = Math.min(4, +(imgZoom + 0.25).toFixed(2)))}>+</button>
         </div>
-      {/if}
-      {#if dirty && !binary}
-        <button type="button" class="btn-save" disabled={saving} onclick={() => saveFile(false)}>
-          {saving ? "Saving…" : "Save ⌘S"}
-        </button>
-      {/if}
-      <button type="button" class="btn-subtle" onclick={() => parsed && loadFile(parsed.machine, parsed.path)} title="Reload">
-        Reload
-      </button>
-      {#if orb.isSplit && tileId}
-        <button type="button" class="btn-subtle" onclick={() => orb.closeTile(tileId)} title="Close split pane">×</button>
       {/if}
     </div>
   </header>
@@ -288,7 +277,8 @@
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-    padding: 8px 14px;
+    height: 32px;
+    padding: 0 14px;
     border-bottom: 1px solid var(--hair);
     background: var(--well);
     flex-shrink: 0;
@@ -296,45 +286,19 @@
   .file-head-left {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
     min-width: 0;
   }
-  .led {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--hue, var(--accent));
-    flex-shrink: 0;
-  }
-  .shared-badge {
-    font-family: var(--mono);
-    font-size: 9px;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    padding: 1px 6px;
-    border-radius: 999px;
-    border: 1px solid var(--line);
-    color: var(--accent);
-    background: var(--bg);
-    flex-shrink: 0;
-  }
-  .file-name {
-    font-family: var(--mono);
-    font-size: 12px;
-    font-weight: 600;
-    white-space: nowrap;
-  }
   .dirty-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--accent);
+    color: var(--accent);
+    font-size: 13px;
+    line-height: 1;
     flex-shrink: 0;
   }
   .file-path {
     font-family: var(--mono);
-    font-size: 11px;
-    color: var(--ink3);
+    font-size: 11.5px;
+    color: var(--ink2);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -360,15 +324,11 @@
     border: 0;
     cursor: pointer;
   }
-  .seg button.on {
-    background: var(--ink);
-    color: var(--bg);
-  }
   .btn-subtle,
   .btn-save {
     font-family: var(--mono);
     font-size: 10px;
-    padding: 4px 8px;
+    padding: 3px 8px;
     border-radius: 4px;
     border: 1px solid var(--line);
     background: var(--bg);

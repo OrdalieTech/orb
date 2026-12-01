@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -38,13 +39,140 @@ type tile struct {
 	since   time.Time // since when
 }
 
+// workspace is a top-level tab in the window's single Top Bar. A normal unsplit tab is a
+// workspace whose root is a single leaf; splitting a tab splits ONLY that workspace's root.
+type workspace struct {
+	id     string
+	root   *tile
+	active *tile
+}
+
 // match is a tile's identity across layouts: a tile moving between splits glides from where it was.
 type match struct{ t *tile }
 
-// carried is what a drag carries: an open conversation, a thread to open, or a tile to move.
+// carried is what a drag carries: an open conversation, a thread to open, a tile to move, or a workspace tab.
 type carried struct {
 	tab, key string
 	tile     *tile
+	ws       int // 1-based workspace index when dragging a top-level workspace tab
+}
+
+func (a *app) newWorkspace(root *tile) *workspace {
+	a.wsSeq++
+	act := root
+	if act != nil && !act.leaf() {
+		act = act.tiles(nil)[0]
+	}
+	return &workspace{
+		id:     "ws-" + strconv.Itoa(a.wsSeq),
+		root:   root,
+		active: act,
+	}
+}
+
+// syncWorkspace keeps the active workspace's root and active tile in sync with a.root / a.active.
+func (a *app) syncWorkspace() {
+	if !a.home && a.activeWS >= 0 && a.activeWS < len(a.workspaces) {
+		ws := a.workspaces[a.activeWS]
+		ws.root = a.root
+		ws.active = a.active
+	}
+}
+
+// selectWorkspace switches the window to workspace i, preserving the previous workspace's split tree.
+func (a *app) selectWorkspace(i int, focusPrompt bool) {
+	if i < 0 || i >= len(a.workspaces) {
+		return
+	}
+	a.syncWorkspace()
+	a.home = false
+	a.activeWS = i
+	ws := a.workspaces[i]
+	a.root = ws.root
+	if ws.active == nil || !a.contains(ws.active) {
+		ws.active = a.root.tiles(nil)[0]
+	}
+	a.active = ws.active
+	a.tab = a.active.tab
+	a.zoomed = nil
+	a.overview = false
+	a.stack, a.fresh = nil, nil
+	if focusPrompt {
+		a.focus++
+	}
+}
+
+// showHome switches the window to Home (ORB), preserving all workspaces' split trees.
+func (a *app) showHome(focusPrompt bool) {
+	a.syncWorkspace()
+	a.home = true
+	a.root = &tile{}
+	a.active = a.root
+	a.tab = ""
+	a.zoomed = nil
+	a.overview = false
+	a.stack, a.fresh = nil, nil
+	if focusPrompt {
+		a.focus++
+	}
+}
+
+// workspaceOf finds the workspace index and leaf tile showing tab (non-shell), or (-1, nil).
+func (a *app) workspaceOf(tab string) (int, *tile) {
+	if tab == "" {
+		return -1, nil
+	}
+	for i, ws := range a.workspaces {
+		for _, t := range ws.root.tiles(nil) {
+			if !t.shell && t.tab == tab {
+				return i, t
+			}
+		}
+	}
+	return -1, nil
+}
+
+// reorderWorkspace moves workspace from index `from` to index `to`, keeping activeWS aligned.
+func (a *app) reorderWorkspace(from, to int) {
+	if from < 0 || from >= len(a.workspaces) || to < 0 || to >= len(a.workspaces) || from == to {
+		return
+	}
+	var activePtr *workspace
+	if !a.home && a.activeWS >= 0 && a.activeWS < len(a.workspaces) {
+		activePtr = a.workspaces[a.activeWS]
+	}
+	ws := a.workspaces[from]
+	a.workspaces = slices.Delete(a.workspaces, from, from+1)
+	if to > len(a.workspaces) {
+		to = len(a.workspaces)
+	}
+	a.workspaces = slices.Insert(a.workspaces, to, ws)
+	if activePtr != nil {
+		if idx := slices.Index(a.workspaces, activePtr); idx >= 0 {
+			a.activeWS = idx
+		}
+	}
+}
+
+// closeWorkspacePane closes a single pane inside workspace i (un-splitting cleanly; closing the
+// last pane removes the workspace).
+func (a *app) closeWorkspacePane(i int, target *tile) {
+	if i < 0 || i >= len(a.workspaces) || target == nil {
+		return
+	}
+	if !target.shell && target.tab != "" {
+		a.close(target.tab)
+		return
+	}
+	wasHome := a.home
+	prevWS := a.activeWS
+	if wasHome || prevWS != i {
+		a.selectWorkspace(i, false)
+	}
+	a.unsplit(target)
+	if wasHome && len(a.workspaces) > 0 {
+		a.showHome(false)
+	}
 }
 
 func (p *tile) leaf() bool { return p.a == nil }
@@ -123,6 +251,7 @@ func (a *app) replace(x, n *tile) {
 	default:
 		p.b = n
 	}
+	a.syncWorkspace()
 }
 
 // split puts n on a side of x (left, right, top, bottom), sharing x's room evenly, and focuses it;
@@ -205,6 +334,20 @@ func (a *app) tabsTile() *tile {
 // own makes tab one of x's tabs, and the one it shows; a tab is in one tile only, and a tile it
 // leaves without tabs goes, as a group whose last tab is dragged out.
 func (a *app) own(x *tile, tab string) {
+	// If tab lives in another workspace, remove it from that workspace first so it is never duplicated.
+	for i := len(a.workspaces) - 1; i >= 0; i-- {
+		ws := a.workspaces[i]
+		if !a.home && i == a.activeWS {
+			continue
+		}
+		for _, t := range ws.root.tiles(nil) {
+			if t.shell || t.tab != tab {
+				continue
+			}
+			a.removeFromWorkspace(i, t)
+			break
+		}
+	}
 	for _, t := range a.root.tiles(nil) {
 		if t == x || t.shell || t.tab != tab && !slices.Contains(t.tabs, tab) {
 			continue
@@ -221,6 +364,68 @@ func (a *app) own(x *tile, tab string) {
 		x.tabs = append(x.tabs, tab)
 	}
 	x.tab = tab
+	a.syncWorkspace()
+}
+
+// removeFromWorkspace removes leaf target from workspace i without disturbing the active workspace.
+func (a *app) removeFromWorkspace(i int, target *tile) {
+	if i < 0 || i >= len(a.workspaces) || target == nil {
+		return
+	}
+	ws := a.workspaces[i]
+	if ws.root == target {
+		a.workspaces = slices.Delete(a.workspaces, i, i+1)
+		if !a.home && a.activeWS > i {
+			a.activeWS--
+		}
+		return
+	}
+	// Remove target from ws.root tree.
+	var findParent func(p *tile) *tile
+	findParent = func(p *tile) *tile {
+		if p.leaf() {
+			return nil
+		}
+		if p.a == target || p.b == target {
+			return p
+		}
+		if f := findParent(p.a); f != nil {
+			return f
+		}
+		return findParent(p.b)
+	}
+	p := findParent(ws.root)
+	if p == nil {
+		return
+	}
+	other := p.a
+	if other == target {
+		other = p.b
+	}
+	if p == ws.root {
+		ws.root = other
+	} else {
+		var replaceIn func(cur *tile)
+		replaceIn = func(cur *tile) {
+			if cur.leaf() {
+				return
+			}
+			if cur.a == p {
+				cur.a = other
+				return
+			}
+			if cur.b == p {
+				cur.b = other
+				return
+			}
+			replaceIn(cur.a)
+			replaceIn(cur.b)
+		}
+		replaceIn(ws.root)
+	}
+	if ws.active == target {
+		ws.active = ws.root.tiles(nil)[0]
+	}
 }
 
 // drop takes tab out of x's tabs; showing it, x shows its neighbour, Home after the last.
@@ -238,47 +443,73 @@ func (a *app) drop(x *tile, tab string) {
 	}
 }
 
-// syncTabs keeps the tiles' tabs to the conversations the view has open: one closed elsewhere
-// goes, one opened elsewhere (the phone, a thread opened) joins the focused tile.
+// syncTabs keeps the workspaces in sync with the conversations the view has open: one closed
+// elsewhere goes, one opened elsewhere (the phone, a thread opened) gets its own workspace tab.
 func (a *app) syncTabs() {
+	// Bootstrap a workspace if a caller/test initialized a.root directly without workspaces.
+	if len(a.workspaces) == 0 && !a.home && a.root != nil && (!a.root.leaf() || a.root.tab != "") {
+		ws := a.newWorkspace(a.root)
+		if a.active != nil {
+			ws.active = a.active
+		}
+		a.workspaces = []*workspace{ws}
+		a.activeWS = 0
+	}
 	listed := map[string]bool{}
 	for _, t := range a.o.state.Tabs {
 		listed[t.ID] = true
 	}
 	wait := time.Now().Before(a.listing) // a tab just opened shows before the view lists it
 	held := map[string]bool{}
-	for _, x := range a.root.tiles(nil) {
-		if x.shell {
-			continue
-		}
-		for _, id := range slices.Clone(x.tabs) {
-			if isClientTab(id) {
-				if held[id] {
-					a.drop(x, id)
+
+	for i := len(a.workspaces) - 1; i >= 0; i-- {
+		ws := a.workspaces[i]
+		for _, x := range ws.root.tiles(nil) {
+			if x.shell {
+				if x.tab != "" && !isClientTab(x.tab) && !listed[x.tab] && !wait {
+					a.removeFromWorkspace(i, x)
 				}
 				continue
 			}
-			if held[id] || !listed[id] && !wait {
-				a.drop(x, id)
+			if x.tab == "" {
+				continue
 			}
-		}
-		if x.tab != "" && !slices.Contains(x.tabs, x.tab) {
 			if isClientTab(x.tab) {
 				if held[x.tab] {
-					x.tab = ""
+					a.removeFromWorkspace(i, x)
 				} else {
-					x.tabs = append(x.tabs, x.tab)
+					held[x.tab] = true
 				}
-			} else if held[x.tab] || !listed[x.tab] && !wait {
-				x.tab = ""
+				continue
+			}
+			if held[x.tab] || (!listed[x.tab] && !wait) {
+				a.removeFromWorkspace(i, x)
 			} else {
-				x.tabs = append(x.tabs, x.tab)
+				held[x.tab] = true
 			}
 		}
-		for _, id := range x.tabs {
-			held[id] = true
+	}
+
+	// Ensure activeWS / a.root / a.active remain valid after any workspace removals.
+	if !a.home {
+		if len(a.workspaces) == 0 {
+			a.home = true
+			a.root = &tile{}
+			a.active = a.root
+			a.tab = ""
+		} else {
+			if a.activeWS < 0 || a.activeWS >= len(a.workspaces) {
+				a.activeWS = len(a.workspaces) - 1
+			}
+			ws := a.workspaces[a.activeWS]
+			a.root = ws.root
+			if ws.active == nil || !a.contains(ws.active) {
+				ws.active = a.root.tiles(nil)[0]
+			}
+			a.active = ws.active
 		}
 	}
+
 	for id := range a.gone {
 		if !listed[id] {
 			delete(a.gone, id) // the view closed it too
@@ -286,11 +517,14 @@ func (a *app) syncTabs() {
 	}
 	for _, t := range a.o.state.Tabs {
 		if !held[t.ID] && !a.gone[t.ID] {
-			x := a.tabsTile()
-			x.tabs = append(x.tabs, t.ID)
+			leaf := &tile{tab: t.ID, tabs: []string{t.ID}}
+			a.workspaces = append(a.workspaces, a.newWorkspace(leaf))
+			held[t.ID] = true
 		}
 	}
-	a.tab = a.active.tab
+	if a.active != nil {
+		a.tab = a.active.tab
+	}
 }
 
 // unsplit closes x: a terminal shown in its conversation's place gives it back, any other tile goes.
@@ -303,10 +537,28 @@ func (a *app) unsplit(x *tile) {
 	a.remove(x)
 }
 
-// remove takes x out of the layout, its sibling taking its room; the last tile turns Home.
+// remove takes x out of the layout, its sibling taking its room; closing the last pane of a
+// workspace closes that workspace (or turns Home when no workspaces are used).
 func (a *app) remove(x *tile) {
 	p := a.parent(x)
 	if p == nil {
+		if !a.home && a.activeWS >= 0 && a.activeWS < len(a.workspaces) {
+			a.workspaces = slices.Delete(a.workspaces, a.activeWS, a.activeWS+1)
+			if len(a.workspaces) > 0 {
+				a.activeWS = min(a.activeWS, len(a.workspaces)-1)
+				ws := a.workspaces[a.activeWS]
+				a.root = ws.root
+				if ws.active == nil || !a.contains(ws.active) {
+					ws.active = a.root.tiles(nil)[0]
+				}
+				a.active = ws.active
+				a.tab = a.active.tab
+				a.zoomed = nil
+			} else {
+				a.showHome(false)
+			}
+			return
+		}
 		x.tab, x.shell = "", false
 		a.activate(x)
 		return
@@ -328,12 +580,14 @@ func (a *app) remove(x *tile) {
 	if a.active == x {
 		a.activate(other.tiles(nil)[0])
 	}
+	a.syncWorkspace()
 }
 
 // activate makes x the tile the keys act on; a zoom moves to it.
 func (a *app) activate(x *tile) {
 	a.active = x
 	a.tab = x.tab
+	a.syncWorkspace()
 	if a.zoomed != nil && a.zoomed != x {
 		a.zoomed = x
 		a.reshape()
@@ -385,6 +639,13 @@ func (a *app) place(x *tile, side, tab string, shell bool) {
 	a.split(x, side, n)
 	if a.contains(n) && !shell && tab != "" {
 		a.own(n, tab)
+	}
+	if a.home && !a.root.leaf() {
+		ws := a.newWorkspace(a.root)
+		ws.active = a.active
+		a.workspaces = append(a.workspaces, ws)
+		a.activeWS = len(a.workspaces) - 1
+		a.home = false
 	}
 }
 
@@ -552,7 +813,6 @@ func (a *app) layout(c *ui.Context, x *tile, corner, left bool) {
 			a.chat(c, t)
 		case x.tab != "":
 			// A conversation the view has not listed yet: `orb app` is starting, or it just opened.
-			a.titleBar(c, func() {})
 			ui.Column(c).Grow(1).FillWidth().Children(func() { a.pending(c) })
 		default:
 			a.homeScreen(c)
@@ -592,12 +852,10 @@ func (a *app) layout(c *ui.Context, x *tile, corner, left bool) {
 	})
 }
 
-// zones are the parts of a tile's body (below its tab bar) a drag drops on while it lasts:
-// a side opens a tile there, the middle shows what is dragged in this one. Keeping the tab bar
-// clear lets tabs drag along the bar to reorder without triggering splits.
+// zones are the parts of a tile's body a drag drops on while it lasts:
+// a side opens a tile there, the middle shows what is dragged in this one.
 func (a *app) zones(c *ui.Context, x *tile) {
-	barH := max(c.TitleBar().Height, 48)
-	ui.Box(c.Key("zones")).Absolute().Left(0).Right(0).Top(barH).Bottom(0).Children(func() {
+	ui.Box(c.Key("zones")).Absolute().Left(0).Right(0).Top(0).Bottom(0).Children(func() {
 		for _, z := range [...]struct {
 			side       string
 			l, t, w, h float32
@@ -773,12 +1031,50 @@ func tilesFile() string {
 	return filepath.Join(dir, "tiles.json")
 }
 
-// loadTiles brings back the last launch's layout, a lone Home tile without one.
+// keptLayout persists all Arc-style workspaces and which one is active.
+type keptLayout struct {
+	Workspaces []*kept `json:"workspaces,omitempty"`
+	ActiveWS   int     `json:"active_ws,omitempty"`
+	Home       bool    `json:"home,omitempty"`
+}
+
+// loadTiles brings back the last launch's workspaces, or a lone Home screen without one.
 func (a *app) loadTiles() {
 	a.root = &tile{}
-	var k kept
-	if b, err := os.ReadFile(tilesFile()); err == nil && json.Unmarshal(b, &k) == nil {
-		a.root = a.bringBack(&k)
+	a.active = a.root
+	a.home = true
+	a.workspaces = nil
+	a.activeWS = -1
+	if b, err := os.ReadFile(tilesFile()); err == nil {
+		var kl keptLayout
+		if json.Unmarshal(b, &kl) == nil && len(kl.Workspaces) > 0 {
+			for _, kw := range kl.Workspaces {
+				a.active = nil
+				r := a.bringBack(kw)
+				ws := a.newWorkspace(r)
+				if a.active != nil {
+					ws.active = a.active
+				}
+				a.workspaces = append(a.workspaces, ws)
+			}
+			if !kl.Home && kl.ActiveWS >= 0 && kl.ActiveWS < len(a.workspaces) {
+				a.selectWorkspace(kl.ActiveWS, false)
+			} else {
+				a.showHome(false)
+			}
+		} else {
+			var k kept
+			if json.Unmarshal(b, &k) == nil && (k.Tab != "" || k.A != nil) {
+				a.active = nil
+				r := a.bringBack(&k)
+				ws := a.newWorkspace(r)
+				if a.active != nil {
+					ws.active = a.active
+				}
+				a.workspaces = []*workspace{ws}
+				a.selectWorkspace(0, false)
+			}
+		}
 	}
 	if a.active == nil || !a.contains(a.active) {
 		a.active = a.root.tiles(nil)[0]
@@ -787,9 +1083,20 @@ func (a *app) loadTiles() {
 	a.focus++ // the focused tile's prompt box takes the keys, not the last one drawn
 }
 
-// saveTiles writes the layout when it changed.
+// saveTiles writes the workspaces layout when it changed.
 func (a *app) saveTiles() {
-	b, _ := json.Marshal(a.keep(a.root))
+	a.syncWorkspace()
+	kl := keptLayout{
+		ActiveWS: a.activeWS,
+		Home:     a.home,
+	}
+	for _, ws := range a.workspaces {
+		savedActive := a.active
+		a.active = ws.active
+		kl.Workspaces = append(kl.Workspaces, a.keep(ws.root))
+		a.active = savedActive
+	}
+	b, _ := json.Marshal(kl)
 	if !bytes.Equal(b, a.savedTiles) {
 		a.savedTiles = b
 		_ = os.WriteFile(tilesFile(), b, 0o600)

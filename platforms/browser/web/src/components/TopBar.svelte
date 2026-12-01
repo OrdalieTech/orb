@@ -1,55 +1,68 @@
 <script>
   import { orb } from "../lib/store.svelte.js";
+  import { isFileTabId, parseFileTabId } from "../lib/tiles.js";
   import { named, word } from "../lib/utils.js";
 
   let tabs = $derived(orb.state.tabs || []);
-  let activeTab = $derived(orb.getTab(orb.activeTabId()));
-  let contextShare = $derived(activeTab?.context || 0);
-  let litSegments = $derived(Math.round(contextShare * 10));
-  let contextOpen = $state(false);
-  let contextWrap = $state(null);
+  let workspaces = $derived(orb.workspaces);
   let strip = $state(null);
 
-  // The conversation on screen keeps its chip in sight when the strip scrolls (phones).
-  let shownId = $derived(orb.overview ? "" : orb.activeTabId());
-  let tabCount = $derived(tabs.length);
+  // The active workspace/tab keeps its chip in sight when the strip scrolls (phones).
+  let activeWsId = $derived(orb.overview || orb.mitosisMap ? "" : orb.activeWorkspaceId);
+  let wsCount = $derived(workspaces.length);
   $effect(() => {
-    void tabCount;
-    if (shownId) strip?.querySelector('.tab-chip[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    void wsCount;
+    if (activeWsId) {
+      strip?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
   });
 
-  $effect(() => {
-    if (!contextOpen) return;
-    const onDown = e => {
-      if (contextWrap && !contextWrap.contains(e.target)) contextOpen = false;
+  function leafMeta(tabId) {
+    if (!tabId) {
+      return { kind: "home", title: "New session", hue: "var(--mute)", tooltip: "Home", busy: false, ask: false, unread: 0, dirty: false, tab: null };
+    }
+    if (isFileTabId(tabId)) {
+      const f = orb.openFiles.find(x => x.id === tabId);
+      const parsed = f || parseFileTabId(tabId);
+      const isShared = parsed?.machine === "mitosis";
+      const m = isShared ? null : orb.getMachine(parsed?.machine || "");
+      return {
+        kind: "file",
+        title: parsed?.name || "file",
+        hue: isShared ? "var(--accent)" : `var(--hue${m?.hue || 0})`,
+        tooltip: `${isShared ? "mitosis shared" : (m?.name || parsed?.machine || "")} · ${parsed?.path || ""}`,
+        busy: false,
+        ask: false,
+        unread: 0,
+        dirty: !!f?.dirty,
+        tab: null,
+      };
+    }
+    const c = orb.getTab(tabId);
+    const m = c ? orb.getMachine(c.peer) : null;
+    return {
+      kind: "chat",
+      title: c ? named(c.title) : "New session",
+      hue: `var(--hue${m?.hue || 0})`,
+      tooltip: c ? [c.where, word(c)].filter(Boolean).join(" · ") : "",
+      busy: !!c?.busy,
+      ask: !!c?.ask,
+      unread: c?.unread || 0,
+      dirty: false,
+      tab: c,
     };
-    const onKey = e => {
-      if (e.key === "Escape") {
-        contextOpen = false;
-        e.stopPropagation();
-      }
-    };
-    window.addEventListener("pointerdown", onDown, true);
-    window.addEventListener("keydown", onKey, true);
-    return () => {
-      window.removeEventListener("pointerdown", onDown, true);
-      window.removeEventListener("keydown", onKey, true);
-    };
-  });
-
-  function compactNow() {
-    if (!activeTab) return;
-    contextOpen = false;
-    orb.submitMessage(activeTab.id, "/compact").catch(() => {});
   }
 
-  function onDragStart(e, id) {
-    e.dataTransfer.setData("text/orb-tab", id);
+  function onDragStart(e, tabId) {
+    if (tabId) e.dataTransfer.setData("text/orb-tab", tabId);
   }
-  function onDrop(e, targetIdx) {
+
+  function onDropOnTab(e, targetTabId) {
     e.preventDefault();
     const id = e.dataTransfer.getData("text/orb-tab");
-    if (id && tabs[targetIdx]?.id !== id) {
+    if (!id || !targetTabId || id === targetTabId) return;
+    const targetIdx = tabs.findIndex(t => t.id === targetTabId);
+    if (targetIdx >= 0 && tabs.some(t => t.id === id)) {
       orb.send({ do: "move", tab: id, to: targetIdx });
     }
   }
@@ -68,156 +81,85 @@
   </button>
 
   <div class="tab-strip scroll" bind:this={strip}>
-    {#each tabs as c, i (c.id)}
-      {@const isActive = !orb.overview && c.id === orb.activeTabId()}
-      {@const isVisible = !orb.overview && orb.visibleTabs.includes(c.id)}
-      {@const m = orb.getMachine(c.peer)}
-      <div
-        class="tab-chip"
-        class:on={isActive || isVisible}
-        class:secondary={isVisible && !isActive}
-        role="tab"
-        tabindex="0"
-        aria-selected={isActive}
-        title={[c.where, word(c)].filter(Boolean).join(" · ")}
-        draggable="true"
-        onclick={() => orb.focus(c.id)}
-        onkeydown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); orb.focus(c.id); } }}
-        onauxclick={e => { if (e.button === 1) orb.closeTab(c); }}
-        oncontextmenu={e => { e.preventDefault(); orb.openTabMenu(c); }}
-        ondblclick={e => { e.preventDefault(); orb.openTabMenu(c); }}
-        ondragstart={e => onDragStart(e, c.id)}
-        ondragover={e => e.preventDefault()}
-        ondrop={e => onDrop(e, i)}
-      >
-        <i class="led" class:live={c.busy} class:asks={!!c.ask} style="--hue: var(--hue{m?.hue || 0})"></i>
-        <span class="tab-label">{named(c.title)}</span>
-        {#if c.ask}
-          <small class="tab-asks">asks</small>
-        {:else if c.unread > 0}
-          <small class="tab-unread">({c.unread > 99 ? "99+" : c.unread})</small>
-        {/if}
-        <button
-          type="button"
-          class="tab-x"
-          aria-label="Close {named(c.title)}"
-          onclick={e => { e.stopPropagation(); orb.closeTab(c); }}
-        >×</button>
-      </div>
-    {/each}
-    {#each orb.openFiles as f (f.id)}
-      {@const isActive = !orb.overview && f.id === orb.activeTabId()}
-      {@const isVisible = !orb.overview && orb.visibleTabs.includes(f.id)}
-      {@const m = f.machine === "mitosis" ? null : orb.getMachine(f.machine)}
-      <div
-        class="tab-chip file-chip"
-        class:on={isActive || isVisible}
-        class:secondary={isVisible && !isActive}
-        role="tab"
-        tabindex="0"
-        aria-selected={isActive}
-        title="{f.machine === 'mitosis' ? 'mitosis shared' : (m?.name || f.machine)} · {f.path}"
-        draggable="true"
-        onclick={e => {
-          if (e.altKey) orb.splitActiveTile(e.shiftKey ? "bottom" : "right", f.id);
-          else orb.focus(f.id);
-        }}
-        onkeydown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); orb.focus(f.id); } }}
-        onauxclick={e => { if (e.button === 1) orb.closeFileTab(f.id); }}
-        ondragstart={e => onDragStart(e, f.id)}
-      >
-        <i class="led" style="--hue: {f.machine === 'mitosis' ? 'var(--accent)' : `var(--hue${m?.hue || 0})`}"></i>
-        <span class="tab-label">{f.name}{f.dirty ? " •" : ""}</span>
-        <button
-          type="button"
-          class="tab-x"
-          aria-label="Close {f.name}"
-          onclick={e => { e.stopPropagation(); orb.closeFileTab(f.id); }}
-        >×</button>
-      </div>
+    {#each workspaces as ws (ws.id)}
+      {@const wsActive = !orb.overview && !orb.mitosisMap && ws.id === orb.activeWorkspaceId}
+      {#if !ws.isSplit}
+        {@const leaf = ws.leaves[0]}
+        {@const meta = leafMeta(leaf?.tab)}
+        <div
+          class="tab-chip"
+          class:on={wsActive}
+          role="tab"
+          tabindex="0"
+          aria-selected={wsActive}
+          title={meta.tooltip}
+          draggable="true"
+          onclick={e => {
+            if (e.altKey && leaf?.tab) orb.splitActiveTile(e.shiftKey ? "bottom" : "right", leaf.tab);
+            else orb.focusWorkspacePane(ws.id, leaf?.id);
+          }}
+          onkeydown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); orb.focusWorkspacePane(ws.id, leaf?.id); } }}
+          onauxclick={e => { if (e.button === 1) orb.closeWorkspacePane(ws.id, leaf?.id); }}
+          oncontextmenu={e => { if (meta.tab) { e.preventDefault(); orb.openTabMenu(meta.tab); } }}
+          ondblclick={e => { if (meta.tab) { e.preventDefault(); orb.openTabMenu(meta.tab); } }}
+          ondragstart={e => onDragStart(e, leaf?.tab)}
+          ondragover={e => e.preventDefault()}
+          ondrop={e => onDropOnTab(e, leaf?.tab)}
+        >
+          <i class="led" class:live={meta.busy} class:asks={meta.ask} style="--hue: {meta.hue}"></i>
+          <span class="tab-label">{meta.title}{meta.dirty ? " •" : ""}</span>
+          {#if meta.ask}
+            <small class="tab-asks">asks</small>
+          {:else if meta.unread > 0}
+            <small class="tab-unread">({meta.unread > 99 ? "99+" : meta.unread})</small>
+          {/if}
+          <button
+            type="button"
+            class="tab-x"
+            aria-label="Close {meta.title}"
+            onclick={e => { e.stopPropagation(); orb.closeWorkspacePane(ws.id, leaf?.id); }}
+          >×</button>
+        </div>
+      {:else}
+        <div class="tab-group" class:on={wsActive} role="group" aria-label="Split workspace">
+          {#each ws.leaves as leaf (leaf.id)}
+            {@const meta = leafMeta(leaf.tab)}
+            {@const paneActive = wsActive && ws.activeTileId === leaf.id}
+            <div
+              class="sub-tab"
+              class:active={paneActive}
+              role="tab"
+              tabindex="0"
+              aria-selected={paneActive}
+              title={meta.tooltip}
+              draggable="true"
+              onclick={() => orb.focusWorkspacePane(ws.id, leaf.id)}
+              onkeydown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); orb.focusWorkspacePane(ws.id, leaf.id); } }}
+              onauxclick={e => { if (e.button === 1) orb.closeWorkspacePane(ws.id, leaf.id); }}
+              oncontextmenu={e => { if (meta.tab) { e.preventDefault(); orb.openTabMenu(meta.tab); } }}
+              ondragstart={e => onDragStart(e, leaf.tab)}
+            >
+              <i class="led" class:live={meta.busy} class:asks={meta.ask} style="--hue: {meta.hue}"></i>
+              <span class="tab-label">{meta.title}{meta.dirty ? " •" : ""}</span>
+              {#if meta.ask}
+                <small class="tab-asks">asks</small>
+              {/if}
+              <button
+                type="button"
+                class="tab-x"
+                aria-label="Close {meta.title}"
+                onclick={e => { e.stopPropagation(); orb.closeWorkspacePane(ws.id, leaf.id); }}
+              >×</button>
+            </div>
+          {/each}
+        </div>
+      {/if}
     {/each}
   </div>
 
   <button type="button" class="bar-btn plus" onclick={() => (orb.launcherOpen = true)} title="New tab / file (Alt+T)" aria-label="New tab">+</button>
 
   <div class="bar-right">
-    {#if contextShare > 0 && !orb.overview}
-      <div class="ctx-wrap" bind:this={contextWrap}>
-        <button
-          type="button"
-          class="sync-bay ctx-btn"
-          class:alarm={contextShare > 0.8}
-          class:on={contextOpen}
-          onclick={() => (contextOpen = !contextOpen)}
-          aria-expanded={contextOpen}
-          title="Context window usage · click for details"
-        >
-          <span class="sync-bars">
-            {#each Array(10) as _, idx}
-              <i class:lit={idx < litSegments}></i>
-            {/each}
-          </span>
-          <span>{Math.round(contextShare * 100)}%</span>
-        </button>
-
-        {#if contextOpen && activeTab}
-          {@const pct = Math.round(contextShare * 100)}
-          <div class="ctx-pop" role="dialog" aria-label="Context window usage">
-            <div class="ctx-head">
-              <span class="ctx-title">context window</span>
-              <span class="ctx-pct" class:alarm={contextShare > 0.8}>{pct}% used</span>
-            </div>
-            <div class="ctx-meter">
-              <div class="ctx-fill" class:alarm={contextShare > 0.8} style="width: {Math.min(100, pct)}%"></div>
-            </div>
-            <p class="ctx-desc">
-              Share of the model’s context window filled by this conversation. Compact summarizes earlier turns to free room.
-            </p>
-            <div class="ctx-meta">
-              {#if activeTab.model}
-                <span>model</span>
-                <strong>{activeTab.model.split("/").pop()}{activeTab.thinking && activeTab.thinking !== "off" ? ` · ${activeTab.thinking}` : ""}</strong>
-              {/if}
-              {#if activeTab.cost > 0}
-                <span>session cost</span>
-                <strong>${activeTab.cost.toFixed(2)}</strong>
-              {/if}
-            </div>
-            <button type="button" class="ctx-compact" onclick={compactNow} disabled={!!activeTab.busy}>
-              {activeTab.busy ? "turn running…" : "compact context (/compact)"}
-            </button>
-          </div>
-        {/if}
-      </div>
-    {/if}
-
-    <button
-      type="button"
-      class="bar-btn cmd-k"
-      onclick={() => (orb.paletteOpen = true)}
-      title="Command palette (Ctrl+P / ⌘K)"
-    >
-      <kbd>^P</kbd>
-    </button>
-
-    <button
-      type="button"
-      class="bar-btn"
-      class:on={orb.mitosisMap}
-      onclick={() => orb.toggleMitosisMap()}
-      title="Mitosis topology map"
-      aria-label="Mitosis topology map"
-    >
-      <svg class="mt-ico" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true">
-        <path d="M8 8 C6.5 6 5.5 4.8 3.6 3.8 M8 8 C10 6.5 11.2 5.2 12.6 4.2 M8 8 C6.2 9.8 5.4 11 3.8 12.2 M8 8 C9.8 9.6 10.8 11 12.4 12" />
-        <circle cx="8" cy="8" r="2.1" fill={orb.mitosisMap ? "currentColor" : "var(--bg)"} />
-        <circle cx="3.2" cy="3.6" r="1.4" fill="currentColor" />
-        <circle cx="12.8" cy="4" r="1.4" fill="currentColor" />
-        <circle cx="3.5" cy="12.4" r="1.4" fill="currentColor" />
-        <circle cx="12.6" cy="12.2" r="1.4" fill="currentColor" />
-      </svg>
-    </button>
-
     {#if tabs.length > 0}
       <button
         type="button"
@@ -230,17 +172,6 @@
         <span class="grid-ico" class:filled={orb.overview}><i></i><i></i><i></i><i></i></span>
       </button>
     {/if}
-
-    <button
-      type="button"
-      class="bar-btn split-btn"
-      class:on={orb.isSplit}
-      onclick={() => orb.splitActiveTile("right")}
-      title="Split right (⌘/Alt+D · ⇧D down)"
-      aria-label="Split view"
-    >
-      <span class="split-ico"><i></i><i></i></span>
-    </button>
 
     <button
       type="button"
@@ -292,7 +223,7 @@
   .tab-strip {
     display: flex;
     align-items: center;
-    gap: 2px;
+    gap: 3px;
     min-width: 0;
     overflow-x: auto;
     scrollbar-width: none;
@@ -322,20 +253,46 @@
     font-weight: 600;
     background: var(--recessed);
   }
-  .tab-chip.secondary {
-    background: transparent;
+
+  /* Arc-style unified split-tab group */
+  .tab-group {
+    display: inline-flex;
+    align-items: center;
+    height: 26px;
+    flex-shrink: 0;
+    border: 1px solid var(--rule);
+    border-radius: 7px;
+    background: var(--recessed);
+    overflow: hidden;
+    transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+  }
+  .tab-group.on {
+    background: var(--raised);
+    border-color: var(--rule-strong, var(--rule));
+  }
+  .sub-tab {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 100%;
+    min-width: 60px;
+    max-width: 164px;
+    padding: 0 5px 0 9px;
     color: var(--mute);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    user-select: none;
+    transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
   }
-  .tab-chip.secondary::after {
-    content: "";
-    position: absolute;
-    left: 10px;
-    right: 10px;
-    bottom: 2px;
-    height: 1.5px;
-    background: var(--meta);
-    opacity: 0.45;
+  .sub-tab + .sub-tab {
+    border-left: 1px solid var(--rule);
   }
+  .sub-tab.active {
+    color: var(--fg);
+    font-weight: 600;
+  }
+
   .tab-label {
     flex: 1;
     min-width: 0;
@@ -371,7 +328,8 @@
     opacity: 0;
     transition: opacity var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
   }
-  .tab-chip.on .tab-x { opacity: 0.65; }
+  .tab-chip.on .tab-x,
+  .tab-group.on .sub-tab.active .tab-x { opacity: 0.65; }
 
   .bar-btn {
     display: grid;
@@ -403,111 +361,6 @@
     margin-left: auto;
     flex-shrink: 0;
   }
-  .bar-right .sync-bay {
-    height: 26px;
-    padding: 0 8px;
-    border: 0;
-    border-radius: var(--radius-sm);
-    background: transparent;
-    cursor: pointer;
-    transition: background-color var(--t-fast) var(--ease);
-  }
-  .bar-right .sync-bay:hover,
-  .bar-right .sync-bay.on {
-    background: var(--recessed);
-  }
-  .ctx-wrap {
-    position: relative;
-    display: flex;
-    align-items: center;
-  }
-  .ctx-pop {
-    position: absolute;
-    top: calc(100% + 6px);
-    right: 0;
-    z-index: 25;
-    width: 280px;
-    padding: 12px 14px;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    background: var(--raised);
-    border: 1px solid var(--rule);
-    border-radius: var(--radius-md);
-    font-family: var(--font-mono);
-    font-size: 12px;
-    color: var(--fg);
-    animation: drop-in 100ms var(--ease);
-  }
-  .ctx-head {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 8px;
-  }
-  .ctx-title {
-    font-weight: 600;
-    color: var(--fg);
-  }
-  .ctx-pct {
-    font-size: 11.5px;
-    color: var(--mute);
-  }
-  .ctx-pct.alarm {
-    color: var(--rupture);
-    font-weight: 600;
-  }
-  .ctx-meter {
-    height: 4px;
-    border-radius: 2px;
-    background: var(--recessed);
-    overflow: hidden;
-  }
-  .ctx-fill {
-    height: 100%;
-    background: var(--fg);
-    transition: width var(--t-med) var(--ease);
-  }
-  .ctx-fill.alarm {
-    background: var(--rupture);
-  }
-  .ctx-desc {
-    margin: 0;
-    font-size: 11.5px;
-    line-height: 1.5;
-    color: var(--mute);
-  }
-  .ctx-meta {
-    display: grid;
-    grid-template-columns: auto 1fr;
-    gap: 4px 12px;
-    font-size: 11px;
-    color: var(--meta);
-  }
-  .ctx-meta strong {
-    font-weight: 500;
-    color: var(--mute);
-    text-align: right;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .ctx-compact {
-    width: 100%;
-    padding: 6px 10px;
-    border: 0;
-    border-radius: var(--radius-sm);
-    background: var(--recessed);
-    color: var(--fg);
-    font-family: var(--font-mono);
-    font-size: 11.5px;
-    font-weight: 500;
-    cursor: pointer;
-    text-align: center;
-    transition: background-color var(--t-fast) var(--ease);
-  }
-  .ctx-compact:hover:enabled { background: var(--hover); }
-  .ctx-compact:disabled { color: var(--meta); cursor: default; }
 
   .grid-ico {
     display: grid;
@@ -520,16 +373,6 @@
     border: 1.4px solid currentColor;
   }
   .grid-ico.filled i { background: currentColor; }
-
-  .split-ico {
-    display: flex;
-    gap: 2px;
-  }
-  .split-ico i {
-    width: 6px;
-    height: 11px;
-    border: 1.4px solid currentColor;
-  }
 
   .menu-lines {
     width: 14px;
@@ -544,20 +387,18 @@
   @media (hover: hover) {
     .orb-mark:hover:not(.on),
     .tab-chip:hover:not(.on),
+    .sub-tab:hover:not(.active),
     .bar-btn:hover:not(.on) {
       background: var(--hover);
       color: var(--fg);
     }
-    .tab-chip:hover .tab-x { opacity: 1; }
+    .tab-chip:hover .tab-x,
+    .sub-tab:hover .tab-x { opacity: 1; }
     .tab-x:hover { opacity: 1; background: rgba(128, 128, 128, 0.25); }
   }
   @media (max-width: 720px) {
-    .cmd-k, .split-btn, .sync-bars { display: none; }
-    /* Too narrow to squeeze names: chips keep a readable name and the strip scrolls; a hidden ×
-       on a background chip (no hover on a phone) leaves its room to the name. */
     .tab-chip { flex-shrink: 0; min-width: 0; max-width: 136px; }
+    .sub-tab { max-width: 112px; }
     .tab-chip:not(.on) .tab-x { display: none; }
-    /* Hung from the screen's edge: from the button, it reaches past the left of a 360px phone. */
-    .ctx-pop { position: fixed; top: 44px; right: 8px; width: min(280px, calc(100vw - 16px)); }
   }
 </style>

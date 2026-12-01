@@ -81,13 +81,14 @@ func (a *app) terminal(c *ui.Context, t *Tab, x *tile) {
 		a.shells[t.ID] = s
 	}
 	ui.Column(c).Fill().Background(pal.bg).Children(func() {
-		a.titleBar(c, func() {
+		ui.Row(c).FillWidth().Height(26).Padding(0, margin).Gap(8).AlignItems(ui.Center).
+			BorderWidth(0, 0, 1, 0).BorderColor(pal.rule.Alpha(0.45)).Children(func() {
 			at := device
 			if t.Remote {
 				at = t.Where
 			}
 			a.carry(label(c, "terminal").TextColor(pal.meta), carried{tile: x})
-			ui.Text(c, at+" · "+cmp.Or(tidy(t.CWD), "~")).Grow(1).Basis(0).MinWidth(0).FontSize(12).TextColor(pal.meta).SingleLine()
+			ui.Text(c, at+" · "+cmp.Or(tidy(t.CWD), "~")).Grow(1).Basis(0).MinWidth(0).FontSize(11).TextColor(pal.meta).SingleLine()
 		})
 		if s.term == nil {
 			ui.Text(c, s.err).FontSize(small).TextColor(rupture).Padding(8, margin)

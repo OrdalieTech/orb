@@ -166,65 +166,48 @@ func (a *app) conversation(c *ui.Context, t *Tab) {
 	a.handleDroppedFiles(pane, t.ID, t.Peer)
 }
 
-// strip is the conversation's title bar: its tile's tabs (its own named and marked shown); at
-// right how full its context is, its plan's window nearest the limit (all of them a click away),
-// what it cost, and the terminal where it runs.
+// strip is the conversation's whisper-quiet 26px telemetry strip: monochrome loader + status when
+// working, compact context/plan percentages, and the >_ terminal toggle.
 func (a *app) strip(c *ui.Context, t *Tab) {
 	pal := p(c)
-	a.titleBar(c, func() {
-		a.tileTools(c)
-		if t.Busy && !(a.tight && a.corner) {
-			status := cmp.Or(tabBusyLabel(*t, a.o.rows[t.ID]), "working")
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-				telemetryLoader(c, pal.fg, 13, 10)
-				ui.Text(c, status).MaxWidth(160).FontSize(12).FontWeight(medium).TextColor(pal.mute).SingleLine()
-			})
-		}
-		// A tight tile under the window's controls has room for its title and its terminal only.
-		if t.Context > 0 && !(a.tight && a.corner) {
-			ink := pal.meta
-			if a.tight {
-				ink = pal.mute
+	ui.Row(c).FillWidth().Height(26).Padding(0, margin).Gap(10).AlignItems(ui.Center).
+		BorderWidth(0, 0, 1, 0).BorderColor(pal.rule.Alpha(0.45)).Children(func() {
+		ui.Row(c).Grow(1).Basis(0).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
+			if t.Busy {
+				status := cmp.Or(tabBusyLabel(*t, a.o.rows[t.ID]), "working")
+				telemetryLoader(c, pal.fg, 12, 9)
+				ui.Text(c, status).MaxWidth(220).FontSize(11).FontWeight(medium).TextColor(pal.mute).SingleLine()
 			}
+		})
+		if t.Context > 0 {
+			ink := pal.meta
 			if t.Context > 0.8 {
 				ink = rupture
 			}
-			ctxRow := ui.Row(c).Gap(6).Shrink(0).Children(func() {
-				if !a.tight {
-					gauge(c, t.Context, 0.8)
-				}
-				ui.Textf(c, "%d%%", int(math.Round(t.Context*100))).FontSize(12).TextColor(ink).SingleLine()
+			ctxRow := ui.Row(c).Shrink(0).Children(func() {
+				ui.Textf(c, "%d%%", int(math.Round(t.Context*100))).FontSize(11).TextColor(ink).SingleLine()
 			})
 			if press(ctxRow.Tooltip("Context window in use · click for details")) {
 				a.contextInfo(t)
 			}
 		}
-		if t.Usage != nil && len(t.Usage.Windows) > 0 && !a.tight {
+		if t.Usage != nil && len(t.Usage.Windows) > 0 {
 			w := slices.MinFunc(t.Usage.Windows, func(x, y Window) int { return int(x.Left - y.Left) })
 			ink := pal.meta
 			if w.Left < 15 {
 				ink = rupture
 			}
-			// 活動限界, the activity limit an EVA's internal battery counts down to: what its plan's
-			// window nearest its end has left, and when it resets.
 			left := fmt.Sprintf("%s %d%%", w.Name, int(math.Round(w.Left)))
-			if w.Resets > 0 {
-				left += " · " + time.UnixMilli(w.Resets).Format("15:04")
-			}
-			limit := ui.Row(c).Gap(6).Shrink(0).Children(func() {
-				if !a.narrow {
-					ui.Text(c, "活動限界").FontSize(labelSize).TextColor(ink)
-				}
-				ui.Text(c, left).FontSize(12).TextColor(ink).SingleLine()
+			limit := ui.Row(c).Shrink(0).Children(func() {
+				ui.Text(c, left).FontSize(11).TextColor(ink).SingleLine()
 			})
-			if press(limit.Tooltip("Activity limit: the plan's window nearest its end, and when it resets")) {
+			if press(limit.Tooltip("Plan window remaining · click for details")) {
 				a.usage(t)
 			}
 		}
-		if t.Cost > 0 && !a.narrow {
-			ui.Textf(c, "$%.2f", t.Cost).FontSize(12).TextColor(pal.meta).SingleLine().Shrink(0)
-		}
-		term := ui.Row(c).Padding(4, 8).Radius(soft).Shrink(0).Children(func() { ui.Text(c, ">_").FontWeight(strong) }).Tooltip("Terminal  " + keys("J"))
+		term := ui.Row(c).Padding(2, 6).Radius(soft).Shrink(0).Children(func() {
+			ui.Text(c, ">_").FontSize(11).FontWeight(strong).TextColor(pal.mute)
+		}).Tooltip("Terminal  " + keys("J"))
 		if a.hasTerminal(t.ID) {
 			term.Background(pal.raised)
 		}

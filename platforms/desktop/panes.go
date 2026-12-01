@@ -367,26 +367,19 @@ func (a *app) filePane(c *ui.Context, id string, x *tile) {
 	}
 
 	ui.Column(c).Fill().Background(pal.bg).Children(func() {
-		a.titleBar(c, func() {})
-		// Sub-header bar: machine pip + filename + tidy path + dirty dot + actions.
-		ui.Row(c).FillWidth().Padding(6, margin).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.rule.Alpha(0.55)).Children(func() {
-			if st.machine == "mitosis" {
-				// Subtle monochrome shared-pack glyph.
-				ui.Text(c, "◈").FontSize(12).TextColor(pal.meta).Tooltip("Mitosis synced shared pack")
-			} else {
-				where(c, a.o.hue(st.machine), st.loading || st.saving, false, pal.fg)
-			}
-			ui.Text(c, st.name).FontSize(small).FontWeight(strong).TextColor(pal.fg).SingleLine()
+		// Ultra-clean 32px file bar: single tidy path + dirty dot on left; Save (when modified)
+		// and Edit/Preview (for .md) on right.
+		ui.Row(c).FillWidth().Height(32).Padding(0, margin).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.rule.Alpha(0.55)).Children(func() {
+			ui.Text(c, tidy(st.path)).Grow(1).Basis(0).MinWidth(0).FontSize(12).TextColor(pal.meta).SingleLine().Tooltip(st.path)
 			if dirty {
 				ui.Text(c, "•").FontSize(small).FontWeight(strong).TextColor(rupture)
 			}
-			ui.Text(c, a.machineLabel(st.machine)+" · "+tidy(st.path)).Grow(1).Basis(0).MinWidth(0).FontSize(12).TextColor(pal.meta).SingleLine()
 			if isMD && !st.binary {
 				modeLabel := "Edit"
 				if !st.previewMD {
 					modeLabel = "Preview"
 				}
-				btn := hover(ui.Row(c.Key("md-toggle")).Padding(3, 8).Radius(6).Border(1, pal.rule), pal.hover).Children(func() {
+				btn := hover(ui.Row(c.Key("md-toggle")).Padding(2, 8).Radius(6).Border(1, pal.rule), pal.hover).Children(func() {
 					ui.Text(c, modeLabel).FontSize(12).TextColor(pal.fg)
 				}).Tooltip(modeLabel + "  " + keys("E"))
 				if press(btn) {
@@ -398,18 +391,12 @@ func (a *app) filePane(c *ui.Context, id string, x *tile) {
 				if st.saving {
 					saveLbl = "Saving…"
 				}
-				btn := hover(ui.Row(c.Key("save")).Padding(3, 9).Radius(6).Background(pal.fg), pal.fg.Alpha(0.85)).Children(func() {
+				btn := hover(ui.Row(c.Key("save")).Padding(2, 9).Radius(6).Background(pal.fg), pal.fg.Alpha(0.85)).Children(func() {
 					ui.Text(c, saveLbl).FontSize(12).FontWeight(medium).TextColor(pal.bg)
 				})
 				if press(btn) && !st.saving {
 					a.saveFilePane(id, false)
 				}
-			}
-			reload := hover(ui.Row(c.Key("reload")).Padding(3, 8).Radius(6).Border(1, pal.rule), pal.hover).Children(func() {
-				ui.Text(c, "Reload").FontSize(12).TextColor(pal.mute)
-			})
-			if press(reload) {
-				a.loadFilePane(id)
 			}
 		})
 
@@ -584,7 +571,6 @@ func (a *app) termPane(c *ui.Context, id string, x *tile) {
 		a.shells[id] = s
 	}
 	ui.Column(c).Fill().Background(pal.bg).Children(func() {
-		a.titleBar(c, func() {})
 		if s.term == nil {
 			ui.Text(c, s.err).FontSize(small).TextColor(rupture).Padding(8, margin)
 			return

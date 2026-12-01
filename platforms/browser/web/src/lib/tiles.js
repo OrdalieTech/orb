@@ -206,3 +206,208 @@ export function deserializeTree(raw) {
   }
   return makeLeaf(typeof raw.tab === "string" ? raw.tab : "");
 }
+
+// Arc-style Workspace Groups: each top-level tab is a workspace { id, tree, activeTileId }.
+// Splits live INSIDE a workspace's tree without affecting any other top-level tab.
+
+export function makeWorkspace(tabId = "", id = "") {
+  const leaf = makeLeaf(tabId);
+  return { id: id || nextId("ws-"), tree: leaf, activeTileId: leaf.id };
+}
+
+export function findWorkspaceByTab(workspaces, tabId) {
+  if (!tabId || !Array.isArray(workspaces)) return null;
+  for (const workspace of workspaces) {
+    const leaf = findLeafByTab(workspace.tree, tabId);
+    if (leaf) return { workspace, leaf };
+  }
+  return null;
+}
+
+export function removeTabFromWorkspaces(workspaces, tabId, exceptWorkspaceId = "") {
+  if (!tabId || !Array.isArray(workspaces)) return workspaces || [];
+  const next = [];
+  for (const ws of workspaces) {
+    if (ws.id === exceptWorkspaceId) {
+      next.push(ws);
+      continue;
+    }
+    let tree = ws.tree;
+    let activeTileId = ws.activeTileId;
+    let drop = false;
+    while (true) {
+      const leaf = findLeafByTab(tree, tabId);
+      if (!leaf) break;
+      if (isLeaf(tree)) {
+        drop = true;
+        break;
+      }
+      const res = closeTile(tree, leaf.id);
+      tree = res.tree;
+      if (activeTileId === leaf.id) activeTileId = res.nextActiveId;
+    }
+    if (!drop) {
+      next.push(tree === ws.tree && activeTileId === ws.activeTileId ? ws : { ...ws, tree, activeTileId });
+    }
+  }
+  return next;
+}
+
+export function syncWorkspaces(workspaces, orderedTabIds) {
+  const validSet = new Set(orderedTabIds || []);
+  const next = [];
+  const covered = new Set();
+
+  for (const ws of workspaces || []) {
+    let tree = ws.tree;
+    let activeTileId = ws.activeTileId;
+    let drop = false;
+    for (const leaf of listLeaves(tree)) {
+      if (leaf.tab && !validSet.has(leaf.tab)) {
+        if (isLeaf(tree)) {
+          drop = true;
+          break;
+        }
+        const res = closeTile(tree, leaf.id);
+        tree = res.tree;
+        if (activeTileId === leaf.id) activeTileId = res.nextActiveId;
+      }
+    }
+    if (drop) continue;
+    const leaves = listLeaves(tree);
+    if (!leaves.some(l => l.tab)) continue;
+    if (!findLeaf(tree, activeTileId)) activeTileId = leaves[0]?.id || "";
+    for (const l of leaves) {
+      if (l.tab) covered.add(l.tab);
+    }
+    next.push(tree === ws.tree && activeTileId === ws.activeTileId ? ws : { ...ws, tree, activeTileId });
+  }
+
+  for (const tabId of orderedTabIds || []) {
+    if (tabId && !covered.has(tabId)) {
+      next.push(makeWorkspace(tabId));
+      covered.add(tabId);
+    }
+  }
+
+  return next;
+}
+
+export function focusWorkspaceTab(workspaces, activeWorkspaceId, tabId, explicitTileId = "") {
+  const list = workspaces || [];
+  if (!tabId && !explicitTileId) {
+    return { workspaces: list, activeWorkspaceId: "" };
+  }
+  if (explicitTileId) {
+    const activeWs = list.find(w => w.id === activeWorkspaceId);
+    if (activeWs && findLeaf(activeWs.tree, explicitTileId)) {
+      const cleaned = tabId ? removeTabFromWorkspaces(list, tabId, activeWs.id) : list;
+      const updated = cleaned.map(w =>
+        w.id === activeWs.id
+          ? { ...w, tree: setTileTab(w.tree, explicitTileId, tabId || ""), activeTileId: explicitTileId }
+          : w,
+      );
+      return { workspaces: updated, activeWorkspaceId: activeWs.id };
+    }
+  }
+  if (tabId) {
+    const found = findWorkspaceByTab(list, tabId);
+    if (found) {
+      const updated = list.map(w =>
+        w.id === found.workspace.id ? { ...w, activeTileId: found.leaf.id } : w,
+      );
+      return { workspaces: updated, activeWorkspaceId: found.workspace.id };
+    }
+    const ws = makeWorkspace(tabId);
+    return { workspaces: [...list, ws], activeWorkspaceId: ws.id };
+  }
+  return { workspaces: list, activeWorkspaceId: "" };
+}
+
+export function splitWorkspace(workspaces, activeWorkspaceId, side = "right", newTab = "", tileId = "") {
+  let list = workspaces || [];
+  let ws = list.find(w => w.id === activeWorkspaceId);
+  if (!ws) {
+    ws = makeWorkspace("");
+    list = [...list, ws];
+  }
+  const targetId = tileId && findLeaf(ws.tree, tileId) ? tileId : ws.activeTileId;
+  if (newTab) {
+    list = removeTabFromWorkspaces(list, newTab, ws.id);
+  }
+  const res = splitTile(ws.tree, targetId, side, newTab);
+  if (!res.createdId) {
+    return { workspaces: list, activeWorkspaceId: ws.id, createdId: "" };
+  }
+  const updated = list.map(w =>
+    w.id === ws.id ? { ...w, tree: res.tree, activeTileId: res.createdId } : w,
+  );
+  return { workspaces: updated, activeWorkspaceId: ws.id, createdId: res.createdId };
+}
+
+export function closeWorkspaceLeaf(workspaces, activeWorkspaceId, workspaceId, leafId) {
+  const list = workspaces || [];
+  const idx = list.findIndex(w => w.id === workspaceId);
+  if (idx < 0) return { workspaces: list, activeWorkspaceId, closedTab: "", removedWorkspace: false };
+  const ws = list[idx];
+  const leaf = findLeaf(ws.tree, leafId);
+  if (!leaf) return { workspaces: list, activeWorkspaceId, closedTab: "", removedWorkspace: false };
+  const closedTab = leaf.tab || "";
+
+  if (isLeaf(ws.tree)) {
+    const nextList = list.filter(w => w.id !== workspaceId);
+    let nextActive = activeWorkspaceId;
+    if (activeWorkspaceId === workspaceId) {
+      const fallback = nextList[idx] || nextList[idx - 1] || null;
+      nextActive = fallback ? fallback.id : "";
+    }
+    return { workspaces: nextList, activeWorkspaceId: nextActive, closedTab, removedWorkspace: true };
+  }
+
+  const res = closeTile(ws.tree, leafId);
+  const nextActiveTile = ws.activeTileId === leafId ? res.nextActiveId : ws.activeTileId;
+  const nextList = list.map(w =>
+    w.id === workspaceId ? { ...w, tree: res.tree, activeTileId: nextActiveTile } : w,
+  );
+  return { workspaces: nextList, activeWorkspaceId, closedTab, removedWorkspace: false };
+}
+
+export function serializeWorkspaces(workspaces, activeWorkspaceId) {
+  return {
+    v: 2,
+    activeWorkspaceId: activeWorkspaceId || "",
+    workspaces: (workspaces || []).map(w => ({
+      id: w.id,
+      tree: serializeTree(w.tree),
+    })),
+  };
+}
+
+export function deserializeWorkspaces(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  if (raw.v === 2 && Array.isArray(raw.workspaces)) {
+    const workspaces = [];
+    for (const item of raw.workspaces) {
+      const tree = deserializeTree(item?.tree);
+      if (!tree) continue;
+      const leaves = listLeaves(tree);
+      if (!leaves.length) continue;
+      workspaces.push({
+        id: typeof item.id === "string" && item.id ? item.id : nextId("ws-"),
+        tree,
+        activeTileId: leaves[0].id,
+      });
+    }
+    return {
+      workspaces,
+      activeWorkspaceId: typeof raw.activeWorkspaceId === "string" ? raw.activeWorkspaceId : "",
+    };
+  }
+  // Legacy single-tree migration
+  const tree = deserializeTree(raw);
+  if (!tree) return null;
+  const leaves = listLeaves(tree);
+  if (!leaves.some(l => l.tab)) return null;
+  const ws = { id: nextId("ws-"), tree, activeTileId: leaves[0].id };
+  return { workspaces: [ws], activeWorkspaceId: ws.id };
+}

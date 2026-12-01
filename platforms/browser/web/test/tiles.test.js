@@ -14,6 +14,12 @@ import {
   makeFileTabId,
   isFileTabId,
   parseFileTabId,
+  syncWorkspaces,
+  focusWorkspaceTab,
+  splitWorkspace,
+  closeWorkspaceLeaf,
+  serializeWorkspaces,
+  deserializeWorkspaces,
 } from "../src/lib/tiles.js";
 
 test("makeLeaf creates leaf nodes with defaults and explicit ids", () => {
@@ -177,4 +183,78 @@ test("file tab ID helpers build, detect, and parse file:<machine>|<path>", () =>
 
   assert.equal(isFileTabId("tab-1"), false);
   assert.equal(parseFileTabId("tab-1"), null);
+});
+
+test("Arc workspaces: splitting tab 1 leaves tab 2 unsplit, switching restores split, closing sub-tab un-splits", () => {
+  const fileId = makeFileTabId("mitosis", "notes/todo.md");
+  let workspaces = syncWorkspaces([], ["tab-1", "tab-2", fileId]);
+  assert.equal(workspaces.length, 3);
+  assert.equal(isLeaf(workspaces[0].tree), true);
+  assert.equal(isLeaf(workspaces[1].tree), true);
+
+  // Focus tab-1
+  let activeWsId = "";
+  ({ workspaces, activeWorkspaceId: activeWsId } = focusWorkspaceTab(workspaces, activeWsId, "tab-1"));
+  const ws1Id = activeWsId;
+  assert.equal(listLeaves(workspaces.find(w => w.id === ws1Id).tree).map(l => l.tab).join(","), "tab-1");
+
+  // Split tab-1 right with fileId -> moves fileId into ws1, leaves tab-2 unsplit!
+  const splitRes = splitWorkspace(workspaces, activeWsId, "right", fileId);
+  workspaces = splitRes.workspaces;
+  activeWsId = splitRes.activeWorkspaceId;
+  assert.ok(splitRes.createdId);
+  assert.equal(workspaces.length, 2, "fileId standalone workspace should merge into ws1");
+
+  const ws1 = workspaces.find(w => w.id === ws1Id);
+  const ws2 = workspaces.find(w => w.id !== ws1Id);
+  assert.equal(isLeaf(ws1.tree), false, "ws1 is split");
+  assert.deepEqual(listLeaves(ws1.tree).map(l => l.tab), ["tab-1", fileId]);
+  assert.equal(isLeaf(ws2.tree), true, "tab-2 remains completely unsplit");
+  assert.deepEqual(listLeaves(ws2.tree).map(l => l.tab), ["tab-2"]);
+
+  // Switch to tab-2 -> active workspace is ws2 (unsplit)
+  ({ workspaces, activeWorkspaceId: activeWsId } = focusWorkspaceTab(workspaces, activeWsId, "tab-2"));
+  assert.equal(activeWsId, ws2.id);
+  assert.equal(isLeaf(workspaces.find(w => w.id === activeWsId).tree), true);
+
+  // Switch back to tab-1 -> restores ws1's 2-pane split intact!
+  ({ workspaces, activeWorkspaceId: activeWsId } = focusWorkspaceTab(workspaces, activeWsId, "tab-1"));
+  assert.equal(activeWsId, ws1Id);
+  assert.equal(isLeaf(workspaces.find(w => w.id === activeWsId).tree), false);
+  assert.deepEqual(listLeaves(workspaces.find(w => w.id === activeWsId).tree).map(l => l.tab), ["tab-1", fileId]);
+
+  // Close the file sub-tab -> ws1 un-splits cleanly back to a single tab
+  const fileLeaf = listLeaves(workspaces.find(w => w.id === ws1Id).tree).find(l => l.tab === fileId);
+  const closedSub = closeWorkspaceLeaf(workspaces, activeWsId, ws1Id, fileLeaf.id);
+  workspaces = closedSub.workspaces;
+  activeWsId = closedSub.activeWorkspaceId;
+  assert.equal(closedSub.closedTab, fileId);
+  assert.equal(closedSub.removedWorkspace, false);
+  assert.equal(isLeaf(workspaces.find(w => w.id === ws1Id).tree), true);
+  assert.deepEqual(listLeaves(workspaces.find(w => w.id === ws1Id).tree).map(l => l.tab), ["tab-1"]);
+
+  // Close the last leaf in ws1 -> removes ws1 and falls back to ws2
+  const lastLeaf = listLeaves(workspaces.find(w => w.id === ws1Id).tree)[0];
+  const closedLast = closeWorkspaceLeaf(workspaces, activeWsId, ws1Id, lastLeaf.id);
+  assert.equal(closedLast.closedTab, "tab-1");
+  assert.equal(closedLast.removedWorkspace, true);
+  assert.equal(closedLast.workspaces.length, 1);
+  assert.equal(closedLast.activeWorkspaceId, ws2.id);
+});
+
+test("serializeWorkspaces and deserializeWorkspaces round-trip v2 and migrate legacy trees", () => {
+  let workspaces = syncWorkspaces([], ["tab-1", "tab-2"]);
+  const { workspaces: splitWs, activeWorkspaceId } = splitWorkspace(workspaces, workspaces[0].id, "right", "tab-2");
+  const raw = serializeWorkspaces(splitWs, activeWorkspaceId);
+  assert.equal(raw.v, 2);
+
+  const restored = deserializeWorkspaces(raw);
+  assert.equal(restored.workspaces.length, 1);
+  assert.equal(restored.activeWorkspaceId, activeWorkspaceId);
+  assert.deepEqual(listLeaves(restored.workspaces[0].tree).map(l => l.tab), ["tab-1", "tab-2"]);
+
+  // Legacy single-tree format migrates cleanly
+  const legacy = deserializeWorkspaces({ dir: "h", ratio: 0.5, a: { tab: "a" }, b: { tab: "b" } });
+  assert.equal(legacy.workspaces.length, 1);
+  assert.deepEqual(listLeaves(legacy.workspaces[0].tree).map(l => l.tab), ["a", "b"]);
 });

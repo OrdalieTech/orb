@@ -171,3 +171,39 @@ func TestHighlightCodeAndSimpleMarkdown(t *testing.T) {
 		t.Fatalf("unexpected block types: %+v", blocks)
 	}
 }
+
+func TestTopBarGroupedSubTabsAndCleanFilePane(t *testing.T) {
+	tabs := []Tab{
+		{ID: "t1", Title: "Folio API", Peer: self, Where: device, Loaded: true},
+		{ID: "t2", Title: "Other", Peer: self, Where: device, Loaded: true},
+	}
+	a := testApp(t, testOrb(State{Self: self, Up: true, Tabs: tabs}, Home{Machines: machines(0)}, nil))
+	a.files = map[string]*filePaneState{}
+	fID := fileTabID("mitosis", "notes/todo.md")
+	a.files[fID] = &filePaneState{
+		machine:      "mitosis",
+		path:         "notes/todo.md",
+		name:         "todo.md",
+		content:      "# Todo\n- ship it\n",
+		savedContent: "# Todo\n- ship it\n",
+		previewMD:    true,
+	}
+
+	a.show("t1")
+	a.place(a.active, "right", fID, false)
+
+	tt := ui.NewTester(a.view, 1080, 760)
+	tt.Frame()
+
+	// Top Bar renders both sub-tabs of the split workspace + the other workspace tab.
+	if !tt.HasText("Folio API") || !tt.HasText("todo.md") || !tt.HasText("Other") {
+		t.Fatalf("expected Top Bar grouped sub-tabs, got texts=%q", tt.Texts())
+	}
+	// Clean FilePane header: tidy path + Edit toggle for .md, NO Reload button, NO Save when clean.
+	if !tt.HasText("notes/todo.md") || !tt.HasText("Edit") {
+		t.Fatalf("expected tidy path and Edit toggle, got texts=%q", tt.Texts())
+	}
+	if tt.HasText("Reload") || tt.HasText("MITOSIS") {
+		t.Fatalf("unexpected Reload or MITOSIS badge in FilePane header: %q", tt.Texts())
+	}
+}

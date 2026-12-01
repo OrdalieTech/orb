@@ -15,7 +15,6 @@ import (
 // and width as in a conversation — zero vertical jump when starting a session), with the Mitosis
 // peers, contextual folder scope, and unified threads list scrolling calmly above it.
 func (a *app) homeScreen(c *ui.Context) {
-	a.titleBar(c, func() {})
 	// A small tile keeps Home minimal above its prompt box.
 	small := a.narrow || a.building != nil && a.building.height > 0 && a.building.height < 480
 	pane := ui.Column(c.Key("in:home")).Grow(1).Basis(0).FillWidth().Transition(a.entering)

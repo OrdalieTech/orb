@@ -5,6 +5,9 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+- Arc-style split-inside-a-tab workspaces and minimal top/editor bars (`platforms/desktop`, `platforms/browser/web`):
+  - Inverted the tiling model so splits live inside individual top-level tabs (`workspace` groups): splitting a conversation with a file or terminal keeps other top-level tabs unsplit and renders the split as one grouped pill divided into compact sub-tabs in a single window Top Bar (`[ ■ Refactor auth | ◆ todo.md × ]`).
+  - Trimmed the Top Bar right controls to only `[Overview]` and `[Menu]`, simplified the FilePane header to a single `32px` path + `Edit`/`Save` bar (removing duplicate filenames, badges, `Reload`, and duplicate `×`), and pared the Chat strip down to minimal live status, compact context/quota, and `>_`.
 - Decentralized Mitosis Shared File Pack (`plugins/files`, `plugins/files/dirstore`, `mitosis/transport.go`, `platforms/native/mitosis/daemon`, `platforms/worker/peer`):
   - Added a low-level, pure-Go portable `files.Pack` sync class (`"files"`, implementing `EditableClass` + `RemovalClass`) with configurable size/file caps (default 16 MiB total / 4 MiB per file, optional `mitosis.filesMaxBytes`), zero-write idempotent convergence, deterministic `.conflict-<hash>` sibling preservation on concurrent offline edits, and digest tombstones for removals. Backed by real files in `~/.orb/shared/` on native machines and `DocumentStore` on browser tabs / Cloudflare Workers.
   - Added `host.fs.{list,read,write,delete}` RPCs (under `hostAllowed`) and unified `mitosis/view` intents `fs.{list,read,write,delete}` serving both live local/remote machine files AND `machine: "mitosis"` shared pack files (with optimistic `expected_mod_time` conflict detection and atomic writes).
