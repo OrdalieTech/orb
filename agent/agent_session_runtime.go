@@ -313,7 +313,7 @@ func (runtime *AgentSessionRuntime) retryMissingCWD(
 func ForkSessionInto(ctx context.Context, source *sessionstore.SessionManager, cwd, sessionDir string) (*sessionstore.SessionManager, error) {
 	repo := source.HarnessRepo()
 	if repo == nil {
-		return sessionstore.ForkFrom(source.GetSessionFile(), cwd, sessionDir)
+		return sessionstore.ForkFrom(source.GetSessionFile(), cwd, sessionDir, sessionstore.WithAgentDir(source.AgentDir()))
 	}
 	metadata, _ := source.HarnessMetadata()
 	leaf := ""
@@ -417,7 +417,7 @@ func (runtime *AgentSessionRuntime) NewSession(
 		} else if manager.IsHarnessBacked() {
 			return nil, fmt.Errorf("%w: new session", sessionstore.ErrHarnessStorageReplacement)
 		} else if manager.IsPersisted() {
-			replacement, err = sessionstore.Create(manager.GetCWD(), manager.GetSessionDir())
+			replacement, err = sessionstore.Create(manager.GetCWD(), manager.GetCustomSessionDir(), sessionstore.WithAgentDir(manager.AgentDir()))
 		} else {
 			replacement, err = sessionstore.InMemory(manager.GetCWD())
 		}
@@ -553,10 +553,10 @@ func (runtime *AgentSessionRuntime) switchSession(
 		} else if manager.IsHarnessBacked() {
 			return nil, fmt.Errorf("%w: switch session", sessionstore.ErrHarnessStorageReplacement)
 		} else {
-			replacement, err = sessionstore.Open(path, "", openOptions...)
+			replacement, err = sessionstore.Open(path, manager.GetCustomSessionDir(), append(openOptions, sessionstore.WithAgentDir(manager.AgentDir()))...)
 		}
 		if err == nil && options.Fork {
-			replacement, err = ForkSessionInto(ctx, replacement, options.CWDOverride, manager.GetSessionDir())
+			replacement, err = ForkSessionInto(ctx, replacement, options.CWDOverride, manager.GetCustomSessionDir())
 		}
 		if err != nil {
 			return nil, err
@@ -752,7 +752,7 @@ func (runtime *AgentSessionRuntime) importFromJSONL(ctx context.Context, inputPa
 						return nil, err
 					}
 				}
-				prepared, err := sessionstore.Open(destination, sessionDir, openOptions...)
+				prepared, err := sessionstore.Open(destination, manager.GetCustomSessionDir(), append(openOptions, sessionstore.WithAgentDir(manager.AgentDir()))...)
 				if err == nil {
 					err = AssertSessionCWD(prepared, manager.GetCWD())
 				}
@@ -782,12 +782,12 @@ func (runtime *AgentSessionRuntime) importFromJSONL(ctx context.Context, inputPa
 				}
 				source = destination
 			}
-			if replacement, err = sessionstore.Open(source, sessionDir, openOptions...); err != nil {
+			if replacement, err = sessionstore.Open(source, manager.GetCustomSessionDir(), append(openOptions, sessionstore.WithAgentDir(manager.AgentDir()))...); err != nil {
 				return nil, err
 			}
 		}
 		if fork {
-			if replacement, err = ForkSessionInto(ctx, replacement, cwdOverride, sessionDir); err != nil {
+			if replacement, err = ForkSessionInto(ctx, replacement, cwdOverride, manager.GetCustomSessionDir()); err != nil {
 				return nil, err
 			}
 		}
@@ -1065,7 +1065,7 @@ func forkPersistedSession(current *sessionstore.SessionManager, targetID string)
 		return nil, errors.New("Persisted session is missing a session file") //nolint:staticcheck // Upstream text.
 	}
 	if targetID == "" {
-		forked, err := sessionstore.Create(current.GetCWD(), current.GetSessionDir())
+		forked, err := sessionstore.Create(current.GetCWD(), current.GetCustomSessionDir(), sessionstore.WithAgentDir(current.AgentDir()))
 		if err == nil {
 			parent := currentFile
 			_, err = forked.NewSession(sessionstore.NewSessionOptions{ParentSession: &parent})
@@ -1075,7 +1075,8 @@ func forkPersistedSession(current *sessionstore.SessionManager, targetID string)
 	if _, err := os.Stat(currentFile); err != nil {
 		return nil, errors.New("This session has not been saved yet. Wait for the first assistant response before cloning or forking it.") //nolint:staticcheck // Upstream text.
 	}
-	forked, err := sessionstore.Open(currentFile, current.GetSessionDir())
+	// Keep the cwd the session runs in; it differs from the header's after "continue in current cwd".
+	forked, err := sessionstore.Open(currentFile, current.GetCustomSessionDir(), sessionstore.WithCwdOverride(current.GetCWD()), sessionstore.WithAgentDir(current.AgentDir()))
 	if err != nil {
 		return nil, err
 	}

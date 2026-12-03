@@ -5,6 +5,10 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+- Upstream parity target is pi 1.8.0 (`867444aa`).
+- An opened session (`orb --session <path>`, `/resume`) now creates `/new`, `/fork` and `/clone` sessions in its cwd's default session directory instead of the opened file's folder, unless a custom session directory is set; a session resumed with "continue in current cwd" is no longer treated as stored in a custom `--session-dir`, and the resume hint gives the file path for a session opened from outside the session directory. Session directories are created with the first session file.
+- Extensions can record usage the session's messages do not carry, such as a subagent's, with `pi.appendUsage({ kind, provider, model, usage, note })`; the footer and session stats count it, `/tree` hides it, and it never reaches the model. Usage entries written by pi (its cache warmer) keep their bytes.
+- DeepSeek Flash gets mid-conversation system messages in place and keeps its cached prefix; DeepSeek V4 Pro gets one merged leading prompt.
 - Recurring version checks & in-app update encouragement across all clients (`mitosis/view`, Desktop, Android, Web):
   - Tightened `mitosis/view` release polling from 6h to 30m (2m retry when offline) and added an on-demand `version.check` intent.
   - Desktop now includes a native macOS `Orb → Check for Updates…` menu bar item (updating its label/badge when a new version is out), polls on startup / 30m / window focus, shows a quiet Top Bar `Update X.Y.Z` pill with a 24h dismiss snooze, and supports in-app macOS `.app` bundle download + SHA-256 verification + atomic swap & relaunch when desktop assets are attached (with clean CLI/Mitosis update + one-click release link fallback).

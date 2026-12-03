@@ -2857,6 +2857,9 @@ func (mode *InteractiveMode) navigateFromTree(selectedID string) {
 
 func treeEntryVisible(node *sessionstore.SessionTreeNode, current bool, filterMode string) bool {
 	entry := node.Entry
+	if entry.Type == "usage" {
+		return false
+	}
 	if entry.Type == "message" {
 		role, text := sessionMessageRoleText(entry.Message)
 		if role == "assistant" && text == "" && !current {
@@ -5308,10 +5311,15 @@ func formatResumeCommand(manager *sessionstore.SessionManager, outputTTY bool) s
 		return ""
 	}
 	arguments := []string{"orb"}
-	if !manager.UsesDefaultSessionDir() {
-		arguments = append(arguments, "--session-dir", quoteResumeArgument(manager.GetSessionDir()))
+	if customDir := manager.GetCustomSessionDir(); customDir != "" {
+		arguments = append(arguments, "--session-dir", quoteResumeArgument(customDir))
 	}
-	arguments = append(arguments, "--session", manager.GetSessionID())
+	// A session opened from outside its session directory (orb --session <path>) resumes by path.
+	if filepath.Dir(sessionFile) == manager.GetSessionDir() {
+		arguments = append(arguments, "--session", manager.GetSessionID())
+	} else {
+		arguments = append(arguments, "--session", quoteResumeArgument(sessionFile))
+	}
 	return strings.Join(arguments, " ")
 }
 

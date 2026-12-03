@@ -1298,6 +1298,7 @@ type API interface {
 	SendMessage(context.Context, CustomMessage, *SendMessageOptions) error
 	SendUserMessage(context.Context, ai.UserContent, *SendUserMessageOptions) error
 	AppendEntry(context.Context, string, any) error
+	AppendUsage(context.Context, UsageRecord) error
 	SetSessionName(context.Context, string) error
 	GetSessionName(context.Context) (*string, error)
 	SetLabel(context.Context, string, *string) error
@@ -1313,4 +1314,14 @@ type API interface {
 	RegisterProviderConfig(string, ProviderConfig)
 	UnregisterProvider(string)
 	Events() EventBus
+}
+
+// UsageRecord is usage recorded with pi.appendUsage(): Kind names its source
+// (for example "subagent"), Note qualifies it.
+type UsageRecord struct {
+	Kind     string   `json:"kind"`
+	Provider string   `json:"provider"`
+	Model    string   `json:"model"`
+	Usage    ai.Usage `json:"usage"`
+	Note     string   `json:"note,omitempty"`
 }

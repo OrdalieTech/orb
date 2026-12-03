@@ -331,24 +331,28 @@ function defaultSessionDirPath(cwd, agentDir = getAgentDir()) {
 /**
  * Session handle. `create()` eagerly creates a real, writable session
  * directory using the same path scheme as the Go side (extensions write-probe
- * it before any protocol round-trip); `inMemory()` mirrors upstream's empty
- * sessionDir. appendSessionInfo is best-effort and forwarded to the transport
- * when bound; queued names stay on `sessionInfoNames` for the bridge.
+ * it before any protocol round-trip; pi 1.8 leaves it to the first session
+ * file); `inMemory()` mirrors upstream's empty sessionDir. appendSessionInfo
+ * is best-effort and forwarded to the transport when bound; queued names stay
+ * on `sessionInfoNames` for the bridge.
  */
 export class SessionManager {
-	constructor(kind, cwd, sessionDir, persist) {
+	constructor(kind, cwd, sessionDir, persist, customSessionDir) {
 		this.kind = kind;
 		this.cwd = cwd;
 		this.sessionDir = sessionDir;
+		this.customSessionDir = customSessionDir;
 		this.persist = persist;
 		this.sessionInfoNames = [];
 	}
 
 	static create(cwd, sessionDir, _options = {}) {
 		const resolvedCwd = resolve(expandTildePath(cwd));
-		const dir = sessionDir ? resolve(expandTildePath(sessionDir)) : defaultSessionDirPath(resolvedCwd);
-		mkdirSync(dir, { recursive: true });
-		return new SessionManager("create", resolvedCwd, dir, true);
+		const defaultDir = defaultSessionDirPath(resolvedCwd);
+		const custom = sessionDir ? resolve(expandTildePath(sessionDir)) : undefined;
+		const customSessionDir = custom === defaultDir ? undefined : custom;
+		mkdirSync(customSessionDir ?? defaultDir, { recursive: true });
+		return new SessionManager("create", resolvedCwd, customSessionDir ?? defaultDir, true, customSessionDir);
 	}
 
 	static inMemory(cwd = process.cwd(), _options = {}) {
@@ -357,6 +361,15 @@ export class SessionManager {
 
 	getSessionDir() {
 		return this.sessionDir;
+	}
+
+	/** The custom session directory, or undefined when sessions use the cwd's default directory. */
+	getCustomSessionDir() {
+		return this.customSessionDir;
+	}
+
+	usesDefaultSessionDir() {
+		return this.customSessionDir === undefined;
 	}
 
 	getCwd() {
@@ -385,7 +398,7 @@ attachUnsupportedMethods(
 	[
 		"setSessionFile", "newSession", "buildSessionContext", "getEntries", "getBranch",
 		"appendMessage", "appendCustomEntry", "appendCompaction", "appendLabel", "getSessionFile",
-		"getSessionId", "getSessionName", "usesDefaultSessionDir", "branchFrom", "resetToMessage",
+		"getSessionId", "getSessionName", "branchFrom", "resetToMessage",
 	],
 	SUPPORTED,
 );
@@ -663,7 +676,6 @@ export const ModelSelectorComponent = stub("ModelSelectorComponent");
 export const OAuthSelectorComponent = stub("OAuthSelectorComponent");
 export const ProjectTrustStore = stub("ProjectTrustStore");
 export const RpcClient = stub("RpcClient");
-export const SHELL_COMMAND_ENV_VAR = stub("SHELL_COMMAND_ENV_VAR");
 export const SessionSelectorComponent = stub("SessionSelectorComponent");
 export const SettingsSelectorComponent = stub("SettingsSelectorComponent");
 export const ShowImagesSelectorComponent = stub("ShowImagesSelectorComponent");
@@ -778,5 +790,7 @@ export const withFileMutationQueue = stub("withFileMutationQueue");
 export const wrapRegisteredTool = stub("wrapRegisteredTool");
 export const wrapRegisteredTools = stub("wrapRegisteredTools");
 export const isPowerShellToolResult = (event) => event.toolName === "powershell";
+// The environment variable that carries the command when getShellConfig() returns commandTransport "env".
+export const SHELL_COMMAND_ENV_VAR = "PI_BASH_COMMAND";
 
 export { detectSupportedImageMimeTypeFromFile } from "./internal/mime.mjs";

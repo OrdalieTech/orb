@@ -262,11 +262,7 @@ func NewAgentSession(opts AgentSessionOptions) (*AgentSessionResult, error) {
 		}
 	}
 	if sm == nil {
-		sessionDir, err := sessionstore.DefaultSessionDir(cwd, agentDir)
-		if err != nil {
-			return nil, err
-		}
-		sm, err = sessionstore.Create(cwd, sessionDir)
+		sm, err = sessionstore.Create(cwd, "", sessionstore.WithAgentDir(agentDir))
 		if err != nil {
 			return nil, err
 		}

@@ -34,10 +34,10 @@ function clearTheme() {
 // ── Export surface ───────────────────────────────────────────────────────────
 
 test("modules expose every upstream runtime export name", () => {
-	assert.equal(Object.keys(codingAgent).length, 158);
-	assert.equal(Object.keys(ai).length, 148);
-	assert.equal(Object.keys(aiCompat).length, 148);
-	assert.equal(Object.keys(tui).length, 96);
+	assert.equal(Object.keys(codingAgent).length, 159);
+	assert.equal(Object.keys(ai).length, 149);
+	assert.equal(Object.keys(aiCompat).length, 149);
+	assert.equal(Object.keys(tui).length, 97);
 	for (const name of manifest.modules["coding-agent"].implemented) {
 		assert.ok(name in codingAgent, `coding-agent missing ${name}`);
 	}
@@ -370,6 +370,11 @@ test("SessionManager.create yields a real writable session dir; inMemory does no
 		writeFileSync(join(dir, ".probe"), ""); // the plugin's write probe
 		assert.equal(manager.persist, true);
 		assert.equal(manager.getCwd(), cwd);
+		assert.equal(manager.usesDefaultSessionDir(), true);
+		assert.equal(manager.getCustomSessionDir(), undefined);
+		const custom = codingAgent.SessionManager.create(cwd, join(cwd, "sessions"));
+		assert.equal(custom.getCustomSessionDir(), join(cwd, "sessions"));
+		assert.equal(codingAgent.SessionManager.create(cwd, dir).usesDefaultSessionDir(), true);
 		assert.equal(typeof manager.appendSessionInfo("My run"), "string");
 		assert.deepEqual(manager.sessionInfoNames, ["My run"]);
 

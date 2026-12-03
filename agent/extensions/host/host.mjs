@@ -1820,6 +1820,9 @@ if (definition.default !== undefined && typeof definition.default !== definition
 		api.sendMessage = (message, options) => { void fireStateAction(state, "send_message", { message, options }); };
 		api.sendUserMessage = (content, options) => { void fireStateAction(state, "send_user_message", { content, options }); };
 		api.appendEntry = (customType, data) => { void fireStateAction(state, "append_entry", { customType, data }); };
+		api.appendUsage = ({ kind, provider, model, usage, note }) => {
+			void fireStateAction(state, "append_usage", { kind, provider, model, usage, note });
+		};
 		api.setSessionName = (name) => {
 			state.stateSnapshot.sessionName = String(name);
 			if (state.stateSnapshot.session) state.stateSnapshot.session.sessionName = String(name);

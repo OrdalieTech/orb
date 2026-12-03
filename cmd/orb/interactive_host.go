@@ -244,10 +244,7 @@ func (host *interactiveSessionHost) ListAllSessionsContext(ctx context.Context, 
 // allSessionsDir is the directory every project's sessions are listed from:
 // "" lists them under the agent directory.
 func (host *interactiveSessionHost) allSessionsDir() string {
-	if manager := host.Session().Manager(); !manager.UsesDefaultSessionDir() {
-		return manager.GetSessionDir()
-	}
-	return ""
+	return host.Session().Manager().GetCustomSessionDir()
 }
 
 // spoken leaves out conversations nobody wrote in, as the current one is

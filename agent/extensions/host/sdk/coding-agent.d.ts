@@ -3,7 +3,7 @@
 // Every upstream export name is declared so Node type-stripping and the loader's
 // type-only-import classifier see the same surface as the real package.
 
-// Value exports (159; 15 implemented, the rest are unsupported stubs at runtime):
+// Value exports (159; 16 implemented, the rest are unsupported stubs at runtime):
 export declare const AgentSession: any;
 export declare const AgentSessionRuntime: any;
 export declare const ArminComponent: any;
@@ -37,7 +37,7 @@ export declare const ModelSelectorComponent: any;
 export declare const OAuthSelectorComponent: any;
 export declare const ProjectTrustStore: any;
 export declare const RpcClient: any;
-export declare const SHELL_COMMAND_ENV_VAR: any;
+export declare const SHELL_COMMAND_ENV_VAR: "PI_BASH_COMMAND";
 export declare const SessionManager: any;
 export declare const SessionSelectorComponent: any;
 export declare const SettingsManager: any;

@@ -647,6 +647,14 @@ func (host *stateHost) runAction(manager *Manager, generation *generation, raw j
 		if err := api.AppendEntry(ctx, args.CustomType, data); err != nil {
 			return nil, err
 		}
+	case "append_usage":
+		var record extensions.UsageRecord
+		if err := json.Unmarshal(request.Args, &record); err != nil {
+			return nil, err
+		}
+		if err := api.AppendUsage(ctx, record); err != nil {
+			return nil, err
+		}
 	case "set_session_name":
 		var args struct {
 			Name string `json:"name"`

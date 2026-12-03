@@ -61,3 +61,55 @@ func TestSummaryUsagePersistsInUpstreamOrderAndReloads(t *testing.T) {
 		}
 	}
 }
+
+// A usage entry (pi.appendUsage, pi's cache warmer) keeps pi's bytes, counts in the totals and
+// never reaches the model.
+func TestUsageEntryRoundTripsCountsAndStaysOutOfContext(t *testing.T) {
+	dir := t.TempDir()
+	written := `{"type":"usage","id":"u1","parentId":"m1","timestamp":"2026-12-03T00:00:01.000Z","kind":"cache_warm","provider":"anthropic","model":"claude-x","usage":{"input":1,"output":2,"cacheRead":3,"cacheWrite":4,"totalTokens":10,"cost":{"input":0.1,"output":0.2,"cacheRead":0.3,"cacheWrite":0.4,"total":1}},"note":"idle 5m","extra":true}`
+	file := `{"type":"session","version":3,"id":"s","timestamp":"2026-12-03T00:00:00.000Z","cwd":"` + filepath.ToSlash(dir) + `"}` + "\n" +
+		`{"type":"message","id":"m1","parentId":null,"timestamp":"2026-12-03T00:00:00.500Z","message":{"role":"user","content":"hi","timestamp":1}}` + "\n" + written + "\n"
+	path := filepath.Join(dir, "s.jsonl")
+	if err := os.WriteFile(path, []byte(file), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manager, err := Open(path, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jsonl, err := manager.JSONL()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(jsonl) != file {
+		t.Fatalf("rewritten session =\n%s\nwant\n%s", jsonl, file)
+	}
+	if _, err := manager.AppendUsage("subagent", "openai", "gpt-y", ai.Usage{Input: 5, Cost: ai.Cost{Total: 2}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if stats, _ := manager.AggregateStats(); stats.InputTokens != 6 || stats.Cost != 3 {
+		t.Fatalf("aggregate = %+v, want both usage entries counted", stats)
+	}
+	if messages := manager.BuildSessionContext().Messages; len(messages) != 1 {
+		t.Fatalf("context messages = %d, want only the user message", len(messages))
+	}
+	branch := manager.GetBranch()
+	appended, err := branch[len(branch)-1].MarshalJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shape struct {
+		Kind, Provider, Model string
+		Note                  *string
+	}
+	if json.Unmarshal(appended, &shape) != nil || shape.Kind != "subagent" || shape.Model != "gpt-y" || shape.Note != nil {
+		t.Fatalf("appended usage entry = %s", appended)
+	}
+	preview, err := manager.BranchPreview()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entry := preview.GetEntry("u1"); entry == nil || entry.Kind != "cache_warm" || entry.Note != "idle 5m" {
+		t.Fatalf("branch preview lost the usage entry fields: %+v", entry)
+	}
+}

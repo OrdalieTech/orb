@@ -66,7 +66,10 @@ func FromHarnessStorage(storage harness.SessionStorage, options ...Option) (*Ses
 			sessionDir = path.Dir(sessionFile)
 		}
 	}
-	manager := newManager(cwd, sessionDir, persisted, resolved)
+	manager, err := newManager(cwd, sessionDir, persisted, resolved)
+	if err != nil {
+		return nil, err
+	}
 	manager.sessionID = metadata.ID
 	manager.sessionFile = sessionFile
 	manager.harnessStorage = storage
@@ -220,6 +223,7 @@ func sessionEntryFromHarness(entry harness.SessionTreeEntry) SessionEntry {
 		CustomType: entry.CustomType, Data: entry.Data, Content: entry.Content,
 		Display: entry.Display, TargetID: targetID, LeafTargetID: ptr.Clone(entry.TargetID),
 		Label: ptr.Clone(entry.Label), Name: entry.Name, Replacement: entry.Replacement,
+		Kind: entry.Kind, Model: entry.Model, Note: entry.Note,
 	}
 }
 
@@ -244,6 +248,7 @@ func harnessEntryFromSession(entry SessionEntry) harness.SessionTreeEntry {
 		CustomType: entry.CustomType, Data: entry.Data, Content: entry.Content,
 		Display: entry.Display, TargetID: targetID, HasTargetID: entry.Type == "leaf" || entry.Type == "label" || entry.Type == "context_edit",
 		Label: entry.Label, Name: entry.Name, Replacement: entry.Replacement,
+		Kind: entry.Kind, Model: entry.Model, Note: entry.Note,
 	}
 }
 

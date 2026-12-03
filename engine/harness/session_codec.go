@@ -131,6 +131,9 @@ func decodeHarnessEntryObject(object map[string]json.RawMessage) (SessionTreeEnt
 		}
 	}
 	decodeHarnessStringInto(object["fromId"], &entry.FromID)
+	decodeHarnessStringInto(object["kind"], &entry.Kind)
+	decodeHarnessStringInto(object["model"], &entry.Model)
+	decodeHarnessStringInto(object["note"], &entry.Note)
 	decodeHarnessStringInto(object["customType"], &entry.CustomType)
 	entry.Data = sharedRaw(object["data"])
 	entry.Content = sharedRaw(object["content"])
@@ -316,6 +319,12 @@ func marshalHarnessEntry(entry SessionTreeEntry) ([]byte, error) {
 		}
 	case "session_info":
 		members = append(members, harnessString("name", entry.Name))
+	case "usage":
+		members = append(members, harnessString("kind", entry.Kind), harnessString("provider", entry.Provider),
+			harnessString("model", entry.Model), harnessJSON("usage", entry.Usage))
+		if entry.Note != "" {
+			members = append(members, harnessString("note", entry.Note))
+		}
 	case "context_edit":
 		if entry.TargetID == nil {
 			target = json.RawMessage(`""`)

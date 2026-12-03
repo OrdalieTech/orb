@@ -114,6 +114,7 @@ func (runtime *SessionRuntime) bindExtensions(runtimeConfig SessionRuntimeConfig
 		SendMessage:     runtime.sendExtensionMessage,
 		SendUserMessage: runtime.sendExtensionUserMessage,
 		AppendEntry:     runtime.appendExtensionEntry,
+		AppendUsage:     runtime.appendExtensionUsage,
 		SetSessionName:  runtime.setExtensionSessionName,
 		GetSessionName:  func(context.Context) (*string, error) { return runtime.manager.GetSessionName(), nil },
 		SetLabel: func(_ context.Context, id string, label *string) error {
@@ -1326,6 +1327,17 @@ func (runtime *SessionRuntime) sendExtensionUserMessage(ctx context.Context, con
 
 func (runtime *SessionRuntime) appendExtensionEntry(_ context.Context, customType string, data any) error {
 	id, err := runtime.manager.AppendCustomEntry(customType, data)
+	if err != nil {
+		return err
+	}
+	if entry := runtime.manager.GetEntry(id); entry != nil {
+		runtime.emit(EntryAppendedEvent{Entry: *entry})
+	}
+	return nil
+}
+
+func (runtime *SessionRuntime) appendExtensionUsage(_ context.Context, record extensions.UsageRecord) error {
+	id, err := runtime.manager.AppendUsage(record.Kind, record.Provider, record.Model, record.Usage, record.Note)
 	if err != nil {
 		return err
 	}

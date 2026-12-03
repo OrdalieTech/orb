@@ -350,3 +350,46 @@ func prefixedIDGenerator(prefix string) IDGenerator {
 		return fmt.Sprintf("%s%07d", prefix, index), nil
 	}
 }
+
+// pi 1.8: an opened session creates new sessions in its cwd's default directory, not the file's
+// folder, and the directory appears with the first session file.
+func TestOpenWithoutSessionDirUsesTheCWDDefault(t *testing.T) {
+	root := t.TempDir()
+	agentDir, oldCWD, newCWD := filepath.Join(root, "agent"), filepath.Join(root, "old"), filepath.Join(root, "new")
+	custom, err := Create(oldCWD, filepath.Join(root, "custom"), WithAgentDir(agentDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if custom.UsesDefaultSessionDir() || custom.GetCustomSessionDir() != filepath.Join(root, "custom") {
+		t.Fatalf("custom dir = %q", custom.GetCustomSessionDir())
+	}
+	if _, err := custom.AppendMessage(json.RawMessage(`{"role":"user","content":"hi"}`)); err != nil {
+		t.Fatal(err)
+	}
+	opened, err := Open(custom.GetSessionFile(), "", WithAgentDir(agentDir), WithCwdOverride(newCWD))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defaultDir, err := DefaultSessionDirPath(newCWD, agentDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !opened.UsesDefaultSessionDir() || opened.GetSessionDir() != defaultDir {
+		t.Fatalf("opened session dir = %q custom=%q, want default %q", opened.GetSessionDir(), opened.GetCustomSessionDir(), defaultDir)
+	}
+	if _, err := opened.NewSession(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(defaultDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("session dir exists before the first write: %v", err)
+	}
+	if _, err := opened.AppendMessage(json.RawMessage(`{"role":"user","content":"hi"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Dir(opened.GetSessionFile()) != defaultDir {
+		t.Fatalf("new session file = %q", opened.GetSessionFile())
+	}
+	if _, err := os.Stat(opened.GetSessionFile()); err != nil {
+		t.Fatal(err)
+	}
+}

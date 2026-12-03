@@ -352,8 +352,8 @@ func providers() []provider {
 			completionsCompat: static(compat("supportsStore", false, "maxTokensField", "max_tokens",
 				"requiresReasoningContentOnAssistantMessages", true, "thinkingFormat", "deepseek", "supportsStrictMode", true)),
 			finalize: func(m *model, _ *buildContext) {
-				// DeepSeek V4 Pro accepts plain system text in place mid-conversation.
-				if m.ID == "deepseek-v4-pro" {
+				// DeepSeek reports system_prompt_update "in-history" for Flash only; V4 Pro moves a later system message into the leading prompt.
+				if m.ID == "deepseek-flash" {
 					m.mergeCompat(compat("supportsMidConvoSystemMessages", true))
 				}
 			},
