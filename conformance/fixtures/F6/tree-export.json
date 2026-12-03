@@ -636,19 +636,19 @@
     "sessionDataJSON": "{\"header\":{\"type\":\"session\",\"version\":3,\"id\":\"export-source\",\"timestamp\":\"2025-01-01T00:00:00.000Z\",\"cwd\":\"/fixture/project\"},\"entries\":[{\"type\":\"message\",\"id\":\"export-user\",\"parentId\":null,\"timestamp\":\"2025-01-01T00:00:01.000Z\",\"message\":{\"role\":\"user\",\"content\":\"<skill name=\\\"audit\\\" location=\\\"/tmp/SKILL.md\\\">\\n# Skill\\n\\nbody\\n</skill>\\n\\n<script>alert(\\\"xss-fixture\\\")</script>  spaced\",\"timestamp\":1}},{\"type\":\"message\",\"id\":\"export-assistant\",\"parentId\":\"export-user\",\"timestamp\":\"2025-01-01T00:00:02.000Z\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"[unsafe](java\\u0000script:alert(1))\"}],\"api\":\"openai-responses\",\"provider\":\"openai\",\"model\":\"gpt-test\",\"usage\":{\"input\":1,\"output\":1,\"cacheRead\":0,\"cacheWrite\":0,\"totalTokens\":2,\"cost\":{\"input\":0,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0,\"total\":0}},\"stopReason\":\"stop\",\"timestamp\":2}}],\"leafId\":\"export-assistant\"}",
     "assetHashes": {
       "templateHTML": "47d208235b066c856dae69c60281a3b99d164b99be9b81153d880375c9327105",
-      "templateCSS": "8ee19851f8e583277ed396cbb76496687aa556707fdfc1f78d1118bff87c740a",
-      "templateJS": "946bd9e3e8255c1ebb40f806def18007aa9397816291a7bf2ac0e4e99cec07a4",
+      "templateCSS": "c9d26cc314336192021d604c0f1a4a63115172b24d03500571379f9172c06fc9",
+      "templateJS": "f04404c88e557a24c84d3e938d9f6b0521e2127c68ba401cc328315e59719417",
       "markedJS": "438eedfcf932a414d0d0bfeea32dc365c063563b8ca713b4687fc8f8b501e5e4",
       "highlightJS": "837a6fa5b0c736b52bbde2b2b6190f305da3fc9ed41681db5321507057b5c846"
     },
-    "htmlSha256": "54781a67d61a3ba370626b807d955df65cca19a5d96b4fec4353bdeddbf78fea",
-    "htmlBytes": 279764,
+    "htmlSha256": "7fdd9b83a7ca9ed17aff5b78cb56e791a73fe1df190fadee0a83f1beeb38ff63",
+    "htmlBytes": 286058,
     "placeholderCounts": {
       "CSS": 0,
       "JS": 0,
       "SESSION_DATA": 0,
       "MARKED_JS": 0,
-      "HIGHLIGHT_JS": 1,
+      "HIGHLIGHT_JS": 0,
       "THEME_VARS": 0,
       "BODY_BG": 0,
       "CONTAINER_BG": 0,
@@ -678,415 +678,415 @@
     },
     "domProjection": [
       {
-        "attrs": {},
         "closing": false,
-        "name": "html"
+        "name": "html",
+        "attrs": {}
       },
       {
-        "attrs": {},
         "closing": false,
-        "name": "head"
+        "name": "head",
+        "attrs": {}
       },
       {
-        "attrs": {},
         "closing": false,
-        "name": "meta"
+        "name": "meta",
+        "attrs": {}
       },
       {
-        "attrs": {},
         "closing": false,
-        "name": "meta"
+        "name": "meta",
+        "attrs": {}
       },
       {
-        "attrs": {},
         "closing": false,
-        "name": "title"
+        "name": "title",
+        "attrs": {}
       },
       {
-        "attrs": {},
         "closing": true,
-        "name": "title"
+        "name": "title",
+        "attrs": {}
       },
       {
-        "attrs": {},
         "closing": false,
-        "name": "style"
+        "name": "style",
+        "attrs": {}
       },
       {
-        "attrs": {},
         "closing": true,
-        "name": "style"
+        "name": "style",
+        "attrs": {}
       },
       {
-        "attrs": {},
         "closing": true,
-        "name": "head"
+        "name": "head",
+        "attrs": {}
       },
       {
-        "attrs": {},
         "closing": false,
-        "name": "body"
+        "name": "body",
+        "attrs": {}
       },
       {
+        "closing": false,
+        "name": "button",
         "attrs": {
           "id": "hamburger"
-        },
-        "closing": false,
-        "name": "button"
+        }
       },
       {
-        "attrs": {},
         "closing": false,
-        "name": "svg"
+        "name": "svg",
+        "attrs": {}
       },
       {
-        "attrs": {},
         "closing": false,
-        "name": "circle"
+        "name": "circle",
+        "attrs": {}
       },
       {
-        "attrs": {},
         "closing": false,
-        "name": "circle"
+        "name": "circle",
+        "attrs": {}
       },
       {
-        "attrs": {},
         "closing": false,
-        "name": "circle"
+        "name": "circle",
+        "attrs": {}
       },
       {
-        "attrs": {},
         "closing": false,
-        "name": "rect"
+        "name": "rect",
+        "attrs": {}
       },
       {
-        "attrs": {},
         "closing": false,
-        "name": "path"
+        "name": "path",
+        "attrs": {}
       },
       {
-        "attrs": {},
         "closing": true,
-        "name": "svg"
+        "name": "svg",
+        "attrs": {}
       },
       {
-        "attrs": {},
         "closing": true,
-        "name": "button"
+        "name": "button",
+        "attrs": {}
       },
       {
+        "closing": false,
+        "name": "div",
         "attrs": {
           "id": "sidebar-overlay"
-        },
-        "closing": false,
-        "name": "div"
+        }
       },
       {
-        "attrs": {},
         "closing": true,
-        "name": "div"
+        "name": "div",
+        "attrs": {}
       },
       {
+        "closing": false,
+        "name": "div",
         "attrs": {
           "id": "app"
-        },
-        "closing": false,
-        "name": "div"
+        }
       },
       {
+        "closing": false,
+        "name": "aside",
         "attrs": {
           "id": "sidebar"
-        },
-        "closing": false,
-        "name": "aside"
+        }
       },
       {
+        "closing": false,
+        "name": "div",
         "attrs": {
           "class": "sidebar-header"
-        },
-        "closing": false,
-        "name": "div"
+        }
       },
       {
+        "closing": false,
+        "name": "div",
         "attrs": {
           "class": "sidebar-controls"
-        },
-        "closing": false,
-        "name": "div"
+        }
       },
       {
+        "closing": false,
+        "name": "input",
         "attrs": {
+          "type": "text",
           "class": "sidebar-search",
-          "id": "tree-search",
-          "type": "text"
-        },
-        "closing": false,
-        "name": "input"
+          "id": "tree-search"
+        }
       },
       {
-        "attrs": {},
         "closing": true,
-        "name": "div"
+        "name": "div",
+        "attrs": {}
       },
       {
+        "closing": false,
+        "name": "div",
         "attrs": {
           "class": "sidebar-filters"
-        },
-        "closing": false,
-        "name": "div"
+        }
       },
       {
+        "closing": false,
+        "name": "button",
         "attrs": {
           "class": "filter-btn active"
-        },
-        "closing": false,
-        "name": "button"
+        }
       },
       {
-        "attrs": {},
         "closing": true,
-        "name": "button"
+        "name": "button",
+        "attrs": {}
       },
       {
+        "closing": false,
+        "name": "button",
         "attrs": {
           "class": "filter-btn"
-        },
-        "closing": false,
-        "name": "button"
+        }
       },
       {
-        "attrs": {},
         "closing": true,
-        "name": "button"
+        "name": "button",
+        "attrs": {}
       },
       {
+        "closing": false,
+        "name": "button",
         "attrs": {
           "class": "filter-btn"
-        },
-        "closing": false,
-        "name": "button"
+        }
       },
       {
-        "attrs": {},
         "closing": true,
-        "name": "button"
+        "name": "button",
+        "attrs": {}
       },
       {
+        "closing": false,
+        "name": "button",
         "attrs": {
           "class": "filter-btn"
-        },
-        "closing": false,
-        "name": "button"
+        }
       },
       {
-        "attrs": {},
         "closing": true,
-        "name": "button"
+        "name": "button",
+        "attrs": {}
       },
       {
+        "closing": false,
+        "name": "button",
         "attrs": {
           "class": "filter-btn"
-        },
-        "closing": false,
-        "name": "button"
+        }
       },
       {
-        "attrs": {},
         "closing": true,
-        "name": "button"
+        "name": "button",
+        "attrs": {}
       },
       {
+        "closing": false,
+        "name": "button",
         "attrs": {
           "class": "sidebar-close",
           "id": "sidebar-close"
-        },
+        }
+      },
+      {
+        "closing": true,
+        "name": "button",
+        "attrs": {}
+      },
+      {
+        "closing": true,
+        "name": "div",
+        "attrs": {}
+      },
+      {
+        "closing": true,
+        "name": "div",
+        "attrs": {}
+      },
+      {
         "closing": false,
-        "name": "button"
-      },
-      {
-        "attrs": {},
-        "closing": true,
-        "name": "button"
-      },
-      {
-        "attrs": {},
-        "closing": true,
-        "name": "div"
-      },
-      {
-        "attrs": {},
-        "closing": true,
-        "name": "div"
-      },
-      {
+        "name": "div",
         "attrs": {
           "class": "tree-container",
           "id": "tree-container"
-        },
-        "closing": false,
-        "name": "div"
+        }
       },
       {
-        "attrs": {},
         "closing": true,
-        "name": "div"
+        "name": "div",
+        "attrs": {}
       },
       {
+        "closing": false,
+        "name": "div",
         "attrs": {
           "class": "tree-status",
           "id": "tree-status"
-        },
+        }
+      },
+      {
+        "closing": true,
+        "name": "div",
+        "attrs": {}
+      },
+      {
+        "closing": true,
+        "name": "aside",
+        "attrs": {}
+      },
+      {
         "closing": false,
-        "name": "div"
-      },
-      {
-        "attrs": {},
-        "closing": true,
-        "name": "div"
-      },
-      {
-        "attrs": {},
-        "closing": true,
-        "name": "aside"
-      },
-      {
+        "name": "div",
         "attrs": {
-          "aria-label": "Resize session tree sidebar",
-          "aria-orientation": "vertical",
           "id": "sidebar-resizer",
-          "role": "separator"
-        },
-        "closing": false,
-        "name": "div"
+          "role": "separator",
+          "aria-orientation": "vertical",
+          "aria-label": "Resize session tree sidebar"
+        }
       },
       {
-        "attrs": {},
         "closing": true,
-        "name": "div"
+        "name": "div",
+        "attrs": {}
       },
       {
+        "closing": false,
+        "name": "main",
         "attrs": {
           "id": "content"
-        },
-        "closing": false,
-        "name": "main"
+        }
       },
       {
+        "closing": false,
+        "name": "div",
         "attrs": {
           "id": "header-container"
-        },
-        "closing": false,
-        "name": "div"
+        }
       },
       {
-        "attrs": {},
         "closing": true,
-        "name": "div"
+        "name": "div",
+        "attrs": {}
       },
       {
+        "closing": false,
+        "name": "div",
         "attrs": {
           "id": "messages"
-        },
+        }
+      },
+      {
+        "closing": true,
+        "name": "div",
+        "attrs": {}
+      },
+      {
+        "closing": true,
+        "name": "main",
+        "attrs": {}
+      },
+      {
         "closing": false,
-        "name": "div"
-      },
-      {
-        "attrs": {},
-        "closing": true,
-        "name": "div"
-      },
-      {
-        "attrs": {},
-        "closing": true,
-        "name": "main"
-      },
-      {
+        "name": "div",
         "attrs": {
-          "class": "image-modal",
-          "id": "image-modal"
-        },
-        "closing": false,
-        "name": "div"
+          "id": "image-modal",
+          "class": "image-modal"
+        }
       },
       {
+        "closing": false,
+        "name": "img",
         "attrs": {
           "id": "modal-image"
-        },
+        }
+      },
+      {
+        "closing": true,
+        "name": "div",
+        "attrs": {}
+      },
+      {
+        "closing": true,
+        "name": "div",
+        "attrs": {}
+      },
+      {
         "closing": false,
-        "name": "img"
-      },
-      {
-        "attrs": {},
-        "closing": true,
-        "name": "div"
-      },
-      {
-        "attrs": {},
-        "closing": true,
-        "name": "div"
-      },
-      {
+        "name": "script",
         "attrs": {
           "id": "session-data",
           "type": "application/json"
-        },
+        }
+      },
+      {
+        "closing": true,
+        "name": "script",
+        "attrs": {}
+      },
+      {
         "closing": false,
-        "name": "script"
+        "name": "script",
+        "attrs": {}
       },
       {
-        "attrs": {},
         "closing": true,
-        "name": "script"
+        "name": "script",
+        "attrs": {}
       },
       {
-        "attrs": {},
         "closing": false,
-        "name": "script"
+        "name": "script",
+        "attrs": {}
       },
       {
-        "attrs": {},
         "closing": true,
-        "name": "script"
+        "name": "script",
+        "attrs": {}
       },
       {
-        "attrs": {},
         "closing": false,
-        "name": "script"
+        "name": "script",
+        "attrs": {}
       },
       {
-        "attrs": {},
         "closing": true,
-        "name": "script"
+        "name": "script",
+        "attrs": {}
       },
       {
-        "attrs": {},
         "closing": false,
-        "name": "script"
+        "name": "script",
+        "attrs": {}
       },
       {
-        "attrs": {},
         "closing": true,
-        "name": "script"
+        "name": "script",
+        "attrs": {}
       },
       {
-        "attrs": {},
-        "closing": false,
-        "name": "script"
-      },
-      {
-        "attrs": {},
         "closing": true,
-        "name": "script"
+        "name": "body",
+        "attrs": {}
       },
       {
-        "attrs": {},
         "closing": true,
-        "name": "body"
-      },
-      {
-        "attrs": {},
-        "closing": true,
-        "name": "html"
+        "name": "html",
+        "attrs": {}
       }
     ],
     "domTolerances": [
