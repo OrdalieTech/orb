@@ -12,9 +12,12 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import tech.ordalie.orb.core.LiveProc
 import tech.ordalie.orb.core.Reply
 import tech.ordalie.orb.core.Span
+import tech.ordalie.orb.core.Tab
 import tech.ordalie.orb.core.parseFsFind
+import tech.ordalie.orb.core.parseTab
 
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [35])
@@ -155,5 +158,71 @@ class SugarPassTest {
             ),
         )
         assertEquals("0.31.2", tech.ordalie.orb.core.Release.newest("0.31.1", "0.31.2"))
+    }
+
+    @Test
+    fun parseTabAndCollectTabActivityDecomposeParallelProcesses() {
+        val json = JSONObject()
+            .put("id", "tab-1")
+            .put("title", "parallel work")
+            .put("busy", true)
+            .put(
+                "processes",
+                JSONArray()
+                    .put(
+                        JSONObject()
+                            .put("id", "p1")
+                            .put("kind", "scout")
+                            .put("verb", "scout")
+                            .put("target", "inspect Ghostty")
+                            .put("detail", "reading src/terminal.zig")
+                            .put("state", "running"),
+                    )
+                    .put(
+                        JSONObject()
+                            .put("id", "p2")
+                            .put("kind", "scout")
+                            .put("verb", "scout")
+                            .put("target", "check Kitty protocol")
+                            .put("detail", "searching kitty_graphics")
+                            .put("state", "running"),
+                    )
+                    .put(
+                        JSONObject()
+                            .put("id", "p3")
+                            .put("kind", "job")
+                            .put("verb", "job")
+                            .put("target", "go test ./...")
+                            .put("detail", "running mitosis/view")
+                            .put("state", "running"),
+                    ),
+            )
+
+        val tab = parseTab(json)
+        assertEquals(3, tab.processes.size)
+        assertEquals(
+            LiveProc("p1", "scout", "scout", "inspect Ghostty", "reading src/terminal.zig", "running"),
+            tab.processes[0],
+        )
+
+        val snap = collectTabActivity(tab, emptyList())
+        assertFalse(snap.isEmpty)
+        assertEquals(3, snap.processes.size)
+        assertEquals("scout", snap.processes[0].verb)
+        assertEquals("inspect Ghostty", snap.processes[0].target)
+        assertEquals("reading src/terminal.zig", snap.processes[0].detail)
+        assertEquals("scout", snap.processes[1].verb)
+        assertEquals("check Kitty protocol", snap.processes[1].target)
+        assertEquals("job", snap.processes[2].verb)
+        assertEquals("go test ./...", snap.processes[2].target)
+        assertEquals("2 scouts · 1 job", snap.summary)
+        assertFalse(snap.summary.contains("scout, scout"))
+
+        val single = collectTabActivity(
+            Tab(id = "tab-2", processes = listOf(tab.processes[0])),
+            emptyList(),
+        )
+        assertEquals(1, single.processes.size)
+        assertEquals("scout · inspect Ghostty", single.summary)
     }
 }

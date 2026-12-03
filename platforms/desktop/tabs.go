@@ -1004,6 +1004,7 @@ func (a *app) paletteSheet(c *ui.Context) {
 	})
 	if !open {
 		a.palette = false
+		a.restorePromptFocus()
 	}
 }
 

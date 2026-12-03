@@ -418,7 +418,7 @@
     overflow-y: auto;
     overflow-anchor: none;
     overflow-wrap: anywhere;
-    padding: 44px var(--margin) 0;
+    padding: 10px var(--margin) 0;
   }
   .transcript:focus-visible { outline: 0; }
   .chat-col {

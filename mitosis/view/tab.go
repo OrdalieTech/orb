@@ -43,8 +43,9 @@ type Tab struct {
 	Cost          float64   `json:"cost,omitempty"`
 	Usage         *Usage    `json:"usage,omitempty"`
 	Ask           *Ask      `json:"ask,omitempty"`
-	Slots         []Slot    `json:"slots,omitempty"`  // what its plugins show beside it: the task list, a status, the last notice
-	Unread        int       `json:"unread,omitempty"` // answers that finished out of sight since it was last shown
+	Slots         []Slot    `json:"slots,omitempty"`     // what its plugins show beside it: the task list, a status, the last notice
+	Processes     []Process `json:"processes,omitempty"` // decomposed live child processes (each parallel subagent, bg job, tool, peer)
+	Unread        int       `json:"unread,omitempty"`    // answers that finished out of sight since it was last shown
 	Commands      []Command `json:"commands,omitempty"`
 	Models        []string  `json:"models,omitempty"`
 }
@@ -165,7 +166,8 @@ type tab struct {
 	asked                  string
 	questions              []question
 	answers                []any
-	queued, queuedFrom     string // a message waiting for the Orb (a new or reopened thread) to hold another session
+	activityProcs          []Process // live records reported by plugins/activity via widget:activity slot
+	queued, queuedFrom     string    // a message waiting for the Orb (a new or reopened thread) to hold another session
 	nextTry                time.Time
 	tr                     transcript
 	rows                   []json.RawMessage // what the app last received
@@ -366,7 +368,9 @@ func (t *tab) describe() bool {
 			}
 		}
 	}
-	// The strip already shows provider quota and peer connectivity; drop terminal-only marks (e.g. mitosis "○").
+	// Extract structured plugin activity records (subagents, background jobs) into Tab.Processes,
+	// and drop terminal-only marks (e.g. mitosis "○") from visible Slots.
+	t.activityProcs, d.Slots = extractActivityProcesses(d.Slots)
 	t.Slots = slices.DeleteFunc(d.Slots, dropAppSlot)
 	t.Commands = nil
 	for _, c := range d.Commands {

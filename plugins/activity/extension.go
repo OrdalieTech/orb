@@ -2,12 +2,26 @@ package activity
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
 
 	"github.com/OrdalieTech/orb/agent/extensions"
 )
+
+// SnapshotSlotPrefix marks the structured JSON line published to the "activity" widget
+// in headless / Mitosis UIs so views decompose every child agent and background job individually.
+const SnapshotSlotPrefix = "orb-activity-v1:"
+
+type wireRecord struct {
+	ID     string `json:"id"`
+	Source string `json:"source"`
+	Kind   Kind   `json:"kind"`
+	Title  string `json:"title"`
+	Detail string `json:"detail,omitempty"`
+	State  State  `json:"state"`
+}
 
 // View is supplied by the presentation assembly; the activity module stays headless.
 type View interface {
@@ -21,11 +35,30 @@ func Extension(factory ViewFactory) extensions.Factory {
 		var mu sync.Mutex
 		var store *Store
 		var ui extensions.UI
+		var tuiMode bool
 		var view View
 		var refresh func()
 		closed := false
 		show := func() {
-			if ui == nil || store == nil || factory == nil {
+			if ui == nil || store == nil {
+				return
+			}
+			if !tuiMode || factory == nil {
+				var live []wireRecord
+				for _, r := range store.Snapshot() {
+					if r.State.Terminal() {
+						continue
+					}
+					live = append(live, wireRecord{
+						ID: r.ID, Source: r.Source, Kind: r.Kind,
+						Title: r.Title, Detail: r.Detail, State: r.State,
+					})
+				}
+				if len(live) == 0 {
+					ui.SetWidget("activity", nil, nil)
+				} else if b, err := json.Marshal(live); err == nil {
+					ui.SetWidget("activity", &extensions.Widget{Lines: []string{SnapshotSlotPrefix + string(b)}}, nil)
+				}
 				return
 			}
 			if len(store.Snapshot()) == 0 {
@@ -53,8 +86,9 @@ func Extension(factory ViewFactory) extensions.Factory {
 				store = NewStore(id)
 			}
 			closed = false
-			if ctx.HasUI() && ctx.Mode() == extensions.ModeTUI {
+			if ctx.HasUI() {
 				ui = ctx.UI()
+				tuiMode = ctx.Mode() == extensions.ModeTUI
 			}
 			show()
 			return nil, nil

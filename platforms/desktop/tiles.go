@@ -786,6 +786,15 @@ func (a *app) layout(c *ui.Context, x *tile, corner, left bool) {
 		glide.Animation = &moving
 	}
 	e := ui.Column(c).Fill().Background(pal.bg).Bind(&x.at).Transition(glide)
+	if many && x != a.active {
+		dim := float32(0.84)
+		if o.state.Prefs.UnfocusedDim != nil {
+			dim = float32(min(max(*o.state.Prefs.UnfocusedDim, 0.50), 1.0))
+		}
+		if dim < 1 {
+			e.Opacity(dim)
+		}
+	}
 	// What it switched to comes in under its bar, which stays: from the side of the tab it leaves
 	// (Home left of every tab), a fade alone for a terminal in place. Only once it showed
 	// something, and never for a key.

@@ -13,13 +13,21 @@ data class Ask(val id: String, val owner: String, val title: String, val message
 data class PluginSlot(val key: String, val lines: List<String>, val alarm: Boolean)
 data class Window(val name: String, val left: Double, val resets: Long)
 data class Usage(val plan: String, val at: Long, val windows: List<Window>)
+data class LiveProc(
+    val id: String,
+    val kind: String,
+    val verb: String,
+    val target: String,
+    val detail: String,
+    val state: String,
+)
 /** An open conversation; one with no id is Home's, what a new conversation will start on. */
 data class Tab(
     val id: String = "", val title: String = "", val peer: String = "", val where: String = "", val remote: Boolean = false, val cwd: String = "", val busy: Boolean = false,
     val online: Boolean = true, val loaded: Boolean = true, val earlier: Boolean = false, val streaming: Boolean = false, val status: String = "", val model: String = "",
     val thinking: String = "", val levels: List<String> = emptyList(), val context: Double = 0.0, val tokens: Long = 0L, val contextWindow: Long = 0L, val cost: Double = 0.0, val usage: Usage? = null, val ask: Ask? = null,
     val unread: Int = 0, val commands: List<Command> = emptyList(), val models: List<String> = emptyList(), val slots: List<PluginSlot> = emptyList(),
-    val asleep: Boolean = false, val acting: Boolean = false,
+    val asleep: Boolean = false, val acting: Boolean = false, val processes: List<LiveProc> = emptyList(),
 ) {
     val name: String get() = named(title)
     /** What its page says before anything shows. */
@@ -85,6 +93,14 @@ private fun JSONObject.obj(name: String) = optJSONObject(name)
 
 private fun command(o: JSONObject) = Command(o.optString("name"), o.optString("hint"), o.optBoolean("now"))
 private fun window(o: JSONObject) = Window(o.optString("name"), o.optDouble("left"), o.optLong("resets"))
+private fun liveProc(o: JSONObject) = LiveProc(
+    o.optString("id"),
+    o.optString("kind"),
+    o.optString("verb"),
+    o.optString("target"),
+    o.optString("detail"),
+    o.optString("state"),
+)
 private fun tab(o: JSONObject) = Tab(
     o.optString("id"), o.optString("title"), o.optString("peer"), o.optString("where"), o.optBoolean("remote"), o.optString("cwd"), o.optBoolean("busy"), o.optBoolean("online"),
     o.optBoolean("loaded"), o.optBoolean("earlier"), o.optBoolean("streaming"), o.optString("status"), o.optString("model"), o.optString("thinking"), o.strings("levels"),
@@ -92,7 +108,9 @@ private fun tab(o: JSONObject) = Tab(
     o.obj("ask")?.let { Ask(it.optString("id"), it.optString("owner"), it.optString("title"), it.optString("message"), it.strings("choices"), it.optBoolean("free")) },
     o.optInt("unread"), o.list("commands", ::command), o.strings("models"),
     o.list("slots") { PluginSlot(it.optString("key"), it.strings("lines"), it.optBoolean("alarm")) }, o.optBoolean("asleep"), o.optBoolean("acting"),
+    o.list("processes", ::liveProc),
 )
+fun parseTab(o: JSONObject): Tab = tab(o)
 private fun state(o: JSONObject) = State(
     o.optString("self"), o.optBoolean("up"), o.list("tabs", ::tab), o.obj("claim")?.let { Claim(it.optString("invitation"), it.optString("claimant")) },
     o.obj("invitation")?.let { Invitation(it.optString("code"), it.optLong("expires")) }, o.optString("joining"), o.optString("launching"),

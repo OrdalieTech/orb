@@ -413,6 +413,52 @@ func (a *app) promptBox(c *ui.Context, t *Tab, placeholder string) {
 					a.chooseModel(t, false)
 				}
 				ui.Spacer(c)
+				if t != nil && t.Context > 0 {
+					ink := pal.meta
+					if t.Context >= 0.80 {
+						ink = rupture
+					}
+					tip := "Context window in use · click for details"
+					if t.Tokens > 0 && t.ContextWindow > 0 {
+						tip = fmt.Sprintf("%s / %s tokens", formatTokens(t.Tokens), formatTokens(t.ContextWindow))
+						if t.Cost > 0 {
+							tip += fmt.Sprintf(" · $%.2f", t.Cost)
+						}
+					}
+					ctxRow := ui.Row(c).Padding(2, 4).Radius(soft).Shrink(0).AlignItems(ui.Center).Children(func() {
+						ui.Textf(c, "%.0f%%", t.Context*100).FontSize(11).TextColor(ink).SingleLine()
+					})
+					if press(ctxRow.Tooltip(tip)) {
+						a.contextInfo(t)
+					}
+				}
+				if t != nil && t.Usage != nil && len(t.Usage.Windows) > 0 {
+					w := slices.MinFunc(t.Usage.Windows, func(x, y Window) int { return cmp.Compare(x.Left, y.Left) })
+					ink := pal.meta
+					if w.Left < 15 {
+						ink = rupture
+					} else if w.Left <= 35 {
+						ink = pal.mute
+					}
+					left := fmt.Sprintf("%s %.0f%%", w.Name, w.Left)
+					limit := ui.Row(c).Padding(2, 4).Radius(soft).Shrink(0).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, left).FontSize(11).TextColor(ink).SingleLine()
+					})
+					if press(limit.Tooltip("Plan window remaining · click for details")) {
+						a.usage(t)
+					}
+				}
+				if t != nil {
+					term := ui.Row(c).Padding(2, 6).Radius(soft).Shrink(0).AlignItems(ui.Center).Children(func() {
+						feather(c, icTerminal, 13, pal.mute)
+					}).Tooltip("Terminal · " + keys("J"))
+					if a.hasTerminal(t.ID) {
+						term.Background(pal.raised)
+					}
+					if press(term) {
+						a.terminalOf(t.ID)
+					}
+				}
 				empty := strings.TrimSpace(draft) == "" && len(a.readyAttachments(id)) == 0
 				switch {
 				case busy && empty:

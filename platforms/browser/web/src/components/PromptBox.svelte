@@ -1,7 +1,7 @@
 <script>
   import { onDestroy, untrack } from "svelte";
   import { orb } from "../lib/store.svelte.js";
-  import { base, HOME_COMMANDS, tidy } from "../lib/utils.js";
+  import { ago, base, formatTokens, HOME_COMMANDS, tidy, tightestWindow, usageLabel } from "../lib/utils.js";
   import Icon from "./Icon.svelte";
 
   let {
@@ -537,6 +537,34 @@
   let hasText = $derived(draft.trim().length > 0);
   let hasReadyAttachments = $derived(attachments.some(a => a.path && !a.uploading && !a.error));
   let canSend = $derived(hasText || hasReadyAttachments);
+
+  let contextPct = $derived(tab && tab.context > 0 ? Math.round(tab.context * 100) : 0);
+  let contextTooltip = $derived.by(() => {
+    if (!tab || !(tab.context > 0)) return "";
+    const used = tab.tokens ? formatTokens(tab.tokens) : "";
+    const limit = tab.contextWindow ? formatTokens(tab.contextWindow) : "";
+    if (used && limit) return `Context window: ${contextPct}% (${used} / ${limit} tokens)`;
+    if (used) return `Context window: ${contextPct}% (${used} tokens)`;
+    return `Context window: ${contextPct}% used`;
+  });
+  let tightWin = $derived.by(() => {
+    const w = tightestWindow(tab?.usage);
+    return w && w.left <= 35 ? w : null;
+  });
+
+  function showPlan() {
+    const u = tab?.usage;
+    if (!u?.windows?.length) return;
+    orb.pick(
+      [tab.model?.split("/")[0], u.plan, `read ${ago(u.at)}`].filter(Boolean).join(" · "),
+      u.windows.map(w => ({
+        label: `${w.name} · ${Math.round(w.left)}% left`,
+        detail: w.resets
+          ? `resets ${new Date(w.resets).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })}`
+          : "",
+      })),
+    );
+  }
 </script>
 
 <form
@@ -634,6 +662,35 @@
         </span>
       {/if}
     </button>
+
+    {#if contextPct > 0}
+      <span class="deck-ctx" class:alarm={contextPct >= 80} title={contextTooltip}>{contextPct}%</span>
+    {/if}
+
+    {#if tightWin}
+      <button
+        type="button"
+        class="deck-quota"
+        class:alarm={tightWin.left < 15}
+        onclick={showPlan}
+        title={`${usageLabel(tab.usage)} · click for all windows`}
+      >
+        {Math.round(tightWin.left)}%
+      </button>
+    {/if}
+
+    {#if tab && tab.remote}
+      <button
+        type="button"
+        class="deck-icon"
+        class:on={orb.terminalTab === tab.id}
+        onclick={() => orb.toggleTerminal(tab.id)}
+        title="Terminal (Alt+J)"
+        aria-label="Terminal"
+      >
+        <Icon name="terminal" size={14} />
+      </button>
+    {/if}
 
     <input
       bind:this={fileInput}
@@ -839,6 +896,43 @@
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
+  }
+  .deck-ctx {
+    flex-shrink: 0;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--meta);
+    padding: 0 4px;
+    font-variant-numeric: tabular-nums;
+  }
+  .deck-ctx.alarm {
+    color: var(--rupture);
+    font-weight: 600;
+  }
+  .deck-quota {
+    flex-shrink: 0;
+    height: 22px;
+    padding: 0 6px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: var(--recessed);
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--meta);
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+  }
+  .deck-quota.alarm {
+    color: var(--rupture);
+  }
+  .deck-quota:hover {
+    background: var(--hover);
+    color: var(--fg);
+  }
+  .deck-icon.on {
+    color: var(--fg);
+    background: var(--recessed);
   }
   .meter {
     display: inline-flex;

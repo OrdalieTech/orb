@@ -50,7 +50,6 @@ func reading(c *ui.Context) ui.Element {
 }
 
 func (a *app) chat(c *ui.Context, t *Tab) {
-	a.strip(c, t)
 	a.conversation(c, t)
 }
 
@@ -165,57 +164,6 @@ func (a *app) conversation(c *ui.Context, t *Tab) {
 		a.dropOverlay(c, pane)
 	})
 	a.handleDroppedFiles(pane, t.ID, t.Peer)
-}
-
-// strip is the conversation's whisper-quiet 26px telemetry strip: monochrome loader + status when
-// working, compact context/plan percentages, and the >_ terminal toggle.
-func (a *app) strip(c *ui.Context, t *Tab) {
-	pal := p(c)
-	ui.Row(c).FillWidth().Height(26).Padding(0, margin).Gap(10).AlignItems(ui.Center).
-		BorderWidth(0, 0, 1, 0).BorderColor(pal.rule.Alpha(0.45)).Children(func() {
-		ui.Row(c).Grow(1).Basis(0).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
-			if t.Busy {
-				status := cmp.Or(tabBusyLabel(*t, a.o.rows[t.ID]), "working")
-				telemetryLoader(c, pal.fg, 12, 9)
-				ui.Text(c, status).MaxWidth(220).FontSize(11).FontWeight(medium).TextColor(pal.mute).SingleLine()
-			}
-		})
-		if t.Context > 0 {
-			ink := pal.meta
-			if t.Context > 0.8 {
-				ink = rupture
-			}
-			ctxRow := ui.Row(c).Shrink(0).Children(func() {
-				ui.Textf(c, "%d%%", int(math.Round(t.Context*100))).FontSize(11).TextColor(ink).SingleLine()
-			})
-			if press(ctxRow.Tooltip("Context window in use · click for details")) {
-				a.contextInfo(t)
-			}
-		}
-		if t.Usage != nil && len(t.Usage.Windows) > 0 {
-			w := slices.MinFunc(t.Usage.Windows, func(x, y Window) int { return int(x.Left - y.Left) })
-			ink := pal.meta
-			if w.Left < 15 {
-				ink = rupture
-			}
-			left := fmt.Sprintf("%s %d%%", w.Name, int(math.Round(w.Left)))
-			limit := ui.Row(c).Shrink(0).Children(func() {
-				ui.Text(c, left).FontSize(11).TextColor(ink).SingleLine()
-			})
-			if press(limit.Tooltip("Plan window remaining · click for details")) {
-				a.usage(t)
-			}
-		}
-		term := ui.Row(c).Padding(2, 6).Radius(soft).Shrink(0).AlignItems(ui.Center).Children(func() {
-			feather(c, icTerminal, 13, pal.mute)
-		}).Tooltip("Terminal  " + keys("J"))
-		if a.hasTerminal(t.ID) {
-			term.Background(pal.raised)
-		}
-		if press(term) {
-			a.terminalOf(t.ID)
-		}
-	})
 }
 
 // usage is a conversation's plan windows: what is left of each and when it resets, from its Orb's last reading.
@@ -1651,6 +1599,7 @@ func (a *app) modelSheet(c *ui.Context, t *Tab) {
 	}
 	if !open {
 		a.model, a.query, a.modelProvider = "", "", ""
+		a.restorePromptFocus()
 	}
 }
 

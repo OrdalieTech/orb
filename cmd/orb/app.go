@@ -43,10 +43,11 @@ func runApp(ctx context.Context, args []string, streams cliStreams) int {
 	call, done := mitosisOwner(ctx, *profile)
 	defer done()
 	cwd, _ := os.Getwd()
-	tabs, names, hues := filepath.Join(dir, "app-tabs.json"), filepath.Join(dir, "app-names.json"), filepath.Join(dir, "app-hues.json")
+	tabs, names, hues, prefs := filepath.Join(dir, "app-tabs.json"), filepath.Join(dir, "app-names.json"), filepath.Join(dir, "app-hues.json"), filepath.Join(dir, "app-prefs.json")
 	saved, _ := os.ReadFile(tabs)
 	named, _ := os.ReadFile(names)
 	hued, _ := os.ReadFile(hues)
+	prefData, _ := os.ReadFile(prefs)
 	out := json.NewEncoder(streams.Stdout)
 	app := view.New(ctx, view.Options{
 		Call: call,
@@ -66,6 +67,8 @@ func runApp(ctx context.Context, args []string, streams cliStreams) int {
 		SaveNames: func(b []byte) { _ = os.WriteFile(names, b, 0o600) },
 		Hues:      hued,
 		SaveHues:  func(b []byte) { _ = os.WriteFile(hues, b, 0o600) },
+		Prefs:     prefData,
+		SavePrefs: func(b []byte) { _ = os.WriteFile(prefs, b, 0o600) },
 		Latest: func(ctx context.Context) string {
 			tag, _ := selfupdate.LatestTag(ctx, version, http.DefaultClient, latestReleaseURL, 20*time.Second)
 			return selfupdate.Plain(tag)

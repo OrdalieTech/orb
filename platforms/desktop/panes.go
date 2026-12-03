@@ -357,25 +357,27 @@ func (a *app) filePane(c *ui.Context, id string, x *tile) {
 	}
 
 	ui.Column(c).Fill().Background(pal.bg).Children(func() {
-		// Ultra-clean 32px file bar: single tidy path + dirty dot on left; Save only when modified.
-		ui.Row(c).FillWidth().Height(32).Padding(0, margin).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.rule.Alpha(0.55)).Children(func() {
-			ui.Text(c, tidy(st.path)).Grow(1).Basis(0).MinWidth(0).FontSize(12).TextColor(pal.meta).SingleLine().Tooltip(st.path)
-			if dirty {
-				ui.Text(c, "•").FontSize(small).FontWeight(strong).TextColor(rupture)
-			}
-			if dirty {
-				saveLbl := "Save " + keys("S")
-				if st.saving {
-					saveLbl = "Saving…"
+		// Full-bleed clean text editor: omit the redundant header bar when a text/code/Markdown
+		// file is clean and conflict-free (the Top Bar tab chip already shows icon, name, path).
+		showBar := dirty || st.conflict || st.binary || st.bitmap != nil || st.video != nil || st.err != ""
+		if showBar {
+			ui.Row(c).FillWidth().Height(30).Padding(0, margin).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.rule.Alpha(0.55)).Children(func() {
+				ui.Text(c, tidy(st.path)).Grow(1).Basis(0).MinWidth(0).FontSize(12).TextColor(pal.meta).SingleLine().Tooltip(st.path)
+				if dirty {
+					ui.Text(c, "•").FontSize(small).FontWeight(strong).TextColor(rupture)
+					saveLbl := "Save " + keys("S")
+					if st.saving {
+						saveLbl = "Saving…"
+					}
+					btn := hover(ui.Row(c.Key("save")).Padding(2, 9).Radius(6).Background(pal.fg), pal.fg.Alpha(0.85)).Children(func() {
+						ui.Text(c, saveLbl).FontSize(12).FontWeight(medium).TextColor(pal.bg)
+					})
+					if press(btn) && !st.saving {
+						a.saveFilePane(id, false)
+					}
 				}
-				btn := hover(ui.Row(c.Key("save")).Padding(2, 9).Radius(6).Background(pal.fg), pal.fg.Alpha(0.85)).Children(func() {
-					ui.Text(c, saveLbl).FontSize(12).FontWeight(medium).TextColor(pal.bg)
-				})
-				if press(btn) && !st.saving {
-					a.saveFilePane(id, false)
-				}
-			}
-		})
+			})
+		}
 
 		// Conflict banner when modified externally.
 		if st.conflict {

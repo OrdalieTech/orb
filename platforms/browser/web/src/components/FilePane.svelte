@@ -26,6 +26,16 @@
   let isAudio = $derived(mime.startsWith("audio/"));
   let isPdf = $derived(mime === "application/pdf");
   let isSvg = $derived(mime === "image/svg+xml");
+  let kind = $derived(
+    isImage && (binary || isSvg)
+      ? "image"
+      : isVideo && binary
+        ? "video"
+        : binary || isAudio || isPdf
+          ? "raw"
+          : "text",
+  );
+  let showHeader = $derived(dirty || conflict || !!error || kind !== "text");
   let mediaSrc = $derived(
     binary
       ? `data:${mime};base64,${content}`
@@ -128,39 +138,41 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <section class="file-pane" onkeydown={onKeydown}>
-  <header class="file-head">
-    <div class="file-head-left">
-      <span class="file-path">{tidy(parsed?.path || parsed?.name || "file")}</span>
-      {#if dirty}
-        <span class="dirty-dot" title="Unsaved changes">•</span>
-      {/if}
-    </div>
-
-    <div class="file-head-actions">
-      {#if dirty && !binary}
-        <button type="button" class="btn-save" disabled={saving} onclick={() => saveFile(false)}>
-          {saving ? "Saving…" : "Save ⌘S"}
-        </button>
-      {/if}
-      {#if isImage}
-        <div class="seg">
-          <button type="button" onclick={() => (imgZoom = Math.max(0.25, +(imgZoom - 0.25).toFixed(2)))}>−</button>
-          <button type="button" onclick={() => (imgZoom = 1)}>{Math.round(imgZoom * 100)}%</button>
-          <button type="button" onclick={() => (imgZoom = Math.min(4, +(imgZoom + 0.25).toFixed(2)))}>+</button>
-        </div>
-      {/if}
-      {#if !loading && !error}
-        {#if mediaSrc}
-          <a class="btn-icon" href={mediaSrc} target="_blank" rel="noreferrer" title="Open in new tab" aria-label="Open in new tab">
-            <Icon name="external" size={13} />
-          </a>
+  {#if showHeader}
+    <header class="file-head">
+      <div class="file-head-left">
+        <span class="file-path">{tidy(parsed?.path || parsed?.name || "file")}</span>
+        {#if dirty}
+          <span class="dirty-dot" title="Unsaved changes">•</span>
         {/if}
-        <button type="button" class="btn-icon" onclick={downloadFile} title="Download file" aria-label="Download file">
-          <Icon name="download" size={13} />
-        </button>
-      {/if}
-    </div>
-  </header>
+      </div>
+
+      <div class="file-head-actions">
+        {#if dirty && !binary}
+          <button type="button" class="btn-save" disabled={saving} onclick={() => saveFile(false)}>
+            {saving ? "Saving…" : "Save ⌘S"}
+          </button>
+        {/if}
+        {#if kind === "image"}
+          <div class="seg">
+            <button type="button" onclick={() => (imgZoom = Math.max(0.25, +(imgZoom - 0.25).toFixed(2)))}>−</button>
+            <button type="button" onclick={() => (imgZoom = 1)}>{Math.round(imgZoom * 100)}%</button>
+            <button type="button" onclick={() => (imgZoom = Math.min(4, +(imgZoom + 0.25).toFixed(2)))}>+</button>
+          </div>
+        {/if}
+        {#if !loading && !error}
+          {#if mediaSrc}
+            <a class="btn-icon" href={mediaSrc} target="_blank" rel="noreferrer" title="Open in new tab" aria-label="Open in new tab">
+              <Icon name="external" size={13} />
+            </a>
+          {/if}
+          <button type="button" class="btn-icon" onclick={downloadFile} title="Download file" aria-label="Download file">
+            <Icon name="download" size={13} />
+          </button>
+        {/if}
+      </div>
+    </header>
+  {/if}
 
   {#if conflict}
     <div class="conflict-bar" role="alert">

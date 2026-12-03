@@ -9,7 +9,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.*
 import tech.ordalie.orb.core.*
 
-data class LiveProcess(val verb: String, val target: String)
+data class LiveProcess(
+    val id: String = "",
+    val kind: String = "",
+    val verb: String,
+    val target: String,
+    val detail: String = "",
+    val state: String = "",
+)
 data class LiveInput(val question: String)
 
 data class TabActivitySnapshot(
@@ -20,38 +27,72 @@ data class TabActivitySnapshot(
     val isEmpty: Boolean get() = input == null && processes.isEmpty()
 }
 
+private fun pluralizeProcess(label: String, count: Int): String =
+    if (count == 1 || label.endsWith("s")) label else "${label}s"
+
+private fun formatActivitySummary(input: LiveInput?, processes: List<LiveProcess>): String {
+    val parts = buildList {
+        if (input != null) {
+            add("input")
+            if (processes.isEmpty() && input.question.isNotBlank()) add(input.question)
+        }
+        when (processes.size) {
+            0 -> Unit
+            1 -> {
+                val proc = processes.first()
+                add(proc.verb)
+                val desc = proc.target.ifBlank { proc.detail }
+                if (desc.isNotBlank()) add(desc)
+            }
+            else -> {
+                val counts = LinkedHashMap<String, Int>()
+                for (proc in processes) {
+                    val label = proc.verb.ifBlank { proc.kind.ifBlank { "process" } }
+                    counts[label] = (counts[label] ?: 0) + 1
+                }
+                for ((label, count) in counts) {
+                    add("$count ${pluralizeProcess(label, count)}")
+                }
+            }
+        }
+    }
+    return parts.joinToString(" · ")
+}
+
 fun collectTabActivity(t: Tab, rows: List<Row>): TabActivitySnapshot {
     val input = t.ask?.let { ask ->
         LiveInput(ask.title.ifBlank { ask.message }.ifBlank { "waiting for input" })
     }
 
-    val processes = buildList {
-        for (r in rows) {
-            when {
-                r.kind == "run" && r.live -> {
-                    r.actions.filter { it.live && it.verb != "thought" }.forEach { a ->
-                        add(LiveProcess(a.verb.ifBlank { "tool" }, a.target))
+    val processes = if (t.processes.isNotEmpty()) {
+        t.processes.map { proc ->
+            LiveProcess(
+                id = proc.id,
+                kind = proc.kind,
+                verb = proc.verb.ifBlank { proc.kind.ifBlank { "process" } },
+                target = proc.target,
+                detail = proc.detail,
+                state = proc.state,
+            )
+        }
+    } else {
+        buildList {
+            for (r in rows) {
+                when {
+                    r.kind == "run" && r.live -> {
+                        r.actions.filter { it.live && it.verb != "thought" }.forEach { a ->
+                            add(LiveProcess(kind = "tool", verb = a.verb.ifBlank { "tool" }, target = a.target))
+                        }
                     }
-                }
-                r.kind == "peer" -> r.exchange?.takeIf { it.live }?.let { ex ->
-                    add(LiveProcess(ex.who.ifBlank { "subagent" }, ex.text.ifBlank { ex.steps }.ifBlank { ex.status }))
+                    r.kind == "peer" -> r.exchange?.takeIf { it.live }?.let { ex ->
+                        add(LiveProcess(kind = "peer", verb = ex.who.ifBlank { "subagent" }, target = ex.text.ifBlank { ex.steps }.ifBlank { ex.status }))
+                    }
                 }
             }
         }
     }
 
-    val parts = buildList {
-        if (input != null) {
-            add("input")
-            if (input.question.isNotBlank()) add(input.question)
-        }
-        processes.take(3).forEach { proc ->
-            add(if (proc.target.isNotBlank()) "${proc.verb}: ${proc.target}" else proc.verb)
-        }
-        if (processes.size > 3) add("+${processes.size - 3}")
-    }
-
-    return TabActivitySnapshot(input, processes, parts.joinToString(" · "))
+    return TabActivitySnapshot(input, processes, formatActivitySummary(input, processes))
 }
 
 private fun Modifier.leftRail(color: Color, indent: Dp, bottom: Dp = 0.dp) =
@@ -90,7 +131,12 @@ fun LiveActivityBar(t: Tab, rows: List<Row>, modifier: Modifier = Modifier) {
                 snap.processes.forEach { proc ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Top) {
                         T(proc.verb, size = 11.5.sp, weight = Medium, color = p.fg, lines = 1)
-                        if (proc.target.isNotBlank()) T(proc.target, Modifier.weight(1f), size = 11.5.sp, color = p.mute, lines = 2)
+                        if (proc.target.isNotBlank() || proc.detail.isNotBlank()) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                if (proc.target.isNotBlank()) T(proc.target, size = 11.5.sp, color = p.mute, lines = 2)
+                                if (proc.detail.isNotBlank()) T(proc.detail, size = 10.5.sp, color = p.meta, lines = 1)
+                            }
+                        }
                     }
                 }
             }

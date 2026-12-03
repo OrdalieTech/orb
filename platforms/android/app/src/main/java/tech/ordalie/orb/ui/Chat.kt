@@ -45,13 +45,14 @@ private fun turns(rows: List<Row>): List<List<Row>> = buildList {
 @Composable
 fun ColumnScope.Chat(c: Ctx, t: Tab) {
     val v = c.v
-    Strip(t, v.word(t), { c.usage(t) }) { c.nav.go(Screen.Terminal(t)) }
+    val rows = v.rows[t.id].orEmpty()
+    val hasLiveActivity = !collectTabActivity(t, rows).isEmpty
+    Strip(t, v.word(t), hasLiveActivity, { c.usage(t) }) { c.nav.go(Screen.Terminal(t)) }
     var dismissedActing by remember(t.id) { mutableStateOf(false) }
     LaunchedEffect(t.acting) { if (!t.acting) dismissedActing = false }
     AnimatedVisibility(t.acting && !dismissedActing, enter = expandVertically(spring(stiffness = 400f)) + fadeIn(), exit = shrinkVertically() + fadeOut()) {
         PatternBlue(stop = { v.send("abort", "tab" to t.id) }, dismiss = { dismissedActing = true })
     }
-    val rows = v.rows[t.id].orEmpty()
     val turns = turns(rows)
     val lastRowLive = rows.lastOrNull()?.live == true
     // Anchored at the top, the list never moves on its own: what streams in follows only a reader at
@@ -71,9 +72,9 @@ fun ColumnScope.Chat(c: Ctx, t: Tab) {
         LaunchedEffect(t.id) { delay(700); waited = true }
         val ghost by animateFloatAsState(if (turns.isEmpty() && (waited || !t.loaded || t.busy)) 1f else 0f, tween(400), label = "standby")
         if (ghost > 0f && turns.isEmpty()) Column(Modifier.fillMaxSize().alpha(ghost), Arrangement.spacedBy(10.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
-            if (t.busy) {
+            if (t.busy && !hasLiveActivity) {
                 WorkingCue(t.status.ifBlank { "working…" })
-            } else {
+            } else if (!t.busy) {
                 if (!t.loaded) TelemetryLoader(p.mute, size = 16.dp) else if (!t.asleep) Ordalie()
                 T(t.empty, label = true, color = p.meta)
             }
@@ -98,7 +99,7 @@ fun ColumnScope.Chat(c: Ctx, t: Tab) {
             item(key = "end") {
                 Box(Modifier.fillMaxWidth().height(40.dp).padding(start = Margin, top = 6.dp)) {
                     if (t.streaming) Caret(Ink.Rupture, (SIZE * 0.55f).dp, (SIZE * 1.1f).dp)
-                    else if (t.busy && !lastRowLive) WorkingCue(t.status.ifBlank { "working…" })
+                    else if (t.busy && !lastRowLive && !hasLiveActivity) WorkingCue(t.status.ifBlank { "working…" })
                 }
             }
         }
@@ -119,14 +120,15 @@ fun ColumnScope.Chat(c: Ctx, t: Tab) {
  * at right, the terminal where it runs.
  */
 @Composable
-private fun Strip(t: Tab, word: String, usage: () -> Unit, terminal: () -> Unit) =
+private fun Strip(t: Tab, word: String, hasLiveActivity: Boolean, usage: () -> Unit, terminal: () -> Unit) =
     Row(Modifier.fillMaxWidth().padding(start = Margin, end = 10.dp).height(28.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         // The readings give way on a narrow phone, never the terminal: it is measured before them.
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            val label = word.ifEmpty { if (t.busy) "working" else "" }
+            val showBusy = t.busy && !hasLiveActivity
+            val label = word.ifEmpty { if (showBusy) "working" else "" }
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (t.busy) Dot(color = if (t.ask != null) Ink.Rupture else p.fg, size = 5.dp, pulse = true)
-                T(listOfNotNull(t.where.takeIf { t.remote }, label.ifEmpty { null }).joinToString(" · "), size = 13.sp, weight = Medium, color = if (t.busy) p.fg else p.meta, lines = 1)
+                if (showBusy || t.ask != null) Dot(color = if (t.ask != null) Ink.Rupture else p.fg, size = 5.dp, pulse = true)
+                T(listOfNotNull(t.where.takeIf { t.remote }, label.ifEmpty { null }).joinToString(" · "), size = 13.sp, weight = Medium, color = if (showBusy) p.fg else p.meta, lines = 1)
             }
             // Context as a synchronisation rate, as Evangelion reads one out.
             if (t.context > 0) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
