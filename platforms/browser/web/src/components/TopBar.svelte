@@ -1,7 +1,8 @@
 <script>
   import { orb } from "../lib/store.svelte.js";
   import { isFileTabId, parseFileTabId } from "../lib/tiles.js";
-  import { named, word } from "../lib/utils.js";
+  import { fileIconName, named, word } from "../lib/utils.js";
+  import Icon from "./Icon.svelte";
 
   let tabs = $derived(orb.state.tabs || []);
   let workspaces = $derived(orb.workspaces);
@@ -28,6 +29,7 @@
       const m = isShared ? null : orb.getMachine(parsed?.machine || "");
       return {
         kind: "file",
+        icon: isShared ? "shared" : fileIconName(parsed?.name || "", false),
         title: parsed?.name || "file",
         hue: isShared ? "var(--accent)" : `var(--hue${m?.hue || 0})`,
         tooltip: `${isShared ? "mitosis shared" : (m?.name || parsed?.machine || "")} · ${parsed?.path || ""}`,
@@ -106,7 +108,11 @@
           ondragover={e => e.preventDefault()}
           ondrop={e => onDropOnTab(e, leaf?.tab)}
         >
-          <i class="led" class:live={meta.busy} class:asks={meta.ask} style="--hue: {meta.hue}"></i>
+          {#if meta.kind === "file"}
+            <Icon name={meta.icon} size={12} class="tab-ico" />
+          {:else}
+            <i class="led" class:live={meta.busy} class:asks={meta.ask} style="--hue: {meta.hue}"></i>
+          {/if}
           <span class="tab-label">{meta.title}{meta.dirty ? " •" : ""}</span>
           {#if meta.ask}
             <small class="tab-asks">asks</small>
@@ -139,7 +145,11 @@
               oncontextmenu={e => { if (meta.tab) { e.preventDefault(); orb.openTabMenu(meta.tab); } }}
               ondragstart={e => onDragStart(e, leaf.tab)}
             >
-              <i class="led" class:live={meta.busy} class:asks={meta.ask} style="--hue: {meta.hue}"></i>
+              {#if meta.kind === "file"}
+                <Icon name={meta.icon} size={12} class="tab-ico" />
+              {:else}
+                <i class="led" class:live={meta.busy} class:asks={meta.ask} style="--hue: {meta.hue}"></i>
+              {/if}
               <span class="tab-label">{meta.title}{meta.dirty ? " •" : ""}</span>
               {#if meta.ask}
                 <small class="tab-asks">asks</small>
@@ -160,6 +170,16 @@
   <button type="button" class="bar-btn plus" onclick={() => (orb.launcherOpen = true)} title="New tab / file (Alt+T)" aria-label="New tab">+</button>
 
   <div class="bar-right">
+    {#if orb.shouldShowUpdatePill}
+      <button
+        type="button"
+        class="update-pill"
+        onclick={() => orb.openSettings("mitosis", orb.defaultPeer())}
+        title="Orb {orb.latestRelease} is available"
+      >
+        Update {orb.latestRelease}
+      </button>
+    {/if}
     {#if tabs.length > 0}
       <button
         type="button"
@@ -356,10 +376,24 @@
   .bar-right {
     display: flex;
     align-items: center;
-    gap: 2px;
+    gap: 4px;
     margin-left: auto;
     flex-shrink: 0;
   }
+  .update-pill {
+    height: 24px;
+    padding: 0 9px;
+    border: 0;
+    border-radius: 99px;
+    background: var(--fg);
+    color: var(--bg);
+    font: inherit;
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .update-pill:hover { opacity: 0.86; }
 
   .grid-ico {
     display: grid;

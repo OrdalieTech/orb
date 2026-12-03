@@ -198,3 +198,106 @@ func TestTopBarGroupedSubTabsAndCleanFilePane(t *testing.T) {
 		t.Fatalf("unexpected Preview/Edit/Reload/MITOSIS clutter in FilePane header: %q", tt.Texts())
 	}
 }
+
+func TestDetectFilePath(t *testing.T) {
+	cases := []struct {
+		in   string
+		path string
+		line int
+		ok   bool
+	}{
+		{"platforms/desktop/chat.go", "platforms/desktop/chat.go", 0, true},
+		{"platforms/desktop/chat.go:42", "platforms/desktop/chat.go", 42, true},
+		{"platforms/desktop/chat.go:42:10", "platforms/desktop/chat.go", 42, true},
+		{"/home/ordalie/orb-main/README.md", "/home/ordalie/orb-main/README.md", 0, true},
+		{"~/notes/todo.md", "~/notes/todo.md", 0, true},
+		{"./foo.ts", "./foo.ts", 0, true},
+		{"notes/todo.md", "notes/todo.md", 0, true},
+		{"README.md", "README.md", 0, true},
+		{"https://example.com/a/b.go", "", 0, false},
+		{"http://localhost:8080/foo.ts", "", 0, false},
+		{"mailto:user@example.com", "", 0, false},
+		{"go test ./...", "", 0, false},
+		{"--flag", "", 0, false},
+		{"justword", "", 0, false},
+	}
+	for _, tc := range cases {
+		gotPath, gotLine, gotOK := detectFilePath(tc.in)
+		if gotOK != tc.ok || gotPath != tc.path || gotLine != tc.line {
+			t.Errorf("detectFilePath(%q) = (%q, %d, %v), want (%q, %d, %v)",
+				tc.in, gotPath, gotLine, gotOK, tc.path, tc.line, tc.ok)
+		}
+	}
+}
+
+func TestQuoteSelected(t *testing.T) {
+	if got := quoteSelected("   \n\t "); got != "" {
+		t.Fatalf("quoteSelected(blank) = %q, want empty", got)
+	}
+	got := quoteSelected("\n  first line\n\nsecond line  \n")
+	want := "> first line\n>\n> second line\n\n"
+	if got != want {
+		t.Fatalf("quoteSelected = %q, want %q", got, want)
+	}
+}
+
+func TestPromptTextRangesMarkdown(t *testing.T) {
+	draft := "# Heading\n> quote\nUse **bold**, *ital*, `code`, ~~gone~~ and /skill:plan @foo.go"
+	ranges := promptTextRanges(draft, light)
+	var hasBold, hasItalic, hasCode, hasStrike, hasHeading, hasQuote, hasSlash bool
+	for _, r := range ranges {
+		if r.Start < 0 || r.End > len([]rune(draft)) || r.Start >= r.End {
+			t.Fatalf("invalid rune range %+v for draft len %d", r, len([]rune(draft)))
+		}
+		sub := string([]rune(draft)[r.Start:r.End])
+		switch {
+		case sub == "# Heading" && r.Weight == strong:
+			hasHeading = true
+		case sub == "> quote" && r.Color == light.mute:
+			hasQuote = true
+		case sub == "**bold**" && r.Weight == strong:
+			hasBold = true
+		case sub == "*ital*" && r.Color == light.mute:
+			hasItalic = true
+		case sub == "`code`" && r.Color == light.fg && r.Weight == medium:
+			hasCode = true
+		case sub == "~~gone~~" && r.Color == light.meta:
+			hasStrike = true
+		case sub == "/skill:plan" && r.Weight == strong:
+			hasSlash = true
+		}
+	}
+	if !hasHeading || !hasQuote || !hasBold || !hasItalic || !hasCode || !hasStrike || !hasSlash {
+		t.Fatalf("missing expected markdown prompt ranges: heading=%v quote=%v bold=%v italic=%v code=%v strike=%v slash=%v",
+			hasHeading, hasQuote, hasBold, hasItalic, hasCode, hasStrike, hasSlash)
+	}
+}
+
+func TestLauncherKeyboardPriorityAndTabComplete(t *testing.T) {
+	a := &app{o: &Orb{}}
+	a.openLauncher()
+	if !a.launcher.pointerLocked {
+		t.Fatalf("openLauncher should lock pointer until it moves")
+	}
+	a.launcher.pointerLocked = false
+	a.launcherMove(1, 5)
+	if !a.launcher.pointerLocked || a.launcher.pick != 1 {
+		t.Fatalf("launcherMove should lock pointer and advance pick, got locked=%v pick=%d", a.launcher.pointerLocked, a.launcher.pick)
+	}
+
+	if !isPathQuery("~/notes/to") || !isPathQuery("/etc/hosts") || !isPathQuery("./src") || !isPathQuery("a/b") || isPathQuery("readme") {
+		t.Fatalf("isPathQuery classification failed")
+	}
+	if dir, base := splitPathQuery("~/notes/to"); dir != "~/notes" || base != "to" {
+		t.Fatalf("splitPathQuery(~/notes/to) = (%q, %q)", dir, base)
+	}
+	if dir, base := splitPathQuery("~/notes/"); dir != "~/notes" || base != "" {
+		t.Fatalf("splitPathQuery(~/notes/) = (%q, %q)", dir, base)
+	}
+	if next, ok := launcherTabComplete(launcherItem{completePath: "~/notes", isDir: true}); !ok || next != "~/notes/" {
+		t.Fatalf("launcherTabComplete(dir) = (%q, %v)", next, ok)
+	}
+	if next, ok := launcherTabComplete(launcherItem{completePath: "~/notes/todo.md", isDir: false}); !ok || next != "~/notes/todo.md" {
+		t.Fatalf("launcherTabComplete(file) = (%q, %v)", next, ok)
+	}
+}

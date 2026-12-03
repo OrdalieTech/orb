@@ -70,6 +70,18 @@
     orb.openFile(machine, full, split);
   }
 
+  function openDetectedFile(filePath, splitSide = "") {
+    if (!filePath) return;
+    const tab = orb.getTab(tabId);
+    const machine = tab?.peer || "mitosis";
+    let full = filePath;
+    if (!filePath.startsWith("/") && !filePath.startsWith("~") && tab?.cwd) {
+      const cleaned = filePath.replace(/^\.\//, "");
+      full = `${tab.cwd.replace(/\/+$/, "")}/${cleaned}`;
+    }
+    orb.openFile(machine, full, splitSide);
+  }
+
   function stepBranch(delta) {
     const branches = row.branches || [];
     if (branches.length < 2) return;
@@ -183,7 +195,7 @@
 {:else if row.kind === "md"}
   <div class="row-said">
     {#if row.block}
-      <MarkdownBlocks blocks={[row.block]} />
+      <MarkdownBlocks blocks={[row.block]} onOpenFile={openDetectedFile} />
     {/if}
   </div>
 {:else if row.kind === "note"}

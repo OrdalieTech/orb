@@ -293,15 +293,15 @@ function joinBlocks(items) {
 
 // Convert the active DOM Selection inside a transcript container into clean Markdown.
 // Returns null if selection is empty or inside an input/textarea.
-export function selectionToMarkdown(selection) {
+export function selectionToMarkdown(selection, _root) {
   if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
   const range = selection.getRangeAt(0);
   const ancestor = range.commonAncestorContainer;
 
-  // Selecting inside a single <pre> copies plain code substring (no triple-backtick wrapper).
+  // Selecting inside a single <pre> copies clean trimmed code (no triple-backtick fences).
   const singlePre = closestEl(ancestor, "pre");
   if (singlePre) {
-    const plain = range.toString();
+    const plain = (selection.toString() || range.toString()).trim();
     return plain || null;
   }
 
@@ -316,18 +316,31 @@ export function selectionToMarkdown(selection) {
 
   // Selecting inside a single inline formatting element (e.g. inside <strong> or <code>).
   const frag = range.cloneContents();
+
+  // If the cloned fragment is solely a single <pre> or inline <code> element (no surrounding prose),
+  // copy its trimmed code without backtick fences.
+  const meaningful = Array.from(frag.childNodes).filter(
+    n => !(n.nodeType === 3 && !(n.nodeValue || "").trim()) && !(n.nodeType === 1 && n.hasAttribute("data-no-copy"))
+  );
+  if (meaningful.length === 1 && meaningful[0].nodeType === 1) {
+    const onlyTag = meaningful[0].tagName;
+    if (onlyTag === "PRE" || onlyTag === "CODE") {
+      const raw = (meaningful[0].textContent || "").trim();
+      return raw || null;
+    }
+  }
+
   const blocks = [];
   collectBlocks(frag, blocks);
 
-  // If the range lived wholly inside one inline tag, re-apply its formatting wrapper.
+  // If the range lived wholly inside one inline tag, re-apply its formatting wrapper
+  // (except <code>, which copies clean trimmed text with no backticks).
   const singleInline = closestEl(ancestor, "code, strong, em, s, a");
   if (singleInline && blocks.length === 1 && (blocks[0].kind === "p" || blocks[0].kind === "inline")) {
     const txt = blocks[0].text;
     const tag = singleInline.tagName;
     if (tag === "CODE") {
-      let ticks = "`";
-      while (txt.includes(ticks)) ticks += "`";
-      return `${ticks}${txt}${ticks}`;
+      return txt.trim() || null;
     }
     if (tag === "STRONG") return wrapInline(txt, "**", "**");
     if (tag === "EM") return wrapInline(txt, "*", "*");

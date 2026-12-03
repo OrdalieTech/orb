@@ -166,7 +166,7 @@ private fun Magi(c: Ctx, device: String, pick: (String) -> Unit) {
     val hiddenCount = allMachines.count { it.id in hidden }
     val visibleMachines = if (showHidden) allMachines else allMachines.filter { it.id !in hidden }.ifEmpty { allMachines }
     // A development build is the newest there is, whatever its number.
-    val current = v.state.latest.isEmpty() || !Release.newer(v.state.latest, c.rt.version) || c.rt.version.endsWith("-dev")
+    val current = c.rt.effectiveLatest.isEmpty() || !Release.newer(c.rt.effectiveLatest, c.rt.version) || c.rt.version.endsWith("-dev")
     val cards: List<Machine?> = visibleMachines + null
     BoxWithConstraints(Modifier.fillMaxWidth().padding(start = Margin, end = Margin, top = 8.dp, bottom = 4.dp)) {
         val cols = if (maxWidth >= 520.dp) 3 else 2
@@ -293,14 +293,16 @@ private var updating by mutableStateOf("")
 private fun Notice(c: Ctx) {
     val rt = c.rt
     val linux = rt.orb.linux
-    // Dismissed, an update waits for the next release to offer itself again.
+    // Dismissed, an update snoozes for 12 hours (or resets immediately when a newer release arrives).
     val prefs = remember { c.context.getSharedPreferences("orb", android.content.Context.MODE_PRIVATE) }
-    var skipped by remember { mutableStateOf(prefs.getString("skip", "")) }
-    val next = rt.view.state.latest.takeIf { it.isNotEmpty() && it != skipped && Release.newer(it, rt.version) }
+    var skippedVer by remember { mutableStateOf(prefs.getString("skip_ver", "") ?: "") }
+    var snoozeUntil by remember { mutableStateOf(prefs.getLong("skip_until", 0L)) }
+    val latest = rt.effectiveLatest
+    val next = latest.takeIf { Release.shouldRemind(it, rt.version, skippedVer, snoozeUntil, System.currentTimeMillis()) }
     val failed = linux.state.contains("failed") || updating.startsWith("could")
     val (text, act) = when {
         linux.state.isNotEmpty() -> linux.state to { if (failed) rt.setupLinux() }
-        next != null -> updating.ifEmpty { "Orb $next is available · update" } to {
+        next != null -> updating.ifEmpty { "Orb $next is available · tap to update" } to {
             if (updating.isEmpty() || updating.startsWith("could")) {
                 updating = "downloading $next…"
                 val app = c.context.applicationContext
@@ -315,7 +317,11 @@ private fun Notice(c: Ctx) {
     Row(Modifier.fillMaxWidth().press(onClick = act).padding(start = Margin, end = Margin, top = 12.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         Dot(if (failed || next != null) Ink.Rupture else p.mute, pulse = !failed && (linux.state.isNotEmpty() || updating.startsWith("downloading"))); Spacer(Modifier.width(10.dp))
         T(text, Modifier.weight(1f), size = 14.sp, weight = Medium, color = if (failed) Ink.Rupture else p.mute, lines = 2)
-        if (next != null && linux.state.isEmpty()) Box(Modifier.press { prefs.edit().putString("skip", next).apply(); skipped = next }.semantics { contentDescription = "close" }.padding(start = 10.dp, top = 4.dp, bottom = 4.dp), contentAlignment = Alignment.Center) {
+        if (next != null && linux.state.isEmpty()) Box(Modifier.press {
+            val until = System.currentTimeMillis() + Release.SNOOZE_MS
+            prefs.edit().putString("skip_ver", next).putLong("skip_until", until).apply()
+            skippedVer = next; snoozeUntil = until
+        }.semantics { contentDescription = "close" }.padding(start = 10.dp, top = 4.dp, bottom = 4.dp), contentAlignment = Alignment.Center) {
             CloseIcon(p.meta, size = 14.dp)
         }
     }

@@ -14,12 +14,44 @@ import kotlinx.coroutines.*
  */
 object Release {
     private const val DOWNLOAD = "https://github.com/OrdalieTech/orb/releases/download"
+    private const val LATEST_API = "https://api.github.com/repos/OrdalieTech/orb/releases/latest"
+    const val SNOOZE_MS = 12L * 60L * 60L * 1000L
 
     /** Whether [candidate] is a later release than [current] (plain x.y.z; a dev build is always older). */
     fun newer(candidate: String, current: String): Boolean {
         fun parts(v: String) = v.substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }.let { it + List(3 - it.size.coerceAtMost(3)) { 0 } }
         val (a, b) = parts(candidate) to parts(current)
         return (0 until 3).firstOrNull { a[it] != b[it] }?.let { a[it] > b[it] } ?: false
+    }
+
+    /** Returns whichever of [a] and [b] is the newer non-empty release string. */
+    fun newest(a: String, b: String): String = when {
+        a.isEmpty() -> b
+        b.isEmpty() -> a
+        newer(a, b) -> a
+        else -> b
+    }
+
+    /** True when the user should be encouraged to update to [latest] from [current] at [nowMs]. */
+    fun shouldRemind(latest: String, current: String, skippedVer: String, snoozeUntilMs: Long, nowMs: Long): Boolean {
+        if (latest.isEmpty() || !newer(latest, current)) return false
+        if (skippedVer == latest && snoozeUntilMs > nowMs) return false
+        return true
+    }
+
+    /** Queries GitHub's latest release endpoint directly so Android doesn't wait on a stale cache. */
+    suspend fun fetchLatest(): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val c = URL(LATEST_API).openConnection() as HttpURLConnection
+            c.connectTimeout = 10_000; c.readTimeout = 10_000
+            c.setRequestProperty("Accept", "application/vnd.github+json")
+            c.setRequestProperty("User-Agent", "orb-android")
+            try {
+                if (c.responseCode != 200) return@runCatching null
+                val body = c.inputStream.use { it.readBytes().decodeToString() }
+                org.json.JSONObject(body).optString("tag_name").trim().removePrefix("v").ifEmpty { null }
+            } finally { c.disconnect() }
+        }.getOrNull()
     }
 
     /** Downloads and verifies the release's APK, then hands it to Android's installer once [shown]

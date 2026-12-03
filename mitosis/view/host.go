@@ -392,6 +392,22 @@ func (a *App) slow(in intent) func() (any, error) {
 		})
 	case "login":
 		return func() (any, error) { cancel(); a.signIn(machine, in.Provider, in.Auth); return nil, nil }
+	case "version.check":
+		return call(func() (any, error) {
+			var latest string
+			if a.o.Latest != nil {
+				latest = a.o.Latest(ctx)
+			}
+			a.mu.Lock()
+			if latest != "" {
+				a.latest = latest
+				a.flush()
+			} else {
+				latest = a.latest
+			}
+			a.mu.Unlock()
+			return map[string]string{"latest": latest}, nil
+		})
 	case "update":
 		return call(func() (any, error) {
 			var prevVersion string
@@ -610,6 +626,21 @@ func (a *App) slow(in intent) func() (any, error) {
 			}
 			var r json.RawMessage
 			return r, a.refused(target, "list files", a.remote(ctx, target, "host.fs.list", params, &r))
+		})
+	case "fs.find":
+		return call(func() (any, error) {
+			target := machine
+			params := map[string]any{
+				"root":  in.Path,
+				"query": in.Query,
+				"limit": in.Limit,
+			}
+			if in.Machine == "mitosis" {
+				target = self
+				params["scope"] = "shared"
+			}
+			var r json.RawMessage
+			return r, a.refused(target, "find files", a.remote(ctx, target, "host.fs.find", params, &r))
 		})
 	case "fs.read":
 		return call(func() (any, error) {

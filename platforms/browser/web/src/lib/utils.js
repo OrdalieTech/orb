@@ -63,6 +63,80 @@ export function shortPeer(id) {
   return id?.split(":").at(-1)?.slice(0, 8) || id || "";
 }
 
+const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg", "ico", "bmp", "avif", "heic"]);
+const VIDEO_EXTS = new Set(["mp4", "webm", "mov", "mkv", "avi", "m4v", "ogv"]);
+const CODE_EXTS = new Set([
+  "js", "jsx", "ts", "tsx", "mjs", "cjs", "svelte", "vue", "go", "rs", "py", "rb", "php",
+  "java", "kt", "c", "h", "cpp", "hpp", "cc", "cs", "swift", "sh", "bash", "zsh", "fish",
+  "json", "yaml", "yml", "toml", "xml", "html", "htm", "css", "scss", "less", "sql",
+  "graphql", "gql", "md", "mdx", "lua", "zig", "ex", "exs", "erl", "hs", "ml", "clj",
+  "r", "proto", "tf", "nix", "makefile", "dockerfile", "env", "ini", "conf",
+]);
+const FILE_EXTS = new Set([
+  ...IMAGE_EXTS, ...VIDEO_EXTS, ...CODE_EXTS,
+  "txt", "pdf", "csv", "tsv", "log", "lock", "sum", "mod", "mp3", "wav", "ogg", "m4a", "flac",
+  "zip", "tar", "gz", "tgz", "woff", "woff2", "ttf", "otf",
+]);
+
+export function fileIconName(name, dir = false) {
+  if (dir) return "folder";
+  const baseName = base(name).toLowerCase();
+  if (!baseName) return "file";
+  if (baseName === "makefile" || baseName === "dockerfile" || baseName === "justfile" || baseName.startsWith(".env")) {
+    return "file-code";
+  }
+  const dot = baseName.lastIndexOf(".");
+  if (dot <= 0 || dot === baseName.length - 1) return "file";
+  const ext = baseName.slice(dot + 1);
+  if (IMAGE_EXTS.has(ext)) return "image";
+  if (VIDEO_EXTS.has(ext)) return "video";
+  if (CODE_EXTS.has(ext)) return "file-code";
+  return "file";
+}
+
+export function detectFilePath(raw) {
+  if (typeof raw !== "string") return null;
+  const s = raw.trim();
+  if (!s || s.length > 260 || /\s/.test(s)) return null;
+  if (/^(?:https?:|mailto:|ftp:|ws:|wss:|data:|javascript:|\/\/)/i.test(s)) return null;
+  if (/[<>"|?*]/.test(s)) return null;
+
+  // Strip optional :line or :line:col suffix
+  const clean = s.replace(/:\d+(?::\d+)?$/, "");
+  if (!clean || clean === "/" || clean === "~" || clean === "~/" || clean === "." || clean === "./" || clean === "..") {
+    return null;
+  }
+
+  // Explicit path prefixes: /abs/path, ~/notes/todo.md, ./foo.ts, ../bar.go
+  if (/^(?:\/|~\/|\.\.?\/)/.test(clean)) {
+    return /[a-zA-Z0-9_.-]/.test(clean.replace(/^(?:\/|~\/|\.\.?\/)/, "")) ? clean : null;
+  }
+
+  // Relative path with slash: platforms/desktop/chat.go, notes/todo.md
+  if (clean.includes("/")) {
+    if (/^\d+\/\d+(?:\/\d+)?$/.test(clean)) return null; // dates or fractions
+    if (!/[a-zA-Z]/.test(clean)) return null;
+    if (clean.startsWith("-") || clean.endsWith("/")) return null;
+    return clean;
+  }
+
+  // Bare filename with known extension: chat.go, todo.md, App.svelte
+  const dot = clean.lastIndexOf(".");
+  if (dot > 0 && dot < clean.length - 1) {
+    const ext = clean.slice(dot + 1).toLowerCase();
+    if (FILE_EXTS.has(ext) && /^[a-zA-Z0-9_.-]+$/.test(clean)) {
+      return clean;
+    }
+  }
+  return null;
+}
+
+export function formatQuote(text) {
+  const trimmed = (text || "").trim();
+  if (!trimmed) return "";
+  return trimmed.split(/\r?\n/).map(line => (line ? `> ${line}` : ">")).join("\n") + "\n\n";
+}
+
 export function quotePath(p) {
   return /\s/.test(p) ? `"${p}"` : p;
 }
@@ -452,51 +526,52 @@ export function invitationCode(invitation, now = Date.now()) {
 
 export const SHORTCUT_GROUPS = [
   {
-    index: "01",
-    title: "TUI Core",
+    title: "Workspace & tabs",
     items: [
-      ["Ctrl + P / ⌘K", "Command palette · jump anywhere"],
-      ["Ctrl + M / Alt + M", "Model & reasoning deck"],
-      ["Shift + Tab", "Cycle reasoning / thinking level"],
-      ["Ctrl + O", "Expand / collapse all tool outputs"],
-      ["Esc", "Close overlay → stop turn → Home"],
-      ["Ctrl + N / Alt + N", "New session (Home)"],
-      ["Ctrl + R / Alt + R", "Rename active session"],
-      ["Ctrl + X", "Copy last reply (when nothing selected)"],
-      ["Alt + Enter", "Queue follow-up after active turn"],
-    ],
-  },
-  {
-    index: "02",
-    title: "Workspace, Tabs & Splits",
-    items: [
-      ["Shift + ← / →", "Previous / next conversation (outside input)"],
-      ["Ctrl + Tab · ⌘⇧[ / ]", "Next / previous conversation"],
-      ["Alt + 1 … 8 / 9", "Switch to tab 1–8 / last tab"],
-      ["⌘/Alt + D · ⇧D", "Split right · split down (drag tabs onto edges too)"],
-      ["⌘ + [  /  ⌘ + ]", "Focus previous / next split tile"],
-      ["⌘ + ⇧ + Enter", "Zoom / restore active split tile"],
-      ["Alt + ⇧ + W", "Close active split tile"],
-      ["Alt + ⇧ + =", "Even out split tiles (or double-click divider)"],
-      ["Ctrl + G / Alt + G", "Toggle Overview live grid"],
-      ["Ctrl + J / Alt + J", "Toggle remote terminal"],
+      ["Alt + T", "New tab launcher (chat, file, shared pack, terminal)"],
+      ["Ctrl + P / ⌘K", "Command palette & fuzzy file finder"],
+      ["Alt + 1–9", "Jump to tab 1–8 or last tab"],
+      ["Shift + ← / →", "Previous / next workspace tab"],
+      ["Ctrl + G / Alt + G", "Agent overview grid"],
+      ["Alt + W / Alt + ⇧T", "Close pane or tab · reopen closed tab"],
       ["Alt + H / Alt + 0", "Home"],
-      ["Alt + W / Alt+Shift+T", "Close tab / reopen closed tab"],
-      ["Ctrl/⌘ + ,", "Settings"],
+      ["⌘,", "Settings"],
     ],
   },
   {
-    index: "03",
-    title: "Composer & Transcript",
+    title: "Splits & files",
     items: [
-      ["Enter", "Send message · steer running turn"],
-      ["Shift + Enter", "Insert newline"],
-      ["Tab", "Complete /command or @file / skill"],
-      ["↑  (empty box)", "Recall previous sent prompts"],
-      ["Alt + L", "Focus prompt box"],
-      ["PageUp / PageDown", "Scroll transcript (detaches follow)"],
+      ["⌘ / Alt + D", "Split right inside active tab"],
+      ["⌘ / Alt + ⇧D", "Split down inside active tab"],
+      ["⌘[ / ⌘]", "Focus previous / next pane in split"],
+      ["⌘⇧↩", "Zoom / restore active split pane"],
+      ["⌥ + Click", "Open file, link, or thread in right split"],
+      ["⌥⇧ + Click", "Open file, link, or thread in bottom split"],
+      ["⌘S / Ctrl + S", "Save open file"],
+      ["Tab", "Autocomplete path in launcher or @file in prompt"],
+    ],
+  },
+  {
+    title: "Conversation",
+    items: [
+      ["⌘L / Ctrl + L", "Quote selected text (or focus prompt)"],
+      ["↑  (empty input)", "Edit last user message (creates branch)"],
+      ["Enter / ⇧Enter", "Send or steer · insert newline"],
+      ["Ctrl + M / Alt + M", "Model & reasoning selector"],
+      ["Shift + Tab", "Cycle reasoning level"],
+      ["Ctrl + O", "Expand / collapse tool outputs"],
+      ["Ctrl + R / Alt + R", "Rename active conversation"],
+      ["Esc", "Close sheet or stop running turn"],
+    ],
+  },
+  {
+    title: "Terminals & view",
+    items: [
+      ["Ctrl + J / Alt + J", "Toggle remote terminal"],
+      ["Ctrl + X", "Copy last reply (when nothing selected)"],
+      ["PageUp / PageDown", "Scroll transcript"],
       ["End", "Jump to bottom & re-pin follow"],
-      ["?", "Open this shortcuts reference"],
+      ["? / ⌘/", "Keyboard shortcuts"],
     ],
   },
 ];

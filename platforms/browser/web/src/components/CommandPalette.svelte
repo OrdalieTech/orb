@@ -1,14 +1,19 @@
 <script>
   import { orb } from "../lib/store.svelte.js";
-  import { named, SHORTCUT_GROUPS, stepGallery } from "../lib/utils.js";
+  import { fileIconName, named, SHORTCUT_GROUPS, stepGallery } from "../lib/utils.js";
+  import Icon from "./Icon.svelte";
 
   // 1. Universal Cmd/Ctrl+K Command Palette
   let palQuery = $state("");
   let palAt = $state(0);
+  let pointerUnlocked = $state(false);
   let palInput = $state(null);
   let showArchived = $state(false);
   let archivedEntries = $state([]);
   let archivedLoading = $state(false);
+  let palFindMatches = $state([]);
+  let palFindTimer = null;
+  let palFindSeq = 0;
 
   async function toggleArchived() {
     showArchived = !showArchived;
@@ -72,6 +77,7 @@
       { group: "navigate", label: "Settings · Plugins", detail: "toggle capabilities", run: () => orb.openSettings("plugins", orb.defaultPeer()) },
       { group: "navigate", label: "MCP servers", detail: "remote & local MCP tools, OAuth sign-in", run: () => orb.openSettings("mcp", "") },
       { group: "navigate", label: "Settings · Mitosis", detail: "devices, sync group, updates", run: () => orb.openSettings("mitosis", orb.defaultPeer()) },
+      { group: "navigate", label: "Check for updates", detail: orb.latestRelease ? `latest ${orb.latestRelease}` : "release check", run: () => orb.checkForUpdates(true) },
       { group: "navigate", label: "Pair / Spread Mitosis", detail: "SSH spread, invite link, code, or join", run: () => (orb.spreadModalOpen = true) },
       { group: "navigate", label: "Keyboard shortcuts", detail: "full reference", kbd: "?", run: () => (orb.shortcutsOpen = true) },
       { group: "navigate", label: `Theme: ${orb.theme}`, detail: "cycle auto → light → dark", run: () => orb.applyTheme({ auto: "light", light: "dark", dark: "auto" }[orb.theme] || "auto") },
@@ -102,16 +108,62 @@
         })),
     ];
     if (!q) return items.slice(0, 40);
-    return items.filter(it => `${it.label} ${it.detail || ""} ${it.group}`.toLowerCase().includes(q)).slice(0, 40);
+    const baseFiltered = items
+      .filter(it => `${it.label} ${it.detail || ""} ${it.group}`.toLowerCase().includes(q))
+      .slice(0, 30);
+    const fileItems = palFindMatches.map(m => ({
+      group: "files",
+      icon: fileIconName(m.name, !!m.dir),
+      completeText: m.dir ? `${m.rel}/` : m.rel,
+      label: m.dir ? `${m.rel}/` : m.rel,
+      detail: m.machine === "mitosis" ? "mitosis shared" : m.machineName,
+      run: split => {
+        if (!m.dir) orb.openFile(m.machine, m.path, split);
+      },
+    }));
+    return [...baseFiltered, ...fileItems].slice(0, 50);
+  });
+
+  $effect(() => {
+    const q = palQuery.trim();
+    const isOpen = orb.paletteOpen;
+    const archived = showArchived;
+    clearTimeout(palFindTimer);
+    if (!isOpen || archived || !q) {
+      palFindMatches = [];
+      return;
+    }
+    const seq = ++palFindSeq;
+    palFindTimer = setTimeout(async () => {
+      const activeTab = orb.getTab(orb.activeTabId());
+      const targets = [{ machine: "mitosis", name: "mitosis", root: "" }];
+      if (activeTab?.peer && activeTab.peer !== orb.state.self) {
+        const m = orb.getMachine(activeTab.peer);
+        if (m?.connected) {
+          targets.push({ machine: activeTab.peer, name: m.name || activeTab.peer, root: activeTab.cwd || "" });
+        }
+      }
+      const results = await Promise.all(
+        targets.map(t =>
+          orb.fsFind(t.machine, t.root, q, 20)
+            .then(r => (r?.matches || []).map(match => ({ ...match, machine: t.machine, machineName: t.name })))
+            .catch(() => []),
+        ),
+      );
+      if (seq !== palFindSeq) return;
+      palFindMatches = results.flat().slice(0, 30);
+    }, 110);
   });
 
   $effect(() => {
     if (orb.paletteOpen) {
       palQuery = "";
       palAt = 0;
+      pointerUnlocked = false;
       showArchived = false;
       archivedEntries = [];
       archivedLoading = false;
+      palFindMatches = [];
       requestAnimationFrame(() => palInput?.focus());
     }
   });
@@ -123,10 +175,17 @@
       orb.bumpFocus();
     } else if ((e.key === "ArrowDown" || (e.ctrlKey && e.key.toLowerCase() === "n")) && paletteItems.length) {
       e.preventDefault();
+      pointerUnlocked = false;
       palAt = (palAt + 1) % paletteItems.length;
     } else if ((e.key === "ArrowUp" || (e.ctrlKey && e.key.toLowerCase() === "p")) && paletteItems.length) {
       e.preventDefault();
+      pointerUnlocked = false;
       palAt = (palAt - 1 + paletteItems.length) % paletteItems.length;
+    } else if (e.key === "Tab" && paletteItems[palAt]?.completeText) {
+      e.preventDefault();
+      palQuery = paletteItems[palAt].completeText;
+      palAt = 0;
+      pointerUnlocked = false;
     } else if (e.key === "Enter" && paletteItems[palAt]) {
       e.preventDefault();
       const it = paletteItems[palAt];
@@ -145,7 +204,22 @@
   let pickAt = $state(0);
   let pickInput = $state(null);
   let pickBackdrop = $state(null);
-  let shortcutsBackdrop = $state(null);
+  let shortcutsFilter = $state("");
+  let shortcutsInput = $state(null);
+  let filteredShortcutGroups = $derived.by(() => {
+    const q = shortcutsFilter.trim().toLowerCase();
+    return SHORTCUT_GROUPS.map(g => ({
+      ...g,
+      items: q ? g.items.filter(([k, d]) => `${k} ${d} ${g.title}`.toLowerCase().includes(q)) : g.items,
+    })).filter(g => g.items.length > 0);
+  });
+
+  $effect(() => {
+    if (orb.shortcutsOpen) {
+      shortcutsFilter = "";
+      requestAnimationFrame(() => shortcutsInput?.focus());
+    }
+  });
   let imgBackdrop = $state(null);
 
   let pickShown = $derived.by(() => {
@@ -162,10 +236,6 @@
       pickAt = Math.max(0, (pk.options || []).findIndex(o => o.on));
       requestAnimationFrame(() => (pickInput || pickBackdrop)?.focus());
     }
-  });
-
-  $effect(() => {
-    if (orb.shortcutsOpen) requestAnimationFrame(() => shortcutsBackdrop?.focus());
   });
 
   // 3. Zoomable Swipeable Image Gallery Viewer
@@ -266,12 +336,13 @@
         bind:this={palInput}
         class="sheet-in"
         bind:value={palQuery}
-        oninput={() => (palAt = 0)}
-        placeholder={showArchived ? "Filter archived threads…" : "Jump to conversation, thread, device, or action…"}
+        oninput={() => { palAt = 0; pointerUnlocked = false; }}
+        placeholder={showArchived ? "Filter archived threads…" : "Jump to conversation, thread, file, device, or action…"}
         autocomplete="off"
         spellcheck="false"
       />
-      <div class="sheet-list scroll">
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div class="sheet-list scroll" onpointermove={() => (pointerUnlocked = true)}>
         {#if showArchived && archivedLoading}
           <p class="meta pad">loading archived threads…</p>
         {:else}
@@ -281,12 +352,14 @@
               class:on={i === palAt}
               role="button"
               tabindex="0"
-              onclick={() => {
+              onmouseenter={() => { if (pointerUnlocked) palAt = i; }}
+              onclick={ev => {
+                const split = ev.altKey ? (ev.shiftKey ? "bottom" : "right") : "";
                 if (it.group === "archived") {
-                  it.run();
+                  it.run(split);
                 } else {
                   orb.paletteOpen = false;
-                  it.run();
+                  it.run(split);
                 }
               }}
               onkeydown={ev => {
@@ -308,7 +381,9 @@
                 }
               }}
             >
-              {#if it.hue !== undefined}
+              {#if it.icon}
+                <Icon name={it.icon} size={13} />
+              {:else if it.hue !== undefined}
                 <i class="led" style="--hue: var(--hue{it.hue})"></i>
               {/if}
               <span class="sr-lbl">{it.label}</span>
@@ -398,27 +473,38 @@
   </div>
 {/if}
 
-<!-- Keyboard Shortcuts Reference (?) -->
+<!-- Keyboard Shortcuts Reference (? / ⌘/) -->
 {#if orb.shortcutsOpen}
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-  <div bind:this={shortcutsBackdrop} class="backdrop" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" tabindex="-1" onclick={e => { if (e.target === e.currentTarget) orb.shortcutsOpen = false; }} onkeydown={e => { if (e.key === "Escape" || e.key === "?") orb.shortcutsOpen = false; }}>
+  <div class="backdrop" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" tabindex="-1" onclick={e => { if (e.target === e.currentTarget) orb.shortcutsOpen = false; }} onkeydown={e => { if (e.key === "Escape") orb.shortcutsOpen = false; }}>
     <div class="sheet wide">
-      <div class="sheet-head">
-        <span class="hud-label"><span class="idx">KBD</span><span>keyboard shortcuts</span></span>
+      <div class="sheet-head kbd-search-head">
+        <Icon name="search" size={14} />
+        <input
+          bind:this={shortcutsInput}
+          class="kbd-filter-in"
+          bind:value={shortcutsFilter}
+          placeholder="Filter shortcuts…"
+          autocomplete="off"
+          spellcheck="false"
+        />
         <button type="button" class="btn plain" onclick={() => (orb.shortcutsOpen = false)}><kbd>Esc</kbd></button>
       </div>
       <div class="kbd-grid scroll">
-        {#each SHORTCUT_GROUPS as g}
+        {#each filteredShortcutGroups as g}
           <div class="kbd-group">
-            <div class="hud-label"><span class="idx">{g.index}</span><span>{g.title}</span></div>
+            <div class="kbd-group-title">{g.title}</div>
             {#each g.items as [key, desc]}
               <div class="kbd-row">
-                <kbd>{key}</kbd>
                 <span>{desc}</span>
+                <kbd>{key}</kbd>
               </div>
             {/each}
           </div>
         {/each}
+        {#if filteredShortcutGroups.length === 0}
+          <p class="meta pad">No matching shortcuts</p>
+        {/if}
       </div>
     </div>
   </div>
@@ -640,28 +726,57 @@
   }
   .pad { padding: 10px 8px; }
 
+  .kbd-search-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 2px 2px 10px;
+    border-bottom: 1px solid var(--rule);
+    margin-bottom: 10px;
+    color: var(--meta);
+  }
+  .kbd-filter-in {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    background: transparent;
+    color: var(--fg);
+    font: inherit;
+    font-size: var(--body);
+    outline: 0;
+  }
   .kbd-grid {
     overflow-y: auto;
-    display: flex;
-    flex-direction: column;
-    gap: 18px;
-    padding: 4px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px 22px;
+    padding: 4px 2px;
+  }
+  @media (max-width: 640px) {
+    .kbd-grid { grid-template-columns: 1fr; }
   }
   .kbd-group {
     display: flex;
     flex-direction: column;
     gap: 4px;
   }
+  .kbd-group-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--fg);
+    margin-bottom: 2px;
+  }
   .kbd-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
-    padding: 6px 0;
+    gap: 10px;
+    padding: 5px 0;
     border-bottom: 1px solid var(--rule-soft);
-    font-size: var(--small);
+    font-size: 12px;
     color: var(--mute);
   }
+  .kbd-row kbd { flex-shrink: 0; }
   .kbd-row:last-child { border-bottom: 0; }
 
   .img-backdrop {

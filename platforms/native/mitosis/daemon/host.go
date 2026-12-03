@@ -273,7 +273,7 @@ func (s *Service) host(ctx context.Context, p mitosis.Principal, method string, 
 			return cmp.Or(cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), cmp.Compare(a.Name, b.Name))
 		})
 		return mitosis.JSON(out), nil
-	case "host.fs.list", "host.fs.read", "host.fs.write", "host.fs.delete":
+	case "host.fs.list", "host.fs.find", "host.fs.read", "host.fs.write", "host.fs.delete":
 		return s.hostFS(ctx, method, params)
 	case "host.update":
 		var q struct{}

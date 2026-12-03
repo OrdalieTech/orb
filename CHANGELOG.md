@@ -5,6 +5,18 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+- Recurring version checks & in-app update encouragement across all clients (`mitosis/view`, Desktop, Android, Web):
+  - Tightened `mitosis/view` release polling from 6h to 30m (2m retry when offline) and added an on-demand `version.check` intent.
+  - Desktop now includes a native macOS `Orb → Check for Updates…` menu bar item (updating its label/badge when a new version is out), polls on startup / 30m / window focus, shows a quiet Top Bar `Update X.Y.Z` pill with a 24h dismiss snooze, and supports in-app macOS `.app` bundle download + SHA-256 verification + atomic swap & relaunch when desktop assets are attached (with clean CLI/Mitosis update + one-click release link fallback).
+  - Android now queries GitHub directly on startup, every `ON_RESUME` (15m cooldown), and every 30m, replaces permanent update dismissal with a 12h snooze, and adds an explicit `Check for updates` / `Update to Orb X.Y.Z` action in the menu sheet.
+  - Web now checks on startup, `visibilitychange`, and every 30m, surfaces an `Update X.Y.Z` pill in the Top Bar when connected peers are behind, and adds `Check for updates` to the `⌘K` palette.
+
+- Fast fuzzy file search (`host.fs.find` / `fs.find`), `Tab` path completion, and file-first agent polish (`mitosis`, `mitosis/view`, `platforms/native/mitosis/daemon`, `platforms/worker/peer`, Desktop, Web, Android):
+  - Added bounded `host.fs.find` RPC and unified `fs.find` view intent across local peers, remote Mitosis peers, and the Mitosis Shared File Pack (`scope: "shared"`), powering live fuzzy file search in `⌘T`/`Alt+T` Launcher and `⌘K`/`Ctrl+P` Palette plus `Tab` path autocompletion (longest common prefix + exact match) across all accessible files.
+  - Auto-detected clickable file paths (with optional `:line` suffixes) inside agent prose and inline code spans to open files directly (with `⌥Click` / `⌥⇧Click` to split), and opened unknown/binary/raw files cleanly with metadata and external open/download actions.
+  - Added live Markdown styling in the main prompt input (`**bold**`, `*italic*`, `` `code` ``, `# headings`, `> quotes`, `/commands`, `@paths`), `⌘L` / `Ctrl+L` to quote selected message text into the prompt box, and clean backtick-free, trimmed copying for code blocks and inline code expressions.
+  - Standardized Feather vector SVG icons across Desktop, Web, and Android, enforced keyboard priority over stationary mouse hover in selectors (`⌘T` launcher, palette, picker, model selector), added a Ghostty-inspired filterable `?` / `⌘/` keyboard shortcuts sheet, and keyed Desktop's prompt container + conditional status/activity bars so live tool/loop updates never unfocus the prompt input.
+
 - `orb mitosis service install` now supervises Mitosis on macOS too (a launchd agent that restarts it after a crash and starts it at login), the systemd unit restarts it however often it fails instead of giving up after five quick failures, installing without a reachable service manager leaves a running Mitosis alone, installing from a shell without `XDG_RUNTIME_DIR` reaches the user's systemd anyway, and `orb mitosis start` says when nothing will restart the Mitosis it started.
 
 ## [0.31.0] - 2026-12-01

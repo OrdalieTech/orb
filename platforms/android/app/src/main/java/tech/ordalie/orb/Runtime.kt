@@ -25,12 +25,57 @@ class Runtime(context: Context) {
 
     /** This app's Orb version. */
     val version: String = context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.0.0-dev"
+    /** Newest release discovered directly from GitHub, merged with view.state.latest via [effectiveLatest]. */
+    var latestRelease by mutableStateOf("")
+    var checkingUpdates by mutableStateOf(false)
+    var updateCheckNote by mutableStateOf("")
+    private var lastUpdateCheckMs = 0L
+
+    val effectiveLatest: String get() = Release.newest(latestRelease, view.state.latest)
+
     private var started = false
     fun start() {
         if (started) return
         started = true
-        scope.launch { snapshotFlow { visible }.collect(view::visible) }
+        scope.launch {
+            snapshotFlow { visible }.collect { v ->
+                view.visible(v)
+                if (v) checkForUpdates(force = false)
+            }
+        }
         scope.launch { withContext(Dispatchers.IO) { orb.seed() }; setupLinux() }
+        scope.launch {
+            while (isActive) {
+                checkForUpdates(force = false)
+                delay(if (effectiveLatest.isEmpty()) 2L * 60_000L else 30L * 60_000L)
+            }
+        }
+    }
+
+    /** Checks GitHub directly (and nudges Mitosis view) for a newer Orb release. */
+    fun checkForUpdates(force: Boolean = false) {
+        if (checkingUpdates) return
+        val now = System.currentTimeMillis()
+        if (!force && effectiveLatest.isNotEmpty() && now - lastUpdateCheckMs < 15L * 60_000L) return
+        checkingUpdates = true
+        lastUpdateCheckMs = now
+        if (force) updateCheckNote = "checking…"
+        if (view.state.up) view.send("version.check")
+        scope.launch {
+            val found = Release.fetchLatest()
+            checkingUpdates = false
+            if (!found.isNullOrEmpty()) {
+                latestRelease = Release.newest(latestRelease, found)
+            }
+            if (force) {
+                val lat = effectiveLatest
+                updateCheckNote = when {
+                    lat.isNotEmpty() && Release.newer(lat, version) -> "Orb $lat available"
+                    lat.isNotEmpty() -> "up to date ($lat)"
+                    else -> "could not reach GitHub"
+                }
+            }
+        }
     }
 
     /** The first start installs the Linux in the background (a failed one again on a tap); Orbs started after it run there. */

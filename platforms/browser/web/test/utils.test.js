@@ -16,6 +16,9 @@ import {
   collectTabImages,
   openGalleryState,
   stepGallery,
+  detectFilePath,
+  formatQuote,
+  fileIconName,
 } from "../src/lib/utils.js";
 
 test("stripAnsi removes CSI escape sequences and bare SGR codes", () => {
@@ -277,4 +280,36 @@ test("formatTokens formats token counts compactly", () => {
   assert.equal(formatTokens(128400), "128k");
   assert.equal(formatTokens(1000000), "1M");
   assert.equal(formatTokens(1500000), "1.5M");
+});
+
+test("detectFilePath recognizes real file paths and excludes URLs and non-paths", () => {
+  assert.equal(detectFilePath("platforms/desktop/chat.go"), "platforms/desktop/chat.go");
+  assert.equal(detectFilePath("chat.go:42"), "chat.go");
+  assert.equal(detectFilePath("chat.go:42:10"), "chat.go");
+  assert.equal(detectFilePath("/abs/path"), "/abs/path");
+  assert.equal(detectFilePath("~/notes/todo.md"), "~/notes/todo.md");
+  assert.equal(detectFilePath("./foo.ts"), "./foo.ts");
+  assert.equal(detectFilePath("notes/todo.md"), "notes/todo.md");
+
+  assert.equal(detectFilePath("https://example.com/a/b.go"), null);
+  assert.equal(detectFilePath("http://localhost:3000/app.js"), null);
+  assert.equal(detectFilePath("mailto:user@example.com"), null);
+  assert.equal(detectFilePath("hello"), null);
+  assert.equal(detectFilePath("2025/04/12"), null);
+  assert.equal(detectFilePath(""), null);
+});
+
+test("formatQuote formats trimmed selection as blockquote with trailing blank line", () => {
+  assert.equal(formatQuote("  hello world  "), "> hello world\n\n");
+  assert.equal(formatQuote("line 1\n\nline 2\n"), "> line 1\n>\n> line 2\n\n");
+  assert.equal(formatQuote("   "), "");
+});
+
+test("fileIconName maps dirs and extensions to Feather icon names", () => {
+  assert.equal(fileIconName("src", true), "folder");
+  assert.equal(fileIconName("photo.png", false), "image");
+  assert.equal(fileIconName("clip.mp4", false), "video");
+  assert.equal(fileIconName("App.svelte", false), "file-code");
+  assert.equal(fileIconName("notes.md", false), "file-code");
+  assert.equal(fileIconName("archive.bin", false), "file");
 });

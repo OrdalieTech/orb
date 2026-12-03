@@ -1,0 +1,159 @@
+package tech.ordalie.orb.ui
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import tech.ordalie.orb.core.Reply
+import tech.ordalie.orb.core.Span
+import tech.ordalie.orb.core.parseFsFind
+
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [35])
+class SugarPassTest {
+
+    @Test
+    fun detectFilePathRecognizesRealPathsAndRejectsNonPaths() {
+        assertEquals("platforms/desktop/chat.go", detectFilePath("platforms/desktop/chat.go"))
+        assertEquals("notes/todo.md", detectFilePath("notes/todo.md"))
+        assertEquals("foo.kt", detectFilePath("foo.kt:42"))
+        assertEquals("foo.kt", detectFilePath("foo.kt:42:10"))
+        assertEquals("/abs/path/file.txt", detectFilePath("/abs/path/file.txt"))
+        assertEquals("~/notes/plan.md", detectFilePath("~/notes/plan.md"))
+        assertEquals("./local.json", detectFilePath("./local.json"))
+
+        assertNull(detectFilePath("https://example.com/a/b.go"))
+        assertNull(detectFilePath("http://localhost:8080/test"))
+        assertNull(detectFilePath("mailto:test@example.com"))
+        assertNull(detectFilePath("justAWord"))
+        assertNull(detectFilePath("--verbose"))
+        assertNull(detectFilePath("v1.2.3"))
+        assertNull(detectFilePath("has spaces/file.kt"))
+        assertNull(detectFilePath(""))
+    }
+
+    @Test
+    fun markdownSpansAttachClickableFileLinks() {
+        val clicked = mutableListOf<String>()
+        val rendered = spans(
+            spans = listOf(
+                Span("See ", bold = false, italic = false, code = false, strike = false, href = ""),
+                Span("platforms/android/App.kt:12", bold = false, italic = false, code = true, strike = false, href = ""),
+                Span(" and ", bold = false, italic = false, code = false, strike = false, href = ""),
+                Span("notAFile", bold = false, italic = false, code = true, strike = false, href = ""),
+            ),
+            code = Color.Gray,
+            codeBg = Color.LightGray,
+            onFile = { clicked += it },
+        )
+        val links = rendered.getLinkAnnotations(0, rendered.length)
+        assertEquals(1, links.size)
+        val link = links[0].item as LinkAnnotation.Clickable
+        link.linkInteractionListener?.onClick(link)
+        assertEquals(listOf("platforms/android/App.kt"), clicked)
+    }
+
+    @Test
+    fun promptTokensStyleLiveMarkdown() {
+        val recessed = Color(0xFFEEEEEE)
+        val meta = Color(0xFF777777)
+        val tokens = Tokens(fg = Color.Black, bg = Color.White, meta = meta, recessed = recessed)
+        val input = "# Heading\n> quote line\n**bold** *italic* ~~strike~~ `code`"
+        val out = tokens.filter(AnnotatedString(input)).text
+
+        val styles = out.spanStyles
+        assertTrue("expected bold span for heading", styles.any { it.start == 0 && it.end == 9 && it.item.fontWeight == Strong })
+        assertTrue("expected italic+meta span for quote", styles.any { it.start == 10 && it.end == 22 && it.item.fontStyle == FontStyle.Italic && it.item.color == meta })
+        assertTrue("expected bold span for **bold**", styles.any { it.item.fontWeight == Strong && out.substring(it.start, it.end) == "**bold**" })
+        assertTrue("expected italic span for *italic*", styles.any { it.item.fontStyle == FontStyle.Italic && out.substring(it.start, it.end) == "*italic*" })
+        assertTrue("expected strike span for ~~strike~~", styles.any { it.item.textDecoration == TextDecoration.LineThrough && out.substring(it.start, it.end) == "~~strike~~" })
+        assertTrue("expected recessed bg for `code`", styles.any { it.item.background == recessed && out.substring(it.start, it.end) == "`code`" })
+    }
+
+    @Test
+    fun parseFsFindParsesMatches() {
+        val json = JSONObject()
+            .put("root", "/work")
+            .put(
+                "matches",
+                JSONArray()
+                    .put(
+                        JSONObject()
+                            .put("path", "/work/src/Main.kt")
+                            .put("rel", "src/Main.kt")
+                            .put("name", "Main.kt")
+                            .put("dir", false)
+                            .put("size", 1024L)
+                            .put("mod_time", 1700000000L),
+                    )
+                    .put(
+                        JSONObject()
+                            .put("path", "/work/src")
+                            .put("rel", "src")
+                            .put("name", "src")
+                            .put("dir", true)
+                            .put("size", 0L)
+                            .put("mod_time", 1700000001L),
+                    ),
+            )
+        val matches = parseFsFind(Reply(json, null))
+        assertEquals(2, matches.size)
+        assertEquals("/work/src/Main.kt", matches[0].path)
+        assertEquals("src/Main.kt", matches[0].rel)
+        assertEquals("Main.kt", matches[0].name)
+        assertFalse(matches[0].dir)
+        assertEquals(1024L, matches[0].size)
+        assertEquals(1700000000L, matches[0].modTime)
+        assertTrue(matches[1].dir)
+    }
+
+    @Test
+    fun cleanCodeCopyTrimsBlankLinesWithoutBackticks() {
+        val raw = "\n\n  val x = 1\n  val y = 2\n\n"
+        assertEquals("val x = 1\n  val y = 2", cleanCodeCopy(raw))
+        assertFalse(cleanCodeCopy(raw).contains("```"))
+    }
+
+    @Test
+    fun releaseShouldRemindSnoozesAndResetsOnNewerRelease() {
+        val now = 1_700_000_000_000L
+        assertTrue(tech.ordalie.orb.core.Release.shouldRemind("0.31.1", "0.31.0", "", 0L, now))
+        assertFalse(tech.ordalie.orb.core.Release.shouldRemind("0.31.1", "0.31.1", "", 0L, now))
+        assertFalse(
+            tech.ordalie.orb.core.Release.shouldRemind(
+                "0.31.1",
+                "0.31.0",
+                "0.31.1",
+                now + tech.ordalie.orb.core.Release.SNOOZE_MS,
+                now + 1000L,
+            ),
+        )
+        assertTrue(
+            tech.ordalie.orb.core.Release.shouldRemind(
+                "0.31.2",
+                "0.31.0",
+                "0.31.1",
+                now + tech.ordalie.orb.core.Release.SNOOZE_MS,
+                now + 1000L,
+            ),
+        )
+        assertTrue(
+            tech.ordalie.orb.core.Release.shouldRemind(
+                "0.31.1",
+                "0.31.0",
+                "0.31.1",
+                now + tech.ordalie.orb.core.Release.SNOOZE_MS,
+                now + tech.ordalie.orb.core.Release.SNOOZE_MS + 1L,
+            ),
+        )
+        assertEquals("0.31.2", tech.ordalie.orb.core.Release.newest("0.31.1", "0.31.2"))
+    }
+}

@@ -674,3 +674,66 @@ func TestCmdQuoteSelectsFourthTabForFrenchAZERTY(t *testing.T) {
 		t.Fatalf("tab after cmd+Key2 = %q, want t2", a.tab)
 	}
 }
+
+func TestPromptBoxKeepsFocusWhenToolsAndStatusUpdate(t *testing.T) {
+	tab := Tab{ID: "x", Peer: self, Where: device, Loaded: true, Busy: true}
+	o := testOrb(State{Self: self, Up: true, Tabs: []Tab{tab}}, Home{Machines: machines(0)}, map[string][]Row{
+		"x": {{Key: "r1", Kind: "you", Text: "run tests"}},
+	})
+	a := testApp(t, o)
+	a.show("x")
+	a.focus++
+	tt := ui.NewTester(a.view, 1080, 760)
+	tt.Frame()
+	tt.Type("hello")
+	tt.Frame()
+	if a.drafts["x"] != "hello" {
+		t.Fatalf("initial draft = %q, want hello", a.drafts["x"])
+	}
+
+	// Simulate live loop updates: status text appears, then a running tool (LiveActivityBar appears),
+	// then the tool completes (LiveActivityBar disappears). PromptBox must keep focus throughout
+	// (checked strictly: a.focus must not re-fire via type-to-focus, and leading space must land!).
+	focusBefore := a.focus
+	o.state.Tabs[0].Status = "running tool…"
+	o.rows["x"] = append(o.rows["x"], Row{
+		Key: "r2", Kind: "run", Live: true, What: "running bash",
+		Actions: []Action{{Key: "a1", Verb: "bash", Target: "go test ./...", Live: true}},
+	})
+	tt.Frame()
+	tt.Type(" world")
+	tt.Frame()
+	if a.focus != focusBefore || a.drafts["x"] != "hello world" {
+		t.Fatalf("prompt box lost focus when live tool appeared: focus=%d (want %d), draft=%q", a.focus, focusBefore, a.drafts["x"])
+	}
+
+	// Tool ends and status clears.
+	o.state.Tabs[0].Status = ""
+	o.rows["x"][1].Live = false
+	o.rows["x"][1].Actions[0].Live = false
+	tt.Frame()
+	tt.Type(" !")
+	tt.Frame()
+	if a.focus != focusBefore || a.drafts["x"] != "hello world !" {
+		t.Fatalf("prompt box lost focus when live tool ended: focus=%d (want %d), draft=%q", a.focus, focusBefore, a.drafts["x"])
+	}
+}
+
+func TestShortcutsSheetOpensAndFilters(t *testing.T) {
+	a := testApp(t, testOrb(State{Self: self, Up: true}, Home{Machines: machines(0)}, nil))
+	tt := ui.NewTester(a.view, 1080, 760)
+	tt.Frame()
+	tt.Key(cmd, ui.KeySlash)
+	tt.Frame()
+	if !a.shortcutsOpen {
+		t.Fatal("cmd+/ did not open shortcuts sheet")
+	}
+	if !tt.HasText("Workspace & tabs") || !tt.HasText("Quote selected text (or focus prompt)") {
+		t.Fatalf("shortcuts sheet missing expected entries: %q", tt.Texts())
+	}
+	a.shortcutsQuery = "AZERTY"
+	tt.Frame()
+	if !tt.HasText("Jump to tab 1–8 or last tab (⌘' for 4 on AZERTY)") || tt.HasText("Save open file") {
+		t.Fatalf("shortcuts filter failed: %q", tt.Texts())
+	}
+}

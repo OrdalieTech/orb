@@ -234,6 +234,21 @@ type FSWrite struct {
 	ModTime int64  `json:"mod_time"`
 }
 
+// FSFindResult is what `fs.find` returns for a fuzzy file search.
+type FSFindResult struct {
+	Root    string        `json:"root"`
+	Matches []FSFindMatch `json:"matches"`
+}
+
+type FSFindMatch struct {
+	Path    string `json:"path"`
+	Rel     string `json:"rel"`
+	Name    string `json:"name"`
+	Dir     bool   `json:"dir"`
+	Size    int64  `json:"size"`
+	ModTime int64  `json:"mod_time"`
+}
+
 type Action struct {
 	Key    string `json:"k"`
 	Verb   string `json:"verb"`

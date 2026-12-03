@@ -2,6 +2,7 @@
   import { orb } from "../lib/store.svelte.js";
   import { parseFileTabId } from "../lib/tiles.js";
   import { tidy } from "../lib/utils.js";
+  import Icon from "./Icon.svelte";
 
   let { fileId } = $props();
 
@@ -22,7 +23,30 @@
   let dirty = $derived(!binary && content !== savedContent);
   let isImage = $derived(mime.startsWith("image/"));
   let isVideo = $derived(mime.startsWith("video/"));
-  let mediaSrc = $derived(binary ? `data:${mime};base64,${content}` : "");
+  let isAudio = $derived(mime.startsWith("audio/"));
+  let isPdf = $derived(mime === "application/pdf");
+  let isSvg = $derived(mime === "image/svg+xml");
+  let mediaSrc = $derived(
+    binary
+      ? `data:${mime};base64,${content}`
+      : isSvg
+        ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(content)}`
+        : "",
+  );
+
+  function downloadFile() {
+    if (!parsed) return;
+    const a = document.createElement("a");
+    if (binary) {
+      a.href = `data:${mime || "application/octet-stream"};base64,${content}`;
+    } else {
+      const blob = new Blob([content], { type: mime || "text/plain;charset=utf-8" });
+      a.href = URL.createObjectURL(blob);
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    }
+    a.download = parsed.name || "file";
+    a.click();
+  }
 
   $effect(() => {
     orb.setFileDirty(fileId, dirty);
@@ -125,6 +149,16 @@
           <button type="button" onclick={() => (imgZoom = Math.min(4, +(imgZoom + 0.25).toFixed(2)))}>+</button>
         </div>
       {/if}
+      {#if !loading && !error}
+        {#if mediaSrc}
+          <a class="btn-icon" href={mediaSrc} target="_blank" rel="noreferrer" title="Open in new tab" aria-label="Open in new tab">
+            <Icon name="external" size={13} />
+          </a>
+        {/if}
+        <button type="button" class="btn-icon" onclick={downloadFile} title="Download file" aria-label="Download file">
+          <Icon name="download" size={13} />
+        </button>
+      {/if}
     </div>
   </header>
 
@@ -142,7 +176,7 @@
     <div class="file-state error">{error}</div>
   {:else if loading}
     <div class="file-state">Loading…</div>
-  {:else if isImage && binary}
+  {:else if isImage && (binary || isSvg)}
     <div class="media-stage scroll">
       <button type="button" class="img-zoom-btn" onclick={() => (imgZoom = imgZoom === 1 ? 2 : 1)} aria-label="Toggle image zoom">
         <img
@@ -157,8 +191,20 @@
       <!-- svelte-ignore a11y_media_has_caption -->
       <video controls playsinline src={mediaSrc}></video>
     </div>
+  {:else if isAudio && binary}
+    <div class="media-stage">
+      <audio controls src={mediaSrc}></audio>
+    </div>
+  {:else if isPdf && binary}
+    <iframe class="pdf-frame" src={mediaSrc} title={parsed?.name || "PDF"}></iframe>
   {:else if binary}
-    <div class="file-state">Binary file · {mime} · {size} bytes</div>
+    <div class="file-state binary-state">
+      <span>Binary file · {mime} · {size} bytes</span>
+      <button type="button" class="btn-download" onclick={downloadFile}>
+        <Icon name="download" size={13} />
+        <span>Download</span>
+      </button>
+    </div>
   {:else}
     <textarea
       class="code-editor scroll"
@@ -320,5 +366,51 @@
     max-height: 100%;
     border-radius: 6px;
     background: #000;
+  }
+  .media-stage audio {
+    width: min(460px, 100%);
+  }
+  .pdf-frame {
+    flex: 1;
+    width: 100%;
+    min-height: 0;
+    border: 0;
+    background: var(--well);
+  }
+  .binary-state {
+    flex-direction: column;
+    gap: 12px;
+  }
+  .btn-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--mute);
+    cursor: pointer;
+    text-decoration: none;
+  }
+  .btn-icon:hover {
+    background: var(--hover);
+    color: var(--fg);
+  }
+  .btn-download {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    border: 0;
+    border-radius: 6px;
+    background: var(--chip);
+    color: var(--fg);
+    font-size: 12.5px;
+    cursor: pointer;
+  }
+  .btn-download:hover {
+    background: var(--hover);
   }
 </style>

@@ -2,6 +2,7 @@
   import { onDestroy, untrack } from "svelte";
   import { orb } from "../lib/store.svelte.js";
   import { base, HOME_COMMANDS, tidy } from "../lib/utils.js";
+  import Icon from "./Icon.svelte";
 
   let {
     tab = null, // null = Home prompt
@@ -9,7 +10,48 @@
   } = $props();
 
   let textarea = $state(null);
+  let mirrorEl = $state(null);
   let fileInput = $state(null);
+
+  function syncScroll() {
+    if (mirrorEl && textarea) {
+      mirrorEl.scrollTop = textarea.scrollTop;
+      mirrorEl.scrollLeft = textarea.scrollLeft;
+    }
+  }
+
+  function escapeHtml(s) {
+    return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
+  function highlightInline(escaped) {
+    return escaped
+      .replace(/(`[^`\n]+`)/g, '<span class="hl-code">$1</span>')
+      .replace(/(\*\*[^*\n]+\*\*)/g, '<span class="hl-b">$1</span>')
+      .replace(/(^|[^*])(\*[^*\n]+\*)(?!\*)/g, '$1<span class="hl-i">$2</span>')
+      .replace(/(~~[^~\n]+~~)/g, '<span class="hl-s">$1</span>')
+      .replace(/(^|\s)(\/skill:[\w.-]+|@[^\s]+|#[\w-]+)/g, '$1<span class="hl-tok">$2</span>');
+  }
+
+  function highlightDraft(src) {
+    if (!src) return "";
+    const lines = src.split("\n");
+    const out = lines.map((line, idx) => {
+      const esc = escapeHtml(line);
+      if (idx === 0 && /^\/\S+/.test(line)) {
+        return esc.replace(/^(\/\S+)/, '<span class="hl-cmd">$1</span>');
+      }
+      if (/^#{1,6}\s/.test(line)) {
+        return `<span class="hl-h">${highlightInline(esc)}</span>`;
+      }
+      if (/^>\s?/.test(line)) {
+        return `<span class="hl-q">${highlightInline(esc)}</span>`;
+      }
+      return highlightInline(esc);
+    });
+    const joined = out.join("\n");
+    return src.endsWith("\n") ? `${joined}\u200b` : joined;
+  }
   let tabKey = $derived(tab?.id || "");
   let draft = $state("");
   let dragging = $state(false);
@@ -82,6 +124,25 @@
         textarea?.focus({ preventScroll: true });
       }
     }
+  });
+
+  // Insert quoted selection from Cmd+L / Ctrl+L / Alt+L into this PromptBox.
+  $effect(() => {
+    const q = orb.pendingQuote;
+    if (!q) return;
+    if (q.tabId !== tabKey) return;
+    const inserted = untrack(() => orb.consumeQuote(tabKey));
+    if (!inserted) return;
+    const sep = draft && !draft.endsWith("\n") ? "\n\n" : "";
+    draft = `${draft}${sep}${inserted}`;
+    orb.setDraft(tabKey, draft);
+    queueMicrotask(() => {
+      if (textarea) {
+        textarea.focus({ preventScroll: true });
+        textarea.selectionStart = textarea.selectionEnd = draft.length;
+        syncScroll();
+      }
+    });
   });
 
   // Current target machine & model metadata
@@ -527,19 +588,23 @@
   {/if}
 
   <div class="input-row">
-    <textarea
-      bind:this={textarea}
-      class="prompt-input scroll"
-      rows="2"
-      maxlength="16384"
-      bind:value={draft}
-      oninput={onInput}
-      onkeyup={onKeyUp}
-      onkeydown={onKeyDown}
-      onpaste={onPaste}
-      placeholder={tab ? (busy ? "Steer…" : "Message…") : homePlaceholder}
-      aria-label="Message"
-    ></textarea>
+    <div class="input-stack">
+      <div class="prompt-mirror" bind:this={mirrorEl} aria-hidden="true">{@html highlightDraft(draft)}</div>
+      <textarea
+        bind:this={textarea}
+        class="prompt-input scroll"
+        rows="2"
+        maxlength="16384"
+        bind:value={draft}
+        oninput={e => { onInput(e); syncScroll(); }}
+        onscroll={syncScroll}
+        onkeyup={onKeyUp}
+        onkeydown={onKeyDown}
+        onpaste={onPaste}
+        placeholder={tab ? (busy ? "Steer…" : "Message…") : homePlaceholder}
+        aria-label="Message"
+      ></textarea>
+    </div>
   </div>
 
   <div class="deck-bar">
@@ -586,7 +651,7 @@
       title="Attach file or drop anywhere in box"
       aria-label="Attach file"
     >
-      {uploading ? "…" : "@"}
+      {#if uploading}…{:else}<Icon name="paperclip" size={14} />{/if}
     </button>
 
     {#if busy && canSend}
@@ -674,23 +739,61 @@
     padding: 12px 15px 4px;
     gap: 8px;
   }
+  .input-stack {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+  }
+  .prompt-mirror,
   .prompt-input {
     display: block;
-    flex: 1;
     width: 100%;
     min-height: 2.3em;
     max-height: min(14lh, 30dvh);
-    field-sizing: content;
     padding: 0 0 2px;
     border: 0;
-    resize: none;
-    background: none;
+    font-family: inherit;
     font-size: var(--body);
     line-height: 1.5;
+    letter-spacing: inherit;
+    white-space: pre-wrap;
+    word-break: break-word;
+    overflow-wrap: break-word;
+    box-sizing: border-box;
   }
-  .prompt-input::placeholder { color: var(--meta); }
+  .prompt-mirror {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    overflow: hidden;
+    color: var(--fg);
+  }
+  .prompt-mirror :global(.hl-b) { color: var(--fg); text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 2px; }
+  .prompt-mirror :global(.hl-i) { font-style: italic; color: var(--fg); }
+  .prompt-mirror :global(.hl-s) { text-decoration: line-through; color: var(--dim); }
+  .prompt-mirror :global(.hl-code) { color: var(--accent, var(--fg)); background: var(--chip); border-radius: 3px; }
+  .prompt-mirror :global(.hl-h) { color: var(--fg); text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
+  .prompt-mirror :global(.hl-q) { color: var(--dim); }
+  .prompt-mirror :global(.hl-cmd),
+  .prompt-mirror :global(.hl-tok) { color: var(--accent, var(--fg)); }
+  .prompt-input {
+    position: relative;
+    z-index: 1;
+    field-sizing: content;
+    resize: none;
+    background: transparent;
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+    caret-color: var(--fg);
+  }
+  .prompt-input::placeholder {
+    color: var(--meta);
+    -webkit-text-fill-color: var(--meta);
+  }
   .prompt-input:focus-visible { outline: 0; }
   @media (max-width: 600px) {
+    .prompt-mirror,
     .prompt-input { font-size: 16px; }
   }
 

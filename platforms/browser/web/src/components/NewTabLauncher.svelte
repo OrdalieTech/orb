@@ -1,26 +1,66 @@
 <script>
   import { orb } from "../lib/store.svelte.js";
-  import { named, tidy } from "../lib/utils.js";
+  import { fileIconName, named, tidy } from "../lib/utils.js";
+  import Icon from "./Icon.svelte";
 
   let query = $state("");
   let selected = $state(0);
+  let pointerUnlocked = $state(false);
   let inputEl = $state(null);
 
   // Inline fs.list browser state: null = root launcher, { machine, name, path, parent, entries, loading, error }
   let browser = $state(null);
+  // Live fuzzy fs.find results across mitosis + active tab machine
+  let findMatches = $state([]);
+  let findTimer = null;
+  let findSeq = 0;
 
   $effect(() => {
     if (orb.launcherOpen) {
       query = "";
       selected = 0;
+      pointerUnlocked = false;
       browser = null;
+      findMatches = [];
       queueMicrotask(() => inputEl?.focus());
     }
+  });
+
+  $effect(() => {
+    const q = query.trim();
+    const isOpen = orb.launcherOpen;
+    const inBrowser = !!browser;
+    clearTimeout(findTimer);
+    if (!isOpen || inBrowser || !q) {
+      findMatches = [];
+      return;
+    }
+    const seq = ++findSeq;
+    findTimer = setTimeout(async () => {
+      const activeTab = orb.getTab(orb.activeTabId());
+      const targets = [{ machine: "mitosis", name: "mitosis", root: "" }];
+      if (activeTab?.peer && activeTab.peer !== orb.state.self) {
+        const m = orb.getMachine(activeTab.peer);
+        if (m?.connected) {
+          targets.push({ machine: activeTab.peer, name: m.name || activeTab.peer, root: activeTab.cwd || "" });
+        }
+      }
+      const results = await Promise.all(
+        targets.map(t =>
+          orb.fsFind(t.machine, t.root, q, 25)
+            .then(r => (r?.matches || []).map(match => ({ ...match, machine: t.machine, machineName: t.name })))
+            .catch(() => []),
+        ),
+      );
+      if (seq !== findSeq) return;
+      findMatches = results.flat().slice(0, 40);
+    }, 110);
   });
 
   async function openBrowser(machine, name, path = "") {
     query = "";
     selected = 0;
+    pointerUnlocked = false;
     browser = { machine, name, path, parent: "", entries: [], loading: true, error: "" };
     try {
       const res = await orb.fsList(machine, path);
@@ -50,6 +90,7 @@
       out.push({
         id: `new:${m.id}`,
         group: "New conversation",
+        icon: "chat",
         label: `New chat on ${m.name}`,
         meta: m.self ? "this browser" : m.connected ? "online" : "offline",
         hue: m.hue || 0,
@@ -64,6 +105,7 @@
     out.push({
       id: "browse:mitosis",
       group: "Files",
+      icon: "shared",
       label: "Shared files (Mitosis pack)",
       meta: "synced across peers",
       badge: "mitosis",
@@ -74,6 +116,7 @@
         out.push({
           id: `browse:${m.id}`,
           group: "Files",
+          icon: "folder",
           label: `Open file on ${m.name}`,
           meta: "browse filesystem",
           hue: m.hue || 0,
@@ -88,6 +131,7 @@
           out.push({
             id: `term:${m.id}`,
             group: "Terminal",
+            icon: "terminal",
             label: `Terminal on ${m.name}`,
             meta: tidy(tabOnPeer.cwd || ""),
             hue: m.hue || 0,
@@ -103,6 +147,7 @@
       out.push({
         id: `file:${f.machine}|${f.path}`,
         group: "Recent files",
+        icon: fileIconName(f.name, false),
         label: f.name,
         meta: `${f.machine === "mitosis" ? "mitosis" : (orb.getMachine(f.machine)?.name || f.machine)} · ${tidy(f.path)}`,
         badge: f.machine === "mitosis" ? "mitosis" : "",
@@ -116,6 +161,7 @@
       out.push({
         id: `thread:${e.key}`,
         group: "Recent threads",
+        icon: "chat",
         label: named(e.title),
         meta: tidy(e.cwd || ""),
         run: split => {
@@ -137,6 +183,11 @@
           return {
             id: `fs:${fullPath}`,
             dir: !!e.dir,
+            machine: browser.machine,
+            machineName: browser.name,
+            fullPath,
+            completeText: e.dir ? `${e.name}/` : e.name,
+            icon: fileIconName(e.name, !!e.dir),
             label: e.dir ? `${e.name}/` : e.name,
             meta: e.dir ? "folder" : `${e.size || 0} B`,
             run: split => {
@@ -153,6 +204,7 @@
         list.push({
           id: `create:${newPath}`,
           dir: false,
+          icon: "plus",
           label: `Create "${newPath}"`,
           meta: "new shared file",
           run: async split => {
@@ -166,11 +218,38 @@
     }
     const all = rootItems();
     if (!q) return all;
-    return all.filter(it =>
+    const baseFiltered = all.filter(it =>
       it.label.toLowerCase().includes(q) ||
       (it.meta || "").toLowerCase().includes(q) ||
       (it.group || "").toLowerCase().includes(q),
     );
+    const seenIds = new Set(baseFiltered.map(x => x.id));
+    const fsItems = [];
+    for (const m of findMatches) {
+      const id = `find:${m.machine}|${m.path}`;
+      if (seenIds.has(id) || seenIds.has(`file:${m.machine}|${m.path}`)) continue;
+      seenIds.add(id);
+      fsItems.push({
+        id,
+        dir: !!m.dir,
+        machine: m.machine,
+        machineName: m.machineName,
+        fullPath: m.path,
+        completeText: m.dir ? `${m.rel}/` : m.rel,
+        icon: fileIconName(m.name, !!m.dir),
+        badge: m.machine === "mitosis" ? "mitosis" : "",
+        label: m.dir ? `${m.rel}/` : m.rel,
+        meta: m.machine === "mitosis" ? "shared" : m.machineName,
+        run: split => {
+          if (m.dir) openBrowser(m.machine, m.machineName, m.path);
+          else {
+            orb.openFile(m.machine, m.path, split);
+            orb.launcherOpen = false;
+          }
+        },
+      });
+    }
+    return [...baseFiltered, ...fsItems];
   });
 
   $effect(() => {
@@ -197,12 +276,28 @@
     }
     if (e.key === "ArrowDown" || (e.ctrlKey && e.key.toLowerCase() === "n")) {
       e.preventDefault();
+      pointerUnlocked = false;
       if (filteredItems.length) selected = (selected + 1) % filteredItems.length;
       return;
     }
     if (e.key === "ArrowUp" || (e.ctrlKey && e.key.toLowerCase() === "p")) {
       e.preventDefault();
+      pointerUnlocked = false;
       if (filteredItems.length) selected = (selected - 1 + filteredItems.length) % filteredItems.length;
+      return;
+    }
+    if (e.key === "Tab") {
+      const cur = filteredItems[selected];
+      if (cur) {
+        e.preventDefault();
+        if (cur.dir && cur.machine && cur.fullPath !== undefined) {
+          openBrowser(cur.machine, cur.machineName || cur.machine, cur.fullPath);
+        } else if (cur.completeText) {
+          query = cur.completeText;
+          selected = 0;
+          pointerUnlocked = false;
+        }
+      }
       return;
     }
     if (e.key === "Backspace" && browser && !query) {
@@ -233,13 +328,14 @@
         <input
           bind:this={inputEl}
           bind:value={query}
+          oninput={() => { selected = 0; pointerUnlocked = false; }}
           class="launcher-input"
           placeholder={browser ? (browser.machine === "mitosis" ? "Filter or type new file path…" : "Filter files…") : "New chat, open file, shared pack, terminal…"}
           aria-label="Search launcher"
         />
       </div>
 
-      <div class="launcher-list scroll" role="listbox">
+      <div class="launcher-list scroll" role="listbox" tabindex="-1" onpointermove={() => (pointerUnlocked = true)}>
         {#if browser?.loading}
           <div class="launcher-empty">Loading…</div>
         {:else if browser?.error}
@@ -254,10 +350,13 @@
               class:on={i === selected}
               role="option"
               aria-selected={i === selected}
-              onmouseenter={() => (selected = i)}
+              onmouseenter={() => { if (pointerUnlocked) selected = i; }}
               onclick={e => activate(item, e)}
             >
               <span class="row-left">
+                {#if item.icon}
+                  <Icon name={item.icon} size={13} class="row-ico" />
+                {/if}
                 {#if item.badge}
                   <span class="badge">{item.badge}</span>
                 {:else if item.hue !== undefined}
@@ -273,6 +372,7 @@
 
       <footer class="launcher-foot">
         <span><kbd>↑</kbd><kbd>↓</kbd> navigate</span>
+        <span><kbd>Tab</kbd> complete</span>
         <span><kbd>↵</kbd> open</span>
         <span><kbd>⌥↵</kbd> split right</span>
         <span><kbd>⌥⇧↵</kbd> split bottom</span>

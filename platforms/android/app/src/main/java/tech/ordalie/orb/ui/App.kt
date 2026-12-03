@@ -49,6 +49,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import tech.ordalie.orb.Runtime
+import tech.ordalie.orb.core.Release
 import tech.ordalie.orb.core.Tab
 import tech.ordalie.orb.core.named
 
@@ -652,6 +653,21 @@ fun AnimatedVisibilityScope.MenuSheet(c: Ctx, t: Tab?, dismiss: () -> Unit) = Sh
     Section("mitosis")
     Item("shared files") { c.nav.go(Screen.Files("mitosis")) }
     Item("devices", v.state.summary) { c.nav.go(Screen.Mitosis) }
+    val latest = c.rt.effectiveLatest
+    val hasUpdate = latest.isNotEmpty() && Release.newer(latest, c.rt.version)
+    if (hasUpdate) {
+        Item("update to Orb $latest", "tap to install") {
+            val app = c.context.applicationContext
+            c.rt.scope.launch {
+                runCatching { Release.install(app, latest) { snapshotFlow { c.rt.visible }.first { it } } }
+                    .onFailure { c.rt.updateCheckNote = "could not update · ${it.message}" }
+            }
+        }
+    } else {
+        Item("check for updates", c.rt.updateCheckNote.ifEmpty { "orb ${c.rt.version}" }) {
+            c.rt.checkForUpdates(force = true)
+        }
+    }
     Row(Modifier.padding(start = Margin, top = 8.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
         Ordalie(11.dp, p.meta)
         T("orb ${c.rt.version}", size = 12.sp, color = p.meta)

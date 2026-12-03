@@ -568,6 +568,25 @@ func TestPeerSharedFilesHostRPC(t *testing.T) {
 		t.Fatalf("unexpected root list: %+v", rootList)
 	}
 
+	// Find in shared scope (matches file and synthesized dir).
+	var findRes struct {
+		Root    string        `json:"root"`
+		Matches []fsFindMatch `json:"matches"`
+	}
+	if err = channel.Call(ctx, "host.fs.find", map[string]any{"scope": "shared", "query": "todo"}, &findRes); err != nil {
+		t.Fatalf("host.fs.find: %v", err)
+	}
+	if len(findRes.Matches) != 1 || findRes.Matches[0].Path != "notes/todo.md" || findRes.Matches[0].Dir {
+		t.Fatalf("unexpected find result: %+v", findRes)
+	}
+	findRes.Matches = nil
+	if err = channel.Call(ctx, "host.fs.find", map[string]any{"scope": "shared", "query": "notes"}, &findRes); err != nil {
+		t.Fatalf("host.fs.find dir: %v", err)
+	}
+	if len(findRes.Matches) < 2 || findRes.Matches[0].Rel != "notes" || !findRes.Matches[0].Dir {
+		t.Fatalf("unexpected find dir result: %+v", findRes)
+	}
+
 	// Read back
 	var readRes struct {
 		Path    string `json:"path"`

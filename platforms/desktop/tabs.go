@@ -27,11 +27,38 @@ func (a *app) topBar(c *ui.Context) {
 		BorderWidth(0, 0, 1, 0).BorderColor(pal.rule.Alpha(0.65)).Clip().DragWindow()
 	bar.Children(func() {
 		a.workspaceTabs(c)
+		if a.shouldRemindUpdate() || a.upd.updating || a.upd.needsDownload {
+			a.topBarUpdatePill(c)
+		}
 		if len(a.o.state.Tabs) > 0 {
 			a.overviewButton(c)
 		}
 		a.menuMark(c)
 	})
+}
+
+// topBarUpdatePill is a quiet, always-reachable prompt in the Top Bar when a newer Orb release is out.
+func (a *app) topBarUpdatePill(c *ui.Context) {
+	pal := p(c)
+	ver := a.latestKnownVersion()
+	label := "Update " + ver
+	if a.upd.updating {
+		label = "Updating…"
+	} else if a.upd.needsDownload {
+		label = "Download " + ver
+	}
+	pill := hover(ui.Row(c.Key("topbar-update")).Height(24).Padding(0, 9).Gap(6).Radius(99).
+		Background(pal.fg).AlignItems(ui.Center), pal.fg.Alpha(0.86)).Children(func() {
+		ui.Text(c, label).FontSize(11).FontWeight(medium).TextColor(pal.bg).SingleLine()
+	})
+	if press(pill.Tooltip("Install Orb "+ver)) && !a.upd.updating {
+		if a.upd.needsDownload {
+			openURL(cmp.Or(a.upd.releaseURL, githubReleasesURL))
+			a.upd.needsDownload = false
+		} else {
+			a.runUpdate()
+		}
+	}
 }
 
 // workspaceTabs renders ORB + all top-level workspace tabs (single chips or Arc-style grouped
@@ -345,11 +372,15 @@ func (a *app) tabChips(c *ui.Context, x *tile) {
 						ink = pal.fg
 					}
 					if isFileTab(id) {
-						if m, _, ok := parseFileTab(id); ok && m == "mitosis" {
-							ui.Text(c, "◈").FontSize(11).TextColor(pal.meta)
-						} else {
-							where(c, hue, false, false, ink)
+						if m, fp, ok := parseFileTab(id); ok {
+							if m == "mitosis" {
+								feather(c, icShared, 12, pal.meta)
+							} else {
+								feather(c, fileKindIcon(fp, false), 12, ink)
+							}
 						}
+					} else if isTermTab(id) {
+						feather(c, icTerminal, 12, ink)
 					} else {
 						where(c, hue, false, false, ink)
 					}
@@ -646,7 +677,7 @@ func (a *app) renameField(c *ui.Context, row string) bool {
 
 // openPalette opens Go to (⌘K): every conversation open, every thread, a new session anywhere.
 func (a *app) openPalette() {
-	a.palette, a.search, a.pick, a.showArchived = true, "", 0, false
+	a.palette, a.search, a.pick, a.showArchived, a.palettePtrLocked = true, "", 0, false, true
 }
 
 func (a *app) loadArchived() {
@@ -708,6 +739,30 @@ func (a *app) paletteSheet(c *ui.Context) {
 			below: func() { a.place(a.active, "bottom", t.ID, false) }}, t.Title, t.Where, t.CWD, "open")
 	}
 	// Open file & terminal tabs and recent files
+	if q != "" {
+		a.scheduleFindForQuery(c, q)
+		for _, m := range a.launcher.findShared {
+			m := m
+			if m.Dir {
+				continue
+			}
+			add(hit{title: m.Name, meta: "Mitosis · " + cmp.Or(m.Rel, m.Path), hue: -1,
+				here:  func() { a.openFile("mitosis", m.Path, "") },
+				right: func() { a.openFile("mitosis", m.Path, "right") },
+				below: func() { a.openFile("mitosis", m.Path, "bottom") }}, m.Name, m.Rel, "shared mitosis")
+		}
+		peer := a.launcher.findLocalMachine
+		for _, m := range a.launcher.findLocal {
+			m := m
+			if m.Dir {
+				continue
+			}
+			add(hit{title: m.Name, meta: a.machineLabel(peer) + " · " + tidy(cmp.Or(m.Rel, m.Path)), hue: o.hue(peer),
+				here:  func() { a.openFile(peer, m.Path, "") },
+				right: func() { a.openFile(peer, m.Path, "right") },
+				below: func() { a.openFile(peer, m.Path, "bottom") }}, m.Name, m.Rel, m.Path)
+		}
+	}
 	seenFiles := map[string]bool{}
 	for _, x := range a.root.tiles(nil) {
 		for _, id := range x.tabs {
@@ -777,6 +832,13 @@ func (a *app) paletteSheet(c *ui.Context) {
 			a.stack = []screen{{kind: "mcp", peer: peer}}
 		}}, "mcp servers tools oauth remote stdio")
 	add(hit{title: "Settings", meta: keys(","), here: a.settings, right: a.settings}, "settings preferences providers plugins mcp mitosis")
+	if a.updateAvailable() {
+		ver := a.latestKnownVersion()
+		add(hit{title: "Update Orb to " + ver, meta: "install latest release", hue: -1,
+			here: a.runUpdate, right: a.runUpdate}, "update upgrade version release "+ver)
+	}
+	add(hit{title: "Check for updates", meta: cmp.Or(a.currentOrbVersion(), "release check"), hue: -1,
+		here: a.checkForUpdatesInteractive, right: a.checkForUpdatesInteractive}, "check for updates version release")
 
 	for _, m := range o.home.Machines {
 		m := m
@@ -857,18 +919,24 @@ func (a *app) paletteSheet(c *ui.Context) {
 		in := field(c, &a.search, "Go to a conversation, a thread, a file, a new session…", false).Margin(12, 12, 6).AutoFocus()
 		if in.Changed() {
 			a.pick = 0
+			a.palettePtrLocked = true
 		}
 		if in.Submitted() {
 			choose("")
 		}
-		c.OnShortcut(0, ui.KeyDown, func() { a.pick++ })
-		c.OnShortcut(0, ui.KeyUp, func() { a.pick-- })
-		c.OnShortcut(ui.Ctrl, ui.KeyN, func() { a.pick++ })
-		c.OnShortcut(ui.Ctrl, ui.KeyP, func() { a.pick-- })
+		c.OnShortcut(0, ui.KeyDown, func() { a.pick++; a.palettePtrLocked = true })
+		c.OnShortcut(0, ui.KeyUp, func() { a.pick--; a.palettePtrLocked = true })
+		c.OnShortcut(ui.Ctrl, ui.KeyN, func() { a.pick++; a.palettePtrLocked = true })
+		c.OnShortcut(ui.Ctrl, ui.KeyP, func() { a.pick--; a.palettePtrLocked = true })
 		c.OnShortcut(cmd, ui.KeyEnter, func() { choose("right") })
 		c.OnShortcut(ui.Alt, ui.KeyEnter, func() { choose("right") })
 		c.OnShortcut(ui.Alt|ui.Shift, ui.KeyEnter, func() { choose("bottom") })
-		ui.Scroll(c).FillWidth().MaxHeight(440).Shrink(1).Padding(0, 6, 8).Children(func() {
+		ui.Scroll(c).FillWidth().MaxHeight(440).Shrink(1).Padding(0, 6, 8).ObserveInput(func(ev ui.InputEvent) {
+			if ev.Kind == ui.InputPointerMove && (ev.X != a.palettePtrX || ev.Y != a.palettePtrY) {
+				a.palettePtrX, a.palettePtrY = ev.X, ev.Y
+				a.palettePtrLocked = false
+			}
+		}).Children(func() {
 			if len(hits) == 0 {
 				ui.Text(c, "Nothing matches “"+strings.TrimSpace(a.search)+"”").Padding(12, 10).FontSize(12).TextColor(pal.meta)
 			}
@@ -888,7 +956,7 @@ func (a *app) paletteSheet(c *ui.Context) {
 				if i == a.pick {
 					row.Background(pal.raised)
 				}
-				if row.Hovered() {
+				if !a.palettePtrLocked && row.Hovered() {
 					a.pick = i
 				}
 				if h.thread != nil {

@@ -77,7 +77,11 @@ func (r *copyRecorder) format(selected []ui.SelectedText) string {
 			}
 			cells := selected[i:j]
 			if len(cells) == 1 {
-				if txt := spansSliceToMarkdown(p.spans, s.Start, s.End); txt != "" {
+				if raw, ok := singleInlineCodeSlice(p.spans, s.Start, s.End); ok && len(selected) == 1 {
+					if raw != "" {
+						out = append(out, outBlock{kind: "p", text: quotePrefix(raw, p.quoteDepth)})
+					}
+				} else if txt := spansSliceToMarkdown(p.spans, s.Start, s.End); txt != "" {
 					out = append(out, outBlock{kind: "p", text: quotePrefix(txt, p.quoteDepth)})
 				}
 			} else if tbl := r.formatTableSelection(cells); tbl != "" {
@@ -91,20 +95,24 @@ func (r *copyRecorder) format(selected []ui.SelectedText) string {
 		switch p.kind {
 		case "code", "art":
 			sub := sliceRunes(s.Text, s.Start, s.End)
-			total := len([]rune(s.Text))
-			full := s.Start <= 0 && s.End >= total
 			var body string
-			if multi || full {
+			if multi {
 				lang := p.lang
 				if p.kind == "art" && lang == "" {
 					lang = "text"
 				}
 				body = fenceCode(lang, strings.TrimSuffix(sub, "\n"))
 			} else {
-				body = sub
+				body = strings.TrimSpace(sub)
 			}
 			out = append(out, outBlock{kind: "code", text: quotePrefix(body, p.quoteDepth)})
 		case "h":
+			if !multi {
+				if raw, ok := singleInlineCodeSlice(p.spans, s.Start, s.End); ok {
+					out = append(out, outBlock{kind: "h", text: quotePrefix(raw, p.quoteDepth)})
+					break
+				}
+			}
 			body := spansSliceToMarkdown(p.spans, s.Start, s.End)
 			if s.Start <= 0 || multi {
 				lvl := max(1, min(6, p.level))
@@ -112,6 +120,12 @@ func (r *copyRecorder) format(selected []ui.SelectedText) string {
 			}
 			out = append(out, outBlock{kind: "h", text: quotePrefix(body, p.quoteDepth)})
 		case "li":
+			if !multi {
+				if raw, ok := singleInlineCodeSlice(p.spans, s.Start, s.End); ok {
+					out = append(out, outBlock{kind: "li", text: quotePrefix(raw, p.quoteDepth)})
+					break
+				}
+			}
 			body := spansSliceToMarkdown(p.spans, s.Start, s.End)
 			if s.Start <= 0 || multi {
 				mark := p.mark
@@ -124,6 +138,12 @@ func (r *copyRecorder) format(selected []ui.SelectedText) string {
 		case "you":
 			out = append(out, outBlock{kind: "p", text: sliceRunes(s.Text, s.Start, s.End)})
 		default:
+			if !multi {
+				if raw, ok := singleInlineCodeSlice(p.spans, s.Start, s.End); ok {
+					out = append(out, outBlock{kind: "p", text: quotePrefix(raw, p.quoteDepth)})
+					break
+				}
+			}
 			body := spansSliceToMarkdown(p.spans, s.Start, s.End)
 			out = append(out, outBlock{kind: "p", text: quotePrefix(body, p.quoteDepth)})
 		}
@@ -284,6 +304,27 @@ func spansToMarkdown(ss []Span) string {
 		total += len([]rune(s.Text))
 	}
 	return spansSliceToMarkdown(ss, 0, total)
+}
+
+// singleInlineCodeSlice returns the trimmed raw text when [start, end) falls entirely
+// within one inline Code span, so copying a single code token omits surrounding backticks.
+func singleInlineCodeSlice(ss []Span, start, end int) (string, bool) {
+	if end <= start {
+		return "", false
+	}
+	pos := 0
+	for _, s := range ss {
+		runes := []rune(s.Text)
+		next := pos + len(runes)
+		if start >= pos && end <= next {
+			if s.Code {
+				return strings.TrimSpace(string(runes[start-pos : end-pos])), true
+			}
+			return "", false
+		}
+		pos = next
+	}
+	return "", false
 }
 
 // spansSliceToMarkdown formats the rune range [start, end) across ss as clean Markdown.

@@ -57,6 +57,7 @@ data class Row(
 data class FsEntry(val name: String, val dir: Boolean, val size: Long, val modTime: Long, val git: String = "")
 data class FsList(val path: String, val parent: String, val entries: List<FsEntry>)
 data class FsFile(val path: String, val name: String, val size: Long, val modTime: Long, val binary: Boolean, val mime: String, val content: String)
+data class FsMatch(val path: String, val rel: String, val name: String, val dir: Boolean, val size: Long, val modTime: Long)
 data class Method(val auth: String, val label: String, val about: String, val account: Boolean)
 data class Provider(val id: String, val name: String, val methods: List<Method>, val models: Int, val ready: Boolean, val holds: String, val status: String, val source: String)
 data class Account(val provider: String, val providerName: String, val id: String, val name: String, val active: Boolean, val plan: String, val windows: List<Window>)
@@ -155,6 +156,16 @@ fun parseFsFile(r: Reply): FsFile? = r.obj?.let { o ->
         content = o.optString("content"),
     )
 }
+fun parseFsFind(r: Reply): List<FsMatch> = r.obj?.list("matches") { m ->
+    FsMatch(
+        path = m.optString("path"),
+        rel = m.optString("rel"),
+        name = m.optString("name"),
+        dir = m.optBoolean("dir"),
+        size = m.optLong("size"),
+        modTime = m.optLong("mod_time"),
+    )
+}.orEmpty()
 
 fun providers(a: JSONArray?) = a.map { p ->
     Provider(p.optString("id"), p.optString("name"), p.list("methods") { Method(it.optString("auth"), it.optString("label"), it.optString("about"), it.optBoolean("account")) },
@@ -389,4 +400,10 @@ class View(private val scope: CoroutineScope, orb: Orb, private val budget: Int,
     /** Deletes a file from the Mitosis shared file pack (or machine). */
     suspend fun fsDelete(machine: String, path: String): String? =
         ask("fs.delete", "machine" to machine, "path" to path).error
+
+    /** Fuzzy-finds files under a root on a machine (or "mitosis" for the Mitosis shared file pack). */
+    suspend fun fsFind(machine: String, root: String = "", query: String, limit: Int = 40): Pair<List<FsMatch>, String?> {
+        val r = ask("fs.find", "machine" to machine, "path" to root, "query" to query, "limit" to limit)
+        return parseFsFind(r) to r.error
+    }
 }

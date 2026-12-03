@@ -2,6 +2,7 @@ import {
   HOME_COMMANDS,
   HUE_NAMES,
   createImageCache,
+  formatQuote,
   named,
   openGalleryState,
   quotePath,
@@ -174,6 +175,55 @@ function createOrbStore() {
   // Settings navigation
   let settingsPage = $state({ name: "general", peer: "", vendor: "" });
   let latestRelease = $state("");
+  let lastUpdateCheckAt = 0;
+  let checkingUpdates = false;
+  let updateSnoozeVer = $state(localStorage.getItem("orb.update.snoozeVer") || "");
+  let updateSnoozeUntil = $state(Number(localStorage.getItem("orb.update.snoozeUntil") || "0"));
+
+  function semverNewer(candidate, current) {
+    if (!candidate || !current) return false;
+    const parts = v => String(v).replace(/^v/, "").split("-")[0].split(".").map(n => parseInt(n, 10) || 0);
+    const a = parts(candidate), b = parts(current);
+    for (let i = 0; i < 3; i++) {
+      if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0);
+    }
+    return false;
+  }
+
+  async function checkForUpdates(force = false) {
+    if (isBench || checkingUpdates) return;
+    const now = Date.now();
+    const curLatest = latestRelease || state.latest || "";
+    if (!force && curLatest && now - lastUpdateCheckAt < 15 * 60_000) return;
+    checkingUpdates = true;
+    lastUpdateCheckAt = now;
+    if (force) {
+      updateSnoozeUntil = 0;
+      try { localStorage.removeItem("orb.update.snoozeUntil"); } catch {}
+    }
+    if (state.up) send({ do: "version.check" });
+    try {
+      const r = await fetch("https://api.github.com/repos/OrdalieTech/orb/releases/latest", {
+        headers: { Accept: "application/vnd.github+json" },
+      });
+      const data = r.ok ? await r.json() : null;
+      if (data?.tag_name) {
+        const ver = data.tag_name.replace(/^v/, "").trim();
+        if (ver) latestRelease = ver;
+      }
+      if (force) {
+        const lat = latestRelease || state.latest || "";
+        const outdated = (home.machines || []).filter(m => m.connected && m.version && semverNewer(lat, m.version));
+        if (outdated.length > 0) showToast(`Orb ${lat} available (${outdated.length} device${outdated.length > 1 ? "s" : ""})`);
+        else if (lat) showToast(`Up to date (${lat})`);
+        else showToast("Could not check for updates");
+      }
+    } catch {
+      if (force) showToast("Could not check for updates");
+    } finally {
+      checkingUpdates = false;
+    }
+  }
 
   // Modals & Drawers
   let modelDeckOpen = $state(false);
@@ -226,6 +276,7 @@ function createOrbStore() {
   let promptHistory = [];
   let reopenStack = [];
   let focusTick = $state(0);
+  let pendingQuote = $state(null);
 
   // Worker peer handle & RPC correlation
   let tab = null;
@@ -1011,13 +1062,8 @@ function createOrbStore() {
     }
     settingsPage = { name, peer: targetPeer, vendor };
     screen = "settings";
-    if (name === "mitosis" && !latestRelease && !isBench) {
-      fetch("https://api.github.com/repos/OrdalieTech/orb/releases/latest", { headers: { Accept: "application/vnd.github+json" } })
-        .then(r => (r.ok ? r.json() : null))
-        .then(data => {
-          if (data?.tag_name) latestRelease = data.tag_name.replace(/^v/, "");
-        })
-        .catch(() => {});
+    if (name === "mitosis" && !isBench) {
+      checkForUpdates(false);
     }
   }
 
@@ -1429,7 +1475,14 @@ function createOrbStore() {
       );
     }
 
-    document.addEventListener("visibilitychange", () => send({ do: "visible", on: !document.hidden }));
+    document.addEventListener("visibilitychange", () => {
+      send({ do: "visible", on: !document.hidden });
+      if (!document.hidden) checkForUpdates(false);
+    });
+    if (!isBench) {
+      checkForUpdates(false);
+      setInterval(() => checkForUpdates(false), 30 * 60_000);
+    }
     window.addEventListener("hashchange", () => {
       const code = consumeHash();
       if (code.startsWith("orb-mitosis:v1:") && !localStorage.getItem("orb.tab.owner")) {
@@ -1501,6 +1554,28 @@ function createOrbStore() {
     get isBench() { return isBench; },
     get settingsPage() { return settingsPage; },
     get latestRelease() { return latestRelease || state.latest || ""; },
+    get outdatedMachines() {
+      const lat = latestRelease || state.latest || "";
+      if (!lat) return [];
+      return (home.machines || []).filter(m => m.connected && m.version && semverNewer(lat, m.version));
+    },
+    get shouldShowUpdatePill() {
+      const lat = latestRelease || state.latest || "";
+      if (!lat || isBench) return false;
+      if (updateSnoozeVer === lat && updateSnoozeUntil > Date.now()) return false;
+      return (home.machines || []).some(m => m.connected && m.version && semverNewer(lat, m.version));
+    },
+    dismissUpdatePill() {
+      const lat = latestRelease || state.latest || "";
+      const until = Date.now() + 12 * 60 * 60_000;
+      updateSnoozeVer = lat;
+      updateSnoozeUntil = until;
+      try {
+        localStorage.setItem("orb.update.snoozeVer", lat);
+        localStorage.setItem("orb.update.snoozeUntil", String(until));
+      } catch {}
+    },
+    checkForUpdates,
     get modelDeckOpen() { return modelDeckOpen; },
     set modelDeckOpen(v) { modelDeckOpen = v; },
     get modelDeckTab() { return modelDeckTab; },
@@ -1533,6 +1608,7 @@ function createOrbStore() {
     get hiddenPeers() { return hiddenPeers; },
     get aimVersion() { return aimVersion; },
     get focusTick() { return focusTick; },
+    get pendingQuote() { return pendingQuote; },
     get rawTab() { return tab; },
 
     init,
@@ -1605,6 +1681,23 @@ function createOrbStore() {
     forgetTab,
     takeOverTab,
     bumpFocus() { focusTick++; },
+    quoteIntoPrompt(text) {
+      const formatted = formatQuote(text);
+      if (!formatted) {
+        focusTick++;
+        return;
+      }
+      const targetTabId = activeTabId || "";
+      pendingQuote = { tabId: targetTabId, text: formatted, nonce: Date.now() + Math.random() };
+      focusTick++;
+    },
+    consumeQuote(tabId) {
+      if (!pendingQuote) return "";
+      if (pendingQuote.tabId && tabId && pendingQuote.tabId !== tabId) return "";
+      const txt = pendingQuote.text;
+      pendingQuote = null;
+      return txt;
+    },
     setProviders(peer, list) { providersByPeer = { ...providersByPeer, [peer]: list }; },
     setAccounts(peer, list) { accountsByPeer = { ...accountsByPeer, [peer]: list }; },
     clearAccounts(peer) {
@@ -1614,6 +1707,9 @@ function createOrbStore() {
     },
     fsList(machine, path = "") {
       return ask("fs.list", { machine, path });
+    },
+    fsFind(machine, root = "", query = "", limit = 40) {
+      return ask("fs.find", { machine, path: root, query, limit });
     },
     fsRead(machine, path) {
       return ask("fs.read", { machine, path });

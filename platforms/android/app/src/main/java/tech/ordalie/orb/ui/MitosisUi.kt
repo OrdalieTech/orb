@@ -133,7 +133,7 @@ private fun PeerRow(peer: Machine, c: Ctx) = Column(Modifier.animateContentSize(
             if (updating.isNotEmpty()) T(updating, size = Size.Label, color = p.mute)
         }
         // A device behind the latest release updates from here (its Orb swaps itself and restarts Mitosis).
-        c.v.state.latest.takeIf { it.isNotEmpty() && peer.version.isNotEmpty() && peer.connected && Release.newer(it, peer.version) && updating.isEmpty() }?.let { next ->
+        c.rt.effectiveLatest.takeIf { it.isNotEmpty() && peer.version.isNotEmpty() && peer.connected && Release.newer(it, peer.version) && updating.isEmpty() }?.let { next ->
             Btn("update") { updating = "updating to $next…"; scope.launch { c.v.ask("update", "machine" to peer.id).let { updating = it.error ?: it.result?.toString().orEmpty() } } }
         }
         // Named here (it may not say its own name), color-pinned, or forgotten.

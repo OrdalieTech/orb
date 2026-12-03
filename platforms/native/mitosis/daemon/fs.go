@@ -61,6 +61,8 @@ func (s *Service) hostFS(ctx context.Context, method string, params json.RawMess
 	switch method {
 	case "host.fs.list":
 		return s.hostFSList(ctx, params)
+	case "host.fs.find":
+		return s.hostFSFind(ctx, params)
 	case "host.fs.read":
 		return s.hostFSRead(ctx, params)
 	case "host.fs.write":
@@ -417,4 +419,295 @@ func (s *Service) hostFSDelete(ctx context.Context, params json.RawMessage) (jso
 		Path    string `json:"path"`
 		Deleted bool   `json:"deleted"`
 	}{Path: q.Path, Deleted: true}), nil
+}
+
+const (
+	fsFindDefaultLimit = 40
+	fsFindMaxLimit     = 100
+	fsFindMaxDepth     = 6
+	fsFindMaxDirs      = 2500
+	fsFindMaxFiles     = 20000
+)
+
+var fsFindSkipNames = map[string]bool{
+	".git":         true,
+	"node_modules": true,
+	"dist":         true,
+	"build":        true,
+	"target":       true,
+	".gradle":      true,
+	".tools":       true,
+	"__pycache__":  true,
+	".venv":        true,
+	".cache":       true,
+	"vendor":       true,
+	".next":        true,
+	".nuxt":        true,
+	".DS_Store":    true,
+}
+
+type fsFindMatch struct {
+	Path    string `json:"path"`
+	Rel     string `json:"rel"`
+	Name    string `json:"name"`
+	Dir     bool   `json:"dir"`
+	Size    int64  `json:"size"`
+	ModTime int64  `json:"mod_time"`
+}
+
+type scoredFSMatch struct {
+	match fsFindMatch
+	score int
+}
+
+func scoreFSMatch(name, rel, lq string) (int, bool) {
+	if lq == "" {
+		return 0, true
+	}
+	lname := strings.ToLower(name)
+	lrel := strings.ToLower(rel)
+	if lname == lq {
+		return 10000 - len(lrel), true
+	}
+	if strings.HasPrefix(lname, lq) {
+		return 8000 - len(lname)*4 - len(lrel), true
+	}
+	if idx := strings.Index(lname, lq); idx >= 0 {
+		return 6000 - idx*10 - len(lname)*2 - len(lrel), true
+	}
+	if idx := strings.Index(lrel, lq); idx >= 0 {
+		return 4000 - idx*5 - len(lrel), true
+	}
+	// Ordered subsequence match on relative path.
+	qi := 0
+	first := -1
+	last := -1
+	consecutive := 0
+	boundary := 0
+	for i := 0; i < len(lrel) && qi < len(lq); i++ {
+		if lrel[i] == lq[qi] {
+			if first < 0 {
+				first = i
+			}
+			if last >= 0 && i == last+1 {
+				consecutive++
+			}
+			if i == 0 || lrel[i-1] == '/' || lrel[i-1] == '.' || lrel[i-1] == '-' || lrel[i-1] == '_' {
+				boundary++
+			}
+			last = i
+			qi++
+		}
+	}
+	if qi < len(lq) {
+		return 0, false
+	}
+	span := last - first
+	return 2000 + consecutive*20 + boundary*15 - span*2 - len(lrel), true
+}
+
+func finalizeFSFindMatches(scored []scoredFSMatch, query string, limit int) []fsFindMatch {
+	if query == "" {
+		slices.SortFunc(scored, func(a, b scoredFSMatch) int {
+			return cmp.Or(
+				cmp.Compare(b.match.ModTime, a.match.ModTime),
+				cmp.Compare(strings.ToLower(a.match.Name), strings.ToLower(b.match.Name)),
+				cmp.Compare(a.match.Rel, b.match.Rel),
+			)
+		})
+	} else {
+		slices.SortFunc(scored, func(a, b scoredFSMatch) int {
+			return cmp.Or(
+				cmp.Compare(b.score, a.score),
+				cmp.Compare(b.match.ModTime, a.match.ModTime),
+				cmp.Compare(a.match.Rel, b.match.Rel),
+			)
+		})
+	}
+	if len(scored) > limit {
+		scored = scored[:limit]
+	}
+	out := make([]fsFindMatch, len(scored))
+	for i, s := range scored {
+		out[i] = s.match
+	}
+	return out
+}
+
+func (s *Service) hostFSFind(ctx context.Context, params json.RawMessage) (json.RawMessage, error) {
+	var q struct {
+		Root  string `json:"root,omitempty"`
+		Query string `json:"query,omitempty"`
+		Scope string `json:"scope,omitempty"`
+		Limit int    `json:"limit,omitempty"`
+	}
+	if err := protocol.Decode(params, &q); err != nil {
+		return nil, err
+	}
+	limit := q.Limit
+	if limit <= 0 {
+		limit = fsFindDefaultLimit
+	}
+	if limit > fsFindMaxLimit {
+		limit = fsFindMaxLimit
+	}
+	lq := strings.ToLower(strings.TrimSpace(q.Query))
+
+	if q.Scope == "shared" {
+		if s.files == nil {
+			return nil, mitosis.Fail("unavailable")
+		}
+		prefix := strings.TrimSuffix(q.Root, "/")
+		if prefix != "" {
+			var err error
+			prefix, err = files.CleanPath(prefix)
+			if err != nil {
+				return nil, mitosis.Fail("invalid_params")
+			}
+		}
+		all, err := s.files.ListFiles(ctx)
+		if err != nil {
+			return nil, err
+		}
+		dirs := map[string]int64{}
+		var scored []scoredFSMatch
+		for _, e := range all {
+			var rel string
+			if prefix == "" {
+				rel = e.Path
+			} else if strings.HasPrefix(e.Path, prefix+"/") {
+				rel = strings.TrimPrefix(e.Path, prefix+"/")
+			} else {
+				continue
+			}
+			// Synthesize ancestor directory entries within rel.
+			for d := stdpath.Dir(rel); d != "." && d != ""; d = stdpath.Dir(d) {
+				if e.ModTime > dirs[d] {
+					dirs[d] = e.ModTime
+				}
+			}
+			name := stdpath.Base(e.Path)
+			if sc, ok := scoreFSMatch(name, rel, lq); ok {
+				scored = append(scored, scoredFSMatch{
+					match: fsFindMatch{
+						Path:    e.Path,
+						Rel:     rel,
+						Name:    name,
+						Dir:     false,
+						Size:    int64(len(e.Data)),
+						ModTime: e.ModTime,
+					},
+					score: sc,
+				})
+			}
+		}
+		for rel, mod := range dirs {
+			full := rel
+			if prefix != "" {
+				full = prefix + "/" + rel
+			}
+			name := stdpath.Base(rel)
+			if sc, ok := scoreFSMatch(name, rel, lq); ok {
+				scored = append(scored, scoredFSMatch{
+					match: fsFindMatch{
+						Path:    full,
+						Rel:     rel,
+						Name:    name,
+						Dir:     true,
+						ModTime: mod,
+					},
+					score: sc,
+				})
+			}
+		}
+		return mitosis.JSON(struct {
+			Root    string        `json:"root"`
+			Matches []fsFindMatch `json:"matches"`
+		}{Root: prefix, Matches: finalizeFSFindMatches(scored, lq, limit)}), nil
+	}
+
+	root, err := expandHostPath(cmp.Or(q.Root, "~"))
+	if err != nil {
+		return nil, err
+	}
+	info, err := os.Stat(root)
+	if err != nil || !info.IsDir() {
+		return nil, mitosis.Fail("not_found")
+	}
+
+	type queueItem struct {
+		dir   string
+		rel   string
+		depth int
+	}
+	queue := []queueItem{{dir: root, rel: "", depth: 0}}
+	dirsVisited := 0
+	filesVisited := 0
+	var scored []scoredFSMatch
+
+	for len(queue) > 0 {
+		if ctx.Err() != nil {
+			break
+		}
+		cur := queue[0]
+		queue = queue[1:]
+		dirsVisited++
+
+		entries, err := os.ReadDir(cur.dir)
+		if err != nil {
+			continue
+		}
+		for _, de := range entries {
+			if ctx.Err() != nil {
+				break
+			}
+			name := de.Name()
+			if fsFindSkipNames[name] {
+				continue
+			}
+			isDir := de.IsDir()
+			if !isDir {
+				filesVisited++
+				if filesVisited > fsFindMaxFiles {
+					break
+				}
+			}
+			full := filepath.Join(cur.dir, name)
+			rel := name
+			if cur.rel != "" {
+				rel = cur.rel + "/" + name
+			}
+			var size, modTime int64
+			if fi, err := de.Info(); err == nil {
+				modTime = fi.ModTime().UnixMilli()
+				if !isDir {
+					size = fi.Size()
+				}
+			}
+			if sc, ok := scoreFSMatch(name, rel, lq); ok {
+				scored = append(scored, scoredFSMatch{
+					match: fsFindMatch{
+						Path:    full,
+						Rel:     rel,
+						Name:    name,
+						Dir:     isDir,
+						Size:    size,
+						ModTime: modTime,
+					},
+					score: sc,
+				})
+			}
+			if isDir && cur.depth+1 < fsFindMaxDepth && dirsVisited+len(queue) < fsFindMaxDirs {
+				queue = append(queue, queueItem{dir: full, rel: rel, depth: cur.depth + 1})
+			}
+		}
+		if filesVisited > fsFindMaxFiles {
+			break
+		}
+	}
+
+	return mitosis.JSON(struct {
+		Root    string        `json:"root"`
+		Matches []fsFindMatch `json:"matches"`
+	}{Root: root, Matches: finalizeFSFindMatches(scored, lq, limit)}), nil
 }

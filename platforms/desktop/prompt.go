@@ -18,7 +18,103 @@ import (
 )
 
 // promptPattern finds what the box draws as chips while you write; tokens stay plain text on the wire.
-var promptPattern = regexp.MustCompile(`^/[\w:.-]+|(^|\s)(/skill:[\w.-]+|@[^\s]+|#[\w-]+)`)
+var (
+	promptPattern      = regexp.MustCompile(`^/[\w:.-]+|(^|\s)(/skill:[\w.-]+|@[^\s]+|#[\w-]+)`)
+	promptCodePattern  = regexp.MustCompile("`[^`\\n]+`")
+	promptBoldPattern  = regexp.MustCompile(`\*\*[^*\n]+\*\*|__[^_\n]+__`)
+	promptStrikePat    = regexp.MustCompile(`~~[^~\n]+~~`)
+	promptItalicPat    = regexp.MustCompile(`(?:^|[^*])(\*[^*\n]+\*)(?:[^*]|$)`)
+	promptHeadingPat   = regexp.MustCompile(`^#{1,6}\s+.+`)
+	promptQuoteLinePat = regexp.MustCompile(`^>\s?.*`)
+)
+
+// promptTextRanges computes live styling ranges for /commands, @mentions, #refs, and inline Markdown.
+func promptTextRanges(draft string, pal palette) []ui.TextRange {
+	if draft == "" {
+		return nil
+	}
+	var ranges []ui.TextRange
+	byteToRune := func(idx int) int { return len([]rune(draft[:idx])) }
+
+	// Line-level Markdown: headings and blockquotes.
+	lineStart := 0
+	for lineStart <= len(draft) {
+		nl := strings.IndexByte(draft[lineStart:], '\n')
+		lineEnd := len(draft)
+		if nl >= 0 {
+			lineEnd = lineStart + nl
+		}
+		line := draft[lineStart:lineEnd]
+		switch {
+		case promptHeadingPat.MatchString(line):
+			ranges = append(ranges, ui.TextRange{
+				Start:  byteToRune(lineStart),
+				End:    byteToRune(lineEnd),
+				Weight: strong,
+			})
+		case promptQuoteLinePat.MatchString(line):
+			ranges = append(ranges, ui.TextRange{
+				Start: byteToRune(lineStart),
+				End:   byteToRune(lineEnd),
+				Color: pal.mute,
+			})
+		}
+		if nl < 0 {
+			break
+		}
+		lineStart = lineEnd + 1
+	}
+
+	// Inline Markdown spans.
+	for _, m := range promptBoldPattern.FindAllStringIndex(draft, -1) {
+		ranges = append(ranges, ui.TextRange{
+			Start:  byteToRune(m[0]),
+			End:    byteToRune(m[1]),
+			Weight: strong,
+		})
+	}
+	for _, m := range promptItalicPat.FindAllStringSubmatchIndex(draft, -1) {
+		if m[2] >= 0 {
+			ranges = append(ranges, ui.TextRange{
+				Start: byteToRune(m[2]),
+				End:   byteToRune(m[3]),
+				Color: pal.mute,
+			})
+		}
+	}
+	for _, m := range promptStrikePat.FindAllStringIndex(draft, -1) {
+		ranges = append(ranges, ui.TextRange{
+			Start: byteToRune(m[0]),
+			End:   byteToRune(m[1]),
+			Color: pal.meta,
+		})
+	}
+	for _, m := range promptCodePattern.FindAllStringIndex(draft, -1) {
+		ranges = append(ranges, ui.TextRange{
+			Start:  byteToRune(m[0]),
+			End:    byteToRune(m[1]),
+			Color:  pal.fg,
+			Weight: medium,
+		})
+	}
+
+	// Prompt chips: /command, /skill:, @file, #ref.
+	for _, m := range promptPattern.FindAllStringSubmatchIndex(draft, -1) {
+		start, end := m[0], m[1]
+		if m[4] >= 0 {
+			start, end = m[4], m[5]
+		}
+		r := ui.TextRange{Start: byteToRune(start), End: byteToRune(end), Weight: medium}
+		switch draft[start] {
+		case '/':
+			r.Weight = strong
+		case '#':
+			r.Color = pal.meta
+		}
+		ranges = append(ranges, r)
+	}
+	return ranges
+}
 
 // promptBox is where a message is written: the slash palette and @ completions above it, where it
 // runs and its model below, and send (stop, queue or steer while it works). t is nil on Home.
@@ -48,8 +144,10 @@ func (a *app) promptBox(c *ui.Context, t *Tab, placeholder string) {
 	// is narrower.
 	// A short tile keeps its box to a line, leaving the room to the transcript.
 	short := a.building != nil && a.building.height > 0 && a.building.height < 360
-	ui.Column(c).FillWidth().PaddingX(margin).Children(func() {
-		box := ui.Column(c).FillWidth().MaxWidth(column+2*overhang).Margin(0, ui.Auto, map[bool]float32{true: 8, false: 16}[short]).Radius(14).Background(pal.raised).
+	// Key both the outer wrapper and box by conversation id so conditional siblings above
+	// (liveActivityBar, status/slots) never shift this node's positional index and drop focus.
+	ui.Column(c.Key("prompt-wrap:" + id)).FillWidth().PaddingX(margin).Children(func() {
+		box := ui.Column(c.Key("prompt-box:"+id)).FillWidth().MaxWidth(column+2*overhang).Margin(0, ui.Auto, map[bool]float32{true: 8, false: 16}[short]).Radius(14).Background(pal.raised).
 			Border(1, pal.rule)
 		if a.building != nil {
 			box.Bind(&a.building.boxAt) // what the explorer floats out of
@@ -117,7 +215,7 @@ func (a *app) promptBox(c *ui.Context, t *Tab, placeholder string) {
 				}
 			}
 			if len(choices) > 0 {
-				ui.Scroll(c).FillWidth().MaxHeight(220).Padding(6, 6, 2).BorderWidth(0, 0, 1, 0).BorderColor(pal.rule.Alpha(0.6)).Children(func() {
+				ui.Scroll(c.Key("prompt-choices")).FillWidth().MaxHeight(220).Padding(6, 6, 2).BorderWidth(0, 0, 1, 0).BorderColor(pal.rule.Alpha(0.6)).Children(func() {
 					for _, ch := range choices {
 						row := hover(ui.Row(c.Key(ch.name)).FillWidth().Padding(6, 10).Gap(12).Radius(8), pal.bg).Children(func() {
 							ui.Text(c, ch.name).FontWeight(strong).SingleLine()
@@ -130,7 +228,7 @@ func (a *app) promptBox(c *ui.Context, t *Tab, placeholder string) {
 				})
 			}
 			if atts := a.attachments[id]; len(atts) > 0 {
-				ui.Row(c).FillWidth().Wrap().Padding(10, inset, 0).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Row(c.Key("prompt-attachments")).FillWidth().Wrap().Padding(10, inset, 0).Gap(6).AlignItems(ui.Center).Children(func() {
 					for _, att := range atts {
 						att := att
 						chip := ui.Row(c.Key("att:"+att.id)).Padding(3, 6, 3, 4).Gap(6).Radius(7).
@@ -167,19 +265,8 @@ func (a *app) promptBox(c *ui.Context, t *Tab, placeholder string) {
 			}
 			in = in.FontSize(size).LineHeight(1.5).
 				Placeholder(hint).PlaceholderColor(pal.meta)
-			for _, m := range promptPattern.FindAllStringSubmatchIndex(draft, -1) {
-				start, end := m[0], m[1]
-				if m[4] >= 0 {
-					start, end = m[4], m[5]
-				}
-				r := ui.TextRange{Start: len([]rune(draft[:start])), End: len([]rune(draft[:end])), Weight: medium}
-				switch draft[start] {
-				case '/':
-					r.Weight = strong
-				case '#':
-					r.Color = pal.meta
-				}
-				in.TextRanges(r)
+			if ranges := promptTextRanges(draft, *pal); len(ranges) > 0 {
+				in.TextRanges(ranges...)
 			}
 			// Enter sends (steers a turn under way, as its button says), Shift+Enter breaks the
 			// line; Tab takes the first choice; Shift+Left/Right switches tabs when the draft is empty.

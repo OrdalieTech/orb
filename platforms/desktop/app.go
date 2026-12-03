@@ -65,6 +65,9 @@ type app struct {
 	attachSeq    int                            // monotonic id for pendingAttachment
 	focus        int                            // asked to focus the prompt box, each time it grows
 	typed        string                         // printable text typed while unfocused, forwarded into the active prompt box
+	lastSel      string                         // latest non-empty text selection in a turn or file editor
+	lastSelTab   string                         // tab/pane ID that owns lastSel
+	selSeen      bool                           // true if any selectable element had a selection this frame
 	picker       *picker
 	rename       *renaming
 	root         *tile        // the active workspace's tile tree (or Home leaf when a.home)
@@ -105,40 +108,43 @@ type app struct {
 	pics     map[string]*ui.Bitmap        // pictures by reference and size
 	loading  map[string]bool              // pictures asked for
 
-	query           string                  // the model sheet's search
-	modelProvider   string                  // selected provider filter inside modelSheet
-	accounts        []Account               // the accounts of the machine the model sheet shows
-	accountsOf      string                  // that machine
-	providers       []Provider              // the providers of the machine the model sheet shows
-	providersOf     string                  // that machine
-	dismissedBlue   map[string]bool         // tabs whose PATTERN BLUE banner was dismissed while acting
-	hiddenPeers     map[string]bool         // peers hidden from the Home peer grid
-	showHiddenPeers bool                    // whether hidden peers are currently revealed in the Home peer grid
-	found           map[string][]Completion // each conversation's @ completions
-	foundFor        map[string]string       // the @ token they were asked for
-	focused         int                     // the last focus request the prompt box took
-	path            string                  // what filters the explorer, or a path typed into it
-	dir             Dirs                    // the folder it shows
-	dirOf           string                  // on that machine
-	dirErr          string                  // why it could not list it
-	exploring       string                  // the machine the explorer shows, "" closed
-	gone            map[string]bool         // tabs closed here, until the view says so too
-	palette         bool                    // Go to (⌘K) shows
-	search          string                  // what it looks for
-	pick            int                     // the line ↩ chooses
-	showArchived    bool                    // Go to (⌘K): whether archived threads are shown
-	archived        []Entry                 // Go to (⌘K): archived threads fetched via threads.archived
-	archivedLoading bool                    // Go to (⌘K): true while fetching archived threads
-	listing         time.Time               // until when a tab shown waits for the view to list it
-	answered        string                  // the pairing claim answered, until the view drops it
-	asked           map[string]time.Time    // when each question showed: its keys arm a moment later
-	keyed           bool                    // what shows now was opened by a key, so it shows at once
-	carded          bool                    // the start screen's title has wiped in, once a launch
-	opening         string                  // the thread being opened, until its Orb answers
-	overview        bool                    // live agent grid view (pinch out or ⌘G)
-	pinchScale      float32                 // live cumulative trackpad pinch scale (1.0 at rest)
-	pinchAt         time.Time               // timestamp of last trackpad InputZoom event
-	pinchCool       time.Time               // short cooldown after pinch commits so momentum doesn't re-trigger
+	query            string                  // the model sheet's search
+	modelProvider    string                  // selected provider filter inside modelSheet
+	accounts         []Account               // the accounts of the machine the model sheet shows
+	accountsOf       string                  // that machine
+	providers        []Provider              // the providers of the machine the model sheet shows
+	providersOf      string                  // that machine
+	dismissedBlue    map[string]bool         // tabs whose PATTERN BLUE banner was dismissed while acting
+	hiddenPeers      map[string]bool         // peers hidden from the Home peer grid
+	showHiddenPeers  bool                    // whether hidden peers are currently revealed in the Home peer grid
+	found            map[string][]Completion // each conversation's @ completions
+	foundFor         map[string]string       // the @ token they were asked for
+	focused          int                     // the last focus request the prompt box took
+	path             string                  // what filters the explorer, or a path typed into it
+	dir              Dirs                    // the folder it shows
+	dirOf            string                  // on that machine
+	dirErr           string                  // why it could not list it
+	exploring        string                  // the machine the explorer shows, "" closed
+	gone             map[string]bool         // tabs closed here, until the view says so too
+	palette          bool                    // Go to (⌘K) shows
+	search           string                  // what it looks for
+	pick             int                     // the line ↩ chooses
+	palettePtrLocked bool                    // ignore hover until pointer moves
+	palettePtrX      float32
+	palettePtrY      float32
+	showArchived     bool                 // Go to (⌘K): whether archived threads are shown
+	archived         []Entry              // Go to (⌘K): archived threads fetched via threads.archived
+	archivedLoading  bool                 // Go to (⌘K): true while fetching archived threads
+	listing          time.Time            // until when a tab shown waits for the view to list it
+	answered         string               // the pairing claim answered, until the view drops it
+	asked            map[string]time.Time // when each question showed: its keys arm a moment later
+	keyed            bool                 // what shows now was opened by a key, so it shows at once
+	carded           bool                 // the start screen's title has wiped in, once a launch
+	opening          string               // the thread being opened, until its Orb answers
+	overview         bool                 // live agent grid view (pinch out or ⌘G)
+	pinchScale       float32              // live cumulative trackpad pinch scale (1.0 at rest)
+	pinchAt          time.Time            // timestamp of last trackpad InputZoom event
+	pinchCool        time.Time            // short cooldown after pinch commits so momentum doesn't re-trigger
 
 	// Generalized file & standalone terminal tabs
 	files       map[string]*filePaneState
@@ -147,7 +153,10 @@ type app struct {
 	recentFiles []recentFile
 
 	// ⌘T centered new-tab launcher
-	launcher launcherState
+	launcher         launcherState
+	shortcutsOpen    bool // ? / ⌘/ keyboard shortcuts sheet
+	shortcutsQuery   string
+	shortcutsFocused bool
 
 	// Picker keyboard selection index
 	pickerPick int
@@ -166,7 +175,8 @@ type app struct {
 	editingFocus bool
 
 	// Auto-update & manual update
-	upd updateState
+	upd              updateState
+	menuCheckUpdates *mygo.MenuItem
 }
 
 // cmd is the key that goes with the app's shortcuts: Command on macOS, Control elsewhere.
@@ -325,6 +335,7 @@ func (a *app) view(c *ui.Context) {
 	o, pal := a.o, p(c)
 	if o.state.Up {
 		a.syncTabs()
+		a.syncUpdateMenuItem()
 		a.maybeAutoUpdate()
 	}
 	// What the app keeps for a conversation the view no longer lists, closed elsewhere, goes.
@@ -357,6 +368,13 @@ func (a *app) view(c *ui.Context) {
 		}
 	}
 	o.show(shown)
+	a.selSeen = false
+	defer func() {
+		if !a.selSeen {
+			a.lastSel = ""
+			a.lastSelTab = ""
+		}
+	}()
 	a.shortcuts(c)
 	if len(a.stack) > 0 && a.picker == nil && a.rename == nil && a.model == "" {
 		c.OnShortcut(0, ui.KeyEscape, a.back)
@@ -378,11 +396,23 @@ func (a *app) view(c *ui.Context) {
 			a.showTabIndex(int(ev.Code - ui.CodeDigit1))
 			return
 		}
+		// `?` opens the Ghostty-inspired keyboard shortcuts sheet when not typing in an input.
+		if ev.Kind == ui.InputText && ev.Text == "?" &&
+			!a.overview && a.picker == nil && !a.palette && !a.launcher.open && !a.shortcutsOpen &&
+			a.exploring == "" && a.model == "" && a.rename == nil && a.viewing[0] == "" &&
+			len(a.stack) == 0 && a.editingEntry == "" && !isClientTab(a.tab) &&
+			(a.active == nil || (!a.active.shell && !c.FocusWithin(a.active.boxAt))) &&
+			(a.tab == "" || o.tab(a.tab) == nil || o.tab(a.tab).Ask == nil) {
+			a.shortcutsOpen = true
+			a.shortcutsQuery = ""
+			a.shortcutsFocused = false
+			return
+		}
 		// Type-to-focus: starting to type printable text while no input, modal, overview, or
 		// terminal is active focuses the active prompt box and carries the typed characters in.
 		// Shift+Arrow and other navigation/modifier keys come as InputKeyDown, so they stay untouched.
 		if ev.Kind == ui.InputText && ev.Text != "" && ev.Text != " " &&
-			!a.overview && a.picker == nil && !a.palette && !a.launcher.open && a.exploring == "" && a.model == "" &&
+			!a.overview && a.picker == nil && !a.palette && !a.launcher.open && !a.shortcutsOpen && a.exploring == "" && a.model == "" &&
 			a.rename == nil && a.viewing[0] == "" && len(a.stack) == 0 && a.editingEntry == "" &&
 			!isClientTab(a.tab) &&
 			(a.active == nil || (!a.active.shell && !c.FocusWithin(a.active.boxAt))) &&
@@ -740,16 +770,33 @@ func (a *app) menu() *mygo.Menu {
 	do := func(f func()) func(*mygo.MenuItem, *mygo.Window) {
 		return func(*mygo.MenuItem, *mygo.Window) { a.o.win.Update(func() { a.instant = true; f() }) }
 	}
+	checkItem := &mygo.MenuItem{
+		ID:    "check-updates",
+		Label: "Check for Updates…",
+		Click: do(a.checkForUpdatesInteractive),
+	}
+	a.menuCheckUpdates = checkItem
 	return mygo.NewMenu([]*mygo.MenuItem{
-		{Role: mygo.RoleAppMenu},
+		{Label: "Orb", Submenu: []*mygo.MenuItem{
+			{Role: mygo.RoleAbout},
+			checkItem,
+			mygo.Separator(),
+			{Label: "Settings…", Accelerator: "Cmd+,", Click: do(a.settings)},
+			mygo.Separator(),
+			{Role: mygo.RoleServices},
+			mygo.Separator(),
+			{Role: mygo.RoleHide},
+			{Role: mygo.RoleHideOthers},
+			{Role: mygo.RoleUnhide},
+			mygo.Separator(),
+			{Role: mygo.RoleQuit},
+		}},
 		{Label: "File", Submenu: []*mygo.MenuItem{
 			{Label: "New Tab…", Accelerator: "Cmd+T", Click: do(a.openLauncher)},
 			{Label: "New Session", Accelerator: "Cmd+N", Click: do(a.newSession)},
 			{Label: "Close Tab", Accelerator: "Cmd+W", Click: do(a.closeTab)},
 			{Label: "Close Tile", Accelerator: "Shift+Cmd+W", Click: do(func() { a.unsplit(a.active) })},
 			{Label: "Reopen Closed Tab", Accelerator: "Shift+Cmd+T", Click: do(a.reopen)},
-			mygo.Separator(),
-			{Label: "Settings…", Accelerator: "Cmd+,", Click: do(a.settings)},
 		}},
 		{Role: mygo.RoleEditMenu},
 		{Label: "View", Submenu: []*mygo.MenuItem{
@@ -776,6 +823,23 @@ func (a *app) menu() *mygo.Menu {
 		}},
 		{Role: mygo.RoleWindowMenu},
 	})
+}
+
+// quoteSelected formats selected text as a trimmed Markdown blockquote ready for the prompt box.
+func quoteSelected(text string) string {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return ""
+	}
+	lines := strings.Split(trimmed, "\n")
+	for i, line := range lines {
+		if line == "" {
+			lines[i] = ">"
+		} else {
+			lines[i] = "> " + line
+		}
+	}
+	return strings.Join(lines, "\n") + "\n\n"
 }
 
 // shortcuts are the menu's keys, as the Mac app had them.
@@ -844,7 +908,16 @@ func (a *app) shortcuts(c *ui.Context) {
 			a.terminalOf(a.tab)
 		}
 	})
-	on(cmd, ui.KeyL, func() { a.focus++ })
+	on(cmd, ui.KeyL, func() {
+		if a.lastSel != "" && (a.lastSelTab == "" || a.lastSelTab == a.tab) {
+			if q := quoteSelected(a.lastSel); q != "" {
+				a.typed += q
+			}
+			a.lastSel = ""
+			a.lastSelTab = ""
+		}
+		a.focus++
+	})
 	on(cmd, ui.KeyR, func() {
 		if t := o.tab(a.tab); t != nil {
 			a.renameTab(*t)
@@ -857,6 +930,11 @@ func (a *app) shortcuts(c *ui.Context) {
 		}
 	})
 	on(cmd, ui.KeyComma, a.settings)
+	on(cmd, ui.KeySlash, func() {
+		a.shortcutsOpen = !a.shortcutsOpen
+		a.shortcutsQuery = ""
+		a.shortcutsFocused = false
+	})
 	on(cmd|ui.Shift, ui.KeyBracketLeft, func() { a.move(-1) })
 	on(cmd|ui.Shift, ui.KeyBracketRight, func() { a.move(1) })
 	// ⌘1…⌘8 a tile's tabs, ⌘9 its last, as a browser's. On French AZERTY, physical Digit4
@@ -1001,6 +1079,9 @@ func (a *app) overlays(c *ui.Context) {
 	}
 	if a.launcher.open {
 		a.launcherSheet(c)
+	}
+	if a.shortcutsOpen {
+		a.shortcutsSheet(c)
 	}
 	if a.palette {
 		a.paletteSheet(c)

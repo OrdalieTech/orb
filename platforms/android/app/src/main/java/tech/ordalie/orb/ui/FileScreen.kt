@@ -23,10 +23,35 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import tech.ordalie.orb.core.FsEntry
 import tech.ordalie.orb.core.FsFile
 import tech.ordalie.orb.core.FsList
+import tech.ordalie.orb.core.FsMatch
+
+private val IMAGE_EXTS = setOf("png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "ico", "heic")
+private val VIDEO_EXTS = setOf("mp4", "mov", "webm", "mkv", "avi", "m4v")
+private val CODE_EXTS = setOf(
+    "kt", "kts", "go", "ts", "tsx", "js", "jsx", "py", "rs", "c", "h", "cpp", "hpp", "java",
+    "swift", "rb", "php", "sh", "bash", "zsh", "json", "yaml", "yml", "toml", "xml", "html",
+    "css", "scss", "sql", "proto", "gradle", "md",
+)
+
+@Composable
+private fun EntryIcon(name: String, dir: Boolean) {
+    if (dir) {
+        FolderIcon(p.fg, size = 15.dp)
+        return
+    }
+    val ext = name.substringAfterLast('.', "").lowercase()
+    when {
+        ext in IMAGE_EXTS -> ImageIcon(p.meta, size = 15.dp)
+        ext in VIDEO_EXTS -> VideoIcon(p.meta, size = 15.dp)
+        ext in CODE_EXTS -> CodeIcon(p.meta, size = 15.dp)
+        else -> FileIcon(p.meta, size = 15.dp)
+    }
+}
 
 private fun formatBytes(bytes: Long): String = when {
     bytes < 1024L -> "$bytes B"
@@ -55,6 +80,10 @@ fun ColumnScope.FilesScreen(c: Ctx, peer: String, initialPath: String = "") {
     var creating by remember { mutableStateOf(false) }
     var newName by remember { mutableStateOf("") }
     var createError by remember { mutableStateOf<String?>(null) }
+    var query by remember(peer) { mutableStateOf("") }
+    var searching by remember(peer) { mutableStateOf(false) }
+    var searchResults by remember(peer) { mutableStateOf<List<FsMatch>>(emptyList()) }
+    var searchError by remember(peer) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(peer, currentPath, refreshTick) {
         loading = true
@@ -69,6 +98,22 @@ fun ColumnScope.FilesScreen(c: Ctx, peer: String, initialPath: String = "") {
     val shownPath = listing?.path?.ifEmpty { currentPath } ?: currentPath
     val sub = tidy(shownPath).ifEmpty { if (isMitosis) "mitosis pack" else "/" }
 
+    LaunchedEffect(peer, shownPath, query) {
+        val q = query.trim()
+        if (q.isEmpty()) {
+            searching = false
+            searchResults = emptyList()
+            searchError = null
+            return@LaunchedEffect
+        }
+        searching = true
+        delay(150)
+        val (matches, err) = c.v.fsFind(peer, shownPath, q, limit = 40)
+        searchResults = matches
+        searchError = err
+        searching = false
+    }
+
     Header(
         title = title,
         sub = sub,
@@ -76,9 +121,42 @@ fun ColumnScope.FilesScreen(c: Ctx, peer: String, initialPath: String = "") {
         hue = if (isMitosis) 0 else c.v.hue(peer),
     ) {
         if (isMitosis) {
+            SharedIcon(p.meta, size = 15.dp)
             Btn("+ new", inverted = creating) {
                 creating = !creating
                 createError = null
+            }
+        }
+    }
+
+    Row(
+        Modifier.fillMaxWidth()
+            .padding(horizontal = Margin, vertical = 6.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(p.recessed)
+            .border(1.dp, p.rule.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        SearchIcon(p.meta, size = 15.dp)
+        Box(Modifier.weight(1f)) {
+            if (query.isEmpty()) T("find files…", size = 14.sp, color = p.meta)
+            BasicTextField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = "find files" },
+                textStyle = type(14.sp, p.fg),
+                singleLine = true,
+                cursorBrush = SolidColor(p.fg),
+            )
+        }
+        if (query.isNotEmpty()) {
+            Box(
+                Modifier.press { query = "" }.semantics { contentDescription = "clear search" }.padding(2.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                CloseIcon(p.meta, size = 12.dp)
             }
         }
     }
@@ -110,6 +188,70 @@ fun ColumnScope.FilesScreen(c: Ctx, peer: String, initialPath: String = "") {
     }
 
     when {
+        query.isNotBlank() -> {
+            when {
+                searching && searchResults.isEmpty() -> Column(
+                    Modifier.weight(1f).fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    TelemetryLoader(p.mute, size = 16.dp)
+                    T("searching…", label = true, color = p.meta)
+                }
+                searchError != null && searchResults.isEmpty() -> Column(
+                    Modifier.weight(1f).fillMaxWidth().padding(horizontal = Margin),
+                    verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    T(searchError!!, size = 14.sp, color = Ink.Rupture)
+                }
+                else -> LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = Margin)) {
+                    if (searchResults.isEmpty()) {
+                        item(key = "no-matches") {
+                            Box(Modifier.fillMaxWidth().padding(vertical = 32.dp), contentAlignment = Alignment.Center) {
+                                T("no matches", label = true, color = p.meta)
+                            }
+                        }
+                    } else {
+                        items(searchResults, key = { (if (it.dir) "d:" else "f:") + it.path }) { m ->
+                            Row(
+                                Modifier.fillMaxWidth().press {
+                                    if (m.dir) {
+                                        query = ""
+                                        currentPath = m.path
+                                    } else {
+                                        c.nav.go(Screen.File(peer, m.path))
+                                    }
+                                }.padding(vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                EntryIcon(m.name, m.dir)
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    T(
+                                        if (m.dir) "${m.name}/" else m.name,
+                                        size = 15.sp,
+                                        weight = if (m.dir) Medium else Regular,
+                                        color = p.fg,
+                                        lines = 1,
+                                    )
+                                    val rel = m.rel.ifEmpty { m.path }
+                                    if (rel != m.name) {
+                                        T(rel, size = 12.sp, color = p.meta, lines = 1)
+                                    }
+                                }
+                                if (m.dir) {
+                                    ChevronIcon(IconDir.Right, p.meta, size = 12.dp)
+                                } else {
+                                    T(formatBytes(m.size), size = 12.sp, color = p.meta)
+                                }
+                            }
+                            Rule(color = p.rule.copy(alpha = 0.45f))
+                        }
+                    }
+                }
+            }
+        }
         loading && listing == null -> Column(
             Modifier.weight(1f).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
@@ -159,6 +301,7 @@ fun ColumnScope.FilesScreen(c: Ctx, peer: String, initialPath: String = "") {
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
+                            EntryIcon(entry.name, entry.dir)
                             T(
                                 if (entry.dir) "${entry.name}/" else entry.name,
                                 Modifier.weight(1f),

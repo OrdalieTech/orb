@@ -1276,6 +1276,75 @@ export function createMockPeer({ emit, rowCount = 2000, demo = "" }) {
         reply({ path: rawPath, parent, entries: entriesOut });
         return;
       }
+      if (m.do === "fs.find") {
+        const isShared = m.machine === "mitosis";
+        const store = isShared ? mockSharedFiles : mockPeerFiles;
+        const root = (m.path || (isShared ? "" : "~/orb")).replace(/\/+$/, "");
+        const q = (m.query || "").trim().toLowerCase();
+        const limit = Math.max(1, Math.min(200, Number(m.limit) || 40));
+        const seenDirs = new Set();
+        const candidates = [];
+
+        for (const [p, f] of store.entries()) {
+          let rel = "";
+          if (!root) rel = p;
+          else if (p.startsWith(root + "/")) rel = p.slice(root.length + 1);
+          else continue;
+          const parts = rel.split("/").filter(Boolean);
+          // Collect intermediate directories
+          for (let i = 1; i < parts.length; i++) {
+            const dirRel = parts.slice(0, i).join("/");
+            if (!seenDirs.has(dirRel)) {
+              seenDirs.add(dirRel);
+              const dirPath = root ? `${root}/${dirRel}` : dirRel;
+              candidates.push({
+                path: dirPath,
+                rel: dirRel,
+                name: parts[i - 1],
+                dir: true,
+                size: 0,
+                mod_time: f.mod_time,
+              });
+            }
+          }
+          const name = parts[parts.length - 1] || rel;
+          candidates.push({
+            path: p,
+            rel,
+            name,
+            dir: false,
+            size: f.content.length,
+            mod_time: f.mod_time,
+          });
+        }
+
+        function scoreMatch(item) {
+          if (!q) return 1;
+          const relL = item.rel.toLowerCase();
+          const nameL = item.name.toLowerCase();
+          if (nameL === q || relL === q) return 100;
+          if (nameL.startsWith(q)) return 80;
+          if (relL.startsWith(q)) return 70;
+          if (nameL.includes(q)) return 60;
+          if (relL.includes(q)) return 50;
+          // Ordered subsequence match
+          let qi = 0;
+          for (let i = 0; i < relL.length && qi < q.length; i++) {
+            if (relL[i] === q[qi]) qi++;
+          }
+          return qi === q.length ? 30 : 0;
+        }
+
+        const matches = candidates
+          .map(item => ({ item, score: scoreMatch(item) }))
+          .filter(x => x.score > 0)
+          .sort((a, b) => b.score - a.score || a.item.rel.length - b.item.rel.length || a.item.rel.localeCompare(b.item.rel))
+          .slice(0, limit)
+          .map(x => x.item);
+
+        reply({ root, matches });
+        return;
+      }
       if (m.do === "fs.read") {
         const isShared = m.machine === "mitosis";
         const store = isShared ? mockSharedFiles : mockPeerFiles;

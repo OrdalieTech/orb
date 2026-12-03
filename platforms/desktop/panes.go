@@ -90,6 +90,7 @@ type filePaneState struct {
 	err          string
 	bitmap       *ui.Bitmap
 	video        *ui.VideoPlayer
+	rawBytes     []byte
 	tempPath     string
 	zoom         float32
 }
@@ -209,6 +210,7 @@ func (a *app) loadFilePane(id string) {
 			st.err = "Could not decode binary file"
 			return
 		}
+		st.rawBytes = raw
 		ext := strings.ToLower(path.Ext(st.name))
 		switch {
 		case ext == ".gif":
@@ -413,9 +415,18 @@ func (a *app) filePane(c *ui.Context, id string, x *tile) {
 		case st.binary && (isVideoExt(ext) || strings.HasPrefix(st.mime, "video/")):
 			a.videoPaneBody(c, st)
 		case st.binary:
-			ui.Column(c).Grow(1).FillWidth().Justify(ui.Center).AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Column(c).Grow(1).FillWidth().Justify(ui.Center).AlignItems(ui.Center).Gap(10).Children(func() {
+				feather(c, fileKindIcon(st.name, false), 32, pal.meta)
 				ui.Text(c, st.name).FontSize(15).FontWeight(strong).TextColor(pal.fg)
-				ui.Text(c, fmt.Sprintf("Binary file · %s · %s", cmp.Or(st.mime, "application/octet-stream"), formatBytes(st.size))).FontSize(12).TextColor(pal.meta)
+				ui.Text(c, fmt.Sprintf("%s · %s", cmp.Or(st.mime, "application/octet-stream"), formatBytes(st.size))).FontSize(12).TextColor(pal.meta)
+				openBtn := hover(ui.Row(c.Key("open-ext:"+id)).Padding(6, 12).Gap(6).Radius(8).
+					Background(pal.raised).Border(1, pal.rule).AlignItems(ui.Center), pal.hover).Children(func() {
+					feather(c, icExternal, 13, pal.fg)
+					ui.Text(c, "Open externally").FontSize(small).FontWeight(medium).TextColor(pal.fg)
+				})
+				if press(openBtn) {
+					a.openExternally(st)
+				}
 			})
 		default:
 			ranges := highlightCode(st.content, ext, *pal)
@@ -433,6 +444,57 @@ func (a *app) filePane(c *ui.Context, id string, x *tile) {
 			})
 		}
 	})
+}
+
+// openExternally launches the OS default handler for a file, writing remote or shared
+// bytes to a clean temp file first if the file does not live on this machine.
+func (a *app) openExternally(st *filePaneState) {
+	if st == nil {
+		return
+	}
+	target := st.tempPath
+	isLocal := st.machine == "" || st.machine == a.o.state.Self
+	if target == "" {
+		if isLocal {
+			p := st.path
+			if strings.HasPrefix(p, "~/") {
+				if home, err := os.UserHomeDir(); err == nil {
+					p = filepath.Join(home, p[2:])
+				}
+			}
+			if _, err := os.Stat(p); err == nil {
+				target = p
+			}
+		}
+		if target == "" {
+			data := st.rawBytes
+			if len(data) == 0 && !st.binary {
+				data = []byte(st.content)
+			}
+			ext := filepath.Ext(st.name)
+			f, err := os.CreateTemp("", "orb-open-*"+ext)
+			if err != nil {
+				a.say("Could not prepare file: " + err.Error())
+				return
+			}
+			_, _ = f.Write(data)
+			_ = f.Close()
+			st.tempPath = f.Name()
+			target = st.tempPath
+		}
+	}
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		cmd = exec.Command("open", target)
+	case "windows":
+		cmd = exec.Command("cmd", "/c", "start", "", target)
+	default:
+		cmd = exec.Command("xdg-open", target)
+	}
+	if err := cmd.Start(); err != nil {
+		a.say("Could not open externally: " + err.Error())
+	}
 }
 
 func (a *app) imagePaneBody(c *ui.Context, id string, st *filePaneState) {

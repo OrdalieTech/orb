@@ -1,9 +1,10 @@
 <script>
   import MarkdownBlocks from "./MarkdownBlocks.svelte";
+  import Icon from "./Icon.svelte";
   import { tableToMarkdown } from "../lib/markdownCopy.js";
-  import { isSafeHref } from "../lib/utils.js";
+  import { detectFilePath, isSafeHref } from "../lib/utils.js";
 
-  let { blocks = [] } = $props();
+  let { blocks = [], onOpenFile = null } = $props();
   let copiedKey = $state("");
 
   function copyText(text, key) {
@@ -14,6 +15,45 @@
         if (copiedKey === key) copiedKey = "";
       }, 1200);
     });
+  }
+
+  function copyCode(text, key) {
+    copyText((text || "").trim(), key);
+  }
+
+  function openFileClick(e, filePath) {
+    if (!onOpenFile || !filePath) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const splitSide = e.altKey ? (e.shiftKey ? "bottom" : "right") : "";
+    onOpenFile(filePath, splitSide);
+  }
+
+  function openFileKey(e, filePath) {
+    if (e.key === "Enter" || e.key === " ") {
+      openFileClick(e, filePath);
+    }
+  }
+
+  function splitFileTokens(text) {
+    if (!onOpenFile || !text) return [{ text, file: null }];
+    const parts = [];
+    const re = /([^\s()[\]{}<>"',;]+)/g;
+    let last = 0;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      const tok = m[1];
+      const trimmed = tok.replace(/[.:!?]+$/, "");
+      const file = detectFilePath(trimmed);
+      if (file) {
+        if (m.index > last) parts.push({ text: text.slice(last, m.index), file: null });
+        parts.push({ text: trimmed, file });
+        last = m.index + trimmed.length;
+      }
+    }
+    if (last === 0) return [{ text, file: null }];
+    if (last < text.length) parts.push({ text: text.slice(last), file: null });
+    return parts;
   }
 </script>
 
@@ -44,14 +84,15 @@
     </div>
   {:else if b.type === "quote"}
     <blockquote class="md-quote" style={indent}>
-      <MarkdownBlocks blocks={b.blocks || []} />
+      <MarkdownBlocks blocks={b.blocks || []} {onOpenFile} />
     </blockquote>
   {:else if b.type === "code" || b.type === "art"}
     <div class="md-pre-wrap" style={indent}>
       <div class="md-pre-head" data-no-copy>
         <span class="md-lang">{b.lang || (b.type === "art" ? "diagram" : "code")}</span>
-        <button class="md-copy" type="button" onclick={() => copyText(b.text || "", `code:${i}`)}>
-          {copiedKey === `code:${i}` ? "copied" : "copy"}
+        <button class="md-copy" type="button" onclick={() => copyCode(b.text || "", `code:${i}`)}>
+          <Icon name={copiedKey === `code:${i}` ? "check" : "copy"} size={12} />
+          <span>{copiedKey === `code:${i}` ? "copied" : "copy"}</span>
         </button>
       </div>
       <pre class="md-pre" class:art={b.type === "art"} data-md-lang={b.lang || (b.type === "art" ? "text" : "")}>{b.text}</pre>
@@ -66,7 +107,8 @@
         onclick={() => copyText(tableToMarkdown(tRows), `table:${i}`)}
         title="Copy table as Markdown"
       >
-        {copiedKey === `table:${i}` ? "copied" : "copy"}
+        <Icon name={copiedKey === `table:${i}` ? "check" : "copy"} size={12} />
+        <span>{copiedKey === `table:${i}` ? "copied" : "copy"}</span>
       </button>
       <div class="md-table-wrap scroll">
         <table class="md-table">
@@ -115,7 +157,17 @@
 
 {#snippet styledText(s)}
   {#if s.c}
-    <code class="md-code">{s.t}</code>
+    {@const detected = onOpenFile ? detectFilePath(s.t) : null}
+    {#if detected}
+      <button
+        type="button"
+        class="md-code md-file-chip"
+        title="Open · ⌥Click split right"
+        onclick={e => openFileClick(e, detected)}
+      ><code>{s.t}</code></button>
+    {:else}
+      <code class="md-code">{s.t}</code>
+    {/if}
   {:else if s.b && s.i}
     <strong><em>{s.t}</em></strong>
   {:else if s.b}
@@ -124,6 +176,21 @@
     <em>{s.t}</em>
   {:else if s.s}
     <s>{s.t}</s>
+  {:else if onOpenFile}
+    {#each splitFileTokens(s.t) as seg}
+      {#if seg.file}
+        <span
+          class="md-file-link"
+          role="button"
+          tabindex="0"
+          title="Open · ⌥Click split right"
+          onclick={e => openFileClick(e, seg.file)}
+          onkeydown={e => openFileKey(e, seg.file)}
+        >{seg.text}</span>
+      {:else}
+        {seg.text}
+      {/if}
+    {/each}
   {:else}
     {s.t}
   {/if}
@@ -149,6 +216,24 @@
     border-radius: var(--radius-sm);
     background: var(--recessed);
   }
+  .md-file-chip,
+  .md-file-link {
+    border: 0;
+    color: inherit;
+    font-family: inherit;
+    cursor: pointer;
+    text-decoration: underline;
+    text-decoration-style: dotted;
+    text-decoration-color: var(--meta);
+    text-underline-offset: 2px;
+  }
+  @media (hover: hover) {
+    .md-file-chip:hover,
+    .md-file-link:hover {
+      color: var(--fg);
+      text-decoration-color: var(--fg);
+    }
+  }
   .md-pre-wrap {
     margin: 10px 0;
     border-radius: var(--radius-md);
@@ -169,6 +254,9 @@
     color: var(--meta);
   }
   .md-copy {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
     cursor: pointer;
     padding: 1px 6px;
     font-size: 11px;

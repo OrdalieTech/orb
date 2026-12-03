@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -145,7 +146,7 @@ func (a *app) conversation(c *ui.Context, t *Tab) {
 			}
 		}
 		if t.Status != "" || len(visibleSlots) > 0 {
-			reading(c).Padding(0, 0, 6).Gap(2).Children(func() {
+			reading(c.Key("slots:"+t.ID)).Padding(0, 0, 6).Gap(2).Children(func() {
 				if t.Status != "" {
 					ui.Text(c, t.Status).Padding(2, margin+6).FontSize(small).TextColor(pal.meta)
 				}
@@ -205,8 +206,8 @@ func (a *app) strip(c *ui.Context, t *Tab) {
 				a.usage(t)
 			}
 		}
-		term := ui.Row(c).Padding(2, 6).Radius(soft).Shrink(0).Children(func() {
-			ui.Text(c, ">_").FontSize(11).FontWeight(strong).TextColor(pal.mute)
+		term := ui.Row(c).Padding(2, 6).Radius(soft).Shrink(0).AlignItems(ui.Center).Children(func() {
+			feather(c, icTerminal, 13, pal.mute)
 		}).Tooltip("Terminal  " + keys("J"))
 		if a.hasTerminal(t.ID) {
 			term.Background(pal.raised)
@@ -310,7 +311,7 @@ func (a *app) pending(c *ui.Context) {
 }
 
 // copyButton draws a quiet "copy" trigger (unselectable so drag-selection skips it)
-// that flashes "copied" for 1.2s after writing text to the clipboard.
+// that flashes "copied" for 1.2s after writing trimmed text to the clipboard.
 func copyButton(c *ui.Context, text string) {
 	pal := p(c)
 	until := ui.Local(ui.Box(c).Width(0).Height(0), "copiedUntil", func() time.Time { return time.Time{} })
@@ -318,12 +319,16 @@ func copyButton(c *ui.Context, text string) {
 	if copied {
 		c.After(time.Until(*until))
 	}
-	caption, ink := "copy", pal.meta
+	ic, caption, ink := icCopy, "copy", pal.meta
 	if copied {
-		caption, ink = "copied", pal.fg
+		ic, caption, ink = icCheck, "copied", pal.fg
 	}
-	if press(ui.Text(c, caption).FontSize(labelSize).TextColor(ink).Unselectable()) {
-		mygo.Clipboard.WriteText(text)
+	btn := ui.Row(c).Gap(4).AlignItems(ui.Center).Unselectable().Children(func() {
+		feather(c, ic, 12, ink)
+		ui.Text(c, caption).FontSize(labelSize).TextColor(ink)
+	})
+	if press(btn) {
+		mygo.Clipboard.WriteText(strings.TrimSpace(text))
 		*until = time.Now().Add(1200 * time.Millisecond)
 		c.After(1200 * time.Millisecond)
 	}
@@ -374,7 +379,8 @@ func (a *app) turn(c *ui.Context, rows []Row, first bool, t *Tab) {
 			top = 12
 		}
 		editing := you.EntryID != "" && a.editingTab == t.ID && a.editingEntry == you.EntryID
-		reading(c).Padding(top, margin, 16, 48).Gap(6).AlignItems(ui.End).Selectable().ContextMenu(func(m *ui.Menu) {
+		youEl := reading(c).Padding(top, margin, 16, 48).Gap(6).AlignItems(ui.End).Selectable()
+		youEl.ContextMenu(func(m *ui.Menu) {
 			if you.EntryID != "" && m.Item("Edit message").Chosen() {
 				a.startEditMessage(t.ID, you.EntryID, you.Text)
 			}
@@ -455,9 +461,27 @@ func (a *app) turn(c *ui.Context, rows []Row, first bool, t *Tab) {
 				})
 			}
 		})
+		if sel := youEl.SelectedTexts(); len(sel) > 0 {
+			var parts []string
+			for _, s := range sel {
+				if sub := sliceRunes(s.Text, s.Start, s.End); sub != "" {
+					parts = append(parts, sub)
+				}
+			}
+			if joined := strings.TrimSpace(strings.Join(parts, "\n")); joined != "" {
+				a.lastSel = joined
+				a.lastSelTab = t.ID
+				a.selSeen = true
+			}
+		}
 		return
 	}
 	rec := newCopyRecorder()
+	onFile := func(p, splitSide string) {
+		if full := resolveFilePath(t.CWD, p); full != "" {
+			a.openFile(t.Peer, full, splitSide)
+		}
+	}
 	turnEl := reading(c).Padding(4, margin, 8).Gap(8).Selectable()
 	turnEl.CopyData(rec.copyData).ContextMenu(func(m *ui.Menu) {
 		if md := turnToMarkdown(rows); md != "" {
@@ -470,7 +494,7 @@ func (a *app) turn(c *ui.Context, rows []Row, first bool, t *Tab) {
 			switch r.Kind {
 			case "md":
 				if r.Block != nil {
-					markdown(c.Key(r.Key), *r.Block, size, pal.fg, rec, 0)
+					markdown(c.Key(r.Key), *r.Block, size, pal.fg, rec, 0, onFile)
 				}
 			case "run":
 				ui.Column(c.Key(r.Key)).FillWidth().Unselectable().Children(func() {
@@ -495,6 +519,13 @@ func (a *app) turn(c *ui.Context, rows []Row, first bool, t *Tab) {
 			}
 		}
 	})
+	if sel := turnEl.SelectedTexts(); len(sel) > 0 {
+		if formatted := strings.TrimSpace(rec.format(sel)); formatted != "" {
+			a.lastSel = formatted
+			a.lastSelTab = t.ID
+			a.selSeen = true
+		}
+	}
 }
 
 // peerExchange renders a lightweight inter-agent message (Mitosis peer or local subagent)
@@ -959,21 +990,79 @@ func (a *app) viewer(c *ui.Context) {
 	}
 }
 
+// detectFilePath recognizes real file paths inside inline code spans (with optional :line or :line:col),
+// excluding URLs and bare non-file tokens.
+func detectFilePath(raw string) (filePath string, line int, ok bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" || strings.ContainsAny(s, " \t\n\r\"'`<>|*?()[]{}") {
+		return "", 0, false
+	}
+	lower := strings.ToLower(s)
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") ||
+		strings.HasPrefix(lower, "mailto:") || strings.HasPrefix(lower, "ftp://") ||
+		strings.HasPrefix(lower, "file://") || strings.Contains(s, "://") {
+		return "", 0, false
+	}
+	// Strip optional :line or :line:col suffix.
+	if idx := strings.LastIndexByte(s, ':'); idx > 0 {
+		tail := s[idx+1:]
+		if n, err := strconv.Atoi(tail); err == nil && n > 0 {
+			rest := s[:idx]
+			if idx2 := strings.LastIndexByte(rest, ':'); idx2 > 0 {
+				if n2, err2 := strconv.Atoi(rest[idx2+1:]); err2 == nil && n2 > 0 {
+					s, line = rest[:idx2], n2
+				} else {
+					s, line = rest, n
+				}
+			} else {
+				s, line = rest, n
+			}
+		}
+	}
+	if s == "" || s == "/" || s == "." || s == ".." || s == "~" || strings.HasPrefix(s, "-") {
+		return "", 0, false
+	}
+	hasSlash := strings.Contains(s, "/")
+	ext := filepath.Ext(s)
+	hasExt := len(ext) >= 2 && len(ext) <= 10 && !strings.Contains(ext, "/")
+	if hasSlash {
+		if strings.HasPrefix(s, "/") || strings.HasPrefix(s, "~/") || strings.HasPrefix(s, "./") || strings.HasPrefix(s, "../") {
+			return s, line, true
+		}
+		// Relative path like "platforms/desktop/chat.go" or "notes/todo.md".
+		if hasExt {
+			return s, line, true
+		}
+		return "", 0, false
+	}
+	// Bare filename with a known source/doc extension (e.g. "README.md", "Makefile.in", "chat.go").
+	if hasExt && !strings.HasPrefix(s, ".") {
+		switch strings.ToLower(ext) {
+		case ".go", ".ts", ".tsx", ".js", ".jsx", ".py", ".rs", ".c", ".h", ".cpp", ".hpp",
+			".java", ".kt", ".swift", ".rb", ".php", ".sh", ".zsh", ".bash", ".sql",
+			".md", ".txt", ".json", ".yaml", ".yml", ".toml", ".xml", ".html", ".css", ".scss",
+			".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".pdf", ".proto", ".zig", ".lua":
+			return s, line, true
+		}
+	}
+	return "", 0, false
+}
+
 // markdown is one block of what Orb wrote, parsed by the view: a paragraph, heading, list item,
 // quote, code, drawing, table or rule.
-func markdown(c *ui.Context, b Block, size float32, ink ui.Color, rec *copyRecorder, quoteDepth int) {
+func markdown(c *ui.Context, b Block, size float32, ink ui.Color, rec *copyRecorder, quoteDepth int, onFile func(path, splitSide string)) {
 	pal := p(c)
 	indent := float32(b.Depth * 18)
 	switch b.Type {
 	case "p":
-		e := spans(c, b.Spans).MaxWidthPercent(100).MarginStart(indent).FontSize(size).TextColor(ink)
+		e := spans(c, b.Spans, onFile).MaxWidthPercent(100).MarginStart(indent).FontSize(size).TextColor(ink)
 		rec.record(e, mdPart{kind: "p", depth: b.Depth, quoteDepth: quoteDepth, spans: b.Spans})
 	case "h":
 		s := size + 1
 		if b.Level <= 2 {
 			s = size + 3
 		}
-		e := spans(c, b.Spans).MaxWidthPercent(100).Margin(6, 0, 0, indent).FontSize(s).FontWeight(strong).LetterSpacing(-0.02 * s).LineHeight(1.25).TextColor(ink)
+		e := spans(c, b.Spans, onFile).MaxWidthPercent(100).Margin(6, 0, 0, indent).FontSize(s).FontWeight(strong).LetterSpacing(-0.02 * s).LineHeight(1.25).TextColor(ink)
 		rec.record(e, mdPart{kind: "h", level: b.Level, depth: b.Depth, quoteDepth: quoteDepth, spans: b.Spans})
 	case "li":
 		ui.Row(c).FillWidth().PaddingStart(indent).AlignItems(ui.Start).Children(func() {
@@ -982,14 +1071,14 @@ func markdown(c *ui.Context, b Block, size float32, ink ui.Color, rec *copyRecor
 				w = size + 1
 			}
 			ui.Text(c, b.Mark).Width(w).FontSize(size).FontWeight(medium).TextColor(pal.meta).Unselectable()
-			e := spans(c, b.Spans).Grow(1).Basis(0).MinWidth(0).FontSize(size).TextColor(ink)
+			e := spans(c, b.Spans, onFile).Grow(1).Basis(0).MinWidth(0).FontSize(size).TextColor(ink)
 			rec.record(e, mdPart{kind: "li", mark: b.Mark, depth: b.Depth, quoteDepth: quoteDepth, spans: b.Spans})
 		})
 	case "quote":
 		// A quote holds blocks of its own, its bar as tall as they are.
 		ui.Column(c).FillWidth().MarginStart(indent).PaddingStart(14).Gap(size*0.6).BorderWidth(0, 0, 0, 2).BorderColor(pal.rule).Children(func() {
 			for _, q := range b.Blocks {
-				markdown(c, q, size, pal.mute, rec, quoteDepth+1)
+				markdown(c, q, size, pal.mute, rec, quoteDepth+1, onFile)
 			}
 		})
 	case "code", "art":
@@ -1014,14 +1103,14 @@ func markdown(c *ui.Context, b Block, size float32, ink ui.Color, rec *copyRecor
 			}
 		})
 	case "table":
-		table(c, b.Rows, size, indent, rec, quoteDepth)
+		table(c, b.Rows, size, indent, rec, quoteDepth, onFile)
 	case "rule":
 		ui.Box(c).Height(4)
 	}
 }
 
 // spans is styled runs as text: bold, italic, code on a raised ground, struck, links that open.
-func spans(c *ui.Context, ss []Span) ui.Element {
+func spans(c *ui.Context, ss []Span, onFile func(path, splitSide string)) ui.Element {
 	pal := p(c)
 	return ui.RichText(c).Children(func() {
 		for _, s := range ss {
@@ -1042,6 +1131,14 @@ func spans(c *ui.Context, ss []Span) ui.Element {
 			}
 			if s.Code {
 				e.FontSize(size - 1.5).TextColor(pal.mute).TextBackground(pal.recessed)
+				if onFile != nil && s.Href == "" {
+					if fp, _, ok := detectFilePath(s.Text); ok {
+						e.Cursor(ui.CursorPointer).Tooltip("Open · ⌥Click split right")
+						if press(e) {
+							onFile(fp, clickSplit(e))
+						}
+					}
+				}
 			}
 		}
 	})
@@ -1049,7 +1146,7 @@ func spans(c *ui.Context, ss []Span) ui.Element {
 
 // table is as wide as its cells (each column up to 28 characters, wrapping beyond); a wide one
 // scrolls sideways, and fades at the side more of it is.
-func table(c *ui.Context, rows [][][]Span, size, indent float32, rec *copyRecorder, quoteDepth int) {
+func table(c *ui.Context, rows [][][]Span, size, indent float32, rec *copyRecorder, quoteDepth int, onFile func(path, splitSide string)) {
 	pal := p(c)
 	cols := 0
 	for _, r := range rows {
@@ -1101,7 +1198,7 @@ func table(c *ui.Context, rows [][][]Span, size, indent float32, rec *copyRecord
 						if r == 0 {
 							w, ink = strong, pal.mute
 						}
-						ce := spans(c, cell).Width(widths[i]).Padding(6, 8).FontSize(size - 1).FontWeight(w).TextColor(ink)
+						ce := spans(c, cell, onFile).Width(widths[i]).Padding(6, 8).FontSize(size - 1).FontWeight(w).TextColor(ink)
 						rec.record(ce, mdPart{kind: "cell", tableID: tableID, row: r, col: i, quoteDepth: quoteDepth, spans: cell})
 					}
 				})

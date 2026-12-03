@@ -154,6 +154,14 @@ private fun Strip(t: Tab, word: String, usage: () -> Unit, terminal: () -> Unit)
 @Composable
 private fun Turn(rows: List<Row>, first: Boolean, t: Tab, c: Ctx) {
     val ctx = LocalContext.current
+    val openFile: (String) -> Unit = { raw ->
+        val resolved = when {
+            raw.startsWith("/") || raw.startsWith("~") -> raw
+            t.cwd.isNotEmpty() -> "${t.cwd.trimEnd('/')}/$raw"
+            else -> raw
+        }
+        c.nav.go(Screen.File(t.peer, resolved))
+    }
     val you = rows.singleOrNull()?.takeIf { it.kind == "you" }
     if (you != null) {
         val scope = rememberCoroutineScope()
@@ -206,14 +214,7 @@ private fun Turn(rows: List<Row>, first: Boolean, t: Tab, c: Ctx) {
                         p.fg,
                         p.bg,
                         onLink = { openExternalLink(ctx, it) },
-                        onFile = { raw ->
-                            val resolved = when {
-                                raw.startsWith("/") || raw.startsWith("~") -> raw
-                                t.cwd.isNotEmpty() -> "${t.cwd.trimEnd('/')}/$raw"
-                                else -> raw
-                            }
-                            c.nav.go(Screen.File(t.peer, resolved))
-                        },
+                        onFile = openFile,
                     ),
                     Modifier.background(p.recessed, RoundedCornerShape(8.dp))
                         .border(1.dp, p.rule.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
@@ -231,10 +232,11 @@ private fun Turn(rows: List<Row>, first: Boolean, t: Tab, c: Ctx) {
                             Modifier.clip(RoundedCornerShape(6.dp))
                                 .background(p.recessed)
                                 .border(1.dp, p.rule.copy(alpha = 0.65f), RoundedCornerShape(6.dp))
-                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
+                            BranchIcon(p.meta, size = 12.dp)
                             Box(
                                 Modifier.press {
                                     val prevId = you.branches[(idx - 1 + total) % total]
@@ -257,10 +259,13 @@ private fun Turn(rows: List<Row>, first: Boolean, t: Tab, c: Ctx) {
                         }
                     }
                     if (you.entryId.isNotEmpty()) {
-                        Box(
+                        Row(
                             Modifier.press { draft = you.text; editError = null; editing = true }
                                 .padding(horizontal = 4.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
+                            EditIcon(p.meta, size = 12.dp)
                             T("edit", size = 12.sp, color = p.meta)
                         }
                     }
@@ -270,7 +275,7 @@ private fun Turn(rows: List<Row>, first: Boolean, t: Tab, c: Ctx) {
     } else Column(Modifier.fillMaxWidth().padding(start = Margin, end = Margin, top = 4.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         rows.forEach { r ->
             when (r.kind) {
-                "md" -> r.block?.let { Markdown(it) }
+                "md" -> r.block?.let { Markdown(it, onFile = openFile) }
                 "run" -> if (r.actions.size == 1) ActionView(r.actions[0], t, c) else Worked(r, t, c)
                 "peer" -> r.exchange?.let { PeerExchangeView(it) }
                 "note" -> Folded(r.text, if (r.alarm) Ink.Rupture else p.meta)
