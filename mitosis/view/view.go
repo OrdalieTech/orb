@@ -124,16 +124,22 @@ func New(ctx context.Context, o Options) *App {
 	go a.keepMachines()
 	go func() {
 		for o.Latest != nil {
-			if latest := o.Latest(ctx); latest != "" {
+			latest := o.Latest(ctx)
+			if latest != "" {
 				a.mu.Lock()
 				a.latest = latest
 				a.flush()
 				a.mu.Unlock()
 			}
+			wait := 30 * time.Minute
+			if latest == "" {
+				// Retry quickly when startup ran offline or GitHub was briefly unreachable.
+				wait = 2 * time.Minute
+			}
 			select {
 			case <-ctx.Done():
 				return
-			case <-time.After(6 * time.Hour):
+			case <-time.After(wait):
 			}
 		}
 	}()

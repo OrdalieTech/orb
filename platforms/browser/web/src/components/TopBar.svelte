@@ -170,6 +170,16 @@
   <button type="button" class="bar-btn plus" onclick={() => (orb.launcherOpen = true)} title="New tab / file (Alt+T)" aria-label="New tab">+</button>
 
   <div class="bar-right">
+    {#if orb.shouldShowUpdatePill}
+      <button
+        type="button"
+        class="update-pill"
+        onclick={() => orb.openSettings("mitosis", orb.defaultPeer())}
+        title="Orb {orb.latestRelease} is available"
+      >
+        Update {orb.latestRelease}
+      </button>
+    {/if}
     {#if tabs.length > 0}
       <button
         type="button"
@@ -366,10 +376,24 @@
   .bar-right {
     display: flex;
     align-items: center;
-    gap: 2px;
+    gap: 4px;
     margin-left: auto;
     flex-shrink: 0;
   }
+  .update-pill {
+    height: 24px;
+    padding: 0 9px;
+    border: 0;
+    border-radius: 99px;
+    background: var(--fg);
+    color: var(--bg);
+    font: inherit;
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .update-pill:hover { opacity: 0.86; }
 
   .grid-ico {
     display: grid;

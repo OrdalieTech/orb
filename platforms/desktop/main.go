@@ -57,8 +57,12 @@ func main() {
 			Content:              ui.View(a.view),
 		})
 		a.o.open(win)
+		a.startUpdatePolling()
 		// The view follows what shows at full pace, and the rest at the pace of a window out of sight.
-		win.OnFocus(func() { a.o.setVisible(true) })
+		win.OnFocus(func() {
+			a.o.setVisible(true)
+			a.checkForUpdatesIfStale()
+		})
 		win.OnBlur(func() { a.o.setVisible(false) })
 		a.o.setVisible(true)
 	})

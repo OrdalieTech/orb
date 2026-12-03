@@ -77,6 +77,7 @@
       { group: "navigate", label: "Settings · Plugins", detail: "toggle capabilities", run: () => orb.openSettings("plugins", orb.defaultPeer()) },
       { group: "navigate", label: "MCP servers", detail: "remote & local MCP tools, OAuth sign-in", run: () => orb.openSettings("mcp", "") },
       { group: "navigate", label: "Settings · Mitosis", detail: "devices, sync group, updates", run: () => orb.openSettings("mitosis", orb.defaultPeer()) },
+      { group: "navigate", label: "Check for updates", detail: orb.latestRelease ? `latest ${orb.latestRelease}` : "release check", run: () => orb.checkForUpdates(true) },
       { group: "navigate", label: "Pair / Spread Mitosis", detail: "SSH spread, invite link, code, or join", run: () => (orb.spreadModalOpen = true) },
       { group: "navigate", label: "Keyboard shortcuts", detail: "full reference", kbd: "?", run: () => (orb.shortcutsOpen = true) },
       { group: "navigate", label: `Theme: ${orb.theme}`, detail: "cycle auto → light → dark", run: () => orb.applyTheme({ auto: "light", light: "dark", dark: "auto" }[orb.theme] || "auto") },

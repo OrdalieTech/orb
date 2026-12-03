@@ -121,4 +121,39 @@ class SugarPassTest {
         assertEquals("val x = 1\n  val y = 2", cleanCodeCopy(raw))
         assertFalse(cleanCodeCopy(raw).contains("```"))
     }
+
+    @Test
+    fun releaseShouldRemindSnoozesAndResetsOnNewerRelease() {
+        val now = 1_700_000_000_000L
+        assertTrue(tech.ordalie.orb.core.Release.shouldRemind("0.31.1", "0.31.0", "", 0L, now))
+        assertFalse(tech.ordalie.orb.core.Release.shouldRemind("0.31.1", "0.31.1", "", 0L, now))
+        assertFalse(
+            tech.ordalie.orb.core.Release.shouldRemind(
+                "0.31.1",
+                "0.31.0",
+                "0.31.1",
+                now + tech.ordalie.orb.core.Release.SNOOZE_MS,
+                now + 1000L,
+            ),
+        )
+        assertTrue(
+            tech.ordalie.orb.core.Release.shouldRemind(
+                "0.31.2",
+                "0.31.0",
+                "0.31.1",
+                now + tech.ordalie.orb.core.Release.SNOOZE_MS,
+                now + 1000L,
+            ),
+        )
+        assertTrue(
+            tech.ordalie.orb.core.Release.shouldRemind(
+                "0.31.1",
+                "0.31.0",
+                "0.31.1",
+                now + tech.ordalie.orb.core.Release.SNOOZE_MS,
+                now + tech.ordalie.orb.core.Release.SNOOZE_MS + 1L,
+            ),
+        )
+        assertEquals("0.31.2", tech.ordalie.orb.core.Release.newest("0.31.1", "0.31.2"))
+    }
 }

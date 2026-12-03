@@ -175,7 +175,8 @@ type app struct {
 	editingFocus bool
 
 	// Auto-update & manual update
-	upd updateState
+	upd              updateState
+	menuCheckUpdates *mygo.MenuItem
 }
 
 // cmd is the key that goes with the app's shortcuts: Command on macOS, Control elsewhere.
@@ -334,6 +335,7 @@ func (a *app) view(c *ui.Context) {
 	o, pal := a.o, p(c)
 	if o.state.Up {
 		a.syncTabs()
+		a.syncUpdateMenuItem()
 		a.maybeAutoUpdate()
 	}
 	// What the app keeps for a conversation the view no longer lists, closed elsewhere, goes.
@@ -768,16 +770,33 @@ func (a *app) menu() *mygo.Menu {
 	do := func(f func()) func(*mygo.MenuItem, *mygo.Window) {
 		return func(*mygo.MenuItem, *mygo.Window) { a.o.win.Update(func() { a.instant = true; f() }) }
 	}
+	checkItem := &mygo.MenuItem{
+		ID:    "check-updates",
+		Label: "Check for Updates…",
+		Click: do(a.checkForUpdatesInteractive),
+	}
+	a.menuCheckUpdates = checkItem
 	return mygo.NewMenu([]*mygo.MenuItem{
-		{Role: mygo.RoleAppMenu},
+		{Label: "Orb", Submenu: []*mygo.MenuItem{
+			{Role: mygo.RoleAbout},
+			checkItem,
+			mygo.Separator(),
+			{Label: "Settings…", Accelerator: "Cmd+,", Click: do(a.settings)},
+			mygo.Separator(),
+			{Role: mygo.RoleServices},
+			mygo.Separator(),
+			{Role: mygo.RoleHide},
+			{Role: mygo.RoleHideOthers},
+			{Role: mygo.RoleUnhide},
+			mygo.Separator(),
+			{Role: mygo.RoleQuit},
+		}},
 		{Label: "File", Submenu: []*mygo.MenuItem{
 			{Label: "New Tab…", Accelerator: "Cmd+T", Click: do(a.openLauncher)},
 			{Label: "New Session", Accelerator: "Cmd+N", Click: do(a.newSession)},
 			{Label: "Close Tab", Accelerator: "Cmd+W", Click: do(a.closeTab)},
 			{Label: "Close Tile", Accelerator: "Shift+Cmd+W", Click: do(func() { a.unsplit(a.active) })},
 			{Label: "Reopen Closed Tab", Accelerator: "Shift+Cmd+T", Click: do(a.reopen)},
-			mygo.Separator(),
-			{Label: "Settings…", Accelerator: "Cmd+,", Click: do(a.settings)},
 		}},
 		{Role: mygo.RoleEditMenu},
 		{Label: "View", Submenu: []*mygo.MenuItem{

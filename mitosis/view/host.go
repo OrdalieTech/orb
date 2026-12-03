@@ -392,6 +392,22 @@ func (a *App) slow(in intent) func() (any, error) {
 		})
 	case "login":
 		return func() (any, error) { cancel(); a.signIn(machine, in.Provider, in.Auth); return nil, nil }
+	case "version.check":
+		return call(func() (any, error) {
+			var latest string
+			if a.o.Latest != nil {
+				latest = a.o.Latest(ctx)
+			}
+			a.mu.Lock()
+			if latest != "" {
+				a.latest = latest
+				a.flush()
+			} else {
+				latest = a.latest
+			}
+			a.mu.Unlock()
+			return map[string]string{"latest": latest}, nil
+		})
 	case "update":
 		return call(func() (any, error) {
 			var prevVersion string

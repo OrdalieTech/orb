@@ -27,11 +27,38 @@ func (a *app) topBar(c *ui.Context) {
 		BorderWidth(0, 0, 1, 0).BorderColor(pal.rule.Alpha(0.65)).Clip().DragWindow()
 	bar.Children(func() {
 		a.workspaceTabs(c)
+		if a.shouldRemindUpdate() || a.upd.updating || a.upd.needsDownload {
+			a.topBarUpdatePill(c)
+		}
 		if len(a.o.state.Tabs) > 0 {
 			a.overviewButton(c)
 		}
 		a.menuMark(c)
 	})
+}
+
+// topBarUpdatePill is a quiet, always-reachable prompt in the Top Bar when a newer Orb release is out.
+func (a *app) topBarUpdatePill(c *ui.Context) {
+	pal := p(c)
+	ver := a.latestKnownVersion()
+	label := "Update " + ver
+	if a.upd.updating {
+		label = "Updating…"
+	} else if a.upd.needsDownload {
+		label = "Download " + ver
+	}
+	pill := hover(ui.Row(c.Key("topbar-update")).Height(24).Padding(0, 9).Gap(6).Radius(99).
+		Background(pal.fg).AlignItems(ui.Center), pal.fg.Alpha(0.86)).Children(func() {
+		ui.Text(c, label).FontSize(11).FontWeight(medium).TextColor(pal.bg).SingleLine()
+	})
+	if press(pill.Tooltip("Install Orb "+ver)) && !a.upd.updating {
+		if a.upd.needsDownload {
+			openURL(cmp.Or(a.upd.releaseURL, githubReleasesURL))
+			a.upd.needsDownload = false
+		} else {
+			a.runUpdate()
+		}
+	}
 }
 
 // workspaceTabs renders ORB + all top-level workspace tabs (single chips or Arc-style grouped
@@ -805,6 +832,13 @@ func (a *app) paletteSheet(c *ui.Context) {
 			a.stack = []screen{{kind: "mcp", peer: peer}}
 		}}, "mcp servers tools oauth remote stdio")
 	add(hit{title: "Settings", meta: keys(","), here: a.settings, right: a.settings}, "settings preferences providers plugins mcp mitosis")
+	if a.updateAvailable() {
+		ver := a.latestKnownVersion()
+		add(hit{title: "Update Orb to " + ver, meta: "install latest release", hue: -1,
+			here: a.runUpdate, right: a.runUpdate}, "update upgrade version release "+ver)
+	}
+	add(hit{title: "Check for updates", meta: cmp.Or(a.currentOrbVersion(), "release check"), hue: -1,
+		here: a.checkForUpdatesInteractive, right: a.checkForUpdatesInteractive}, "check for updates version release")
 
 	for _, m := range o.home.Machines {
 		m := m

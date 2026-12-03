@@ -139,7 +139,7 @@ func (a *app) homeBody(c *ui.Context, small bool) {
 		}
 	}
 
-	if !a.upd.dismissedPill && a.updateAvailable() {
+	if a.shouldRemindUpdate() || a.upd.updating || a.upd.needsDownload {
 		ver := a.latestKnownVersion()
 		ui.Row(c.Key("update-pill")).FillWidth().Padding(0, 0, 8).Justify(ui.Center).Children(func() {
 			pill := ui.Row(c).Padding(4, 10).Gap(8).Radius(99).Background(pal.recessed).Border(1, pal.rule).AlignItems(ui.Center)
@@ -149,18 +149,25 @@ func (a *app) homeBody(c *ui.Context, small bool) {
 				updLbl := "Update"
 				if a.upd.updating {
 					updLbl = "Updating…"
+				} else if a.upd.needsDownload {
+					updLbl = "Download"
 				}
 				updBtn := hover(ui.Row(c.Key("upd-go")).Padding(1, 7).Radius(99).Background(pal.fg), pal.fg.Alpha(0.85)).Children(func() {
 					ui.Text(c, updLbl).FontSize(11).FontWeight(medium).TextColor(pal.bg)
 				})
 				if press(updBtn) && !a.upd.updating {
-					a.runUpdate()
+					if a.upd.needsDownload {
+						openURL(cmp.Or(a.upd.releaseURL, githubReleasesURL))
+						a.upd.needsDownload = false
+					} else {
+						a.runUpdate()
+					}
 				}
 				dis := hover(ui.Row(c.Key("upd-dismiss")).Size(18, 18).Radius(99).Justify(ui.Center).AlignItems(ui.Center), pal.hover).Children(func() {
 					ui.Text(c, "×").FontSize(13).TextColor(pal.meta)
 				})
-				if press(dis) {
-					a.upd.dismissedPill = true
+				if press(dis.Tooltip("Remind me tomorrow")) {
+					a.dismissUpdateReminder()
 				}
 			})
 		})

@@ -764,3 +764,45 @@ func TestEditBranchAndFSIntents(t *testing.T) {
 		t.Fatalf("call[10] = %+v, want self-peer host.fs.find scope=shared", calls[10])
 	}
 }
+
+func TestVersionCheckIntent(t *testing.T) {
+	replies := make(chan map[string]any, 8)
+	var latestVer string
+	var mu sync.Mutex
+	a := &App{
+		ctx:  context.Background(),
+		self: "self-peer",
+		o: Options{
+			Latest: func(context.Context) string {
+				mu.Lock()
+				defer mu.Unlock()
+				return latestVer
+			},
+			Emit: func(v any) {
+				if m, ok := v.(map[string]any); ok && m["t"] == "reply" {
+					replies <- m
+				}
+			},
+		},
+	}
+
+	mu.Lock()
+	latestVer = "0.32.0"
+	mu.Unlock()
+	a.Do([]byte(`{"id":"v1","do":"version.check"}`))
+	select {
+	case rep := <-replies:
+		res, _ := rep["result"].(map[string]string)
+		if res["latest"] != "0.32.0" {
+			t.Fatalf("version.check reply = %#v, want 0.32.0", rep)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for version.check reply")
+	}
+	a.mu.Lock()
+	got := a.latest
+	a.mu.Unlock()
+	if got != "0.32.0" {
+		t.Fatalf("a.latest = %q, want 0.32.0", got)
+	}
+}
