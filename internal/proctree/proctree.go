@@ -53,7 +53,7 @@ const ShellCommandEnvVar = "PI_BASH_COMMAND"
 // runtime, which cuts quoted arguments after about 8 KB and splits unquoted ones at newlines, so
 // `bash -c <command>` can run part of a command. The environment carries it whole instead. The
 // runner unsets the variable before the command runs, on the command's first line so $LINENO
-// matches `bash -c`, and fails when a caller still appends the command to Args; `--` keeps a
+// matches `bash -c` (bash 4 and later; Git Bash ships bash 5), and fails when a caller still appends the command to Args; `--` keeps a
 // command starting with `-` from being read as an option of eval.
 const windowsEnvCommandRunner = `: "${` + ShellCommandEnvVar + `?orb: the command was not passed in ` + ShellCommandEnvVar + `}"; eval -- "unset ` + ShellCommandEnvVar + `; $` + ShellCommandEnvVar + `"`
 

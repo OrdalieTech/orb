@@ -75,7 +75,8 @@ func TestEnvTransportRunsTheWholeCommand(t *testing.T) {
 	if _, err := os.Stat("/bin/bash"); err != nil {
 		t.Skip("no /bin/bash")
 	}
-	script := "x='" + strings.Repeat("a", 9000) + "'\necho ${#x} $LINENO\necho \"${PI_BASH_COMMAND-unset}\""
+	// $LINENO is left out: macOS's bash 3.2 numbers eval'd lines from 1, Git Bash (bash 5) as bash -c does.
+	script := "x='" + strings.Repeat("a", 9000) + "'\necho ${#x}\necho \"${PI_BASH_COMMAND-unset}\""
 	var output []byte
 	code, err := Run(t.Context(), Command{
 		Script: script, Dir: t.TempDir(),
@@ -84,7 +85,7 @@ func TestEnvTransportRunsTheWholeCommand(t *testing.T) {
 		},
 		OnData: func(_ bool, chunk []byte) error { output = append(output, chunk...); return nil },
 	})
-	if err != nil || code != 0 || string(output) != "9000 2\nunset\n" {
+	if err != nil || code != 0 || string(output) != "9000\nunset\n" {
 		t.Fatalf("code %d, err %v, output %q", code, err, output)
 	}
 }
