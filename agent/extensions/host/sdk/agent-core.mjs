@@ -1,5 +1,5 @@
 // orb-extension-sdk: stub-only surface of @earendil-works/pi-agent-core (upstream
-// pi 1.7.0, commit fb0fe823, MIT © Mario Zechner). orb implements nothing on this
+// pi 1.8.0, commit 867444aa, MIT © Mario Zechner). orb implements nothing on this
 // legacy subpath: every upstream export name links and throws
 // OrbUnsupportedCapability on call, construction, or property access.
 import { unsupported } from "./internal/unsupported.mjs";

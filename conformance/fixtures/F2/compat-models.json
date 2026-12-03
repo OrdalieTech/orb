@@ -684,7 +684,8 @@
           "maxTokensField": "max_tokens",
           "requiresReasoningContentOnAssistantMessages": true,
           "thinkingFormat": "deepseek",
-          "supportsStrictMode": true
+          "supportsStrictMode": true,
+          "supportsMidConvoSystemMessages": true
         },
         "inputLimits": {
           "images": {

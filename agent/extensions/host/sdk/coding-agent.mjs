@@ -1,5 +1,5 @@
 // orb-extension-sdk: @earendil-works/pi-coding-agent surface.
-// Pure symbols are ported from pi-coding-agent (pi 1.7.0, commit fb0fe823,
+// Pure symbols are ported from pi-coding-agent (pi 1.8.0, commit 867444aa,
 // MIT © Mario Zechner), trimmed to the contracts published extensions
 // exercise. The three protocol services (createAgentSession, ModelRuntime,
 // ModelRegistry) call the host transport through internal/services.mjs;
@@ -663,6 +663,7 @@ export const ModelSelectorComponent = stub("ModelSelectorComponent");
 export const OAuthSelectorComponent = stub("OAuthSelectorComponent");
 export const ProjectTrustStore = stub("ProjectTrustStore");
 export const RpcClient = stub("RpcClient");
+export const SHELL_COMMAND_ENV_VAR = stub("SHELL_COMMAND_ENV_VAR");
 export const SessionSelectorComponent = stub("SessionSelectorComponent");
 export const SettingsSelectorComponent = stub("SettingsSelectorComponent");
 export const ShowImagesSelectorComponent = stub("ShowImagesSelectorComponent");
