@@ -288,3 +288,230 @@ fun CpuIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 15.dp) =
             drawLine(color, Offset(w - pad, h * f), Offset(w * 0.90f, h * f), stroke, StrokeCap.Round)
         }
     }
+
+/** Feather-style document outline with folded corner. */
+@Composable
+fun FileIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 15.dp) =
+    Canvas(modifier.size(size)) {
+        val stroke = 1.8.dp.toPx()
+        val w = this.size.width
+        val h = this.size.height
+        val body = Path().apply {
+            moveTo(w * 0.22f, h * 0.12f)
+            lineTo(w * 0.58f, h * 0.12f)
+            lineTo(w * 0.80f, h * 0.34f)
+            lineTo(w * 0.80f, h * 0.88f)
+            lineTo(w * 0.22f, h * 0.88f)
+            close()
+        }
+        val fold = Path().apply {
+            moveTo(w * 0.58f, h * 0.12f)
+            lineTo(w * 0.58f, h * 0.34f)
+            lineTo(w * 0.80f, h * 0.34f)
+        }
+        val style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawPath(body, color = color, style = style)
+        drawPath(fold, color = color, style = style)
+    }
+
+/** Feather-style angle brackets `< >` for source code files. */
+@Composable
+fun CodeIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 15.dp) =
+    Canvas(modifier.size(size)) {
+        val stroke = 1.8.dp.toPx()
+        val w = this.size.width
+        val h = this.size.height
+        val style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawPath(
+            Path().apply {
+                moveTo(w * 0.36f, h * 0.26f)
+                lineTo(w * 0.14f, h * 0.50f)
+                lineTo(w * 0.36f, h * 0.74f)
+            },
+            color = color,
+            style = style,
+        )
+        drawPath(
+            Path().apply {
+                moveTo(w * 0.64f, h * 0.26f)
+                lineTo(w * 0.86f, h * 0.50f)
+                lineTo(w * 0.64f, h * 0.74f)
+            },
+            color = color,
+            style = style,
+        )
+    }
+
+/** Feather-style image frame with sun dot and mountain horizon. */
+@Composable
+fun ImageIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 15.dp) =
+    Canvas(modifier.size(size)) {
+        val stroke = 1.8.dp.toPx()
+        val w = this.size.width
+        val h = this.size.height
+        val pad = w * 0.14f
+        val r = 2.dp.toPx()
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(pad, pad),
+            size = Size(w - pad * 2, h - pad * 2),
+            cornerRadius = CornerRadius(r, r),
+            style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+        drawCircle(color = color, radius = w * 0.06f, center = Offset(w * 0.36f, h * 0.36f))
+        drawPath(
+            Path().apply {
+                moveTo(w * 0.18f, h * 0.78f)
+                lineTo(w * 0.44f, h * 0.54f)
+                lineTo(w * 0.60f, h * 0.68f)
+                lineTo(w * 0.74f, h * 0.52f)
+                lineTo(w * 0.84f, h * 0.66f)
+            },
+            color = color,
+            style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+    }
+
+/** Feather-style video camera outline. */
+@Composable
+fun VideoIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 15.dp) =
+    Canvas(modifier.size(size)) {
+        val stroke = 1.8.dp.toPx()
+        val w = this.size.width
+        val h = this.size.height
+        val r = 2.dp.toPx()
+        val style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.10f, h * 0.24f),
+            size = Size(w * 0.54f, h * 0.52f),
+            cornerRadius = CornerRadius(r, r),
+            style = style,
+        )
+        drawPath(
+            Path().apply {
+                moveTo(w * 0.66f, h * 0.42f)
+                lineTo(w * 0.90f, h * 0.28f)
+                lineTo(w * 0.90f, h * 0.72f)
+                lineTo(w * 0.66f, h * 0.58f)
+                close()
+            },
+            color = color,
+            style = style,
+        )
+    }
+
+/** Feather-style share/network nodes icon for Mitosis shared files. */
+@Composable
+fun SharedIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 15.dp) =
+    Canvas(modifier.size(size)) {
+        val stroke = 1.8.dp.toPx()
+        val w = this.size.width
+        val h = this.size.height
+        val r = w * 0.11f
+        val left = Offset(w * 0.24f, h * 0.50f)
+        val topRight = Offset(w * 0.76f, h * 0.22f)
+        val botRight = Offset(w * 0.76f, h * 0.78f)
+        drawLine(color, Offset(left.x + r, left.y - r * 0.45f), Offset(topRight.x - r, topRight.y + r * 0.45f), stroke, StrokeCap.Round)
+        drawLine(color, Offset(left.x + r, left.y + r * 0.45f), Offset(botRight.x - r, botRight.y - r * 0.45f), stroke, StrokeCap.Round)
+        val style = Stroke(width = stroke)
+        drawCircle(color, radius = r, center = left, style = style)
+        drawCircle(color, radius = r, center = topRight, style = style)
+        drawCircle(color, radius = r, center = botRight, style = style)
+    }
+
+/** Feather-style magnifying glass for search inputs. */
+@Composable
+fun SearchIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 15.dp) =
+    Canvas(modifier.size(size)) {
+        val stroke = 1.8.dp.toPx()
+        val w = this.size.width
+        val h = this.size.height
+        val center = Offset(w * 0.44f, h * 0.44f)
+        val radius = w * 0.28f
+        drawCircle(color = color, radius = radius, center = center, style = Stroke(width = stroke))
+        drawLine(
+            color = color,
+            start = Offset(w * 0.65f, h * 0.65f),
+            end = Offset(w * 0.88f, h * 0.88f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+    }
+
+/** Feather-style overlapping sheets for copying code blocks. */
+@Composable
+fun CopyIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 13.dp) =
+    Canvas(modifier.size(size)) {
+        val stroke = 1.8.dp.toPx()
+        val w = this.size.width
+        val h = this.size.height
+        val r = 1.8.dp.toPx()
+        val style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.36f, h * 0.36f),
+            size = Size(w * 0.52f, h * 0.52f),
+            cornerRadius = CornerRadius(r, r),
+            style = style,
+        )
+        drawPath(
+            Path().apply {
+                moveTo(w * 0.24f, h * 0.64f)
+                lineTo(w * 0.16f, h * 0.64f)
+                lineTo(w * 0.16f, h * 0.16f)
+                lineTo(w * 0.64f, h * 0.16f)
+                lineTo(w * 0.64f, h * 0.24f)
+            },
+            color = color,
+            style = style,
+        )
+    }
+
+/** Feather-style pencil for inline message editing. */
+@Composable
+fun EditIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 13.dp) =
+    Canvas(modifier.size(size)) {
+        val stroke = 1.8.dp.toPx()
+        val w = this.size.width
+        val h = this.size.height
+        val style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawPath(
+            Path().apply {
+                moveTo(w * 0.68f, h * 0.16f)
+                lineTo(w * 0.84f, h * 0.32f)
+                lineTo(w * 0.34f, h * 0.82f)
+                lineTo(w * 0.14f, h * 0.86f)
+                lineTo(w * 0.18f, h * 0.66f)
+                close()
+            },
+            color = color,
+            style = style,
+        )
+    }
+
+/** Feather-style git branch mark for conversation branch switchers. */
+@Composable
+fun BranchIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 13.dp) =
+    Canvas(modifier.size(size)) {
+        val stroke = 1.8.dp.toPx()
+        val w = this.size.width
+        val h = this.size.height
+        val r = w * 0.11f
+        val style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val topLeft = Offset(w * 0.26f, h * 0.22f)
+        val botLeft = Offset(w * 0.26f, h * 0.78f)
+        val topRight = Offset(w * 0.74f, h * 0.28f)
+        drawCircle(color, radius = r, center = topLeft, style = style)
+        drawCircle(color, radius = r, center = botLeft, style = style)
+        drawCircle(color, radius = r, center = topRight, style = style)
+        drawLine(color, Offset(topLeft.x, topLeft.y + r), Offset(botLeft.x, botLeft.y - r), stroke, StrokeCap.Round)
+        drawPath(
+            Path().apply {
+                moveTo(topRight.x, topRight.y + r)
+                cubicTo(topRight.x, h * 0.62f, topLeft.x, h * 0.56f, botLeft.x, botLeft.y - r)
+            },
+            color = color,
+            style = style,
+        )
+    }

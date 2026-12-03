@@ -1,5 +1,6 @@
 <script>
   import { orb } from "../lib/store.svelte.js";
+  import Icon from "./Icon.svelte";
   import { ago, busyActivity, hasVisibleText, stripAnsi, tidy, tightestWindow, usageLabel, word } from "../lib/utils.js";
   import VirtualTranscript from "./VirtualTranscript.svelte";
   import PromptBox from "./PromptBox.svelte";
@@ -113,7 +114,8 @@
           class:on={orb.terminalTab === tab.id}
           onclick={() => (orb.terminalTab = orb.terminalTab === tab.id ? "" : tab.id)}
           title="Remote terminal (Ctrl/Alt+J)"
-        >&gt;_</button>
+          aria-label="Remote terminal"
+        ><Icon name="terminal" size={13} /></button>
       {/if}
     </div>
 

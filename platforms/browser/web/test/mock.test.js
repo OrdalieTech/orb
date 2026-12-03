@@ -324,3 +324,16 @@ test("createMockPeer handles edit and branch rotation on user messages", () => {
   const switchedFrame = [...frames].reverse().find(f => f.t === "rows" && f.tab === "tab-heavy");
   assert.equal(switchedFrame.rows.at(-1).text, "original prompt");
 });
+
+test("createMockPeer handles fs.find with fuzzy matching across shared and peer files", () => {
+  const { peer, replyFor } = makePeer();
+  peer.app(JSON.stringify({ do: "fs.find", id: "ff1", machine: "mitosis", path: "", query: "todo", limit: 20 }));
+  const res1 = replyFor("ff1").result;
+  assert.equal(res1.root, "");
+  assert.ok(Array.isArray(res1.matches));
+  assert.ok(res1.matches.some(m => m.path === "notes/todo.md" && m.name === "todo.md" && !m.dir));
+
+  peer.app(JSON.stringify({ do: "fs.find", id: "ff2", machine: "mitosis", path: "", query: "notes", limit: 20 }));
+  const res2 = replyFor("ff2").result;
+  assert.ok(res2.matches.some(m => m.rel === "notes" && m.dir === true));
+});

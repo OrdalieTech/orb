@@ -6,35 +6,58 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
 
 // launcherState holds the state of the ⌘T centered new-tab launcher.
 type launcherState struct {
-	open       bool
-	query      string
-	pick       int
-	browsePeer string // "" = top-level launcher; "mitosis" or peer ID = inline file browser
-	browsePath string
-	browseList FSList
-	browseErr  string
-	loading    bool
+	open          bool
+	query         string
+	pick          int
+	pointerLocked bool
+	lastPtrX      float32
+	lastPtrY      float32
+	browsePeer    string // "" = top-level launcher; "mitosis" or peer ID = inline file browser
+	browsePath    string
+	browseList    FSList
+	browseErr     string
+	loading       bool
+
+	// Live debounced fs.find results
+	findQuery        string
+	findPending      string
+	findAt           time.Time
+	findShared       []FSFindMatch
+	findLocal        []FSFindMatch
+	findLocalMachine string
+	findLocalRoot    string
+
+	// Live path-prefix completion via fs.list
+	pathDir  string
+	pathPeer string
+	pathList FSList
 }
 
 type launcherItem struct {
-	section string
-	title   string
-	meta    string
-	hue     int
-	shared  bool
-	isDir   bool
-	score   int
-	open    func(splitSide string)
+	section      string
+	title        string
+	meta         string
+	icon         *ui.SVG
+	hue          int
+	shared       bool
+	isDir        bool
+	completePath string // if non-empty, Tab autocompletes query to this path
+	score        int
+	open         func(splitSide string)
 }
 
 func (a *app) openLauncher() {
-	a.launcher = launcherState{open: true}
+	a.launcher = launcherState{
+		open:          true,
+		pointerLocked: true,
+	}
 }
 
 func (a *app) launcherBrowse(peer, dir string) {
@@ -42,6 +65,7 @@ func (a *app) launcherBrowse(peer, dir string) {
 	a.launcher.browsePath = dir
 	a.launcher.query = ""
 	a.launcher.pick = 0
+	a.launcher.pointerLocked = true
 	a.launcher.browseErr = ""
 	a.launcher.loading = true
 	then(a.o, func(r FSList, err error) {
@@ -59,11 +83,140 @@ func (a *app) launcherBrowse(peer, dir string) {
 }
 
 func (a *app) launcherMove(delta, count int) {
+	a.launcher.pointerLocked = true
 	if count <= 0 {
 		a.launcher.pick = 0
 		return
 	}
 	a.launcher.pick = (a.launcher.pick + delta + count) % count
+}
+
+func (a *app) launcherActiveTarget() (machine, root string) {
+	if t := a.o.tab(a.tab); t != nil {
+		return cmp.Or(t.Peer, a.o.state.Self), t.CWD
+	}
+	return cmp.Or(a.target[0], a.o.state.Self), a.target[1]
+}
+
+// isPathQuery reports whether q looks like a filesystem path prefix for live path completion.
+func isPathQuery(q string) bool {
+	return strings.HasPrefix(q, "~/") || strings.HasPrefix(q, "/") || strings.HasPrefix(q, "./") || strings.Contains(q, "/")
+}
+
+// splitPathQuery splits a typed path prefix into its parent directory and base filter.
+func splitPathQuery(q string) (dir, base string) {
+	if strings.HasSuffix(q, "/") {
+		return strings.TrimSuffix(q, "/"), ""
+	}
+	idx := strings.LastIndexByte(q, '/')
+	if idx < 0 {
+		return "", q
+	}
+	if idx == 0 {
+		return "/", q[1:]
+	}
+	return q[:idx], q[idx+1:]
+}
+
+// launcherTabComplete returns the autocompleted query string when Tab is pressed on an item.
+func launcherTabComplete(it launcherItem) (string, bool) {
+	if it.completePath == "" {
+		return "", false
+	}
+	next := it.completePath
+	if it.isDir && !strings.HasSuffix(next, "/") {
+		next += "/"
+	}
+	return next, true
+}
+
+func (a *app) scheduleLauncherFind(c *ui.Context) {
+	if a.launcher.browsePeer != "" {
+		return
+	}
+	q := strings.TrimSpace(a.launcher.query)
+	if q == "" {
+		a.launcher.findQuery = ""
+		a.launcher.findPending = ""
+		a.launcher.findShared = nil
+		a.launcher.findLocal = nil
+		a.launcher.pathDir = ""
+		a.launcher.pathList = FSList{}
+		return
+	}
+	machine, root := a.launcherActiveTarget()
+	if isPathQuery(q) {
+		dir, _ := splitPathQuery(q)
+		reqDir := dir
+		if reqDir == "" {
+			reqDir = root
+		} else if !strings.HasPrefix(reqDir, "/") && !strings.HasPrefix(reqDir, "~") && root != "" {
+			reqDir = path.Join(root, reqDir)
+		}
+		if reqDir != a.launcher.pathDir || machine != a.launcher.pathPeer {
+			a.launcher.pathDir = reqDir
+			a.launcher.pathPeer = machine
+			then(a.o, func(r FSList, err error) {
+				if a.launcher.pathDir != reqDir || a.launcher.pathPeer != machine {
+					return
+				}
+				if err != nil {
+					a.launcher.pathList = FSList{}
+					return
+				}
+				a.launcher.pathList = r
+			}, "fs.list", "machine", machine, "path", reqDir)
+		}
+	}
+
+	a.scheduleFindForQuery(c, q)
+}
+
+// scheduleFindForQuery debounces (~100ms) and dispatches fs.find on both "mitosis" and the active machine.
+func (a *app) scheduleFindForQuery(c *ui.Context, q string) {
+	if q == "" || q == a.launcher.findQuery {
+		return
+	}
+	now := time.Now()
+	if q != a.launcher.findPending {
+		a.launcher.findPending = q
+		a.launcher.findAt = now.Add(100 * time.Millisecond)
+		c.After(100 * time.Millisecond)
+		return
+	}
+	if now.Before(a.launcher.findAt) {
+		c.After(time.Until(a.launcher.findAt))
+		return
+	}
+	machine, root := a.launcherActiveTarget()
+	a.launcher.findQuery = q
+	a.launcher.findLocalMachine = machine
+	a.launcher.findLocalRoot = root
+
+	then(a.o, func(r FSFindResult, err error) {
+		if a.launcher.findQuery != q {
+			return
+		}
+		if err != nil {
+			a.launcher.findShared = nil
+			return
+		}
+		a.launcher.findShared = r.Matches
+	}, "fs.find", "machine", "mitosis", "path", "", "query", q, "limit", 40)
+
+	then(a.o, func(r FSFindResult, err error) {
+		if a.launcher.findQuery != q {
+			return
+		}
+		if err != nil {
+			a.launcher.findLocal = nil
+			return
+		}
+		a.launcher.findLocal = r.Matches
+		if r.Root != "" {
+			a.launcher.findLocalRoot = r.Root
+		}
+	}, "fs.find", "machine", machine, "path", root, "query", q, "limit", 40)
 }
 
 func (a *app) launcherTopItems() []launcherItem {
@@ -83,12 +236,119 @@ func (a *app) launcherTopItems() []launcherItem {
 		}
 	}
 
+	// 0. Live path-prefix suggestions when typing a path (~/, /, ./, or dir/)
+	if q != "" && isPathQuery(q) && len(a.launcher.pathList.Entries) > 0 {
+		dirPrefix, base := splitPathQuery(q)
+		peer := a.launcher.pathPeer
+		for _, e := range a.launcher.pathList.Entries {
+			e := e
+			sc := 100
+			if base != "" {
+				var ok bool
+				sc, ok = fuzzyTextScore(e.Name, base)
+				if !ok {
+					continue
+				}
+			}
+			full := path.Join(a.launcher.pathList.Path, e.Name)
+			comp := e.Name
+			if dirPrefix != "" {
+				if dirPrefix == "/" {
+					comp = "/" + e.Name
+				} else {
+					comp = dirPrefix + "/" + e.Name
+				}
+			}
+			meta := a.machineLabel(peer)
+			if e.Dir {
+				meta += " · dir"
+			} else if e.Size > 0 {
+				meta += " · " + formatBytes(e.Size)
+			}
+			items = append(items, launcherItem{
+				section:      "Path",
+				title:        e.Name,
+				meta:         meta,
+				icon:         fileKindIcon(e.Name, e.Dir),
+				hue:          o.hue(peer),
+				isDir:        e.Dir,
+				completePath: comp,
+				score:        sc + 200,
+				open: func(split string) {
+					if e.Dir {
+						a.launcherBrowse(peer, full)
+						return
+					}
+					a.launcher.open = false
+					a.openFile(peer, full, split)
+				},
+			})
+		}
+	}
+
+	// 0b. Live fs.find matches from Mitosis shared pack & active machine
+	if q != "" {
+		for _, m := range a.launcher.findShared {
+			m := m
+			sc, ok := fuzzyTextScore(cmp.Or(m.Rel, m.Name), q)
+			if !ok {
+				sc = 10
+			}
+			items = append(items, launcherItem{
+				section:      "Shared files",
+				title:        m.Name,
+				meta:         "Mitosis · " + cmp.Or(m.Rel, m.Path),
+				icon:         icShared,
+				hue:          -1,
+				shared:       true,
+				isDir:        m.Dir,
+				completePath: cmp.Or(m.Rel, m.Path),
+				score:        sc + 50,
+				open: func(split string) {
+					if m.Dir {
+						a.launcherBrowse("mitosis", m.Path)
+						return
+					}
+					a.launcher.open = false
+					a.openFile("mitosis", m.Path, split)
+				},
+			})
+		}
+		peer := a.launcher.findLocalMachine
+		for _, m := range a.launcher.findLocal {
+			m := m
+			sc, ok := fuzzyTextScore(cmp.Or(m.Rel, m.Name), q)
+			if !ok {
+				sc = 10
+			}
+			items = append(items, launcherItem{
+				section:      "Files",
+				title:        m.Name,
+				meta:         a.machineLabel(peer) + " · " + tidy(cmp.Or(m.Rel, m.Path)),
+				icon:         fileKindIcon(m.Name, m.Dir),
+				hue:          o.hue(peer),
+				isDir:        m.Dir,
+				completePath: tidy(m.Path),
+				score:        sc + 40,
+				open: func(split string) {
+					if m.Dir {
+						a.launcherBrowse(peer, m.Path)
+						return
+					}
+					a.launcher.open = false
+					a.openFile(peer, m.Path, split)
+				},
+			})
+		}
+	}
+
 	// 1. New conversation (this computer + connected peers)
 	if len(o.home.Machines) == 0 {
 		add(launcherItem{
 			section: "New conversation",
 			title:   "New conversation on " + device,
 			meta:    "local",
+			icon:    icChat,
 			hue:     o.hue(o.state.Self),
 			open: func(split string) {
 				if split != "" {
@@ -103,14 +363,15 @@ func (a *app) launcherTopItems() []launcherItem {
 			if !m.Launch && !m.Self {
 				continue
 			}
-			label := m.Name
+			lbl := m.Name
 			if m.Self {
-				label = device
+				lbl = device
 			}
 			add(launcherItem{
 				section: "New conversation",
-				title:   "New conversation on " + label,
+				title:   "New conversation on " + lbl,
 				meta:    map[bool]string{true: "this computer", false: "peer"}[m.Self],
+				icon:    icChat,
 				hue:     o.hue(m.ID),
 				open: func(split string) {
 					if split != "" {
@@ -118,7 +379,7 @@ func (a *app) launcherTopItems() []launcherItem {
 					}
 					a.start(m.ID, "")
 				},
-			}, "new conversation session", label, m.Name)
+			}, "new conversation session", lbl, m.Name)
 		}
 	}
 
@@ -127,6 +388,7 @@ func (a *app) launcherTopItems() []launcherItem {
 		section: "Shared files (Mitosis)",
 		title:   "Browse shared files (Mitosis)",
 		meta:    "synced across peers",
+		icon:    icShared,
 		hue:     -1,
 		shared:  true,
 		open: func(string) {
@@ -140,6 +402,7 @@ func (a *app) launcherTopItems() []launcherItem {
 			section: "Open file…",
 			title:   "Open file on " + device,
 			meta:    "browse",
+			icon:    icFolder,
 			hue:     o.hue(o.state.Self),
 			open: func(string) {
 				a.launcherBrowse(o.state.Self, "")
@@ -151,19 +414,20 @@ func (a *app) launcherTopItems() []launcherItem {
 			if !m.Connected && !m.Self {
 				continue
 			}
-			label := m.Name
+			lbl := m.Name
 			if m.Self {
-				label = device
+				lbl = device
 			}
 			add(launcherItem{
 				section: "Open file…",
-				title:   "Open file on " + label,
+				title:   "Open file on " + lbl,
 				meta:    "browse",
+				icon:    icFolder,
 				hue:     o.hue(m.ID),
 				open: func(string) {
 					a.launcherBrowse(m.ID, "")
 				},
-			}, "open file browse", label, m.Name)
+			}, "open file browse", lbl, m.Name)
 		}
 	}
 
@@ -173,6 +437,7 @@ func (a *app) launcherTopItems() []launcherItem {
 			section: "New terminal",
 			title:   "New terminal on " + device,
 			meta:    "shell",
+			icon:    icTerminal,
 			hue:     o.hue(o.state.Self),
 			open: func(split string) {
 				a.openTerm(o.state.Self, "", split)
@@ -184,19 +449,20 @@ func (a *app) launcherTopItems() []launcherItem {
 			if !m.Connected && !m.Self {
 				continue
 			}
-			label := m.Name
+			lbl := m.Name
 			if m.Self {
-				label = device
+				lbl = device
 			}
 			add(launcherItem{
 				section: "New terminal",
-				title:   "New terminal on " + label,
+				title:   "New terminal on " + lbl,
 				meta:    "shell",
+				icon:    icTerminal,
 				hue:     o.hue(m.ID),
 				open: func(split string) {
 					a.openTerm(m.ID, "", split)
 				},
-			}, "new terminal shell", label, m.Name)
+			}, "new terminal shell", lbl, m.Name)
 		}
 	}
 
@@ -204,13 +470,16 @@ func (a *app) launcherTopItems() []launcherItem {
 	for _, rf := range a.recentFiles {
 		rf := rf
 		hue := o.hue(rf.Machine)
+		ic := fileKindIcon(rf.Path, false)
 		if rf.Machine == "mitosis" {
 			hue = -1
+			ic = icShared
 		}
 		add(launcherItem{
 			section: "Recent files",
 			title:   path.Base(rf.Path),
 			meta:    a.machineLabel(rf.Machine) + " · " + tidy(rf.Path),
+			icon:    ic,
 			hue:     hue,
 			shared:  rf.Machine == "mitosis",
 			open: func(split string) {
@@ -226,6 +495,7 @@ func (a *app) launcherTopItems() []launcherItem {
 			section: "Conversations",
 			title:   cmp.Or(t.Title, "new session"),
 			meta:    strings.Join(nonEmpty("open", map[bool]string{true: t.Where}[t.Remote]), " · "),
+			icon:    icChat,
 			hue:     o.hue(t.Peer),
 			open: func(split string) {
 				if split != "" {
@@ -252,6 +522,7 @@ func (a *app) launcherTopItems() []launcherItem {
 			section: "Conversations",
 			title:   e.Title,
 			meta:    meta,
+			icon:    icChat,
 			hue:     o.hue(e.Machine),
 			open: func(split string) {
 				if split != "" {
@@ -296,6 +567,7 @@ func (a *app) launcherBrowseItems() []launcherItem {
 			items = append(items, launcherItem{
 				title:  "Create shared file: " + tp,
 				meta:   "Mitosis shared",
+				icon:   icPlus,
 				hue:    -1,
 				shared: true,
 				open: func(split string) {
@@ -333,11 +605,13 @@ func (a *app) launcherBrowseItems() []launcherItem {
 			meta = formatBytes(e.Size)
 		}
 		items = append(items, launcherItem{
-			title:  e.Name,
-			meta:   meta,
-			hue:    hue,
-			shared: peer == "mitosis",
-			isDir:  e.Dir,
+			title:        e.Name,
+			meta:         meta,
+			icon:         fileKindIcon(e.Name, e.Dir),
+			hue:          hue,
+			shared:       peer == "mitosis",
+			isDir:        e.Dir,
+			completePath: e.Name,
 			open: func(split string) {
 				if e.Dir {
 					a.launcherBrowse(peer, full)
@@ -356,6 +630,8 @@ func (a *app) launcherSheet(c *ui.Context) {
 	open := true
 	browsing := a.launcher.browsePeer != ""
 
+	a.scheduleLauncherFind(c)
+
 	var items []launcherItem
 	if browsing {
 		items = a.launcherBrowseItems()
@@ -367,7 +643,7 @@ func (a *app) launcherSheet(c *ui.Context) {
 	choose := func(splitSide string) {
 		if a.launcher.pick < len(items) {
 			it := items[a.launcher.pick]
-			if !it.isDir && !(it.open == nil) && !browsing && it.section != "Shared files (Mitosis)" && it.section != "Open file…" {
+			if !it.isDir && it.open != nil && !browsing && it.section != "Shared files (Mitosis)" && it.section != "Open file…" {
 				a.launcher.open = false
 			}
 			it.open(splitSide)
@@ -384,9 +660,11 @@ func (a *app) launcherSheet(c *ui.Context) {
 					a.launcher.browsePeer = ""
 					a.launcher.query = ""
 					a.launcher.pick = 0
+					a.launcher.pointerLocked = true
 				}
 				if a.launcher.browsePeer == "mitosis" {
-					ui.Text(c, "◈ Mitosis shared").FontSize(12).FontWeight(strong).TextColor(pal.fg)
+					feather(c, icShared, 13, pal.fg)
+					ui.Text(c, "Mitosis shared").FontSize(12).FontWeight(strong).TextColor(pal.fg)
 				} else {
 					where(c, a.o.hue(a.launcher.browsePeer), a.launcher.loading, false, pal.fg)
 					ui.Text(c, a.machineLabel(a.launcher.browsePeer)).FontSize(12).FontWeight(strong).TextColor(pal.fg)
@@ -395,7 +673,7 @@ func (a *app) launcherSheet(c *ui.Context) {
 			})
 		}
 
-		placeholder := "New tab: conversation, shared file, open file, terminal…"
+		placeholder := "New tab: search files, conversations, ~/path, terminal…"
 		if browsing {
 			if a.launcher.browsePeer == "mitosis" {
 				placeholder = "Filter or type a new shared file path (e.g. notes/todo.md)…"
@@ -406,6 +684,7 @@ func (a *app) launcherSheet(c *ui.Context) {
 		in := field(c, &a.launcher.query, placeholder, false).Margin(10, 12, 6).AutoFocus()
 		if in.Changed() {
 			a.launcher.pick = 0
+			a.launcher.pointerLocked = true
 		}
 		if in.Submitted() {
 			choose("")
@@ -417,6 +696,15 @@ func (a *app) launcherSheet(c *ui.Context) {
 		c.OnShortcut(ui.Ctrl, ui.KeyP, func() { a.launcherMove(-1, len(items)) })
 		c.OnShortcut(ui.Alt, ui.KeyEnter, func() { choose("right") })
 		c.OnShortcut(ui.Alt|ui.Shift, ui.KeyEnter, func() { choose("bottom") })
+		c.OnShortcut(0, ui.KeyTab, func() {
+			if a.launcher.pick < len(items) {
+				if next, ok := launcherTabComplete(items[a.launcher.pick]); ok {
+					a.launcher.query = next
+					a.launcher.pick = 0
+					a.launcher.pointerLocked = true
+				}
+			}
+		})
 		if browsing && a.launcher.query == "" {
 			c.OnShortcut(0, ui.KeyBackspace, func() {
 				if a.launcher.browseList.Parent != "" && a.launcher.browseList.Parent != a.launcher.browsePath {
@@ -426,11 +714,17 @@ func (a *app) launcherSheet(c *ui.Context) {
 				} else {
 					a.launcher.browsePeer = ""
 					a.launcher.pick = 0
+					a.launcher.pointerLocked = true
 				}
 			})
 		}
 
-		ui.Scroll(c).FillWidth().MaxHeight(420).Shrink(1).Padding(0, 6, 8).Children(func() {
+		ui.Scroll(c).FillWidth().MaxHeight(420).Shrink(1).Padding(0, 6, 8).ObserveInput(func(ev ui.InputEvent) {
+			if ev.Kind == ui.InputPointerMove && (ev.X != a.launcher.lastPtrX || ev.Y != a.launcher.lastPtrY) {
+				a.launcher.lastPtrX, a.launcher.lastPtrY = ev.X, ev.Y
+				a.launcher.pointerLocked = false
+			}
+		}).Children(func() {
 			if browsing && a.launcher.browseErr != "" {
 				ui.Text(c, a.launcher.browseErr).Padding(12, 10).FontSize(12).TextColor(rupture)
 			}
@@ -444,13 +738,16 @@ func (a *app) launcherSheet(c *ui.Context) {
 					label(c, it.section).Padding(8, 10, 2)
 				}
 				row := ui.Row(c.Key(fmt.Sprint(i))).FillWidth().Padding(7, 10).Gap(10).Radius(8).AlignItems(ui.Center).Children(func() {
-					switch {
-					case it.shared:
-						ui.Text(c, "◈").FontSize(11).TextColor(pal.meta)
-					case it.hue >= 0:
+					if it.icon != nil {
+						ink := pal.mute
+						if i == a.launcher.pick {
+							ink = pal.fg
+						}
+						feather(c, it.icon, 14, ink)
+					} else if it.hue >= 0 {
 						where(c, it.hue, false, false, pal.mute)
-					default:
-						ui.Box(c).Size(6, 6)
+					} else {
+						ui.Box(c).Size(14, 14)
 					}
 					title := it.title
 					if it.isDir {
@@ -464,7 +761,7 @@ func (a *app) launcherSheet(c *ui.Context) {
 				if i == a.launcher.pick {
 					row.Background(pal.raised)
 				}
-				if row.Hovered() {
+				if !a.launcher.pointerLocked && row.Hovered() {
 					a.launcher.pick = i
 				}
 				if press(row) {
@@ -475,7 +772,7 @@ func (a *app) launcherSheet(c *ui.Context) {
 		})
 
 		ui.Row(c).FillWidth().Padding(6, 16, 10).AlignItems(ui.Center).Gap(8).Children(func() {
-			hint := "↩ open · ⌥↩ split right · ⌥⇧↩ split down · esc close"
+			hint := "↩ open · ⌥↩ split right · ⌥⇧↩ split down · ⇥ complete · esc close"
 			if browsing {
 				hint = "↩ open · ⌥↩ split right · ⌫ up · esc close"
 			}

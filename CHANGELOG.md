@@ -5,6 +5,12 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+- Fast fuzzy file search (`host.fs.find` / `fs.find`), `Tab` path completion, and file-first agent polish (`mitosis`, `mitosis/view`, `platforms/native/mitosis/daemon`, `platforms/worker/peer`, Desktop, Web, Android):
+  - Added bounded `host.fs.find` RPC and unified `fs.find` view intent across local peers, remote Mitosis peers, and the Mitosis Shared File Pack (`scope: "shared"`), powering live fuzzy file search in `⌘T`/`Alt+T` Launcher and `⌘K`/`Ctrl+P` Palette plus `Tab` path autocompletion (longest common prefix + exact match) across all accessible files.
+  - Auto-detected clickable file paths (with optional `:line` suffixes) inside agent prose and inline code spans to open files directly (with `⌥Click` / `⌥⇧Click` to split), and opened unknown/binary/raw files cleanly with metadata and external open/download actions.
+  - Added live Markdown styling in the main prompt input (`**bold**`, `*italic*`, `` `code` ``, `# headings`, `> quotes`, `/commands`, `@paths`), `⌘L` / `Ctrl+L` to quote selected message text into the prompt box, and clean backtick-free, trimmed copying for code blocks and inline code expressions.
+  - Standardized Feather vector SVG icons across Desktop, Web, and Android, enforced keyboard priority over stationary mouse hover in selectors (`⌘T` launcher, palette, picker, model selector), added a Ghostty-inspired filterable `?` / `⌘/` keyboard shortcuts sheet, and keyed Desktop's prompt container + conditional status/activity bars so live tool/loop updates never unfocus the prompt input.
+
 ## [0.31.0] - 2026-12-01
 
 Introduces Arc-style split-inside-a-tab workspaces across Desktop and Web, a decentralized Mitosis Shared File Pack (`~/.orb/agent/shared/`, including automatic discovery of shared skills under `shared/skills/`), live remote & shared file/media/terminal tabs, inline conversation message editing with branch rotation, a `⌘T`/`Alt+T` launcher, keyboard-first selectors, `⌥Click` split shortcuts, and Desktop manual/auto-update controls.

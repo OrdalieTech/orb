@@ -183,6 +183,21 @@
         }
         return;
       }
+      if (mod && (key === "l" || code === "KeyL")) {
+        const sel = window.getSelection?.()?.toString().trim() || "";
+        e.preventDefault();
+        if (sel) {
+          orb.quoteIntoPrompt(sel);
+        } else {
+          orb.bumpFocus();
+        }
+        return;
+      }
+      if (mod && (key === "/" || code === "Slash")) {
+        e.preventDefault();
+        orb.shortcutsOpen = !orb.shortcutsOpen;
+        return;
+      }
       if (mod && (key === "," || code === "Comma")) {
         e.preventDefault();
         closeTopOverlay();
@@ -362,8 +377,13 @@
         return;
       }
       if (altMatches(e, "l", "KeyL")) {
+        const sel = window.getSelection?.()?.toString().trim() || "";
         e.preventDefault();
-        orb.bumpFocus();
+        if (sel) {
+          orb.quoteIntoPrompt(sel);
+        } else {
+          orb.bumpFocus();
+        }
         return;
       }
       if (altMatches(e, "r", "KeyR") && active) {

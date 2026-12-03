@@ -2,6 +2,7 @@ import {
   HOME_COMMANDS,
   HUE_NAMES,
   createImageCache,
+  formatQuote,
   named,
   openGalleryState,
   quotePath,
@@ -226,6 +227,7 @@ function createOrbStore() {
   let promptHistory = [];
   let reopenStack = [];
   let focusTick = $state(0);
+  let pendingQuote = $state(null);
 
   // Worker peer handle & RPC correlation
   let tab = null;
@@ -1533,6 +1535,7 @@ function createOrbStore() {
     get hiddenPeers() { return hiddenPeers; },
     get aimVersion() { return aimVersion; },
     get focusTick() { return focusTick; },
+    get pendingQuote() { return pendingQuote; },
     get rawTab() { return tab; },
 
     init,
@@ -1605,6 +1608,23 @@ function createOrbStore() {
     forgetTab,
     takeOverTab,
     bumpFocus() { focusTick++; },
+    quoteIntoPrompt(text) {
+      const formatted = formatQuote(text);
+      if (!formatted) {
+        focusTick++;
+        return;
+      }
+      const targetTabId = activeTabId || "";
+      pendingQuote = { tabId: targetTabId, text: formatted, nonce: Date.now() + Math.random() };
+      focusTick++;
+    },
+    consumeQuote(tabId) {
+      if (!pendingQuote) return "";
+      if (pendingQuote.tabId && tabId && pendingQuote.tabId !== tabId) return "";
+      const txt = pendingQuote.text;
+      pendingQuote = null;
+      return txt;
+    },
     setProviders(peer, list) { providersByPeer = { ...providersByPeer, [peer]: list }; },
     setAccounts(peer, list) { accountsByPeer = { ...accountsByPeer, [peer]: list }; },
     clearAccounts(peer) {
@@ -1614,6 +1634,9 @@ function createOrbStore() {
     },
     fsList(machine, path = "") {
       return ask("fs.list", { machine, path });
+    },
+    fsFind(machine, root = "", query = "", limit = 40) {
+      return ask("fs.find", { machine, path: root, query, limit });
     },
     fsRead(machine, path) {
       return ask("fs.read", { machine, path });

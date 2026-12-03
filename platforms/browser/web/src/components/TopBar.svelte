@@ -1,7 +1,8 @@
 <script>
   import { orb } from "../lib/store.svelte.js";
   import { isFileTabId, parseFileTabId } from "../lib/tiles.js";
-  import { named, word } from "../lib/utils.js";
+  import { fileIconName, named, word } from "../lib/utils.js";
+  import Icon from "./Icon.svelte";
 
   let tabs = $derived(orb.state.tabs || []);
   let workspaces = $derived(orb.workspaces);
@@ -28,6 +29,7 @@
       const m = isShared ? null : orb.getMachine(parsed?.machine || "");
       return {
         kind: "file",
+        icon: isShared ? "shared" : fileIconName(parsed?.name || "", false),
         title: parsed?.name || "file",
         hue: isShared ? "var(--accent)" : `var(--hue${m?.hue || 0})`,
         tooltip: `${isShared ? "mitosis shared" : (m?.name || parsed?.machine || "")} · ${parsed?.path || ""}`,
@@ -106,7 +108,11 @@
           ondragover={e => e.preventDefault()}
           ondrop={e => onDropOnTab(e, leaf?.tab)}
         >
-          <i class="led" class:live={meta.busy} class:asks={meta.ask} style="--hue: {meta.hue}"></i>
+          {#if meta.kind === "file"}
+            <Icon name={meta.icon} size={12} class="tab-ico" />
+          {:else}
+            <i class="led" class:live={meta.busy} class:asks={meta.ask} style="--hue: {meta.hue}"></i>
+          {/if}
           <span class="tab-label">{meta.title}{meta.dirty ? " •" : ""}</span>
           {#if meta.ask}
             <small class="tab-asks">asks</small>
@@ -139,7 +145,11 @@
               oncontextmenu={e => { if (meta.tab) { e.preventDefault(); orb.openTabMenu(meta.tab); } }}
               ondragstart={e => onDragStart(e, leaf.tab)}
             >
-              <i class="led" class:live={meta.busy} class:asks={meta.ask} style="--hue: {meta.hue}"></i>
+              {#if meta.kind === "file"}
+                <Icon name={meta.icon} size={12} class="tab-ico" />
+              {:else}
+                <i class="led" class:live={meta.busy} class:asks={meta.ask} style="--hue: {meta.hue}"></i>
+              {/if}
               <span class="tab-label">{meta.title}{meta.dirty ? " •" : ""}</span>
               {#if meta.ask}
                 <small class="tab-asks">asks</small>

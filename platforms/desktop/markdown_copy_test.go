@@ -72,9 +72,27 @@ func TestCopyRecorderMultiBlockAndPartialTable(t *testing.T) {
 		t.Fatalf("partial code = %q, want %q", sub, "Println")
 	}
 
-	// Single cell selection copies just the cell text, not a 1x1 pipe table.
+	// Full selection of a single code block also copies clean trimmed code without fences.
+	rec.parts[9] = mdPart{kind: "code", lang: "go", text: "\n  fmt.Println(1)\n\n"}
+	fullCode := rec.format([]ui.SelectedText{{ID: 9, Text: "\n  fmt.Println(1)\n\n", Start: 0, End: 19}})
+	if fullCode != "fmt.Println(1)" {
+		t.Fatalf("full single code = %q, want %q", fullCode, "fmt.Println(1)")
+	}
+
+	// Selecting an entire inline code span inside a paragraph omits surrounding backticks.
+	rec.parts[10] = mdPart{kind: "p", spans: []Span{
+		{Text: "Edit "},
+		{Text: "internal/auth/middleware.go", Code: true},
+		{Text: " next."},
+	}}
+	inlineCode := rec.format([]ui.SelectedText{{ID: 10, Text: "Edit internal/auth/middleware.go next.", Start: 5, End: 32}})
+	if inlineCode != "internal/auth/middleware.go" {
+		t.Fatalf("single inline code = %q, want %q", inlineCode, "internal/auth/middleware.go")
+	}
+
+	// Single cell selection with inline code copies clean text without backticks or 1x1 pipe table.
 	cell := rec.format([]ui.SelectedText{{ID: 6, Text: "val1", Start: 0, End: 4}})
-	if cell != "`val1`" {
-		t.Fatalf("single cell = %q, want %q", cell, "`val1`")
+	if cell != "val1" {
+		t.Fatalf("single cell = %q, want %q", cell, "val1")
 	}
 }

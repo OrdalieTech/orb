@@ -19,6 +19,7 @@ import androidx.compose.ui.platform.*
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.*
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.*
@@ -28,10 +29,28 @@ import tech.ordalie.orb.core.*
 /** The box's buttons sit in its rounded corner, so they round fully, concentric with it. */
 private val Pill = RoundedCornerShape(50)
 
-/** Tokens stay plain text on the wire; the box only draws them as chips while you write. */
-private class Tokens(val fg: Color, val bg: Color, val meta: Color) : VisualTransformation {
+/** Tokens and live Markdown stay plain text on the wire; the box only styles them while you write. */
+internal class Tokens(val fg: Color, val bg: Color, val meta: Color, val recessed: Color = bg) : VisualTransformation {
     override fun filter(text: AnnotatedString) = TransformedText(buildAnnotatedString {
         append(text)
+        HEADING.findAll(text).forEach { m ->
+            addStyle(SpanStyle(fontWeight = Strong), m.range.first, m.range.last + 1)
+        }
+        QUOTE.findAll(text).forEach { m ->
+            addStyle(SpanStyle(color = meta, fontStyle = FontStyle.Italic), m.range.first, m.range.last + 1)
+        }
+        BOLD.findAll(text).forEach { m ->
+            addStyle(SpanStyle(fontWeight = Strong), m.range.first, m.range.last + 1)
+        }
+        ITALIC.findAll(text).forEach { m ->
+            addStyle(SpanStyle(fontStyle = FontStyle.Italic), m.range.first, m.range.last + 1)
+        }
+        STRIKE.findAll(text).forEach { m ->
+            addStyle(SpanStyle(color = meta, textDecoration = TextDecoration.LineThrough), m.range.first, m.range.last + 1)
+        }
+        CODE.findAll(text).forEach { m ->
+            addStyle(SpanStyle(background = recessed), m.range.first, m.range.last + 1)
+        }
         TOKEN.findAll(text).forEach { m ->
             val style = when (m.value[0]) {
                 '/' -> SpanStyle(color = bg, background = fg, fontWeight = Strong)
@@ -41,7 +60,15 @@ private class Tokens(val fg: Color, val bg: Color, val meta: Color) : VisualTran
             addStyle(style, m.range.first, m.range.last + 1)
         }
     }, OffsetMapping.Identity)
-    companion object { val TOKEN = Regex("""^/[\w:.-]+|(?<=^|\s)(/skill:[\w.-]+|@[^\s]+|#[\w-]+)""") }
+    companion object {
+        val TOKEN = Regex("""^/[\w:.-]+|(?<=^|\s)(/skill:[\w.-]+|@[^\s]+|#[\w-]+)""")
+        val HEADING = Regex("""(?m)^#{1,6}\s+.+$""")
+        val QUOTE = Regex("""(?m)^>\s+.+$""")
+        val BOLD = Regex("""\*\*[^*\n]+?\*\*""")
+        val ITALIC = Regex("""(?<!\*)\*(?!\*)[^*\n]+?(?<!\*)\*(?!\*)""")
+        val STRIKE = Regex("""~~[^~\n]+?~~""")
+        val CODE = Regex("""`[^`\n]+`""")
+    }
 }
 
 @Composable
@@ -80,7 +107,7 @@ fun PromptBox(
     val density = LocalDensity.current
     val busy = session?.busy == true
     val pal = p
-    val tokens = remember(pal) { Tokens(pal.fg, pal.bg, pal.meta) }
+    val tokens = remember(pal) { Tokens(pal.fg, pal.bg, pal.meta, pal.recessed) }
     fun take(): String? {
         val body = value.text.trim()
         if (body.isEmpty() && cites.isEmpty()) return null

@@ -4,6 +4,7 @@ import {
   spansToMarkdown,
   tableToMarkdown,
   blocksToMarkdown,
+  selectionToMarkdown,
 } from "../src/lib/markdownCopy.js";
 
 test("spansToMarkdown formats bold, italic, bold+italic, code, strike, links, and keeps whitespace outside delimiters", () => {
@@ -89,4 +90,79 @@ test("blocksToMarkdown renders headings, nested lists, blockquotes, fenced code 
       "---",
     ].join("\n")
   );
+});
+
+function fakeEl(tag, { attrs = {}, text = "", children = [], parent = null } = {}) {
+  const el = {
+    nodeType: 1,
+    tagName: tag.toUpperCase(),
+    childNodes: children,
+    parentElement: parent,
+    textContent: text || children.map(c => c.nodeValue || c.textContent || "").join(""),
+    hasAttribute: name => Object.prototype.hasOwnProperty.call(attrs, name),
+    getAttribute: name => (Object.prototype.hasOwnProperty.call(attrs, name) ? attrs[name] : null),
+    closest(selector) {
+      const tags = selector.split(",").map(s => s.trim().toUpperCase());
+      let cur = this;
+      while (cur) {
+        if (tags.includes(cur.tagName)) return cur;
+        cur = cur.parentElement;
+      }
+      return null;
+    },
+  };
+  for (const c of children) c.parentElement = el;
+  return el;
+}
+
+function fakeText(val, parent = null) {
+  return { nodeType: 3, nodeValue: val, parentElement: parent };
+}
+
+test("selectionToMarkdown copies single <pre> and single inline <code> trimmed without backticks, while multi-block keeps fences", () => {
+  // 1. Inside a single <pre>
+  const preEl = fakeEl("pre", { attrs: { "data-md-lang": "js" }, text: "  const x = 1;\n" });
+  const preText = fakeText("  const x = 1;\n", preEl);
+  const preSel = {
+    isCollapsed: false,
+    rangeCount: 1,
+    toString: () => "  const x = 1;\n",
+    getRangeAt: () => ({
+      commonAncestorContainer: preText,
+      toString: () => "  const x = 1;\n",
+      cloneContents: () => fakeEl("div", { children: [fakeText("  const x = 1;\n")] }),
+    }),
+  };
+  assert.equal(selectionToMarkdown(preSel), "const x = 1;");
+
+  // 2. Inside a single inline <code>
+  const codeEl = fakeEl("code", { text: " npm test " });
+  const codeText = fakeText(" npm test ", codeEl);
+  const codeSel = {
+    isCollapsed: false,
+    rangeCount: 1,
+    toString: () => " npm test ",
+    getRangeAt: () => ({
+      commonAncestorContainer: codeText,
+      toString: () => " npm test ",
+      cloneContents: () => fakeEl("div", { children: [fakeText(" npm test ")] }),
+    }),
+  };
+  assert.equal(selectionToMarkdown(codeSel), "npm test");
+
+  // 3. Multi-block mixed prose + <pre> keeps full Markdown fences
+  const rootDiv = fakeEl("div");
+  const pEl = fakeEl("p", { children: [fakeText("Run this:")] });
+  const preBlock = fakeEl("pre", { attrs: { "data-md-lang": "sh" }, text: "make web-test\n" });
+  const mixedSel = {
+    isCollapsed: false,
+    rangeCount: 1,
+    toString: () => "Run this:\nmake web-test\n",
+    getRangeAt: () => ({
+      commonAncestorContainer: rootDiv,
+      toString: () => "Run this:\nmake web-test\n",
+      cloneContents: () => fakeEl("div", { children: [pEl, preBlock] }),
+    }),
+  };
+  assert.equal(selectionToMarkdown(mixedSel), "Run this:\n\n```sh\nmake web-test\n```");
 });

@@ -123,7 +123,7 @@ func (a *app) liveActivityBar(c *ui.Context, t *Tab) {
 		chevron = "⌄"
 	}
 
-	reading(c).Padding(0, margin+6, 4).Unselectable().Children(func() {
+	reading(c.Key("activity:"+t.ID)).Padding(0, margin+6, 4).Unselectable().Children(func() {
 		hdr := ui.Row(c).FillWidth().Padding(4, 2).Radius(soft).Gap(8).AlignItems(ui.Center).Children(func() {
 			dot(c, ink, 5, true, s.Input != nil)
 			ui.Text(c, tabActivitySummary(s)).Grow(1).Basis(0).FontSize(small).TextColor(ink).SingleLine().Ellipsis("…")

@@ -5,7 +5,8 @@
 
   let query = $state("");
   let providerFilter = $state("");
-  let deckAt = $state(-1);
+  let deckAt = $state(0);
+  let pointerUnlocked = $state(false);
   let filterEl = $state(null);
 
   let activeTab = $derived(orb.modelDeckTab || orb.getTab(orb.activeTabId()));
@@ -117,7 +118,8 @@
     if (orb.modelDeckOpen) {
       query = "";
       providerFilter = "";
-      deckAt = -1;
+      deckAt = 0;
+      pointerUnlocked = false;
       const pid = peerId;
       if (pid) untrack(() => orb.refreshPeerMeta(pid));
       requestAnimationFrame(() => filterEl?.focus());
@@ -162,9 +164,11 @@
     if (!flatList.length) return;
     if (e.key === "ArrowDown" || (e.ctrlKey && e.key.toLowerCase() === "n")) {
       e.preventDefault();
+      pointerUnlocked = false;
       deckAt = deckAt < 0 ? 0 : (deckAt + 1) % flatList.length;
     } else if (e.key === "ArrowUp" || (e.ctrlKey && e.key.toLowerCase() === "p")) {
       e.preventDefault();
+      pointerUnlocked = false;
       deckAt = deckAt < 0 ? flatList.length - 1 : (deckAt - 1 + flatList.length) % flatList.length;
     } else if (e.key === "Enter" && flatList.length) {
       e.preventDefault();
@@ -222,7 +226,7 @@
         bind:this={filterEl}
         class="deck-filter"
         bind:value={query}
-        oninput={() => (deckAt = query.trim() ? 0 : -1)}
+        oninput={() => { deckAt = 0; pointerUnlocked = false; }}
         placeholder="Search…"
         autocomplete="off"
         spellcheck="false"
@@ -254,17 +258,20 @@
         </div>
       {/if}
 
-      <div class="deck-list scroll">
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div class="deck-list scroll" onpointermove={() => (pointerUnlocked = true)}>
         {#if isSearching}
           {#if filteredModels.length > 0}
             <p class="sec-lbl">matches · {filteredModels.length}</p>
             {#each filteredModels as id, idx (id)}
               {@const prov = id.split("/")[0]}
               {@const pLabel = providerInfo(prov)?.name || prov}
+              <!-- svelte-ignore a11y_no_static_element_interactions -->
               <div
                 class="mdl-row"
                 class:on={id === source.model}
                 class:hi={idx === deckAt}
+                onmouseenter={() => { if (pointerUnlocked) deckAt = idx; }}
               >
                 <button type="button" class="mdl-pick" onclick={() => chooseModel(id)}>
                   <span class="mdl-main">
@@ -288,10 +295,12 @@
             <p class="sec-lbl">{[g.info?.name || g.provider, g.info?.holds, `${g.models.length}`].filter(Boolean).join(" · ")}</p>
             {#each g.models as id (id)}
               {@const flatIdx = flatList.findIndex(f => f.id === id)}
+              <!-- svelte-ignore a11y_no_static_element_interactions -->
               <div
                 class="mdl-row"
                 class:on={id === source.model}
                 class:hi={flatIdx === deckAt}
+                onmouseenter={() => { if (pointerUnlocked) deckAt = flatIdx; }}
               >
                 <button type="button" class="mdl-pick" onclick={() => chooseModel(id)}>
                   <span>{id.split("/").slice(1).join("/")}</span>
