@@ -124,6 +124,19 @@ try {
           contextWindow: 200000,
           maxTokens: 64000,
         },
+        // pi 1.8.0's rpc-prompt-response-semantics builds its in-process runtime host on it.
+        "claude-sonnet-4-6": {
+          id: "claude-sonnet-4-6",
+          name: "Claude Sonnet 4.6",
+          api: "anthropic-messages",
+          provider: "anthropic",
+          baseUrl: "https://api.anthropic.com",
+          reasoning: true,
+          input: ["text", "image"],
+          cost: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
+          contextWindow: 1000000,
+          maxTokens: 128000,
+        },
       },
     );
     const rpcClientModule = await import(
