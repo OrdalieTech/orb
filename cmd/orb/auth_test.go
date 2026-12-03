@@ -32,6 +32,26 @@ func TestCredentialPrintAPIKeyWritesOnlyTheSecretToStdout(t *testing.T) {
 	}
 }
 
+// --model alone finds a key that is not in auth.json, here a models.json apiKey (pi 1.8 #12667).
+func TestCredentialPrintAPIKeyFindsConfiguredKeyWithoutProvider(t *testing.T) {
+	agentDir := t.TempDir()
+	t.Setenv(config.EnvAgentDir, agentDir)
+	if err := os.WriteFile(
+		filepath.Join(agentDir, "models.json"),
+		[]byte(`{"providers":{"local-test":{"baseUrl":"http://127.0.0.1:9","api":"openai-completions","apiKey":"models-json-key","models":[{"id":"local-only-model"}]}}}`),
+		0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	handled, code := handleCredentialPrintCommand(context.Background(), []string{
+		"auth", "print-api-key", "--model", "local-only-model",
+	}, cliStreams{Stdout: &stdout, Stderr: &stderr})
+	if !handled || code != 0 || stdout.String() != "models-json-key\n" || stderr.Len() != 0 {
+		t.Fatalf("credential print = handled %t, code %d, stdout %q, stderr %q", handled, code, stdout.String(), stderr.String())
+	}
+}
+
 func TestCredentialPrintRejectsOAuthAsAnAPIKey(t *testing.T) {
 	agentDir := t.TempDir()
 	t.Setenv(config.EnvAgentDir, agentDir)

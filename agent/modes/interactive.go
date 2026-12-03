@@ -2712,9 +2712,11 @@ func (mode *InteractiveMode) showTreeSelectorAt(initialSelectedID string) {
 				return
 			}
 			currentLeaf := mode.session.Manager().GetLeafID()
-			if currentLeaf != nil && selectedID == *currentLeaf {
-				mode.showStatusMessage("Already at this point")
-				return
+			if entry := mode.session.Manager().GetEntry(selectedID); entry != nil && currentLeaf != nil && selectedID == *currentLeaf {
+				if newLeaf, _ := agent.TreeNavigationTarget(*entry); newLeaf != nil && *newLeaf == selectedID {
+					mode.showStatusMessage("Already at this point")
+					return
+				}
 			}
 			go mode.navigateFromTree(selectedID)
 		},

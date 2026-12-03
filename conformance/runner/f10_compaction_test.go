@@ -320,7 +320,7 @@ func TestF10BranchSelectionMatchesUpstream(t *testing.T) {
 	for _, fixtureCase := range fixture.BranchCases {
 		fixtureCase := fixtureCase
 		t.Run(fixtureCase.Name, func(t *testing.T) {
-			collected, err := harness.CollectEntriesForBranchSummary(f10Entries(t, fixtureCase.Entries), fixtureCase.OldLeafID, fixtureCase.TargetID)
+			collected, err := harness.CollectEntriesForBranchSummary(f10Entries(t, fixtureCase.Entries), fixtureCase.OldLeafID, &fixtureCase.TargetID)
 			if err != nil {
 				t.Fatalf("collect entries: %v", err)
 			}

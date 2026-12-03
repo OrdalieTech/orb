@@ -453,6 +453,9 @@ func openAICodexBodySnapshot(body []byte) ([]byte, []json.RawMessage, error) {
 	}
 	delete(fields, "input")
 	delete(fields, "previous_response_id")
+	// max_output_tokens limits only the new response, and its clamp to the context window changes as the
+	// input grows; a changed limit must not end the continuation (pi 1.8 #12444).
+	delete(fields, "max_output_tokens")
 	other, err := ai.Marshal(fields)
 	return other, input, err
 }

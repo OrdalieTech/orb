@@ -132,53 +132,17 @@ func generateHTML(data sessionData, themeName string, selectedTheme *ThemeRef) (
 		return "", err
 	}
 	sessionBase64 := base64.StdEncoding.EncodeToString(encoded)
-	css := replaceOnce(templateCSS, "{{THEME_VARS}}", theme.variables)
-	css = replaceOnce(css, "{{BODY_BG}}", theme.pageBg)
-	css = replaceOnce(css, "{{CONTAINER_BG}}", theme.cardBg)
-	css = replaceOnce(css, "{{INFO_BG}}", theme.infoBg)
-	html := replaceOnce(templateHTML, "{{CSS}}", css)
-	html = replaceOnce(html, "{{JS}}", templateJS)
-	html = replaceOnce(html, "{{SESSION_DATA}}", sessionBase64)
-	html = replaceOnce(html, "{{MARKED_JS}}", markedJS)
-	html = replaceOnce(html, "{{MARKED_CJK_FRIENDLY_JS}}", markedCJKFriendlyJS)
-	html = replaceOnce(html, "{{HIGHLIGHT_JS}}", highlightJS)
+	css := strings.Replace(templateCSS, "{{THEME_VARS}}", theme.variables, 1)
+	css = strings.Replace(css, "{{BODY_BG}}", theme.pageBg, 1)
+	css = strings.Replace(css, "{{CONTAINER_BG}}", theme.cardBg, 1)
+	css = strings.Replace(css, "{{INFO_BG}}", theme.infoBg, 1)
+	html := strings.Replace(templateHTML, "{{CSS}}", css, 1)
+	html = strings.Replace(html, "{{JS}}", templateJS, 1)
+	html = strings.Replace(html, "{{SESSION_DATA}}", sessionBase64, 1)
+	html = strings.Replace(html, "{{MARKED_JS}}", markedJS, 1)
+	html = strings.Replace(html, "{{MARKED_CJK_FRIENDLY_JS}}", markedCJKFriendlyJS, 1)
+	html = strings.Replace(html, "{{HIGHLIGHT_JS}}", highlightJS, 1)
 	return html, nil
-}
-
-func replaceOnce(value, old, replacement string) string {
-	// Upstream passes asset text as String.replace's replacement string, so its
-	// dollar substitutions are observable in the self-contained renderer bytes.
-	index := strings.Index(value, old)
-	if index < 0 {
-		return value
-	}
-	prefix := value[:index]
-	suffix := value[index+len(old):]
-	var expanded strings.Builder
-	expanded.Grow(len(replacement))
-	for offset := 0; offset < len(replacement); offset++ {
-		if replacement[offset] != '$' || offset+1 >= len(replacement) {
-			expanded.WriteByte(replacement[offset])
-			continue
-		}
-		switch replacement[offset+1] {
-		case '$':
-			expanded.WriteByte('$')
-			offset++
-		case '&':
-			expanded.WriteString(old)
-			offset++
-		case '`':
-			expanded.WriteString(prefix)
-			offset++
-		case '\'':
-			expanded.WriteString(suffix)
-			offset++
-		default:
-			expanded.WriteByte('$')
-		}
-	}
-	return prefix + expanded.String() + suffix
 }
 
 func normalizePath(path string) (string, error) {

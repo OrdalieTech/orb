@@ -292,6 +292,9 @@ type ImagesProviderID string
 type ImagesStopReason string
 
 const (
+	// ImagesAPIOpenRouterChat generates images through OpenRouter's chat completions;
+	// ImagesAPIOpenRouter is its POST /images endpoint (pi 1.8 renamed the former).
+	ImagesAPIOpenRouterChat  ImagesAPI        = "openrouter-chat-images"
 	ImagesAPIOpenRouter      ImagesAPI        = "openrouter-images"
 	ImagesProviderOpenRouter ImagesProviderID = "openrouter"
 

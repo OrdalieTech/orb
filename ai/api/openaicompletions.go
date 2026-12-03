@@ -1958,6 +1958,11 @@ func parseOpenAIReasoningDetails(signature string) []json.RawMessage {
 	return details
 }
 
+func jsonNonEmptyString(raw json.RawMessage) bool {
+	value, ok := rawJSONString(raw)
+	return ok && value != ""
+}
+
 func validOpenAIReasoningDetail(raw json.RawMessage) bool {
 	var d map[string]json.RawMessage
 	if json.Unmarshal(raw, &d) != nil || d == nil {
@@ -1991,7 +1996,18 @@ func validOpenAIReasoningDetail(raw json.RawMessage) bool {
 
 func (state *completionsStreamState) consumeReasoningDetail(raw json.RawMessage, emit func(ai.AssistantMessageEvent) error) error {
 	if !validOpenAIReasoningDetail(raw) {
-		return nil
+		// Claude through OpenRouter or Bifrost streams a reasoning.text signature without its text.
+		object, ok := jsonwire.ParseRawObject(raw)
+		kind, _ := object.Get("type")
+		signature, _ := object.Get("signature")
+		text, hasText := object.Get("text")
+		if !ok || string(kind) != `"reasoning.text"` || !jsonNonEmptyString(signature) || (hasText && string(text) != "null") {
+			return nil
+		}
+		object.Set("text", json.RawMessage(`""`))
+		if raw, _ = object.MarshalJSON(); !validOpenAIReasoningDetail(raw) {
+			return nil
+		}
 	}
 	if state.thinking == nil {
 		signature := ""
@@ -2011,7 +2027,11 @@ func (state *completionsStreamState) consumeReasoningDetail(raw json.RawMessage,
 		// Existing JSON member order comes from the provider replay metadata.
 		previous, _ := jsonwire.ParseRawObject(state.reasoningDetails[index])
 		priorType, _ := previous.Get("type")
-		if priorKind, _ := rawJSONString(priorType); priorKind == kind {
+		priorIndex, hasPriorIndex := previous.Get("index")
+		nextIndex, hasNextIndex := current["index"]
+		// Entries with different indexes stay apart, so each keeps its own signature.
+		sameIndex := !hasPriorIndex || !hasNextIndex || bytes.Equal(priorIndex, nextIndex)
+		if priorKind, _ := rawJSONString(priorType); sameIndex && priorKind == kind {
 			field := "text"
 			if kind == "reasoning.summary" {
 				field = "summary"
@@ -2027,7 +2047,7 @@ func (state *completionsStreamState) consumeReasoningDetail(raw json.RawMessage,
 				}
 				prior, exists := previous.Get(key)
 				if !exists || string(prior) == "null" || ((key == "signature" || key == "format") && string(prior) == `""`) {
-					if next, ok := current[key]; ok {
+					if next, ok := current[key]; ok && (key != "signature" || jsonNonEmptyString(next)) {
 						previous.Set(key, next)
 					}
 				}

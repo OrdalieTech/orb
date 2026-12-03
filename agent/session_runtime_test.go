@@ -13,10 +13,12 @@ import (
 	"reflect"
 	goroutine "runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/OrdalieTech/orb/agent/config"
+	"github.com/OrdalieTech/orb/agent/extensions"
 	sessionstore "github.com/OrdalieTech/orb/agent/session"
 	"github.com/OrdalieTech/orb/agent/tools"
 	"github.com/OrdalieTech/orb/ai"
@@ -1745,3 +1747,48 @@ func runtimeError(provider *faux.Provider, text string) *ai.AssistantMessage {
 }
 
 func stringPointer(value string) *string { return &value }
+
+// Two prompts that reach an idle session together start one run; the second queues into it by its
+// streaming behavior instead of failing (pi 1.8 #12186).
+func TestSessionRuntimeSameTimePromptsShareOneRun(t *testing.T) {
+	provider := testFaux(1000)
+	provider.SetResponses([]faux.ResponseStep{runtimeAssistant(provider, "one", 10), runtimeAssistant(provider, "two", 10)})
+	runtime, manager := newTestRuntime(t, provider, map[string]any{"compaction": map[string]any{"enabled": false}})
+	arrived, release := make(chan struct{}, 2), make(chan struct{})
+	var held atomic.Int32
+	runtime.getAPIKey = func(context.Context, ai.ProviderID) (*string, error) {
+		if held.Add(1) <= 2 {
+			arrived <- struct{}{}
+			<-release
+		}
+		key := "key"
+		return &key, nil
+	}
+	followUp := &PromptOptions{StreamingBehavior: extensions.DeliverFollowUp}
+	done := make(chan error, 2)
+	for _, text := range []string{"first", "second"} {
+		go func() { done <- runtime.PromptWithOptions(context.Background(), text, followUp) }()
+	}
+	<-arrived
+	<-arrived
+	close(release)
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := runtime.WaitForIdle(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	users := 0
+	for _, entry := range manager.GetEntries() {
+		if message, err := entry.DecodedMessage(); err == nil {
+			if _, ok := message.(*ai.UserMessage); ok {
+				users++
+			}
+		}
+	}
+	if users != 2 || provider.State().CallCount != 2 {
+		t.Fatalf("user messages = %d, provider calls = %d; want both prompts answered", users, provider.State().CallCount)
+	}
+}

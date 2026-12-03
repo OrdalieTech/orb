@@ -374,7 +374,9 @@ func providers() []provider {
 			models: func(ctx *buildContext) []*model {
 				return ctx.modelsDevModels("groq", devOptions{api: ai.APIOpenAICompletions, baseURL: "https://api.groq.com/openai/v1"})
 			},
-			completionsCompat: static(compat("supportsStrictMode", true)),
+			// Groq validates tool arguments against the schema without constraining them, so strict
+			// tools turn an omitted optional argument into HTTP 400.
+			completionsCompat: static(compat("supportsStrictMode", false)),
 			finalize: func(m *model, _ *buildContext) {
 				if m.ID == "qwen/qwen3.6-27b" {
 					m.mergeThinking(levels("minimal", "", "low", "", "medium", "", "high", "default"))

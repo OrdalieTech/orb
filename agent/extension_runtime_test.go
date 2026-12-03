@@ -825,7 +825,8 @@ func TestExtensionTreeHooksCanProvideSummaryAndLabel(t *testing.T) {
 	if err := registry.Register("<inline:tree>", func(api extensions.API) error {
 		api.On(extensions.EventSessionBeforeTree, func(_ context.Context, raw extensions.Event, _ extensions.Context) (any, error) {
 			event := raw.(extensions.SessionBeforeTreeEvent)
-			if !event.Preparation.UserWantsSummary || len(event.Preparation.EntriesToSummarize) != 3 {
+			// The selected user message leaves the context too, so it is summarized (pi 1.8 #12576).
+			if !event.Preparation.UserWantsSummary || len(event.Preparation.EntriesToSummarize) != 4 || event.Preparation.CommonAncestorID != nil {
 				t.Fatalf("before tree event = %#v", event)
 			}
 			return extensions.SessionBeforeTreeResult{

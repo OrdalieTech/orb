@@ -28,6 +28,8 @@ func TestRetryAndOverflowClassification(t *testing.T) {
 		// A dropped stream after the reply began (upstream #11879), and Go's wording for one.
 		"Claude Code's stream from Anthropic was cut short after the reply had begun", "unexpected EOF",
 		"stream error: stream ID 3; CANCEL; received from peer", `http2: server sent GOAWAY and closed the connection; LastStreamID=1, ErrCode=NO_ERROR, debug=""`,
+		// pi 1.8.
+		"Throttling error: Too many tokens, please wait before trying again.", "upstream_error: upstream SSE stream failed", "Provider stopped with: MALFORMED_RESPONSE",
 	} {
 		if !IsRetryableAssistantError(failed(text)) {
 			t.Fatalf("not retryable: %q", text)
@@ -43,6 +45,9 @@ func TestRetryAndOverflowClassification(t *testing.T) {
 		if !IsContextOverflow(failed(text), 200000) {
 			t.Fatalf("z.ai overflow not detected: %s", text)
 		}
+	}
+	if !IsContextOverflow(failed(`400: {"message":"Upstream request failed: [invalid_request_error] decoded body exceeds 50331648 bytes"}`), 200000) {
+		t.Fatal("OpenCode Go byte-size overflow not detected")
 	}
 	if !IsContextOverflow(failed("Range of input length should be [1, 999999]"), 200000) {
 		t.Fatal("Qwen Token Plan overflow not detected")

@@ -423,7 +423,8 @@ func TestTreeSelectionChecksCurrentLeafAtCommitTime(t *testing.T) {
 		t.Fatal("tree modal did not open")
 	}
 
-	currentLeaf, err := manager.AppendMessage(json.RawMessage(`{"role":"user","content":"streamed later"}`))
+	// Not a user message: selecting that at the leaf moves to its parent (pi 1.8).
+	currentLeaf, err := manager.AppendCustomEntry("streamed-later")
 	if err != nil {
 		t.Fatal(err)
 	}

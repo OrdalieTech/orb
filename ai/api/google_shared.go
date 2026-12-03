@@ -15,8 +15,9 @@ import (
 )
 
 var (
-	googleMajorVersionPattern    = lazyregexp.New(`gemini(?:-live)?-(\d+)`)
-	googleBase64SignaturePattern = lazyregexp.New(`^[A-Za-z0-9+/]+={0,2}$`)
+	googleMajorVersionPattern = lazyregexp.New(`gemini(?:-live)?-(\d+)`)
+	// Standard or URL-safe base64: proto3 JSON accepts both, and some Gemini-compatible hosts send the latter.
+	googleBase64SignaturePattern = lazyregexp.New(`^[A-Za-z0-9+/_-]+={0,2}$`)
 )
 
 type GoogleContent struct {

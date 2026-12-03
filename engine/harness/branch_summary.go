@@ -44,7 +44,9 @@ Use this EXACT format:
 
 Keep each section concise. Preserve exact file paths, function names, and error messages.`
 
-func CollectEntriesForBranchSummary(entries []SessionEntry, oldLeafID *string, targetID string) (CollectEntriesResult, error) {
+// CollectEntriesForBranchSummary collects the entries from oldLeafID back to the common ancestor
+// with newLeafID, nil for the root.
+func CollectEntriesForBranchSummary(entries []SessionEntry, oldLeafID, newLeafID *string) (CollectEntriesResult, error) {
 	if oldLeafID == nil {
 		return CollectEntriesResult{}, nil
 	}
@@ -62,7 +64,7 @@ func CollectEntriesForBranchSummary(entries []SessionEntry, oldLeafID *string, t
 		current = entry.ParentID
 	}
 	targetPath := make([]SessionEntry, 0)
-	current := &targetID
+	current := newLeafID
 	for current != nil {
 		entry, ok := index[*current]
 		if !ok {

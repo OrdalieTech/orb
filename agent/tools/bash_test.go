@@ -334,7 +334,7 @@ func TestBashToolTruncatedAbortIncludesUsableFullOutputPath(t *testing.T) {
 }
 
 func TestLocalBashOperationsSupportsArgvAndStdinTransport(t *testing.T) {
-	for _, shell := range []proctree.Shell{{Path: "/bin/bash", Args: []string{"-c"}}, {Path: "/bin/bash", Args: []string{"-s"}, Stdin: true}} {
+	for _, shell := range []proctree.Shell{{Path: "/bin/bash", Args: []string{"-c"}}, {Path: "/bin/bash", Args: []string{"-s"}, Via: proctree.ViaStdin}} {
 		t.Run(shell.Args[0], func(t *testing.T) {
 			operations := &localBashOperations{shell: func() (proctree.Shell, error) { return shell, nil }}
 			var output strings.Builder

@@ -1850,25 +1850,34 @@ func (runtime *SessionRuntime) promptExtensionInput(
 	if commands {
 		text = runtime.slashResolver.Load().Expand(text)
 	}
-	if streamingBehavior != nil && runtime.queueWhileRunning(runtime.userMessage(text, images), &text, *streamingBehavior == extensions.DeliverFollowUp) {
+	if runtime.queuePrompt(text, images, streamingBehavior) {
 		if preflightResult != nil {
 			preflightResult(DispositionQueued)
 		}
 		return nil
 	}
 	if !runtime.runIdle() {
-		return errors.New("Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message.") //nolint:staticcheck // User-visible error matches upstream.
+		return errRunActive
 	}
 	if runPreflight {
 		if err := runtime.PromptPreflight(ctx); err != nil {
 			return err
+		}
+		if runtime.queuePrompt(text, images, streamingBehavior) {
+			if preflightResult != nil {
+				preflightResult(DispositionQueued)
+			}
+			return nil
 		}
 		if preflightResult != nil {
 			preflightResult(DispositionStarted)
 		}
 	}
 
-	return runtime.runOpening(ctx, state, text, images, nil)
+	if err := runtime.runOpening(ctx, state, text, images, nil); !errors.Is(err, errRunActive) || !runtime.queuePrompt(text, images, streamingBehavior) {
+		return err
+	}
+	return nil
 }
 
 // runOpening starts a run with the prompt, or with custom when an extension's message triggers it. The run
