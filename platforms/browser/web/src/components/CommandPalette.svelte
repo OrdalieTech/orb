@@ -206,9 +206,29 @@
   let pickBackdrop = $state(null);
   let shortcutsFilter = $state("");
   let shortcutsInput = $state(null);
+  let shortcutGroups = $derived.by(() => {
+    const actions = orb.state.actions;
+    if (!Array.isArray(actions) || actions.length === 0) return SHORTCUT_GROUPS;
+    const byGroup = new Map();
+    for (const a of actions) {
+      if (!a) continue;
+      const keys = Array.isArray(a.keys_web) && a.keys_web.length > 0
+        ? a.keys_web.join(" + ")
+        : Array.isArray(a.keys) && a.keys.length > 0
+          ? a.keys.join(" + ")
+          : "";
+      if (!keys) continue;
+      const title = a.group || "General";
+      if (!byGroup.has(title)) byGroup.set(title, []);
+      byGroup.get(title).push([keys, a.label || a.title || a.id || ""]);
+    }
+    if (byGroup.size === 0) return SHORTCUT_GROUPS;
+    return [...byGroup.entries()].map(([title, items]) => ({ title, items }));
+  });
+
   let filteredShortcutGroups = $derived.by(() => {
     const q = shortcutsFilter.trim().toLowerCase();
-    return SHORTCUT_GROUPS.map(g => ({
+    return shortcutGroups.map(g => ({
       ...g,
       items: q ? g.items.filter(([k, d]) => `${k} ${d} ${g.title}`.toLowerCase().includes(q)) : g.items,
     })).filter(g => g.items.length > 0);

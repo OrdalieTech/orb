@@ -190,12 +190,19 @@ func TestTopBarGroupedSubTabsAndCleanFilePane(t *testing.T) {
 	if !tt.HasText("Folio API") || !tt.HasText("todo.md") || !tt.HasText("Other") {
 		t.Fatalf("expected Top Bar grouped sub-tabs, got texts=%q", tt.Texts())
 	}
-	// Clean FilePane header: direct editor with tidy path only, NO Preview/Edit/Reload/MITOSIS clutter.
-	if !tt.HasText("notes/todo.md") {
-		t.Fatalf("expected tidy path, got texts=%q", tt.Texts())
+	// Full-bleed clean text file: omits redundant header bar (Top Bar tab chip already shows todo.md).
+	if tt.HasText("notes/todo.md") {
+		t.Fatalf("expected clean text file to omit redundant header bar, got texts=%q", tt.Texts())
 	}
 	if tt.HasText("Preview") || tt.HasText("Edit") || tt.HasText("Reload") || tt.HasText("MITOSIS") {
 		t.Fatalf("unexpected Preview/Edit/Reload/MITOSIS clutter in FilePane header: %q", tt.Texts())
+	}
+
+	// Dirty text file shows compact bar with Save button.
+	a.files[fID].content = "# Todo\n- ship it now\n"
+	tt.Frame()
+	if !tt.HasText("notes/todo.md") || !tt.HasText("Save "+keys("S")) {
+		t.Fatalf("expected dirty text file to show header bar with Save, got texts=%q", tt.Texts())
 	}
 }
 

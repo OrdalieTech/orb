@@ -1,7 +1,6 @@
 <script>
   import { orb } from "../lib/store.svelte.js";
-  import Icon from "./Icon.svelte";
-  import { ago, busyActivity, hasVisibleText, stripAnsi, tidy, tightestWindow, usageLabel, word } from "../lib/utils.js";
+  import { hasVisibleText, stripAnsi } from "../lib/utils.js";
   import VirtualTranscript from "./VirtualTranscript.svelte";
   import PromptBox from "./PromptBox.svelte";
   import LiveActivityBar from "./LiveActivityBar.svelte";
@@ -17,47 +16,8 @@
   });
 
   let rows = $derived(orb.rowsByTab[tab.id] || []);
-  let statusWord = $derived(tab.ask ? "asks" : tab.busy ? busyActivity(tab, rows) : word(tab));
-  let contextPct = $derived(tab.context > 0 ? Math.round(tab.context * 100) : 0);
-  let tightWin = $derived(tightestWindow(tab.usage));
   let visibleSlots = $derived((tab.slots || []).filter(s => hasVisibleText(s.lines)));
   let isFocusedPane = $derived(orb.isSplit && orb.activeTileId === tileId);
-  let isZoomed = $derived(orb.zoomedTileId === tileId);
-
-  async function openTileMenu(e) {
-    e.preventDefault();
-    const opts = [
-      { label: "split right", detail: "⌘/Alt+D" },
-      { label: "split down", detail: "⌘/Alt+Shift+D" },
-      ...(orb.isSplit
-        ? [
-            { label: isZoomed ? "unzoom tile" : "zoom tile", detail: "⌘⇧↩" },
-            { label: "even out tiles" },
-            { label: "close tile", detail: "Alt+Shift+W" },
-          ]
-        : []),
-    ];
-    const what = await orb.pick(tab.title || "tile", opts);
-    if (what === "split right") orb.splitActiveTile("right", "", tileId);
-    if (what === "split down") orb.splitActiveTile("bottom", "", tileId);
-    if (what === "zoom tile" || what === "unzoom tile") orb.toggleZoomTile(tileId);
-    if (what === "even out tiles") orb.equalizeTiles();
-    if (what === "close tile") orb.closeTile(tileId);
-  }
-
-  function showPlan() {
-    const u = tab.usage;
-    if (!u?.windows?.length) return;
-    orb.pick(
-      [tab.model?.split("/")[0], u.plan, `read ${ago(u.at)}`].filter(Boolean).join(" · "),
-      u.windows.map(w => ({
-        label: `${w.name} · ${Math.round(w.left)}% left`,
-        detail: w.resets
-          ? `resets ${new Date(w.resets).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })}`
-          : "",
-      })),
-    );
-  }
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -65,6 +25,23 @@
   class="chat-pane"
   class:split-focus={isFocusedPane}
 >
+  {#if tab.acting && !dismissedActing}
+    <div class="acting">
+      <b class="stretch">PATTERN BLUE</b>
+      <p>パターン青 · another Orb is driving this tab</p>
+      <div class="acting-actions">
+        <button type="button" class="btn" onclick={() => orb.send({ do: "abort", tab: tab.id })}>stop</button>
+        <button
+          type="button"
+          class="acting-dismiss"
+          onclick={() => (dismissedActing = true)}
+          title="Hide banner (peer keeps running)"
+          aria-label="Dismiss banner"
+        >×</button>
+      </div>
+    </div>
+  {/if}
+
   <VirtualTranscript
     bind:this={transcriptRef}
     tabId={tab.id}
@@ -77,65 +54,6 @@
     status={tab.status || ""}
     onEarlier={() => orb.send({ do: "earlier", tab: tab.id })}
   />
-
-  <div class="strip-dock">
-    <div class="strip" class:busy={tab.busy} oncontextmenu={openTileMenu}>
-      <span class="strip-where" title={tidy(tab.cwd || tab.where)}>
-        {#if tab.busy && !tab.ask}
-          <span class="sig-loader" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
-        {:else if tab.ask}
-          <i class="led asks" style="--hue: var(--hue{orb.getMachine(tab.peer)?.hue || 0})"></i>
-        {/if}
-        {#if statusWord}
-          <span class="strip-status" class:live={tab.busy} class:asks={!!tab.ask}>{statusWord}</span>
-        {/if}
-      </span>
-
-      {#if contextPct > 0}
-        <span class="strip-ctx" class:alarm={tab.context > 0.8} title="Context window used">{contextPct}%</span>
-      {/if}
-
-      {#if tightWin}
-        <button
-          type="button"
-          class="strip-pill"
-          class:alarm={tightWin.left < 15}
-          onclick={showPlan}
-          title="Activity limit · click for all windows"
-        >
-          <span>{usageLabel(tab.usage)}</span>
-        </button>
-      {/if}
-
-      {#if tab.remote}
-        <button
-          type="button"
-          class="strip-term"
-          class:on={orb.terminalTab === tab.id}
-          onclick={() => (orb.terminalTab = orb.terminalTab === tab.id ? "" : tab.id)}
-          title="Remote terminal (Ctrl/Alt+J)"
-          aria-label="Remote terminal"
-        ><Icon name="terminal" size={13} /></button>
-      {/if}
-    </div>
-
-    {#if tab.acting && !dismissedActing}
-      <div class="acting">
-        <b class="stretch">PATTERN BLUE</b>
-        <p>パターン青 · another Orb is driving this tab</p>
-        <div class="acting-actions">
-          <button type="button" class="btn" onclick={() => orb.send({ do: "abort", tab: tab.id })}>stop</button>
-          <button
-            type="button"
-            class="acting-dismiss"
-            onclick={() => (dismissedActing = true)}
-            title="Hide banner (peer keeps running)"
-            aria-label="Dismiss banner"
-          >×</button>
-        </div>
-      </div>
-    {/if}
-  </div>
 
   <div class="composer-dock">
     {#if visibleSlots.length > 0}
@@ -173,16 +91,6 @@
     position: relative;
     overflow: hidden;
   }
-  .strip-dock {
-    position: absolute;
-    top: 0;
-    left: 0;
-    right: 0;
-    z-index: 3;
-    pointer-events: none;
-    background: linear-gradient(to bottom, var(--bg) 68%, transparent);
-    padding-bottom: 10px;
-  }
   .composer-activity {
     width: 100%;
     max-width: calc(780px + 2 * var(--margin));
@@ -192,18 +100,6 @@
   }
   .composer-activity:empty {
     display: none;
-  }
-  .strip {
-    pointer-events: auto;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    width: 100%;
-    max-width: calc(780px + 2 * var(--margin));
-    margin: 0 auto;
-    padding: 7px var(--margin) 4px;
-    font-size: 11.5px;
-    color: var(--meta);
   }
   .composer-dock {
     position: absolute;
@@ -217,83 +113,6 @@
   }
   .composer-dock > :global(*) {
     pointer-events: auto;
-  }
-  .strip.busy .strip-where { color: var(--fg); }
-  .strip-where {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-  .strip-status {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    flex-shrink: 1;
-    color: var(--meta);
-  }
-  .strip-status.live {
-    color: var(--fg);
-    font-weight: 600;
-  }
-  .strip-status.asks {
-    color: var(--rupture);
-    font-weight: 700;
-  }
-  .strip-ctx {
-    font-size: 11px;
-    font-weight: 500;
-    color: var(--meta);
-    flex-shrink: 0;
-  }
-  .strip-ctx.alarm {
-    color: var(--rupture);
-    font-weight: 600;
-  }
-  .strip-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 2px 6px;
-    border: 0;
-    border-radius: var(--radius-sm);
-    background: transparent;
-    font-size: 11px;
-    font-weight: 500;
-    color: var(--meta);
-    cursor: pointer;
-    flex-shrink: 0;
-    transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
-  }
-  .strip-pill.alarm {
-    color: var(--rupture);
-  }
-  .strip-term {
-    padding: 2px 6px;
-    border: 0;
-    border-radius: var(--radius-sm);
-    background: transparent;
-    font-size: 11.5px;
-    font-weight: 600;
-    color: var(--meta);
-    cursor: pointer;
-    flex-shrink: 0;
-    transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
-  }
-  .strip-term.on {
-    color: var(--fg);
-    background: var(--recessed);
-  }
-  @media (hover: hover) {
-    .strip-pill:hover, .strip-term:hover:not(.on) {
-      background: var(--hover);
-      color: var(--fg);
-    }
   }
   .acting {
     pointer-events: auto;

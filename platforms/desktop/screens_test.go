@@ -737,3 +737,81 @@ func TestShortcutsSheetOpensAndFilters(t *testing.T) {
 		t.Fatalf("shortcuts filter failed: %q", tt.Texts())
 	}
 }
+
+func TestCollectTabActivityDecomposedProcesses(t *testing.T) {
+	tab := &Tab{
+		ID:   "t-proc",
+		Busy: true,
+		Processes: []Process{
+			{ID: "p1", Kind: "subagent", Verb: "scout", Target: "inspect Ghostty", Detail: "reading SurfaceView.swift", State: "running"},
+			{ID: "p2", Kind: "subagent", Verb: "scout", Target: "inspect Desktop", Detail: "reading chat.go", State: "running"},
+			{ID: "p3", Kind: "job", Verb: "bash", Target: "go test ./...", Detail: "running", State: "running"},
+		},
+	}
+	snap := collectTabActivity(tab, nil)
+	if len(snap.Processes) != 3 {
+		t.Fatalf("len(Processes) = %d, want 3", len(snap.Processes))
+	}
+	if snap.Processes[0].Target != "inspect Ghostty" || snap.Processes[1].Target != "inspect Desktop" || snap.Processes[2].Kind != "job" {
+		t.Fatalf("unexpected decomposed processes: %+v", snap.Processes)
+	}
+	summary := tabActivitySummary(snap)
+	if strings.Contains(summary, "scout, scout") {
+		t.Fatalf("summary collapsed parallel scouts: %q", summary)
+	}
+	if summary != "2 scouts · 1 job" {
+		t.Fatalf("tabActivitySummary() = %q, want %q", summary, "2 scouts · 1 job")
+	}
+}
+
+func TestConversationPromptFooterContextAndTerminal(t *testing.T) {
+	tab := Tab{
+		ID:            "t-ctx",
+		Title:         "Polish",
+		Peer:          self,
+		Where:         device,
+		Loaded:        true,
+		Context:       0.84,
+		Tokens:        168000,
+		ContextWindow: 200000,
+		Cost:          0.42,
+		Usage: &Usage{
+			Plan: "pro",
+			Windows: []Window{
+				{Name: "5h", Left: 25},
+				{Name: "7d", Left: 70},
+			},
+		},
+	}
+	a := testApp(t, testOrb(State{Self: self, Up: true, Tabs: []Tab{tab}}, Home{Machines: machines(0)}, nil))
+	a.show("t-ctx")
+	tt := ui.NewTester(a.view, 1080, 760)
+	tt.Frame()
+
+	if !tt.HasText("84%") {
+		t.Fatalf("expected context percentage in prompt footer, got texts=%q", tt.Texts())
+	}
+	if !tt.HasText("5h 25%") {
+		t.Fatalf("expected tightest plan quota in prompt footer, got texts=%q", tt.Texts())
+	}
+}
+
+func TestShortcutsSheetUsesStateActions(t *testing.T) {
+	actions := []ActionSpec{
+		{
+			ID:        "custom.ghostty",
+			Group:     "Ghostty Polish",
+			Title:     "Single-source-of-truth action",
+			KeysMac:   []string{"⌘", "G"},
+			KeysOther: []string{"Ctrl", "G"},
+		},
+	}
+	a := testApp(t, testOrb(State{Self: self, Up: true, Actions: actions}, Home{Machines: machines(0)}, nil))
+	tt := ui.NewTester(a.view, 1080, 760)
+	tt.Frame()
+	a.shortcutsOpen = true
+	tt.Frame()
+	if !tt.HasText("Ghostty Polish") || !tt.HasText("Single-source-of-truth action") {
+		t.Fatalf("shortcutsSheet did not render State.Actions: %q", tt.Texts())
+	}
+}

@@ -67,9 +67,11 @@
 
         {#each activity.processes as proc, idx (procId(proc, idx))}
           {@const id = procId(proc, idx)}
-          {@const canInspect = (proc.kind === "action" && !!proc.key) || (proc.kind === "subagent" && !!proc.detail)}
+          {@const canInspect = (proc.kind === "action" && !!proc.key) || !!proc.detail}
           {@const isOpen = !!expandedProc[id]}
           {@const det = procDetail[id]}
+          {@const isError = proc.state === "error" || proc.state === "input"}
+          {@const isLive = !isError && proc.state !== "done"}
           {#if canInspect}
             <button
               type="button"
@@ -77,9 +79,15 @@
               aria-expanded={isOpen}
               onclick={() => toggleProcess(proc, idx)}
             >
-              <span class="la-verb">{proc.verb}</span>
-              {#if proc.target}<span class="la-target">{proc.target}</span>{/if}
-              <span class="la-proc-chev" class:open={isOpen} aria-hidden="true">›</span>
+              <span class="la-proc-main">
+                <i class="led" class:live={isLive} class:asks={isError} aria-hidden="true"></i>
+                <span class="la-verb">{proc.verb}</span>
+                {#if proc.target}<span class="la-target">{proc.target}</span>{/if}
+                <span class="la-proc-chev" class:open={isOpen} aria-hidden="true">›</span>
+              </span>
+              {#if proc.detail && !isOpen}
+                <span class="la-proc-sub">{proc.detail}</span>
+              {/if}
             </button>
             {#if isOpen}
               <div class="la-detail">
@@ -96,8 +104,14 @@
             {/if}
           {:else}
             <div class="la-proc">
-              <span class="la-verb">{proc.verb}</span>
-              {#if proc.target}<span class="la-target">{proc.target}</span>{/if}
+              <span class="la-proc-main">
+                <i class="led" class:live={isLive} class:asks={isError} aria-hidden="true"></i>
+                <span class="la-verb">{proc.verb}</span>
+                {#if proc.target}<span class="la-target">{proc.target}</span>{/if}
+              </span>
+              {#if proc.detail}
+                <span class="la-proc-sub">{proc.detail}</span>
+              {/if}
             </div>
           {/if}
         {/each}
@@ -167,10 +181,10 @@
 
   .la-proc {
     display: flex;
-    align-items: baseline;
-    gap: 6px;
+    flex-direction: column;
+    gap: 1px;
     width: 100%;
-    padding: 2px 5px;
+    padding: 3px 5px;
     border: 0;
     border-radius: var(--radius-sm);
     background: none;
@@ -178,6 +192,21 @@
     font-size: 11.5px;
     line-height: 1.35;
     color: var(--meta);
+  }
+  .la-proc-main {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    min-width: 0;
+  }
+  .la-proc-sub {
+    padding-left: 13px;
+    font-size: 11px;
+    color: var(--meta);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .la-proc.clickable { cursor: pointer; transition: background-color var(--t-fast) var(--ease); }
   .la-verb { font-weight: 500; color: var(--fg); }

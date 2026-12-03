@@ -782,5 +782,6 @@ func (a *app) launcherSheet(c *ui.Context) {
 
 	if !open {
 		a.launcher.open = false
+		a.restorePromptFocus()
 	}
 }

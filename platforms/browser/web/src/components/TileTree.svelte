@@ -104,11 +104,13 @@
 {:else if node}
   {@const tab = node.tab ? orb.getTab(node.tab) : null}
   {@const isFocused = orb.isSplit && orb.activeTileId === node.id}
+  {@const unfocusedDim = orb.state.prefs?.unfocused_dim ?? 0.84}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     class="tile-leaf"
     class:split-leaf={orb.isSplit}
     class:focused={isFocused}
+    style="--unfocused-dim: {unfocusedDim}"
     onmousedown={() => { if (orb.activeTileId !== node.id) orb.focusTile(node.id); }}
     ondragover={onDragOver}
     ondragleave={onDragLeave}
@@ -192,6 +194,10 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
+    transition: opacity 120ms ease;
+  }
+  .tile-leaf.split-leaf:not(.focused) {
+    opacity: var(--unfocused-dim, 0.84);
   }
   .tile-leaf.split-leaf::before {
     content: "";

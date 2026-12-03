@@ -78,6 +78,46 @@ func desktopShortcuts() []shortcutGroup {
 	}
 }
 
+func (a *app) shortcutGroups() []shortcutGroup {
+	if a.o == nil || len(a.o.state.Actions) == 0 {
+		return desktopShortcuts()
+	}
+	var groups []shortcutGroup
+	byTitle := map[string]int{}
+	isMac := runtime.GOOS == "darwin"
+	for _, act := range a.o.state.Actions {
+		ks := act.KeysOther
+		if isMac {
+			ks = act.KeysMac
+		}
+		if len(ks) == 0 {
+			ks = act.KeysMac
+		}
+		idx, ok := byTitle[act.Group]
+		if !ok {
+			idx = len(groups)
+			byTitle[act.Group] = idx
+			groups = append(groups, shortcutGroup{title: act.Group})
+		}
+		groups[idx].items = append(groups[idx].items, shortcutEntry{
+			keys: ks,
+			desc: act.Title,
+		})
+	}
+	return groups
+}
+
+// restorePromptFocus snaps keyboard focus back to the active conversation prompt when an overlay
+// closes and no other overlay remains open.
+func (a *app) restorePromptFocus() {
+	if a.launcher.open || a.palette || a.shortcutsOpen || a.model != "" {
+		return
+	}
+	if !isClientTab(a.tab) {
+		a.focus++
+	}
+}
+
 // shortcutsSheet renders a calm, Ghostty-inspired filterable keyboard shortcuts reference.
 func (a *app) shortcutsSheet(c *ui.Context) {
 	pal := p(c)
@@ -89,7 +129,7 @@ func (a *app) shortcutsSheet(c *ui.Context) {
 
 		q := strings.ToLower(strings.TrimSpace(a.shortcutsQuery))
 		var groups []shortcutGroup
-		for _, g := range desktopShortcuts() {
+		for _, g := range a.shortcutGroups() {
 			var matched []shortcutEntry
 			for _, it := range g.items {
 				if q == "" || strings.Contains(strings.ToLower(it.desc+" "+strings.Join(it.keys, " ")+" "+g.title), q) {
@@ -155,5 +195,6 @@ func (a *app) shortcutsSheet(c *ui.Context) {
 		a.shortcutsOpen = false
 		a.shortcutsQuery = ""
 		a.shortcutsFocused = false
+		a.restorePromptFocus()
 	}
 }

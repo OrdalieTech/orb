@@ -1512,6 +1512,26 @@ function createOrbStore() {
     }
   }
 
+  function maybeRestoreFocus() {
+    if (
+      screen === "app" &&
+      !overview &&
+      !mitosisMap &&
+      !modelDeckOpen &&
+      !paletteOpen &&
+      !launcherOpen &&
+      !shortcutsOpen &&
+      !spreadModalOpen &&
+      !explorerPeer &&
+      !terminalTab &&
+      !viewerImage &&
+      !pickerState &&
+      !isFileTabId(activeTabId())
+    ) {
+      focusTick++;
+    }
+  }
+
   return {
     get screen() { return screen; },
     set screen(v) { screen = v; },
@@ -1577,23 +1597,42 @@ function createOrbStore() {
     },
     checkForUpdates,
     get modelDeckOpen() { return modelDeckOpen; },
-    set modelDeckOpen(v) { modelDeckOpen = v; },
+    set modelDeckOpen(v) {
+      const was = modelDeckOpen;
+      modelDeckOpen = v;
+      if (was && !v) maybeRestoreFocus();
+    },
     get modelDeckTab() { return modelDeckTab; },
     get paletteOpen() { return paletteOpen; },
-    set paletteOpen(v) { paletteOpen = v; },
+    set paletteOpen(v) {
+      const was = paletteOpen;
+      paletteOpen = v;
+      if (was && !v) maybeRestoreFocus();
+    },
     get launcherOpen() { return launcherOpen; },
-    set launcherOpen(v) { launcherOpen = v; },
+    set launcherOpen(v) {
+      const was = launcherOpen;
+      launcherOpen = v;
+      if (was && !v) maybeRestoreFocus();
+    },
     get editingEntry() { return editingEntry; },
     get openFiles() { return openFiles; },
     get recentFiles() { return recentFiles; },
     get shortcutsOpen() { return shortcutsOpen; },
-    set shortcutsOpen(v) { shortcutsOpen = v; },
+    set shortcutsOpen(v) {
+      const was = shortcutsOpen;
+      shortcutsOpen = v;
+      if (was && !v) maybeRestoreFocus();
+    },
     get spreadModalOpen() { return spreadModalOpen; },
     set spreadModalOpen(v) { spreadModalOpen = v; },
     get explorerPeer() { return explorerPeer; },
     set explorerPeer(v) { explorerPeer = v; },
     get terminalTab() { return terminalTab; },
     set terminalTab(v) { terminalTab = v; },
+    toggleTerminal(id) {
+      terminalTab = terminalTab === id ? "" : (id || "");
+    },
     get viewerImage() { return viewerImage; },
     set viewerImage(v) { viewerImage = v; },
     get pickerState() { return pickerState; },

@@ -5,18 +5,20 @@ package main
 // the whole runtime into a program that only draws.
 
 type State struct {
-	Self       string      `json:"self"`
-	Up         bool        `json:"up"`
-	Tabs       []Tab       `json:"tabs"`
-	Claim      *Claim      `json:"claim"`
-	Invitation *Invitation `json:"invitation"`
-	Joining    string      `json:"joining"`
-	Launching  string      `json:"launching"`
-	Login      *Login      `json:"login"`
-	Acting     bool        `json:"acting"`
-	Summary    string      `json:"summary"`
-	Latest     string      `json:"latest"`
-	Commands   []Command   `json:"commands"`
+	Self       string       `json:"self"`
+	Up         bool         `json:"up"`
+	Tabs       []Tab        `json:"tabs"`
+	Claim      *Claim       `json:"claim"`
+	Invitation *Invitation  `json:"invitation"`
+	Joining    string       `json:"joining"`
+	Launching  string       `json:"launching"`
+	Login      *Login       `json:"login"`
+	Acting     bool         `json:"acting"`
+	Summary    string       `json:"summary"`
+	Latest     string       `json:"latest"`
+	Commands   []Command    `json:"commands"`
+	Actions    []ActionSpec `json:"actions"`
+	Prefs      ClientPrefs  `json:"prefs"`
 }
 
 type Tab struct {
@@ -44,9 +46,38 @@ type Tab struct {
 	Usage         *Usage    `json:"usage"`
 	Ask           *Ask      `json:"ask"`
 	Slots         []Slot    `json:"slots"`
+	Processes     []Process `json:"processes"`
 	Unread        int       `json:"unread"`
 	Commands      []Command `json:"commands"`
 	Models        []string  `json:"models"`
+}
+
+type Process struct {
+	ID     string `json:"id"`
+	Kind   string `json:"kind"`
+	Verb   string `json:"verb"`
+	Target string `json:"target,omitempty"`
+	Detail string `json:"detail,omitempty"`
+	State  string `json:"state"`
+}
+
+type ActionSpec struct {
+	ID        string   `json:"id"`
+	Group     string   `json:"group"`
+	Title     string   `json:"title"`
+	KeysMac   []string `json:"keys_mac,omitempty"`
+	KeysOther []string `json:"keys_other,omitempty"`
+	KeysWeb   []string `json:"keys_web,omitempty"`
+}
+
+type ClientPrefs struct {
+	Theme          string   `json:"theme,omitempty"`
+	FontScale      float64  `json:"font_scale,omitempty"`
+	AutoUpdate     *bool    `json:"auto_update,omitempty"`
+	UnfocusedDim   *float64 `json:"unfocused_dim,omitempty"`
+	HiddenPeers    []string `json:"hidden_peers,omitempty"`
+	DismissedVer   string   `json:"dismissed_ver,omitempty"`
+	DismissedUntil int64    `json:"dismissed_until,omitempty"`
 }
 
 type Usage struct {

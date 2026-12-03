@@ -195,7 +195,7 @@ func TestCollectTabActivity(t *testing.T) {
 			t.Fatalf("unexpected subagent process: %+v", snap.Processes[1])
 		}
 
-		wantSummary := "bash: go test ./... · scout"
+		wantSummary := "bash · scout"
 		if got := tabActivitySummary(snap); got != wantSummary {
 			t.Fatalf("tabActivitySummary() = %q, want %q", got, wantSummary)
 		}

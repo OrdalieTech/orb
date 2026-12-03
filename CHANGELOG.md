@@ -5,6 +5,12 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+- Ghostty-inspired zero-waste chrome, plugin-driven decomposed background processes, and unified client actions/prefs (`plugins/activity`, `plugins/subagents`, `mitosis/view`, `cmd/orb`, `cmd/orb-worker`, Desktop, Web, Android):
+  - `plugins/activity` now publishes live structured snapshots (`orb-activity-v1:`) to headless/Mitosis UIs (while keeping its TUI widget untouched), and `plugins/subagents` emits each parallel child's live tool step on its own activity record.
+  - `mitosis/view` exposes decomposed `Tab.Processes` (individual parallel `scout`/`worker` agents, background `bash` jobs from `plugins/jobs`, active tools, and outgoing peer exchanges — with fallback decomposition for mixed-version peers so parallel subagents never collapse into `"scout, scout"`), canonical `State.Actions` (single source of truth for `?` shortcuts across clients), and flat portable `State.Prefs` (`app-prefs.json` + `prefs.set` intent for theme, font scale, auto-update, and unfocused split dim).
+  - Removed the redundant 26px conversation `strip` below the Top Bar on Desktop and Web (relocating context `%`, tight quota `%`, and the `>_` terminal toggle cleanly into each pane's PromptBox footer) and hid the redundant 32px file editor header on clean text/code/Markdown files (showing it only when dirty, conflicted, media, or raw).
+  - Added Ghostty-style subtle unfocused split dimming (`0.84` default opacity on inactive split panes), strict prompt focus restoration when overlays close, persistent font zoom on Desktop, and decomposed per-process `LiveActivityBar` rendering across Desktop, Web, and Android.
+
 - Recurring version checks & in-app update encouragement across all clients (`mitosis/view`, Desktop, Android, Web):
   - Tightened `mitosis/view` release polling from 6h to 30m (2m retry when offline) and added an on-demand `version.check` intent.
   - Desktop now includes a native macOS `Orb → Check for Updates…` menu bar item (updating its label/badge when a new version is out), polls on startup / 30m / window focus, shows a quiet Top Bar `Update X.Y.Z` pill with a 24h dismiss snooze, and supports in-app macOS `.app` bundle download + SHA-256 verification + atomic swap & relaunch when desktop assets are attached (with clean CLI/Mitosis update + one-click release link fallback).

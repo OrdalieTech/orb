@@ -59,6 +59,7 @@ type app struct {
 	instant      bool                           // a key acted: the frame shows what it did at once, nothing a key does animates
 	closed       []string                       // the threads of the tabs closed, newest last, which ⌘⇧T reopens
 	scale        float32                        // the window's zoom (⌘= ⌘- ⌘0), 0 for 1
+	scaleInited  bool                           // true once initial Prefs.FontScale was applied or user zoomed
 	entering     ui.ElementTransition           // how the tile being built shows what it switched to
 	drafts       map[string]string              // each conversation's draft, "" for Home's
 	attachments  map[string][]pendingAttachment // per-tab pending attachments, "" for Home
@@ -334,6 +335,13 @@ func (a *app) view(c *ui.Context) {
 	}
 	o, pal := a.o, p(c)
 	if o.state.Up {
+		if !a.scaleInited {
+			a.scaleInited = true
+			if a.scale == 0 && o.state.Prefs.FontScale > 0 {
+				a.scale = float32(min(max(o.state.Prefs.FontScale, 0.75), 1.6))
+				c.SetZoom(a.scale)
+			}
+		}
 		a.syncTabs()
 		a.syncUpdateMenuItem()
 		a.maybeAutoUpdate()
@@ -816,7 +824,7 @@ func (a *app) menu() *mygo.Menu {
 			mygo.Separator(),
 			{Label: "Zoom In", Accelerator: "Cmd+=", Click: do(func() { a.zoomBy(1) })},
 			{Label: "Zoom Out", Accelerator: "Cmd+-", Click: do(func() { a.zoomBy(-1) })},
-			{Label: "Actual Size", Accelerator: "Cmd+0", Click: do(func() { a.scale = 1 })},
+			{Label: "Actual Size", Accelerator: "Cmd+0", Click: do(func() { a.resetZoom() })},
 			mygo.Separator(),
 			{Label: "Models", Accelerator: "Ctrl+M", Click: do(func() { a.chooseModel(a.o.tab(a.tab), true) })},
 			{Label: "Go to…", Accelerator: "Cmd+K", Click: do(a.openPalette)},
@@ -896,7 +904,7 @@ func (a *app) shortcuts(c *ui.Context) {
 	on(cmd, ui.KeyEqual, func() { a.zoomBy(1) })
 	on(cmd|ui.Shift, ui.KeyEqual, func() { a.zoomBy(1) })
 	on(cmd, ui.KeyMinus, func() { a.zoomBy(-1) })
-	on(cmd, ui.Key0, func() { a.scale = 1 })
+	on(cmd, ui.Key0, func() { a.resetZoom() })
 	on(cmd|ui.Ctrl, ui.KeyF, func() { a.o.win.ToggleFullScreen() })
 	on(cmd, ui.KeyPeriod, func() {
 		if a.tab != "" {
@@ -1022,6 +1030,18 @@ func (a *app) zoomBy(step int) {
 		at = 5
 	}
 	a.scale = steps[min(max(at+step, 0), len(steps)-1)]
+	a.scaleInited = true
+	if a.o != nil {
+		a.o.send("prefs.set", "font_scale", float64(a.scale))
+	}
+}
+
+func (a *app) resetZoom() {
+	a.scale = 1
+	a.scaleInited = true
+	if a.o != nil {
+		a.o.send("prefs.set", "font_scale", 1.0)
+	}
 }
 
 // move switches to the next or previous top-level workspace tab (⇧⌘] ⇧⌘[ / Shift+Arrows).

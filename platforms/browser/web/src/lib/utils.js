@@ -214,6 +214,54 @@ function clipText(str, max = 48) {
   return s.slice(0, max - 1) + "…";
 }
 
+function pluralizeVerb(verb) {
+  if (!verb) return "tasks";
+  if (/(s|x|z|ch|sh)$/i.test(verb)) return `${verb}es`;
+  return `${verb}s`;
+}
+
+export function activitySummary(input, processes = []) {
+  const parts = [];
+  if (input) parts.push(`input · ${clipText(input.prompt, 48)}`);
+  if (processes.length === 0) return parts.join(" · ");
+
+  if (processes.length === 1) {
+    const p = processes[0];
+    if (!input) {
+      const target = clipText(p.target, 48);
+      parts.push(target ? `${p.verb} · ${target}` : p.verb);
+    } else {
+      parts.push(p.verb);
+    }
+    return parts.join(" · ");
+  }
+
+  // Group by verb to avoid "scout · scout" duplication when parallel processes run.
+  const counts = new Map();
+  for (const p of processes) {
+    const v = p.verb || p.kind || "task";
+    counts.set(v, (counts.get(v) || 0) + 1);
+  }
+  const hasGrouped = [...counts.values()].some(c => c > 1);
+  if (hasGrouped) {
+    for (const [verb, count] of counts) {
+      parts.push(count > 1 ? `${count} ${pluralizeVerb(verb)}` : `1 ${verb}`);
+    }
+    return parts.join(" · ");
+  }
+
+  for (let i = 0; i < processes.length; i++) {
+    const p = processes[i];
+    if (i === 0 && !input) {
+      const target = clipText(p.target, 48);
+      parts.push(target ? `${p.verb}: ${target}` : p.verb);
+    } else {
+      parts.push(p.verb);
+    }
+  }
+  return parts.join(" · ");
+}
+
 export function collectTabActivity(tab, rows = []) {
   if (!tab) return { input: null, processes: [], summary: "" };
 
@@ -222,7 +270,20 @@ export function collectTabActivity(tab, rows = []) {
     : null;
 
   const processes = [];
-  if (tab.busy || tab.streaming) {
+  if (Array.isArray(tab.processes) && tab.processes.length > 0) {
+    for (let i = 0; i < tab.processes.length; i++) {
+      const p = tab.processes[i];
+      if (!p) continue;
+      processes.push({
+        key: p.key || p.id || `proc-${i}`,
+        verb: p.verb || p.who || p.kind || "task",
+        target: p.target || p.title || p.text || "",
+        detail: p.detail || p.status || p.steps || "",
+        kind: p.kind || "task",
+        state: p.state || "running",
+      });
+    }
+  } else if (tab.busy || tab.streaming) {
     for (const r of rows || []) {
       if (!r) continue;
       if (r.kind === "run" && r.live) {
@@ -234,6 +295,7 @@ export function collectTabActivity(tab, rows = []) {
               target: a.target || "",
               detail: a.result || "",
               kind: "action",
+              state: "running",
             });
           }
         }
@@ -245,6 +307,7 @@ export function collectTabActivity(tab, rows = []) {
           target: a.target || "",
           detail: a.result || "",
           kind: "action",
+          state: "running",
         });
       } else if (r.kind === "peer" && r.exchange?.live) {
         const ex = r.exchange;
@@ -254,27 +317,16 @@ export function collectTabActivity(tab, rows = []) {
           target: ex.text || ex.status || "",
           detail: ex.steps || "",
           kind: ex.scope === "subagent" ? "subagent" : "peer",
+          state: "running",
         });
       }
-    }
-  }
-
-  const parts = [];
-  if (input) parts.push(`input · ${clipText(input.prompt, 48)}`);
-  for (let i = 0; i < processes.length; i++) {
-    const p = processes[i];
-    if (i === 0 && !input) {
-      const target = clipText(p.target, 48);
-      parts.push(target ? `${p.verb}: ${target}` : p.verb);
-    } else {
-      parts.push(p.verb);
     }
   }
 
   return {
     input,
     processes,
-    summary: parts.join(" · "),
+    summary: activitySummary(input, processes),
   };
 }
 

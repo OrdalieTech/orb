@@ -42,7 +42,21 @@ func collectTabActivity(tab *Tab, rows []Row) tabActivitySnapshot {
 		}
 	}
 
-	if tab.Busy || tab.Streaming {
+	if len(tab.Processes) > 0 {
+		for i, pr := range tab.Processes {
+			kind := strings.TrimSpace(pr.Kind)
+			if kind == "" {
+				kind = "action"
+			}
+			snap.Processes = append(snap.Processes, liveProcess{
+				Key:    cmp.Or(strings.TrimSpace(pr.ID), fmt.Sprintf("proc-%d", i)),
+				Verb:   cmp.Or(strings.TrimSpace(pr.Verb), kind),
+				Target: strings.TrimSpace(pr.Target),
+				Detail: strings.TrimSpace(pr.Detail),
+				Kind:   kind,
+			})
+		}
+	} else if tab.Busy || tab.Streaming {
 		for _, r := range rows {
 			switch {
 			case r.Kind == "run" && r.Live:
@@ -77,6 +91,13 @@ func collectTabActivity(tab *Tab, rows []Row) tabActivitySnapshot {
 	return snap
 }
 
+func pluralizeProcessLabel(s string) string {
+	if s == "" || strings.HasSuffix(s, "s") {
+		return s
+	}
+	return s + "s"
+}
+
 // tabActivitySummary formats a compact one-line summary for a single tab's live activity.
 func tabActivitySummary(s tabActivitySnapshot) string {
 	if s.empty() {
@@ -86,15 +107,36 @@ func tabActivitySummary(s tabActivitySnapshot) string {
 	if s.Input != nil {
 		parts = append(parts, "input · "+s.Input.Prompt)
 	}
-	for i, pr := range s.Processes {
-		if i == 0 && s.Input == nil {
-			if sub := cmp.Or(pr.Target, pr.Detail); sub != "" {
-				parts = append(parts, pr.Verb+": "+sub)
-			} else {
-				parts = append(parts, pr.Verb)
-			}
+	if len(s.Processes) == 1 && s.Input == nil {
+		pr := s.Processes[0]
+		if sub := cmp.Or(pr.Target, pr.Detail); sub != "" {
+			parts = append(parts, pr.Verb+" · "+sub)
 		} else {
 			parts = append(parts, pr.Verb)
+		}
+		return strings.Join(parts, " · ")
+	}
+	var order []string
+	counts := map[string]int{}
+	for _, pr := range s.Processes {
+		lbl := pr.Verb
+		if pr.Kind == "job" {
+			lbl = "job"
+		}
+		if _, ok := counts[lbl]; !ok {
+			order = append(order, lbl)
+		}
+		counts[lbl]++
+	}
+	for _, lbl := range order {
+		n := counts[lbl]
+		switch {
+		case n > 1:
+			parts = append(parts, fmt.Sprintf("%d %s", n, pluralizeProcessLabel(lbl)))
+		case len(s.Processes) > 1 && lbl == "job":
+			parts = append(parts, "1 job")
+		default:
+			parts = append(parts, lbl)
 		}
 	}
 	return strings.Join(parts, " · ")

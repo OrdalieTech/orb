@@ -151,6 +151,45 @@ test("collectTabActivity collects live tools, live subagents, and pending input 
   assert.equal(askRes.summary, "input · Approve migration lock check?");
 });
 
+test("collectTabActivity decomposes tab.processes directly without collapsing parallel scouts", () => {
+  const tab = {
+    id: "t-decomp",
+    title: "polish pass",
+    busy: true,
+    ask: null,
+    processes: [
+      { key: "p1", kind: "subagent", verb: "scout", target: "inspect Ghostty", detail: "reading tile CSS", state: "running" },
+      { key: "p2", kind: "subagent", verb: "scout", target: "audit shortcuts", detail: "checking actions", state: "running" },
+      { key: "p3", kind: "job", verb: "job", target: "npm run build", detail: "bundling web", state: "running" },
+    ],
+  };
+
+  const res = collectTabActivity(tab, []);
+  assert.equal(res.input, null);
+  assert.equal(res.processes.length, 3);
+  assert.deepEqual(
+    res.processes.map(p => [p.key, p.verb, p.target, p.detail, p.kind, p.state]),
+    [
+      ["p1", "scout", "inspect Ghostty", "reading tile CSS", "subagent", "running"],
+      ["p2", "scout", "audit shortcuts", "checking actions", "subagent", "running"],
+      ["p3", "job", "npm run build", "bundling web", "job", "running"],
+    ],
+  );
+  assert.equal(res.summary, "2 scouts · 1 job");
+  assert.ok(!res.summary.includes("scout, scout"));
+
+  const single = collectTabActivity(
+    {
+      id: "t-one",
+      busy: true,
+      processes: [{ key: "s1", kind: "subagent", verb: "scout", target: "inspect Ghostty", state: "running" }],
+    },
+    [],
+  );
+  assert.equal(single.processes.length, 1);
+  assert.equal(single.summary, "scout · inspect Ghostty");
+});
+
 test("isSafeHref allows http, https, and mailto and rejects unsafe schemes", () => {
   assert.equal(isSafeHref("https://example.com"), true);
   assert.equal(isSafeHref("http://localhost:8080/a"), true);
