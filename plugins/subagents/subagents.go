@@ -304,9 +304,13 @@ func Extension(injected engine.StreamFn, policy *permissions.Policy, settings *c
 					}
 					publishers[index] = activity.Publisher(func() extensions.EventBus { return bus }, extensionContext.SessionManager().GetSessionID(), source)
 				}
-				updateProgress := func(index int, state activity.State) {
+				updateProgress := func(index int, state activity.State, detail ...string) {
 					title, _, _ := strings.Cut(tasks[index].Task, "\n")
-					publishers[index](activity.Record{ID: "child", Kind: activity.Agent, Title: tasks[index].Agent + " · " + title, State: state})
+					var d string
+					if len(detail) > 0 {
+						d = detail[0]
+					}
+					publishers[index](activity.Record{ID: "child", Kind: activity.Agent, Title: tasks[index].Agent + " · " + title, Detail: d, State: state})
 				}
 				for index := range tasks {
 					updateProgress(index, activity.Queued)
@@ -318,6 +322,7 @@ func Extension(injected engine.StreamFn, policy *permissions.Policy, settings *c
 				var steps []string
 				stepOf := func(index int) func(string) {
 					return func(step string) {
+						updateProgress(index, activity.Running, step)
 						if mode == "parallel" {
 							step = fmt.Sprintf("[%d] %s", index+1, step)
 						}

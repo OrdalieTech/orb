@@ -39,6 +39,9 @@ type Options struct {
 	// Hues is what SaveHues last kept: explicit machine channel hues (1..8), by peer id.
 	Hues     []byte
 	SaveHues func([]byte)
+	// Prefs is what SavePrefs last kept: flat portable UI preferences (theme, font scale, auto-update, split dim).
+	Prefs     []byte
+	SavePrefs func([]byte)
 	// ReadFile reads a file of this device, one a message cites, to copy it to another machine.
 	ReadFile func(path string) ([]byte, error)
 	// WriteFile stores an inline-attached file on this host (for hosts without disk paths, like a browser tab)
@@ -58,18 +61,20 @@ type Options struct {
 
 // State is everything an app draws outside conversations.
 type State struct {
-	Self       string      `json:"self"`
-	Up         bool        `json:"up"`
-	Tabs       []Tab       `json:"tabs"`
-	Claim      *Claim      `json:"claim,omitempty"`
-	Invitation *Invitation `json:"invitation,omitempty"`
-	Joining    string      `json:"joining,omitempty"`   // claiming · waiting (for the inviter's yes) · paired
-	Launching  string      `json:"launching,omitempty"` // starting Orb on a machine, or why that failed
-	Login      *Login      `json:"login,omitempty"`
-	Acting     bool        `json:"acting,omitempty"` // a peer's prompt is running on this machine
-	Summary    string      `json:"summary"`          // one line for a status bar or notification
-	Latest     string      `json:"latest,omitempty"`
-	Commands   []Command   `json:"commands"` // the app's own slash commands, before each Orb's
+	Self       string       `json:"self"`
+	Up         bool         `json:"up"`
+	Tabs       []Tab        `json:"tabs"`
+	Claim      *Claim       `json:"claim,omitempty"`
+	Invitation *Invitation  `json:"invitation,omitempty"`
+	Joining    string       `json:"joining,omitempty"`   // claiming · waiting (for the inviter's yes) · paired
+	Launching  string       `json:"launching,omitempty"` // starting Orb on a machine, or why that failed
+	Login      *Login       `json:"login,omitempty"`
+	Acting     bool         `json:"acting,omitempty"` // a peer's prompt is running on this machine
+	Summary    string       `json:"summary"`          // one line for a status bar or notification
+	Latest     string       `json:"latest,omitempty"`
+	Commands   []Command    `json:"commands"` // the app's own slash commands, before each Orb's
+	Actions    []ActionSpec `json:"actions"`  // canonical client actions & shortcuts (single source of truth)
+	Prefs      ClientPrefs  `json:"prefs"`    // flat portable UI preferences
 }
 
 // builtins are the app's commands, named like the TUI's.
@@ -102,6 +107,7 @@ type App struct {
 	sent, home []byte            // the last state and home the app received
 	names      map[string]string // machines named here, by peer id
 	hues       map[string]int    // explicit machine channel hues (1..8), by peer id
+	prefs      ClientPrefs       // flat portable UI preferences
 	saved      []byte            // the tabs last kept
 	asked      map[*tab]bool     // whether each tab had a question pending at the last flush
 	threadsAt  time.Time         // when every machine's threads were read
@@ -115,6 +121,10 @@ func New(ctx context.Context, o Options) *App {
 	_ = json.Unmarshal(o.Tabs, &saved)
 	_ = json.Unmarshal(o.Names, &a.names)
 	_ = json.Unmarshal(o.Hues, &a.hues)
+	if len(o.Prefs) > 0 {
+		_ = json.Unmarshal(o.Prefs, &a.prefs)
+		a.prefs = a.prefs.Normalize()
+	}
 	a.mu.Lock()
 	for _, s := range saved {
 		t := a.newTab(s.Peer, s.Where, s.Session, false)
@@ -169,6 +179,7 @@ type intent struct {
 	Budget      int               `json:"budget"`
 	To          int               `json:"to"`
 	Hue         int               `json:"hue"`
+	Prefs       *ClientPrefsPatch `json:"prefs,omitempty"`
 	Provider    string            `json:"provider"`
 	Account     string            `json:"account"`
 	Auth        string            `json:"auth"`
@@ -255,6 +266,13 @@ func (a *App) now(in intent) (any, error) {
 	if in.Do == "hue" && in.Machine != "" {
 		a.hueMachine(in.Machine, in.Hue)
 		return nil, nil
+	}
+	if in.Do == "prefs.set" && in.Prefs != nil {
+		a.prefs = a.prefs.Merge(*in.Prefs)
+		if a.o.SavePrefs != nil {
+			a.o.SavePrefs(mitosis.JSON(a.prefs))
+		}
+		return a.prefs, nil
 	}
 	t := a.tab(in.Tab)
 	switch in.Do {
@@ -463,7 +481,7 @@ func (a *App) flush() {
 }
 
 func (a *App) state() State {
-	s := State{Self: a.self, Up: a.up, Claim: a.claim, Invitation: a.invitation, Joining: a.joining, Launching: a.launching, Latest: a.latest, Commands: builtins}
+	s := State{Self: a.self, Up: a.up, Claim: a.claim, Invitation: a.invitation, Joining: a.joining, Launching: a.launching, Latest: a.latest, Commands: builtins, Actions: DefaultActions(), Prefs: a.prefs}
 	if a.login != nil {
 		l := a.login.state
 		s.Login = &l
@@ -480,6 +498,7 @@ func (a *App) state() State {
 		t.Asleep = t.gone || !t.running
 		you := lastYou(&t.tr)
 		t.Acting = !t.Remote && t.Busy && you != nil && you.via != ""
+		t.Processes = buildTabProcesses(t.activityProcs, &t.tr)
 		s.Acting = s.Acting || t.Acting
 		s.Tabs = append(s.Tabs, t.Tab)
 		if t.Ask != nil && asking == nil {
