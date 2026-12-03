@@ -124,7 +124,12 @@ func run(ctx context.Context, name string, args ...string) error {
 	return nil
 }
 
+// systemctl reaches the user manager through XDG_RUNTIME_DIR, which a non-login shell (sudo -u,
+// some SSH setups) leaves unset; the manager's directory is fixed per user.
 func systemctl(ctx context.Context, args ...string) error {
+	if os.Getenv("XDG_RUNTIME_DIR") == "" {
+		_ = os.Setenv("XDG_RUNTIME_DIR", "/run/user/"+strconv.Itoa(os.Getuid()))
+	}
 	return run(ctx, "systemctl", append([]string{"--user"}, args...)...)
 }
 

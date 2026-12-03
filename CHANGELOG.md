@@ -5,7 +5,7 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
-- `orb mitosis service install` now supervises Mitosis on macOS too (a launchd agent that restarts it after a crash and starts it at login), the systemd unit restarts it however often it fails instead of giving up after five quick failures, installing without a reachable service manager leaves a running Mitosis alone, and `orb mitosis start` says when nothing will restart the Mitosis it started.
+- `orb mitosis service install` now supervises Mitosis on macOS too (a launchd agent that restarts it after a crash and starts it at login), the systemd unit restarts it however often it fails instead of giving up after five quick failures, installing without a reachable service manager leaves a running Mitosis alone, installing from a shell without `XDG_RUNTIME_DIR` reaches the user's systemd anyway, and `orb mitosis start` says when nothing will restart the Mitosis it started.
 
 ## [0.31.0] - 2026-12-01
 
