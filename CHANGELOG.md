@@ -5,6 +5,8 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+- `orb mitosis service install` now supervises Mitosis on macOS too (a launchd agent that restarts it after a crash and starts it at login), the systemd unit restarts it however often it fails instead of giving up after five quick failures, installing without a reachable service manager leaves a running Mitosis alone, and `orb mitosis start` says when nothing will restart the Mitosis it started.
+
 ## [0.31.0] - 2026-12-01
 
 Introduces Arc-style split-inside-a-tab workspaces across Desktop and Web, a decentralized Mitosis Shared File Pack (`~/.orb/agent/shared/`, including automatic discovery of shared skills under `shared/skills/`), live remote & shared file/media/terminal tabs, inline conversation message editing with branch rotation, a `⌘T`/`Alt+T` launcher, keyboard-first selectors, `⌥Click` split shortcuts, and Desktop manual/auto-update controls.
