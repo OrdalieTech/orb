@@ -21,6 +21,10 @@ func (markdown *Markdown) renderList(list *ast.List, source []byte, depth, width
 		marker := markdown.listMarker(list, item, source, index)
 		indent := strings.Repeat("    ", depth)
 		firstPrefix := indent + markdown.theme.ListBullet(marker)
+		if style != nil {
+			// The bullet's color ends at the marker; a quoted item's text keeps the quote's.
+			firstPrefix += style.prefix
+		}
 		continuation := indent + strings.Repeat(" ", VisibleWidth(marker))
 		itemWidth := max(1, width-VisibleWidth(firstPrefix))
 		rendered := false

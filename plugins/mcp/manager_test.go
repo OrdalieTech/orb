@@ -1099,6 +1099,55 @@ func TestMCPStdioHelper(t *testing.T) {
 	os.Exit(0)
 }
 
+// A stdio server on MCP 2026-07-28 alone rejects initialize and exits; it is started once more and
+// spoken to with that revision (pi 1.8).
+func TestManagerRestartsAStdioServerThatRejectsInitialize(t *testing.T) {
+	if os.Getenv("ORB_MCP_STATELESS_HELPER") == "1" {
+		return
+	}
+	manager := NewManager(t.TempDir(), []testServer{{
+		Name: "stateless", Command: os.Args[0], Args: []string{"-test.run=^TestMCPStatelessStdioHelper$"}, Env: map[string]string{"ORB_MCP_STATELESS_HELPER": "1"},
+	}})
+	runner, active := registerManager(t, manager)
+	defer closeManager(t, manager)
+	tools := runner.AllRegisteredTools()
+	if len(tools) != 1 {
+		t.Fatalf("tools = %d, status = %#v", len(tools), manager.Status())
+	}
+	active.set([]string{tools[0].Definition.Name})
+	result, err := extensions.WrapRegisteredTool(tools[0], runner).Execute(context.Background(), "stateless-call", map[string]any{}, nil)
+	if err != nil || contentText(result.Content) != "stateless" {
+		t.Fatalf("result = %#v, error = %v", result, err)
+	}
+}
+
+func TestMCPStatelessStdioHelper(t *testing.T) {
+	if os.Getenv("ORB_MCP_STATELESS_HELPER") != "1" {
+		return
+	}
+	stdin := bufio.NewReader(os.Stdin)
+	first, _ := stdin.ReadBytes('\n')
+	var opening struct {
+		ID     json.RawMessage
+		Method string
+	}
+	if json.Unmarshal(first, &opening) != nil {
+		os.Exit(1)
+	}
+	if opening.Method == "initialize" {
+		fmt.Printf(`{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"initialize is not supported"}}`+"\n", opening.ID)
+		os.Exit(0)
+	}
+	server := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "stateless-helper", Version: "1"}, nil)
+	addTextTool(server, "stateless")
+	transport := &mcpsdk.IOTransport{Reader: io.NopCloser(io.MultiReader(bytes.NewReader(first), stdin)), Writer: os.Stdout}
+	if err := server.Run(context.Background(), transport); err != nil && !errors.Is(err, context.Canceled) {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	os.Exit(0)
+}
+
 func TestEmptyManagerRegistersOnlyItsCommandAndConnectsZeroTimes(t *testing.T) {
 	manager := NewManager(t.TempDir(), nil)
 	var calls atomic.Int64

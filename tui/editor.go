@@ -1148,9 +1148,9 @@ func (editor *Editor) handleData(data string) {
 		editor.deleteWordBackwards()
 	case kb.Matches(data, "tui.editor.deleteWordForward"):
 		editor.deleteWordForward()
-	case kb.Matches(data, "tui.editor.deleteCharBackward") || MatchesKey(data, "shift+backspace"):
+	case kb.Matches(data, "tui.editor.deleteCharBackward"):
 		editor.handleBackspace()
-	case kb.Matches(data, "tui.editor.deleteCharForward") || MatchesKey(data, "shift+delete"):
+	case kb.Matches(data, "tui.editor.deleteCharForward"):
 		editor.handleForwardDelete()
 	case kb.Matches(data, "tui.editor.yank"):
 		editor.yank()

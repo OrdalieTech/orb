@@ -227,7 +227,8 @@ func walkDirectoryWithFd(ctx context.Context, baseDir, fdPath, query string, max
 		args = append(args, "--full-path")
 	}
 	if query != "" {
-		args = append(args, buildFdPathQuery(query))
+		// After --, a query starting with "-" is not read as an option.
+		args = append(args, "--", buildFdPathQuery(query))
 	}
 	if ctx.Err() != nil {
 		return nil
@@ -241,7 +242,8 @@ func walkDirectoryWithFd(ctx context.Context, baseDir, fdPath, query string, max
 		if line == "" {
 			continue
 		}
-		displayLine := toDisplayPath(line)
+		// fd prefixes paths starting with "-" with "./" so they are not read as options.
+		displayLine := strings.TrimPrefix(toDisplayPath(line), "./")
 		hasTrailingSeparator := strings.HasSuffix(displayLine, "/")
 		normalizedPath := strings.TrimSuffix(displayLine, "/")
 		if normalizedPath == ".git" || strings.HasPrefix(normalizedPath, ".git/") || strings.Contains(normalizedPath, "/.git/") {

@@ -193,7 +193,7 @@ func readImageViaMacOS(deps imageDependencies) *Image {
 }
 
 func isWSL(deps imageDependencies) bool {
-	if deps.getenv("WSL_DISTRO_NAME") != "" || deps.getenv("WSLENV") != "" {
+	if deps.getenv("WSL_DISTRO_NAME") != "" || deps.getenv("WSL_INTEROP") != "" || deps.getenv("WSLENV") != "" {
 		return true
 	}
 	release, err := deps.readFile("/proc/version")

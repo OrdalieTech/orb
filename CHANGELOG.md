@@ -17,6 +17,13 @@ shown by `/changelog`.
 - `/tree` branch summaries include the selected user or custom message, and selecting that message at the current leaf moves to its parent and puts its text in the editor.
 - HTML export uses pi 1.8's templates: the session cost keeps its `$`, highlight.js is embedded unchanged, deep sessions and system messages render, and OSC 8 links in tool output become links.
 - `orb auth print-api-key --model` without `--provider` finds keys from the environment or `models.json`.
+- MCP: a process server that rejects `initialize`, or exits on it, is started once more and spoken to with the stateless revision 2026-07-28; `"protocol": "2026-07-28"` in `mcp.json` uses that revision with servers that speak both. Servers asking for roots get the session's directory.
+- Shifted characters type in dialogs, search boxes and `/tree` search under xterm `modifyOtherKeys` and the Kitty keyboard protocol, and Shift+Backspace and Shift+Delete delete there as in the editor (now `tui.editor.deleteCharBackward` and `tui.editor.deleteCharForward` defaults). Prefilled fields open with the cursor after their text, and undo in dialogs that clear or prefill their input restores what was there.
+- Quoted lists keep the quote color after the bullet, and HTML inside quotes takes the quote color.
+- `@` file completion passes queries starting with `-` to `fd` as queries, not options.
+- WSL is recognized from `WSL_INTEROP` too.
+- Under GNU screen the TUI uses 256 colors even when an inherited `COLORTERM` advertises truecolor; `ORB_TRUE_COLOR=1` (or `0`) overrides the detection.
+- When its terminal goes away (SIGHUP, or its input failing without one), interactive Orb aborts the turn, settles the session for extensions, and exits with 129 within five seconds instead of being killed or staying headless.
 - Recurring version checks & in-app update encouragement across all clients (`mitosis/view`, Desktop, Android, Web):
   - Tightened `mitosis/view` release polling from 6h to 30m (2m retry when offline) and added an on-demand `version.check` intent.
   - Desktop now includes a native macOS `Orb → Check for Updates…` menu bar item (updating its label/badge when a new version is out), polls on startup / 30m / window focus, shows a quiet Top Bar `Update X.Y.Z` pill with a 24h dismiss snooze, and supports in-app macOS `.app` bundle download + SHA-256 verification + atomic swap & relaunch when desktop assets are attached (with clean CLI/Mitosis update + one-click release link fallback).

@@ -355,7 +355,8 @@ func (markdown *Markdown) renderBlock(node ast.Node, source []byte, width int, n
 	case *ast.ThematicBreak:
 		return spacing([]string{markdown.theme.HorizontalRule(strings.Repeat("─", min(width, 80)))}, false)
 	case *ast.HTMLBlock:
-		return []string{markdown.applyDefaultStyle(strings.TrimSpace(htmlComment.ReplaceAllString(htmlBlockText(typed, source), "")))}
+		// Inside a quote it takes the quote's style.
+		return []string{markdown.resolveInlineContext(style).apply(strings.TrimSpace(htmlComment.ReplaceAllString(htmlBlockText(typed, source), "")))}
 	default:
 		if node.Type() == ast.TypeInline {
 			return []string{markdown.renderInline(node, source, markdown.resolveInlineContext(style))}

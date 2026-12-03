@@ -595,10 +595,15 @@ func DecodeKittyPrintable(data string) string {
 		codepoint = parsed.shifted
 	}
 	codepoint = normalizeFunctional(codepoint)
-	if codepoint < 32 || !utf8.ValidRune(rune(codepoint)) {
+	if controlCodepoint(codepoint) || !utf8.ValidRune(rune(codepoint)) {
 		return ""
 	}
 	return string(rune(codepoint))
+}
+
+// controlCodepoint is C0, DEL or C1.
+func controlCodepoint(codepoint int) bool {
+	return codepoint < 32 || codepoint == 0x7f || (codepoint >= 0x80 && codepoint <= 0x9f)
 }
 
 func DecodePrintableKey(data string) string {
@@ -610,7 +615,7 @@ func DecodePrintableKey(data string) string {
 		return ""
 	}
 	modifier &= ^lockMask
-	if modifier&^modifierShift != 0 || codepoint < 32 || !utf8.ValidRune(rune(codepoint)) {
+	if modifier&^modifierShift != 0 || controlCodepoint(codepoint) || !utf8.ValidRune(rune(codepoint)) {
 		return ""
 	}
 	return string(rune(codepoint))

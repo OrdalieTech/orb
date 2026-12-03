@@ -17,7 +17,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/OrdalieTech/orb/agent"
@@ -438,7 +437,7 @@ func (mode *InteractiveMode) run(ctx context.Context) int {
 	defer authCancel()
 
 	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
+	signal.Notify(signals, interactiveSignals()...)
 	defer func() {
 		signal.Stop(signals)
 		tools.KillTrackedDetachedChildren()
@@ -449,6 +448,15 @@ func (mode *InteractiveMode) run(ctx context.Context) int {
 		terminal = tui.NewProcessTerminal()
 	}
 	mode.ui = tui.NewTUI(terminal)
+	lost := make(chan struct{}, 1)
+	if watched, ok := terminal.(interface{ OnLost(func(error)) }); ok {
+		watched.OnLost(func(error) {
+			select {
+			case lost <- struct{}{}:
+			default:
+			}
+		})
+	}
 	settings := mode.session.InteractiveModeSettings()
 	userBindings := mode.options.Keybindings
 	if userBindings == nil {
@@ -595,9 +603,14 @@ func (mode *InteractiveMode) run(ctx context.Context) int {
 			if err != nil && ctx.Err() == nil {
 				mode.showError(err)
 			}
-		case <-signals:
+		case received := <-signals:
+			if hangup(received) {
+				return mode.terminalLost()
+			}
 			mode.shutdown(true)
 			return 0
+		case <-lost:
+			return mode.terminalLost()
 		case <-ctx.Done():
 			session, _ := mode.sessionSnapshot()
 			session.Abort()
@@ -5243,6 +5256,21 @@ func (mode *InteractiveMode) shutdown(fromSignal ...bool) {
 	case mode.inputCh <- inputEntry{}:
 	default:
 	}
+}
+
+// terminalLostExitTimeout bounds the shutdown after the terminal went away.
+const terminalLostExitTimeout = 5 * time.Second
+
+// terminalLost shuts down after the terminal went away (SIGHUP, or its input failing without
+// one): nothing can be shown or typed anymore. Like the signal shutdown it aborts the turn and
+// settles the session for extensions, and the process exits with 129 within five seconds.
+func (mode *InteractiveMode) terminalLost() int {
+	time.AfterFunc(terminalLostExitTimeout, func() {
+		tools.KillTrackedDetachedChildren()
+		os.Exit(129)
+	})
+	mode.shutdown(true)
+	return 129
 }
 
 func (mode *InteractiveMode) cleanup() {
