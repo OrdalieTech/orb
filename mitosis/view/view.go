@@ -184,6 +184,8 @@ type intent struct {
 	Content     string            `json:"content,omitempty"`
 	Binary      bool              `json:"binary,omitempty"`
 	ModTime     int64             `json:"mod_time,omitempty"`
+	Query       string            `json:"query,omitempty"`
+	Limit       int               `json:"limit,omitempty"`
 }
 
 // Do runs one intent. Those that wait on a machine run on their own; the rest apply at once and

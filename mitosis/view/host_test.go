@@ -727,11 +727,17 @@ func TestEditBranchAndFSIntents(t *testing.T) {
 	if r := send(`{"id":"10","do":"fs.delete","machine":"mitosis","path":"/a"}`); r["error"] != nil {
 		t.Fatalf("fs.delete mitosis failed: %v", r)
 	}
+	if r := send(`{"id":"11","do":"fs.find","machine":"peer-1","path":"/tmp","query":"foo","limit":15}`); r["error"] != nil {
+		t.Fatalf("fs.find remote failed: %v", r)
+	}
+	if r := send(`{"id":"12","do":"fs.find","machine":"mitosis","path":"","query":"bar","limit":20}`); r["error"] != nil {
+		t.Fatalf("fs.find mitosis failed: %v", r)
+	}
 
 	mu.Lock()
 	defer mu.Unlock()
-	if len(calls) < 9 {
-		t.Fatalf("expected at least 9 RPC calls, got %d: %+v", len(calls), calls)
+	if len(calls) < 11 {
+		t.Fatalf("expected at least 11 RPC calls, got %d: %+v", len(calls), calls)
 	}
 	if calls[0].method != "agent.call" || calls[0].params["method"] != "session.edit" {
 		t.Fatalf("call[0] = %+v, want session.edit", calls[0])
@@ -750,5 +756,11 @@ func TestEditBranchAndFSIntents(t *testing.T) {
 	}
 	if calls[8].peer != "self-peer" || calls[8].method != "host.fs.delete" || calls[8].params["scope"] != "shared" {
 		t.Fatalf("call[8] = %+v, want self-peer host.fs.delete scope=shared", calls[8])
+	}
+	if calls[9].peer != "peer-1" || calls[9].method != "host.fs.find" || calls[9].params["scope"] != nil || calls[9].params["query"] != "foo" || calls[9].params["limit"] != float64(15) {
+		t.Fatalf("call[9] = %+v, want peer-1 host.fs.find", calls[9])
+	}
+	if calls[10].peer != "self-peer" || calls[10].method != "host.fs.find" || calls[10].params["scope"] != "shared" || calls[10].params["query"] != "bar" || calls[10].params["limit"] != float64(20) {
+		t.Fatalf("call[10] = %+v, want self-peer host.fs.find scope=shared", calls[10])
 	}
 }

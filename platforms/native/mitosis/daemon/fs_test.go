@@ -224,3 +224,111 @@ func TestHostFSSharedScope(t *testing.T) {
 		t.Fatal("expected not_found after shared delete")
 	}
 }
+
+func TestHostFSFindLocalAndShared(t *testing.T) {
+	s, p, root := newTestFSService(t)
+	ctx := t.Context()
+
+	work := filepath.Join(root, "repo")
+	// Create files at various depths plus skipped dirs.
+	mustWrite := func(rel, body string) {
+		t.Helper()
+		full := filepath.Join(work, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustWrite("README.md", "top")
+	mustWrite("src/view/host.go", "package view")
+	mustWrite("src/view/host_test.go", "package view")
+	mustWrite("src/other/my_host_helper.go", "package other")
+	mustWrite(".git/config", "ignored")
+	mustWrite("node_modules/pkg/host.js", "ignored")
+	mustWrite("a/b/c/d/e/f/too_deep.txt", "depth 7 > maxDepth 6")
+
+	var findRes struct {
+		Root    string        `json:"root"`
+		Matches []fsFindMatch `json:"matches"`
+	}
+
+	// Fuzzy query "host.go": exact basename "host.go" should rank first,
+	// skipped dirs (.git, node_modules) and depth > 6 should not appear.
+	raw, err := s.host(ctx, p, "host.fs.find", mitosis.JSON(map[string]any{
+		"root":  work,
+		"query": "host.go",
+	}))
+	if err != nil {
+		t.Fatalf("host.fs.find local: %v", err)
+	}
+	if err := json.Unmarshal(raw, &findRes); err != nil {
+		t.Fatal(err)
+	}
+	if len(findRes.Matches) == 0 || findRes.Matches[0].Rel != "src/view/host.go" {
+		t.Fatalf("matches = %+v, want src/view/host.go first", findRes.Matches)
+	}
+
+	// Empty query with limit=3 caps results and never includes skipped dirs or too_deep.txt.
+	raw, err = s.host(ctx, p, "host.fs.find", mitosis.JSON(map[string]any{
+		"root":  work,
+		"query": "",
+		"limit": 100,
+	}))
+	if err != nil {
+		t.Fatalf("host.fs.find empty: %v", err)
+	}
+	findRes.Matches = nil
+	if err := json.Unmarshal(raw, &findRes); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range findRes.Matches {
+		if m.Name == ".git" || m.Name == "node_modules" || m.Name == "too_deep.txt" || m.Name == "host.js" {
+			t.Fatalf("unexpected match in find results: %+v", m)
+		}
+	}
+
+	raw, err = s.host(ctx, p, "host.fs.find", mitosis.JSON(map[string]any{
+		"root":  work,
+		"limit": 2,
+	}))
+	if err != nil {
+		t.Fatalf("host.fs.find limit: %v", err)
+	}
+	findRes.Matches = nil
+	if err := json.Unmarshal(raw, &findRes); err != nil {
+		t.Fatal(err)
+	}
+	if len(findRes.Matches) != 2 {
+		t.Fatalf("len(matches) = %d, want 2", len(findRes.Matches))
+	}
+
+	// Shared scope: write two files, verify find returns both files and synthesized dirs.
+	for _, f := range []string{"notes/alpha.md", "skills/demo/SKILL.md"} {
+		if _, err := s.host(ctx, p, "host.fs.write", mitosis.JSON(map[string]any{
+			"path":    f,
+			"scope":   "shared",
+			"content": "ok",
+		})); err != nil {
+			t.Fatalf("shared write %s: %v", f, err)
+		}
+	}
+	raw, err = s.host(ctx, p, "host.fs.find", mitosis.JSON(map[string]any{
+		"scope": "shared",
+		"query": "demo",
+	}))
+	if err != nil {
+		t.Fatalf("host.fs.find shared: %v", err)
+	}
+	findRes.Matches = nil
+	if err := json.Unmarshal(raw, &findRes); err != nil {
+		t.Fatal(err)
+	}
+	if len(findRes.Matches) < 2 {
+		t.Fatalf("shared matches = %+v, want dir skills/demo and file skills/demo/SKILL.md", findRes.Matches)
+	}
+	if findRes.Matches[0].Rel != "skills/demo" || !findRes.Matches[0].Dir {
+		t.Fatalf("shared match[0] = %+v, want synthesized dir skills/demo first", findRes.Matches[0])
+	}
+}

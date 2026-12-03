@@ -611,6 +611,21 @@ func (a *App) slow(in intent) func() (any, error) {
 			var r json.RawMessage
 			return r, a.refused(target, "list files", a.remote(ctx, target, "host.fs.list", params, &r))
 		})
+	case "fs.find":
+		return call(func() (any, error) {
+			target := machine
+			params := map[string]any{
+				"root":  in.Path,
+				"query": in.Query,
+				"limit": in.Limit,
+			}
+			if in.Machine == "mitosis" {
+				target = self
+				params["scope"] = "shared"
+			}
+			var r json.RawMessage
+			return r, a.refused(target, "find files", a.remote(ctx, target, "host.fs.find", params, &r))
+		})
 	case "fs.read":
 		return call(func() (any, error) {
 			target := machine
