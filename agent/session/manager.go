@@ -236,6 +236,10 @@ func Open(path, sessionDir string, options ...Option) (*SessionManager, error) {
 		return nil, err
 	}
 	manager, err := newManager(cwd, sessionDir, true, resolved)
+	if err != nil && sessionDir == "" {
+		// Without a home directory there is no default directory; the file's folder takes new sessions.
+		manager, err = newManager(cwd, filepath.Dir(resolvedPath), true, resolved)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -340,7 +344,7 @@ func newManager(cwd, customSessionDir string, persist bool, options managerOptio
 		if err != nil && customSessionDir == "" {
 			return nil, err
 		}
-		if err == nil && (customSessionDir == "" || customSessionDir == defaultDir) {
+		if err == nil && (customSessionDir == "" || PathsEqual(customSessionDir, defaultDir)) {
 			customSessionDir, sessionDir = "", defaultDir
 		}
 	} else {

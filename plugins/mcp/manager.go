@@ -483,7 +483,10 @@ func defaultConnect(
 		implementation := serve.Implementation
 		client := mcpsdk.NewClient(&implementation, options)
 		// A server asking for roots gets the workspace, as from pi; elicitation and sampling stay unanswered.
-		if cwd := tracker.manager.cwd; cwd != "" {
+		tracker.manager.mu.Lock()
+		cwd := tracker.manager.cwd
+		tracker.manager.mu.Unlock()
+		if cwd != "" {
 			//nolint:staticcheck // Deprecated by 2026-07-28 but kept through its deprecation window; pi 1.8 still answers roots.
 			client.AddRoots(&mcpsdk.Root{URI: nodepath.PathToFileURL(cwd), Name: filepath.Base(cwd)})
 		}

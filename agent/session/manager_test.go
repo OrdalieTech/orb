@@ -377,6 +377,10 @@ func TestOpenWithoutSessionDirUsesTheCWDDefault(t *testing.T) {
 	if !opened.UsesDefaultSessionDir() || opened.GetSessionDir() != defaultDir {
 		t.Fatalf("opened session dir = %q custom=%q, want default %q", opened.GetSessionDir(), opened.GetCustomSessionDir(), defaultDir)
 	}
+	// The default directory given as a custom one, spelled differently, is still the default.
+	if spelled, err := Create(newCWD, defaultDir+string(filepath.Separator)+".", WithAgentDir(agentDir)); err != nil || !spelled.UsesDefaultSessionDir() {
+		t.Fatalf("default dir spelled differently: custom=%q err=%v", spelled.GetCustomSessionDir(), err)
+	}
 	if _, err := opened.NewSession(); err != nil {
 		t.Fatal(err)
 	}

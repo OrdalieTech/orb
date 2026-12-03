@@ -5345,7 +5345,7 @@ func formatResumeCommand(manager *sessionstore.SessionManager, outputTTY bool) s
 		arguments = append(arguments, "--session-dir", quoteResumeArgument(customDir))
 	}
 	// A session opened from outside its session directory (orb --session <path>) resumes by path.
-	if filepath.Dir(sessionFile) == manager.GetSessionDir() {
+	if sessionstore.PathsEqual(filepath.Dir(sessionFile), manager.GetSessionDir()) {
 		arguments = append(arguments, "--session", manager.GetSessionID())
 	} else {
 		arguments = append(arguments, "--session", quoteResumeArgument(sessionFile))

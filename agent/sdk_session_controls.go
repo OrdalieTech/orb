@@ -110,14 +110,12 @@ func (runtime *SessionRuntime) PromptWithOptions(ctx context.Context, text strin
 		}
 		return nil
 	}
-	if preflightResult != nil {
-		preflightResult(DispositionStarted)
-	}
-	err := runtime.runPolicies(ctx, func() error { return runtime.agent.Prompt(ctx, text, images...) })
-	if errors.Is(err, errRunActive) && runtime.queuePrompt(text, images, streamingBehavior) {
-		return nil
-	}
-	return err
+	return runtime.startPrompt(text, images, streamingBehavior, preflightResult, func(began func()) error {
+		return runtime.runPolicies(ctx, func() error {
+			began()
+			return runtime.agent.Prompt(ctx, text, images...)
+		})
+	})
 }
 
 func (runtime *SessionRuntime) SendUserMessage(ctx context.Context, content ai.UserContent, options *SendUserMessageOptions) error {

@@ -234,7 +234,8 @@ func DetectColorMode(environment map[string]string) ColorMode {
 	}
 	// GNU screen drops 24-bit color unless its truecolor option is on, which an inherited COLORTERM
 	// cannot tell; ORB_TRUE_COLOR=1 opts in.
-	if term := strings.ToLower(get("TERM")); strings.HasPrefix(term, "screen") {
+	// tmux, whose default TERM is screen*, forwards truecolor.
+	if term := strings.ToLower(get("TERM")); strings.HasPrefix(term, "screen") && get("TMUX") == "" {
 		if strings.HasSuffix(term, "-direct") {
 			return TrueColor
 		}

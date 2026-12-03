@@ -1752,7 +1752,17 @@ func stringPointer(value string) *string { return &value }
 // streaming behavior instead of failing (pi 1.8 #12186).
 func TestSessionRuntimeSameTimePromptsShareOneRun(t *testing.T) {
 	provider := testFaux(1000)
-	provider.SetResponses([]faux.ResponseStep{runtimeAssistant(provider, "one", 10), runtimeAssistant(provider, "two", 10)})
+	var runtime *SessionRuntime
+	// The first run lasts until the other prompt is queued, so the second can only join it.
+	first := faux.Factory(func(context.Context, ai.Context, *ai.StreamOptions, faux.State, *ai.Model) (*ai.AssistantMessage, error) {
+		for deadline := time.Now().Add(5 * time.Second); runtime.PendingMessageCount() == 0; time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				return nil, errors.New("the second prompt was never queued")
+			}
+		}
+		return runtimeAssistant(provider, "one", 10), nil
+	})
+	provider.SetResponses([]faux.ResponseStep{first, runtimeAssistant(provider, "two", 10)})
 	runtime, manager := newTestRuntime(t, provider, map[string]any{"compaction": map[string]any{"enabled": false}})
 	arrived, release := make(chan struct{}, 2), make(chan struct{})
 	var held atomic.Int32

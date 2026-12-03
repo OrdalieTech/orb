@@ -1256,7 +1256,7 @@ func (runtime *SessionRuntime) sendExtensionMessage(ctx context.Context, message
 	runtime.mu.Unlock()
 	if triggerTurn != nil && *triggerTurn {
 		// The run goes through the same setup as a prompt (upstream 1.2.0 #10267).
-		return runtime.runOpening(ctx, state, "", nil, appMessage)
+		return runtime.runOpening(ctx, state, "", nil, appMessage, nil)
 	}
 	return runtime.appendCustomMessage(appMessage)
 }
@@ -1869,22 +1869,22 @@ func (runtime *SessionRuntime) promptExtensionInput(
 			}
 			return nil
 		}
-		if preflightResult != nil {
-			preflightResult(DispositionStarted)
-		}
+	} else {
+		preflightResult = nil
 	}
-
-	if err := runtime.runOpening(ctx, state, text, images, nil); !errors.Is(err, errRunActive) || !runtime.queuePrompt(text, images, streamingBehavior) {
-		return err
-	}
-	return nil
+	return runtime.startPrompt(text, images, streamingBehavior, preflightResult, func(began func()) error {
+		return runtime.runOpening(ctx, state, text, images, nil, began)
+	})
 }
 
 // runOpening starts a run with the prompt, or with custom when an extension's message triggers it. The run
 // is active while before_agent_start runs, so a message a handler sends joins it instead of starting
 // another (upstream _startRun).
-func (runtime *SessionRuntime) runOpening(ctx context.Context, state *extensionRuntimeState, text string, images []*ai.ImageContent, custom *harness.CustomMessage) error {
+func (runtime *SessionRuntime) runOpening(ctx context.Context, state *extensionRuntimeState, text string, images []*ai.ImageContent, custom *harness.CustomMessage, began func()) error {
 	return runtime.runPolicies(ctx, func() error {
+		if began != nil {
+			began()
+		}
 		if custom != nil {
 			runtime.compactBeforeRun(ctx) // a prompt did in PromptPreflight
 		}

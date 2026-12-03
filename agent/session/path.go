@@ -34,6 +34,21 @@ func resolvePath(path string) (string, error) {
 	return filepath.Abs(normalizePath(path))
 }
 
+// PathsEqual reports whether two paths name the same location: both resolved, and case-folded on
+// Windows (upstream pathsEqual).
+func PathsEqual(left, right string) bool {
+	key := func(path string) string {
+		if resolved, err := resolvePath(path); err == nil {
+			path = resolved
+		}
+		if runtime.GOOS == "windows" {
+			return strings.ToLower(path)
+		}
+		return path
+	}
+	return key(left) == key(right)
+}
+
 func defaultAgentDir() (string, error) {
 	if configured := os.Getenv(EnvAgentDir); configured != "" {
 		return resolvePath(configured)

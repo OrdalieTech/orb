@@ -159,7 +159,7 @@ func harnessEntryUsage(entry SessionTreeEntry) (input, output, cacheRead, cacheW
 			return 0, 0, 0, 0, 0, false
 		}
 		raw = message.Usage
-	case "compaction", "branch_summary":
+	case "compaction", "branch_summary", "usage":
 		if len(entry.raw) != 0 {
 			var object map[string]json.RawMessage
 			if json.Unmarshal(entry.raw, &object) != nil {
