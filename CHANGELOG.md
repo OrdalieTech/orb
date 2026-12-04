@@ -50,6 +50,8 @@ Adds Ghostty-inspired zero-waste chrome, plugin-driven decomposed background pro
   - Added live Markdown styling in the main prompt input (`**bold**`, `*italic*`, `` `code` ``, `# headings`, `> quotes`, `/commands`, `@paths`), `⌘L` / `Ctrl+L` to quote selected message text into the prompt box, and clean backtick-free, trimmed copying for code blocks and inline code expressions.
   - Standardized Feather vector SVG icons across Desktop, Web, and Android, enforced keyboard priority over stationary mouse hover in selectors (`⌘T` launcher, palette, picker, model selector), added a Ghostty-inspired filterable `?` / `⌘/` keyboard shortcuts sheet, and keyed Desktop's prompt container + conditional status/activity bars so live tool/loop updates never unfocus the prompt input.
 
+- `orb mitosis service install` now supervises Mitosis on macOS too (a launchd agent that restarts it after a crash and starts it at login), the systemd unit restarts it however often it fails instead of giving up after five quick failures, installing without a reachable service manager leaves a running Mitosis alone, installing from a shell without `XDG_RUNTIME_DIR` reaches the user's systemd anyway, and `orb mitosis start` says when nothing will restart the Mitosis it started.
+
 ## [0.31.0] - 2026-12-01
 
 Introduces Arc-style split-inside-a-tab workspaces across Desktop and Web, a decentralized Mitosis Shared File Pack (`~/.orb/agent/shared/`, including automatic discovery of shared skills under `shared/skills/`), live remote & shared file/media/terminal tabs, inline conversation message editing with branch rotation, a `⌘T`/`Alt+T` launcher, keyboard-first selectors, `⌥Click` split shortcuts, and Desktop manual/auto-update controls.

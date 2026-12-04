@@ -65,7 +65,10 @@ orb
 
 Releases ship darwin and linux for amd64 and arm64. State lives in `~/.orb/state/orb.db`. This
 target can run the Mitosis service (`orb mitosis run`), accept pairings and reach other devices
-through Tailcat.
+through Tailcat. `orb mitosis service install` keeps it running: a systemd user service on Linux
+(lingering, so it outlives the SSH session) and a launchd agent on macOS, both started with the
+machine or the login and restarted whenever Mitosis crashes. Without it, nothing restarts a
+Mitosis that stops.
 
 ### Containers and headless servers
 
@@ -190,9 +193,7 @@ screen is off. Tools run in the app sandbox with
 Android's `/system/bin/sh`; provider keys stay in the app and reach Orb as environment variables.
 Build and install with `./gradlew installDebug` in `platforms/android` (Go, JDK 17, Android SDK 37).
 To pair it with a computer, run `orb mitosis` there and scan the QR code from the app's Mitosis
-screen; the computer asks you to approve the phone's fingerprint, and the pair persists. On a Linux
-server, `orb mitosis service install` makes Mitosis start with the machine and outlive the SSH
-session.
+screen; the computer asks you to approve the phone's fingerprint, and the pair persists.
 
 ### iOS app
 

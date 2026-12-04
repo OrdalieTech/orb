@@ -144,8 +144,9 @@ orb mitosis instances|peers|grants|scopes|prune|pipe`)
 		return runMitosisServiceCommand(ctx, profile, args[1:], streams)
 	}
 	if args[0] == "start" {
-		if daemon.Installed(profile) {
-			if err := daemon.Systemctl(ctx, "start", daemon.UnitName(profile)); err != nil {
+		installed := daemon.Installed(profile)
+		if installed {
+			if err := daemon.StartService(ctx, profile); err != nil {
 				return reportCLIError(streams.Stderr, err)
 			}
 		} else if err := startMitosis(ctx, profile, true); err != nil {
@@ -153,6 +154,9 @@ orb mitosis instances|peers|grants|scopes|prune|pipe`)
 		}
 		enableMitosisPlugin(ctx, profile)
 		_, _ = fmt.Fprintf(streams.Stdout, "Mitosis runs (profile %s).\n", profile)
+		if !installed && daemon.Supervised() {
+			_, _ = fmt.Fprintln(streams.Stdout, "Nothing restarts it if it stops; orb mitosis service install does.")
+		}
 		return 0
 	}
 	if args[0] == "spread" {
