@@ -746,19 +746,18 @@ func (body *progressEventBody) observe(chunk []byte, eof bool) {
 }
 
 func (body *progressEventBody) observeLine(line []byte) {
-	// This must match go-sdk's scanEvents field parsing or observer counts can
-	// diverge from the notifications the SDK actually dispatches.
+	// This must match go-sdk's scanEventsLimited WHATWG SSE field parsing or observer counts
+	// can diverge from the notifications the SDK actually dispatches.
 	line = bytes.TrimRight(line, "\r\n")
 	if len(line) == 0 {
 		body.observeEvent()
 		return
 	}
-	field, value, found := bytes.Cut(line, []byte{':'})
-	if !found {
-		body.eventInvalid = true
-		return
+	field, value := line, []byte(nil)
+	if f, v, found := bytes.Cut(line, []byte{':'}); found {
+		field, value = f, v
 	}
-	value = bytes.TrimSpace(value)
+	value = bytes.TrimPrefix(value, []byte{' '})
 	switch string(field) {
 	case "event":
 		body.eventName = string(value)

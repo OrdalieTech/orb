@@ -47,7 +47,7 @@ func SelfRestrict(mode Mode, root string) error {
 		writeAccess |= unix.LANDLOCK_ACCESS_FS_IOCTL_DEV
 		deviceAccess |= unix.LANDLOCK_ACCESS_FS_IOCTL_DEV
 	}
-	attr := unix.LandlockRulesetAttr{Access_fs: uint64(readAccess) | writeAccess}
+	attr := unix.LandlockRulesetAttr{Handled_access_fs: uint64(readAccess) | writeAccess}
 	ruleset, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, uintptr(unsafe.Pointer(&attr)), unsafe.Sizeof(attr), 0)
 	if errno != 0 {
 		return fmt.Errorf("sandbox: create Landlock ruleset: %w", errno)

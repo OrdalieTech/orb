@@ -242,7 +242,7 @@ func BenchmarkSyncVaultSealOpen(b *testing.B) {
 				b.ResetTimer()
 				var blobLen int
 				for range b.N {
-					blob, err := seal(recipients, body)
+					blob, err := seal(recipients, nil, body)
 					if err != nil {
 						b.Fatal(err)
 					}
@@ -250,7 +250,7 @@ func BenchmarkSyncVaultSealOpen(b *testing.B) {
 				}
 				b.ReportMetric(float64(blobLen), "vault-B")
 			})
-			blob, err := seal(recipients, body)
+			blob, err := seal(recipients, nil, body)
 			if err != nil {
 				b.Fatal(err)
 			}

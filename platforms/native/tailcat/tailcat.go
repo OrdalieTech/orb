@@ -16,6 +16,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -80,7 +81,8 @@ func (n *Node) Listen(ctx context.Context) (net.Listener, error) {
 		return nil, mitosis.Fail("unavailable")
 	}
 	selected := region.Region[0].RegionID
-	s := &tc.Server{Region: region.Region[0], DERPMapCache: &n.relays, Key: n.state.Key, PresharedKey: n.state.PSK, RegionID: n.state.Region, DERPMapURL: n.mapURL, Logf: func(string, ...any) {}}
+	hybrid := os.Getenv("ORB_TAILCAT_HYBRID") == "1"
+	s := &tc.Server{Region: region.Region[0], DERPMapCache: &n.relays, Key: n.state.Key, PresharedKey: n.state.PSK, Hybrid: hybrid, RegionID: n.state.Region, DERPMapURL: n.mapURL, Logf: func(string, ...any) {}}
 	n.server = s
 	n.mu.Unlock()
 	listener, err := s.Listen(ctx, "tcp", ":443")

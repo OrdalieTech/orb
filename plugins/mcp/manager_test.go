@@ -818,7 +818,8 @@ func TestManagerMatchesSDKWhitespaceParsingBeforeExecuteReturns(t *testing.T) {
 		mcpHandler.ServeHTTP(&rewriteResponseWriter{
 			ResponseWriter: response,
 			rewrite: func(data []byte) []byte {
-				return bytes.ReplaceAll(data, []byte("event: message\n"), []byte("event:  message\n"))
+				// WHATWG SSE strips at most one leading space after ':'; zero spaces is also valid.
+				return bytes.ReplaceAll(data, []byte("event: message\n"), []byte("event:message\n"))
 			},
 		}, request)
 	}))
@@ -1018,7 +1019,8 @@ func TestManagerMalformedSSEDoesNotLeavePendingProgress(t *testing.T) {
 					return data
 				}
 				malformedOnce.Do(func() { close(malformedWritten) })
-				return bytes.Replace(data, []byte("\n\n"), []byte("\nmalformed\n\n"), 1)
+				// Corrupt the progress JSON payload (WHATWG SSE ignores bare field names without ':').
+				return bytes.Replace(data, []byte(`"notifications/progress"`), []byte(`"notifications/progress" BROKEN`), 1)
 			},
 		}, request)
 	}))

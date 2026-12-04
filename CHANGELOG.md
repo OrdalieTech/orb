@@ -5,6 +5,14 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-04
+
+Upgrades Mitosis E2E sync vaults to hybrid post-quantum `X25519 + ML-KEM-768` sealing (using Go 1.27.4 stdlib `crypto/mlkem` with transparent v1 fallback during rolling upgrades), updates `tailcat` to `v0.8.0` and `tailscale.com` to `v1.106.4` (ML-KEM-768 hybrid WireGuard support), and refreshes all Go & Desktop (`mygo v0.11.1`, `modernc.org/sqlite v1.64.0`, `modelcontextprotocol/go-sdk v1.9.0`) dependencies.
+
+- Post-quantum security & dependency refresh (`go.mod`, `platforms/desktop/go.mod`, `mitosis/sync.go`, `platforms/native/tailcat/tailcat.go`):
+  - Upgraded `github.com/tailscale/tailcat` to `v0.8.0` and `tailscale.com` to `v1.106.4` (supporting Tailscale's hybrid WireGuard + ephemeral ML-KEM-768 handshake, with `ORB_TAILCAT_HYBRID=1` opt-in while preserving rolling compatibility with `v0.31.x` peers), Go toolchain to `1.27.4`, `mygo` to `v0.11.1`, `modernc.org/sqlite` to `v1.64.0`, `modelcontextprotocol/go-sdk` to `v1.9.0`, and refreshed `x/crypto`, `x/sys`, `x/net`, `x/image`, `x/term`, `x/text`, `aws-sdk-go-v2`, `goldmark`, and `x509roots/fallback`.
+  - Upgraded Mitosis E2E sync vaults (`mitosis/sync.go`) to hybrid post-quantum **`X25519 + ML-KEM-768`** sealing (Go stdlib `crypto/mlkem` + `crypto/hkdf`, zero external dependencies, deterministic per-peer ML-KEM-768 key derivation advertised in signed peer records), automatically sealing hybrid v2 vaults once every recipient advertises ML-KEM-768 while transparently falling back to v1 for older peers during rolling upgrades.
+
 ## [0.31.2] - 2026-12-04
 
 Switches Desktop, Web, and Android to the Bytesize 32×32 sharp miter/butt icon pack (plus custom Orb symbols), adds drag-to-reorder tabs directly from Overview tiles across Android/Web/Desktop, matches Desktop's file editor font to Orb's default monospace, suppresses duplicate `working…` cues during live activity, and adopts upstream pi 1.8.0 (`867444aa`).

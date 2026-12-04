@@ -8,7 +8,6 @@ import (
 
 	"github.com/OrdalieTech/orb/internal/jstrim"
 	udiff "github.com/aymanbagabas/go-udiff"
-	"github.com/aymanbagabas/go-udiff/myers"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -413,7 +412,7 @@ func GenerateUnifiedPatch(path, oldContent, newContent string, contextLines int)
 // writeUnifiedHunks writes the hunks of a diff of two texts that start after oldLine and newLine
 // lines of their files.
 func writeUnifiedHunks(patch *strings.Builder, oldContent, newContent string, contextLines, oldLine, newLine int) error {
-	structured, err := udiff.ToUnifiedDiff("", "", oldContent, myers.ComputeEdits(oldContent, newContent), contextLines)
+	structured, err := udiff.ToUnifiedDiff("", "", oldContent, udiff.Lines(oldContent, newContent), contextLines)
 	if err != nil {
 		return err
 	}
@@ -572,7 +571,7 @@ func lineNumberWidth(oldContent, newContent string) int {
 
 // lineDiffParts groups a line diff into runs of equal, deleted and inserted lines.
 func lineDiffParts(oldContent, newContent string) []diffPart {
-	edits := myers.ComputeEdits(oldContent, newContent)
+	edits := udiff.Lines(oldContent, newContent)
 	if len(edits) == 0 {
 		return nil
 	}

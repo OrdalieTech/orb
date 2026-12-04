@@ -7,6 +7,8 @@ import (
 	"crypto/cipher"
 	"crypto/ecdh"
 	"crypto/ed25519"
+	"crypto/hkdf"
+	"crypto/mlkem"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/sha512"
@@ -38,6 +40,10 @@ const (
 	vaultChunk = 512 << 10
 	// envelope: the recipient's Ed25519 key, an ephemeral X25519 key, and the sealed bundle key.
 	envelopeSize = 32 + 32 + 12 + 32 + 16
+	// hybridEnvelopeSize: recipient Ed25519 key, ephemeral X25519 key, ML-KEM-768 ciphertext, and sealed bundle key.
+	hybridEnvelopeSize = 32 + 32 + mlkem.CiphertextSize768 + 12 + 32 + 16
+	vaultMagicHybrid   = uint16(0xFFFF)
+	vaultVersionHybrid = uint16(2)
 	// MaxPeers bounds the devices one Mitosis pairs with, holds channels to, or counts in a scope:
 	// their locators and records stay well within the 1 MiB profile state.
 	MaxPeers = 256
@@ -757,6 +763,10 @@ func (b *Mitosis) sync(ctx context.Context, endpoints []Locator) (json.RawMessag
 		c, _ := r.Verify()
 		endpoints = c.Endpoints
 	}
+	// Collect peers' signed ML-KEM-768 encapsulation keys so vaults automatically upgrade to
+	// hybrid X25519 + ML-KEM-768 sealing whenever every recipient supports post-quantum KEM.
+	mlkemKeys := b.recipientMLKEMKeys(group, recipients)
+
 	// Each class is sealed apart, and again only when what it seals changes: a refreshed token
 	// is not a reason to send every member the whole memory.
 	vaults := map[string]pointer{}
@@ -794,10 +804,10 @@ func (b *Mitosis) sync(ctx context.Context, endpoints []Locator) (json.RawMessag
 		if len(recipients) == 0 {
 			continue
 		}
-		sum := sha256.Sum256(JSON([]any{recipients, body}))
+		sum := sha256.Sum256(JSON([]any{recipients, len(mlkemKeys) == len(recipients), body}))
 		last, ok := b.sealed[name]
 		if !ok || last.sum != sum || b.vaults[last.vault.Digest] == nil {
-			blob, err := seal(recipients, body)
+			blob, err := seal(recipients, mlkemKeys, body)
 			if err != nil {
 				return nil, err
 			}
@@ -821,6 +831,9 @@ func (b *Mitosis) sync(ctx context.Context, endpoints []Locator) (json.RawMessag
 	// Every device carries the membership it holds: one that was an owner still hands its last
 	// change to a member that knows it alone as an owner.
 	ext["group"] = JSON(b.current())
+	if dk, err := b.mlkemKey(); err == nil {
+		ext["mlkem768"] = JSON(dk.EncapsulationKey().Bytes())
+	}
 	sum := sha256.Sum256(JSON([]any{ext, endpoints, b.name}))
 	if digest := string(sum[:]); !published || digest != b.synced {
 		if _, err := b.publishContact(group, b.name, endpoints, false, ext); err != nil {
@@ -963,13 +976,71 @@ func (b *Mitosis) serveVault(peer string, params json.RawMessage) (json.RawMessa
 	return JSON(map[string]any{"size": len(blob), "data": blob[p.Offset:min(len(blob), p.Offset+vaultChunk)]}), nil
 }
 
-// seal encrypts a class's entries once under a fresh key, and that key to each recipient's X25519
-// key. A vault is the recipient count (two bytes, big-endian), one envelope per recipient, then
-// the sealed entries.
-func seal(recipients []string, in vaultBody) ([]byte, error) {
+// mlkemKey derives this device's deterministic FIPS 203 ML-KEM-768 decapsulation key from
+// its existing Ed25519 identity seed via HKDF-SHA256, requiring zero extra persisted key files.
+func (b *Mitosis) mlkemKey() (*mlkem.DecapsulationKey768, error) {
+	seed, err := hkdf.Key(sha256.New, b.state.Key[:ed25519.SeedSize], nil, "orb-mitosis-mlkem768/1", mlkem.SeedSize)
+	if err != nil {
+		return nil, err
+	}
+	return mlkem.NewDecapsulationKey768(seed)
+}
+
+func (b *Mitosis) recipientMLKEMKeys(group string, recipients []string) map[string]*mlkem.EncapsulationKey768 {
+	out := make(map[string]*mlkem.EncapsulationKey768, len(recipients))
+	for _, peer := range recipients {
+		if peer == b.PeerID() {
+			if dk, err := b.mlkemKey(); err == nil {
+				out[peer] = dk.EncapsulationKey()
+			}
+			continue
+		}
+		r, ok := b.state.Records[group+"/"+peer]
+		if !ok {
+			continue
+		}
+		c, err := r.Verify()
+		if err != nil || c.Withdrawn {
+			continue
+		}
+		var raw []byte
+		if json.Unmarshal(c.Extensions["mlkem768"], &raw) != nil || len(raw) != mlkem.EncapsulationKeySize768 {
+			continue
+		}
+		if ek, err := mlkem.NewEncapsulationKey768(raw); err == nil {
+			out[peer] = ek
+		}
+	}
+	return out
+}
+
+// seal encrypts a class's entries once under a fresh AES-256 key, and wraps that key to every
+// recipient. When all recipients advertise an ML-KEM-768 encapsulation key, seal emits a hybrid
+// v2 vault (X25519 + ML-KEM-768); if any recipient is still on an older release without ML-KEM-768,
+// it falls back cleanly to classical v1 X25519 so mixed-version groups keep syncing seamlessly.
+func seal(recipients []string, mlkemKeys map[string]*mlkem.EncapsulationKey768, in vaultBody) ([]byte, error) {
 	key := make([]byte, 32)
 	_, _ = rand.Read(key)
-	out := binary.BigEndian.AppendUint16(nil, uint16(len(recipients)))
+
+	hybrid := len(recipients) > 0 && len(mlkemKeys) >= len(recipients)
+	if hybrid {
+		for _, peer := range recipients {
+			if mlkemKeys[peer] == nil {
+				hybrid = false
+				break
+			}
+		}
+	}
+
+	var out []byte
+	if hybrid {
+		out = binary.BigEndian.AppendUint16(out, vaultMagicHybrid)
+		out = binary.BigEndian.AppendUint16(out, vaultVersionHybrid)
+		out = binary.BigEndian.AppendUint16(out, uint16(len(recipients)))
+	} else {
+		out = binary.BigEndian.AppendUint16(out, uint16(len(recipients)))
+	}
+
 	for _, peer := range recipients {
 		id, err := ParsePeerID(peer)
 		if err != nil {
@@ -985,11 +1056,21 @@ func seal(recipients []string, in vaultBody) ([]byte, error) {
 			return nil, err
 		}
 		pub := ephemeral.PublicKey().Bytes()
-		envelope, err := aead(envelopeKey(shared, pub, to.Bytes()), key, pub, true)
-		if err != nil {
-			return nil, err
+		if hybrid {
+			pqShared, pqCT := mlkemKeys[peer].Encapsulate()
+			ad := slices.Concat(pub, pqCT)
+			envelope, err := aead(hybridEnvelopeKey(shared, pqShared, pub, to.Bytes(), pqCT), key, ad, true)
+			if err != nil {
+				return nil, err
+			}
+			out = slices.Concat(out, id, pub, pqCT, envelope)
+		} else {
+			envelope, err := aead(envelopeKey(shared, pub, to.Bytes()), key, pub, true)
+			if err != nil {
+				return nil, err
+			}
+			out = slices.Concat(out, id, pub, envelope)
 		}
-		out = slices.Concat(out, id, pub, envelope)
 	}
 	sealed, err := aead(key, JSON(in), nil, true)
 	if err != nil {
@@ -1001,12 +1082,32 @@ func seal(recipients []string, in vaultBody) ([]byte, error) {
 	return out, nil
 }
 
-// split reads a vault's envelopes, by recipient, and its sealed bundle.
+// split reads a vault's envelopes (classical v1 or hybrid X25519+ML-KEM-768 v2), by recipient,
+// and its sealed bundle.
 func split(blob []byte) (map[string][]byte, []byte, error) {
 	if len(blob) < 2 {
 		return nil, nil, Fail("unauthorized")
 	}
-	n := int(binary.BigEndian.Uint16(blob))
+	first := binary.BigEndian.Uint16(blob[:2])
+	if first == vaultMagicHybrid {
+		if len(blob) < 6 {
+			return nil, nil, Fail("unauthorized")
+		}
+		if binary.BigEndian.Uint16(blob[2:4]) != vaultVersionHybrid {
+			return nil, nil, Fail("unauthorized")
+		}
+		n := int(binary.BigEndian.Uint16(blob[4:6]))
+		if len(blob) < 6+n*hybridEnvelopeSize {
+			return nil, nil, Fail("unauthorized")
+		}
+		envelopes := make(map[string][]byte, n)
+		for i := range n {
+			e := blob[6+i*hybridEnvelopeSize:][:hybridEnvelopeSize]
+			envelopes[PeerID(ed25519.PublicKey(e[:32]))] = e[32:]
+		}
+		return envelopes, blob[6+n*hybridEnvelopeSize:], nil
+	}
+	n := int(first)
 	if len(blob) < 2+n*envelopeSize {
 		return nil, nil, Fail("unauthorized")
 	}
@@ -1018,7 +1119,8 @@ func split(blob []byte) (map[string][]byte, []byte, error) {
 	return envelopes, blob[2+n*envelopeSize:], nil
 }
 
-// open decrypts a vault sealed to this device and returns its entries and recipients.
+// open decrypts a vault (classical v1 or hybrid X25519+ML-KEM-768 v2) sealed to this device
+// and returns its entries and recipients.
 func (b *Mitosis) open(blob []byte) (vaultBody, []string, error) {
 	envelopes, sealed, err := split(blob)
 	if err != nil {
@@ -1042,9 +1144,28 @@ func (b *Mitosis) open(blob []byte) (vaultBody, []string, error) {
 	if err != nil {
 		return vaultBody{}, nil, err
 	}
-	key, err := aead(envelopeKey(shared, pub, self.PublicKey().Bytes()), envelope[32:], pub, false)
-	if err != nil {
-		return vaultBody{}, nil, err
+	var key []byte
+	if len(envelope) == hybridEnvelopeSize-32 {
+		pqCT := envelope[32 : 32+mlkem.CiphertextSize768]
+		ctBody := envelope[32+mlkem.CiphertextSize768:]
+		dk, err := b.mlkemKey()
+		if err != nil {
+			return vaultBody{}, nil, err
+		}
+		pqShared, err := dk.Decapsulate(pqCT)
+		if err != nil {
+			return vaultBody{}, nil, err
+		}
+		ad := slices.Concat(pub, pqCT)
+		key, err = aead(hybridEnvelopeKey(shared, pqShared, pub, self.PublicKey().Bytes(), pqCT), ctBody, ad, false)
+		if err != nil {
+			return vaultBody{}, nil, err
+		}
+	} else {
+		key, err = aead(envelopeKey(shared, pub, self.PublicKey().Bytes()), envelope[32:], pub, false)
+		if err != nil {
+			return vaultBody{}, nil, err
+		}
 	}
 	plain, err := aead(key, sealed, nil, false)
 	var out vaultBody
@@ -1052,6 +1173,11 @@ func (b *Mitosis) open(blob []byte) (vaultBody, []string, error) {
 		err = json.Unmarshal(plain, &out)
 	}
 	return out, slices.Collect(maps.Keys(envelopes)), err
+}
+
+func hybridEnvelopeKey(xShared, pqShared, ephemeral, recipient, pqCT []byte) []byte {
+	sum := sha256.Sum256(slices.Concat([]byte("orb-mitosis-seal/2\n"), xShared, pqShared, ephemeral, recipient, pqCT))
+	return sum[:]
 }
 
 // sealingKey is the Montgomery form of a peer's Ed25519 identity (RFC 7748 §4.1), the X25519 key
