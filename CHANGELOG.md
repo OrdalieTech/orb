@@ -24,6 +24,11 @@ shown by `/changelog`.
 - WSL is recognized from `WSL_INTEROP` too.
 - Under GNU screen the TUI uses 256 colors even when an inherited `COLORTERM` advertises truecolor; `ORB_TRUE_COLOR=1` (or `0`) overrides the detection.
 - When its terminal goes away (SIGHUP, or its input failing without one), interactive Orb aborts the turn, settles the session for extensions, and exits with 129 within five seconds instead of being killed or staying headless.
+
+## [0.31.1] - 2026-12-03
+
+Adds Ghostty-inspired zero-waste chrome, plugin-driven decomposed background processes (`Tab.Processes` via `plugins/activity`), canonical shortcuts & portable `ClientPrefs`, fast fuzzy file search (`host.fs.find` / `fs.find`) with `Tab` completion, live Markdown prompts, `⌘L` quote selection, Feather SVG icons, recurring version checks + macOS `Orb → Check for Updates…`, and prompt focus retention during live tool updates.
+
 - Ghostty-inspired zero-waste chrome, plugin-driven decomposed background processes, and unified client actions/prefs (`plugins/activity`, `plugins/subagents`, `mitosis/view`, `cmd/orb`, `cmd/orb-worker`, Desktop, Web, Android):
   - `plugins/activity` now publishes live structured snapshots (`orb-activity-v1:`) to headless/Mitosis UIs (while keeping its TUI widget untouched), and `plugins/subagents` emits each parallel child's live tool step on its own activity record.
   - `mitosis/view` exposes decomposed `Tab.Processes` (individual parallel `scout`/`worker` agents, background `bash` jobs from `plugins/jobs`, active tools, and outgoing peer exchanges — with fallback decomposition for mixed-version peers so parallel subagents never collapse into `"scout, scout"`), canonical `State.Actions` (single source of truth for `?` shortcuts across clients), and flat portable `State.Prefs` (`app-prefs.json` + `prefs.set` intent for theme, font scale, auto-update, and unfocused split dim).
