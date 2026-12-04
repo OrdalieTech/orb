@@ -5,6 +5,8 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+- Replaced Feather icons across Desktop, Web, and Android with Bytesize Icons (MIT, 32×32 architectural grid, sharp `miter`/`butt` strokes) plus bespoke Orb glyphs on the same grid (Mitosis twin-cell `shared`, `terminal`, `split-h`, `split-v`, `grid`, `branch`, `keyboard`, `quote`), and added symbolic per-process glyphs (`eye` scout, `lightning` worker, `activity` job, `terminal` tool, `send` peer) in `LiveActivityBar` and the Command Palette.
+
 - Drag-to-reorder tabs directly from Overview tiles across Android (long-press + drag with live animated swaps & haptic detents), Web (desktop drag-and-drop + mobile touch long-press drag), and Desktop (`mygo` card drag-and-drop synced with workspace order).
 - Upstream parity target is pi 1.8.0 (`867444aa`).
 - An opened session (`orb --session <path>`, `/resume`) now creates `/new`, `/fork` and `/clone` sessions in its cwd's default session directory instead of the opened file's folder, unless a custom session directory is set; a session resumed with "continue in current cwd" is no longer treated as stored in a custom `--session-dir`, and the resume hint gives the file path for a session opened from outside the session directory. Session directories are created with the first session file.

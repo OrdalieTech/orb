@@ -6,86 +6,101 @@
   class="orb-icon {className}"
   width={size}
   height={size}
-  viewBox="0 0 24 24"
+  viewBox="0 0 32 32"
   fill="none"
   stroke="currentColor"
-  stroke-width="1.8"
-  stroke-linecap="round"
-  stroke-linejoin="round"
+  stroke-width="2.25"
+  stroke-linecap="butt"
+  stroke-linejoin="miter"
   aria-hidden="true"
 >
   {#if name === "terminal"}
-    <polyline points="4 17 10 11 4 5" />
-    <line x1="12" y1="19" x2="20" y2="19" />
+    <path d="M4 9 L13 16 4 23 M15 23 L28 23" />
   {:else if name === "file"}
-    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-    <polyline points="14 2 14 8 20 8" />
+    <path d="M6 2 L6 30 26 30 26 10 18 2 Z M18 2 L18 10 26 10" />
   {:else if name === "file-code"}
-    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-    <polyline points="14 2 14 8 20 8" />
-    <polyline points="10 13 8 15 10 17" />
-    <polyline points="14 13 16 15 14 17" />
+    <path d="M10 9 L3 17 10 25 M22 9 L29 17 22 25 M18 7 L14 27" />
   {:else if name === "image"}
-    <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
-    <circle cx="8.5" cy="8.5" r="1.5" />
-    <polyline points="21 15 16 10 5 21" />
+    <path d="M20 24 L12 16 2 26 2 2 30 2 30 24 M16 20 L22 14 30 22 30 30 2 30 2 24" />
+    <circle cx="10" cy="9" r="3" />
   {:else if name === "video"}
-    <polygon points="23 7 16 12 23 17 23 7" />
-    <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
+    <path d="M22 13 L30 8 30 24 22 19 Z M2 8 L2 24 22 24 22 8 Z" />
   {:else if name === "folder"}
-    <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+    <path d="M2 26 L30 26 30 7 14 7 10 4 2 4 Z M30 12 L2 12" />
   {:else if name === "chat"}
-    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+    <path d="M2 4 L30 4 30 22 16 22 8 29 8 22 2 22 Z" />
   {:else if name === "shared"}
-    <circle cx="18" cy="5" r="3" />
-    <circle cx="6" cy="12" r="3" />
-    <circle cx="18" cy="19" r="3" />
-    <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" />
-    <line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
+    <circle cx="11" cy="16" r="8" />
+    <circle cx="21" cy="16" r="8" />
   {:else if name === "search"}
-    <circle cx="11" cy="11" r="8" />
-    <line x1="21" y1="21" x2="16.65" y2="16.65" />
+    <circle cx="14" cy="14" r="11" />
+    <path d="M22 22 L30 30" />
   {:else if name === "plus"}
-    <line x1="12" y1="5" x2="12" y2="19" />
-    <line x1="5" y1="12" x2="19" y2="12" />
+    <path d="M16 4 L16 28 M4 16 L28 16" />
   {:else if name === "x"}
-    <line x1="18" y1="6" x2="6" y2="18" />
-    <line x1="6" y1="6" x2="18" y2="18" />
+    <path d="M5 27 L27 5 M27 27 L5 5" />
   {:else if name === "check"}
-    <polyline points="20 6 9 17 4 12" />
+    <path d="M2 20 L12 28 30 4" />
   {:else if name === "copy"}
-    <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
-    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+    <path d="M10 10 L10 30 28 30 28 10 Z M22 10 L22 4 4 4 4 22 10 22" />
   {:else if name === "edit"}
-    <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
-    <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+    <path d="M30 7 L25 2 5 22 3 29 10 27 Z M21 6 L26 11 M5 22 L10 27" />
   {:else if name === "branch"}
-    <line x1="6" y1="3" x2="6" y2="15" />
-    <circle cx="18" cy="6" r="3" />
-    <circle cx="6" cy="18" r="3" />
-    <path d="M18 9a9 9 0 0 1-9 9" />
+    <circle cx="9" cy="7" r="3" />
+    <circle cx="9" cy="25" r="3" />
+    <circle cx="23" cy="11" r="3" />
+    <path d="M9 10 L9 22 M23 14 L23 18 9 18" />
   {:else if name === "grid"}
-    <rect x="3" y="3" width="7" height="7" />
-    <rect x="14" y="3" width="7" height="7" />
-    <rect x="14" y="14" width="7" height="7" />
-    <rect x="3" y="14" width="7" height="7" />
+    <path d="M3 3 L13 3 13 13 3 13 Z M19 3 L29 3 29 13 19 13 Z M3 19 L13 19 13 29 3 29 Z M19 19 L29 19 29 29 19 29 Z" />
   {:else if name === "menu"}
-    <line x1="3" y1="12" x2="21" y2="12" />
-    <line x1="3" y1="6" x2="21" y2="6" />
-    <line x1="3" y1="18" x2="21" y2="18" />
+    <path d="M4 8 L28 8 M4 16 L28 16 M4 24 L28 24" />
   {:else if name === "external"}
-    <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
-    <polyline points="15 3 21 3 21 9" />
-    <line x1="10" y1="14" x2="21" y2="3" />
+    <path d="M14 9 L3 9 3 29 23 29 23 18 M18 4 L28 4 28 14 M28 4 L14 18" />
   {:else if name === "download"}
-    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-    <polyline points="7 10 12 15 17 10" />
-    <line x1="12" y1="15" x2="12" y2="3" />
+    <path d="M16 4 L16 22 M9 15 L16 22 23 15 M4 22 L4 28 28 28 28 22" />
   {:else if name === "paperclip"}
-    <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+    <path d="M10 9 L10 24 C10 28 13 30 16 30 19 30 22 28 22 24 L22 6 C22 3 20 2 18 2 16 2 14 3 14 6 L14 23 C14 24 15 25 16 25 17 25 18 24 18 23 L18 9" />
   {:else if name === "settings"}
-    <circle cx="12" cy="12" r="3" />
-    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
+    <path d="M13 2 L13 6 11 7 8 4 4 8 7 11 6 13 2 13 2 19 6 19 7 21 4 24 8 28 11 25 13 26 13 30 19 30 19 26 21 25 24 28 28 24 25 21 26 19 30 19 30 13 26 13 25 11 28 8 24 4 21 7 19 6 19 2 Z" />
+    <circle cx="16" cy="16" r="4" />
+  {:else if name === "activity"}
+    <path d="M4 16 L11 16 14 29 18 3 21 16 28 16" />
+  {:else if name === "eye"}
+    <circle cx="17" cy="15" r="1" />
+    <circle cx="16" cy="16" r="6" />
+    <path d="M2 16 C2 16 7 6 16 6 25 6 30 16 30 16 30 16 25 26 16 26 7 26 2 16 2 16 Z" />
+  {:else if name === "lightning"}
+    <path d="M18 13 L26 2 8 13 14 19 6 30 24 19 Z" />
+  {:else if name === "send"}
+    <path d="M2 16 L30 2 16 30 12 20 Z M30 2 L12 20" />
+  {:else if name === "options"}
+    <path d="M28 6 L4 6 M28 16 L4 16 M28 26 L4 26 M24 3 L24 9 M8 13 L8 19 M20 23 L20 29" />
+  {:else if name === "split-h"}
+    <path d="M3 5 L29 5 29 27 3 27 Z M16 5 L16 27" />
+  {:else if name === "split-v"}
+    <path d="M3 5 L29 5 29 27 3 27 Z M3 16 L29 16" />
+  {:else if name === "reload"}
+    <path d="M29 16 C29 22 24 29 16 29 8 29 3 22 3 16 3 10 8 3 16 3 21 3 25 6 27 9 M20 10 L27 9 28 2" />
+  {:else if name === "home"}
+    <path d="M12 20 L12 30 4 30 4 12 16 2 28 12 28 30 20 30 20 20 Z" />
+  {:else if name === "keyboard"}
+    <path d="M2 7 L30 7 30 25 2 25 Z M7 12 L9 12 M13 12 L15 12 M19 12 L21 12 M24 12 L26 12 M7 17 L9 17 M13 17 L15 17 M19 17 L21 17 M10 21 L22 21" />
+  {:else if name === "quote"}
+    <path d="M4 6 L4 26 M11 10 L28 10 M11 16 L24 16 M11 22 L28 22" />
+  {:else if name === "stop"}
+    <path d="M7 7 L25 7 25 25 7 25 Z" />
+  {:else if name === "archive"}
+    <path d="M4 10 L4 28 28 28 28 10 M2 4 L2 10 30 10 30 4 Z M12 15 L20 15" />
+  {:else if name === "trash"}
+    <path d="M28 6 L6 6 8 30 24 30 26 6 4 6 M16 12 L16 24 M21 12 L20 24 M11 12 L12 24 M12 6 L13 2 19 2 20 6" />
+  {:else if name === "chevron-left"}
+    <path d="M20 30 L8 16 20 2" />
+  {:else if name === "chevron-right"}
+    <path d="M12 30 L24 16 12 2" />
+  {:else if name === "chevron-down"}
+    <path d="M30 12 L16 24 2 12" />
+  {:else if name === "chevron-up"}
+    <path d="M30 20 L16 8 2 20" />
   {/if}
 </svg>
 

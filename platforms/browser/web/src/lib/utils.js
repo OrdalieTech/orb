@@ -94,6 +94,17 @@ export function fileIconName(name, dir = false) {
   return "file";
 }
 
+export function processIconName(kind, verb = "") {
+  const k = String(kind || "").toLowerCase();
+  const v = String(verb || "").toLowerCase();
+  if (k === "subagent") {
+    return v.includes("scout") ? "eye" : "lightning";
+  }
+  if (k === "job") return "activity";
+  if (k === "peer") return "send";
+  return "terminal";
+}
+
 export function detectFilePath(raw) {
   if (typeof raw !== "string") return null;
   const s = raw.trim();

@@ -345,18 +345,7 @@ func (a *app) overviewButton(c *ui.Context) {
 		btn.Background(pal.recessed)
 	}
 	btn.Children(func() {
-		ui.Box(c).Size(12, 12).Draw(func(pt *ui.Painter, r ui.Rect) {
-			s := float32(4.5)
-			gap := r.W - 2*s
-			for _, off := range [][2]float32{{0, 0}, {s + gap, 0}, {0, s + gap}, {s + gap, s + gap}} {
-				cell := ui.Rect{X: r.X + off[0], Y: r.Y + off[1], W: s, H: s}
-				if a.overview {
-					pt.Fill(cell, ink, 1)
-				} else {
-					pt.Stroke(cell, ink, 1.2, 1)
-				}
-			}
-		})
+		feather(c, icGrid, 14, ink)
 	})
 	if press(btn.Tooltip("Overview · live agent grid  " + keys("G") + " · pinch")) {
 		a.overview = !a.overview

@@ -1,7 +1,8 @@
 <script>
   import { untrack } from "svelte";
   import { orb } from "../lib/store.svelte.js";
-  import { collectTabActivity } from "../lib/utils.js";
+  import { collectTabActivity, processIconName } from "../lib/utils.js";
+  import Icon from "./Icon.svelte";
 
   let { tab = null, defaultOpen = false } = $props();
 
@@ -81,6 +82,7 @@
             >
               <span class="la-proc-main">
                 <i class="led" class:live={isLive} class:asks={isError} aria-hidden="true"></i>
+                <Icon name={processIconName(proc.kind, proc.verb)} size={12} class="la-proc-ico" />
                 <span class="la-verb">{proc.verb}</span>
                 {#if proc.target}<span class="la-target">{proc.target}</span>{/if}
                 <span class="la-proc-chev" class:open={isOpen} aria-hidden="true">›</span>
@@ -106,6 +108,7 @@
             <div class="la-proc">
               <span class="la-proc-main">
                 <i class="led" class:live={isLive} class:asks={isError} aria-hidden="true"></i>
+                <Icon name={processIconName(proc.kind, proc.verb)} size={12} class="la-proc-ico" />
                 <span class="la-verb">{proc.verb}</span>
                 {#if proc.target}<span class="la-target">{proc.target}</span>{/if}
               </span>

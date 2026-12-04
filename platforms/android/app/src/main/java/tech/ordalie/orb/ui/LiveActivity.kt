@@ -102,6 +102,19 @@ private fun Modifier.leftRail(color: Color, indent: Dp, bottom: Dp = 0.dp) =
         .padding(start = indent)
 
 @Composable
+private fun ProcessKindIcon(kind: String, verb: String, color: Color) {
+    val k = kind.lowercase()
+    val v = verb.lowercase()
+    when {
+        k == "scout" || v == "scout" -> EyeIcon(color, size = 12.dp)
+        k == "worker" || k == "subagent" || v == "worker" || v == "subagent" -> LightningIcon(color, size = 12.dp)
+        k == "job" || k == "background" || k == "bg" -> ActivityIcon(color, size = 12.dp)
+        k == "peer" -> SendIcon(color, size = 12.dp)
+        else -> TerminalIcon(color, size = 12.dp)
+    }
+}
+
+@Composable
 fun LiveActivityBar(t: Tab, rows: List<Row>, modifier: Modifier = Modifier) {
     val snap = collectTabActivity(t, rows)
     if (snap.isEmpty) return
@@ -130,6 +143,9 @@ fun LiveActivityBar(t: Tab, rows: List<Row>, modifier: Modifier = Modifier) {
 
                 snap.processes.forEach { proc ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Top) {
+                        Box(Modifier.padding(top = 2.dp)) {
+                            ProcessKindIcon(proc.kind, proc.verb, p.mute)
+                        }
                         T(proc.verb, size = 11.5.sp, weight = Medium, color = p.fg, lines = 1)
                         if (proc.target.isNotBlank() || proc.detail.isNotBlank()) {
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {

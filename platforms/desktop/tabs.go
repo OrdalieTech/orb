@@ -609,12 +609,8 @@ func (a *app) menuMark(c *ui.Context) {
 	if t != nil {
 		peer = t.Peer
 	}
-	e := ui.Row(c).Size(28, 28).Radius(6).Justify(ui.Center).Shrink(0).Children(func() {
-		ui.Box(c).Size(14, 10).Draw(func(pt *ui.Painter, r ui.Rect) {
-			for i := range 3 {
-				pt.Fill(ui.Rect{X: r.X, Y: r.Y + float32(i)*4.4, W: r.W, H: 1.3}, pal.mute, 0.6)
-			}
-		})
+	e := ui.Row(c).Size(28, 28).Radius(6).Justify(ui.Center).AlignItems(ui.Center).Shrink(0).Children(func() {
+		feather(c, icMenu, 15, pal.mute)
 	}).Tooltip("Menu")
 	hover(e, pal.hover)
 	e.Menu(func(m *ui.Menu) {
@@ -706,6 +702,7 @@ func (a *app) unarchiveThread(e Entry) {
 // or (⌥⇧↩) in a tile below.
 type hit struct {
 	title, meta        string
+	icon               *ui.SVG
 	score              int
 	live, asks         bool
 	archived           bool
@@ -746,7 +743,7 @@ func (a *app) paletteSheet(c *ui.Context) {
 			if m.Dir {
 				continue
 			}
-			add(hit{title: m.Name, meta: "Mitosis · " + cmp.Or(m.Rel, m.Path), hue: -1,
+			add(hit{title: m.Name, meta: "Mitosis · " + cmp.Or(m.Rel, m.Path), icon: icShared, hue: -1,
 				here:  func() { a.openFile("mitosis", m.Path, "") },
 				right: func() { a.openFile("mitosis", m.Path, "right") },
 				below: func() { a.openFile("mitosis", m.Path, "bottom") }}, m.Name, m.Rel, "shared mitosis")
@@ -757,7 +754,7 @@ func (a *app) paletteSheet(c *ui.Context) {
 			if m.Dir {
 				continue
 			}
-			add(hit{title: m.Name, meta: a.machineLabel(peer) + " · " + tidy(cmp.Or(m.Rel, m.Path)), hue: o.hue(peer),
+			add(hit{title: m.Name, meta: a.machineLabel(peer) + " · " + tidy(cmp.Or(m.Rel, m.Path)), icon: fileKindIcon(m.Name, false), hue: o.hue(peer),
 				here:  func() { a.openFile(peer, m.Path, "") },
 				right: func() { a.openFile(peer, m.Path, "right") },
 				below: func() { a.openFile(peer, m.Path, "bottom") }}, m.Name, m.Rel, m.Path)
@@ -770,7 +767,11 @@ func (a *app) paletteSheet(c *ui.Context) {
 				seenFiles[id] = true
 				id := id
 				title, tip, hue, _ := a.clientTabMeta(id)
-				add(hit{title: title, meta: "open", hue: hue,
+				ic := fileKindIcon(title, false)
+				if isTermTab(id) {
+					ic = icTerminal
+				}
+				add(hit{title: title, meta: "open", icon: ic, hue: hue,
 					here:  func() { a.show(id) },
 					right: func() { a.place(a.active, "right", id, false) },
 					below: func() { a.place(a.active, "bottom", id, false) }}, title, tip, "open file terminal")
@@ -784,37 +785,39 @@ func (a *app) paletteSheet(c *ui.Context) {
 			continue
 		}
 		hue := o.hue(rf.Machine)
+		ic := fileKindIcon(rf.Path, false)
 		if rf.Machine == "mitosis" {
 			hue = -1
+			ic = icShared
 		}
-		add(hit{title: tidy(rf.Path), meta: a.machineLabel(rf.Machine), hue: hue,
+		add(hit{title: tidy(rf.Path), meta: a.machineLabel(rf.Machine), icon: ic, hue: hue,
 			here:  func() { a.openFile(rf.Machine, rf.Path, "") },
 			right: func() { a.openFile(rf.Machine, rf.Path, "right") },
 			below: func() { a.openFile(rf.Machine, rf.Path, "bottom") }}, rf.Path, a.machineLabel(rf.Machine), "file")
 	}
 	// Quick workspace & model actions (aligned with Web CommandPalette).
 	if len(o.state.Tabs) > 0 || a.overview {
-		add(hit{title: "Overview · live agent grid", meta: keys("G") + " · pinch",
+		add(hit{title: "Overview · live agent grid", meta: keys("G") + " · pinch", icon: icGrid,
 			here: func() { a.overview = !a.overview; a.pinchScale = 1 }, right: func() { a.overview = !a.overview; a.pinchScale = 1 }}, "overview grid all agents tabs pinch")
 	}
 	if cur := o.tab(a.tab); cur != nil {
-		add(hit{title: "Rename session", meta: keys("R"), here: func() { a.renameTab(*cur) }, right: func() { a.renameTab(*cur) }}, "rename session", cur.Title)
+		add(hit{title: "Rename session", meta: keys("R"), icon: icEdit, here: func() { a.renameTab(*cur) }, right: func() { a.renameTab(*cur) }}, "rename session", cur.Title)
 	}
-	add(hit{title: "Model & reasoning", meta: map[bool]string{true: "⌃M", false: "Ctrl+M"}[runtime.GOOS == "darwin"],
+	add(hit{title: "Model & reasoning", meta: map[bool]string{true: "⌃M", false: "Ctrl+M"}[runtime.GOOS == "darwin"], icon: icOptions,
 		here: func() { a.chooseModel(o.tab(a.tab), true) }, right: func() { a.chooseModel(o.tab(a.tab), true) }}, "model reasoning thinking switch")
-	add(hit{title: "Cycle reasoning level", meta: "⇧Tab",
+	add(hit{title: "Cycle reasoning level", meta: "⇧Tab", icon: icOptions,
 		here: a.cycleReasoning, right: a.cycleReasoning}, "cycle reasoning thinking effort")
-	add(hit{title: "Toggle tool outputs", meta: map[bool]string{true: "⌃O", false: "Ctrl+O"}[runtime.GOOS == "darwin"],
+	add(hit{title: "Toggle tool outputs", meta: map[bool]string{true: "⌃O", false: "Ctrl+O"}[runtime.GOOS == "darwin"], icon: icTerminal,
 		here: a.toggleToolOutputs, right: a.toggleToolOutputs}, "toggle expand collapse tool outputs")
-	add(hit{title: "Split right", meta: keys("D"),
+	add(hit{title: "Split right", meta: keys("D"), icon: icSplitH,
 		here: func() { a.split(a.active, "right", &tile{}) }, right: func() { a.split(a.active, "right", &tile{}) }}, "split right tile pane")
-	add(hit{title: "Split down", meta: keys("⇧D"),
+	add(hit{title: "Split down", meta: keys("⇧D"), icon: icSplitV,
 		here: func() { a.split(a.active, "bottom", &tile{}) }, right: func() { a.split(a.active, "bottom", &tile{}) }}, "split down tile pane")
 	if !a.root.leaf() {
-		add(hit{title: "Even out tiles", meta: keys("⌃="),
+		add(hit{title: "Even out tiles", meta: keys("⌃="), icon: icGrid,
 			here: func() { a.root.even(true); a.reshape() }, right: func() { a.root.even(true); a.reshape() }}, "even equalize tiles split")
 	}
-	add(hit{title: "MCP servers", meta: "Settings → MCP",
+	add(hit{title: "MCP servers", meta: "Settings → MCP", icon: icActivity,
 		here: func() {
 			peer := o.state.Self
 			if cur := o.tab(a.tab); cur != nil {
@@ -831,13 +834,24 @@ func (a *app) paletteSheet(c *ui.Context) {
 			reread()
 			a.stack = []screen{{kind: "mcp", peer: peer}}
 		}}, "mcp servers tools oauth remote stdio")
-	add(hit{title: "Settings", meta: keys(","), here: a.settings, right: a.settings}, "settings preferences providers plugins mcp mitosis")
+	add(hit{title: "Keyboard shortcuts", meta: "?", icon: icKeyboard,
+		here: func() {
+			a.shortcutsOpen = true
+			a.shortcutsQuery = ""
+			a.shortcutsFocused = false
+		},
+		right: func() {
+			a.shortcutsOpen = true
+			a.shortcutsQuery = ""
+			a.shortcutsFocused = false
+		}}, "keyboard shortcuts hotkeys help ?")
+	add(hit{title: "Settings", meta: keys(","), icon: icSettings, here: a.settings, right: a.settings}, "settings preferences providers plugins mcp mitosis")
 	if a.updateAvailable() {
 		ver := a.latestKnownVersion()
-		add(hit{title: "Update Orb to " + ver, meta: "install latest release", hue: -1,
+		add(hit{title: "Update Orb to " + ver, meta: "install latest release", icon: icReload, hue: -1,
 			here: a.runUpdate, right: a.runUpdate}, "update upgrade version release "+ver)
 	}
-	add(hit{title: "Check for updates", meta: cmp.Or(a.currentOrbVersion(), "release check"), hue: -1,
+	add(hit{title: "Check for updates", meta: cmp.Or(a.currentOrbVersion(), "release check"), icon: icReload, hue: -1,
 		here: a.checkForUpdatesInteractive, right: a.checkForUpdatesInteractive}, "check for updates version release")
 
 	for _, m := range o.home.Machines {
@@ -941,8 +955,12 @@ func (a *app) paletteSheet(c *ui.Context) {
 				ui.Text(c, "Nothing matches “"+strings.TrimSpace(a.search)+"”").Padding(12, 10).FontSize(12).TextColor(pal.meta)
 			}
 			for i, h := range hits {
-				row := ui.Row(c.Key(fmt.Sprint(i))).FillWidth().Padding(8, 10).Gap(10).Radius(8).Children(func() {
-					where(c, h.hue, h.live, h.asks, pal.mute)
+				row := ui.Row(c.Key(fmt.Sprint(i))).FillWidth().Padding(8, 10).Gap(10).Radius(8).AlignItems(ui.Center).Children(func() {
+					if h.icon != nil {
+						feather(c, h.icon, 13, pal.meta)
+					} else {
+						where(c, h.hue, h.live, h.asks, pal.mute)
+					}
 					title := ui.Text(c, h.title).Grow(1).Basis(0).SingleLine()
 					if h.archived {
 						title.TextColor(pal.meta)

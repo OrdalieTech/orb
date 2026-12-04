@@ -189,7 +189,7 @@
         title="Overview grid (Alt+G)"
         aria-label="Overview grid"
       >
-        <span class="grid-ico" class:filled={orb.overview}><i></i><i></i><i></i><i></i></span>
+        <Icon name="grid" size={14} />
       </button>
     {/if}
 
@@ -200,7 +200,7 @@
       title="Settings (Ctrl/⌘+,)"
       aria-label="Settings"
     >
-      <span class="menu-lines"></span>
+      <Icon name="menu" size={15} />
     </button>
   </div>
 </nav>
@@ -394,28 +394,6 @@
     white-space: nowrap;
   }
   .update-pill:hover { opacity: 0.86; }
-
-  .grid-ico {
-    display: grid;
-    grid-template-columns: 5px 5px;
-    gap: 2px;
-  }
-  .grid-ico i {
-    width: 5px;
-    height: 5px;
-    border: 1.4px solid currentColor;
-  }
-  .grid-ico.filled i { background: currentColor; }
-
-  .menu-lines {
-    width: 14px;
-    height: 10px;
-    background:
-      linear-gradient(currentColor 0 0) top / 100% 1.6px no-repeat,
-      linear-gradient(currentColor 0 0) center / 100% 1.6px no-repeat,
-      linear-gradient(currentColor 0 0) bottom / 100% 1.6px no-repeat;
-    color: var(--fg);
-  }
 
   @media (hover: hover) {
     .orb-mark:hover:not(.on),

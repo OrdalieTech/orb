@@ -19,6 +19,7 @@ import {
   detectFilePath,
   formatQuote,
   fileIconName,
+  processIconName,
 } from "../src/lib/utils.js";
 
 test("stripAnsi removes CSI escape sequences and bare SGR codes", () => {
@@ -344,11 +345,22 @@ test("formatQuote formats trimmed selection as blockquote with trailing blank li
   assert.equal(formatQuote("   "), "");
 });
 
-test("fileIconName maps dirs and extensions to Feather icon names", () => {
+test("fileIconName maps dirs and extensions to icon names", () => {
   assert.equal(fileIconName("src", true), "folder");
   assert.equal(fileIconName("photo.png", false), "image");
   assert.equal(fileIconName("clip.mp4", false), "video");
   assert.equal(fileIconName("App.svelte", false), "file-code");
   assert.equal(fileIconName("notes.md", false), "file-code");
   assert.equal(fileIconName("archive.bin", false), "file");
+});
+
+test("processIconName maps live process kinds and verbs to Bytesize icon names", () => {
+  assert.equal(processIconName("subagent", "scout"), "eye");
+  assert.equal(processIconName("subagent", "SCOUT"), "eye");
+  assert.equal(processIconName("subagent", "worker"), "lightning");
+  assert.equal(processIconName("subagent", ""), "lightning");
+  assert.equal(processIconName("job", "npm run build"), "activity");
+  assert.equal(processIconName("peer", "ask"), "send");
+  assert.equal(processIconName("action", "bash"), "terminal");
+  assert.equal(processIconName("", ""), "terminal");
 });

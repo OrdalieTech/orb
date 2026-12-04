@@ -4,514 +4,513 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 enum class IconDir { Up, Down, Left, Right }
 
-/** Bold centered up-arrow for the circular send / steer button. */
-@Composable
-fun SendIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 18.dp) =
-    Canvas(modifier.size(size)) {
-        val stroke = 2.2.dp.toPx()
-        val cx = this.size.width / 2f
-        val top = this.size.height * 0.20f
-        val bottom = this.size.height * 0.80f
-        val wingX = this.size.width * 0.28f
-        val wingY = this.size.height * 0.48f
-        drawLine(color, Offset(cx, bottom), Offset(cx, top), stroke, StrokeCap.Round)
-        drawPath(
-            Path().apply {
-                moveTo(cx - wingX, wingY)
-                lineTo(cx, top)
-                lineTo(cx + wingX, wingY)
-            },
-            color = color,
-            style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round),
-        )
+/**
+ * Bytesize Icons (MIT) 32x32 architectural grid helper.
+ * Sharp StrokeCap.Butt + StrokeJoin.Miter, consistent 2.25/32 stroke thickness.
+ */
+private class BytesizeScope(
+    val draw: DrawScope,
+    val color: Color,
+    val strokePx: Float,
+) {
+    val style = Stroke(width = strokePx, cap = StrokeCap.Butt, join = StrokeJoin.Miter)
+
+    fun px(v: Float): Float = draw.size.width * (v / 32f)
+    fun pt(x: Float, y: Float): Offset = Offset(px(x), px(y))
+
+    fun line(x1: Float, y1: Float, x2: Float, y2: Float) {
+        draw.drawLine(color, pt(x1, y1), pt(x2, y2), strokePx, StrokeCap.Butt)
     }
 
-/** Centered rounded square for the circular stop button. */
+    fun circle(cx: Float, cy: Float, r: Float, fill: Boolean = false) {
+        if (fill) {
+            draw.drawCircle(color, radius = px(r), center = pt(cx, cy))
+        } else {
+            draw.drawCircle(color, radius = px(r), center = pt(cx, cy), style = style)
+        }
+    }
+
+    fun rect(x: Float, y: Float, w: Float, h: Float, fill: Boolean = false, alpha: Float = 1f) {
+        val c = if (alpha == 1f) color else color.copy(alpha = alpha)
+        if (fill) {
+            draw.drawRect(c, topLeft = pt(x, y), size = Size(px(w), px(h)))
+        } else {
+            draw.drawRect(c, topLeft = pt(x, y), size = Size(px(w), px(h)), style = style)
+        }
+    }
+
+    fun path(fill: Boolean = false, build: PathBuilder.() -> Unit) {
+        val p = Path()
+        PathBuilder(p, this).build()
+        if (fill) {
+            draw.drawPath(p, color = color)
+        } else {
+            draw.drawPath(p, color = color, style = style)
+        }
+    }
+
+    fun arc(x: Float, y: Float, w: Float, h: Float, startAngle: Float, sweepAngle: Float) {
+        draw.drawArc(
+            color = color,
+            startAngle = startAngle,
+            sweepAngle = sweepAngle,
+            useCenter = false,
+            topLeft = pt(x, y),
+            size = Size(px(w), px(h)),
+            style = style,
+        )
+    }
+}
+
+private class PathBuilder(private val p: Path, private val s: BytesizeScope) {
+    fun moveTo(x: Float, y: Float) = p.moveTo(s.px(x), s.px(y))
+    fun lineTo(x: Float, y: Float) = p.lineTo(s.px(x), s.px(y))
+    fun cubicTo(x1: Float, y1: Float, x2: Float, y2: Float, x3: Float, y3: Float) =
+        p.cubicTo(s.px(x1), s.px(y1), s.px(x2), s.px(y2), s.px(x3), s.px(y3))
+    fun close() = p.close()
+}
+
+@Composable
+private fun BytesizeCanvas(
+    color: Color,
+    modifier: Modifier = Modifier,
+    size: Dp,
+    strokeWidth: Dp = Dp.Unspecified,
+    block: BytesizeScope.() -> Unit,
+) = Canvas(modifier.size(size)) {
+    val stroke = if (strokeWidth == Dp.Unspecified) this.size.width * 2.25f / 32f else strokeWidth.toPx()
+    BytesizeScope(this, color, stroke).block()
+}
+
+/** Crisp architectural up-arrow for the circular send / steer button. */
+@Composable
+fun SendIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 18.dp) =
+    BytesizeCanvas(color, modifier, size) {
+        path {
+            moveTo(6f, 12f)
+            lineTo(16f, 3f)
+            lineTo(26f, 12f)
+        }
+        line(16f, 3f, 16f, 29f)
+    }
+
+/** Crisp architectural square for the circular stop button. */
 @Composable
 fun StopIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 12.dp) =
-    Canvas(modifier.size(size)) {
-        val r = 2.4.dp.toPx()
-        drawRoundRect(
-            color = color,
-            topLeft = Offset.Zero,
-            size = this.size,
-            cornerRadius = CornerRadius(r, r),
-        )
+    BytesizeCanvas(color, modifier, size) {
+        rect(7f, 7f, 18f, 18f, fill = true)
     }
 
 /** Crisp vector paperclip for attaching / citing files and images. */
 @Composable
 fun AttachIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 18.dp) =
-    Canvas(modifier.size(size)) {
-        val w = this.size.width
-        val h = this.size.height
-        val stroke = 1.9.dp.toPx()
-        val path = Path().apply {
-            moveTo(w * 0.72f, h * 0.34f)
-            lineTo(w * 0.42f, h * 0.64f)
-            cubicTo(w * 0.34f, h * 0.72f, w * 0.22f, h * 0.60f, w * 0.30f, h * 0.52f)
-            lineTo(w * 0.62f, h * 0.20f)
-            cubicTo(w * 0.74f, h * 0.08f, w * 0.92f, h * 0.26f, w * 0.80f, h * 0.38f)
-            lineTo(w * 0.44f, h * 0.74f)
-            cubicTo(w * 0.28f, h * 0.90f, w * 0.06f, h * 0.68f, w * 0.22f, h * 0.52f)
-            lineTo(w * 0.52f, h * 0.22f)
+    BytesizeCanvas(color, modifier, size) {
+        path {
+            moveTo(23f, 11f)
+            lineTo(13.5f, 20.5f)
+            cubicTo(11f, 23f, 7f, 19f, 9.5f, 16.5f)
+            lineTo(20f, 6f)
+            cubicTo(24f, 2f, 30f, 8f, 26f, 12f)
+            lineTo(14f, 24f)
+            cubicTo(9f, 29f, 2f, 22f, 7f, 17f)
+            lineTo(17f, 7f)
         }
-        drawPath(
-            path = path,
-            color = color,
-            style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round),
-        )
     }
 
 /** Crisp left chevron for screen headers. */
 @Composable
 fun BackIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 20.dp) =
-    ChevronIcon(IconDir.Left, color, modifier, size, strokeWidth = 2.0.dp)
+    ChevronIcon(IconDir.Left, color, modifier, size)
 
 /** Symmetric × for closing tabs, notices, viewer, and chips. */
 @Composable
-fun CloseIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 14.dp, strokeWidth: Dp = 1.9.dp) =
-    Canvas(modifier.size(size)) {
-        val stroke = strokeWidth.toPx()
-        val pad = this.size.width * 0.22f
-        val end = this.size.width - pad
-        drawLine(color, Offset(pad, pad), Offset(end, end), stroke, StrokeCap.Round)
-        drawLine(color, Offset(end, pad), Offset(pad, end), stroke, StrokeCap.Round)
+fun CloseIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 14.dp, strokeWidth: Dp = Dp.Unspecified) =
+    BytesizeCanvas(color, modifier, size, strokeWidth) {
+        line(5f, 27f, 27f, 5f)
+        line(27f, 27f, 5f, 5f)
     }
 
 /** Directional chevron for disclosure rows, dropdowns, and navigation hints. */
 @Composable
-fun ChevronIcon(dir: IconDir, color: Color, modifier: Modifier = Modifier, size: Dp = 14.dp, strokeWidth: Dp = 1.9.dp) =
-    Canvas(modifier.size(size)) {
-        val stroke = strokeWidth.toPx()
-        val w = this.size.width
-        val h = this.size.height
-        val path = Path().apply {
+fun ChevronIcon(dir: IconDir, color: Color, modifier: Modifier = Modifier, size: Dp = 14.dp, strokeWidth: Dp = Dp.Unspecified) =
+    BytesizeCanvas(color, modifier, size, strokeWidth) {
+        path {
             when (dir) {
                 IconDir.Right -> {
-                    moveTo(w * 0.36f, h * 0.22f)
-                    lineTo(w * 0.66f, h * 0.50f)
-                    lineTo(w * 0.36f, h * 0.78f)
+                    moveTo(12f, 6f)
+                    lineTo(22f, 16f)
+                    lineTo(12f, 26f)
                 }
                 IconDir.Left -> {
-                    moveTo(w * 0.64f, h * 0.22f)
-                    lineTo(w * 0.34f, h * 0.50f)
-                    lineTo(w * 0.64f, h * 0.78f)
+                    moveTo(20f, 6f)
+                    lineTo(10f, 16f)
+                    lineTo(20f, 26f)
                 }
                 IconDir.Down -> {
-                    moveTo(w * 0.22f, h * 0.36f)
-                    lineTo(w * 0.50f, h * 0.66f)
-                    lineTo(w * 0.78f, h * 0.36f)
+                    moveTo(6f, 12f)
+                    lineTo(16f, 22f)
+                    lineTo(26f, 12f)
                 }
                 IconDir.Up -> {
-                    moveTo(w * 0.22f, h * 0.64f)
-                    lineTo(w * 0.50f, h * 0.34f)
-                    lineTo(w * 0.78f, h * 0.64f)
+                    moveTo(6f, 20f)
+                    lineTo(16f, 10f)
+                    lineTo(26f, 20f)
                 }
             }
         }
-        drawPath(
-            path = path,
-            color = color,
-            style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round),
-        )
     }
 
 /** Crisp aligned >_ vector for the terminal button. */
 @Composable
 fun TerminalIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 18.dp) =
-    Canvas(modifier.size(size)) {
-        val stroke = 2.0.dp.toPx()
-        val w = this.size.width
-        val h = this.size.height
-        drawPath(
-            Path().apply {
-                moveTo(w * 0.16f, h * 0.28f)
-                lineTo(w * 0.44f, h * 0.50f)
-                lineTo(w * 0.16f, h * 0.72f)
-            },
-            color = color,
-            style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round),
-        )
-        drawLine(
-            color = color,
-            start = Offset(w * 0.54f, h * 0.72f),
-            end = Offset(w * 0.86f, h * 0.72f),
-            strokeWidth = stroke,
-            cap = StrokeCap.Round,
-        )
+    BytesizeCanvas(color, modifier, size) {
+        path {
+            moveTo(4f, 9f)
+            lineTo(13f, 16f)
+            lineTo(4f, 23f)
+        }
+        line(15f, 23f, 28f, 23f)
     }
 
-/** Three centered horizontal dots for overflow menus. */
+/** Three centered horizontal squares for overflow menus. */
 @Composable
 fun MoreIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 18.dp) =
-    Canvas(modifier.size(size)) {
-        val r = 1.6.dp.toPx()
-        val cy = this.size.height / 2f
-        listOf(0.22f, 0.50f, 0.78f).forEach { f ->
-            drawCircle(color, radius = r, center = Offset(this.size.width * f, cy))
-        }
+    BytesizeCanvas(color, modifier, size) {
+        circle(7f, 16f, 2.2f, fill = true)
+        circle(16f, 16f, 2.2f, fill = true)
+        circle(25f, 16f, 2.2f, fill = true)
     }
 
 /** Symmetric + icon for add / pair / cite actions. */
 @Composable
-fun PlusIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 14.dp, strokeWidth: Dp = 1.9.dp) =
-    Canvas(modifier.size(size)) {
-        val stroke = strokeWidth.toPx()
-        val c = this.size.width / 2f
-        val pad = this.size.width * 0.20f
-        val end = this.size.width - pad
-        drawLine(color, Offset(c, pad), Offset(c, end), stroke, StrokeCap.Round)
-        drawLine(color, Offset(pad, c), Offset(end, c), stroke, StrokeCap.Round)
+fun PlusIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 14.dp, strokeWidth: Dp = Dp.Unspecified) =
+    BytesizeCanvas(color, modifier, size, strokeWidth) {
+        line(16f, 4f, 16f, 28f)
+        line(4f, 16f, 28f, 16f)
     }
 
 /** Directional arrow for peer exchanges and terminal keys. */
 @Composable
-fun ArrowIcon(dir: IconDir, color: Color, modifier: Modifier = Modifier, size: Dp = 14.dp, strokeWidth: Dp = 1.9.dp) =
-    Canvas(modifier.size(size)) {
-        val stroke = strokeWidth.toPx()
-        val w = this.size.width
-        val h = this.size.height
-        val cx = w / 2f
-        val cy = h / 2f
-        val head = Path()
+fun ArrowIcon(dir: IconDir, color: Color, modifier: Modifier = Modifier, size: Dp = 14.dp, strokeWidth: Dp = Dp.Unspecified) =
+    BytesizeCanvas(color, modifier, size, strokeWidth) {
         when (dir) {
             IconDir.Left -> {
-                drawLine(color, Offset(w * 0.80f, cy), Offset(w * 0.22f, cy), stroke, StrokeCap.Round)
-                head.moveTo(w * 0.46f, h * 0.26f)
-                head.lineTo(w * 0.20f, cy)
-                head.lineTo(w * 0.46f, h * 0.74f)
+                line(28f, 16f, 5f, 16f)
+                path {
+                    moveTo(13f, 8f)
+                    lineTo(5f, 16f)
+                    lineTo(13f, 24f)
+                }
             }
             IconDir.Right -> {
-                drawLine(color, Offset(w * 0.20f, cy), Offset(w * 0.78f, cy), stroke, StrokeCap.Round)
-                head.moveTo(w * 0.54f, h * 0.26f)
-                head.lineTo(w * 0.80f, cy)
-                head.lineTo(w * 0.54f, h * 0.74f)
+                line(4f, 16f, 27f, 16f)
+                path {
+                    moveTo(19f, 8f)
+                    lineTo(27f, 16f)
+                    lineTo(19f, 24f)
+                }
             }
             IconDir.Up -> {
-                drawLine(color, Offset(cx, h * 0.80f), Offset(cx, h * 0.22f), stroke, StrokeCap.Round)
-                head.moveTo(w * 0.26f, h * 0.46f)
-                head.lineTo(cx, h * 0.20f)
-                head.lineTo(w * 0.74f, h * 0.46f)
+                line(16f, 28f, 16f, 5f)
+                path {
+                    moveTo(8f, 13f)
+                    lineTo(16f, 5f)
+                    lineTo(24f, 13f)
+                }
             }
             IconDir.Down -> {
-                drawLine(color, Offset(cx, h * 0.20f), Offset(cx, h * 0.78f), stroke, StrokeCap.Round)
-                head.moveTo(w * 0.26f, h * 0.54f)
-                head.lineTo(cx, h * 0.80f)
-                head.lineTo(w * 0.74f, h * 0.54f)
+                line(16f, 4f, 16f, 27f)
+                path {
+                    moveTo(8f, 19f)
+                    lineTo(16f, 27f)
+                    lineTo(24f, 19f)
+                }
             }
         }
-        drawPath(
-            path = head,
-            color = color,
-            style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round),
-        )
     }
 
-/** Crisp vector folder outline for directory headers and chips. */
+/** Bytesize folder outline with top rule. */
 @Composable
 fun FolderIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 15.dp) =
-    Canvas(modifier.size(size)) {
-        val stroke = 1.6.dp.toPx()
-        val w = this.size.width
-        val h = this.size.height
-        val path = Path().apply {
-            moveTo(w * 0.12f, h * 0.28f)
-            lineTo(w * 0.42f, h * 0.28f)
-            lineTo(w * 0.52f, h * 0.38f)
-            lineTo(w * 0.88f, h * 0.38f)
-            lineTo(w * 0.88f, h * 0.80f)
-            lineTo(w * 0.12f, h * 0.80f)
+    BytesizeCanvas(color, modifier, size) {
+        path {
+            moveTo(2f, 26f)
+            lineTo(30f, 26f)
+            lineTo(30f, 7f)
+            lineTo(14f, 7f)
+            lineTo(10f, 4f)
+            lineTo(2f, 4f)
             close()
         }
-        drawPath(
-            path = path,
-            color = color,
-            style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round),
-        )
+        line(30f, 12f, 2f, 12f)
     }
 
-/** Crisp 2x2 swatch icon for machine channel color selection. */
+/** Crisp 2x2 architectural swatch icon for machine channel color selection. */
 @Composable
 fun PaletteIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 15.dp) =
-    Canvas(modifier.size(size)) {
-        val w = this.size.width
-        val h = this.size.height
-        val cell = w * 0.34f
-        val gap = w * 0.10f
-        val startX = (w - (cell * 2 + gap)) / 2f
-        val startY = (h - (cell * 2 + gap)) / 2f
-        val r = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx())
-        listOf(
-            Offset(startX, startY) to 1f,
-            Offset(startX + cell + gap, startY) to 0.65f,
-            Offset(startX, startY + cell + gap) to 0.65f,
-            Offset(startX + cell + gap, startY + cell + gap) to 0.35f,
-        ).forEach { (pos, alpha) ->
-            drawRoundRect(color.copy(alpha = alpha), topLeft = pos, size = Size(cell, cell), cornerRadius = r)
-        }
+    BytesizeCanvas(color, modifier, size) {
+        rect(4f, 4f, 10f, 10f, fill = true, alpha = 1f)
+        rect(18f, 4f, 10f, 10f, fill = true, alpha = 0.65f)
+        rect(4f, 18f, 10f, 10f, fill = true, alpha = 0.65f)
+        rect(18f, 18f, 10f, 10f, fill = true, alpha = 0.35f)
     }
 
 /** Minimalist CPU / node icon for machine telemetry headers. */
 @Composable
 fun CpuIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 15.dp) =
-    Canvas(modifier.size(size)) {
-        val stroke = 1.5.dp.toPx()
-        val w = this.size.width
-        val h = this.size.height
-        val pad = w * 0.26f
-        val body = w - pad * 2
-        drawRoundRect(
-            color = color,
-            topLeft = Offset(pad, pad),
-            size = Size(body, body),
-            cornerRadius = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx()),
-            style = Stroke(width = stroke),
-        )
-        listOf(0.40f, 0.60f).forEach { f ->
-            drawLine(color, Offset(w * f, h * 0.10f), Offset(w * f, pad), stroke, StrokeCap.Round)
-            drawLine(color, Offset(w * f, h - pad), Offset(w * f, h * 0.90f), stroke, StrokeCap.Round)
-            drawLine(color, Offset(w * 0.10f, h * f), Offset(pad, h * f), stroke, StrokeCap.Round)
-            drawLine(color, Offset(w - pad, h * f), Offset(w * 0.90f, h * f), stroke, StrokeCap.Round)
-        }
+    BytesizeCanvas(color, modifier, size) {
+        rect(8f, 8f, 16f, 16f)
+        line(12f, 3f, 12f, 8f)
+        line(20f, 3f, 20f, 8f)
+        line(12f, 24f, 12f, 29f)
+        line(20f, 24f, 20f, 29f)
+        line(3f, 12f, 8f, 12f)
+        line(3f, 20f, 8f, 20f)
+        line(24f, 12f, 29f, 12f)
+        line(24f, 20f, 29f, 20f)
     }
 
-/** Feather-style document outline with folded corner. */
+/** Bytesize document outline with folded corner. */
 @Composable
 fun FileIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 15.dp) =
-    Canvas(modifier.size(size)) {
-        val stroke = 1.8.dp.toPx()
-        val w = this.size.width
-        val h = this.size.height
-        val body = Path().apply {
-            moveTo(w * 0.22f, h * 0.12f)
-            lineTo(w * 0.58f, h * 0.12f)
-            lineTo(w * 0.80f, h * 0.34f)
-            lineTo(w * 0.80f, h * 0.88f)
-            lineTo(w * 0.22f, h * 0.88f)
+    BytesizeCanvas(color, modifier, size) {
+        path {
+            moveTo(6f, 2f)
+            lineTo(6f, 30f)
+            lineTo(26f, 30f)
+            lineTo(26f, 10f)
+            lineTo(18f, 2f)
             close()
         }
-        val fold = Path().apply {
-            moveTo(w * 0.58f, h * 0.12f)
-            lineTo(w * 0.58f, h * 0.34f)
-            lineTo(w * 0.80f, h * 0.34f)
+        path {
+            moveTo(18f, 2f)
+            lineTo(18f, 10f)
+            lineTo(26f, 10f)
         }
-        val style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        drawPath(body, color = color, style = style)
-        drawPath(fold, color = color, style = style)
     }
 
-/** Feather-style angle brackets `< >` for source code files. */
+/** Bytesize angle brackets `</>` for source code files. */
 @Composable
 fun CodeIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 15.dp) =
-    Canvas(modifier.size(size)) {
-        val stroke = 1.8.dp.toPx()
-        val w = this.size.width
-        val h = this.size.height
-        val style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        drawPath(
-            Path().apply {
-                moveTo(w * 0.36f, h * 0.26f)
-                lineTo(w * 0.14f, h * 0.50f)
-                lineTo(w * 0.36f, h * 0.74f)
-            },
-            color = color,
-            style = style,
-        )
-        drawPath(
-            Path().apply {
-                moveTo(w * 0.64f, h * 0.26f)
-                lineTo(w * 0.86f, h * 0.50f)
-                lineTo(w * 0.64f, h * 0.74f)
-            },
-            color = color,
-            style = style,
-        )
+    BytesizeCanvas(color, modifier, size) {
+        path {
+            moveTo(10f, 9f)
+            lineTo(3f, 17f)
+            lineTo(10f, 25f)
+        }
+        path {
+            moveTo(22f, 9f)
+            lineTo(29f, 17f)
+            lineTo(22f, 25f)
+        }
+        line(18f, 7f, 14f, 27f)
     }
 
-/** Feather-style image frame with sun dot and mountain horizon. */
+/** Bytesize image frame with sun circle and mountain peaks. */
 @Composable
 fun ImageIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 15.dp) =
-    Canvas(modifier.size(size)) {
-        val stroke = 1.8.dp.toPx()
-        val w = this.size.width
-        val h = this.size.height
-        val pad = w * 0.14f
-        val r = 2.dp.toPx()
-        drawRoundRect(
-            color = color,
-            topLeft = Offset(pad, pad),
-            size = Size(w - pad * 2, h - pad * 2),
-            cornerRadius = CornerRadius(r, r),
-            style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round),
-        )
-        drawCircle(color = color, radius = w * 0.06f, center = Offset(w * 0.36f, h * 0.36f))
-        drawPath(
-            Path().apply {
-                moveTo(w * 0.18f, h * 0.78f)
-                lineTo(w * 0.44f, h * 0.54f)
-                lineTo(w * 0.60f, h * 0.68f)
-                lineTo(w * 0.74f, h * 0.52f)
-                lineTo(w * 0.84f, h * 0.66f)
-            },
-            color = color,
-            style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round),
-        )
+    BytesizeCanvas(color, modifier, size) {
+        rect(2f, 2f, 28f, 28f)
+        circle(10f, 9f, 3f)
+        path {
+            moveTo(2f, 24f)
+            lineTo(10f, 16f)
+            lineTo(16f, 22f)
+            lineTo(23f, 14f)
+            lineTo(30f, 22f)
+        }
     }
 
-/** Feather-style video camera outline. */
+/** Bytesize video camera outline. */
 @Composable
 fun VideoIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 15.dp) =
-    Canvas(modifier.size(size)) {
-        val stroke = 1.8.dp.toPx()
-        val w = this.size.width
-        val h = this.size.height
-        val r = 2.dp.toPx()
-        val style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        drawRoundRect(
-            color = color,
-            topLeft = Offset(w * 0.10f, h * 0.24f),
-            size = Size(w * 0.54f, h * 0.52f),
-            cornerRadius = CornerRadius(r, r),
-            style = style,
-        )
-        drawPath(
-            Path().apply {
-                moveTo(w * 0.66f, h * 0.42f)
-                lineTo(w * 0.90f, h * 0.28f)
-                lineTo(w * 0.90f, h * 0.72f)
-                lineTo(w * 0.66f, h * 0.58f)
-                close()
-            },
-            color = color,
-            style = style,
-        )
+    BytesizeCanvas(color, modifier, size) {
+        rect(2f, 8f, 20f, 16f)
+        path {
+            moveTo(22f, 13f)
+            lineTo(30f, 8f)
+            lineTo(30f, 24f)
+            lineTo(22f, 19f)
+            close()
+        }
     }
 
-/** Feather-style share/network nodes icon for Mitosis shared files. */
+/** Bespoke Orb Mitosis twin interlocking cells for shared files. */
 @Composable
 fun SharedIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 15.dp) =
-    Canvas(modifier.size(size)) {
-        val stroke = 1.8.dp.toPx()
-        val w = this.size.width
-        val h = this.size.height
-        val r = w * 0.11f
-        val left = Offset(w * 0.24f, h * 0.50f)
-        val topRight = Offset(w * 0.76f, h * 0.22f)
-        val botRight = Offset(w * 0.76f, h * 0.78f)
-        drawLine(color, Offset(left.x + r, left.y - r * 0.45f), Offset(topRight.x - r, topRight.y + r * 0.45f), stroke, StrokeCap.Round)
-        drawLine(color, Offset(left.x + r, left.y + r * 0.45f), Offset(botRight.x - r, botRight.y - r * 0.45f), stroke, StrokeCap.Round)
-        val style = Stroke(width = stroke)
-        drawCircle(color, radius = r, center = left, style = style)
-        drawCircle(color, radius = r, center = topRight, style = style)
-        drawCircle(color, radius = r, center = botRight, style = style)
+    BytesizeCanvas(color, modifier, size) {
+        circle(11f, 16f, 8f)
+        circle(21f, 16f, 8f)
     }
 
-/** Feather-style magnifying glass for search inputs. */
+/** Bytesize magnifying glass for search inputs. */
 @Composable
 fun SearchIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 15.dp) =
-    Canvas(modifier.size(size)) {
-        val stroke = 1.8.dp.toPx()
-        val w = this.size.width
-        val h = this.size.height
-        val center = Offset(w * 0.44f, h * 0.44f)
-        val radius = w * 0.28f
-        drawCircle(color = color, radius = radius, center = center, style = Stroke(width = stroke))
-        drawLine(
-            color = color,
-            start = Offset(w * 0.65f, h * 0.65f),
-            end = Offset(w * 0.88f, h * 0.88f),
-            strokeWidth = stroke,
-            cap = StrokeCap.Round,
-        )
+    BytesizeCanvas(color, modifier, size) {
+        circle(14f, 14f, 11f)
+        line(22f, 22f, 30f, 30f)
     }
 
-/** Feather-style overlapping sheets for copying code blocks. */
+/** Bytesize overlapping sheets for copying code blocks. */
 @Composable
 fun CopyIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 13.dp) =
-    Canvas(modifier.size(size)) {
-        val stroke = 1.8.dp.toPx()
-        val w = this.size.width
-        val h = this.size.height
-        val r = 1.8.dp.toPx()
-        val style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        drawRoundRect(
-            color = color,
-            topLeft = Offset(w * 0.36f, h * 0.36f),
-            size = Size(w * 0.52f, h * 0.52f),
-            cornerRadius = CornerRadius(r, r),
-            style = style,
-        )
-        drawPath(
-            Path().apply {
-                moveTo(w * 0.24f, h * 0.64f)
-                lineTo(w * 0.16f, h * 0.64f)
-                lineTo(w * 0.16f, h * 0.16f)
-                lineTo(w * 0.64f, h * 0.16f)
-                lineTo(w * 0.64f, h * 0.24f)
-            },
-            color = color,
-            style = style,
-        )
+    BytesizeCanvas(color, modifier, size) {
+        rect(10f, 10f, 18f, 20f)
+        path {
+            moveTo(22f, 10f)
+            lineTo(22f, 4f)
+            lineTo(4f, 4f)
+            lineTo(4f, 22f)
+            lineTo(10f, 22f)
+        }
     }
 
-/** Feather-style pencil for inline message editing. */
+/** Bytesize checkmark. */
+@Composable
+fun CheckIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 14.dp) =
+    BytesizeCanvas(color, modifier, size) {
+        path {
+            moveTo(2f, 20f)
+            lineTo(12f, 28f)
+            lineTo(30f, 4f)
+        }
+    }
+
+/** Bytesize external link arrow. */
+@Composable
+fun ExternalIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 14.dp) =
+    BytesizeCanvas(color, modifier, size) {
+        path {
+            moveTo(14f, 9f)
+            lineTo(3f, 9f)
+            lineTo(3f, 29f)
+            lineTo(23f, 29f)
+            lineTo(23f, 18f)
+        }
+        path {
+            moveTo(18f, 4f)
+            lineTo(28f, 4f)
+            lineTo(28f, 14f)
+        }
+        line(28f, 4f, 14f, 18f)
+    }
+
+/** Bytesize pencil for inline message editing. */
 @Composable
 fun EditIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 13.dp) =
-    Canvas(modifier.size(size)) {
-        val stroke = 1.8.dp.toPx()
-        val w = this.size.width
-        val h = this.size.height
-        val style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        drawPath(
-            Path().apply {
-                moveTo(w * 0.68f, h * 0.16f)
-                lineTo(w * 0.84f, h * 0.32f)
-                lineTo(w * 0.34f, h * 0.82f)
-                lineTo(w * 0.14f, h * 0.86f)
-                lineTo(w * 0.18f, h * 0.66f)
-                close()
-            },
-            color = color,
-            style = style,
-        )
+    BytesizeCanvas(color, modifier, size) {
+        path {
+            moveTo(30f, 7f)
+            lineTo(25f, 2f)
+            lineTo(5f, 22f)
+            lineTo(3f, 29f)
+            lineTo(10f, 27f)
+            close()
+        }
+        line(21f, 6f, 26f, 11f)
+        line(5f, 22f, 10f, 27f)
     }
 
-/** Feather-style git branch mark for conversation branch switchers. */
+/** Bytesize git branch / fork mark. */
 @Composable
 fun BranchIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 13.dp) =
-    Canvas(modifier.size(size)) {
-        val stroke = 1.8.dp.toPx()
-        val w = this.size.width
-        val h = this.size.height
-        val r = w * 0.11f
-        val style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        val topLeft = Offset(w * 0.26f, h * 0.22f)
-        val botLeft = Offset(w * 0.26f, h * 0.78f)
-        val topRight = Offset(w * 0.74f, h * 0.28f)
-        drawCircle(color, radius = r, center = topLeft, style = style)
-        drawCircle(color, radius = r, center = botLeft, style = style)
-        drawCircle(color, radius = r, center = topRight, style = style)
-        drawLine(color, Offset(topLeft.x, topLeft.y + r), Offset(botLeft.x, botLeft.y - r), stroke, StrokeCap.Round)
-        drawPath(
-            Path().apply {
-                moveTo(topRight.x, topRight.y + r)
-                cubicTo(topRight.x, h * 0.62f, topLeft.x, h * 0.56f, botLeft.x, botLeft.y - r)
-            },
-            color = color,
-            style = style,
-        )
+    BytesizeCanvas(color, modifier, size) {
+        circle(8f, 7f, 3.5f)
+        circle(8f, 25f, 3.5f)
+        circle(24f, 9f, 3.5f)
+        line(8f, 10.5f, 8f, 21.5f)
+        path {
+            moveTo(24f, 12.5f)
+            cubicTo(24f, 20f, 8f, 18f, 8f, 21.5f)
+        }
+    }
+
+/** Bytesize activity pulse for background jobs. */
+@Composable
+fun ActivityIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 15.dp) =
+    BytesizeCanvas(color, modifier, size) {
+        path {
+            moveTo(4f, 16f)
+            lineTo(11f, 16f)
+            lineTo(14f, 29f)
+            lineTo(18f, 3f)
+            lineTo(21f, 16f)
+            lineTo(28f, 16f)
+        }
+    }
+
+/** Bytesize eye for scout processes. */
+@Composable
+fun EyeIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 15.dp) =
+    BytesizeCanvas(color, modifier, size) {
+        path {
+            moveTo(2f, 16f)
+            cubicTo(7f, 7f, 25f, 7f, 30f, 16f)
+            cubicTo(25f, 25f, 7f, 25f, 2f, 16f)
+            close()
+        }
+        circle(16f, 16f, 6f)
+        circle(17f, 15f, 1.5f, fill = true)
+    }
+
+/** Bytesize lightning bolt for worker / subagent processes. */
+@Composable
+fun LightningIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 15.dp) =
+    BytesizeCanvas(color, modifier, size) {
+        path {
+            moveTo(18f, 13f)
+            lineTo(26f, 2f)
+            lineTo(8f, 13f)
+            lineTo(14f, 19f)
+            lineTo(6f, 30f)
+            lineTo(24f, 19f)
+            close()
+        }
+    }
+
+/** Bytesize 2x2 sharp grid. */
+@Composable
+fun GridIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 15.dp) =
+    BytesizeCanvas(color, modifier, size) {
+        rect(4f, 4f, 10f, 10f)
+        rect(18f, 4f, 10f, 10f)
+        rect(4f, 18f, 10f, 10f)
+        rect(18f, 18f, 10f, 10f)
+    }
+
+/** Bytesize horizontal sliders with vertical ticks for options / settings. */
+@Composable
+fun OptionsIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 15.dp) =
+    BytesizeCanvas(color, modifier, size) {
+        line(28f, 6f, 4f, 6f)
+        line(28f, 16f, 4f, 16f)
+        line(28f, 26f, 4f, 26f)
+        line(24f, 3f, 24f, 9f)
+        line(8f, 13f, 8f, 19f)
+        line(20f, 23f, 20f, 29f)
+    }
+
+/** Bytesize circular reload arrow. */
+@Composable
+fun ReloadIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 15.dp) =
+    BytesizeCanvas(color, modifier, size) {
+        arc(4f, 4f, 24f, 24f, startAngle = -60f, sweepAngle = 290f)
+        path {
+            moveTo(29f, 4f)
+            lineTo(29f, 12f)
+            lineTo(21f, 12f)
+        }
     }

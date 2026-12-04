@@ -200,6 +200,7 @@ func (a *app) liveActivityBar(c *ui.Context, t *Tab) {
 
 						ui.Column(c.Key(pKey)).FillWidth().Gap(2).Children(func() {
 							pRow := ui.Row(c).FillWidth().Padding(2, 6).Radius(soft).Gap(6).AlignItems(ui.Center).Children(func() {
+								feather(c, processKindIcon(pr.Kind, pr.Verb), 12, pal.mute)
 								ui.Text(c, pr.Verb).FontSize(11).FontWeight(medium).TextColor(pal.fg).SingleLine()
 								detail := pr.Target
 								if pr.Detail != "" && pr.Kind != "action" {
