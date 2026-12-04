@@ -65,7 +65,7 @@
     if (!id || !targetTabId || id === targetTabId) return;
     const targetIdx = tabs.findIndex(t => t.id === targetTabId);
     if (targetIdx >= 0 && tabs.some(t => t.id === id)) {
-      orb.send({ do: "move", tab: id, to: targetIdx });
+      orb.moveTab(id, targetIdx);
     }
   }
 </script>

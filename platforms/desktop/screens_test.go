@@ -738,6 +738,26 @@ func TestShortcutsSheetOpensAndFilters(t *testing.T) {
 	}
 }
 
+func TestMoveTabReordersTabsAndWorkspaces(t *testing.T) {
+	o := testOrb(State{
+		Self: self, Up: true,
+		Tabs: []Tab{
+			{ID: "t1", Title: "One", Peer: self, Loaded: true},
+			{ID: "t2", Title: "Two", Peer: self, Loaded: true},
+			{ID: "t3", Title: "Three", Peer: self, Loaded: true},
+		},
+	}, Home{Machines: machines(0)}, nil)
+	a := testApp(t, o)
+	a.syncTabs()
+	a.moveTab("t1", 2)
+	if o.state.Tabs[0].ID != "t2" || o.state.Tabs[1].ID != "t3" || o.state.Tabs[2].ID != "t1" {
+		t.Fatalf("tabs order = %v, want [t2 t3 t1]", []string{o.state.Tabs[0].ID, o.state.Tabs[1].ID, o.state.Tabs[2].ID})
+	}
+	if len(a.workspaces) != 3 || a.workspaces[2].root.tiles(nil)[0].tab != "t1" {
+		t.Fatalf("workspaces did not follow tab reorder: %+v", a.workspaces)
+	}
+}
+
 func TestCollectTabActivityDecomposedProcesses(t *testing.T) {
 	tab := &Tab{
 		ID:   "t-proc",

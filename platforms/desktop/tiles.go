@@ -79,6 +79,77 @@ func (a *app) syncWorkspace() {
 	}
 }
 
+// moveTab reorders conversation tab id to index to in Mitosis view and keeps Desktop's
+// Arc-style workspace tab bar in the exact same order.
+func (a *app) moveTab(id string, to int) {
+	if id == "" || len(a.o.state.Tabs) < 2 {
+		return
+	}
+	from := -1
+	for i, t := range a.o.state.Tabs {
+		if t.ID == id {
+			from = i
+			break
+		}
+	}
+	if from < 0 {
+		return
+	}
+	to = min(max(to, 0), len(a.o.state.Tabs)-1)
+	if from == to {
+		return
+	}
+	// Optimistic local tab order update + send canonical "move" intent to Mitosis view.
+	moved := a.o.state.Tabs[from]
+	tabs := append([]Tab(nil), a.o.state.Tabs[:from]...)
+	tabs = append(tabs, a.o.state.Tabs[from+1:]...)
+	tabs = append(tabs[:to], append([]Tab{moved}, tabs[to:]...)...)
+	a.o.state.Tabs = tabs
+	a.o.send("move", "tab", id, "to", to)
+
+	// Keep the workspace hosting id aligned with the new tab order.
+	wsHasTab := func(ws *workspace, tabID string) bool {
+		if ws == nil || ws.root == nil {
+			return false
+		}
+		for _, leaf := range ws.root.tiles(nil) {
+			if leaf.tab == tabID {
+				return true
+			}
+		}
+		return false
+	}
+	wsFrom := -1
+	for i, ws := range a.workspaces {
+		if wsHasTab(ws, id) {
+			wsFrom = i
+			break
+		}
+	}
+	if wsFrom >= 0 && len(a.workspaces) > 1 {
+		a.syncWorkspace()
+		activePtr := (*workspace)(nil)
+		if !a.home && a.activeWS >= 0 && a.activeWS < len(a.workspaces) {
+			activePtr = a.workspaces[a.activeWS]
+		}
+		ws := a.workspaces[wsFrom]
+		wss := append([]*workspace(nil), a.workspaces[:wsFrom]...)
+		wss = append(wss, a.workspaces[wsFrom+1:]...)
+		wsTo := min(max(to, 0), len(wss))
+		wss = append(wss[:wsTo], append([]*workspace{ws}, wss[wsTo:]...)...)
+		a.workspaces = wss
+		if activePtr != nil {
+			for i, w := range a.workspaces {
+				if w == activePtr {
+					a.activeWS = i
+					break
+				}
+			}
+		}
+		a.saveTiles()
+	}
+}
+
 // selectWorkspace switches the window to workspace i, preserving the previous workspace's split tree.
 func (a *app) selectWorkspace(i int, focusPrompt bool) {
 	if i < 0 || i >= len(a.workspaces) {

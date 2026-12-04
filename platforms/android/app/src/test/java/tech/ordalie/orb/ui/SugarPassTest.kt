@@ -161,6 +161,15 @@ class SugarPassTest {
     }
 
     @Test
+    fun reorderItemsMovesOverviewTilesCleanly() {
+        val ids = listOf("t1", "t2", "t3", "t4")
+        assertEquals(listOf("t2", "t3", "t1", "t4"), reorderItems(ids, 0, 2))
+        assertEquals(listOf("t4", "t1", "t2", "t3"), reorderItems(ids, 3, 0))
+        assertEquals(ids, reorderItems(ids, 1, 1))
+        assertEquals(ids, reorderItems(ids, -1, 2))
+    }
+
+    @Test
     fun parseTabAndCollectTabActivityDecomposeParallelProcesses() {
         val json = JSONObject()
             .put("id", "tab-1")

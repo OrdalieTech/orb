@@ -1685,6 +1685,28 @@ function createOrbStore() {
     archiveEntry,
     openExchange,
     closeTab,
+    moveTab(tabId, toIndex) {
+      const tabs = state.tabs || [];
+      const from = tabs.findIndex(t => t.id === tabId);
+      if (from < 0 || tabs.length < 2) return;
+      const to = Math.max(0, Math.min(toIndex, tabs.length - 1));
+      if (from === to) return;
+      const nextTabs = tabs.slice();
+      const [moved] = nextTabs.splice(from, 1);
+      nextTabs.splice(to, 0, moved);
+      state = { ...state, tabs: nextTabs };
+      send({ do: "move", tab: tabId, to });
+      const wsFrom = workspaces.findIndex(w => findLeafByTab(w.tree, tabId));
+      if (wsFrom >= 0 && workspaces.length > 1) {
+        const nextWs = workspaces.slice();
+        const [movedWs] = nextWs.splice(wsFrom, 1);
+        const wsTo = Math.max(0, Math.min(to, nextWs.length));
+        nextWs.splice(wsTo, 0, movedWs);
+        workspaces = nextWs;
+        persistLayout();
+      }
+      updateTitle();
+    },
     reopenClosed,
     stepTab,
     getDraft,

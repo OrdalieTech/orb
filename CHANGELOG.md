@@ -5,6 +5,7 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+- Drag-to-reorder tabs directly from Overview tiles across Android (long-press + drag with live animated swaps & haptic detents), Web (desktop drag-and-drop + mobile touch long-press drag), and Desktop (`mygo` card drag-and-drop synced with workspace order).
 - Upstream parity target is pi 1.8.0 (`867444aa`).
 - An opened session (`orb --session <path>`, `/resume`) now creates `/new`, `/fork` and `/clone` sessions in its cwd's default session directory instead of the opened file's folder, unless a custom session directory is set; a session resumed with "continue in current cwd" is no longer treated as stored in a custom `--session-dir`, and the resume hint gives the file path for a session opened from outside the session directory. Session directories are created with the first session file.
 - Extensions can record usage the session's messages do not carry, such as a subagent's, with `pi.appendUsage({ kind, provider, model, usage, note })`; the footer and session stats count it, `/tree` hides it, and it never reaches the model. Usage entries written by pi (its cache warmer) keep their bytes.

@@ -7,6 +7,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroidSize
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
@@ -196,47 +197,154 @@ fun PinchOverviewHost(
     }
 }
 
+/** Pure helper moving the element at [from] to [to] for live Overview tile reordering. */
+internal fun <T> reorderItems(list: List<T>, from: Int, to: Int): List<T> {
+    if (from == to || from !in list.indices || to !in list.indices) return list
+    return list.toMutableList().apply { add(to, removeAt(from)) }
+}
+
 /**
  * Every open conversation at once, strictly in tab order, each a live digital-instrument tile:
  * channel hue stripe, status, recessed LCD output well, and token/context/cost telemetry.
- * Adapts columns and card height to tab count and screen width.
+ * Adapts columns and card height to tab count and screen width. Long-press and drag any tile
+ * onto another slot to reorder tabs effortlessly on mobile.
  */
 @Composable
 fun Overview(c: Ctx, done: () -> Unit) {
     val tabs = c.v.state.tabs
+    val tabMap = remember(tabs) { tabs.associateBy { it.id } }
+    val haptic = LocalHapticFeedback.current
     LaunchedEffect(Unit) { c.nav.fromOverview = false }
     // It opens on the conversation that was on screen.
     val grid = rememberLazyGridState(tabs.indexOfFirst { it.id == c.nav.open?.id }.coerceAtLeast(0))
+
+    // Optimistic tile order while long-press dragging so displaced tiles slide live under the finger.
+    var orderedIds by remember { mutableStateOf(tabs.map { it.id }) }
+    var draggingId by remember { mutableStateOf<String?>(null) }
+    var dragStartIndex by remember { mutableIntStateOf(-1) }
+    var dragCurrentIndex by remember { mutableIntStateOf(-1) }
+    var dragOffset by remember { mutableStateOf(Offset.Zero) }
+    var dragMoved by remember { mutableStateOf(false) }
+
+    val serverIds = remember(tabs) { tabs.map { it.id } }
+    LaunchedEffect(serverIds, draggingId) {
+        if (draggingId == null) orderedIds = serverIds
+    }
+    val orderedTabs = remember(orderedIds, tabMap) { orderedIds.mapNotNull { tabMap[it] } }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(p.bg)) {
         val wide = maxWidth >= 520.dp
         val columns = when {
             wide -> GridCells.Adaptive(196.dp)
-            tabs.size <= 2 -> GridCells.Fixed(1)
+            orderedTabs.size <= 2 -> GridCells.Fixed(1)
             else -> GridCells.Fixed(2)
         }
         val tileHeight = when {
-            wide -> if (tabs.size <= 4) 224.dp else 168.dp
-            tabs.size <= 2 -> ((maxHeight - 36.dp) / tabs.size.coerceAtLeast(1)).coerceIn(210.dp, 340.dp)
-            tabs.size <= 4 -> ((maxHeight - 36.dp) / 2).coerceIn(180.dp, 280.dp)
-            tabs.size <= 6 -> ((maxHeight - 44.dp) / 3).coerceIn(136.dp, 196.dp)
+            wide -> if (orderedTabs.size <= 4) 224.dp else 168.dp
+            orderedTabs.size <= 2 -> ((maxHeight - 36.dp) / orderedTabs.size.coerceAtLeast(1)).coerceIn(210.dp, 340.dp)
+            orderedTabs.size <= 4 -> ((maxHeight - 36.dp) / 2).coerceIn(180.dp, 280.dp)
+            orderedTabs.size <= 6 -> ((maxHeight - 44.dp) / 3).coerceIn(136.dp, 196.dp)
             else -> 148.dp
         }
         val compact = tileHeight < 156.dp
 
         LazyVerticalGrid(
             columns = columns,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(orderedTabs.size) {
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = { startPos ->
+                            val hit = grid.layoutInfo.visibleItemsInfo.firstOrNull { item ->
+                                startPos.x >= item.offset.x && startPos.x <= item.offset.x + item.size.width &&
+                                    startPos.y >= item.offset.y && startPos.y <= item.offset.y + item.size.height
+                            } ?: return@detectDragGesturesAfterLongPress
+                            val id = hit.key as? String ?: return@detectDragGesturesAfterLongPress
+                            draggingId = id
+                            dragStartIndex = hit.index
+                            dragCurrentIndex = hit.index
+                            dragOffset = Offset.Zero
+                            dragMoved = false
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        },
+                        onDrag = { change, amount ->
+                            val id = draggingId ?: return@detectDragGesturesAfterLongPress
+                            change.consume()
+                            dragOffset += amount
+                            if (!dragMoved && dragOffset.getDistance() > 14f) dragMoved = true
+                            val curItem = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.key == id }
+                                ?: return@detectDragGesturesAfterLongPress
+                            val centerX = curItem.offset.x + curItem.size.width / 2f + dragOffset.x
+                            val centerY = curItem.offset.y + curItem.size.height / 2f + dragOffset.y
+                            val target = grid.layoutInfo.visibleItemsInfo.firstOrNull { other ->
+                                other.key != id &&
+                                    centerX >= other.offset.x && centerX <= other.offset.x + other.size.width &&
+                                    centerY >= other.offset.y && centerY <= other.offset.y + other.size.height
+                            }
+                            if (target != null && target.index != dragCurrentIndex) {
+                                val next = reorderItems(orderedIds, dragCurrentIndex, target.index)
+                                orderedIds = next
+                                // Compensate offset by slot delta so the lifted tile stays locked under the finger.
+                                dragOffset += Offset(
+                                    (curItem.offset.x - target.offset.x).toFloat(),
+                                    (curItem.offset.y - target.offset.y).toFloat(),
+                                )
+                                dragCurrentIndex = target.index
+                                dragMoved = true
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                        },
+                        onDragEnd = {
+                            val id = draggingId
+                            val from = dragStartIndex
+                            val to = dragCurrentIndex
+                            val moved = dragMoved
+                            draggingId = null
+                            dragOffset = Offset.Zero
+                            dragStartIndex = -1
+                            dragCurrentIndex = -1
+                            dragMoved = false
+                            if (id != null) {
+                                if (moved && from >= 0 && to >= 0 && from != to) {
+                                    c.v.send("move", "tab" to id, "to" to to)
+                                } else if (!moved) {
+                                    tabMap[id]?.let { c.tabMenu(it) }
+                                }
+                            }
+                        },
+                        onDragCancel = {
+                            draggingId = null
+                            dragOffset = Offset.Zero
+                            dragStartIndex = -1
+                            dragCurrentIndex = -1
+                            dragMoved = false
+                            orderedIds = serverIds
+                        },
+                    )
+                },
             state = grid,
             contentPadding = PaddingValues(start = Margin - 4.dp, end = Margin - 4.dp, top = 10.dp, bottom = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(tabs, key = { it.id }) { t ->
+            items(orderedTabs, key = { it.id }) { t ->
                 val scope = rememberCoroutineScope()
-                Card(t, c, tileHeight, compact, Modifier.animateItem()) {
+                val isDragged = draggingId == t.id
+                val liftMod = if (isDragged) {
+                    Modifier.zIndex(10f).graphicsLayer {
+                        translationX = dragOffset.x
+                        translationY = dragOffset.y
+                        scaleX = 1.03f
+                        scaleY = 1.03f
+                        shadowElevation = 18f
+                    }
+                } else {
+                    Modifier.animateItem()
+                }
+                Card(t, c, tileHeight, compact, dragging = draggingId != null, modifier = liftMod) {
                     scope.launch {
-                        c.nav.pager.scrollToPage(1 + c.v.state.tabs.indexOfFirst { it.id == t.id })
+                        val idx = c.v.state.tabs.indexOfFirst { it.id == t.id }.coerceAtLeast(0)
+                        c.nav.pager.scrollToPage(1 + idx)
                         done()
                         c.nav.fromOverview = true
                     }
@@ -247,13 +355,13 @@ fun Overview(c: Ctx, done: () -> Unit) {
 }
 
 @Composable
-private fun Card(t: Tab, c: Ctx, tileHeight: Dp, compact: Boolean, modifier: Modifier, open: () -> Unit) {
+private fun Card(t: Tab, c: Ctx, tileHeight: Dp, compact: Boolean, dragging: Boolean, modifier: Modifier, open: () -> Unit) {
     val tabHue = c.v.hue(t.peer)
-    // Swiped aside, it closes its conversation, as an app switcher's card does.
+    // Swiped aside, it closes its conversation, as an app switcher's card does (paused while reordering).
     val swipe = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     var width by remember { mutableIntStateOf(1) }
-    val away = Modifier.onSizeChanged { width = it.width }
+    val away = if (dragging) Modifier else Modifier.onSizeChanged { width = it.width }
         .graphicsLayer { translationX = swipe.value; alpha = 1f - 0.7f * (abs(swipe.value) / width).coerceIn(0f, 1f) }
         .pointerInput(t.id) {
             detectHorizontalDragGestures(
@@ -282,7 +390,7 @@ private fun Card(t: Tab, c: Ctx, tileHeight: Dp, compact: Boolean, modifier: Mod
             .clip(Pane)
             .background(cardGround)
             .border(1.dp, p.rule, Pane)
-            .press(onLong = { c.tabMenu(t) }, onClick = open)
+            .press(onClick = open)
             .padding(horizontal = if (compact) 8.dp else 10.dp, vertical = if (compact) 6.dp else 8.dp),
     ) {
         // Slim 1-line header: 6dp Where pip + Title + monochrome TelemetryLoader if busy + unread count

@@ -93,8 +93,12 @@ func formatTokens(n int64) string {
 	}
 }
 
+type overviewDrag struct {
+	tab string
+}
+
 // overviewScreen draws every open agent conversation as a live streaming card grid,
-// matching the Android & Web Overview grids with keyboard navigation and pinch-back.
+// matching the Android & Web Overview grids with keyboard navigation, drag-to-reorder, and pinch-back.
 func (a *app) overviewScreen(c *ui.Context) {
 	o, pal := a.o, p(c)
 	c.OnShortcut(0, ui.KeyEscape, func() { a.overview = false })
@@ -154,8 +158,8 @@ func (a *app) overviewScreen(c *ui.Context) {
 		ui.Scroll(c.Key("in:overview")).Grow(1).Basis(0).FillWidth().Children(func() {
 			ui.Column(c).FillWidth().MaxWidth(1360).Margin(0, ui.Auto).Padding(20, 24, 36).Gap(16).Children(func() {
 				ui.Grid(c).FillWidth().Columns(cols).Gap(12).Children(func() {
-					for _, t := range tabs {
-						a.overviewCard(c, t, cardH)
+					for idx, t := range tabs {
+						a.overviewCard(c, t, idx, cardH)
 					}
 				})
 			})
@@ -163,7 +167,7 @@ func (a *app) overviewScreen(c *ui.Context) {
 	})
 }
 
-func (a *app) overviewCard(c *ui.Context, t Tab, cardH float32) {
+func (a *app) overviewCard(c *ui.Context, t Tab, idx int, cardH float32) {
 	o, pal := a.o, p(c)
 	active := t.ID == a.tab
 	bg := pal.raised
@@ -174,6 +178,13 @@ func (a *app) overviewCard(c *ui.Context, t Tab, cardH float32) {
 		Background(bg).Border(1, pal.rule.Alpha(0.75)).Clip()
 	if t.Asleep {
 		card.Opacity(0.72)
+	}
+	card.Drag(overviewDrag{tab: t.ID})
+	if v, ok := ui.DragOver[overviewDrag](card); ok && v.tab != t.ID {
+		card.Background(pal.hover)
+	}
+	if v, ok := ui.Drop[overviewDrag](card); ok && v.tab != t.ID {
+		a.moveTab(v.tab, idx)
 	}
 	hovered := card.Hovered()
 	hover(card, pal.hover)
