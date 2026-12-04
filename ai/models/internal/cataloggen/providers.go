@@ -352,8 +352,8 @@ func providers() []provider {
 			completionsCompat: static(compat("supportsStore", false, "maxTokensField", "max_tokens",
 				"requiresReasoningContentOnAssistantMessages", true, "thinkingFormat", "deepseek", "supportsStrictMode", true)),
 			finalize: func(m *model, _ *buildContext) {
-				// DeepSeek V4 Pro accepts plain system text in place mid-conversation.
-				if m.ID == "deepseek-v4-pro" {
+				// DeepSeek reports system_prompt_update "in-history" for Flash only; V4 Pro moves a later system message into the leading prompt.
+				if m.ID == "deepseek-flash" {
 					m.mergeCompat(compat("supportsMidConvoSystemMessages", true))
 				}
 			},
@@ -374,7 +374,9 @@ func providers() []provider {
 			models: func(ctx *buildContext) []*model {
 				return ctx.modelsDevModels("groq", devOptions{api: ai.APIOpenAICompletions, baseURL: "https://api.groq.com/openai/v1"})
 			},
-			completionsCompat: static(compat("supportsStrictMode", true)),
+			// Groq validates tool arguments against the schema without constraining them, so strict
+			// tools turn an omitted optional argument into HTTP 400.
+			completionsCompat: static(compat("supportsStrictMode", false)),
 			finalize: func(m *model, _ *buildContext) {
 				if m.ID == "qwen/qwen3.6-27b" {
 					m.mergeThinking(levels("minimal", "", "low", "", "medium", "", "high", "default"))

@@ -78,8 +78,9 @@ func Detect(tmuxForwardsHyperlink func() bool) TerminalCapabilities {
 		}
 		return TerminalCapabilities{TrueColor: trueColorHint, Hyperlinks: forwarded}
 	}
+	// screen drops 24-bit color unless its truecolor option is on, which an inherited COLORTERM cannot tell.
 	if strings.HasPrefix(term, "screen") {
-		return TerminalCapabilities{TrueColor: trueColorHint}
+		return TerminalCapabilities{TrueColor: strings.HasSuffix(term, "-direct")}
 	}
 	// Herdr forwards OSC 8 hyperlinks and draws Kitty graphics (0.9.2 and later). It
 	// runs inside another terminal whose variables (GHOSTTY_RESOURCES_DIR,

@@ -53,6 +53,10 @@ type SessionEntry struct {
 	LeafTargetID *string
 	Label        *string
 	Name         string
+	// Kind, Model and Note belong to usage entries (Provider and Usage too).
+	Kind  string
+	Model string
+	Note  string
 
 	object *jsonwire.RawObject
 	// decoded is Message decoded when the entry was read, or the message
@@ -222,6 +226,9 @@ func decodeFileEntry(object *jsonwire.RawObject, raw json.RawMessage) *FileEntry
 		}
 	}
 	entry.Name, _ = stringMember(object, "name")
+	entry.Kind, _ = stringMember(object, "kind")
+	entry.Model, _ = stringMember(object, "model")
+	entry.Note, _ = stringMember(object, "note")
 	fileEntry.Entry = entry
 	return fileEntry
 }
@@ -352,6 +359,16 @@ func newEntryRecord(entry SessionEntry) *FileEntry {
 		members = append(base, member("targetId", targetID))
 	case "session_info":
 		members = append(base, member("name", mustRawString(entry.Name)))
+	case "usage":
+		members = append(base,
+			member("kind", mustRawString(entry.Kind)),
+			member("provider", mustRawString(entry.Provider)),
+			member("model", mustRawString(entry.Model)),
+			member("usage", rawUsage(entry.Usage)),
+		)
+		if entry.Note != "" {
+			members = append(members, member("note", mustRawString(entry.Note)))
+		}
 	default:
 		members = base
 	}

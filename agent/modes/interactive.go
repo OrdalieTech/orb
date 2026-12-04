@@ -17,7 +17,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/OrdalieTech/orb/agent"
@@ -438,7 +437,7 @@ func (mode *InteractiveMode) run(ctx context.Context) int {
 	defer authCancel()
 
 	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
+	signal.Notify(signals, interactiveSignals()...)
 	defer func() {
 		signal.Stop(signals)
 		tools.KillTrackedDetachedChildren()
@@ -449,6 +448,15 @@ func (mode *InteractiveMode) run(ctx context.Context) int {
 		terminal = tui.NewProcessTerminal()
 	}
 	mode.ui = tui.NewTUI(terminal)
+	lost := make(chan struct{}, 1)
+	if watched, ok := terminal.(interface{ OnLost(func(error)) }); ok {
+		watched.OnLost(func(error) {
+			select {
+			case lost <- struct{}{}:
+			default:
+			}
+		})
+	}
 	settings := mode.session.InteractiveModeSettings()
 	userBindings := mode.options.Keybindings
 	if userBindings == nil {
@@ -595,9 +603,14 @@ func (mode *InteractiveMode) run(ctx context.Context) int {
 			if err != nil && ctx.Err() == nil {
 				mode.showError(err)
 			}
-		case <-signals:
+		case received := <-signals:
+			if hangup(received) {
+				return mode.terminalLost()
+			}
 			mode.shutdown(true)
 			return 0
+		case <-lost:
+			return mode.terminalLost()
 		case <-ctx.Done():
 			session, _ := mode.sessionSnapshot()
 			session.Abort()
@@ -2712,9 +2725,11 @@ func (mode *InteractiveMode) showTreeSelectorAt(initialSelectedID string) {
 				return
 			}
 			currentLeaf := mode.session.Manager().GetLeafID()
-			if currentLeaf != nil && selectedID == *currentLeaf {
-				mode.showStatusMessage("Already at this point")
-				return
+			if entry := mode.session.Manager().GetEntry(selectedID); entry != nil && currentLeaf != nil && selectedID == *currentLeaf {
+				if newLeaf, _ := agent.TreeNavigationTarget(*entry); newLeaf != nil && *newLeaf == selectedID {
+					mode.showStatusMessage("Already at this point")
+					return
+				}
 			}
 			go mode.navigateFromTree(selectedID)
 		},
@@ -2857,6 +2872,9 @@ func (mode *InteractiveMode) navigateFromTree(selectedID string) {
 
 func treeEntryVisible(node *sessionstore.SessionTreeNode, current bool, filterMode string) bool {
 	entry := node.Entry
+	if entry.Type == "usage" {
+		return false
+	}
 	if entry.Type == "message" {
 		role, text := sessionMessageRoleText(entry.Message)
 		if role == "assistant" && text == "" && !current {
@@ -5240,6 +5258,21 @@ func (mode *InteractiveMode) shutdown(fromSignal ...bool) {
 	}
 }
 
+// terminalLostExitTimeout bounds the shutdown after the terminal went away.
+const terminalLostExitTimeout = 5 * time.Second
+
+// terminalLost shuts down after the terminal went away (SIGHUP, or its input failing without
+// one): nothing can be shown or typed anymore. Like the signal shutdown it aborts the turn and
+// settles the session for extensions, and the process exits with 129 within five seconds.
+func (mode *InteractiveMode) terminalLost() int {
+	time.AfterFunc(terminalLostExitTimeout, func() {
+		tools.KillTrackedDetachedChildren()
+		os.Exit(129)
+	})
+	mode.shutdown(true)
+	return 129
+}
+
 func (mode *InteractiveMode) cleanup() {
 	mode.cleanupWithOrder(false)
 }
@@ -5308,10 +5341,15 @@ func formatResumeCommand(manager *sessionstore.SessionManager, outputTTY bool) s
 		return ""
 	}
 	arguments := []string{"orb"}
-	if !manager.UsesDefaultSessionDir() {
-		arguments = append(arguments, "--session-dir", quoteResumeArgument(manager.GetSessionDir()))
+	if customDir := manager.GetCustomSessionDir(); customDir != "" {
+		arguments = append(arguments, "--session-dir", quoteResumeArgument(customDir))
 	}
-	arguments = append(arguments, "--session", manager.GetSessionID())
+	// A session opened from outside its session directory (orb --session <path>) resumes by path.
+	if sessionstore.PathsEqual(filepath.Dir(sessionFile), manager.GetSessionDir()) {
+		arguments = append(arguments, "--session", manager.GetSessionID())
+	} else {
+		arguments = append(arguments, "--session", quoteResumeArgument(sessionFile))
+	}
 	return strings.Join(arguments, " ")
 }
 

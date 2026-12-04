@@ -82,8 +82,8 @@ func TestEmbeddedAssetsMatchPinnedUpstream(t *testing.T) {
 		hash     string
 	}{
 		"template.html":              {templateHTML, "47d208235b066c856dae69c60281a3b99d164b99be9b81153d880375c9327105"},
-		"template.css":               {templateCSS, "8ee19851f8e583277ed396cbb76496687aa556707fdfc1f78d1118bff87c740a"},
-		"template.js":                {templateJS, "946bd9e3e8255c1ebb40f806def18007aa9397816291a7bf2ac0e4e99cec07a4"},
+		"template.css":               {templateCSS, "c9d26cc314336192021d604c0f1a4a63115172b24d03500571379f9172c06fc9"},
+		"template.js":                {templateJS, "f04404c88e557a24c84d3e938d9f6b0521e2127c68ba401cc328315e59719417"},
 		"marked.min.js":              {markedJS, "438eedfcf932a414d0d0bfeea32dc365c063563b8ca713b4687fc8f8b501e5e4"},
 		"marked-cjk-friendly.min.js": {markedCJKFriendlyJS, "93d2c938754cb24eef5b9ffecc268a98ef6beeb75dad614b0e874176aeeba565"},
 		"highlight.min.js":           {highlightJS, "837a6fa5b0c736b52bbde2b2b6190f305da3fc9ed41681db5321507057b5c846"},
@@ -160,7 +160,7 @@ func TestExportUsesPinnedUpstreamCustomTheme(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := sha256Hex(contents); got != "e70bb4d26333b12ad0ce6454921faa7485241336e658922b9c27b38655e876b9" {
+	if got := sha256Hex(contents); got != "8d4caacc80784c6963b7f16a7a98837918d3f31f7c468734c0d6c050d3715925" {
 		t.Fatalf("custom-theme HTML sha256 = %s, want pinned-upstream fixture", got)
 	}
 	for _, want := range []string{
@@ -297,14 +297,6 @@ func TestExportErrorsMatchUpstream(t *testing.T) {
 	}
 }
 
-func TestReplaceOnceMatchesJavaScriptStringReplace(t *testing.T) {
-	t.Parallel()
-	got := replaceOnce("aXbXc", "X", "$$-$&-$`-$'-$1")
-	if want := "a$-X-a-bXc-$1bXc"; got != want {
-		t.Fatalf("replaceOnce = %q, want %q", got, want)
-	}
-}
-
 func assertEmbeddedPayload(t *testing.T, html string) {
 	t.Helper()
 	match := regexp.MustCompile(`<script id="session-data" type="application/json">([^<]+)</script>`).FindStringSubmatch(html)
@@ -333,15 +325,11 @@ func assertEmbeddedPayload(t *testing.T, html string) {
 
 func assertSelfContainedRenderer(t *testing.T, html string) {
 	t.Helper()
-	for _, placeholder := range []string{"{{CSS}}", "{{JS}}", "{{SESSION_DATA}}", "{{MARKED_JS}}"} {
+	// Assets go in literally since pi 1.8: highlight.min.js's $` no longer copies the page before it.
+	for _, placeholder := range []string{"{{CSS}}", "{{JS}}", "{{SESSION_DATA}}", "{{MARKED_JS}}", "{{HIGHLIGHT_JS}}"} {
 		if strings.Contains(html, placeholder) {
 			t.Errorf("export retained placeholder %s", placeholder)
 		}
-	}
-	// highlight.min.js contains $`, so upstream String.replace copies the
-	// preceding HTML and leaves one copied placeholder behind.
-	if count := strings.Count(html, "{{HIGHLIGHT_JS}}"); count != 1 {
-		t.Errorf("highlight placeholder count = %d, want upstream count 1", count)
 	}
 	if strings.Contains(html, "<script src=") || strings.Contains(html, "<link rel=") {
 		t.Error("export contains an external asset reference")

@@ -34,6 +34,12 @@ progress notifications. Server names use letters, digits, `_` and `-`; names tha
 `-` and `_` would share a tool namespace and are rejected. Invalid entries are reported once
 (and by `/mcp`) while the others load.
 
+Process servers open with `initialize` at protocol 2025-11-25. One that rejects it, or exits on it,
+is started once more with the stateless revision 2026-07-28; HTTP servers use the SDK's discovery and
+fallback. `"protocol": "2026-07-28"` (default `"auto"`) speaks the stateless revision to a server
+that offers both. Servers asking for roots get the session's directory; elicitation and sampling
+requests fail.
+
 `exposure` says how the model reaches a server's tools, and `toolExposure` overrides it per tool,
 by exact name or `*` pattern:
 

@@ -221,16 +221,15 @@ func ForkFrom(sourcePath, targetCWD, sessionDir string, options ...Option) (*Ses
 		return nil, fmt.Errorf("Cannot fork: source session has no header: %s", resolvedSource) //nolint:staticcheck // Upstream error capitalization is observable.
 	}
 
-	if sessionDir == "" {
-		sessionDir, err = DefaultSessionDir(resolvedTarget, resolved.agentDir)
+	dir := normalizePath(sessionDir)
+	if dir == "" {
+		dir, err = DefaultSessionDirPath(resolvedTarget, resolved.agentDir)
 		if err != nil {
 			return nil, err
 		}
-	} else {
-		sessionDir = normalizePath(sessionDir)
-		if err := os.MkdirAll(sessionDir, 0o755); err != nil {
-			return nil, err
-		}
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
 	}
 
 	now := resolved.clock()
@@ -247,7 +246,7 @@ func ForkFrom(sourcePath, targetCWD, sessionDir string, options ...Option) (*Ses
 		}
 	}
 	timestamp := harness.FormatTimestamp(now)
-	newSessionFile := filepath.Join(sessionDir, harness.SessionFileName(timestamp, newSessionID))
+	newSessionFile := filepath.Join(dir, harness.SessionFileName(timestamp, newSessionID))
 	version := CurrentVersion
 	parent := resolvedSource
 	entries := []*FileEntry{newHeaderRecord(SessionHeader{
@@ -275,7 +274,10 @@ func ForkFrom(sourcePath, targetCWD, sessionDir string, options ...Option) (*Ses
 		return nil, writeErr
 	}
 
-	manager := newManager(resolvedTarget, sessionDir, true, resolved)
+	manager, err := newManager(resolvedTarget, sessionDir, true, resolved)
+	if err != nil {
+		return nil, err
+	}
 	if err := manager.setSessionFileLocked(newSessionFile); err != nil {
 		return nil, err
 	}

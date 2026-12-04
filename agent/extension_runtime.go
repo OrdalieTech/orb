@@ -114,6 +114,7 @@ func (runtime *SessionRuntime) bindExtensions(runtimeConfig SessionRuntimeConfig
 		SendMessage:     runtime.sendExtensionMessage,
 		SendUserMessage: runtime.sendExtensionUserMessage,
 		AppendEntry:     runtime.appendExtensionEntry,
+		AppendUsage:     runtime.appendExtensionUsage,
 		SetSessionName:  runtime.setExtensionSessionName,
 		GetSessionName:  func(context.Context) (*string, error) { return runtime.manager.GetSessionName(), nil },
 		SetLabel: func(_ context.Context, id string, label *string) error {
@@ -1255,7 +1256,7 @@ func (runtime *SessionRuntime) sendExtensionMessage(ctx context.Context, message
 	runtime.mu.Unlock()
 	if triggerTurn != nil && *triggerTurn {
 		// The run goes through the same setup as a prompt (upstream 1.2.0 #10267).
-		return runtime.runOpening(ctx, state, "", nil, appMessage)
+		return runtime.runOpening(ctx, state, "", nil, appMessage, nil)
 	}
 	return runtime.appendCustomMessage(appMessage)
 }
@@ -1326,6 +1327,17 @@ func (runtime *SessionRuntime) sendExtensionUserMessage(ctx context.Context, con
 
 func (runtime *SessionRuntime) appendExtensionEntry(_ context.Context, customType string, data any) error {
 	id, err := runtime.manager.AppendCustomEntry(customType, data)
+	if err != nil {
+		return err
+	}
+	if entry := runtime.manager.GetEntry(id); entry != nil {
+		runtime.emit(EntryAppendedEvent{Entry: *entry})
+	}
+	return nil
+}
+
+func (runtime *SessionRuntime) appendExtensionUsage(_ context.Context, record extensions.UsageRecord) error {
+	id, err := runtime.manager.AppendUsage(record.Kind, record.Provider, record.Model, record.Usage, record.Note)
 	if err != nil {
 		return err
 	}
@@ -1838,32 +1850,41 @@ func (runtime *SessionRuntime) promptExtensionInput(
 	if commands {
 		text = runtime.slashResolver.Load().Expand(text)
 	}
-	if streamingBehavior != nil && runtime.queueWhileRunning(runtime.userMessage(text, images), &text, *streamingBehavior == extensions.DeliverFollowUp) {
+	if runtime.queuePrompt(text, images, streamingBehavior) {
 		if preflightResult != nil {
 			preflightResult(DispositionQueued)
 		}
 		return nil
 	}
 	if !runtime.runIdle() {
-		return errors.New("Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message.") //nolint:staticcheck // User-visible error matches upstream.
+		return errRunActive
 	}
 	if runPreflight {
 		if err := runtime.PromptPreflight(ctx); err != nil {
 			return err
 		}
-		if preflightResult != nil {
-			preflightResult(DispositionStarted)
+		if runtime.queuePrompt(text, images, streamingBehavior) {
+			if preflightResult != nil {
+				preflightResult(DispositionQueued)
+			}
+			return nil
 		}
+	} else {
+		preflightResult = nil
 	}
-
-	return runtime.runOpening(ctx, state, text, images, nil)
+	return runtime.startPrompt(text, images, streamingBehavior, preflightResult, func(began func()) error {
+		return runtime.runOpening(ctx, state, text, images, nil, began)
+	})
 }
 
 // runOpening starts a run with the prompt, or with custom when an extension's message triggers it. The run
 // is active while before_agent_start runs, so a message a handler sends joins it instead of starting
 // another (upstream _startRun).
-func (runtime *SessionRuntime) runOpening(ctx context.Context, state *extensionRuntimeState, text string, images []*ai.ImageContent, custom *harness.CustomMessage) error {
+func (runtime *SessionRuntime) runOpening(ctx context.Context, state *extensionRuntimeState, text string, images []*ai.ImageContent, custom *harness.CustomMessage, began func()) error {
 	return runtime.runPolicies(ctx, func() error {
+		if began != nil {
+			began()
+		}
 		if custom != nil {
 			runtime.compactBeforeRun(ctx) // a prompt did in PromptPreflight
 		}

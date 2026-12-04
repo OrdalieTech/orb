@@ -89,7 +89,7 @@ Orb executes many upstream TypeScript extensions unmodified through a local Node
 pirate example from the pinned upstream revision and load it:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/earendil-works/pi/fb0fe823539f6d04850f6e34748c01f01f212e1f/packages/coding-agent/examples/extensions/pirate.ts
+curl -fsSLO https://raw.githubusercontent.com/earendil-works/pi/867444aa64f64a5dd69efe74a620530fa5fd37ea/packages/coding-agent/examples/extensions/pirate.ts
 orb --extension ./pirate.ts
 ```
 

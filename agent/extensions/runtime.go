@@ -19,6 +19,7 @@ type Actions struct {
 	SendMessage            func(context.Context, CustomMessage, *SendMessageOptions) error
 	SendUserMessage        func(context.Context, ai.UserContent, *SendUserMessageOptions) error
 	AppendEntry            func(context.Context, string, any) error
+	AppendUsage            func(context.Context, UsageRecord) error
 	SetSessionName         func(context.Context, string) error
 	GetSessionName         func(context.Context) (*string, error)
 	SetLabel               func(context.Context, string, *string) error
@@ -66,6 +67,7 @@ func uninitializedActions() Actions {
 		SendMessage:            func(context.Context, CustomMessage, *SendMessageOptions) error { return notInitialized() },
 		SendUserMessage:        func(context.Context, ai.UserContent, *SendUserMessageOptions) error { return notInitialized() },
 		AppendEntry:            func(context.Context, string, any) error { return notInitialized() },
+		AppendUsage:            func(context.Context, UsageRecord) error { return notInitialized() },
 		SetSessionName:         func(context.Context, string) error { return notInitialized() },
 		GetSessionName:         func(context.Context) (*string, error) { return nil, notInitialized() },
 		SetLabel:               func(context.Context, string, *string) error { return notInitialized() },

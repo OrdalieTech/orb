@@ -558,7 +558,7 @@ func (component *TreeSelectorComponent) HandleInput(event tui.KeyEvent) {
 	bindings := tui.GetKeybindings()
 	raw := event.Raw
 	key := raw
-	if printable := tui.DecodeKittyPrintable(raw); printable != "" {
+	if printable := tui.DecodePrintableKey(raw); printable != "" {
 		key = printable
 	}
 	if component.labelInput != nil {

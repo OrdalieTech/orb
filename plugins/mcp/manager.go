@@ -468,14 +468,30 @@ func (config ServerConfig) timeout() time.Duration {
 	return defaultTimeout
 }
 
+// restartConnectTimeout bounds the discovery of a process server started again after it rejected
+// initialize: it already answered once, and a legacy server ignoring the request must not hold up
+// the error.
+const restartConnectTimeout = 10 * time.Second
+
 func defaultConnect(
 	connectCtx, lifecycleCtx context.Context,
 	config ServerConfig,
 	options *mcpsdk.ClientOptions,
 	tracker progressTracker,
 ) (*mcpsdk.ClientSession, error) {
-	implementation := serve.Implementation
-	client := mcpsdk.NewClient(&implementation, options)
+	newClient := func() *mcpsdk.Client {
+		implementation := serve.Implementation
+		client := mcpsdk.NewClient(&implementation, options)
+		// A server asking for roots gets the workspace, as from pi; elicitation and sampling stay unanswered.
+		tracker.manager.mu.Lock()
+		cwd := tracker.manager.cwd
+		tracker.manager.mu.Unlock()
+		if cwd != "" {
+			//nolint:staticcheck // Deprecated by 2026-07-28 but kept through its deprecation window; pi 1.8 still answers roots.
+			client.AddRoots(&mcpsdk.Root{URI: nodepath.PathToFileURL(cwd), Name: filepath.Base(cwd)})
+		}
+		return client
+	}
 	if config.IsHTTP() {
 		headers, err := configpkg.ResolveHeadersOrThrow(config.Headers, "MCP server header", nil)
 		if err != nil {
@@ -487,7 +503,11 @@ func defaultConnect(
 		}
 		base := headerRoundTripper{base: authenticated, headers: headers}
 		httpClient := &http.Client{Transport: progressRoundTripper{base: base, manager: tracker.manager}, CheckRedirect: sameOrigin}
-		return client.Connect(connectCtx, &mcpsdk.StreamableClientTransport{Endpoint: config.URL, HTTPClient: httpClient}, nil)
+		var sessionOptions *mcpsdk.ClientSessionOptions
+		if config.Protocol == StatelessProtocol {
+			sessionOptions = &mcpsdk.ClientSessionOptions{ProtocolVersion: StatelessProtocol}
+		}
+		return newClient().Connect(connectCtx, &mcpsdk.StreamableClientTransport{Endpoint: config.URL, HTTPClient: httpClient}, sessionOptions)
 	}
 	env := make(map[string]string, len(config.Env))
 	for key, value := range config.Env {
@@ -497,16 +517,41 @@ func defaultConnect(
 		}
 		env[key] = resolved
 	}
-	command := exec.CommandContext(lifecycleCtx, config.Command, config.Args...)
-	if config.CWD != "" {
-		command.Dir = config.CWD
+	start := func(ctx context.Context, protocol string) (*mcpsdk.ClientSession, error) {
+		command := exec.CommandContext(lifecycleCtx, config.Command, config.Args...)
+		if config.CWD != "" {
+			command.Dir = config.CWD
+		}
+		command.Env = toolenv.Merge(toolenv.Environ(), env)
+		proctree.Isolate(command)
+		return newClient().Connect(ctx, tracker.wrapTransport(&mcpsdk.CommandTransport{Command: command}), &mcpsdk.ClientSessionOptions{ProtocolVersion: protocol})
 	}
-	command.Env = toolenv.Merge(toolenv.Environ(), env)
-	proctree.Isolate(command)
+	if config.Protocol == StatelessProtocol {
+		return start(connectCtx, StatelessProtocol)
+	}
 	// A process server opens with initialize: SDKs before the 2026-07-28
 	// protocol (rmcp, for one) exit on the server/discover probe the SDK's
 	// default sends first, and a dead process leaves nothing to fall back on.
-	return client.Connect(connectCtx, tracker.wrapTransport(&mcpsdk.CommandTransport{Command: command}), &mcpsdk.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
+	session, err := start(connectCtx, "2025-11-25")
+	if err == nil || connectCtx.Err() != nil || !initializeRejected(err) {
+		return session, err
+	}
+	// A server on the stateless revision may exit after rejecting initialize (rmcp servers do) or
+	// refuse it: start it once more with that revision, and report the first error if that fails too.
+	restartCtx, cancel := context.WithTimeout(connectCtx, min(restartConnectTimeout, config.timeout()))
+	defer cancel()
+	if session, restartErr := start(restartCtx, StatelessProtocol); restartErr == nil {
+		return session, nil
+	}
+	return nil, err
+}
+
+// initializeRejected reports an initialize the server answered with an error, or ended the
+// connection on, rather than one that timed out or a server that never started.
+func initializeRejected(err error) bool {
+	var wire *mcpjsonrpc.Error
+	return errors.As(err, &wire) || errors.Is(err, mcpsdk.ErrConnectionClosed) || errors.Is(err, io.EOF) ||
+		errors.Is(err, io.ErrUnexpectedEOF) || strings.Contains(err.Error(), "unsupported protocol version")
 }
 
 type progressTransport struct {

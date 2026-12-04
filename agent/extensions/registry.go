@@ -443,6 +443,11 @@ func (api *extensionAPI) AppendEntry(ctx context.Context, customType string, dat
 	return api.runtime.actionsSnapshot().AppendEntry(ctx, customType, data)
 }
 
+func (api *extensionAPI) AppendUsage(ctx context.Context, record UsageRecord) error {
+	api.assertActive()
+	return api.runtime.actionsSnapshot().AppendUsage(ctx, record)
+}
+
 func (api *extensionAPI) SetSessionName(ctx context.Context, name string) error {
 	api.assertActive()
 	return api.runtime.actionsSnapshot().SetSessionName(ctx, name)

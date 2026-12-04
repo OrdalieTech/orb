@@ -60,10 +60,32 @@ func TestRunMakesTheCommandTheFirstOOMVictim(t *testing.T) {
 // The legacy WSL launcher is %SystemRoot%'s, wherever Windows is installed (pi 1.4.0).
 func TestBashShellFindsTheWSLLauncherUnderSystemRoot(t *testing.T) {
 	root := func(value string) func(string) string { return func(string) string { return value } }
-	if !bashShell(`e:\win\System32\bash.exe`, root(`E:\Win`)).Stdin || bashShell(`C:\Windows\System32\bash.exe`, root(`E:\Win`)).Stdin {
+	stdin := func(path string, getenv func(string) string) bool { return bashShell(path, getenv).Via == ViaStdin }
+	if !stdin(`e:\win\System32\bash.exe`, root(`E:\Win`)) || stdin(`C:\Windows\System32\bash.exe`, root(`E:\Win`)) {
 		t.Fatal("WSL launcher not recognized under SystemRoot")
 	}
-	if !bashShell(`D:\Windows\Sysnative\bash.exe`, root("")).Stdin || bashShell(`D:\Git\bin\bash.exe`, root("")).Stdin {
+	if !stdin(`D:\Windows\Sysnative\bash.exe`, root("")) || stdin(`D:\Git\bin\bash.exe`, root("")) {
 		t.Fatal("conventional WSL launcher path not recognized")
+	}
+}
+
+// Git Bash gets the command in PI_BASH_COMMAND, whole however long, and its children do not
+// inherit it (pi 1.8 #12340). The runner is plain bash, so it runs here too.
+func TestEnvTransportRunsTheWholeCommand(t *testing.T) {
+	if _, err := os.Stat("/bin/bash"); err != nil {
+		t.Skip("no /bin/bash")
+	}
+	// $LINENO is left out: macOS's bash 3.2 numbers eval'd lines from 1, Git Bash (bash 5) as bash -c does.
+	script := "x='" + strings.Repeat("a", 9000) + "'\necho ${#x}\necho \"${PI_BASH_COMMAND-unset}\""
+	var output []byte
+	code, err := Run(t.Context(), Command{
+		Script: script, Dir: t.TempDir(),
+		Shell: func() (Shell, error) {
+			return Shell{Path: "/bin/bash", Args: []string{"-c", windowsEnvCommandRunner}, Via: ViaEnv}, nil
+		},
+		OnData: func(_ bool, chunk []byte) error { output = append(output, chunk...); return nil },
+	})
+	if err != nil || code != 0 || string(output) != "9000\nunset\n" {
+		t.Fatalf("code %d, err %v, output %q", code, err, output)
 	}
 }

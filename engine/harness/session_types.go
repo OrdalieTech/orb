@@ -122,6 +122,8 @@ type SessionTreeEntry struct {
 	Name             string
 	// Replacement is a context_edit's replacement; JSON null omits the target.
 	Replacement json.RawMessage
+	// Kind, Model and Note belong to usage entries (Provider and Usage too).
+	Kind, Model, Note string
 
 	raw json.RawMessage
 }

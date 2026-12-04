@@ -56,10 +56,16 @@ func (input *Input) GetCursor() int {
 	return utf16Length(runeSlice(input.value, 0, input.cursor))
 }
 
+// SetValue replaces the value and puts the cursor after it, so typing continues a prefilled value.
+// The change is one undo step, and nothing typed or killed after it continues an earlier edit.
 func (input *Input) SetValue(value string) {
 	input.mu.Lock()
+	input.lastAction = ""
+	if value != input.value {
+		input.pushUndo()
+	}
 	input.value = value
-	input.cursor = min(input.cursor, runeLen(value))
+	input.cursor = runeLen(value)
 	input.mu.Unlock()
 }
 
@@ -150,9 +156,9 @@ func (input *Input) handleData(data string) {
 	case kb.Matches(data, "tui.editor.cursorWordRight"):
 		input.moveWordForwards()
 	default:
-		// Kitty CSI-u printable characters arrive before the control-char check
-		// because the sequences themselves contain ESC.
-		if printable := DecodeKittyPrintable(data); printable != "" {
+		// Kitty CSI-u and xterm modifyOtherKeys printable characters arrive before the
+		// control-char check because the sequences themselves contain ESC.
+		if printable := DecodePrintableKey(data); printable != "" {
 			input.insertCharacter(printable)
 			return
 		}

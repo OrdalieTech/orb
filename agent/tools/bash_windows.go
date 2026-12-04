@@ -17,12 +17,8 @@ import (
 // ComSpec is not consulted; its default is the System32 cmd.exe used here.
 func ShellCommandOutput(ctx context.Context, command string) (string, bool) {
 	if shell, err := GetShellConfig(""); err == nil {
-		child := exec.CommandContext(ctx, shell.Path, shell.Args...)
-		if shell.Stdin {
-			child.Stdin = strings.NewReader(command)
-		} else {
-			child.Args = append(child.Args, command)
-		}
+		child := shell.Command(ctx, command)
+		shell.Prepare(child, command)
 		proctree.Isolate(child)
 		var stdout strings.Builder
 		child.Stdout = &stdout

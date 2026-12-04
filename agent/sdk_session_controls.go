@@ -92,22 +92,30 @@ func (runtime *SessionRuntime) PromptWithOptions(ctx context.Context, text strin
 			return nil
 		}
 	}
-	if streamingBehavior != nil && runtime.queueWhileRunning(runtime.userMessage(text, images), &text, *streamingBehavior == extensions.DeliverFollowUp) {
+	if runtime.queuePrompt(text, images, streamingBehavior) {
 		if preflightResult != nil {
 			preflightResult(DispositionQueued)
 		}
 		return nil
 	}
 	if !runtime.runIdle() {
-		return errors.New("Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message.") //nolint:staticcheck // User-visible error matches upstream.
+		return errRunActive
 	}
 	if err := runtime.PromptPreflight(ctx); err != nil {
 		return err
 	}
-	if preflightResult != nil {
-		preflightResult(DispositionStarted)
+	if runtime.queuePrompt(text, images, streamingBehavior) {
+		if preflightResult != nil {
+			preflightResult(DispositionQueued)
+		}
+		return nil
 	}
-	return runtime.runPolicies(ctx, func() error { return runtime.agent.Prompt(ctx, text, images...) })
+	return runtime.startPrompt(text, images, streamingBehavior, preflightResult, func(began func()) error {
+		return runtime.runPolicies(ctx, func() error {
+			began()
+			return runtime.agent.Prompt(ctx, text, images...)
+		})
+	})
 }
 
 func (runtime *SessionRuntime) SendUserMessage(ctx context.Context, content ai.UserContent, options *SendUserMessageOptions) error {

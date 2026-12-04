@@ -85,7 +85,9 @@ func GetUsageCostBreakdown(entries []sessionstore.SessionEntry) []UsageCostBreak
 	for _, entry := range entries {
 		key := ""
 		var usage *ai.Usage
-		if entry.Type == "compaction" || entry.Type == "branch_summary" {
+		if entry.Type == "usage" {
+			key, usage = entry.Provider+"/"+entry.Model, entry.Usage
+		} else if entry.Type == "compaction" || entry.Type == "branch_summary" {
 			key, usage = "Tools/summaries", entry.Usage
 		} else if entry.Type == "message" {
 			message, err := ai.UnmarshalMessage(entry.Message)
@@ -992,7 +994,7 @@ func (runtime *SessionRuntime) GetUserMessagesForForking() []struct {
 func (runtime *SessionRuntime) GetSessionStats() SessionStats {
 	stats := SessionStats{SessionFile: runtime.manager.GetSessionFile(), SessionID: runtime.manager.GetSessionID()}
 	for _, entry := range runtime.manager.GetEntries() {
-		if entry.Type == "compaction" || entry.Type == "branch_summary" {
+		if entry.Type == "compaction" || entry.Type == "branch_summary" || entry.Type == "usage" {
 			addSessionUsage(&stats.Tokens, &stats.Cost, entry.Usage)
 		}
 		if entry.Type != "message" {

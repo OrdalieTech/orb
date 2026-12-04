@@ -54,8 +54,8 @@ import (
 var version = "dev"
 
 const (
-	upstreamVersion     = "1.7.0"
-	upstreamCommit      = "fb0fe823539f6d04850f6e34748c01f01f212e1f"
+	upstreamVersion     = "1.8.0"
+	upstreamCommit      = "867444aa64f64a5dd69efe74a620530fa5fd37ea"
 	latestReleaseURL    = selfupdate.LatestReleaseURL
 	versionCheckTimeout = 10 * time.Second
 )
@@ -528,7 +528,7 @@ func runCLIWithDependencies(ctx context.Context, argv []string, streams cliStrea
 				manager, err = session.FromHarnessStorage(opened.Storage(), session.WithHarnessRepo(args.native.Sessions()), session.WithCwdOverride(cwd))
 			}
 		default:
-			manager, err = session.Open(issue.SessionFile, manager.GetSessionDir(), session.WithAgentDir(agentDir), session.WithCwdOverride(cwd))
+			manager, err = session.Open(issue.SessionFile, manager.GetCustomSessionDir(), session.WithAgentDir(agentDir), session.WithCwdOverride(cwd))
 		}
 		if err != nil {
 			return reportCLIError(streams.Stderr, err)

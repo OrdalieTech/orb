@@ -5,6 +5,26 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+- Upstream parity target is pi 1.8.0 (`867444aa`).
+- An opened session (`orb --session <path>`, `/resume`) now creates `/new`, `/fork` and `/clone` sessions in its cwd's default session directory instead of the opened file's folder, unless a custom session directory is set; a session resumed with "continue in current cwd" is no longer treated as stored in a custom `--session-dir`, and the resume hint gives the file path for a session opened from outside the session directory. Session directories are created with the first session file.
+- Extensions can record usage the session's messages do not carry, such as a subagent's, with `pi.appendUsage({ kind, provider, model, usage, note })`; the footer and session stats count it, `/tree` hides it, and it never reaches the model. Usage entries written by pi (its cache warmer) keep their bytes.
+- DeepSeek Flash gets mid-conversation system messages in place and keeps its cached prefix; DeepSeek V4 Pro gets one merged leading prompt.
+- Bash commands under Git Bash and other `bash.exe` on Windows (not the WSL launchers) arrive whole: the command goes in `PI_BASH_COMMAND` instead of the command line, which cut commands longer than about 8 KB. `SHELL_COMMAND_ENV_VAR` is exported to extensions.
+- OpenRouter's chat-completions image API is `openrouter-chat-images`; `openrouter-images` now names its `POST /images` endpoint.
+- Retries cover Bedrock `Throttling error:`, `upstream SSE stream failed`, Gemini's `MALFORMED_RESPONSE` and Mistral's error stops, and the gateway wordings pi retries; OpenCode Go's `decoded body exceeds N bytes` triggers compaction instead of retries.
+- Claude thinking signatures through OpenRouter or Bifrost are kept with their reasoning entry; Groq gets non-strict tools, so a model leaving out an optional argument is no longer rejected; Gemini-compatible hosts' URL-safe thought signatures are replayed; Codex WebSocket sessions no longer resend the whole history once the output limit shrinks. The `opencode` default model is `kimi-k3.1-pro`.
+- Two prompts that reach an idle session at the same time start one run; the second is queued into it by its streaming behavior instead of failing.
+- `/tree` branch summaries include the selected user or custom message, and selecting that message at the current leaf moves to its parent and puts its text in the editor.
+- HTML export uses pi 1.8's templates: the session cost keeps its `$`, highlight.js is embedded unchanged, deep sessions and system messages render, and OSC 8 links in tool output become links.
+- `orb auth print-api-key --model` without `--provider` finds keys from the environment or `models.json`.
+- MCP: a process server that rejects `initialize`, or exits on it, is started once more and spoken to with the stateless revision 2026-07-28; `"protocol": "2026-07-28"` in `mcp.json` uses that revision with servers that speak both. Servers asking for roots get the session's directory.
+- Shifted characters type in dialogs, search boxes and `/tree` search under xterm `modifyOtherKeys` and the Kitty keyboard protocol, and Shift+Backspace and Shift+Delete delete there as in the editor (now `tui.editor.deleteCharBackward` and `tui.editor.deleteCharForward` defaults). Prefilled fields open with the cursor after their text, and undo in dialogs that clear or prefill their input restores what was there.
+- Quoted lists keep the quote color after the bullet, and HTML inside quotes takes the quote color.
+- `@` file completion passes queries starting with `-` to `fd` as queries, not options.
+- WSL is recognized from `WSL_INTEROP` too.
+- Under GNU screen the TUI uses 256 colors even when an inherited `COLORTERM` advertises truecolor; `ORB_TRUE_COLOR=1` (or `0`) overrides the detection.
+- When its terminal goes away (SIGHUP, or its input failing without one), interactive Orb aborts the turn, settles the session for extensions, and exits with 129 within five seconds instead of being killed or staying headless.
+
 ## [0.31.1] - 2026-12-03
 
 Adds Ghostty-inspired zero-waste chrome, plugin-driven decomposed background processes (`Tab.Processes` via `plugins/activity`), canonical shortcuts & portable `ClientPrefs`, fast fuzzy file search (`host.fs.find` / `fs.find`) with `Tab` completion, live Markdown prompts, `⌘L` quote selection, Feather SVG icons, recurring version checks + macOS `Orb → Check for Updates…`, and prompt focus retention during live tool updates.

@@ -560,8 +560,8 @@
       "text": "> 1. bla bla\n> - nested bullet",
       "width": 80,
       "expected": [
-        "\u001b[2m│ \u001b[22m\u001b[3m\u001b[3m\u001b[36m1. \u001b[39mbla bla\u001b[23m\u001b[23m                                                                    ",
-        "\u001b[2m│ \u001b[22m\u001b[3m\u001b[3m\u001b[36m- \u001b[39mnested bullet\u001b[23m\u001b[23m                                                               "
+        "\u001b[2m│ \u001b[22m\u001b[3m\u001b[3m\u001b[36m1. \u001b[39m\u001b[3m\u001b[3mbla bla\u001b[23m\u001b[23m                                                                    ",
+        "\u001b[2m│ \u001b[22m\u001b[3m\u001b[3m\u001b[36m- \u001b[39m\u001b[3m\u001b[3mnested bullet\u001b[23m\u001b[23m                                                               "
       ]
     },
     {

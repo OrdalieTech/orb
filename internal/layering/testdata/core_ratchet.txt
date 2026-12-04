@@ -40,7 +40,7 @@ agent/extensions	path/filepath.Abs	1
 agent/session	import github.com/OrdalieTech/orb/internal/filelock	1
 agent/session	os.Getenv	1
 agent/session	os.Getwd	2
-agent/session	os.MkdirAll	4
+agent/session	os.MkdirAll	3
 agent/session	os.Open	3
 agent/session	os.OpenFile	5
 agent/session	os.ReadDir	5

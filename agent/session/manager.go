@@ -134,9 +134,11 @@ type SessionManager struct {
 	sessionID   string
 	sessionFile string
 	sessionDir  string
-	cwd         string
-	persist     bool
-	flushed     bool
+	// customSessionDir is "" for the cwd's default directory.
+	customSessionDir string
+	cwd              string
+	persist          bool
+	flushed          bool
 
 	fileEntries       []*FileEntry
 	byID              map[string]*SessionEntry
@@ -197,18 +199,10 @@ func Create(cwd, sessionDir string, options ...Option) (*SessionManager, error) 
 	if err != nil {
 		return nil, err
 	}
-	if sessionDir == "" {
-		sessionDir, err = DefaultSessionDir(resolvedCWD, resolved.agentDir)
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		sessionDir = normalizePath(sessionDir)
-		if err := os.MkdirAll(sessionDir, 0o755); err != nil {
-			return nil, err
-		}
+	manager, err := newManager(resolvedCWD, sessionDir, true, resolved)
+	if err != nil {
+		return nil, err
 	}
-	manager := newManager(resolvedCWD, sessionDir, true, resolved)
 	if _, err := manager.newSessionLocked(&NewSessionOptions{ID: resolved.initialID}); err != nil {
 		return nil, err
 	}
@@ -241,12 +235,14 @@ func Open(path, sessionDir string, options ...Option) (*SessionManager, error) {
 	if err != nil {
 		return nil, err
 	}
-	if sessionDir == "" {
-		sessionDir = filepath.Dir(resolvedPath)
-	} else {
-		sessionDir = normalizePath(sessionDir)
+	manager, err := newManager(cwd, sessionDir, true, resolved)
+	if err != nil && sessionDir == "" {
+		// Without a home directory there is no default directory; the file's folder takes new sessions.
+		manager, err = newManager(cwd, filepath.Dir(resolvedPath), true, resolved)
 	}
-	manager := newManager(cwd, sessionDir, true, resolved)
+	if err != nil {
+		return nil, err
+	}
 	if err := manager.setLoadedSessionFileLocked(resolvedPath, loaded); err != nil {
 		return nil, err
 	}
@@ -259,26 +255,15 @@ func ContinueRecent(cwd, sessionDir string, options ...Option) (*SessionManager,
 	if err != nil {
 		return nil, err
 	}
-	explicitDir := sessionDir != ""
-	if !explicitDir {
-		sessionDir, err = DefaultSessionDir(resolvedCWD, resolved.agentDir)
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		sessionDir = normalizePath(sessionDir)
-	}
-	defaultDir, err := DefaultSessionDirPath(resolvedCWD, resolved.agentDir)
+	manager, err := newManager(resolvedCWD, sessionDir, true, resolved)
 	if err != nil {
 		return nil, err
 	}
 	var filter string
-	if explicitDir && sessionDir != defaultDir {
+	if manager.customSessionDir != "" {
 		filter = resolvedCWD
 	}
-	recent := FindMostRecentSession(sessionDir, filter)
-	if recent != "" {
-		manager := newManager(resolvedCWD, sessionDir, true, resolved)
+	if recent := FindMostRecentSession(manager.sessionDir, filter); recent != "" {
 		if err := manager.setSessionFileLocked(recent); err != nil {
 			return nil, err
 		}
@@ -300,7 +285,10 @@ func InMemory(cwd string, options ...Option) (*SessionManager, error) {
 	if err != nil {
 		return nil, err
 	}
-	manager := newManager(resolvedCWD, "", false, resolved)
+	manager, err := newManager(resolvedCWD, "", false, resolved)
+	if err != nil {
+		return nil, err
+	}
 	entries := make([]*FileEntry, 0, len(resolved.entries))
 	for _, entry := range resolved.entries {
 		copied, err := cloneJSONStringifiedFileEntry(entry)
@@ -344,10 +332,28 @@ func (manager *SessionManager) BranchPreview() (*SessionManager, error) {
 	return InMemory(manager.cwd, WithEntries(records), WithClock(manager.clock), WithEntryIDGenerator(manager.entryIDGenerator))
 }
 
-func newManager(cwd, sessionDir string, persist bool, options managerOptions) *SessionManager {
+// newManager takes the custom session directory, or "" for the cwd's default one, which is
+// created when the first session file is written.
+func newManager(cwd, customSessionDir string, persist bool, options managerOptions) (*SessionManager, error) {
+	customSessionDir = normalizePath(customSessionDir)
+	sessionDir := customSessionDir
+	if persist {
+		// The cwd's own default directory counts as default storage. Hosts without a
+		// home directory (browser, Workers) only have custom ones.
+		defaultDir, err := DefaultSessionDirPath(cwd, options.agentDir)
+		if err != nil && customSessionDir == "" {
+			return nil, err
+		}
+		if err == nil && (customSessionDir == "" || PathsEqual(customSessionDir, defaultDir)) {
+			customSessionDir, sessionDir = "", defaultDir
+		}
+	} else {
+		customSessionDir, sessionDir = "", ""
+	}
 	return &SessionManager{
 		cwd:                cwd,
-		sessionDir:         normalizePath(sessionDir),
+		sessionDir:         sessionDir,
+		customSessionDir:   customSessionDir,
 		persist:            persist,
 		byID:               make(map[string]*SessionEntry),
 		labelsByID:         make(map[string]string),
@@ -356,7 +362,7 @@ func newManager(cwd, sessionDir string, persist bool, options managerOptions) *S
 		sessionIDGenerator: options.sessionIDGenerator,
 		entryIDGenerator:   options.entryIDGenerator,
 		agentDir:           options.agentDir,
-	}
+	}, nil
 }
 
 func (manager *SessionManager) SetSessionFile(path string) error {
@@ -535,7 +541,7 @@ func (manager *SessionManager) addAggregateEntryLocked(entry *SessionEntry) {
 	if entry == nil {
 		return
 	}
-	if entry.Type == "compaction" || entry.Type == "branch_summary" {
+	if entry.Type == "compaction" || entry.Type == "branch_summary" || entry.Type == "usage" {
 		addAggregateUsage(&manager.aggregate, entry.Usage)
 	}
 	if entry.Type != "message" {
@@ -884,6 +890,19 @@ func (manager *SessionManager) AppendSessionInfo(name string) (string, error) {
 	return manager.appendEntryLocked(entry)
 }
 
+// AppendUsage records model-attributed usage that no message carries, such as a subagent's. It
+// counts in the session's totals and never reaches the model's context.
+func (manager *SessionManager) AppendUsage(kind, provider, model string, usage ai.Usage, note string) (string, error) {
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+	entry, err := manager.newEntryBaseLocked("usage")
+	if err != nil {
+		return "", err
+	}
+	entry.Kind, entry.Provider, entry.Model, entry.Usage, entry.Note = kind, provider, model, &usage, note
+	return manager.appendEntryLocked(entry)
+}
+
 func (manager *SessionManager) AppendCustomMessageEntry(customType string, content any, display bool, details ...any) (string, error) {
 	rawContent, err := rawValue(content)
 	if err != nil {
@@ -996,11 +1015,22 @@ func (manager *SessionManager) GetSessionDir() string {
 	return manager.sessionDir
 }
 
-func (manager *SessionManager) UsesDefaultSessionDir() bool {
+// GetCustomSessionDir is the custom session directory (--session-dir, ORB_SESSION_DIR
+// or the sessionDir setting), or "" when sessions use the cwd's default directory.
+func (manager *SessionManager) GetCustomSessionDir() string {
 	manager.mu.RLock()
 	defer manager.mu.RUnlock()
-	defaultDir, err := DefaultSessionDirPath(manager.cwd, manager.agentDir)
-	return err == nil && manager.sessionDir == defaultDir
+	return manager.customSessionDir
+}
+
+// AgentDir is the agent directory whose sessions folder holds the default
+// session directories, or "" for the process default.
+func (manager *SessionManager) AgentDir() string {
+	return manager.agentDir
+}
+
+func (manager *SessionManager) UsesDefaultSessionDir() bool {
+	return manager.GetCustomSessionDir() == ""
 }
 
 func (manager *SessionManager) GetSessionID() string {

@@ -13,6 +13,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -25,12 +26,54 @@ import (
 // shell exits while a detached descendant still holds the inherited pipes.
 const exitStdioGrace = 100 * time.Millisecond
 
-// Shell is a resolved shell: Path run with Args and then the command, or with
-// the command on stdin when Stdin is set (the legacy WSL bash).
+// Shell is a resolved shell: Path run with Args, the command reaching it as Via says.
 type Shell struct {
-	Path  string
-	Args  []string
-	Stdin bool
+	Path string
+	Args []string
+	Via  CommandVia
+}
+
+// CommandVia is how the command reaches the shell.
+type CommandVia int
+
+const (
+	// ViaArgv appends the command to Args.
+	ViaArgv CommandVia = iota
+	// ViaStdin writes it to stdin (the legacy WSL bash).
+	ViaStdin
+	// ViaEnv puts it in ShellCommandEnvVar (bash builds for Windows).
+	ViaEnv
+)
+
+// ShellCommandEnvVar carries the command for ViaEnv. pi's name: extensions that spawn
+// getShellConfig()'s shell set it (SHELL_COMMAND_ENV_VAR).
+const ShellCommandEnvVar = "PI_BASH_COMMAND"
+
+// Bash builds for Windows (Git Bash, MSYS2, Cygwin) parse their command line with the Cygwin
+// runtime, which cuts quoted arguments after about 8 KB and splits unquoted ones at newlines, so
+// `bash -c <command>` can run part of a command. The environment carries it whole instead. The
+// runner unsets the variable before the command runs, on the command's first line so $LINENO
+// matches `bash -c` (bash 4 and later; Git Bash ships bash 5), and fails when a caller still appends the command to Args; `--` keeps a
+// command starting with `-` from being read as an option of eval.
+const windowsEnvCommandRunner = `: "${` + ShellCommandEnvVar + `?orb: the command was not passed in ` + ShellCommandEnvVar + `}"; eval -- "unset ` + ShellCommandEnvVar + `; $` + ShellCommandEnvVar + `"`
+
+// Command is a command running script in shell; set its Env before Prepare, which may extend it.
+func (shell Shell) Command(ctx context.Context, script string) *exec.Cmd {
+	child := exec.CommandContext(ctx, shell.Path, shell.Args...)
+	if shell.Via == ViaArgv {
+		child.Args = append(child.Args, script)
+	}
+	return child
+}
+
+// Prepare hands script to child, a Command of shell, through stdin or its environment.
+func (shell Shell) Prepare(child *exec.Cmd, script string) {
+	switch shell.Via {
+	case ViaStdin:
+		child.Stdin = strings.NewReader(script)
+	case ViaEnv:
+		child.Env = append(child.Environ(), ShellCommandEnvVar+"="+script)
+	}
 }
 
 // FindShell resolves upstream's bash: custom when it is set, else the
@@ -59,7 +102,12 @@ func bashShell(path string, getenv func(string) string) Shell {
 		root = normalized[:2] + `\windows`
 	}
 	if len(root) > 2 && root[1] == ':' && (normalized == root+`\system32\bash.exe` || normalized == root+`\sysnative\bash.exe`) {
-		return Shell{Path: path, Args: []string{"-s"}, Stdin: true}
+		return Shell{Path: path, Args: []string{"-s"}, Via: ViaStdin}
+	}
+	// Launchers under WindowsApps (the bash.exe alias) start WSL, which gets no Windows environment.
+	segments := strings.Split(normalized, `\`)
+	if name := segments[len(segments)-1]; runtime.GOOS == "windows" && (name == "bash.exe" || name == "bash") && !slices.Contains(segments, "windowsapps") {
+		return Shell{Path: path, Args: []string{"-c", windowsEnvCommandRunner}, Via: ViaEnv}
 	}
 	return Shell{Path: path, Args: []string{"-c"}}
 }
@@ -131,16 +179,10 @@ func Run(ctx context.Context, command Command) (int, error) {
 	if _, err := os.Stat(command.Dir); err != nil {
 		return 0, failure(Spawn, "Working directory does not exist: %s\nCannot execute bash commands.", command.Dir)
 	}
-	args := slices.Clone(shell.Args)
-	if !shell.Stdin {
-		args = append(args, command.Script)
-	}
-	child := exec.Command(shell.Path, args...)
+	child := shell.Command(context.Background(), command.Script)
 	child.Dir, child.Env = command.Dir, command.Env
+	shell.Prepare(child, command.Script)
 	Isolate(child)
-	if shell.Stdin {
-		child.Stdin = strings.NewReader(command.Script)
-	}
 	stdoutRead, stdoutWrite, err := os.Pipe()
 	if err != nil {
 		return 0, &Error{Kind: Spawn, Err: err}

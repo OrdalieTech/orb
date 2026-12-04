@@ -1,5 +1,5 @@
 // orb-extension-sdk: @earendil-works/pi-tui surface.
-// Implemented symbols are ported from pi-tui (pi 1.7.0, commit fb0fe823,
+// Implemented symbols are ported from pi-tui (pi 1.8.0, commit 867444aa,
 // MIT © Mario Zechner), trimmed to the D15 Component contract published
 // extensions exercise: render(width) → string[] flowing through the host's
 // ui_component_render push bridge — no per-frame RPC, no terminal ownership.
@@ -431,6 +431,7 @@ export const allocateImageId = stub("allocateImageId");
 export const calculateImageRows = stub("calculateImageRows");
 export const compositeTuiLine = stub("compositeTuiLine");
 export const decodeKittyPrintable = stub("decodeKittyPrintable");
+export const decodePrintableKey = stub("decodePrintableKey");
 export const deleteAllKittyImages = stub("deleteAllKittyImages");
 export const deleteKittyImage = stub("deleteKittyImage");
 export const detectCapabilities = stub("detectCapabilities");

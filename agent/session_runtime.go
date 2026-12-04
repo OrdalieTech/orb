@@ -768,7 +768,7 @@ func (runtime *SessionRuntime) RunQueued(ctx context.Context) error {
 	runtime.unlistQueued(message)
 	if user, ok := message.(*ai.UserMessage); ok && runtime.extensionState != nil {
 		text, images := userTextAndImages(user.Content)
-		return runtime.runOpening(ctx, runtime.extensionState, text, images, nil)
+		return runtime.runOpening(ctx, runtime.extensionState, text, images, nil, nil)
 	}
 	return runtime.runPolicies(ctx, func() error { return runtime.agent.Prompt(ctx, engine.AgentMessages{message}) })
 }
@@ -802,6 +802,45 @@ func (runtime *SessionRuntime) IsIdle() bool {
 func (runtime *SessionRuntime) idleLocked() bool {
 	active := runtime.activeRuns != 0 || runtime.compactionCancel != nil || runtime.autoCompactionCancel != nil || runtime.branchCancel != nil || runtime.retryCancel != nil
 	return !active && runtime.agent.IsIdle()
+}
+
+//nolint:staticcheck // Upstream session error is observable.
+var errRunActive = errors.New("Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message.")
+
+// queuePrompt queues a prompt into the active run by its streaming behavior. A prompt checks again
+// once prepared, and once its run fails to start: two prompts that reach an idle session together
+// start one run, the second queued into it (pi 1.8 #12186).
+func (runtime *SessionRuntime) queuePrompt(text string, images []*ai.ImageContent, streamingBehavior *extensions.DeliveryMode) bool {
+	return streamingBehavior != nil && runtime.queueWhileRunning(runtime.userMessage(text, images), &text, *streamingBehavior == extensions.DeliverFollowUp)
+}
+
+// startPrompt runs a prepared prompt; run calls began once the prompt's run has begun. The prompt
+// reports started only then, or when its run waits for agent_settled handlers. One that lost the run
+// to another prompt queues into it by its streaming behavior; a run that began and then failed to
+// take its queued input is not this prompt's to queue again.
+func (runtime *SessionRuntime) startPrompt(text string, images []*ai.ImageContent, streamingBehavior *extensions.DeliveryMode, preflightResult func(InputDisposition), run func(began func()) error) error {
+	var started atomic.Bool
+	var report sync.Once
+	dispose := func(disposition InputDisposition) {
+		report.Do(func() {
+			if preflightResult != nil {
+				preflightResult(disposition)
+			}
+		})
+	}
+	err := run(func() {
+		started.Store(true)
+		dispose(DispositionStarted)
+	})
+	switch {
+	case started.Load():
+	case errors.Is(err, errRunActive) && runtime.queuePrompt(text, images, streamingBehavior):
+		dispose(DispositionQueued)
+		return nil
+	case err == nil:
+		dispose(DispositionStarted)
+	}
+	return err
 }
 
 // beginPromptPreflight reserves the context through a prompt's input hooks and
@@ -1091,7 +1130,7 @@ func (runtime *SessionRuntime) runPolicies(ctx context.Context, start func() err
 		return err
 	}
 	if !runtime.beginRun() {
-		return errors.New("Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message.") //nolint:staticcheck // Upstream session error is observable.
+		return errRunActive
 	}
 	var flushErr error
 	defer func() {
@@ -1813,6 +1852,25 @@ func (runtime *SessionRuntime) EstimateContextUsage() *harness.ContextUsage {
 	return &harness.ContextUsage{Tokens: &tokens, ContextWindow: model.ContextWindow, Percent: &percent}
 }
 
+// TreeNavigationTarget is where navigating the tree to entry moves the leaf: a user or custom message
+// moves it to its parent (nil for the root) and returns its text for the editor; any other entry
+// becomes the leaf.
+func TreeNavigationTarget(entry sessionstore.SessionEntry) (*string, string) {
+	switch entry.Type {
+	case "message":
+		var envelope struct {
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
+		}
+		if json.Unmarshal(entry.Message, &envelope) == nil && envelope.Role == "user" {
+			return entry.ParentID, decodeUserContentText(envelope.Content)
+		}
+	case "custom_message":
+		return entry.ParentID, decodeUserContentText(entry.Content)
+	}
+	return &entry.ID, ""
+}
+
 //nolint:staticcheck // SessionError text matches upstream capitalization.
 func (runtime *SessionRuntime) NavigateTree(ctx context.Context, targetID string, options NavigateTreeOptions) (NavigateTreeResult, error) {
 	if ctx == nil {
@@ -1848,15 +1906,18 @@ func (runtime *SessionRuntime) NavigateTree(ctx context.Context, targetID string
 		release()
 	}()
 	oldLeaf := runtime.manager.GetLeafID()
-	if oldLeaf != nil && *oldLeaf == targetID {
-		return NavigateTreeResult{}, nil
-	}
 	target := runtime.manager.GetEntry(targetID)
 	if target == nil {
 		return NavigateTreeResult{}, fmt.Errorf("Entry %s not found", targetID)
 	}
+	newLeaf, editorText := TreeNavigationTarget(*target)
+	// A user or custom message at the leaf moves it to the parent; only an entry that stays the leaf is a no-op.
+	if oldLeaf != nil && *oldLeaf == targetID && newLeaf != nil && *newLeaf == targetID {
+		return NavigateTreeResult{}, nil
+	}
 	entries := runtime.manager.GetEntries()
-	collected, err := harness.CollectEntriesForBranchSummary(projectSessionEntries(entries), oldLeaf, targetID)
+	// A selected user or custom message leaves the context, so it is summarized with the branch.
+	collected, err := harness.CollectEntriesForBranchSummary(projectSessionEntries(entries), oldLeaf, newLeaf)
 	if err != nil {
 		return NavigateTreeResult{}, err
 	}
@@ -1947,22 +2008,6 @@ func (runtime *SessionRuntime) NavigateTree(ctx context.Context, targetID string
 		details = harness.BranchSummaryDetails{ReadFiles: result.ReadFiles, ModifiedFiles: result.ModifiedFiles}
 	}
 
-	newLeaf := &targetID
-	editorText := ""
-	switch target.Type {
-	case "message":
-		var envelope struct {
-			Role    string          `json:"role"`
-			Content json.RawMessage `json:"content"`
-		}
-		if json.Unmarshal(target.Message, &envelope) == nil && envelope.Role == "user" {
-			newLeaf = target.ParentID
-			editorText = decodeUserContentText(envelope.Content)
-		}
-	case "custom_message":
-		newLeaf = target.ParentID
-		editorText = decodeUserContentText(target.Content)
-	}
 	var summaryEntry *sessionstore.SessionEntry
 	if summary != "" {
 		fields := sessionstore.OptionalEntryFields{Details: details, HasDetails: true, Usage: summaryUsage}

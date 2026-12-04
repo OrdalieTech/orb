@@ -11,6 +11,12 @@ func printModeSignals() []os.Signal {
 	return []os.Signal{syscall.SIGTERM, syscall.SIGHUP}
 }
 
+func interactiveSignals() []os.Signal {
+	return []os.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP}
+}
+
+func hangup(received os.Signal) bool { return received == syscall.SIGHUP }
+
 func printModeSignalExitCode(received os.Signal) int {
 	switch received {
 	case syscall.SIGHUP:

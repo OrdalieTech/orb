@@ -46,6 +46,26 @@ type ProcessTerminal struct {
 	lastInput             time.Time
 	crashRestoreCancel    func()
 	restoreStderr         func()
+	lostHandler           func(error)
+}
+
+// OnLost sets what runs when the terminal goes away while started: its input fails, as when the
+// window closes without a SIGHUP.
+func (terminal *ProcessTerminal) OnLost(handler func(error)) {
+	terminal.mu.Lock()
+	terminal.lostHandler = handler
+	terminal.mu.Unlock()
+}
+
+// lost reports a failed read unless the terminal was stopped meanwhile.
+func (terminal *ProcessTerminal) lost(reader *terminalReader, err error) {
+	terminal.mu.Lock()
+	handler := terminal.lostHandler
+	active := terminal.started && terminal.readInput == reader
+	terminal.mu.Unlock()
+	if active && handler != nil {
+		handler(err)
+	}
 }
 
 func NewProcessTerminal() *ProcessTerminal { return NewProcessTerminalFiles(os.Stdin, os.Stdout) }
@@ -124,6 +144,7 @@ func (terminal *ProcessTerminal) Start(onInput func(string), onResize func()) er
 			}
 			ready, waitErr := reader.wait(terminalReadPollInterval)
 			if waitErr != nil {
+				terminal.lost(reader, waitErr)
 				return
 			}
 			if !ready {
@@ -137,6 +158,7 @@ func (terminal *ProcessTerminal) Start(onInput func(string), onResize func()) er
 				buffer.Process(data)
 			}
 			if readErr != nil {
+				terminal.lost(reader, readErr)
 				return
 			}
 		}

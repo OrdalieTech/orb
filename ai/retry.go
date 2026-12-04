@@ -78,6 +78,12 @@ var retryableProviderPatterns = anyOf([]string{
 	`\b525\b`, `connection closed\.`, `request rate increased too quickly`,
 	`\b(?:econnreset|epipe|etimedout)\b`, `gateway (?:error|timeout)`,
 	`"type"\s*:\s*"api_error"`, `finish_reason['"]?\s*[:=]\s*['"]?error`,
+	// pi 1.8 and the pi 1.7 wordings not ported before: Bedrock ThrottlingException, gateway and
+	// OpenRouter relays, Gemini's MALFORMED_RESPONSE and Mistral's error stops.
+	`admission ceiling`, `^throttling error:`, `websocket.?connection.?limit.?reached`, `upstream.?sse.?stream.?failed`,
+	`provider stopped with: (?:error|malformed_response)`, `returned an empty response`, `stopped before completing the response`,
+	`ended the response before it was complete`, `connection to the provider was reset`,
+	`reported a failure while generating the response`, `pending stream has been canceled`, `repeat the request later`,
 })
 
 var overflowPatterns = anyOf([]string{
@@ -94,6 +100,7 @@ var overflowPatterns = anyOf([]string{
 	`prompt has [0-9,]+ tokens?, but the configured context size is [0-9,]+ tokens?`,
 	`model_context_window_exceeded`, `prompt too long; exceeded (max )?context length`,
 	`context[_ ]length[_ ]exceeded`, `too many tokens`, `token limit exceeded`,
+	`decoded body exceeds [0-9]+ bytes`, // OpenCode Go's request byte-size limit, sent as HTTP 400
 	// HTTP 413 is a request too large, whatever the provider or body says.
 	`^(?:[\w -]+ API error \(413\):|413(?:\s|:|$))`,
 })

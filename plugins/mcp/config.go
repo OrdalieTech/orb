@@ -102,7 +102,13 @@ type ServerConfig struct {
 	Enabled     *bool  `json:"enabled,omitempty"`
 	// Timeout is the per-request timeout in seconds; progress resets it. Default 60.
 	Timeout float64 `json:"timeout,omitempty"`
+	// Protocol is "auto" (the default) or StatelessProtocol, to use that revision with a
+	// server that speaks both.
+	Protocol string `json:"protocol,omitempty"`
 }
+
+// StatelessProtocol is MCP's revision without the initialize handshake.
+const StatelessProtocol = "2026-07-28"
 
 // ToolExposures keeps toolExposure's entries in file order, which decides
 // among patterns.
@@ -244,6 +250,9 @@ func Validate(name string, config *ServerConfig) error {
 	}
 	if config.Timeout < 0 {
 		return fmt.Errorf(`server "%s": timeout must be a positive number of seconds`, name)
+	}
+	if config.Protocol != "" && config.Protocol != "auto" && config.Protocol != StatelessProtocol {
+		return fmt.Errorf(`server "%s": protocol must be "auto" or "%s"`, name, StatelessProtocol)
 	}
 	if config.Type == "sse" {
 		return fmt.Errorf(`server "%s": legacy SSE transport is not supported; use the streamable HTTP URL`, name)

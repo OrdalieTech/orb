@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"os/exec"
-	"slices"
 	"syscall"
 	"time"
 	"unsafe"
@@ -13,6 +11,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/OrdalieTech/orb/agent/tools"
+	"github.com/OrdalieTech/orb/internal/proctree"
 	"github.com/OrdalieTech/orb/platforms/native/sandbox"
 )
 
@@ -25,7 +24,7 @@ func runExternalCommand(ctx context.Context, cwd, command string, env map[string
 	if err != nil {
 		return externalRun{}, unavailableError{err}
 	}
-	if shell.Stdin {
+	if shell.Via == proctree.ViaStdin {
 		return externalRun{}, unavailableError{errors.New("the legacy WSL bash reads its command from stdin, which carries the task")}
 	}
 	command, env = sandbox.Wrap(mode, cwd, shell.Path, command, env)
@@ -39,12 +38,13 @@ func runExternalCommand(ctx context.Context, cwd, command string, env map[string
 	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))); err != nil {
 		return externalRun{}, unavailableError{err}
 	}
-	process := exec.CommandContext(ctx, shell.Path, append(slices.Clone(shell.Args), command)...)
-	// WaitDelay only matters if a pipe outlives the job; the job kill closes them.
-	process.Dir, process.Stdin, process.Stdout, process.Stderr, process.WaitDelay = cwd, stdin, stdout, stderr, 5*time.Second
+	process := shell.Command(ctx, command)
 	for name, value := range env {
 		process.Env = append(process.Env, name+"="+value)
 	}
+	shell.Prepare(process, command)
+	// WaitDelay only matters if a pipe outlives the job; the job kill closes them.
+	process.Dir, process.Stdin, process.Stdout, process.Stderr, process.WaitDelay = cwd, stdin, stdout, stderr, 5*time.Second
 	process.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_SUSPENDED | windows.CREATE_NO_WINDOW}
 	process.Cancel = func() error { return windows.TerminateJobObject(job, 1) }
 	if err := process.Start(); err != nil {

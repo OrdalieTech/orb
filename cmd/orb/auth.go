@@ -192,7 +192,12 @@ func resolveCredentialForPrint(
 	for _, credential := range stored {
 		credentialTypes[credential.ProviderID] = credential.Type
 	}
-	models, err := credentialPrintModels(args, registry.Models(), credentialTypes)
+	// A key from the environment or a models.json apiKey counts too (pi 1.8 #12667).
+	configured := func(provider string) bool {
+		_, stored := credentialTypes[provider]
+		return stored || registry.HasConfiguredAuth(provider, nil)
+	}
+	models, err := credentialPrintModels(args, registry.Models(), configured)
 	if err != nil {
 		return "", err
 	}
@@ -256,7 +261,7 @@ func resolveCredentialForPrint(
 func credentialPrintModels(
 	args CLIArgs,
 	available []ai.Model,
-	credentialTypes map[string]aiauth.CredentialType,
+	configured func(provider string) bool,
 ) ([]ai.Model, error) {
 	if args.Provider != nil && *args.Provider != "" {
 		resolution := agent.ResolveCLIModel(*args.Provider, *args.Model, nil, available)
@@ -273,7 +278,7 @@ func credentialPrintModels(
 			continue
 		}
 		seen[provider] = struct{}{}
-		if _, ok := credentialTypes[provider]; !ok {
+		if !configured(provider) {
 			continue
 		}
 		resolution := agent.ResolveCLIModel(provider, *args.Model, nil, available)

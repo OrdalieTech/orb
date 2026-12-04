@@ -852,7 +852,7 @@ var defaultModelPerProvider = map[string]string{
 	"cerebras": "gpt-oss-120b", "zai": "glm-5.3", "zai-coding-cn": "glm-5.3", "mistral": "mistral-medium-latest",
 	"minimax": "MiniMax-M3", "minimax-cn": "MiniMax-M3", "moonshotai": "kimi-k2.7-code", "moonshotai-cn": "kimi-k2.7-code",
 	"huggingface": "moonshotai/Kimi-K2.7-Code", "fireworks": "accounts/fireworks/models/kimi-k3", "together": "moonshotai/Kimi-K3",
-	"baseten": "zai-org/GLM-5.3", "opencode": "kimi-k2.7-code", "opencode-go": "kimi-k3.1-pro", "kimi-coding": "kimi-for-coding",
+	"baseten": "zai-org/GLM-5.3", "opencode": "kimi-k3.1-pro", "opencode-go": "kimi-k3.1-pro", "kimi-coding": "kimi-for-coding",
 	"meta": "muse-spark-1.3", "cloudflare-workers-ai": "@cf/zai-org/glm-5.3", "cloudflare-ai-gateway": "workers-ai/@cf/zai-org/glm-5.3",
 	"qwen-token-plan": "qwen3.8-max", "qwen-token-plan-cn": "qwen3.8-max", "qwen-token-plan-individual": "qwen3.8-max",
 	"qwen-token-plan-individual-cn": "qwen3.8-max", "xiaomi": "mimo-v2.6-pro", "xiaomi-token-plan-cn": "mimo-v2.6-pro",
