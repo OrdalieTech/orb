@@ -5,6 +5,10 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+## [0.31.2] - 2026-12-04
+
+Switches Desktop, Web, and Android to the Bytesize 32×32 sharp miter/butt icon pack (plus custom Orb symbols), adds drag-to-reorder tabs directly from Overview tiles across Android/Web/Desktop, matches Desktop's file editor font to Orb's default monospace, suppresses duplicate `working…` cues during live activity, and adopts upstream pi 1.8.0 (`867444aa`).
+
 - Replaced Feather icons across Desktop, Web, and Android with Bytesize Icons (MIT, 32×32 architectural grid, sharp `miter`/`butt` strokes) plus bespoke Orb glyphs on the same grid (Mitosis twin-cell `shared`, `terminal`, `split-h`, `split-v`, `grid`, `branch`, `keyboard`, `quote`), and added symbolic per-process glyphs (`eye` scout, `lightning` worker, `activity` job, `terminal` tool, `send` peer) in `LiveActivityBar` and the Command Palette.
 
 - Drag-to-reorder tabs directly from Overview tiles across Android (long-press + drag with live animated swaps & haptic detents), Web (desktop drag-and-drop + mobile touch long-press drag), and Desktop (`mygo` card drag-and-drop synced with workspace order).
