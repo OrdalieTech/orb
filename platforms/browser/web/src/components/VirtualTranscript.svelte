@@ -13,6 +13,7 @@
     asleep = false,
     busy = false,
     streaming = false,
+    hasLiveActivity = false,
     status = "",
     onEarlier = () => {},
   } = $props();
@@ -384,7 +385,7 @@
             <i class="led round live"></i>
             <span>{status}</span>
           </div>
-        {:else if busy && !lastRowLive && rows.length > 0}
+        {:else if busy && !lastRowLive && !hasLiveActivity && rows.length > 0}
           <div class="working-line">
             <i class="led round live"></i>
             <span>{status || "working…"}</span>

@@ -105,14 +105,16 @@ func (a *app) conversation(c *ui.Context, t *Tab) {
 				a.turn(c, tt[i-head], i == head, t)
 			default:
 				// Room under the last message: blinking caret while streaming, or quiet pulsing
-				// "working…" when a turn is busy before streaming output starts.
+				// "working…" when a turn is busy before streaming output starts (suppressed when
+				// LiveActivityBar is already displaying decomposed live processes right below).
 				rows := o.rows[t.ID]
 				lastLive := len(rows) > 0 && rows[len(rows)-1].Live
+				hasLiveAct := !collectTabActivity(t, rows).empty()
 				reading(c).Height(40).Padding(6, margin, 0).Children(func() {
 					switch {
 					case t.Streaming:
 						caret(c)
-					case t.Busy && !t.Streaming && !lastLive:
+					case t.Busy && !t.Streaming && !lastLive && !hasLiveAct:
 						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 							telemetryLoader(c, pal.fg, 14, 11)
 							ui.Text(c, cmp.Or(strings.TrimSpace(t.Status), "working…")).FontSize(small).TextColor(pal.meta)

@@ -436,8 +436,7 @@ func (a *app) filePane(c *ui.Context, id string, x *tile) {
 				ed := ui.TextAreaBase(c.Key("editor:"+id), &st.content).
 					FillWidth().
 					Padding(14, margin, 40).
-					Font(mono).
-					FontSize(small).
+					FontSize(body).
 					TextColor(pal.fg).
 					LineHeight(1.5)
 				if len(ranges) > 0 {

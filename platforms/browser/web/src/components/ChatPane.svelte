@@ -1,6 +1,6 @@
 <script>
   import { orb } from "../lib/store.svelte.js";
-  import { hasVisibleText, stripAnsi } from "../lib/utils.js";
+  import { collectTabActivity, hasVisibleText, stripAnsi } from "../lib/utils.js";
   import VirtualTranscript from "./VirtualTranscript.svelte";
   import PromptBox from "./PromptBox.svelte";
   import LiveActivityBar from "./LiveActivityBar.svelte";
@@ -17,6 +17,10 @@
 
   let rows = $derived(orb.rowsByTab[tab.id] || []);
   let visibleSlots = $derived((tab.slots || []).filter(s => hasVisibleText(s.lines)));
+  let hasLiveActivity = $derived.by(() => {
+    const snap = collectTabActivity(tab, rows);
+    return !!snap.input || snap.processes.length > 0;
+  });
   let isFocusedPane = $derived(orb.isSplit && orb.activeTileId === tileId);
 </script>
 
@@ -51,6 +55,7 @@
     asleep={!!tab.asleep}
     busy={!!tab.busy}
     streaming={!!tab.streaming}
+    {hasLiveActivity}
     status={tab.status || ""}
     onEarlier={() => orb.send({ do: "earlier", tab: tab.id })}
   />
