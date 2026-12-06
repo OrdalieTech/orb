@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1219,4 +1220,169 @@ func TestSpreadInfoFallbackAndSSH(t *testing.T) {
 	if gotSSHPeer != "mac-1" || gotSSHTarget != "lab-3" || gotSSHCode == "" {
 		t.Fatalf("spread.ssh called peer=%q target=%q code=%q", gotSSHPeer, gotSSHTarget, gotSSHCode)
 	}
+}
+
+// Resuming the app (visible false -> true) must immediately cancel any wedged events.subscribe
+// long-poll, probe peer liveness, check conversation.describe for revision drift, and catch up
+// messages written by another peer without requiring the user to send a message.
+func TestResumeCancelsWedgedPollAndCatchesUpWithoutSendingMessage(t *testing.T) {
+	var mu sync.Mutex
+	rev := "r1"
+	messages := []json.RawMessage{
+		json.RawMessage(`{"role":"user","content":"hello from macbook"}`),
+	}
+	probed := false
+	pollStarted := make(chan struct{}, 4)
+	pollCanceled := make(chan struct{}, 4)
+
+	c := newClient()
+	a := New(t.Context(), Options{
+		Name: "phone",
+		Emit: func(m any) { c.out <- mitosis.JSON(m) },
+		Call: func(ctx context.Context, method string, params, result any) error {
+			switch method {
+			case "probe":
+				mu.Lock()
+				probed = true
+				mu.Unlock()
+				return nil
+			case "peers":
+				return json.Unmarshal([]byte(`{"peer_id":"phone","peers":["lab-3"],"peer_states":{"lab-3":"connected"},"peer_names":{"lab-3":"lab-3"}}`), result)
+			case "remote":
+				var req struct {
+					PeerID string         `json:"peer_id"`
+					Method string         `json:"method"`
+					Params map[string]any `json:"params"`
+				}
+				_ = json.Unmarshal(mitosis.JSON(params), &req)
+				switch req.Method {
+				case "conversation.describe":
+					mu.Lock()
+					curRev := rev
+					mu.Unlock()
+					return json.Unmarshal([]byte(`{"name":"lab work","cwd":"/repo","generation":"g1","waits":true,"state":"s1","target":{"session_id":"sess-1","session_revision":"`+curRev+`"}}`), result)
+				case "events.subscribe":
+					cursor, _ := req.Params["cursor"].(string)
+					if cursor == "" {
+						// Initial snapshot or post-drift clean snapshot.
+						mu.Lock()
+						snap := map[string]any{"messages": messages, "from": 0, "cursor": "cur-" + rev}
+						mu.Unlock()
+						return json.Unmarshal(mitosis.JSON(snap), result)
+					}
+					wait, _ := req.Params["wait"].(bool)
+					if wait {
+						select {
+						case pollStarted <- struct{}{}:
+						default:
+						}
+						// Simulate a half-open / sleeping mobile long-poll that never returns on its own.
+						<-ctx.Done()
+						select {
+						case pollCanceled <- struct{}{}:
+						default:
+						}
+						return ctx.Err()
+					}
+					// Non-blocking catch-up returns empty events so tab falls back cleanly to snapshot.
+					return json.Unmarshal([]byte(`{"events":[],"cursor":"cur-r1","state":"s1"}`), result)
+				}
+			}
+			return json.Unmarshal([]byte(`{}`), result)
+		},
+	})
+
+	a.mu.Lock()
+	tb := a.newTab("lab-3", "lab-3", "sess-1", true)
+	tabID := tb.ID
+	a.mu.Unlock()
+
+	a.Do([]byte(`{"do":"visible","on":true}`))
+	a.Do([]byte(`{"do":"show","tabs":["` + tabID + `"]}`))
+	c.until(t, "initial message loaded", func() bool { return len(c.rows[tabID]) == 1 })
+
+	// Wait until the wedged long-poll is in flight, then background the phone and advance the
+	// session from another peer (MacBook).
+	select {
+	case <-pollStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("expected initial long-poll to start")
+	}
+	a.Do([]byte(`{"do":"visible","on":false}`))
+	mu.Lock()
+	rev = "r2"
+	messages = append(messages, json.RawMessage(`{"role":"assistant","content":[{"type":"text","text":"updated while phone slept"}]}`))
+	mu.Unlock()
+
+	// Resume the phone (without sending any prompt!): wedged poll cancels and new reply arrives.
+	a.Do([]byte(`{"do":"visible","on":true}`))
+	select {
+	case <-pollCanceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("resume did not cancel the wedged long-poll")
+	}
+	c.until(t, "new message caught up on resume", func() bool {
+		rows := c.rows[tabID]
+		return len(rows) == 2 && rows[1].Block != nil && len(rows[1].Block.Spans) > 0 && rows[1].Block.Spans[0].Text == "updated while phone slept"
+	})
+	mu.Lock()
+	gotProbed := probed
+	mu.Unlock()
+	if !gotProbed {
+		t.Fatal("expected visible(true) to trigger lightweight peer probe")
+	}
+}
+
+// An asleep/idle tab that already cached messages must re-read via host.read on resume so
+// messages appended from another device appear before the user sends anything.
+func TestAsleepTabRefreshesNewMessagesOnResume(t *testing.T) {
+	var mu sync.Mutex
+	messages := []json.RawMessage{
+		json.RawMessage(`{"role":"user","content":"first"}`),
+	}
+	c := newClient()
+	a := New(t.Context(), Options{
+		Name: "phone",
+		Emit: func(m any) { c.out <- mitosis.JSON(m) },
+		Call: func(_ context.Context, method string, params, result any) error {
+			if method == "peers" {
+				return json.Unmarshal([]byte(`{"peer_id":"phone","peers":["lab-3"],"peer_states":{"lab-3":"connected"},"peer_names":{"lab-3":"lab-3"}}`), result)
+			}
+			if method == "remote" {
+				var req struct {
+					Method string `json:"method"`
+				}
+				_ = json.Unmarshal(mitosis.JSON(params), &req)
+				if req.Method == "host.read" {
+					mu.Lock()
+					out := map[string]any{"messages": messages, "from": 0}
+					mu.Unlock()
+					return json.Unmarshal(mitosis.JSON(out), result)
+				}
+			}
+			return json.Unmarshal([]byte(`{}`), result)
+		},
+	})
+
+	a.mu.Lock()
+	tb := a.newTab("lab-3", "lab-3", "sess-asleep", false)
+	tb.wakes = false
+	tabID := tb.ID
+	a.mu.Unlock()
+
+	a.Do([]byte(`{"do":"visible","on":true}`))
+	a.Do([]byte(`{"do":"show","tabs":["` + tabID + `"]}`))
+	c.until(t, "initial asleep message", func() bool { return len(c.rows[tabID]) == 1 })
+
+	// Go background, append a second message externally on lab-3, then resume.
+	a.Do([]byte(`{"do":"visible","on":false}`))
+	mu.Lock()
+	messages = append(messages, json.RawMessage(`{"role":"assistant","content":[{"type":"text","text":"appended from macbook"}]}`))
+	mu.Unlock()
+	a.Do([]byte(`{"do":"visible","on":true}`))
+
+	c.until(t, "asleep tab refreshed on resume", func() bool {
+		rows := c.rows[tabID]
+		return len(rows) == 2 && rows[1].Block != nil && len(rows[1].Block.Spans) > 0 && rows[1].Block.Spans[0].Text == "appended from macbook"
+	})
 }

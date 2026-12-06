@@ -5,6 +5,11 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+- Snappier live session sync & post-sleep recovery across Mitosis views (`mitosis/peers.go`, `mitosis/view/tab.go`, `mitosis/view/view.go`):
+  - Resuming an app (`visible: false -> true`) or re-displaying an already-open tab (`show`, debounced at 1.5s, plus explicit `tab.sync`) now immediately cancels any wedged long-poll with zero backoff wait, clears stale reopen timers, runs a lightweight `conversation.describe` freshness check, and triggers a non-blocking 2-second `mitosis.ping` probe (`Peers.Probe`) so half-open post-Doze sockets reconnect in ~1–2s instead of 8–30s.
+  - Detected Orb generation restarts (`Generation` change → immediate clean `snapshot()`) and session revision drift from other peers (`Revision` change → non-blocking `events.subscribe` drain with automatic snapshot fallback if the cursor returns empty).
+  - Allowed asleep/idle tabs to re-read newer messages via `host.read` on resume even when older messages are already cached, so messages written from another device show up immediately without needing to send a prompt first.
+
 ## [0.32.0] - 2026-12-04
 
 Upgrades Mitosis E2E sync vaults to hybrid post-quantum `X25519 + ML-KEM-768` sealing (using Go 1.27.4 stdlib `crypto/mlkem` with transparent v1 fallback during rolling upgrades), updates `tailcat` to `v0.8.0` and `tailscale.com` to `v1.106.4` (ML-KEM-768 hybrid WireGuard support), and refreshes all Go & Desktop (`mygo v0.11.1`, `modernc.org/sqlite v1.64.0`, `modelcontextprotocol/go-sdk v1.9.0`) dependencies.

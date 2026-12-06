@@ -412,8 +412,36 @@ func Keepalive(ctx context.Context, c *protocol.Conn, every time.Duration) {
 	}
 }
 
+// Probe pings quiet peer connections right away (e.g. when a mobile or desktop client returns
+// from sleep/background) so half-open sockets are detected and redialled in ~1-2s instead of
+// waiting out Keepalive or RPC timeouts.
+func (ps *Peers) Probe(ctx context.Context) {
+	ps.Mitosis.mu.Lock()
+	var conns []*protocol.Conn
+	for peer := range ps.Mitosis.channels {
+		if c := ps.Mitosis.connectionLocked(peer); c != nil && time.Since(c.Heard()) >= 2*time.Second {
+			conns = append(conns, c)
+		}
+	}
+	ps.Mitosis.mu.Unlock()
+	for _, c := range conns {
+		go func(conn *protocol.Conn) {
+			ping, cancel := context.WithTimeout(ctx, 2*time.Second)
+			defer cancel()
+			err := conn.Call(ping, "mitosis.ping", struct{}{}, nil)
+			var rpc *protocol.RPCError
+			if err != nil && !errors.As(err, &rpc) && ctx.Err() == nil {
+				_ = conn.Close()
+			}
+		}(c)
+	}
+}
+
 func (ps *Peers) Admin(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error) {
 	switch method {
+	case "probe":
+		ps.Probe(ps.ctx)
+		return JSON(map[string]bool{"ok": true}), nil
 	case "block":
 		raw, err := ps.Mitosis.Admin(ctx, method, params)
 		if err != nil {

@@ -284,27 +284,59 @@ func (a *App) now(in intent) (any, error) {
 		}
 		return nil, nil
 	case "visible":
+		wasVisible := a.visible
 		a.visible = in.On != nil && *in.On
 		for _, t := range a.tabs {
 			if a.visible && t.watched {
 				t.Unread = 0
 			}
+			if a.visible && !wasVisible && (t.watched || t.follows) {
+				t.refresh()
+			}
 		}
 		a.balance()
 		a.wakeMachines()
+		if a.visible && !wasVisible {
+			select {
+			case a.refreshNow <- struct{}{}:
+			default:
+			}
+			if a.o.Call != nil {
+				go func() {
+					ctx, cancel := context.WithTimeout(a.ctx, 3*time.Second)
+					defer cancel()
+					_ = a.o.Call(ctx, "probe", struct{}{}, nil)
+				}()
+			}
+		}
 		return nil, nil
 	case "show":
 		// The tabs on screen follow at full pace; the ones seen last keep up off screen.
 		for _, t := range a.tabs {
-			if shown := slices.Contains(in.Tabs, t.ID); shown != t.watched {
+			shown := slices.Contains(in.Tabs, t.ID)
+			if shown != t.watched {
 				t.watched = shown
 				if shown {
 					t.seen, t.Unread = time.Now(), 0
-					t.wakeUp()
+					t.refresh()
 				}
+			} else if shown && time.Since(t.describedAt) > 1500*time.Millisecond {
+				// Re-displaying an already-open tab still triggers a lightweight freshness check.
+				t.refresh()
 			}
 		}
 		a.balance()
+		return nil, nil
+	case "tab.sync":
+		if t != nil {
+			t.refresh()
+		} else {
+			for _, x := range a.tabs {
+				if x.watched {
+					x.refresh()
+				}
+			}
+		}
 		return nil, nil
 	case "close":
 		if t != nil {

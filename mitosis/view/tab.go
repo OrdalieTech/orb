@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path"
 	"regexp"
@@ -157,10 +158,12 @@ type tab struct {
 	cursor, pulse          string
 	from                   int // the first message shown, once known: reloads keep the window, so rows keep their keys
 	stale, gone, reopening bool
-	threadRead             bool // its thread was read while no Orb ran it
-	said                   int  // the answers its Orb counted, as last described
-	wakes                  bool // on screen and among the last seen: it starts its Orb when none runs
-	ended                  bool // a turn ended since the last flush, as the stream said
+	catchUp                bool      // Revision moved ahead of cursor: drain events non-blocking on next step
+	threadRead             bool      // its thread was read while no Orb ran it
+	describedAt            time.Time // last successful conversation.describe timestamp
+	said                   int       // the answers its Orb counted, as last described
+	wakes                  bool      // on screen and among the last seen: it starts its Orb when none runs
+	ended                  bool      // a turn ended since the last flush, as the stream said
 	watched, follows       bool
 	seen                   time.Time
 	asked                  string
@@ -196,6 +199,21 @@ func (t *tab) wakeUp() {
 	}
 }
 
+// refresh forces an immediate lightweight freshness check: cancels any wedged or idle long-poll,
+// clears reopen backoff, and wakes follow() with zero wait. Called with a.mu held.
+func (t *tab) refresh() {
+	t.stale = true
+	t.nextTry = time.Time{}
+	if !t.running || t.gone {
+		t.threadRead = false
+	}
+	if t.cancelPoll != nil {
+		t.cancelPoll()
+		t.cancelPoll = nil
+	}
+	t.wakeUp()
+}
+
 // follow follows the Orb until the tab closes; no failure ends it, the next round tries again.
 func (t *tab) follow() {
 	for {
@@ -218,7 +236,7 @@ func (t *tab) step() time.Duration {
 	idle := !t.running || t.gone
 	live, waits := t.watched || t.follows, t.info.Waits
 	describe := t.stale || !waits || !live
-	unread := idle && live && !t.threadRead && len(t.tr.items) == 0 && t.session != ""
+	unread := idle && live && !t.threadRead && t.session != ""
 	a.mu.Unlock()
 	// A tab whose Orb is not running (restored, or ended there) shows its thread as it was, and
 	// starts one once shown.
@@ -307,15 +325,22 @@ func (t *tab) describe() bool {
 		}
 		return false
 	}
+	prevGen, prevRev := t.info.Generation, t.info.Target.Revision
 	if d.Target.Session != t.session {
 		t.cursor, t.from, t.Loaded = "", -1, false
 		t.tr.clear()
+	} else if prevGen != "" && d.Generation != "" && d.Generation != prevGen {
+		// The remote Orb restarted on the same session: re-snapshot cleanly so no messages are missed.
+		t.cursor = ""
+	} else if prevRev != "" && d.Target.Revision != "" && d.Target.Revision != prevRev && t.cursor != "" {
+		// Another peer advanced this session: drain missed events non-blocking on the next step.
+		t.catchUp = true
 	}
 	if d.Catalog == t.info.Catalog && d.Models == nil {
 		d.Models, d.Commands = t.info.Models, t.info.Commands
 	}
 	same := d.Target.Session == t.info.Target.Session
-	t.info, t.Online, t.gone = d, true, false
+	t.info, t.Online, t.gone, t.describedAt = d, true, false, time.Now()
 	t.tr.entryIDs, t.tr.branches = d.EntryIDs, d.Branches
 	// The next long poll waits for a change since what this describes, not since the last page:
 	// a turn begun and ended in between would otherwise leave the tab working.
@@ -501,8 +526,12 @@ func (t *tab) readThread(waking bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	t.threadRead = true
-	if err == nil && len(t.tr.items) == 0 && (!t.running || t.gone) {
-		t.tr.load(r.Messages, r.From)
+	if err == nil && (!t.running || t.gone) {
+		if len(t.tr.items) == 0 || (len(r.Messages) > 0 && (r.From+len(r.Messages) > max(t.from, 0)+len(t.tr.items) || r.From != t.from)) {
+			t.tr.clear()
+			t.tr.load(r.Messages, r.From)
+			t.from = r.From
+		}
 		t.Loaded = true
 		if !waking {
 			t.Status = ended
@@ -515,8 +544,10 @@ func (t *tab) readThread(waking bool) {
 func (t *tab) events(waits bool) bool {
 	a := t.a
 	a.mu.Lock()
+	catchUp := t.catchUp
+	t.catchUp = false
 	params := map[string]any{"session_id": t.session, "cursor": t.cursor}
-	if waits {
+	if waits && !catchUp {
 		params["wait"], params["state"] = true, t.pulse
 	}
 	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
@@ -532,9 +563,20 @@ func (t *tab) events(waits bool) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	defer a.flush()
+	t.cancelPoll = nil
 	if err != nil {
+		// Deliberate cancellation (from refresh/resume/earlier) loops immediately with 0ms wait.
+		if errors.Is(ctx.Err(), context.Canceled) && a.ctx.Err() == nil {
+			t.stale = true
+			return true
+		}
 		t.cursor, t.stale = "", true
 		return mitosis.Code(err) == "cursor_expired"
+	}
+	if catchUp && len(r.Events) == 0 {
+		// Revision advanced elsewhere yet cursor returned no stream events: force a clean snapshot.
+		t.cursor = ""
+		return true
 	}
 	if len(r.Events) > 0 && t.Status == "sending…" {
 		t.Status = ""
