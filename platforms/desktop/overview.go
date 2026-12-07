@@ -7,17 +7,18 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // overviewAnim is the crisp ease-out curve shared by the Overview grid and workspace handoff.
 var overviewAnim = ui.Animation{Duration: 220 * time.Millisecond, Ease: easeOut}
 
-// onPinch handles continuous macOS/Wayland trackpad magnification (ui.InputZoom).
+// onPinch handles continuous macOS/Wayland trackpad magnification.
 // Pinching inward shrinks the workspace 1:1 into the Agent Overview grid; pinching outward in
 // Overview zooms back into the active conversation.
-func (a *app) onPinch(ev ui.InputEvent) {
-	if ev.Kind != ui.InputZoom || ev.Scale <= 0 {
+func (a *app) onPinch(scale float32) {
+	if scale <= 0 {
 		return
 	}
 	// Ignore pinches while a blocking modal, viewer, terminal, or settings screen is open.
@@ -37,24 +38,27 @@ func (a *app) onPinch(ev ui.InputEvent) {
 	if a.pinchScale == 0 || now.Sub(a.pinchAt) > 220*time.Millisecond {
 		a.pinchScale = 1
 	}
-	a.pinchScale = min(max(a.pinchScale*ev.Scale, 0.55), 1.55)
+	a.pinchScale = min(max(a.pinchScale*scale, 0.55), 1.55)
 	a.pinchAt = now
 
 	if !a.overview && a.pinchScale <= 0.78 {
 		a.overview = true
 		a.pinchScale = 1
 		a.pinchCool = now.Add(380 * time.Millisecond)
+		a.bump()
 		return
 	}
 	if a.overview && a.pinchScale >= 1.24 {
 		a.overview = false
 		a.pinchScale = 1
 		a.pinchCool = now.Add(380 * time.Millisecond)
+		a.bump()
 	}
 }
 
 // settlePinch springs an uncommitted pinch smoothly back to 1.0 once the user lifts their fingers.
-func (a *app) settlePinch(c *ui.Context) float32 {
+func (a *app) settlePinch() float32 {
+	c := ui.Current()
 	if a.pinchScale == 0 {
 		a.pinchScale = 1
 	}
@@ -63,7 +67,7 @@ func (a *app) settlePinch(c *ui.Context) float32 {
 		if elapsed := time.Since(a.pinchAt); elapsed >= idle {
 			a.pinchScale = 1
 		} else {
-			c.After(idle - elapsed + 10*time.Millisecond)
+			c.After(idle-elapsed+10*time.Millisecond, func() { a.bump() })
 		}
 	}
 	return a.pinchScale
@@ -99,15 +103,16 @@ type overviewDrag struct {
 
 // overviewScreen draws every open agent conversation as a live streaming card grid,
 // matching the Android & Web Overview grids with keyboard navigation, drag-to-reorder, and pinch-back.
-func (a *app) overviewScreen(c *ui.Context) {
-	o, pal := a.o, p(c)
-	c.OnShortcut(0, ui.KeyEscape, func() { a.overview = false })
+func (a *app) overviewScreen() {
+	c := ui.Current()
+	o, pal := a.o, p()
+	ui.Shortcut(0, ui.KeyEscape, func() { a.overview = false; a.bump() })
 
 	// Always follow exact tab order so tiles never jump around while agents start/stop working.
 	tabs := o.state.Tabs
 	cardH := overviewCardHeight(len(tabs))
 
-	tb := c.TitleBar()
+	tb := c.TitleBar().Get()
 	left, right := float32(16), float32(16)
 	if tb.Left > 0 {
 		left = tb.Left + 16
@@ -116,35 +121,35 @@ func (a *app) overviewScreen(c *ui.Context) {
 		right = tb.Right + 12
 	}
 
-	ui.Column(c).Fill().Background(pal.bg).Transition(ui.ElementTransition{
-		Enter:     &ui.Motion{Scale: 1.05, Opacity: 0},
-		Exit:      &ui.Motion{Scale: 1.04, Opacity: 0},
-		Animation: &overviewAnim,
-	}).Children(func() {
+	ui.Column().Style(
+		style.Width(style.Fill), style.Height(style.Fill), style.Background(pal.bg),
+		style.Enter(style.Scale(1.05), style.Opacity(0)),
+		style.Exit(style.Scale(1.04), style.Opacity(0)),
+		ui.Animate(&ui.Transition{Animation: overviewAnim, Pose: true, Opacity: true}),
+	).Children(func() {
 		// Minimal window titlebar: ORB (Home), compact +, and quiet Esc.
-		ui.Row(c).FillWidth().Height(max(tb.Height, 44)).Padding(0, right, 0, left).Gap(8).AlignItems(ui.Center).
-			BorderWidth(0, 0, 1, 0).BorderColor(pal.rule.Alpha(0.65)).DragWindow().Children(func() {
-			if press(hover(ui.Row(c).Height(28).Padding(0, 8).Radius(6).AlignItems(ui.Center), pal.hover).Children(func() {
-				stretch(c, "ORB", 15, pal.fg, 1)
+		ui.Row().Style(style.Width(style.Fill), style.Height(max(tb.Height, 44)), style.Padding(0, right, 0, left), style.Gap(8), style.Align(style.Center), style.BorderColor(pal.rule.Alpha(0.65)), style.BorderWidth(0, 0, 1, 0)).DragWindow().Children(func() {
+			if press(hover(ui.Row().Style(style.Height(28), style.Padding(0, 8), style.Radius(6), style.Align(style.Center)), pal.hover).Children(func() {
+				stretch("ORB", 15, pal.fg, 1)
 			}).Tooltip("Home")) {
 				a.overview = false
 				a.show("")
 			}
-			ui.Spacer(c)
-			if press(hover(ui.Row(c).Size(28, 28).Radius(6).Justify(ui.Center).AlignItems(ui.Center), pal.hover).Children(func() {
-				ui.Text(c, "+").FontSize(17).TextColor(pal.mute)
+			ui.Spacer()
+			if press(hover(ui.Row().Style(style.Width(28), style.Height(28), style.Radius(6), style.Justify(style.Center), style.Align(style.Center)), pal.hover).Children(func() {
+				ui.Text("+").Style(style.FontSize(17), style.TextColor(pal.mute))
 			}).Tooltip("New session  " + keys("N"))) {
 				a.overview = false
 				a.newSession()
 			}
-			if press(hover(ui.Row(c).Height(28).Padding(0, 8).Radius(6).AlignItems(ui.Center), pal.hover).Children(func() {
-				ui.Text(c, "Esc").FontSize(11.5).TextColor(pal.meta).SingleLine()
+			if press(hover(ui.Row().Style(style.Height(28), style.Padding(0, 8), style.Radius(6), style.Align(style.Center)), pal.hover).Children(func() {
+				ui.Text("Esc").Style(style.FontSize(11.5), style.TextColor(pal.meta), style.SingleLine(true))
 			}).Tooltip("Close overview  Esc")) {
 				a.overview = false
 			}
 		})
 
-		w, _ := c.Size()
+		w := c.Size().Get().Width
 		cols := 3
 		switch {
 		case w < 640:
@@ -155,11 +160,11 @@ func (a *app) overviewScreen(c *ui.Context) {
 			cols = 4
 		}
 
-		ui.Scroll(c.Key("in:overview")).Grow(1).Basis(0).FillWidth().Children(func() {
-			ui.Column(c).FillWidth().MaxWidth(1360).Margin(0, ui.Auto).Padding(20, 24, 36).Gap(16).Children(func() {
-				ui.Grid(c).FillWidth().Columns(cols).Gap(12).Children(func() {
+		ui.ScrollView().Key("in:overview").Style(style.Grow(1), style.Basis(0), style.Width(style.Fill)).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.MaxWidth(1360), style.Margin(0, style.AutoMargin), style.Gap(16), style.Padding(20, 24, 36)).Children(func() {
+				ui.Box().Style(style.Width(style.Fill), style.Columns(style.Repeat(cols, style.Fr(1))), style.Gap(12)).Children(func() {
 					for idx, t := range tabs {
-						a.overviewCard(c, t, idx, cardH)
+						a.overviewCard(t, idx, cardH)
 					}
 				})
 			})
@@ -167,58 +172,61 @@ func (a *app) overviewScreen(c *ui.Context) {
 	})
 }
 
-func (a *app) overviewCard(c *ui.Context, t Tab, idx int, cardH float32) {
-	o, pal := a.o, p(c)
+func (a *app) overviewCard(t Tab, idx int, cardH float32) {
+	o, pal := a.o, p()
 	active := t.ID == a.tab
 	bg := pal.raised
 	if active {
 		bg = pal.recessed
 	}
-	card := ui.Column(c.Key("ov:"+t.ID)).Height(cardH).Padding(10, 12).Gap(6).Radius(8).
-		Background(bg).Border(1, pal.rule.Alpha(0.75)).Clip()
+	// TODO(mygo 1.0): .Background(bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Border(pal.rule.Alpha(0.75)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	card := ui.Column().Key("ov:"+t.ID).Style(style.Height(cardH), style.Padding(10, 12), style.Gap(6), style.Radius(8), style.Background(bg), style.BorderWidth(1), style.BorderColor(pal.rule.Alpha(0.75)), style.Overflow(style.Clip))
 	if t.Asleep {
-		card.Opacity(0.72)
+		// TODO(mygo 1.0): .Opacity is an attribute now: put s.Opacity(…) in the element's Style, given a signal or a function of the state
+		card.Style(ui.LiveOpacity(0.72))
 	}
 	card.Drag(overviewDrag{tab: t.ID})
-	if v, ok := ui.DragOver[overviewDrag](card); ok && v.tab != t.ID {
-		card.Background(pal.hover)
-	}
-	if v, ok := ui.Drop[overviewDrag](card); ok && v.tab != t.ID {
-		a.moveTab(v.tab, idx)
-	}
-	hovered := card.Hovered()
+	card.OnDrop(func(v overviewDrag, _ ui.Point) {
+		if v.tab != t.ID {
+			a.moveTab(v.tab, idx)
+			a.bump()
+		}
+	})
 	hover(card, pal.hover)
 	card.ContextMenu(func(m *ui.Menu) {
-		if m.Item("Open").Chosen() {
+		m.Item("Open").OnClick(func() {
 			a.overview = false
 			a.show(t.ID)
-		}
-		if m.Item("Open in split right").Chosen() {
+			a.bump()
+		})
+		m.Item("Open in split right").OnClick(func() {
 			a.overview = false
 			a.place(a.active, "right", t.ID, false)
-		}
-		if m.Item("Rename…").Chosen() {
+			a.bump()
+		})
+		m.Item("Rename…").OnClick(func() {
 			a.overview = false
 			a.renameTab(t)
-		}
-		if m.Item("Close").Shortcut(cmd, ui.KeyW).Chosen() {
+			a.bump()
+		})
+		m.Item("Close").Shortcut(cmd, ui.KeyW).OnClick(func() {
 			a.close(t.ID)
-		}
+			a.bump()
+		})
 	})
 	card.Children(func() {
 		// Slim 1-line header: channel pip + title + monochrome loader if busy + quiet hover ×.
-		ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
-			where(c, o.hue(t.Peer), false, t.Ask != nil, map[bool]ui.Color{true: pal.fg, false: pal.mute}[active])
-			ui.Text(c, cmp.Or(t.Title, "new session")).Grow(1).Basis(0).MinWidth(0).FontSize(13).FontWeight(strong).TextColor(pal.fg).SingleLine()
+		ui.Row().Style(style.Width(style.Fill), style.Gap(7), style.Align(style.Center)).Children(func() {
+			where(o.hue(t.Peer), false, t.Ask != nil, map[bool]style.Color{true: pal.fg, false: pal.mute}[active])
+			ui.Text(cmp.Or(t.Title, "new session")).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.FontSize(13), style.FontWeight(style.Weight(strong)), style.TextColor(pal.fg), style.SingleLine(true))
 			if t.Busy {
-				telemetryLoader(c, pal.mute, 12, 9)
+				telemetryLoader(pal.mute, 12, 9)
 			}
-			if hovered {
-				if press(ui.Row(c).Size(18, 18).Radius(4).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "×").FontSize(13).TextColor(pal.meta)
-				}).Tooltip("Close · it runs on")) {
-					a.close(t.ID)
-				}
+			if press(ui.Row().Style(style.Width(18), style.Height(18), style.Radius(4), style.Justify(style.Center), style.Align(style.Center)).Children(func() {
+				ui.Text("×").Style(style.FontSize(13), style.TextColor(pal.meta))
+			}).Tooltip("Close · it runs on")) {
+				a.close(t.ID)
 			}
 		})
 
@@ -243,18 +251,19 @@ func (a *app) overviewCard(c *ui.Context, t Tab, idx int, cardH float32) {
 		if cardH <= 148 {
 			maxLines = 4
 		}
-		tail := ui.Column(c).Grow(1).Basis(0).FillWidth().Justify(ui.End).Clip()
+		tail := ui.Column().Style(style.Grow(1), style.Basis(0), style.Width(style.Fill), style.Justify(style.End), style.Overflow(style.Clip))
 		tail.Children(func() {
-			ui.Text(c, preview).MaxWidthPercent(100).FontSize(11.5).LineHeight(1.42).TextColor(pal.mute).MaxLines(maxLines)
+			// TODO(mygo 1.0): .TextColor(pal.mute) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Text(preview).Style(style.MaxWidth(style.Percent(100)), style.FontSize(11.5), style.LineHeight(1.42), style.TextColor(pal.mute), style.MaxLines(maxLines))
 		})
 
 		// Ultra-minimal 1-line footer: left "asks" when asking; right tokens + pct + 24px hairline bar.
 		if t.Ask != nil || t.Tokens > 0 || t.Context > 0 {
-			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Gap(6), style.Align(style.Center)).Children(func() {
 				if t.Ask != nil {
-					ui.Text(c, "asks").FontSize(10.5).FontWeight(medium).TextColor(rupture).SingleLine()
+					ui.Text("asks").Style(style.FontSize(10.5), style.FontWeight(style.Weight(medium)), style.TextColor(rupture), style.SingleLine(true))
 				}
-				ui.Spacer(c)
+				ui.Spacer()
 				var parts []string
 				if t.Tokens > 0 {
 					parts = append(parts, formatTokens(t.Tokens))
@@ -267,7 +276,8 @@ func (a *app) overviewCard(c *ui.Context, t Tab, idx int, cardH float32) {
 					if t.Context > 0.8 {
 						ink = rupture
 					}
-					ui.Text(c, strings.Join(parts, " · ")).FontSize(10.5).TextColor(ink).SingleLine()
+					// TODO(mygo 1.0): .TextColor(ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text(strings.Join(parts, " · ")).Style(style.FontSize(10.5), style.TextColor(ink), style.SingleLine(true))
 				}
 				if t.Context > 0 {
 					fillInk := pal.mute
@@ -275,8 +285,11 @@ func (a *app) overviewCard(c *ui.Context, t Tab, idx int, cardH float32) {
 						fillInk = rupture
 					}
 					pct := min(max(t.Context, 0), 1)
-					ui.Box(c).Width(24).Height(2).Radius(1).Background(pal.rule).Clip().Children(func() {
-						ui.Box(c).Width(float32(24 * pct)).Height(2).Background(fillInk)
+					// TODO(mygo 1.0): .Background(pal.rule) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Box().Style(style.Width(24), style.Height(2), style.Radius(1), style.Background(pal.rule), style.Overflow(style.Clip)).Children(func() {
+						// TODO(mygo 1.0): .Width(float32(24 * pct)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						// TODO(mygo 1.0): .Background(fillInk) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Box().Style(style.Width(float32(24*pct)), style.Height(2), style.Background(fillInk))
 					})
 				}
 			})
@@ -334,18 +347,18 @@ func excerptText(s string, maxRunes int) string {
 }
 
 // overviewButton draws the quiet 4-square grid icon in the title bar.
-func (a *app) overviewButton(c *ui.Context) {
-	pal := p(c)
+func (a *app) overviewButton() {
+	pal := p()
 	ink := pal.meta
 	if a.overview {
 		ink = pal.fg
 	}
-	btn := hover(ui.Row(c).Size(28, 28).Radius(6).Justify(ui.Center).AlignItems(ui.Center), pal.hover)
+	btn := hover(ui.Row().Style(style.Width(28), style.Height(28), style.Radius(6), style.Justify(style.Center), style.Align(style.Center)), pal.hover)
 	if a.overview {
-		btn.Background(pal.recessed)
+		btn.Style(style.Background(pal.recessed))
 	}
 	btn.Children(func() {
-		feather(c, icGrid, 14, ink)
+		feather(icGrid, 14, ink)
 	})
 	if press(btn.Tooltip("Overview · live agent grid  " + keys("G") + " · pinch")) {
 		a.overview = !a.overview

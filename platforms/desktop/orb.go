@@ -31,21 +31,28 @@ type Orb struct {
 	began   time.Time // when the app started
 	running string    // the orb `orb app` runs, once started
 
-	mu      sync.Mutex // guards what the reader and the askers share
-	in      *os.File
-	asked   int
-	replies map[string]chan reply
-	ready   chan struct{} // closed once win is set: what `orb app` says waits for it
-	later   func(func())  // takes what update runs in place of the window, for tests
+	mu       sync.Mutex // guards what the reader and the askers share
+	in       *os.File
+	asked    int
+	replies  map[string]chan reply
+	ready    chan struct{} // closed once win is set: what `orb app` says waits for it
+	later    func(func())  // takes what update runs in place of the window, for tests
+	onUpdate func()        // called on main thread after update runs fn, to bump reactive view
 }
 
 // update runs fn on the main thread, then draws the window again.
 func (o *Orb) update(fn func()) {
+	run := func() {
+		fn()
+		if o.onUpdate != nil {
+			o.onUpdate()
+		}
+	}
 	if o.later != nil {
-		o.later(fn)
+		o.later(run)
 		return
 	}
-	o.win.Update(fn)
+	o.win.Update(run)
 }
 
 type reply struct {

@@ -56,7 +56,7 @@ func (r *copyRecorder) format(selected []ui.SelectedText) string {
 
 	for i := 0; i < len(selected); {
 		s := selected[i]
-		p, ok := r.parts[s.ID]
+		p, ok := r.parts[s.Element.ID()]
 		if !ok {
 			if txt := sliceRunes(s.Text, s.Start, s.End); txt != "" {
 				out = append(out, outBlock{kind: "raw", text: txt})
@@ -69,7 +69,7 @@ func (r *copyRecorder) format(selected []ui.SelectedText) string {
 		if p.kind == "cell" {
 			j := i
 			for j < len(selected) {
-				if next, ok := r.parts[selected[j].ID]; ok && next.kind == "cell" && next.tableID == p.tableID {
+				if next, ok := r.parts[selected[j].Element.ID()]; ok && next.kind == "cell" && next.tableID == p.tableID {
 					j++
 				} else {
 					break
@@ -169,7 +169,7 @@ func (r *copyRecorder) formatTableSelection(cells []ui.SelectedText) string {
 	colSet := map[int]bool{}
 	grid := map[[2]int]string{}
 	for _, c := range cells {
-		p := r.parts[c.ID]
+		p := r.parts[c.Element.ID()]
 		rowSet[p.row] = true
 		colSet[p.col] = true
 		grid[[2]int{p.row, p.col}] = escapeTableCell(spansSliceToMarkdown(p.spans, c.Start, c.End))

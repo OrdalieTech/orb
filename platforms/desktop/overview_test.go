@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -14,20 +15,20 @@ func TestPinchToOverviewAndBack(t *testing.T) {
 	}
 	// Pinching inward (zoom out) across threshold opens Overview.
 	for range 5 {
-		a.onPinch(ui.InputEvent{Kind: ui.InputZoom, Scale: 0.94})
+		a.onPinch(0.94)
 	}
 	if !a.overview {
 		t.Fatalf("expected overview after inward pinch, scale=%v", a.pinchScale)
 	}
 	// Immediate residual momentum during cooldown must not flip Overview back.
-	a.onPinch(ui.InputEvent{Kind: ui.InputZoom, Scale: 1.4})
+	a.onPinch(1.4)
 	if !a.overview {
 		t.Fatal("cooldown failed to ignore residual momentum")
 	}
 	// After cooldown, pinching outward (zoom in) closes Overview.
 	a.pinchCool = time.Now().Add(-time.Second)
 	for range 5 {
-		a.onPinch(ui.InputEvent{Kind: ui.InputZoom, Scale: 1.06})
+		a.onPinch(1.06)
 	}
 	if a.overview {
 		t.Fatalf("expected overview to close after outward pinch, scale=%v", a.pinchScale)
@@ -39,22 +40,18 @@ func TestHandleInputReceivesRealMyGoPinchOverChildren(t *testing.T) {
 		o:          &Orb{state: State{Tabs: []Tab{{ID: "t1", Title: "First"}}}},
 		pinchScale: 1,
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().HandleInput(func(ev ui.InputEvent) bool {
-			if ev.Kind != ui.InputZoom {
-				return false
-			}
-			a.onPinch(ev)
-			return true
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).OnPinch(func(ev ui.Pinch) {
+			a.onPinch(ev.Scale)
 		}).Children(func() {
-			ui.Scroll(c).Fill().Children(func() {
-				ui.Text(c, "hello world").Padding(20)
+			ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				ui.Text("hello world").Style(s.Padding(20))
 			})
 		})
 	}, 400, 300)
 	tt.Frame()
 	for range 5 {
-		tt.Pinch(200, 150, 0.94)
+		tt.Pinch(ui.Point{X: 200, Y: 150}, 0.94)
 		tt.Frame()
 	}
 	if !a.overview {
@@ -188,9 +185,9 @@ func TestOverviewPreservesStrictTabOrder(t *testing.T) {
 		},
 		rows: map[string][]Row{},
 	}
-	a := &app{o: o, tab: "t2", overview: true, lists: map[string]*ui.ListState{}}
-	tt := ui.NewTester(func(c *ui.Context) {
-		a.overviewScreen(c)
+	a := &app{o: o, tab: "t2", overview: true}
+	tt := ui.NewTester(func() {
+		a.overviewScreen()
 	}, 1200, 800)
 	tt.Frame()
 

@@ -5,6 +5,12 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+- Isolated Google Antigravity (`agy acp`) plugin & multi-executor session support (`plugins/antigravity`, `engine/agent.go`, `agent/assembly`, `cmd/orb`):
+  - Added `plugins/antigravity` (`orb plugins enable antigravity`), driving the unmodified official `agy acp` binary over stdio JSON-RPC (100% compliant with Google Antigravity Terms Section 6: zero OAuth token extraction/storage, zero multi-account pooling/rotation, zero raw model proxy).
+  - Dynamically discovers available models and per-model thinking tiers (`gemini-4-neon` with `low`/`medium`/`high`/`xhigh`, `gemini-4-carbon`, `gemini-4-hydrogen`, `gemini-4-argon`, `gemini-pro-orchestrator`), streams thoughts/text/tools/approvals/`plugins/activity` live process statuses and exact `1,048,576`-token context usage (`antigravity.context`, with deterministic fallback estimation), and stays fully portable across Orb ↔ Antigravity model switches via `<orb_session_handoff>` and pi-compatible session entries. Compiles and passes tests natively and in `js/wasm` + `wasip1/wasm` (accessible from Mobile & Web over Mitosis to any paired native machine with `agy`).
+  - Upgraded `engine.Agent.SetSessionLoop` to support multiple claimed external session loops simultaneously so `claude-sessions`, `antigravity`, and native Orb models coexist cleanly inside the same conversation.
+- Upgraded Desktop app (`platforms/desktop/`) to MyGo 1.0 (`github.com/egoist/mygo v1.0.0-beta.4`): migrated to MyGo 1.0's reactive retained-mode UI (`ui.DynamicOn`, `mygo/style` attributes, signal-backed inputs/dialogs/splits, and `ui.Shortcut`), cutting desktop race test runtime by ~7×.
+
 - Snappier live session sync & post-sleep recovery across Mitosis views (`mitosis/peers.go`, `mitosis/view/tab.go`, `mitosis/view/view.go`):
   - Resuming an app (`visible: false -> true`) or re-displaying an already-open tab (`show`, debounced at 1.5s, plus explicit `tab.sync`) now immediately cancels any wedged long-poll with zero backoff wait, clears stale reopen timers, runs a lightweight `conversation.describe` freshness check, and triggers a non-blocking 2-second `mitosis.ping` probe (`Peers.Probe`) so half-open post-Doze sockets reconnect in ~1–2s instead of 8–30s.
   - Detected Orb generation restarts (`Generation` change → immediate clean `snapshot()`) and session revision drift from other peers (`Revision` change → non-blocking `events.subscribe` drain with automatic snapshot fallback if the cursor returns empty).

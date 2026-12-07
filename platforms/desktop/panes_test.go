@@ -200,6 +200,7 @@ func TestTopBarGroupedSubTabsAndCleanFilePane(t *testing.T) {
 
 	// Dirty text file shows compact bar with Save button.
 	a.files[fID].content = "# Todo\n- ship it now\n"
+	a.bump()
 	tt.Frame()
 	if !tt.HasText("notes/todo.md") || !tt.HasText("Save "+keys("S")) {
 		t.Fatalf("expected dirty text file to show header bar with Save, got texts=%q", tt.Texts())

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -130,7 +131,7 @@ func launcherTabComplete(it launcherItem) (string, bool) {
 	return next, true
 }
 
-func (a *app) scheduleLauncherFind(c *ui.Context) {
+func (a *app) scheduleLauncherFind() {
 	if a.launcher.browsePeer != "" {
 		return
 	}
@@ -169,11 +170,12 @@ func (a *app) scheduleLauncherFind(c *ui.Context) {
 		}
 	}
 
-	a.scheduleFindForQuery(c, q)
+	a.scheduleFindForQuery(q)
 }
 
 // scheduleFindForQuery debounces (~100ms) and dispatches fs.find on both "mitosis" and the active machine.
-func (a *app) scheduleFindForQuery(c *ui.Context, q string) {
+func (a *app) scheduleFindForQuery(q string) {
+	c := ui.Current()
 	if q == "" || q == a.launcher.findQuery {
 		return
 	}
@@ -181,11 +183,11 @@ func (a *app) scheduleFindForQuery(c *ui.Context, q string) {
 	if q != a.launcher.findPending {
 		a.launcher.findPending = q
 		a.launcher.findAt = now.Add(100 * time.Millisecond)
-		c.After(100 * time.Millisecond)
+		c.After(100*time.Millisecond, func() { a.bump() })
 		return
 	}
 	if now.Before(a.launcher.findAt) {
-		c.After(time.Until(a.launcher.findAt))
+		c.After(time.Until(a.launcher.findAt), func() { a.bump() })
 		return
 	}
 	machine, root := a.launcherActiveTarget()
@@ -625,12 +627,12 @@ func (a *app) launcherBrowseItems() []launcherItem {
 	return items
 }
 
-func (a *app) launcherSheet(c *ui.Context) {
-	pal := p(c)
+func (a *app) launcherSheet() {
+	pal := p()
 	open := true
 	browsing := a.launcher.browsePeer != ""
 
-	a.scheduleLauncherFind(c)
+	a.scheduleLauncherFind()
 
 	var items []launcherItem
 	if browsing {
@@ -650,11 +652,14 @@ func (a *app) launcherSheet(c *ui.Context) {
 		}
 	}
 
-	modal(c, &open, 600, func() {
+	modal(&open, 600, func() {
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if browsing {
-			ui.Row(c).FillWidth().Padding(10, 14, 2).Gap(8).AlignItems(ui.Center).Children(func() {
-				backBtn := hover(ui.Row(c.Key("l-back")).Padding(2, 7).Radius(5).Border(1, pal.rule), pal.hover).Children(func() {
-					ui.Text(c, "‹ Back").FontSize(12).TextColor(pal.mute)
+			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Padding(10, 14, 2)).Children(func() {
+				// TODO(mygo 1.0): .Border(pal.rule) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				backBtn := hover(ui.Row().Key("l-back").Style(s.Padding(2, 7), s.Radius(5), s.BorderWidth(1), s.BorderColor(pal.rule)), pal.hover).Children(func() {
+					// TODO(mygo 1.0): .TextColor(pal.mute) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text("‹ Back").Style(s.FontSize(12), s.TextColor(pal.mute))
 				})
 				if press(backBtn) {
 					a.launcher.browsePeer = ""
@@ -663,13 +668,16 @@ func (a *app) launcherSheet(c *ui.Context) {
 					a.launcher.pointerLocked = true
 				}
 				if a.launcher.browsePeer == "mitosis" {
-					feather(c, icShared, 13, pal.fg)
-					ui.Text(c, "Mitosis shared").FontSize(12).FontWeight(strong).TextColor(pal.fg)
+					feather(icShared, 13, pal.fg)
+					// TODO(mygo 1.0): .TextColor(pal.fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text("Mitosis shared").Style(s.FontSize(12), s.FontWeight(s.Weight(strong)), s.TextColor(pal.fg))
 				} else {
-					where(c, a.o.hue(a.launcher.browsePeer), a.launcher.loading, false, pal.fg)
-					ui.Text(c, a.machineLabel(a.launcher.browsePeer)).FontSize(12).FontWeight(strong).TextColor(pal.fg)
+					where(a.o.hue(a.launcher.browsePeer), a.launcher.loading, false, pal.fg)
+					// TODO(mygo 1.0): .TextColor(pal.fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text(a.machineLabel(a.launcher.browsePeer)).Style(s.FontSize(12), s.FontWeight(s.Weight(strong)), s.TextColor(pal.fg))
 				}
-				ui.Text(c, cmp.Or(tidy(a.launcher.browsePath), "/")).Grow(1).Basis(0).MinWidth(0).FontSize(12).TextColor(pal.meta).SingleLine()
+				// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text(cmp.Or(tidy(a.launcher.browsePath), "/")).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.FontSize(12), s.TextColor(pal.meta), s.SingleLine(true))
 			})
 		}
 
@@ -681,32 +689,35 @@ func (a *app) launcherSheet(c *ui.Context) {
 				placeholder = "Filter files and folders…"
 			}
 		}
-		in := field(c, &a.launcher.query, placeholder, false).Margin(10, 12, 6).AutoFocus()
-		if in.Changed() {
+		in := field(&a.launcher.query, placeholder, false)
+		in.Style(s.Margin(10, 12, 6)).AutoFocus()
+		in.OnChange(func() {
 			a.launcher.pick = 0
 			a.launcher.pointerLocked = true
-		}
-		if in.Submitted() {
+			a.bump()
+		})
+		in.OnSubmit(func() {
 			choose("")
-		}
+		})
 
-		c.OnShortcut(0, ui.KeyDown, func() { a.launcherMove(1, len(items)) })
-		c.OnShortcut(0, ui.KeyUp, func() { a.launcherMove(-1, len(items)) })
-		c.OnShortcut(ui.Ctrl, ui.KeyN, func() { a.launcherMove(1, len(items)) })
-		c.OnShortcut(ui.Ctrl, ui.KeyP, func() { a.launcherMove(-1, len(items)) })
-		c.OnShortcut(ui.Alt, ui.KeyEnter, func() { choose("right") })
-		c.OnShortcut(ui.Alt|ui.Shift, ui.KeyEnter, func() { choose("bottom") })
-		c.OnShortcut(0, ui.KeyTab, func() {
+		ui.Shortcut(0, ui.KeyDown, func() { a.launcherMove(1, len(items)); a.bump() })
+		ui.Shortcut(0, ui.KeyUp, func() { a.launcherMove(-1, len(items)); a.bump() })
+		ui.Shortcut(ui.Ctrl, ui.KeyN, func() { a.launcherMove(1, len(items)); a.bump() })
+		ui.Shortcut(ui.Ctrl, ui.KeyP, func() { a.launcherMove(-1, len(items)); a.bump() })
+		ui.Shortcut(ui.Alt, ui.KeyEnter, func() { choose("right"); a.bump() })
+		ui.Shortcut(ui.Alt|ui.Shift, ui.KeyEnter, func() { choose("bottom"); a.bump() })
+		ui.Shortcut(0, ui.KeyTab, func() {
 			if a.launcher.pick < len(items) {
 				if next, ok := launcherTabComplete(items[a.launcher.pick]); ok {
 					a.launcher.query = next
 					a.launcher.pick = 0
 					a.launcher.pointerLocked = true
+					a.bump()
 				}
 			}
 		})
 		if browsing && a.launcher.query == "" {
-			c.OnShortcut(0, ui.KeyBackspace, func() {
+			ui.Shortcut(0, ui.KeyBackspace, func() {
 				if a.launcher.browseList.Parent != "" && a.launcher.browseList.Parent != a.launcher.browsePath {
 					a.launcherBrowse(a.launcher.browsePeer, a.launcher.browseList.Parent)
 				} else if a.launcher.browsePath != "" {
@@ -716,67 +727,74 @@ func (a *app) launcherSheet(c *ui.Context) {
 					a.launcher.pick = 0
 					a.launcher.pointerLocked = true
 				}
+				a.bump()
 			})
 		}
 
-		ui.Scroll(c).FillWidth().MaxHeight(420).Shrink(1).Padding(0, 6, 8).ObserveInput(func(ev ui.InputEvent) {
-			if ev.Kind == ui.InputPointerMove && (ev.X != a.launcher.lastPtrX || ev.Y != a.launcher.lastPtrY) {
-				a.launcher.lastPtrX, a.launcher.lastPtrY = ev.X, ev.Y
+		ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(420), s.Shrink(1), s.Padding(0, 6, 8)).OnPointerMove(func(x, y float32) {
+			if x != a.launcher.lastPtrX || y != a.launcher.lastPtrY {
+				a.launcher.lastPtrX, a.launcher.lastPtrY = x, y
 				a.launcher.pointerLocked = false
 			}
 		}).Children(func() {
 			if browsing && a.launcher.browseErr != "" {
-				ui.Text(c, a.launcher.browseErr).Padding(12, 10).FontSize(12).TextColor(rupture)
+				ui.Text(a.launcher.browseErr).Style(s.Padding(12, 10), s.FontSize(12), s.TextColor(rupture))
 			}
 			if len(items) == 0 && !a.launcher.loading {
-				ui.Text(c, "Nothing matches").Padding(12, 10).FontSize(12).TextColor(pal.meta)
+				ui.Text("Nothing matches").Style(s.Padding(12, 10), s.FontSize(12), s.TextColor(pal.meta))
 			}
 			lastSection := ""
 			for i, it := range items {
+				i := i
 				if !browsing && it.section != "" && it.section != lastSection && strings.TrimSpace(a.launcher.query) == "" {
 					lastSection = it.section
-					label(c, it.section).Padding(8, 10, 2)
+					label(it.section).Style(s.Padding(8, 10, 2))
 				}
-				row := ui.Row(c.Key(fmt.Sprint(i))).FillWidth().Padding(7, 10).Gap(10).Radius(8).AlignItems(ui.Center).Children(func() {
+				row := ui.Row().Key(fmt.Sprint(i)).Style(s.Width(s.Fill), s.Padding(7, 10), s.Gap(10), s.Radius(8), s.Align(s.Center)).Children(func() {
 					if it.icon != nil {
 						ink := pal.mute
 						if i == a.launcher.pick {
 							ink = pal.fg
 						}
-						feather(c, it.icon, 14, ink)
+						feather(it.icon, 14, ink)
 					} else if it.hue >= 0 {
-						where(c, it.hue, false, false, pal.mute)
+						where(it.hue, false, false, pal.mute)
 					} else {
-						ui.Box(c).Size(14, 14)
+						ui.Box().Style(s.Width(14), s.Height(14))
 					}
 					title := it.title
 					if it.isDir {
 						title += "/"
 					}
-					ui.Text(c, title).Grow(1).Basis(0).FontSize(small).TextColor(pal.fg).SingleLine()
+					ui.Text(title).Style(s.Grow(1), s.Basis(0), s.FontSize(small), s.TextColor(pal.fg), s.SingleLine(true))
 					if it.meta != "" {
-						ui.Text(c, it.meta).FontSize(12).TextColor(pal.meta).SingleLine()
+						ui.Text(it.meta).Style(s.FontSize(12), s.TextColor(pal.meta), s.SingleLine(true))
 					}
 				})
 				if i == a.launcher.pick {
-					row.Background(pal.raised)
+					row.Style(s.Background(pal.raised))
 				}
-				if !a.launcher.pointerLocked && row.Hovered() {
-					a.launcher.pick = i
-				}
-				if press(row) {
+				row.OnHover(func(in bool) {
+					if in && !a.launcher.pointerLocked {
+						a.launcher.pick = i
+						a.bump()
+					}
+				})
+				onPress(row, func() {
 					a.launcher.pick = i
 					choose(clickSplit(row))
-				}
+					a.bump()
+				})
 			}
 		})
 
-		ui.Row(c).FillWidth().Padding(6, 16, 10).AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Padding(6, 16, 10)).Children(func() {
 			hint := "↩ open · ⌥↩ split right · ⌥⇧↩ split down · ⇥ complete · esc close"
 			if browsing {
 				hint = "↩ open · ⌥↩ split right · ⌫ up · esc close"
 			}
-			ui.Text(c, hint).Grow(1).FontSize(labelSize + 1).TextColor(pal.meta).SingleLine()
+			// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Text(hint).Style(s.Grow(1), s.FontSize(labelSize+1), s.TextColor(pal.meta), s.SingleLine(true))
 		})
 	})
 

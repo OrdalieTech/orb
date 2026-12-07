@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -26,7 +27,7 @@ type picker struct {
 	hues     []int // optional per-option machine hue (>= 0 draws where square, -1 none)
 	selected string
 	pick     func(string)
-	at       *ui.Handle // the trigger it opens out of; none, a dialog
+	at       *ui.Element // the trigger it opens out of; none, a dialog
 }
 
 // renaming is a name to change, with the current one ready to edit: in its tab (row, the tab's
@@ -46,6 +47,8 @@ type pendingAttachment struct {
 	uploading bool
 }
 
+// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
+// TODO(mygo 1.0): ui.ListState is gone: List takes items, a key and a row function; selection is a *ui.Signal[K] or a *ui.Set[K]
 // app is everything the window shows that the view does not say: where it is, each conversation's
 // draft, the sheets open.
 type app struct {
@@ -60,7 +63,9 @@ type app struct {
 	closed       []string                       // the threads of the tabs closed, newest last, which ⌘⇧T reopens
 	scale        float32                        // the window's zoom (⌘= ⌘- ⌘0), 0 for 1
 	scaleInited  bool                           // true once initial Prefs.FontScale was applied or user zoomed
-	entering     ui.ElementTransition           // how the tile being built shows what it switched to
+	entering     style.Attr                     // how the tile being built shows what it switched to
+	rev          *ui.Signal[int]                // bumped when state changes to re-run dynamic view
+	sigs         map[string]*ui.Signal[string]  // cached text-input signals keyed by id
 	drafts       map[string]string              // each conversation's draft, "" for Home's
 	attachments  map[string][]pendingAttachment // per-tab pending attachments, "" for Home
 	attachSeq    int                            // monotonic id for pendingAttachment
@@ -71,35 +76,34 @@ type app struct {
 	selSeen      bool                           // true if any selectable element had a selection this frame
 	picker       *picker
 	rename       *renaming
-	root         *tile        // the active workspace's tile tree (or Home leaf when a.home)
-	active       *tile        // the tile the keys act on; a.tab is its conversation
-	workspaces   []*workspace // Arc-style top-level tabs, each owning its own split tree
-	activeWS     int          // index into workspaces
-	home         bool         // true when showing Home (ORB) instead of a workspace
-	wsSeq        int          // monotonic id generator for workspaces
-	building     *tile        // the tile being built
-	corner       bool         // it reaches the window's top right, where the window's controls are
-	left         bool         // or its top left, where the traffic lights are
-	narrow       bool         // it is too narrow for its bar's details
-	tight        bool         // and for its gauges: a column among four or five
-	barHover     bool         // the pointer is on its bar, which shows its controls
-	tools        bool         // they are drawn: left of its readings, which then stay put
-	dragging     bool         // something is dragged: the tiles show where it would drop
-	dragNow      bool         // a source said so in this frame
-	linger       int          // frames the tiles keep taking a drop after the drag, which arrives after release
-	morph        time.Time    // until when the tiles glide to new places
-	zoomed       *tile        // the tile shown alone, nil for the layout
-	savedTiles   []byte       // the layout as last saved
-	model        string       // the conversation whose model sheet shows, next for a machine's default
-	defaultOf    string       // that machine
-	fresh        *Tab         // what a new conversation starts on: this computer's models and default, nil until read
-	reading      bool         // fresh is being read
-	viewing      [2]string    // an image shown whole: its reference and conversation
-	viewRefs     []string     // all image references in the conversation for gallery navigation
-	viewIndex    int          // current index in viewRefs
-	notice       string       // one line that fades: copied, or why something failed
-	undo         func()       // what takes back what it says, while it shows
-	lists        map[string]*ui.ListState
+	root         *tile             // the active workspace's tile tree (or Home leaf when a.home)
+	active       *tile             // the tile the keys act on; a.tab is its conversation
+	workspaces   []*workspace      // Arc-style top-level tabs, each owning its own split tree
+	activeWS     int               // index into workspaces
+	home         bool              // true when showing Home (ORB) instead of a workspace
+	wsSeq        int               // monotonic id generator for workspaces
+	building     *tile             // the tile being built
+	corner       bool              // it reaches the window's top right, where the window's controls are
+	left         bool              // or its top left, where the traffic lights are
+	narrow       bool              // it is too narrow for its bar's details
+	tight        bool              // and for its gauges: a column among four or five
+	barHover     bool              // the pointer is on its bar, which shows its controls
+	tools        bool              // they are drawn: left of its readings, which then stay put
+	dragging     bool              // something is dragged: the tiles show where it would drop
+	dragNow      bool              // a source said so in this frame
+	linger       int               // frames the tiles keep taking a drop after the drag, which arrives after release
+	morph        time.Time         // until when the tiles glide to new places
+	zoomed       *tile             // the tile shown alone, nil for the layout
+	savedTiles   []byte            // the layout as last saved
+	model        string            // the conversation whose model sheet shows, next for a machine's default
+	defaultOf    string            // that machine
+	fresh        *Tab              // what a new conversation starts on: this computer's models and default, nil until read
+	reading      bool              // fresh is being read
+	viewing      [2]string         // an image shown whole: its reference and conversation
+	viewRefs     []string          // all image references in the conversation for gallery navigation
+	viewIndex    int               // current index in viewRefs
+	notice       string            // one line that fades: copied, or why something failed
+	undo         func()            // what takes back what it says, while it shows
 	shells       map[string]*shell // each conversation's terminal, while it lives
 	answer       map[string]string // the free answer typed to an interrupt
 	defaults     map[string]*Tab   // what a new conversation on each machine starts on, as it last said
@@ -324,8 +328,21 @@ func (a *app) offer(s string, undo func()) {
 	})
 }
 
-func (a *app) view(c *ui.Context) {
-	theme(c)
+func (a *app) view() {
+	if a.rev == nil {
+		a.rev = ui.NewSignal(0)
+	}
+	if a.o != nil && a.o.onUpdate == nil {
+		a.o.onUpdate = a.bump
+	}
+	ui.DynamicOn(a.rev.Get, func(int) {
+		a.viewBody()
+	})
+}
+
+func (a *app) viewBody() {
+	c := ui.Current()
+	theme()
 	if a.scale != 0 {
 		c.SetZoom(a.scale)
 	}
@@ -333,7 +350,7 @@ func (a *app) view(c *ui.Context) {
 		c.DisableAnimations()
 		a.instant = false
 	}
-	o, pal := a.o, p(c)
+	o, pal := a.o, p()
 	if o.state.Up {
 		if !a.scaleInited {
 			a.scaleInited = true
@@ -348,7 +365,7 @@ func (a *app) view(c *ui.Context) {
 	}
 	// What the app keeps for a conversation the view no longer lists, closed elsewhere, goes.
 	if o.state.Up && time.Now().After(a.listing) {
-		for _, ids := range []iter.Seq[string]{maps.Keys(a.shells), maps.Keys(a.lists), maps.Keys(a.drafts)} {
+		for _, ids := range []iter.Seq[string]{maps.Keys(a.shells), maps.Keys(a.drafts)} {
 			for id := range ids {
 				if id != "" && id != a.tab && !isClientTab(id) && o.tab(id) == nil {
 					a.forget(id)
@@ -383,17 +400,13 @@ func (a *app) view(c *ui.Context) {
 			a.lastSelTab = ""
 		}
 	}()
-	a.shortcuts(c)
+	a.shortcuts()
 	if len(a.stack) > 0 && a.picker == nil && a.rename == nil && a.model == "" {
-		c.OnShortcut(0, ui.KeyEscape, a.back)
+		ui.Shortcut(0, ui.KeyEscape, func() { a.back(); a.bump() })
 	}
-	pinchTarget := a.settlePinch(c)
-	root := ui.Column(c).Fill().Background(pal.recessed).LineHeight(1.45).HandleInput(func(ev ui.InputEvent) bool {
-		if ev.Kind == ui.InputZoom {
-			a.onPinch(ev)
-			return true
-		}
-		return false
+	pinchTarget := a.settlePinch()
+	root := ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(pal.recessed), style.LineHeight(1.45)).OnPinch(func(ev ui.Pinch) {
+		a.onPinch(ev.Scale)
 	}).ObserveInput(func(ev ui.InputEvent) {
 		// Physical digit row for ⌘1..⌘9 across non-US layouts (e.g. AZERTY where top-row keys
 		// report punctuation keys like KeyQuote or KeyMinus instead of Key1..Key9).
@@ -402,6 +415,7 @@ func (a *app) view(c *ui.Context) {
 			(ev.Key < ui.Key1 || ev.Key > ui.Key9) && ev.Key != ui.KeyQuote {
 			a.instant = true
 			a.showTabIndex(int(ev.Code - ui.CodeDigit1))
+			a.bump()
 			return
 		}
 		// `?` opens the Ghostty-inspired keyboard shortcuts sheet when not typing in an input.
@@ -409,11 +423,12 @@ func (a *app) view(c *ui.Context) {
 			!a.overview && a.picker == nil && !a.palette && !a.launcher.open && !a.shortcutsOpen &&
 			a.exploring == "" && a.model == "" && a.rename == nil && a.viewing[0] == "" &&
 			len(a.stack) == 0 && a.editingEntry == "" && !isClientTab(a.tab) &&
-			(a.active == nil || (!a.active.shell && !c.FocusWithin(a.active.boxAt))) &&
+			(a.active == nil || (!a.active.shell && !a.active.boxAt.FocusWithin())) &&
 			(a.tab == "" || o.tab(a.tab) == nil || o.tab(a.tab).Ask == nil) {
 			a.shortcutsOpen = true
 			a.shortcutsQuery = ""
 			a.shortcutsFocused = false
+			a.bump()
 			return
 		}
 		// Type-to-focus: starting to type printable text while no input, modal, overview, or
@@ -423,13 +438,14 @@ func (a *app) view(c *ui.Context) {
 			!a.overview && a.picker == nil && !a.palette && !a.launcher.open && !a.shortcutsOpen && a.exploring == "" && a.model == "" &&
 			a.rename == nil && a.viewing[0] == "" && len(a.stack) == 0 && a.editingEntry == "" &&
 			!isClientTab(a.tab) &&
-			(a.active == nil || (!a.active.shell && !c.FocusWithin(a.active.boxAt))) &&
+			(a.active == nil || (!a.active.shell && !a.active.boxAt.FocusWithin())) &&
 			(a.tab == "" || o.tab(a.tab) == nil || o.tab(a.tab).Ask == nil) {
 			a.typed += ev.Text
 			a.focus++
+			a.bump()
 		}
 	})
-	visualScale := root.Spring("pinchScale", pinchTarget, ui.SpringOptions{Duration: 220 * time.Millisecond})
+	visualScale := pinchTarget
 	root.Children(func() {
 		var s, radius, shadow float32 = 1, 0, 0
 		var op float32 = 1
@@ -449,40 +465,41 @@ func (a *app) view(c *ui.Context) {
 		case a.overview && visualScale < 0.996:
 			s = 1 - min((1-visualScale)*0.05, 0.025)
 		}
-		stage := ui.Column(c).Fill().Background(pal.bg).TransformOrigin(0.5, 0.5)
+		stage := ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(pal.bg), style.Origin(0.5, 0.5))
 		if s != 1 {
-			stage.Scale(s, s)
+			stage.Style(style.Scale(s))
 		}
 		if op != 1 {
-			stage.Opacity(op)
+			stage.Style(ui.LiveOpacity(op))
 		}
 		if radius > 0.5 {
-			stage.Radius(radius).Border(1, pal.rule.Alpha(shadow)).Shadow(0, 12*shadow, 32*shadow, 0, charcoal.Alpha(0.18*shadow)).Clip()
+			stage.Style(style.Radius(radius), style.BorderWidth(1), style.BorderColor(pal.rule.Alpha(shadow)), style.Shadow(style.BoxShadow{X: 0, Y: 12 * shadow, Blur: 32 * shadow, Color: charcoal.Alpha(0.18 * shadow)}), style.Overflow(style.Clip))
 		}
 		stage.Children(func() {
 			if a.overview {
-				a.overviewScreen(c)
+				a.overviewScreen()
 				return
 			}
-			a.topBar(c)
+			a.topBar()
 			top := a.onScreen()
 			if top != a.zoomed {
 				a.zoomed = nil
 			}
-			ui.Column(c).Grow(1).Basis(0).FillWidth().Children(func() {
-				a.layout(c, top, true, true)
+			ui.Column().Style(style.Grow(1), style.Basis(0), style.Width(style.Fill)).Children(func() {
+				a.layout(top, true, true)
 			})
 			a.building = nil
 			a.saveTiles()
 		})
 	})
-	a.overlays(c)
+	a.overlays()
 }
 
 // titleBar is the top of a tile: it drags the window, leaves the window's controls their room in
 // the corner, and holds the tile's own controls while the pointer is on it.
-func (a *app) titleBar(c *ui.Context, body func()) {
-	tb := c.TitleBar()
+func (a *app) titleBar(body func()) {
+	c := ui.Current()
+	tb := c.TitleBar().Get()
 	left, right := float32(8), float32(margin)
 	if a.left && tb.Left > 0 {
 		// Measured against drawn lights: 23 from the green one to ORB, 19 from ORB to the first tab.
@@ -492,20 +509,21 @@ func (a *app) titleBar(c *ui.Context, body func()) {
 		right = tb.Right + 12
 	}
 	// Not clickable: a click target does not drag the window. Its title focuses the tile.
-	bar := ui.Row(c).FillWidth().Height(max(tb.Height, 48)).Padding(0, right, 0, left).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(p(c).rule.Alpha(0.65)).Clip().DragWindow()
-	hovered := bar.Hovered()
+	bar := ui.Row().Style(style.Width(style.Fill), style.Height(max(tb.Height, 48)), style.Padding(0, right, 0, left), style.Gap(8), style.BorderColor(p().rule.Alpha(0.65)), style.Overflow(style.Clip), style.BorderWidth(0, 0, 1, 0)).DragWindow()
+	hovered := a.barHover
+	bar.OnHover(func(in bool) { a.barHover = in; a.bump() })
 	bar.Children(func() {
 		a.tools, a.barHover = false, hovered
 		if x := a.building; x != nil && !x.shell {
-			a.tabChips(c, x)
+			a.tabChips(x)
 		}
 		body()
-		a.tileTools(c)
+		a.tileTools()
 		if a.corner {
 			if len(a.o.state.Tabs) > 0 {
-				a.overviewButton(c)
+				a.overviewButton()
 			}
-			a.menuMark(c)
+			a.menuMark()
 		}
 	})
 	a.tileMenu(bar)
@@ -592,7 +610,6 @@ func (a *app) forget(id string) {
 	delete(a.drafts, id)
 	delete(a.found, id)
 	delete(a.foundFor, id)
-	delete(a.lists, id)
 	prefix := id + "\x00"
 	// Actions are keyed by the tab's id and the action's key.
 	maps.DeleteFunc(a.expanded, func(key string, _ bool) bool { return strings.HasPrefix(key, prefix) })
@@ -610,18 +627,23 @@ func (a *app) renameThread(e Entry) {
 // threadMenu is a thread's menu, as the phone's: rename it through the Orb that has it open, or
 // delete one no Orb has open, which unlike closing cannot come back, so it asks first.
 func (a *app) threadMenu(m *ui.Menu, e Entry) {
-	if m.Item("Rename…").Chosen() {
+	m.Item("Rename…").OnClick(func() {
 		a.renameThread(e)
-	}
-	if m.Item("Archive").Chosen() {
+		a.bump()
+	})
+	m.Item("Archive").OnClick(func() {
 		a.o.send("archive", "key", e.Key, "archived", true)
-	}
-	if e.Deletable && m.Item("Delete forever…").Chosen() {
-		a.picker = &picker{title: "delete “" + e.Title + "”? it cannot come back", options: []string{"delete forever", "keep it"}, pick: func(s string) {
-			if s == "delete forever" {
-				a.o.send("delete", "key", e.Key)
-			}
-		}}
+		a.bump()
+	})
+	if e.Deletable {
+		m.Item("Delete forever…").OnClick(func() {
+			a.picker = &picker{title: "delete “" + e.Title + "”? it cannot come back", options: []string{"delete forever", "keep it"}, pick: func(s string) {
+				if s == "delete forever" {
+					a.o.send("delete", "key", e.Key)
+				}
+			}}
+			a.bump()
+		})
 	}
 }
 
@@ -851,10 +873,10 @@ func quoteSelected(text string) string {
 }
 
 // shortcuts are the menu's keys, as the Mac app had them.
-func (a *app) shortcuts(c *ui.Context) {
+func (a *app) shortcuts() {
 	o := a.o
 	on := func(mods ui.Modifiers, key ui.Key, f func()) {
-		c.OnShortcut(mods, key, func() { a.instant = true; f() })
+		ui.Shortcut(mods, key, func() { a.instant = true; f(); a.bump() })
 	}
 	// Off macOS they are Control's keys, which a shell in the terminal needs (Ctrl+W, Ctrl+L…):
 	// there only those no shell takes stay, enough to leave it.
@@ -865,7 +887,7 @@ func (a *app) shortcuts(c *ui.Context) {
 			a.zoom(a.active)
 		}
 	})
-	if a.active.shell && c.FocusWithin(a.active.at) {
+	if a.active.shell && a.active.at.FocusWithin() {
 		if runtime.GOOS != "darwin" {
 			return
 		}
@@ -877,7 +899,7 @@ func (a *app) shortcuts(c *ui.Context) {
 		on(ui.Ctrl, ui.KeyO, a.toggleToolOutputs)
 		// Shift+Left / Shift+Right switch tabs whenever the cursor is not in a text field or modal
 		// (when the prompt box IS focused but empty, prompt.go's OnTextKey handles Shift+Arrows too).
-		if !c.FocusWithin(a.active.boxAt) && !a.overview && a.rename == nil && a.picker == nil && a.model == "" && len(a.stack) == 0 {
+		if !a.active.boxAt.FocusWithin() && !a.overview && a.rename == nil && a.picker == nil && a.model == "" && len(a.stack) == 0 {
 			on(ui.Shift, ui.KeyLeft, func() { a.move(-1) })
 			on(ui.Shift, ui.KeyRight, func() { a.move(1) })
 		}
@@ -1071,7 +1093,7 @@ func keys(k string) string {
 
 // overlays: an interrupt stops the world once its conversation is on screen; out of sight it waits,
 // its tab marked and Home saying it needs you. Then the sheets.
-func (a *app) overlays(c *ui.Context) {
+func (a *app) overlays() {
 	o := a.o
 	var asking *Tab
 	if !a.overview {
@@ -1086,75 +1108,103 @@ func (a *app) overlays(c *ui.Context) {
 	}
 	if asking != nil {
 		id := asking.ID
-		a.interrupt(c, *asking.Ask, func(v *string) { o.send("answer", "tab", id, "value", v) })
+		a.interrupt(*asking.Ask, func(v *string) { o.send("answer", "tab", id, "value", v) })
 	} else if cl := o.state.Claim; cl != nil && cl.Claimant != a.answered {
-		a.pairRequest(c, *cl)
+		a.pairRequest(*cl)
 	}
 	// Settings and its sub-screens float in a centered modal over the workspace (never inside a split tile).
 	if len(a.stack) > 0 {
-		a.settingsModal(c)
+		a.settingsModal()
 	}
 	if a.picker != nil {
-		a.pickerSheet(c)
+		a.pickerSheet()
 	}
 	if a.launcher.open {
-		a.launcherSheet(c)
+		a.launcherSheet()
 	}
 	if a.shortcutsOpen {
-		a.shortcutsSheet(c)
+		a.shortcutsSheet()
 	}
 	if a.palette {
-		a.paletteSheet(c)
+		a.paletteSheet()
 	}
 	if a.exploring != "" {
-		a.explorer(c)
+		a.explorer()
 	}
 	t := o.tab(a.model)
 	if a.model == next {
 		t = a.defaults[a.defaultOf]
 	}
 	if t != nil {
-		a.modelSheet(c, t)
+		a.modelSheet(t)
 	} else {
 		// Closed, it reads its machine's accounts again as it opens: their quotas move, new ones sign in.
 		a.model, a.accountsOf, a.providersOf = "", "", ""
 	}
 	if a.rename != nil && a.rename.row == "" {
-		a.renameSheet(c)
+		a.renameSheet()
 	}
 	if a.viewing[0] != "" {
-		a.viewer(c)
+		a.viewer()
 	}
-	a.toast(c)
+	a.toast()
+}
+
+// bump triggers a re-evaluation of the dynamic view.
+func (a *app) bump() {
+	if a.rev != nil {
+		a.rev.Set(a.rev.Get() + 1)
+	}
+}
+
+// strSig returns a cached *ui.Signal[string] synchronized with *ptr.
+func (a *app) strSig(key string, ptr *string) *ui.Signal[string] {
+	if a.sigs == nil {
+		a.sigs = map[string]*ui.Signal[string]{}
+	}
+	sig, ok := a.sigs[key]
+	if !ok {
+		sig = ui.NewSignal(*ptr)
+		a.sigs[key] = sig
+	} else if sig.Get() != *ptr {
+		sig.Set(*ptr)
+	}
+	return sig
 }
 
 // popover opens out of its trigger, which at is bound to: from 95% and transparent to whole in
 // 200 ms, easing out, growing from the trigger's side; a press outside or Escape closes it. One a
 // key opened shows at once, as anything a key does.
-func popover(c *ui.Context, at *ui.Handle, open *bool, width float32, keyed bool, body func()) {
-	pal := p(c)
-	anchor := c.Resolve(*at)
+func popover(at *ui.Element, open *bool, width float32, keyed bool, body func()) {
+	c := ui.Current()
+	pal := p()
+	anchor := *at
 	if !anchor.Valid() {
 		*open = false
 		return
 	}
-	_, h := c.Size()
+	h := c.Size().Get().Height
 	b := anchor.Bounds()
 	above := b.Y > h/2 // where PopoverBase finds room for it
 	room := h - b.Y - b.H
 	if above {
 		room = b.Y
 	}
-	ui.PopoverBase(c, anchor, open, func(panel ui.Element) {
-		panel.Width(width).MaxHeight(room-16).Margin(8, 0, 0, 0).Radius(12).Background(pal.bg).Border(1, pal.rule).Clip().
-			Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, map[bool]float32{true: 0.4, false: 0.14}[c.Theme().Dark]))
+	openSig := ui.NewSignal(*open)
+	ui.Watch(openSig.Get, func(v, _ bool) { *open = v })
+	ui.PopoverBase(anchor, openSig, func(panel ui.Element) {
+		origY := float32(0)
 		if above {
-			panel.TransformOrigin(0, 1)
-		} else {
-			panel.TransformOrigin(0, 0)
+			origY = 1
 		}
+		panel.Style(
+			style.Width(width), style.MaxHeight(room-16), style.Margin(8, 0, 0, 0),
+			style.Radius(12), style.Background(pal.bg), style.BorderWidth(1), style.BorderColor(pal.rule), style.Overflow(style.Clip),
+			style.Shadow(style.BoxShadow{X: 0, Y: 12, Blur: 32, Color: style.RGBA(0, 0, 0, map[bool]float32{true: 0.4, false: 0.14}[c.Theme().Dark])}),
+			style.Origin(0, origY),
+		)
 		if !keyed {
-			panel.Transition(ui.ElementTransition{Enter: &ui.Motion{Scale: 0.95}, Exit: &ui.Motion{Scale: 0.95}, Animation: &opening})
+			panel.Style(style.Enter(style.Scale(0.95)), style.Exit(style.Scale(0.95)), ui.Animate(&ui.Transition{Animation: opening, Pose: true, Opacity: true}))
 		}
 		body()
 	})
@@ -1162,39 +1212,45 @@ func popover(c *ui.Context, at *ui.Handle, open *bool, width float32, keyed bool
 
 // modal is a dialog in the middle of the dimmed window, which it was not opened from, so it grows
 // from its centre: from 96% and transparent in 250 ms, easing out.
-func modal(c *ui.Context, open *bool, width float32, body func()) {
-	pal := p(c)
-	ui.DialogBase(c, open, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.32)).Transition(ui.ElementTransition{Enter: &ui.Motion{}, Exit: &ui.Motion{}, Animation: &showing})
-		// It leaves simpler than it came: a fade, no scale.
-		panel.Width(width).MaxHeightPercent(80).Radius(14).Background(pal.bg).Border(1, pal.rule).Clip().
-			Shadow(0, 16, 48, 0, ui.RGBA(0, 0, 0, 0.25)).
-			Transition(ui.ElementTransition{Enter: &ui.Motion{Scale: 0.96}, Exit: &ui.Motion{}, Animation: &showing})
+func modal(open *bool, width float32, body func()) {
+	pal := p()
+	openSig := ui.NewSignal(*open)
+	ui.Watch(openSig.Get, func(v, _ bool) { *open = v })
+	ui.DialogBase(openSig, func(backdrop, panel ui.Element) {
+		backdrop.Style(style.Background(style.RGBA(0, 0, 0, 0.32)), ui.Animate(&ui.Transition{Animation: showing, Opacity: true}))
+		panel.Style(
+			style.Width(width), style.MaxHeight(style.Percent(80)), style.Radius(14),
+			style.Background(pal.bg), style.BorderWidth(1), style.BorderColor(pal.rule), style.Overflow(style.Clip),
+			style.Shadow(style.BoxShadow{X: 0, Y: 16, Blur: 48, Color: style.RGBA(0, 0, 0, 0.25)}),
+			style.Enter(style.Scale(0.96)),
+			ui.Animate(&ui.Transition{Animation: showing, Pose: true, Opacity: true}),
+		)
 		body()
 	})
 }
 
 // menuRow is a choice in a popover or a dialog: its text, a note by it (the default), and a dot by
 // the one chosen.
-func menuRow(c *ui.Context, text, note string, chosen bool) ui.Element {
-	pal := p(c)
-	return hover(ui.Row(c).FillWidth().Padding(8, 12).Radius(8).Gap(10), pal.hover).Children(func() {
+func menuRow(text, note string, chosen bool) ui.Element {
+	pal := p()
+	return hover(ui.Row().Style(style.Width(style.Fill), style.Padding(8, 12), style.Radius(8), style.Gap(10)), pal.hover).Children(func() {
 		w := 400
 		if chosen {
 			w = strong
 		}
-		ui.Text(c, text).Grow(1).Basis(0).FontWeight(w).SingleLine().Tooltip(text)
+		ui.Text(text).Style(style.Grow(1), style.Basis(0), style.FontWeight(style.Weight(w)), style.SingleLine(true)).Tooltip(text)
 		if note != "" {
-			label(c, note).TextColor(pal.meta)
+			// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			label(note).Style(style.TextColor(pal.meta))
 		}
 		if chosen {
-			dot(c, pal.fg, 6, false, false)
+			dot(pal.fg, 6, false, false)
 		}
 	})
 }
 
-func (a *app) pickerSheet(c *ui.Context) {
-	pk, pal := a.picker, p(c)
+func (a *app) pickerSheet() {
+	pk, pal := a.picker, p()
 	open := true
 	n := len(pk.options)
 	if n > 0 {
@@ -1208,21 +1264,23 @@ func (a *app) pickerSheet(c *ui.Context) {
 		}
 	}
 	list := func() {
-		c.OnShortcut(0, ui.KeyDown, func() { move(1) })
-		c.OnShortcut(0, ui.KeyUp, func() { move(-1) })
-		c.OnShortcut(ui.Ctrl, ui.KeyN, func() { move(1) })
-		c.OnShortcut(ui.Ctrl, ui.KeyP, func() { move(-1) })
-		c.OnShortcut(0, ui.KeyEnter, func() {
+		ui.Shortcut(0, ui.KeyDown, func() { move(1); a.bump() })
+		ui.Shortcut(0, ui.KeyUp, func() { move(-1); a.bump() })
+		ui.Shortcut(ui.Ctrl, ui.KeyN, func() { move(1); a.bump() })
+		ui.Shortcut(ui.Ctrl, ui.KeyP, func() { move(-1); a.bump() })
+		ui.Shortcut(0, ui.KeyEnter, func() {
 			if n > 0 {
 				chosen := pk.options[a.pickerPick]
 				a.picker = nil
 				pk.pick(chosen)
+				a.bump()
 			}
 		})
-		c.OnShortcut(0, ui.KeyEscape, func() { a.picker = nil })
-		label(c, pk.title).Padding(12, 16, 6)
-		ui.Scroll(c).MaxHeight(420).Shrink(1).Padding(0, 4, 6).Children(func() {
+		ui.Shortcut(0, ui.KeyEscape, func() { a.picker = nil; a.bump() })
+		label(pk.title).Style(style.Padding(12, 16, 6))
+		ui.ScrollView().Style(style.MaxHeight(420), style.Shrink(1), style.Padding(0, 4, 6)).Children(func() {
 			for i, o := range pk.options {
+				i, o := i, o
 				hue := -1
 				if i < len(pk.hues) {
 					hue = pk.hues[i]
@@ -1230,37 +1288,41 @@ func (a *app) pickerSheet(c *ui.Context) {
 				var row ui.Element
 				if hue >= 0 {
 					chosen := o == pk.selected
-					row = hover(ui.Row(c.Key(o)).FillWidth().Padding(8, 12).Radius(8).Gap(10).AlignItems(ui.Center), pal.hover).Children(func() {
-						where(c, hue, false, false, pal.fg)
+					row = hover(ui.Row().Key(o).Style(style.Width(style.Fill), style.Padding(8, 12), style.Radius(8), style.Gap(10), style.Align(style.Center)), pal.hover).Children(func() {
+						where(hue, false, false, pal.fg)
 						w := 400
 						if chosen {
 							w = strong
 						}
-						ui.Text(c, o).Grow(1).Basis(0).FontWeight(w).SingleLine().Tooltip(o)
+						ui.Text(o).Style(style.Grow(1), style.Basis(0), style.FontWeight(style.Weight(w)), style.SingleLine(true)).Tooltip(o)
 						if chosen {
-							dot(c, pal.fg, 6, false, false)
+							dot(pal.fg, 6, false, false)
 						}
 					})
 				} else {
-					row = menuRow(c.Key(o), o, "", o == pk.selected)
+					row = menuRow(o, "", o == pk.selected)
 				}
 				if i == a.pickerPick {
-					row.Background(pal.raised)
+					row.Style(style.Background(pal.raised))
 				}
-				if row.Hovered() {
-					a.pickerPick = i
-				}
-				if press(row) {
+				row.OnHover(func(in bool) {
+					if in {
+						a.pickerPick = i
+						a.bump()
+					}
+				})
+				onPress(row, func() {
 					a.picker = nil
 					pk.pick(o)
-				}
+					a.bump()
+				})
 			}
 		})
 	}
 	if pk.at != nil {
-		popover(c, pk.at, &open, 340, a.keyed, list)
+		popover(pk.at, &open, 340, a.keyed, list)
 	} else {
-		modal(c, &open, 420, list)
+		modal(&open, 420, list)
 	}
 	if !open {
 		a.picker = nil
@@ -1268,22 +1330,25 @@ func (a *app) pickerSheet(c *ui.Context) {
 }
 
 // renameSheet is a name in a field; done saves it, outside or Escape leaves it.
-func (a *app) renameSheet(c *ui.Context) {
-	r, pal := a.rename, p(c)
+func (a *app) renameSheet() {
+	r, pal := a.rename, p()
 	open := true
-	modal(c, &open, 460, func() {
-		label(c, "rename").Padding(18, margin, 0)
-		ui.Row(c).Padding(10, 12, 16, margin).Gap(8).Children(func() {
+	modal(&open, 460, func() {
+		label("rename").Style(style.Padding(18, margin, 0))
+		ui.Row().Style(style.Padding(10, 12, 16, margin), style.Gap(8)).Children(func() {
 			done := func() {
 				if name := strings.TrimSpace(r.name); name != "" {
 					r.apply(name)
 				}
 				a.rename = nil
+				a.bump()
 			}
-			if ui.TextInputBase(c, &r.name).Grow(1).FontSize(17).FontWeight(medium).LetterSpacing(-0.3).AutoFocus().Submitted() {
+			rSig := a.strSig("rename-sheet", &r.name)
+			ui.TextInputBase(rSig).OnChange(func() { r.name = rSig.Get() }).OnSubmit(func() {
 				done()
-			}
-			if btn(c, "save", true, pal.fg, pal.bg) {
+			}).Style(style.Grow(1), style.FontSize(17), style.FontWeight(style.Weight(medium)), style.LetterSpacing(-0.3)).AutoFocus()
+
+			if btn("save", true, pal.fg, pal.bg) {
 				done()
 			}
 		})
@@ -1295,73 +1360,89 @@ func (a *app) renameSheet(c *ui.Context) {
 
 // toast is one line at the bottom: it rises in and sinks out the same way, slower and softer than
 // the rest, as a passing note.
-func (a *app) toast(c *ui.Context) {
-	pal := p(c)
-	ui.Overlay(c, func() {
-		ui.Column(c).Attach(ui.AnchorBottom, ui.AnchorBottom).Bottom(96).Children(func() {
+func (a *app) toast() {
+	pal := p()
+	ui.Overlay(func() {
+		ui.Column().Style(style.Attach(style.AnchorBottom, style.AnchorBottom), style.Bottom(96)).Children(func() {
 			if a.notice == "" {
 				return
 			}
-			// One note at a time: a second takes the first's place instead of rising over it.
-			ui.Row(c.Key("toast")).Padding(8, 14).Radius(10).Background(pal.fg).Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.18)).
-				Transition(ui.ElementTransition{Enter: &ui.Motion{Y: 16}, Exit: &ui.Motion{Y: 16}, Animation: &passing}).
-				Gap(14).Children(func() {
-				ui.Text(c, a.notice).FontSize(small).TextColor(pal.bg).MaxWidth(520).MaxLines(3)
-				if a.undo != nil && press(ui.Text(c, "undo").FontSize(small).FontWeight(strong).TextColor(pal.bg)) {
-					a.undo()
-					a.notice, a.undo = "", nil
-				}
-			})
+			ui.Row().Key("toast").Style(
+				style.Padding(8, 14), style.Radius(10), style.Background(pal.fg),
+				style.Shadow(style.BoxShadow{X: 0, Y: 8, Blur: 24, Spread: 0, Color: style.RGBA(0, 0, 0, 0.18)}), style.Gap(14),
+				style.Enter(style.Y(16)), style.Exit(style.Y(16)),
+				ui.Animate(&ui.Transition{Animation: passing, Pose: true, Opacity: true}),
+			).
+				Children(func() {
+					// TODO(mygo 1.0): .TextColor(pal.bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text(a.notice).Style(style.FontSize(small), style.TextColor(pal.bg), style.MaxWidth(520), style.MaxLines(3))
+					// TODO(mygo 1.0): .TextColor(pal.bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+					if a.undo != nil && press(ui.Text("undo").Style(style.FontSize(small), style.FontWeight(style.Weight(strong)), style.TextColor(pal.bg))) {
+						a.undo()
+						a.notice, a.undo = "", nil
+					}
+				})
 		})
 	})
 }
 
 // screen draws a screen of the stack: a page of Settings, one opened from it, a folder.
-func (a *app) screen(c *ui.Context, top screen) {
+func (a *app) screen(top screen) {
 	switch top.kind {
 	case "general":
-		a.generalScreen(c)
+		a.generalScreen()
 	case "mitosis":
-		a.mitosisScreen(c)
+		a.mitosisScreen()
 	case "invite":
-		a.inviteScreen(c)
+		a.inviteScreen()
 	case "join":
-		a.joinScreen(c, top.arg)
+		a.joinScreen(top.arg)
 	case "providers":
-		a.providersScreen(c, top.peer)
+		a.providersScreen(top.peer)
 	case "vendor":
-		a.vendorScreen(c, top.arg, top.peer)
+		a.vendorScreen(top.arg, top.peer)
 	case "plugins":
-		a.pluginsScreen(c, top.peer)
+		a.pluginsScreen(top.peer)
 	case "mcp":
-		a.mcpScreen(c, top.peer)
+		a.mcpScreen(top.peer)
 	}
 }
 
 // settingsModal floats Settings (and any pushed sub-screen) in a centered dialog over the workspace.
-func (a *app) settingsModal(c *ui.Context) {
-	pal := p(c)
-	winW, winH := c.Size()
-	w := min(max(winW-48, 340), 900)
-	h := min(max(winH-64, 380), 660)
-	open := true
-	ui.DialogBase(c, &open, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, map[bool]float32{true: 0.52, false: 0.30}[c.Theme().Dark])).
-			Transition(ui.ElementTransition{Enter: &ui.Motion{}, Exit: &ui.Motion{}, Animation: &showing})
-		panel.Width(w).Height(h).Radius(14).Background(pal.bg).Border(1, pal.rule).Clip().
-			Shadow(0, 20, 56, 0, ui.RGBA(0, 0, 0, map[bool]float32{true: 0.45, false: 0.22}[c.Theme().Dark])).
-			Transition(ui.ElementTransition{Enter: &ui.Motion{Scale: 0.96}, Exit: &ui.Motion{}, Animation: &showing})
-		if a.settingsOpen() {
-			a.settingsPage(c)
-		} else if top := a.top(); top.kind != "" {
-			ui.Column(c).Fill().Padding(8, 16, 12).Children(func() { a.screen(c, top) })
+func (a *app) settingsModal() {
+	c := ui.Current()
+	pal := p()
+	sz := c.Size().Get()
+	w := min(max(sz.Width-48, 340), 900)
+	h := min(max(sz.Height-64, 380), 660)
+	open := ui.NewSignal(true)
+	ui.Watch(open.Get, func(v, _ bool) {
+		if !v {
+			a.stack = nil
+			a.fresh = nil
+			reread()
+			a.bump()
 		}
 	})
-	if !open {
-		a.stack = nil
-		a.fresh = nil
-		reread()
-	}
+	ui.DialogBase(open, func(backdrop, panel ui.Element) {
+		backdrop.Style(
+			style.Background(style.RGBA(0, 0, 0, map[bool]float32{true: 0.52, false: 0.30}[c.Theme().Dark])),
+			ui.Animate(&ui.Transition{Animation: showing, Opacity: true}),
+		)
+		panel.Style(
+			style.Width(w), style.Height(h), style.Radius(14), style.Background(pal.bg),
+			style.BorderWidth(1), style.BorderColor(pal.rule), style.Overflow(style.Clip),
+			style.Shadow(style.BoxShadow{X: 0, Y: 20, Blur: 56, Color: style.RGBA(0, 0, 0, map[bool]float32{true: 0.45, false: 0.22}[c.Theme().Dark])}),
+			style.Enter(style.Scale(0.96)),
+			ui.Animate(&ui.Transition{Animation: showing, Pose: true, Opacity: true}),
+		)
+		if a.settingsOpen() {
+			a.settingsPage()
+		} else if top := a.top(); top.kind != "" {
+			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(8, 16, 12)).Children(func() { a.screen(top) })
+		}
+	})
 }
 
 // settingsOpen reports whether the floating Settings modal shows its tabbed layout.
@@ -1370,9 +1451,9 @@ func (a *app) settingsOpen() bool {
 }
 
 // settingsPage is Settings inside its floating modal: the sidebar at left, the page beside it.
-func (a *app) settingsPage(c *ui.Context) {
-	ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
-		a.settingsMenu(c)
-		ui.Column(c).Grow(1).Basis(0).FillHeight().Padding(8, 16, 12).Children(func() { a.screen(c, a.top()) })
+func (a *app) settingsPage() {
+	ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Stretch)).Children(func() {
+		a.settingsMenu()
+		ui.Column().Style(style.Grow(1), style.Basis(0), style.Height(style.Fill), style.Padding(8, 16, 12)).Children(func() { a.screen(a.top()) })
 	})
 }

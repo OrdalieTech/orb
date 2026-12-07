@@ -8,24 +8,25 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // homeScreen starts a session: the prompt box pinned cleanly at the bottom (exact same position
 // and width as in a conversation — zero vertical jump when starting a session), with the Mitosis
 // peers, contextual folder scope, and unified threads list scrolling calmly above it.
-func (a *app) homeScreen(c *ui.Context) {
+func (a *app) homeScreen() {
 	// A small tile keeps Home minimal above its prompt box.
 	small := a.narrow || a.building != nil && a.building.height > 0 && a.building.height < 480
-	pane := ui.Column(c.Key("in:home")).Grow(1).Basis(0).FillWidth().Transition(a.entering)
+	pane := ui.Column().Key("in:home").Style(style.Grow(1), style.Basis(0), style.Width(style.Fill), a.entering)
 	pane.Children(func() {
-		ui.Scroll(c.Key("in:home:scroll")).Grow(1).Basis(0).FillWidth().Children(func() {
-			ui.Column(c).FillWidth().MaxWidth(column).Margin(0, ui.Auto).Padding(20, margin, 24).Children(func() {
-				a.homeBody(c, small)
+		ui.ScrollView().Key("in:home:scroll").Style(style.Grow(1), style.Basis(0), style.Width(style.Fill)).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.MaxWidth(column), style.Margin(0, style.AutoMargin), style.Padding(20, margin, 24)).Children(func() {
+				a.homeBody(small)
 			})
 		})
-		a.promptBox(c, nil, a.homePlaceholder())
-		a.dropOverlay(c, pane)
+		a.promptBox(nil, a.homePlaceholder())
+		a.dropOverlay(pane)
 	})
 	a.handleDroppedFiles(pane, "", a.target[0])
 }
@@ -50,16 +51,16 @@ func (a *app) homePlaceholder() string {
 
 // homeBody is Home above its pinned prompt box: Mitosis peers, quiet status summary, contextual
 // folder scope pills, and one unified threads list (open sessions first, then recent threads).
-func (a *app) homeBody(c *ui.Context, small bool) {
-	o, pal := a.o, p(c)
+func (a *app) homeBody(small bool) {
+	o, pal := a.o, p()
 	if small {
-		a.launching(c)
-		a.boot(c)
+		a.launching()
+		a.boot()
 		return
 	}
 
 	// Top: compact Mitosis peer grid + quiet 1-line summary right under it.
-	a.homeScopeBar(c)
+	a.homeScopeBar()
 	workingCount := 0
 	for _, m := range o.home.Machines {
 		_, w := peerActivityLabel(m.Running)
@@ -72,27 +73,28 @@ func (a *app) homeBody(c *ui.Context, small bool) {
 			}
 		}
 	}
-	ui.Row(c).FillWidth().Margin(0, 0, 14).Gap(8).AlignItems(ui.Center).Children(func() {
+	ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center), style.Margin(0, 0, 14)).Children(func() {
 		needs := strings.HasPrefix(o.state.Summary, "needs")
 		ink := pal.meta
 		if needs {
 			ink = rupture
 		}
-		dotColor := map[bool]ui.Color{true: pal.fg, false: pal.rule}[o.state.Up]
+		dotColor := map[bool]style.Color{true: pal.fg, false: pal.rule}[o.state.Up]
 		if needs {
 			dotColor = rupture
 		}
-		dot(c, dotColor, 6, !o.state.Up || workingCount > 0, false)
-		ui.Text(c, cmp.Or(o.state.Summary, "starting Mitosis…")).Grow(1).Basis(0).FontSize(12).TextColor(ink).SingleLine()
-		if link(c, "settings", keys(",")) {
+		dot(dotColor, 6, !o.state.Up || workingCount > 0, false)
+		// TODO(mygo 1.0): .TextColor(ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Text(cmp.Or(o.state.Summary, "starting Mitosis…")).Style(style.Grow(1), style.Basis(0), style.FontSize(12), style.TextColor(ink), style.SingleLine(true))
+		if link("settings", keys(",")) {
 			a.settings()
 		}
 	})
 
 	// Middle: contextual folder scope pills + launching/boot status.
-	a.homeFolders(c)
-	a.launching(c)
-	a.boot(c)
+	a.homeFolders()
+	a.launching()
+	a.boot()
 
 	// Main body: ONE clean, unified threads list (open sessions first, then recent stored threads).
 	var openTabs []Tab
@@ -139,21 +141,27 @@ func (a *app) homeBody(c *ui.Context, small bool) {
 		}
 	}
 
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if a.shouldRemindUpdate() || a.upd.updating || a.upd.needsDownload {
 		ver := a.latestKnownVersion()
-		ui.Row(c.Key("update-pill")).FillWidth().Padding(0, 0, 8).Justify(ui.Center).Children(func() {
-			pill := ui.Row(c).Padding(4, 10).Gap(8).Radius(99).Background(pal.recessed).Border(1, pal.rule).AlignItems(ui.Center)
+		ui.Row().Key("update-pill").Style(style.Width(style.Fill), style.Justify(style.Center), style.Padding(0, 0, 8)).Children(func() {
+			// TODO(mygo 1.0): .Background(pal.recessed) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Border(pal.rule) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			pill := ui.Row().Style(style.Padding(4, 10), style.Gap(8), style.Radius(99), style.Background(pal.recessed), style.BorderWidth(1), style.BorderColor(pal.rule), style.Align(style.Center))
 			pill.Children(func() {
-				dot(c, pal.fg, 5, false, false)
-				ui.Text(c, "Orb "+ver).FontSize(12).FontWeight(medium).TextColor(pal.fg)
+				dot(pal.fg, 5, false, false)
+				// TODO(mygo 1.0): .TextColor(pal.fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text("Orb "+ver).Style(style.FontSize(12), style.FontWeight(style.Weight(medium)), style.TextColor(pal.fg))
 				updLbl := "Update"
 				if a.upd.updating {
 					updLbl = "Updating…"
 				} else if a.upd.needsDownload {
 					updLbl = "Download"
 				}
-				updBtn := hover(ui.Row(c.Key("upd-go")).Padding(1, 7).Radius(99).Background(pal.fg), pal.fg.Alpha(0.85)).Children(func() {
-					ui.Text(c, updLbl).FontSize(11).FontWeight(medium).TextColor(pal.bg)
+				// TODO(mygo 1.0): .Background(pal.fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				updBtn := hover(ui.Row().Key("upd-go").Style(style.Padding(1, 7), style.Radius(99), style.Background(pal.fg)), pal.fg.Alpha(0.85)).Children(func() {
+					// TODO(mygo 1.0): .TextColor(pal.bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text(updLbl).Style(style.FontSize(11), style.FontWeight(style.Weight(medium)), style.TextColor(pal.bg))
 				})
 				if press(updBtn) && !a.upd.updating {
 					if a.upd.needsDownload {
@@ -163,8 +171,9 @@ func (a *app) homeBody(c *ui.Context, small bool) {
 						a.runUpdate()
 					}
 				}
-				dis := hover(ui.Row(c.Key("upd-dismiss")).Size(18, 18).Radius(99).Justify(ui.Center).AlignItems(ui.Center), pal.hover).Children(func() {
-					ui.Text(c, "×").FontSize(13).TextColor(pal.meta)
+				dis := hover(ui.Row().Key("upd-dismiss").Style(style.Width(18), style.Height(18), style.Radius(99), style.Justify(style.Center), style.Align(style.Center)), pal.hover).Children(func() {
+					// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text("×").Style(style.FontSize(13), style.TextColor(pal.meta))
 				})
 				if press(dis.Tooltip("Remind me tomorrow")) {
 					a.dismissUpdateReminder()
@@ -173,10 +182,10 @@ func (a *app) homeBody(c *ui.Context, small bool) {
 		})
 	}
 	if (len(openTabs) > 0 || len(recent) > 0) && o.state.Up {
-		ui.Column(c).FillWidth().Margin(10, 0, 0).Children(func() {
-			ui.Row(c).FillWidth().Margin(0, 0, 6).AlignItems(ui.Center).Children(func() {
-				hudLabel(c, 1, "threads", "").Grow(1)
-				if link(c, "all threads", keys("K")) {
+		ui.Column().Style(style.Width(style.Fill), style.Margin(10, 0, 0)).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Margin(0, 0, 6)).Children(func() {
+				hudLabel(1, "threads", "").Style(style.Grow(1))
+				if link("all threads", keys("K")) {
 					a.openPalette()
 				}
 			})
@@ -198,14 +207,17 @@ func (a *app) homeBody(c *ui.Context, small bool) {
 				case t.Asleep:
 					state = "asleep"
 				}
-				row := sessionRow(c.Key("tab:"+t.ID), title, meta, state, t.Busy, t.Ask != nil, true, o.hue(t.Peer))
+				// TODO(mygo 1.0): sessionRow no longer takes a context: give the key to the element it makes with .Key
+				row := sessionRow(title, meta, state, t.Busy, t.Ask != nil, true, o.hue(t.Peer))
 				row.ContextMenu(func(m *ui.Menu) {
-					if m.Item("Rename…").Chosen() {
+					m.Item("Rename…").OnClick(func() {
 						a.rename = &renaming{name: title, row: t.ID, apply: func(name string) { o.send("rename", "tab", t.ID, "name", name) }}
-					}
-					if m.Item("Close").Chosen() {
+						a.bump()
+					})
+					m.Item("Close").OnClick(func() {
 						a.close(t.ID)
-					}
+						a.bump()
+					})
 				})
 				a.carry(row, carried{tab: t.ID})
 				if press(row) {
@@ -221,7 +233,8 @@ func (a *app) homeBody(c *ui.Context, small bool) {
 				if m := o.machine(e.Machine); m != nil && !m.Self {
 					meta = m.Name
 				}
-				row := sessionRow(c.Key(e.Key), e.Title, meta, ago(e.Modified), e.Live, e.Asks, false, o.hue(e.Machine))
+				// TODO(mygo 1.0): sessionRow no longer takes a context: give the key to the element it makes with .Key
+				row := sessionRow(e.Title, meta, ago(e.Modified), e.Live, e.Asks, false, o.hue(e.Machine))
 				row.ContextMenu(func(m *ui.Menu) { a.threadMenu(m, e) })
 				if press(row) {
 					if sp := clickSplit(row); sp != "" {
@@ -238,16 +251,16 @@ func (a *app) homeBody(c *ui.Context, small bool) {
 // sessionRow is one line per session: its title, then where it lives and its condition in words
 // (live, asking, or how long ago). No rules between rows: the space and the weight of the open one
 // are enough.
-func sessionRow(c *ui.Context, title, meta, age string, live, asks, current bool, hueN int) ui.Element {
-	pal := p(c)
-	e := hover(ui.Row(c).AlignSelf(ui.Stretch).Padding(9, 8).Margin(0, -8).Gap(10).Radius(soft), pal.hover)
+func sessionRow(title, meta, age string, live, asks, current bool, hueN int) ui.Element {
+	pal := p()
+	e := hover(ui.Row().Style(style.AlignSelf(style.Stretch), style.Padding(9, 8), style.Margin(0, -8), style.Gap(10), style.Radius(soft)), pal.hover)
 	return e.Children(func() {
-		where(c, hueN, live, asks, pal.mute)
+		where(hueN, live, asks, pal.mute)
 		w := 400
 		if current || live {
 			w = strong
 		}
-		ui.Text(c, title).Grow(1).Basis(0).FontSize(15).FontWeight(w).SingleLine().Tooltip(title)
+		ui.Text(title).Style(style.Grow(1), style.Basis(0), style.FontSize(15), style.FontWeight(style.Weight(w)), style.SingleLine(true)).Tooltip(title)
 		state := age
 		switch {
 		case asks:
@@ -265,17 +278,18 @@ func sessionRow(c *ui.Context, title, meta, age string, live, asks, current bool
 			ink = pal.fg
 			stateWeight = medium
 		}
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+		ui.Row().Style(style.Gap(6), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 			if live && !asks {
-				dot(c, pal.fg, 5, true, false)
+				dot(pal.fg, 5, true, false)
 			}
-			ui.Text(c, strings.Join(nonEmpty(meta, state), " · ")).FontSize(small).FontWeight(stateWeight).TextColor(ink).SingleLine()
+			// TODO(mygo 1.0): .TextColor(ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Text(strings.Join(nonEmpty(meta, state), " · ")).Style(style.FontSize(small), style.FontWeight(style.Weight(stateWeight)), style.TextColor(ink), style.SingleLine(true))
 		})
 	})
 }
 
 // launching is what starting Orb on a device is doing, on whichever screen started it.
-func (a *app) launching(c *ui.Context) {
+func (a *app) launching() {
 	text := a.o.state.Launching
 	if text == "" {
 		return
@@ -283,11 +297,11 @@ func (a *app) launching(c *ui.Context) {
 	starting := strings.HasPrefix(text, "starting")
 	ink := rupture
 	if starting {
-		ink = p(c).mute
+		ink = p().mute
 	}
-	ui.Row(c).FillWidth().PaddingY(8).Gap(10).Children(func() {
-		dot(c, ink, 8, starting, false)
-		ui.Text(c, text).Grow(1).Basis(0).FontSize(small).TextColor(ink).MaxLines(3)
+	ui.Row().Style(style.Width(style.Fill), style.Padding(8, 0, 8, 0), style.Gap(10)).Children(func() {
+		dot(ink, 8, starting, false)
+		ui.Text(text).Style(style.Grow(1), style.Basis(0), style.FontSize(small), style.TextColor(ink), style.MaxLines(3))
 	})
 }
 
@@ -310,8 +324,8 @@ func tidy(p string) string {
 // At its top the path, each folder of it a click back; then a filter that ↩ follows (or a path
 // typed whole); the folders in it, git ones marked, a click going in, a double click starting
 // there; its recent folders when it shows the home; start here at its foot.
-func (a *app) explorer(c *ui.Context) {
-	o, pal := a.o, p(c)
+func (a *app) explorer() {
+	o, pal := a.o, p()
 	peer := a.exploring
 	m := o.machine(peer)
 	open := m != nil
@@ -337,16 +351,18 @@ func (a *app) explorer(c *ui.Context) {
 		a.openFile(peer, at, splitSide)
 	}
 	body := func() {
-		ui.Row(c).FillWidth().Padding(12, 12, 2, 8).Gap(2).AlignItems(ui.Center).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Padding(12, 12, 2, 8), style.Gap(2), style.Align(style.Center)).Children(func() {
 			// Back to the machines it was chosen among.
-			if press(hover(ui.Row(c).Size(22, 22).Radius(soft).Justify(ui.Center).AlignItems(ui.Center), pal.hover).Children(func() {
-				ui.Text(c, "‹").FontSize(16).TextColor(pal.mute)
+			if press(hover(ui.Row().Style(style.Width(22), style.Height(22), style.Radius(soft), style.Justify(style.Center), style.Align(style.Center)), pal.hover).Children(func() {
+				// TODO(mygo 1.0): .TextColor(pal.mute) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text("‹").Style(style.FontSize(16), style.TextColor(pal.mute))
 			}).Tooltip("Back")) {
 				a.exploring = ""
 				a.chooseWhere()
 			}
-			where(c, o.hue(peer), false, false, pal.fg)
-			label(c, m.Name).TextColor(pal.meta).MarginStart(4).MarginEnd(8).MaxWidth(120).Tooltip(m.Name)
+			where(o.hue(peer), false, false, pal.fg)
+			// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			label(m.Name).Style(style.TextColor(pal.meta), style.MarginStart(4), style.MarginEnd(8), style.MaxWidth(120)).Tooltip(m.Name)
 			// Between the folders a / (none after the root, which is one); the last, where it is, in ink.
 			cs := crumbs(d.Path)
 			if len(cs) > 4 { // a deep path keeps where it starts and where it is
@@ -354,105 +370,129 @@ func (a *app) explorer(c *ui.Context) {
 			}
 			for i, cr := range cs {
 				if i > 0 && cs[i-1][0] != "/" {
-					ui.Text(c.Key("/"+cr[1]), "/").FontSize(12).TextColor(pal.rule)
+					// TODO(mygo 1.0): .TextColor(pal.rule) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text("/").Key("/"+cr[1]).Style(style.FontSize(12), style.TextColor(pal.rule))
 				}
 				ink := pal.mute
 				if i == len(cs)-1 {
 					ink = pal.fg
 				}
-				if press(ui.Row(c.Key(cr[1])).Padding(2, 4).Radius(5).Children(func() { ui.Text(c, cr[0]).FontSize(12).FontWeight(medium).TextColor(ink) })) {
+				if press(ui.Row().Key(cr[1]).Style(style.Padding(2, 4), style.Radius(5)).Children(func() {
+					// TODO(mygo 1.0): .TextColor(ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text(cr[0]).Style(style.FontSize(12), style.FontWeight(style.Weight(medium)), style.TextColor(ink))
+				})) {
 					a.readDirs(peer, cr[1])
 				}
 			}
 		})
-		in := field(c, &a.path, "filter · or a path, ↩", false).Margin(6, 10, 4).FontSize(small).AutoFocus()
-		if in.Changed() {
+		in := field(&a.path, "filter · or a path, ↩", false)
+		in.Style(style.Margin(6, 10, 4), style.FontSize(small)).AutoFocus()
+		in.OnChange(func() {
 			a.dirPick = 0
-		}
-		if in.Submitted() {
+			a.bump()
+		})
+		in.OnSubmit(func() {
 			switch t := strings.TrimSpace(a.path); {
 			case strings.HasPrefix(t, "/") || strings.HasPrefix(t, "~"):
 				a.readDirs(peer, t)
 			case len(shown) > 0:
 				openEntry(shown[a.dirPick], "")
 			}
-		}
+			a.bump()
+		})
 		moveDir := func(delta int) {
 			if len(shown) > 0 {
 				a.dirPick = (a.dirPick + delta + len(shown)) % len(shown)
+				a.bump()
 			}
 		}
-		c.OnShortcut(0, ui.KeyDown, func() { moveDir(1) })
-		c.OnShortcut(0, ui.KeyUp, func() { moveDir(-1) })
-		c.OnShortcut(ui.Ctrl, ui.KeyN, func() { moveDir(1) })
-		c.OnShortcut(ui.Ctrl, ui.KeyP, func() { moveDir(-1) })
-		c.OnShortcut(ui.Alt, ui.KeyEnter, func() {
+		ui.Shortcut(0, ui.KeyDown, func() { moveDir(1) })
+		ui.Shortcut(0, ui.KeyUp, func() { moveDir(-1) })
+		ui.Shortcut(ui.Ctrl, ui.KeyN, func() { moveDir(1) })
+		ui.Shortcut(ui.Ctrl, ui.KeyP, func() { moveDir(-1) })
+		ui.Shortcut(ui.Alt, ui.KeyEnter, func() {
 			if len(shown) > 0 {
 				openEntry(shown[a.dirPick], "right")
+				a.bump()
 			}
 		})
-		c.OnShortcut(ui.Alt|ui.Shift, ui.KeyEnter, func() {
+		ui.Shortcut(ui.Alt|ui.Shift, ui.KeyEnter, func() {
 			if len(shown) > 0 {
 				openEntry(shown[a.dirPick], "bottom")
+				a.bump()
 			}
 		})
 		if q == "" && d.Parent != "" && d.Parent != d.Path {
-			c.OnShortcut(0, ui.KeyBackspace, func() { a.readDirs(peer, d.Parent) })
+			ui.Shortcut(0, ui.KeyBackspace, func() { a.readDirs(peer, d.Parent); a.bump() })
 		}
-		c.OnShortcut(0, ui.KeyEscape, func() { a.exploring = "" })
-		ui.Scroll(c).FillWidth().MaxHeight(340).Shrink(1).Padding(2, 10, 4).Children(func() {
+		ui.Shortcut(0, ui.KeyEscape, func() { a.exploring = ""; a.bump() })
+		ui.ScrollView().Style(style.Width(style.Fill), style.MaxHeight(340), style.Shrink(1), style.Padding(2, 10, 4)).Children(func() {
 			if a.dirErr != "" {
-				ui.Text(c, a.dirErr).FontSize(12).TextColor(rupture).Padding(6, 4)
+				ui.Text(a.dirErr).Style(style.FontSize(12), style.TextColor(rupture), style.Padding(6, 4))
 			}
 			if d.Parent != "" && q == "" {
-				if press(dirRow(c.Key(".."), "..", false)) {
+				onPress(dirRow("..", false), func() {
 					a.readDirs(peer, d.Parent)
-				}
+					a.bump()
+				})
 			}
 			for i, x := range shown {
+				i, x := i, x
 				at := path.Join(d.Path, x.Name)
 				labelName := x.Name
 				if x.Dir {
 					labelName += "/"
 				}
-				row := dirRow(c.Key(x.Name), labelName, x.Git)
+				row := dirRow(labelName, x.Git)
 				if i == a.dirPick {
-					row.Background(pal.raised)
+					row.Style(style.Background(pal.raised))
 				}
-				if row.Hovered() {
-					a.dirPick = i
+				row.OnHover(func(in bool) {
+					if in {
+						a.dirPick = i
+						a.bump()
+					}
+				})
+				if x.Dir {
+					row.OnPointer(func(e ui.PointerEvent) {
+						if e.Kind == ui.PointerPress && e.Clicks >= 2 {
+							a.exploring = ""
+							a.start(peer, at)
+							a.bump()
+						}
+					})
 				}
-				if x.Dir && row.DoubleClicked() {
-					a.exploring = ""
-					a.start(peer, at)
-				} else if press(row) {
+				onPress(row, func() {
 					openEntry(x, clickSplit(row))
-				}
+					a.bump()
+				})
 			}
 			switch {
 			case d.Path == "" && a.dirErr == "":
-				empty(c, "reading…").PaddingX(8)
+				empty("reading…").Style(style.Padding(0, 8, 0, 8))
 			case d.Path != "" && len(shown) == 0 && q != "":
-				empty(c, "nothing here matches · ↩ opens a path").PaddingX(8)
+				empty("nothing here matches · ↩ opens a path").Style(style.Padding(0, 8, 0, 8))
 			case d.Path != "" && len(d.Entries) == 0:
-				empty(c, "empty folder").PaddingX(8)
+				empty("empty folder").Style(style.Padding(0, 8, 0, 8))
 			}
 			if q == "" && d.Parent != "" && tidy(d.Path) == "~" && len(m.Folders) > 0 {
-				label(c, "recent").Padding(12, 0, 2).TextColor(pal.meta)
+				label("recent").Style(style.Padding(12, 0, 2), style.TextColor(pal.meta))
 				for i, f := range m.Folders {
 					if i == 5 {
 						break
 					}
-					if press(dirRow(c.Key("r:"+f.CWD), tidy(f.CWD), false)) {
+					// TODO(mygo 1.0): dirRow no longer takes a context: give the key to the element it makes with .Key
+					if press(dirRow(tidy(f.CWD), false)) {
 						a.readDirs(peer, f.CWD)
 					}
 				}
 			}
 		})
-		rule(c, pal.rule)
-		ui.Row(c).FillWidth().Padding(8, 10, 10, 14).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "↩ open · ⌥↩ split right · ⌫ up").Grow(1).Basis(0).MinWidth(0).FontSize(12).TextColor(pal.meta).SingleLine()
-			if d.Path != "" && btn(c, "use this folder", true, pal.fg, pal.bg) {
+		rule(pal.rule)
+		ui.Row().Style(style.Width(style.Fill), style.Padding(8, 10, 10, 14), style.Gap(8), style.Align(style.Center)).Children(func() {
+			// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Text("↩ open · ⌥↩ split right · ⌫ up").Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.FontSize(12), style.TextColor(pal.meta), style.SingleLine(true))
+			if d.Path != "" && btn("use this folder", true, pal.fg, pal.bg) {
 				a.exploring = ""
 				a.start(peer, d.Path)
 			}
@@ -463,10 +503,10 @@ func (a *app) explorer(c *ui.Context) {
 		return
 	}
 	if len(a.stack) > 0 || a.active == nil {
-		modal(c, &open, 440, body)
+		modal(&open, 440, body)
 	} else {
 		// Out of the prompt box, its left edge on the box's, clear of it.
-		popover(c, &a.active.boxAt, &open, 440, true, body)
+		popover(&a.active.boxAt, &open, 440, true, body)
 	}
 	if !open {
 		a.exploring = ""
@@ -498,13 +538,14 @@ func (a *app) readDirs(peer, dir string) {
 }
 
 // dirRow is a folder in the explorer, a line tight: its name, git when it is a repository.
-func dirRow(c *ui.Context, name string, git bool) ui.Element {
-	pal := p(c)
-	e := hover(ui.Row(c).FillWidth().Height(28).Padding(0, 8).Gap(10).Radius(soft).AlignItems(ui.Center), pal.hover)
+func dirRow(name string, git bool) ui.Element {
+	pal := p()
+	e := hover(ui.Row().Style(style.Width(style.Fill), style.Height(28), style.Padding(0, 8), style.Gap(10), style.Radius(soft), style.Align(style.Center)), pal.hover)
 	return e.Children(func() {
-		ui.Text(c, name).Grow(1).Basis(0).FontSize(small).SingleLine()
+		ui.Text(name).Style(style.Grow(1), style.Basis(0), style.FontSize(small), style.SingleLine(true))
 		if git {
-			label(c, "git").TextColor(pal.meta)
+			// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			label("git").Style(style.TextColor(pal.meta))
 		}
 	})
 }
@@ -545,13 +586,14 @@ func nonEmpty(s ...string) []string {
 // boot is what starting is doing, line by line as each part answers, as an EVA's entry plug reads
 // out its start: shown while this computer's Mitosis is not up yet, and only when that takes long
 // enough to read (a Mitosis already running answers before it would show).
-func (a *app) boot(c *ui.Context) {
-	o, pal := a.o, p(c)
+func (a *app) boot() {
+	c := ui.Current()
+	o, pal := a.o, p()
 	if o.state.Up {
 		return
 	}
 	if wait := 300*time.Millisecond - time.Since(o.began); wait > 0 {
-		c.After(wait)
+		c.After(wait, func() { a.bump() })
 		return
 	}
 	connected := 0
@@ -572,15 +614,16 @@ func (a *app) boot(c *ui.Context) {
 	if s := o.state.Summary; strings.HasPrefix(s, "orb app ended") {
 		lines = append(lines, line{"error", s})
 	}
-	ui.Column(c).FillWidth().Margin(10, 0, 0).Gap(4).Children(func() {
+	ui.Column().Style(style.Width(style.Fill), style.Gap(4), style.Margin(10, 0, 0)).Children(func() {
 		for _, l := range lines {
 			ink := pal.mute
 			if l.step == "error" {
 				ink = rupture
 			}
-			ui.Row(c.Key(l.step)).FillWidth().Gap(12).Transition(ui.ElementTransition{Enter: &ui.Motion{Y: 4}, Animation: &opening}).Children(func() {
-				label(c, l.step).Width(64)
-				ui.Text(c, l.what).Grow(1).Basis(0).MinWidth(0).FontSize(12).TextColor(ink).SingleLine()
+			ui.Row().Key(l.step).Style(style.Width(style.Fill), style.Gap(12), style.Enter(style.Y(4)), ui.Animate(&ui.Transition{Animation: opening, Pose: true})).Children(func() {
+				label(l.step).Style(style.Width(64))
+				// TODO(mygo 1.0): .TextColor(ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text(l.what).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.FontSize(12), style.TextColor(ink), style.SingleLine(true))
 			})
 		}
 	})
@@ -588,8 +631,8 @@ func (a *app) boot(c *ui.Context) {
 
 // homeScopeBar shows the compact Mitosis peer grid (+ pair device card). Clicking a peer aims
 // Home's prompt box and narrows the threads list below.
-func (a *app) homeScopeBar(c *ui.Context) {
-	o, pal := a.o, p(c)
+func (a *app) homeScopeBar() {
+	o, pal := a.o, p()
 	machines := slices.Clone(o.home.Machines)
 	slices.SortStableFunc(machines, func(x, y Machine) int {
 		if x.Self != y.Self {
@@ -614,9 +657,10 @@ func (a *app) homeScopeBar(c *ui.Context) {
 		}
 		visible = append(visible, m)
 	}
-	ui.Column(c).FillWidth().Margin(0, 0, 10).Gap(6).Children(func() {
+	ui.Column().Style(style.Width(style.Fill), style.Gap(6), style.Margin(0, 0, 10)).Children(func() {
 		if len(visible) > 0 {
-			ui.Grid(c).FillWidth().Columns(map[bool]int{true: 2, false: 3}[a.narrow]).Gap(8).Children(func() {
+			// TODO(mygo 1.0): .Columns(map[bool]int{true: 2, false: 3}[a.narrow]) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Columns(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Box().Style(style.Width(style.Fill), style.Columns(style.Repeat(map[bool]int{true: 2, false: 3}[a.narrow], style.Fr(1))), style.Gap(8)).Children(func() {
 				for _, m := range visible {
 					m := m
 					up := m.Connected
@@ -641,62 +685,69 @@ func (a *app) homeScopeBar(c *ui.Context) {
 					if on {
 						bg = pal.recessed
 					}
-					card := ui.Row(c.Key("peer:"+m.ID)).FillWidth().Height(42).Padding(0, 10).Gap(7).Radius(6).
-						Background(bg).Border(1, pal.rule.Alpha(0.7)).AlignItems(ui.Center)
+					// TODO(mygo 1.0): .Background(bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .Border(pal.rule.Alpha(0.7)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					card := ui.Row().Key("peer:"+m.ID).Style(style.Width(style.Fill), style.Height(42), style.Padding(0, 10), style.Gap(7), style.Radius(6), style.Background(bg), style.BorderWidth(1), style.BorderColor(pal.rule.Alpha(0.7)), style.Align(style.Center))
 					hover(card, pal.hover)
 					card.ContextMenu(func(menu *ui.Menu) {
 						if on {
-							if menu.Item("Clear filter").Chosen() {
+							menu.Item("Clear filter").OnClick(func() {
 								a.deviceFilter, a.folderFilter = "", ""
 								a.aimHome("", "")
-							}
+								a.bump()
+							})
 						} else {
-							if menu.Item("Target for new sessions").Chosen() {
+							menu.Item("Target for new sessions").OnClick(func() {
 								a.deviceFilter, a.folderFilter = m.ID, ""
 								if m.Self {
 									a.aimHome("", "")
 								} else {
 									a.aimHome(m.ID, "")
 								}
-							}
+								a.bump()
+							})
 						}
 						if m.Launch {
-							if menu.Item("Browse folders…").Chosen() {
+							menu.Item("Browse folders…").OnClick(func() {
 								a.exploring = m.ID
-							}
+								a.bump()
+							})
 						}
-						if menu.Item("Providers & accounts…").Chosen() {
+						menu.Item("Providers & accounts…").OnClick(func() {
 							a.push(screen{kind: "providers", peer: m.ID})
-						}
-						if menu.Item("Plugins…").Chosen() {
+							a.bump()
+						})
+						menu.Item("Plugins…").OnClick(func() {
 							a.push(screen{kind: "plugins", peer: m.ID})
-						}
+							a.bump()
+						})
 						menu.Submenu("Change color", func(sub *ui.Menu) {
-							if sub.Item("Auto").Checked(m.Hue == 0).Chosen() {
+							sub.Item("Auto").Checked(m.Hue == 0).OnClick(func() {
 								o.send("hue", "machine", m.ID, "hue", 0)
-							}
+							})
 							sub.Separator()
 							for idx, cname := range hueNames {
 								hueIdx := idx + 1
 								title := strings.ToUpper(cname[:1]) + cname[1:]
-								if sub.Item(title).Checked(m.Hue == hueIdx).Chosen() {
+								sub.Item(title).Checked(m.Hue == hueIdx).OnClick(func() {
 									o.send("hue", "machine", m.ID, "hue", hueIdx)
-								}
+								})
 							}
 						})
 						menu.Separator()
 						if !m.Self {
-							if menu.Item("Rename…").Chosen() {
+							menu.Item("Rename…").OnClick(func() {
 								a.rename = &renaming{name: m.Name, apply: func(newName string) {
 									o.send("rename", "machine", m.ID, "name", newName)
 								}}
-							}
+								a.bump()
+							})
 						}
 						hideLabel := "Hide peer"
 						if hidden {
 							hideLabel = "Unhide peer"
 						}
-						if menu.Item(hideLabel).Chosen() {
+						menu.Item(hideLabel).OnClick(func() {
 							if a.hiddenPeers == nil {
 								a.hiddenPeers = map[string]bool{}
 							}
@@ -709,9 +760,10 @@ func (a *app) homeScopeBar(c *ui.Context) {
 									a.aimHome("", "")
 								}
 							}
-						}
+							a.bump()
+						})
 						if !m.Self {
-							if menu.Item("Forget device…").Chosen() {
+							menu.Item("Forget device…").OnClick(func() {
 								a.picker = &picker{
 									title:   "Forget " + m.Name + "?",
 									options: []string{"forget · revoke its access"},
@@ -719,12 +771,14 @@ func (a *app) homeScopeBar(c *ui.Context) {
 										o.send("forget", "machine", m.ID)
 									},
 								}
-							}
+								a.bump()
+							})
 						}
 					})
 					card.Children(func() {
-						where(c, o.hue(m.ID), up && working > 0, !up && !m.Self, map[bool]ui.Color{true: pal.fg, false: pal.mute}[on])
-						ui.Text(c, name).Grow(1).Basis(0).MinWidth(0).FontSize(13).FontWeight(strong).TextColor(pal.fg).SingleLine()
+						where(o.hue(m.ID), up && working > 0, !up && !m.Self, map[bool]style.Color{true: pal.fg, false: pal.mute}[on])
+						// TODO(mygo 1.0): .TextColor(pal.fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Text(name).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.FontSize(13), style.FontWeight(style.Weight(strong)), style.TextColor(pal.fg), style.SingleLine(true))
 						if statusText != "" {
 							statusInk, statusWeight := pal.meta, 400
 							switch {
@@ -733,7 +787,8 @@ func (a *app) homeScopeBar(c *ui.Context) {
 							case working > 0:
 								statusInk, statusWeight = pal.fg, medium
 							}
-							ui.Text(c, statusText).FontSize(11).FontWeight(statusWeight).TextColor(statusInk).SingleLine()
+							// TODO(mygo 1.0): .TextColor(statusInk) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Text(statusText).Style(style.FontSize(11), style.FontWeight(style.Weight(statusWeight)), style.TextColor(statusInk), style.SingleLine(true))
 						}
 					})
 					if press(card.Tooltip("Click to target " + name + " · right-click for options")) {
@@ -750,11 +805,12 @@ func (a *app) homeScopeBar(c *ui.Context) {
 						}
 					}
 				}
-				pairCard := ui.Row(c.Key("peer:pair")).FillWidth().Height(42).Padding(0, 10).Radius(6).
-					Border(1, pal.rule.Alpha(0.45)).Justify(ui.Center).AlignItems(ui.Center)
+				// TODO(mygo 1.0): .Border(pal.rule.Alpha(0.45)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				pairCard := ui.Row().Key("peer:pair").Style(style.Width(style.Fill), style.Height(42), style.Padding(0, 10), style.Radius(6), style.BorderWidth(1), style.BorderColor(pal.rule.Alpha(0.45)), style.Justify(style.Center), style.Align(style.Center))
 				hover(pairCard, pal.hover)
 				pairCard.Children(func() {
-					ui.Text(c, "+ pair device").FontSize(12).FontWeight(medium).TextColor(pal.mute).SingleLine()
+					// TODO(mygo 1.0): .TextColor(pal.mute) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text("+ pair device").Style(style.FontSize(12), style.FontWeight(style.Weight(medium)), style.TextColor(pal.mute), style.SingleLine(true))
 				})
 				if press(pairCard.Tooltip("Pair another computer with this Orb")) {
 					a.picker = &picker{
@@ -772,14 +828,15 @@ func (a *app) homeScopeBar(c *ui.Context) {
 			})
 		}
 		if hiddenCount > 0 {
-			ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Justify(style.End)).Children(func() {
 				toggleText := fmt.Sprintf("%d hidden · show", hiddenCount)
 				if a.showHiddenPeers {
 					toggleText = "hide hidden"
 				}
-				link := hover(ui.Row(c.Key("peers:hidden-toggle")).Padding(2, 6).Radius(4), pal.hover)
+				link := hover(ui.Row().Key("peers:hidden-toggle").Style(style.Padding(2, 6), style.Radius(4)), pal.hover)
 				link.Children(func() {
-					ui.Text(c, toggleText).FontSize(11).TextColor(pal.meta).SingleLine()
+					// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text(toggleText).Style(style.FontSize(11), style.TextColor(pal.meta), style.SingleLine(true))
 				})
 				if press(link) {
 					a.showHiddenPeers = !a.showHiddenPeers
@@ -790,8 +847,8 @@ func (a *app) homeScopeBar(c *ui.Context) {
 }
 
 // homeFolders shows inline recent folder scope pills for the selected or aimed peer.
-func (a *app) homeFolders(c *ui.Context) {
-	o, pal := a.o, p(c)
+func (a *app) homeFolders() {
+	o, pal := a.o, p()
 	scopePeer := cmp.Or(a.deviceFilter, a.target[0], o.state.Self)
 	m := o.machine(scopePeer)
 	if m == nil || (len(m.Folders) == 0 && !m.Launch) {
@@ -804,24 +861,27 @@ func (a *app) homeFolders(c *ui.Context) {
 	if len(folders) == 0 && a.deviceFilter == "" {
 		return
 	}
-	ui.Column(c).FillWidth().Margin(0, 0, 10).Children(func() {
-		ui.Row(c).FillWidth().Wrap().Gap(5).AlignItems(ui.Center).Children(func() {
+	ui.Column().Style(style.Width(style.Fill), style.Margin(0, 0, 10)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(5), style.Align(style.Center)).Children(func() {
 			if len(folders) > 0 {
 				allOn := a.folderFilter == ""
-				allBtn := ui.Row(c.Key("dir:all")).Padding(3, 8).Radius(6)
+				allBtn := ui.Row().Key("dir:all").Style(style.Padding(3, 8), style.Radius(6))
 				if allOn {
-					allBtn.Background(pal.recessed)
+					allBtn.Style(style.Background(pal.recessed))
 				} else {
 					hover(allBtn, pal.hover)
 				}
 				allBtn.Children(func() {
-					ui.Text(c, "all").FontSize(11.5).FontWeight(map[bool]int{true: medium, false: 400}[allOn]).TextColor(map[bool]ui.Color{true: pal.fg, false: pal.meta}[allOn]).SingleLine()
+					// TODO(mygo 1.0): .FontWeight(map[bool]int{true: medium, false: 400}[allOn]) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontWeight(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .TextColor(map[bool]style.Color{true: pal.fg, false: pal.meta}[allOn]) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text("all").Style(style.FontSize(11.5), style.FontWeight(style.Weight(map[bool]int{true: medium, false: 400}[allOn])), style.TextColor(map[bool]style.Color{true: pal.fg, false: pal.meta}[allOn]), style.SingleLine(true))
 				})
 				if press(allBtn) {
 					a.folderFilter = ""
 					a.aimHome(map[bool]string{true: "", false: m.ID}[m.Self], "")
 				}
 			}
+			// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			for _, f := range folders {
 				f := f
 				on := a.folderFilter == f.CWD
@@ -829,16 +889,19 @@ func (a *app) homeFolders(c *ui.Context) {
 				if labelText == "." || labelText == "" {
 					labelText = f.CWD
 				}
-				pill := ui.Row(c.Key("dir:"+f.CWD)).Padding(3, 8).Gap(5).Radius(6).AlignItems(ui.Center)
+				pill := ui.Row().Key("dir:"+f.CWD).Style(style.Padding(3, 8), style.Gap(5), style.Radius(6), style.Align(style.Center))
 				if on {
-					pill.Background(pal.recessed)
+					pill.Style(style.Background(pal.recessed))
 				} else {
 					hover(pill, pal.hover)
 				}
 				pill.Children(func() {
-					ui.Text(c, labelText).FontSize(11.5).FontWeight(map[bool]int{true: medium, false: 400}[on]).TextColor(map[bool]ui.Color{true: pal.fg, false: pal.mute}[on]).SingleLine()
+					// TODO(mygo 1.0): .FontWeight(map[bool]int{true: medium, false: 400}[on]) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontWeight(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .TextColor(map[bool]style.Color{true: pal.fg, false: pal.mute}[on]) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text(labelText).Style(style.FontSize(11.5), style.FontWeight(style.Weight(map[bool]int{true: medium, false: 400}[on])), style.TextColor(map[bool]style.Color{true: pal.fg, false: pal.mute}[on]), style.SingleLine(true))
 					if f.Threads > 0 {
-						ui.Text(c, fmt.Sprint(f.Threads)).FontSize(10.5).TextColor(pal.meta).SingleLine()
+						// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Text(fmt.Sprint(f.Threads)).Style(style.FontSize(10.5), style.TextColor(pal.meta), style.SingleLine(true))
 					}
 				})
 				if press(pill.Tooltip(tidy(f.CWD))) {
@@ -852,13 +915,14 @@ func (a *app) homeFolders(c *ui.Context) {
 				}
 			}
 			if m.Launch {
-				browse := hover(ui.Row(c.Key("dir:browse")).Padding(3, 8).Radius(6), pal.hover)
+				browse := hover(ui.Row().Key("dir:browse").Style(style.Padding(3, 8), style.Radius(6)), pal.hover)
 				browse.Children(func() {
-					ui.Text(c, "browse ›").FontSize(11.5).TextColor(pal.meta).SingleLine()
+					ui.Text("browse ›").Style(style.FontSize(11.5), style.TextColor(pal.meta), style.SingleLine(true))
 				})
-				if press(browse) {
+				onPress(browse, func() {
 					a.exploring = m.ID
-				}
+					a.bump()
+				})
 			}
 		})
 	})

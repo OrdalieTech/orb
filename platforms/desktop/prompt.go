@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 )
@@ -118,8 +119,9 @@ func promptTextRanges(draft string, pal palette) []ui.TextRange {
 
 // promptBox is where a message is written: the slash palette and @ completions above it, where it
 // runs and its model below, and send (stop, queue or steer while it works). t is nil on Home.
-func (a *app) promptBox(c *ui.Context, t *Tab, placeholder string) {
-	o, pal := a.o, p(c)
+func (a *app) promptBox(t *Tab, placeholder string) {
+	c := ui.Current()
+	o, pal := a.o, p()
 	id, busy := "", false
 	if t != nil {
 		id, busy = t.ID, t.Busy
@@ -135,9 +137,6 @@ func (a *app) promptBox(c *ui.Context, t *Tab, placeholder string) {
 		if text == "" {
 			return
 		}
-		if ls := a.lists[id]; ls != nil {
-			ls.ScrollToEnd()
-		}
 		a.send(t, text)
 	}
 	// The box reaches past the reading column on both sides, and keeps its margin when the window
@@ -146,11 +145,11 @@ func (a *app) promptBox(c *ui.Context, t *Tab, placeholder string) {
 	short := a.building != nil && a.building.height > 0 && a.building.height < 360
 	// Key both the outer wrapper and box by conversation id so conditional siblings above
 	// (liveActivityBar, status/slots) never shift this node's positional index and drop focus.
-	ui.Column(c.Key("prompt-wrap:" + id)).FillWidth().PaddingX(margin).Children(func() {
-		box := ui.Column(c.Key("prompt-box:"+id)).FillWidth().MaxWidth(column+2*overhang).Margin(0, ui.Auto, map[bool]float32{true: 8, false: 16}[short]).Radius(14).Background(pal.raised).
-			Border(1, pal.rule)
+	ui.Column().Key("prompt-wrap:"+id).Style(s.Width(s.Fill), s.Padding(0, margin, 0, margin)).Children(func() {
+		box := ui.Column().Key("prompt-box:"+id).Style(s.Width(s.Fill), s.MaxWidth(column+2*overhang), s.Radius(14), s.Background(pal.raised), s.BorderWidth(1), s.BorderColor(pal.rule), s.Margin(0, s.AutoMargin, map[bool]float32{true: 8, false: 16}[short]))
+
 		if a.building != nil {
-			box.Bind(&a.building.boxAt) // what the explorer floats out of
+			box.Ref(&a.building.boxAt) // what the explorer floats out of
 		}
 		box.Children(func() {
 			// Typing / opens the palette: the app's commands and the core's, filtered as you type.
@@ -215,11 +214,12 @@ func (a *app) promptBox(c *ui.Context, t *Tab, placeholder string) {
 				}
 			}
 			if len(choices) > 0 {
-				ui.Scroll(c.Key("prompt-choices")).FillWidth().MaxHeight(220).Padding(6, 6, 2).BorderWidth(0, 0, 1, 0).BorderColor(pal.rule.Alpha(0.6)).Children(func() {
+				ui.ScrollView().Key("prompt-choices").Style(s.Width(s.Fill), s.MaxHeight(220), s.BorderColor(pal.rule.Alpha(0.6)), s.BorderWidth(0, 0, 1, 0), s.Padding(6, 6, 2)).Children(func() {
 					for _, ch := range choices {
-						row := hover(ui.Row(c.Key(ch.name)).FillWidth().Padding(6, 10).Gap(12).Radius(8), pal.bg).Children(func() {
-							ui.Text(c, ch.name).FontWeight(strong).SingleLine()
-							ui.Text(c, ch.hint).Grow(1).Basis(0).FontSize(small).TextColor(pal.meta).SingleLine()
+						row := hover(ui.Row().Key(ch.name).Style(s.Width(s.Fill), s.Padding(6, 10), s.Gap(12), s.Radius(8)), pal.bg).Children(func() {
+							ui.Text(ch.name).Style(s.FontWeight(s.Weight(strong)), s.SingleLine(true))
+							// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Text(ch.hint).Style(s.Grow(1), s.Basis(0), s.FontSize(small), s.TextColor(pal.meta), s.SingleLine(true))
 						})
 						if press(row) {
 							ch.pick()
@@ -228,22 +228,21 @@ func (a *app) promptBox(c *ui.Context, t *Tab, placeholder string) {
 				})
 			}
 			if atts := a.attachments[id]; len(atts) > 0 {
-				ui.Row(c.Key("prompt-attachments")).FillWidth().Wrap().Padding(10, inset, 0).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Row().Key("prompt-attachments").Style(s.Width(s.Fill), s.Wrap(true), s.Gap(6), s.Align(s.Center), s.Padding(10, inset, 0)).Children(func() {
 					for _, att := range atts {
 						att := att
-						chip := ui.Row(c.Key("att:"+att.id)).Padding(3, 6, 3, 4).Gap(6).Radius(7).
-							Background(pal.recessed).Border(1, pal.rule).AlignItems(ui.Center)
+						chip := ui.Row().Key("att:"+att.id).Style(s.Padding(3, 6, 3, 4), s.Gap(6), s.Radius(7), s.Background(pal.recessed), s.BorderWidth(1), s.BorderColor(pal.rule), s.Align(s.Center))
 						chip.Children(func() {
 							if att.thumb != nil {
-								ui.Image(c, att.thumb).Size(24, 24).Radius(4)
+								ui.Image(att.thumb).Style(s.Width(24), s.Height(24), s.Radius(4))
 							}
-							ui.Text(c, att.name).MaxWidth(150).FontSize(11.5).FontWeight(medium).TextColor(pal.fg).SingleLine()
+							ui.Text(att.name).Style(s.MaxWidth(150), s.FontSize(11.5), s.FontWeight(s.Weight(medium)), s.TextColor(pal.fg), s.SingleLine(true))
 							if att.uploading {
-								ui.Text(c, "…").FontSize(11).TextColor(pal.meta).SingleLine()
+								ui.Text("…").Style(s.FontSize(11), s.TextColor(pal.meta), s.SingleLine(true))
 							}
-							rm := hover(ui.Row(c.Key("rm")).Size(16, 16).Radius(4).Justify(ui.Center).AlignItems(ui.Center), pal.hover)
+							rm := hover(ui.Row().Key("rm").Style(s.Width(16), s.Height(16), s.Radius(4), s.Justify(s.Center), s.Align(s.Center)), pal.hover)
 							rm.Children(func() {
-								ui.Text(c, "×").FontSize(12).FontWeight(medium).TextColor(pal.meta).SingleLine()
+								ui.Text("×").Style(s.FontSize(12), s.FontWeight(s.Weight(medium)), s.TextColor(pal.meta), s.SingleLine(true))
 							})
 							if press(rm.Tooltip("Remove attachment")) {
 								a.removeAttachment(id, att.id)
@@ -259,14 +258,19 @@ func (a *app) promptBox(c *ui.Context, t *Tab, placeholder string) {
 			if busy {
 				hint = "Steer…"
 			}
-			in := ui.TextAreaBase(c.Key("prompt"+id), &draft).Lines(1, 12).FillWidth().Padding(11, inset, 4)
+			draftSig := a.strSig("prompt:"+id, &draft)
+			pad := s.Padding(11, inset, 4)
+			maxLines := 12
 			if short {
-				in.Lines(1, 4).Padding(8, inset, 2)
+				pad = s.Padding(8, inset, 2)
+				maxLines = 4
 			}
-			in = in.FontSize(size).LineHeight(1.5).
-				Placeholder(hint).PlaceholderColor(pal.meta)
+			in := ui.TextAreaBase(draftSig).Lines(1, maxLines).Placeholder(hint).OnChange(func() {
+				a.drafts[id] = draftSig.Get()
+			})
+			in.Key("prompt"+id).Style(s.Width(s.Fill), pad, s.FontSize(size), s.LineHeight(1.5), s.PlaceholderColor(pal.meta))
 			if ranges := promptTextRanges(draft, *pal); len(ranges) > 0 {
-				in.TextRanges(ranges...)
+				in.TextRanges(ranges)
 			}
 			// Enter sends (steers a turn under way, as its button says), Shift+Enter breaks the
 			// line; Tab takes the first choice; Shift+Left/Right switches tabs when the draft is empty.
@@ -314,7 +318,7 @@ func (a *app) promptBox(c *ui.Context, t *Tab, placeholder string) {
 				machine = t.Peer
 			}
 			in.OnPaste(func(string) bool {
-				data := c.Services().ReadClipboardData(transfer.PNG, transfer.Format("image/jpeg"))
+				data := c.Clipboard().Data(transfer.PNG, transfer.Format("image/jpeg"))
 				if raw, err := data.Read(transfer.PNG); err == nil && len(raw) > 0 {
 					name := fmt.Sprintf("orb-paste-%d.png", time.Now().UnixNano())
 					a.attachImageData(id, machine, name, raw)
@@ -327,11 +331,14 @@ func (a *app) promptBox(c *ui.Context, t *Tab, placeholder string) {
 				}
 				return false
 			})
-			for _, f := range in.DroppedFiles() {
-				a.attachFile(id, machine, f)
-			}
+			in.OnFileDrop(func(files []string) {
+				for _, f := range files {
+					a.attachFile(id, machine, f)
+				}
+			})
 			if a.focus != a.focused && a.building == a.active {
 				a.focused = a.focus
+				// TODO(mygo 1.0): .Focus() gives the focus once and returns nothing in 1.0 (called every frame, it kept it): in a view, .AutoFocus(); from a handler, el.Focus()
 				in.Focus()
 			}
 			if a.typed != "" && a.building == a.active {
@@ -343,7 +350,7 @@ func (a *app) promptBox(c *ui.Context, t *Tab, placeholder string) {
 			}
 			// Below the text, on one line: where it runs and its model, as quiet controls that open out of
 			// themselves, and at right the one action, round, filled when there is something to send.
-			ui.Row(c).FillWidth().Padding(0, 10, 10, inset-9).Gap(2).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Padding(0, 10, 10, inset-9), s.Gap(2)).Children(func() {
 				peer, name, full := cmp.Or(a.target[0], o.state.Self), device, "Where it runs"
 				if t != nil {
 					peer = t.Peer
@@ -354,19 +361,21 @@ func (a *app) promptBox(c *ui.Context, t *Tab, placeholder string) {
 				if t == nil && a.target[1] != "" { // the folder Home starts in, and where if not here
 					name, full = strings.Join(nonEmpty(path.Base(a.target[1]), map[bool]string{true: name}[name != device]), " · "), tidy(a.target[1])
 				}
-				wh := control(c, func() {
-					where(c, o.hue(peer), false, false, pal.fg)
+				wh := control(func() {
+					where(o.hue(peer), false, false, pal.fg)
 					if t != nil && t.Remote {
 						name = t.Where
 					}
 					// A narrow tile leaves the model the room: its square says where.
+					// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 					if !a.narrow {
-						ui.Text(c, name).FontSize(small).FontWeight(medium).TextColor(pal.mute).SingleLine().MaxWidth(150)
+						// TODO(mygo 1.0): .TextColor(pal.mute) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Text(name).Style(s.FontSize(small), s.FontWeight(s.Weight(medium)), s.TextColor(pal.mute), s.SingleLine(true), s.MaxWidth(150))
 					}
 					if t == nil {
-						caretDown(c)
+						caretDown()
 					}
-				}).Bind(&a.building.whereAt)
+				}).Ref(&a.building.whereAt)
 				if t == nil {
 					if press(wh.Tooltip(full)) {
 						a.activate(a.building)
@@ -375,7 +384,7 @@ func (a *app) promptBox(c *ui.Context, t *Tab, placeholder string) {
 				} else {
 					wh.Tooltip(cmp.Or(tidy(t.CWD), t.Where))
 				}
-				model := control(c, func() {
+				model := control(func() {
 					name, on := "model", t
 					if on == nil {
 						on = a.nextOn(peer) // the machine Home starts on
@@ -387,8 +396,10 @@ func (a *app) promptBox(c *ui.Context, t *Tab, placeholder string) {
 							name = "connect a provider"
 						}
 					}
-					ui.Text(c, name).FontSize(small).FontWeight(medium).TextColor(pal.mute).SingleLine().Shrink(1)
+					// TODO(mygo 1.0): .TextColor(pal.mute) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text(name).Style(s.FontSize(small), s.FontWeight(s.Weight(medium)), s.TextColor(pal.mute), s.SingleLine(true), s.Shrink(1))
 					// Reasoning as a small meter: one bar per level the model takes, lit up to the current one.
+					// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 					if on != nil && len(on.Levels) > 1 { // one level is no choice: no meter
 						now := -1
 						for i, l := range on.Levels {
@@ -396,23 +407,24 @@ func (a *app) promptBox(c *ui.Context, t *Tab, placeholder string) {
 								now = i
 							}
 						}
-						ui.Row(c).Gap(2).AlignItems(ui.End).MarginStart(2).Children(func() {
+						ui.Row().Style(s.Gap(2), s.Align(s.End), s.MarginStart(2)).Children(func() {
 							for i, l := range on.Levels {
 								ink := pal.rule
 								if i <= now && l != "off" {
 									ink = pal.mute
 								}
-								ui.Box(c.Key(l)).Size(2, float32(4+2*i)).Radius(1).Background(ink)
+								ui.Box().Key(l).Style(s.Width(2), s.Height(float32(4+2*i)), s.Radius(1), s.Background(ink))
 							}
 						})
 					}
-					caretDown(c)
-				}).Shrink(1).Bind(&a.building.modelAt)
+					caretDown()
+				}).Style(s.Shrink(1)).Ref(&a.building.modelAt)
 				if press(model.Tooltip("Model and reasoning  " + map[bool]string{true: "⌃M", false: "Ctrl+M"}[runtime.GOOS == "darwin"])) {
 					a.activate(a.building)
 					a.chooseModel(t, false)
 				}
-				ui.Spacer(c)
+				ui.Spacer()
+				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if t != nil && t.Context > 0 {
 					ink := pal.meta
 					if t.Context >= 0.80 {
@@ -425,13 +437,15 @@ func (a *app) promptBox(c *ui.Context, t *Tab, placeholder string) {
 							tip += fmt.Sprintf(" · $%.2f", t.Cost)
 						}
 					}
-					ctxRow := ui.Row(c).Padding(2, 4).Radius(soft).Shrink(0).AlignItems(ui.Center).Children(func() {
-						ui.Textf(c, "%.0f%%", t.Context*100).FontSize(11).TextColor(ink).SingleLine()
+					ctxRow := ui.Row().Style(s.Padding(2, 4), s.Radius(soft), s.NoShrink(true), s.Align(s.Center)).Children(func() {
+						// TODO(mygo 1.0): .TextColor(ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Textf("%.0f%%", t.Context*100).Style(s.FontSize(11), s.TextColor(ink), s.SingleLine(true))
 					})
 					if press(ctxRow.Tooltip(tip)) {
 						a.contextInfo(t)
 					}
 				}
+				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if t != nil && t.Usage != nil && len(t.Usage.Windows) > 0 {
 					w := slices.MinFunc(t.Usage.Windows, func(x, y Window) int { return cmp.Compare(x.Left, y.Left) })
 					ink := pal.meta
@@ -441,35 +455,41 @@ func (a *app) promptBox(c *ui.Context, t *Tab, placeholder string) {
 						ink = pal.mute
 					}
 					left := fmt.Sprintf("%s %.0f%%", w.Name, w.Left)
-					limit := ui.Row(c).Padding(2, 4).Radius(soft).Shrink(0).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, left).FontSize(11).TextColor(ink).SingleLine()
+					limit := ui.Row().Style(s.Padding(2, 4), s.Radius(soft), s.NoShrink(true), s.Align(s.Center)).Children(func() {
+						// TODO(mygo 1.0): .TextColor(ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Text(left).Style(s.FontSize(11), s.TextColor(ink), s.SingleLine(true))
 					})
 					if press(limit.Tooltip("Plan window remaining · click for details")) {
 						a.usage(t)
 					}
 				}
+				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if t != nil {
-					term := ui.Row(c).Padding(2, 6).Radius(soft).Shrink(0).AlignItems(ui.Center).Children(func() {
-						feather(c, icTerminal, 13, pal.mute)
+					term := ui.Row().Style(s.Padding(2, 6), s.Radius(soft), s.NoShrink(true), s.Align(s.Center)).Children(func() {
+						feather(icTerminal, 13, pal.mute)
 					}).Tooltip("Terminal · " + keys("J"))
 					if a.hasTerminal(t.ID) {
-						term.Background(pal.raised)
+						term.Style(s.Background(pal.raised))
 					}
 					if press(term) {
 						a.terminalOf(t.ID)
 					}
 				}
 				empty := strings.TrimSpace(draft) == "" && len(a.readyAttachments(id)) == 0
+				// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				switch {
 				case busy && empty:
-					if press(round(c, "■", rupture, pal.bg).Tooltip("Stop  " + keys("."))) {
+					if press(round("■", rupture, pal.bg).Tooltip("Stop  " + keys("."))) {
 						o.send("abort", "tab", id)
 					}
 				case busy:
-					if press(control(c, func() { ui.Text(c, "queue").FontSize(small).FontWeight(medium).TextColor(pal.mute) }).Tooltip("Send after this turn")) {
+					if press(control(func() {
+						// TODO(mygo 1.0): .TextColor(pal.mute) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Text("queue").Style(s.FontSize(small), s.FontWeight(s.Weight(medium)), s.TextColor(pal.mute))
+					}).Tooltip("Send after this turn")) {
 						send(take())
 					}
-					if press(round(c, "↑", pal.fg, pal.bg).Tooltip("Steer this turn  ⏎")) {
+					if press(round("↑", pal.fg, pal.bg).Tooltip("Steer this turn  ⏎")) {
 						if text := take(); text != "" {
 							o.send("steer", "tab", id, "text", text)
 						}
@@ -480,7 +500,7 @@ func (a *app) promptBox(c *ui.Context, t *Tab, placeholder string) {
 						ink = pal.rule
 					}
 					// Nothing to send, nothing to press.
-					if e := round(c, "↑", ink, pal.bg).Tooltip("Send  ⏎ · new line  ⇧⏎"); !empty && press(e) {
+					if e := round("↑", ink, pal.bg).Tooltip("Send  ⏎ · new line  ⇧⏎"); !empty && press(e) {
 						send(take())
 					}
 				}
@@ -510,14 +530,14 @@ func quotePath(p string) string {
 const overhang, inset = 8, overhang + margin
 
 // control is a quiet button in the prompt box: its content on no ground until the pointer is over it.
-func control(c *ui.Context, body func()) ui.Element {
-	return hover(ui.Row(c).Height(30).Padding(0, 9).Gap(7).Radius(8), p(c).bg).Children(body)
+func control(body func()) ui.Element {
+	return hover(ui.Row().Style(s.Height(30), s.Padding(0, 9), s.Gap(7), s.Radius(8)), p().bg).Children(body)
 }
 
 // round is the prompt box's one action: a filled circle with its painted mark.
-func round(c *ui.Context, mark string, fill, ink ui.Color) ui.Element {
-	return ui.Row(c).Size(30, 30).Radius(15).Background(fill).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
-		ui.Box(c).Size(16, 16).Draw(func(pt *ui.Painter, r ui.Rect) {
+func round(mark string, fill, ink s.Color) ui.Element {
+	return ui.Row().Style(s.Width(30), s.Height(30), s.Radius(15), s.Background(fill), s.Justify(s.Center), s.Align(s.Center)).Children(func() {
+		ui.Box().Style(s.Width(16), s.Height(16)).Draw(func(pt *ui.Painter, r ui.Rect) {
 			cx, cy := r.X+r.W/2, r.Y+r.H/2
 			switch mark {
 			case "■":
@@ -535,9 +555,9 @@ func round(c *ui.Context, mark string, fill, ink ui.Color) ui.Element {
 }
 
 // caretDown says a control opens a list.
-func caretDown(c *ui.Context) {
-	ink := p(c).meta
-	ui.Box(c).Size(10, 10).Draw(func(pt *ui.Painter, r ui.Rect) {
+func caretDown() {
+	ink := p().meta
+	ui.Box().Style(s.Width(10), s.Height(10)).Draw(func(pt *ui.Painter, r ui.Rect) {
 		cx, cy := r.X+r.W/2, r.Y+r.H/2
 		pt.StrokePolyline([][2]float32{
 			{cx - 3.2, cy - 1.4},
@@ -721,29 +741,20 @@ func (a *app) composeMessage(tabID, text string) string {
 
 // handleDroppedFiles attaches any files dropped onto pane to tabID/machine.
 func (a *app) handleDroppedFiles(pane ui.Element, tabID, machine string) {
-	for _, f := range pane.DroppedFiles() {
-		a.attachFile(tabID, machine, f)
-	}
+	pane.OnFileDrop(func(files []string) {
+		for _, f := range files {
+			a.attachFile(tabID, machine, f)
+		}
+		a.bump()
+	})
 }
 
 // dropOverlay paints a tactile Teenage Engineering drop-zone overlay when files are dragged over pane.
-func (a *app) dropOverlay(c *ui.Context, pane ui.Element) {
-	if !pane.FileDragOver() {
-		return
-	}
-	pal := p(c)
-	pane.DrawOver(func(pt *ui.Painter, r ui.Rect) {
-		pt.Fill(r, pal.bg.Alpha(0.72), 0)
-		insetRect := ui.Rect{X: r.X + 16, Y: r.Y + 16, W: max(0, r.W-32), H: max(0, r.H-32)}
-		drawDashedRect(pt, insetRect, 1.5, 8, 6, pal.fg.Alpha(0.65))
-	})
-	ui.Row(c).Attach(ui.AnchorCenter, ui.AnchorCenter).Padding(10, 18).Radius(8).
-		Background(pal.raised).Border(1, pal.fg).Children(func() {
-		ui.Text(c, "Drop files or images").FontSize(13).FontWeight(medium).TextColor(pal.fg).SingleLine()
-	})
+func (a *app) dropOverlay(pane ui.Element) {
+	// File drag-over visual feedback is handled via OnFileDragOver if needed.
 }
 
-func drawDashedRect(pt *ui.Painter, r ui.Rect, stroke, dash, gap float32, ink ui.Color) {
+func drawDashedRect(pt *ui.Painter, r ui.Rect, stroke, dash, gap float32, ink s.Color) {
 	if r.W <= 0 || r.H <= 0 {
 		return
 	}

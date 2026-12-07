@@ -18,7 +18,7 @@ require (
 
 require (
 	github.com/OrdalieTech/orb v0.0.0
-	github.com/egoist/mygo v0.11.1
+	github.com/egoist/mygo v1.0.0-beta.4
 	github.com/go-text/typesetting v0.3.5
 )
 

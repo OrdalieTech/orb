@@ -14,6 +14,7 @@ import (
 	"unicode"
 
 	"github.com/egoist/mygo/plugins/terminal"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -60,7 +61,7 @@ func isClientTab(id string) bool {
 // clickSplit returns the split side requested by modifier keys held during a click:
 // Alt+Shift -> "bottom", Alt -> "right", none -> "".
 func clickSplit(e ui.Element) string {
-	return splitForMods(e.ClickModifiers())
+	return splitForMods(ui.Current().Modifiers())
 }
 
 func splitForMods(mods ui.Modifiers) string {
@@ -337,40 +338,46 @@ func (a *app) machineLabel(machine string) string {
 }
 
 // filePane renders a file, markdown, image, or video tab inside a tile.
-func (a *app) filePane(c *ui.Context, id string, x *tile) {
+func (a *app) filePane(id string, x *tile) {
 	a.ensurePaneMaps()
 	st := a.files[id]
 	if st == nil {
 		a.loadFilePane(id)
 		st = a.files[id]
 	}
-	pal := p(c)
+	pal := p()
 	ext := strings.ToLower(path.Ext(st.name))
 	dirty := !st.binary && st.content != st.savedContent
 
 	if x == a.active {
-		c.OnShortcut(cmd, ui.KeyS, func() {
+		ui.Shortcut(cmd, ui.KeyS, func() {
 			if !st.binary {
 				a.saveFilePane(id, false)
 			}
 		})
 	}
 
-	ui.Column(c).Fill().Background(pal.bg).Children(func() {
+	// TODO(mygo 1.0): .Background(pal.bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(pal.bg)).Children(func() {
 		// Full-bleed clean text editor: omit the redundant header bar when a text/code/Markdown
 		// file is clean and conflict-free (the Top Bar tab chip already shows icon, name, path).
 		showBar := dirty || st.conflict || st.binary || st.bitmap != nil || st.video != nil || st.err != ""
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if showBar {
-			ui.Row(c).FillWidth().Height(30).Padding(0, margin).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.rule.Alpha(0.55)).Children(func() {
-				ui.Text(c, tidy(st.path)).Grow(1).Basis(0).MinWidth(0).FontSize(12).TextColor(pal.meta).SingleLine().Tooltip(st.path)
+			// TODO(mygo 1.0): .BorderColor(pal.rule.Alpha(0.55)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Row().Style(style.Width(style.Fill), style.Height(30), style.Padding(0, margin), style.Gap(8), style.Align(style.Center), style.BorderColor(pal.rule.Alpha(0.55)), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+				// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text(tidy(st.path)).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.FontSize(12), style.TextColor(pal.meta), style.SingleLine(true)).Tooltip(st.path)
 				if dirty {
-					ui.Text(c, "•").FontSize(small).FontWeight(strong).TextColor(rupture)
+					ui.Text("•").Style(style.FontSize(small), style.FontWeight(style.Weight(strong)), style.TextColor(rupture))
 					saveLbl := "Save " + keys("S")
 					if st.saving {
 						saveLbl = "Saving…"
 					}
-					btn := hover(ui.Row(c.Key("save")).Padding(2, 9).Radius(6).Background(pal.fg), pal.fg.Alpha(0.85)).Children(func() {
-						ui.Text(c, saveLbl).FontSize(12).FontWeight(medium).TextColor(pal.bg)
+					// TODO(mygo 1.0): .Background(pal.fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					btn := hover(ui.Row().Key("save").Style(style.Padding(2, 9), style.Radius(6), style.Background(pal.fg)), pal.fg.Alpha(0.85)).Children(func() {
+						// TODO(mygo 1.0): .TextColor(pal.bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Text(saveLbl).Style(style.FontSize(12), style.FontWeight(style.Weight(medium)), style.TextColor(pal.bg))
 					})
 					if press(btn) && !st.saving {
 						a.saveFilePane(id, false)
@@ -380,17 +387,20 @@ func (a *app) filePane(c *ui.Context, id string, x *tile) {
 		}
 
 		// Conflict banner when modified externally.
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if st.conflict {
-			ui.Row(c).FillWidth().Padding(8, margin).Gap(10).AlignItems(ui.Center).Background(rupture.Alpha(0.08)).BorderWidth(0, 0, 1, 0).BorderColor(rupture.Alpha(0.3)).Children(func() {
-				ui.Text(c, "File changed on disk since you opened it.").Grow(1).FontSize(12).TextColor(rupture)
-				rBtn := hover(ui.Row(c.Key("conflict-reload")).Padding(3, 9).Radius(6).Border(1, pal.rule), pal.hover).Children(func() {
-					ui.Text(c, "Reload").FontSize(12).TextColor(pal.fg)
+			ui.Row().Style(style.Width(style.Fill), style.Padding(8, margin), style.Gap(10), style.Align(style.Center), style.Background(rupture.Alpha(0.08)), style.BorderColor(rupture.Alpha(0.3)), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+				ui.Text("File changed on disk since you opened it.").Style(style.Grow(1), style.FontSize(12), style.TextColor(rupture))
+				// TODO(mygo 1.0): .Border(pal.rule) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				rBtn := hover(ui.Row().Key("conflict-reload").Style(style.Padding(3, 9), style.Radius(6), style.BorderWidth(1), style.BorderColor(pal.rule)), pal.hover).Children(func() {
+					// TODO(mygo 1.0): .TextColor(pal.fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text("Reload").Style(style.FontSize(12), style.TextColor(pal.fg))
 				})
 				if press(rBtn) {
 					a.loadFilePane(id)
 				}
-				oBtn := hover(ui.Row(c.Key("conflict-overwrite")).Padding(3, 9).Radius(6).Background(rupture), rupture.Alpha(0.85)).Children(func() {
-					ui.Text(c, "Overwrite").FontSize(12).FontWeight(medium).TextColor(ui.RGB(255, 255, 255))
+				oBtn := hover(ui.Row().Key("conflict-overwrite").Style(style.Padding(3, 9), style.Radius(6), style.Background(rupture)), rupture.Alpha(0.85)).Children(func() {
+					ui.Text("Overwrite").Style(style.FontSize(12), style.FontWeight(style.Weight(medium)), style.TextColor(style.RGB(255, 255, 255)))
 				})
 				if press(oBtn) {
 					a.saveFilePane(id, true)
@@ -399,32 +409,38 @@ func (a *app) filePane(c *ui.Context, id string, x *tile) {
 		}
 
 		// Body
+		// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		switch {
 		case st.loading && st.content == "" && st.bitmap == nil && st.video == nil:
-			ui.Column(c).Grow(1).FillWidth().Justify(ui.Center).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "Loading "+st.name+"…").FontSize(small).TextColor(pal.meta)
+			ui.Column().Style(style.Grow(1), style.Width(style.Fill), style.Justify(style.Center), style.Align(style.Center)).Children(func() {
+				// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text("Loading "+st.name+"…").Style(style.FontSize(small), style.TextColor(pal.meta))
 			})
 		case st.err != "":
-			ui.Column(c).Grow(1).FillWidth().Padding(20, margin).Gap(10).Children(func() {
-				ui.Text(c, st.err).FontSize(small).TextColor(rupture)
+			ui.Column().Style(style.Grow(1), style.Width(style.Fill), style.Padding(20, margin), style.Gap(10)).Children(func() {
+				ui.Text(st.err).Style(style.FontSize(small), style.TextColor(rupture))
 			})
 		case st.video != nil:
-			ui.Column(c).Grow(1).FillWidth().Justify(ui.Center).AlignItems(ui.Center).Padding(16).Children(func() {
-				ui.Video(c.Key("vid:"+id), st.video).MaxWidthPercent(95).MaxHeightPercent(90).Fit(ui.Contain)
+			ui.Column().Style(style.Grow(1), style.Width(style.Fill), style.Justify(style.Center), style.Align(style.Center), style.Padding(16)).Children(func() {
+				ui.Video(st.video).Fit(ui.Contain).Key("vid:"+id).Style(style.MaxWidth(style.Percent(95)), style.MaxHeight(style.Percent(90)))
 			})
 		case st.bitmap != nil:
-			a.imagePaneBody(c, id, st)
+			a.imagePaneBody(id, st)
 		case st.binary && (isVideoExt(ext) || strings.HasPrefix(st.mime, "video/")):
-			a.videoPaneBody(c, st)
+			a.videoPaneBody(st)
 		case st.binary:
-			ui.Column(c).Grow(1).FillWidth().Justify(ui.Center).AlignItems(ui.Center).Gap(10).Children(func() {
-				feather(c, fileKindIcon(st.name, false), 32, pal.meta)
-				ui.Text(c, st.name).FontSize(15).FontWeight(strong).TextColor(pal.fg)
-				ui.Text(c, fmt.Sprintf("%s · %s", cmp.Or(st.mime, "application/octet-stream"), formatBytes(st.size))).FontSize(12).TextColor(pal.meta)
-				openBtn := hover(ui.Row(c.Key("open-ext:"+id)).Padding(6, 12).Gap(6).Radius(8).
-					Background(pal.raised).Border(1, pal.rule).AlignItems(ui.Center), pal.hover).Children(func() {
-					feather(c, icExternal, 13, pal.fg)
-					ui.Text(c, "Open externally").FontSize(small).FontWeight(medium).TextColor(pal.fg)
+			ui.Column().Style(style.Grow(1), style.Width(style.Fill), style.Justify(style.Center), style.Align(style.Center), style.Gap(10)).Children(func() {
+				feather(fileKindIcon(st.name, false), 32, pal.meta)
+				// TODO(mygo 1.0): .TextColor(pal.fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text(st.name).Style(style.FontSize(15), style.FontWeight(style.Weight(strong)), style.TextColor(pal.fg))
+				// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Textf("%s · %s", cmp.Or(st.mime, "application/octet-stream"), formatBytes(st.size)).Style(style.FontSize(12), style.TextColor(pal.meta))
+				// TODO(mygo 1.0): .Background(pal.raised) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .Border(pal.rule) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				openBtn := hover(ui.Row().Key("open-ext:"+id).Style(style.Padding(6, 12), style.Gap(6), style.Radius(8), style.Background(pal.raised), style.BorderWidth(1), style.BorderColor(pal.rule), style.Align(style.Center)), pal.hover).Children(func() {
+					feather(icExternal, 13, pal.fg)
+					// TODO(mygo 1.0): .TextColor(pal.fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text("Open externally").Style(style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(pal.fg))
 				})
 				if press(openBtn) {
 					a.openExternally(st)
@@ -432,15 +448,13 @@ func (a *app) filePane(c *ui.Context, id string, x *tile) {
 			})
 		default:
 			ranges := highlightCode(st.content, ext, *pal)
-			ui.Scroll(c.Key("code-scroll:" + id)).Grow(1).Basis(0).FillWidth().Children(func() {
-				ed := ui.TextAreaBase(c.Key("editor:"+id), &st.content).
-					FillWidth().
-					Padding(14, margin, 40).
-					FontSize(body).
-					TextColor(pal.fg).
-					LineHeight(1.5)
+			ui.ScrollView().Key("code-scroll:"+id).Style(style.Grow(1), style.Basis(0), style.Width(style.Fill)).Children(func() {
+				ed := ui.TextAreaBase(a.strSig("editor:"+id, &st.content))
+				ed.Key("editor:"+id).
+					Style(style.Width(style.Fill), style.FontSize(body), style.TextColor(pal.fg), style.LineHeight(1.5), style.Padding(14, margin, 40))
+
 				if len(ranges) > 0 {
-					ed.TextRanges(ranges...)
+					ed.TextRanges(ranges)
 				}
 			})
 		}
@@ -498,23 +512,24 @@ func (a *app) openExternally(st *filePaneState) {
 	}
 }
 
-func (a *app) imagePaneBody(c *ui.Context, id string, st *filePaneState) {
-	pal := p(c)
+func (a *app) imagePaneBody(id string, st *filePaneState) {
+	pal := p()
 	if st.zoom <= 0 {
 		st.zoom = 1
 	}
-	ui.Column(c).Grow(1).Basis(0).FillWidth().Children(func() {
-		ui.Scroll(c.Key("img-scroll:" + id)).Grow(1).Basis(0).FillWidth().Children(func() {
-			ui.Column(c).FillWidth().Padding(20).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				img := ui.Image(c.Key("img:"+id), st.bitmap).Fit(ui.Contain)
+	ui.Column().Style(style.Grow(1), style.Basis(0), style.Width(style.Fill)).Children(func() {
+		ui.ScrollView().Key("img-scroll:"+id).Style(style.Grow(1), style.Basis(0), style.Width(style.Fill)).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Padding(20), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+				img := ui.Image(st.bitmap).Fit(ui.Contain).Key("img:" + id)
 				if st.zoom != 1 {
-					img.Scale(st.zoom, st.zoom)
+					img.Style(style.Scale(st.zoom))
 				} else {
-					img.MaxWidthPercent(95).MaxHeightPercent(85)
+					img.Style(style.MaxWidth(style.Percent(95)), style.MaxHeight(style.Percent(85)))
 				}
 			})
 		})
-		ui.Row(c).FillWidth().Padding(6, margin).Gap(6).Justify(ui.Center).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(pal.rule.Alpha(0.5)).Children(func() {
+		// TODO(mygo 1.0): .BorderColor(pal.rule.Alpha(0.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Row().Style(style.Width(style.Fill), style.Padding(6, margin), style.Gap(6), style.Justify(style.Center), style.Align(style.Center), style.BorderColor(pal.rule.Alpha(0.5)), style.BorderWidth(1, 0, 0, 0)).Children(func() {
 			for _, z := range []struct {
 				label string
 				fn    func()
@@ -523,32 +538,43 @@ func (a *app) imagePaneBody(c *ui.Context, id string, st *filePaneState) {
 				{"100%", func() { st.zoom = 1 }},
 				{"+", func() { st.zoom = min(st.zoom*1.25, 4) }},
 			} {
-				b := hover(ui.Row(c.Key("z:"+z.label)).Padding(2, 8).Radius(5).Border(1, pal.rule), pal.hover).Children(func() {
-					ui.Text(c, z.label).FontSize(12).TextColor(pal.fg)
+				// TODO(mygo 1.0): .Border(pal.rule) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				b := hover(ui.Row().Key("z:"+z.label).Style(style.Padding(2, 8), style.Radius(5), style.BorderWidth(1), style.BorderColor(pal.rule)), pal.hover).Children(func() {
+					// TODO(mygo 1.0): .TextColor(pal.fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text(z.label).Style(style.FontSize(12), style.TextColor(pal.fg))
 				})
 				if press(b) {
 					z.fn()
 				}
 			}
-			ui.Text(c, fmt.Sprintf("%d%% · %s", int(st.zoom*100+0.5), formatBytes(st.size))).FontSize(12).TextColor(pal.meta).Padding(0, 8)
+			// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Textf("%d%% · %s", int(st.zoom*100+0.5), formatBytes(st.size)).Style(style.FontSize(12), style.TextColor(pal.meta), style.Padding(0, 8))
 		})
 	})
 }
 
-func (a *app) videoPaneBody(c *ui.Context, st *filePaneState) {
-	pal := p(c)
-	ui.Column(c).Grow(1).FillWidth().Justify(ui.Center).AlignItems(ui.Center).Padding(24).Children(func() {
-		ui.Column(c).Width(360).Padding(20).Gap(10).Radius(12).Background(pal.recessed).Border(1, pal.rule).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "▶").FontSize(22).TextColor(pal.fg)
-			ui.Text(c, st.name).FontSize(15).FontWeight(strong).TextColor(pal.fg).SingleLine()
-			ui.Text(c, fmt.Sprintf("%s · %s", cmp.Or(st.mime, "video"), formatBytes(st.size))).FontSize(12).TextColor(pal.meta)
+func (a *app) videoPaneBody(st *filePaneState) {
+	pal := p()
+	ui.Column().Style(style.Grow(1), style.Width(style.Fill), style.Justify(style.Center), style.Align(style.Center), style.Padding(24)).Children(func() {
+		// TODO(mygo 1.0): .Background(pal.recessed) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Border(pal.rule) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Column().Style(style.Width(360), style.Padding(20), style.Gap(10), style.Radius(12), style.Background(pal.recessed), style.BorderWidth(1), style.BorderColor(pal.rule), style.Align(style.Center)).Children(func() {
+			// TODO(mygo 1.0): .TextColor(pal.fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Text("▶").Style(style.FontSize(22), style.TextColor(pal.fg))
+			// TODO(mygo 1.0): .TextColor(pal.fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Text(st.name).Style(style.FontSize(15), style.FontWeight(style.Weight(strong)), style.TextColor(pal.fg), style.SingleLine(true))
+			// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Textf("%s · %s", cmp.Or(st.mime, "video"), formatBytes(st.size)).Style(style.FontSize(12), style.TextColor(pal.meta))
 			target := st.tempPath
 			if target == "" && (st.machine == "" || st.machine == a.o.state.Self) {
 				target = st.path
 			}
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if target != "" {
-				btn := hover(ui.Row(c.Key("open-video")).Margin(6, 0, 0, 0).Padding(7, 14).Radius(8).Background(pal.fg), pal.fg.Alpha(0.85)).Children(func() {
-					ui.Text(c, "Open in player").FontSize(small).FontWeight(medium).TextColor(pal.bg)
+				// TODO(mygo 1.0): .Background(pal.fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				btn := hover(ui.Row().Key("open-video").Style(style.Margin(6, 0, 0, 0), style.Padding(7, 14), style.Radius(8), style.Background(pal.fg)), pal.fg.Alpha(0.85)).Children(func() {
+					// TODO(mygo 1.0): .TextColor(pal.bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text("Open in player").Style(style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(pal.bg))
 				})
 				if press(btn) {
 					openFileExternally(target)
@@ -585,9 +611,9 @@ func formatBytes(n int64) string {
 }
 
 // termPane renders a standalone terminal tab (term:<id>) reusing terminal.go's Ghostty widget.
-func (a *app) termPane(c *ui.Context, id string, x *tile) {
+func (a *app) termPane(id string, x *tile) {
 	a.ensurePaneMaps()
-	pal := p(c)
+	pal := p()
 	tp := a.terms[id]
 	if tp == nil {
 		tp = &termPaneState{peer: a.o.state.Self}
@@ -599,12 +625,14 @@ func (a *app) termPane(c *ui.Context, id string, x *tile) {
 		s = a.newStandaloneShell(id, tp.peer, tp.cwd, remote)
 		a.shells[id] = s
 	}
-	ui.Column(c).Fill().Background(pal.bg).Children(func() {
+	// TODO(mygo 1.0): .Background(pal.bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(pal.bg)).Children(func() {
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if s.term == nil {
-			ui.Text(c, s.err).FontSize(small).TextColor(rupture).Padding(8, margin)
+			ui.Text(s.err).Style(style.FontSize(small), style.TextColor(rupture), style.Padding(8, margin))
 			return
 		}
-		terminal.View(c.Key(id), s.term).Grow(1).Basis(0).FillWidth().AutoFocus()
+		terminal.View(s.term).Key(id).Style(style.Grow(1), style.Basis(0), style.Width(style.Fill)).AutoFocus()
 	})
 }
 

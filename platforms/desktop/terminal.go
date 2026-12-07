@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/plugins/terminal"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -73,28 +74,32 @@ func (a *app) newShell(t *Tab) *shell {
 
 // terminal is the tile of a conversation's terminal: where it runs, and the terminal filling the
 // rest. Closed, its shell keeps its state while the conversation is open.
-func (a *app) terminal(c *ui.Context, t *Tab, x *tile) {
-	pal := p(c)
+func (a *app) terminal(t *Tab, x *tile) {
+	pal := p()
 	s := a.shells[t.ID]
 	if s == nil {
 		s = a.newShell(t)
 		a.shells[t.ID] = s
 	}
-	ui.Column(c).Fill().Background(pal.bg).Children(func() {
-		ui.Row(c).FillWidth().Height(26).Padding(0, margin).Gap(8).AlignItems(ui.Center).
-			BorderWidth(0, 0, 1, 0).BorderColor(pal.rule.Alpha(0.45)).Children(func() {
+	// TODO(mygo 1.0): .Background(pal.bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(pal.bg)).Children(func() {
+		// TODO(mygo 1.0): .BorderColor(pal.rule.Alpha(0.45)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Row().Style(style.Width(style.Fill), style.Height(26), style.Padding(0, margin), style.Gap(8), style.Align(style.Center), style.BorderColor(pal.rule.Alpha(0.45)), style.BorderWidth(0, 0, 1, 0)).Children(func() {
 			at := device
 			if t.Remote {
 				at = t.Where
 			}
-			a.carry(label(c, "terminal").TextColor(pal.meta), carried{tile: x})
-			ui.Text(c, at+" · "+cmp.Or(tidy(t.CWD), "~")).Grow(1).Basis(0).MinWidth(0).FontSize(11).TextColor(pal.meta).SingleLine()
+			// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			a.carry(label("terminal").Style(style.TextColor(pal.meta)), carried{tile: x})
+			// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Text(at+" · "+cmp.Or(tidy(t.CWD), "~")).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.FontSize(11), style.TextColor(pal.meta), style.SingleLine(true))
 		})
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if s.term == nil {
-			ui.Text(c, s.err).FontSize(small).TextColor(rupture).Padding(8, margin)
+			ui.Text(s.err).Style(style.FontSize(small), style.TextColor(rupture), style.Padding(8, margin))
 			return
 		}
-		terminal.View(c.Key(t.ID), s.term).Grow(1).Basis(0).FillWidth().AutoFocus()
+		terminal.View(s.term).Key(t.ID).Style(style.Grow(1), style.Basis(0), style.Width(style.Fill)).AutoFocus()
 	})
 }
 

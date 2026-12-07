@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -52,12 +53,12 @@ var (
 	icStop      = mustGlyph(`<path d="M7 7 L25 7 25 25 7 25 Z"/>`)
 )
 
-func glyph(c *ui.Context, icon *ui.SVG, size float32, color ui.Color) ui.Element {
-	return ui.Icon(c, icon).Size(size, size).TextColor(color)
+func glyph(icon *ui.SVG, size float32, color s.Color) ui.Element {
+	return ui.Icon(icon).Style(s.Width(size), s.Height(size), s.TextColor(color))
 }
 
-func feather(c *ui.Context, icon *ui.SVG, size float32, color ui.Color) ui.Element {
-	return glyph(c, icon, size, color)
+func feather(icon *ui.SVG, size float32, color s.Color) ui.Element {
+	return glyph(icon, size, color)
 }
 
 func processKindIcon(kind, verb string) *ui.SVG {

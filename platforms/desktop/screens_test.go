@@ -99,7 +99,7 @@ func testApp(t *testing.T, o *Orb) *app {
 	pairing.updating, pairing.spreadLoaded, pairing.spreadLoading, pairing.spread = nil, false, false, SpreadInfo{}
 	pairing.sshTarget, pairing.sshBusy, pairing.sshStatus, pairing.sshErr = "", false, "", ""
 	a := &app{
-		drafts: map[string]string{}, found: map[string][]Completion{}, foundFor: map[string]string{}, lists: map[string]*ui.ListState{}, shells: map[string]*shell{},
+		drafts: map[string]string{}, found: map[string][]Completion{}, foundFor: map[string]string{}, shells: map[string]*shell{},
 		answer: map[string]string{}, expanded: map[string]bool{}, details: map[string]map[string]string{},
 		pics: map[string]*ui.Bitmap{}, loading: map[string]bool{}, asked: map[string]time.Time{},
 		defaults: map[string]*Tab{},
@@ -306,7 +306,7 @@ func TestScreensRenderAdversarialState(t *testing.T) {
 			}
 			tt := ui.NewTester(a.view, 1080, 760)
 			frames(tt, a.o)
-			tt.SetSize(320, 400)
+			tt.Resize(320, 400)
 			tt.SetDark(true)
 			frames(tt, a.o)
 		})
@@ -436,11 +436,13 @@ func TestModelSheetReadsAccountsAsItOpens(t *testing.T) {
 	a.chooseModel(o.tab("x"), true)
 	until(t, tt, o, "read the accounts", func() bool { return len(a.accounts) == 1 })
 	a.model = ""
+	a.bump()
 	tt.Frame()
 	mu.Lock()
 	accounts = append(accounts, Account{Provider: "anthropic", ID: "2", Name: "second"})
 	mu.Unlock()
 	a.chooseModel(o.tab("x"), true)
+	a.bump()
 	until(t, tt, o, "read the accounts again", func() bool { return len(a.accounts) == 2 })
 	if !tt.HasText("second") {
 		t.Fatalf("the sheet shows %q", tt.Texts())
@@ -640,7 +642,7 @@ func TestUserBubbleWrapsLongUnbrokenQuotedURLWithinColumn(t *testing.T) {
 	if !tt.HasText(longURL) {
 		t.Fatalf("quoted URL did not render as a link element; texts=%q", tt.Texts())
 	}
-	info, ok := tt.Access(longURL)
+	info, ok := tt.AccessNamed(longURL)
 	if !ok {
 		t.Fatalf("missing access node for link %q", longURL)
 	}
@@ -732,6 +734,7 @@ func TestShortcutsSheetOpensAndFilters(t *testing.T) {
 		t.Fatalf("shortcuts sheet missing expected entries: %q", tt.Texts())
 	}
 	a.shortcutsQuery = "AZERTY"
+	a.bump()
 	tt.Frame()
 	if !tt.HasText("Jump to tab 1–8 or last tab (⌘' for 4 on AZERTY)") || tt.HasText("Save open file") {
 		t.Fatalf("shortcuts filter failed: %q", tt.Texts())
@@ -830,6 +833,7 @@ func TestShortcutsSheetUsesStateActions(t *testing.T) {
 	tt := ui.NewTester(a.view, 1080, 760)
 	tt.Frame()
 	a.shortcutsOpen = true
+	a.bump()
 	tt.Frame()
 	if !tt.HasText("Ghostty Polish") || !tt.HasText("Single-source-of-truth action") {
 		t.Fatalf("shortcutsSheet did not render State.Actions: %q", tt.Texts())

@@ -10,9 +10,11 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+// TODO(mygo 1.0): ui.Handle is gone: an ui.Element lasts as long as the element; keep it with .Ref(&el)
 // tile is a part of the window, as a tiling window manager cuts it: two tiles, side by side or one
 // above the other, or a tile showing a conversation (Home for none) or the terminal where one runs.
 // Both hands work it: the keys (⌘D, ⌘⇧D, ⌘W, ⌘[ ⌘], ⌘=, ⌘J) and the pointer (a thread or a tile
@@ -26,14 +28,14 @@ type tile struct {
 	tab     string   // a tile's conversation, "" for Home
 	tabs    []string // the conversations open in it, as its tabs, in order
 	shell   bool     // the tile shows tab's terminal
-	at      ui.Handle
-	modelAt ui.Handle // its prompt box's model and place, which their popovers open out of
-	whereAt ui.Handle
-	boxAt   ui.Handle // its prompt box
-	tabsW   float32   // the room its tabs had, as last drawn
-	over    string    // the side a drag over it would drop on
-	shown   string    // the side its drop preview shows, as it fades
-	width   float32   // as last drawn
+	at      ui.Element
+	modelAt ui.Element // its prompt box's model and place, which their popovers open out of
+	whereAt ui.Element
+	boxAt   ui.Element // its prompt box
+	tabsW   float32    // the room its tabs had, as last drawn
+	over    string     // the side a drag over it would drop on
+	shown   string     // the side its drop preview shows, as it fades
+	width   float32    // as last drawn
 	height  float32
 	showing [2]any    // what it shows, conversation and terminal or not
 	since   time.Time // since when
@@ -827,56 +829,58 @@ func (a *app) contains(x *tile) bool {
 
 // layout draws x, splits as dividers the pointer drags; corner is whether x reaches the window's
 // top right, where its controls are.
-func (a *app) layout(c *ui.Context, x *tile, corner, left bool) {
+func (a *app) layout(x *tile, corner, left bool) {
 	if !x.leaf() {
 		// No tile gets smaller than least while the room allows.
 		if lo, hi := 100*least[x.below]*float32(x.a.count(x.below))/x.room, 100-100*least[x.below]*float32(x.b.count(x.below))/x.room; x.room > 0 && lo < hi {
 			x.share = min(max(x.share, lo), hi)
 		}
-		first := func() { a.layout(c, x.a, corner && x.below, left) }
-		second := func() { a.layout(c, x.b, corner && !x.below, left && x.below) }
+		first := func() { a.layout(x.a, corner && x.below, left) }
+		second := func() { a.layout(x.b, corner && !x.below, left && x.below) }
 		split := ui.SplitPercent
 		if x.below {
 			split = ui.SplitVerticalPercent
 		}
-		split(c, &x.share, first, second).Fill().DrawOver(func(_ *ui.Painter, r ui.Rect) { x.room = map[bool]float32{true: r.H, false: r.W}[x.below] })
+		shareSig := ui.NewSignal(x.share)
+		ui.Watch(shareSig.Get, func(v, _ float32) { x.share = v })
+		split(shareSig, first, second).Style(style.Width(style.Fill), style.Height(style.Fill)).DrawOver(func(_ *ui.Painter, r ui.Rect) { x.room = map[bool]float32{true: r.H, false: r.W}[x.below] })
 		return
 	}
 	a.building, a.corner, a.left = x, corner, left
 	a.narrow, a.tight = x.width > 0 && x.width < 560, x.width > 0 && x.width < 400
 	// A click into a tile focuses it; until a focus asked for is taken, the keys are still elsewhere.
-	if c.FocusWithin(x.at) && a.active != x && a.focus == a.focused {
+	if x.at.FocusWithin() && a.active != x && a.focus == a.focused {
 		a.activate(x)
 	}
-	o, pal := a.o, p(c)
+	o, pal := a.o, p()
 	many := !a.root.leaf() && a.zoomed == nil
 	// It glides from where it was as the layout changes, and fades in as it opens or shows another
 	// conversation.
-	glide := ui.ElementTransition{Match: match{x}, Position: true, Size: true, Duration: time.Millisecond}
+	glide := ui.Transition{Match: match{x}, Position: true, Size: true, Animation: ui.Animation{Duration: time.Millisecond}}
 	if time.Now().Before(a.morph) {
-		glide.Animation = &moving
+		glide.Animation = moving
 	}
-	e := ui.Column(c).Fill().Background(pal.bg).Bind(&x.at).Transition(glide)
+	e := ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(pal.bg), ui.Animate(&glide)).Ref(&x.at)
 	if many && x != a.active {
 		dim := float32(0.84)
 		if o.state.Prefs.UnfocusedDim != nil {
 			dim = float32(min(max(*o.state.Prefs.UnfocusedDim, 0.50), 1.0))
 		}
 		if dim < 1 {
-			e.Opacity(dim)
+			e.Style(ui.LiveOpacity(dim))
 		}
 	}
 	// What it switched to comes in under its bar, which stays: from the side of the tab it leaves
 	// (Home left of every tab), a fade alone for a terminal in place. Only once it showed
 	// something, and never for a key.
-	a.entering = ui.ElementTransition{}
+	a.entering = style.Of()
 	if x.showing != [2]any{x.tab, x.shell} || x.since.IsZero() {
 		slide := float32(0)
 		if was, _ := x.showing[0].(string); was != x.tab {
 			slide = map[bool]float32{true: 6, false: -6}[slices.Index(x.tabs, x.tab) > slices.Index(x.tabs, was)]
 		}
 		if !x.since.IsZero() {
-			a.entering = ui.ElementTransition{Enter: &ui.Motion{X: slide}, Animation: &switching}
+			a.entering = style.Of(style.Enter(style.X(slide)), ui.Animate(&ui.Transition{Animation: switching, Pose: true}))
 		}
 		x.showing, x.since = [2]any{x.tab, x.shell}, time.Now()
 	}
@@ -884,28 +888,28 @@ func (a *app) layout(c *ui.Context, x *tile, corner, left bool) {
 		t := o.tab(x.tab)
 		switch {
 		case isFileTab(x.tab):
-			a.filePane(c, x.tab, x)
+			a.filePane(x.tab, x)
 		case isTermTab(x.tab):
-			a.termPane(c, x.tab, x)
+			a.termPane(x.tab, x)
 		case t != nil && x.shell:
-			a.terminal(c, t, x)
+			a.terminal(t, x)
 		case t != nil:
-			a.chat(c, t)
+			a.chat(t)
 		case x.tab != "":
 			// A conversation the view has not listed yet: `orb app` is starting, or it just opened.
-			ui.Column(c).Grow(1).FillWidth().Children(func() { a.pending(c) })
+			ui.Column().Style(style.Grow(1), style.Width(style.Fill)).Children(func() { a.pending() })
 		default:
-			a.homeScreen(c)
+			a.homeScreen()
 		}
 		if a.dragging {
-			a.zones(c, x)
+			a.zones(x)
 		}
 	})
 	if x.over != "" {
 		x.shown = x.over
 	}
-	focus := e.AnimateTo("focus", map[bool]float32{true: 1}[many && a.active == x], hovering)
-	drop := e.AnimateTo("drop", map[bool]float32{true: 1}[x.over != ""], hovering)
+	focus := map[bool]float32{true: 1}[many && a.active == x]
+	drop := map[bool]float32{true: 1}[x.over != ""]
 	x.over = ""
 	e.DrawOver(func(pt *ui.Painter, r ui.Rect) {
 		x.width, x.height = r.W, r.H
@@ -928,82 +932,93 @@ func (a *app) layout(c *ui.Context, x *tile, corner, left bool) {
 			h.Y, h.H = h.Y+h.H/2, h.H/2
 		}
 		pt.Fill(h, rupture.Alpha(0.08*drop), 0)
-		pt.Stroke(h, rupture.Alpha(0.6*drop), 0, 1)
+		pt.Border(h, rupture.Alpha(0.6*drop), 1, 0)
 	})
 }
 
 // zones are the parts of a tile's body a drag drops on while it lasts:
 // a side opens a tile there, the middle shows what is dragged in this one.
-func (a *app) zones(c *ui.Context, x *tile) {
-	ui.Box(c.Key("zones")).Absolute().Left(0).Right(0).Top(0).Bottom(0).Children(func() {
+func (a *app) zones(x *tile) {
+	ui.Box().Key("zones").Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Top(0), style.Bottom(0)).Children(func() {
 		for _, z := range [...]struct {
 			side       string
 			l, t, w, h float32
 		}{
 			{"middle", 25, 25, 50, 50}, {"left", 0, 0, 25, 100}, {"right", 75, 0, 25, 100}, {"top", 25, 0, 50, 25}, {"bottom", 25, 75, 50, 25},
 		} {
-			e := ui.Box(c.Key(z.side)).Absolute().LeftPercent(z.l).TopPercent(z.t).WidthPercent(z.w).HeightPercent(z.h)
-			if _, ok := ui.DragOver[carried](e); ok {
-				x.over = z.side
-			}
-			if v, ok := ui.Drop[carried](e); ok {
-				a.dropped(x, z.side, v)
-			}
+			side := z.side
+			e := ui.Box().Key(side).Style(style.Position(style.Absolute), style.Left(style.Percent(z.l)), style.Top(style.Percent(z.t)), style.Width(style.Percent(z.w)), style.Height(style.Percent(z.h)))
+			e.OnDragOver(func(_ carried, over bool) {
+				if over {
+					x.over = side
+					a.bump()
+				}
+			})
+			e.OnDrop(func(v carried, _ ui.Point) {
+				a.dropped(x, side, v)
+				a.bump()
+			})
 		}
 	})
 }
 
 // tileTools is one compact split/layout button in a tile's bar opening a menu of all split and
 // tile actions with their keyboard shortcuts, keeping the tab strip spacious.
-func (a *app) tileTools(c *ui.Context) {
-	x, pal := a.building, p(c)
+func (a *app) tileTools() {
+	x, pal := a.building, p()
 	if x == nil || a.tools {
 		return
 	}
 	a.tools = true
 	many := !a.root.leaf()
-	btn := hover(ui.Row(c.Key("tile-menu")).Size(28, 28).Radius(6).Shrink(0).Justify(ui.Center).AlignItems(ui.Center), pal.hover)
+	btn := hover(ui.Row().Key("tile-menu").Style(style.Width(28), style.Height(28), style.Radius(6), style.NoShrink(true), style.Justify(style.Center), style.Align(style.Center)), pal.hover)
 	btn.Children(func() {
-		ui.Box(c).Size(12, 10).Draw(func(pt *ui.Painter, r ui.Rect) {
+		ui.Box().Style(style.Width(12), style.Height(10)).Draw(func(pt *ui.Painter, r ui.Rect) {
 			ink := pal.meta
 			if many && a.zoomed == x {
 				ink = pal.fg
 			}
-			pt.Stroke(r, ink, 1.5, 1.2)
+			pt.Border(r, ink, 1.2, 1.5)
 			pt.Fill(ui.Rect{X: r.X + r.W/2 - 0.6, Y: r.Y, W: 1.2, H: r.H}, ink, 0)
 		})
 	})
 	btn.Tooltip("Split & layout  " + keys("D")).Menu(func(m *ui.Menu) {
 		a.activate(x)
-		if m.Item("Split right").Shortcut(cmd, ui.KeyD).Chosen() {
+		m.Item("Split right").Shortcut(cmd, ui.KeyD).OnClick(func() {
 			a.split(x, "right", &tile{})
-		}
-		if m.Item("Split down").Shortcut(cmd|ui.Shift, ui.KeyD).Chosen() {
+			a.bump()
+		})
+		m.Item("Split down").Shortcut(cmd|ui.Shift, ui.KeyD).OnClick(func() {
 			a.split(x, "bottom", &tile{})
-		}
+			a.bump()
+		})
 		if many {
 			m.Separator()
 			zoomLabel := "Zoom tile"
 			if a.zoomed == x {
 				zoomLabel = "Back to tiles"
 			}
-			if m.Item(zoomLabel).Shortcut(cmd|ui.Shift, ui.KeyEnter).Chosen() {
+			m.Item(zoomLabel).Shortcut(cmd|ui.Shift, ui.KeyEnter).OnClick(func() {
 				a.zoom(x)
-			}
-			if m.Item("Even out tiles").Shortcut(cmd|ui.Ctrl, ui.KeyEqual).Chosen() {
+				a.bump()
+			})
+			m.Item("Even out tiles").Shortcut(cmd|ui.Ctrl, ui.KeyEqual).OnClick(func() {
 				a.root.even(true)
 				a.reshape()
-			}
-			if m.Item("Close tile").Shortcut(cmd|ui.Shift, ui.KeyW).Chosen() {
+				a.bump()
+			})
+			m.Item("Close tile").Shortcut(cmd|ui.Shift, ui.KeyW).OnClick(func() {
 				a.unsplit(x)
-			}
+				a.bump()
+			})
 		}
 		if len(a.o.state.Tabs) > 0 {
 			m.Separator()
-			if m.Item("Overview grid").Shortcut(cmd, ui.KeyG).Chosen() {
+			m.Item("Overview grid").Shortcut(cmd, ui.KeyG).OnClick(func() {
 				a.overview = !a.overview
 				a.pinchScale = 1
-			}
+				a.bump()
+			})
 		}
 	})
 }
@@ -1018,33 +1033,45 @@ func (a *app) tileMenu(bar ui.Element) {
 	many := !a.root.leaf()
 	bar.ContextMenu(func(m *ui.Menu) {
 		a.activate(x) // the menu acts on its tile, which the keys then follow
-		if m.Item("Split right").Shortcut(cmd, ui.KeyD).Chosen() {
+		m.Item("Split right").Shortcut(cmd, ui.KeyD).OnClick(func() {
 			a.split(x, "right", &tile{})
-		}
-		if m.Item("Split down").Shortcut(cmd|ui.Shift, ui.KeyD).Chosen() {
+			a.bump()
+		})
+		m.Item("Split down").Shortcut(cmd|ui.Shift, ui.KeyD).OnClick(func() {
 			a.split(x, "bottom", &tile{})
+			a.bump()
+		})
+		if x.tab != "" && !x.shell {
+			m.Item("Terminal").Shortcut(cmd, ui.KeyJ).OnClick(func() {
+				a.terminalOf(x.tab)
+				a.bump()
+			})
 		}
-		if x.tab != "" && !x.shell && m.Item("Terminal").Shortcut(cmd, ui.KeyJ).Chosen() {
-			a.terminalOf(x.tab)
-		}
-		if many && m.Item(map[bool]string{true: "Back to the tiles", false: "Zoom"}[a.zoomed == x]).Shortcut(cmd|ui.Shift, ui.KeyEnter).Chosen() {
-			a.zoom(x)
-		}
-		if many && m.Item("Even out tiles").Shortcut(cmd, ui.KeyEqual).Chosen() {
-			a.root.even(true)
-			a.reshape()
-		}
-		if many && m.Item("Close tile").Shortcut(cmd, ui.KeyW).Chosen() {
-			a.unsplit(x)
+		if many {
+			m.Item(map[bool]string{true: "Back to the tiles", false: "Zoom"}[a.zoomed == x]).Shortcut(cmd|ui.Shift, ui.KeyEnter).OnClick(func() {
+				a.zoom(x)
+				a.bump()
+			})
+			m.Item("Even out tiles").Shortcut(cmd, ui.KeyEqual).OnClick(func() {
+				a.root.even(true)
+				a.reshape()
+				a.bump()
+			})
+			m.Item("Close tile").Shortcut(cmd, ui.KeyW).OnClick(func() {
+				a.unsplit(x)
+				a.bump()
+			})
 		}
 		if t := a.o.tab(x.tab); t != nil && !x.shell {
-			if m.Item("Rename…").Chosen() {
+			m.Item("Rename…").OnClick(func() {
 				a.renameTab(*t)
-			}
+				a.bump()
+			})
 			m.Separator()
-			if m.Item("Close conversation").Chosen() {
+			m.Item("Close conversation").OnClick(func() {
 				a.close(x.tab)
-			}
+				a.bump()
+			})
 		}
 	})
 }
@@ -1054,9 +1081,7 @@ func (a *app) carry(e ui.Element, v carried) {
 	if v.tile != nil && a.root.leaf() {
 		return // a lone tile has nowhere to go
 	}
-	if e.Drag(v).Dragging() {
-		a.dragNow = true
-	}
+	e.Drag(v)
 }
 
 // kept is a tile as the next launch brings it back: conversations by their tab ids, which the view
