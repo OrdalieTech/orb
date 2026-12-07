@@ -35,13 +35,20 @@ func (a *app) carouselActive(winW float32) bool {
 // or the seamless full-width clipped Barillet carousel: zero vertical separator bars, 0%-saturation
 // monochrome side neighbors that bloom back to color on focus, and relative touchpad horizontal
 // scroll (flick to snap immediately, or hold for smooth progressive scrolling).
+func (a *app) dragSig() *ui.Signal[float32] {
+	if a.carouselDragSig == nil {
+		a.carouselDragSig = ui.NewSignal(float32(0))
+	}
+	return a.carouselDragSig
+}
+
 func (a *app) workspaceStage(top *tile) {
 	c := ui.Current()
 	ui.Dynamic(func() {
 		winW := c.Size().Get().Width
 		if !a.carouselActive(winW) {
 			a.slideDir = 0
-			a.carouselDragX = 0
+			a.dragSig().Set(0)
 			ui.Column().Style(style.Grow(1), style.Basis(0), style.Width(style.Fill)).Children(func() {
 				a.layout(top, true, true)
 			})
@@ -60,7 +67,7 @@ func (a *app) renderCarousel(top *tile, winW float32) {
 
 	dir := a.slideDir
 	a.slideDir = 0
-	dragX := a.carouselDragX
+	dragSig := a.dragSig()
 
 	// Seamless single-ground canvas: zero vertical separator bars or recessed gutters.
 	stage := ui.Row().Key("carousel-stage").Style(
@@ -73,9 +80,9 @@ func (a *app) renderCarousel(top *tile, winW float32) {
 	)
 
 	// Relative touchpad horizontal scroll anywhere on the carousel stage:
-	// - Ignores momentum frames (MyGo reports ev.Momentum) and vertical scrolls.
-	// - Quick flick snaps immediately to the adjacent workspace.
-	// - Held finger drag shifts the rail 1:1 progressively and settles after 110ms idle.
+	// - Updates dragSig directly (zero tree rebuild -> 120Hz GPU translateX under your fingers).
+	// - Ignores momentum frames (ev.Momentum) and vertical scrolls.
+	// - Quick flick snaps immediately to the adjacent workspace; held drag settles after 110ms idle.
 	stage.OnScroll(func(ev ui.ScrollEvent) bool {
 		if ev.Momentum || ev.DX == 0 {
 			return false
@@ -90,22 +97,23 @@ func (a *app) renderCarousel(top *tile, winW float32) {
 
 		canLeft := a.activeWS > 0
 		canRight := a.activeWS+1 < len(a.workspaces)
-		next := a.carouselDragX - ev.DX
+		cur := dragSig.Get()
+		next := cur - ev.DX
 		if (next > 0 && !canLeft) || (next < 0 && !canRight) {
-			next = min(max(a.carouselDragX-ev.DX*0.22, -64), 64)
+			next = min(max(cur-ev.DX*0.22, -64), 64)
 		} else {
 			next = min(max(next, -pitch*0.92), pitch*0.92)
 		}
-		a.carouselDragX = next
+		dragSig.Set(next)
 
 		// Snappy flick: immediately rotate to the next/previous workspace.
-		if abs32(ev.DX) >= 34 && abs32(a.carouselDragX) >= 24 {
+		if abs32(ev.DX) >= 34 && abs32(next) >= 24 {
 			step := 1
-			if a.carouselDragX > 0 {
+			if next > 0 {
 				step = -1
 			}
 			if (step > 0 && canRight) || (step < 0 && canLeft) {
-				a.carouselDragX = 0
+				dragSig.Set(0)
 				a.carouselDragSeq++
 				a.carouselWheelAt = now.Add(300 * time.Millisecond)
 				a.move(step)
@@ -118,22 +126,25 @@ func (a *app) renderCarousel(top *tile, winW float32) {
 		a.carouselDragSeq++
 		seq := a.carouselDragSeq
 		c.After(110*time.Millisecond, func() {
-			if a.carouselDragSeq != seq || a.carouselDragX == 0 {
+			if a.carouselDragSeq != seq {
+				return
+			}
+			dx := dragSig.Get()
+			if dx == 0 {
 				return
 			}
 			threshold := pitch * 0.24
-			dx := a.carouselDragX
-			a.carouselDragX = 0
+			dragSig.Set(0)
 			if dx < -threshold && a.activeWS+1 < len(a.workspaces) {
 				a.carouselWheelAt = time.Now().Add(260 * time.Millisecond)
 				a.move(1)
+				a.bump()
 			} else if dx > threshold && a.activeWS > 0 {
 				a.carouselWheelAt = time.Now().Add(260 * time.Millisecond)
 				a.move(-1)
+				a.bump()
 			}
-			a.bump()
 		})
-		a.bump()
 		return true
 	})
 
@@ -141,13 +152,13 @@ func (a *app) renderCarousel(top *tile, winW float32) {
 		// Left clipped full-width neighbor (0% saturation monochrome, no border separator).
 		if peekW > 0 {
 			if a.activeWS > 0 {
-				a.carouselNeighbor(a.activeWS-1, "left", peekW, cardW, dragX)
+				a.carouselNeighbor(a.activeWS-1, "left", peekW, cardW, dragSig)
 			} else {
 				ui.Box().Key("carousel-empty-left").Style(style.Width(peekW), style.Height(style.Fill))
 			}
 		}
 
-		// Center stage: active workspace at full reading width and full color.
+		// Center stage: active workspace at full reading width and full color, zero-rebuild drag X.
 		centerKey := "carousel-center"
 		if a.activeWS >= 0 && a.activeWS < len(a.workspaces) {
 			centerKey = "carousel-center-" + a.workspaces[a.activeWS].id
@@ -157,10 +168,9 @@ func (a *app) renderCarousel(top *tile, winW float32) {
 			style.Height(style.Fill),
 			style.Background(pal.bg),
 			style.Overflow(style.Clip),
+			style.X(dragSig.Get),
 		}
-		if dragX != 0 {
-			attrs = append(attrs, style.X(dragX))
-		} else if dir != 0 {
+		if dir != 0 {
 			attrs = append(attrs,
 				style.Enter(style.X(float32(dir)*72)),
 				ui.Animate(&ui.Transition{Animation: carouselAnim, Pose: true}),
@@ -173,7 +183,7 @@ func (a *app) renderCarousel(top *tile, winW float32) {
 		// Right clipped full-width neighbor (0% saturation monochrome, no border separator).
 		if peekW > 0 {
 			if a.activeWS+1 < len(a.workspaces) {
-				a.carouselNeighbor(a.activeWS+1, "right", peekW, cardW, dragX)
+				a.carouselNeighbor(a.activeWS+1, "right", peekW, cardW, dragSig)
 			} else {
 				ui.Box().Key("carousel-empty-right").Style(style.Width(peekW), style.Height(style.Fill))
 			}
@@ -184,7 +194,7 @@ func (a *app) renderCarousel(top *tile, winW float32) {
 // carouselNeighbor renders the REAL neighbor workspace at full cardW width inside a peekW
 // viewport clipped by the window edge, completely desaturated (monoRender = true) with calm
 // uniform opacity and zero vertical divider lines.
-func (a *app) carouselNeighbor(wsIdx int, side string, peekW, cardW, dragX float32) {
+func (a *app) carouselNeighbor(wsIdx int, side string, peekW, cardW float32, dragSig *ui.Signal[float32]) {
 	if wsIdx < 0 || wsIdx >= len(a.workspaces) || peekW <= 0 {
 		return
 	}
@@ -205,9 +215,9 @@ func (a *app) carouselNeighbor(wsIdx int, side string, peekW, cardW, dragX float
 		ui.Animate(&ui.Transition{Animation: hovering, Opacity: true}),
 	).Tooltip(fmt.Sprintf("Switch to %s (%d)", title, wsIdx+1))
 
-	offsetX := dragX
+	baseX := float32(0)
 	if side == "left" {
-		offsetX = peekW - cardW + dragX
+		baseX = peekW - cardW
 	}
 
 	slot.Children(func() {
@@ -215,7 +225,8 @@ func (a *app) carouselNeighbor(wsIdx int, side string, peekW, cardW, dragX float
 			style.Position(style.Absolute),
 			style.Top(0),
 			style.Bottom(0),
-			style.Left(offsetX),
+			style.Left(baseX),
+			style.X(dragSig.Get),
 			style.Width(cardW),
 			style.Background(pal.bg),
 			style.Overflow(style.Clip),
@@ -235,7 +246,7 @@ func (a *app) carouselNeighbor(wsIdx int, side string, peekW, cardW, dragX float
 			style.Cursor(style.CursorPointer),
 		)
 		onPress(cover, func() {
-			a.carouselDragX = 0
+			dragSig.Set(0)
 			a.selectWorkspace(wsIdx, true)
 			a.bump()
 		})

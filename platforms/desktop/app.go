@@ -150,7 +150,7 @@ type app struct {
 	carouselOff      bool                 // disables the wide single-pane horizontal workspace carousel
 	slideDir         int                  // -1 (from left), 0 (none), +1 (from right) for carousel slide animation
 	carouselWheelAt  time.Time            // cooldown after horizontal trackpad flick
-	carouselDragX    float32              // live relative horizontal touchpad offset while held
+	carouselDragSig  *ui.Signal[float32]  // 120Hz zero-rebuild GPU X offset while dragging on touchpad
 	carouselDragSeq  int                  // generation counter for 110ms drag settle timer
 	pinchScale       float32              // live cumulative trackpad pinch scale (1.0 at rest)
 	pinchAt          time.Time            // timestamp of last trackpad InputZoom event
