@@ -176,13 +176,49 @@ func TestCarouselWideNarrowSplitToggleAndClick(t *testing.T) {
 		t.Fatal("expected peeks to be hidden when carouselOff=true")
 	}
 
-	// 5. Re-enable carousel, then split active workspace: carousel must stay off for splits.
+	// 5. Re-enable carousel, preserve a real draft on a side workspace, and split the active
+	// workspace: ALL real components (including both split tiles & side drafts!) stay on the rail.
 	a.carouselOff = false
+	a.drafts["ws-left"] = "Keep this real draft visible"
 	a.insert(a.active, "right", &tile{tab: fileTabID("mitosis", "notes.md")})
+	if a.files == nil {
+		a.files = map[string]*filePaneState{}
+	}
+	a.files[fileTabID("mitosis", "notes.md")] = &filePaneState{
+		name:    "notes.md",
+		content: "# Split tile on carousel\n\nBoth tiles remain genuine components.",
+	}
 	a.bump()
 	frames(tt, a.o)
-	if a.carouselActive(1440) {
-		t.Fatal("expected carouselActive to be false when active workspace is split")
+	if !a.carouselActive(1440) {
+		t.Fatal("expected carouselActive to remain true for split workspaces on wide window")
+	}
+	if a.drafts["ws-left"] != "Keep this real draft visible" {
+		t.Fatalf("expected side workspace draft to stay preserved, got %q", a.drafts["ws-left"])
+	}
+	if !tt.HasText("notes.md") || !tt.HasText("Save") {
+		t.Fatalf("expected split file tile to render inside carousel workspace, got texts: %v", tt.Texts())
+	}
+	if dir := os.Getenv("ORB_CAROUSEL_SHOT_DIR"); dir != "" {
+		tt.SetScale(2)
+		tt.SetDark(true)
+		a.bump()
+		frames(tt, a.o)
+		savePNG(t, filepath.Join(dir, "03-desktop-carousel-split-dark.png"), tt.Image())
+		tt.SetDark(false)
+		tt.SetScale(1)
+		a.bump()
+		frames(tt, a.o)
+	}
+
+	// 6. Strict vertical axis-lock: vertical/diagonal scroll must NEVER drift the carousel sideways.
+	startX := a.carouselScroll.X()
+	for range 8 {
+		tt.Scroll(ui.Point{X: 720, Y: 400}, 2, 18)
+	}
+	tt.Frame()
+	if abs32(a.carouselScroll.X()-startX) > 1 {
+		t.Fatalf("vertical/diagonal scroll drifted carousel horizontally: startX=%.1f now=%.1f", startX, a.carouselScroll.X())
 	}
 }
 

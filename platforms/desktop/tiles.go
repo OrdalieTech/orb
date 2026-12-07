@@ -850,11 +850,15 @@ func (a *app) layout(x *tile, corner, left bool) {
 	a.building, a.corner, a.left = x, corner, left
 	a.narrow, a.tight = x.width > 0 && x.width < 560, x.width > 0 && x.width < 400
 	// A click into a tile focuses it; until a focus asked for is taken, the keys are still elsewhere.
-	if x.at.FocusWithin() && a.active != x && a.focus == a.focused {
+	if !a.carouselNeighbor && x.at.FocusWithin() && a.active != x && a.focus == a.focused {
 		a.activate(x)
 	}
 	o, pal := a.o, p()
-	many := !a.root.leaf() && a.zoomed == nil
+	wsRoot := a.root
+	if a.carouselRoot != nil {
+		wsRoot = a.carouselRoot
+	}
+	many := wsRoot != nil && !wsRoot.leaf() && a.zoomed == nil
 	// It glides from where it was as the layout changes, and fades in as it opens or shows another
 	// conversation.
 	glide := ui.Transition{Match: match{x}, Position: true, Size: true, Animation: ui.Animation{Duration: time.Millisecond}}
@@ -862,7 +866,7 @@ func (a *app) layout(x *tile, corner, left bool) {
 		glide.Animation = moving
 	}
 	e := ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(pal.bg), ui.Animate(&glide)).Ref(&x.at)
-	if many && x != a.active {
+	if !a.carouselNeighbor && many && x != a.active {
 		dim := float32(0.84)
 		if o.state.Prefs.UnfocusedDim != nil {
 			dim = float32(min(max(*o.state.Prefs.UnfocusedDim, 0.50), 1.0))
@@ -902,14 +906,14 @@ func (a *app) layout(x *tile, corner, left bool) {
 		default:
 			a.homeScreen()
 		}
-		if a.dragging {
+		if !a.carouselNeighbor && a.dragging {
 			a.zones(x)
 		}
 	})
-	if x.over != "" {
+	if !a.carouselNeighbor && x.over != "" {
 		x.shown = x.over
 	}
-	focus := map[bool]float32{true: 1}[many && a.active == x]
+	focus := map[bool]float32{true: 1}[!a.carouselNeighbor && many && a.active == x]
 	drop := map[bool]float32{true: 1}[x.over != ""]
 	x.over = ""
 	e.DrawOver(func(pt *ui.Painter, r ui.Rect) {

@@ -151,8 +151,12 @@ type app struct {
 	carouselOff      bool                 // disables the wide single-pane horizontal workspace carousel
 	carouselScroll   *ui.ScrollState      // persistent native MyGo 1.0 ScrollSnap state for the carousel rail
 	carouselCards    []ui.Element         // persistent card elements inside the native ScrollSnap rail
-	carouselPitch    float32              // cardW + gap for current carousel rail
+	carouselTargets  []float32            // exact centered scrollX target for each workspace on the rail
+	carouselPitch    float32              // nominal cardW + gap for current carousel rail
 	carouselTarget   int                  // >=0 while a programmatic ScrollIntoView glide is in flight (-1 when idle)
+	carouselNeighbor bool                 // true while building an unfocused neighbor workspace on the carousel rail
+	carouselRoot     *tile                // workspace root currently being rendered inside a carousel card
+	activeChatScroll *ui.ScrollState      // active conversation's vertical List ScrollState for strict axis-locking
 	keepPromptFocus  bool                 // preserves prompt focus across reactive a.rev rebuilds
 	promptEl         ui.Element           // active conversation's TextArea element for post-rebuild focus restoration
 	pinchScale       float32              // live cumulative trackpad pinch scale (1.0 at rest)
@@ -513,8 +517,9 @@ func (a *app) syncStateForFrame() {
 				shown = append(shown, t.tab)
 			}
 		}
-		if !a.carouselOff && !a.home && len(a.workspaces) >= 2 && a.onScreen() != nil && a.onScreen().leaf() {
-			for _, idx := range []int{a.activeWS - 1, a.activeWS + 1} {
+		if !a.carouselOff && !a.home && len(a.workspaces) >= 2 {
+			for delta := -carouselMountSpan; delta <= carouselMountSpan; delta++ {
+				idx := a.activeWS + delta
 				if idx >= 0 && idx < len(a.workspaces) {
 					for _, t := range a.workspaces[idx].root.tiles(nil) {
 						if t.tab != "" && !isClientTab(t.tab) && !slices.Contains(shown, t.tab) {

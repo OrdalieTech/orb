@@ -69,6 +69,9 @@ func (a *app) conversation(t *Tab) {
 			})
 		}
 		tt := turns(o.rows[t.ID])
+		if a.carouselNeighbor && len(tt) > 16 {
+			tt = tt[len(tt)-16:]
+		}
 		key := t.ID
 		if x := a.building; x != nil && a.showing(t.ID) != x {
 			key += fmt.Sprintf("@%p", x)
@@ -82,7 +85,7 @@ func (a *app) conversation(t *Tab) {
 		for i := range indices {
 			indices[i] = i
 		}
-		ui.List(indices, func(i int) string {
+		listEl := ui.List(indices, func(i int) string {
 			switch {
 			case i < head:
 				return "earlier"
@@ -118,6 +121,12 @@ func (a *app) conversation(t *Tab) {
 				})
 			}
 		}).FollowEnd().FollowAnimation(moving).Key("list:"+key).Style(style.Grow(1), style.Basis(0), style.Width(style.Fill), style.Justify(style.End), style.Margin(0, 0, 6, 0))
+		if !a.carouselNeighbor && a.building == a.active {
+			if a.activeChatScroll == nil {
+				a.activeChatScroll = ui.NewScrollState()
+			}
+			listEl.TrackScroll(a.activeChatScroll)
+		}
 		// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		switch {
 		case len(tt) > 0:
