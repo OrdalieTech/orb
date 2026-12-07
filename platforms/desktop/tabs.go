@@ -154,24 +154,34 @@ func (a *app) workspaceTabs() {
 			if len(panes) <= 1 {
 				pane := panes[0]
 				title, tip, asking, unread, dirty, drawPip := paneLabel(pane, wsActive, false)
-				e := ui.Row().Key(ws.id).Style(s.Height(28), s.Padding(0, 6, 0, 9), s.Gap(6), s.Radius(6), s.Shrink(1), s.MinWidth(0), s.Align(s.Center))
-				if wsActive {
-					e.Style(s.Background(pal.recessed))
-				} else {
+				e := ui.Row().Key(ws.id).Style(
+					s.Height(28), s.Padding(0, 6, 0, 9), s.Gap(6), s.Radius(6), s.Shrink(1), s.MinWidth(0), s.Align(s.Center),
+					s.Background(func() s.Color {
+						f := a.wsFocusProgress(wsIdx)
+						if f <= 0.01 {
+							return s.Transparent
+						}
+						return pal.recessed.Alpha(f)
+					}),
+				)
+				if !wsActive {
 					hover(e, pal.hover)
 				}
 				e.Children(func() {
-					ink := pal.mute
-					if wsActive {
-						ink = pal.fg
-					}
 					drawPip()
 					if !a.renameField(pane.tab) {
-						w := 400
-						if wsActive || unread > 0 {
-							w = strong
-						}
-						ui.Text(title).Style(s.MaxWidth(160), s.Shrink(1), s.MinWidth(32), s.FontSize(small), s.FontWeight(s.Weight(w)), s.TextColor(ink), s.SingleLine(true))
+						ui.Text(title).Style(
+							s.MaxWidth(160), s.Shrink(1), s.MinWidth(32), s.FontSize(small), s.SingleLine(true),
+							s.FontWeight(func() s.Weight {
+								if unread > 0 || a.wsFocusProgress(wsIdx) >= 0.45 {
+									return s.Weight(strong)
+								}
+								return s.Weight(400)
+							}),
+							s.TextColor(func() s.Color {
+								return pal.mute.Mix(pal.fg, a.wsFocusProgress(wsIdx))
+							}),
+						)
 					}
 					if dirty {
 						ui.Text("•").Style(s.FontSize(small), s.FontWeight(s.Weight(strong)), s.TextColor(rupture))
@@ -246,12 +256,12 @@ func (a *app) workspaceTabs() {
 			}
 
 			// Multi-pane split workspace: ONE unified Arc-style grouped pill with uniform hairline border.
-			pill := ui.Row().Key(ws.id).Style(s.Height(28), s.Radius(7), s.Shrink(1), s.MinWidth(0), s.Align(s.Center), s.BorderWidth(1), s.BorderColor(pal.rule), s.Overflow(s.Clip))
-			if wsActive {
-				pill.Style(s.Background(pal.raised))
-			} else {
-				pill.Style(s.Background(pal.recessed))
-			}
+			pill := ui.Row().Key(ws.id).Style(
+				s.Height(28), s.Radius(7), s.Shrink(1), s.MinWidth(0), s.Align(s.Center), s.BorderWidth(1), s.BorderColor(pal.rule), s.Overflow(s.Clip),
+				s.Background(func() s.Color {
+					return pal.recessed.Mix(pal.raised, a.wsFocusProgress(wsIdx))
+				}),
+			)
 			pill.Children(func() {
 				for pi, pane := range panes {
 					if pi > 0 {
@@ -265,16 +275,25 @@ func (a *app) workspaceTabs() {
 						hover(sub, pal.hover)
 					}
 					sub.Children(func() {
-						ink := pal.mute
-						if paneFocused {
-							ink = pal.fg
-						}
 						drawPip()
-						w := 400
-						if paneFocused {
-							w = strong
-						}
-						ui.Text(title).Style(s.MaxWidth(110), s.Shrink(1), s.MinWidth(24), s.FontSize(small), s.FontWeight(s.Weight(w)), s.TextColor(ink), s.SingleLine(true))
+						ui.Text(title).Style(
+							s.MaxWidth(110), s.Shrink(1), s.MinWidth(24), s.FontSize(small), s.SingleLine(true),
+							s.FontWeight(func() s.Weight {
+								if paneFocused || (!wsActive && a.wsFocusProgress(wsIdx) >= 0.45 && pi == 0) {
+									return s.Weight(strong)
+								}
+								return s.Weight(400)
+							}),
+							s.TextColor(func() s.Color {
+								if paneFocused {
+									return pal.mute.Mix(pal.fg, a.wsFocusProgress(wsIdx))
+								}
+								if !wsActive && pi == 0 {
+									return pal.mute.Mix(pal.fg, a.wsFocusProgress(wsIdx))
+								}
+								return pal.mute
+							}),
+						)
 						if dirty {
 							ui.Text("•").Style(s.FontSize(small), s.FontWeight(s.Weight(strong)), s.TextColor(rupture))
 						}
@@ -1061,6 +1080,9 @@ func (a *app) paletteSheet() {
 				}
 			}
 		})
+	}, func() {
+		a.palette = false
+		a.restorePromptFocus()
 	})
 	if !open {
 		a.palette = false

@@ -7,8 +7,10 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -185,14 +187,93 @@ func onPress(e ui.Element, fn func()) ui.Element {
 	).OnClick(fn)
 }
 
-// press makes e give way under the pointer the moment it goes down (scaled to 0.98).
-func press(e ui.Element) bool {
+// clickBridge bridges immediate-mode `if press(e) { ... }` / `btn(...)` / `link(...)` callers
+// onto MyGo 1.0's retained OnClick handlers, scoped per *ui.Context so parallel tests stay isolated.
+type clickBridge struct {
+	bump    func()
+	scope   string
+	pending string
+	seen    map[string]int
+}
+
+var (
+	clickMu      sync.Mutex
+	clickBridges = map[*ui.Context]*clickBridge{}
+)
+
+func bindClickBridge(c *ui.Context, bump func()) {
+	clickMu.Lock()
+	defer clickMu.Unlock()
+	b := clickBridges[c]
+	if b == nil {
+		b = &clickBridge{seen: map[string]int{}}
+		clickBridges[c] = b
+	}
+	b.bump = bump
+}
+
+func beginClickScope(c *ui.Context, scope string) {
+	clickMu.Lock()
+	defer clickMu.Unlock()
+	if b := clickBridges[c]; b != nil {
+		b.scope = scope
+		clear(b.seen)
+	}
+}
+
+func triggerClickBump(c *ui.Context) {
+	clickMu.Lock()
+	b := clickBridges[c]
+	clickMu.Unlock()
+	if b != nil && b.bump != nil {
+		b.bump()
+	}
+}
+
+func pressAt(e ui.Element, skip int) bool {
 	e.Style(
 		style.Cursor(style.CursorPointer),
 		style.Pressed(style.Scale(0.98)),
 		ui.Animate(&ui.Transition{Animation: pressing, Pose: true}),
 	)
-	return false
+	c := ui.Current()
+	clickMu.Lock()
+	b := clickBridges[c]
+	if b == nil {
+		clickMu.Unlock()
+		return false
+	}
+	_, file, line, _ := runtime.Caller(skip)
+	site := fmt.Sprintf("%s|%s:%d", b.scope, file, line)
+	n := b.seen[site]
+	b.seen[site] = n + 1
+	token := fmt.Sprintf("%s#%d", site, n)
+	matched := b.pending == token
+	if matched {
+		b.pending = ""
+	}
+	bump := b.bump
+	clickMu.Unlock()
+
+	e.OnClick(func() {
+		clickMu.Lock()
+		b.pending = token
+		clickMu.Unlock()
+		if bump != nil {
+			bump()
+		}
+	})
+	if matched && bump != nil {
+		// Re-render on the next frame so any state mutated inside `if press(e) { ... }` shows at once.
+		c.After(0, bump)
+	}
+	return matched
+}
+
+// press makes e give way under the pointer the moment it goes down (scaled to 0.98),
+// and returns true on the reactive rebuild triggered when e is clicked.
+func press(e ui.Element) bool {
+	return pressAt(e, 2)
 }
 
 // hover is the ground an element takes under the pointer, eased in and out.
@@ -204,13 +285,12 @@ func hover(e ui.Element, on style.Color) ui.Element {
 // it, a ground under the pointer; its words stay on the column's edge.
 func link(text, key string) bool {
 	pal := p()
-	return press(hover(ui.Row().Style(style.Height(24), style.Padding(0, 8), style.Margin(0, -8), style.Gap(8), style.Radius(soft), style.Align(style.Center)), pal.hover).Children(func() {
-		// TODO(mygo 1.0): .TextColor(pal.mute) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	return pressAt(hover(ui.Row().Style(style.Height(24), style.Padding(0, 8), style.Margin(0, -8), style.Gap(8), style.Radius(soft), style.Align(style.Center)), pal.hover).Children(func() {
 		ui.Text(text).Style(style.FontSize(12), style.FontWeight(style.Weight(medium)), style.TextColor(pal.mute))
 		if key != "" {
 			keycap(key)
 		}
-	}))
+	}), 2)
 }
 
 // keycap renders a shortcut legend like a miniature hardware keycap.
@@ -246,7 +326,7 @@ func btn(text string, inverted bool, color, on style.Color) bool {
 	e.Children(func() {
 		ui.Text(text).Style(style.FontSize(small), style.FontWeight(style.Weight(strong)), style.TextColor(fg), style.SingleLine(true))
 	})
-	return press(e)
+	return pressAt(e, 2)
 }
 
 // chip is a small mark: inverted, outlined or quiet.

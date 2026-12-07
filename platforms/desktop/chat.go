@@ -1715,11 +1715,15 @@ func (a *app) modelSheet(t *Tab) {
 			})
 		}
 	}
+	closeModel := func() {
+		a.model, a.query, a.modelProvider = "", "", ""
+		a.restorePromptFocus()
+	}
 	// Over a screen (Providers) no prompt box shows to open out of: the sheet is a dialog there.
 	if len(a.stack) > 0 {
-		modal(&open, 420, body)
+		modal(&open, 420, body, closeModel)
 	} else {
-		popover(&a.active.modelAt, &open, 400, a.keyed, body) // opened by a key, it shows at once
+		popover(&a.active.modelAt, &open, 400, a.keyed, body, closeModel) // opened by a key, it shows at once
 	}
 	if !open {
 		a.model, a.query, a.modelProvider = "", "", ""

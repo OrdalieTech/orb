@@ -796,6 +796,9 @@ func (a *app) launcherSheet() {
 			// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(hint).Style(s.Grow(1), s.FontSize(labelSize+1), s.TextColor(pal.meta), s.SingleLine(true))
 		})
+	}, func() {
+		a.launcher.open = false
+		a.restorePromptFocus()
 	})
 
 	if !open {

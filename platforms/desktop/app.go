@@ -351,6 +351,7 @@ func (a *app) view() {
 		a.o.onUpdate = a.bumpData
 	}
 	c := ui.Current()
+	bindClickBridge(c, a.bump)
 	theme()
 	o := a.o
 	a.syncStateForFrame()
@@ -418,6 +419,7 @@ func (a *app) view() {
 
 		// Top Bar (hidden in Overview, reactive on UI + data updates).
 		ui.DynamicOn(a.bothRev, func(int) {
+			beginClickScope(c, "topBar")
 			if !a.overview {
 				a.topBar()
 			}
@@ -430,12 +432,14 @@ func (a *app) view() {
 		}, func(k stageKey) {
 			switch k.mode {
 			case "overview":
+				beginClickScope(c, "overview")
 				a.carouselScroll = nil
 				a.carouselCards = nil
 				a.overviewScreen()
 			case "carousel":
 				a.renderNativeCarousel(float32(k.winW))
 			default:
+				beginClickScope(c, "plain")
 				a.carouselScroll = nil
 				a.carouselCards = nil
 				top := a.onScreen()
@@ -452,6 +456,7 @@ func (a *app) view() {
 
 		// Overlays (reactive ONLY on a.rev — background Mitosis updates never flash ⌘P / ⌘K!).
 		ui.DynamicOn(a.rev.Get, func(int) {
+			beginClickScope(c, "overlays")
 			a.overlays()
 		})
 	})
@@ -1242,7 +1247,10 @@ func (a *app) strSig(key string, ptr *string) *ui.Signal[string] {
 // popover opens out of its trigger, which at is bound to: from 95% and transparent to whole in
 // 200 ms, easing out, growing from the trigger's side; a press outside or Escape closes it. One a
 // key opened shows at once, as anything a key does.
-func popover(at *ui.Element, open *bool, width float32, keyed bool, body func()) {
+// popover opens a floating panel anchored to the screen rect of *at (above if *at sits in
+// the lower half of the window, below otherwise). Anchoring by measured rect inside DialogBase
+// keeps the popover rock-solid even when background Mitosis updates rebuild the pane underneath.
+func popover(at *ui.Element, open *bool, width float32, keyed bool, body func(), onClose ...func()) {
 	c := ui.Current()
 	pal := p()
 	anchor := *at
@@ -1250,25 +1258,42 @@ func popover(at *ui.Element, open *bool, width float32, keyed bool, body func())
 		*open = false
 		return
 	}
-	h := c.Size().Get().Height
+	sz := c.Size().Get()
 	b := anchor.Bounds()
-	above := b.Y > h/2 // where PopoverBase finds room for it
-	room := h - b.Y - b.H
+	above := b.Y > sz.Height/2
+	room := sz.Height - b.Y - b.H
 	if above {
 		room = b.Y
 	}
+	left := min(max(b.X, 8), max(sz.Width-width-8, 8))
 	openSig := ui.NewSignal(*open)
-	ui.Watch(openSig.Get, func(v, _ bool) { *open = v })
-	ui.PopoverBase(anchor, openSig, func(panel ui.Element) {
-		origY := float32(0)
+	ui.Watch(openSig.Get, func(v, _ bool) {
+		*open = v
+		if !v {
+			if len(onClose) > 0 && onClose[0] != nil {
+				onClose[0]()
+			}
+			triggerClickBump(c)
+		}
+	})
+	ui.DialogBase(openSig, func(backdrop, panel ui.Element) {
+		backdrop.Style(style.Background(style.Transparent))
+		pos := style.Top(b.Y + b.H + 6)
 		if above {
-			origY = 1
+			pos = style.Bottom(sz.Height - b.Y + 6)
 		}
 		panel.Style(
-			style.Width(width), style.MaxHeight(room-16), style.Margin(8, 0, 0, 0),
-			style.Radius(12), style.Background(pal.bg), style.BorderWidth(1), style.BorderColor(pal.rule), style.Overflow(style.Clip),
+			style.Position(style.Absolute),
+			style.Left(left),
+			pos,
+			style.Width(width),
+			style.MaxHeight(max(room-16, 160)),
+			style.Radius(12),
+			style.Background(pal.bg),
+			style.BorderWidth(1),
+			style.BorderColor(pal.rule),
+			style.Overflow(style.Clip),
 			style.Shadow(style.BoxShadow{X: 0, Y: 12, Blur: 32, Color: style.RGBA(0, 0, 0, map[bool]float32{true: 0.4, false: 0.14}[c.Theme().Dark])}),
-			style.Origin(0, origY),
 		)
 		_ = keyed
 		body()
@@ -1276,10 +1301,18 @@ func popover(at *ui.Element, open *bool, width float32, keyed bool, body func())
 }
 
 // modal is a centered dialog over the dimmed window.
-func modal(open *bool, width float32, body func()) {
-	pal := p()
+func modal(open *bool, width float32, body func(), onClose ...func()) {
+	c, pal := ui.Current(), p()
 	openSig := ui.NewSignal(*open)
-	ui.Watch(openSig.Get, func(v, _ bool) { *open = v })
+	ui.Watch(openSig.Get, func(v, _ bool) {
+		*open = v
+		if !v {
+			if len(onClose) > 0 && onClose[0] != nil {
+				onClose[0]()
+			}
+			triggerClickBump(c)
+		}
+	})
 	ui.DialogBase(openSig, func(backdrop, panel ui.Element) {
 		backdrop.Style(style.Background(style.RGBA(0, 0, 0, 0.32)))
 		panel.Style(
@@ -1381,10 +1414,11 @@ func (a *app) pickerSheet() {
 			}
 		})
 	}
+	closePicker := func() { a.picker = nil }
 	if pk.at != nil {
-		popover(pk.at, &open, 340, a.keyed, list)
+		popover(pk.at, &open, 340, a.keyed, list, closePicker)
 	} else {
-		modal(&open, 420, list)
+		modal(&open, 420, list, closePicker)
 	}
 	if !open {
 		a.picker = nil
@@ -1414,7 +1448,7 @@ func (a *app) renameSheet() {
 				done()
 			}
 		})
-	})
+	}, func() { a.rename = nil })
 	if !open {
 		a.rename = nil
 	}

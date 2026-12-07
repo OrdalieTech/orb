@@ -502,11 +502,12 @@ func (a *app) explorer() {
 		a.exploring = ""
 		return
 	}
+	closeExplore := func() { a.exploring = "" }
 	if len(a.stack) > 0 || a.active == nil {
-		modal(&open, 440, body)
+		modal(&open, 440, body, closeExplore)
 	} else {
 		// Out of the prompt box, its left edge on the box's, clear of it.
-		popover(&a.active.boxAt, &open, 440, true, body)
+		popover(&a.active.boxAt, &open, 440, true, body, closeExplore)
 	}
 	if !open {
 		a.exploring = ""

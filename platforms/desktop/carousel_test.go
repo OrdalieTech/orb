@@ -279,3 +279,73 @@ func TestTypingInPromptBoxNeverLosesFocusInCarousel(t *testing.T) {
 		t.Fatal("prompt box lost focus across live bump in carousel")
 	}
 }
+
+func TestClickTabsModelSelectorAndMagneticFlick(t *testing.T) {
+	tabs := []Tab{
+		{ID: "ws-left", Title: "alpha tab", Peer: self, Where: "this computer", Model: "anthropic/claude-opus-4-6", Models: []string{"anthropic/claude-opus-4-6", "openai/gpt-5.4"}, Loaded: true},
+		{ID: "ws-center", Title: "beta tab", Peer: self, Where: "this computer", Model: "anthropic/claude-opus-4-6", Models: []string{"anthropic/claude-opus-4-6", "openai/gpt-5.4"}, Loaded: true},
+		{ID: "ws-right", Title: "gamma tab", Peer: self, Where: "this computer", Model: "openai/gpt-5.4", Models: []string{"anthropic/claude-opus-4-6", "openai/gpt-5.4"}, Loaded: true},
+	}
+	o := testOrb(State{Up: true, Self: self, Tabs: tabs}, Home{Machines: machines(1)}, map[string][]Row{
+		"ws-left":   {{Key: "l1", Kind: "you", Text: "left msg"}},
+		"ws-center": {{Key: "c1", Kind: "you", Text: "center msg"}},
+		"ws-right":  {{Key: "r1", Kind: "you", Text: "right msg"}},
+	})
+	a := testApp(t, o)
+	a.syncTabs()
+	a.selectWorkspace(1, true)
+
+	tt := ui.NewTester(a.view, 1440, 860)
+	frames(tt, a.o)
+
+	// 1. Clicking a Top Bar tab chip switches workspace cleanly via press() bridge.
+	tt.Click("alpha tab")
+	frames(tt, a.o)
+	if a.activeWS != 0 || a.tab != "ws-left" {
+		t.Fatalf("clicking top bar tab: activeWS=%d tab=%q, want 0 / ws-left", a.activeWS, a.tab)
+	}
+	if got := a.wsFocusProgress(0); got < 0.95 {
+		t.Fatalf("expected reactive wsFocusProgress(0) near 1.0 after settling, got %.2f", got)
+	}
+
+	// 2. Clicking the model selector in the prompt bar actually opens the model popover,
+	// clicking an option inside it works, and clicking outside / Escape closes it cleanly!
+	tt.Click("claude-opus-4-6")
+	frames(tt, a.o)
+	if a.model != "ws-left" {
+		t.Fatalf("clicking model selector: a.model=%q, want %q", a.model, "ws-left")
+	}
+	if !tt.HasText("gpt-5.4") {
+		t.Fatalf("expected model popover to show gpt-5.4 option, got texts: %v", tt.Texts())
+	}
+	// Clicking outside the popover closes it cleanly.
+	tt.ClickAt(ui.Point{X: 40, Y: 100})
+	frames(tt, a.o)
+	if a.model != "" {
+		t.Fatalf("clicking outside model popover: a.model=%q, want empty", a.model)
+	}
+	// Re-open and verify Escape closes it too.
+	tt.Click("claude-opus-4-6")
+	frames(tt, a.o)
+	if a.model != "ws-left" {
+		t.Fatalf("re-opening model selector: a.model=%q, want %q", a.model, "ws-left")
+	}
+	tt.KeyPress(0, ui.KeyEscape)
+	frames(tt, a.o)
+	if a.model != "" {
+		t.Fatalf("pressing Escape on model popover: a.model=%q, want empty", a.model)
+	}
+
+	// 3. Quick horizontal flick commits immediately in-flight (magnetic snap, no waiting state!).
+	tt.Scroll(ui.Point{X: 720, Y: 400}, 18, 0)
+	tt.Frame()
+	if a.activeWS != 1 {
+		t.Fatalf("expected immediate magnetic flick to workspace 1, got activeWS=%d", a.activeWS)
+	}
+	// Mid-glide at 60ms: wsFocusProgress(1) is progressively rising between 0 and 1!
+	tt.Advance(60 * time.Millisecond)
+	p1 := a.wsFocusProgress(1)
+	if p1 <= 0.05 || p1 >= 0.99 {
+		t.Fatalf("expected progressive wsFocusProgress(1) in (0.05, 0.99) mid-glide, got %.2f", p1)
+	}
+}
