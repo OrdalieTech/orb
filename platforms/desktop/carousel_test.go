@@ -184,3 +184,46 @@ func savePNG(t *testing.T, path string, img image.Image) {
 		t.Fatalf("encode %s: %v", path, err)
 	}
 }
+
+func TestTypingInPromptBoxNeverLosesFocusInCarousel(t *testing.T) {
+	tabs := []Tab{
+		{ID: "ws-left", Title: "left", Peer: self, Where: "macbook", Loaded: true},
+		{ID: "ws-center", Title: "center", Peer: self, Where: "this computer", Loaded: true},
+		{ID: "ws-right", Title: "right", Peer: self, Where: "linux", Loaded: true},
+	}
+	o := testOrb(State{Self: self, Up: true, Tabs: tabs}, Home{Machines: machines(1)}, map[string][]Row{
+		"ws-left":   {{Key: "l1", Kind: "you", Text: "left msg"}},
+		"ws-center": {{Key: "c1", Kind: "you", Text: "center msg"}},
+		"ws-right":  {{Key: "r1", Kind: "you", Text: "right msg"}},
+	})
+	a := testApp(t, o)
+	a.syncTabs()
+	a.selectWorkspace(1, true)
+	tt := ui.NewTester(a.view, 1440, 860)
+	frames(tt, a.o)
+
+	revBefore := a.rev.Get()
+	tt.Type("hello")
+	frames(tt, a.o)
+	if a.rev.Get() != revBefore {
+		t.Fatalf("typing inside focused prompt caused full-window rev bump (%d -> %d)", revBefore, a.rev.Get())
+	}
+	if a.drafts["ws-center"] != "hello" {
+		t.Fatalf("draft after typing = %q, want hello", a.drafts["ws-center"])
+	}
+	if !a.active.boxAt.FocusWithin() {
+		t.Fatal("prompt box lost focus after typing characters in carousel")
+	}
+
+	// Even if a live Mitosis state update triggers a.bump() mid-sentence, prompt keeps focus!
+	a.bump()
+	frames(tt, a.o)
+	tt.Type(" world")
+	frames(tt, a.o)
+	if a.drafts["ws-center"] != "hello world" {
+		t.Fatalf("draft after mid-sentence bump = %q, want %q", a.drafts["ws-center"], "hello world")
+	}
+	if !a.active.boxAt.FocusWithin() {
+		t.Fatal("prompt box lost focus across live bump in carousel")
+	}
+}

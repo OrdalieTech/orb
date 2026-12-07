@@ -336,10 +336,14 @@ func (a *app) promptBox(t *Tab, placeholder string) {
 					a.attachFile(id, machine, f)
 				}
 			})
-			if a.focus != a.focused && a.building == a.active {
+			if a.building == a.active {
+				in.Ref(&a.promptEl)
+			}
+			if (a.focus != a.focused || a.keepPromptFocus) && a.building == a.active {
 				a.focused = a.focus
-				// TODO(mygo 1.0): .Focus() gives the focus once and returns nothing in 1.0 (called every frame, it kept it): in a view, .AutoFocus(); from a handler, el.Focus()
-				in.Focus()
+				a.keepPromptFocus = false
+				in.Focus(ui.FocusOptions{PreventScroll: true})
+				in.AutoFocus(ui.FocusOptions{PreventScroll: true})
 			}
 			if a.typed != "" && a.building == a.active {
 				n := len(draft)

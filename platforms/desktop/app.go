@@ -113,48 +113,52 @@ type app struct {
 	pics     map[string]*ui.Bitmap        // pictures by reference and size
 	loading  map[string]bool              // pictures asked for
 
-	query            string                  // the model sheet's search
-	modelProvider    string                  // selected provider filter inside modelSheet
-	accounts         []Account               // the accounts of the machine the model sheet shows
-	accountsOf       string                  // that machine
-	providers        []Provider              // the providers of the machine the model sheet shows
-	providersOf      string                  // that machine
-	dismissedBlue    map[string]bool         // tabs whose PATTERN BLUE banner was dismissed while acting
-	hiddenPeers      map[string]bool         // peers hidden from the Home peer grid
-	showHiddenPeers  bool                    // whether hidden peers are currently revealed in the Home peer grid
-	found            map[string][]Completion // each conversation's @ completions
-	foundFor         map[string]string       // the @ token they were asked for
-	focused          int                     // the last focus request the prompt box took
-	path             string                  // what filters the explorer, or a path typed into it
-	dir              Dirs                    // the folder it shows
-	dirOf            string                  // on that machine
-	dirErr           string                  // why it could not list it
-	exploring        string                  // the machine the explorer shows, "" closed
-	gone             map[string]bool         // tabs closed here, until the view says so too
-	palette          bool                    // Go to (⌘K) shows
-	search           string                  // what it looks for
-	pick             int                     // the line ↩ chooses
-	palettePtrLocked bool                    // ignore hover until pointer moves
-	palettePtrX      float32
-	palettePtrY      float32
-	showArchived     bool                 // Go to (⌘K): whether archived threads are shown
-	archived         []Entry              // Go to (⌘K): archived threads fetched via threads.archived
-	archivedLoading  bool                 // Go to (⌘K): true while fetching archived threads
-	listing          time.Time            // until when a tab shown waits for the view to list it
-	answered         string               // the pairing claim answered, until the view drops it
-	asked            map[string]time.Time // when each question showed: its keys arm a moment later
-	keyed            bool                 // what shows now was opened by a key, so it shows at once
-	carded           bool                 // the start screen's title has wiped in, once a launch
-	opening          string               // the thread being opened, until its Orb answers
-	overview         bool                 // live agent grid view (pinch out or ⌘G)
-	carouselOff      bool                 // disables the wide single-pane horizontal workspace carousel
-	slideDir         int                  // -1 (from left), 0 (none), +1 (from right) for carousel slide animation
-	carouselWheelAt  time.Time            // cooldown after horizontal trackpad flick
-	carouselDragSig  *ui.Signal[float32]  // 120Hz zero-rebuild GPU X offset while dragging on touchpad
-	carouselDragSeq  int                  // generation counter for 110ms drag settle timer
-	pinchScale       float32              // live cumulative trackpad pinch scale (1.0 at rest)
-	pinchAt          time.Time            // timestamp of last trackpad InputZoom event
-	pinchCool        time.Time            // short cooldown after pinch commits so momentum doesn't re-trigger
+	query                  string                  // the model sheet's search
+	modelProvider          string                  // selected provider filter inside modelSheet
+	accounts               []Account               // the accounts of the machine the model sheet shows
+	accountsOf             string                  // that machine
+	providers              []Provider              // the providers of the machine the model sheet shows
+	providersOf            string                  // that machine
+	dismissedBlue          map[string]bool         // tabs whose PATTERN BLUE banner was dismissed while acting
+	hiddenPeers            map[string]bool         // peers hidden from the Home peer grid
+	showHiddenPeers        bool                    // whether hidden peers are currently revealed in the Home peer grid
+	found                  map[string][]Completion // each conversation's @ completions
+	foundFor               map[string]string       // the @ token they were asked for
+	focused                int                     // the last focus request the prompt box took
+	path                   string                  // what filters the explorer, or a path typed into it
+	dir                    Dirs                    // the folder it shows
+	dirOf                  string                  // on that machine
+	dirErr                 string                  // why it could not list it
+	exploring              string                  // the machine the explorer shows, "" closed
+	gone                   map[string]bool         // tabs closed here, until the view says so too
+	palette                bool                    // Go to (⌘K) shows
+	search                 string                  // what it looks for
+	pick                   int                     // the line ↩ chooses
+	palettePtrLocked       bool                    // ignore hover until pointer moves
+	palettePtrX            float32
+	palettePtrY            float32
+	showArchived           bool                 // Go to (⌘K): whether archived threads are shown
+	archived               []Entry              // Go to (⌘K): archived threads fetched via threads.archived
+	archivedLoading        bool                 // Go to (⌘K): true while fetching archived threads
+	listing                time.Time            // until when a tab shown waits for the view to list it
+	answered               string               // the pairing claim answered, until the view drops it
+	asked                  map[string]time.Time // when each question showed: its keys arm a moment later
+	keyed                  bool                 // what shows now was opened by a key, so it shows at once
+	carded                 bool                 // the start screen's title has wiped in, once a launch
+	opening                string               // the thread being opened, until its Orb answers
+	overview               bool                 // live agent grid view (pinch out or ⌘G)
+	carouselOff            bool                 // disables the wide single-pane horizontal workspace carousel
+	slideDir               int                  // -1 (from left), 0 (none), +1 (from right) for carousel slide animation
+	slideFromX             float32              // exact pixel offset the incoming carousel card slides from (0 = default)
+	carouselWheelAt        time.Time            // cooldown after horizontal trackpad snap
+	carouselDragSig        *ui.Signal[float32]  // 120Hz zero-rebuild GPU X offset while dragging on touchpad
+	carouselDragSeq        int                  // generation counter for 120ms drag settle timer
+	carouselMomentumLocked bool                 // absorbs macOS momentum tail after a flick snap
+	keepPromptFocus        bool                 // preserves prompt focus across reactive a.rev rebuilds
+	promptEl               ui.Element           // active conversation's TextArea element for post-rebuild focus restoration
+	pinchScale             float32              // live cumulative trackpad pinch scale (1.0 at rest)
+	pinchAt                time.Time            // timestamp of last trackpad InputZoom event
+	pinchCool              time.Time            // short cooldown after pinch commits so momentum doesn't re-trigger
 
 	// Generalized file & standalone terminal tabs
 	files       map[string]*filePaneState
@@ -437,6 +441,7 @@ func (a *app) viewBody() {
 		}
 		// `?` opens the Ghostty-inspired keyboard shortcuts sheet when not typing in an input.
 		if ev.Kind == ui.InputText && ev.Text == "?" &&
+			!c.FocusTakesText() &&
 			!a.overview && a.picker == nil && !a.palette && !a.launcher.open && !a.shortcutsOpen &&
 			a.exploring == "" && a.model == "" && a.rename == nil && a.viewing[0] == "" &&
 			len(a.stack) == 0 && a.editingEntry == "" && !isClientTab(a.tab) &&
@@ -450,8 +455,10 @@ func (a *app) viewBody() {
 		}
 		// Type-to-focus: starting to type printable text while no input, modal, overview, or
 		// terminal is active focuses the active prompt box and carries the typed characters in.
-		// Shift+Arrow and other navigation/modifier keys come as InputKeyDown, so they stay untouched.
+		// c.FocusTakesText() guarantees typing inside any focused TextArea/TextInput never
+		// triggers a full-window bump or blurs the cursor.
 		if ev.Kind == ui.InputText && ev.Text != "" && ev.Text != " " &&
+			!c.FocusTakesText() &&
 			!a.overview && a.picker == nil && !a.palette && !a.launcher.open && !a.shortcutsOpen && a.exploring == "" && a.model == "" &&
 			a.rename == nil && a.viewing[0] == "" && len(a.stack) == 0 && a.editingEntry == "" &&
 			!isClientTab(a.tab) &&
@@ -912,11 +919,10 @@ func (a *app) shortcuts() {
 		// TUI parity: Shift+Tab cycles reasoning level; Ctrl+O expands/collapses tool outputs.
 		on(ui.Shift, ui.KeyTab, a.cycleReasoning)
 		on(ui.Ctrl, ui.KeyO, a.toggleToolOutputs)
-		// Shift+Left / Shift+Right switch tabs whenever the cursor is not in a text field or modal
-		// (when the prompt box IS focused but empty, prompt.go's OnTextKey handles Shift+Arrows too).
+		// Shift+Left / Shift+Right switch tabs smoothly (keeping carousel slide animations enabled).
 		if !a.active.boxAt.FocusWithin() && !a.overview && a.rename == nil && a.picker == nil && a.model == "" && len(a.stack) == 0 {
-			on(ui.Shift, ui.KeyLeft, func() { a.move(-1) })
-			on(ui.Shift, ui.KeyRight, func() { a.move(1) })
+			ui.Shortcut(ui.Shift, ui.KeyLeft, func() { a.move(-1); a.bump() })
+			ui.Shortcut(ui.Shift, ui.KeyRight, func() { a.move(1); a.bump() })
 		}
 	}
 	on(cmd, ui.KeyG, func() {
@@ -1174,8 +1180,15 @@ func (a *app) overlays() {
 
 // bump triggers a re-evaluation of the dynamic view.
 func (a *app) bump() {
+	wasFocused := a.active != nil && a.active.boxAt.FocusWithin()
+	if wasFocused {
+		a.keepPromptFocus = true
+	}
 	if a.rev != nil {
 		a.rev.Set(a.rev.Get() + 1)
+	}
+	if wasFocused {
+		a.promptEl.Focus(ui.FocusOptions{PreventScroll: true})
 	}
 }
 
@@ -1188,7 +1201,7 @@ func (a *app) strSig(key string, ptr *string) *ui.Signal[string] {
 	if !ok {
 		sig = ui.NewSignal(*ptr)
 		a.sigs[key] = sig
-	} else if sig.Get() != *ptr {
+	} else if sig.Peek() != *ptr {
 		sig.Set(*ptr)
 	}
 	return sig
