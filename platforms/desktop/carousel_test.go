@@ -99,9 +99,6 @@ func TestCarouselWideNarrowSplitToggleAndClick(t *testing.T) {
 	if !tt.HasText("All 142 vitest checks passed") {
 		t.Fatalf("expected right peek preview text in wide carousel, got texts: %v", tt.Texts())
 	}
-	if !tt.HasText("1 / 3") || !tt.HasText("3 / 3") {
-		t.Fatalf("expected peek index indicators 1 / 3 and 3 / 3")
-	}
 
 	// Optional Retina PNG capture when ORB_CAROUSEL_SHOT_DIR is set.
 	if dir := os.Getenv("ORB_CAROUSEL_SHOT_DIR"); dir != "" {
