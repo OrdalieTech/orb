@@ -144,7 +144,7 @@ func (a *app) mcpScreen(peer string) {
 				ui.Column().Style(style.Width(style.Fill), style.Padding(14, 16), style.Radius(pane), style.BorderWidth(1), style.BorderColor(pal.rule), style.Gap(8), style.Margin(6, 0, 12)).Children(func() {
 					// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					label("sign in · " + serverName).Style(style.TextColor(pal.meta))
-					a.loginFlow(flow, &pg.loginVP, peer != a.o.state.Self)
+					a.loginFlow(flow, &pg.loginVP, peer != a.o.state.Self, nil)
 				})
 			}
 		}

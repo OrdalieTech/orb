@@ -1,0 +1,189 @@
+package main
+
+import (
+	"image"
+	"image/png"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+)
+
+func carouselTestFixture(t *testing.T) *app {
+	t.Helper()
+	st := State{
+		Self: self,
+		Up:   true,
+		Tabs: []Tab{
+			{
+				ID:    "ws-left",
+				Title: "mitosis mesh sync",
+				Peer:  self,
+				Where: "macbook",
+				CWD:   "~/orb-main",
+				Model: "claude-opus-4-6",
+				Busy:  true,
+			},
+			{
+				ID:    "ws-center",
+				Title: "carousel barillet",
+				Peer:  self,
+				Where: "macbook",
+				CWD:   "~/orb-main/platforms/desktop",
+				Model: "claude-opus-4-6",
+			},
+			{
+				ID:     "ws-right",
+				Title:  "web svelte build",
+				Peer:   "orb:PEER001",
+				Where:  "linux-box",
+				CWD:    "~/orb-main/platforms/browser",
+				Model:  "gpt-5.4",
+				Unread: 2,
+			},
+		},
+	}
+	rows := map[string][]Row{
+		"ws-left": {
+			{Key: "l1", Kind: "you", Text: "verify peer discovery over LAN and Tailscale"},
+			{Key: "l2", Kind: "run", What: "3 reads · 1 test"},
+			{Key: "l3", Kind: "md", Block: &Block{Type: "p", Spans: []Span{{Text: "Peer handshakes converged in 42ms with zero dropped frames."}}}},
+		},
+		"ws-center": {
+			{Key: "c1", Kind: "you", Text: "Design the horizontal workspace carousel so single-pane sessions sit centered with live peeking neighbors."},
+			{Key: "c2", Kind: "run", What: "4 reads · 2 edits"},
+			{Key: "c3", Kind: "md", Block: &Block{Type: "p", Spans: []Span{
+				{Text: "Centered stage is active at "},
+				{Text: "780–840px", Bold: true},
+				{Text: " with calm 1px hairline dividers and live edge-faded left/right peeks."},
+			}}},
+		},
+		"ws-right": {
+			{Key: "r1", Kind: "you", Text: "run npm test and verify the production bundle"},
+			{Key: "r2", Kind: "run", What: "2 commands"},
+			{Key: "r3", Kind: "md", Block: &Block{Type: "p", Spans: []Span{{Text: "All 142 vitest checks passed and Vite build emitted clean chunks."}}}},
+		},
+	}
+	a := testApp(t, testOrb(st, Home{}, rows))
+	// Build 3 single-pane workspaces and select the middle one (index 1).
+	t0 := &tile{tab: "ws-left", tabs: []string{"ws-left"}}
+	t1 := &tile{tab: "ws-center", tabs: []string{"ws-center"}}
+	t2 := &tile{tab: "ws-right", tabs: []string{"ws-right"}}
+	a.workspaces = []*workspace{
+		a.newWorkspace(t0),
+		a.newWorkspace(t1),
+		a.newWorkspace(t2),
+	}
+	a.home = false
+	a.activeWS = 1
+	a.root = t1
+	a.active = t1
+	a.tab = "ws-center"
+	return a
+}
+
+func TestCarouselWideNarrowSplitToggleAndClick(t *testing.T) {
+	a := carouselTestFixture(t)
+
+	// 1. Wide 1440x860 window renders both left and right peek neighbors.
+	tt := ui.NewTester(a.view, 1440, 860)
+	frames(tt, a.o)
+
+	if !a.carouselActive(1440) {
+		t.Fatal("expected carouselActive(1440) to be true")
+	}
+	if !tt.HasText("Peer handshakes converged") {
+		t.Fatalf("expected left peek preview text in wide carousel, got texts: %v", tt.Texts())
+	}
+	if !tt.HasText("All 142 vitest checks passed") {
+		t.Fatalf("expected right peek preview text in wide carousel, got texts: %v", tt.Texts())
+	}
+	if !tt.HasText("1 / 3") || !tt.HasText("3 / 3") {
+		t.Fatalf("expected peek index indicators 1 / 3 and 3 / 3")
+	}
+
+	// Optional Retina PNG capture when ORB_CAROUSEL_SHOT_DIR is set.
+	if dir := os.Getenv("ORB_CAROUSEL_SHOT_DIR"); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", dir, err)
+		}
+		tt.SetScale(2)
+		tt.SetDark(false)
+		frames(tt, a.o)
+		savePNG(t, filepath.Join(dir, "01-desktop-carousel-light.png"), tt.Image())
+
+		tt.SetDark(true)
+		a.bump()
+		frames(tt, a.o)
+		savePNG(t, filepath.Join(dir, "02-desktop-carousel-dark.png"), tt.Image())
+
+		tt.SetDark(false)
+		a.bump()
+		tt.SetScale(1)
+		frames(tt, a.o)
+	}
+
+	// 2. Narrow 900x760 window hides carousel cleanly.
+	tt.Resize(900, 760)
+	frames(tt, a.o)
+	if a.carouselActive(900) {
+		t.Fatal("expected carouselActive(900) to be false")
+	}
+	if tt.HasText("Peer handshakes converged") || tt.HasText("All 142 vitest checks passed") {
+		t.Fatal("expected peek neighbors to be hidden on narrow 900px window")
+	}
+
+	// Restore wide window.
+	tt.Resize(1440, 860)
+	frames(tt, a.o)
+
+	// 3. Clicking the left peek neighbor switches a.activeWS from 1 to 0.
+	tt.ClickAt(ui.Point{X: 120, Y: 360})
+	frames(tt, a.o)
+	if a.activeWS != 0 || a.tab != "ws-left" {
+		t.Fatalf("clicking left peek: activeWS=%d tab=%q, want 0 / ws-left", a.activeWS, a.tab)
+	}
+
+	// Clicking the right peek neighbor switches a.activeWS back to 1.
+	tt.ClickAt(ui.Point{X: 1320, Y: 360})
+	frames(tt, a.o)
+	if a.activeWS != 1 || a.tab != "ws-center" {
+		t.Fatalf("clicking right peek: activeWS=%d tab=%q, want 1 / ws-center", a.activeWS, a.tab)
+	}
+
+	// 4. Toggling carouselOff disables carousel even on wide window.
+	a.carouselOff = true
+	a.bump()
+	frames(tt, a.o)
+	if a.carouselActive(1440) {
+		t.Fatal("expected carouselActive to be false when carouselOff=true")
+	}
+	if tt.HasText("Peer handshakes converged") {
+		t.Fatal("expected peeks to be hidden when carouselOff=true")
+	}
+
+	// 5. Re-enable carousel, then split active workspace: carousel must stay off for splits.
+	a.carouselOff = false
+	a.insert(a.active, "right", &tile{tab: fileTabID("mitosis", "notes.md")})
+	a.bump()
+	frames(tt, a.o)
+	if a.carouselActive(1440) {
+		t.Fatal("expected carouselActive to be false when active workspace is split")
+	}
+}
+
+func savePNG(t *testing.T, path string, img image.Image) {
+	t.Helper()
+	if img == nil {
+		t.Fatalf("nil image for %s", path)
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatalf("create %s: %v", path, err)
+	}
+	defer f.Close()
+	if err := png.Encode(f, img); err != nil {
+		t.Fatalf("encode %s: %v", path, err)
+	}
+}

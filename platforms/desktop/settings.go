@@ -27,12 +27,13 @@ type providerPage struct {
 
 // vendorPage is one provider's sign-in screen: what it said, the page it opened, the answer typed.
 type vendorPage struct {
-	note           string
-	opened         string // the URL (and code) already opened in the browser
-	reloaded       bool   // the listing was read again once the sign-in was done
-	paste, visible bool   // a remote code is to be pasted; a secret shows
-	question       string // what answer holds the reply to
-	answer         string
+	note     string
+	opened   string // the URL (and code) already opened in the browser
+	lastAuth string // the last auth method started, so "Try again" can restart it
+	reloaded bool   // the listing was read again once the sign-in was done
+	visible  bool   // a secret shows in plain text
+	question string // what answer holds the reply to
+	answer   string
 }
 
 var (
@@ -394,75 +395,106 @@ func (a *app) vendorScreen(id, peer string) {
 			if pr.Ready {
 				ui.Textf("Ready through %s · %d model%s", pr.Holds, pr.Models, map[bool]string{true: "", false: "s"}[pr.Models == 1]).Style(style.FontSize(15), style.FontWeight(style.Weight(medium)))
 			} else {
-				// TODO(mygo 1.0): .TextColor(pal.mute) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text("Not signed in").Style(style.FontSize(15), style.FontWeight(style.Weight(medium)), style.TextColor(pal.mute))
+			}
+			retry := func() {
+				auth := vp.lastAuth
+				if auth == "" && len(pr.Methods) > 0 {
+					auth = pr.Methods[0].Auth
+				}
+				vp.note, vp.opened = "", ""
+				a.o.send("login", "machine", peer, "provider", id, "auth", auth)
+				a.bump()
 			}
 			if flow == nil || flow.State == "failed" {
 				ui.Column().Style(style.Width(style.Fill), style.Gap(12)).Children(func() {
 					if flow != nil {
-						ui.Text(cmp.Or(flow.Detail, "sign-in failed")).Style(style.TextColor(rupture))
+						a.loginFlow(flow, vp, peer != a.o.state.Self, retry)
 					}
 					for _, m := range pr.Methods {
-						// TODO(mygo 1.0): methodCard no longer takes a context: give the key to the element it makes with .Key
-						if methodCard(m, pr.Ready) {
-							vp.note, vp.opened = "", ""
+						m := m
+						methodCard(m, pr.Ready, func() {
+							vp.note, vp.opened, vp.lastAuth = "", "", m.Auth
 							a.o.send("login", "machine", peer, "provider", id, "auth", m.Auth)
-						}
+							a.bump()
+						}).Key(m.Auth)
 					}
 					if pr.Ready {
 						a.signOut(peer, pr, vp)
 					}
 				})
 			} else {
-				a.loginFlow(flow, vp, peer != a.o.state.Self)
+				a.loginFlow(flow, vp, peer != a.o.state.Self, retry)
 			}
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if vp.note != "" {
-				// TODO(mygo 1.0): .TextColor(pal.mute) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(vp.note).Style(style.TextColor(pal.mute))
 			}
 		})
 	})
 }
 
-// methodCard is one way to sign in; it reports a click.
-func methodCard(m Method, ready bool) bool {
+// loginBtn is an interactive button for the sign-in flow, with an optional leading icon.
+func loginBtn(text string, icon *ui.SVG, primary bool, fn func()) ui.Element {
 	pal := p()
-	kind, action := "api key", "add key"
+	fg, bg, edge := pal.fg, style.Transparent, pal.fg
+	if primary {
+		fg, bg = pal.bg, pal.fg
+	}
+	e := ui.Row().Style(
+		style.Padding(7, 14),
+		style.Radius(soft),
+		style.BorderWidth(1),
+		style.BorderColor(edge),
+		style.Background(bg),
+		style.Align(style.Center),
+		style.Justify(style.Center),
+		style.Gap(6),
+	).Children(func() {
+		if icon != nil {
+			feather(icon, 13, fg)
+		}
+		ui.Text(text).Style(style.FontSize(small), style.FontWeight(style.Weight(strong)), style.TextColor(fg), style.SingleLine(true))
+	})
+	return onPress(e, fn)
+}
+
+// methodCard is one way to sign in; clicking it runs onSelect.
+func methodCard(m Method, ready bool, onSelect func()) ui.Element {
+	pal := p()
+	kind, action := "api key", "Add key"
 	switch {
 	case m.Account && ready:
-		kind, action = "account", "sign in again"
+		kind, action = "account", "Sign in again"
 	case m.Account:
-		kind, action = "account", "sign in"
+		kind, action = "account", "Sign in"
 	case ready:
-		action = "replace key"
+		action = "Replace key"
 	}
-	clicked := false
-	// TODO(mygo 1.0): .Border(pal.rule) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	e := ui.Column().Style(style.Width(style.Fill), style.Padding(18), style.Radius(pane), style.BorderWidth(1), style.BorderColor(pal.rule)).Children(func() {
 		label(kind).Style(style.TextColor(pal.meta))
 		ui.Text(m.Label).Style(style.FontSize(15), style.FontWeight(style.Weight(strong)), style.Margin(6, 0, 0))
 		ui.Text(m.About).Style(style.TextColor(pal.meta), style.Margin(2, 0, 0))
-		ui.Row().Style(style.Margin(14, 0, 0)).Children(func() { clicked = btn(action, !ready, pal.fg, pal.bg) })
+		ui.Row().Style(style.Margin(14, 0, 0)).Children(func() {
+			loginBtn(action, nil, !ready, onSelect)
+		})
 	})
 	hover(e, pal.hover)
-	return press(e) || clicked
+	return onPress(e, onSelect)
 }
 
 // signOut removes the credential from Orb's store, as `orb logout` does; one configured elsewhere is changed there.
 func (a *app) signOut(peer string, pr Provider, vp *vendorPage) {
 	pal := p()
 	if pr.Status != "oauth" && pr.Source != "stored" {
-		// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text("Configured outside the app ("+pr.Source+"); change it there.").Style(style.FontSize(small), style.TextColor(pal.meta))
 		return
 	}
-	text, done := "remove key", "key removed"
+	text, done := "Remove key", "key removed"
 	if pr.Status == "oauth" {
-		text, done = "sign out", "signed out of "+pr.Name
+		text, done = "Sign out", "signed out of "+pr.Name
 	}
 	ui.Row().Children(func() {
-		if btn(text, false, pal.fg, pal.bg) {
+		loginBtn(text, nil, false, func() {
 			then(a.o, func(_ struct{}, err error) {
 				vp.note = done
 				if err != nil {
@@ -470,168 +502,236 @@ func (a *app) signOut(peer string, pr Provider, vp *vendorPage) {
 				}
 				a.reloadProviders(peer)
 				a.reloadAccounts(peer)
+				a.bump()
 			}, "logout", "machine", peer, "provider", pr.ID)
-		}
+		})
 	})
 }
 
-// loginFlow is a sign-in in progress: a browser page, a device code, or a question, as the TUI shows them.
-func (a *app) loginFlow(f *Login, vp *vendorPage, remote bool) {
+// loginURLCard renders the selectable sign-in URL with one-click Open in browser and Copy link actions.
+func (a *app) loginURLCard(rawURL string) {
+	if rawURL == "" {
+		return
+	}
 	pal := p()
-	cancel := func() { a.o.send("login.cancel") }
-	answer := func(text string) { a.o.send("login.answer", "text", text) }
+	ui.Column().Style(
+		style.Width(style.Fill),
+		style.Gap(10),
+		style.Padding(12, 14),
+		style.Radius(pane),
+		style.Background(pal.recessed),
+		style.BorderWidth(1),
+		style.BorderColor(pal.rule),
+	).Children(func() {
+		label("sign-in link").Style(style.TextColor(pal.meta))
+		ui.Text(rawURL).Style(style.FontSize(small), style.TextColor(pal.fg)).Selectable()
+		ui.Row().Style(style.Gap(8), style.Wrap(true)).Children(func() {
+			loginBtn("Open in browser", icExternal, true, func() {
+				_ = mygo.Shell.OpenExternal(rawURL)
+			})
+			loginBtn("Copy link", icCopy, false, func() {
+				mygo.Clipboard.WriteText(rawURL)
+				a.say("link copied")
+			})
+		})
+	})
+}
+
+// loginFlow is a sign-in in progress: a browser page, a device code, a question, or its outcome.
+func (a *app) loginFlow(f *Login, vp *vendorPage, remote bool, retry func()) {
+	pal := p()
+	cancel := func() {
+		a.o.send("login.cancel")
+		a.bump()
+	}
+	answer := func(text string) {
+		a.o.send("login.answer", "text", text)
+		a.bump()
+	}
 	open := func() {
 		if f.URL != "" {
 			_ = mygo.Shell.OpenExternal(f.URL)
 		}
 	}
 	ui.Column().Style(style.Width(style.Fill), style.Gap(12), style.Enter(style.Y(12)), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut}, Pose: true})).Children(func() {
-		// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		switch f.State {
 		case "starting":
-			ui.Row().Style(style.Gap(10)).Children(func() {
+			ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
 				dot(pal.mute, 8, true, false)
-				// TODO(mygo 1.0): .TextColor(pal.mute) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Text(cmp.Or(f.Detail, "starting…")).Style(style.TextColor(pal.mute))
+				ui.Text(cmp.Or(f.Detail, "Starting sign-in…")).Style(style.TextColor(pal.mute))
+			})
+			ui.Row().Style(style.Gap(8)).Children(func() {
+				loginBtn("Cancel", nil, false, cancel)
 			})
 		case "browser":
-			if vp.opened != f.URL {
+			if f.URL != "" && vp.opened != f.URL {
 				vp.opened = f.URL
-				vp.paste = remote
 				open()
 			}
-			ui.Text("Continue in the browser").Style(style.FontSize(title), style.FontWeight(style.Weight(strong)))
-			// A device signing in over Mitosis listens on its own localhost: the code or final URL comes back by paste.
-			if remote {
-				// TODO(mygo 1.0): .TextColor(pal.mute) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Text("Finish on the page that opened, then paste the code it shows or the final redirect URL here.").Style(style.TextColor(pal.mute))
-			} else {
-				// TODO(mygo 1.0): .TextColor(pal.mute) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Text("Finish on the page that opened. It redirects to Orb on this computer, which brings you back here.").Style(style.TextColor(pal.mute))
+			ui.Text("Continue in your browser").Style(style.FontSize(title), style.FontWeight(style.Weight(strong)))
+			subtitle := f.Instructions
+			if subtitle == "" {
+				if f.Prompt != nil || remote {
+					subtitle = "Finish signing in on the page below, then paste the code or redirect URL it gives you."
+				} else {
+					subtitle = "Finish signing in on the page below. It redirects back to Orb automatically."
+				}
+			}
+			ui.Text(subtitle).Style(style.TextColor(pal.mute))
+			a.loginURLCard(f.URL)
+			if pr := f.Prompt; pr != nil {
+				a.loginAnswer(vp, pr, remote, answer)
 			}
 			ui.Row().Style(style.Gap(8)).Children(func() {
-				if btn("open again", true, pal.fg, pal.bg) {
-					open()
-				}
-				if btn("cancel", false, pal.fg, pal.bg) {
-					cancel()
-				}
+				loginBtn("Cancel", nil, false, cancel)
 			})
-			if pr := f.Prompt; pr != nil && pr.Kind == "manual_code" {
-				if !vp.paste {
-					// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					if press(ui.Text("signing in from another device? paste the code or redirect URL").Style(style.FontSize(small), style.TextColor(pal.meta))) {
-						vp.paste = true
-					}
-				} else {
-					a.loginAnswer(vp, pr.Message, pr.Placeholder, false, remote, answer)
-				}
-			}
 		case "code":
-			// The code rides the clipboard to the page, which opens by itself.
 			if vp.opened != f.Code+f.URL {
 				vp.opened = f.Code + f.URL
-				mygo.Clipboard.WriteText(f.Code)
+				if f.Code != "" {
+					mygo.Clipboard.WriteText(f.Code)
+				}
 				open()
 			}
-			// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			label("enter this code").Style(style.TextColor(pal.meta))
-			if press(ui.Text(f.Code).Style(style.FontSize(34), style.FontWeight(style.Weight(strong))).Selectable().Tooltip("Copy")) {
-				mygo.Clipboard.WriteText(f.Code)
-				a.say("code copied")
-			}
-			// TODO(mygo 1.0): .TextColor(pal.mute) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Text("It is on your clipboard. The page is "+strings.TrimPrefix(f.URL, "https://")).Style(style.FontSize(small), style.TextColor(pal.mute))
-			ui.Row().Style(style.Gap(8)).Children(func() {
-				if btn("open page", true, pal.fg, pal.bg) {
-					open()
-				}
-				if btn("cancel", false, pal.fg, pal.bg) {
-					cancel()
-				}
+			ui.Row().Style(style.Gap(12), style.Align(style.Center), style.Wrap(true)).Children(func() {
+				onPress(ui.Text(f.Code).Style(style.FontSize(34), style.FontWeight(style.Weight(strong))).Selectable().Tooltip("Copy"), func() {
+					mygo.Clipboard.WriteText(f.Code)
+					a.say("code copied")
+				})
+				loginBtn("Copy code", icCopy, false, func() {
+					mygo.Clipboard.WriteText(f.Code)
+					a.say("code copied")
+				})
 			})
+			a.loginURLCard(f.URL)
 			if f.Detail != "" {
-				// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(f.Detail).Style(style.FontSize(small), style.TextColor(pal.meta))
 			}
+			ui.Row().Style(style.Gap(8)).Children(func() {
+				loginBtn("Cancel", nil, false, cancel)
+			})
 		case "asking":
+			a.loginURLCard(f.URL)
 			if pr := f.Prompt; pr != nil {
 				if len(pr.Options) > 0 {
-					// TODO(mygo 1.0): .TextColor(pal.mute) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(pr.Message).Style(style.TextColor(pal.mute))
 					for i, o := range pr.Options {
+						o := o
 						ui.Row().Key(o.ID).Children(func() {
-							if btn(o.Label, i == 0, pal.fg, pal.bg) {
-								answer(o.ID)
-							}
+							loginBtn(o.Label, nil, i == 0, func() { answer(o.ID) })
 						})
 					}
 				} else {
-					a.loginAnswer(vp, pr.Message, pr.Placeholder, pr.Kind == "secret", remote, answer)
+					a.loginAnswer(vp, pr, remote, answer)
 				}
 			}
-			ui.Row().Children(func() {
-				if btn("cancel", false, pal.fg, pal.bg) {
-					cancel()
-				}
+			ui.Row().Style(style.Gap(8)).Children(func() {
+				loginBtn("Cancel", nil, false, cancel)
 			})
 		case "done":
 			ui.Text("Signed in").Style(style.FontSize(title), style.FontWeight(style.Weight(strong)))
 			if remote {
-				// TODO(mygo 1.0): .TextColor(pal.mute) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text("That device holds the new credential; its sessions can use the models now.").Style(style.TextColor(pal.mute))
 			} else {
-				// TODO(mygo 1.0): .TextColor(pal.mute) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text("The core restarted with the new credential; its models are in the model deck.").Style(style.TextColor(pal.mute))
 			}
 			ui.Row().Children(func() {
-				if btn("done", true, pal.fg, pal.bg) {
-					cancel()
-				}
+				loginBtn("Done", nil, true, cancel)
+			})
+		case "failed":
+			ui.Column().Style(
+				style.Width(style.Fill),
+				style.Gap(10),
+				style.Padding(12, 14),
+				style.Radius(pane),
+				style.Background(pal.recessed),
+				style.BorderWidth(1),
+				style.BorderColor(rupture),
+			).Children(func() {
+				ui.Text(cmp.Or(f.Detail, "Sign-in failed")).Style(style.TextColor(rupture))
+				ui.Row().Style(style.Gap(8)).Children(func() {
+					if retry != nil {
+						loginBtn("Try again", nil, true, retry)
+					}
+					loginBtn("Cancel", nil, false, cancel)
+				})
 			})
 		}
 	})
 }
 
 // loginAnswer is a question of the sign-in and the field that answers it; a secret hides until shown.
-func (a *app) loginAnswer(vp *vendorPage, question, hint string, secret, remote bool, send func(string)) {
+func (a *app) loginAnswer(vp *vendorPage, pr *Prompt, remote bool, send func(string)) {
 	pal := p()
+	secret := pr.Kind == "secret"
+	question := cmp.Or(pr.Message, "Paste the code or redirect URL from your browser")
 	if vp.question != question {
 		vp.question, vp.answer, vp.visible = question, "", false
 	}
-	if hint == "" && secret {
-		hint = "paste it here"
+	hint := pr.Placeholder
+	if hint == "" {
+		if secret {
+			hint = "Paste API key…"
+		} else {
+			hint = "Paste code or redirect URL…"
+		}
+	}
+	sig := a.strSig("login-answer", &vp.answer)
+	submit := func() {
+		v := strings.TrimSpace(sig.Get())
+		if v == "" {
+			return
+		}
+		vp.answer = v
+		send(v)
 	}
 	ui.Column().Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
-		// TODO(mygo 1.0): .TextColor(pal.mute) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(question).Style(style.TextColor(pal.mute))
-		ui.Row().Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
-			in := field(&vp.answer, hint, secret && !vp.visible)
-			in.Style(style.Grow(1)).AutoFocus()
-			in.OnSubmit(func() {
-				if strings.TrimSpace(vp.answer) != "" {
-					send(strings.TrimSpace(vp.answer))
-				}
+		in := ui.TextInputBase(sig).
+			Placeholder(hint).
+			OnChange(func() { vp.answer = sig.Get() }).
+			OnSubmit(submit)
+		if secret && !vp.visible {
+			in.Password(true)
+		}
+		in.AutoFocus().Style(
+			style.Width(style.Fill),
+			style.PlaceholderColor(pal.meta),
+			style.Padding(8, 12),
+			style.Radius(soft),
+			style.BorderWidth(1),
+			style.BorderColor(pal.rule),
+			style.FontSize(body),
+		)
+		ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Wrap(true)).Children(func() {
+			loginBtn("Paste", nil, false, func() {
+				text := strings.TrimSpace(mygo.Clipboard.ReadText())
+				vp.answer = text
+				sig.Set(text)
+				a.bump()
 			})
 			if secret {
-				word := "show"
+				word := "Show"
 				if vp.visible {
-					word = "hide"
+					word = "Hide"
 				}
-				if press(ui.Text(word).Style(style.FontSize(labelSize), style.TextColor(pal.meta), style.Padding(0, 4, 0, 4))) {
+				loginBtn(word, nil, false, func() {
 					vp.visible = !vp.visible
-				}
+					a.bump()
+				})
 			}
-			if btn("save", true, pal.fg, pal.bg) && strings.TrimSpace(vp.answer) != "" {
-				send(strings.TrimSpace(vp.answer))
+			action := "Continue"
+			if secret {
+				action = "Save"
 			}
+			loginBtn(action, nil, true, submit)
 		})
 		if secret {
 			where := "this computer"
 			if remote {
 				where = "that device"
 			}
-			// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text("Orb stores it in its own credential store on "+where+", as /login does.").Style(style.FontSize(small), style.TextColor(pal.meta))
 		}
 	})

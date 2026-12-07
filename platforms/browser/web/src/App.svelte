@@ -7,6 +7,7 @@
   import Overview from "./components/Overview.svelte";
   import MitosisMap from "./components/MitosisMap.svelte";
   import TileTree from "./components/TileTree.svelte";
+  import WorkspaceCarousel from "./components/WorkspaceCarousel.svelte";
   import TerminalDrawer from "./components/TerminalDrawer.svelte";
   import Settings from "./components/Settings.svelte";
   import Interrupt from "./components/Interrupt.svelte";
@@ -191,6 +192,11 @@
         } else {
           orb.bumpFocus();
         }
+        return;
+      }
+      if ((mod || alt) && !e.shiftKey && (e.key === "\\" || code === "Backslash")) {
+        e.preventDefault();
+        orb.toggleCarousel();
         return;
       }
       if (mod && (key === "/" || code === "Slash")) {
@@ -502,6 +508,8 @@
         <MitosisMap />
       {:else if orb.overview}
         <Overview />
+      {:else if !orb.isHome && !orb.isSplit && orb.carouselEnabled && orb.workspaces.length >= 2}
+        <WorkspaceCarousel node={displayTree} />
       {:else}
         <div class="panes">
           <TileTree node={displayTree} />

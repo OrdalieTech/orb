@@ -865,11 +865,29 @@ func (a *app) pictures(refs []string, t *Tab) {
 	if len(refs) == 0 {
 		return
 	}
+	pal := p()
+	const thumbH float32 = 112
 	ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Width(style.Fill)).Children(func() {
-		ui.Row().Style(style.Gap(6)).Children(func() {
+		ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
 			for _, ref := range refs {
-				// TODO(mygo 1.0): picture no longer takes a context: give the key to the element it makes with .Key
-				if press(a.picture(ref, t.ID, 384).Style(style.Height(112), style.Radius(soft), style.Overflow(style.Clip))) {
+				ref := ref
+				// Size each thumbnail to its actual aspect ratio so MyGo doesn't reserve the
+				// raw 384px bitmap width and leave empty gaps beside portrait/square shots.
+				w := thumbH
+				if b := a.pics[fmt.Sprint(ref, ":", 384)]; b != nil {
+					if bw, bh := b.Size(); bw > 0 && bh > 0 {
+						w = min(max(thumbH*float32(bw)/float32(bh), 44), 240)
+					}
+				}
+				pic := a.picture(ref, t.ID, 384).Key(ref).Style(
+					style.Width(w),
+					style.Height(thumbH),
+					style.Radius(soft),
+					style.BorderWidth(1),
+					style.BorderColor(pal.rule.Alpha(0.6)),
+					style.Overflow(style.Clip),
+				)
+				onPress(pic, func() {
 					all := conversationImages(a.o.rows[t.ID])
 					idx := slices.Index(all, ref)
 					if idx < 0 {
@@ -879,7 +897,8 @@ func (a *app) pictures(refs []string, t *Tab) {
 					a.viewing = [2]string{ref, t.ID}
 					a.viewRefs = all
 					a.viewIndex = idx
-				}
+					a.bump()
+				})
 			}
 		})
 	})

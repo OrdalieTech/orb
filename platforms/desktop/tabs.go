@@ -826,6 +826,12 @@ func (a *app) paletteSheet() {
 		add(hit{title: "Overview · live agent grid", meta: keys("G") + " · pinch", icon: icGrid,
 			here: func() { a.overview = !a.overview; a.pinchScale = 1 }, right: func() { a.overview = !a.overview; a.pinchScale = 1 }}, "overview grid all agents tabs pinch")
 	}
+	carouselState := "on"
+	if a.carouselOff {
+		carouselState = "off"
+	}
+	add(hit{title: "Toggle workspace carousel", meta: keys("\\") + " · " + carouselState, icon: icSplitH,
+		here: func() { a.carouselOff = !a.carouselOff }, right: func() { a.carouselOff = !a.carouselOff }}, "toggle workspace carousel barillet peek margins center focus")
 	if cur := o.tab(a.tab); cur != nil {
 		add(hit{title: "Rename session", meta: keys("R"), icon: icEdit, here: func() { a.renameTab(*cur) }, right: func() { a.renameTab(*cur) }}, "rename session", cur.Title)
 	}

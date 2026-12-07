@@ -157,6 +157,13 @@ func (a *app) selectWorkspace(i int, focusPrompt bool) {
 	if i < 0 || i >= len(a.workspaces) {
 		return
 	}
+	if a.slideDir == 0 && !a.home && a.activeWS != i {
+		if i > a.activeWS {
+			a.slideDir = 1
+		} else {
+			a.slideDir = -1
+		}
+	}
 	a.syncWorkspace()
 	a.home = false
 	a.activeWS = i

@@ -59,6 +59,7 @@
     const items = [
       { group: "navigate", icon: "home", label: "Home", detail: "all devices & threads", kbd: "Alt+H", run: () => orb.focus("") },
       { group: "navigate", icon: "grid", label: "Overview grid", detail: "live cards of open tabs", kbd: "Ctrl+G", run: () => orb.toggleOverview() },
+      { group: "navigate", icon: "split-h", label: "Toggle workspace carousel", detail: orb.carouselEnabled ? "on · centered single-pane with live peeks" : "off · full-width single-pane", kbd: "Alt+\\", run: () => orb.toggleCarousel() },
       { group: "navigate", icon: "shared", label: "Mitosis map", detail: "organic topology of devices, sessions & peer links", run: () => orb.toggleMitosisMap() },
       { group: "navigate", icon: "split-h", label: "Split right", detail: "open a pane to the right", kbd: "⌘/Alt+D", run: () => orb.splitActiveTile("right") },
       { group: "navigate", icon: "split-v", label: "Split down", detail: "open a pane below", kbd: "⌘/Alt+⇧D", run: () => orb.splitActiveTile("bottom") },

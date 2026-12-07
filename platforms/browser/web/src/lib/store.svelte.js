@@ -147,6 +147,14 @@ function createOrbStore() {
   const homeLeaf = makeLeaf("", "home");
   let workspaces = $state.raw([]);
   let activeWorkspaceId = $state("");
+  let carouselEnabled = $state((() => {
+    try {
+      return localStorage.getItem("orb.tab.carousel") !== "off";
+    } catch {
+      return true;
+    }
+  })());
+  let carouselDir = $state(0);
   let zoomedTileId = $state("");
   let restoreLayout = (() => {
     try {
@@ -515,7 +523,37 @@ function createOrbStore() {
       return;
     }
     const visible = visibleTabIds(currentTree());
+    if (carouselEnabled && activeWorkspaceId && !isSplit() && workspaces.length >= 2) {
+      const idx = workspaces.findIndex(w => w.id === activeWorkspaceId);
+      for (const nIdx of [idx - 1, idx + 1]) {
+        if (nIdx >= 0 && nIdx < workspaces.length) {
+          for (const id of visibleTabIds(workspaces[nIdx].tree)) {
+            if (id && !visible.includes(id)) visible.push(id);
+          }
+        }
+      }
+    }
     send({ do: "show", tabs: visible });
+  }
+
+  function toggleCarousel() {
+    carouselEnabled = !carouselEnabled;
+    try {
+      localStorage.setItem("orb.tab.carousel", carouselEnabled ? "on" : "off");
+    } catch {}
+    syncVisibleTabs();
+  }
+
+  function stepWorkspace(dir) {
+    if (!workspaces.length) return;
+    const step = dir < 0 ? -1 : 1;
+    const idx = workspaces.findIndex(w => w.id === activeWorkspaceId);
+    const nextIdx = idx < 0
+      ? (step < 0 ? workspaces.length - 1 : 0)
+      : (idx + step + workspaces.length) % workspaces.length;
+    carouselDir = step;
+    focusWorkspacePane(workspaces[nextIdx].id);
+    bumpFocus();
   }
 
   function focusTile(tileId) {
@@ -538,6 +576,11 @@ function createOrbStore() {
     if (!ws) return;
     const leaf = (leafId && findLeaf(ws.tree, leafId)) || listLeaves(ws.tree)[0];
     if (!leaf) return;
+    const prevIdx = workspaces.findIndex(w => w.id === activeWorkspaceId);
+    const nextIdx = workspaces.findIndex(w => w.id === ws.id);
+    if (prevIdx >= 0 && nextIdx >= 0 && prevIdx !== nextIdx) {
+      carouselDir = nextIdx > prevIdx ? 1 : -1;
+    }
     workspaces = workspaces.map(w => (w.id === ws.id ? { ...w, activeTileId: leaf.id } : w));
     activeWorkspaceId = ws.id;
     if (zoomedTileId && !findLeaf(ws.tree, zoomedTileId)) zoomedTileId = "";
@@ -586,9 +629,15 @@ function createOrbStore() {
     overview = false;
     mitosisMap = false;
     if (screen === "settings") screen = "app";
+    const prevWsId = activeWorkspaceId;
+    const prevIdx = workspaces.findIndex(w => w.id === prevWsId);
     const res = focusWorkspaceTab(workspaces, activeWorkspaceId, id || "", tileId || "");
     workspaces = res.workspaces;
     activeWorkspaceId = res.activeWorkspaceId;
+    const nextIdx = workspaces.findIndex(w => w.id === activeWorkspaceId);
+    if (prevIdx >= 0 && nextIdx >= 0 && prevIdx !== nextIdx) {
+      carouselDir = nextIdx > prevIdx ? 1 : -1;
+    }
     if (zoomedTileId && !findLeaf(currentTree(), zoomedTileId)) zoomedTileId = "";
     syncVisibleTabs();
     persistLayout();
@@ -1552,6 +1601,11 @@ function createOrbStore() {
       }));
     },
     get activeWorkspaceId() { return activeWorkspaceId; },
+    get isHome() { return !activeWorkspaceId; },
+    get carouselEnabled() { return carouselEnabled; },
+    get carouselDir() { return carouselDir; },
+    toggleCarousel,
+    stepWorkspace,
     get tileTree() { return currentTree(); },
     get activeTileId() { return currentActiveTileId(); },
     get zoomedTileId() { return zoomedTileId; },

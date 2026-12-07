@@ -147,6 +147,9 @@ type app struct {
 	carded           bool                 // the start screen's title has wiped in, once a launch
 	opening          string               // the thread being opened, until its Orb answers
 	overview         bool                 // live agent grid view (pinch out or ⌘G)
+	carouselOff      bool                 // disables the wide single-pane horizontal workspace carousel
+	slideDir         int                  // -1 (from left), 0 (none), +1 (from right) for carousel slide animation
+	carouselWheelAt  time.Time            // debounce timestamp for horizontal trackpad wheel on peek margins
 	pinchScale       float32              // live cumulative trackpad pinch scale (1.0 at rest)
 	pinchAt          time.Time            // timestamp of last trackpad InputZoom event
 	pinchCool        time.Time            // short cooldown after pinch commits so momentum doesn't re-trigger
@@ -391,6 +394,18 @@ func (a *app) viewBody() {
 				shown = append(shown, t.tab)
 			}
 		}
+		// Keep peeking carousel neighbors streaming live so their previews stay up to date.
+		if !a.carouselOff && !a.home && len(a.workspaces) >= 2 && a.onScreen() != nil && a.onScreen().leaf() {
+			for _, idx := range []int{a.activeWS - 1, a.activeWS + 1} {
+				if idx >= 0 && idx < len(a.workspaces) {
+					for _, t := range a.workspaces[idx].root.tiles(nil) {
+						if t.tab != "" && !isClientTab(t.tab) && !slices.Contains(shown, t.tab) {
+							shown = append(shown, t.tab)
+						}
+					}
+				}
+			}
+		}
 	}
 	o.show(shown)
 	a.selSeen = false
@@ -485,9 +500,7 @@ func (a *app) viewBody() {
 			if top != a.zoomed {
 				a.zoomed = nil
 			}
-			ui.Column().Style(style.Grow(1), style.Basis(0), style.Width(style.Fill)).Children(func() {
-				a.layout(top, true, true)
-			})
+			a.workspaceStage(top)
 			a.building = nil
 			a.saveTiles()
 		})
@@ -910,6 +923,8 @@ func (a *app) shortcuts() {
 			a.pinchScale = 1
 		}
 	})
+	on(cmd, ui.KeyBackslash, func() { a.carouselOff = !a.carouselOff })
+	on(ui.Alt, ui.KeyBackslash, func() { a.carouselOff = !a.carouselOff })
 	on(cmd, ui.KeyN, a.newSession)
 	on(cmd, ui.KeyK, a.openPalette)
 	on(cmd, ui.KeyP, a.openPalette)
@@ -1070,6 +1085,11 @@ func (a *app) resetZoom() {
 func (a *app) move(by int) {
 	if len(a.workspaces) == 0 {
 		return
+	}
+	if by < 0 {
+		a.slideDir = -1
+	} else if by > 0 {
+		a.slideDir = 1
 	}
 	if a.home {
 		if by < 0 {
