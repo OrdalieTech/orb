@@ -397,12 +397,26 @@ func dot(color style.Color, size float32, pulse, square bool) ui.Element {
 	})
 }
 
+// monoRender desaturates unfocused parallel panes (carousel neighbors and unfocused splits)
+// to 0% saturation so full color returns smoothly only on the focused pane.
+var monoRender bool
+
+func signalInk(c style.Color) style.Color {
+	if monoRender {
+		return p().mute
+	}
+	return c
+}
+
 // where is where a session runs, as a square: the ink for this computer, a paired device's own hue,
 // red while it asks you something; it pulses while it works. Tabs, rows and the prompt box share it.
 func where(n int, live, asks bool, here style.Color) ui.Element {
 	color := hue(n, here)
 	if asks {
 		color = rupture
+	}
+	if monoRender {
+		color = p().mute
 	}
 	return dot(color, 7, live, true)
 }

@@ -479,7 +479,7 @@ func (a *app) promptBox(t *Tab, placeholder string) {
 				// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				switch {
 				case busy && empty:
-					if press(round("■", rupture, pal.bg).Tooltip("Stop  " + keys("."))) {
+					if press(round("■", signalInk(rupture), pal.bg).Tooltip("Stop  " + keys("."))) {
 						o.send("abort", "tab", id)
 					}
 				case busy:

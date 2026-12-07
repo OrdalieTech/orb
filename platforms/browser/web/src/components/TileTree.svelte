@@ -194,10 +194,12 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
-    transition: opacity 120ms ease;
+    filter: grayscale(0);
+    transition: opacity 160ms ease, filter 220ms ease;
   }
   .tile-leaf.split-leaf:not(.focused) {
     opacity: var(--unfocused-dim, 0.84);
+    filter: grayscale(1);
   }
   .tile-leaf.split-leaf::before {
     content: "";

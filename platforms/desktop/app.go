@@ -149,7 +149,9 @@ type app struct {
 	overview         bool                 // live agent grid view (pinch out or ⌘G)
 	carouselOff      bool                 // disables the wide single-pane horizontal workspace carousel
 	slideDir         int                  // -1 (from left), 0 (none), +1 (from right) for carousel slide animation
-	carouselWheelAt  time.Time            // debounce timestamp for horizontal trackpad wheel on peek margins
+	carouselWheelAt  time.Time            // cooldown after horizontal trackpad flick
+	carouselDragX    float32              // live relative horizontal touchpad offset while held
+	carouselDragSeq  int                  // generation counter for 110ms drag settle timer
 	pinchScale       float32              // live cumulative trackpad pinch scale (1.0 at rest)
 	pinchAt          time.Time            // timestamp of last trackpad InputZoom event
 	pinchCool        time.Time            // short cooldown after pinch commits so momentum doesn't re-trigger
