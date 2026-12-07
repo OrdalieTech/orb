@@ -103,11 +103,11 @@ func (a *app) conversation(t *Tab) {
 			if cur == nil {
 				return
 			}
-			prevBuilding, prevNeighbor := a.building, a.carouselNeighbor
-			a.building, a.carouselNeighbor = tilePtr, isNeighbor
+			prevBuilding, prevNeighbor, prevQuiet := a.building, a.carouselNeighbor, quietAnim
+			a.building, a.carouselNeighbor, quietAnim = tilePtr, isNeighbor, isNeighbor
 			beginClickScope(c, "chat:"+tabID)
 			defer func() {
-				a.building, a.carouselNeighbor = prevBuilding, prevNeighbor
+				a.building, a.carouselNeighbor, quietAnim = prevBuilding, prevNeighbor, prevQuiet
 			}()
 
 			if !cur.Acting {

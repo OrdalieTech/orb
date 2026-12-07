@@ -630,11 +630,14 @@ func (a *app) renderNativeCarousel(winW float32) {
 
 							prevNeighbor := a.carouselNeighbor
 							prevRoot := a.carouselRoot
+							prevQuiet := quietAnim
 							a.carouselNeighbor = !isCenter
 							a.carouselRoot = curWS.root
+							quietAnim = !isCenter
 							defer func() {
 								a.carouselNeighbor = prevNeighbor
 								a.carouselRoot = prevRoot
+								quietAnim = prevQuiet
 							}()
 
 							ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {

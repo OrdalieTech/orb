@@ -431,12 +431,16 @@ func tabBusyLabel(t Tab, rows []Row) string {
 	return "working"
 }
 
+// quietAnim pauses continuous per-frame loader/pulse repaints inside off-center desaturated
+// carousel cards so GPU shader layers never re-rasterize 20–120 times/sec while resting on the side.
+var quietAnim bool
+
 // telemetryLoader draws 4 crisp vertical micro-bars animating smoothly in a staggered harmonic
-// wave (or a calm static level meter when Reduce Motion is enabled). Painted directly so it
-// never rebuilds the view tree.
+// wave (or a calm static level meter when Reduce Motion or quietAnim is active). Painted directly
+// so it never rebuilds the view tree.
 func telemetryLoader(color style.Color, w, h float32) ui.Element {
 	c := ui.Current()
-	reduceMotion := c.Preferences().ReduceMotion
+	static := c.Preferences().ReduceMotion || quietAnim
 	return ui.Box().Style(style.Width(w), style.Height(h)).Draw(func(pt *ui.Painter, r ui.Rect) {
 		if r.W <= 0 || r.H <= 0 {
 			return
@@ -451,7 +455,7 @@ func telemetryLoader(color style.Color, w, h float32) ui.Element {
 		t := float64(pt.Now().UnixNano()) / 1e9
 		for i := range bars {
 			var norm float64
-			if reduceMotion {
+			if static {
 				norm = []float64{0.45, 0.85, 0.65, 0.35}[i]
 			} else {
 				phase := t*4.2 - float64(i)*0.75
@@ -463,8 +467,8 @@ func telemetryLoader(color style.Color, w, h float32) ui.Element {
 			alpha := float32(0.45 + 0.55*norm)
 			pt.Fill(ui.Rect{X: x, Y: y, W: bw, H: bh}, color.Alpha(alpha), rad)
 		}
-		if !reduceMotion {
-			pt.AnimationFrame()
+		if !static {
+			pt.AnimationFrameRate(24)
 		}
 	})
 }
@@ -477,8 +481,8 @@ func dot(color style.Color, size float32, pulse, square bool) ui.Element {
 	if square {
 		radius = 0
 	}
-	// Reduce Motion keeps it still: a slow loop is what it asks to be spared.
-	if !pulse || c.Preferences().ReduceMotion {
+	// Reduce Motion or off-center side card keeps it still: avoids continuous GPU layer repaints.
+	if !pulse || quietAnim || c.Preferences().ReduceMotion {
 		return e.Style(style.Background(color), style.Radius(radius))
 	}
 	// Painted, not built: a pulse built into the view (Element.Loop) builds the whole view every frame.

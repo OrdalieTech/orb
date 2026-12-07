@@ -427,11 +427,11 @@ func (a *app) promptBox(t *Tab, placeholder string) {
 				hasText := strings.TrimSpace(draftSig.Get()) != ""
 				return fmt.Sprintf("%d:%v:%d", rev, hasText, len(a.attachments[id]))
 			}, func(string) {
-				prevBuilding, prevNeighbor := a.building, a.carouselNeighbor
-				a.building, a.carouselNeighbor = tilePtr, isNeighbor
+				prevBuilding, prevNeighbor, prevQuiet := a.building, a.carouselNeighbor, quietAnim
+				a.building, a.carouselNeighbor, quietAnim = tilePtr, isNeighbor, isNeighbor
 				beginClickScope(c, "prompt-foot:"+id)
 				defer func() {
-					a.building, a.carouselNeighbor = prevBuilding, prevNeighbor
+					a.building, a.carouselNeighbor, quietAnim = prevBuilding, prevNeighbor, prevQuiet
 				}()
 				curTab := t
 				if id != "" {
