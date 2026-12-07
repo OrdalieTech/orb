@@ -40,6 +40,8 @@ type CatalogOptions struct {
 	AgentDir      string
 	// ClaudeSessions is host-supplied: it runs processes the SDK layer never owns.
 	ClaudeSessions extensions.Factory
+	// Antigravity is host-supplied: drives the unmodified official `agy acp` binary.
+	Antigravity extensions.Factory
 	// Bash builds the host's bash tool, which background jobs run through.
 	Bash jobs.Bash
 	// Wake is the host's scheduler, which the host advances; on, it also holds
@@ -47,10 +49,11 @@ type CatalogOptions struct {
 	Wake *wake.Scheduler
 }
 
-var names = []string{"tasks", "titles", "questions", "websearch", "subagents", "jobs", "activity", "permissions", "memory", "claude-sessions", "provider-usage", "mitosis", "wake"}
+var names = []string{"tasks", "titles", "questions", "websearch", "subagents", "jobs", "activity", "permissions", "memory", "claude-sessions", "antigravity", "provider-usage", "mitosis", "wake"}
 
 var descriptions = map[string]string{
 	"activity":        "Compact, expandable statuses for agents and background processes",
+	"antigravity":     "Google Antigravity sessions (Gemini 4 Neon/Carbon/Hydrogen) via official agy acp",
 	"questions":       "Ask the user questions with choices and custom answers",
 	"mitosis":         "Pair devices, share Orb conversations, and let agents talk across them",
 	"tasks":           "Live session task list and todo tool",
@@ -158,8 +161,11 @@ func Catalog(options CatalogOptions) map[string]extensions.Factory {
 	if options.ClaudeSessions == nil {
 		options.ClaudeSessions = func(extensions.API) error { return fmt.Errorf("claude sessions require host assembly") }
 	}
+	if options.Antigravity == nil {
+		options.Antigravity = func(extensions.API) error { return fmt.Errorf("antigravity requires host assembly") }
+	}
 	return map[string]extensions.Factory{
-		"mitosis": options.Mitosis, "claude-sessions": options.ClaudeSessions,
+		"mitosis": options.Mitosis, "claude-sessions": options.ClaudeSessions, "antigravity": options.Antigravity,
 		"questions":      questions.Extension(questions.Draw{Panel: panel.Draw, Text: text}),
 		"tasks":          tasks.Extension(tasks.Draw{Widget: newTaskWidget, Text: text}),
 		"titles":         titles.Extension(),

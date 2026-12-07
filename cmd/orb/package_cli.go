@@ -15,6 +15,7 @@ import (
 	"github.com/OrdalieTech/orb/agent/config"
 	extensionhost "github.com/OrdalieTech/orb/agent/extensions/host"
 	"github.com/OrdalieTech/orb/agent/modes"
+	"github.com/OrdalieTech/orb/plugins/antigravity"
 	"github.com/OrdalieTech/orb/plugins/claudesessions"
 	mcpcli "github.com/OrdalieTech/orb/plugins/mcp/cli"
 )
@@ -180,6 +181,7 @@ func listFullComposition(cwd, agentDir string, settings *config.SettingsManager,
 		CWD: cwd, AgentDir: agentDir, Settings: settings,
 		Compiled: compiledExtensionsForEnvironment(os.Getenv), MCP: true,
 		ClaudeSessions: claudesessions.Management(settings, agentDir, os.Environ()),
+		Antigravity:    antigravity.Management(settings, agentDir, os.Environ()),
 		Mitosis:        mitosisExtension(CLIArgs{}, settings), MitosisManagement: true,
 		Wake: newLocalWake(nil, agentDir),
 	})

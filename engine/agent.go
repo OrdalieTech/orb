@@ -45,12 +45,43 @@ func WithSessionLoop(loop SessionLoop) AgentOption {
 	return func(options *agentOptions) { options.sessionLoop = loop }
 }
 
+type claimedSessionLoop struct {
+	claims func(*ai.Model) bool
+	loop   SessionLoop
+}
+
 // SetSessionLoop hands the runs of the models claims accepts to loop; other
 // models keep Orb's own loop, so one conversation can move between them.
+// Multiple claimed loops (e.g. claude-sessions and antigravity) coexist peacefully;
+// passing claims == nil installs an exclusive loop for every model.
 func (agent *Agent) SetSessionLoop(claims func(*ai.Model) bool, loop SessionLoop) {
 	agent.mu.Lock()
 	defer agent.mu.Unlock()
-	agent.sessionLoop, agent.claims = loop, claims
+	if loop == nil {
+		if claims == nil {
+			agent.sessionLoop, agent.claims = nil, nil
+			agent.sessionLoops = nil
+		}
+		return
+	}
+	if claims == nil {
+		agent.sessionLoop, agent.claims = loop, nil
+		agent.sessionLoops = nil
+		return
+	}
+	agent.sessionLoops = append(agent.sessionLoops, claimedSessionLoop{claims: claims, loop: loop})
+}
+
+func (agent *Agent) matchingSessionLoopLocked(model *ai.Model) SessionLoop {
+	if agent.sessionLoop != nil && (agent.claims == nil || agent.claims(model)) {
+		return agent.sessionLoop
+	}
+	for _, entry := range agent.sessionLoops {
+		if entry.loop != nil && (entry.claims == nil || entry.claims(model)) {
+			return entry.loop
+		}
+	}
+	return nil
 }
 
 // UsesSessionLoop reports whether the current model's runs, and so their
@@ -58,7 +89,7 @@ func (agent *Agent) SetSessionLoop(claims func(*ai.Model) bool, loop SessionLoop
 func (agent *Agent) UsesSessionLoop() bool {
 	agent.mu.Lock()
 	defer agent.mu.Unlock()
-	return agent.sessionLoop != nil && (agent.claims == nil || agent.claims(agent.state.Model))
+	return agent.matchingSessionLoopLocked(agent.state.Model) != nil
 }
 
 // SessionLoopExclusive reports a session loop that runs every model, which a
@@ -187,6 +218,7 @@ type listenerEntry struct {
 type Agent struct {
 	sessionLoop  SessionLoop
 	claims       func(*ai.Model) bool
+	sessionLoops []claimedSessionLoop
 	observers    map[uint64]stateObserver
 	nextObserver uint64
 	mu           sync.Mutex
@@ -314,7 +346,7 @@ func firstSystemMessage(messages AgentMessages) *ai.SystemMessage {
 func (agent *Agent) Prompt(ctx context.Context, input any, images ...*ai.ImageContent) error {
 	agent.mu.Lock()
 	busy := agent.active != nil
-	missingStreamFn := agent.streamFn == nil && agent.sessionLoop == nil
+	missingStreamFn := agent.streamFn == nil && agent.matchingSessionLoopLocked(agent.state.Model) == nil
 	agent.mu.Unlock()
 	if busy {
 		return upstreamError(alreadyPromptingMessage)
@@ -348,7 +380,7 @@ func (agent *Agent) Continue(ctx context.Context) error {
 		agent.mu.Unlock()
 		return upstreamError("Agent is already processing. Wait for completion before continuing.")
 	}
-	if agent.streamFn == nil && agent.sessionLoop == nil {
+	if agent.streamFn == nil && agent.matchingSessionLoopLocked(agent.state.Model) == nil {
 		agent.mu.Unlock()
 		return upstreamError(missingDefaultStreamFnMessage)
 	}
@@ -737,8 +769,11 @@ func (agent *Agent) normalizePromptInput(input any, images []*ai.ImageContent) (
 func (agent *Agent) runPromptMessagesReserved(active *activeRun, messages AgentMessages, skipInitialSteeringPoll bool) error {
 	return agent.runReserved(active, func(runContext context.Context) error {
 		loopContext := agent.contextSnapshot()
-		if agent.UsesSessionLoop() {
-			return agent.sessionLoop(runContext, messages, loopContext, agent.loopConfig(skipInitialSteeringPoll), agent.processEvent)
+		agent.mu.Lock()
+		loop := agent.matchingSessionLoopLocked(agent.state.Model)
+		agent.mu.Unlock()
+		if loop != nil {
+			return loop(runContext, messages, loopContext, agent.loopConfig(skipInitialSteeringPoll), agent.processEvent)
 		}
 		messages = agent.withInitialSystemPrompt(loopContext, messages)
 		config := agent.loopConfig(skipInitialSteeringPoll)
@@ -771,8 +806,11 @@ func (agent *Agent) runContinuationReserved(active *activeRun) error {
 	return agent.runReserved(active, func(runContext context.Context) error {
 		loopContext := agent.contextSnapshot()
 		config := agent.loopConfig(false)
-		if agent.UsesSessionLoop() {
-			return agent.sessionLoop(runContext, nil, loopContext, config, agent.processEvent)
+		agent.mu.Lock()
+		loop := agent.matchingSessionLoopLocked(agent.state.Model)
+		agent.mu.Unlock()
+		if loop != nil {
+			return loop(runContext, nil, loopContext, config, agent.processEvent)
 		}
 		_, err := RunLoopContinue(runContext, &loopContext, config, agent.processEvent, agent.StreamFn())
 		return err

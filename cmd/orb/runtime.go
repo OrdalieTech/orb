@@ -22,6 +22,7 @@ import (
 	"github.com/OrdalieTech/orb/internal/filelock"
 	"github.com/OrdalieTech/orb/internal/toolenv"
 	"github.com/OrdalieTech/orb/platforms/native/sandbox"
+	"github.com/OrdalieTech/orb/plugins/antigravity"
 	"github.com/OrdalieTech/orb/plugins/claudesessions"
 	"github.com/OrdalieTech/orb/plugins/permissions"
 	permissionnative "github.com/OrdalieTech/orb/plugins/permissions/native"
@@ -442,9 +443,15 @@ func createRuntimeInputs(cwd string, args CLIArgs, priorMessages engine.AgentMes
 	var modelDiagnostics []string
 	if !args.NoExtensions {
 		model = claudesessions.Model(args.Provider, args.Model, settings)
+		if model == nil {
+			model = antigravity.Model(args.Provider, args.Model, settings)
+		}
 	}
 	if model == nil && args.Provider != nil && *args.Provider == claudesessions.Name {
 		return runtimeInputs{}, errors.New("claude sessions are disabled; run `orb plugins enable claude-sessions` (and drop --no-extensions)")
+	}
+	if model == nil && args.Provider != nil && *args.Provider == antigravity.Name {
+		return runtimeInputs{}, errors.New("antigravity is disabled; run `orb plugins enable antigravity` (and drop --no-extensions)")
 	}
 	if model == nil {
 		model, scopedThinking, scopedModels, modelDiagnostics, err = resolveRuntimeModel(args, settings, registry)
@@ -732,13 +739,18 @@ func newSessionRuntime(cfg agent.SessionRuntimeConfig) (*agent.SessionRuntime, e
 	if err != nil {
 		return nil, err
 	}
-	bind, err := claudesessions.Configure(&cfg, agentDir, claudeEnv())
+	bindClaude, err := claudesessions.Configure(&cfg, agentDir, claudeEnv())
+	if err != nil {
+		return nil, err
+	}
+	bindAgy, err := antigravity.Configure(&cfg, agentDir, toolenv.Environ())
 	if err != nil {
 		return nil, err
 	}
 	created, err := agent.NewSessionRuntime(cfg)
 	if err == nil {
-		bind(created)
+		bindClaude(created)
+		bindAgy(created)
 	}
 	return created, err
 }
