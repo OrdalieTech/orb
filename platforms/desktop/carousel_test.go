@@ -348,4 +348,50 @@ func TestClickTabsModelSelectorAndMagneticFlick(t *testing.T) {
 	if p1 <= 0.05 || p1 >= 0.99 {
 		t.Fatalf("expected progressive wsFocusProgress(1) in (0.05, 0.99) mid-glide, got %.2f", p1)
 	}
+
+	// 4. Rapid opposite-direction flick unlocks immediately (ZERO 1–2s freeze!).
+	tt.Scroll(ui.Point{X: 720, Y: 400}, -18, 0)
+	tt.Frame()
+	if a.activeWS != 0 {
+		t.Fatalf("expected rapid reverse flick to unlock immediately back to 0, got activeWS=%d", a.activeWS)
+	}
+}
+
+func TestMidParagraphEditNeverJumpsCaretDuringLiveUpdates(t *testing.T) {
+	tabs := []Tab{
+		{ID: "ws-left", Title: "left", Peer: self, Where: "this computer", Loaded: true},
+		{ID: "ws-center", Title: "center", Peer: self, Where: "this computer", Loaded: true, Busy: true},
+		{ID: "ws-right", Title: "right", Peer: self, Where: "this computer", Loaded: true},
+	}
+	o := testOrb(State{Up: true, Self: self, Tabs: tabs}, Home{Machines: machines(1)}, map[string][]Row{
+		"ws-center": {{Key: "r1", Kind: "md", Block: &Block{Type: "p", Text: "streaming response"}}},
+	})
+	a := testApp(t, o)
+	a.syncTabs()
+	a.selectWorkspace(1, true)
+	tt := ui.NewTester(a.view, 1440, 860)
+	frames(tt, a.o)
+
+	tt.Type("hello world")
+	tt.Frame()
+	// Move caret into the middle (before " world").
+	for range 6 {
+		tt.KeyPress(0, ui.KeyLeft)
+	}
+	tt.Frame()
+
+	// Simulate live streaming tokens + background Mitosis updates arriving while editing mid-paragraph!
+	o.rows["ws-center"] = append(o.rows["ws-center"], Row{Key: "r2", Kind: "md", Block: &Block{Type: "p", Text: "more streamed tokens"}})
+	o.state.Tabs[1].Status = "reading files…"
+	a.bumpData()
+	tt.Frame()
+	a.bump()
+	tt.Frame()
+
+	// Typing now MUST insert at the middle caret, NEVER jumping to the end!
+	tt.Type(" dear")
+	tt.Frame()
+	if got := a.drafts["ws-center"]; got != "hello dear world" {
+		t.Fatalf("caret jumped during live updates: draft = %q, want %q", got, "hello dear world")
+	}
 }

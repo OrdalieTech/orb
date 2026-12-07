@@ -190,7 +190,7 @@ func onPress(e ui.Element, fn func()) ui.Element {
 // clickBridge bridges immediate-mode `if press(e) { ... }` / `btn(...)` / `link(...)` callers
 // onto MyGo 1.0's retained OnClick handlers, scoped per *ui.Context so parallel tests stay isolated.
 type clickBridge struct {
-	bump    func()
+	bump    func(scope string)
 	scope   string
 	pending string
 	seen    map[string]int
@@ -201,7 +201,7 @@ var (
 	clickBridges = map[*ui.Context]*clickBridge{}
 )
 
-func bindClickBridge(c *ui.Context, bump func()) {
+func bindClickBridge(c *ui.Context, bump func(scope string)) {
 	clickMu.Lock()
 	defer clickMu.Unlock()
 	b := clickBridges[c]
@@ -226,7 +226,7 @@ func triggerClickBump(c *ui.Context) {
 	b := clickBridges[c]
 	clickMu.Unlock()
 	if b != nil && b.bump != nil {
-		b.bump()
+		b.bump("")
 	}
 }
 
@@ -243,8 +243,9 @@ func pressAt(e ui.Element, skip int) bool {
 		clickMu.Unlock()
 		return false
 	}
+	scope := b.scope
 	_, file, line, _ := runtime.Caller(skip)
-	site := fmt.Sprintf("%s|%s:%d", b.scope, file, line)
+	site := fmt.Sprintf("%s|%s:%d", scope, file, line)
 	n := b.seen[site]
 	b.seen[site] = n + 1
 	token := fmt.Sprintf("%s#%d", site, n)
@@ -260,12 +261,12 @@ func pressAt(e ui.Element, skip int) bool {
 		b.pending = token
 		clickMu.Unlock()
 		if bump != nil {
-			bump()
+			bump(scope)
 		}
 	})
 	if matched && bump != nil {
 		// Re-render on the next frame so any state mutated inside `if press(e) { ... }` shows at once.
-		c.After(0, bump)
+		c.After(0, func() { bump(scope) })
 	}
 	return matched
 }

@@ -54,124 +54,170 @@ func (a *app) chat(t *Tab) {
 	a.conversation(t)
 }
 
+func (a *app) tabTranscriptKey(tabID string, neighbor bool) string {
+	_ = a.bothRev()
+	t := a.o.tab(tabID)
+	if t == nil {
+		return "nil"
+	}
+	rows := a.o.rows[tabID]
+	var sb strings.Builder
+	sb.Grow(96)
+	fmt.Fprintf(&sb, "%v:%v:%v:%v:%v:%v:%v:%d:%s:%d",
+		neighbor, t.Acting, t.Busy, t.Streaming, t.Loaded, t.Asleep, t.Earlier, len(rows), t.Status, len(t.Slots))
+	if a.dismissedBlue[tabID] {
+		sb.WriteString(":db")
+	}
+	if len(rows) > 0 {
+		last := rows[len(rows)-1]
+		fmt.Fprintf(&sb, ":%s:%d:%s:%s:%v:%d", last.Key, len(last.Text), last.What, last.Now, last.Live, last.Failed)
+		if last.Block != nil {
+			fmt.Fprintf(&sb, ":%s:%d", last.Block.Type, len(last.Block.Text))
+		}
+	}
+	for _, s := range t.Slots {
+		fmt.Fprintf(&sb, "|%v:%d", s.Alarm, len(s.Lines))
+	}
+	return sb.String()
+}
+
 func (a *app) conversation(t *Tab) {
+	c := ui.Current()
 	o, pal := a.o, p()
-	pane := ui.Column().Key("in:"+t.ID).Style(style.Grow(1), style.Basis(0), style.Width(style.Fill), a.entering)
+	tabID := t.ID
+	tilePtr := a.building
+	isNeighbor := a.carouselNeighbor
+	chatScroll := a.chatScrollFor(tabID)
+	if !isNeighbor && tilePtr == a.active {
+		a.activeChatScroll = chatScroll
+	}
+
+	pane := ui.Column().Key("in:"+tabID).Style(style.Position(style.Relative), style.Grow(1), style.Basis(0), style.Width(style.Fill), a.entering)
 	pane.Children(func() {
-		if !t.Acting {
-			delete(a.dismissedBlue, t.ID)
-		} else if !a.dismissedBlue[t.ID] {
-			patternBlue(func() { o.send("abort", "tab", t.ID) }, func() {
-				if a.dismissedBlue == nil {
-					a.dismissedBlue = map[string]bool{}
-				}
-				a.dismissedBlue[t.ID] = true
-			})
-		}
-		tt := turns(o.rows[t.ID])
-		if a.carouselNeighbor && len(tt) > 16 {
-			tt = tt[len(tt)-16:]
-		}
-		key := t.ID
-		if x := a.building; x != nil && a.showing(t.ID) != x {
-			key += fmt.Sprintf("@%p", x)
-		}
-		// Older messages load above; the ones read so far stay where they are.
-		head := 0
-		if t.Earlier {
-			head = 1
-		}
-		indices := make([]int, head+len(tt)+1)
-		for i := range indices {
-			indices[i] = i
-		}
-		listEl := ui.List(indices, func(i int) string {
-			switch {
-			case i < head:
-				return "earlier"
-			case i-head < len(tt):
-				return tt[i-head][0].Key
+		// Transcript + live activity sit in their OWN reactive scope so streaming tokens NEVER
+		// unmount or reset the caret of promptBox below!
+		ui.DynamicOn(func() string {
+			return a.tabTranscriptKey(tabID, isNeighbor)
+		}, func(string) {
+			cur := o.tab(tabID)
+			if cur == nil {
+				return
 			}
-			return "end"
-		}, func(i int, _ ui.ListRow) {
-			switch {
-			case i < head:
-				e := reading().Style(style.Padding(12, 0, 12, 0), style.Align(style.Center)).Children(func() {
-					ui.Text("earlier messages").Style(style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(pal.meta))
+			prevBuilding, prevNeighbor := a.building, a.carouselNeighbor
+			a.building, a.carouselNeighbor = tilePtr, isNeighbor
+			beginClickScope(c, "chat:"+tabID)
+			defer func() {
+				a.building, a.carouselNeighbor = prevBuilding, prevNeighbor
+			}()
+
+			if !cur.Acting {
+				delete(a.dismissedBlue, cur.ID)
+			} else if !a.dismissedBlue[cur.ID] {
+				patternBlue(func() { o.send("abort", "tab", cur.ID) }, func() {
+					if a.dismissedBlue == nil {
+						a.dismissedBlue = map[string]bool{}
+					}
+					a.dismissedBlue[cur.ID] = true
 				})
-				if press(e) {
-					o.send("earlier", "tab", t.ID)
+			}
+			tt := turns(o.rows[cur.ID])
+			if isNeighbor && len(tt) > 10 {
+				tt = tt[len(tt)-10:]
+			}
+			key := cur.ID
+			if tilePtr != nil && a.showing(cur.ID) != tilePtr {
+				key += fmt.Sprintf("@%p", tilePtr)
+			}
+			head := 0
+			if cur.Earlier {
+				head = 1
+			}
+			indices := make([]int, head+len(tt)+1)
+			for i := range indices {
+				indices[i] = i
+			}
+			// Preserve scroll position when the user scrolled up to read earlier messages:
+			// ONLY auto-follow the bottom while already near the bottom!
+			nearBottom := chatScroll.MaxY() <= 1 || chatScroll.MaxY()-chatScroll.Y() <= 28
+			list := ui.List(indices, func(i int) string {
+				switch {
+				case i < head:
+					return "earlier"
+				case i-head < len(tt):
+					return tt[i-head][0].Key
 				}
-			case i-head < len(tt):
-				a.turn(tt[i-head], i == head, t)
+				return "end"
+			}, func(i int, _ ui.ListRow) {
+				switch {
+				case i < head:
+					e := reading().Style(style.Padding(12, 0, 12, 0), style.Align(style.Center)).Children(func() {
+						ui.Text("earlier messages").Style(style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(pal.meta))
+					})
+					if press(e) {
+						o.send("earlier", "tab", cur.ID)
+					}
+				case i-head < len(tt):
+					a.turn(tt[i-head], i == head, cur)
+				default:
+					rows := o.rows[cur.ID]
+					lastLive := len(rows) > 0 && rows[len(rows)-1].Live
+					hasLiveAct := !collectTabActivity(cur, rows).empty()
+					reading().Style(style.Height(40), style.Padding(6, margin, 0)).Children(func() {
+						switch {
+						case cur.Streaming:
+							caret()
+						case cur.Busy && !cur.Streaming && !lastLive && !hasLiveAct:
+							ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+								telemetryLoader(pal.fg, 14, 11)
+								ui.Text(cmp.Or(strings.TrimSpace(cur.Status), "working…")).Style(style.FontSize(small), style.TextColor(pal.meta))
+							})
+						}
+					})
+				}
+			})
+			if nearBottom {
+				list.FollowEnd().FollowAnimation(moving)
+			}
+			list.TrackScroll(chatScroll).Key("list:"+key).Style(style.Grow(1), style.Basis(0), style.Width(style.Fill), style.Justify(style.End), style.Margin(0, 0, 6, 0))
+			switch {
+			case len(tt) > 0:
+			case !cur.Loaded:
+				a.pending()
+			case cur.Busy:
+				ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Attach(style.AnchorCenter, style.AnchorCenter)).Children(func() {
+					telemetryLoader(pal.fg, 16, 12)
+					label("working…").Style(style.TextColor(pal.meta))
+				})
+			case cur.Asleep:
+				label("asleep · a message wakes it").Style(style.TextColor(pal.meta), style.Attach(style.AnchorCenter, style.AnchorCenter))
 			default:
-				rows := o.rows[t.ID]
-				lastLive := len(rows) > 0 && rows[len(rows)-1].Live
-				hasLiveAct := !collectTabActivity(t, rows).empty()
-				reading().Style(style.Height(40), style.Padding(6, margin, 0)).Children(func() {
-					switch {
-					case t.Streaming:
-						caret()
-					case t.Busy && !t.Streaming && !lastLive && !hasLiveAct:
-						ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
-							telemetryLoader(pal.fg, 14, 11)
-							ui.Text(cmp.Or(strings.TrimSpace(t.Status), "working…")).Style(style.FontSize(small), style.TextColor(pal.meta))
-						})
+				ui.Column().Style(style.Align(style.Center), style.Gap(10), style.Attach(style.AnchorCenter, style.AnchorCenter)).Children(func() {
+					ui.Icon(ordalie).Style(style.Width(26), style.Height(26), style.TextColor(pal.rule))
+					label("ready").Style(style.TextColor(pal.meta))
+				})
+			}
+			var visibleSlots []Slot
+			for _, s := range cur.Slots {
+				if strings.ContainsFunc(ansi.ReplaceAllString(strings.Join(s.Lines, ""), ""), func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) {
+					visibleSlots = append(visibleSlots, s)
+				}
+			}
+			if cur.Status != "" || len(visibleSlots) > 0 {
+				reading().Style(style.Padding(0, 0, 6), style.Gap(2)).Children(func() {
+					if cur.Status != "" {
+						ui.Text(cur.Status).Style(style.Padding(2, margin+6), style.FontSize(small), style.TextColor(pal.meta))
+					}
+					for _, s := range visibleSlots {
+						ink := pal.meta
+						if s.Alarm {
+							ink = rupture
+						}
+						a.folded(strings.Join(s.Lines, "\n"), ink).Style(style.Padding(0, margin+6, 0, margin+6))
 					}
 				})
 			}
-		}).FollowEnd().FollowAnimation(moving).Key("list:"+key).Style(style.Grow(1), style.Basis(0), style.Width(style.Fill), style.Justify(style.End), style.Margin(0, 0, 6, 0))
-		if !a.carouselNeighbor && a.building == a.active {
-			if a.activeChatScroll == nil {
-				a.activeChatScroll = ui.NewScrollState()
-			}
-			listEl.TrackScroll(a.activeChatScroll)
-		}
-		// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-		switch {
-		case len(tt) > 0:
-		case !t.Loaded:
-			a.pending()
-		case t.Busy:
-			ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Attach(style.AnchorCenter, style.AnchorCenter)).Children(func() {
-				telemetryLoader(pal.fg, 16, 12)
-				// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				label("working…").Style(style.TextColor(pal.meta))
-			})
-		case t.Asleep:
-			// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			label("asleep · a message wakes it").Style(style.TextColor(pal.meta), style.Attach(style.AnchorCenter, style.AnchorCenter))
-		default:
-			ui.Column().Style(style.Align(style.Center), style.Gap(10), style.Attach(style.AnchorCenter, style.AnchorCenter)).Children(func() {
-				ui.Icon(ordalie).Style(style.Width(26), style.Height(26), style.TextColor(pal.rule))
-				// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				label("ready").Style(style.TextColor(pal.meta))
-			})
-		}
-		var visibleSlots []Slot
-		for _, s := range t.Slots {
-			if strings.ContainsFunc(ansi.ReplaceAllString(strings.Join(s.Lines, ""), ""), func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) {
-				visibleSlots = append(visibleSlots, s)
-			}
-		}
-		if t.Status != "" || len(visibleSlots) > 0 {
-			reading().Style(style.Padding(0, 0, 6), style.Gap(2)).Children(func() {
-				if t.Status != "" {
-					// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Text(t.Status).Style(style.Padding(2, margin+6), style.FontSize(small), style.TextColor(pal.meta))
-				}
-				// What its plugins show beside it: the task list, a status, the last notice.
-				for _, s := range visibleSlots {
-					ink := pal.meta
-					if s.Alarm {
-						ink = rupture
-					}
-					// TODO(mygo 1.0): folded no longer takes a context: give the key to the element it makes with .Key
-					a.folded(strings.Join(s.Lines, "\n"), ink).Style(style.Padding(0, margin+6, 0, margin+6))
-				}
-			})
-		}
-		a.liveActivityBar(t)
+			a.liveActivityBar(cur)
+		})
 		a.promptBox(t, "Message…")
 		a.dropOverlay(pane)
 	})

@@ -137,31 +137,35 @@ type app struct {
 	palettePtrLocked bool                    // ignore hover until pointer moves
 	palettePtrX      float32
 	palettePtrY      float32
-	showArchived     bool                 // Go to (⌘K): whether archived threads are shown
-	archived         []Entry              // Go to (⌘K): archived threads fetched via threads.archived
-	archivedLoading  bool                 // Go to (⌘K): true while fetching archived threads
-	listing          time.Time            // until when a tab shown waits for the view to list it
-	answered         string               // the pairing claim answered, until the view drops it
-	asked            map[string]time.Time // when each question showed: its keys arm a moment later
-	keyed            bool                 // what shows now was opened by a key, so it shows at once
-	carded           bool                 // the start screen's title has wiped in, once a launch
-	opening          string               // the thread being opened, until its Orb answers
-	overview         bool                 // live agent grid view (pinch out or ⌘G)
-	dataRev          *ui.Signal[int]      // bumped on background Mitosis updates without disturbing open overlays
-	carouselOff      bool                 // disables the wide single-pane horizontal workspace carousel
-	carouselScroll   *ui.ScrollState      // persistent native MyGo 1.0 ScrollSnap state for the carousel rail
-	carouselCards    []ui.Element         // persistent card elements inside the native ScrollSnap rail
-	carouselTargets  []float32            // exact centered scrollX target for each workspace on the rail
-	carouselPitch    float32              // nominal cardW + gap for current carousel rail
-	carouselTarget   int                  // >=0 while a programmatic ScrollIntoView glide is in flight (-1 when idle)
-	carouselNeighbor bool                 // true while building an unfocused neighbor workspace on the carousel rail
-	carouselRoot     *tile                // workspace root currently being rendered inside a carousel card
-	activeChatScroll *ui.ScrollState      // active conversation's vertical List ScrollState for strict axis-locking
-	keepPromptFocus  bool                 // preserves prompt focus across reactive a.rev rebuilds
-	promptEl         ui.Element           // active conversation's TextArea element for post-rebuild focus restoration
-	pinchScale       float32              // live cumulative trackpad pinch scale (1.0 at rest)
-	pinchAt          time.Time            // timestamp of last trackpad InputZoom event
-	pinchCool        time.Time            // short cooldown after pinch commits so momentum doesn't re-trigger
+	showArchived     bool                       // Go to (⌘K): whether archived threads are shown
+	archived         []Entry                    // Go to (⌘K): archived threads fetched via threads.archived
+	archivedLoading  bool                       // Go to (⌘K): true while fetching archived threads
+	listing          time.Time                  // until when a tab shown waits for the view to list it
+	answered         string                     // the pairing claim answered, until the view drops it
+	asked            map[string]time.Time       // when each question showed: its keys arm a moment later
+	keyed            bool                       // what shows now was opened by a key, so it shows at once
+	carded           bool                       // the start screen's title has wiped in, once a launch
+	opening          string                     // the thread being opened, until its Orb answers
+	overview         bool                       // live agent grid view (pinch out or ⌘G)
+	dataRev          *ui.Signal[int]            // bumped on background Mitosis updates without disturbing open overlays
+	carouselOff      bool                       // disables the wide single-pane horizontal workspace carousel
+	carouselScroll   *ui.ScrollState            // persistent native MyGo 1.0 ScrollSnap state for the carousel rail
+	carouselCards    []ui.Element               // persistent card elements inside the native ScrollSnap rail
+	carouselTargets  []float32                  // exact centered scrollX target for each workspace on the rail
+	carouselPitch    float32                    // nominal cardW + gap for current carousel rail
+	carouselTarget   int                        // >=0 while a programmatic ScrollIntoView glide is in flight (-1 when idle)
+	carouselActiveWS *ui.Signal[int]            // reactive active workspace index (toggles side click-covers with zero card rebuild)
+	carouselMountWS  *ui.Signal[int]            // deferred mount center (updates after glide lands -> zero mid-glide stutter)
+	cardClickRev     map[string]int             // per-card click revision so clicking inside card i only refreshes card i
+	carouselNeighbor bool                       // true while building an unfocused neighbor workspace on the carousel rail
+	carouselRoot     *tile                      // workspace root currently being rendered inside a carousel card
+	activeChatScroll *ui.ScrollState            // active conversation's vertical List ScrollState for strict axis-locking
+	chatScrolls      map[string]*ui.ScrollState // persistent per-tab transcript ScrollState (survives focus/workspace switches)
+	keepPromptFocus  bool                       // preserves prompt focus across reactive a.rev rebuilds
+	promptEl         ui.Element                 // active conversation's TextArea element for post-rebuild focus restoration
+	pinchScale       float32                    // live cumulative trackpad pinch scale (1.0 at rest)
+	pinchAt          time.Time                  // timestamp of last trackpad InputZoom event
+	pinchCool        time.Time                  // short cooldown after pinch commits so momentum doesn't re-trigger
 
 	// Generalized file & standalone terminal tabs
 	files       map[string]*filePaneState
@@ -351,7 +355,7 @@ func (a *app) view() {
 		a.o.onUpdate = a.bumpData
 	}
 	c := ui.Current()
-	bindClickBridge(c, a.bump)
+	bindClickBridge(c, a.bumpCard)
 	theme()
 	o := a.o
 	a.syncStateForFrame()
@@ -1196,6 +1200,32 @@ func (a *app) overlays() {
 	a.toast()
 }
 
+// bumpCard refreshes UI after a press() bridge click; if the click came from inside a carousel
+// card, it also increments that card's local click revision so its wsCardRenderKey re-evaluates.
+func (a *app) bumpCard(scope string) {
+	if wsID, ok := strings.CutPrefix(scope, "card:"); ok {
+		if a.cardClickRev == nil {
+			a.cardClickRev = map[string]int{}
+		}
+		a.cardClickRev[wsID]++
+	}
+	a.bump()
+}
+
+// chatScrollFor returns the persistent ScrollState for conversation tabID so scroll position
+// survives live streaming rebuilds and switching away to other workspaces.
+func (a *app) chatScrollFor(tabID string) *ui.ScrollState {
+	if a.chatScrolls == nil {
+		a.chatScrolls = map[string]*ui.ScrollState{}
+	}
+	st := a.chatScrolls[tabID]
+	if st == nil {
+		st = ui.NewScrollState()
+		a.chatScrolls[tabID] = st
+	}
+	return st
+}
+
 // bump triggers a re-evaluation of the dynamic view.
 func (a *app) bump() {
 	wasFocused := a.active != nil && a.active.boxAt.FocusWithin()
@@ -1205,7 +1235,7 @@ func (a *app) bump() {
 	if a.rev != nil {
 		a.rev.Set(a.rev.Get() + 1)
 	}
-	if wasFocused {
+	if wasFocused && (a.active == nil || !a.active.boxAt.FocusWithin()) {
 		a.promptEl.Focus(ui.FocusOptions{PreventScroll: true})
 	}
 }
@@ -1224,7 +1254,7 @@ func (a *app) bumpData() {
 			a.rev.Set(a.rev.Get() + 1)
 		}
 	}
-	if wasFocused {
+	if wasFocused && (a.active == nil || !a.active.boxAt.FocusWithin()) {
 		a.promptEl.Focus(ui.FocusOptions{PreventScroll: true})
 	}
 }
