@@ -3,11 +3,13 @@ package main
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/shader"
 )
 
 const (
@@ -17,8 +19,17 @@ const (
 	carouselGap       float32 = 24
 )
 
-// Snappy physical rotation curve (210ms smooth ease-out, responsive and fluid).
-var carouselAnim = ui.Animation{Duration: 210 * time.Millisecond, Ease: easeOut}
+// carouselGlide is a crisp, critically-damped 185ms spring so every screen switch
+// (flick, Shift+Arrows, Top Bar click, side click) glides smoothly without ever jumping.
+var carouselGlide = ui.Animation{Spring: ui.SpringOptions{Duration: 185 * time.Millisecond}}
+
+// desatShader is a native GPU ColorEffect (Metal / D3D11 / OpenGL / CPU fallback) that
+// continuously desaturates unfocused carousel cards from 1.0 (full color at center) down
+// to 0.0 (pure achromatic monochrome on the side) as the native ScrollSnap rail glides.
+var (
+	desatShader = shader.MustCompile("package main\n\nvar Saturation float\n\nfunc ColorEffect(pos vec2, color vec4) vec4 {\n\tlum := dot(color.rgb, vec3(0.2126, 0.7152, 0.0722))\n\treturn vec4(mix(vec3(lum), color.rgb, Saturation), color.a)\n}\n")
+	desatSatVar = desatShader.Uniform("Saturation")
+)
 
 // carouselActive reports whether the wide single-pane Horizontal Workspace Carousel ("Barillet")
 // should be active for the current window width and workspace state.
@@ -33,266 +44,251 @@ func (a *app) carouselActive(winW float32) bool {
 	return top != nil && top.leaf()
 }
 
-func (a *app) dragSig() *ui.Signal[float32] {
-	if a.carouselDragSig == nil {
-		a.carouselDragSig = ui.NewSignal(float32(0))
-	}
-	return a.carouselDragSig
+// stageKey uniquely identifies the structural workspace mode. In carousel mode it intentionally
+// excludes a.rev and a.activeWS so the native ScrollSnap rail NEVER unmounts or interrupts its
+// spring glide when scrolling, switching tabs, typing, or streaming live agent updates.
+type stageKey struct {
+	mode  string
+	wsIDs string
+	winW  int
+	dark  bool
+	rev   int // only included outside carousel mode
 }
 
-// workspaceStage renders either the exact full-width layout (narrow, split, Home, or disabled)
-// or the seamless full-width clipped Barillet carousel:
-//   - Zero vertical separator bars or gutters.
-//   - Lightweight read-only full-width side neighbors (0% saturation monochrome, zero focus/layout
-//     mutation, zero TextArea duplication -> 10x faster and zero flicker).
-//   - Relative touchpad horizontal scroll anywhere: 1:1 progressive drag while fingers are held,
-//     snappy spring snap on flick (first macOS Momentum frame or release past 26% threshold).
-func (a *app) workspaceStage(top *tile) {
-	c := ui.Current()
-	// Use DynamicOn (untracked body!) keyed ONLY on integer window width so inner signal reads
-	// (like typing in draftSig or dragging dragSig) NEVER rebuild the carousel or blur inputs!
-	ui.DynamicOn(func() int { return int(c.Size().Get().Width) }, func(w int) {
-		winW := float32(w)
-		if !a.carouselActive(winW) {
-			a.slideDir = 0
-			a.slideFromX = 0
-			a.dragSig().Set(0)
-			ui.Column().Style(style.Grow(1), style.Basis(0), style.Width(style.Fill)).Children(func() {
-				a.layout(top, true, true)
-			})
+func (a *app) currentStageKey(winW float32, darkMode bool) stageKey {
+	rev := a.bothRev()
+	if a.overview {
+		return stageKey{mode: "overview", dark: darkMode, rev: rev}
+	}
+	if a.carouselActive(winW) {
+		ids := make([]string, len(a.workspaces))
+		for i, ws := range a.workspaces {
+			ids[i] = ws.id
+		}
+		return stageKey{
+			mode:  "carousel",
+			wsIDs: strings.Join(ids, ","),
+			winW:  int(winW),
+			dark:  darkMode,
+		}
+	}
+	return stageKey{mode: "plain", dark: darkMode, rev: rev}
+}
+
+// syncCarouselScroll smoothly glides the persistent native ScrollSnap rail to workspace idx
+// using card.ScrollIntoView (which routes through MyGo's native snap.reveal so layout bumps
+// inside cards never cancel the 185ms spring glide).
+func (a *app) syncCarouselScroll(idx int, instant bool) {
+	if a.carouselScroll == nil || a.carouselPitch <= 0 || idx < 0 || idx >= len(a.workspaces) {
+		return
+	}
+	targetX := float32(idx) * a.carouselPitch
+	if abs32(a.carouselScroll.X()-targetX) < 1 {
+		a.carouselTarget = -1
+		return
+	}
+	if idx < len(a.carouselCards) {
+		if instant {
+			a.carouselTarget = -1
+			a.carouselCards[idx].ScrollIntoView(ui.ScrollIntoViewOptions{Align: style.Center})
 			return
 		}
-		a.renderCarousel(top, winW)
-	})
-}
-
-func (a *app) commitCarouselSnap(step int, currentDragX, pitch float32) {
-	a.carouselDragSeq++
-	a.dragSig().Set(0)
-	// Start the incoming center panel right where the user's fingers left it so there is zero
-	// jump/teleport between progressive drag and the snappy settle animation!
-	enterFrom := float32(step)*pitch + currentDragX
-	if currentDragX == 0 {
-		enterFrom = float32(step) * min(pitch*0.38, 320)
+		a.carouselTarget = idx
+		anim := carouselGlide
+		a.carouselCards[idx].ScrollIntoView(ui.ScrollIntoViewOptions{
+			Align:     style.Center,
+			Animation: &anim,
+		})
+		return
 	}
-	a.slideFromX = min(max(enterFrom, -pitch), pitch)
-	a.carouselWheelAt = time.Now().Add(260 * time.Millisecond)
-	a.move(step)
-	a.bump()
+	if instant {
+		a.carouselTarget = -1
+		a.carouselScroll.ScrollTo(targetX, 0)
+		return
+	}
+	a.carouselTarget = idx
+	a.carouselScroll.ScrollTo(targetX, 0, carouselGlide)
 }
 
-func (a *app) renderCarousel(top *tile, winW float32) {
-	c := ui.Current()
+// renderNativeCarousel mounts ONE persistent MyGo 1.0 ScrollSnap(SnapMandatory) horizontal strip
+// containing every workspace at its real full reading width (760–860px) on a single seamless
+// pal.bg canvas — zero vertical separators, native macOS touchpad physics & spring easing, and
+// live GPU shader desaturation driven continuously by ScrollState.X().
+func (a *app) renderNativeCarousel(winW float32) {
 	pal := p()
 	cardW := min(max(winW*0.58, carouselCenterMin), carouselCenterMax)
 	pitch := cardW + carouselGap
-	peekW := max((winW-cardW-2*carouselGap)/2, 0)
+	sidePad := max((winW-cardW)/2, 0)
 
-	dir := a.slideDir
-	fromX := a.slideFromX
-	a.slideDir = 0
-	a.slideFromX = 0
-	if fromX == 0 && dir != 0 {
-		fromX = float32(dir) * min(pitch*0.38, 320)
+	scroll := ui.NewScrollState()
+	a.carouselScroll = scroll
+	a.carouselPitch = pitch
+	a.carouselTarget = -1
+	n := len(a.workspaces)
+	a.carouselCards = make([]ui.Element, n)
+
+	// Position immediately at the active workspace on first layout (zero frame-1 jump!).
+	initialIdx := min(max(a.activeWS, 0), max(0, n-1))
+	scroll.ScrollTo(float32(initialIdx)*pitch, 0)
+
+	// Sync a.activeWS whenever native ScrollSnap finishes a touchpad swipe or spring glide.
+	syncFromScroll := func(x float32) {
+		if a.carouselScroll != scroll || len(a.workspaces) == 0 || scroll.Scrolling() {
+			return
+		}
+		if a.carouselTarget >= 0 {
+			wantX := float32(a.carouselTarget) * pitch
+			if abs32(x-wantX) < 4 {
+				a.carouselTarget = -1
+			}
+			return
+		}
+		idx := int(math.Round(float64(x / pitch)))
+		idx = min(max(idx, 0), len(a.workspaces)-1)
+		targetX := float32(idx) * pitch
+		if abs32(x-targetX) < 4 && idx != a.activeWS {
+			a.selectWorkspaceFromCarousel(idx)
+		}
 	}
-	dragSig := a.dragSig()
-
-	stage := ui.Row().Key("carousel-stage").Style(
-		style.Grow(1),
-		style.Basis(0),
-		style.Width(style.Fill),
-		style.Background(pal.bg),
-		style.Gap(carouselGap),
-		style.Overflow(style.Clip),
-	)
-
-	// AppKit-style relative touchpad horizontal scroll:
-	// - While !ev.Momentum (fingers touching pad): 1:1 progressive drag via GPU signal (zero rebuilds!).
-	// - On first ev.Momentum frame (fingers lifted with flick velocity): immediate snappy snap from
-	//   exact drag position, then absorbs remaining momentum frames cleanly.
-	// - On slow held drag release (120ms idle): snaps to neighbor if >= 26% cardW, else springs to 0.
-	stage.OnScroll(func(ev ui.ScrollEvent) bool {
-		if ev.DX == 0 {
-			return false
+	ui.Watch(scroll.X, func(x, _ float32) {
+		syncFromScroll(x)
+	})
+	ui.Watch(scroll.Scrolling, func(scrolling, was bool) {
+		if !scrolling && was {
+			syncFromScroll(scroll.X())
 		}
-		// Require strong horizontal dominance so vertical transcript scrolling is never interrupted.
-		if abs32(ev.DX) < 1.0 || abs32(ev.DX) <= abs32(ev.DY)*1.25 {
-			return false
-		}
-		now := time.Now()
-		canLeft := a.activeWS > 0
-		canRight := a.activeWS+1 < len(a.workspaces)
-
-		if ev.Momentum {
-			if a.carouselMomentumLocked || now.Before(a.carouselWheelAt) {
-				return true
-			}
-			cur := dragSig.Get()
-			// First momentum frame after a genuine flick: commit cleanly from current drag position.
-			if abs32(cur) >= 22 {
-				step := 1
-				if cur > 0 {
-					step = -1
-				}
-				a.carouselMomentumLocked = true
-				if (step > 0 && canRight) || (step < 0 && canLeft) {
-					a.commitCarouselSnap(step, cur, pitch)
-				} else {
-					dragSig.Set(0)
-				}
-				return true
-			}
-			return false
-		}
-
-		// Live finger-down gesture: unlock momentum for this new gesture.
-		a.carouselMomentumLocked = false
-		if now.Before(a.carouselWheelAt) {
-			return true
-		}
-
-		cur := dragSig.Get()
-		next := cur - ev.DX
-		if (next > 0 && !canLeft) || (next < 0 && !canRight) {
-			next = min(max(cur-ev.DX*0.20, -64), 64)
-		} else {
-			next = min(max(next, -pitch*0.92), pitch*0.92)
-		}
-		dragSig.Set(next)
-
-		// Schedule idle settle if user drags progressively and lifts slowly without momentum.
-		a.carouselDragSeq++
-		seq := a.carouselDragSeq
-		c.After(120*time.Millisecond, func() {
-			if a.carouselDragSeq != seq {
-				return
-			}
-			dx := dragSig.Get()
-			if dx == 0 {
-				return
-			}
-			threshold := cardW * 0.26
-			if dx < -threshold && a.activeWS+1 < len(a.workspaces) {
-				a.carouselMomentumLocked = true
-				a.commitCarouselSnap(1, dx, pitch)
-			} else if dx > threshold && a.activeWS > 0 {
-				a.carouselMomentumLocked = true
-				a.commitCarouselSnap(-1, dx, pitch)
-			} else {
-				// Smooth spring-back to 0 without rebuilding the UI tree.
-				a.springDragBack(c, dragSig, seq)
-			}
-		})
-		return true
 	})
 
-	stage.Children(func() {
-		// Left clipped full-width read-only neighbor (0% saturation monochrome, zero vertical dividers).
-		if peekW > 0 {
-			if a.activeWS > 0 {
-				a.carouselNeighbor(a.activeWS-1, "left", peekW, cardW, pitch, dragSig)
-			} else {
-				ui.Box().Key("carousel-empty-left").Style(style.Width(peekW), style.Height(style.Fill))
-			}
-		}
-
-		// Center stage: active workspace at full reading width and full color, zero-rebuild GPU X.
-		centerKey := "carousel-center"
-		if a.activeWS >= 0 && a.activeWS < len(a.workspaces) {
-			centerKey = "carousel-center-" + a.workspaces[a.activeWS].id
-		}
-		attrs := []style.Attr{
-			style.Width(cardW),
+	// Native MyGo 1.0 horizontal snap scroll container — handles touchpad drag, momentum fling,
+	// rubber-banding, and spring snap completely natively in the engine!
+	strip := ui.Row().
+		Key("native-carousel-strip").
+		ScrollSnap(style.SnapMandatory).
+		Scrollbars(false).
+		TrackScroll(scroll).
+		Style(
+			style.Grow(1),
+			style.Basis(0),
+			style.Width(style.Fill),
 			style.Height(style.Fill),
 			style.Background(pal.bg),
-			style.Overflow(style.Clip),
-			style.X(dragSig.Get),
-		}
-		if fromX != 0 {
-			attrs = append(attrs,
-				style.Enter(style.X(fromX)),
-				ui.Animate(&ui.Transition{Animation: carouselAnim, Pose: true}),
-			)
-		}
-		ui.Column().Key(centerKey).Style(attrs...).Children(func() {
-			a.layout(top, true, true)
-		})
-
-		// Right clipped full-width read-only neighbor (0% saturation monochrome, zero vertical dividers).
-		if peekW > 0 {
-			if a.activeWS+1 < len(a.workspaces) {
-				a.carouselNeighbor(a.activeWS+1, "right", peekW, cardW, pitch, dragSig)
-			} else {
-				ui.Box().Key("carousel-empty-right").Style(style.Width(peekW), style.Height(style.Fill))
-			}
-		}
-	})
-}
-
-// carouselNeighbor renders a featherweight, read-only, full-width (cardW) visual mirror of the
-// neighbor workspace inside a peekW viewport clipped by the window edge. Never mounts a second
-// TextArea, List, or Shortcut handler, and never mutates a.building -> zero lag, zero flicker,
-// zero focus loss!
-func (a *app) carouselNeighbor(wsIdx int, side string, peekW, cardW, pitch float32, dragSig *ui.Signal[float32]) {
-	if wsIdx < 0 || wsIdx >= len(a.workspaces) || peekW <= 0 {
-		return
-	}
-	pal := p()
-	ws := a.workspaces[wsIdx]
-	if ws == nil || ws.root == nil {
-		return
-	}
-	title := a.carouselWorkspaceTitle(ws)
-
-	slot := ui.Box().Key("carousel-peek-"+side+"-"+ws.id).Style(
-		style.Width(peekW),
-		style.Height(style.Fill),
-		style.Overflow(style.Clip),
-		style.Cursor(style.CursorPointer),
-		style.Opacity(0.42),
-		style.Hover(style.Opacity(0.70)),
-		ui.Animate(&ui.Transition{Animation: hovering, Opacity: true}),
-	).Tooltip(fmt.Sprintf("Switch to %s (%d)", title, wsIdx+1))
-
-	baseX := float32(0)
-	if side == "left" {
-		baseX = peekW - cardW
-	}
-
-	slot.Children(func() {
-		ui.Column().Style(
-			style.Position(style.Absolute),
-			style.Top(0),
-			style.Bottom(0),
-			style.Left(baseX),
-			style.X(dragSig.Get),
-			style.Width(cardW),
-			style.Background(pal.bg),
-			style.Overflow(style.Clip),
-		).Children(func() {
-			a.renderNeighborMirror(ws)
-		})
-
-		cover := ui.Box().Key("carousel-hit-"+side+"-"+ws.id).Style(
-			style.Position(style.Absolute),
-			style.Top(0),
-			style.Right(0),
-			style.Bottom(0),
-			style.Left(0),
-			style.Cursor(style.CursorPointer),
+			style.Overflow(style.ScrollX),
+			style.Gap(carouselGap),
+			style.Padding(0, sidePad),
 		)
-		onPress(cover, func() {
-			step := 1
-			if wsIdx < a.activeWS {
-				step = -1
+
+	strip.Children(func() {
+		for idx := range a.workspaces {
+			idx := idx
+			ws := a.workspaces[idx]
+			targetX := float32(idx) * pitch
+			title := a.carouselWorkspaceTitle(ws)
+
+			focusOf := func() float32 {
+				d := abs32(scroll.X()-targetX) / pitch
+				return min(max(1-d, 0), 1)
 			}
-			a.commitCarouselSnap(step, 0, pitch)
-		})
+
+			// Dedicated per-card GPU uniform buffer for continuous saturation (0% side -> 100% center).
+			vals := desatShader.NewValues().Float(desatSatVar, 1)
+			fx := desatShader.Effect(shader.Options{Values: vals})
+
+			card := ui.Box().
+				Key("carousel-card-"+ws.id).
+				Style(
+					style.Width(cardW),
+					style.Height(style.Fill),
+					style.NoShrink(true),
+					style.SnapAlign(style.Center),
+					style.Background(pal.bg),
+					style.Overflow(style.Clip),
+					style.Opacity(func() float32 { return 0.44 + 0.56*focusOf() }),
+				)
+			a.carouselCards[idx] = card
+
+			// Apply GPU grayscale ColorEffect whenever the card is off-center (focus < 0.99);
+			// drop the effect at rest in center stage so text renders at native crispness with zero overhead!
+			applySat := func(f float32) {
+				if f >= 0.99 {
+					card.Effect(nil)
+					return
+				}
+				vals.Float(desatSatVar, f)
+				card.Effect(fx)
+				card.Repaint()
+			}
+			initialFocus := float32(0)
+			if idx == initialIdx {
+				initialFocus = 1
+			}
+			applySat(initialFocus)
+			ui.Watch(focusOf, func(f, _ float32) {
+				applySat(f)
+			})
+
+			card.Children(func() {
+				// Inner card body reacts to UI & Mitosis data updates WITHOUT ever
+				// unmounting the outer ScrollSnap strip or interrupting its native spring!
+				ui.DynamicOn(a.bothRev, func(int) {
+					if idx >= len(a.workspaces) {
+						return
+					}
+					curWS := a.workspaces[idx]
+					if idx == a.activeWS {
+						ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+							a.layout(curWS.root, true, true)
+						})
+						return
+					}
+					// Off-center card: lightweight read-only full-width mirror (no duplicate TextArea/Shortcuts).
+					// Clicking anywhere on the side workspace glides it smoothly into center!
+					side := ui.Box().Key("carousel-hit-"+curWS.id).Style(
+						style.Width(style.Fill),
+						style.Height(style.Fill),
+						style.Cursor(style.CursorPointer),
+					).Tooltip(fmt.Sprintf("Switch to %s (%d)", title, idx+1))
+					onPress(side, func() {
+						a.selectWorkspace(idx, true)
+						a.bump()
+					})
+					side.Children(func() {
+						a.renderNeighborMirror(curWS)
+					})
+				})
+			})
+		}
 	})
 }
 
-// renderNeighborMirror draws the neighbor workspace's real conversation or file at full reading
-// width in pure 0%-saturation monochrome, without mounting interactive inputs or mutating state.
+// selectWorkspaceFromCarousel updates active workspace state after native ScrollSnap settles
+// on card idx, without issuing a redundant ScrollTo.
+func (a *app) selectWorkspaceFromCarousel(i int) {
+	if i < 0 || i >= len(a.workspaces) || i == a.activeWS {
+		return
+	}
+	a.syncWorkspace()
+	a.home = false
+	a.activeWS = i
+	ws := a.workspaces[i]
+	a.root = ws.root
+	if ws.active == nil || !a.contains(ws.active) {
+		ws.active = a.root.tiles(nil)[0]
+	}
+	a.active = ws.active
+	a.tab = a.active.tab
+	a.zoomed = nil
+	a.overview = false
+	a.stack, a.fresh = nil, nil
+	if !isClientTab(a.tab) {
+		a.focus++
+	}
+	a.saveTiles()
+	a.bump()
+}
+
+// renderNeighborMirror draws a neighbor workspace's real conversation or file at full reading
+// width without mounting interactive inputs or mutating a.building. True GPU grayscale is
+// applied cleanly by desatShader on the enclosing card.
 func (a *app) renderNeighborMirror(ws *workspace) {
 	pal := p()
 	panes := ws.root.tiles(nil)
@@ -301,7 +297,6 @@ func (a *app) renderNeighborMirror(ws *workspace) {
 	}
 	pane := panes[0]
 
-	// File pane mirror
 	if isFileTab(pane.tab) {
 		var content string
 		if st := a.files[pane.tab]; st != nil {
@@ -322,11 +317,9 @@ func (a *app) renderNeighborMirror(ws *workspace) {
 		return
 	}
 
-	// Conversation mirror (matches chat.go reading column + inert prompt silhouette at bottom)
 	t := a.o.tab(pane.tab)
 	rows := a.o.rows[pane.tab]
-	ui.Column().Style(style.Grow(1), style.Basis(0), style.Width(style.Fill)).Children(func() {
-		// Transcript area anchored to bottom, identical reading width to active conversation.
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
 		ui.Column().Style(style.Grow(1), style.Basis(0), style.Width(style.Fill), style.Justify(style.End), style.Overflow(style.Clip), style.Padding(16, margin, 10)).Children(func() {
 			ui.Column().Style(style.Width(style.Fill), style.MaxWidth(column), style.Margin(0, style.AutoMargin), style.Gap(12)).Children(func() {
 				start := max(0, len(rows)-6)
@@ -360,10 +353,11 @@ func (a *app) renderNeighborMirror(ws *workspace) {
 			})
 		})
 
-		// Inert monochrome PromptBox silhouette matching prompt.go geometry cleanly.
 		whereLabel := device
 		modelLabel := ""
 		busy := false
+		asking := false
+		hueIdx := 0
 		if t != nil {
 			if t.Where != "" {
 				whereLabel = t.Where
@@ -374,6 +368,8 @@ func (a *app) renderNeighborMirror(ws *workspace) {
 				modelLabel = t.Model
 			}
 			busy = t.Busy
+			asking = t.Ask != nil
+			hueIdx = a.o.hue(t.Peer)
 		}
 		ui.Column().Style(style.Width(style.Fill), style.Padding(0, margin, 0, margin)).Children(func() {
 			ui.Column().Style(
@@ -391,17 +387,17 @@ func (a *app) renderNeighborMirror(ws *workspace) {
 				}
 				ui.Text(hint).Style(style.Padding(11, 16, 8), style.FontSize(body), style.TextColor(pal.meta))
 				ui.Row().Style(style.Width(style.Fill), style.Padding(0, 12, 10, 16), style.Gap(8), style.Align(style.Center)).Children(func() {
-					dot(pal.mute, 7, false, true)
+					where(hueIdx, false, asking, pal.fg)
 					ui.Text(whereLabel).Style(style.FontSize(small), style.TextColor(pal.mute), style.SingleLine(true))
 					if modelLabel != "" {
 						ui.Text(modelLabel).Style(style.FontSize(small), style.TextColor(pal.meta), style.SingleLine(true))
 					}
 					ui.Spacer()
-					glyph := "↑"
+					btnBg, glyph := pal.fg.Alpha(0.35), "↑"
 					if busy {
-						glyph = "■"
+						btnBg, glyph = rupture, "■"
 					}
-					ui.Row().Style(style.Width(28), style.Height(28), style.Radius(99), style.Background(pal.mute.Alpha(0.55)), style.Justify(style.Center), style.Align(style.Center)).Children(func() {
+					ui.Row().Style(style.Width(28), style.Height(28), style.Radius(99), style.Background(btnBg), style.Justify(style.Center), style.Align(style.Center)).Children(func() {
 						ui.Text(glyph).Style(style.FontSize(12), style.TextColor(pal.bg))
 					})
 				})
@@ -427,23 +423,6 @@ func (a *app) carouselWorkspaceTitle(ws *workspace) string {
 		return t.Title
 	}
 	return "session"
-}
-
-func (a *app) springDragBack(c *ui.Context, dragSig *ui.Signal[float32], seq int) {
-	var tick func()
-	tick = func() {
-		if a.carouselDragSeq != seq {
-			return
-		}
-		cur := dragSig.Get()
-		if abs32(cur) < 1.5 {
-			dragSig.Set(0)
-			return
-		}
-		dragSig.Set(cur * 0.68)
-		c.After(14*time.Millisecond, tick)
-	}
-	tick()
 }
 
 func abs32(v float32) float32 {

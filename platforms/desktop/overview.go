@@ -123,9 +123,6 @@ func (a *app) overviewScreen() {
 
 	ui.Column().Style(
 		style.Width(style.Fill), style.Height(style.Fill), style.Background(pal.bg),
-		style.Enter(style.Scale(1.05), style.Opacity(0)),
-		style.Exit(style.Scale(1.04), style.Opacity(0)),
-		ui.Animate(&ui.Transition{Animation: overviewAnim, Pose: true, Opacity: true}),
 	).Children(func() {
 		// Minimal window titlebar: ORB (Home), compact +, and quiet Esc.
 		ui.Row().Style(style.Width(style.Fill), style.Height(max(tb.Height, 44)), style.Padding(0, right, 0, left), style.Gap(8), style.Align(style.Center), style.BorderColor(pal.rule.Alpha(0.65)), style.BorderWidth(0, 0, 1, 0)).DragWindow().Children(func() {

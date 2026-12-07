@@ -144,17 +144,29 @@ func loadFont() {
 var bold *font.Face
 
 // theme makes the system's light or dark theme Orb's: its face, its paper and ink.
+func makeTheme(isDark bool) *ui.Theme {
+	var base ui.Theme
+	var pal *palette
+	if isDark {
+		base = *ui.DarkTheme()
+		pal = &dark
+	} else {
+		base = *ui.LightTheme()
+		pal = &light
+	}
+	base.Dark = isDark
+	base.Font, base.FontSize, base.Radius = mono+", monospace", body, soft
+	base.Background, base.Text, base.TextMuted, base.Border = pal.bg, pal.fg, pal.meta, pal.rule
+	base.Surface, base.SurfaceHover, base.SurfacePressed = pal.raised, pal.raised.Mix(pal.fg, 0.04), pal.raised.Mix(pal.fg, 0.08)
+	base.Accent, base.AccentHover, base.AccentPressed, base.AccentText = pal.fg, pal.fg, pal.mute, pal.bg
+	base.Danger, base.Focus, base.Selection = rupture, pal.mute, pal.fg.Alpha(0.18)
+	base.Inverse, base.InverseText = pal.fg, pal.bg
+	return &base
+}
+
 func theme() {
 	c := ui.Current()
-	t := *c.Theme()
-	pal := p()
-	t.Font, t.FontSize, t.Radius = mono+", monospace", body, soft
-	t.Background, t.Text, t.TextMuted, t.Border = pal.bg, pal.fg, pal.meta, pal.rule
-	t.Surface, t.SurfaceHover, t.SurfacePressed = pal.raised, pal.raised.Mix(pal.fg, 0.04), pal.raised.Mix(pal.fg, 0.08)
-	t.Accent, t.AccentHover, t.AccentPressed, t.AccentText = pal.fg, pal.fg, pal.mute, pal.bg
-	t.Danger, t.Focus, t.Selection = rupture, pal.mute, pal.fg.Alpha(0.18)
-	t.Inverse, t.InverseText = pal.fg, pal.bg
-	c.SetTheme(&t)
+	c.SetThemes(makeTheme(false), makeTheme(true))
 }
 
 // label is small caps in medium weight, tracked out as small text wants; everything else is

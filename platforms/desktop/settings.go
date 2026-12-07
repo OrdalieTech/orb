@@ -553,7 +553,7 @@ func (a *app) loginFlow(f *Login, vp *vendorPage, remote bool, retry func()) {
 			_ = mygo.Shell.OpenExternal(f.URL)
 		}
 	}
-	ui.Column().Style(style.Width(style.Fill), style.Gap(12), style.Enter(style.Y(12)), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut}, Pose: true})).Children(func() {
+	ui.Column().Style(style.Width(style.Fill), style.Gap(12)).Children(func() {
 		switch f.State {
 		case "starting":
 			ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {

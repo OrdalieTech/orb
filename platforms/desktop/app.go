@@ -113,52 +113,51 @@ type app struct {
 	pics     map[string]*ui.Bitmap        // pictures by reference and size
 	loading  map[string]bool              // pictures asked for
 
-	query                  string                  // the model sheet's search
-	modelProvider          string                  // selected provider filter inside modelSheet
-	accounts               []Account               // the accounts of the machine the model sheet shows
-	accountsOf             string                  // that machine
-	providers              []Provider              // the providers of the machine the model sheet shows
-	providersOf            string                  // that machine
-	dismissedBlue          map[string]bool         // tabs whose PATTERN BLUE banner was dismissed while acting
-	hiddenPeers            map[string]bool         // peers hidden from the Home peer grid
-	showHiddenPeers        bool                    // whether hidden peers are currently revealed in the Home peer grid
-	found                  map[string][]Completion // each conversation's @ completions
-	foundFor               map[string]string       // the @ token they were asked for
-	focused                int                     // the last focus request the prompt box took
-	path                   string                  // what filters the explorer, or a path typed into it
-	dir                    Dirs                    // the folder it shows
-	dirOf                  string                  // on that machine
-	dirErr                 string                  // why it could not list it
-	exploring              string                  // the machine the explorer shows, "" closed
-	gone                   map[string]bool         // tabs closed here, until the view says so too
-	palette                bool                    // Go to (⌘K) shows
-	search                 string                  // what it looks for
-	pick                   int                     // the line ↩ chooses
-	palettePtrLocked       bool                    // ignore hover until pointer moves
-	palettePtrX            float32
-	palettePtrY            float32
-	showArchived           bool                 // Go to (⌘K): whether archived threads are shown
-	archived               []Entry              // Go to (⌘K): archived threads fetched via threads.archived
-	archivedLoading        bool                 // Go to (⌘K): true while fetching archived threads
-	listing                time.Time            // until when a tab shown waits for the view to list it
-	answered               string               // the pairing claim answered, until the view drops it
-	asked                  map[string]time.Time // when each question showed: its keys arm a moment later
-	keyed                  bool                 // what shows now was opened by a key, so it shows at once
-	carded                 bool                 // the start screen's title has wiped in, once a launch
-	opening                string               // the thread being opened, until its Orb answers
-	overview               bool                 // live agent grid view (pinch out or ⌘G)
-	carouselOff            bool                 // disables the wide single-pane horizontal workspace carousel
-	slideDir               int                  // -1 (from left), 0 (none), +1 (from right) for carousel slide animation
-	slideFromX             float32              // exact pixel offset the incoming carousel card slides from (0 = default)
-	carouselWheelAt        time.Time            // cooldown after horizontal trackpad snap
-	carouselDragSig        *ui.Signal[float32]  // 120Hz zero-rebuild GPU X offset while dragging on touchpad
-	carouselDragSeq        int                  // generation counter for 120ms drag settle timer
-	carouselMomentumLocked bool                 // absorbs macOS momentum tail after a flick snap
-	keepPromptFocus        bool                 // preserves prompt focus across reactive a.rev rebuilds
-	promptEl               ui.Element           // active conversation's TextArea element for post-rebuild focus restoration
-	pinchScale             float32              // live cumulative trackpad pinch scale (1.0 at rest)
-	pinchAt                time.Time            // timestamp of last trackpad InputZoom event
-	pinchCool              time.Time            // short cooldown after pinch commits so momentum doesn't re-trigger
+	query            string                  // the model sheet's search
+	modelProvider    string                  // selected provider filter inside modelSheet
+	accounts         []Account               // the accounts of the machine the model sheet shows
+	accountsOf       string                  // that machine
+	providers        []Provider              // the providers of the machine the model sheet shows
+	providersOf      string                  // that machine
+	dismissedBlue    map[string]bool         // tabs whose PATTERN BLUE banner was dismissed while acting
+	hiddenPeers      map[string]bool         // peers hidden from the Home peer grid
+	showHiddenPeers  bool                    // whether hidden peers are currently revealed in the Home peer grid
+	found            map[string][]Completion // each conversation's @ completions
+	foundFor         map[string]string       // the @ token they were asked for
+	focused          int                     // the last focus request the prompt box took
+	path             string                  // what filters the explorer, or a path typed into it
+	dir              Dirs                    // the folder it shows
+	dirOf            string                  // on that machine
+	dirErr           string                  // why it could not list it
+	exploring        string                  // the machine the explorer shows, "" closed
+	gone             map[string]bool         // tabs closed here, until the view says so too
+	palette          bool                    // Go to (⌘K) shows
+	search           string                  // what it looks for
+	pick             int                     // the line ↩ chooses
+	palettePtrLocked bool                    // ignore hover until pointer moves
+	palettePtrX      float32
+	palettePtrY      float32
+	showArchived     bool                 // Go to (⌘K): whether archived threads are shown
+	archived         []Entry              // Go to (⌘K): archived threads fetched via threads.archived
+	archivedLoading  bool                 // Go to (⌘K): true while fetching archived threads
+	listing          time.Time            // until when a tab shown waits for the view to list it
+	answered         string               // the pairing claim answered, until the view drops it
+	asked            map[string]time.Time // when each question showed: its keys arm a moment later
+	keyed            bool                 // what shows now was opened by a key, so it shows at once
+	carded           bool                 // the start screen's title has wiped in, once a launch
+	opening          string               // the thread being opened, until its Orb answers
+	overview         bool                 // live agent grid view (pinch out or ⌘G)
+	dataRev          *ui.Signal[int]      // bumped on background Mitosis updates without disturbing open overlays
+	carouselOff      bool                 // disables the wide single-pane horizontal workspace carousel
+	carouselScroll   *ui.ScrollState      // persistent native MyGo 1.0 ScrollSnap state for the carousel rail
+	carouselCards    []ui.Element         // persistent card elements inside the native ScrollSnap rail
+	carouselPitch    float32              // cardW + gap for current carousel rail
+	carouselTarget   int                  // >=0 while a programmatic ScrollIntoView glide is in flight (-1 when idle)
+	keepPromptFocus  bool                 // preserves prompt focus across reactive a.rev rebuilds
+	promptEl         ui.Element           // active conversation's TextArea element for post-rebuild focus restoration
+	pinchScale       float32              // live cumulative trackpad pinch scale (1.0 at rest)
+	pinchAt          time.Time            // timestamp of last trackpad InputZoom event
+	pinchCool        time.Time            // short cooldown after pinch commits so momentum doesn't re-trigger
 
 	// Generalized file & standalone terminal tabs
 	files       map[string]*filePaneState
@@ -341,15 +340,131 @@ func (a *app) view() {
 	if a.rev == nil {
 		a.rev = ui.NewSignal(0)
 	}
-	if a.o != nil && a.o.onUpdate == nil {
-		a.o.onUpdate = a.bump
+	if a.dataRev == nil {
+		a.dataRev = ui.NewSignal(0)
 	}
-	ui.DynamicOn(a.rev.Get, func(int) {
-		a.viewBody()
+	if a.o != nil && a.o.onUpdate == nil {
+		a.o.onUpdate = a.bumpData
+	}
+	c := ui.Current()
+	theme()
+	o := a.o
+	a.syncStateForFrame()
+
+	// Persistent window root (never destroyed on a.rev or a.dataRev bumps): keeps the native
+	// ScrollSnap carousel rail permanently mounted at 120Hz while Top Bar, panes, and overlays
+	// update cleanly in their own isolated reactive scopes.
+	rootBg := func() style.Color {
+		_ = a.bothRev()
+		if c.Theme().Dark {
+			return dark.bg
+		}
+		return light.bg
+	}
+	root := ui.Column().Style(
+		style.Width(style.Fill),
+		style.Height(style.Fill),
+		style.Background(rootBg),
+		style.LineHeight(1.45),
+	).OnPinch(func(ev ui.Pinch) {
+		a.onPinch(ev.Scale)
+	}).ObserveInput(func(ev ui.InputEvent) {
+		if ev.Kind == ui.InputKeyDown && ev.Mods == cmd &&
+			ev.Code >= ui.CodeDigit1 && ev.Code <= ui.CodeDigit9 &&
+			(ev.Key < ui.Key1 || ev.Key > ui.Key9) && ev.Key != ui.KeyQuote {
+			a.showTabIndex(int(ev.Code - ui.CodeDigit1))
+			a.bump()
+			return
+		}
+		if ev.Kind == ui.InputText && ev.Text == "?" &&
+			!c.FocusTakesText() &&
+			!a.overview && a.picker == nil && !a.palette && !a.launcher.open && !a.shortcutsOpen &&
+			a.exploring == "" && a.model == "" && a.rename == nil && a.viewing[0] == "" &&
+			len(a.stack) == 0 && a.editingEntry == "" && !isClientTab(a.tab) &&
+			(a.active == nil || (!a.active.shell && !a.active.boxAt.FocusWithin())) &&
+			(a.tab == "" || o.tab(a.tab) == nil || o.tab(a.tab).Ask == nil) {
+			a.shortcutsOpen = true
+			a.shortcutsQuery = ""
+			a.shortcutsFocused = false
+			a.bump()
+			return
+		}
+		if ev.Kind == ui.InputText && ev.Text != "" && ev.Text != " " &&
+			!c.FocusTakesText() &&
+			!a.overview && a.picker == nil && !a.palette && !a.launcher.open && !a.shortcutsOpen && a.exploring == "" && a.model == "" &&
+			a.rename == nil && a.viewing[0] == "" && len(a.stack) == 0 && a.editingEntry == "" &&
+			!isClientTab(a.tab) &&
+			(a.active == nil || (!a.active.shell && !a.active.boxAt.FocusWithin())) &&
+			(a.tab == "" || o.tab(a.tab) == nil || o.tab(a.tab).Ask == nil) {
+			a.typed += ev.Text
+			a.focus++
+			a.bump()
+		}
+	})
+
+	root.Children(func() {
+		// Global shortcuts + per-rev state housekeeping.
+		ui.DynamicOn(a.bothRev, func(int) {
+			a.syncStateForFrame()
+			a.shortcuts()
+			if len(a.stack) > 0 && a.picker == nil && a.rename == nil && a.model == "" {
+				ui.Shortcut(0, ui.KeyEscape, func() { a.back(); a.bump() })
+			}
+		})
+
+		// Top Bar (hidden in Overview, reactive on UI + data updates).
+		ui.DynamicOn(a.bothRev, func(int) {
+			if !a.overview {
+				a.topBar()
+			}
+		})
+
+		// Main Stage: in carousel mode, stageKey excludes rev & activeWS so the native
+		// ScrollSnap row stays permanently mounted for smooth 120Hz Metal scrolling & springs!
+		ui.DynamicOn(func() stageKey {
+			return a.currentStageKey(c.Size().Get().Width, c.Theme().Dark)
+		}, func(k stageKey) {
+			switch k.mode {
+			case "overview":
+				a.carouselScroll = nil
+				a.carouselCards = nil
+				a.overviewScreen()
+			case "carousel":
+				a.renderNativeCarousel(float32(k.winW))
+			default:
+				a.carouselScroll = nil
+				a.carouselCards = nil
+				top := a.onScreen()
+				if top != a.zoomed {
+					a.zoomed = nil
+				}
+				ui.Column().Style(style.Grow(1), style.Basis(0), style.Width(style.Fill)).Children(func() {
+					a.layout(top, true, true)
+				})
+				a.building = nil
+				a.saveTiles()
+			}
+		})
+
+		// Overlays (reactive ONLY on a.rev — background Mitosis updates never flash ⌘P / ⌘K!).
+		ui.DynamicOn(a.rev.Get, func(int) {
+			a.overlays()
+		})
 	})
 }
 
-func (a *app) viewBody() {
+func (a *app) bothRev() int {
+	r := 0
+	if a.rev != nil {
+		r += a.rev.Get() * 1000003
+	}
+	if a.dataRev != nil {
+		r += a.dataRev.Get()
+	}
+	return r
+}
+
+func (a *app) syncStateForFrame() {
 	c := ui.Current()
 	theme()
 	if a.scale != 0 {
@@ -359,7 +474,7 @@ func (a *app) viewBody() {
 		c.DisableAnimations()
 		a.instant = false
 	}
-	o, pal := a.o, p()
+	o := a.o
 	if o.state.Up {
 		if !a.scaleInited {
 			a.scaleInited = true
@@ -372,7 +487,6 @@ func (a *app) viewBody() {
 		a.syncUpdateMenuItem()
 		a.maybeAutoUpdate()
 	}
-	// What the app keeps for a conversation the view no longer lists, closed elsewhere, goes.
 	if o.state.Up && time.Now().After(a.listing) {
 		for _, ids := range []iter.Seq[string]{maps.Keys(a.shells), maps.Keys(a.drafts)} {
 			for id := range ids {
@@ -388,7 +502,6 @@ func (a *app) viewBody() {
 		a.linger--
 	}
 	a.dragging, a.dragNow = a.linger > 0, false
-	// Every conversation on screen follows at full pace; in Overview, every open tab streams live.
 	var shown []string
 	if a.overview {
 		for _, t := range o.state.Tabs {
@@ -400,7 +513,6 @@ func (a *app) viewBody() {
 				shown = append(shown, t.tab)
 			}
 		}
-		// Keep peeking carousel neighbors streaming live so their previews stay up to date.
 		if !a.carouselOff && !a.home && len(a.workspaces) >= 2 && a.onScreen() != nil && a.onScreen().leaf() {
 			for _, idx := range []int{a.activeWS - 1, a.activeWS + 1} {
 				if idx >= 0 && idx < len(a.workspaces) {
@@ -415,106 +527,7 @@ func (a *app) viewBody() {
 	}
 	o.show(shown)
 	a.selSeen = false
-	defer func() {
-		if !a.selSeen {
-			a.lastSel = ""
-			a.lastSelTab = ""
-		}
-	}()
-	a.shortcuts()
-	if len(a.stack) > 0 && a.picker == nil && a.rename == nil && a.model == "" {
-		ui.Shortcut(0, ui.KeyEscape, func() { a.back(); a.bump() })
-	}
-	pinchTarget := a.settlePinch()
-	root := ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(pal.recessed), style.LineHeight(1.45)).OnPinch(func(ev ui.Pinch) {
-		a.onPinch(ev.Scale)
-	}).ObserveInput(func(ev ui.InputEvent) {
-		// Physical digit row for ⌘1..⌘9 across non-US layouts (e.g. AZERTY where top-row keys
-		// report punctuation keys like KeyQuote or KeyMinus instead of Key1..Key9).
-		if ev.Kind == ui.InputKeyDown && ev.Mods == cmd &&
-			ev.Code >= ui.CodeDigit1 && ev.Code <= ui.CodeDigit9 &&
-			(ev.Key < ui.Key1 || ev.Key > ui.Key9) && ev.Key != ui.KeyQuote {
-			a.instant = true
-			a.showTabIndex(int(ev.Code - ui.CodeDigit1))
-			a.bump()
-			return
-		}
-		// `?` opens the Ghostty-inspired keyboard shortcuts sheet when not typing in an input.
-		if ev.Kind == ui.InputText && ev.Text == "?" &&
-			!c.FocusTakesText() &&
-			!a.overview && a.picker == nil && !a.palette && !a.launcher.open && !a.shortcutsOpen &&
-			a.exploring == "" && a.model == "" && a.rename == nil && a.viewing[0] == "" &&
-			len(a.stack) == 0 && a.editingEntry == "" && !isClientTab(a.tab) &&
-			(a.active == nil || (!a.active.shell && !a.active.boxAt.FocusWithin())) &&
-			(a.tab == "" || o.tab(a.tab) == nil || o.tab(a.tab).Ask == nil) {
-			a.shortcutsOpen = true
-			a.shortcutsQuery = ""
-			a.shortcutsFocused = false
-			a.bump()
-			return
-		}
-		// Type-to-focus: starting to type printable text while no input, modal, overview, or
-		// terminal is active focuses the active prompt box and carries the typed characters in.
-		// c.FocusTakesText() guarantees typing inside any focused TextArea/TextInput never
-		// triggers a full-window bump or blurs the cursor.
-		if ev.Kind == ui.InputText && ev.Text != "" && ev.Text != " " &&
-			!c.FocusTakesText() &&
-			!a.overview && a.picker == nil && !a.palette && !a.launcher.open && !a.shortcutsOpen && a.exploring == "" && a.model == "" &&
-			a.rename == nil && a.viewing[0] == "" && len(a.stack) == 0 && a.editingEntry == "" &&
-			!isClientTab(a.tab) &&
-			(a.active == nil || (!a.active.shell && !a.active.boxAt.FocusWithin())) &&
-			(a.tab == "" || o.tab(a.tab) == nil || o.tab(a.tab).Ask == nil) {
-			a.typed += ev.Text
-			a.focus++
-			a.bump()
-		}
-	})
-	visualScale := pinchTarget
-	root.Children(func() {
-		var s, radius, shadow float32 = 1, 0, 0
-		var op float32 = 1
-		switch {
-		case !a.overview && visualScale < 0.996:
-			p := min(max((1-visualScale)/0.22, 0), 1)
-			s = 1 - 0.16*p
-			radius = 16 * p
-			shadow = p
-		case !a.overview && visualScale > 1.004:
-			// Gentle rubber-band when pinching outward on an already-open workspace.
-			s = 1 + min((visualScale-1)*0.07, 0.03)
-		case a.overview && visualScale > 1.004:
-			p := min(max((visualScale-1)/0.24, 0), 1)
-			s = 1 + 0.09*p
-			op = 1 - 0.14*p
-		case a.overview && visualScale < 0.996:
-			s = 1 - min((1-visualScale)*0.05, 0.025)
-		}
-		stage := ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(pal.bg), style.Origin(0.5, 0.5))
-		if s != 1 {
-			stage.Style(style.Scale(s))
-		}
-		if op != 1 {
-			stage.Style(ui.LiveOpacity(op))
-		}
-		if radius > 0.5 {
-			stage.Style(style.Radius(radius), style.BorderWidth(1), style.BorderColor(pal.rule.Alpha(shadow)), style.Shadow(style.BoxShadow{X: 0, Y: 12 * shadow, Blur: 32 * shadow, Color: charcoal.Alpha(0.18 * shadow)}), style.Overflow(style.Clip))
-		}
-		stage.Children(func() {
-			if a.overview {
-				a.overviewScreen()
-				return
-			}
-			a.topBar()
-			top := a.onScreen()
-			if top != a.zoomed {
-				a.zoomed = nil
-			}
-			a.workspaceStage(top)
-			a.building = nil
-			a.saveTiles()
-		})
-	})
-	a.overlays()
+	a.settlePinch()
 }
 
 // titleBar is the top of a tile: it drags the window, leaves the window's controls their room in
@@ -1094,11 +1107,6 @@ func (a *app) move(by int) {
 	if len(a.workspaces) == 0 {
 		return
 	}
-	if by < 0 {
-		a.slideDir = -1
-	} else if by > 0 {
-		a.slideDir = 1
-	}
 	if a.home {
 		if by < 0 {
 			a.selectWorkspace(len(a.workspaces)-1, false)
@@ -1192,6 +1200,25 @@ func (a *app) bump() {
 	}
 }
 
+// bumpData updates live Mitosis state in Top Bar and panes WITHOUT disturbing open overlays (⌘P / ⌘K).
+func (a *app) bumpData() {
+	wasFocused := a.active != nil && a.active.boxAt.FocusWithin()
+	if wasFocused {
+		a.keepPromptFocus = true
+	}
+	if a.dataRev != nil {
+		a.dataRev.Set(a.dataRev.Get() + 1)
+	}
+	if a.model != "" || a.exploring != "" || len(a.stack) > 0 || a.launcher.open {
+		if a.rev != nil {
+			a.rev.Set(a.rev.Get() + 1)
+		}
+	}
+	if wasFocused {
+		a.promptEl.Focus(ui.FocusOptions{PreventScroll: true})
+	}
+}
+
 // strSig returns a cached *ui.Signal[string] synchronized with *ptr.
 func (a *app) strSig(key string, ptr *string) *ui.Signal[string] {
 	if a.sigs == nil {
@@ -1238,27 +1265,22 @@ func popover(at *ui.Element, open *bool, width float32, keyed bool, body func())
 			style.Shadow(style.BoxShadow{X: 0, Y: 12, Blur: 32, Color: style.RGBA(0, 0, 0, map[bool]float32{true: 0.4, false: 0.14}[c.Theme().Dark])}),
 			style.Origin(0, origY),
 		)
-		if !keyed {
-			panel.Style(style.Enter(style.Scale(0.95)), style.Exit(style.Scale(0.95)), ui.Animate(&ui.Transition{Animation: opening, Pose: true, Opacity: true}))
-		}
+		_ = keyed
 		body()
 	})
 }
 
-// modal is a dialog in the middle of the dimmed window, which it was not opened from, so it grows
-// from its centre: from 96% and transparent in 250 ms, easing out.
+// modal is a centered dialog over the dimmed window.
 func modal(open *bool, width float32, body func()) {
 	pal := p()
 	openSig := ui.NewSignal(*open)
 	ui.Watch(openSig.Get, func(v, _ bool) { *open = v })
 	ui.DialogBase(openSig, func(backdrop, panel ui.Element) {
-		backdrop.Style(style.Background(style.RGBA(0, 0, 0, 0.32)), ui.Animate(&ui.Transition{Animation: showing, Opacity: true}))
+		backdrop.Style(style.Background(style.RGBA(0, 0, 0, 0.32)))
 		panel.Style(
 			style.Width(width), style.MaxHeight(style.Percent(80)), style.Radius(14),
 			style.Background(pal.bg), style.BorderWidth(1), style.BorderColor(pal.rule), style.Overflow(style.Clip),
 			style.Shadow(style.BoxShadow{X: 0, Y: 16, Blur: 48, Color: style.RGBA(0, 0, 0, 0.25)}),
-			style.Enter(style.Scale(0.96)),
-			ui.Animate(&ui.Transition{Animation: showing, Pose: true, Opacity: true}),
 		)
 		body()
 	})
@@ -1463,14 +1485,11 @@ func (a *app) settingsModal() {
 	ui.DialogBase(open, func(backdrop, panel ui.Element) {
 		backdrop.Style(
 			style.Background(style.RGBA(0, 0, 0, map[bool]float32{true: 0.52, false: 0.30}[c.Theme().Dark])),
-			ui.Animate(&ui.Transition{Animation: showing, Opacity: true}),
 		)
 		panel.Style(
 			style.Width(w), style.Height(h), style.Radius(14), style.Background(pal.bg),
 			style.BorderWidth(1), style.BorderColor(pal.rule), style.Overflow(style.Clip),
 			style.Shadow(style.BoxShadow{X: 0, Y: 20, Blur: 56, Color: style.RGBA(0, 0, 0, map[bool]float32{true: 0.45, false: 0.22}[c.Theme().Dark])}),
-			style.Enter(style.Scale(0.96)),
-			ui.Animate(&ui.Transition{Animation: showing, Pose: true, Opacity: true}),
 		)
 		if a.settingsOpen() {
 			a.settingsPage()

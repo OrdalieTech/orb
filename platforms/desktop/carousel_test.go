@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -135,19 +136,34 @@ func TestCarouselWideNarrowSplitToggleAndClick(t *testing.T) {
 	tt.Resize(1440, 860)
 	frames(tt, a.o)
 
-	// 3. Clicking the left peek neighbor switches a.activeWS from 1 to 0.
+	// 3. Clicking the left peek neighbor switches a.activeWS from 1 to 0 and glides smoothly
+	// along the 185ms spring curve (never jumping instantaneously in 1-2 frames).
 	tt.ClickAt(ui.Point{X: 120, Y: 360})
-	frames(tt, a.o)
+	tt.Frame()
 	if a.activeWS != 0 || a.tab != "ws-left" {
 		t.Fatalf("clicking left peek: activeWS=%d tab=%q, want 0 / ws-left", a.activeWS, a.tab)
 	}
+	// Mid-glide check: at 65ms into the 185ms spring, scrollX must be strictly in transit.
+	tt.Advance(65 * time.Millisecond)
+	midX := a.carouselScroll.X()
+	if midX <= 10 || midX >= a.carouselPitch-10 {
+		t.Fatalf("expected smooth mid-glide scrollX in (10, %.1f) at 65ms, got %.1f", a.carouselPitch-10, midX)
+	}
+	// Advance past the 185ms spring glide so card 0 settles cleanly in center.
+	tt.Advance(350 * time.Millisecond)
+	frames(tt, a.o)
+	if a.carouselScroll != nil && a.carouselScroll.X() > 2 {
+		t.Fatalf("expected carousel scroll to settle near 0, got X=%.1f", a.carouselScroll.X())
+	}
 
-	// Clicking the right peek neighbor switches a.activeWS back to 1.
+	// Clicking the right peek neighbor glides smoothly back to 1.
 	tt.ClickAt(ui.Point{X: 1320, Y: 360})
 	frames(tt, a.o)
 	if a.activeWS != 1 || a.tab != "ws-center" {
 		t.Fatalf("clicking right peek: activeWS=%d tab=%q, want 1 / ws-center", a.activeWS, a.tab)
 	}
+	tt.Advance(350 * time.Millisecond)
+	frames(tt, a.o)
 
 	// 4. Toggling carouselOff disables carousel even on wide window.
 	a.carouselOff = true
