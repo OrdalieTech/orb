@@ -157,6 +157,7 @@ type app struct {
 	carouselActiveWS *ui.Signal[int]            // reactive active workspace index (toggles side click-covers with zero card rebuild)
 	carouselMountWS  *ui.Signal[int]            // deferred mount center (updates after glide lands -> zero mid-glide stutter)
 	cardClickRev     map[string]int             // per-card click revision so clicking inside card i only refreshes card i
+	chatClickRev     map[string]int             // per-chat click revision so clicking inside chat transcript refreshes only that transcript
 	carouselNeighbor bool                       // true while building an unfocused neighbor workspace on the carousel rail
 	carouselRoot     *tile                      // workspace root currently being rendered inside a carousel card
 	activeChatScroll *ui.ScrollState            // active conversation's vertical List ScrollState for strict axis-locking
@@ -423,7 +424,7 @@ func (a *app) view() {
 
 		// Top Bar (hidden in Overview, reactive on UI + data updates).
 		ui.DynamicOn(a.bothRev, func(int) {
-			beginClickScope(c, "topBar")
+			defer beginClickScope(c, "topBar")()
 			if !a.overview {
 				a.topBar()
 			}
@@ -436,14 +437,14 @@ func (a *app) view() {
 		}, func(k stageKey) {
 			switch k.mode {
 			case "overview":
-				beginClickScope(c, "overview")
+				defer beginClickScope(c, "overview")()
 				a.carouselScroll = nil
 				a.carouselCards = nil
 				a.overviewScreen()
 			case "carousel":
 				a.renderNativeCarousel(float32(k.winW))
 			default:
-				beginClickScope(c, "plain")
+				defer beginClickScope(c, "plain")()
 				a.carouselScroll = nil
 				a.carouselCards = nil
 				top := a.onScreen()
@@ -460,7 +461,7 @@ func (a *app) view() {
 
 		// Overlays (reactive ONLY on a.rev — background Mitosis updates never flash ⌘P / ⌘K!).
 		ui.DynamicOn(a.rev.Get, func(int) {
-			beginClickScope(c, "overlays")
+			defer beginClickScope(c, "overlays")()
 			a.overlays()
 		})
 	})
@@ -1201,13 +1202,18 @@ func (a *app) overlays() {
 }
 
 // bumpCard refreshes UI after a press() bridge click; if the click came from inside a carousel
-// card, it also increments that card's local click revision so its wsCardRenderKey re-evaluates.
+// card or chat transcript, it also increments that local click revision so its DynamicOn re-evaluates.
 func (a *app) bumpCard(scope string) {
 	if wsID, ok := strings.CutPrefix(scope, "card:"); ok {
 		if a.cardClickRev == nil {
 			a.cardClickRev = map[string]int{}
 		}
 		a.cardClickRev[wsID]++
+	} else if tabID, ok := strings.CutPrefix(scope, "chat:"); ok {
+		if a.chatClickRev == nil {
+			a.chatClickRev = map[string]int{}
+		}
+		a.chatClickRev[tabID]++
 	}
 	a.bump()
 }

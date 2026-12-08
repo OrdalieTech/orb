@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/OrdalieTech/orb/internal/document"
@@ -273,5 +274,58 @@ func TestTombstonePropagation(t *testing.T) {
 	}
 	if _, found, _ := packB.ReadFile(ctx, "draft.md"); found {
 		t.Fatal("draft.md should be deleted on B")
+	}
+}
+
+func TestPackConcurrentWriteDeleteMerge(t *testing.T) {
+	ctx := t.Context()
+	pack := files.New(files.NewDocumentStore(&document.Memory{}), files.Config{})
+
+	// Seed files so concurrent writes, deletes, and MergeShared rounds race on tombstones & entries.
+	for i := range 20 {
+		name := "file-" + string(rune('a'+i)) + ".md"
+		if _, err := pack.WriteFile(ctx, name, []byte("seed"), 1000); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var wg sync.WaitGroup
+	for g := range 6 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for step := range 25 {
+				name := "file-" + string(rune('a'+(id*7+step)%20)) + ".md"
+				switch step % 4 {
+				case 0:
+					_, _ = pack.WriteFile(ctx, name, []byte("edit"), int64(2000+step))
+				case 1:
+					_ = pack.DeleteFile(ctx, name)
+				case 2:
+					shared, err := pack.Shareable(ctx)
+					if err == nil {
+						_, _ = pack.MergeShared(ctx, []map[string]json.RawMessage{shared}, false, nil)
+					}
+				case 3:
+					_, _ = pack.Removed(ctx)
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
+
+	// Verify final delete tombstone is never lost under serialization.
+	if _, err := pack.WriteFile(ctx, "final.md", []byte("bye"), 9000); err != nil {
+		t.Fatal(err)
+	}
+	if err := pack.DeleteFile(ctx, "final.md"); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := pack.Removed(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if removed["final.md"] == "" {
+		t.Fatal("expected final.md tombstone to be preserved")
 	}
 }

@@ -553,7 +553,7 @@ function createOrbStore() {
       : (idx + step + workspaces.length) % workspaces.length;
     carouselDir = step;
     focusWorkspacePane(workspaces[nextIdx].id);
-    bumpFocus();
+    focusTick++;
   }
 
   function focusTile(tileId) {

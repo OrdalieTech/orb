@@ -68,6 +68,15 @@ func (a *app) tabTranscriptKey(tabID string, neighbor bool) string {
 	if a.dismissedBlue[tabID] {
 		sb.WriteString(":db")
 	}
+	if a.chatClickRev != nil {
+		if r := a.chatClickRev[tabID]; r != 0 {
+			fmt.Fprintf(&sb, ":c%d", r)
+		}
+	}
+	if a.editingEntry != "" {
+		sb.WriteString(":ed:")
+		sb.WriteString(a.editingEntry)
+	}
 	if len(rows) > 0 {
 		last := rows[len(rows)-1]
 		fmt.Fprintf(&sb, ":%s:%d:%s:%s:%v:%d", last.Key, len(last.Text), last.What, last.Now, last.Live, last.Failed)
@@ -105,8 +114,9 @@ func (a *app) conversation(t *Tab) {
 			}
 			prevBuilding, prevNeighbor, prevQuiet := a.building, a.carouselNeighbor, quietAnim
 			a.building, a.carouselNeighbor, quietAnim = tilePtr, isNeighbor, isNeighbor
-			beginClickScope(c, "chat:"+tabID)
+			restoreScope := beginClickScope(c, "chat:"+tabID)
 			defer func() {
+				restoreScope()
 				a.building, a.carouselNeighbor, quietAnim = prevBuilding, prevNeighbor, prevQuiet
 			}()
 
@@ -148,6 +158,7 @@ func (a *app) conversation(t *Tab) {
 				}
 				return "end"
 			}, func(i int, _ ui.ListRow) {
+				defer beginClickScope(c, "chat:"+cur.ID)()
 				switch {
 				case i < head:
 					e := reading().Style(style.Padding(12, 0, 12, 0), style.Align(style.Center)).Children(func() {
@@ -178,7 +189,10 @@ func (a *app) conversation(t *Tab) {
 			if nearBottom {
 				list.FollowEnd().FollowAnimation(moving)
 			}
-			list.TrackScroll(chatScroll).Key("list:"+key).Style(style.Grow(1), style.Basis(0), style.Width(style.Fill), style.Justify(style.End), style.Margin(0, 0, 6, 0))
+			if !isNeighbor {
+				list.TrackScroll(chatScroll)
+			}
+			list.Key("list:"+key).Style(style.Grow(1), style.Basis(0), style.Width(style.Fill), style.Justify(style.End), style.Margin(0, 0, 6, 0))
 			switch {
 			case len(tt) > 0:
 			case !cur.Loaded:

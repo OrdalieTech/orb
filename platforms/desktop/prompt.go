@@ -241,8 +241,9 @@ func (a *app) promptBox(t *Tab, placeholder string) {
 			}, func(string) {
 				prevBuilding, prevNeighbor := a.building, a.carouselNeighbor
 				a.building, a.carouselNeighbor = tilePtr, isNeighbor
-				beginClickScope(c, "prompt-top:"+id)
+				restoreScope := beginClickScope(c, "prompt-top:"+id)
 				defer func() {
+					restoreScope()
 					a.building, a.carouselNeighbor = prevBuilding, prevNeighbor
 				}()
 				curTab := t
@@ -429,8 +430,9 @@ func (a *app) promptBox(t *Tab, placeholder string) {
 			}, func(string) {
 				prevBuilding, prevNeighbor, prevQuiet := a.building, a.carouselNeighbor, quietAnim
 				a.building, a.carouselNeighbor, quietAnim = tilePtr, isNeighbor, isNeighbor
-				beginClickScope(c, "prompt-foot:"+id)
+				restoreScope := beginClickScope(c, "prompt-foot:"+id)
 				defer func() {
+					restoreScope()
 					a.building, a.carouselNeighbor, quietAnim = prevBuilding, prevNeighbor, prevQuiet
 				}()
 				curTab := t

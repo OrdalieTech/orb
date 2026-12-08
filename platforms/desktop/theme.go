@@ -212,12 +212,23 @@ func bindClickBridge(c *ui.Context, bump func(scope string)) {
 	b.bump = bump
 }
 
-func beginClickScope(c *ui.Context, scope string) {
+func beginClickScope(c *ui.Context, scope string) func() {
 	clickMu.Lock()
-	defer clickMu.Unlock()
-	if b := clickBridges[c]; b != nil {
-		b.scope = scope
-		clear(b.seen)
+	b := clickBridges[c]
+	if b == nil {
+		clickMu.Unlock()
+		return func() {}
+	}
+	prevScope := b.scope
+	prevSeen := b.seen
+	b.scope = scope
+	b.seen = map[string]int{}
+	clickMu.Unlock()
+	return func() {
+		clickMu.Lock()
+		b.scope = prevScope
+		b.seen = prevSeen
+		clickMu.Unlock()
 	}
 }
 

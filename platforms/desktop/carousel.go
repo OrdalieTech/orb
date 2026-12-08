@@ -166,6 +166,9 @@ func (a *app) wsCardRenderKey(idx int) cardRenderKey {
 	if a.dragging {
 		sb.WriteString("D|")
 	}
+	if a.zoomed != nil && idx == a.activeWS {
+		fmt.Fprintf(&sb, "Z%p|", a.zoomed)
+	}
 	if a.cardClickRev != nil {
 		if r := a.cardClickRev[ws.id]; r != 0 {
 			sb.WriteString("C")
@@ -186,7 +189,7 @@ func (a *app) wsCardRenderKey(idx int) cardRenderKey {
 		}
 		if isFileTab(pane.tab) {
 			if st := a.files[pane.tab]; st != nil {
-				fmt.Fprintf(&sb, ":F%d:%v:%d", len(st.content), st.saving, len(st.name))
+				fmt.Fprintf(&sb, ":F%d:%v:%v:%v:%d:%d", len(st.content), st.loading, st.content != st.savedContent, st.saving, len(st.err), len(st.name))
 			}
 		} else if t := a.o.tab(pane.tab); t != nil {
 			// Only rebuild outer card if tab transitions from missing -> present.
@@ -626,7 +629,7 @@ func (a *app) renderNativeCarousel(winW float32) {
 							}
 							curWS := a.workspaces[idx]
 							isCenter := idx == a.activeWS
-							beginClickScope(c, "card:"+curWS.id)
+							defer beginClickScope(c, "card:"+curWS.id)()
 
 							prevNeighbor := a.carouselNeighbor
 							prevRoot := a.carouselRoot

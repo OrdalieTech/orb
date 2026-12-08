@@ -16,6 +16,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -218,8 +219,11 @@ func conflictPath(relPath, sha8 string) string {
 }
 
 // Pack is a conflict-safe shared file pack implementing mitosis.EditableClass
-// and mitosis.RemovalClass via structural typing.
+// and mitosis.RemovalClass via structural typing. All operations are serialized
+// by mu so concurrent local writes/deletes and background Mitosis MergeShared
+// rounds never lose tombstones or synced digests.
 type Pack struct {
+	mu    sync.Mutex
 	store Store
 	cfg   Config
 }
@@ -234,6 +238,8 @@ func (*Pack) Editable() {}
 
 // Removed implements mitosis.RemovalClass, returning path -> jsonwire.Digest tombstones.
 func (p *Pack) Removed(ctx context.Context) (map[string]string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	tombstones, err := p.store.GetTombstones(ctx)
 	if err != nil {
 		return nil, err
@@ -250,6 +256,8 @@ func (p *Pack) Removed(ctx context.Context) (map[string]string, error) {
 
 // ReadFile reads a single file from the pack.
 func (p *Pack) ReadFile(ctx context.Context, relPath string) (Entry, bool, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	clean, err := CleanPath(relPath)
 	if err != nil {
 		return Entry{}, false, err
@@ -259,6 +267,12 @@ func (p *Pack) ReadFile(ctx context.Context, relPath string) (Entry, bool, error
 
 // ListFiles returns all valid files in the pack sorted by path.
 func (p *Pack) ListFiles(ctx context.Context) ([]Entry, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.listFilesLocked(ctx)
+}
+
+func (p *Pack) listFilesLocked(ctx context.Context) ([]Entry, error) {
 	entries, err := p.store.List(ctx)
 	if err != nil {
 		return nil, err
@@ -278,6 +292,8 @@ func (p *Pack) ListFiles(ctx context.Context) ([]Entry, error) {
 
 // WriteFile writes a file to the pack, enforcing size and count caps and clearing any tombstone.
 func (p *Pack) WriteFile(ctx context.Context, relPath string, data []byte, modMs int64) (Entry, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	clean, err := CleanPath(relPath)
 	if err != nil {
 		return Entry{}, err
@@ -323,6 +339,8 @@ func (p *Pack) WriteFile(ctx context.Context, relPath string, data []byte, modMs
 // DeleteFile deletes a file from the pack and records a jsonwire.Digest tombstone
 // so the deletion propagates across Mitosis peers.
 func (p *Pack) DeleteFile(ctx context.Context, relPath string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	clean, err := CleanPath(relPath)
 	if err != nil {
 		return err
@@ -355,7 +373,9 @@ func (p *Pack) DeleteFile(ctx context.Context, relPath string) error {
 // Shareable returns the pack's files encoded as wire envelopes, deterministically sorted
 // and bounded by MaxBytes, MaxFileBytes, and MaxFiles. Zero writes.
 func (p *Pack) Shareable(ctx context.Context) (map[string]json.RawMessage, error) {
-	entries, err := p.ListFiles(ctx)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	entries, err := p.listFilesLocked(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -385,6 +405,8 @@ func (p *Pack) Shareable(ctx context.Context) (map[string]json.RawMessage, error
 // Identical SHA-256 content performs zero writes. Divergent concurrent edits preserve
 // the displaced version as a deterministic idempotent conflict sibling.
 func (p *Pack) MergeShared(ctx context.Context, incoming []map[string]json.RawMessage, keepOwn bool, removed []string) ([]string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	entries, err := p.store.List(ctx)
 	if err != nil {
 		return nil, err
