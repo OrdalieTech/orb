@@ -1,6 +1,6 @@
 <script>
   import { orb } from "../lib/store.svelte.js";
-  import { fileIconName, named, tidy } from "../lib/utils.js";
+  import { fileIconName, handleListKeydown, named, tidy } from "../lib/utils.js";
   import Icon from "./Icon.svelte";
 
   let query = $state("");
@@ -263,29 +263,6 @@
   }
 
   function onKeydown(e) {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      if (browser) {
-        browser = null;
-        query = "";
-        selected = 0;
-      } else {
-        orb.launcherOpen = false;
-      }
-      return;
-    }
-    if (e.key === "ArrowDown" || (e.ctrlKey && e.key.toLowerCase() === "n")) {
-      e.preventDefault();
-      pointerUnlocked = false;
-      if (filteredItems.length) selected = (selected + 1) % filteredItems.length;
-      return;
-    }
-    if (e.key === "ArrowUp" || (e.ctrlKey && e.key.toLowerCase() === "p")) {
-      e.preventDefault();
-      pointerUnlocked = false;
-      if (filteredItems.length) selected = (selected - 1 + filteredItems.length) % filteredItems.length;
-      return;
-    }
     if (e.key === "Tab") {
       const cur = filteredItems[selected];
       if (cur) {
@@ -306,10 +283,25 @@
       else browser = null;
       return;
     }
-    if (e.key === "Enter") {
-      e.preventDefault();
-      activate(filteredItems[selected], e);
-    }
+    handleListKeydown(e, {
+      count: filteredItems.length,
+      index: selected,
+      ctrlNP: true,
+      onClose: () => {
+        if (browser) {
+          browser = null;
+          query = "";
+          selected = 0;
+        } else {
+          orb.launcherOpen = false;
+        }
+      },
+      onIndex: next => {
+        pointerUnlocked = false;
+        selected = next;
+      },
+      onSelect: (idx, ev) => activate(filteredItems[idx], ev),
+    });
   }
 </script>
 

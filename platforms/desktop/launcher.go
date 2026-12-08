@@ -653,12 +653,9 @@ func (a *app) launcherSheet() {
 	}
 
 	modal(&open, 600, func() {
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if browsing {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Padding(10, 14, 2)).Children(func() {
-				// TODO(mygo 1.0): .Border(pal.rule) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				backBtn := hover(ui.Row().Key("l-back").Style(s.Padding(2, 7), s.Radius(5), s.BorderWidth(1), s.BorderColor(pal.rule)), pal.hover).Children(func() {
-					// TODO(mygo 1.0): .TextColor(pal.mute) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text("‹ Back").Style(s.FontSize(12), s.TextColor(pal.mute))
 				})
 				if press(backBtn) {
@@ -669,14 +666,11 @@ func (a *app) launcherSheet() {
 				}
 				if a.launcher.browsePeer == "mitosis" {
 					feather(icShared, 13, pal.fg)
-					// TODO(mygo 1.0): .TextColor(pal.fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text("Mitosis shared").Style(s.FontSize(12), s.FontWeight(s.Weight(strong)), s.TextColor(pal.fg))
 				} else {
 					where(a.o.hue(a.launcher.browsePeer), a.launcher.loading, false, pal.fg)
-					// TODO(mygo 1.0): .TextColor(pal.fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(a.machineLabel(a.launcher.browsePeer)).Style(s.FontSize(12), s.FontWeight(s.Weight(strong)), s.TextColor(pal.fg))
 				}
-				// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(cmp.Or(tidy(a.launcher.browsePath), "/")).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.FontSize(12), s.TextColor(pal.meta), s.SingleLine(true))
 			})
 		}
@@ -700,10 +694,16 @@ func (a *app) launcherSheet() {
 			choose("")
 		})
 
-		ui.Shortcut(0, ui.KeyDown, func() { a.launcherMove(1, len(items)); a.bump() })
-		ui.Shortcut(0, ui.KeyUp, func() { a.launcherMove(-1, len(items)); a.bump() })
-		ui.Shortcut(ui.Ctrl, ui.KeyN, func() { a.launcherMove(1, len(items)); a.bump() })
-		ui.Shortcut(ui.Ctrl, ui.KeyP, func() { a.launcherMove(-1, len(items)); a.bump() })
+		nav := listNav{
+			pick:   &a.launcher.pick,
+			n:      len(items),
+			wrap:   true,
+			locked: &a.launcher.pointerLocked,
+			lastX:  &a.launcher.lastPtrX,
+			lastY:  &a.launcher.lastPtrY,
+			bump:   a.bump,
+		}
+		nav.bindKeys()
 		ui.Shortcut(ui.Alt, ui.KeyEnter, func() { choose("right"); a.bump() })
 		ui.Shortcut(ui.Alt|ui.Shift, ui.KeyEnter, func() { choose("bottom"); a.bump() })
 		ui.Shortcut(0, ui.KeyTab, func() {
@@ -731,12 +731,7 @@ func (a *app) launcherSheet() {
 			})
 		}
 
-		ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(420), s.Shrink(1), s.Padding(0, 6, 8)).OnPointerMove(func(x, y float32) {
-			if x != a.launcher.lastPtrX || y != a.launcher.lastPtrY {
-				a.launcher.lastPtrX, a.launcher.lastPtrY = x, y
-				a.launcher.pointerLocked = false
-			}
-		}).Children(func() {
+		ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(420), s.Shrink(1), s.Padding(0, 6, 8)).OnPointerMove(nav.onPointerMove).Children(func() {
 			if browsing && a.launcher.browseErr != "" {
 				ui.Text(a.launcher.browseErr).Style(s.Padding(12, 10), s.FontSize(12), s.TextColor(rupture))
 			}
@@ -774,12 +769,7 @@ func (a *app) launcherSheet() {
 				if i == a.launcher.pick {
 					row.Style(s.Background(pal.raised))
 				}
-				row.OnHover(func(in bool) {
-					if in && !a.launcher.pointerLocked {
-						a.launcher.pick = i
-						a.bump()
-					}
-				})
+				row.OnHover(nav.onHover(i))
 				onPress(row, func() {
 					a.launcher.pick = i
 					choose(clickSplit(row))
@@ -793,7 +783,6 @@ func (a *app) launcherSheet() {
 			if browsing {
 				hint = "↩ open · ⌥↩ split right · ⌫ up · esc close"
 			}
-			// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(hint).Style(s.Grow(1), s.FontSize(labelSize+1), s.TextColor(pal.meta), s.SingleLine(true))
 		})
 	}, func() {

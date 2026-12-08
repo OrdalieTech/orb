@@ -131,6 +131,7 @@ type Login struct {
 	Code         string  `json:"code"`
 	Detail       string  `json:"detail"`
 	Prompt       *Prompt `json:"prompt"`
+	AllowEmpty   bool    `json:"allow_empty,omitempty"`
 }
 
 type Prompt struct {
@@ -138,6 +139,7 @@ type Prompt struct {
 	Message     string   `json:"message"`
 	Placeholder string   `json:"placeholder"`
 	Options     []Option `json:"options"`
+	AllowEmpty  bool     `json:"allow_empty,omitempty"`
 }
 
 type Option struct {

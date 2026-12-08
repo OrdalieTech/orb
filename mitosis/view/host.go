@@ -77,6 +77,7 @@ type Prompt struct {
 	Message     string   `json:"message"`
 	Placeholder string   `json:"placeholder,omitempty"`
 	Options     []Option `json:"options,omitempty"`
+	AllowEmpty  bool     `json:"allow_empty,omitempty"`
 }
 
 // Option is a choice in a sign-in prompt.
@@ -550,133 +551,77 @@ func (a *App) slow(in intent) func() (any, error) {
 			}
 			return r, nil
 		})
-	case "mcp.add":
-		return call(func() (any, error) {
-			if strings.TrimSpace(in.Name) == "" {
-				return nil, errors.New("missing server name")
-			}
-			params := map[string]any{
-				"name":        in.Name,
-				"url":         in.URL,
-				"command":     in.Command,
-				"args":        in.Args,
-				"headers":     in.Headers,
-				"token":       in.Token,
-				"description": in.Description,
-				"exposure":    in.Exposure,
-			}
-			var r json.RawMessage
-			return r, host("host.mcp.add", "add an MCP server", params, &r)
-		})
-	case "mcp.remove":
-		return call(func() (any, error) {
-			if strings.TrimSpace(in.Name) == "" {
-				return nil, errors.New("missing server name")
-			}
-			var r json.RawMessage
-			return r, host("host.mcp.remove", "remove an MCP server", map[string]any{"name": in.Name}, &r)
-		})
-	case "mcp.toggle":
-		return call(func() (any, error) {
+	case "mcp.add", "mcp.remove", "mcp.toggle", "mcp.logout":
+		mcpMutate := func(method, action string, params map[string]any) func() (any, error) {
+			return call(func() (any, error) {
+				if strings.TrimSpace(in.Name) == "" {
+					return nil, errors.New("missing server name")
+				}
+				var r json.RawMessage
+				return r, host(method, action, params, &r)
+			})
+		}
+		switch in.Do {
+		case "mcp.add":
+			return mcpMutate("host.mcp.add", "add an MCP server", map[string]any{
+				"name": in.Name, "url": in.URL, "command": in.Command, "args": in.Args,
+				"headers": in.Headers, "token": in.Token, "description": in.Description, "exposure": in.Exposure,
+			})
+		case "mcp.remove":
+			return mcpMutate("host.mcp.remove", "remove an MCP server", map[string]any{"name": in.Name})
+		case "mcp.toggle":
 			if strings.TrimSpace(in.Name) == "" || in.On == nil {
-				return nil, errors.New("missing server name or enabled state")
+				return call(func() (any, error) { return nil, errors.New("missing server name or enabled state") })
 			}
-			var r json.RawMessage
-			return r, host("host.mcp.toggle", "toggle an MCP server", map[string]any{"name": in.Name, "enabled": *in.On}, &r)
-		})
-	case "mcp.logout":
-		return call(func() (any, error) {
-			if strings.TrimSpace(in.Name) == "" {
-				return nil, errors.New("missing server name")
-			}
-			var r json.RawMessage
-			return r, host("host.mcp.logout", "sign out of an MCP server", map[string]any{"name": in.Name}, &r)
-		})
-	case "edit":
-		return call(func() (any, error) {
-			if t == nil {
-				return nil, errNoTab
-			}
-			if strings.TrimSpace(in.EntryID) == "" {
-				return nil, errors.New("missing entry_id")
-			}
-			t.call("session.edit", map[string]any{"entry_id": in.EntryID, "text": in.Text})
-			t.wakeUp()
-			return nil, nil
-		})
-	case "branch":
-		return call(func() (any, error) {
-			if t == nil {
-				return nil, errNoTab
-			}
-			if strings.TrimSpace(in.EntryID) == "" {
-				return nil, errors.New("missing entry_id")
-			}
-			t.call("session.branch", map[string]any{"entry_id": in.EntryID})
-			t.wakeUp()
-			return nil, nil
-		})
-	case "fs.list":
-		return call(func() (any, error) {
-			target := machine
-			params := map[string]any{"path": in.Path}
-			if in.Machine == "mitosis" {
-				target = self
-				params["scope"] = "shared"
-			}
-			var r json.RawMessage
-			return r, a.refused(target, "list files", a.remote(ctx, target, "host.fs.list", params, &r))
-		})
-	case "fs.find":
-		return call(func() (any, error) {
-			target := machine
-			params := map[string]any{
-				"root":  in.Path,
-				"query": in.Query,
-				"limit": in.Limit,
-			}
-			if in.Machine == "mitosis" {
-				target = self
-				params["scope"] = "shared"
-			}
-			var r json.RawMessage
-			return r, a.refused(target, "find files", a.remote(ctx, target, "host.fs.find", params, &r))
-		})
-	case "fs.read":
-		return call(func() (any, error) {
-			target := machine
-			params := map[string]any{"path": in.Path}
-			if in.Machine == "mitosis" {
-				target = self
-				params["scope"] = "shared"
-			}
-			var r json.RawMessage
-			return r, a.refused(target, "read a file", a.remote(ctx, target, "host.fs.read", params, &r))
-		})
-	case "fs.write":
-		return call(func() (any, error) {
-			target := machine
-			params := map[string]any{
-				"path":              in.Path,
-				"content":           in.Content,
-				"binary":            in.Binary,
-				"expected_mod_time": in.ModTime,
-			}
-			if in.Machine == "mitosis" {
-				target = self
-				params["scope"] = "shared"
-			}
-			var r json.RawMessage
-			return r, a.refused(target, "write a file", a.remote(ctx, target, "host.fs.write", params, &r))
-		})
-	case "fs.delete":
-		return call(func() (any, error) {
+			return mcpMutate("host.mcp.toggle", "toggle an MCP server", map[string]any{"name": in.Name, "enabled": *in.On})
+		default:
+			return mcpMutate("host.mcp.logout", "sign out of an MCP server", map[string]any{"name": in.Name})
+		}
+	case "edit", "branch":
+		sessionEntryCall := func(method string, params map[string]any) func() (any, error) {
+			return call(func() (any, error) {
+				if t == nil {
+					return nil, errNoTab
+				}
+				if strings.TrimSpace(in.EntryID) == "" {
+					return nil, errors.New("missing entry_id")
+				}
+				t.call(method, params)
+				t.wakeUp()
+				return nil, nil
+			})
+		}
+		if in.Do == "edit" {
+			return sessionEntryCall("session.edit", map[string]any{"entry_id": in.EntryID, "text": in.Text})
+		}
+		return sessionEntryCall("session.branch", map[string]any{"entry_id": in.EntryID})
+	case "fs.list", "fs.find", "fs.read", "fs.write", "fs.delete":
+		fsCall := func(method, action string, params map[string]any) func() (any, error) {
+			return call(func() (any, error) {
+				target := machine
+				if in.Machine == "mitosis" {
+					target = self
+					params["scope"] = "shared"
+				}
+				var r json.RawMessage
+				return r, a.refused(target, action, a.remote(ctx, target, method, params, &r))
+			})
+		}
+		switch in.Do {
+		case "fs.list":
+			return fsCall("host.fs.list", "list files", map[string]any{"path": in.Path})
+		case "fs.find":
+			return fsCall("host.fs.find", "find files", map[string]any{"root": in.Path, "query": in.Query, "limit": in.Limit})
+		case "fs.read":
+			return fsCall("host.fs.read", "read a file", map[string]any{"path": in.Path})
+		case "fs.write":
+			return fsCall("host.fs.write", "write a file", map[string]any{"path": in.Path, "content": in.Content, "binary": in.Binary, "expected_mod_time": in.ModTime})
+		default:
 			if in.Machine != "mitosis" {
-				return nil, errors.New("delete is only supported for mitosis shared files")
+				return call(func() (any, error) { return nil, errors.New("delete is only supported for mitosis shared files") })
 			}
-			var r json.RawMessage
-			return r, a.refused(self, "delete a shared file", a.remote(ctx, self, "host.fs.delete", map[string]any{"path": in.Path, "scope": "shared"}, &r))
-		})
+			return fsCall("host.fs.delete", "delete a shared file", map[string]any{"path": in.Path})
+		}
 	case "spread.info":
 		return call(func() (any, error) {
 			var r struct {
@@ -1033,6 +978,7 @@ func (a *App) signIn(machine, provider, auth string) {
 			var e struct {
 				Type, URL, URI, Instructions, Code, Message, Kind, Placeholder string
 				Options                                                        []Option
+				AllowEmpty                                                     bool `json:"allow_empty"`
 			}
 			_ = json.Unmarshal(raw, &e)
 			update(func(l *Login) {
@@ -1044,7 +990,7 @@ func (a *App) signIn(machine, provider, auth string) {
 				case "progress", "info":
 					l.Detail = e.Message
 				case "prompt":
-					l.Prompt = &Prompt{e.Kind, e.Message, e.Placeholder, e.Options}
+					l.Prompt = &Prompt{e.Kind, e.Message, e.Placeholder, e.Options, e.AllowEmpty}
 					// A pasted code is the fallback while the browser is out; anything else is the question now.
 					if e.Kind != "manual_code" {
 						l.State = "asking"

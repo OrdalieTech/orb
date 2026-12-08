@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -74,12 +73,8 @@ func NewAnthropic(options *AnthropicOptions) *Anthropic {
 	if configured.HTTPClient == nil {
 		configured.HTTPClient = &http.Client{Timeout: 30 * time.Second}
 	}
-	if configured.Random == nil {
-		configured.Random = rand.Reader
-	}
-	if configured.Now == nil {
-		configured.Now = time.Now
-	}
+	configured.Random = defaultRandom(configured.Random)
+	configured.Now = defaultNow(configured.Now)
 	if configured.Listen == nil {
 		configured.Listen = defaultListen
 	}

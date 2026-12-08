@@ -130,13 +130,11 @@ func (a *app) providersScreen(peer string) {
 				accounts = append(accounts, ac)
 			}
 		}
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if pg.note != "" {
 			ui.Text(pg.note).Style(style.FontSize(small), style.TextColor(rupture), style.Padding(6, 0, 6, 0))
 		}
 		if d := a.defaults[peer]; d != nil && len(d.Models) > 0 {
 			_, model, _ := strings.Cut(d.Model, "/")
-			// TODO(mygo 1.0): settingsLine no longer takes a context: give the key to the element it makes with .Key
 			if press(settingsLine("default model", strings.Trim(model+" · "+d.Thinking, " ·"), "change ›", true)) {
 				a.chooseModel(d, false)
 			}
@@ -144,7 +142,6 @@ func (a *app) providersScreen(peer string) {
 		if len(accounts) > 0 {
 			label("accounts · quota left").Style(style.Padding(22, 0, 4), style.TextColor(pal.meta))
 			for _, ac := range accounts {
-				// TODO(mygo 1.0): accountRow no longer takes a context: give the key to the element it makes with .Key
 				a.accountRow(peer, ac)
 			}
 		}
@@ -162,18 +159,14 @@ func (a *app) providersScreen(peer string) {
 			label(name).Style(style.Padding(22, 0, 4), style.TextColor(pal.meta))
 			if in[0].Ready {
 				for _, pr := range in {
-					// TODO(mygo 1.0): providerRow no longer takes a context: give the key to the element it makes with .Key
 					a.providerRow(peer, pr)
 				}
 				return
 			}
-			// TODO(mygo 1.0): .Columns(map[bool]int{true: 2, false: 3}[a.narrow]) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Columns(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Box().Style(style.Width(style.Fill), style.Columns(style.Repeat(map[bool]int{true: 2, false: 3}[a.narrow], style.Fr(1))), style.Gap(6)).Children(func() {
 				for _, pr := range in {
-					// TODO(mygo 1.0): .Border(pal.rule) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					cell := ui.Row().Key(pr.ID).Style(style.Padding(8, 10), style.Gap(8), style.Radius(soft), style.BorderWidth(1), style.BorderColor(pal.rule), style.Align(style.Center)).Children(func() {
 						ui.Text(pr.Name).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.FontSize(small), style.FontWeight(style.Weight(medium)), style.SingleLine(true))
-						// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Text("›").Style(style.TextColor(pal.meta))
 					})
 					hover(cell, pal.hover)
@@ -216,14 +209,12 @@ func settingsLine(name, sub, state string, on bool) ui.Element {
 					w = strong
 				}
 				ui.Text(name).Style(style.FontSize(15), style.FontWeight(style.Weight(w)), style.SingleLine(true))
-				// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(sub).Style(style.FontSize(12), style.TextColor(pal.meta), style.SingleLine(true))
 			})
 			ink = pal.mute
 			if on {
 				ink = pal.fg
 			}
-			// TODO(mygo 1.0): .TextColor(ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(state).Style(style.FontWeight(style.Weight(medium)), style.TextColor(ink))
 		})
 		rule(pal.rule)
@@ -274,7 +265,6 @@ func (a *app) accountRow(peer string, ac Account) {
 					if plan != "" {
 						plan = strings.ToUpper(plan[:1]) + plan[1:]
 					}
-					// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(strings.Trim(provider+" · "+plan, " ·")).Style(style.FontSize(small), style.TextColor(pal.meta), style.SingleLine(true))
 				})
 				state, ink := "use ›", pal.mute
@@ -284,7 +274,6 @@ func (a *app) accountRow(peer string, ac Account) {
 				case ac.Active:
 					state, ink = "in use", pal.fg
 				}
-				// TODO(mygo 1.0): .TextColor(ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(state).Style(style.FontWeight(style.Weight(medium)), style.TextColor(ink))
 			})
 			for _, w := range ac.Windows {
@@ -316,18 +305,11 @@ func quota(w Window) {
 		ink = rupture
 	}
 	ui.Row().Style(style.Width(style.Fill), style.PaddingStart(20), style.Gap(10), style.Align(style.Center)).Children(func() {
-		// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(w.Name).Style(style.Width(84), style.FontSize(small), style.TextColor(pal.meta), style.SingleLine(true))
-		// TODO(mygo 1.0): .Background(pal.recessed) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Border(pal.rule.Alpha(0.55)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Box().Style(style.Grow(1), style.Basis(0), style.Height(6), style.Radius(2), style.Background(pal.recessed), style.BorderWidth(1), style.BorderColor(pal.rule.Alpha(0.55)), style.Overflow(style.Clip)).Children(func() {
-			// TODO(mygo 1.0): .WidthPercent(float32(math.Max(0, math.Min(100, w.Left)))) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.WidthPercent(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Background(ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Box().Style(style.Height(style.Fill), style.Width(style.Percent(float32(math.Max(0, math.Min(100, w.Left))))), style.Background(ink))
 		})
-		// TODO(mygo 1.0): .TextColor(ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Textf("%d%%", int(math.Round(w.Left))).Style(style.Width(44), style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(ink))
-		// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(resetsAt(w.Resets)).Style(style.Width(84), style.FontSize(12), style.TextColor(pal.meta), style.SingleLine(true))
 	})
 }
@@ -580,7 +562,7 @@ func (a *app) loginFlow(f *Login, vp *vendorPage, remote bool, retry func()) {
 			ui.Text(subtitle).Style(style.TextColor(pal.mute))
 			a.loginURLCard(f.URL)
 			if pr := f.Prompt; pr != nil {
-				a.loginAnswer(vp, pr, remote, answer)
+				a.loginAnswer(vp, pr, f.AllowEmpty, remote, answer)
 			}
 			ui.Row().Style(style.Gap(8)).Children(func() {
 				loginBtn("Cancel", nil, false, cancel)
@@ -623,7 +605,7 @@ func (a *app) loginFlow(f *Login, vp *vendorPage, remote bool, retry func()) {
 						})
 					}
 				} else {
-					a.loginAnswer(vp, pr, remote, answer)
+					a.loginAnswer(vp, pr, f.AllowEmpty, remote, answer)
 				}
 			}
 			ui.Row().Style(style.Gap(8)).Children(func() {
@@ -662,10 +644,11 @@ func (a *app) loginFlow(f *Login, vp *vendorPage, remote bool, retry func()) {
 }
 
 // loginAnswer is a question of the sign-in and the field that answers it; a secret hides until shown.
-func (a *app) loginAnswer(vp *vendorPage, pr *Prompt, remote bool, send func(string)) {
+func (a *app) loginAnswer(vp *vendorPage, pr *Prompt, flowAllowEmpty, remote bool, send func(string)) {
 	pal := p()
 	secret := pr.Kind == "secret"
 	question := cmp.Or(pr.Message, "Paste the code or redirect URL from your browser")
+	allowEmpty := flowAllowEmpty || pr.AllowEmpty || (!secret && strings.Contains(strings.ToLower(pr.Message), "blank"))
 	if vp.question != question {
 		vp.question, vp.answer, vp.visible = question, "", false
 	}
@@ -680,7 +663,7 @@ func (a *app) loginAnswer(vp *vendorPage, pr *Prompt, remote bool, send func(str
 	sig := a.strSig("login-answer", &vp.answer)
 	submit := func() {
 		v := strings.TrimSpace(sig.Get())
-		if v == "" {
+		if v == "" && !allowEmpty {
 			return
 		}
 		vp.answer = v
@@ -790,7 +773,6 @@ func (a *app) pluginsScreen(peer string) {
 		sub = fmt.Sprintf("%s · %d of %d on", a.machineName(peer), on, len(pg.list))
 	}
 	page(func() { header("Plugins", sub, a.up(), nil) }, func() {
-		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		for _, pl := range pg.list {
 			ui.Column().Key(pl.Name).Style(style.Width(style.Fill)).Children(func() {
 				row := ui.Row().Style(style.Width(style.Fill), style.Padding(11, 4), style.Gap(14), style.Align(style.Center)).Children(func() {
@@ -805,9 +787,7 @@ func (a *app) pluginsScreen(peer string) {
 						if pl.On {
 							ink, w = pal.fg, strong
 						}
-						// TODO(mygo 1.0): .TextColor(ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Text(pl.Name).Style(style.FontSize(15), style.FontWeight(style.Weight(w)), style.TextColor(ink))
-						// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Text(pl.About).Style(style.FontSize(small), style.TextColor(pal.meta))
 					})
 				})
@@ -818,14 +798,12 @@ func (a *app) pluginsScreen(peer string) {
 				if pl.On {
 					for _, ch := range pl.Choices {
 						ui.Row().Key(ch.Key).Style(style.Padding(0, 4, 14, 40), style.Gap(8)).Children(func() {
-							// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							ui.Text(ch.Key).Style(style.FontSize(small), style.TextColor(pal.meta))
 							for _, v := range ch.Values {
 								kind := outline
 								if v == ch.Value {
 									kind = inverted
 								}
-								// TODO(mygo 1.0): chip no longer takes a context: give the key to the element it makes with .Key
 								if press(chip(v, kind)) && v != ch.Value {
 									change("name", pl.Name, "key", ch.Key, "value", v)
 								}
@@ -867,15 +845,11 @@ func (a *app) settingsMenu() {
 		peer := cmp.Or(root.peer, a.o.state.Self)
 		ui.Row().Style(style.Padding(0, 10, 14), style.Gap(6), style.Align(style.Center)).Children(func() {
 			where(a.o.hue(peer), false, false, pal.fg)
-			// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(a.machineName(peer)).Style(style.FontSize(small), style.TextColor(pal.meta), style.SingleLine(true))
 		})
-		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		for _, s := range settingsKinds {
 			on := root.kind == s.kind
 			e := ui.Row().Key(s.kind).Style(style.Width(style.Fill), style.Padding(7, 10), style.Radius(7)).Children(func() {
-				// TODO(mygo 1.0): .FontWeight(map[bool]int{true: strong, false: medium}[on]) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontWeight(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(map[bool]style.Color{true: pal.fg, false: pal.mute}[on]) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(s.name).Style(style.FontWeight(style.Weight(map[bool]int{true: strong, false: medium}[on])), style.TextColor(map[bool]style.Color{true: pal.fg, false: pal.mute}[on]))
 			})
 			if on {
@@ -890,9 +864,7 @@ func (a *app) settingsMenu() {
 		}
 		ui.Box().Style(style.Grow(1))
 		done := ui.Row().Style(style.Width(style.Fill), style.Padding(7, 10), style.Radius(7)).Children(func() {
-			// TODO(mygo 1.0): .TextColor(pal.mute) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text("close").Style(style.Grow(1), style.TextColor(pal.mute))
-			// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			label("esc").Style(style.TextColor(pal.meta))
 		})
 		hover(done, pal.hover)
@@ -927,7 +899,6 @@ func (a *app) generalScreen() {
 			row := ui.Row().Key("default").Style(style.Width(style.Fill), style.Padding(10, 0, 10, 0), style.Gap(12), style.Align(style.Center)).Children(func() {
 				ui.Column().Style(style.Grow(1), style.Basis(0)).Children(func() {
 					ui.Text("default model").Style(style.FontSize(15), style.FontWeight(style.Weight(strong)), style.SingleLine(true))
-					// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(cmp.Or(strings.Trim(model+" · "+d.Thinking, " ·"), map[bool]string{true: "none yet", false: "reading…"}[d.Loaded])).Style(style.FontSize(small), style.TextColor(pal.meta), style.SingleLine(true))
 				})
 				ui.Text("change ›").Style(style.FontWeight(style.Weight(medium)))
@@ -956,11 +927,9 @@ func (a *app) generalScreen() {
 			ui.Row().Style(style.Width(style.Fill), style.Gap(10), style.Align(style.Center)).Children(func() {
 				ui.Column().Style(style.Grow(1), style.Basis(0)).Children(func() {
 					ui.Text("Orb "+curVer).Style(style.FontSize(15), style.FontWeight(style.Weight(strong)), style.SingleLine(true))
-					// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 					if a.upd.err != "" {
 						ui.Text(a.upd.err).Style(style.FontSize(small), style.TextColor(rupture), style.SingleLine(true))
 					} else if statusText != "" {
-						// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Text(statusText).Style(style.FontSize(small), style.TextColor(pal.meta), style.SingleLine(true))
 					}
 				})
@@ -984,7 +953,6 @@ func (a *app) generalScreen() {
 			ui.Row().Key("auto-update").Style(style.Width(style.Fill), style.Padding(4, 0, 4, 0), style.Gap(10), style.Align(style.Center)).Children(func() {
 				ui.Column().Style(style.Grow(1), style.Basis(0)).Children(func() {
 					ui.Text("Auto-update on startup").Style(style.FontSize(small), style.FontWeight(style.Weight(medium)))
-					// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text("Automatically update the local Orb CLI when idle").Style(style.FontSize(12), style.TextColor(pal.meta))
 				})
 				on := a.upd.prefs.AutoUpdate
@@ -992,7 +960,6 @@ func (a *app) generalScreen() {
 				if on {
 					toggleLbl = "On"
 				}
-				// TODO(mygo 1.0): .Border(pal.rule) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				tBtn := hover(ui.Row().Key("auto-toggle").Style(style.Padding(3, 10), style.Radius(99), style.BorderWidth(1), style.BorderColor(pal.rule)), pal.hover)
 				if on {
 					tBtn.Style(style.Background(pal.fg), style.BorderWidth(1), style.BorderColor(pal.fg))
@@ -1002,7 +969,6 @@ func (a *app) generalScreen() {
 					if on {
 						ink = pal.bg
 					}
-					// TODO(mygo 1.0): .TextColor(ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(toggleLbl).Style(style.FontSize(12), style.FontWeight(style.Weight(medium)), style.TextColor(ink))
 				})
 				if press(tBtn) {
@@ -1012,7 +978,6 @@ func (a *app) generalScreen() {
 		})
 
 		hudLabel(4, "keys", "").Style(style.Padding(18, 0, 4))
-		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		for _, k := range [][2]string{
 			{keys("K") + " · " + keys("P"), "go to a conversation, a thread"}, {keys("G") + " · pinch", "overview · live agent grid"}, {keys("T") + " · " + keys("N"), "new tab"}, {keys("W"), "close the tab (it runs on)"},
 			{keys("⇧T"), "reopen the tab closed last"}, {keys("⇧W"), "close the tile"}, {keys("D") + " · " + keys("⇧D"), "split right · down"},
@@ -1024,9 +989,7 @@ func (a *app) generalScreen() {
 			{keys("J"), "the conversation's terminal"}, {keys("R"), "rename the active tab"}, {keys("."), "stop the turn"}, {keys(","), "settings"},
 		} {
 			ui.Row().Key(k[1]).Style(style.Width(style.Fill), style.Padding(3, 0, 3, 0), style.Gap(12), style.Align(style.Center)).Children(func() {
-				// TODO(mygo 1.0): .Width(map[bool]float32{true: 132, false: 180}[runtime.GOOS == "darwin"]) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Row().Style(style.Width(map[bool]float32{true: 132, false: 180}[runtime.GOOS == "darwin"])).Children(func() { keycap(k[0]) })
-				// TODO(mygo 1.0): .TextColor(pal.mute) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(k[1]).Style(style.FontSize(small), style.TextColor(pal.mute))
 			})
 		}

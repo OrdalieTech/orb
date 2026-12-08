@@ -2,7 +2,6 @@ package oauth
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -75,15 +74,9 @@ func NewOpenAIChatGPT(options *OpenAIChatGPTOptions) *OpenAIChatGPT {
 	if configured.CallbackPort == 0 {
 		configured.CallbackPort = openAIChatGPTCallbackPort
 	}
-	if configured.HTTPClient == nil {
-		configured.HTTPClient = defaultHTTPClient
-	}
-	if configured.Random == nil {
-		configured.Random = rand.Reader
-	}
-	if configured.Now == nil {
-		configured.Now = time.Now
-	}
+	configured.HTTPClient = defaultClient(configured.HTTPClient)
+	configured.Random = defaultRandom(configured.Random)
+	configured.Now = defaultNow(configured.Now)
 	if configured.Listen == nil {
 		configured.Listen = defaultListen
 	}

@@ -638,3 +638,64 @@ export const SHORTCUT_GROUPS = [
     ],
   },
 ];
+
+// Shared list navigation keydown handler for modals/palettes/launchers/explorers.
+export function handleListKeydown(e, { count, index = 0, onIndex, onSelect, onClose, ctrlNP = true } = {}) {
+  if (e.key === "Escape") {
+    e.preventDefault();
+    onClose?.();
+    return { handled: true, index };
+  }
+  const key = (e.key || "").toLowerCase();
+  const isDown = e.key === "ArrowDown" || (ctrlNP && e.ctrlKey && key === "n");
+  const isUp = e.key === "ArrowUp" || (ctrlNP && e.ctrlKey && key === "p");
+  if (isDown && count > 0) {
+    e.preventDefault();
+    const next = index < 0 ? 0 : (index + 1) % count;
+    onIndex?.(next);
+    return { handled: true, index: next };
+  }
+  if (isUp && count > 0) {
+    e.preventDefault();
+    const next = index < 0 ? count - 1 : (index - 1 + count) % count;
+    onIndex?.(next);
+    return { handled: true, index: next };
+  }
+  if (e.key === "Enter" && onSelect && count > 0) {
+    e.preventDefault();
+    onSelect(index >= 0 ? index : 0, e);
+    return { handled: true, index };
+  }
+  return { handled: false, index };
+}
+
+// Shared provider/account selectors (used in Settings and ModelDeck).
+export function providerHasAccount(provider) {
+  return !!provider?.methods?.some(m => m.account);
+}
+
+export function providerLabel(provider, fallback = "") {
+  if (!provider) return fallback;
+  if (typeof provider === "string") return provider;
+  return provider.name || provider.provider_name?.split(" (")[0] || provider.id || provider.provider || fallback;
+}
+
+export function filterAccountsByQuery(accounts, query) {
+  const list = Array.isArray(accounts) ? accounts : [];
+  const q = (query || "").trim().toLowerCase();
+  if (!q) return list;
+  return list.filter(a => `${a.name || ""} ${a.provider_name || a.provider || ""}`.toLowerCase().includes(q));
+}
+
+// Whether an active login flow's "asking" step permits submitting an empty string "" (e.g. GitHub Copilot domain).
+export function allowsEmptyLoginAnswer(flow) {
+  if (!flow) return false;
+  if (flow.allow_empty || flow.prompt?.allow_empty) return true;
+  const isSecret = !!flow.secret || flow.prompt?.kind === "secret";
+  const promptText =
+    typeof flow.prompt === "string"
+      ? flow.prompt
+      : `${flow.prompt?.message || ""} ${flow.prompt?.placeholder || ""}`;
+  return !isSecret && /blank/i.test(promptText);
+}
+

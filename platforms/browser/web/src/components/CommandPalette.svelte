@@ -1,6 +1,6 @@
 <script>
   import { orb } from "../lib/store.svelte.js";
-  import { fileIconName, named, SHORTCUT_GROUPS, stepGallery } from "../lib/utils.js";
+  import { fileIconName, handleListKeydown, named, SHORTCUT_GROUPS, stepGallery } from "../lib/utils.js";
   import Icon from "./Icon.svelte";
 
   // 1. Universal Cmd/Ctrl+K Command Palette
@@ -170,34 +170,37 @@
   });
 
   function onPalKey(e) {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      orb.paletteOpen = false;
-      orb.bumpFocus();
-    } else if ((e.key === "ArrowDown" || (e.ctrlKey && e.key.toLowerCase() === "n")) && paletteItems.length) {
-      e.preventDefault();
-      pointerUnlocked = false;
-      palAt = (palAt + 1) % paletteItems.length;
-    } else if ((e.key === "ArrowUp" || (e.ctrlKey && e.key.toLowerCase() === "p")) && paletteItems.length) {
-      e.preventDefault();
-      pointerUnlocked = false;
-      palAt = (palAt - 1 + paletteItems.length) % paletteItems.length;
-    } else if (e.key === "Tab" && paletteItems[palAt]?.completeText) {
+    if (e.key === "Tab" && paletteItems[palAt]?.completeText) {
       e.preventDefault();
       palQuery = paletteItems[palAt].completeText;
       palAt = 0;
       pointerUnlocked = false;
-    } else if (e.key === "Enter" && paletteItems[palAt]) {
-      e.preventDefault();
-      const it = paletteItems[palAt];
-      const split = e.altKey ? (e.shiftKey ? "bottom" : "right") : "";
-      if (it.group === "archived") {
-        it.run(split);
-      } else {
-        orb.paletteOpen = false;
-        it.run(split);
-      }
+      return;
     }
+    handleListKeydown(e, {
+      count: paletteItems.length,
+      index: palAt,
+      ctrlNP: true,
+      onClose: () => {
+        orb.paletteOpen = false;
+        orb.bumpFocus();
+      },
+      onIndex: next => {
+        pointerUnlocked = false;
+        palAt = next;
+      },
+      onSelect: (idx, ev) => {
+        const it = paletteItems[idx];
+        if (!it) return;
+        const split = ev.altKey ? (ev.shiftKey ? "bottom" : "right") : "";
+        if (it.group === "archived") {
+          it.run(split);
+        } else {
+          orb.paletteOpen = false;
+          it.run(split);
+        }
+      },
+    });
   }
 
   // 2. Generic Picker / Field modal (used for menus, confirmations, rename)

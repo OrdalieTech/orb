@@ -76,16 +76,12 @@ func (a *app) mitosisScreen() {
 	}
 	page(func() { header("Mitosis", sub, a.up(), nil) }, func() {
 		// One code pairs two devices: the other shows it, this one takes it, the other says yes.
-		// TODO(mygo 1.0): .Border(pal.rule) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Column().Style(style.Width(style.Fill), style.Padding(16), style.Radius(pane), style.BorderWidth(1), style.BorderColor(pal.rule), style.Gap(8)).Children(func() {
 			ui.Text("Pair a device").Style(style.FontSize(title), style.FontWeight(style.Weight(strong)))
-			// TODO(mygo 1.0): .TextColor(pal.mute) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text("On the other computer, run").Style(style.TextColor(pal.mute))
-			// TODO(mygo 1.0): .Border(pal.rule) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Row().Style(style.Padding(7, 12), style.Radius(soft), style.BorderWidth(1), style.BorderColor(pal.rule)).Children(func() {
 				ui.Text("orb mitosis").Style(style.FontWeight(style.Weight(strong))).Selectable()
 			})
-			// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text("then paste the code it shows. It asks you to approve this computer there; or invite it from here.").Style(style.FontSize(small), style.TextColor(pal.meta))
 			ui.Row().Style(style.Gap(8), style.Padding(6, 0, 6, 0)).Children(func() {
 				if btn("paste code", true, pal.fg, pal.bg) {
@@ -112,15 +108,12 @@ func (a *app) mitosisScreen() {
 		}
 		section("devices", state, func() {
 			for _, m := range peers {
-				// TODO(mygo 1.0): peerRow no longer takes a context: give the key to the element it makes with .Key
 				a.peerRow(m)
 			}
 		})
 		ui.Box().Style(style.Height(6))
 		section(device, "", func() {
-			// TODO(mygo 1.0): .TextColor(pal.mute) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(o.state.Self).Style(style.FontSize(small), style.TextColor(pal.mute)).Selectable()
-			// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text("Each device is approved by fingerprint on its own screen. Pairs stay paired and reconnect by themselves; forget revokes one.").
 				Style(style.FontSize(labelSize+1), style.TextColor(pal.meta), style.Padding(12, 0, 12, 0))
 		})
@@ -159,15 +152,12 @@ func (a *app) peerRow(m Machine) {
 			if m.Version != "" {
 				parts = append(parts, "orb "+m.Version)
 			}
-			// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(strings.Join(parts, " · ")).Style(style.FontSize(labelSize+1), style.TextColor(pal.meta), style.SingleLine(true))
 			next := o.state.Latest
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if u := pairing.updating[m.ID]; u != "" {
 				if next != "" && m.Version != "" && !newer(next, m.Version) && strings.Contains(strings.ToLower(u), "restarting") {
 					delete(pairing.updating, m.ID)
 				} else {
-					// TODO(mygo 1.0): .TextColor(pal.mute) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(u).Style(style.FontSize(labelSize+1), style.TextColor(pal.mute))
 				}
 			}
@@ -189,9 +179,7 @@ func (a *app) peerRow(m Machine) {
 			}
 		}
 		// Named here (it may not say its own name), or forgotten.
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if press(ui.Row().Style(style.Padding(4, 8)).Children(func() {
-			// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text("⋯").Style(style.FontSize(20), style.TextColor(pal.meta))
 		}).Tooltip("Rename or forget")) {
 			a.picker = &picker{title: m.Name, options: []string{"rename", "forget · revoke its access"}, pick: func(s string) {
@@ -382,9 +370,7 @@ func (a *app) inviteScreen() {
 			if valid {
 				ink = pal.fg
 			}
-			// TODO(mygo 1.0): .Border(pal.rule) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Column().Style(style.Width(style.Fill), style.Padding(12), style.Radius(pane), style.BorderWidth(1), style.BorderColor(pal.rule), style.Gap(8)).Children(func() {
-				// TODO(mygo 1.0): .TextColor(ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(installAndJoin).Style(style.FontSize(11.5), style.TextColor(ink)).Selectable()
 				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(8)).Children(func() {
 					if code != "" && valid && btn("copy install + join", true, pal.fg, pal.bg) {
@@ -416,10 +402,8 @@ func (a *app) inviteScreen() {
 						if name == "" {
 							name = cl.ID
 						}
-						// TODO(mygo 1.0): .Border(pal.rule) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						chip := hover(ui.Row().Key("client:"+cl.ID).Style(style.Padding(4, 10), style.Radius(soft), style.BorderWidth(1), style.BorderColor(pal.rule), style.Align(style.Center)), pal.hover)
 						chip.Children(func() {
-							// TODO(mygo 1.0): .TextColor(pal.fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							ui.Text("hand to "+name).Style(style.FontSize(12), style.FontWeight(style.Weight(medium)), style.TextColor(pal.fg), style.SingleLine(true))
 						})
 						if press(chip.Tooltip("Copy a ready-to-paste prompt for " + name)) {
@@ -443,10 +427,8 @@ func (a *app) inviteScreen() {
 				ui.Column().Style(style.Grow(1), style.Basis(0), style.Gap(8)).Children(func() {
 					ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
 						dot(pal.mute, 7, true, false)
-						// TODO(mygo 1.0): .TextColor(pal.mute) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Text("waiting for the other device").Style(style.FontSize(small), style.TextColor(pal.mute))
 					})
-					// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text("Scan with Orb on iOS or Android, or open the browser link on any device. You approve it here by fingerprint once it claims the code. Single use, valid for ten minutes.").
 						Style(style.FontSize(labelSize+1), style.TextColor(pal.meta))
 					if code != "" && valid {
@@ -504,15 +486,12 @@ func (a *app) joinScreen(code string) {
 		c.After(1100*time.Millisecond, func() { a.bump() })
 	}
 	page(func() { header("Pair", "", func() { o.send("join.cancel"); a.back() }, nil) }, func() {
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if state == "" {
 			if !pairing.editing && pairing.inviter != "" {
 				// A valid code reads as what it is: an invitation from one device, for a while.
-				// TODO(mygo 1.0): .Border(pal.rule) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Column().Style(style.Width(style.Fill), style.Padding(16), style.Radius(pane), style.BorderWidth(1), style.BorderColor(pal.rule)).Children(func() {
 					label("invitation from")
 					ui.Text(fingerprint(pairing.inviter, 8)).Style(style.FontSize(28), style.FontWeight(style.Weight(strong)), style.Padding(8, 0, 8, 0))
-					// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(pairing.inviter).Style(style.FontSize(labelSize+1), style.TextColor(pal.meta)).Selectable()
 					ui.Row().Style(style.Width(style.Fill), style.Padding(12, 0, 12, 0)).Children(func() {
 						left, valid := countdown(pairing.expires)
@@ -520,21 +499,17 @@ func (a *app) joinScreen(code string) {
 						if !valid {
 							t.Style(style.TextColor(rupture))
 						}
-						// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						if press(ui.Text("edit").Style(style.FontSize(small), style.TextColor(pal.meta))) {
 							pairing.editing = true
 						}
 					})
 				})
-				// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text("Pairing lets that device read and drive this computer's conversations. Once it approves this computer, you get its conversations and can start Orb in its folders. Pair only with a device you know.").
 					Style(style.FontSize(labelSize+1), style.TextColor(pal.meta))
 			} else {
-				// TODO(mygo 1.0): .TextColor(pal.mute) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text("Paste the code from  orb mitosis.").Style(style.TextColor(pal.mute))
 				ui.TextAreaBase(a.strSig("pairing-code", &pairing.code)).Placeholder("orb-mitosis:v1:…").Style(style.PlaceholderColor(pal.meta), style.FontSize(12), style.Width(style.Fill), style.MinHeight(120), style.Padding(16), style.Radius(pane), style.BorderWidth(1), style.BorderColor(pal.fg)).AutoFocus()
 				if pairing.inviter != "" {
-					// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text("from "+fingerprint(pairing.inviter, 8)).Style(style.FontSize(labelSize+1), style.TextColor(pal.meta))
 				}
 			}
@@ -556,13 +531,10 @@ func (a *app) joinScreen(code string) {
 			heading, sub = "Paired", "The other device said yes. Its sessions appear on Home."
 		}
 		ui.Text(heading).Style(style.FontSize(24), style.FontWeight(style.Weight(strong)), style.Padding(12, 0, 0, 0))
-		// TODO(mygo 1.0): .TextColor(pal.mute) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(sub).Style(style.TextColor(pal.mute))
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if state != "paired" {
 			// The fingerprint exactly as the terminal prints it, its start large enough to compare at a glance.
 			ui.Text(fingerprint(o.state.Self, 8)).Style(style.FontSize(28), style.FontWeight(style.Weight(strong)))
-			// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(o.state.Self).Style(style.FontSize(small), style.TextColor(pal.meta)).Selectable()
 			ui.Row().Style(style.Width(style.Fill), style.Gap(10), style.Padding(8, 0, 0, 0)).Children(func() {
 				dot(pal.mute, 8, true, false)
@@ -570,7 +542,6 @@ func (a *app) joinScreen(code string) {
 				if state == "claiming" {
 					waiting = "reaching the other device"
 				}
-				// TODO(mygo 1.0): .TextColor(pal.mute) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(waiting).Style(style.Grow(1), style.TextColor(pal.mute))
 				if btn("cancel", false, pal.fg, pal.bg) {
 					o.send("join.cancel")

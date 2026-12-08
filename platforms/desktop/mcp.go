@@ -104,14 +104,12 @@ func (a *app) mcpScreen(peer string) {
 			if pg.adding {
 				addText = "cancel"
 			}
-			// TODO(mygo 1.0): link no longer takes a context: give the key to the element it makes with .Key
 			if link(addText, "") {
 				pg.adding = !pg.adding
 				pg.note = ""
 			}
 		})
 		// Device selector chips when multiple machines are available.
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if len(a.o.home.Machines) > 1 {
 			ui.Row().Style(style.Width(style.Fill), style.Gap(6), style.Wrap(true), style.Padding(0, margin, 8)).Children(func() {
 				for _, m := range a.o.home.Machines {
@@ -122,7 +120,6 @@ func (a *app) mcpScreen(peer string) {
 					if m.ID == peer {
 						kind = inverted
 					}
-					// TODO(mygo 1.0): chip no longer takes a context: give the key to the element it makes with .Key
 					if press(chip(m.Name, kind)) && m.ID != peer {
 						if len(a.stack) > 0 {
 							a.stack[len(a.stack)-1].peer = m.ID
@@ -142,18 +139,15 @@ func (a *app) mcpScreen(peer string) {
 				ui.Text(cmp.Or(flow.Detail, "sign-in failed for "+serverName)).Style(style.FontSize(small), style.TextColor(rupture), style.Padding(6, 0, 6, 0))
 			} else {
 				ui.Column().Style(style.Width(style.Fill), style.Padding(14, 16), style.Radius(pane), style.BorderWidth(1), style.BorderColor(pal.rule), style.Gap(8), style.Margin(6, 0, 12)).Children(func() {
-					// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					label("sign in · " + serverName).Style(style.TextColor(pal.meta))
 					a.loginFlow(flow, &pg.loginVP, peer != a.o.state.Self, nil)
 				})
 			}
 		}
 
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if pg.note != "" {
 			ui.Text(pg.note).Style(style.FontSize(small), style.TextColor(rupture), style.Padding(6, 0, 6, 0))
 		}
-		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		for i, e := range pg.errors {
 			ui.Text(e).Key(fmt.Sprintf("err:%d", i)).Style(style.FontSize(small), style.TextColor(rupture), style.Padding(2, 0, 2, 0))
 		}
@@ -163,7 +157,6 @@ func (a *app) mcpScreen(peer string) {
 		}
 
 		for _, s := range pg.servers {
-			// TODO(mygo 1.0): mcpServerRow no longer takes a context: give the key to the element it makes with .Key
 			a.mcpServerRow(peer, pg, s)
 		}
 
@@ -265,12 +258,10 @@ func (a *app) mcpServerRow(peer string, pg *mcpPage, s MCPServer) {
 					w = strong
 					ink = pal.fg
 				}
-				// TODO(mygo 1.0): .TextColor(ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(s.Name).Style(style.FontSize(15), style.FontWeight(style.Weight(w)), style.TextColor(ink), style.SingleLine(true))
 				if needsSignIn {
 					ui.Row().Style(style.Gap(0), style.Align(style.Center)).Children(func() {
 						if target != "" {
-							// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							ui.Text(target+" · ").Style(style.FontSize(12), style.TextColor(pal.meta), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
 						}
 						ui.Text("needs sign-in").Style(style.FontSize(12), style.TextColor(rupture), style.SingleLine(true), style.NoShrink(true))
@@ -283,7 +274,6 @@ func (a *app) mcpServerRow(peer string, pg *mcpPage, s MCPServer) {
 						sub = target
 					}
 					if sub != "" {
-						// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Text(sub).Style(style.FontSize(12), style.TextColor(pal.meta), style.SingleLine(true))
 					}
 				}
@@ -299,7 +289,6 @@ func (a *app) mcpServerRow(peer string, pg *mcpPage, s MCPServer) {
 						a.o.send("login", "machine", peer, "provider", "mcp:"+s.Name, "auth", "oauth")
 					}
 				}
-				// TODO(mygo 1.0): mcpToggle no longer takes a context: give the key to the element it makes with .Key
 				if press(mcpToggle(s.Enabled)) {
 					pg.note = ""
 					then(a.o, func(_ struct{}, err error) {
@@ -310,7 +299,6 @@ func (a *app) mcpServerRow(peer string, pg *mcpPage, s MCPServer) {
 					}, "mcp.toggle", "machine", peer, "name", s.Name, "on", !s.Enabled)
 				}
 				more := hover(ui.Row().Key("more").Style(style.Width(26), style.Height(26), style.Radius(soft), style.Justify(style.Center), style.Align(style.Center)), pal.hover).Style(style.Cursor(style.CursorPointer)).Children(func() {
-					// TODO(mygo 1.0): .TextColor(pal.mute) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text("···").Style(style.FontSize(13), style.FontWeight(style.Weight(medium)), style.TextColor(pal.mute), style.SingleLine(true))
 				})
 				more.Menu(fillMenu)
@@ -325,13 +313,10 @@ func (a *app) mcpAddForm(peer string, pg *mcpPage) {
 	pal := p()
 	ui.Column().Style(style.Width(style.Fill), style.Padding(14, 16), style.Radius(pane), style.BorderWidth(1), style.BorderColor(pal.rule), style.Gap(10), style.Margin(4, 0, 8)).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(8)).Children(func() {
-			// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			label("add mcp server").Style(style.Grow(1), style.TextColor(pal.meta))
-			// TODO(mygo 1.0): chip no longer takes a context: give the key to the element it makes with .Key
 			if press(chip("Remote URL", map[bool]int{true: inverted, false: outline}[!pg.local])) {
 				pg.local = false
 			}
-			// TODO(mygo 1.0): chip no longer takes a context: give the key to the element it makes with .Key
 			if press(chip("Local command", map[bool]int{true: inverted, false: outline}[pg.local])) {
 				pg.local = true
 			}
@@ -339,7 +324,6 @@ func (a *app) mcpAddForm(peer string, pg *mcpPage) {
 		field(&pg.name, "Name (e.g. notion, linear)", false)
 		submit := false
 		if !pg.local {
-			// TODO(mygo 1.0): this handler changes submit, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 			field(&pg.url, "https://mcp.example.com/mcp", false).OnSubmit(func() {
 				submit = true
 			})

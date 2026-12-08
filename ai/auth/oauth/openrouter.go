@@ -2,7 +2,6 @@ package oauth
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -56,12 +55,8 @@ func NewOpenRouter(options *OpenRouterOptions) *OpenRouter {
 	if configured.LoginTimeout == 0 {
 		configured.LoginTimeout = openRouterLoginTimeout
 	}
-	if configured.HTTPClient == nil {
-		configured.HTTPClient = defaultHTTPClient
-	}
-	if configured.Random == nil {
-		configured.Random = rand.Reader
-	}
+	configured.HTTPClient = defaultClient(configured.HTTPClient)
+	configured.Random = defaultRandom(configured.Random)
 	if configured.Listen == nil {
 		configured.Listen = defaultListen
 	}

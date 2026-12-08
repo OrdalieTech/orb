@@ -703,52 +703,24 @@ func (a *app) renderNativeCarousel(winW float32) {
 // selectWorkspaceQuiet switches active workspace state and launches the smooth 150ms spring glide
 // WITHOUT triggering a global a.bump() on Frame 0 (zero stutter during touchpad glides!).
 func (a *app) selectWorkspaceQuiet(i int) {
-	if i < 0 || i >= len(a.workspaces) {
+	if !a.activateWorkspace(i) {
 		return
 	}
-	a.syncWorkspace()
-	a.home = false
-	a.activeWS = i
-	ws := a.workspaces[i]
-	a.root = ws.root
-	if ws.active == nil || !a.contains(ws.active) {
-		ws.active = a.root.tiles(nil)[0]
-	}
-	a.active = ws.active
-	a.tab = a.active.tab
-	a.zoomed = nil
-	a.overview = false
-	a.stack, a.fresh = nil, nil
-	a.saveTiles()
 	a.syncCarouselScroll(i, false)
 }
 
 // selectWorkspaceFromCarousel updates active workspace state after native ScrollSnap settles
 // on card idx, without issuing a redundant ScrollIntoView.
 func (a *app) selectWorkspaceFromCarousel(i int) {
-	if i < 0 || i >= len(a.workspaces) || i == a.activeWS {
+	if i == a.activeWS || !a.activateWorkspace(i) {
 		return
 	}
-	a.syncWorkspace()
-	a.home = false
-	a.activeWS = i
-	ws := a.workspaces[i]
-	a.root = ws.root
-	if ws.active == nil || !a.contains(ws.active) {
-		ws.active = a.root.tiles(nil)[0]
-	}
-	a.active = ws.active
-	a.tab = a.active.tab
-	a.zoomed = nil
-	a.overview = false
-	a.stack, a.fresh = nil, nil
 	if a.carouselActiveWS != nil {
 		a.carouselActiveWS.Set(i)
 	}
 	if a.carouselMountWS != nil {
 		a.carouselMountWS.Set(i)
 	}
-	a.saveTiles()
 }
 
 func abs32(v float32) float32 {

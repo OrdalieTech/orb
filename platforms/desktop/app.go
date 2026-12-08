@@ -47,8 +47,6 @@ type pendingAttachment struct {
 	uploading bool
 }
 
-// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
-// TODO(mygo 1.0): ui.ListState is gone: List takes items, a key and a row function; selection is a *ui.Signal[K] or a *ui.Set[K]
 // app is everything the window shows that the view does not say: where it is, each conversation's
 // draft, the sheets open.
 type app struct {
@@ -1282,6 +1280,81 @@ func (a *app) strSig(key string, ptr *string) *ui.Signal[string] {
 
 // popover opens out of its trigger, which at is bound to: from 95% and transparent to whole in
 // 200 ms, easing out, growing from the trigger's side; a press outside or Escape closes it. One a
+// watchDialog binds an optional bool pointer to a DialogBase open signal, invoking onClose and bumping on dismiss.
+func watchDialog(open *bool, onClose func()) *ui.Signal[bool] {
+	c := ui.Current()
+	init := true
+	if open != nil {
+		init = *open
+	}
+	sig := ui.NewSignal(init)
+	ui.Watch(sig.Get, func(v, _ bool) {
+		if open != nil {
+			*open = v
+		}
+		if !v {
+			if onClose != nil {
+				onClose()
+			}
+			triggerClickBump(c)
+		}
+	})
+	return sig
+}
+
+// listNav unifies keyboard navigation (Up/Down/Ctrl+P/Ctrl+N), pointer-lock on keyboard move,
+// and hover selection across keyboard-navigated list sheets.
+type listNav struct {
+	pick   *int
+	n      int
+	wrap   bool
+	locked *bool
+	lastX  *float32
+	lastY  *float32
+	bump   func()
+}
+
+func (ln listNav) move(delta int) {
+	if ln.n <= 0 {
+		return
+	}
+	if ln.wrap {
+		*ln.pick = (*ln.pick + delta + ln.n) % ln.n
+	} else {
+		*ln.pick = min(max(*ln.pick+delta, 0), ln.n-1)
+	}
+	if ln.locked != nil {
+		*ln.locked = true
+	}
+	ln.bump()
+}
+
+func (ln listNav) bindKeys() {
+	ui.Shortcut(0, ui.KeyDown, func() { ln.move(1) })
+	ui.Shortcut(0, ui.KeyUp, func() { ln.move(-1) })
+	ui.Shortcut(ui.Ctrl, ui.KeyN, func() { ln.move(1) })
+	ui.Shortcut(ui.Ctrl, ui.KeyP, func() { ln.move(-1) })
+}
+
+func (ln listNav) onPointerMove(x, y float32) {
+	if ln.locked == nil || ln.lastX == nil || ln.lastY == nil {
+		return
+	}
+	if x != *ln.lastX || y != *ln.lastY {
+		*ln.lastX, *ln.lastY = x, y
+		*ln.locked = false
+	}
+}
+
+func (ln listNav) onHover(i int) func(bool) {
+	return func(in bool) {
+		if in && (ln.locked == nil || !*ln.locked) {
+			*ln.pick = i
+			ln.bump()
+		}
+	}
+}
+
 // key opened shows at once, as anything a key does.
 // popover opens a floating panel anchored to the screen rect of *at (above if *at sits in
 // the lower half of the window, below otherwise). Anchoring by measured rect inside DialogBase
@@ -1302,16 +1375,11 @@ func popover(at *ui.Element, open *bool, width float32, keyed bool, body func(),
 		room = b.Y
 	}
 	left := min(max(b.X, 8), max(sz.Width-width-8, 8))
-	openSig := ui.NewSignal(*open)
-	ui.Watch(openSig.Get, func(v, _ bool) {
-		*open = v
-		if !v {
-			if len(onClose) > 0 && onClose[0] != nil {
-				onClose[0]()
-			}
-			triggerClickBump(c)
-		}
-	})
+	var closeFn func()
+	if len(onClose) > 0 {
+		closeFn = onClose[0]
+	}
+	openSig := watchDialog(open, closeFn)
 	ui.DialogBase(openSig, func(backdrop, panel ui.Element) {
 		backdrop.Style(style.Background(style.Transparent))
 		pos := style.Top(b.Y + b.H + 6)
@@ -1338,17 +1406,12 @@ func popover(at *ui.Element, open *bool, width float32, keyed bool, body func(),
 
 // modal is a centered dialog over the dimmed window.
 func modal(open *bool, width float32, body func(), onClose ...func()) {
-	c, pal := ui.Current(), p()
-	openSig := ui.NewSignal(*open)
-	ui.Watch(openSig.Get, func(v, _ bool) {
-		*open = v
-		if !v {
-			if len(onClose) > 0 && onClose[0] != nil {
-				onClose[0]()
-			}
-			triggerClickBump(c)
-		}
-	})
+	pal := p()
+	var closeFn func()
+	if len(onClose) > 0 {
+		closeFn = onClose[0]
+	}
+	openSig := watchDialog(open, closeFn)
 	ui.DialogBase(openSig, func(backdrop, panel ui.Element) {
 		backdrop.Style(style.Background(style.RGBA(0, 0, 0, 0.32)))
 		panel.Style(
@@ -1371,7 +1434,6 @@ func menuRow(text, note string, chosen bool) ui.Element {
 		}
 		ui.Text(text).Style(style.Grow(1), style.Basis(0), style.FontWeight(style.Weight(w)), style.SingleLine(true)).Tooltip(text)
 		if note != "" {
-			// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			label(note).Style(style.TextColor(pal.meta))
 		}
 		if chosen {
@@ -1389,16 +1451,9 @@ func (a *app) pickerSheet() {
 	} else {
 		a.pickerPick = 0
 	}
-	move := func(delta int) {
-		if n > 0 {
-			a.pickerPick = (a.pickerPick + delta + n) % n
-		}
-	}
+	nav := listNav{pick: &a.pickerPick, n: n, wrap: true, bump: a.bump}
 	list := func() {
-		ui.Shortcut(0, ui.KeyDown, func() { move(1); a.bump() })
-		ui.Shortcut(0, ui.KeyUp, func() { move(-1); a.bump() })
-		ui.Shortcut(ui.Ctrl, ui.KeyN, func() { move(1); a.bump() })
-		ui.Shortcut(ui.Ctrl, ui.KeyP, func() { move(-1); a.bump() })
+		nav.bindKeys()
 		ui.Shortcut(0, ui.KeyEnter, func() {
 			if n > 0 {
 				chosen := pk.options[a.pickerPick]
@@ -1436,12 +1491,7 @@ func (a *app) pickerSheet() {
 				if i == a.pickerPick {
 					row.Style(style.Background(pal.raised))
 				}
-				row.OnHover(func(in bool) {
-					if in {
-						a.pickerPick = i
-						a.bump()
-					}
-				})
+				row.OnHover(nav.onHover(i))
 				onPress(row, func() {
 					a.picker = nil
 					pk.pick(o)
@@ -1506,10 +1556,7 @@ func (a *app) toast() {
 				ui.Animate(&ui.Transition{Animation: passing, Pose: true, Opacity: true}),
 			).
 				Children(func() {
-					// TODO(mygo 1.0): .TextColor(pal.bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(a.notice).Style(style.FontSize(small), style.TextColor(pal.bg), style.MaxWidth(520), style.MaxLines(3))
-					// TODO(mygo 1.0): .TextColor(pal.bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 					if a.undo != nil && press(ui.Text("undo").Style(style.FontSize(small), style.FontWeight(style.Weight(strong)), style.TextColor(pal.bg))) {
 						a.undo()
 						a.notice, a.undo = "", nil
@@ -1548,14 +1595,11 @@ func (a *app) settingsModal() {
 	sz := c.Size().Get()
 	w := min(max(sz.Width-48, 340), 900)
 	h := min(max(sz.Height-64, 380), 660)
-	open := ui.NewSignal(true)
-	ui.Watch(open.Get, func(v, _ bool) {
-		if !v {
-			a.stack = nil
-			a.fresh = nil
-			reread()
-			a.bump()
-		}
+	open := watchDialog(nil, func() {
+		a.stack = nil
+		a.fresh = nil
+		reread()
+		a.bump()
 	})
 	ui.DialogBase(open, func(backdrop, panel ui.Element) {
 		backdrop.Style(

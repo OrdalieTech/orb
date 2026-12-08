@@ -48,9 +48,7 @@ func (a *app) topBarUpdatePill() {
 	} else if a.upd.needsDownload {
 		label = "Download " + ver
 	}
-	// TODO(mygo 1.0): .Background(pal.fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	pill := hover(ui.Row().Key("topbar-update").Style(s.Height(24), s.Padding(0, 9), s.Gap(6), s.Radius(99), s.Background(pal.fg), s.Align(s.Center)), pal.fg.Alpha(0.86)).Children(func() {
-		// TODO(mygo 1.0): .TextColor(pal.bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(label).Style(s.FontSize(11), s.FontWeight(s.Weight(medium)), s.TextColor(pal.bg), s.SingleLine(true))
 	})
 	if press(pill.Tooltip("Install Orb "+ver)) && !a.upd.updating {
@@ -101,7 +99,6 @@ func (a *app) workspaceTabs() {
 			drawPip = func() {
 				if isFileTab(t.tab) {
 					if m, _, ok := parseFileTab(t.tab); ok && m == "mitosis" {
-						// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Text("◈").Style(s.FontSize(11), s.TextColor(pal.meta))
 						return
 					}
@@ -145,7 +142,6 @@ func (a *app) workspaceTabs() {
 		}
 
 		// Top-level workspace tabs
-		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		for i, ws := range a.workspaces {
 			wsIdx := i
 			panes := ws.root.tiles(nil)
@@ -385,7 +381,6 @@ func (a *app) tabChips(x *tile) {
 				a.show("")
 			}
 		}
-		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		for _, id := range shown {
 			i := slices.Index(x.tabs, id)
 			if isClientTab(id) {
@@ -413,7 +408,6 @@ func (a *app) tabChips(x *tile) {
 					if on {
 						w = strong
 					}
-					// TODO(mygo 1.0): .TextColor(ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(title).Style(s.MaxWidth(170), s.Shrink(1), s.MinWidth(36), s.FontSize(small), s.FontWeight(s.Weight(w)), s.TextColor(ink), s.SingleLine(true))
 					if dirty {
 						ui.Text("•").Style(s.FontSize(small), s.FontWeight(s.Weight(strong)), s.TextColor(rupture))
@@ -484,14 +478,12 @@ func (a *app) tabChips(x *tile) {
 					if on || t.Unread > 0 {
 						w = strong
 					}
-					// TODO(mygo 1.0): .TextColor(ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(cmp.Or(t.Title, "new session")).Style(s.MaxWidth(170), s.Shrink(1), s.MinWidth(36), s.FontSize(small), s.FontWeight(s.Weight(w)), s.TextColor(ink), s.SingleLine(true))
 				}
 				switch {
 				case t.Ask != nil:
 					ui.Text("asks").Style(s.FontSize(12), s.TextColor(rupture))
 				case t.Unread > 0 && !on:
-					// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text("("+map[bool]string{true: "99+", false: strconv.Itoa(t.Unread)}[t.Unread > 99]+")").Style(s.TextColor(pal.meta), s.FontSize(labelSize+1), s.FontWeight(s.Weight(strong)))
 				}
 				// Its × has its place always, as a browser's tab: shown on it or under the pointer.
@@ -992,19 +984,19 @@ func (a *app) paletteSheet() {
 			choose("")
 			a.bump()
 		})
-		ui.Shortcut(0, ui.KeyDown, func() { a.pick++; a.palettePtrLocked = true; a.bump() })
-		ui.Shortcut(0, ui.KeyUp, func() { a.pick--; a.palettePtrLocked = true; a.bump() })
-		ui.Shortcut(ui.Ctrl, ui.KeyN, func() { a.pick++; a.palettePtrLocked = true; a.bump() })
-		ui.Shortcut(ui.Ctrl, ui.KeyP, func() { a.pick--; a.palettePtrLocked = true; a.bump() })
+		nav := listNav{
+			pick:   &a.pick,
+			n:      len(hits),
+			locked: &a.palettePtrLocked,
+			lastX:  &a.palettePtrX,
+			lastY:  &a.palettePtrY,
+			bump:   a.bump,
+		}
+		nav.bindKeys()
 		ui.Shortcut(cmd, ui.KeyEnter, func() { choose("right"); a.bump() })
 		ui.Shortcut(ui.Alt, ui.KeyEnter, func() { choose("right"); a.bump() })
 		ui.Shortcut(ui.Alt|ui.Shift, ui.KeyEnter, func() { choose("bottom"); a.bump() })
-		ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(440), s.Shrink(1), s.Padding(0, 6, 8)).OnPointerMove(func(x, y float32) {
-			if x != a.palettePtrX || y != a.palettePtrY {
-				a.palettePtrX, a.palettePtrY = x, y
-				a.palettePtrLocked = false
-			}
-		}).Children(func() {
+		ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(440), s.Shrink(1), s.Padding(0, 6, 8)).OnPointerMove(nav.onPointerMove).Children(func() {
 			if len(hits) == 0 {
 				ui.Text("Nothing matches “"+strings.TrimSpace(a.search)+"”").Style(s.Padding(12, 10), s.FontSize(12), s.TextColor(pal.meta))
 			}
@@ -1029,12 +1021,7 @@ func (a *app) paletteSheet() {
 				if i == a.pick {
 					row.Style(s.Background(pal.raised))
 				}
-				row.OnHover(func(in bool) {
-					if in && !a.palettePtrLocked {
-						a.pick = i
-						a.bump()
-					}
-				})
+				row.OnHover(nav.onHover(i))
 				if h.thread != nil {
 					if h.archived {
 						e := *h.thread
@@ -1070,7 +1057,6 @@ func (a *app) paletteSheet() {
 				if a.showArchived {
 					ink = pal.fg
 				}
-				// TODO(mygo 1.0): .TextColor(ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(label).Style(s.FontSize(labelSize+1), s.TextColor(ink), s.SingleLine(true))
 			})
 			if press(chip) {
@@ -1125,20 +1111,16 @@ func (a *app) magi() {
 		{"orb", version, map[bool]string{true: "This computer runs the newest Orb", false: "Orb " + o.state.Latest + " is out: orb update, then orb mitosis stop && orb mitosis start"}[current], current, false},
 	}
 	ui.Row().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		for _, v := range votes {
 			ink, verdict := pal.mute, "承認"
 			if !v.yes {
 				ink, verdict = rupture, "否決"
 			}
-			// TODO(mygo 1.0): .Border(pal.rule.Alpha(0.8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			cell := ui.Column().Key(v.name).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Padding(6, 8), s.Gap(2), s.Radius(4), s.BorderWidth(1), s.BorderColor(pal.rule.Alpha(0.8))).Tooltip(v.tip)
 			cell.Children(func() {
 				label(v.name)
 				ui.Row().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-					// TODO(mygo 1.0): .TextColor(ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(v.value).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.FontSize(12), s.TextColor(ink), s.SingleLine(true))
-					// TODO(mygo 1.0): .TextColor(ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(verdict).Style(s.FontSize(labelSize), s.FontWeight(s.Weight(strong)), s.TextColor(ink))
 				})
 			})

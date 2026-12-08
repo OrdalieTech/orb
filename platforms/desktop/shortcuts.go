@@ -123,15 +123,12 @@ func (a *app) restorePromptFocus() {
 func (a *app) shortcutsSheet() {
 	c := ui.Current()
 	pal := p()
-	open := ui.NewSignal(true)
-	ui.Watch(open.Get, func(v, _ bool) {
-		if !v {
-			a.shortcutsOpen = false
-			a.shortcutsFocused = false
-			a.shortcutsQuery = ""
-			a.restorePromptFocus()
-			a.bump()
-		}
+	open := watchDialog(nil, func() {
+		a.shortcutsOpen = false
+		a.shortcutsFocused = false
+		a.shortcutsQuery = ""
+		a.restorePromptFocus()
+		a.bump()
 	})
 	ui.DialogBase(open, func(backdrop, panel ui.Element) {
 		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.42)))
@@ -182,25 +179,19 @@ func (a *app) shortcutsSheet() {
 			}
 			ui.ScrollView().Key("shortcuts-scroll").Style(s.Width(s.Fill), s.MaxHeight(460)).Children(func() {
 				if len(groups) == 0 {
-					// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text("No matching shortcuts").Style(s.Padding(16, 4), s.FontSize(small), s.TextColor(pal.meta))
 					return
 				}
 				ui.Box().Style(s.Width(s.Fill), s.Columns(s.Repeat(cols, s.Fr(1))), s.Gap(18)).Children(func() {
 					for _, g := range groups {
 						ui.Column().Key("sg:"+g.title).Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-							// TODO(mygo 1.0): .TextColor(pal.fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							ui.Text(g.title).Style(s.FontSize(12), s.FontWeight(s.Weight(strong)), s.TextColor(pal.fg), s.SingleLine(true))
 							for _, it := range g.items {
 								ui.Row().Key("si:"+it.desc).Style(s.Width(s.Fill), s.Gap(10), s.Padding(3, 0), s.Align(s.Center)).Children(func() {
-									// TODO(mygo 1.0): .TextColor(pal.mute) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 									ui.Text(it.desc).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.FontSize(12), s.TextColor(pal.mute), s.MaxLines(2))
 									ui.Row().Style(s.Gap(3), s.Align(s.Center)).Children(func() {
 										for ki, k := range it.keys {
-											// TODO(mygo 1.0): .Background(pal.recessed) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-											// TODO(mygo 1.0): .Border(pal.rule) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 											ui.Row().Key(it.desc+"-"+k+string(rune('0'+ki))).Style(s.Padding(2, 6), s.Radius(4), s.Background(pal.recessed), s.BorderWidth(1), s.BorderColor(pal.rule), s.Align(s.Center)).Children(func() {
-												// TODO(mygo 1.0): .TextColor(pal.fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 												ui.Text(k).Style(s.FontSize(11), s.FontWeight(s.Weight(medium)), s.TextColor(pal.fg), s.SingleLine(true))
 											})
 										}

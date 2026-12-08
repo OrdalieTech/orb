@@ -14,7 +14,6 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// TODO(mygo 1.0): ui.Handle is gone: an ui.Element lasts as long as the element; keep it with .Ref(&el)
 // tile is a part of the window, as a tiling window manager cuts it: two tiles, side by side or one
 // above the other, or a tile showing a conversation (Home for none) or the terminal where one runs.
 // Both hands work it: the keys (⌘D, ⌘⇧D, ⌘W, ⌘[ ⌘], ⌘=, ⌘J) and the pointer (a thread or a tile
@@ -152,10 +151,11 @@ func (a *app) moveTab(id string, to int) {
 	}
 }
 
-// selectWorkspace switches the window to workspace i, preserving the previous workspace's split tree.
-func (a *app) selectWorkspace(i int, focusPrompt bool) {
+// activateWorkspace switches the active workspace state to workspace i, preserving the previous
+// workspace's split tree and persisting the tile layout. Returns false if i is out of range.
+func (a *app) activateWorkspace(i int) bool {
 	if i < 0 || i >= len(a.workspaces) {
-		return
+		return false
 	}
 	a.syncWorkspace()
 	a.home = false
@@ -170,6 +170,15 @@ func (a *app) selectWorkspace(i int, focusPrompt bool) {
 	a.zoomed = nil
 	a.overview = false
 	a.stack, a.fresh = nil, nil
+	a.saveTiles()
+	return true
+}
+
+// selectWorkspace switches the window to workspace i, preserving the previous workspace's split tree.
+func (a *app) selectWorkspace(i int, focusPrompt bool) {
+	if !a.activateWorkspace(i) {
+		return
+	}
 	if focusPrompt {
 		a.focus++
 	}
@@ -967,6 +976,38 @@ func (a *app) zones(x *tile) {
 	})
 }
 
+// appendTileLayoutItems appends the shared split, zoom, even-out, and close-tile actions to a menu.
+func (a *app) appendTileLayoutItems(m *ui.Menu, x *tile, many bool) {
+	m.Item("Split right").Shortcut(cmd, ui.KeyD).OnClick(func() {
+		a.split(x, "right", &tile{})
+		a.bump()
+	})
+	m.Item("Split down").Shortcut(cmd|ui.Shift, ui.KeyD).OnClick(func() {
+		a.split(x, "bottom", &tile{})
+		a.bump()
+	})
+	if many {
+		m.Separator()
+		zoomLabel := "Zoom tile"
+		if a.zoomed == x {
+			zoomLabel = "Back to tiles"
+		}
+		m.Item(zoomLabel).Shortcut(cmd|ui.Shift, ui.KeyEnter).OnClick(func() {
+			a.zoom(x)
+			a.bump()
+		})
+		m.Item("Even out tiles").Shortcut(cmd|ui.Ctrl, ui.KeyEqual).OnClick(func() {
+			a.root.even(true)
+			a.reshape()
+			a.bump()
+		})
+		m.Item("Close tile").Shortcut(cmd|ui.Shift, ui.KeyW).OnClick(func() {
+			a.unsplit(x)
+			a.bump()
+		})
+	}
+}
+
 // tileTools is one compact split/layout button in a tile's bar opening a menu of all split and
 // tile actions with their keyboard shortcuts, keeping the tab strip spacious.
 func (a *app) tileTools() {
@@ -989,34 +1030,7 @@ func (a *app) tileTools() {
 	})
 	btn.Tooltip("Split & layout  " + keys("D")).Menu(func(m *ui.Menu) {
 		a.activate(x)
-		m.Item("Split right").Shortcut(cmd, ui.KeyD).OnClick(func() {
-			a.split(x, "right", &tile{})
-			a.bump()
-		})
-		m.Item("Split down").Shortcut(cmd|ui.Shift, ui.KeyD).OnClick(func() {
-			a.split(x, "bottom", &tile{})
-			a.bump()
-		})
-		if many {
-			m.Separator()
-			zoomLabel := "Zoom tile"
-			if a.zoomed == x {
-				zoomLabel = "Back to tiles"
-			}
-			m.Item(zoomLabel).Shortcut(cmd|ui.Shift, ui.KeyEnter).OnClick(func() {
-				a.zoom(x)
-				a.bump()
-			})
-			m.Item("Even out tiles").Shortcut(cmd|ui.Ctrl, ui.KeyEqual).OnClick(func() {
-				a.root.even(true)
-				a.reshape()
-				a.bump()
-			})
-			m.Item("Close tile").Shortcut(cmd|ui.Shift, ui.KeyW).OnClick(func() {
-				a.unsplit(x)
-				a.bump()
-			})
-		}
+		a.appendTileLayoutItems(m, x, many)
 		if len(a.o.state.Tabs) > 0 {
 			m.Separator()
 			m.Item("Overview grid").Shortcut(cmd, ui.KeyG).OnClick(func() {
@@ -1038,32 +1052,11 @@ func (a *app) tileMenu(bar ui.Element) {
 	many := !a.root.leaf()
 	bar.ContextMenu(func(m *ui.Menu) {
 		a.activate(x) // the menu acts on its tile, which the keys then follow
-		m.Item("Split right").Shortcut(cmd, ui.KeyD).OnClick(func() {
-			a.split(x, "right", &tile{})
-			a.bump()
-		})
-		m.Item("Split down").Shortcut(cmd|ui.Shift, ui.KeyD).OnClick(func() {
-			a.split(x, "bottom", &tile{})
-			a.bump()
-		})
+		a.appendTileLayoutItems(m, x, many)
 		if x.tab != "" && !x.shell {
+			m.Separator()
 			m.Item("Terminal").Shortcut(cmd, ui.KeyJ).OnClick(func() {
 				a.terminalOf(x.tab)
-				a.bump()
-			})
-		}
-		if many {
-			m.Item(map[bool]string{true: "Back to the tiles", false: "Zoom"}[a.zoomed == x]).Shortcut(cmd|ui.Shift, ui.KeyEnter).OnClick(func() {
-				a.zoom(x)
-				a.bump()
-			})
-			m.Item("Even out tiles").Shortcut(cmd, ui.KeyEqual).OnClick(func() {
-				a.root.even(true)
-				a.reshape()
-				a.bump()
-			})
-			m.Item("Close tile").Shortcut(cmd, ui.KeyW).OnClick(func() {
-				a.unsplit(x)
 				a.bump()
 			})
 		}

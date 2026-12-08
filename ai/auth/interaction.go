@@ -155,7 +155,11 @@ func (i *JSONInteraction) Prompt(ctx context.Context, prompt AuthPrompt) (string
 	for n, option := range prompt.Options {
 		options[n] = map[string]string{"id": option.ID, "label": option.Label, "description": option.Description}
 	}
-	i.out.Emit(map[string]any{"type": "prompt", "kind": prompt.Type, "message": prompt.Message, "placeholder": prompt.Placeholder, "options": options})
+	row := map[string]any{"type": "prompt", "kind": prompt.Type, "message": prompt.Message, "placeholder": prompt.Placeholder, "options": options}
+	if prompt.AllowEmpty {
+		row["allow_empty"] = true
+	}
+	i.out.Emit(row)
 	select {
 	case <-ctx.Done():
 		return "", ctx.Err()

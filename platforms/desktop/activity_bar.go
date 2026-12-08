@@ -192,7 +192,6 @@ func (a *app) liveActivityBar(t *Tab) {
 						})
 					}
 
-					// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 					for i, pr := range s.Processes {
 						pr := pr
 						pKey := fmt.Sprintf("livep:%s:%s:%d", t.ID, pr.Key, i)
@@ -203,7 +202,6 @@ func (a *app) liveActivityBar(t *Tab) {
 						ui.Column().Key(pKey).Style(style.Width(style.Fill), style.Gap(2)).Children(func() {
 							pRow := ui.Row().Style(style.Width(style.Fill), style.Padding(2, 6), style.Radius(soft), style.Gap(6), style.Align(style.Center)).Children(func() {
 								feather(processKindIcon(pr.Kind, pr.Verb), 12, pal.mute)
-								// TODO(mygo 1.0): .TextColor(pal.fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 								ui.Text(pr.Verb).Style(style.FontSize(11), style.FontWeight(style.Weight(medium)), style.TextColor(pal.fg), style.SingleLine(true))
 								detail := pr.Target
 								if pr.Detail != "" && pr.Kind != "action" {
@@ -214,7 +212,6 @@ func (a *app) liveActivityBar(t *Tab) {
 									}
 								}
 								if detail != "" {
-									// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 									ui.Text(detail).Style(style.Grow(1), style.Basis(0), style.FontSize(11), style.TextColor(pal.meta), style.SingleLine(true), style.Ellipsis("…"))
 								}
 								if canInspect {
@@ -222,7 +219,6 @@ func (a *app) liveActivityBar(t *Tab) {
 									if pOpen {
 										pChev = "⌄"
 									}
-									// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 									ui.Text(pChev).Style(style.FontSize(11), style.TextColor(pal.meta), style.SingleLine(true))
 								}
 							})
@@ -240,20 +236,16 @@ func (a *app) liveActivityBar(t *Tab) {
 									if pr.Kind == "action" && pr.Key != "" {
 										d := a.details[detKey]
 										if d == nil {
-											// TODO(mygo 1.0): .TextColor(pal.meta) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 											ui.Text("…").Style(style.FontSize(11), style.TextColor(pal.meta))
 										} else {
 											if args := strings.TrimSpace(d["args"]); args != "" {
-												// TODO(mygo 1.0): .TextColor(pal.mute) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 												ui.Text(args).Style(style.FontSize(11), style.TextColor(pal.mute))
 											}
 											if out := strings.TrimSpace(cmp.Or(d["output"], d["text"])); out != "" {
-												// TODO(mygo 1.0): .TextColor(pal.fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 												ui.Text(out).Style(style.FontSize(11), style.TextColor(pal.fg))
 											}
 										}
 									} else if pr.Detail != "" {
-										// TODO(mygo 1.0): .TextColor(pal.mute) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 										ui.Text(pr.Detail).Style(style.FontSize(11), style.TextColor(pal.mute))
 									}
 								})

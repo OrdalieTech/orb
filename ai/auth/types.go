@@ -144,6 +144,7 @@ type AuthPrompt struct {
 	Message     string
 	Placeholder string
 	Options     []PromptOption
+	AllowEmpty  bool
 }
 
 type AuthEventType string

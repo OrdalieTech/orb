@@ -176,11 +176,8 @@ func (a *app) overviewCard(t Tab, idx int, cardH float32) {
 	if active {
 		bg = pal.recessed
 	}
-	// TODO(mygo 1.0): .Background(bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Border(pal.rule.Alpha(0.75)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Border(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	card := ui.Column().Key("ov:"+t.ID).Style(style.Height(cardH), style.Padding(10, 12), style.Gap(6), style.Radius(8), style.Background(bg), style.BorderWidth(1), style.BorderColor(pal.rule.Alpha(0.75)), style.Overflow(style.Clip))
 	if t.Asleep {
-		// TODO(mygo 1.0): .Opacity is an attribute now: put s.Opacity(…) in the element's Style, given a signal or a function of the state
 		card.Style(ui.LiveOpacity(0.72))
 	}
 	card.Drag(overviewDrag{tab: t.ID})
@@ -250,7 +247,6 @@ func (a *app) overviewCard(t Tab, idx int, cardH float32) {
 		}
 		tail := ui.Column().Style(style.Grow(1), style.Basis(0), style.Width(style.Fill), style.Justify(style.End), style.Overflow(style.Clip))
 		tail.Children(func() {
-			// TODO(mygo 1.0): .TextColor(pal.mute) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(preview).Style(style.MaxWidth(style.Percent(100)), style.FontSize(11.5), style.LineHeight(1.42), style.TextColor(pal.mute), style.MaxLines(maxLines))
 		})
 
@@ -273,7 +269,6 @@ func (a *app) overviewCard(t Tab, idx int, cardH float32) {
 					if t.Context > 0.8 {
 						ink = rupture
 					}
-					// TODO(mygo 1.0): .TextColor(ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(strings.Join(parts, " · ")).Style(style.FontSize(10.5), style.TextColor(ink), style.SingleLine(true))
 				}
 				if t.Context > 0 {
@@ -282,10 +277,7 @@ func (a *app) overviewCard(t Tab, idx int, cardH float32) {
 						fillInk = rupture
 					}
 					pct := min(max(t.Context, 0), 1)
-					// TODO(mygo 1.0): .Background(pal.rule) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Box().Style(style.Width(24), style.Height(2), style.Radius(1), style.Background(pal.rule), style.Overflow(style.Clip)).Children(func() {
-						// TODO(mygo 1.0): .Width(float32(24 * pct)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Background(fillInk) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Box().Style(style.Width(float32(24*pct)), style.Height(2), style.Background(fillInk))
 					})
 				}

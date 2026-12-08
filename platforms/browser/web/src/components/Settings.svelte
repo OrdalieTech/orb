@@ -2,9 +2,13 @@
   import { untrack } from "svelte";
   import { orb } from "../lib/store.svelte.js";
   import {
+    allowsEmptyLoginAnswer,
+    filterAccountsByQuery,
     mcpToggle,
     newerVersion,
     PLUGIN_ABOUT,
+    providerHasAccount,
+    providerLabel,
     resetsAt,
     SHORTCUT_GROUPS,
     shortPeer,
@@ -36,6 +40,7 @@
   let selfModelCounts = $state(new Map());
   let secretText = $state("");
   let secretVisible = $state(false);
+  let manualPasteOpen = $state(false);
   let autoCopiedCode = "";
 
   // Plugins state
@@ -102,6 +107,7 @@
       }
     } else if (!f) {
       lastMcpLoginDone = "";
+      manualPasteOpen = false;
     }
   });
 
@@ -390,12 +396,13 @@
     }
   }
 
-  function sendLoginAnswer() {
+  function sendLoginAnswer(flow) {
     const val = secretText.trim();
-    if (!val) return;
+    if (!val && !allowsEmptyLoginAnswer(flow)) return;
     orb.send({ do: "login.answer", text: val });
     secretText = "";
     secretVisible = false;
+    manualPasteOpen = false;
   }
 
   let remoteProviders = $derived(orb.providersByPeer[peerId] || []);
@@ -406,12 +413,12 @@
     if (!q) return remoteProviders;
     return remoteProviders.filter(p => `${p.name} ${p.id}`.toLowerCase().includes(q));
   });
-  let filteredAccounts = $derived.by(() => {
-    const q = providerQuery.trim().toLowerCase();
-    const list = activeMachine?.self || !activeMachine ? selfAccounts : remoteAccounts;
-    if (!q) return list;
-    return list.filter(a => `${a.name} ${a.provider_name || a.provider}`.toLowerCase().includes(q));
-  });
+  let filteredAccounts = $derived(
+    filterAccountsByQuery(
+      activeMachine?.self || !activeMachine ? selfAccounts : remoteAccounts,
+      providerQuery,
+    ),
+  );
   let peerDefault = $derived(orb.defaultsByPeer[peerId] || null);
   let activeVendor = $derived(
     remoteProviders.find(x => x.id === vendorId) || { id: vendorId, name: vendorId, methods: [] },
@@ -427,6 +434,101 @@
     return m ? { machine: m, def: orb.defaultsByPeer[m.id] } : null;
   });
 </script>
+
+{#snippet loginFlowCard(flow, opts)}
+  <div class="flow-card">
+    {#if opts.badge}
+      <span class="hud-label"><span class="idx">{opts.badge}</span><span>{opts.badgeLabel}</span></span>
+    {/if}
+    {#if flow.state === "starting"}
+      <p class="meta">{flow.detail || "starting…"}</p>
+    {:else if flow.state === "browser"}
+      <h3>Continue in the browser</h3>
+      {#if flow.url}
+        <div class="actions">
+          <a class="btn inverted" href={flow.url} target="_blank" rel="noreferrer">open the sign-in page</a>
+          <button
+            type="button"
+            class="btn subtle"
+            onclick={() => navigator.clipboard?.writeText(flow.url).then(() => orb.showToast("link copied")).catch(() => {})}
+          >copy link</button>
+        </div>
+      {/if}
+      <p class="meta">{flow.instructions || flow.detail || "Finish on the page, then paste the code it shows or the final redirect URL here."}</p>
+      {#if flow.prompt || manualPasteOpen}
+        <div class="ans-row">
+          <input
+            type="text"
+            bind:value={secretText}
+            placeholder={flow.prompt?.placeholder || "paste code or redirect URL"}
+            onkeydown={e => { if (e.key === "Enter") sendLoginAnswer(flow); }}
+          />
+          <button type="button" class="btn inverted" disabled={!secretText.trim()} onclick={() => sendLoginAnswer(flow)}>save</button>
+        </div>
+      {:else}
+        <button type="button" class="btn plain" onclick={() => (manualPasteOpen = true)}>paste code manually</button>
+      {/if}
+    {:else if flow.state === "code"}
+      <span class="hud-label"><span class="idx">CODE</span><span>enter this code (copied)</span></span>
+      <button
+        type="button"
+        class="code-big"
+        onclick={() => navigator.clipboard?.writeText(flow.code).then(() => orb.showToast("code copied")).catch(() => {})}
+      >{flow.code}</button>
+      {#if flow.url}
+        <a class="btn inverted" href={flow.url} target="_blank" rel="noreferrer">open sign-in page</a>
+      {/if}
+      {#if flow.detail}<p class="meta">{flow.detail}</p>{/if}
+    {:else if flow.state === "asking"}
+      <p class="meta">{typeof flow.prompt === "string" ? flow.prompt : (flow.prompt?.message || "")}</p>
+      {#if flow.prompt?.options?.length}
+        <div class="actions">
+          {#each flow.prompt.options as opt, idx}
+            <button
+              type="button"
+              class="btn"
+              class:inverted={idx === 0}
+              onclick={() => orb.send({ do: "login.answer", text: opt.id })}
+            >{opt.label}</button>
+          {/each}
+        </div>
+      {:else}
+        {@const isSec = !!flow.secret || flow.prompt?.kind === "secret"}
+        {@const canEmpty = allowsEmptyLoginAnswer(flow)}
+        <div class="ans-row">
+          <input
+            type={isSec && !secretVisible ? "password" : "text"}
+            bind:value={secretText}
+            placeholder={flow.prompt?.placeholder || (isSec ? "paste it here" : "")}
+            autocomplete="off"
+            onkeydown={e => { if (e.key === "Enter") sendLoginAnswer(flow); }}
+          />
+          {#if isSec}
+            <button type="button" class="btn subtle" onclick={() => (secretVisible = !secretVisible)}>
+              {secretVisible ? "hide" : "show"}
+            </button>
+          {/if}
+          <button
+            type="button"
+            class="btn inverted"
+            disabled={!secretText.trim() && !canEmpty}
+            onclick={() => sendLoginAnswer(flow)}
+          >{canEmpty ? "Continue" : "save"}</button>
+        </div>
+      {/if}
+    {:else if flow.state === "done"}
+      <h3>Signed in</h3>
+      <p class="meta">{opts.doneText}</p>
+      <button type="button" class="btn inverted" onclick={opts.onDone}>done</button>
+    {:else if opts.showFailed && flow.state === "failed"}
+      <p class="meta alarm">{flow.detail || "sign-in failed"}</p>
+    {/if}
+
+    {#if flow.state !== "done"}
+      <button type="button" class="btn subtle" onclick={() => orb.send({ do: "login.cancel" })}>cancel</button>
+    {/if}
+  </div>
+{/snippet}
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <div
@@ -563,82 +665,13 @@
           </p>
 
           {#if loginFlow && loginFlow.state !== "failed"}
-            <div class="flow-card">
-              {#if loginFlow.state === "starting"}
-                <p class="meta">{loginFlow.detail || "starting…"}</p>
-              {:else if loginFlow.state === "browser"}
-                <h3>Continue in the browser</h3>
-                {#if loginFlow.url}
-                  <a class="btn inverted" href={loginFlow.url} target="_blank" rel="noreferrer">open the sign-in page</a>
-                {/if}
-                <p class="meta">Finish on the page, then paste the code it shows or the final redirect URL here.</p>
-                {#if loginFlow.prompt}
-                  <div class="ans-row">
-                    <input
-                      type="text"
-                      bind:value={secretText}
-                      placeholder={loginFlow.prompt.placeholder || "paste code or redirect URL"}
-                      onkeydown={e => { if (e.key === "Enter") sendLoginAnswer(); }}
-                    />
-                    <button type="button" class="btn inverted" onclick={sendLoginAnswer}>save</button>
-                  </div>
-                {/if}
-              {:else if loginFlow.state === "code"}
-                <span class="hud-label"><span class="idx">CODE</span><span>enter this code (copied)</span></span>
-                <button
-                  type="button"
-                  class="code-big"
-                  onclick={() => navigator.clipboard?.writeText(loginFlow.code).then(() => orb.showToast("code copied"))}
-                >{loginFlow.code}</button>
-                {#if loginFlow.url}
-                  <a class="btn inverted" href={loginFlow.url} target="_blank" rel="noreferrer">open sign-in page</a>
-                {/if}
-                {#if loginFlow.detail}<p class="meta">{loginFlow.detail}</p>{/if}
-              {:else if loginFlow.state === "asking"}
-                <p class="meta">{loginFlow.prompt?.message || ""}</p>
-                {#if loginFlow.prompt?.options?.length}
-                  <div class="actions">
-                    {#each loginFlow.prompt.options as opt, idx}
-                      <button
-                        type="button"
-                        class="btn"
-                        class:inverted={idx === 0}
-                        onclick={() => orb.send({ do: "login.answer", text: opt.id })}
-                      >{opt.label}</button>
-                    {/each}
-                  </div>
-                {:else}
-                  {@const isSec = loginFlow.prompt?.kind === "secret"}
-                  <div class="ans-row">
-                    <input
-                      type={isSec && !secretVisible ? "password" : "text"}
-                      bind:value={secretText}
-                      placeholder={loginFlow.prompt?.placeholder || (isSec ? "paste it here" : "")}
-                      autocomplete="off"
-                      onkeydown={e => { if (e.key === "Enter") sendLoginAnswer(); }}
-                    />
-                    {#if isSec}
-                      <button type="button" class="btn subtle" onclick={() => (secretVisible = !secretVisible)}>
-                        {secretVisible ? "hide" : "show"}
-                      </button>
-                    {/if}
-                    <button type="button" class="btn inverted" onclick={sendLoginAnswer}>save</button>
-                  </div>
-                {/if}
-              {:else if loginFlow.state === "done"}
-                <h3>Signed in</h3>
-                <p class="meta">{activeMachine.name} holds the new credential; its conversations can use the models now.</p>
-                <button
-                  type="button"
-                  class="btn inverted"
-                  onclick={() => { orb.send({ do: "login.cancel" }); orb.openSettings("providers", peerId); }}
-                >done</button>
-              {/if}
-
-              {#if loginFlow.state !== "done"}
-                <button type="button" class="btn subtle" onclick={() => orb.send({ do: "login.cancel" })}>cancel</button>
-              {/if}
-            </div>
+            {@render loginFlowCard(loginFlow, {
+              doneText: `${activeMachine.name} holds the new credential; its conversations can use the models now.`,
+              onDone: () => {
+                orb.send({ do: "login.cancel" });
+                orb.openSettings("providers", peerId);
+              },
+            })}
           {:else}
             {#if loginFlow?.state === "failed"}
               <p class="meta alarm">{loginFlow.detail || "sign-in failed"}</p>
@@ -725,7 +758,7 @@
                       <strong>{a.name}</strong>
                       <p class="meta">
                         {[
-                          a.provider_name?.split(" (")[0] || a.provider,
+                          providerLabel(a),
                           a.auth === "oauth" ? "account" : "api key",
                           cnt ? `${cnt} model${cnt === 1 ? "" : "s"}` : "",
                         ].filter(Boolean).join(" · ")}
@@ -758,7 +791,7 @@
                       <div class="row no-border">
                         <div class="row-main">
                           <strong>{a.name}</strong>
-                          <p class="meta">{[a.provider_name?.split(" (")[0], a.plan].filter(Boolean).join(" · ")}</p>
+                          <p class="meta">{[providerLabel(a), a.plan].filter(Boolean).join(" · ")}</p>
                         </div>
                         <button
                           type="button"
@@ -786,8 +819,8 @@
 
             {#each [
               ["02", "ready", filteredProviders.filter(p => p.ready)],
-              ["03", "your subscription", filteredProviders.filter(p => !p.ready && p.methods?.some(x => x.account))],
-              ["04", "api key", filteredProviders.filter(p => !p.ready && !p.methods?.some(x => x.account))],
+              ["03", "your subscription", filteredProviders.filter(p => !p.ready && providerHasAccount(p))],
+              ["04", "api key", filteredProviders.filter(p => !p.ready && !providerHasAccount(p))],
             ] as [idx, title, list]}
               {#if list.length > 0}
                 <div class="sec">
@@ -803,7 +836,7 @@
                         class="btn subtle"
                         onclick={() => orb.openSettings("providers", peerId, p.id)}
                       >
-                        {p.ready ? `${p.models} model${p.models === 1 ? "" : "s"} ›` : p.methods?.some(x => x.account) ? "sign in ›" : "add key ›"}
+                        {p.ready ? `${p.models} model${p.models === 1 ? "" : "s"} ›` : providerHasAccount(p) ? "sign in ›" : "add key ›"}
                       </button>
                     </div>
                   {/each}
@@ -929,81 +962,13 @@
           </p>
 
           {#if mcpLoginFlow}
-            <div class="flow-card">
-              <span class="hud-label"><span class="idx">OAUTH</span><span>{mcpLoginFlow.provider.slice(4)}</span></span>
-              {#if mcpLoginFlow.state === "starting"}
-                <p class="meta">{mcpLoginFlow.detail || "starting…"}</p>
-              {:else if mcpLoginFlow.state === "browser"}
-                <h3>Continue in the browser</h3>
-                {#if mcpLoginFlow.url}
-                  <a class="btn inverted" href={mcpLoginFlow.url} target="_blank" rel="noreferrer">open the sign-in page</a>
-                {/if}
-                <p class="meta">Finish on the page, then paste the code it shows or the final redirect URL here.</p>
-                {#if mcpLoginFlow.prompt}
-                  <div class="ans-row">
-                    <input
-                      type="text"
-                      bind:value={secretText}
-                      placeholder={mcpLoginFlow.prompt.placeholder || "paste code or redirect URL"}
-                      onkeydown={e => { if (e.key === "Enter") sendLoginAnswer(); }}
-                    />
-                    <button type="button" class="btn inverted" onclick={sendLoginAnswer}>save</button>
-                  </div>
-                {/if}
-              {:else if mcpLoginFlow.state === "code"}
-                <span class="hud-label"><span class="idx">CODE</span><span>enter this code (copied)</span></span>
-                <button
-                  type="button"
-                  class="code-big"
-                  onclick={() => navigator.clipboard?.writeText(mcpLoginFlow.code).then(() => orb.showToast("code copied"))}
-                >{mcpLoginFlow.code}</button>
-                {#if mcpLoginFlow.url}
-                  <a class="btn inverted" href={mcpLoginFlow.url} target="_blank" rel="noreferrer">open sign-in page</a>
-                {/if}
-                {#if mcpLoginFlow.detail}<p class="meta">{mcpLoginFlow.detail}</p>{/if}
-              {:else if mcpLoginFlow.state === "asking"}
-                <p class="meta">{mcpLoginFlow.prompt?.message || ""}</p>
-                {#if mcpLoginFlow.prompt?.options?.length}
-                  <div class="actions">
-                    {#each mcpLoginFlow.prompt.options as opt, idx}
-                      <button
-                        type="button"
-                        class="btn"
-                        class:inverted={idx === 0}
-                        onclick={() => orb.send({ do: "login.answer", text: opt.id })}
-                      >{opt.label}</button>
-                    {/each}
-                  </div>
-                {:else}
-                  {@const isSec = mcpLoginFlow.prompt?.kind === "secret"}
-                  <div class="ans-row">
-                    <input
-                      type={isSec && !secretVisible ? "password" : "text"}
-                      bind:value={secretText}
-                      placeholder={mcpLoginFlow.prompt?.placeholder || (isSec ? "paste it here" : "")}
-                      autocomplete="off"
-                      onkeydown={e => { if (e.key === "Enter") sendLoginAnswer(); }}
-                    />
-                    {#if isSec}
-                      <button type="button" class="btn subtle" onclick={() => (secretVisible = !secretVisible)}>
-                        {secretVisible ? "hide" : "show"}
-                      </button>
-                    {/if}
-                    <button type="button" class="btn inverted" onclick={sendLoginAnswer}>save</button>
-                  </div>
-                {/if}
-              {:else if mcpLoginFlow.state === "done"}
-                <h3>Signed in</h3>
-                <p class="meta">{mcpLoginFlow.provider.slice(4)} is ready on {activeMachine.name}.</p>
-                <button type="button" class="btn inverted" onclick={() => orb.send({ do: "login.cancel" })}>done</button>
-              {:else if mcpLoginFlow.state === "failed"}
-                <p class="meta alarm">{mcpLoginFlow.detail || "sign-in failed"}</p>
-              {/if}
-
-              {#if mcpLoginFlow.state !== "done"}
-                <button type="button" class="btn subtle" onclick={() => orb.send({ do: "login.cancel" })}>cancel</button>
-              {/if}
-            </div>
+            {@render loginFlowCard(mcpLoginFlow, {
+              badge: "OAUTH",
+              badgeLabel: mcpLoginFlow.provider.slice(4),
+              doneText: `${mcpLoginFlow.provider.slice(4)} is ready on ${activeMachine.name}.`,
+              onDone: () => orb.send({ do: "login.cancel" }),
+              showFailed: true,
+            })}
           {/if}
 
           <div class="sec">

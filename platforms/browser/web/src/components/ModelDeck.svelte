@@ -2,6 +2,7 @@
   import { untrack } from "svelte";
   import { orb } from "../lib/store.svelte.js";
   import { fuzzyFilterModels } from "../lib/modelSearch.js";
+  import { handleListKeydown, providerHasAccount, providerLabel } from "../lib/utils.js";
 
   let query = $state("");
   let providerFilter = $state("");
@@ -55,8 +56,8 @@
       .sort((x, y) => {
         const xm = Number(x === mineProvider), ym = Number(y === mineProvider);
         if (xm !== ym) return ym - xm;
-        const xs = Number(!!providerInfo(x)?.methods?.some(a => a.account));
-        const ys = Number(!!providerInfo(y)?.methods?.some(a => a.account));
+        const xs = Number(providerHasAccount(providerInfo(x)));
+        const ys = Number(providerHasAccount(providerInfo(y)));
         if (xs !== ys) return ys - xs;
         return x.localeCompare(y);
       })
@@ -66,7 +67,7 @@
         const tight = tightestAcctWindow(active);
         return {
           id,
-          label: providerInfo(id)?.name || id,
+          label: providerLabel(providerInfo(id), id),
           badge: tight ? `${Math.round(tight.left)}%` : active?.name || "",
           alarm: !!tight && tight.left < 15,
         };
@@ -94,8 +95,8 @@
     const keys = [...map.keys()].sort((x, y) => {
       const xm = Number(x === mineProvider), ym = Number(y === mineProvider);
       if (xm !== ym) return ym - xm;
-      const xs = Number(!!providerInfo(x)?.methods?.some(a => a.account));
-      const ys = Number(!!providerInfo(y)?.methods?.some(a => a.account));
+      const xs = Number(providerHasAccount(providerInfo(x)));
+      const ys = Number(providerHasAccount(providerInfo(y)));
       if (xs !== ys) return ys - xs;
       return x.localeCompare(y);
     });
@@ -149,11 +150,6 @@
   }
 
   function onKeyDown(e) {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      close();
-      return;
-    }
     if (!query && (e.key === "ArrowLeft" || e.key === "ArrowRight") && source.levels?.length) {
       e.preventDefault();
       const idx = Math.max(0, source.levels.indexOf(source.thinking));
@@ -161,20 +157,20 @@
       if (next) chooseLevel(next);
       return;
     }
-    if (!flatList.length) return;
-    if (e.key === "ArrowDown" || (e.ctrlKey && e.key.toLowerCase() === "n")) {
-      e.preventDefault();
-      pointerUnlocked = false;
-      deckAt = deckAt < 0 ? 0 : (deckAt + 1) % flatList.length;
-    } else if (e.key === "ArrowUp" || (e.ctrlKey && e.key.toLowerCase() === "p")) {
-      e.preventDefault();
-      pointerUnlocked = false;
-      deckAt = deckAt < 0 ? flatList.length - 1 : (deckAt - 1 + flatList.length) % flatList.length;
-    } else if (e.key === "Enter" && flatList.length) {
-      e.preventDefault();
-      const target = flatList[deckAt >= 0 ? deckAt : 0];
-      if (target) chooseModel(target.id);
-    }
+    handleListKeydown(e, {
+      count: flatList.length,
+      index: deckAt,
+      ctrlNP: true,
+      onClose: close,
+      onIndex: next => {
+        pointerUnlocked = false;
+        deckAt = next;
+      },
+      onSelect: idx => {
+        const target = flatList[idx];
+        if (target) chooseModel(target.id);
+      },
+    });
   }
 </script>
 

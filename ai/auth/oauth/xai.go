@@ -41,12 +41,8 @@ func NewXAI(options *XAIOptions) *XAI {
 	if configured.TokenURL == "" {
 		configured.TokenURL = defaultXAITokenURL
 	}
-	if configured.HTTPClient == nil {
-		configured.HTTPClient = defaultHTTPClient
-	}
-	if configured.Now == nil {
-		configured.Now = time.Now
-	}
+	configured.HTTPClient = defaultClient(configured.HTTPClient)
+	configured.Now = defaultNow(configured.Now)
 	return &XAI{options: configured}
 }
 

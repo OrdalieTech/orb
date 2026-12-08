@@ -51,9 +51,7 @@ func NewGitHubCopilot(options *GitHubCopilotOptions) *GitHubCopilot {
 	if options != nil {
 		configured = *options
 	}
-	if configured.HTTPClient == nil {
-		configured.HTTPClient = defaultHTTPClient
-	}
+	configured.HTTPClient = defaultClient(configured.HTTPClient)
 	if configured.KnownModelIDs != nil {
 		configured.KnownModelIDs = append([]string(nil), configured.KnownModelIDs...)
 	}
@@ -64,7 +62,7 @@ func (*GitHubCopilot) Name() string { return "GitHub Copilot" }
 
 func (flow *GitHubCopilot) Login(ctx context.Context, interaction auth.AuthInteraction) (*auth.Credential, error) {
 	input, err := interaction.Prompt(ctx, auth.AuthPrompt{
-		Type: auth.PromptText, Message: "GitHub Enterprise URL/domain (blank for github.com)", Placeholder: "company.ghe.com",
+		Type: auth.PromptText, Message: "GitHub Enterprise URL/domain (blank for github.com)", Placeholder: "company.ghe.com", AllowEmpty: true,
 	})
 	if err != nil {
 		return nil, err

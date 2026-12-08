@@ -55,12 +55,8 @@ func NewMeta(options *MetaOptions) *Meta {
 	if configured.APIKeyMintURL == "" {
 		configured.APIKeyMintURL = defaultMetaAPIKeyMintURL
 	}
-	if configured.HTTPClient == nil {
-		configured.HTTPClient = defaultHTTPClient
-	}
-	if configured.Now == nil {
-		configured.Now = time.Now
-	}
+	configured.HTTPClient = defaultClient(configured.HTTPClient)
+	configured.Now = defaultNow(configured.Now)
 	return &Meta{options: configured}
 }
 

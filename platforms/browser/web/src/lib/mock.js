@@ -793,6 +793,38 @@ export function createMockPeer({ emit, rowCount = 2000, demo = "" }) {
 
   const closedTabs = new Map();
   const archivedEntries = [];
+  const mockProviders = [
+    { id: "anthropic", name: "Anthropic", ready: true, holds: "account", status: "oauth", models: 4, methods: [{ auth: "oauth", label: "Claude Pro / Max", about: "OAuth sign-in", account: true }, { auth: "api_key", label: "API key", about: "console.anthropic.com" }] },
+    { id: "openai-codex", name: "OpenAI Codex", ready: true, holds: "account", status: "oauth", models: 3, methods: [{ auth: "oauth", label: "ChatGPT Plus / Pro", about: "OAuth sign-in", account: true }] },
+    { id: "mistral", name: "Mistral", ready: false, models: 4, methods: [{ auth: "oauth", label: "Mistral account", about: "Le Chat / La Plateforme OAuth", account: true }, { auth: "api_key", label: "API key", about: "console.mistral.ai" }] },
+    { id: "github-copilot", name: "GitHub Copilot", ready: false, models: 3, methods: [{ auth: "oauth", label: "GitHub Copilot", about: "Device code sign-in", account: true }] },
+    { id: "google", name: "Google Gemini", ready: false, models: 5, methods: [{ auth: "api_key", label: "API key", about: "aistudio.google.com" }] },
+  ];
+  const mockAccounts = [
+    { id: "acc-1", provider: "anthropic", provider_name: "Anthropic (Claude)", name: "work@ordalie.com", active: true, plan: "max", windows: [{ name: "5h", left: 74, resets: now + 3 * 3600000 }, { name: "7d", left: 41, resets: now + 4 * 86400000 }] },
+    { id: "acc-3", provider: "anthropic", provider_name: "Anthropic (Claude)", name: "personal@ordalie.com", active: false, plan: "pro", windows: [{ name: "5h", left: 92, resets: now + 4 * 3600000 }] },
+    { id: "acc-2", provider: "openai-codex", provider_name: "OpenAI Codex", name: "personal", active: true, plan: "pro", windows: [{ name: "5h", left: 12, resets: now + 90 * 60000 }] },
+  ];
+  function markProviderReady(providerId, auth = "oauth") {
+    const p = mockProviders.find(x => x.id === providerId);
+    if (!p) return;
+    p.ready = true;
+    p.holds = auth === "api_key" ? "api key" : "account";
+    p.status = auth === "api_key" ? "api_key" : "oauth";
+    p.source = "stored";
+    if (!mockAccounts.some(a => a.provider === providerId)) {
+      mockAccounts.push({
+        id: `acc-${providerId}`,
+        provider: providerId,
+        provider_name: p.name,
+        name: auth === "api_key" ? `${p.name} key` : `user@${providerId}.example`,
+        active: true,
+        auth,
+        plan: auth === "api_key" ? "api" : "pro",
+        windows: [],
+      });
+    }
+  }
   const mcpServers = [
     {
       name: "notion",
@@ -1035,18 +1067,31 @@ export function createMockPeer({ emit, rowCount = 2000, demo = "" }) {
         return;
       }
       if (m.do === "providers") {
-        reply([
-          { id: "anthropic", name: "Anthropic", ready: true, holds: "account", status: "oauth", models: 4, methods: [{ auth: "oauth", label: "Claude Pro / Max", about: "OAuth sign-in", account: true }, { auth: "api_key", label: "API key", about: "console.anthropic.com" }] },
-          { id: "openai-codex", name: "OpenAI Codex", ready: true, holds: "account", status: "oauth", models: 3, methods: [{ auth: "oauth", label: "ChatGPT Plus / Pro", about: "OAuth sign-in", account: true }] },
-          { id: "google", name: "Google Gemini", ready: false, models: 5, methods: [{ auth: "api_key", label: "API key", about: "aistudio.google.com" }] },
-        ]);
+        reply(mockProviders.map(p => ({ ...p, methods: p.methods.map(x => ({ ...x })) })));
         return;
       }
       if (m.do === "accounts") {
-        reply([
-          { id: "acc-1", provider: "anthropic", provider_name: "Anthropic (Claude)", name: "work@ordalie.com", active: true, plan: "max", windows: [{ name: "5h", left: 74, resets: now + 3 * 3600000 }, { name: "7d", left: 41, resets: now + 4 * 86400000 }] },
-          { id: "acc-2", provider: "openai-codex", provider_name: "OpenAI Codex", name: "personal", active: true, plan: "pro", windows: [{ name: "5h", left: 12, resets: now + 90 * 60000 }] },
-        ]);
+        reply(mockAccounts.map(a => ({ ...a, windows: (a.windows || []).map(w => ({ ...w })) })));
+        return;
+      }
+      if (m.do === "account") {
+        const matches = mockAccounts.filter(a => a.provider === m.provider);
+        if (!matches.some(a => a.id === m.account)) {
+          reply(null, `unknown account: ${m.account}`);
+          return;
+        }
+        for (const a of matches) a.active = a.id === m.account;
+        reply({ ok: true });
+        return;
+      }
+      if (m.do === "logout") {
+        const p = mockProviders.find(x => x.id === m.provider);
+        if (p) {
+          p.ready = false;
+          delete p.holds;
+          delete p.status;
+        }
+        reply({ ok: true });
         return;
       }
       if (m.do === "plugins") {
@@ -1100,29 +1145,103 @@ export function createMockPeer({ emit, rowCount = 2000, demo = "" }) {
         return;
       }
       if (m.do === "login") {
-        // A sign-in as the view runs it: starting, then the browser with a pasted-code fallback.
         clearTimeout(loginTimer);
         login = null;
-        setLogin({ machine: m.machine || selfId, provider: m.provider, state: "starting", detail: "starting sign-in…" });
+        const auth = m.auth || "oauth";
+        setLogin({ machine: m.machine || selfId, provider: m.provider, auth, state: "starting", detail: "starting sign-in…" });
         loginTimer = setTimeout(() => {
           if (login?.state !== "starting") return;
+          if (auth === "api_key") {
+            setLogin({
+              state: "asking",
+              detail: "",
+              secret: true,
+              prompt: { kind: "secret", message: `Enter your ${m.provider} API key`, placeholder: "paste API key" },
+            });
+            return;
+          }
+          if (m.provider === "github-copilot") {
+            setLogin({
+              state: "asking",
+              detail: "",
+              allow_empty: true,
+              prompt: {
+                kind: "text",
+                message: "GitHub Enterprise domain (leave blank for github.com)",
+                placeholder: "github.com",
+                allow_empty: true,
+              },
+            });
+            return;
+          }
+          if (m.provider === "mistral") {
+            setLogin({
+              state: "browser",
+              detail: "",
+              url: "https://console.mistral.ai/oauth/authorize?client=orb",
+              instructions: "Sign in to Mistral in your browser — Orb will detect completion automatically.",
+              prompt: null,
+            });
+            loginTimer = setTimeout(() => {
+              if (login?.provider === "mistral" && login?.state === "browser") {
+                markProviderReady("mistral", "oauth");
+                setLogin({ state: "done", prompt: null, detail: "" });
+              }
+            }, 300);
+            return;
+          }
+          if (m.provider === "openai-codex") {
+            setLogin({
+              state: "browser",
+              detail: "",
+              url: "https://auth.openai.com/oauth/authorize?client=orb",
+              instructions: "Complete sign-in in your browser. Waiting for local callback…",
+              prompt: { kind: "manual_code", message: "paste the code", placeholder: "paste code or redirect URL" },
+            });
+            return;
+          }
           setLogin({
             state: "browser",
             detail: "",
             url: `https://auth.example.com/authorize?client=${encodeURIComponent(m.provider)}`,
+            instructions: m.provider?.startsWith("mcp:")
+              ? "Authorize the MCP server in your browser, then paste the code or redirect URL."
+              : "Authorize Orb in your browser, then paste the code or redirect URL below.",
             prompt: { kind: "manual_code", message: "paste the code", placeholder: "paste code or redirect URL" },
           });
-        }, 250);
+        }, 60);
         return;
       }
       if (m.do === "login.answer") {
         if (!login) return;
-        if (!(m.text || "").trim() || /fail/i.test(m.text)) {
+        const text = (m.text || "").trim();
+        if (login.provider === "github-copilot" && login.state === "asking") {
+          const host = text || "github.com";
+          setLogin({
+            state: "code",
+            code: "ABCD-1234",
+            url: `https://${host}/login/device`,
+            detail: `Enter the code at ${host}/login/device`,
+            prompt: null,
+            allow_empty: false,
+          });
+          clearTimeout(loginTimer);
+          loginTimer = setTimeout(() => {
+            if (login?.provider === "github-copilot" && login?.state === "code") {
+              markProviderReady("github-copilot", "oauth");
+              setLogin({ state: "done", prompt: null, detail: "" });
+            }
+          }, 220);
+          return;
+        }
+        if (!text || /fail/i.test(text)) {
           setLogin({ state: "failed", prompt: null, detail: "the code did not match" });
           return;
         }
+        clearTimeout(loginTimer);
         const s = login.provider?.startsWith("mcp:") && mcpServers.find(x => x.name === login.provider.slice(4));
         if (s) s.signed_in = true;
+        else markProviderReady(login.provider, login.auth || "oauth");
         setLogin({ state: "done", prompt: null, detail: "" });
         return;
       }

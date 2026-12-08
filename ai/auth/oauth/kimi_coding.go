@@ -42,12 +42,8 @@ func NewKimiCoding(options *KimiCodingOptions) *KimiCoding {
 	if options != nil {
 		configured = *options
 	}
-	if configured.HTTPClient == nil {
-		configured.HTTPClient = defaultHTTPClient
-	}
-	if configured.Now == nil {
-		configured.Now = time.Now
-	}
+	configured.HTTPClient = defaultClient(configured.HTTPClient)
+	configured.Now = defaultNow(configured.Now)
 	if configured.Sleep == nil {
 		configured.Sleep = ctxsleep.Sleep
 	}

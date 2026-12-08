@@ -48,6 +48,10 @@ func TestRegistryMatchesPinnedUpstream(t *testing.T) {
 		if expected.ID == "azure" {
 			expected.APIs = []ai.API{ai.APIAzureOpenAIResponses}
 		}
+		// Orb adds Mistral's official PKCE OAuth sign-in alongside MISTRAL_API_KEY.
+		if expected.ID == "mistral" {
+			expected.Auth.OAuth = true
+		}
 		apiKeyName := ""
 		if got.Methods.APIKey != nil {
 			apiKeyName = got.Methods.APIKey.Name()

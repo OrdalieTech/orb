@@ -1,6 +1,6 @@
 <script>
   import { orb } from "../lib/store.svelte.js";
-  import { crumbs, tidy } from "../lib/utils.js";
+  import { crumbs, handleListKeydown, tidy } from "../lib/utils.js";
 
   let peerId = $derived(orb.explorerPeer);
   let machine = $derived(orb.getMachine(peerId));
@@ -66,21 +66,12 @@
   }
 
   function onKeyDown(e) {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      close();
-      return;
-    }
-    if (e.key === "ArrowDown" && filteredDirs.length) {
-      e.preventDefault();
-      activeIdx = (activeIdx + 1) % filteredDirs.length;
-    } else if (e.key === "ArrowUp" && filteredDirs.length) {
-      e.preventDefault();
-      activeIdx = (activeIdx - 1 + filteredDirs.length) % filteredDirs.length;
-    } else if (e.key === "Backspace" && !filter && dir.parent) {
+    if (e.key === "Backspace" && !filter && dir.parent) {
       e.preventDefault();
       readDir(dir.parent);
-    } else if (e.key === "Enter") {
+      return;
+    }
+    if (e.key === "Enter") {
       e.preventDefault();
       const t = filter.trim();
       if (t.startsWith("/") || t.startsWith("~")) {
@@ -90,7 +81,17 @@
       } else if (dir.path) {
         selectFolder(dir.path);
       }
+      return;
     }
+    handleListKeydown(e, {
+      count: filteredDirs.length,
+      index: activeIdx,
+      ctrlNP: false,
+      onClose: close,
+      onIndex: next => {
+        activeIdx = next;
+      },
+    });
   }
 </script>
 
