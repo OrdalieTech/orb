@@ -116,6 +116,11 @@
       else if (typeof inviteRes?.browser_remote === "boolean") browserRemote = inviteRes.browser_remote;
       if (!code && !browserCode && inviteRes?.__err) {
         loadError = inviteRes.__err.message || String(inviteRes.__err);
+        // Browser tabs cannot host inbound server sockets to mint invitations;
+        // switch directly to Join so pairing additional machines works cleanly.
+        if (mode === "spread") {
+          mode = "join";
+        }
       }
     } catch (err) {
       loadError = err?.message || String(err);
