@@ -1,8 +1,12 @@
 package view
 
 import (
+	"context"
 	"encoding/json"
+	"strings"
 	"testing"
+
+	"github.com/OrdalieTech/orb/mitosis"
 )
 
 func TestExtractActivityProcessesDecomposesParallelSubagentsAndJobs(t *testing.T) {
@@ -11,6 +15,7 @@ func TestExtractActivityProcessesDecomposesParallelSubagentsAndJobs(t *testing.T
 		{ID: "ns2/child", Source: "Orb", Kind: "agent", Title: "scout · audit Orb chrome", Detail: "grep chat.go", State: "queued"},
 		{ID: "ns3/job1", Source: "Orb", Kind: "process", Title: "go test ./...", Detail: "running tests", State: "running"},
 		{ID: "ns4/done", Source: "Orb", Kind: "agent", Title: "worker · old", State: "completed"},
+		{ID: "ns5/gone", Source: "Orb", Kind: "agent", Title: "worker · cancelled", State: "cancelled"},
 	}
 	b, _ := json.Marshal(wire)
 	slots := []Slot{
@@ -21,8 +26,8 @@ func TestExtractActivityProcessesDecomposesParallelSubagentsAndJobs(t *testing.T
 	if len(kept) != 1 || kept[0].Key != "widget:tasks" {
 		t.Fatalf("kept slots = %+v, want only widget:tasks", kept)
 	}
-	if len(procs) != 3 {
-		t.Fatalf("len(procs) = %d (%+v), want 3 live decomposed processes", len(procs), procs)
+	if len(procs) != 4 {
+		t.Fatalf("len(procs) = %d (%+v), want 4 decomposed processes (including completed sibling)", len(procs), procs)
 	}
 	if procs[0].Kind != "subagent" || procs[0].Verb != "scout" || procs[0].Target != "inspect Ghostty" || procs[0].Detail != "read src/apprt/action.zig" {
 		t.Fatalf("procs[0] = %+v", procs[0])
@@ -32,6 +37,9 @@ func TestExtractActivityProcessesDecomposesParallelSubagentsAndJobs(t *testing.T
 	}
 	if procs[2].Kind != "job" || procs[2].Target != "go test ./..." {
 		t.Fatalf("procs[2] = %+v", procs[2])
+	}
+	if procs[3].Kind != "subagent" || procs[3].Verb != "worker" || procs[3].State != "completed" {
+		t.Fatalf("procs[3] = %+v", procs[3])
 	}
 }
 
@@ -110,5 +118,68 @@ func TestDefaultActionsCatalog(t *testing.T) {
 			t.Fatalf("duplicate action ID: %s", a.ID)
 		}
 		seen[a.ID] = true
+	}
+}
+
+func TestInviteWithBrowserPopulatesBrowserFields(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var gotState State
+	done := make(chan struct{}, 1)
+	app := New(ctx, Options{
+		Call: func(_ context.Context, method string, _ any, result any) error {
+			switch method {
+			case "invite":
+				inv := mitosis.Invitation{
+					ID:      "inv-1",
+					PeerID:  "orb:ed25519:testpeer",
+					Locator: "tcp://127.0.0.1:4242",
+					Expires: 1900000000,
+				}
+				return json.Unmarshal(mitosis.JSON(inv), result)
+			case "browser":
+				return json.Unmarshal(mitosis.JSON(map[string]string{
+					"locator": "wss://mitosis.example.com/ws",
+				}), result)
+			default:
+				return mitosis.Fail("unavailable")
+			}
+		},
+		Emit: func(msg any) {
+			b, _ := json.Marshal(msg)
+			var env struct {
+				T string `json:"t"`
+			}
+			_ = json.Unmarshal(b, &env)
+			if env.T == "state" {
+				var st State
+				if json.Unmarshal(b, &st) == nil && st.Invitation != nil {
+					gotState = st
+					select {
+					case done <- struct{}{}:
+					default:
+					}
+				}
+			}
+		},
+	})
+
+	app.Do([]byte(`{"id":"1","do":"invite","browser":true}`))
+	<-done
+
+	inv := gotState.Invitation
+	if inv == nil {
+		t.Fatal("expected invitation in state")
+	}
+	if !strings.HasPrefix(inv.BrowserCode, "orb-mitosis:v1:") {
+		t.Fatalf("BrowserCode = %q, want orb-mitosis:v1:...", inv.BrowserCode)
+	}
+	wantPrefix := BrowserJoinPage + "#join=orb-mitosis:v1:"
+	if !strings.HasPrefix(inv.BrowserURL, wantPrefix) {
+		t.Fatalf("BrowserURL = %q, want prefix %q", inv.BrowserURL, wantPrefix)
+	}
+	if !inv.BrowserRemote {
+		t.Fatal("BrowserRemote = false, want true for wss:// locator")
 	}
 }

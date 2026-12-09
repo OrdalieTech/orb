@@ -12,11 +12,13 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import tech.ordalie.orb.core.ExchangeChild
 import tech.ordalie.orb.core.LiveProc
 import tech.ordalie.orb.core.Reply
 import tech.ordalie.orb.core.Span
 import tech.ordalie.orb.core.Tab
 import tech.ordalie.orb.core.parseFsFind
+import tech.ordalie.orb.core.parseRow
 import tech.ordalie.orb.core.parseTab
 
 @RunWith(AndroidJUnit4::class)
@@ -279,5 +281,87 @@ class SugarPassTest {
         assertTrue(st.onPostScroll(consumedY = 0f, availableY = -140f, isUserInput = true, enabled = true))
         assertTrue(st.onRelease())
         assertEquals(0f, st.rawPullPx, 0.001f)
+    }
+
+    @Test
+    fun parseRowAndCollectTabActivityDecomposeStackedPeerChildrenWithStates() {
+        val rowJson = JSONObject()
+            .put("k", "peer-1")
+            .put("kind", "peer")
+            .put("live", true)
+            .put(
+                "exchange",
+                JSONObject()
+                    .put("dir", "out")
+                    .put("scope", "subagent")
+                    .put("who", "3 subagents")
+                    .put("status", "1 running")
+                    .put("live", true)
+                    .put("failed", false)
+                    .put(
+                        "children",
+                        JSONArray()
+                            .put(
+                                JSONObject()
+                                    .put("agent", "scout")
+                                    .put("prompt", "inspect Android LiveActivity")
+                                    .put("step", "done reading LiveActivity.kt")
+                                    .put("state", "completed")
+                                    .put("error", false),
+                            )
+                            .put(
+                                JSONObject()
+                                    .put("agent", "worker")
+                                    .put("prompt", "update Chat.kt peer card")
+                                    .put("step", "editing PeerExchangeView")
+                                    .put("state", "running")
+                                    .put("error", false),
+                            )
+                            .put(
+                                JSONObject()
+                                    .put("agent", "worker")
+                                    .put("prompt", "verify gradle build")
+                                    .put("step", "ANDROID_HOME missing")
+                                    .put("state", "failed")
+                                    .put("error", true),
+                            ),
+                    ),
+            )
+
+        val row = parseRow(rowJson)
+        val ex = requireNotNull(row.exchange)
+        assertEquals(3, ex.children.size)
+        assertEquals(
+            ExchangeChild("scout", "inspect Android LiveActivity", "done reading LiveActivity.kt", "completed", false),
+            ex.children[0],
+        )
+        assertEquals(
+            ExchangeChild("worker", "update Chat.kt peer card", "editing PeerExchangeView", "running", false),
+            ex.children[1],
+        )
+        assertEquals(
+            ExchangeChild("worker", "verify gradle build", "ANDROID_HOME missing", "failed", true),
+            ex.children[2],
+        )
+
+        val snap = collectTabActivity(Tab(id = "tab-stacked", busy = true), listOf(row))
+        assertFalse(snap.isEmpty)
+        assertEquals(3, snap.processes.size)
+        assertEquals("scout", snap.processes[0].verb)
+        assertEquals("inspect Android LiveActivity", snap.processes[0].target)
+        assertEquals("done reading LiveActivity.kt", snap.processes[0].detail)
+        assertEquals("completed", snap.processes[0].state)
+
+        assertEquals("worker", snap.processes[1].verb)
+        assertEquals("update Chat.kt peer card", snap.processes[1].target)
+        assertEquals("editing PeerExchangeView", snap.processes[1].detail)
+        assertEquals("running", snap.processes[1].state)
+
+        assertEquals("worker", snap.processes[2].verb)
+        assertEquals("verify gradle build", snap.processes[2].target)
+        assertEquals("ANDROID_HOME missing", snap.processes[2].detail)
+        assertEquals("failed", snap.processes[2].state)
+
+        assertEquals("1 scout · 2 workers", snap.summary)
     }
 }

@@ -11,9 +11,10 @@
     new URLSearchParams(location.search).get("expand") === "activity";
 
   // Folded or not per conversation (as the apps keep it): a pane that switches tabs shows each its own.
+  // Auto-expand whenever multiple stacked processes are present unless the user manually collapsed this tab.
   const initialOpen = untrack(() => defaultOpen) || (urlExpand && orb.isBench);
   let openByTab = $state({});
-  let open = $derived(openByTab[tab?.id || ""] ?? initialOpen);
+  let userCollapsed = $state({});
   let expandedProc = $state({});
   let procDetail = $state({});
   let procLoading = $state({});
@@ -22,8 +23,24 @@
   let activity = $derived(collectTabActivity(tab, rows));
   let hasActivity = $derived(!!activity.input || activity.processes.length > 0);
   let hasInput = $derived(!!activity.input);
+  let tabKey = $derived(tab?.id || "");
+  let autoExpand = $derived(activity.processes.length > 1 && !userCollapsed[tabKey]);
+  let open = $derived(openByTab[tabKey] ?? (autoExpand || initialOpen));
 
-  const procId = (proc, idx) => `${tab?.id || ""}:${proc.key || idx}`;
+  function toggleBar() {
+    const next = !open;
+    openByTab = { ...openByTab, [tabKey]: next };
+    userCollapsed = { ...userCollapsed, [tabKey]: !next };
+  }
+
+  const procId = (proc, idx) => `${tabKey}:${proc.key || idx}`;
+
+  function procStateKind(state) {
+    if (state === "completed" || state === "done") return "completed";
+    if (state === "failed" || state === "error" || state === "input") return "failed";
+    if (state === "queued" || state === "waiting") return "queued";
+    return "running";
+  }
 
   async function toggleProcess(proc, idx) {
     if (!tab) return;
@@ -49,7 +66,7 @@
       type="button"
       class="la-toggle"
       aria-expanded={open}
-      onclick={() => (openByTab = { ...openByTab, [tab?.id || ""]: !open })}
+      onclick={toggleBar}
     >
       <i class="led" class:live={!hasInput} class:asks={hasInput} aria-hidden="true"></i>
       <span class="la-summary" class:asks={hasInput}>{activity.summary}</span>
@@ -68,23 +85,37 @@
 
         {#each activity.processes as proc, idx (procId(proc, idx))}
           {@const id = procId(proc, idx)}
-          {@const canInspect = (proc.kind === "action" && !!proc.key) || !!proc.detail}
+          {@const st = procStateKind(proc.state)}
+          {@const isLongPrompt = (proc.target || "").length > 64}
+          {@const canInspect = (proc.kind === "action" && !!proc.key) || !!proc.detail || isLongPrompt}
           {@const isOpen = !!expandedProc[id]}
           {@const det = procDetail[id]}
-          {@const isError = proc.state === "error" || proc.state === "input"}
-          {@const isLive = !isError && proc.state !== "done"}
           {#if canInspect}
             <button
               type="button"
               class="la-proc clickable"
+              class:is-done={st === "completed"}
+              class:is-failed={st === "failed"}
               aria-expanded={isOpen}
               onclick={() => toggleProcess(proc, idx)}
             >
-              <span class="la-proc-main">
-                <i class="led" class:live={isLive} class:asks={isError} aria-hidden="true"></i>
-                <Icon name={processIconName(proc.kind, proc.verb)} size={12} class="la-proc-ico" />
-                <span class="la-verb">{proc.verb}</span>
-                {#if proc.target}<span class="la-target">{proc.target}</span>{/if}
+              <span class="la-proc-line1">
+                <span class="la-status" aria-label={st}>
+                  {#if st === "completed"}
+                    <span class="la-mark done" aria-hidden="true">✓</span>
+                  {:else if st === "failed"}
+                    <span class="la-mark failed" aria-hidden="true">!</span>
+                  {:else if st === "queued"}
+                    <i class="led dim" aria-hidden="true"></i>
+                  {:else}
+                    <i class="led live" aria-hidden="true"></i>
+                  {/if}
+                </span>
+                <span class="la-role-pill">
+                  <Icon name={processIconName(proc.kind, proc.verb)} size={11} class="la-proc-ico" />
+                  <span class="la-verb">{proc.verb}</span>
+                </span>
+                {#if proc.target}<span class="la-prompt" class:expanded={isOpen}>{proc.target}</span>{/if}
                 <span class="la-proc-chev" class:open={isOpen} aria-hidden="true">›</span>
               </span>
               {#if proc.detail && !isOpen}
@@ -93,6 +124,9 @@
             </button>
             {#if isOpen}
               <div class="la-detail">
+                {#if proc.target}
+                  <div class="la-detail-prompt">{proc.target}</div>
+                {/if}
                 {#if procLoading[id]}
                   <span class="la-detail-muted">loading…</span>
                 {:else if det}
@@ -105,12 +139,24 @@
               </div>
             {/if}
           {:else}
-            <div class="la-proc">
-              <span class="la-proc-main">
-                <i class="led" class:live={isLive} class:asks={isError} aria-hidden="true"></i>
-                <Icon name={processIconName(proc.kind, proc.verb)} size={12} class="la-proc-ico" />
-                <span class="la-verb">{proc.verb}</span>
-                {#if proc.target}<span class="la-target">{proc.target}</span>{/if}
+            <div class="la-proc" class:is-done={st === "completed"} class:is-failed={st === "failed"}>
+              <span class="la-proc-line1">
+                <span class="la-status" aria-label={st}>
+                  {#if st === "completed"}
+                    <span class="la-mark done" aria-hidden="true">✓</span>
+                  {:else if st === "failed"}
+                    <span class="la-mark failed" aria-hidden="true">!</span>
+                  {:else if st === "queued"}
+                    <i class="led dim" aria-hidden="true"></i>
+                  {:else}
+                    <i class="led live" aria-hidden="true"></i>
+                  {/if}
+                </span>
+                <span class="la-role-pill">
+                  <Icon name={processIconName(proc.kind, proc.verb)} size={11} class="la-proc-ico" />
+                  <span class="la-verb">{proc.verb}</span>
+                </span>
+                {#if proc.target}<span class="la-prompt">{proc.target}</span>{/if}
               </span>
               {#if proc.detail}
                 <span class="la-proc-sub">{proc.detail}</span>
@@ -148,7 +194,7 @@
   }
   .la-toggle:hover, .la-proc.clickable:hover { background: var(--hover); }
 
-  .la-summary, .la-title, .la-target {
+  .la-summary, .la-title {
     flex: 1;
     min-width: 0;
     overflow: hidden;
@@ -171,11 +217,11 @@
   .la-panel {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 4px;
     margin: 2px 0 4px 4px;
     padding: 4px 0 4px 11px;
     border-left: 1px solid var(--rule);
-    max-height: 220px;
+    max-height: 280px;
     overflow-y: auto;
   }
 
@@ -185,26 +231,80 @@
   .la-proc {
     display: flex;
     flex-direction: column;
-    gap: 1px;
+    gap: 3px;
     width: 100%;
-    padding: 3px 5px;
+    padding: 5px 6px;
     border: 0;
     border-radius: var(--radius-sm);
     background: none;
     text-align: left;
     font-size: 11.5px;
-    line-height: 1.35;
+    line-height: 1.38;
     color: var(--meta);
   }
-  .la-proc-main {
+  .la-proc.is-done { opacity: 0.78; }
+  .la-proc.is-failed { color: var(--rupture); }
+  .la-proc-line1 {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: 6px;
     width: 100%;
     min-width: 0;
   }
+  .la-status {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 12px;
+    height: 16px;
+    flex-shrink: 0;
+  }
+  .la-status .led.dim {
+    opacity: 0.35;
+    animation: none;
+  }
+  .la-mark {
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1;
+  }
+  .la-mark.done { color: var(--ok, #4ade80); }
+  .la-mark.failed { color: var(--rupture); }
+  .la-role-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    border: 1px solid var(--rule-soft, var(--rule));
+    background: var(--recessed, var(--hover));
+    color: var(--fg);
+    font-size: 10.5px;
+    font-weight: 600;
+    line-height: 1.35;
+    flex-shrink: 0;
+  }
+  .la-prompt {
+    flex: 1;
+    min-width: 0;
+    color: var(--fg);
+    font-size: 12px;
+    line-height: 1.38;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    word-break: break-word;
+  }
+  .la-prompt.expanded {
+    display: block;
+    -webkit-line-clamp: unset;
+    line-clamp: unset;
+  }
   .la-proc-sub {
-    padding-left: 13px;
+    padding-left: 18px;
+    font-family: var(--font-mono, var(--mono));
     font-size: 11px;
     color: var(--meta);
     overflow: hidden;
@@ -212,18 +312,25 @@
     white-space: nowrap;
   }
   .la-proc.clickable { cursor: pointer; transition: background-color var(--t-fast) var(--ease); }
-  .la-verb { font-weight: 500; color: var(--fg); }
-  .la-target { font-family: var(--mono); font-size: 11px; color: var(--meta); }
-  .la-proc-chev { font-size: 11px; color: var(--meta); transition: transform var(--t-fast) var(--ease); }
+  .la-verb { font-weight: 600; color: var(--fg); }
+  .la-proc-chev { font-size: 11px; color: var(--meta); margin-top: 1px; transition: transform var(--t-fast) var(--ease); }
 
   .la-detail {
-    margin: 2px 4px 4px 6px;
+    margin: 2px 4px 4px 18px;
     padding: 6px 8px;
     border-left: 1px solid var(--rule);
     background: var(--hover);
     border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
-    max-height: 120px;
+    max-height: 140px;
     overflow: auto;
+  }
+  .la-detail-prompt {
+    margin-bottom: 5px;
+    font-size: 11.5px;
+    line-height: 1.4;
+    color: var(--fg);
+    white-space: pre-wrap;
+    word-break: break-word;
   }
   .la-detail-pre {
     margin: 0;

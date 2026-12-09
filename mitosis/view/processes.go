@@ -19,7 +19,7 @@ type Process struct {
 	Verb   string `json:"verb"`             // e.g. "scout", "worker", "bash", "read", peer name
 	Target string `json:"target,omitempty"` // task title, command, or path
 	Detail string `json:"detail,omitempty"` // latest live step or status detail
-	State  string `json:"state"`            // "queued" | "running" | "waiting"
+	State  string `json:"state"`            // "queued" | "running" | "waiting" | "completed" | "failed"
 }
 
 type activityWireRecord struct {
@@ -66,7 +66,7 @@ func parseActivitySlot(lines []string) ([]Process, bool) {
 	procs := make([]Process, 0, len(wire))
 	for _, r := range wire {
 		state := r.State
-		if state == "completed" || state == "failed" || state == "cancelled" {
+		if state == "cancelled" {
 			continue
 		}
 		if state == "" {
@@ -95,7 +95,7 @@ func parseActivitySlot(lines []string) ([]Process, bool) {
 			ID:     "act:" + r.Source + ":" + r.ID,
 			Kind:   kind,
 			Verb:   verb,
-			Target: firstLine(target, 120),
+			Target: firstLine(target, 240),
 			Detail: firstLine(strings.TrimSpace(r.Detail), 160),
 			State:  state,
 		})
@@ -173,31 +173,44 @@ func decomposeSubagentCall(it *item) []Process {
 			}
 		}
 	}
+	stepState := func(step string) string {
+		lower := strings.ToLower(strings.TrimSpace(step))
+		switch {
+		case strings.HasPrefix(lower, "error:") || strings.HasPrefix(lower, "failed:") || lower == "failed":
+			return "failed"
+		case lower == "completed" || lower == "done":
+			return "completed"
+		default:
+			return "running"
+		}
+	}
 	if list, ok := it.rawArgs["tasks"].([]any); ok && len(list) > 0 {
 		procs := make([]Process, 0, len(list))
 		for i, entry := range list {
 			m, _ := entry.(map[string]any)
 			role, _ := m["agent"].(string)
 			task, _ := m["task"].(string)
+			step := latestStep[i+1]
 			procs = append(procs, Process{
 				ID:     fmt.Sprintf("sub:%s:%d", it.key, i+1),
 				Kind:   "subagent",
 				Verb:   cmp.Or(strings.TrimSpace(role), "worker"),
-				Target: firstLine(strings.TrimSpace(task), 120),
-				Detail: firstLine(latestStep[i+1], 160),
-				State:  "running",
+				Target: firstLine(strings.TrimSpace(task), 240),
+				Detail: firstLine(step, 160),
+				State:  stepState(step),
 			})
 		}
 		return procs
 	}
 	role, _ := it.rawArgs["agent"].(string)
 	task, _ := it.rawArgs["task"].(string)
+	step := latestStep[1]
 	return []Process{{
 		ID:     "sub:" + it.key,
 		Kind:   "subagent",
 		Verb:   cmp.Or(strings.TrimSpace(role), "worker"),
-		Target: firstLine(strings.TrimSpace(task), 120),
-		Detail: firstLine(latestStep[1], 160),
-		State:  "running",
+		Target: firstLine(strings.TrimSpace(task), 240),
+		Detail: firstLine(step, 160),
+		State:  stepState(step),
 	}}
 }

@@ -12,6 +12,7 @@ import (
 type liveProcess struct {
 	Key, Verb, Target, Detail string
 	Kind                      string // "action", "subagent", "peer"
+	State                     string // "running", "queued", "waiting", "completed", "failed"
 }
 
 type liveInput struct {
@@ -55,6 +56,7 @@ func collectTabActivity(tab *Tab, rows []Row) tabActivitySnapshot {
 				Target: strings.TrimSpace(pr.Target),
 				Detail: strings.TrimSpace(pr.Detail),
 				Kind:   kind,
+				State:  strings.TrimSpace(pr.State),
 			})
 		}
 	} else if tab.Busy || tab.Streaming {
@@ -69,6 +71,7 @@ func collectTabActivity(tab *Tab, rows []Row) tabActivitySnapshot {
 							Target: strings.TrimSpace(act.Target),
 							Detail: strings.TrimSpace(act.Result),
 							Kind:   "action",
+							State:  "running",
 						})
 					}
 				}
@@ -78,13 +81,35 @@ func collectTabActivity(tab *Tab, rows []Row) tabActivitySnapshot {
 				if ex.Scope == "subagent" {
 					kind = "subagent"
 				}
-				snap.Processes = append(snap.Processes, liveProcess{
-					Key:    r.Key,
-					Verb:   cmp.Or(strings.TrimSpace(ex.Who), strings.TrimSpace(ex.Scope), "subagent"),
-					Target: firstNonEmptyLine(ex.Text),
-					Detail: cmp.Or(firstNonEmptyLine(ex.Steps), strings.TrimSpace(ex.Status)),
-					Kind:   kind,
-				})
+				if len(ex.Children) > 0 {
+					for ci, ch := range ex.Children {
+						st := strings.TrimSpace(ch.State)
+						if st == "" {
+							if ch.Error {
+								st = "failed"
+							} else {
+								st = "running"
+							}
+						}
+						snap.Processes = append(snap.Processes, liveProcess{
+							Key:    fmt.Sprintf("%s:%d", r.Key, ci),
+							Verb:   cmp.Or(strings.TrimSpace(ch.Agent), "subagent"),
+							Target: strings.TrimSpace(ch.Prompt),
+							Detail: strings.TrimSpace(ch.Step),
+							Kind:   kind,
+							State:  st,
+						})
+					}
+				} else {
+					snap.Processes = append(snap.Processes, liveProcess{
+						Key:    r.Key,
+						Verb:   cmp.Or(strings.TrimSpace(ex.Who), strings.TrimSpace(ex.Scope), "subagent"),
+						Target: firstNonEmptyLine(ex.Text),
+						Detail: cmp.Or(firstNonEmptyLine(ex.Steps), strings.TrimSpace(ex.Status)),
+						Kind:   kind,
+						State:  "running",
+					})
+				}
 			}
 		}
 	}
@@ -158,6 +183,9 @@ func (a *app) liveActivityBar(t *Tab) {
 	pal := p()
 	expKey := "live:" + t.ID
 	open := a.expanded[expKey]
+	if len(s.Processes) > 1 && !a.activityToggled[expKey] {
+		open = true
+	}
 	ink, chevron := pal.fg, "›"
 	if s.Input != nil {
 		ink = rupture
@@ -173,6 +201,10 @@ func (a *app) liveActivityBar(t *Tab) {
 			ui.Text(chevron).Style(style.FontSize(small), style.TextColor(pal.meta), style.SingleLine(true))
 		})
 		hover(hdr, pal.hover).OnClick(func() {
+			if a.activityToggled == nil {
+				a.activityToggled = map[string]bool{}
+			}
+			a.activityToggled[expKey] = true
 			a.expanded[expKey] = !open
 			a.bump()
 		})
@@ -180,7 +212,7 @@ func (a *app) liveActivityBar(t *Tab) {
 			return
 		}
 
-		ui.ScrollView().Style(style.Width(style.Fill), style.MaxHeight(220), style.Padding(4, 0, 6, 4), fold).Children(func() {
+		ui.ScrollView().Style(style.Width(style.Fill), style.MaxHeight(260), style.Padding(4, 0, 6, 4), fold).Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Gap(10)).Children(func() {
 				ui.Box().Style(style.Width(1), style.Height(style.Fill), style.Background(pal.rule))
 				ui.Column().Style(style.Grow(1), style.Basis(0), style.Gap(4)).Children(func() {
@@ -196,34 +228,52 @@ func (a *app) liveActivityBar(t *Tab) {
 						pr := pr
 						pKey := fmt.Sprintf("livep:%s:%s:%d", t.ID, pr.Key, i)
 						pOpen := a.expanded[pKey]
-						canInspect := (pr.Kind == "action" && pr.Key != "") || pr.Detail != ""
+						canInspect := (pr.Kind == "action" && pr.Key != "") || pr.Detail != "" || pr.Target != ""
 						detKey := t.ID + "\x00" + pr.Key
+						st := strings.ToLower(strings.TrimSpace(pr.State))
+						done := st == "completed" || st == "done"
+						failed := st == "failed" || st == "error"
+
+						roleInk := pal.fg
+						if failed {
+							roleInk = rupture
+						} else if done {
+							roleInk = pal.mute
+						}
+						targetInk := pal.fg
+						if done {
+							targetInk = pal.mute
+						}
 
 						ui.Column().Key(pKey).Style(style.Width(style.Fill), style.Gap(2)).Children(func() {
-							pRow := ui.Row().Style(style.Width(style.Fill), style.Padding(2, 6), style.Radius(soft), style.Gap(6), style.Align(style.Center)).Children(func() {
-								feather(processKindIcon(pr.Kind, pr.Verb), 12, pal.mute)
-								ui.Text(pr.Verb).Style(style.FontSize(11), style.FontWeight(style.Weight(medium)), style.TextColor(pal.fg), style.SingleLine(true))
-								detail := pr.Target
-								if pr.Detail != "" && pr.Kind != "action" {
-									if detail != "" {
-										detail += " · " + pr.Detail
+							pCard := ui.Column().Style(style.Width(style.Fill), style.Padding(4, 8), style.Radius(soft), style.Background(pal.recessed), style.BorderWidth(1), style.BorderColor(pal.rule.Alpha(0.45)), style.Gap(2)).Children(func() {
+								// Line 1: status indicator + Bytesize role icon + role + readable prompt
+								ui.Row().Style(style.Width(style.Fill), style.Gap(6), style.Align(style.Center)).Children(func() {
+									processStatusCue(st, pal)
+									feather(processKindIcon(pr.Kind, pr.Verb), 12, roleInk)
+									ui.Text(pr.Verb).Style(style.FontSize(11.5), style.FontWeight(style.Weight(medium)), style.TextColor(roleInk), style.SingleLine(true))
+									if pr.Target != "" {
+										ui.Text(pr.Target).Style(style.Grow(1), style.Basis(0), style.FontSize(11.5), style.TextColor(targetInk), style.MaxLines(2), style.Ellipsis("…"))
 									} else {
-										detail = pr.Detail
+										ui.Box().Style(style.Grow(1))
 									}
-								}
-								if detail != "" {
-									ui.Text(detail).Style(style.Grow(1), style.Basis(0), style.FontSize(11), style.TextColor(pal.meta), style.SingleLine(true), style.Ellipsis("…"))
-								}
-								if canInspect {
-									pChev := "›"
-									if pOpen {
-										pChev = "⌄"
+									if canInspect {
+										pChev := "›"
+										if pOpen {
+											pChev = "⌄"
+										}
+										ui.Text(pChev).Style(style.FontSize(11), style.TextColor(pal.meta), style.SingleLine(true))
 									}
-									ui.Text(pChev).Style(style.FontSize(11), style.TextColor(pal.meta), style.SingleLine(true))
+								})
+								// Line 2: indented muted monospace live step
+								if pr.Detail != "" {
+									ui.Row().Style(style.Width(style.Fill), style.Padding(0, 0, 0, 22)).Children(func() {
+										ui.Text(pr.Detail).Style(style.Grow(1), style.Basis(0), style.FontSize(10.5), style.TextColor(pal.meta), style.SingleLine(true), style.Ellipsis("…"))
+									})
 								}
 							})
 							if canInspect {
-								hover(pRow, pal.hover).OnClick(func() {
+								hover(pCard, pal.hover).OnClick(func() {
 									a.expanded[pKey] = !pOpen
 									if !pOpen && pr.Kind == "action" && pr.Key != "" {
 										then(a.o, func(d map[string]string, err error) { a.details[detKey] = d }, "detail", "tab", t.ID, "key", pr.Key)
@@ -245,8 +295,13 @@ func (a *app) liveActivityBar(t *Tab) {
 												ui.Text(out).Style(style.FontSize(11), style.TextColor(pal.fg))
 											}
 										}
-									} else if pr.Detail != "" {
-										ui.Text(pr.Detail).Style(style.FontSize(11), style.TextColor(pal.mute))
+									} else {
+										if pr.Target != "" {
+											ui.Text(pr.Target).Style(style.FontSize(11.5), style.TextColor(pal.fg))
+										}
+										if pr.Detail != "" {
+											ui.Text(pr.Detail).Style(style.FontSize(11), style.TextColor(pal.mute))
+										}
 									}
 								})
 							}
@@ -256,4 +311,17 @@ func (a *app) liveActivityBar(t *Tab) {
 			})
 		})
 	})
+}
+
+func processStatusCue(state string, pal *palette) {
+	switch strings.ToLower(strings.TrimSpace(state)) {
+	case "completed", "done":
+		ui.Text("✓").Style(style.FontSize(11), style.FontWeight(700), style.TextColor(pal.mute), style.SingleLine(true))
+	case "failed", "error":
+		ui.Text("!").Style(style.FontSize(11), style.FontWeight(700), style.TextColor(rupture), style.SingleLine(true))
+	case "queued", "waiting", "pending":
+		dot(pal.meta, 5, false, false)
+	default:
+		dot(pal.fg, 5, true, false)
+	}
 }

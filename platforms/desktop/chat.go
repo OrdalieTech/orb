@@ -620,7 +620,47 @@ func (a *app) peerExchange(r Row, t *Tab) {
 				ui.Text(ex.Status).Style(style.FontSize(11), style.TextColor(ink))
 			}
 		})
-		if strings.TrimSpace(ex.Text) != "" {
+		if len(ex.Children) > 0 {
+			ui.Column().Style(style.Width(style.Fill), style.Gap(4), style.Padding(2, 0)).Children(func() {
+				for ci, ch := range ex.Children {
+					st := strings.TrimSpace(ch.State)
+					if st == "" {
+						if ch.Error {
+							st = "failed"
+						} else if ex.Live {
+							st = "running"
+						} else {
+							st = "completed"
+						}
+					}
+					role := cmp.Or(strings.TrimSpace(ch.Agent), "subagent")
+					stLower := strings.ToLower(st)
+					roleInk := pal.fg
+					promptInk := pal.fg
+					if ch.Error || stLower == "failed" || stLower == "error" {
+						roleInk = rupture
+					} else if stLower == "completed" || stLower == "done" {
+						roleInk = pal.mute
+						promptInk = pal.mute
+					}
+					ui.Column().Key(fmt.Sprintf("ch:%s:%d", r.Key, ci)).Style(style.Width(style.Fill), style.Padding(4, 8), style.Radius(soft), style.Background(pal.bg.Alpha(0.35)), style.BorderWidth(1), style.BorderColor(pal.rule.Alpha(0.35)), style.Gap(2)).Children(func() {
+						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(6)).Children(func() {
+							processStatusCue(st, pal)
+							feather(processKindIcon("subagent", role), 12, roleInk)
+							ui.Text(role).Style(style.FontSize(11.5), style.FontWeight(style.Weight(medium)), style.TextColor(roleInk), style.SingleLine(true))
+							if ptxt := strings.TrimSpace(ch.Prompt); ptxt != "" {
+								ui.Text(ptxt).Style(style.Grow(1), style.Basis(0), style.FontSize(11.5), style.TextColor(promptInk), style.MaxLines(2), style.Ellipsis("…"))
+							}
+						})
+						if step := strings.TrimSpace(ch.Step); step != "" {
+							ui.Row().Style(style.Width(style.Fill), style.Padding(0, 0, 0, 22)).Children(func() {
+								ui.Text(step).Style(style.Grow(1), style.Basis(0), style.FontSize(10.5), style.TextColor(pal.meta), style.SingleLine(true), style.Ellipsis("…"))
+							})
+						}
+					})
+				}
+			})
+		} else if strings.TrimSpace(ex.Text) != "" {
 			ui.Text(ex.Text).Style(style.FontSize(13), style.TextColor(pal.fg))
 		}
 		if ex.Scope == "subagent" && (ex.Reply != "" || ex.Steps != "") {

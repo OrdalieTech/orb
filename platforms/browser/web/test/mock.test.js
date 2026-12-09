@@ -337,3 +337,31 @@ test("createMockPeer handles fs.find with fuzzy matching across shared and peer 
   const res2 = replyFor("ff2").result;
   assert.ok(res2.matches.some(m => m.rel === "notes" && m.dir === true));
 });
+
+test("createMockPeer invite with browser: true returns ordalietech.github.io/orb/#join= URL", () => {
+  const { peer, replyFor, frames } = makePeer();
+  peer.app(JSON.stringify({ do: "invite", id: "inv-b1", browser: true }));
+  const res = replyFor("inv-b1").result;
+  assert.equal(res.browser_remote, true);
+  assert.ok(res.browser_code.startsWith("orb-mitosis:v1:"));
+  assert.equal(res.browser_url, `https://ordalietech.github.io/orb/#join=${res.browser_code}`);
+  const st = [...frames].reverse().find(f => f.t === "state");
+  assert.equal(st.invitation.browser_url, res.browser_url);
+});
+
+test("createMockPeer supports demo=subagents preset with 3 stacked parallel subagents", () => {
+  const frames = [];
+  const peer = createMockPeer({ emit: s => frames.push(JSON.parse(s)), rowCount: 10, demo: "subagents" });
+  peer.app(JSON.stringify({ do: "hello", budget: 6 }));
+  const st = [...frames].reverse().find(f => f.t === "state");
+  assert.equal(st.tabs.length, 1);
+  assert.equal(st.tabs[0].processes.length, 3);
+  assert.deepEqual(
+    st.tabs[0].processes.map(p => [p.verb, p.state]),
+    [
+      ["scout", "completed"],
+      ["worker", "running"],
+      ["reviewer", "running"],
+    ],
+  );
+});

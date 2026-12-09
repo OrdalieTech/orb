@@ -320,16 +320,32 @@ export function collectTabActivity(tab, rows = []) {
           kind: "action",
           state: "running",
         });
-      } else if (r.kind === "peer" && r.exchange?.live) {
+      } else if (r.kind === "peer" && r.exchange) {
         const ex = r.exchange;
-        processes.push({
-          key: r.k || "",
-          verb: ex.who || (ex.scope === "subagent" ? "subagent" : "peer"),
-          target: ex.text || ex.status || "",
-          detail: ex.steps || "",
-          kind: ex.scope === "subagent" ? "subagent" : "peer",
-          state: "running",
-        });
+        const children = Array.isArray(ex.children) ? ex.children : [];
+        if (children.length > 0 && (ex.live || children.some(c => c?.live || c?.state === "running" || c?.state === "queued" || c?.state === "waiting"))) {
+          for (let ci = 0; ci < children.length; ci++) {
+            const c = children[ci];
+            if (!c) continue;
+            processes.push({
+              key: c.key || c.id || `${r.k || "peer"}-${ci}`,
+              verb: c.who || c.role || ex.who || (ex.scope === "subagent" ? "subagent" : "peer"),
+              target: c.text || c.prompt || c.title || c.status || "",
+              detail: c.steps || c.detail || c.status || "",
+              kind: c.kind || (ex.scope === "subagent" ? "subagent" : "peer"),
+              state: c.state || (c.failed ? "failed" : c.live === false ? "completed" : "running"),
+            });
+          }
+        } else if (ex.live) {
+          processes.push({
+            key: r.k || "",
+            verb: ex.who || (ex.scope === "subagent" ? "subagent" : "peer"),
+            target: ex.text || ex.status || "",
+            detail: ex.steps || "",
+            kind: ex.scope === "subagent" ? "subagent" : "peer",
+            state: ex.state || (ex.failed ? "failed" : "running"),
+          });
+        }
       }
     }
   }
@@ -585,6 +601,48 @@ export function mcpToggle(machine, server) {
 export function invitationCode(invitation, now = Date.now()) {
   const { code = "", expires = 0 } = invitation || {};
   return typeof code === "string" && (!expires || expires * 1000 > now) ? code : "";
+}
+
+// Extract an orb-mitosis:v1:... invitation token from URL hash or query string.
+// Supports #join=orb-mitosis:v1:..., #orb-mitosis:v1:..., and ?join=orb-mitosis:v1:...
+export function extractInvitationFromURL({ hash = "", search = "" } = {}) {
+  const tryExtract = raw => {
+    if (!raw) return "";
+    let decoded = raw;
+    try {
+      decoded = decodeURIComponent(raw);
+    } catch {}
+    const trimmed = decoded.trim();
+    if (trimmed.startsWith("orb-mitosis:v1:")) return trimmed;
+    return "";
+  };
+
+  if (hash) {
+    const rawHash = hash.startsWith("#") ? hash.slice(1) : hash;
+    const direct = tryExtract(rawHash);
+    if (direct) return direct;
+    // Handle #join=... or #foo=1&join=...
+    try {
+      const hp = new URLSearchParams(rawHash);
+      const joined = tryExtract(hp.get("join") || "");
+      if (joined) return joined;
+    } catch {}
+    if (rawHash.startsWith("join=")) {
+      const joined = tryExtract(rawHash.slice(5));
+      if (joined) return joined;
+    }
+  }
+
+  if (search) {
+    const rawSearch = search.startsWith("?") ? search.slice(1) : search;
+    try {
+      const sp = new URLSearchParams(rawSearch);
+      const joined = tryExtract(sp.get("join") || "");
+      if (joined) return joined;
+    } catch {}
+  }
+
+  return "";
 }
 
 export const SHORTCUT_GROUPS = [

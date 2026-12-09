@@ -60,9 +60,19 @@ func runMitosisPair(ctx context.Context, profile string, auto, browser bool, str
 	}()
 	code := mitosis.InvitationCode(inv)
 	if browser {
-		// The code rides after #, which a browser never sends to the page's server.
-		link := browserPage + "#" + code
-		_, _ = fmt.Fprintf(streams.Stdout, "\nOpen in a browser on this machine:\n%s\n\nThis Orb   %s\nExpires in 10 minutes · Ctrl-C cancels\n", link, inv.PeerID)
+		// The code rides after #join=, which a browser never sends to the page's server.
+		link := browserPage + "#join=" + code
+		if q, err := qr.Encode([]byte(link)); err == nil {
+			f, _ := streams.Stdout.(*os.File)
+			if cols, rows, err := term.GetSize(int(f.Fd())); err == nil && cols >= len(q)+2 && rows >= (len(q)+3)/2+8 {
+				_, _ = fmt.Fprint(streams.Stdout, q.Terminal())
+			}
+		}
+		if strings.HasPrefix(inv.Locator, "wss://") {
+			_, _ = fmt.Fprintf(streams.Stdout, "\nScan the QR code with your iPhone/mobile camera or open in any browser:\n%s\n\nThis Orb   %s\nExpires in 10 minutes · Ctrl-C cancels\n", link, inv.PeerID)
+		} else {
+			_, _ = fmt.Fprintf(streams.Stdout, "\nOpen in a browser on this machine:\n%s\nTip: run `orb mitosis start --web-url wss://…` to pair from a remote phone.\n\nThis Orb   %s\nExpires in 10 minutes · Ctrl-C cancels\n", link, inv.PeerID)
+		}
 		if streams.StdoutTTY {
 			agent.OpenBrowser(link)
 		}

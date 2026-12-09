@@ -68,12 +68,17 @@
       </button>
     </div>
   {:else if orb.screen === "approve"}
-    <div class="pair-card">
-      <h1>Approve on the computer</h1>
-      <p class="sub">On the computer, answer <b>y</b>. It shows this tab as</p>
-      <strong class="fp">{orb.fingerprint}</strong>
-      <p class="meta">{orb.me}</p>
-      <p class="wait-row"><i class="led round live"></i><span>waiting for the yes</span></p>
+    <div class="pair-card approve-card">
+      <span class="hud-label"><span class="idx">PAIR</span><span>almost connected</span></span>
+      <h1>Approve on your computer</h1>
+      <p class="sub">Confirm this browser on your computer (press <b>y</b> or click <b>Approve</b>). Match this fingerprint:</p>
+      <div class="fp-box">
+        <strong class="fp">{orb.fingerprint || "····"}</strong>
+        {#if orb.me}
+          <p class="meta fp-id">{orb.me}</p>
+        {/if}
+      </div>
+      <p class="wait-row"><i class="led round live"></i><span>waiting for approval…</span></p>
     </div>
   {:else if orb.screen === "elsewhere"}
     <div class="pair-card">
@@ -152,12 +157,27 @@
     font-size: 22px;
     letter-spacing: 0.04em;
   }
+  .fp-box {
+    margin: 14px 0 4px;
+    padding: 12px 14px;
+    border: 1px solid var(--rule);
+    border-radius: var(--radius-sm);
+    background: var(--recessed);
+    text-align: center;
+  }
   .fp {
     display: block;
-    margin: 12px 0 4px;
+    margin: 0 0 4px;
     font-family: var(--font-mono);
     font-size: 28px;
-    letter-spacing: 0.05em;
+    letter-spacing: 0.08em;
+    color: var(--fg);
+  }
+  .fp-id {
+    margin: 0;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    word-break: break-all;
   }
   .wait-row {
     display: flex;

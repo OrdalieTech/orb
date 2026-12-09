@@ -5,6 +5,11 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+- Stacked multi-subagent display across Desktop, Web, and Android + one-scan iOS/mobile browser QR pairing (`plugins/activity`, `agent/exchange`, `mitosis/view`, `cmd/orb`, `platforms/desktop`, `platforms/browser/web`, `platforms/android`):
+  - Preserved per-child prompts, live `[i]` tool steps, and `running`/`completed`/`failed` states across `agent/exchange.Message.Children`, `plugins/activity` headless `orb-activity-v1:` snapshots (retaining completed/failed siblings while the batch is still running), and `mitosis/view` (`transcript.go`, `processes.go`).
+  - Auto-expanded `LiveActivityBar` whenever multiple parallel subagents run (`len > 1`, respecting manual collapse) with a 2-line Teenage Engineering layout (status indicator + Bytesize role icon + role + readable prompt + indented live step) and stacked parallel child cards inside transcript `peer` rows across Desktop, Web, and Android.
+  - Enabled one-scan iOS/mobile browser Mitosis pairing: `mitosis/view` `"invite"` supports `browser: true` returning `browser_code`, `browser_url` (`https://ordalietech.github.io/orb/#join=…`), and `browser_remote`; `orb mitosis --browser` prints a scannable terminal QR code for the HTTPS join URL; Desktop and Web invite views replace the stale `netapy.com` domain with `ordalietech.github.io/orb/#join=`, add a `Browser / iOS | App` QR toggle (with inline SVG QR on Web); and Web auto-join now parses `#join=…`, `#orb-mitosis:v1:…`, and `?join=…`, strips the token from the URL bar, checks expiry upfront, and pairs additional hosts even when already paired.
+
 ## [0.33.0] - 2026-12-09
 
 Ships `orb-mitosis/2` ALPN wire compression and compressed post-quantum sync vaults (-94–95% wire bytes and 3–9× faster transfers on low-bitrate mobile/satellite links, lossless verified), upgrades Desktop to MyGo 1.0 with the real-component Horizontal Workspace Carousel ("barillet"), adds official Mistral account sign-in (`console.mistral.ai` PKCE + polling) alongside Google Antigravity (`agy acp`) multi-executor sessions, adds mobile bottom-overscroll pull-up to Overview Grid View, and delivers comprehensive adversarial Desktop, Web, Android, and Mitosis stabilization.

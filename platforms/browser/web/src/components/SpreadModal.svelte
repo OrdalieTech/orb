@@ -2,10 +2,14 @@
   import { untrack } from "svelte";
   import { orb } from "../lib/store.svelte.js";
   import { invitationCode } from "../lib/utils.js";
+  import { qrToSvg } from "../lib/qrSvg.js";
 
   let mode = $state("spread"); // spread | join
+  let inviteMode = $state("browser"); // browser | app
   let info = $state(null);
   let code = $state("");
+  let browserCode = $state("");
+  let browserUrl = $state("");
   let loading = $state(false);
   let loadError = $state("");
 
@@ -44,24 +48,70 @@
     });
   });
 
+  let activeCode = $derived(inviteMode === "browser" ? (browserCode || code) : code);
+  let activeUrl = $derived(
+    inviteMode === "browser"
+      ? (browserUrl || (activeCode ? `https://ordalietech.github.io/orb/#join=${activeCode}` : ""))
+      : code,
+  );
+  let qrSvg = $derived(activeUrl ? qrToSvg(activeUrl, { size: 168, margin: 3 }) : "");
+
+  async function mintInvite(forBrowser) {
+    loading = true;
+    loadError = "";
+    try {
+      const res = await orb.ask("invite", forBrowser ? { browser: true } : {});
+      const inv = orb.state?.invitation || {};
+      code = invitationCode(inv) || res?.code || code;
+      if (forBrowser) {
+        browserCode = inv.browser_code || res?.browser_code || browserCode;
+        browserUrl = inv.browser_url || res?.browser_url || browserUrl;
+      }
+    } catch (err) {
+      loadError = err?.message || String(err);
+    } finally {
+      loading = false;
+    }
+  }
+
+  function switchInviteMode(next) {
+    if (inviteMode === next) return;
+    inviteMode = next;
+    if (next === "browser" && !browserCode && !browserUrl) {
+      mintInvite(true);
+    } else if (next === "app" && !code) {
+      mintInvite(false);
+    }
+  }
+
   async function loadSpreadData() {
     loading = true;
     loadError = "";
     try {
-      const existing = invitationCode(orb.state?.invitation);
+      const inv = orb.state?.invitation || {};
+      const existing = invitationCode(inv);
       code = existing;
+      browserCode = inv.browser_code || "";
+      browserUrl = inv.browser_url || "";
 
-      // invite answers with nothing: the minted invitation arrives in the state before the reply.
-      const [infoRes, inviteErr] = await Promise.all([
+      const needInvite = inviteMode === "browser" ? !browserCode && !browserUrl : !existing;
+      const [infoRes, inviteRes] = await Promise.all([
         orb.ask("spread.info", {}).catch(() => null),
-        existing ? null : orb.ask("invite", {}).then(() => null, err => err),
+        needInvite
+          ? orb.ask("invite", inviteMode === "browser" ? { browser: true } : {}).catch(err => ({ __err: err }))
+          : null,
       ]);
 
       if (infoRes && typeof infoRes === "object") {
         info = infoRes;
       }
-      code = invitationCode(orb.state?.invitation) || code;
-      if (!code && inviteErr) loadError = inviteErr.message || String(inviteErr);
+      const nextInv = orb.state?.invitation || {};
+      code = invitationCode(nextInv) || inviteRes?.code || code;
+      browserCode = nextInv.browser_code || inviteRes?.browser_code || browserCode;
+      browserUrl = nextInv.browser_url || inviteRes?.browser_url || browserUrl;
+      if (!code && !browserCode && inviteRes?.__err) {
+        loadError = inviteRes.__err.message || String(inviteRes.__err);
+      }
     } catch (err) {
       loadError = err?.message || String(err);
     } finally {
@@ -79,7 +129,9 @@
   }
 
   function browserLink() {
-    return `https://netapy.com/orb/#${code}`;
+    if (browserUrl) return browserUrl;
+    const c = browserCode || code;
+    return c ? `https://ordalietech.github.io/orb/#join=${c}` : "";
   }
 
   function clientPrompt(clientName) {
@@ -232,13 +284,46 @@
             {/if}
           </section>
 
-          <!-- 02 · Any Surface Quick Copy -->
+          <!-- 02 · Any Surface Quick Copy & QR -->
           <section class="spread-sec">
             <div class="hud-label">
               <span class="idx">02</span>
               <span>any surface</span>
-              {#if loading && !code}<span class="tail">minting code…</span>{/if}
+              {#if loading && !activeCode}<span class="tail">minting code…</span>{/if}
+              <div class="invite-mode-toggle" role="tablist" aria-label="QR target">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={inviteMode === "browser"}
+                  class="invite-mode-btn"
+                  class:on={inviteMode === "browser"}
+                  onclick={() => switchInviteMode("browser")}
+                >Browser / iOS</button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={inviteMode === "app"}
+                  class="invite-mode-btn"
+                  class:on={inviteMode === "app"}
+                  onclick={() => switchInviteMode("app")}
+                >App</button>
+              </div>
             </div>
+
+            {#if qrSvg}
+              <div class="qr-card">
+                <div class="qr-frame">{@html qrSvg}</div>
+                <div class="qr-meta">
+                  <strong>{inviteMode === "browser" ? "Scan with iPhone Camera" : "Scan with Orb App"}</strong>
+                  <p>
+                    {inviteMode === "browser"
+                      ? "Opens Safari and connects automatically — no paste needed."
+                      : "Pairs another desktop or mobile Orb app to this Mitosis mesh."}
+                  </p>
+                </div>
+              </div>
+            {/if}
+
             <div class="copy-row">
               <button
                 type="button"
@@ -251,7 +336,7 @@
               <button
                 type="button"
                 class="copy-btn"
-                disabled={!code}
+                disabled={!browserLink()}
                 onclick={() => copyText("link", browserLink(), "browser link")}
               >
                 {copiedKey === "link" ? "copied ✓" : "copy browser link"}
@@ -259,8 +344,8 @@
               <button
                 type="button"
                 class="copy-btn"
-                disabled={!code}
-                onclick={() => copyText("code", code, "code")}
+                disabled={!activeCode}
+                onclick={() => copyText("code", activeCode, "code")}
               >
                 {copiedKey === "code" ? "copied ✓" : "copy code"}
               </button>
@@ -513,6 +598,73 @@
   .copy-btn:disabled {
     opacity: 0.5;
     cursor: default;
+  }
+
+  .invite-mode-toggle {
+    margin-left: auto;
+    display: inline-flex;
+    padding: 2px;
+    border: 1px solid var(--rule);
+    border-radius: var(--radius-sm);
+    background: var(--bg);
+    gap: 2px;
+  }
+  .invite-mode-btn {
+    padding: 2px 8px;
+    border: 0;
+    border-radius: calc(var(--radius-sm) - 2px);
+    background: transparent;
+    color: var(--meta);
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: none;
+    letter-spacing: 0;
+    cursor: pointer;
+  }
+  .invite-mode-btn.on {
+    background: var(--fg);
+    color: var(--bg);
+  }
+
+  .qr-card {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 10px 12px;
+    border: 1px solid var(--rule-soft);
+    border-radius: var(--radius-sm);
+    background: var(--bg);
+  }
+  .qr-frame {
+    flex-shrink: 0;
+    width: 124px;
+    height: 124px;
+    padding: 6px;
+    border-radius: var(--radius-sm);
+    background: #ffffff;
+    display: grid;
+    place-items: center;
+  }
+  .qr-frame :global(svg) {
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+  .qr-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+  .qr-meta strong {
+    font-size: 13px;
+    color: var(--fg);
+  }
+  .qr-meta p {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--meta);
   }
 
   .spread-hint {

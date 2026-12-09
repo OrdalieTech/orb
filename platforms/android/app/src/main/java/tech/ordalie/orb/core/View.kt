@@ -53,9 +53,17 @@ data class Home(val machines: List<Machine> = emptyList(), val entries: List<Ent
 data class Span(val text: String, val bold: Boolean, val italic: Boolean, val code: Boolean, val strike: Boolean, val href: String)
 data class Block(val type: String, val level: Int, val mark: String, val depth: Int, val spans: List<Span>, val lang: String, val text: String, val blocks: List<Block>, val rows: List<List<List<Span>>>)
 data class Action(val key: String, val verb: String, val target: String, val result: String, val live: Boolean, val failed: Boolean)
+data class ExchangeChild(
+    val agent: String,
+    val prompt: String = "",
+    val step: String = "",
+    val state: String = "",
+    val error: Boolean = false,
+)
 data class Exchange(
     val dir: String, val scope: String, val who: String, val peer: String, val session: String,
     val text: String, val status: String, val reply: String, val steps: String, val live: Boolean, val failed: Boolean,
+    val children: List<ExchangeChild> = emptyList(),
 )
 data class Row(
     val key: String, val kind: String, val text: String, val via: String, val alarm: Boolean, val images: List<String>, val block: Block?,
@@ -137,9 +145,17 @@ private fun block(o: JSONObject): Block = Block(
     o.optString("type"), o.optInt("level"), o.optString("mark"), o.optInt("depth"), spans(o.optJSONArray("spans")), o.optString("lang"), o.optString("text"),
     o.list("blocks", ::block), o.optJSONArray("rows")?.let { rows -> (0 until rows.length()).map { r -> rows.optJSONArray(r)?.let { cells -> (0 until cells.length()).map { spans(cells.optJSONArray(it)) } }.orEmpty() } }.orEmpty(),
 )
+private fun exchangeChild(o: JSONObject) = ExchangeChild(
+    agent = o.optString("agent"),
+    prompt = o.optString("prompt"),
+    step = o.optString("step"),
+    state = o.optString("state"),
+    error = o.optBoolean("error"),
+)
 private fun exchange(o: JSONObject) = Exchange(
     o.optString("dir"), o.optString("scope"), o.optString("who"), o.optString("peer"), o.optString("session"),
     o.optString("text"), o.optString("status"), o.optString("reply"), o.optString("steps"), o.optBoolean("live"), o.optBoolean("failed"),
+    o.list("children", ::exchangeChild),
 )
 private fun row(o: JSONObject) = Row(
     o.optString("k"), o.optString("kind"), o.optString("text"), o.optString("via"), o.optBoolean("alarm"), o.strings("images"), o.obj("block")?.let(::block),

@@ -303,7 +303,33 @@ private fun PeerExchangeView(ex: Exchange) = Column(Modifier.fillMaxWidth().anim
             T(ex.who, size = Size.Label, color = p.fg, modifier = Modifier.weight(1f))
             if (ex.status.isNotEmpty()) T(ex.status, size = Size.Label, color = if (ex.failed) Ink.Rupture else p.meta)
         }
-        if (ex.text.isNotBlank()) BasicText(ex.text, style = type(SIZE.sp, p.fg))
+        if (ex.children.isNotEmpty()) {
+            Column(Modifier.fillMaxWidth().padding(top = 2.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                ex.children.forEach { child ->
+                    val childState = when {
+                        child.error -> "failed"
+                        child.state.isNotBlank() -> child.state
+                        ex.live -> "running"
+                        else -> "completed"
+                    }
+                    val roleColor = if (childState.equals("failed", ignoreCase = true) || childState.equals("error", ignoreCase = true)) Ink.Rupture else p.fg
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Top) {
+                            ProcessStateBadge(childState)
+                            T(child.agent.ifBlank { "subagent" }, size = Size.Label, weight = Strong, color = roleColor, lines = 1)
+                            if (child.prompt.isNotBlank()) {
+                                T(child.prompt, Modifier.weight(1f), size = Size.Label, color = p.mute, lines = 2)
+                            }
+                        }
+                        if (child.step.isNotBlank()) {
+                            T(child.step, Modifier.padding(start = 16.dp), size = 11.sp, color = p.meta, lines = 2)
+                        }
+                    }
+                }
+            }
+        } else if (ex.text.isNotBlank()) {
+            BasicText(ex.text, style = type(SIZE.sp, p.fg))
+        }
         if (ex.scope == "subagent" && (ex.reply.isNotBlank() || ex.steps.isNotBlank())) {
             val preview = if (open) "hide reply" else ex.reply.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: "view details"
             Row(Modifier.press { open = !open }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

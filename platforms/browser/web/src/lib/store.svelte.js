@@ -2,6 +2,7 @@ import {
   HOME_COMMANDS,
   HUE_NAMES,
   createImageCache,
+  extractInvitationFromURL,
   formatQuote,
   named,
   openGalleryState,
@@ -1267,7 +1268,8 @@ function createOrbStore() {
   // Boot & Pairing lifecycle
   async function boot() {
     const params = new URLSearchParams(location.search);
-    if (params.has("bench")) {
+    if (params.has("bench") || params.has("mock")) {
+      const benchOnly = params.has("bench");
       isBench = true;
       const themeParam = params.get("theme");
       if (themeParam === "dark" || themeParam === "light" || themeParam === "auto") {
@@ -1281,12 +1283,16 @@ function createOrbStore() {
         emit: text => heard(JSON.parse(text)),
       });
       tab = {
-        admin: async (method, p = {}) => JSON.parse(await mock.mitosisAdmin(method, JSON.stringify(p), "")),
+        admin: async (method, p = {}) => {
+          if (!benchOnly && method === "sync") return { in_sync: false, group_id: "" };
+          return JSON.parse(await mock.mitosisAdmin(method, JSON.stringify(p), ""));
+        },
         app: line => mock.app(line),
         plugins: async (...args) => JSON.parse(await mock.plugins(...args)),
         models: async (...args) => JSON.parse(await mock.models(...args)),
         accounts: async (...args) => JSON.parse(await mock.accounts(...args)),
         rpc: async (type, p = {}) => {
+          if (!benchOnly && type === "get_available_models") return { models: [] };
           let ans;
           await mock.command(JSON.stringify({ id: "b1", type, ...p }));
           return ans || { models: [{ provider: "anthropic", id: "claude-sonnet-4-6" }] };
@@ -1294,6 +1300,7 @@ function createOrbStore() {
       };
       ({ peer_id: me } = await tab.admin("self"));
       latestRelease = "0.27.0";
+      if (!benchOnly) return true;
       send({ do: "hello", budget: 6 });
       send({ do: "visible", on: true });
       screen = "app";
@@ -1465,6 +1472,9 @@ function createOrbStore() {
     showError("");
     const inv = parseInvitationCode(text);
     if (!inv) throw new Error("Paste the code orb mitosis --browser shows.");
+    if (inv.expires && inv.expires * 1000 <= Date.now()) {
+      throw new Error("This invitation expired. Generate a new QR code on your computer.");
+    }
     if (!/^wss?:\/\//.test(inv.locator ?? "")) {
       throw new Error("That code is for the apps. For this tab, run orb mitosis --browser.");
     }
@@ -1507,14 +1517,13 @@ function createOrbStore() {
   }
 
   function consumeHash() {
-    const raw = location.hash.slice(1);
-    if (!raw) return "";
-    let decoded = raw;
-    try {
-      decoded = decodeURIComponent(raw);
-    } catch {}
-    history.replaceState(null, "", location.pathname + location.search);
-    return decoded;
+    const code = extractInvitationFromURL({ hash: location.hash, search: location.search });
+    if (!code) return "";
+    const params = new URLSearchParams(location.search);
+    params.delete("join");
+    const nextSearch = params.toString();
+    history.replaceState(null, "", location.pathname + (nextSearch ? `?${nextSearch}` : ""));
+    return code;
   }
 
   async function init() {
@@ -1541,9 +1550,12 @@ function createOrbStore() {
     }
     window.addEventListener("hashchange", () => {
       const code = consumeHash();
-      if (code.startsWith("orb-mitosis:v1:") && !localStorage.getItem("orb.tab.owner")) {
+      if (!code.startsWith("orb-mitosis:v1:")) return;
+      if (localStorage.getItem("orb.tab.owner")) {
+        joinInvitation(code, true).catch(err => showError(err.message));
+      } else {
         screen = "invite";
-        joinInvitation(code).catch(err => showError(err.message));
+        joinInvitation(code, false).catch(err => showError(err.message));
       }
     });
 
@@ -1559,11 +1571,17 @@ function createOrbStore() {
       elsewhereText = "Your Orb moved to another tab of this page.";
       screen = "elsewhere";
     } else if (localStorage.getItem("orb.tab.owner")) {
-      boot().catch(err => showError(err.message));
+      boot()
+        .then(ok => {
+          if (ok && linked.startsWith("orb-mitosis:v1:")) {
+            return joinInvitation(linked, true);
+          }
+        })
+        .catch(err => showError(err.message));
     } else {
       screen = "invite";
       if (linked.startsWith("orb-mitosis:v1:")) {
-        joinInvitation(linked).catch(err => showError(err.message));
+        joinInvitation(linked, false).catch(err => showError(err.message));
       }
     }
   }

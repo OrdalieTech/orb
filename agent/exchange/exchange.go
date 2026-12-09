@@ -20,20 +20,30 @@ const (
 	ScopeSubagent = "subagent"
 )
 
+// Child is one parallel child subagent inside a multi-subagent exchange.
+type Child struct {
+	Agent  string `json:"agent"`
+	Prompt string `json:"prompt,omitempty"`
+	Step   string `json:"step,omitempty"`
+	State  string `json:"state,omitempty"`
+	Error  bool   `json:"error,omitempty"`
+}
+
 // Message is one lightweight inter-agent exchange rendered as a dedicated
 // multiplayer primitive across the TUI, web, desktop, and mobile apps.
 type Message struct {
-	Dir     string `json:"dir"`               // "out" (sent/delegated) or "in" (received)
-	Scope   string `json:"scope"`             // "peer" (Mitosis) or "subagent" (local)
-	Who     string `json:"who"`               // human-readable peer/conversation or subagent role
-	Peer    string `json:"peer,omitempty"`    // Mitosis peer ID when known
-	Session string `json:"session,omitempty"` // Mitosis conversation ID when known
-	Text    string `json:"text"`              // message body without transport envelope
-	Status  string `json:"status,omitempty"`  // "sent", "queued", "sending", "working", "done", "failed"
-	Reply   string `json:"reply,omitempty"`   // subagent answer preview when completed
-	Steps   string `json:"steps,omitempty"`   // optional subagent step log
-	Live    bool   `json:"live,omitempty"`
-	Failed  bool   `json:"failed,omitempty"`
+	Dir      string  `json:"dir"`                // "out" (sent/delegated) or "in" (received)
+	Scope    string  `json:"scope"`              // "peer" (Mitosis) or "subagent" (local)
+	Who      string  `json:"who"`                // human-readable peer/conversation or subagent role
+	Peer     string  `json:"peer,omitempty"`     // Mitosis peer ID when known
+	Session  string  `json:"session,omitempty"`  // Mitosis conversation ID when known
+	Text     string  `json:"text"`               // message body without transport envelope
+	Status   string  `json:"status,omitempty"`   // "sent", "queued", "sending", "working", "done", "failed"
+	Reply    string  `json:"reply,omitempty"`    // subagent answer preview when completed
+	Steps    string  `json:"steps,omitempty"`    // optional subagent step log
+	Children []Child `json:"children,omitempty"` // parallel child subagents when mode == "parallel"
+	Live     bool    `json:"live,omitempty"`
+	Failed   bool    `json:"failed,omitempty"`
 }
 
 // FormatIncoming wraps a message sent from one Orb conversation to another in
@@ -199,16 +209,21 @@ func FromTool(name string, args map[string]any, resultText string, details map[s
 		if !live {
 			reply = strings.TrimSpace(resultText)
 		}
+		var children []Child
+		if mode == "parallel" {
+			children = subagentChildren(args, resultText, details, live, failed)
+		}
 		return Message{
-			Dir:    DirOut,
-			Scope:  ScopeSubagent,
-			Who:    who,
-			Text:   text,
-			Status: status,
-			Reply:  reply,
-			Steps:  strings.TrimSpace(steps),
-			Live:   live,
-			Failed: failed,
+			Dir:      DirOut,
+			Scope:    ScopeSubagent,
+			Who:      who,
+			Text:     text,
+			Status:   status,
+			Reply:    reply,
+			Steps:    strings.TrimSpace(steps),
+			Children: children,
+			Live:     live,
+			Failed:   failed,
 		}, true
 	}
 	return Message{}, false
@@ -271,4 +286,153 @@ func countNonEmptyLines(s string) int {
 		}
 	}
 	return n
+}
+
+func subagentChildren(args map[string]any, resultText string, details map[string]any, live, failed bool) []Child {
+	tasks, ok := args["tasks"].([]any)
+	if !ok || len(tasks) == 0 {
+		return nil
+	}
+	latestStep := map[int]string{}
+	if steps, _ := details["steps"].(string); steps != "" {
+		parseIndexedLines(steps, latestStep)
+	}
+	if live && resultText != "" {
+		parseIndexedLines(resultText, latestStep)
+	}
+	sectionErrors := map[int]bool{}
+	if !live && resultText != "" {
+		parseSectionErrors(resultText, sectionErrors)
+	}
+	var detailResults []any
+	if details != nil {
+		detailResults, _ = details["results"].([]any)
+	}
+
+	children := make([]Child, 0, len(tasks))
+	anyChildFailed := false
+	for i, raw := range tasks {
+		entry, _ := raw.(map[string]any)
+		role, _ := entry["agent"].(string)
+		role = strings.TrimSpace(role)
+		if role == "" {
+			role = "worker"
+		}
+		task, _ := entry["task"].(string)
+		idx := i + 1
+		step := latestStep[idx]
+		state := "completed"
+		isErr := false
+		if live {
+			state = "running"
+			lowerStep := strings.ToLower(step)
+			switch {
+			case strings.HasPrefix(lowerStep, "error:") || strings.HasPrefix(lowerStep, "failed:") || lowerStep == "failed":
+				state = "failed"
+				isErr = true
+			case lowerStep == "completed" || lowerStep == "done":
+				state = "completed"
+			}
+		} else {
+			if sectionErrors[idx] {
+				state = "failed"
+				isErr = true
+			}
+			if i < len(detailResults) {
+				switch v := detailResults[i].(type) {
+				case map[string]any:
+					if s, _ := v["step"].(string); strings.TrimSpace(s) != "" && step == "" {
+						step = strings.TrimSpace(s)
+					}
+					if errBool, _ := v["error"].(bool); errBool {
+						isErr = true
+						state = "failed"
+					} else if errStr, _ := v["error"].(string); strings.TrimSpace(errStr) != "" {
+						isErr = true
+						state = "failed"
+					}
+					if failedBool, _ := v["failed"].(bool); failedBool {
+						isErr = true
+						state = "failed"
+					}
+					if st, _ := v["state"].(string); strings.TrimSpace(st) != "" {
+						state = strings.TrimSpace(st)
+						if state == "failed" {
+							isErr = true
+						}
+					}
+				case string:
+					if strings.HasPrefix(strings.ToLower(strings.TrimSpace(v)), "error:") {
+						isErr = true
+						state = "failed"
+					}
+				}
+			}
+		}
+		if isErr {
+			anyChildFailed = true
+		}
+		children = append(children, Child{
+			Agent:  role,
+			Prompt: capRunes(strings.TrimSpace(task), 240),
+			Step:   capRunes(strings.TrimSpace(step), 160),
+			State:  state,
+			Error:  isErr,
+		})
+	}
+	if !live && failed && !anyChildFailed {
+		for i := range children {
+			children[i].State = "failed"
+			children[i].Error = true
+		}
+	}
+	return children
+}
+
+func parseIndexedLines(text string, out map[int]string) {
+	for line := range strings.SplitSeq(text, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "[") {
+			continue
+		}
+		if end := strings.IndexByte(line, ']'); end > 1 {
+			var idx int
+			if _, err := fmt.Sscanf(line[1:end], "%d", &idx); err == nil && idx >= 1 {
+				out[idx] = strings.TrimSpace(line[end+1:])
+			}
+		}
+	}
+}
+
+func parseSectionErrors(text string, out map[int]bool) {
+	current := 0
+	for line := range strings.SplitSeq(text, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "[") {
+			if end := strings.IndexByte(trimmed, ']'); end > 1 {
+				var idx int
+				if _, err := fmt.Sscanf(trimmed[1:end], "%d", &idx); err == nil && idx >= 1 {
+					current = idx
+					continue
+				}
+			}
+		}
+		if current > 0 && trimmed != "" {
+			if strings.HasPrefix(strings.ToLower(trimmed), "error:") {
+				out[current] = true
+			}
+			current = 0
+		}
+	}
+}
+
+func capRunes(s string, max int) string {
+	if max <= 0 {
+		return ""
+	}
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max-1]) + "…"
 }

@@ -44,20 +44,27 @@ func Extension(factory ViewFactory) extensions.Factory {
 				return
 			}
 			if !tuiMode || factory == nil {
-				var live []wireRecord
-				for _, r := range store.Snapshot() {
-					if r.State.Terminal() {
-						continue
+				snap := store.Snapshot()
+				hasLive := false
+				for _, r := range snap {
+					if !r.State.Terminal() {
+						hasLive = true
+						break
 					}
-					live = append(live, wireRecord{
-						ID: r.ID, Source: r.Source, Kind: r.Kind,
-						Title: r.Title, Detail: r.Detail, State: r.State,
-					})
 				}
-				if len(live) == 0 {
+				if !hasLive {
 					ui.SetWidget("activity", nil, nil)
-				} else if b, err := json.Marshal(live); err == nil {
-					ui.SetWidget("activity", &extensions.Widget{Lines: []string{SnapshotSlotPrefix + string(b)}}, nil)
+				} else {
+					records := make([]wireRecord, 0, len(snap))
+					for _, r := range snap {
+						records = append(records, wireRecord{
+							ID: r.ID, Source: r.Source, Kind: r.Kind,
+							Title: r.Title, Detail: r.Detail, State: r.State,
+						})
+					}
+					if b, err := json.Marshal(records); err == nil {
+						ui.SetWidget("activity", &extensions.Widget{Lines: []string{SnapshotSlotPrefix + string(b)}}, nil)
+					}
 				}
 				return
 			}

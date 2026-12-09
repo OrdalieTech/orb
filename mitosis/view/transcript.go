@@ -255,6 +255,7 @@ func (t *transcript) apply(raw json.RawMessage) bool {
 	case "tool_execution_update":
 		if it := t.tools[e.ToolCallID]; it != nil {
 			out := result(e.PartialResult).text
+			it.rawResult = out
 			it.result, it.output = firstLine(lastLine(out), 120), kept(out)
 		}
 	case "tool_execution_end":

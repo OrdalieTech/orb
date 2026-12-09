@@ -26,6 +26,7 @@ var pairing struct {
 	updating   map[string]string // what updating each device came to
 
 	// Spread Mitosis state (inviteScreen).
+	browserMode   bool
 	spreadLoaded  bool
 	spreadLoading bool
 	spread        SpreadInfo
@@ -218,20 +219,29 @@ func (a *app) inviteScreen() {
 			}
 		}, "spread.info")
 	}
-	invite := func() {
+	invite := func(browser bool) {
 		pairing.inviting, pairing.invited = true, true
 		pairing.sshStatus, pairing.sshErr = "", ""
 		loadSpread()
-		then(o, func(_ any, err error) {
-			if err != nil {
-				pairing.inviting = false
-				a.say(err.Error())
-			}
-		}, "invite")
+		if browser {
+			then(o, func(_ any, err error) {
+				if err != nil {
+					pairing.inviting = false
+					a.say(err.Error())
+				}
+			}, "invite", "browser", true)
+		} else {
+			then(o, func(_ any, err error) {
+				if err != nil {
+					pairing.inviting = false
+					a.say(err.Error())
+				}
+			}, "invite")
+		}
 	}
 	// Asked for once on its own; again only by "new code", so a refusal is not asked again each frame.
 	if inv == nil && !pairing.invited {
-		invite()
+		invite(pairing.browserMode)
 	}
 	if !pairing.spreadLoaded {
 		loadSpread()
@@ -283,17 +293,23 @@ func (a *app) inviteScreen() {
 
 	installAndJoin := "command -v orb >/dev/null || curl -fsSL https://raw.githubusercontent.com/OrdalieTech/orb/main/scripts/install.sh | sh; orb mitosis join " + code
 	joinOnly := "orb mitosis join " + code
-	browserURL := "https://netapy.com/orb/#" + code
+	browserURL := ""
+	if inv != nil && strings.TrimSpace(inv.BrowserURL) != "" {
+		browserURL = strings.TrimSpace(inv.BrowserURL)
+	} else if code != "" {
+		browserURL = "https://ordalietech.github.io/orb/#join=" + code
+	} else {
+		browserURL = "https://ordalietech.github.io/orb/#join=…"
+	}
 	if code == "" {
 		installAndJoin += "…"
 		joinOnly += "…"
-		browserURL += "…"
 	}
 
 	page(func() {
 		header("Spread Mitosis", left, a.back, func() {
 			if (inv == nil && !pairing.inviting || inv != nil && !valid || valid) && btn("new code", !valid && !pairing.inviting, pal.fg, pal.bg) {
-				invite()
+				invite(pairing.browserMode)
 			}
 		})
 	}, func() {
@@ -420,20 +436,71 @@ func (a *app) inviteScreen() {
 
 		// 3. Mobile QR code & waiting status
 		section("mobile qr", left, func() {
+			// 2-option segmented toggle: Browser / iOS | App
+			ui.Row().Style(style.Padding(2), style.Radius(soft), style.Background(pal.recessed), style.BorderWidth(1), style.BorderColor(pal.rule), style.Gap(2), style.Margin(0, 0, 10, 0)).Children(func() {
+				seg := func(label string, active bool, onClick func()) {
+					bg := style.Transparent
+					fg := pal.mute
+					wt := 400
+					if active {
+						bg = pal.fg
+						fg = pal.bg
+						wt = medium
+					}
+					el := ui.Row().Key("qrseg:"+label).Style(style.Padding(5, 12), style.Radius(soft-1), style.Background(bg), style.Align(style.Center)).Children(func() {
+						ui.Text(label).Style(style.FontSize(12), style.FontWeight(style.Weight(wt)), style.TextColor(fg), style.SingleLine(true))
+					})
+					if !active {
+						hover(el, pal.hover)
+					}
+					if press(el) {
+						onClick()
+					}
+				}
+				seg("Browser / iOS", pairing.browserMode, func() {
+					if !pairing.browserMode {
+						pairing.browserMode = true
+						if inv == nil || strings.TrimSpace(inv.BrowserURL) == "" {
+							invite(true)
+						}
+					}
+				})
+				seg("App", !pairing.browserMode, func() {
+					pairing.browserMode = false
+				})
+			})
+
 			ui.Row().Style(style.Width(style.Fill), style.Gap(16), style.Align(style.Center)).Children(func() {
 				if valid {
-					qrCode(code, 168)
+					if pairing.browserMode && inv != nil && strings.TrimSpace(inv.BrowserURL) != "" {
+						qrCode(strings.TrimSpace(inv.BrowserURL), 184)
+					} else {
+						qrCode(code, 168)
+					}
 				}
 				ui.Column().Style(style.Grow(1), style.Basis(0), style.Gap(8)).Children(func() {
 					ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
 						dot(pal.mute, 7, true, false)
 						ui.Text("waiting for the other device").Style(style.FontSize(small), style.TextColor(pal.mute))
 					})
-					ui.Text("Scan with Orb on iOS or Android, or open the browser link on any device. You approve it here by fingerprint once it claims the code. Single use, valid for ten minutes.").
+					caption := "Scan with Orb on iOS or Android, or open the browser link on any device. You approve it here by fingerprint once it claims the code. Single use, valid for ten minutes."
+					if pairing.browserMode {
+						if inv != nil && inv.BrowserRemote {
+							caption = "Scan with iPhone Camera to open Orb Web & connect. You approve it here by fingerprint once it claims the code. Single use, valid for ten minutes."
+						} else {
+							caption = "Local loopback link — start with --web-url wss://… to scan directly with iPhone Camera over the network. Single use, valid for ten minutes."
+						}
+					}
+					ui.Text(caption).
 						Style(style.FontSize(labelSize+1), style.TextColor(pal.meta))
 					if code != "" && valid {
 						ui.Row().Style(style.Gap(8)).Children(func() {
-							if btn("copy code", false, pal.fg, pal.bg) {
+							if pairing.browserMode {
+								if btn("copy browser link", false, pal.fg, pal.bg) {
+									mygo.Clipboard.WriteText(browserURL)
+									a.say("copied browser link")
+								}
+							} else if btn("copy code", false, pal.fg, pal.bg) {
 								mygo.Clipboard.WriteText(code)
 								a.say("copied code")
 							}

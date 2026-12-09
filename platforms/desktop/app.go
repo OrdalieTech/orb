@@ -106,10 +106,11 @@ type app struct {
 	answer       map[string]string // the free answer typed to an interrupt
 	defaults     map[string]*Tab   // what a new conversation on each machine starts on, as it last said
 
-	expanded map[string]bool              // the actions open, by tab and key
-	details  map[string]map[string]string // what an open action was given and returned
-	pics     map[string]*ui.Bitmap        // pictures by reference and size
-	loading  map[string]bool              // pictures asked for
+	expanded        map[string]bool              // the actions open, by tab and key
+	activityToggled map[string]bool              // tabs where user explicitly toggled liveActivityBar
+	details         map[string]map[string]string // what an open action was given and returned
+	pics            map[string]*ui.Bitmap        // pictures by reference and size
+	loading         map[string]bool              // pictures asked for
 
 	query            string                  // the model sheet's search
 	modelProvider    string                  // selected provider filter inside modelSheet

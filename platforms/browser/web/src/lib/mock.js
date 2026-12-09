@@ -107,7 +107,9 @@ export function generateHeavyRows(count = 2000, prefix = "r") {
 export function createMockPeer({ emit, rowCount = 2000, demo = "" }) {
   const search = typeof location !== "undefined" ? new URLSearchParams(location.search) : null;
   const swarmMode = search?.get("swarm") === "1";
-  const runningMode = (demo || search?.get("demo") || "") === "running";
+  const demoMode = demo || search?.get("demo") || "";
+  const runningMode = demoMode === "running";
+  const subagentsMode = demoMode === "subagents";
   const selfId = "orb:ed25519:TABBENCH00000000000000000000000000000000001";
   const macId = "orb:ed25519:MACBOOKP00000000000000000000000000000000002";
   const boxId = "orb:ed25519:SERVERBX00000000000000000000000000000000003";
@@ -438,6 +440,182 @@ export function createMockPeer({ emit, rowCount = 2000, demo = "" }) {
   }
 
   let summaryText = "1 working · Deploy pipeline check";
+
+  if (subagentsMode) {
+    machines.length = 0;
+    tabs.length = 0;
+    entries.length = 0;
+    rowMap.clear();
+
+    machines.push(
+      {
+        id: selfId,
+        name: "this tab",
+        self: true,
+        connected: true,
+        version: "0.28.0",
+        launch: false,
+        hue: 0,
+        running: [],
+        folders: [],
+      },
+      {
+        id: labId,
+        name: "ordalie-lab-3",
+        self: false,
+        connected: true,
+        version: "0.28.0",
+        launch: true,
+        hue: 2,
+        running: [
+          { instance: "inst-sub-1", label: "orb · Parallel subagent audit", busy: true, open: true },
+        ],
+        folders: [
+          { cwd: "/home/ordalie/orb", threads: 18, modified: now - 12000, live: true },
+        ],
+      },
+    );
+
+    const subProcesses = [
+      {
+        key: "sub-scout-1",
+        verb: "scout",
+        target: "Map all Mitosis invitation parsing & URL hash handlers across web and Go",
+        detail: "grep · platforms/browser/web/src/lib/store.svelte.js",
+        kind: "subagent",
+        state: "completed",
+      },
+      {
+        key: "sub-worker-2",
+        verb: "worker",
+        target: "Implement stacked multi-subagent rows in LiveActivityBar and TranscriptRow",
+        detail: "edit · src/components/LiveActivityBar.svelte",
+        kind: "subagent",
+        state: "running",
+      },
+      {
+        key: "sub-reviewer-3",
+        verb: "reviewer",
+        target: "Verify mobile Safari 390px viewport layout, QR contrast, and unit test coverage",
+        detail: "bash · npm test && npm run build",
+        kind: "subagent",
+        state: "running",
+      },
+    ];
+
+    tabs.push({
+      id: "tab-subagents",
+      title: "Parallel subagent audit",
+      peer: labId,
+      where: "ordalie-lab-3",
+      remote: true,
+      cwd: "/home/ordalie/orb",
+      busy: true,
+      acting: false,
+      online: true,
+      asleep: false,
+      loaded: true,
+      earlier: false,
+      streaming: false,
+      status: "3 subagents · 2 running, 1 done",
+      model: "anthropic/claude-sonnet-4-6",
+      thinking: "high",
+      levels: ["off", "low", "medium", "high", "max"],
+      context: 0.36,
+      tokens: 72000,
+      cost: 0.44,
+      usage: {
+        plan: "Max 20x",
+        at: now - 30000,
+        windows: [{ name: "5h", left: 82, resets: now + 3 * 3600000 }],
+      },
+      ask: null,
+      slots: [],
+      unread: 0,
+      processes: subProcesses,
+      commands: [],
+      models: ["anthropic/claude-sonnet-4-6"],
+    });
+
+    entries.push({
+      key: "t:tab-subagents",
+      title: "Parallel subagent audit",
+      machine: labId,
+      cwd: "/home/ordalie/orb",
+      modified: now - 10000,
+      live: true,
+      asks: false,
+      open: true,
+      tab: "tab-subagents",
+      deletable: false,
+    });
+
+    rowMap.set("tab-subagents", [
+      {
+        k: "sub-u1",
+        kind: "you",
+        text: "Audit the web subagents UI and iOS Safari QR pairing flow in parallel.",
+        entry_id: "e-sub-1",
+      },
+      {
+        k: "sub-a1",
+        kind: "md",
+        block: {
+          kind: "p",
+          spans: [
+            { text: "Dispatching three parallel subagents — a " },
+            { text: "scout", style: "b" },
+            { text: ", a " },
+            { text: "worker", style: "b" },
+            { text: ", and a " },
+            { text: "reviewer", style: "b" },
+            { text: " — to cover discovery, implementation, and verification simultaneously." },
+          ],
+        },
+      },
+      {
+        k: "sub-peer-1",
+        kind: "peer",
+        live: true,
+        exchange: {
+          scope: "subagent",
+          dir: "out",
+          who: "3 subagents",
+          status: "2 running · 1 completed",
+          live: true,
+          text: "Parallel subagent batch",
+          children: [
+            {
+              key: "sub-scout-1",
+              who: "scout",
+              text: "Map all Mitosis invitation parsing & URL hash handlers across web and Go",
+              steps: "grep · platforms/browser/web/src/lib/store.svelte.js",
+              state: "completed",
+              live: false,
+            },
+            {
+              key: "sub-worker-2",
+              who: "worker",
+              text: "Implement stacked multi-subagent rows in LiveActivityBar and TranscriptRow",
+              steps: "edit · src/components/LiveActivityBar.svelte",
+              state: "running",
+              live: true,
+            },
+            {
+              key: "sub-reviewer-3",
+              who: "reviewer",
+              text: "Verify mobile Safari 390px viewport layout, QR contrast, and unit test coverage",
+              steps: "bash · npm test && npm run build",
+              state: "running",
+              live: true,
+            },
+          ],
+        },
+      },
+    ]);
+
+    summaryText = "3 subagents · Parallel subagent audit";
+  }
 
   if (runningMode) {
     machines.length = 0;
@@ -1570,9 +1748,41 @@ export function createMockPeer({ emit, rowCount = 2000, demo = "" }) {
       }
       if (m.do === "invite") {
         // The view keeps the minted invitation in its state, which goes out before the reply.
-        invitation = { code: "orb-mitosis:v1:DEMO-INVITE-CODE-0001", expires: Math.floor(Date.now() / 1000) + 600 };
+        const expires = Math.floor(Date.now() / 1000) + 600;
+        const appCode = "orb-mitosis:v1:DEMO-INVITE-CODE-0001";
+        const browserPayload = btoa(
+          JSON.stringify({
+            peer_id: macId,
+            token: "DEMO-BROWSER-TOKEN-0001",
+            locator: "wss://relay.ordalie.com/mitosis/demo",
+            expires,
+          }),
+        )
+          .replace(/\+/g, "-")
+          .replace(/\//g, "_")
+          .replace(/=+$/, "");
+        const browserCode = `orb-mitosis:v1:${browserPayload}`;
+        const browserUrl = `https://ordalietech.github.io/orb/#join=${browserCode}`;
+        invitation = m.browser
+          ? {
+              code: appCode,
+              expires,
+              browser_code: browserCode,
+              browser_url: browserUrl,
+              browser_remote: true,
+            }
+          : { code: appCode, expires };
         emitState();
-        reply({ code: invitation.code });
+        reply(
+          m.browser
+            ? {
+                code: appCode,
+                browser_code: browserCode,
+                browser_url: browserUrl,
+                browser_remote: true,
+              }
+            : { code: appCode },
+        );
         return;
       }
       reply({});

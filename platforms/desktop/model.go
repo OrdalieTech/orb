@@ -58,7 +58,7 @@ type Process struct {
 	Verb   string `json:"verb"`
 	Target string `json:"target,omitempty"`
 	Detail string `json:"detail,omitempty"`
-	State  string `json:"state"`
+	State  string `json:"state,omitempty"`
 }
 
 type ActionSpec struct {
@@ -118,8 +118,11 @@ type Claim struct {
 }
 
 type Invitation struct {
-	Code    string `json:"code"`
-	Expires int64  `json:"expires"`
+	Code          string `json:"code"`
+	Expires       int64  `json:"expires"`
+	BrowserCode   string `json:"browser_code,omitempty"`
+	BrowserURL    string `json:"browser_url,omitempty"`
+	BrowserRemote bool   `json:"browser_remote,omitempty"`
 }
 
 type Login struct {
@@ -202,18 +205,27 @@ type Entry struct {
 	Deletable bool   `json:"deletable"`
 }
 
+type Child struct {
+	Agent  string `json:"agent"`
+	Prompt string `json:"prompt"`
+	Step   string `json:"step,omitempty"`
+	State  string `json:"state,omitempty"`
+	Error  bool   `json:"error,omitempty"`
+}
+
 type Exchange struct {
-	Dir     string `json:"dir"`
-	Scope   string `json:"scope"`
-	Who     string `json:"who"`
-	Peer    string `json:"peer"`
-	Session string `json:"session"`
-	Text    string `json:"text"`
-	Status  string `json:"status"`
-	Reply   string `json:"reply"`
-	Steps   string `json:"steps"`
-	Live    bool   `json:"live"`
-	Failed  bool   `json:"failed"`
+	Dir      string  `json:"dir"`
+	Scope    string  `json:"scope"`
+	Who      string  `json:"who"`
+	Peer     string  `json:"peer"`
+	Session  string  `json:"session"`
+	Text     string  `json:"text"`
+	Status   string  `json:"status"`
+	Reply    string  `json:"reply"`
+	Steps    string  `json:"steps"`
+	Live     bool    `json:"live"`
+	Failed   bool    `json:"failed"`
+	Children []Child `json:"children,omitempty"`
 }
 
 type Row struct {

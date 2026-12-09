@@ -73,3 +73,56 @@ func TestFromToolAgentsAndSubagent(t *testing.T) {
 		t.Fatalf("par = %+v, ok=%v", par, ok)
 	}
 }
+
+func TestFromToolParallelSubagentChildren(t *testing.T) {
+	args := map[string]any{
+		"mode": "parallel",
+		"tasks": []any{
+			map[string]any{"agent": "scout", "task": "Inspect auth middleware"},
+			map[string]any{"agent": "reviewer", "task": "Audit lock ordering"},
+			map[string]any{"agent": "worker", "task": "Run integration suite"},
+		},
+	}
+
+	// Live execution with [1]/[2]/[3] partial updates and mixed states.
+	liveMsg, ok := FromTool("subagent", args,
+		"[1] read auth.go\n[2] completed\n[3] error: timeout running suite",
+		nil, true, false,
+	)
+	if !ok || len(liveMsg.Children) != 3 {
+		t.Fatalf("liveMsg = %+v, ok=%v", liveMsg, ok)
+	}
+	if liveMsg.Children[0].Agent != "scout" || liveMsg.Children[0].Prompt != "Inspect auth middleware" ||
+		liveMsg.Children[0].Step != "read auth.go" || liveMsg.Children[0].State != "running" || liveMsg.Children[0].Error {
+		t.Fatalf("child[0] = %+v", liveMsg.Children[0])
+	}
+	if liveMsg.Children[1].Agent != "reviewer" || liveMsg.Children[1].Prompt != "Audit lock ordering" ||
+		liveMsg.Children[1].State != "completed" || liveMsg.Children[1].Error {
+		t.Fatalf("child[1] = %+v", liveMsg.Children[1])
+	}
+	if liveMsg.Children[2].Agent != "worker" || liveMsg.Children[2].Prompt != "Run integration suite" ||
+		liveMsg.Children[2].State != "failed" || !liveMsg.Children[2].Error {
+		t.Fatalf("child[2] = %+v", liveMsg.Children[2])
+	}
+
+	// Completed execution with mixed completed + failed from report sections & details["steps"].
+	doneMsg, ok := FromTool("subagent", args,
+		"[1] scout\nFound 3 handlers\n\n[2] reviewer\nNo deadlocks\n\n[3] worker\nerror: exit status 1",
+		map[string]any{
+			"steps": "[1] read auth.go\n[2] grep mutex\n[3] bash go test ./...",
+		},
+		false, true,
+	)
+	if !ok || len(doneMsg.Children) != 3 {
+		t.Fatalf("doneMsg = %+v, ok=%v", doneMsg, ok)
+	}
+	if doneMsg.Children[0].State != "completed" || doneMsg.Children[0].Error || doneMsg.Children[0].Step != "read auth.go" {
+		t.Fatalf("done child[0] = %+v", doneMsg.Children[0])
+	}
+	if doneMsg.Children[1].State != "completed" || doneMsg.Children[1].Error || doneMsg.Children[1].Step != "grep mutex" {
+		t.Fatalf("done child[1] = %+v", doneMsg.Children[1])
+	}
+	if doneMsg.Children[2].State != "failed" || !doneMsg.Children[2].Error || doneMsg.Children[2].Step != "bash go test ./..." {
+		t.Fatalf("done child[2] = %+v", doneMsg.Children[2])
+	}
+}

@@ -2,11 +2,67 @@ package activity
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/OrdalieTech/orb/agent/extensions"
 	"github.com/OrdalieTech/orb/agent/session"
 )
+
+type headlessUI struct {
+	extensions.NoopUI
+	widget *extensions.Widget
+}
+
+func (ui *headlessUI) SetWidget(key string, widget *extensions.Widget, _ *extensions.WidgetOptions) {
+	if key == "activity" {
+		ui.widget = widget
+	}
+}
+
+func TestHeadlessSnapshotRetainsCompletedSiblingsUntilBatchFinishes(t *testing.T) {
+	registry := extensions.NewRegistry(t.TempDir())
+	if err := registry.Register("activity", Extension(nil)); err != nil {
+		t.Fatal(err)
+	}
+	manager, err := session.InMemory(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ui := &headlessUI{}
+	runner := extensions.NewRunner(registry, extensions.RunnerOptions{SessionManager: manager, UI: ui, Mode: extensions.ModeRPC})
+	runner.Emit(t.Context(), extensions.SessionStartEvent{})
+
+	publish := Publisher(func() extensions.EventBus { return registry.Events() }, manager.GetSessionID(), "Orb")
+	publish(Record{ID: "c1", Title: "scout · one", Kind: Agent, State: Running})
+	publish(Record{ID: "c2", Title: "worker · two", Kind: Agent, State: Running})
+	publish(Record{ID: "c3", Title: "reviewer · three", Kind: Agent, State: Running})
+
+	// c1 completes and c2 fails while c3 is still running: all 3 must stay in the snapshot.
+	publish(Record{ID: "c1", Title: "scout · one", Kind: Agent, State: Completed})
+	publish(Record{ID: "c2", Title: "worker · two", Kind: Agent, State: Failed})
+	if ui.widget == nil || len(ui.widget.Lines) != 1 {
+		t.Fatalf("expected active snapshot widget, got %+v", ui.widget)
+	}
+	raw, ok := strings.CutPrefix(ui.widget.Lines[0], SnapshotSlotPrefix)
+	if !ok {
+		t.Fatalf("missing prefix: %q", ui.widget.Lines[0])
+	}
+	var recs []wireRecord
+	if err := json.Unmarshal([]byte(raw), &recs); err != nil {
+		t.Fatalf("unmarshal snapshot: %v", err)
+	}
+	if len(recs) != 3 {
+		t.Fatalf("len(recs) = %d (%+v), want 3 (completed + failed + running)", len(recs), recs)
+	}
+
+	// Once c3 also completes, all records are terminal so the widget clears.
+	publish(Record{ID: "c3", Title: "reviewer · three", Kind: Agent, State: Completed})
+	if ui.widget != nil {
+		t.Fatalf("expected nil widget once all records are terminal, got %+v", ui.widget)
+	}
+}
 
 type testHost struct{}
 

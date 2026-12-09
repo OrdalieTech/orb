@@ -22,11 +22,17 @@ type Claim struct {
 	Claimant   string `json:"claimant"`
 }
 
+// BrowserJoinPage is the hosted browser/iOS entry point that accepts #join=<code>.
+const BrowserJoinPage = "https://ordalietech.github.io/orb/"
+
 // Invitation is the code another device joins this machine with; it works once, until Expires.
 type Invitation struct {
-	id      string
-	Code    string `json:"code"`
-	Expires int64  `json:"expires"` // seconds
+	id            string
+	Code          string `json:"code"`
+	Expires       int64  `json:"expires"` // seconds
+	BrowserCode   string `json:"browser_code,omitempty"`
+	BrowserURL    string `json:"browser_url,omitempty"`
+	BrowserRemote bool   `json:"browser_remote,omitempty"`
 }
 
 // Provider is one way to models on a machine, as `orb login --json` lists it: the TUI's /login.
@@ -464,8 +470,22 @@ func (a *App) slow(in intent) func() (any, error) {
 			if err := a.o.Call(ctx, "invite", map[string]any{"grants": []mitosis.Grant{mitosis.FullGrant("")}}, &inv); err != nil {
 				return nil, err
 			}
+			entry := &Invitation{id: inv.ID, Code: mitosis.InvitationCode(inv), Expires: inv.Expires}
+			if in.Browser {
+				var web struct {
+					Locator string `json:"locator"`
+				}
+				if err := a.o.Call(ctx, "browser", struct{}{}, &web); err == nil && web.Locator != "" {
+					webInv := inv
+					webInv.Locator = web.Locator
+					entry.BrowserCode = mitosis.InvitationCode(webInv)
+					entry.BrowserURL = BrowserJoinPage + "#join=" + entry.BrowserCode
+					entry.BrowserRemote = strings.HasPrefix(web.Locator, "wss://") ||
+						(strings.HasPrefix(web.Locator, "ws://") && !strings.Contains(web.Locator, "127.0.0.1") && !strings.Contains(web.Locator, "localhost"))
+				}
+			}
 			a.mu.Lock()
-			a.invitation = &Invitation{id: inv.ID, Code: mitosis.InvitationCode(inv), Expires: inv.Expires}
+			a.invitation = entry
 			a.flush()
 			a.mu.Unlock()
 			return nil, nil

@@ -1,8 +1,9 @@
 <script>
   import { orb } from "../lib/store.svelte.js";
-  import { stripAnsi, tokenizeText } from "../lib/utils.js";
+  import { processIconName, stripAnsi, tokenizeText } from "../lib/utils.js";
   import MarkdownBlocks from "./MarkdownBlocks.svelte";
   import ActionItem from "./ActionItem.svelte";
+  import Icon from "./Icon.svelte";
 
   let { row, tabId, expandedMap, onToggle } = $props();
 
@@ -291,6 +292,41 @@
     {#if ex.text}
       <p class="peer-body">{ex.text}</p>
     {/if}
+    {#if Array.isArray(ex.children) && ex.children.length > 0}
+      <div class="peer-children">
+        {#each ex.children as child, ci (child.key || child.id || ci)}
+          {@const cState = child.state || (child.failed ? "failed" : child.live === false ? "completed" : "running")}
+          {@const cRole = child.who || child.role || ex.who || "subagent"}
+          {@const cPrompt = child.text || child.prompt || child.title || ""}
+          {@const cStep = child.steps || child.detail || child.status || ""}
+          <div class="peer-child" class:is-done={cState === "completed" || cState === "done"} class:is-failed={cState === "failed" || cState === "error"}>
+            <div class="peer-child-line1">
+              <span class="peer-child-status" aria-label={cState}>
+                {#if cState === "completed" || cState === "done"}
+                  <span class="pc-mark done" aria-hidden="true">✓</span>
+                {:else if cState === "failed" || cState === "error"}
+                  <span class="pc-mark failed" aria-hidden="true">!</span>
+                {:else if cState === "queued" || cState === "waiting"}
+                  <i class="led round dim" aria-hidden="true"></i>
+                {:else}
+                  <i class="led round live" aria-hidden="true"></i>
+                {/if}
+              </span>
+              <span class="peer-child-role">
+                <Icon name={processIconName("subagent", cRole)} size={11} />
+                <span>{cRole}</span>
+              </span>
+              {#if cPrompt}
+                <span class="peer-child-prompt">{cPrompt}</span>
+              {/if}
+            </div>
+            {#if cStep}
+              <div class="peer-child-step">{cStep}</div>
+            {/if}
+          </div>
+        {/each}
+      </div>
+    {/if}
     {#if ex.scope === "subagent" && (ex.reply || ex.steps || ex.live)}
       <button
         type="button"
@@ -401,6 +437,74 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
+  }
+  .peer-children {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 4px;
+    padding-top: 7px;
+    border-top: 1px solid var(--rule-soft);
+  }
+  .peer-child {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 5px 7px;
+    border-radius: var(--radius-sm);
+    background: var(--bg);
+    border: 1px solid var(--rule-soft);
+  }
+  .peer-child.is-done { opacity: 0.8; }
+  .peer-child.is-failed { border-color: var(--rupture); }
+  .peer-child-line1 {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    min-width: 0;
+  }
+  .peer-child-status {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 12px;
+    height: 16px;
+    flex-shrink: 0;
+  }
+  .peer-child-status .led.dim { opacity: 0.35; animation: none; }
+  .pc-mark { font-size: 11px; font-weight: 700; line-height: 1; }
+  .pc-mark.done { color: var(--ok, #4ade80); }
+  .pc-mark.failed { color: var(--rupture); }
+  .peer-child-role {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    border: 1px solid var(--rule-soft);
+    background: var(--recessed);
+    color: var(--fg);
+    font-size: 10.5px;
+    font-weight: 600;
+    line-height: 1.35;
+    flex-shrink: 0;
+  }
+  .peer-child-prompt {
+    flex: 1;
+    min-width: 0;
+    font-size: 12px;
+    line-height: 1.4;
+    color: var(--fg);
+    word-break: break-word;
+  }
+  .peer-child-step {
+    padding-left: 18px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--meta);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .row-peer.is-failed {
     border-color: color-mix(in srgb, var(--rupture) 40%, var(--rule-soft));

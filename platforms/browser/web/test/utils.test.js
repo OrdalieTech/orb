@@ -17,10 +17,12 @@ import {
   openGalleryState,
   stepGallery,
   detectFilePath,
+  extractInvitationFromURL,
   formatQuote,
   fileIconName,
   processIconName,
 } from "../src/lib/utils.js";
+import { qrToSvg } from "../src/lib/qrSvg.js";
 
 test("stripAnsi removes CSI escape sequences and bare SGR codes", () => {
   assert.equal(stripAnsi("\x1b[1;32mhello\x1b[0m world"), "hello world");
@@ -363,4 +365,53 @@ test("processIconName maps live process kinds and verbs to Bytesize icon names",
   assert.equal(processIconName("peer", "ask"), "send");
   assert.equal(processIconName("action", "bash"), "terminal");
   assert.equal(processIconName("", ""), "terminal");
+});
+
+test("extractInvitationFromURL supports #join=, #orb-mitosis:v1:, ?join=, and ignores normal URLs", () => {
+  const token = "orb-mitosis:v1:eyJwZWVyX2lkIjoib3JiOmVkMjU1MTk6QUJDIiwidG9rZW4iOiJ0b2siLCJsb2NhdG9yIjoid3NzOi8vcmVsYXkifQ";
+  assert.equal(extractInvitationFromURL({ hash: `#join=${token}`, search: "" }), token);
+  assert.equal(extractInvitationFromURL({ hash: `#${token}`, search: "" }), token);
+  assert.equal(extractInvitationFromURL({ hash: "", search: `?join=${token}` }), token);
+  assert.equal(extractInvitationFromURL({ hash: "", search: `?mock=1&join=${encodeURIComponent(token)}` }), token);
+  assert.equal(extractInvitationFromURL({ hash: "#section-1", search: "?foo=bar" }), "");
+  assert.equal(extractInvitationFromURL({ hash: "", search: "" }), "");
+});
+
+test("collectTabActivity decomposes stacked peer ex.children and preserves state", () => {
+  const act = collectTabActivity(
+    { id: "t1", busy: true },
+    [
+      {
+        k: "peer-batch",
+        kind: "peer",
+        live: true,
+        exchange: {
+          scope: "subagent",
+          who: "3 subagents",
+          live: true,
+          children: [
+            { key: "c1", who: "scout", text: "Map URL hash handlers", steps: "grep store.svelte.js", state: "completed", live: false },
+            { key: "c2", who: "worker", text: "Build stacked UI rows", steps: "edit LiveActivityBar.svelte", state: "running", live: true },
+            { key: "c3", who: "reviewer", text: "Verify mobile Safari", steps: "npm test", state: "queued", live: false },
+          ],
+        },
+      },
+    ],
+  );
+  assert.equal(act.processes.length, 3);
+  assert.deepEqual(
+    act.processes.map(p => [p.verb, p.state, p.target]),
+    [
+      ["scout", "completed", "Map URL hash handlers"],
+      ["worker", "running", "Build stacked UI rows"],
+      ["reviewer", "queued", "Verify mobile Safari"],
+    ],
+  );
+});
+
+test("qrToSvg generates a valid SVG QR code for pairing URLs", () => {
+  const svg = qrToSvg("https://ordalietech.github.io/orb/#join=orb-mitosis:v1:DEMO-TEST-PAYLOAD");
+  assert.ok(svg.startsWith("<svg "));
+  assert.ok(svg.includes("</svg>"));
+  assert.ok(svg.includes("<path d=\"M"));
 });
