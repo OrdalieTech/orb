@@ -55,6 +55,12 @@
   --radius-sm: 2px;
   --radius-md: 3px;
 
+  /* Safe-area insets for standalone / notched mobile viewports */
+  --sat: env(safe-area-inset-top, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+
   /* Crisp mechanical transitions — zero bounce, zero float */
   --ease: cubic-bezier(0.2, 0, 0, 1);
   --t-fast: 90ms;
@@ -148,11 +154,21 @@ html, body, #root {
   margin: 0;
   padding: 0;
   overflow: hidden;
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
   display: flex;
   flex-direction: column;
   background: var(--bg);
   color: var(--fg);
   transition: background-color var(--t-med) var(--ease), color var(--t-med) var(--ease);
+}
+
+.app-shell {
+  padding-top: var(--sat);
+  padding-right: var(--sar);
+  padding-bottom: var(--sab);
+  padding-left: var(--sal);
 }
 
 p { margin: 0; }

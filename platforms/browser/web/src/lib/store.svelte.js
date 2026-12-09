@@ -1276,9 +1276,11 @@ function createOrbStore() {
         applyTheme(themeParam);
       }
       const rowCount = parseInt(params.get("rows") || "2000", 10) || 2000;
+      const tabCount = parseInt(params.get("tabs") || "0", 10) || 0;
       const demo = params.get("demo") || "";
       const mock = createMockPeer({
         rowCount,
+        tabCount,
         demo,
         emit: text => heard(JSON.parse(text)),
       });
@@ -1309,6 +1311,13 @@ function createOrbStore() {
         setTimeout(() => focus("tab-heavy"), 30);
       } else if (openParam) {
         setTimeout(() => focus(openParam), 30);
+      } else if (tabCount >= 4) {
+        setTimeout(() => {
+          focus("tab-live");
+          splitActiveTile("right");
+          focus("tab-bench-3");
+          focus("tab-heavy");
+        }, 40);
       }
       const settingsParam = params.get("settings");
       if (settingsParam && ["general", "providers", "plugins", "mcp", "mitosis"].includes(settingsParam)) {
@@ -1644,6 +1653,13 @@ function createOrbStore() {
       return leaves.length > 1 ? (leaves.find(l => l.id !== actId)?.tab || leaves[1]?.tab || "") : "";
     },
     get overview() { return overview; },
+    set overview(v) {
+      const next = !!v;
+      if (overview === next) return;
+      overview = next;
+      if (overview) mitosisMap = false;
+      syncVisibleTabs();
+    },
     get mitosisMap() { return mitosisMap; },
     get deviceFilter() { return deviceFilter; },
     set deviceFilter(v) { deviceFilter = v; },

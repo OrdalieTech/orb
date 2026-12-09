@@ -104,12 +104,13 @@ export function generateHeavyRows(count = 2000, prefix = "r") {
   return rows;
 }
 
-export function createMockPeer({ emit, rowCount = 2000, demo = "" }) {
+export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" }) {
   const search = typeof location !== "undefined" ? new URLSearchParams(location.search) : null;
   const swarmMode = search?.get("swarm") === "1";
   const demoMode = demo || search?.get("demo") || "";
   const runningMode = demoMode === "running";
   const subagentsMode = demoMode === "subagents";
+  const requestedTabs = tabCount > 0 ? tabCount : (parseInt(search?.get("tabs") || "0", 10) || 0);
   const selfId = "orb:ed25519:TABBENCH00000000000000000000000000000000001";
   const macId = "orb:ed25519:MACBOOKP00000000000000000000000000000000002";
   const boxId = "orb:ed25519:SERVERBX00000000000000000000000000000000003";
@@ -306,6 +307,79 @@ export function createMockPeer({ emit, rowCount = 2000, demo = "" }) {
     ["tab-heavy", heavyRows],
     ["tab-live", lightRows],
   ]);
+
+  // High-volume benchmark mode (`?bench=1&tabs=50&rows=1000`):
+  // Seed `requestedTabs` realistic workspaces, each with `rowCount` mixed rows.
+  if (requestedTabs > 2) {
+    // Also scale tab-live to `rowCount` so all benchmark tabs have uniform row volume.
+    rowMap.set("tab-live", generateHeavyRows(rowCount, "tab-live"));
+    const topics = [
+      "virtualizer audit",
+      "mitosis sync",
+      "wasm bridge",
+      "carousel physics",
+      "deploy pipeline",
+      "sql migrations",
+      "mcp tools",
+      "terminal pty",
+    ];
+    const models = [
+      "anthropic/claude-sonnet-4-6",
+      "anthropic/claude-opus-4-6",
+      "openai/gpt-5.4",
+      "openai-codex/gpt-5.3-codex",
+      "google/gemini-3-pro",
+    ];
+    for (let idx = 2; idx < requestedTabs; idx++) {
+      const id = `tab-bench-${idx + 1}`;
+      const isBox = idx % 3 === 0;
+      const peer = isBox ? boxId : macId;
+      const where = isBox ? "hetzner-01" : "MacBook Pro";
+      const cwd = isBox ? "/srv/agents/buzz" : "/Users/baudouin/Documents/GitHub/orb";
+      const title = `Bench #${idx + 1} · ${topics[idx % topics.length]}`;
+      tabs.push({
+        id,
+        title,
+        peer,
+        where,
+        remote: true,
+        cwd,
+        busy: idx % 7 === 0,
+        acting: false,
+        online: true,
+        asleep: false,
+        loaded: true,
+        earlier: true,
+        streaming: false,
+        status: idx % 7 === 0 ? "working…" : "",
+        model: models[idx % models.length],
+        thinking: idx % 2 === 0 ? "high" : "medium",
+        levels: ["off", "low", "medium", "high", "max"],
+        context: Number((0.15 + ((idx * 13) % 75) / 100).toFixed(2)),
+        tokens: 24000 + idx * 3200,
+        cost: Number((0.12 + idx * 0.04).toFixed(2)),
+        usage: null,
+        ask: null,
+        slots: [],
+        unread: idx % 5 === 0 ? 1 : 0,
+        commands: [],
+        models,
+      });
+      entries.splice(idx, 0, {
+        key: `t:${id}`,
+        title,
+        machine: peer,
+        cwd,
+        modified: now - (idx + 1) * 15000,
+        live: idx % 7 === 0,
+        asks: false,
+        open: true,
+        tab: id,
+        deletable: false,
+      });
+      rowMap.set(id, generateHeavyRows(rowCount, id));
+    }
+  }
 
   if (swarmMode) {
     machines.length = 0;

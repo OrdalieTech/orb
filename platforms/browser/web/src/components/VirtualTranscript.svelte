@@ -1,3 +1,19 @@
+<script module>
+  // Bounded LRU scroll memory across O(1) carousel unmount/remount cycles (capped at 100 tabs).
+  const MAX_SCROLL_MEMORY = 100;
+  const tabScrollMemory = new Map(); // tabId -> { scrollTop, pinned }
+
+  function saveTabScroll(id, top, isPinned) {
+    if (!id) return;
+    tabScrollMemory.delete(id);
+    tabScrollMemory.set(id, { scrollTop: top, pinned: isPinned });
+    if (tabScrollMemory.size > MAX_SCROLL_MEMORY) {
+      const oldest = tabScrollMemory.keys().next().value;
+      if (oldest !== undefined) tabScrollMemory.delete(oldest);
+    }
+  }
+</script>
+
 <script>
   import { onDestroy, onMount, tick } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
@@ -132,14 +148,34 @@
   let rowObserver = null;
   let vpObserver = null;
   const observedEls = new Map(); // el -> row.k
-  let rafMeasure = 0;
-  let pendingHeightDelta = false;
+  let pendingMeasureRaf = 0;
+  let pendingHeightChanges = false;
+  let pendingViewportHeight = 0;
 
   // Track tab switching and prepended earlier-messages anchoring.
   let prevTabId = "";
   let prevFirstKey = "";
   let prevLen = 0;
   let lastScrollTop = 0;
+
+  function scheduleMeasureFlush() {
+    if (pendingMeasureRaf) return;
+    pendingMeasureRaf = requestAnimationFrame(() => {
+      pendingMeasureRaf = 0;
+      if (pendingViewportHeight > 0) {
+        viewportHeight = pendingViewportHeight;
+        pendingViewportHeight = 0;
+      }
+      if (pendingHeightChanges) {
+        pendingHeightChanges = false;
+        measureVersion++;
+      }
+      if (pinned && scroller) {
+        scroller.scrollTop = scroller.scrollHeight;
+        scrollTop = scroller.scrollTop;
+      }
+    });
+  }
 
   onMount(() => {
     rowObserver = new ResizeObserver(entries => {
@@ -156,28 +192,17 @@
           }
         }
       }
-      if (changed && !rafMeasure) {
-        pendingHeightDelta = true;
-        rafMeasure = requestAnimationFrame(() => {
-          rafMeasure = 0;
-          pendingHeightDelta = false;
-          measureVersion++;
-          if (pinned && scroller) {
-            scroller.scrollTop = scroller.scrollHeight;
-            scrollTop = scroller.scrollTop;
-          }
-        });
+      if (changed) {
+        pendingHeightChanges = true;
+        scheduleMeasureFlush();
       }
     });
 
     vpObserver = new ResizeObserver(entries => {
       const h = entries[0]?.contentRect.height;
       if (h > 0) {
-        viewportHeight = h;
-        if (pinned && scroller) {
-          scroller.scrollTop = scroller.scrollHeight;
-          scrollTop = scroller.scrollTop;
-        }
+        pendingViewportHeight = h;
+        scheduleMeasureFlush();
       }
     });
 
@@ -188,9 +213,12 @@
   });
 
   onDestroy(() => {
+    if (prevTabId) {
+      saveTabScroll(prevTabId, scroller ? scroller.scrollTop : scrollTop, pinned);
+    }
     rowObserver?.disconnect();
     vpObserver?.disconnect();
-    if (rafMeasure) cancelAnimationFrame(rafMeasure);
+    if (pendingMeasureRaf) cancelAnimationFrame(pendingMeasureRaf);
   });
 
   // Svelte action to register/unregister a row wrapper element with the shared ResizeObserver.
@@ -215,16 +243,26 @@
     const firstKey = rows[0]?.k || "";
 
     if (currentTab !== prevTabId) {
+      if (prevTabId) {
+        saveTabScroll(prevTabId, scroller ? scroller.scrollTop : scrollTop, pinned);
+      }
       prevTabId = currentTab;
       prevFirstKey = firstKey;
       prevLen = len;
-      pinned = true;
+      const saved = tabScrollMemory.get(currentTab);
+      pinned = saved ? saved.pinned : true;
       heightCache.clear();
       measureVersion++;
       tick().then(() => {
-        if (scroller) {
+        if (!scroller) return;
+        if (saved && !saved.pinned) {
+          scroller.scrollTop = saved.scrollTop;
+          scrollTop = scroller.scrollTop;
+          lastScrollTop = scrollTop;
+        } else {
           scroller.scrollTop = scroller.scrollHeight;
           scrollTop = scroller.scrollTop;
+          lastScrollTop = scrollTop;
         }
       });
       return;
@@ -274,6 +312,7 @@
       pinned = false;
     }
     lastScrollTop = top;
+    if (tabId) saveTabScroll(tabId, top, pinned);
   }
 
   function onWheel(e) {
@@ -419,6 +458,7 @@
     overflow-y: auto;
     overflow-anchor: none;
     overflow-wrap: anywhere;
+    contain: layout style;
     padding: 10px var(--margin) 0;
   }
   .transcript:focus-visible { outline: 0; }

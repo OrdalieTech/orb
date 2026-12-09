@@ -814,3 +814,180 @@ export function createBottomPullController({ deadzone = 28, commit = 128 } = {})
   };
 }
 
+// Pure state machine for 1:1 horizontal touch swipe pager on narrow/mobile screens (< 1160px).
+// Swipes across [Home, ...workspaces] with edge rubber-band and velocity/threshold snap.
+export function createMobilePagerController({
+  snapRatio = 0.28,
+  flickVelocity = 0.45,
+  flickMinDx = 24,
+  lockRatio = 1.45,
+  lockMinDx = 10,
+  rubberBand = 0.22,
+} = {}) {
+  let state = "idle"; // "idle" | "pending" | "locked" | "rejected"
+  let startX = 0;
+  let startY = 0;
+  let lastX = 0;
+  let lastAt = 0;
+  let width = 390;
+  let canPrev = false;
+  let canNext = false;
+  let dx = 0;
+  let velocity = 0;
+
+  function reset() {
+    state = "idle";
+    dx = 0;
+    velocity = 0;
+  }
+
+  return {
+    start({ x, y, width: w = 390, canPrev: prev = false, canNext: next = false, enabled = true, now = 0 }) {
+      reset();
+      if (!enabled) {
+        state = "rejected";
+        return;
+      }
+      state = "pending";
+      startX = x;
+      startY = y;
+      lastX = x;
+      lastAt = now;
+      width = Math.max(1, w);
+      canPrev = !!prev;
+      canNext = !!next;
+    },
+    move({ x, y, now = 0 }) {
+      if (state === "idle" || state === "rejected") {
+        return { active: false, locked: false, dx: 0, progress: 0 };
+      }
+      const rawDx = x - startX;
+      const rawDy = y - startY;
+      if (state === "pending") {
+        if (Math.abs(rawDy) >= lockMinDx && Math.abs(rawDy) > Math.abs(rawDx) * 1.15) {
+          state = "rejected";
+          return { active: false, locked: false, dx: 0, progress: 0 };
+        }
+        if (Math.abs(rawDx) >= lockMinDx && Math.abs(rawDx) > Math.abs(rawDy) * lockRatio) {
+          state = "locked";
+          lastX = x;
+          lastAt = now;
+        } else {
+          return { active: false, locked: false, dx: 0, progress: 0 };
+        }
+      }
+      const dt = Math.max(1, now - lastAt);
+      velocity = (x - lastX) / dt;
+      lastX = x;
+      lastAt = now;
+
+      if ((rawDx > 0 && !canPrev) || (rawDx < 0 && !canNext)) {
+        dx = rawDx * rubberBand;
+      } else {
+        dx = Math.max(-width, Math.min(width, rawDx));
+      }
+      const progress = Math.min(1, Math.abs(dx) / width);
+      return { active: true, locked: true, dx, progress };
+    },
+    end() {
+      if (state !== "locked") {
+        reset();
+        return { committed: false, dir: 0 };
+      }
+      const dir = dx < 0 ? 1 : dx > 0 ? -1 : 0;
+      const canMove = (dir === 1 && canNext) || (dir === -1 && canPrev);
+      const pastRatio = Math.abs(dx) >= width * snapRatio;
+      const isFlick =
+        Math.abs(velocity) >= flickVelocity &&
+        Math.abs(dx) >= flickMinDx &&
+        ((dir === 1 && velocity < 0) || (dir === -1 && velocity > 0));
+      const committed = !!(canMove && (pastRatio || isFlick));
+      reset();
+      return { committed, dir: committed ? dir : 0 };
+    },
+    cancel() {
+      reset();
+      return { committed: false, dir: 0 };
+    },
+    isLocked() {
+      return state === "locked";
+    },
+  };
+}
+
+// Pure state machine for 2-finger pinch-to-overview (mirrors Android's PinchOverviewHost).
+// mode: "enter" (pinch inward to shrink workspace -> Overview) or "exit" (pinch outward from Overview).
+export function createPinchOverviewController({
+  detent = 0.42,
+  autoCommit = 0.85,
+  minScale = 0.78,
+  maxRadius = 20,
+} = {}) {
+  let active = false;
+  let mode = "enter";
+  let startDist = 0;
+  let progress = 0;
+  let armed = false;
+  let autoCommitted = false;
+
+  function reset() {
+    active = false;
+    startDist = 0;
+    progress = 0;
+    armed = false;
+    autoCommitted = false;
+  }
+
+  return {
+    start({ dist, mode: m = "enter", enabled = true }) {
+      reset();
+      if (!enabled || !(dist > 10)) return;
+      active = true;
+      mode = m === "exit" ? "exit" : "enter";
+      startDist = dist;
+    },
+    move({ dist }) {
+      if (!active || autoCommitted) {
+        return { active: false, mode, progress: 0, scale: 1, radius: 0, armed: false, crossedDetent: false, autoCommitted: false };
+      }
+      let p = 0;
+      if (mode === "enter") {
+        const span = Math.max(40, startDist * 0.42);
+        p = Math.max(0, Math.min(1, (startDist - dist) / span));
+      } else {
+        const span = Math.max(80, startDist * 0.55);
+        p = Math.max(0, Math.min(1, (dist - startDist) / span));
+      }
+      progress = p;
+      let crossedDetent = false;
+      if (!armed && progress >= detent) {
+        armed = true;
+        crossedDetent = true;
+      } else if (armed && progress < detent * 0.82) {
+        armed = false;
+      }
+      const scale = mode === "enter" ? 1 - (1 - minScale) * progress : 1 + 0.08 * progress;
+      const radius = mode === "enter" ? maxRadius * progress : 0;
+      const hitAuto = progress >= autoCommit;
+      if (hitAuto) {
+        autoCommitted = true;
+        active = false;
+      }
+      return { active: !hitAuto, mode, progress, scale, radius, armed, crossedDetent, autoCommitted: hitAuto };
+    },
+    end() {
+      const committed = active && armed && !autoCommitted;
+      const finalMode = mode;
+      reset();
+      return { committed, mode: finalMode };
+    },
+    cancel() {
+      reset();
+      return { committed: false, mode };
+    },
+    isActive() {
+      return active;
+    },
+  };
+}
+

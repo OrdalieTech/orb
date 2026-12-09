@@ -251,6 +251,8 @@
     background: var(--raised);
     overflow: hidden;
     cursor: pointer;
+    content-visibility: auto;
+    contain-intrinsic-size: 260px 180px;
     transition: background-color var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease);
   }
   .ov-card.dragging {

@@ -2,7 +2,11 @@
   import { onDestroy, onMount } from "svelte";
   import { orb } from "./lib/store.svelte.js";
   import { findLeaf } from "./lib/tiles.js";
-  import { createBottomPullController } from "./lib/utils.js";
+  import {
+    createBottomPullController,
+    createMobilePagerController,
+    createPinchOverviewController,
+  } from "./lib/utils.js";
   import PairScreen from "./components/PairScreen.svelte";
   import TopBar from "./components/TopBar.svelte";
   import Overview from "./components/Overview.svelte";
@@ -485,69 +489,267 @@
   let pullActive = $state(false);
   const bottomPull = createBottomPullController({ deadzone: 28, commit: 128 });
 
+  // Mobile 1:1 horizontal touch swipe pager (< 1160px) across [Home, ...workspaces].
+  let pagerDx = $state(0);
+  let pagerActive = $state(false);
+  const mobilePager = createMobilePagerController({
+    snapRatio: 0.28,
+    flickVelocity: 0.45,
+    flickMinDx: 24,
+    lockRatio: 1.45,
+    rubberBand: 0.22,
+  });
+
+  // 2-finger pinch-to-overview (enter/exit Overview).
+  let pinchActive = $state(false);
+  let pinchScale = $state(1);
+  let pinchRadius = $state(0);
+  let pinchProgress = $state(0);
+  const pinchOverview = createPinchOverviewController({
+    detent: 0.42,
+    autoCommit: 0.85,
+    minScale: 0.78,
+    maxRadius: 20,
+  });
+
+  function touchDistance(t1, t2) {
+    const dx = t1.clientX - t2.clientX;
+    const dy = t1.clientY - t2.clientY;
+    return Math.hypot(dx, dy);
+  }
+
+  function isInsideHorizontalScroller(target) {
+    let el = target instanceof Element ? target : null;
+    while (el && !el.classList?.contains("workspace")) {
+      const tag = el.tagName;
+      if ((tag === "PRE" || tag === "CODE" || tag === "TABLE") && el.scrollWidth > el.clientWidth + 4) {
+        return true;
+      }
+      const st = getComputedStyle(el);
+      if ((st.overflowX === "auto" || st.overflowX === "scroll") && el.scrollWidth > el.clientWidth + 4) {
+        return true;
+      }
+      el = el.parentElement;
+    }
+    return false;
+  }
+
   function isScrolledToBottom(target) {
     const scroller = target?.closest?.(".transcript, .home, .file-body, .scroll");
     if (!scroller) return true;
     return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 2;
   }
 
-  function onWorkspaceTouchStart(e) {
-    if (e.touches.length !== 1) {
-      bottomPull.release();
-      pullProgress = 0;
-      pullArmed = false;
-      pullActive = false;
-      return;
-    }
-    const canGrid =
+  function canTouchGestures() {
+    return (
       orb.screen === "app" &&
-      !orb.overview &&
       !orb.mitosisMap &&
       !askingTab &&
       !orb.paletteOpen &&
       !orb.launcherOpen &&
       !orb.modelDeckOpen &&
       !orb.shortcutsOpen &&
-      (orb.state.tabs?.length || 0) > 0 &&
-      !isEditable(e.target);
+      !orb.spreadModalOpen &&
+      !orb.explorerPeer &&
+      !orb.terminalTab
+    );
+  }
+
+  function resetTouchVisuals() {
+    pullActive = false;
+    pullProgress = 0;
+    pullArmed = false;
+    pagerActive = false;
+    pagerDx = 0;
+    pinchActive = false;
+    pinchScale = 1;
+    pinchRadius = 0;
+    pinchProgress = 0;
+  }
+
+  function stepMobilePager(dir) {
+    const workspaces = orb.workspaces || [];
+    const curIdx = orb.isHome
+      ? 0
+      : Math.max(0, workspaces.findIndex(w => w.id === orb.activeWorkspaceId)) + 1;
+    const nextIdx = Math.max(0, Math.min(workspaces.length, curIdx + dir));
+    if (nextIdx === curIdx) return;
+    try { navigator.vibrate?.(6); } catch {}
+    if (nextIdx === 0) {
+      orb.focus("");
+    } else {
+      const ws = workspaces[nextIdx - 1];
+      if (ws) orb.focusWorkspacePane(ws.id);
+    }
+  }
+
+  function onWorkspaceTouchStart(e) {
+    const baseOk = canTouchGestures();
+    const hasTabs = (orb.state.tabs?.length || 0) > 0;
+
+    // 2-finger pinch-to-overview (enter or exit).
+    if (e.touches.length === 2) {
+      bottomPull.release();
+      mobilePager.cancel();
+      pullActive = false;
+      pullProgress = 0;
+      pullArmed = false;
+      pagerActive = false;
+      pagerDx = 0;
+      if (baseOk && hasTabs) {
+        pinchOverview.start({
+          dist: touchDistance(e.touches[0], e.touches[1]),
+          mode: orb.overview ? "exit" : "enter",
+          enabled: true,
+        });
+      }
+      return;
+    }
+
+    if (e.touches.length !== 1) {
+      bottomPull.release();
+      mobilePager.cancel();
+      pinchOverview.cancel();
+      resetTouchVisuals();
+      return;
+    }
+
     const t = e.touches[0];
+    const editable = isEditable(e.target);
+    const canGrid = baseOk && !orb.overview && hasTabs && !editable;
     bottomPull.start({
       x: t.clientX,
       y: t.clientY,
       atBottom: isScrolledToBottom(e.target),
       enabled: canGrid,
     });
+
+    const isNarrow = window.innerWidth < 1160;
+    const workspaces = orb.workspaces || [];
+    const curIdx = orb.isHome
+      ? 0
+      : Math.max(0, workspaces.findIndex(w => w.id === orb.activeWorkspaceId)) + 1;
+    const canPage =
+      isNarrow &&
+      baseOk &&
+      !orb.overview &&
+      workspaces.length > 0 &&
+      !editable &&
+      !isInsideHorizontalScroller(e.target);
+    mobilePager.start({
+      x: t.clientX,
+      y: t.clientY,
+      width: window.innerWidth || 390,
+      canPrev: curIdx > 0,
+      canNext: curIdx < workspaces.length,
+      enabled: canPage,
+      now: e.timeStamp || performance.now(),
+    });
   }
 
   function onWorkspaceTouchMove(e) {
-    if (e.touches.length !== 1) return;
-    const t = e.touches[0];
-    const res = bottomPull.move({ x: t.clientX, y: t.clientY });
-    if (res.active) {
-      pullActive = true;
-      pullProgress = res.progress;
-      pullArmed = res.armed;
-      if (res.progress > 0 && e.cancelable) e.preventDefault();
+    if (e.touches.length === 2 && pinchOverview.isActive()) {
+      const res = pinchOverview.move({ dist: touchDistance(e.touches[0], e.touches[1]) });
       if (res.crossedDetent) {
         try { navigator.vibrate?.(8); } catch {}
       }
-    } else if (pullActive) {
-      pullActive = false;
-      pullProgress = 0;
-      pullArmed = false;
+      if (res.autoCommitted) {
+        pinchActive = false;
+        pinchScale = 1;
+        pinchRadius = 0;
+        pinchProgress = 0;
+        if (e.cancelable) e.preventDefault();
+        orb.overview = res.mode === "enter";
+        return;
+      }
+      if (res.active && res.progress > 0.01) {
+        pinchActive = true;
+        pinchScale = res.scale;
+        pinchRadius = res.radius;
+        pinchProgress = res.progress;
+        if (e.cancelable) e.preventDefault();
+      }
+      return;
+    }
+
+    if (e.touches.length !== 1 || pinchActive) return;
+    const t = e.touches[0];
+
+    // Coordinate horizontal swipe pager & vertical bottom-pull: whichever axis locks first owns the gesture.
+    if (!pullActive) {
+      const pRes = mobilePager.move({
+        x: t.clientX,
+        y: t.clientY,
+        now: e.timeStamp || performance.now(),
+      });
+      if (pRes.locked) {
+        bottomPull.release();
+        pagerActive = true;
+        pagerDx = pRes.dx;
+        if (e.cancelable) e.preventDefault();
+        return;
+      }
+    }
+
+    if (!pagerActive) {
+      const res = bottomPull.move({ x: t.clientX, y: t.clientY });
+      if (res.active) {
+        mobilePager.cancel();
+        pullActive = true;
+        pullProgress = res.progress;
+        pullArmed = res.armed;
+        if (res.progress > 0 && e.cancelable) e.preventDefault();
+        if (res.crossedDetent) {
+          try { navigator.vibrate?.(8); } catch {}
+        }
+      } else if (pullActive) {
+        pullActive = false;
+        pullProgress = 0;
+        pullArmed = false;
+      }
     }
   }
 
-  function onWorkspaceTouchEnd() {
-    const commit = bottomPull.release();
-    pullActive = false;
-    pullProgress = 0;
-    pullArmed = false;
-    if (commit && !orb.overview && (orb.state.tabs?.length || 0) > 0) {
-      try { navigator.vibrate?.(12); } catch {}
-      orb.overview = true;
+  function onWorkspaceTouchEnd(e) {
+    if (pinchOverview.isActive() && (e?.touches?.length || 0) < 2) {
+      const pRes = pinchOverview.end();
+      pinchActive = false;
+      pinchScale = 1;
+      pinchRadius = 0;
+      pinchProgress = 0;
+      if (pRes.committed && (orb.state.tabs?.length || 0) > 0) {
+        try { navigator.vibrate?.(10); } catch {}
+        orb.overview = pRes.mode === "enter";
+      }
+    }
+
+    if ((e?.touches?.length || 0) === 0) {
+      const swipeRes = mobilePager.end();
+      const pullCommit = bottomPull.release();
+      resetTouchVisuals();
+      if (swipeRes.committed && swipeRes.dir !== 0) {
+        stepMobilePager(swipeRes.dir);
+        return;
+      }
+      if (pullCommit && !orb.overview && (orb.state.tabs?.length || 0) > 0) {
+        try { navigator.vibrate?.(12); } catch {}
+        orb.overview = true;
+      }
     }
   }
+
+  let workspaceCardStyle = $derived.by(() => {
+    if (pinchActive && pinchProgress > 0.01) {
+      return `transform: scale(${pinchScale.toFixed(4)}); border-radius: ${pinchRadius.toFixed(1)}px;`;
+    }
+    if (pagerActive && pagerDx !== 0) {
+      return `transform: translate3d(${pagerDx.toFixed(1)}px, 0, 0);`;
+    }
+    if (pullProgress > 0.01) {
+      return `transform: translate3d(0, ${(-24 * pullProgress).toFixed(1)}px, 0) scale(${(1 - 0.11 * pullProgress).toFixed(4)}); border-radius: ${(20 * pullProgress).toFixed(1)}px;`;
+    }
+    return "";
+  });
 
   window.addEventListener("keydown", onGlobalKeyDown, true);
   window.addEventListener("dragenter", onWindowDragEnter);
@@ -576,7 +778,7 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
       class="workspace"
-      class:pull-bg={pullProgress > 0.01}
+      class:pull-bg={pullProgress > 0.01 || (pinchActive && !orb.overview)}
       ontouchstart={onWorkspaceTouchStart}
       ontouchmove={onWorkspaceTouchMove}
       ontouchend={onWorkspaceTouchEnd}
@@ -594,17 +796,15 @@
       {/if}
       <div
         class="workspace-card"
-        class:pulling={pullActive}
-        class:shrunk={pullProgress > 0.01}
-        style={pullProgress > 0.01
-          ? `transform: translateY(${(-24 * pullProgress).toFixed(1)}px) scale(${(1 - 0.11 * pullProgress).toFixed(4)}); border-radius: ${(20 * pullProgress).toFixed(1)}px;`
-          : ""}
+        class:pulling={pullActive || pagerActive || pinchActive}
+        class:shrunk={pullProgress > 0.01 || (pinchActive && !orb.overview && pinchProgress > 0.01)}
+        style={workspaceCardStyle}
       >
         {#if orb.mitosisMap}
           <MitosisMap />
         {:else if orb.overview}
           <Overview />
-        {:else if !orb.isHome && !orb.isSplit && orb.carouselEnabled && orb.workspaces.length >= 2}
+        {:else if !orb.isHome && orb.carouselEnabled && orb.workspaces.length >= 2}
           <WorkspaceCarousel node={displayTree} />
         {:else}
           <div class="panes">
@@ -714,7 +914,8 @@
     flex-direction: column;
     background: var(--bg);
     transform-origin: center center;
-    transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), border-radius 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms ease;
+    will-change: transform;
+    transition: transform 210ms cubic-bezier(0.22, 1, 0.36, 1), border-radius 210ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 210ms ease;
     overflow: hidden;
   }
   .workspace-card.pulling {
