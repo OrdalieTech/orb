@@ -143,7 +143,7 @@ if (typeof WorkerGlobalScope !== "undefined" && self instanceof WorkerGlobalScop
   self.onmessage = async ({ data }) => {
     if (data.boot) {
       const { wasm, storage, name, env, code } = data.boot;
-      booted = import("./wasm_exec.js").then(() => import("./helpers.js")).then(() => openPeer({
+      booted = Promise.all([import("./wasm_exec.js"), import("./helpers.js")]).then(() => openPeer({
         wasm, storage: indexedStorage(storage), name, env,
         emit: (array, length) => {
           frames.push(decoder.decode(array.subarray(0, length)));

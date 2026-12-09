@@ -4,6 +4,7 @@ package protocol
 import (
 	"bytes"
 	"cmp"
+	"compress/flate"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/binary"
@@ -20,6 +21,7 @@ import (
 
 const (
 	Version    = "orb-mitosis/1"
+	Version2   = "orb-mitosis/2"
 	Service    = "orb.instance/1"
 	MaxFrame   = 1 << 20
 	MaxRecord  = 16 << 10
@@ -27,6 +29,9 @@ const (
 	MaxPending = 64
 	MaxPage    = 128
 	MaxOutput  = 4 << 20
+
+	compressedFlag   = uint32(1 << 31)
+	compressMinBytes = 512
 )
 
 func NewID() string {
@@ -55,13 +60,27 @@ func Read(r io.Reader) ([]byte, error) {
 	if _, err := io.ReadFull(r, h[:]); err != nil {
 		return nil, err
 	}
-	n := binary.BigEndian.Uint32(h[:])
+	raw := binary.BigEndian.Uint32(h[:])
+	compressed := raw&compressedFlag != 0
+	n := raw &^ compressedFlag
 	if n == 0 || n > MaxFrame {
 		return nil, errors.New("invalid frame length")
 	}
 	b := make([]byte, int(n))
 	if _, err := io.ReadFull(r, b); err != nil {
 		return nil, err
+	}
+	if compressed {
+		fr := flate.NewReader(bytes.NewReader(b))
+		out, err := io.ReadAll(io.LimitReader(fr, MaxFrame+1))
+		_ = fr.Close()
+		if err != nil {
+			return nil, err
+		}
+		if len(out) == 0 || len(out) > MaxFrame {
+			return nil, errors.New("invalid frame length")
+		}
+		b = out
 	}
 	if err := Validate(b); err != nil {
 		return nil, err
@@ -76,10 +95,47 @@ var writeBufPool = sync.Pool{
 	},
 }
 
+var flateWriterPool = sync.Pool{
+	New: func() any {
+		w, err := flate.NewWriter(io.Discard, flate.BestSpeed)
+		if err != nil {
+			panic(err)
+		}
+		return w
+	},
+}
+
 func Write(w io.Writer, b []byte) error {
 	if len(b) == 0 || len(b) > MaxFrame {
 		return errors.New("invalid frame length")
 	}
+	return writeFrame(w, b, 0)
+}
+
+// WriteCompressed writes a frame using flate compression (top header bit set) when
+// the payload is at least 512 bytes and compression saves more than 16 bytes;
+// otherwise it writes an uncompressed frame.
+func WriteCompressed(w io.Writer, b []byte) error {
+	if len(b) == 0 || len(b) > MaxFrame {
+		return errors.New("invalid frame length")
+	}
+	if len(b) >= compressMinBytes {
+		var comp bytes.Buffer
+		comp.Grow(len(b) / 2)
+		fw := flateWriterPool.Get().(*flate.Writer)
+		fw.Reset(&comp)
+		_, werr := fw.Write(b)
+		cerr := fw.Close()
+		fw.Reset(io.Discard)
+		flateWriterPool.Put(fw)
+		if werr == nil && cerr == nil && comp.Len() > 0 && comp.Len() < len(b)-16 {
+			return writeFrame(w, comp.Bytes(), compressedFlag)
+		}
+	}
+	return writeFrame(w, b, 0)
+}
+
+func writeFrame(w io.Writer, b []byte, flags uint32) error {
 	total := 4 + len(b)
 	// Coalesce length prefix and payload into one Write so TLS/WebSocket emit a single record/frame.
 	pooled := writeBufPool.Get().(*[]byte)
@@ -98,7 +154,7 @@ func Write(w io.Writer, b []byte) error {
 		}
 		writeBufPool.Put(pooled)
 	}()
-	binary.BigEndian.PutUint32(buf[:4], uint32(len(b)))
+	binary.BigEndian.PutUint32(buf[:4], uint32(len(b))|flags)
 	copy(buf[4:], b)
 	frame := buf
 	for len(frame) > 0 {

@@ -162,11 +162,7 @@ func (n *Node) Dial(ctx context.Context, peer, locator string) (net.Conn, error)
 	}
 	c.users++
 	n.mu.Unlock()
-	// Re-register after a remote restart even when the local client is already up.
-	var stream net.Conn
-	if _, err = c.Ping(ctx); err == nil {
-		stream, err = c.DialTCPPort(ctx, 443)
-	}
+	stream, err := c.DialTCPPort(ctx, 443)
 	if err != nil {
 		n.release(peer, c)
 		return nil, mitosis.Fail("unavailable")

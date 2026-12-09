@@ -491,11 +491,17 @@ const wakeable = 6
 // flush sends the app what changed: its state, the rows of the conversations it follows, and
 // alerts for what happened out of its sight. Called with the lock held.
 func (a *App) flush() {
+	a.flushWith(true)
+}
+
+func (a *App) flushWith(rebuildHome bool) {
 	a.alert() // first: an answer it counts unread goes out with this state
-	machines, entries := a.machinesState()
-	if b := mitosis.JSON(map[string]any{"t": "home", "machines": machines, "entries": entries}); !bytes.Equal(b, a.home) {
-		a.home = b
-		a.o.Emit(json.RawMessage(b))
+	if rebuildHome || a.home == nil {
+		machines, entries := a.machinesState()
+		if b := mitosis.JSON(map[string]any{"t": "home", "machines": machines, "entries": entries}); !bytes.Equal(b, a.home) {
+			a.home = b
+			a.o.Emit(json.RawMessage(b))
+		}
 	}
 	if b := mitosis.JSON(struct {
 		T string `json:"t"`

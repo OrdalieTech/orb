@@ -4,7 +4,9 @@ import android.app.Application
 import android.content.Context
 import androidx.compose.runtime.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
 import tech.ordalie.orb.core.*
+import tech.ordalie.orb.ui.initPictureCache
 
 /**
  * The app's whole model: this phone's Orb setup, and the view of every conversation on Mitosis,
@@ -45,9 +47,18 @@ class Runtime(context: Context) {
         }
         scope.launch { withContext(Dispatchers.IO) { orb.seed() }; setupLinux() }
         scope.launch {
+            val offlineBackoffs = longArrayOf(2L * 60_000L, 10L * 60_000L, 30L * 60_000L)
+            var offlineAttempt = 0
             while (isActive) {
+                snapshotFlow { visible }.first { it }
                 checkForUpdates(force = false)
-                delay(if (effectiveLatest.isEmpty()) 2L * 60_000L else 30L * 60_000L)
+                val waitMs = if (effectiveLatest.isEmpty()) {
+                    offlineBackoffs[offlineAttempt.coerceAtMost(offlineBackoffs.lastIndex)].also { offlineAttempt++ }
+                } else {
+                    offlineAttempt = 0
+                    30L * 60_000L
+                }
+                delay(waitMs)
             }
         }
     }
@@ -90,7 +101,7 @@ class OrbApp : Application() {
     val runtime by lazy { Runtime(this) }
 
     // The Orb starts with the process, beside the first frame rather than after it.
-    override fun onCreate() { super.onCreate(); Thread { runtime.view }.start() }
+    override fun onCreate() { super.onCreate(); initPictureCache(this); Thread { runtime.view }.start() }
 }
 
 val Context.runtime get() = (applicationContext as OrbApp).runtime

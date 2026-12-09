@@ -51,14 +51,14 @@ func tlsConfig(key ed25519.PrivateKey, expected string, server bool, allowed fun
 	if err != nil {
 		return nil, err
 	}
-	config := &tls.Config{MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13, NextProtos: []string{protocol.Version}, Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}, SessionTicketsDisabled: true}
+	config := &tls.Config{MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13, NextProtos: []string{protocol.Version2, protocol.Version}, Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}, SessionTicketsDisabled: true}
 	if server {
 		config.ClientAuth = tls.RequireAnyClientCert
 	} else {
 		config.InsecureSkipVerify = true
 	} // The mandatory verifier below replaces CA/DNS authentication with identity pinning.
 	config.VerifyConnection = func(s tls.ConnectionState) error {
-		if s.NegotiatedProtocol != protocol.Version || len(s.PeerCertificates) != 1 {
+		if (s.NegotiatedProtocol != protocol.Version2 && s.NegotiatedProtocol != protocol.Version) || len(s.PeerCertificates) != 1 {
 			return Fail("unauthorized")
 		}
 		cert := s.PeerCertificates[0]
@@ -184,7 +184,9 @@ func connectPeer(ctx context.Context, stream net.Conn, config *tls.Config, serve
 		_ = stream.Close()
 		return nil, "", err
 	}
-	id := PeerID(secure.ConnectionState().PeerCertificates[0].PublicKey.(ed25519.PublicKey))
+	state := secure.ConnectionState()
+	id := PeerID(state.PeerCertificates[0].PublicKey.(ed25519.PublicKey))
+	compressed := state.NegotiatedProtocol == protocol.Version2
 	var helloMu sync.Mutex
 	ready := false
 	pageLimit := protocol.MaxPage
@@ -213,6 +215,9 @@ func connectPeer(ctx context.Context, stream net.Conn, config *tls.Config, serve
 		result, err := handle(protocol.WithPageLimit(ctx, limit), id, method, params)
 		return result, rpcError(err)
 	})
+	if compressed {
+		c.SetCompressed(true)
+	}
 	var remote Hello
 	if err := c.Call(handshake, "mitosis.hello", local, &remote); err != nil || remote.PeerID != id || remote.Protocol != protocol.Version || !protocol.ValidID(remote.BootID) || remote.MaxFrame < 1024 || remote.MaxPage < 1 {
 		_ = c.Close()

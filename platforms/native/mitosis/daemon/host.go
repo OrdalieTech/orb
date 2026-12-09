@@ -5,7 +5,9 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -68,6 +70,7 @@ func (s *Service) host(ctx context.Context, p mitosis.Principal, method string, 
 		var q struct {
 			Cursor   string `json:"cursor,omitempty"`
 			Archived bool   `json:"archived,omitempty"`
+			Digest   string `json:"digest,omitempty"`
 		}
 		if err := protocol.Decode(params, &q); err != nil {
 			return nil, err
@@ -95,7 +98,8 @@ func (s *Service) host(ctx context.Context, p mitosis.Principal, method string, 
 			Version string `json:"version"`        // its Orb, so a peer can offer host.update
 			Items   []item `json:"items"`
 			Cursor  string `json:"cursor,omitempty"`
-		}{machineName(), selfupdate.Plain(selfupdate.BuildVersion(s.version, info, ok)), []item{}, page.Next}
+			Digest  string `json:"digest,omitempty"`
+		}{machineName(), selfupdate.Plain(selfupdate.BuildVersion(s.version, info, ok)), []item{}, page.Next, ""}
 		for _, e := range page.Sessions {
 			if e.MessageCount == 0 {
 				continue // a thread nobody wrote in is not worth reopening
@@ -103,6 +107,14 @@ func (s *Service) host(ctx context.Context, p mitosis.Principal, method string, 
 			modified, _ := time.Parse(time.RFC3339Nano, e.Modified)
 			first := []rune(e.Preview)
 			out.Items = append(out.Items, item{e.ID, e.Name, e.CWD, modified.UnixMilli(), e.MessageCount, string(first[:min(len(first), 160)])})
+		}
+		if q.Cursor == "" {
+			sum := sha256.Sum256(mitosis.JSON(out))
+			curDigest := hex.EncodeToString(sum[:16])
+			if q.Digest != "" && q.Digest == curDigest {
+				return mitosis.JSON(map[string]any{"unchanged": true, "digest": curDigest}), nil
+			}
+			out.Digest = curDigest
 		}
 		return mitosis.JSON(out), nil
 	case "host.session.archive":

@@ -1,7 +1,9 @@
 package mitosis
 
 import (
+	"bytes"
 	"cmp"
+	"compress/flate"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -15,10 +17,13 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"io"
 	"maps"
 	"math/big"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/OrdalieTech/orb/internal/jsonwire"
@@ -590,9 +595,11 @@ func (b *Mitosis) sync(ctx context.Context, endpoints []Locator) (json.RawMessag
 				}
 			}
 		}
+		var mine map[string]json.RawMessage
 		var edited map[string]version // entry -> the group's version this member changed it from
 		if _, ok := class.(EditableClass); ok && !owner {
-			mine, err := class.Shareable(ctx)
+			var err error
+			mine, err = class.Shareable(ctx)
 			if err != nil {
 				return nil, err
 			}
@@ -682,9 +689,14 @@ func (b *Mitosis) sync(ctx context.Context, endpoints []Locator) (json.RawMessag
 			}
 			changed = append(changed, c...)
 		}
-		own, err := class.Shareable(ctx)
-		if err != nil {
-			return nil, err
+		var own map[string]json.RawMessage
+		if mine != nil && len(changed) == 0 {
+			own = mine
+		} else {
+			var err error
+			if own, err = class.Shareable(ctx); err != nil {
+				return nil, err
+			}
 		}
 		if owner && len(memberRemovals) > 0 {
 			// Apply a member's removal only if the group's version AND this owner's local value
@@ -764,8 +776,10 @@ func (b *Mitosis) sync(ctx context.Context, endpoints []Locator) (json.RawMessag
 		endpoints = c.Endpoints
 	}
 	// Collect peers' signed ML-KEM-768 encapsulation keys so vaults automatically upgrade to
-	// hybrid X25519 + ML-KEM-768 sealing whenever every recipient supports post-quantum KEM.
+	// hybrid X25519 + ML-KEM-768 sealing whenever every recipient supports post-quantum KEM,
+	// and check whether all recipients advertise deflate compression support ("z").
 	mlkemKeys := b.recipientMLKEMKeys(group, recipients)
+	compress := b.recipientSupportsCompress(group, recipients)
 
 	// Each class is sealed apart, and again only when what it seals changes: a refreshed token
 	// is not a reason to send every member the whole memory.
@@ -804,10 +818,10 @@ func (b *Mitosis) sync(ctx context.Context, endpoints []Locator) (json.RawMessag
 		if len(recipients) == 0 {
 			continue
 		}
-		sum := sha256.Sum256(JSON([]any{recipients, len(mlkemKeys) == len(recipients), body}))
+		sum := sha256.Sum256(JSON([]any{recipients, len(mlkemKeys) == len(recipients), compress, body}))
 		last, ok := b.sealed[name]
 		if !ok || last.sum != sum || b.vaults[last.vault.Digest] == nil {
-			blob, err := seal(recipients, mlkemKeys, body)
+			blob, err := sealVault(recipients, mlkemKeys, compress, body)
 			if err != nil {
 				return nil, err
 			}
@@ -834,6 +848,7 @@ func (b *Mitosis) sync(ctx context.Context, endpoints []Locator) (json.RawMessag
 	if dk, err := b.mlkemKey(); err == nil {
 		ext["mlkem768"] = JSON(dk.EncapsulationKey().Bytes())
 	}
+	ext["z"] = JSON(true)
 	sum := sha256.Sum256(JSON([]any{ext, endpoints, b.name}))
 	if digest := string(sum[:]); !published || digest != b.synced {
 		if _, err := b.publishContact(group, b.name, endpoints, false, ext); err != nil {
@@ -934,21 +949,60 @@ func (b *Mitosis) fetch(ctx context.Context, v pointer, publisher string, relaye
 		if c == nil {
 			continue
 		}
-		blob = nil
-		for len(blob) < v.Size {
+		if v.Size <= vaultChunk {
 			var chunk struct {
 				Size int    `json:"size"`
 				Data []byte `json:"data"`
 			}
 			call, cancel := context.WithTimeout(ctx, 30*time.Second)
-			err := c.Call(call, "vault.get", map[string]any{"digest": v.Digest, "offset": len(blob)}, &chunk)
+			err := c.Call(call, "vault.get", map[string]any{"digest": v.Digest, "offset": 0}, &chunk)
 			cancel()
-			if err != nil || chunk.Size != v.Size || len(chunk.Data) == 0 || len(blob)+len(chunk.Data) > v.Size {
-				break
+			if err == nil && chunk.Size == v.Size && len(chunk.Data) == v.Size && vaultDigest(chunk.Data) == v.Digest {
+				return chunk.Data, nil
 			}
-			blob = append(blob, chunk.Data...)
+			continue
 		}
-		if len(blob) == v.Size && vaultDigest(blob) == v.Digest {
+		// Pipeline up to 4 concurrent vault.get offset RPCs for multi-chunk vaults.
+		numChunks := (v.Size + vaultChunk - 1) / vaultChunk
+		blob = make([]byte, v.Size)
+		fetchCtx, fetchCancel := context.WithCancel(ctx)
+		var nextChunk atomic.Int64
+		var failed atomic.Bool
+		workers := min(4, numChunks)
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for range workers {
+			go func() {
+				defer wg.Done()
+				for {
+					if failed.Load() || fetchCtx.Err() != nil {
+						return
+					}
+					idx := int(nextChunk.Add(1) - 1)
+					if idx >= numChunks {
+						return
+					}
+					offset := idx * vaultChunk
+					expected := min(vaultChunk, v.Size-offset)
+					var chunk struct {
+						Size int    `json:"size"`
+						Data []byte `json:"data"`
+					}
+					call, cancel := context.WithTimeout(fetchCtx, 30*time.Second)
+					err := c.Call(call, "vault.get", map[string]any{"digest": v.Digest, "offset": offset}, &chunk)
+					cancel()
+					if err != nil || chunk.Size != v.Size || len(chunk.Data) != expected {
+						failed.Store(true)
+						fetchCancel()
+						return
+					}
+					copy(blob[offset:offset+expected], chunk.Data)
+				}
+			}()
+		}
+		wg.Wait()
+		fetchCancel()
+		if !failed.Load() && vaultDigest(blob) == v.Digest {
 			return blob, nil
 		}
 	}
@@ -1014,11 +1068,48 @@ func (b *Mitosis) recipientMLKEMKeys(group string, recipients []string) map[stri
 	return out
 }
 
+func (b *Mitosis) recipientSupportsCompress(group string, recipients []string) bool {
+	if len(recipients) == 0 {
+		return false
+	}
+	for _, peer := range recipients {
+		if peer == b.PeerID() {
+			continue
+		}
+		r, ok := b.state.Records[group+"/"+peer]
+		if !ok {
+			return false
+		}
+		c, err := r.Verify()
+		if err != nil || c.Withdrawn {
+			return false
+		}
+		var z bool
+		if json.Unmarshal(c.Extensions["z"], &z) != nil || !z {
+			return false
+		}
+	}
+	return true
+}
+
+var flateWriterPool = sync.Pool{
+	New: func() any {
+		w, _ := flate.NewWriter(io.Discard, flate.BestSpeed)
+		return w
+	},
+}
+
 // seal encrypts a class's entries once under a fresh AES-256 key, and wraps that key to every
 // recipient. When all recipients advertise an ML-KEM-768 encapsulation key, seal emits a hybrid
 // v2 vault (X25519 + ML-KEM-768); if any recipient is still on an older release without ML-KEM-768,
 // it falls back cleanly to classical v1 X25519 so mixed-version groups keep syncing seamlessly.
 func seal(recipients []string, mlkemKeys map[string]*mlkem.EncapsulationKey768, in vaultBody) ([]byte, error) {
+	return sealVault(recipients, mlkemKeys, false, in)
+}
+
+// sealVault is like seal, with optional deflate compression of the plaintext JSON before AEAD
+// encryption when all recipients advertise "z" capability.
+func sealVault(recipients []string, mlkemKeys map[string]*mlkem.EncapsulationKey768, compress bool, in vaultBody) ([]byte, error) {
 	key := make([]byte, 32)
 	_, _ = rand.Read(key)
 
@@ -1072,7 +1163,22 @@ func seal(recipients []string, mlkemKeys map[string]*mlkem.EncapsulationKey768, 
 			out = slices.Concat(out, id, pub, envelope)
 		}
 	}
-	sealed, err := aead(key, JSON(in), nil, true)
+	raw := JSON(in)
+	plain := raw
+	if compress {
+		var buf bytes.Buffer
+		buf.Grow(len(raw)/2 + 1)
+		buf.WriteByte(0x01)
+		fw := flateWriterPool.Get().(*flate.Writer)
+		fw.Reset(&buf)
+		_, werr := fw.Write(raw)
+		cerr := fw.Close()
+		flateWriterPool.Put(fw)
+		if werr == nil && cerr == nil && buf.Len() < len(raw) {
+			plain = buf.Bytes()
+		}
+	}
+	sealed, err := aead(key, plain, nil, true)
 	if err != nil {
 		return nil, err
 	}
@@ -1169,6 +1275,19 @@ func (b *Mitosis) open(blob []byte) (vaultBody, []string, error) {
 	}
 	plain, err := aead(key, sealed, nil, false)
 	var out vaultBody
+	if err == nil && len(plain) > 0 && plain[0] == 0x01 {
+		fr := flate.NewReader(bytes.NewReader(plain[1:]))
+		inflated, rerr := io.ReadAll(io.LimitReader(fr, maxVault+1))
+		_ = fr.Close()
+		switch {
+		case rerr != nil:
+			err = rerr
+		case len(inflated) > maxVault:
+			err = Fail("resource_exhausted")
+		default:
+			plain = inflated
+		}
+	}
 	if err == nil {
 		err = json.Unmarshal(plain, &out)
 	}

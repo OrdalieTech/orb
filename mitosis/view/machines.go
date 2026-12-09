@@ -67,6 +67,7 @@ type machine struct {
 	id, host, version, state         string
 	instances                        []instance // the conversations its Orbs run
 	threads                          []thread
+	threadsDigest                    string    // last host.sessions digest for unchanged short-circuit
 	launch, fetching, read, loadDone bool      // read: its running Orbs were read; loadDone: host.sessions answered or refused
 	member, outdated                 bool      // in this app's sync group; outdated: a member refusing it all the same
 	retryAt                          time.Time // backoff for offline/unreachable machines on background refresh
@@ -154,9 +155,14 @@ func (a *App) keepMachines() {
 		a.mu.Lock()
 		wait := 15 * time.Second
 		if a.visible {
-			wait = 2500 * time.Millisecond
-			if len(a.machines) < 2 {
+			watchingTab := slices.ContainsFunc(a.tabs, func(t *tab) bool { return t.watched })
+			switch {
+			case watchingTab:
+				wait = 10 * time.Second
+			case len(a.machines) < 2:
 				wait = 4 * time.Second
+			default:
+				wait = 2500 * time.Millisecond
 			}
 		}
 		a.mu.Unlock()
@@ -247,7 +253,7 @@ func (a *App) refresh(first bool) {
 			go a.fetch(m.id)
 		}
 	}
-	if time.Since(a.threadsAt) > 20*time.Second {
+	if time.Since(a.threadsAt) > 60*time.Second {
 		a.threadsAt = now
 		for _, m := range a.machines {
 			if m.state == "connected" {
@@ -317,14 +323,26 @@ func (a *App) fetch(peer string) {
 func (a *App) loadThreads(peer string) {
 	ctx, cancel := context.WithTimeout(a.ctx, time.Minute)
 	defer cancel()
+	a.mu.Lock()
+	var prevDigest string
+	if m := a.machine(peer); m != nil {
+		prevDigest = m.threadsDigest
+	}
+	a.mu.Unlock()
 	var found []thread
-	var host, version string
+	var host, version, newDigest string
+	var unchanged bool
 	cursor := ""
 	var err error
 	for range 32 {
+		params := map[string]string{"cursor": cursor}
+		if cursor == "" && prevDigest != "" {
+			params["digest"] = prevDigest
+		}
 		var page struct {
-			Host, Version, Cursor string
-			Items                 []struct {
+			Host, Version, Cursor, Digest string
+			Unchanged                     bool
+			Items                         []struct {
 				ID       string `json:"session_id"`
 				Name     string
 				CWD      string
@@ -332,8 +350,20 @@ func (a *App) loadThreads(peer string) {
 				Modified int64
 			}
 		}
-		if err = a.remote(ctx, peer, "host.sessions", map[string]string{"cursor": cursor}, &page); err != nil {
+		if err = a.remote(ctx, peer, "host.sessions", params, &page); err != nil {
 			break
+		}
+		if cursor == "" && page.Unchanged {
+			unchanged = true
+			if page.Digest != "" {
+				newDigest = page.Digest
+			} else {
+				newDigest = prevDigest
+			}
+			break
+		}
+		if cursor == "" {
+			newDigest = page.Digest
 		}
 		host, version = page.Host, page.Version
 		for _, it := range page.Items {
@@ -353,8 +383,11 @@ func (a *App) loadThreads(peer string) {
 	switch {
 	case m == nil:
 		return
+	case err == nil && unchanged:
+		m.threadsDigest, m.launch, m.loadDone, m.outdated, m.retryAt = newDigest, true, true, false, time.Time{}
+		return
 	case err == nil:
-		m.threads, m.launch, m.version, m.loadDone, m.outdated, m.retryAt = found, true, version, true, false, time.Time{}
+		m.threads, m.threadsDigest, m.launch, m.version, m.loadDone, m.outdated, m.retryAt = found, newDigest, true, version, true, false, time.Time{}
 		if peer != a.self {
 			m.state = "connected"
 			if host != "" {
@@ -363,7 +396,7 @@ func (a *App) loadThreads(peer string) {
 		}
 	case mitosis.Code(err) == "unauthorized", mitosis.Code(err) == "method_not_found":
 		// A member of the group lets every other one in, unless its Orb predates that (0.25).
-		m.threads, m.launch, m.loadDone, m.outdated, m.retryAt = nil, false, true, m.member, time.Time{}
+		m.threads, m.threadsDigest, m.launch, m.loadDone, m.outdated, m.retryAt = nil, "", false, true, m.member, time.Time{}
 	default:
 		if m.state != "connected" {
 			m.retryAt = time.Now().Add(30 * time.Second)

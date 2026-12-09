@@ -34,6 +34,8 @@ import kotlin.math.PI
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.*
+import java.io.File
+import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
 /** A hairline separates regions — turns, table rows, the prompt — never words. */
@@ -298,7 +300,7 @@ fun Header(title: String, sub: String = "", back: () -> Unit, hue: Int? = null, 
         right()
     }
 
-/** Decoded pictures by reference and size, within an eighth of the heap; nothing is written anywhere. */
+/** Decoded pictures by reference and size, within an eighth of the heap, backed by a bounded 32 MB disk cache. */
 private val pictures = object : LruCache<String, ImageBitmap>((java.lang.Runtime.getRuntime().maxMemory() / 8).toInt()) {
     override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4
 }
@@ -306,20 +308,82 @@ private val pictures = object : LruCache<String, ImageBitmap>((java.lang.Runtime
 /** Deduplicates concurrent fetches for the same (ref, px) across scrolling, recomposition, and prefetch. */
 private val inflightPictures = ConcurrentHashMap<String, Deferred<ImageBitmap?>>()
 
+private const val MAX_DISK_CACHE_BYTES = 32L * 1024L * 1024L
+private val diskCacheLock = Any()
+@Volatile private var pictureCacheDir: File? = null
+
+/** Initializes the persistent disk thumbnail cache under `context.cacheDir/orb-images`. */
+fun initPictureCache(context: Context) {
+    if (pictureCacheDir == null) {
+        pictureCacheDir = File(context.applicationContext.cacheDir, "orb-images")
+    }
+}
+
+private fun pictureCacheKey(key: String): String {
+    val digest = MessageDigest.getInstance("SHA-256").digest(key.toByteArray(Charsets.UTF_8))
+    return buildString(digest.size * 2) {
+        for (b in digest) append("%02x".format(b))
+    }
+}
+
+private fun readDiskPicture(key: String): ByteArray? {
+    val dir = pictureCacheDir ?: return null
+    val file = File(dir, pictureCacheKey(key))
+    if (!file.isFile) return null
+    return runCatching {
+        file.setLastModified(System.currentTimeMillis())
+        file.readBytes()
+    }.getOrNull()
+}
+
+private fun writeDiskPicture(key: String, bytes: ByteArray) {
+    val dir = pictureCacheDir ?: return
+    runCatching {
+        if (!dir.exists()) dir.mkdirs()
+        val hash = pictureCacheKey(key)
+        val target = File(dir, hash)
+        val tmp = File(dir, "$hash.${System.nanoTime()}.tmp")
+        tmp.writeBytes(bytes)
+        if (!tmp.renameTo(target)) tmp.delete()
+        synchronized(diskCacheLock) {
+            val files = dir.listFiles()?.filter { it.isFile && !it.name.endsWith(".tmp") } ?: return@synchronized
+            var total = files.sumOf { it.length() }
+            if (total > MAX_DISK_CACHE_BYTES) {
+                val targetBytes = (MAX_DISK_CACHE_BYTES * 3L) / 4L
+                for (f in files.sortedBy { it.lastModified() }) {
+                    if (total <= targetBytes) break
+                    val len = f.length()
+                    if (f.delete()) total -= len
+                }
+            }
+        }
+    }
+}
+
 /** Returns the cached bitmap for [ref] at [px], falling back to the 384px thumbnail while larger sizes load. */
 fun cachedPicture(ref: String, px: Int): ImageBitmap? =
     pictures.get("$ref:$px") ?: if (px > 384) pictures.get("$ref:384") else null
 
-private suspend fun fetchPicture(ref: String, px: Int, load: suspend (Int) -> String?): ImageBitmap? {
+internal suspend fun fetchPicture(ref: String, px: Int, load: suspend (Int) -> String?): ImageBitmap? {
     val key = "$ref:$px"
     pictures.get(key)?.let { return it }
     val created = CompletableDeferred<ImageBitmap?>()
     val existing = inflightPictures.putIfAbsent(key, created)
     if (existing != null) return existing.await()
     return try {
-        val decoded = withContext(Dispatchers.Default) {
-            load(px)?.let { runCatching { java.util.Base64.getDecoder().decode(it) }.getOrNull() }
-                ?.let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }
+        val decoded = withContext(Dispatchers.IO) {
+            val cachedBytes = readDiskPicture(key)
+            if (cachedBytes != null) {
+                val img = BitmapFactory.decodeByteArray(cachedBytes, 0, cachedBytes.size)?.asImageBitmap()
+                if (img != null) return@withContext img
+                pictureCacheDir?.let { File(it, pictureCacheKey(key)).delete() }
+            }
+            val rawBytes = load(px)?.let { runCatching { java.util.Base64.getDecoder().decode(it) }.getOrNull() }
+                ?: return@withContext null
+            val img = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size)?.asImageBitmap()
+                ?: return@withContext null
+            writeDiskPicture(key, rawBytes)
+            img
         }
         if (decoded != null) pictures.put(key, decoded)
         created.complete(decoded)
@@ -337,12 +401,13 @@ private suspend fun fetchPicture(ref: String, px: Int, load: suspend (Int) -> St
 fun prefetchPicture(ref: String, px: Int, scope: CoroutineScope, load: suspend (Int) -> String?) {
     val key = "$ref:$px"
     if (pictures.get(key) != null || inflightPictures.containsKey(key)) return
-    scope.launch(Dispatchers.Default) { runCatching { fetchPicture(ref, px, load) } }
+    scope.launch(Dispatchers.IO) { runCatching { fetchPicture(ref, px, load) } }
 }
 
 /** An image [load]ed at [px], already fitted by its Orb, showing any cached thumbnail immediately and cross-fading in. */
 @Composable
 fun Picture(ref: String, px: Int, load: suspend (Int) -> String?, modifier: Modifier = Modifier, showLoading: Boolean = true) {
+    initPictureCache(LocalContext.current)
     val key = "$ref:$px"
     val image by produceState(cachedPicture(ref, px), key) {
         if (pictures.get(key) == null) {

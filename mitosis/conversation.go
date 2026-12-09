@@ -107,11 +107,23 @@ func (b *Mitosis) describe(ctx context.Context, id string, catalog *string) (hel
 		return held{}, false
 	}
 	var digest string
-	if json.Unmarshal(h.descriptor["catalog"], &digest) == nil && digest != "" {
+	hasDigest := json.Unmarshal(h.descriptor["catalog"], &digest) == nil && digest != ""
+	if hasDigest || h.target.Session != "" {
 		b.mu.Lock()
-		if r, ok := b.active[id]; ok && r.generation == h.generation {
-			r.catalog = digest
-			b.active[id] = r
+		if hasDigest {
+			if r, ok := b.active[id]; ok && r.generation == h.generation {
+				r.catalog = digest
+				b.active[id] = r
+			}
+		}
+		if h.target.Session != "" {
+			if b.sessionHolder == nil {
+				b.sessionHolder = map[string]string{}
+			}
+			if len(b.sessionHolder) >= 1024 {
+				clear(b.sessionHolder)
+			}
+			b.sessionHolder[h.target.Session] = id
 		}
 		b.mu.Unlock()
 	}
@@ -121,11 +133,34 @@ func (b *Mitosis) describe(ctx context.Context, id string, catalog *string) (hel
 
 // holder is the available runtime holding session.
 func (b *Mitosis) holder(ctx context.Context, session string, catalog *string) (held, error) {
-	if session != "" {
-		for _, h := range b.runtimes(ctx, catalog) {
-			if h.target.Session == session {
-				return h, nil
+	if session == "" {
+		return held{}, Fail("not_found")
+	}
+	b.mu.Lock()
+	cachedID := b.sessionHolder[session]
+	b.mu.Unlock()
+	if cachedID != "" {
+		if h, ok := b.describe(ctx, cachedID, catalog); ok && h.target.Session == session {
+			return h, nil
+		}
+		b.mu.Lock()
+		if b.sessionHolder[session] == cachedID {
+			delete(b.sessionHolder, session)
+		}
+		b.mu.Unlock()
+	}
+	for _, h := range b.runtimes(ctx, catalog) {
+		if h.target.Session == session {
+			b.mu.Lock()
+			if b.sessionHolder == nil {
+				b.sessionHolder = map[string]string{}
 			}
+			if len(b.sessionHolder) >= 1024 {
+				clear(b.sessionHolder)
+			}
+			b.sessionHolder[session] = h.id
+			b.mu.Unlock()
+			return h, nil
 		}
 	}
 	return held{}, Fail("not_found")

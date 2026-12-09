@@ -1,9 +1,15 @@
 package mitosis
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"image/png"
 	"strings"
 	"testing"
 	"time"
@@ -104,4 +110,64 @@ func TestAttachmentEventWakeupLatency(t *testing.T) {
 	}
 	avg := total / samples
 	t.Logf("await event wakeup avg latency over %d samples: %v", samples, avg)
+}
+
+func TestCompactThumbnailJPEGShrinksOpaquePNGAndPreservesAlpha(t *testing.T) {
+	// 1. Opaque photo-like synthetic PNG (400x400 with smooth gradients + subtle per-pixel noise).
+	opaqueImg := image.NewNRGBA(image.Rect(0, 0, 400, 400))
+	var seed uint32 = 0x12345678
+	for y := range 400 {
+		for x := range 400 {
+			seed = seed*1664525 + 1013904223
+			noise := int((seed >> 24) & 0x0f)
+			opaqueImg.SetNRGBA(x, y, color.NRGBA{
+				R: uint8(min(255, x*255/400+noise)),
+				G: uint8(min(255, y*255/400+noise)),
+				B: uint8(min(255, (x+y)*127/400+noise)),
+				A: 255,
+			})
+		}
+	}
+	var pngBuf bytes.Buffer
+	if err := png.Encode(&pngBuf, opaqueImg); err != nil {
+		t.Fatal(err)
+	}
+	pngB64 := base64.StdEncoding.EncodeToString(pngBuf.Bytes())
+
+	outB64, outMime := compactThumbnailJPEG(pngB64, "image/png", 400)
+	if outMime != "image/jpeg" {
+		t.Fatalf("expected image/jpeg for opaque thumbnail, got %q", outMime)
+	}
+	jpgBytes, err := base64.StdEncoding.DecodeString(outB64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(jpgBytes) >= pngBuf.Len()/2 {
+		t.Fatalf("expected >50%% reduction: png=%dB jpg=%dB", pngBuf.Len(), len(jpgBytes))
+	}
+	decoded, err := jpeg.Decode(bytes.NewReader(jpgBytes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Bounds().Dx() != 400 || decoded.Bounds().Dy() != 400 {
+		t.Fatalf("dimensions changed: got %v, want 400x400", decoded.Bounds())
+	}
+	t.Logf("opaque thumbnail: png=%dB -> jpg=%dB (%.1f%% smaller)", pngBuf.Len(), len(jpgBytes), 100*(1-float64(len(jpgBytes))/float64(pngBuf.Len())))
+
+	// 2. Transparent PNG must remain PNG to preserve alpha.
+	alphaImg := image.NewNRGBA(image.Rect(0, 0, 128, 128))
+	for y := range 128 {
+		for x := range 128 {
+			alphaImg.SetNRGBA(x, y, color.NRGBA{R: uint8(x * 2), G: uint8(y * 2), B: 120, A: 128})
+		}
+	}
+	var alphaBuf bytes.Buffer
+	if err := png.Encode(&alphaBuf, alphaImg); err != nil {
+		t.Fatal(err)
+	}
+	alphaB64 := base64.StdEncoding.EncodeToString(alphaBuf.Bytes())
+	gotB64, gotMime := compactThumbnailJPEG(alphaB64, "image/png", 128)
+	if gotMime != "image/png" || gotB64 != alphaB64 {
+		t.Fatalf("expected transparent PNG to stay image/png, got %q", gotMime)
+	}
 }

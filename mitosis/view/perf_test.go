@@ -206,3 +206,118 @@ func TestViewNetworkBudgetOpenIdleAndTurn(t *testing.T) {
 	logPhase("idle 2s:", idleStats)
 	logPhase("1-turn prompt:", turnStats)
 }
+
+func TestTabPreservesCursorAcrossPauseResume(t *testing.T) {
+	ctx := t.Context()
+	cwd := t.TempDir()
+	manager, _ := session.InMemory(cwd)
+	provider := faux.New(faux.Options{})
+	provider.SetResponses([]faux.ResponseStep{
+		faux.AssistantMessage("Initial reply."),
+		faux.AssistantMessage("Incremental reply after resume."),
+	})
+	host, err := runtime.NewAgentSessionRuntime(ctx, runtime.AgentSessionOptions{
+		CWD: cwd, AgentDir: t.TempDir(), SessionManager: manager,
+		Model: provider.GetModel(), StreamFn: provider.StreamSimple,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { host.Dispose(context.Background()) })
+
+	m, err := mitosis.Open(&document.Memory{}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = m.Close() })
+	peers := mitosis.NewPeers(ctx, m)
+	inst, token, err := m.Enroll("work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	attached, err := attach.Attach(ctx, host, attach.Options{
+		InstanceID: inst.ID, Store: &document.Memory{},
+		Authorize: func(mitosis.Request) bool { return true },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = attached.Close() })
+	gen, err := m.Attach(inst.ID, token, protocol.NewID(), mitosis.NewLocal(attached.Invoke))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = attached.SetGeneration(gen)
+
+	var mu sync.Mutex
+	snapshotCalls := 0
+	unsubscribeCalls := 0
+	c := newClient()
+	app := New(ctx, Options{
+		Name: "test", CWD: cwd,
+		Emit: func(msg any) { c.out <- mitosis.JSON(msg) },
+		Call: func(callCtx context.Context, method string, params, result any) error {
+			reqRaw := mitosis.JSON(params)
+			if method == "remote" {
+				var req struct {
+					Method string         `json:"method"`
+					Params map[string]any `json:"params"`
+				}
+				if json.Unmarshal(reqRaw, &req) == nil {
+					mu.Lock()
+					if req.Method == "events.subscribe" && req.Params["cursor"] == nil {
+						snapshotCalls++
+					}
+					if req.Method == "events.unsubscribe" {
+						unsubscribeCalls++
+					}
+					mu.Unlock()
+				}
+			}
+			out, err := peers.Admin(callCtx, method, reqRaw)
+			if err == nil && result != nil {
+				err = json.Unmarshal(out, result)
+			}
+			return err
+		},
+	})
+	app.Do([]byte(`{"do":"hello","budget":4}`))
+	app.Do([]byte(`{"do":"visible","on":true}`))
+	sessID := host.Session().Manager().GetSessionID()
+	c.until(t, "running conversation listed", func() bool {
+		return slices.ContainsFunc(c.home, func(e Entry) bool { return e.Key == "i:"+sessID })
+	})
+	app.Do([]byte(`{"id":"1","do":"open","key":"i:` + sessID + `"}`))
+	c.until(t, "open reply", func() bool { return c.replies["1"] != nil })
+	var opened struct{ Tab string }
+	_ = json.Unmarshal(c.replies["1"], &opened)
+	app.Do([]byte(`{"do":"show","tabs":["` + opened.Tab + `"]}`))
+	c.until(t, "tab loaded", func() bool {
+		tab := c.tab(opened.Tab)
+		return tab.ID != "" && tab.Loaded && tab.Online
+	})
+
+	// Pause (app hidden) then resume (app visible again).
+	app.Do([]byte(`{"do":"visible","on":false}`))
+	time.Sleep(150 * time.Millisecond)
+	app.Do([]byte(`{"do":"visible","on":true}`))
+	app.Do([]byte(`{"do":"show","tabs":["` + opened.Tab + `"]}`))
+	time.Sleep(150 * time.Millisecond)
+
+	// Send a prompt after resume; it should stream incrementally without a second snapshot().
+	app.Do([]byte(`{"do":"send","tab":"` + opened.Tab + `","text":"hello"}`))
+	c.until(t, "answer rendered", func() bool {
+		rows := c.rows[opened.Tab]
+		return len(rows) >= 2 && !c.tab(opened.Tab).Busy
+	})
+
+	mu.Lock()
+	snaps, unsubs := snapshotCalls, unsubscribeCalls
+	mu.Unlock()
+	if snaps != 1 {
+		t.Fatalf("expected exactly 1 snapshot across pause/resume, got %d", snaps)
+	}
+	if unsubs != 0 {
+		t.Fatalf("expected 0 events.unsubscribe RPCs for single-page snapshot, got %d", unsubs)
+	}
+}

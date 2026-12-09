@@ -120,15 +120,73 @@ func (ps *Peers) peer(ctx context.Context, id, locator string, allowRelay bool) 
 	// often long before a dial toward it would get through.
 	dialed := make(chan error, 1)
 	go func() {
+		if locator != "" && ps.Dial != nil && canRelay {
+			// Staggered Happy-Eyeballs: give direct dial a 2s head-start, then race
+			// dialRelayed concurrently so a blackholed direct path falls back in ~2s
+			// instead of waiting out the full 8s direct timeout.
+			raceCtx, raceCancel := context.WithCancel(timeout)
+			defer raceCancel()
+			directCh := make(chan error, 1)
+			go func() {
+				directCtx, directStop := context.WithTimeout(raceCtx, 8*time.Second)
+				defer directStop()
+				directCh <- ps.dial(directCtx, id, locator)
+			}()
+			headStart := time.NewTimer(2 * time.Second)
+			defer headStart.Stop()
+			select {
+			case err := <-directCh:
+				if err == nil || ps.Mitosis.Connection(id) != nil {
+					dialed <- err
+					return
+				}
+				relayErr := ps.dialRelayed(raceCtx, id)
+				if relayErr == nil || ps.Mitosis.Connection(id) != nil {
+					dialed <- relayErr
+					return
+				}
+				dialed <- cmp.Or(relayErr, err, locErr, Fail("unavailable"))
+				return
+			case <-headStart.C:
+			case <-raceCtx.Done():
+				dialed <- cmp.Or(locErr, Fail("unavailable"))
+				return
+			}
+			relayCh := make(chan error, 1)
+			go func() {
+				relayCh <- ps.dialRelayed(raceCtx, id)
+			}()
+			var directErr, relayErr error
+			directDone, relayDone := false, false
+			for !directDone || !relayDone {
+				select {
+				case err := <-directCh:
+					directDone = true
+					directErr = err
+					if err == nil || ps.Mitosis.Connection(id) != nil {
+						raceCancel()
+						dialed <- nil
+						return
+					}
+				case err := <-relayCh:
+					relayDone = true
+					relayErr = err
+					if err == nil || ps.Mitosis.Connection(id) != nil {
+						raceCancel()
+						dialed <- nil
+						return
+					}
+				case <-raceCtx.Done():
+					dialed <- cmp.Or(relayErr, directErr, locErr, Fail("unavailable"))
+					return
+				}
+			}
+			dialed <- cmp.Or(relayErr, directErr, locErr, Fail("unavailable"))
+			return
+		}
 		var err error
 		if locator != "" && ps.Dial != nil {
-			// A locator that never answers must leave the relay time to run.
-			direct, stop := timeout, context.CancelFunc(func() {})
-			if canRelay {
-				direct, stop = context.WithTimeout(timeout, 8*time.Second)
-			}
-			err = ps.dial(direct, id, locator)
-			stop()
+			err = ps.dial(timeout, id, locator)
 			if err == nil || ps.Mitosis.Connection(id) != nil {
 				dialed <- err
 				return
@@ -173,7 +231,7 @@ func (ps *Peers) dial(ctx context.Context, id, locator string) error {
 	}
 	go func() {
 		opened := time.Now()
-		Keepalive(ps.ctx, c, 4*time.Second)
+		Keepalive(ps.ctx, c, 15*time.Second)
 		// A paired peer whose channel from here died after a while (it restarted, say) is dialled
 		// again at once, where the next sweep could take 30 s; one that drops the channel at once
 		// waits for the sweep, and a channel kept the other way stops it.
@@ -271,7 +329,7 @@ func (ps *Peers) dialRelayed(ctx context.Context, id string) error {
 		ps.lastRelay = relayPeer
 		ps.mu.Unlock()
 		go func() {
-			Keepalive(ps.ctx, c, 4*time.Second)
+			Keepalive(ps.ctx, c, 15*time.Second)
 			ps.mu.Lock()
 			delete(ps.relayed, c)
 			ps.mu.Unlock()
@@ -390,6 +448,7 @@ func (ps *Peers) call(ctx context.Context, id string, c *protocol.Conn, method s
 func Keepalive(ctx context.Context, c *protocol.Conn, every time.Duration) {
 	t := time.NewTicker(every)
 	defer t.Stop()
+	pingTimeout := min(every, 8*time.Second)
 	for {
 		select {
 		case <-ctx.Done():
@@ -401,7 +460,7 @@ func Keepalive(ctx context.Context, c *protocol.Conn, every time.Duration) {
 		if time.Since(c.Heard()) < every {
 			continue
 		}
-		ping, cancel := context.WithTimeout(ctx, every)
+		ping, cancel := context.WithTimeout(ctx, pingTimeout)
 		err := c.Call(ping, "mitosis.ping", struct{}{}, nil)
 		cancel()
 		var rpc *protocol.RPCError
@@ -413,8 +472,8 @@ func Keepalive(ctx context.Context, c *protocol.Conn, every time.Duration) {
 }
 
 // Probe pings quiet peer connections right away (e.g. when a mobile or desktop client returns
-// from sleep/background) so half-open sockets are detected and redialled in ~1-2s instead of
-// waiting out Keepalive or RPC timeouts.
+// from sleep/background) so half-open sockets are detected and redialled quickly instead of
+// waiting out Keepalive or RPC timeouts, while tolerating high-RTT (300-800ms) links.
 func (ps *Peers) Probe(ctx context.Context) {
 	ps.Mitosis.mu.Lock()
 	var conns []*protocol.Conn
@@ -426,7 +485,7 @@ func (ps *Peers) Probe(ctx context.Context) {
 	ps.Mitosis.mu.Unlock()
 	for _, c := range conns {
 		go func(conn *protocol.Conn) {
-			ping, cancel := context.WithTimeout(ctx, 2*time.Second)
+			ping, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()
 			err := conn.Call(ping, "mitosis.ping", struct{}{}, nil)
 			var rpc *protocol.RPCError

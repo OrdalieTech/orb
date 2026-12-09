@@ -846,3 +846,86 @@ func TestHostMCPListHidesAPasswordInTheURL(t *testing.T) {
 		t.Fatalf("listed %s", raw)
 	}
 }
+
+func TestHostSessionsDigestShortCircuit(t *testing.T) {
+	root := t.TempDir()
+	agentDir := filepath.Join(root, "agent")
+	t.Setenv(config.EnvAgentDir, agentDir)
+	t.Setenv("ORB_STATE_HOME", filepath.Join(root, "state"))
+	t.Setenv("ORB_MITOSIS_HOME", filepath.Join(root, "mitosis"))
+	t.Setenv("ORB_OFFLINE", "1")
+	cwd, _ := json.Marshal(root)
+	jsonl1 := filepath.Join(root, "s1.jsonl")
+	if err := os.WriteFile(jsonl1, []byte(`{"type":"session","version":3,"id":"11111111-2222-4333-8444-555555555551","timestamp":"2026-09-27T10:00:00.000Z","cwd":`+string(cwd)+`}
+{"type":"message","id":"a1b2c3d4","parentId":null,"timestamp":"2026-09-27T10:00:01.000Z","message":{"role":"user","content":"first session","timestamp":1790503201000}}
+`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	state, err := native.Open(t.Context(), agentDir, true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = state.Close() }()
+	b, err := mitosis.Open(&document.Memory{}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = b.Close() }()
+	if _, err := state.Sessions().OpenPath(t.Context(), jsonl1); err != nil {
+		t.Fatal("import 1:", err)
+	}
+	s := New(t.Context(), state, "personal", "dev", b, nil, "")
+	p := mitosis.Principal{PeerID: "orb:ed25519:x", Subject: mitosis.Subject{Kind: "controller"}}
+
+	// First call: no digest -> full list + digest.
+	raw1, err := s.host(t.Context(), p, "host.sessions", mitosis.JSON(struct{}{}))
+	if err != nil {
+		t.Fatalf("first host.sessions: %v", err)
+	}
+	var page1 struct {
+		Digest    string            `json:"digest"`
+		Unchanged bool              `json:"unchanged"`
+		Items     []json.RawMessage `json:"items"`
+	}
+	if err := json.Unmarshal(raw1, &page1); err != nil || page1.Digest == "" || page1.Unchanged || len(page1.Items) != 1 {
+		t.Fatalf("unexpected first response: %s (%v)", raw1, err)
+	}
+
+	// Second call: same digest -> unchanged: true, tiny payload.
+	raw2, err := s.host(t.Context(), p, "host.sessions", mitosis.JSON(map[string]string{"digest": page1.Digest}))
+	if err != nil {
+		t.Fatalf("second host.sessions: %v", err)
+	}
+	var page2 struct {
+		Digest    string            `json:"digest"`
+		Unchanged bool              `json:"unchanged"`
+		Items     []json.RawMessage `json:"items"`
+	}
+	if err := json.Unmarshal(raw2, &page2); err != nil || !page2.Unchanged || page2.Digest != page1.Digest || len(page2.Items) != 0 {
+		t.Fatalf("expected unchanged short-circuit, got: %s (%v)", raw2, err)
+	}
+	t.Logf("host.sessions digest short-circuit: full=%dB -> unchanged=%dB", len(raw1), len(raw2))
+
+	// Add a second session -> digest changes, full list returned.
+	jsonl2 := filepath.Join(root, "s2.jsonl")
+	if err := os.WriteFile(jsonl2, []byte(`{"type":"session","version":3,"id":"11111111-2222-4333-8444-555555555552","timestamp":"2026-09-27T10:05:00.000Z","cwd":`+string(cwd)+`}
+{"type":"message","id":"b1b2c3d4","parentId":null,"timestamp":"2026-09-27T10:05:01.000Z","message":{"role":"user","content":"second session","timestamp":1790503501000}}
+`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := state.Sessions().OpenPath(t.Context(), jsonl2); err != nil {
+		t.Fatal("import 2:", err)
+	}
+	raw3, err := s.host(t.Context(), p, "host.sessions", mitosis.JSON(map[string]string{"digest": page1.Digest}))
+	if err != nil {
+		t.Fatalf("third host.sessions: %v", err)
+	}
+	var page3 struct {
+		Digest    string            `json:"digest"`
+		Unchanged bool              `json:"unchanged"`
+		Items     []json.RawMessage `json:"items"`
+	}
+	if err := json.Unmarshal(raw3, &page3); err != nil || page3.Unchanged || page3.Digest == "" || page3.Digest == page1.Digest || len(page3.Items) != 2 {
+		t.Fatalf("expected updated full list after new session, got: %s (%v)", raw3, err)
+	}
+}

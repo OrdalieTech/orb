@@ -32,6 +32,7 @@ type frame struct {
 type Conn struct {
 	frameLimit atomic.Int64
 	heard      atomic.Int64
+	compressed atomic.Bool
 	stream     io.ReadWriteCloser
 	handler    Handler
 	ctx        context.Context
@@ -128,7 +129,13 @@ func (c *Conn) write() {
 		case <-c.ctx.Done():
 			return
 		case b := <-c.output:
-			if Write(c.stream, b) != nil {
+			var err error
+			if c.compressed.Load() {
+				err = WriteCompressed(c.stream, b)
+			} else {
+				err = Write(c.stream, b)
+			}
+			if err != nil {
 				return
 			}
 			c.mu.Lock()
@@ -218,6 +225,16 @@ func (c *Conn) handle(f frame) {
 
 func (c *Conn) SetFrameLimit(limit int) {
 	c.frameLimit.Store(int64(min(MaxFrame, max(1024, limit))))
+}
+
+// SetCompressed enables or disables orb-mitosis/2 flate wire compression for outgoing frames.
+func (c *Conn) SetCompressed(enabled bool) {
+	c.compressed.Store(enabled)
+}
+
+// Compressed reports whether orb-mitosis/2 flate wire compression is enabled on this connection.
+func (c *Conn) Compressed() bool {
+	return c.compressed.Load()
 }
 
 type pageLimitKey struct{}

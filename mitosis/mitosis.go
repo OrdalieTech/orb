@@ -100,6 +100,7 @@ type Mitosis struct {
 	handing        bool                  // a member's last round handed the owners something the group's set lacks
 	op             [2]string             // this owner's last membership change (change)
 	resolved       map[string]resolution // agent.call operations by ledger key, as first resolved
+	sessionHolder  map[string]string     // session_id -> instance_id cache for O(1) holder() lookup
 	watches        map[string]map[uint64]context.CancelFunc
 	watchSeq       uint64
 	dial           func(ctx context.Context, peer, locator string) (net.Conn, error)

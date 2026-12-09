@@ -158,7 +158,7 @@ fun App(rt: Runtime, cites: SnapshotStateList<String>, onCite: () -> Unit, share
     // page shows (a conversation's model change becomes the default).
     val topFolderPeer = (nav.stack.lastOrNull() as? Screen.Folder)?.peer
     val targetPeer = topFolderPeer ?: nav.target?.first?.takeIf { it.isNotEmpty() } ?: rt.view.state.self
-    LaunchedEffect(rt.view.state.up, deck, nav.stack.size, nav.open?.id, targetPeer) {
+    LaunchedEffect(rt.view.state.up, deck == null, targetPeer) {
         if (rt.view.state.up && deck == null && targetPeer.isNotEmpty()) rt.view.readDefault(targetPeer)
     }
     val fresh = rt.view.defaults[targetPeer] ?: rt.view.defaults[rt.view.state.self]
@@ -228,11 +228,18 @@ fun App(rt: Runtime, cites: SnapshotStateList<String>, onCite: () -> Unit, share
             true
         }
     }
-    // The view follows the conversation a page shows at full pace, and all of them in the overview.
+    // The view follows the settled conversation at full pace, and all of them in the overview.
+    // Keep the active tab subscribed while briefly viewing Terminal or Files so Back is instant.
     LaunchedEffect(nav) {
         snapshotFlow {
-            if (nav.stack.last() !is Screen.Home) emptyList() else if (overview) rt.view.state.tabs.map { it.id } else listOfNotNull(nav.open?.id)
-        }.collect { rt.view.show(it) }
+            val top = nav.stack.last()
+            val settled = rt.view.state.tabs.getOrNull(nav.pager.settledPage - 1)?.id
+            when {
+                top is Screen.Home && overview -> rt.view.state.tabs.map { it.id }
+                top is Screen.Home || top is Screen.Terminal || top is Screen.Files -> listOfNotNull(settled)
+                else -> emptyList()
+            }
+        }.distinctUntilChanged().collect { rt.view.show(it) }
     }
     val density = LocalDensity.current
     CompositionLocalProvider(LocalDensity provides Density(density.density * zoom, density.fontScale)) { Box(Modifier.fillMaxSize().background(p.bg)) {
@@ -341,6 +348,10 @@ fun Viewer(gallery: ImageGallery, c: Ctx, close: () -> Unit) {
         zoom = 1f
         pan = Offset.Zero
         val page = pagerState.currentPage
+        // Wait for the active image to finish loading before prefetching neighbors on mobile.
+        gallery.refs.getOrNull(page)?.let { curRef ->
+            fetchPicture(curRef, 2048) { c.image(gallery.tab, curRef, it) }
+        }
         listOf(page - 1, page + 1).forEach { adj ->
             gallery.refs.getOrNull(adj)?.let { adjRef ->
                 prefetchPicture(adjRef, 2048, scope) { c.image(gallery.tab, adjRef, it) }

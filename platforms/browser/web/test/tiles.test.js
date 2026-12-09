@@ -20,6 +20,8 @@ import {
   closeWorkspaceLeaf,
   serializeWorkspaces,
   deserializeWorkspaces,
+  computeShownTabs,
+  createShowSync,
 } from "../src/lib/tiles.js";
 
 test("makeLeaf creates leaf nodes with defaults and explicit ids", () => {
@@ -257,4 +259,62 @@ test("serializeWorkspaces and deserializeWorkspaces round-trip v2 and migrate le
   const legacy = deserializeWorkspaces({ dir: "h", ratio: 0.5, a: { tab: "a" }, b: { tab: "b" } });
   assert.equal(legacy.workspaces.length, 1);
   assert.deepEqual(listLeaves(legacy.workspaces[0].tree).map(l => l.tab), ["a", "b"]);
+});
+
+test("computeShownTabs includes carousel neighbors only on desktop viewports (>= 1160px)", () => {
+  const workspaces = syncWorkspaces([], ["tab-1", "tab-2", "tab-3"]);
+  const activeWs = workspaces[1]; // tab-2
+
+  const mobile = computeShownTabs({
+    allTabIds: ["tab-1", "tab-2", "tab-3"],
+    currentTree: activeWs.tree,
+    carouselEnabled: true,
+    activeWorkspaceId: activeWs.id,
+    isSplit: false,
+    workspaces,
+    viewportWidth: 390,
+  });
+  assert.deepEqual(mobile, ["tab-2"]);
+
+  const desktop = computeShownTabs({
+    allTabIds: ["tab-1", "tab-2", "tab-3"],
+    currentTree: activeWs.tree,
+    carouselEnabled: true,
+    activeWorkspaceId: activeWs.id,
+    isSplit: false,
+    workspaces,
+    viewportWidth: 1280,
+  });
+  assert.deepEqual(desktop, ["tab-2", "tab-1", "tab-3"]);
+});
+
+test("createShowSync deduplicates identical show payloads until tabs change or reset", () => {
+  const sent = [];
+  const showSync = createShowSync(msg => sent.push(msg));
+  const workspaces = syncWorkspaces([], ["tab-1", "tab-2"]);
+
+  const opts = {
+    allTabIds: ["tab-1", "tab-2"],
+    currentTree: workspaces[0].tree,
+    carouselEnabled: true,
+    activeWorkspaceId: workspaces[0].id,
+    isSplit: false,
+    workspaces,
+    viewportWidth: 390,
+  };
+
+  assert.equal(showSync.sync(opts), true);
+  assert.equal(showSync.sync(opts), false);
+  assert.equal(sent.length, 1);
+  assert.deepEqual(sent[0], { do: "show", tabs: ["tab-1"] });
+
+  // Switching to tab-2 sends a new show payload
+  assert.equal(showSync.sync({ ...opts, currentTree: workspaces[1].tree, activeWorkspaceId: workspaces[1].id }), true);
+  assert.equal(sent.length, 2);
+  assert.deepEqual(sent[1], { do: "show", tabs: ["tab-2"] });
+
+  // Reset allows re-sending the same payload (e.g. after reconnect)
+  showSync.reset();
+  assert.equal(showSync.sync({ ...opts, currentTree: workspaces[1].tree, activeWorkspaceId: workspaces[1].id }), true);
+  assert.equal(sent.length, 3);
 });

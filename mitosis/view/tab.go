@@ -261,9 +261,6 @@ func (t *tab) step() time.Duration {
 		a.mu.Unlock()
 	}
 	if !live {
-		a.mu.Lock()
-		t.cursor = "" // the transcript is fetched again when a screen shows it
-		a.mu.Unlock()
 		return 5 * time.Second
 	}
 	a.mu.Lock()
@@ -466,7 +463,7 @@ func (t *tab) snapshot() bool {
 	var partial json.RawMessage
 	from := -1
 	defer func() {
-		if snap != "" {
+		if snap != "" && offset != "" {
 			_ = t.remote("events.unsubscribe", map[string]string{"session_id": session, "snapshot_id": snap}, nil)
 		}
 	}()
@@ -562,7 +559,8 @@ func (t *tab) events(waits bool) bool {
 	err := a.remote(ctx, t.Peer, "events.subscribe", params, &r)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	defer a.flush()
+	homeChanged := true
+	defer func() { a.flushWith(homeChanged) }()
 	t.cancelPoll = nil
 	if err != nil {
 		// Deliberate cancellation (from refresh/resume/earlier) loops immediately with 0ms wait.
@@ -570,14 +568,19 @@ func (t *tab) events(waits bool) bool {
 			t.stale = true
 			return true
 		}
-		t.cursor, t.stale = "", true
-		return mitosis.Code(err) == "cursor_expired"
+		code := mitosis.Code(err)
+		if code == "cursor_expired" || code == "invalid_params" {
+			t.cursor = ""
+		}
+		t.stale = true
+		return code == "cursor_expired"
 	}
 	if catchUp && len(r.Events) == 0 {
 		// Revision advanced elsewhere yet cursor returned no stream events: force a clean snapshot.
 		t.cursor = ""
 		return true
 	}
+	prevBusy, prevTitle, prevEnded := t.Busy, t.Title, t.ended
 	if len(r.Events) > 0 && t.Status == "sending…" {
 		t.Status = ""
 	}
@@ -601,6 +604,9 @@ func (t *tab) events(waits bool) bool {
 	t.cursor = cmp.Or(r.Cursor, t.cursor)
 	if r.State != t.pulse {
 		t.pulse, t.stale = r.State, true
+	}
+	if t.Busy == prevBusy && t.Title == prevTitle && t.ended == prevEnded && a.home != nil {
+		homeChanged = false
 	}
 	return true
 }

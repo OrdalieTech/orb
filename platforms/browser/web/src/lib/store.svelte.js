@@ -13,6 +13,7 @@ import {
 import { createMockPeer } from "./mock.js";
 import {
   closeWorkspaceLeaf,
+  createShowSync,
   deserializeWorkspaces,
   equalizeTree,
   findLeaf,
@@ -517,23 +518,21 @@ function createOrbStore() {
     } catch {}
   }
 
+  const showSync = createShowSync(send);
+
   function syncVisibleTabs() {
-    if (overview || mitosisMap) {
-      send({ do: "show", tabs: (state.tabs || []).map(t => t.id) });
-      return;
-    }
-    const visible = visibleTabIds(currentTree());
-    if (carouselEnabled && activeWorkspaceId && !isSplit() && workspaces.length >= 2) {
-      const idx = workspaces.findIndex(w => w.id === activeWorkspaceId);
-      for (const nIdx of [idx - 1, idx + 1]) {
-        if (nIdx >= 0 && nIdx < workspaces.length) {
-          for (const id of visibleTabIds(workspaces[nIdx].tree)) {
-            if (id && !visible.includes(id)) visible.push(id);
-          }
-        }
-      }
-    }
-    send({ do: "show", tabs: visible });
+    const viewportWidth = typeof window !== "undefined" ? window.innerWidth : 1160;
+    showSync.sync({
+      overview,
+      mitosisMap,
+      allTabIds: (state.tabs || []).map(t => t.id),
+      currentTree: currentTree(),
+      carouselEnabled,
+      activeWorkspaceId,
+      isSplit: isSplit(),
+      workspaces,
+      viewportWidth,
+    });
   }
 
   function toggleCarousel() {
@@ -1405,13 +1404,20 @@ function createOrbStore() {
         screen = "invite";
         return;
       }
-      const synced = await tab.admin("sync").catch(() => null);
-      if (!synced?.group_id) {
-        await tab.admin("trust", { peer_id: owner }).catch(() => {});
-      } else if (!joinedAt) {
-        joinedAt = Date.now();
-      }
-      const { models } = await tab.rpc("get_available_models");
+      const [synced, { models }] = await Promise.all([
+        tab
+          .admin("sync")
+          .catch(() => null)
+          .then(async res => {
+            if (!res?.group_id) {
+              await tab.admin("trust", { peer_id: owner }).catch(() => {});
+            } else if (!joinedAt) {
+              joinedAt = Date.now();
+            }
+            return res;
+          }),
+        tab.rpc("get_available_models"),
+      ]);
       const ready =
         !!localStorage.getItem("orb.tab.approved") ||
         !!synced?.in_sync ||
@@ -1431,6 +1437,7 @@ function createOrbStore() {
         const { model } = await tab.rpc("get_state");
         if (!model || model.provider === "unknown") await tab.rpc("new_session");
       }
+      showSync.reset();
       send({ do: "hello", budget: 6 });
       send({ do: "visible", on: !document.hidden });
       syncVisibleTabs();

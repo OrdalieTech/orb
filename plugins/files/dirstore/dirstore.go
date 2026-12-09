@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -25,11 +26,20 @@ type metaDoc struct {
 	Synced     map[string]string `json:"synced,omitempty"`
 }
 
+type cachedFile struct {
+	modNano int64
+	size    int64
+	data    []byte
+}
+
 // DirStore stores pack files directly under root with atomic writes and
 // symlink-escape protection.
 type DirStore struct {
-	root string
-	mu   sync.Mutex
+	root      string
+	mu        sync.Mutex
+	cache     map[string]cachedFile
+	diskReads int
+	cacheHits int
 }
 
 // Open ensures root exists and returns a DirStore rooted at root.
@@ -41,7 +51,7 @@ func Open(root string) (*DirStore, error) {
 	if err := os.MkdirAll(abs, 0o700); err != nil {
 		return nil, err
 	}
-	return &DirStore{root: abs}, nil
+	return &DirStore{root: abs, cache: make(map[string]cachedFile)}, nil
 }
 
 // Root returns the absolute root directory path.
@@ -129,6 +139,9 @@ func (d *DirStore) Put(_ context.Context, entry files.Entry) error {
 		mt := time.UnixMilli(entry.ModTime)
 		_ = os.Chtimes(target, mt, mt)
 	}
+	if clean, err := files.CleanPath(entry.Path); err == nil {
+		delete(d.cache, clean)
+	}
 	return nil
 }
 
@@ -139,6 +152,9 @@ func (d *DirStore) Delete(_ context.Context, relPath string) error {
 	target, err := d.resolve(relPath)
 	if err != nil {
 		return err
+	}
+	if clean, err := files.CleanPath(relPath); err == nil {
+		delete(d.cache, clean)
 	}
 	if err := os.Remove(target); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -156,6 +172,10 @@ func (d *DirStore) List(_ context.Context) ([]files.Entry, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
+	if d.cache == nil {
+		d.cache = make(map[string]cachedFile)
+	}
+	seen := make(map[string]struct{}, len(d.cache))
 	var out []files.Entry
 	err := filepath.WalkDir(d.root, func(p string, de fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -198,9 +218,21 @@ func (d *DirStore) List(_ context.Context) ([]files.Entry, error) {
 		if err != nil {
 			return nil
 		}
-		data, err := os.ReadFile(p)
-		if err != nil {
-			return nil
+		seen[clean] = struct{}{}
+		modNano := info.ModTime().UnixNano()
+		size := info.Size()
+		var data []byte
+		if c, ok := d.cache[clean]; ok && c.modNano == modNano && c.size == size {
+			d.cacheHits++
+			data = slices.Clone(c.data)
+		} else {
+			raw, err := os.ReadFile(p)
+			if err != nil {
+				return nil
+			}
+			d.diskReads++
+			d.cache[clean] = cachedFile{modNano: modNano, size: size, data: raw}
+			data = slices.Clone(raw)
 		}
 		out = append(out, files.Entry{
 			Path:    clean,
@@ -211,6 +243,11 @@ func (d *DirStore) List(_ context.Context) ([]files.Entry, error) {
 	})
 	if err != nil {
 		return nil, err
+	}
+	for k := range d.cache {
+		if _, ok := seen[k]; !ok {
+			delete(d.cache, k)
+		}
 	}
 	return out, nil
 }
