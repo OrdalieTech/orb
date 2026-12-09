@@ -134,7 +134,10 @@ func (a *app) providersScreen(peer string) {
 			ui.Text(pg.note).Style(style.FontSize(small), style.TextColor(rupture), style.Padding(6, 0, 6, 0))
 		}
 		if d := a.defaults[peer]; d != nil && len(d.Models) > 0 {
-			_, model, _ := strings.Cut(d.Model, "/")
+			_, model, ok := strings.Cut(d.Model, "/")
+			if !ok {
+				model = d.Model
+			}
 			if press(settingsLine("default model", strings.Trim(model+" · "+d.Thinking, " ·"), "change ›", true)) {
 				a.chooseModel(d, false)
 			}
@@ -285,7 +288,7 @@ func (a *app) accountRow(peer string, ac Account) {
 	if ac.Active || busy {
 		return
 	}
-	if press(e) {
+	onPress(e, func() {
 		pg.switching, pg.note = key, ""
 		then(a.o, func(_ struct{}, err error) {
 			if err != nil {
@@ -294,7 +297,8 @@ func (a *app) accountRow(peer string, ac Account) {
 			pg.switching = ""
 			a.reloadAccounts(peer)
 		}, "account", "machine", peer, "provider", ac.Provider, "account", ac.ID)
-	}
+		a.bump()
+	})
 }
 
 // quota is one plan-limit window: the share left as a bar, in the rupture red once it runs low, and its reset.
@@ -384,7 +388,7 @@ func (a *app) vendorScreen(id, peer string) {
 				if auth == "" && len(pr.Methods) > 0 {
 					auth = pr.Methods[0].Auth
 				}
-				vp.note, vp.opened = "", ""
+				vp.note, vp.opened, vp.question, vp.answer, vp.visible = "", "", "", "", false
 				a.o.send("login", "machine", peer, "provider", id, "auth", auth)
 				a.bump()
 			}
@@ -396,7 +400,7 @@ func (a *app) vendorScreen(id, peer string) {
 					for _, m := range pr.Methods {
 						m := m
 						methodCard(m, pr.Ready, func() {
-							vp.note, vp.opened, vp.lastAuth = "", "", m.Auth
+							vp.note, vp.opened, vp.lastAuth, vp.question, vp.answer, vp.visible = "", "", m.Auth, "", "", false
 							a.o.send("login", "machine", peer, "provider", id, "auth", m.Auth)
 							a.bump()
 						}).Key(m.Auth)
@@ -521,8 +525,15 @@ func (a *app) loginURLCard(rawURL string) {
 
 // loginFlow is a sign-in in progress: a browser page, a device code, a question, or its outcome.
 func (a *app) loginFlow(f *Login, vp *vendorPage, remote bool, retry func()) {
+	if f == nil {
+		return
+	}
+	if vp == nil {
+		vp = &vendorPage{}
+	}
 	pal := p()
 	cancel := func() {
+		vp.opened, vp.question, vp.answer, vp.visible = "", "", "", false
 		a.o.send("login.cancel")
 		a.bump()
 	}
@@ -895,7 +906,10 @@ func (a *app) generalScreen() {
 			d = &Tab{} // read as it shows
 		}
 		{
-			_, model, _ := strings.Cut(d.Model, "/")
+			_, model, ok := strings.Cut(d.Model, "/")
+			if !ok {
+				model = d.Model
+			}
 			row := ui.Row().Key("default").Style(style.Width(style.Fill), style.Padding(10, 0, 10, 0), style.Gap(12), style.Align(style.Center)).Children(func() {
 				ui.Column().Style(style.Grow(1), style.Basis(0)).Children(func() {
 					ui.Text("default model").Style(style.FontSize(15), style.FontWeight(style.Weight(strong)), style.SingleLine(true))

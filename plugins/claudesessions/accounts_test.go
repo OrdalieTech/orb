@@ -305,12 +305,6 @@ func TestOneConversationMovesBetweenOrbAndClaude(t *testing.T) {
 // account switcher changes it: each turn runs with the account Orb's auth resolves,
 // in that account's own configuration, and resumes the one transcript the accounts share.
 func TestAConversationContinuesAcrossClaudeAccounts(t *testing.T) {
-	var accounts []string
-	t.Cleanup(func() {
-		for _, account := range accounts {
-			awaitHosts(account)
-		}
-	})
 	var selected atomic.Pointer[string]
 	runtime, _, dir := shared(t, false, nil, func(cfg *agent.SessionRuntimeConfig) {
 		cfg.GetRequestAuth = func(_ context.Context, provider ai.ProviderID) (*engine.RequestAuth, error) {
@@ -320,7 +314,14 @@ func TestAConversationContinuesAcrossClaudeAccounts(t *testing.T) {
 			return &engine.RequestAuth{Headers: map[string]*string{accountDirHeader: selected.Load()}}, nil
 		}
 	})
-	accounts = []string{filepath.Join(accountsDir(dir), "first"), filepath.Join(accountsDir(dir), "second")}
+	accounts := []string{filepath.Join(accountsDir(dir), "first"), filepath.Join(accountsDir(dir), "second")}
+	// Register after shared(t, ...) so LIFO cleanup waits for mock Claude hosts to exit
+	// BEFORE t.TempDir() removes the account directories.
+	t.Cleanup(func() {
+		for _, account := range accounts {
+			awaitHosts(account)
+		}
+	})
 	reply := func() string {
 		messages := runtime.State().Messages
 		raw, _ := json.Marshal(messages[len(messages)-1])

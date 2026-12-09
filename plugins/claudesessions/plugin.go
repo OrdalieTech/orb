@@ -182,9 +182,13 @@ func Configure(cfg *agent.SessionRuntimeConfig, agentDir string, env []string) (
 		return nil, err
 	}
 	cfg.Agent.SetSessionLoop(claude, driver.Loop)
+	prevContextUsage := cfg.ContextUsage
 	cfg.ContextUsage = func() *harness.ContextUsage {
 		if claude(cfg.Agent.Model()) {
 			return nativeContextUsage(options.Manager)
+		}
+		if prevContextUsage != nil {
+			return prevContextUsage()
 		}
 		if runtime == nil {
 			return nil

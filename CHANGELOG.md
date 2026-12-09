@@ -5,6 +5,11 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+- Adversarial Desktop & multi-executor stabilization (`platforms/desktop`, `plugins/antigravity`, `plugins/claudesessions`):
+  - Fixed 3 nil-tile panics on empty Home / cleared workspace states (`(*tile).leaf/tiles/count`, `(*app).layout`, `(*app).shortcuts`).
+  - Hardened Desktop Settings, Provider Login & MCP flows: cleared stale secret input & `Show` visibility across consecutive logins/retries/cancels, guarded nil `loginFlow`/`vp`, preserved bare default model names without a `/` prefix, converted account switcher & MCP machine/sign-in/toggle rows to direct `onPress` callbacks, routed failed MCP OAuth through `loginFlow` with `Try again`/`Cancel`, and added `http(s)` URL validation on remote MCP server adds.
+  - Hardened three-way cross-executor switching (`antigravity` ↔ `claude-sessions` ↔ native Orb): fixed Antigravity `session/resume` on reload from disk (`ensureSession`), guaranteed immediate process reset on mid-turn abort with zero leaked/wedged subprocesses, chained `ContextUsage` in `claudesessions.Configure` so Antigravity context tracking stays intact, and fixed LIFO cleanup ordering in `TestAConversationContinuesAcrossClaudeAccounts`.
+
 - High-RTT / low-bitrate Mitosis network & mobile sync optimization (`mitosis/protocol`, `mitosis`, `mitosis/view`, `platforms/native/tailcat`, `platforms/native/mitosis/daemon`, `plugins/files/dirstore`, `agent/mitosis`, `platforms/android`, `platforms/browser/web`):
   - Negotiated **`orb-mitosis/2`** over TLS 1.3 ALPN (0 extra RTTs, transparent `orb-mitosis/1` fallback for older peers) with stdlib `compress/flate` wire framing (`>= 512 B`, zip-bomb capped at `MaxFrame`), cutting JSON-RPC payloads by **90–95%** (`host.read` over a simulated 240ms / 256kbps link: `18,095 B / 823ms → 938 B / 292ms`).
   - Added negotiated **`z` vault plaintext compression** before AEAD encryption (compatible with both v1 and hybrid v2 `X25519 + ML-KEM-768` vaults; 50-file + 20-memory vault: `50,999 B / 1.71s → 2,278 B / 191ms`, **-95.5% bytes / 8.96× faster**, lossless verified), **4× pipelined `vault.get` chunk fetching**, elimination of duplicate `Shareable()` passes on members, and a stat-based in-memory cache in `dirstore.DirStore.List()`.

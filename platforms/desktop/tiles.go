@@ -258,10 +258,13 @@ func (a *app) closeWorkspacePane(i int, target *tile) {
 	}
 }
 
-func (p *tile) leaf() bool { return p.a == nil }
+func (p *tile) leaf() bool { return p == nil || p.a == nil }
 
 // tiles lists the tiles under p, in reading order.
 func (p *tile) tiles(out []*tile) []*tile {
+	if p == nil {
+		return out
+	}
 	if p.leaf() {
 		return append(out, p)
 	}
@@ -270,6 +273,9 @@ func (p *tile) tiles(out []*tile) []*tile {
 
 // count is how many tiles p lines up in the direction of a split below or beside.
 func (p *tile) count(below bool) int {
+	if p == nil {
+		return 0
+	}
 	if p.leaf() || p.below != below {
 		return 1
 	}
@@ -840,6 +846,12 @@ func (a *app) contains(x *tile) bool {
 // layout draws x, splits as dividers the pointer drags; corner is whether x reaches the window's
 // top right, where its controls are.
 func (a *app) layout(x *tile, corner, left bool) {
+	if x == nil {
+		if a.home {
+			a.homeScreen()
+		}
+		return
+	}
 	if !x.leaf() {
 		// No tile gets smaller than least while the room allows.
 		if lo, hi := 100*least[x.below]*float32(x.a.count(x.below))/x.room, 100-100*least[x.below]*float32(x.b.count(x.below))/x.room; x.room > 0 && lo < hi {

@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/egoist/mygo/style"
@@ -120,11 +121,13 @@ func (a *app) mcpScreen(peer string) {
 					if m.ID == peer {
 						kind = inverted
 					}
-					if press(chip(m.Name, kind)) && m.ID != peer {
-						if len(a.stack) > 0 {
+					m := m
+					onPress(chip(m.Name, kind), func() {
+						if m.ID != peer && len(a.stack) > 0 {
 							a.stack[len(a.stack)-1].peer = m.ID
+							a.bump()
 						}
-					}
+					})
 				}
 			})
 		}
@@ -135,14 +138,16 @@ func (a *app) mcpScreen(peer string) {
 
 		if flow != nil {
 			serverName := strings.TrimPrefix(flow.Provider, "mcp:")
-			if flow.State == "failed" {
-				ui.Text(cmp.Or(flow.Detail, "sign-in failed for "+serverName)).Style(style.FontSize(small), style.TextColor(rupture), style.Padding(6, 0, 6, 0))
-			} else {
-				ui.Column().Style(style.Width(style.Fill), style.Padding(14, 16), style.Radius(pane), style.BorderWidth(1), style.BorderColor(pal.rule), style.Gap(8), style.Margin(6, 0, 12)).Children(func() {
-					label("sign in · " + serverName).Style(style.TextColor(pal.meta))
-					a.loginFlow(flow, &pg.loginVP, peer != a.o.state.Self, nil)
-				})
+			retry := func() {
+				pg.note = ""
+				pg.loginVP = vendorPage{}
+				a.o.send("login", "machine", peer, "provider", flow.Provider, "auth", "oauth")
+				a.bump()
 			}
+			ui.Column().Style(style.Width(style.Fill), style.Padding(14, 16), style.Radius(pane), style.BorderWidth(1), style.BorderColor(pal.rule), style.Gap(8), style.Margin(6, 0, 12)).Children(func() {
+				label("sign in · " + serverName).Style(style.TextColor(pal.meta))
+				a.loginFlow(flow, &pg.loginVP, peer != a.o.state.Self, retry)
+			})
 		}
 
 		if pg.note != "" {
@@ -283,13 +288,14 @@ func (a *app) mcpServerRow(peer string, pg *mcpPage, s MCPServer) {
 					signIn := hover(ui.Row().Key("signin").Style(style.Height(26), style.Padding(0, 8), style.Radius(soft), style.Align(style.Center)), pal.hover).Children(func() {
 						ui.Text("sign in ›").Style(style.FontSize(12), style.FontWeight(style.Weight(medium)), style.TextColor(rupture), style.SingleLine(true))
 					})
-					if press(signIn) {
+					onPress(signIn, func() {
 						pg.note = ""
 						pg.loginVP = vendorPage{}
 						a.o.send("login", "machine", peer, "provider", "mcp:"+s.Name, "auth", "oauth")
-					}
+						a.bump()
+					})
 				}
-				if press(mcpToggle(s.Enabled)) {
+				onPress(mcpToggle(s.Enabled), func() {
 					pg.note = ""
 					then(a.o, func(_ struct{}, err error) {
 						if err != nil {
@@ -297,7 +303,8 @@ func (a *app) mcpServerRow(peer string, pg *mcpPage, s MCPServer) {
 						}
 						a.reloadMCP(peer)
 					}, "mcp.toggle", "machine", peer, "name", s.Name, "on", !s.Enabled)
-				}
+					a.bump()
+				})
 				more := hover(ui.Row().Key("more").Style(style.Width(26), style.Height(26), style.Radius(soft), style.Justify(style.Center), style.Align(style.Center)), pal.hover).Style(style.Cursor(style.CursorPointer)).Children(func() {
 					ui.Text("···").Style(style.FontSize(13), style.FontWeight(style.Weight(medium)), style.TextColor(pal.mute), style.SingleLine(true))
 				})
@@ -369,6 +376,11 @@ func (a *app) submitMCPAdd(peer string, pg *mcpPage) {
 		u := strings.TrimSpace(pg.url)
 		if u == "" {
 			pg.note = "enter a server URL"
+			return
+		}
+		parsed, err := url.Parse(u)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+			pg.note = "enter a valid http:// or https:// URL"
 			return
 		}
 		args = append(args, "url", u)

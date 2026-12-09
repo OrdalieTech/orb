@@ -931,11 +931,11 @@ func (a *app) shortcuts() {
 	on(ui.Ctrl, ui.KeyTab, func() { a.move(1) })
 	on(ui.Ctrl|ui.Shift, ui.KeyTab, func() { a.move(-1) })
 	on(cmd|ui.Shift, ui.KeyEnter, func() {
-		if !a.root.leaf() {
+		if a.root != nil && !a.root.leaf() && a.active != nil {
 			a.zoom(a.active)
 		}
 	})
-	if a.active.shell && a.active.at.FocusWithin() {
+	if a.active != nil && a.active.shell && a.active.at.FocusWithin() {
 		if runtime.GOOS != "darwin" {
 			return
 		}
@@ -946,7 +946,7 @@ func (a *app) shortcuts() {
 		on(ui.Shift, ui.KeyTab, a.cycleReasoning)
 		on(ui.Ctrl, ui.KeyO, a.toggleToolOutputs)
 		// Shift+Left / Shift+Right switch tabs smoothly (keeping carousel slide animations enabled).
-		if !a.active.boxAt.FocusWithin() && !a.overview && a.rename == nil && a.picker == nil && a.model == "" && len(a.stack) == 0 {
+		if (a.active == nil || !a.active.boxAt.FocusWithin()) && !a.overview && a.rename == nil && a.picker == nil && a.model == "" && len(a.stack) == 0 {
 			ui.Shortcut(ui.Shift, ui.KeyLeft, func() { a.move(-1); a.bump() })
 			ui.Shortcut(ui.Shift, ui.KeyRight, func() { a.move(1); a.bump() })
 		}

@@ -282,17 +282,17 @@ func (d *Driver) runOneTurn(
 	d.activeTurnMu.Lock()
 	d.activeTurn = ts
 	d.activeTurnMu.Unlock()
-	defer func() {
+	detachTurn := func() {
 		d.activeTurnMu.Lock()
 		if d.activeTurn == ts {
 			d.activeTurn = nil
 		}
 		d.activeTurnMu.Unlock()
 		ts.closeActivities()
-	}()
+	}
+	defer detachTurn()
 
-	// Propagate cancellation to `agy acp` via session/cancel; if the process ignores
-	// cancel on an older build, reset the process so the next turn starts cleanly.
+	// Propagate cancellation to `agy acp` via session/cancel.
 	promptCtx, promptCancel := context.WithCancel(ctx)
 	defer promptCancel()
 	cancelDone := make(chan struct{})
@@ -300,11 +300,6 @@ func (d *Driver) runOneTurn(
 		select {
 		case <-ctx.Done():
 			_ = rpc.Notify("session/cancel", map[string]any{"sessionId": sid})
-			select {
-			case <-cancelDone:
-			case <-time.After(1500 * time.Millisecond):
-				d.resetProcess()
-			}
 		case <-cancelDone:
 		}
 	}()
@@ -329,15 +324,20 @@ func (d *Driver) runOneTurn(
 
 	if callErr != nil {
 		if ctx.Err() != nil {
-			// User aborted cleanly: finalize any partial output without corrupting state.
+			// User aborted cleanly: detach & close in-flight tool calls BEFORE resetting
+			// and finalizing so no late notification can leak a pending tool call.
+			detachTurn()
+			d.resetProcess()
 			return ts.finalize("aborted", nil, history, prompts, d.recordContext, d.saveBinding, sid, model), nil
 		}
 		// Process crash or broken pipe: reset so the next turn respawns cleanly.
+		detachTurn()
 		if !IsAuthRequired(callErr) {
 			d.resetProcess()
 		}
 		return nil, formatActionableError(callErr)
 	}
+	detachTurn()
 
 	var usage *ai.Usage
 	if promptRes.Usage != nil {
@@ -375,7 +375,9 @@ func (d *Driver) ensureSession(ctx context.Context, rpc *rpcClient, history engi
 	}
 
 	// Check persisted `antigravity.state` on the current branch for seamless resume after restart.
-	if persisted, ok := d.loadBinding(); ok && persisted.SessionID != "" && persisted.CWD == cwd && persisted.MessageCount == len(history) && (persisted.LeafID == "" || persisted.LeafID == curLeaf) {
+	// loadBinding walks only the active branch, and MessageCount == len(history) guarantees
+	// no intervening turns from another executor occurred since the binding was saved.
+	if persisted, ok := d.loadBinding(); ok && persisted.SessionID != "" && persisted.CWD == cwd && persisted.MessageCount == len(history) {
 		var resumeRes struct {
 			ConfigOptions []acpConfigOption `json:"configOptions"`
 			Models        struct {
@@ -692,6 +694,7 @@ type liveToolState struct {
 
 type turnStream struct {
 	mu          sync.Mutex
+	closed      bool
 	model       ai.Model
 	emit        func(engine.AgentEvent)
 	activity    func(work.Record)
@@ -742,6 +745,9 @@ func (ts *turnStream) snapshotMsgLocked() *ai.AssistantMessage {
 func (ts *turnStream) onUpdate(kind string, raw json.RawMessage) {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
+	if ts.closed {
+		return
+	}
 
 	switch kind {
 	case "usage_update":
@@ -887,13 +893,24 @@ func (ts *turnStream) onUpdate(kind string, raw json.RawMessage) {
 func (ts *turnStream) closeActivities() {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
-	if ts.activity == nil {
-		return
-	}
+	ts.closed = true
 	for _, id := range ts.toolOrder {
 		if st := ts.tools[id]; st != nil && !st.done {
 			st.done = true
-			ts.activity(work.Record{ID: st.call.ID, Kind: work.Process, Title: st.call.Name + " · " + st.title, State: work.Cancelled})
+			st.isError = true
+			dur := time.Since(st.startedAt).Milliseconds()
+			ts.emit(engine.ToolExecutionEndEvent{
+				ToolCallID: st.call.ID,
+				ToolName:   st.call.Name,
+				Result: engine.AgentToolResult{
+					Content: ai.ToolResultContent{&ai.TextContent{Text: st.output}},
+				},
+				IsError:    true,
+				DurationMS: &dur,
+			})
+			if ts.activity != nil {
+				ts.activity(work.Record{ID: st.call.ID, Kind: work.Process, Title: st.call.Name + " · " + st.title, State: work.Cancelled})
+			}
 		}
 	}
 }
