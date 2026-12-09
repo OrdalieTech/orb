@@ -5,6 +5,10 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-12-09
+
+Ships `orb-mitosis/2` ALPN wire compression and compressed post-quantum sync vaults (-94–95% wire bytes and 3–9× faster transfers on low-bitrate mobile/satellite links, lossless verified), upgrades Desktop to MyGo 1.0 with the real-component Horizontal Workspace Carousel ("barillet"), adds official Mistral account sign-in (`console.mistral.ai` PKCE + polling) alongside Google Antigravity (`agy acp`) multi-executor sessions, adds mobile bottom-overscroll pull-up to Overview Grid View, and delivers comprehensive adversarial Desktop, Web, Android, and Mitosis stabilization.
+
 - Adversarial Desktop & multi-executor stabilization (`platforms/desktop`, `plugins/antigravity`, `plugins/claudesessions`):
   - Fixed 3 nil-tile panics on empty Home / cleared workspace states (`(*tile).leaf/tiles/count`, `(*app).layout`, `(*app).shortcuts`).
   - Hardened Desktop Settings, Provider Login & MCP flows: cleared stale secret input & `Show` visibility across consecutive logins/retries/cancels, guarded nil `loginFlow`/`vp`, preserved bare default model names without a `/` prefix, converted account switcher & MCP machine/sign-in/toggle rows to direct `onPress` callbacks, routed failed MCP OAuth through `loginFlow` with `Try again`/`Cancel`, and added `http(s)` URL validation on remote MCP server adds.
