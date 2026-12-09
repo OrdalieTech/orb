@@ -8,9 +8,14 @@
   let { row, tabId, expandedMap, onToggle } = $props();
 
   let noteExpanded = $state(false);
+  let expandedChildren = $state({});
   let thumbs = $state({});
   let editDraft = $state("");
   let editEl = $state(null);
+
+  function toggleChild(key) {
+    expandedChildren = { ...expandedChildren, [key]: !expandedChildren[key] };
+  }
 
   let isEditing = $derived(
     row.kind === "you" &&
@@ -289,18 +294,27 @@
         </span>
       {/if}
     </div>
-    {#if ex.text}
+    {#if ex.text && !(Array.isArray(ex.children) && ex.children.length > 0 && /^parallel subagent/i.test(ex.text.trim()))}
       <p class="peer-body">{ex.text}</p>
     {/if}
     {#if Array.isArray(ex.children) && ex.children.length > 0}
       <div class="peer-children">
         {#each ex.children as child, ci (child.key || child.id || ci)}
+          {@const cKey = child.key || child.id || String(ci)}
+          {@const cOpen = !!expandedChildren[cKey]}
           {@const cState = child.state || (child.failed ? "failed" : child.live === false ? "completed" : "running")}
           {@const cRole = child.who || child.role || ex.who || "subagent"}
           {@const cPrompt = child.text || child.prompt || child.title || ""}
           {@const cStep = child.steps || child.detail || child.status || ""}
-          <div class="peer-child" class:is-done={cState === "completed" || cState === "done"} class:is-failed={cState === "failed" || cState === "error"}>
-            <div class="peer-child-line1">
+          <div class="peer-child-wrap">
+            <button
+              type="button"
+              class="peer-child"
+              class:is-done={cState === "completed" || cState === "done"}
+              class:is-failed={cState === "failed" || cState === "error"}
+              aria-expanded={cOpen}
+              onclick={() => toggleChild(cKey)}
+            >
               <span class="peer-child-status" aria-label={cState}>
                 {#if cState === "completed" || cState === "done"}
                   <span class="pc-mark done" aria-hidden="true">✓</span>
@@ -319,15 +333,25 @@
               {#if cPrompt}
                 <span class="peer-child-prompt">{cPrompt}</span>
               {/if}
-            </div>
-            {#if cStep}
-              <div class="peer-child-step">{cStep}</div>
+              <span class="peer-child-chev" class:open={cOpen} aria-hidden="true">›</span>
+            </button>
+            {#if cOpen}
+              <div class="peer-child-detail">
+                {#if cPrompt}
+                  <div class="peer-child-detail-prompt">{cPrompt}</div>
+                {/if}
+                {#if cStep}
+                  <pre class="peer-child-detail-step">{cStep}</pre>
+                {:else}
+                  <div class="peer-child-detail-state">{cState}</div>
+                {/if}
+              </div>
             {/if}
           </div>
         {/each}
       </div>
     {/if}
-    {#if ex.scope === "subagent" && (ex.reply || ex.steps || ex.live)}
+    {#if ex.scope === "subagent" && (ex.reply || ex.steps || (ex.live && !(Array.isArray(ex.children) && ex.children.length > 0)))}
       <button
         type="button"
         class="peer-reply-toggle"
@@ -441,28 +465,32 @@
   .peer-children {
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    margin-top: 4px;
-    padding-top: 7px;
+    gap: 3px;
+    margin-top: 3px;
+    padding-top: 5px;
     border-top: 1px solid var(--rule-soft);
+  }
+  .peer-child-wrap {
+    display: flex;
+    flex-direction: column;
   }
   .peer-child {
     display: flex;
-    flex-direction: column;
-    gap: 2px;
-    padding: 5px 7px;
-    border-radius: var(--radius-sm);
-    background: var(--bg);
-    border: 1px solid var(--rule-soft);
-  }
-  .peer-child.is-done { opacity: 0.8; }
-  .peer-child.is-failed { border-color: var(--rupture); }
-  .peer-child-line1 {
-    display: flex;
-    align-items: flex-start;
+    align-items: center;
     gap: 6px;
+    width: 100%;
     min-width: 0;
+    padding: 4px 6px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color var(--t-fast) var(--ease);
   }
+  .peer-child:hover { background: var(--hover); }
+  .peer-child.is-done { opacity: 0.78; }
+  .peer-child.is-failed { color: var(--rupture); }
   .peer-child-status {
     display: inline-flex;
     align-items: center;
@@ -482,7 +510,7 @@
     padding: 1px 6px;
     border-radius: 999px;
     border: 1px solid var(--rule-soft);
-    background: var(--recessed);
+    background: var(--bg);
     color: var(--fg);
     font-size: 10.5px;
     font-weight: 600;
@@ -493,18 +521,48 @@
     flex: 1;
     min-width: 0;
     font-size: 12px;
-    line-height: 1.4;
+    line-height: 1.38;
     color: var(--fg);
-    word-break: break-word;
-  }
-  .peer-child-step {
-    padding-left: 18px;
-    font-family: var(--font-mono);
-    font-size: 11px;
-    color: var(--meta);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .peer-child-chev {
+    flex-shrink: 0;
+    font-size: 11px;
+    color: var(--meta);
+    transition: transform var(--t-fast) var(--ease);
+  }
+  .peer-child-chev.open { transform: rotate(90deg); }
+  .peer-child-detail {
+    margin: 2px 4px 4px 18px;
+    padding: 6px 8px;
+    border-left: 1px solid var(--rule);
+    background: var(--bg);
+    border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .peer-child-detail-prompt {
+    font-size: 11.5px;
+    line-height: 1.4;
+    color: var(--fg);
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .peer-child-detail-step {
+    margin: 0;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    line-height: 1.4;
+    color: var(--meta);
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .peer-child-detail-state {
+    font-size: 11px;
+    color: var(--meta);
   }
   .row-peer.is-failed {
     border-color: color-mix(in srgb, var(--rupture) 40%, var(--rule-soft));

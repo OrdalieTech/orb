@@ -10,6 +10,7 @@
   let code = $state("");
   let browserCode = $state("");
   let browserUrl = $state("");
+  let browserRemote = $state(true);
   let loading = $state(false);
   let loadError = $state("");
 
@@ -66,6 +67,8 @@
       if (forBrowser) {
         browserCode = inv.browser_code || res?.browser_code || browserCode;
         browserUrl = inv.browser_url || res?.browser_url || browserUrl;
+        if (typeof inv.browser_remote === "boolean") browserRemote = inv.browser_remote;
+        else if (typeof res?.browser_remote === "boolean") browserRemote = res.browser_remote;
       }
     } catch (err) {
       loadError = err?.message || String(err);
@@ -109,6 +112,8 @@
       code = invitationCode(nextInv) || inviteRes?.code || code;
       browserCode = nextInv.browser_code || inviteRes?.browser_code || browserCode;
       browserUrl = nextInv.browser_url || inviteRes?.browser_url || browserUrl;
+      if (typeof nextInv.browser_remote === "boolean") browserRemote = nextInv.browser_remote;
+      else if (typeof inviteRes?.browser_remote === "boolean") browserRemote = inviteRes.browser_remote;
       if (!code && !browserCode && inviteRes?.__err) {
         loadError = inviteRes.__err.message || String(inviteRes.__err);
       }
@@ -298,7 +303,7 @@
                   class="invite-mode-btn"
                   class:on={inviteMode === "browser"}
                   onclick={() => switchInviteMode("browser")}
-                >Browser / iOS</button>
+                >Browser</button>
                 <button
                   type="button"
                   role="tab"
@@ -314,12 +319,16 @@
               <div class="qr-card">
                 <div class="qr-frame">{@html qrSvg}</div>
                 <div class="qr-meta">
-                  <strong>{inviteMode === "browser" ? "Scan with iPhone Camera" : "Scan with Orb App"}</strong>
                   <p>
                     {inviteMode === "browser"
-                      ? "Opens Safari and connects automatically — no paste needed."
-                      : "Pairs another desktop or mobile Orb app to this Mitosis mesh."}
+                      ? (browserRemote
+                        ? "Scan or open link in any browser."
+                        : "Local browser only · use --web-url wss://… for remote.")
+                      : "Scan or paste in Orb."}
                   </p>
+                  {#if inviteMode === "browser" && browserLink()}
+                    <a class="qr-link" href={browserLink()} target="_blank" rel="noreferrer">{browserLink()}</a>
+                  {/if}
                 </div>
               </div>
             {/if}
@@ -653,18 +662,28 @@
   .qr-meta {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 5px;
     min-width: 0;
-  }
-  .qr-meta strong {
-    font-size: 13px;
-    color: var(--fg);
   }
   .qr-meta p {
     margin: 0;
     font-size: 12px;
     line-height: 1.45;
     color: var(--meta);
+  }
+  .qr-link {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--fg);
+    text-decoration: underline;
+    text-decoration-color: var(--rule-strong);
+    text-underline-offset: 2px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .qr-link:hover {
+    text-decoration-color: var(--rupture);
   }
 
   .spread-hint {

@@ -183,9 +183,6 @@ func (a *app) liveActivityBar(t *Tab) {
 	pal := p()
 	expKey := "live:" + t.ID
 	open := a.expanded[expKey]
-	if len(s.Processes) > 1 && !a.activityToggled[expKey] {
-		open = true
-	}
 	ink, chevron := pal.fg, "›"
 	if s.Input != nil {
 		ink = rupture
@@ -246,30 +243,21 @@ func (a *app) liveActivityBar(t *Tab) {
 						}
 
 						ui.Column().Key(pKey).Style(style.Width(style.Fill), style.Gap(2)).Children(func() {
-							pCard := ui.Column().Style(style.Width(style.Fill), style.Padding(4, 8), style.Radius(soft), style.Background(pal.recessed), style.BorderWidth(1), style.BorderColor(pal.rule.Alpha(0.45)), style.Gap(2)).Children(func() {
-								// Line 1: status indicator + Bytesize role icon + role + readable prompt
-								ui.Row().Style(style.Width(style.Fill), style.Gap(6), style.Align(style.Center)).Children(func() {
-									processStatusCue(st, pal)
-									feather(processKindIcon(pr.Kind, pr.Verb), 12, roleInk)
-									ui.Text(pr.Verb).Style(style.FontSize(11.5), style.FontWeight(style.Weight(medium)), style.TextColor(roleInk), style.SingleLine(true))
-									if pr.Target != "" {
-										ui.Text(pr.Target).Style(style.Grow(1), style.Basis(0), style.FontSize(11.5), style.TextColor(targetInk), style.MaxLines(2), style.Ellipsis("…"))
-									} else {
-										ui.Box().Style(style.Grow(1))
+							pCard := ui.Row().Style(style.Width(style.Fill), style.Padding(4, 8), style.Radius(soft), style.Background(pal.recessed), style.BorderWidth(1), style.BorderColor(pal.rule.Alpha(0.45)), style.Gap(6), style.Align(style.Center)).Children(func() {
+								processStatusCue(st, pal)
+								feather(processKindIcon(pr.Kind, pr.Verb), 12, roleInk)
+								ui.Text(pr.Verb).Style(style.FontSize(11.5), style.FontWeight(style.Weight(medium)), style.TextColor(roleInk), style.SingleLine(true))
+								if pr.Target != "" {
+									ui.Text(pr.Target).Style(style.Grow(1), style.Basis(0), style.FontSize(11.5), style.TextColor(targetInk), style.SingleLine(true), style.Ellipsis("…"))
+								} else {
+									ui.Box().Style(style.Grow(1))
+								}
+								if canInspect {
+									pChev := "›"
+									if pOpen {
+										pChev = "⌄"
 									}
-									if canInspect {
-										pChev := "›"
-										if pOpen {
-											pChev = "⌄"
-										}
-										ui.Text(pChev).Style(style.FontSize(11), style.TextColor(pal.meta), style.SingleLine(true))
-									}
-								})
-								// Line 2: indented muted monospace live step
-								if pr.Detail != "" {
-									ui.Row().Style(style.Width(style.Fill), style.Padding(0, 0, 0, 22)).Children(func() {
-										ui.Text(pr.Detail).Style(style.Grow(1), style.Basis(0), style.FontSize(10.5), style.TextColor(pal.meta), style.SingleLine(true), style.Ellipsis("…"))
-									})
+									ui.Text(pChev).Style(style.FontSize(11), style.TextColor(pal.meta), style.SingleLine(true))
 								}
 							})
 							if canInspect {

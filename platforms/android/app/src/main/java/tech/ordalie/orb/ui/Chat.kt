@@ -304,8 +304,10 @@ private fun PeerExchangeView(ex: Exchange) = Column(Modifier.fillMaxWidth().anim
             if (ex.status.isNotEmpty()) T(ex.status, size = Size.Label, color = if (ex.failed) Ink.Rupture else p.meta)
         }
         if (ex.children.isNotEmpty()) {
+            var inspectedChild by remember { mutableStateOf<Int?>(null) }
             Column(Modifier.fillMaxWidth().padding(top = 2.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                ex.children.forEach { child ->
+                ex.children.forEachIndexed { idx, child ->
+                    val expanded = inspectedChild == idx
                     val childState = when {
                         child.error -> "failed"
                         child.state.isNotBlank() -> child.state
@@ -313,16 +315,27 @@ private fun PeerExchangeView(ex: Exchange) = Column(Modifier.fillMaxWidth().anim
                         else -> "completed"
                     }
                     val roleColor = if (childState.equals("failed", ignoreCase = true) || childState.equals("error", ignoreCase = true)) Ink.Rupture else p.fg
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .press { inspectedChild = if (expanded) null else idx },
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Top) {
                             ProcessStateBadge(childState)
                             T(child.agent.ifBlank { "subagent" }, size = Size.Label, weight = Strong, color = roleColor, lines = 1)
                             if (child.prompt.isNotBlank()) {
-                                T(child.prompt, Modifier.weight(1f), size = Size.Label, color = p.mute, lines = 2)
+                                T(
+                                    child.prompt,
+                                    Modifier.weight(1f),
+                                    size = Size.Label,
+                                    color = p.mute,
+                                    lines = if (expanded) Int.MAX_VALUE else 1,
+                                )
                             }
                         }
-                        if (child.step.isNotBlank()) {
-                            T(child.step, Modifier.padding(start = 16.dp), size = 11.sp, color = p.meta, lines = 2)
+                        if (expanded && child.step.isNotBlank()) {
+                            T(child.step, Modifier.padding(start = 16.dp), size = 11.sp, color = p.meta, lines = Int.MAX_VALUE)
                         }
                     }
                 }

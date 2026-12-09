@@ -434,9 +434,9 @@ func (a *app) inviteScreen() {
 
 		ui.Box().Style(style.Height(12))
 
-		// 3. Mobile QR code & waiting status
-		section("mobile qr", left, func() {
-			// 2-option segmented toggle: Browser / iOS | App
+		// 3. QR code & waiting status
+		section("qr code", left, func() {
+			// 2-option segmented toggle: Browser | App
 			ui.Row().Style(style.Padding(2), style.Radius(soft), style.Background(pal.recessed), style.BorderWidth(1), style.BorderColor(pal.rule), style.Gap(2), style.Margin(0, 0, 10, 0)).Children(func() {
 				seg := func(label string, active bool, onClick func()) {
 					bg := style.Transparent
@@ -457,7 +457,7 @@ func (a *app) inviteScreen() {
 						onClick()
 					}
 				}
-				seg("Browser / iOS", pairing.browserMode, func() {
+				seg("Browser", pairing.browserMode, func() {
 					if !pairing.browserMode {
 						pairing.browserMode = true
 						if inv == nil || strings.TrimSpace(inv.BrowserURL) == "" {
@@ -483,12 +483,12 @@ func (a *app) inviteScreen() {
 						dot(pal.mute, 7, true, false)
 						ui.Text("waiting for the other device").Style(style.FontSize(small), style.TextColor(pal.mute))
 					})
-					caption := "Scan with Orb on iOS or Android, or open the browser link on any device. You approve it here by fingerprint once it claims the code. Single use, valid for ten minutes."
+					caption := "Scan or paste in Orb."
 					if pairing.browserMode {
 						if inv != nil && inv.BrowserRemote {
-							caption = "Scan with iPhone Camera to open Orb Web & connect. You approve it here by fingerprint once it claims the code. Single use, valid for ten minutes."
+							caption = "Scan or open link in any browser."
 						} else {
-							caption = "Local loopback link — start with --web-url wss://… to scan directly with iPhone Camera over the network. Single use, valid for ten minutes."
+							caption = "Local browser only · use --web-url wss://… for remote."
 						}
 					}
 					ui.Text(caption).

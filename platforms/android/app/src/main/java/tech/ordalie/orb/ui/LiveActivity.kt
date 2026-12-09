@@ -158,14 +158,13 @@ fun LiveActivityBar(t: Tab, rows: List<Row>, modifier: Modifier = Modifier) {
     val snap = collectTabActivity(t, rows)
     if (snap.isEmpty) return
 
-    var userToggled by remember(t.id) { mutableStateOf<Boolean?>(null) }
-    val open = userToggled ?: (snap.processes.size > 1)
+    var open by remember(t.id) { mutableStateOf(false) }
     var inspected by remember(t.id) { mutableStateOf<String?>(null) }
     val ink = if (snap.input != null) Ink.Rupture else p.fg
     val rule = p.rule
 
     Column(modifier.fillMaxWidth().animateContentSize()) {
-        Row(Modifier.fillMaxWidth().press { userToggled = !open }.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().press { open = !open }.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
             Dot(color = ink, size = 6.dp, pulse = true, square = true)
             Spacer(Modifier.width(7.dp))
             T(snap.summary, Modifier.weight(1f), size = 12.5.sp, weight = Medium, color = ink, lines = 1)
@@ -205,17 +204,17 @@ fun LiveActivityBar(t: Tab, rows: List<Row>, modifier: Modifier = Modifier) {
                                     Modifier.weight(1f),
                                     size = 11.5.sp,
                                     color = p.mute,
-                                    lines = if (expanded) Int.MAX_VALUE else 2,
+                                    lines = if (expanded) Int.MAX_VALUE else 1,
                                 )
                             }
                         }
-                        if (proc.detail.isNotBlank()) {
+                        if (expanded && proc.detail.isNotBlank()) {
                             T(
                                 proc.detail,
                                 Modifier.padding(start = 24.dp),
                                 size = 10.5.sp,
                                 color = p.meta,
-                                lines = if (expanded) Int.MAX_VALUE else 1,
+                                lines = Int.MAX_VALUE,
                             )
                         }
                     }

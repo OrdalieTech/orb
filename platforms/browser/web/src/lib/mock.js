@@ -496,7 +496,7 @@ export function createMockPeer({ emit, rowCount = 2000, demo = "" }) {
       {
         key: "sub-reviewer-3",
         verb: "reviewer",
-        target: "Verify mobile Safari 390px viewport layout, QR contrast, and unit test coverage",
+        target: "Verify mobile 390px viewport layout, QR contrast, and unit test coverage",
         detail: "bash · npm test && npm run build",
         kind: "subagent",
         state: "running",
@@ -554,7 +554,7 @@ export function createMockPeer({ emit, rowCount = 2000, demo = "" }) {
       {
         k: "sub-u1",
         kind: "you",
-        text: "Audit the web subagents UI and iOS Safari QR pairing flow in parallel.",
+        text: "Audit the web subagents UI and browser QR pairing flow in parallel.",
         entry_id: "e-sub-1",
       },
       {
@@ -583,7 +583,6 @@ export function createMockPeer({ emit, rowCount = 2000, demo = "" }) {
           who: "3 subagents",
           status: "2 running · 1 completed",
           live: true,
-          text: "Parallel subagent batch",
           children: [
             {
               key: "sub-scout-1",
@@ -604,7 +603,7 @@ export function createMockPeer({ emit, rowCount = 2000, demo = "" }) {
             {
               key: "sub-reviewer-3",
               who: "reviewer",
-              text: "Verify mobile Safari 390px viewport layout, QR contrast, and unit test coverage",
+              text: "Verify mobile 390px viewport layout, QR contrast, and unit test coverage",
               steps: "bash · npm test && npm run build",
               state: "running",
               live: true,

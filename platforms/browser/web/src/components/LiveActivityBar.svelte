@@ -10,11 +10,9 @@
     typeof location !== "undefined" &&
     new URLSearchParams(location.search).get("expand") === "activity";
 
-  // Folded or not per conversation (as the apps keep it): a pane that switches tabs shows each its own.
-  // Auto-expand whenever multiple stacked processes are present unless the user manually collapsed this tab.
+  // Folded by default per conversation: click the 1-line summary bar to inspect.
   const initialOpen = untrack(() => defaultOpen) || (urlExpand && orb.isBench);
   let openByTab = $state({});
-  let userCollapsed = $state({});
   let expandedProc = $state({});
   let procDetail = $state({});
   let procLoading = $state({});
@@ -24,13 +22,10 @@
   let hasActivity = $derived(!!activity.input || activity.processes.length > 0);
   let hasInput = $derived(!!activity.input);
   let tabKey = $derived(tab?.id || "");
-  let autoExpand = $derived(activity.processes.length > 1 && !userCollapsed[tabKey]);
-  let open = $derived(openByTab[tabKey] ?? (autoExpand || initialOpen));
+  let open = $derived(openByTab[tabKey] ?? initialOpen);
 
   function toggleBar() {
-    const next = !open;
-    openByTab = { ...openByTab, [tabKey]: next };
-    userCollapsed = { ...userCollapsed, [tabKey]: !next };
+    openByTab = { ...openByTab, [tabKey]: !open };
   }
 
   const procId = (proc, idx) => `${tabKey}:${proc.key || idx}`;
@@ -86,8 +81,7 @@
         {#each activity.processes as proc, idx (procId(proc, idx))}
           {@const id = procId(proc, idx)}
           {@const st = procStateKind(proc.state)}
-          {@const isLongPrompt = (proc.target || "").length > 64}
-          {@const canInspect = (proc.kind === "action" && !!proc.key) || !!proc.detail || isLongPrompt}
+          {@const canInspect = (proc.kind === "action" && !!proc.key) || !!proc.detail || !!proc.target}
           {@const isOpen = !!expandedProc[id]}
           {@const det = procDetail[id]}
           {#if canInspect}
@@ -115,12 +109,9 @@
                   <Icon name={processIconName(proc.kind, proc.verb)} size={11} class="la-proc-ico" />
                   <span class="la-verb">{proc.verb}</span>
                 </span>
-                {#if proc.target}<span class="la-prompt" class:expanded={isOpen}>{proc.target}</span>{/if}
+                {#if proc.target}<span class="la-prompt">{proc.target}</span>{/if}
                 <span class="la-proc-chev" class:open={isOpen} aria-hidden="true">›</span>
               </span>
-              {#if proc.detail && !isOpen}
-                <span class="la-proc-sub">{proc.detail}</span>
-              {/if}
             </button>
             {#if isOpen}
               <div class="la-detail">
@@ -158,9 +149,6 @@
                 </span>
                 {#if proc.target}<span class="la-prompt">{proc.target}</span>{/if}
               </span>
-              {#if proc.detail}
-                <span class="la-proc-sub">{proc.detail}</span>
-              {/if}
             </div>
           {/if}
         {/each}
@@ -246,7 +234,7 @@
   .la-proc.is-failed { color: var(--rupture); }
   .la-proc-line1 {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     gap: 6px;
     width: 100%;
     min-width: 0;
@@ -290,30 +278,13 @@
     color: var(--fg);
     font-size: 12px;
     line-height: 1.38;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-    word-break: break-word;
-  }
-  .la-prompt.expanded {
-    display: block;
-    -webkit-line-clamp: unset;
-    line-clamp: unset;
-  }
-  .la-proc-sub {
-    padding-left: 18px;
-    font-family: var(--font-mono, var(--mono));
-    font-size: 11px;
-    color: var(--meta);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .la-proc.clickable { cursor: pointer; transition: background-color var(--t-fast) var(--ease); }
   .la-verb { font-weight: 600; color: var(--fg); }
-  .la-proc-chev { font-size: 11px; color: var(--meta); margin-top: 1px; transition: transform var(--t-fast) var(--ease); }
+  .la-proc-chev { font-size: 11px; color: var(--meta); transition: transform var(--t-fast) var(--ease); }
 
   .la-detail {
     margin: 2px 4px 4px 18px;

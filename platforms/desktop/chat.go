@@ -621,8 +621,9 @@ func (a *app) peerExchange(r Row, t *Tab) {
 			}
 		})
 		if len(ex.Children) > 0 {
-			ui.Column().Style(style.Width(style.Fill), style.Gap(4), style.Padding(2, 0)).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Gap(3), style.Padding(2, 0)).Children(func() {
 				for ci, ch := range ex.Children {
+					ch := ch
 					st := strings.TrimSpace(ch.State)
 					if st == "" {
 						if ch.Error {
@@ -643,18 +644,44 @@ func (a *app) peerExchange(r Row, t *Tab) {
 						roleInk = pal.mute
 						promptInk = pal.mute
 					}
-					ui.Column().Key(fmt.Sprintf("ch:%s:%d", r.Key, ci)).Style(style.Width(style.Fill), style.Padding(4, 8), style.Radius(soft), style.Background(pal.bg.Alpha(0.35)), style.BorderWidth(1), style.BorderColor(pal.rule.Alpha(0.35)), style.Gap(2)).Children(func() {
-						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(6)).Children(func() {
+					ptxt := strings.TrimSpace(ch.Prompt)
+					step := strings.TrimSpace(ch.Step)
+					chKey := fmt.Sprintf("ch:%s:%s:%d", t.ID, r.Key, ci)
+					chOpen := a.expanded[chKey]
+					canExpand := ptxt != "" || step != ""
+
+					ui.Column().Key(chKey).Style(style.Width(style.Fill), style.Gap(2)).Children(func() {
+						row := ui.Row().Style(style.Width(style.Fill), style.Padding(4, 8), style.Radius(soft), style.Background(pal.bg.Alpha(0.35)), style.BorderWidth(1), style.BorderColor(pal.rule.Alpha(0.35)), style.Align(style.Center), style.Gap(6)).Children(func() {
 							processStatusCue(st, pal)
 							feather(processKindIcon("subagent", role), 12, roleInk)
 							ui.Text(role).Style(style.FontSize(11.5), style.FontWeight(style.Weight(medium)), style.TextColor(roleInk), style.SingleLine(true))
-							if ptxt := strings.TrimSpace(ch.Prompt); ptxt != "" {
-								ui.Text(ptxt).Style(style.Grow(1), style.Basis(0), style.FontSize(11.5), style.TextColor(promptInk), style.MaxLines(2), style.Ellipsis("…"))
+							if ptxt != "" {
+								ui.Text(ptxt).Style(style.Grow(1), style.Basis(0), style.FontSize(11.5), style.TextColor(promptInk), style.SingleLine(true), style.Ellipsis("…"))
+							} else {
+								ui.Box().Style(style.Grow(1))
+							}
+							if canExpand {
+								chev := "›"
+								if chOpen {
+									chev = "⌄"
+								}
+								ui.Text(chev).Style(style.FontSize(11), style.TextColor(pal.meta), style.SingleLine(true))
 							}
 						})
-						if step := strings.TrimSpace(ch.Step); step != "" {
-							ui.Row().Style(style.Width(style.Fill), style.Padding(0, 0, 0, 22)).Children(func() {
-								ui.Text(step).Style(style.Grow(1), style.Basis(0), style.FontSize(10.5), style.TextColor(pal.meta), style.SingleLine(true), style.Ellipsis("…"))
+						if canExpand {
+							hover(row, pal.hover).OnClick(func() {
+								a.expanded[chKey] = !chOpen
+								a.bump()
+							})
+						}
+						if chOpen && canExpand {
+							ui.Column().Style(style.Width(style.Fill), style.Margin(0, 0, 2, 10), style.Padding(6, 8), style.Radius(soft), style.Background(pal.bg.Alpha(0.25)), style.Gap(4), fold).Children(func() {
+								if ptxt != "" {
+									ui.Text(ptxt).Style(style.FontSize(11.5), style.TextColor(promptInk))
+								}
+								if step != "" {
+									ui.Text(step).Style(style.FontSize(11), style.TextColor(pal.meta))
+								}
 							})
 						}
 					})

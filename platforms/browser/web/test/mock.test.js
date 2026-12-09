@@ -364,4 +364,8 @@ test("createMockPeer supports demo=subagents preset with 3 stacked parallel suba
       ["reviewer", "running"],
     ],
   );
+  const rowsFrame = frames.find(f => f.t === "rows" && f.tab === "tab-subagents");
+  const peerRow = rowsFrame?.rows?.find(r => r.kind === "peer");
+  assert.ok(peerRow?.exchange?.children?.length === 3);
+  assert.equal(peerRow.exchange.text, undefined);
 });

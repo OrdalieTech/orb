@@ -11,7 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func TestStackedMultiSubagentsAutoExpandAndPeerCard(t *testing.T) {
+func TestStackedMultiSubagentsCompactAndExpand(t *testing.T) {
 	tabID := "tab-subagents"
 	tab := Tab{
 		ID:        tabID,
@@ -46,7 +46,7 @@ func TestStackedMultiSubagentsAutoExpandAndPeerCard(t *testing.T) {
 				ID:     "sub-reviewer",
 				Kind:   "subagent",
 				Verb:   "reviewer",
-				Target: "Verify race-free state transitions and iOS QR invite URLs",
+				Target: "Verify race-free state transitions and browser QR invite URLs",
 				Detail: "running go test -race ./mitosis/…",
 				State:  "running",
 			},
@@ -84,7 +84,7 @@ func TestStackedMultiSubagentsAutoExpandAndPeerCard(t *testing.T) {
 						},
 						{
 							Agent:  "reviewer",
-							Prompt: "Verify race-free state transitions and iOS QR invite URLs",
+							Prompt: "Verify race-free state transitions and browser QR invite URLs",
 							Step:   "running go test -race ./mitosis/…",
 							State:  "running",
 						},
@@ -103,26 +103,40 @@ func TestStackedMultiSubagentsAutoExpandAndPeerCard(t *testing.T) {
 	tt.SetDark(true)
 	frames(tt, o)
 
-	// 1. liveActivityBar must auto-expand when len(s.Processes) > 1 and show all 3 prompts + steps.
+	// 1. liveActivityBar must be collapsed by default (1 quiet summary line, no duplicate stack).
+	if a.expanded["live:"+tabID] {
+		t.Fatalf("expected liveActivityBar to be collapsed by default")
+	}
+	if !tt.HasText("scout · worker · reviewer") {
+		t.Fatalf("expected collapsed liveActivityBar summary, got texts: %v", tt.Texts())
+	}
+
+	// 2. Peer card renders each child as 1 compact line (role + prompt + status cue), NO 2nd step line by default.
 	for _, want := range []string{
 		"scout",
 		"worker",
 		"reviewer",
 		"Audit mitosis/sync.go reconnection backoff and peer discovery",
 		"Implement parallel subagent children payload in exchange stream",
-		"Verify race-free state transitions and iOS QR invite URLs",
-		"reading mitosis/sync.go…",
-		"editing agent/exchange.go…",
-		"running go test -race ./mitosis/…",
-		"found 2 backoff edge cases",
+		"Verify race-free state transitions and browser QR invite URLs",
 		"✓",
 	} {
 		if !tt.HasText(want) {
-			t.Fatalf("expected stacked subagent text %q to be visible, got texts: %v", want, tt.Texts())
+			t.Fatalf("expected compact stacked subagent text %q to be visible, got texts: %v", want, tt.Texts())
+		}
+	}
+	for _, hidden := range []string{
+		"found 2 backoff edge cases",
+		"reading mitosis/sync.go…",
+		"editing agent/exchange.go…",
+		"running go test -race ./mitosis/…",
+	} {
+		if tt.HasText(hidden) {
+			t.Fatalf("expected step/detail %q to be hidden until row is clicked, got texts: %v", hidden, tt.Texts())
 		}
 	}
 
-	// Capture Retina dark & light screenshots when ORB_SUBAGENT_SHOT_DIR is set.
+	// Capture Retina dark screenshot of the clean default view when ORB_SUBAGENT_SHOT_DIR is set.
 	if dir := os.Getenv("ORB_SUBAGENT_SHOT_DIR"); dir != "" {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatalf("mkdir %s: %v", dir, err)
@@ -132,32 +146,41 @@ func TestStackedMultiSubagentsAutoExpandAndPeerCard(t *testing.T) {
 		a.bump()
 		frames(tt, o)
 		savePNG(t, filepath.Join(dir, "01-desktop-subagents-dark.png"), tt.Image())
-
-		tt.SetDark(false)
-		a.bump()
-		frames(tt, o)
-		savePNG(t, filepath.Join(dir, "02-desktop-subagents-light.png"), tt.Image())
-
-		tt.SetDark(true)
 		tt.SetScale(1)
 		a.bump()
 		frames(tt, o)
 	}
 
-	// 2. Manual collapse must be respected even when len(s.Processes) > 1.
+	// 3. Clicking a peer child row expands its step detail; clicking again collapses it.
+	if err := tt.Click("Audit mitosis/sync.go reconnection backoff and peer discovery"); err != nil {
+		t.Fatalf("click peer child row: %v", err)
+	}
+	frames(tt, o)
+	if !tt.HasText("found 2 backoff edge cases") {
+		t.Fatalf("expected peer child step to be visible after click, got texts: %v", tt.Texts())
+	}
+	if err := tt.Click("scout"); err != nil {
+		t.Fatalf("collapse peer child row: %v", err)
+	}
+	frames(tt, o)
+	if tt.HasText("found 2 backoff edge cases") {
+		t.Fatalf("expected peer child step to collapse after second click")
+	}
+
+	// 4. Clicking liveActivityBar opens the compact 1-line-per-agent list (still no 2nd detail line until clicked).
 	if err := tt.Click("scout · worker · reviewer"); err != nil {
 		t.Fatalf("click activity bar header: %v", err)
 	}
 	frames(tt, o)
-	if !a.activityToggled["live:"+tabID] {
-		t.Fatalf("expected activityToggled to record explicit user toggle")
+	if !a.expanded["live:"+tabID] {
+		t.Fatalf("expected liveActivityBar to expand on click")
 	}
-	if a.expanded["live:"+tabID] {
-		t.Fatalf("expected liveActivityBar to be collapsed after explicit click")
+	if tt.HasText("reading mitosis/sync.go…") {
+		t.Fatalf("expected activity bar row detail to stay hidden until that row is clicked")
 	}
 }
 
-func TestDesktopInviteBrowserIOSQRMode(t *testing.T) {
+func TestDesktopInviteBrowserQRMode(t *testing.T) {
 	// Reset global pairing state for test isolation.
 	origPairing := pairing
 	pairing = struct {
@@ -229,19 +252,25 @@ func TestDesktopInviteBrowserIOSQRMode(t *testing.T) {
 	tt.SetDark(true)
 	frames(tt, o)
 
-	// Verify segmented toggle is present and netapy.com is never referenced.
-	if !tt.HasText("Browser / iOS") || !tt.HasText("App") {
-		t.Fatalf("expected Browser / iOS | App segmented toggle, got texts: %v", tt.Texts())
+	// Verify generic Browser | App toggle and no iOS/iPhone/netapy.com mentions.
+	if !tt.HasText("Browser") || !tt.HasText("App") {
+		t.Fatalf("expected Browser | App segmented toggle, got texts: %v", tt.Texts())
+	}
+	if !tt.HasText("Scan or paste in Orb.") {
+		t.Fatalf("expected concise App caption, got texts: %v", tt.Texts())
 	}
 	for _, txt := range tt.Texts() {
-		if strings.Contains(strings.ToLower(txt), "netapy.com") {
-			t.Fatalf("found forbidden netapy.com reference in UI: %q", txt)
+		low := strings.ToLower(txt)
+		for _, forbidden := range []string{"netapy.com", "iphone", "ios"} {
+			if strings.Contains(low, forbidden) {
+				t.Fatalf("found forbidden %q reference in UI: %q", forbidden, txt)
+			}
 		}
 	}
 
-	// Switch to Browser / iOS mode -> must send invite with browser: true.
-	if err := tt.Click("Browser / iOS"); err != nil {
-		t.Fatalf("click Browser / iOS: %v", err)
+	// Switch to Browser mode -> must send invite with browser: true.
+	if err := tt.Click("Browser"); err != nil {
+		t.Fatalf("click Browser: %v", err)
 	}
 	until(t, tt, o, "browser invite URL", func() bool {
 		return o.state.Invitation != nil && o.state.Invitation.BrowserURL == browserURL
@@ -252,15 +281,24 @@ func TestDesktopInviteBrowserIOSQRMode(t *testing.T) {
 	called := browserInviteCalled
 	mu.Unlock()
 	if !called {
-		t.Fatalf("expected switching to Browser / iOS to send invite with browser: true")
+		t.Fatalf("expected switching to Browser to send invite with browser: true")
 	}
 
-	if !tt.HasText("Scan with iPhone Camera to open Orb Web & connect") {
-		t.Fatalf("expected iPhone Camera caption in Browser / iOS mode, got texts: %v", tt.Texts())
+	if !tt.HasText("Scan or open link in any browser.") {
+		t.Fatalf("expected generic browser caption, got texts: %v", tt.Texts())
 	}
 
 	if !tt.HasText("copy browser link") {
-		t.Fatalf("expected 'copy browser link' button in Browser / iOS mode, got texts: %v", tt.Texts())
+		t.Fatalf("expected 'copy browser link' button in Browser mode, got texts: %v", tt.Texts())
+	}
+
+	for _, txt := range tt.Texts() {
+		low := strings.ToLower(txt)
+		for _, forbidden := range []string{"netapy.com", "iphone", "ios"} {
+			if strings.Contains(low, forbidden) {
+				t.Fatalf("found forbidden %q reference in Browser mode UI: %q", forbidden, txt)
+			}
+		}
 	}
 
 	// Capture Retina dark screenshot when ORB_SUBAGENT_SHOT_DIR is set.
@@ -272,7 +310,7 @@ func TestDesktopInviteBrowserIOSQRMode(t *testing.T) {
 		tt.SetDark(true)
 		a.bump()
 		frames(tt, o)
-		savePNG(t, filepath.Join(dir, "03-desktop-ios-qr-dark.png"), tt.Image())
+		savePNG(t, filepath.Join(dir, "02-desktop-browser-qr-dark.png"), tt.Image())
 		tt.SetScale(1)
 	}
 }

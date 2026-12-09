@@ -69,9 +69,9 @@ func runMitosisPair(ctx context.Context, profile string, auto, browser bool, str
 			}
 		}
 		if strings.HasPrefix(inv.Locator, "wss://") {
-			_, _ = fmt.Fprintf(streams.Stdout, "\nScan the QR code with your iPhone/mobile camera or open in any browser:\n%s\n\nThis Orb   %s\nExpires in 10 minutes · Ctrl-C cancels\n", link, inv.PeerID)
+			_, _ = fmt.Fprintf(streams.Stdout, "\nScan the QR code or open in any browser:\n%s\n\nThis Orb   %s\nExpires in 10 minutes · Ctrl-C cancels\n", link, inv.PeerID)
 		} else {
-			_, _ = fmt.Fprintf(streams.Stdout, "\nOpen in a browser on this machine:\n%s\nTip: run `orb mitosis start --web-url wss://…` to pair from a remote phone.\n\nThis Orb   %s\nExpires in 10 minutes · Ctrl-C cancels\n", link, inv.PeerID)
+			_, _ = fmt.Fprintf(streams.Stdout, "\nScan the QR code or open in any browser:\n%s\nFor another device, run with --web-url wss://…\n\nThis Orb   %s\nExpires in 10 minutes · Ctrl-C cancels\n", link, inv.PeerID)
 		}
 		if streams.StdoutTTY {
 			agent.OpenBrowser(link)
