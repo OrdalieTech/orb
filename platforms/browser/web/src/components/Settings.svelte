@@ -41,7 +41,11 @@
   let secretText = $state("");
   let secretVisible = $state(false);
   let manualPasteOpen = $state(false);
+  let copiedCode = $state(false);
+  let copiedLink = $state(false);
   let autoCopiedCode = "";
+  let lastLoginDone = "";
+  let lastLoginStateKey = "";
 
   // Plugins state
   let tabPlugins = $state({});
@@ -90,25 +94,55 @@
     });
   });
 
-  // Auto-copy device code on first appearance & reload MCP list on mcp:* login completion
+  // Auto-copy device code on first appearance, reset stale inputs on state transitions,
+  // and immediately reload Providers / Accounts / MCP when any sign-in completes.
   $effect(() => {
     const f = orb.state.login;
+    const stateKey = f ? `${f.machine}|${f.provider}|${f.state}|${typeof f.prompt === "string" ? f.prompt : f.prompt?.message || ""}` : "";
+    if (stateKey !== lastLoginStateKey) {
+      lastLoginStateKey = stateKey;
+      secretText = "";
+      secretVisible = false;
+      manualPasteOpen = false;
+      copiedCode = false;
+      copiedLink = false;
+    }
     if (f?.state === "code" && f.code && f.code !== autoCopiedCode) {
       autoCopiedCode = f.code;
-      navigator.clipboard?.writeText(f.code).then(() => orb.showToast("code copied")).catch(() => {});
+      navigator.clipboard?.writeText(f.code).then(() => {
+        copiedCode = true;
+        orb.showToast("code copied");
+      }).catch(() => {});
     }
-    if (f?.state === "done" && f.provider?.startsWith("mcp:")) {
+    if (f?.state === "done") {
       const key = `${f.machine}:${f.provider}`;
-      if (key !== lastMcpLoginDone) {
-        lastMcpLoginDone = key;
+      if (key !== lastLoginDone) {
+        lastLoginDone = key;
         untrack(() => {
-          if (pageName === "mcp" && f.machine === peerId) loadMcp(peerId);
+          if (f.provider?.startsWith("mcp:")) {
+            if (pageName === "mcp" && f.machine === peerId) loadMcp(peerId);
+          } else if (f.machine) {
+            loadProviders(f.machine, "");
+            orb.ensureDefaults(f.machine);
+          }
         });
       }
     } else if (!f) {
-      lastMcpLoginDone = "";
+      lastLoginDone = "";
+      autoCopiedCode = "";
       manualPasteOpen = false;
     }
+  });
+
+  // Clear transient input/visibility state whenever switching provider or machine.
+  $effect(() => {
+    void vendorId;
+    void peerId;
+    secretText = "";
+    secretVisible = false;
+    manualPasteOpen = false;
+    copiedCode = false;
+    copiedLink = false;
   });
 
   async function loadProviders(peer, vendor) {
@@ -396,6 +430,54 @@
     }
   }
 
+  function startProviderLogin(machine, provider, auth) {
+    if (orb.state.login && (orb.state.login.provider !== provider || orb.state.login.machine !== machine)) {
+      orb.send({ do: "login.cancel" });
+    }
+    secretText = "";
+    secretVisible = false;
+    manualPasteOpen = false;
+    orb.send({ do: "login", machine, provider, auth });
+  }
+
+  function cancelLoginFlow() {
+    secretText = "";
+    secretVisible = false;
+    manualPasteOpen = false;
+    copiedCode = false;
+    copiedLink = false;
+    orb.send({ do: "login.cancel" });
+  }
+
+  async function pasteIntoLoginInput() {
+    try {
+      const text = await navigator.clipboard?.readText();
+      if (text) secretText = text.trim();
+    } catch {
+      orb.showToast("clipboard read blocked — press ⌘V / Ctrl+V");
+    }
+  }
+
+  function copyLoginLink(url) {
+    if (!url) return;
+    navigator.clipboard?.writeText(url).then(() => {
+      copiedLink = true;
+      orb.showToast("link copied");
+    }).catch(() => {});
+  }
+
+  function copyDeviceCode(code) {
+    if (!code) return;
+    navigator.clipboard?.writeText(code).then(() => {
+      copiedCode = true;
+      orb.showToast("code copied");
+    }).catch(() => {});
+  }
+
+  function hasLocalCallback(url) {
+    return /redirect_uri=[^&]*(localhost|127\.0\.0\.1)/i.test(url || "");
+  }
+
   function sendLoginAnswer(flow) {
     const val = secretText.trim();
     if (!val && !allowsEmptyLoginAnswer(flow)) return;
@@ -445,41 +527,67 @@
     {:else if flow.state === "browser"}
       <h3>Continue in the browser</h3>
       {#if flow.url}
+        <p class="url-line" title={flow.url}>{flow.url}</p>
         <div class="actions">
-          <a class="btn inverted" href={flow.url} target="_blank" rel="noreferrer">open the sign-in page</a>
-          <button
-            type="button"
-            class="btn subtle"
-            onclick={() => navigator.clipboard?.writeText(flow.url).then(() => orb.showToast("link copied")).catch(() => {})}
-          >copy link</button>
+          <a class="btn inverted" href={flow.url} target="_blank" rel="noopener noreferrer">open the sign-in page</a>
+          <button type="button" class="btn subtle" onclick={() => copyLoginLink(flow.url)}>
+            {copiedLink ? "copied" : "copy link"}
+          </button>
         </div>
       {/if}
-      <p class="meta">{flow.instructions || flow.detail || "Finish on the page, then paste the code it shows or the final redirect URL here."}</p>
+      <p class="meta">
+        {flow.instructions || flow.detail || (flow.prompt ? "Finish in the browser, then paste the code or final redirect URL below." : "Waiting for sign-in in the browser…")}
+      </p>
+      {#if flow.prompt && hasLocalCallback(flow.url)}
+        <p class="meta">If the redirect page says localhost can't be reached, copy the full URL from your browser bar and paste it below.</p>
+      {/if}
       {#if flow.prompt || manualPasteOpen}
         <div class="ans-row">
           <input
             type="text"
             bind:value={secretText}
             placeholder={flow.prompt?.placeholder || "paste code or redirect URL"}
+            autocomplete="off"
             onkeydown={e => { if (e.key === "Enter") sendLoginAnswer(flow); }}
           />
-          <button type="button" class="btn inverted" disabled={!secretText.trim()} onclick={() => sendLoginAnswer(flow)}>save</button>
+          <button type="button" class="btn subtle" onclick={pasteIntoLoginInput}>paste</button>
+          <button type="button" class="btn inverted" disabled={!secretText.trim()} onclick={() => sendLoginAnswer(flow)}>continue</button>
         </div>
       {:else}
-        <button type="button" class="btn plain" onclick={() => (manualPasteOpen = true)}>paste code manually</button>
+        <p class="meta">waiting for confirmation…</p>
       {/if}
     {:else if flow.state === "code"}
-      <span class="hud-label"><span class="idx">CODE</span><span>enter this code (copied)</span></span>
+      <span class="hud-label"><span class="idx">CODE</span><span>enter this code on the sign-in page</span></span>
       <button
         type="button"
         class="code-big"
-        onclick={() => navigator.clipboard?.writeText(flow.code).then(() => orb.showToast("code copied")).catch(() => {})}
+        onclick={() => copyDeviceCode(flow.code)}
+        title="Click to copy code"
       >{flow.code}</button>
-      {#if flow.url}
-        <a class="btn inverted" href={flow.url} target="_blank" rel="noreferrer">open sign-in page</a>
-      {/if}
+      <div class="actions">
+        {#if flow.url}
+          <a class="btn inverted" href={flow.url} target="_blank" rel="noopener noreferrer">open sign-in page</a>
+        {/if}
+        <button type="button" class="btn subtle" onclick={() => copyDeviceCode(flow.code)}>
+          {copiedCode ? "code copied" : "copy code"}
+        </button>
+        {#if flow.url}
+          <button type="button" class="btn subtle" onclick={() => copyLoginLink(flow.url)}>
+            {copiedLink ? "link copied" : "copy link"}
+          </button>
+        {/if}
+      </div>
       {#if flow.detail}<p class="meta">{flow.detail}</p>{/if}
     {:else if flow.state === "asking"}
+      {#if flow.url && !flow.prompt?.options?.length}
+        <p class="url-line" title={flow.url}>{flow.url}</p>
+        <div class="actions">
+          <a class="btn inverted" href={flow.url} target="_blank" rel="noopener noreferrer">open the sign-in page</a>
+          <button type="button" class="btn subtle" onclick={() => copyLoginLink(flow.url)}>
+            {copiedLink ? "copied" : "copy link"}
+          </button>
+        </div>
+      {/if}
       <p class="meta">{typeof flow.prompt === "string" ? flow.prompt : (flow.prompt?.message || "")}</p>
       {#if flow.prompt?.options?.length}
         <div class="actions">
@@ -503,6 +611,7 @@
             autocomplete="off"
             onkeydown={e => { if (e.key === "Enter") sendLoginAnswer(flow); }}
           />
+          <button type="button" class="btn subtle" onclick={pasteIntoLoginInput}>paste</button>
           {#if isSec}
             <button type="button" class="btn subtle" onclick={() => (secretVisible = !secretVisible)}>
               {secretVisible ? "hide" : "show"}
@@ -522,10 +631,15 @@
       <button type="button" class="btn inverted" onclick={opts.onDone}>done</button>
     {:else if opts.showFailed && flow.state === "failed"}
       <p class="meta alarm">{flow.detail || "sign-in failed"}</p>
+      {#if opts.onRetry}
+        <div class="actions">
+          <button type="button" class="btn inverted" onclick={opts.onRetry}>try again</button>
+        </div>
+      {/if}
     {/if}
 
     {#if flow.state !== "done"}
-      <button type="button" class="btn subtle" onclick={() => orb.send({ do: "login.cancel" })}>cancel</button>
+      <button type="button" class="btn subtle" onclick={cancelLoginFlow}>cancel</button>
     {/if}
   </div>
 {/snippet}
@@ -555,7 +669,7 @@
         type="button"
         class="side-item"
         class:on={pageName === p.id}
-        onclick={() => orb.openSettings(p.id, p.id === "mcp" && activeMachine?.self ? "" : peerId)}
+        onclick={() => orb.openSettings(p.id, (p.id === "mcp" || p.id === "providers") && activeMachine?.self ? "" : peerId)}
       >
         <span class="side-idx">{p.idx}</span>
         <span>{p.label}</span>
@@ -685,7 +799,7 @@
                   type="button"
                   class="btn"
                   class:inverted={!activeVendor.ready}
-                  onclick={() => orb.send({ do: "login", machine: peerId, provider: vendorId, auth: meth.auth })}
+                  onclick={() => startProviderLogin(peerId, vendorId, meth.auth)}
                 >
                   {meth.account ? (activeVendor.ready ? "sign in again" : "sign in") : (activeVendor.ready ? "replace key" : "add key")}
                 </button>
@@ -966,7 +1080,8 @@
               badge: "OAUTH",
               badgeLabel: mcpLoginFlow.provider.slice(4),
               doneText: `${mcpLoginFlow.provider.slice(4)} is ready on ${activeMachine.name}.`,
-              onDone: () => orb.send({ do: "login.cancel" }),
+              onDone: cancelLoginFlow,
+              onRetry: () => startProviderLogin(peerId, mcpLoginFlow.provider, "oauth"),
               showFailed: true,
             })}
           {/if}
@@ -1457,6 +1572,20 @@
   }
   .choice-row { margin: -2px 0 10px; }
 
+  .url-line {
+    width: 100%;
+    max-width: 100%;
+    padding: 6px 8px;
+    border: 1px solid var(--rule);
+    border-radius: var(--radius-sm);
+    background: var(--bg);
+    color: var(--mute);
+    font-size: 11px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    user-select: all;
+  }
   .search-in {
     width: 100%;
     padding: 7px 10px;

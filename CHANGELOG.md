@@ -5,6 +5,8 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+  - Hardened Web OAuth sign-in across all flow archetypes (`Settings.svelte`): preserved `flow.url` (`open the sign-in page` + `copy link` + selectable URL) during `"asking"` states (fixing Anthropic `copy_code`), added 1-click `paste` + localhost-callback guidance for remote browser sessions, replaced the misleading `"paste code manually"` button on pure-polling flows (Mistral) and premature `"(copied)"` label on device-code flows with explicit `copy code`/`copy link` controls, cleared transient input/visibility state across provider switches and retries, auto-reloaded providers/accounts/models on `"done"`, added `onRetry` on failed MCP OAuth, and defaulted `Providers` to the first connected remote host.
+
 - Full Web PWA, native-feel mobile gestures, and O(1) Desktop-parity Web Carousel (`platforms/browser/web`, `Makefile`):
   - Packaged Orb Web as an installable standalone PWA: added `manifest.webmanifest`, generated `192×192`/`512×512`/`180×180` icons from `ordalie.svg`, versioned service worker `sw.js` (cache-first hashed JS/CSS/`peer.wasm.gz`/fonts, network-first HTML navigation, automatic old-cache eviction), `viewport-fit=cover` + dark/light `theme-color` + `apple-mobile-web-app-capable`, `100dvh`/`overscroll-behavior: none`/safe-area insets, and root-scope PWA asset staging in `make browser-dist`.
   - Added native-feel mobile touch gestures matching Android: 1:1 horizontal touch swipe pager across `[Home, ...workspaces]` (`createMobilePagerController`, 57.5 FPS / 16.7 ms p95 in headless Chromium) and 2-finger pinch-to-overview (`createPinchOverviewController`), cleanly coordinated with bottom-overscroll pull-up to Overview Grid View (also made `orb.overview` writable in `store.svelte.js`).
