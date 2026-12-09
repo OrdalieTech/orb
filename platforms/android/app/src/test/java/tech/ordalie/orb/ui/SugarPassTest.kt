@@ -234,4 +234,50 @@ class SugarPassTest {
         assertEquals(1, single.processes.size)
         assertEquals("scout · inspect Ghostty", single.summary)
     }
+
+    @Test
+    fun bottomPullOverviewRequiresStartingAtBottomAndRespectsDeadzoneAndHysteresis() {
+        val st = BottomPullOverviewState(deadzonePx = 28f, commitPx = 128f)
+
+        // 1. Scrolling down a list and slamming into the bottom in the same swipe must NEVER arm.
+        st.resetGesture()
+        assertFalse(st.onPostScroll(consumedY = -60f, availableY = 0f, isUserInput = true, enabled = true))
+        assertFalse(st.onPostScroll(consumedY = 0f, availableY = -200f, isUserInput = true, enabled = true))
+        assertEquals(0f, st.dampedProgress(), 0.001f)
+        assertFalse(st.armed)
+        assertFalse(st.onRelease())
+
+        // 2. Momentum fling (non-UserInput) at bottom must NEVER arm.
+        st.resetGesture()
+        assertFalse(st.onPostScroll(consumedY = 0f, availableY = -220f, isUserInput = false, enabled = true))
+        assertEquals(0f, st.dampedProgress(), 0.001f)
+        assertFalse(st.armed)
+
+        // 3. Deliberate pull starting at bottom: deadzone stays 0, then shrinks, then arms with detent.
+        st.resetGesture()
+        assertFalse(st.onPostScroll(consumedY = 0f, availableY = -20f, isUserInput = true, enabled = true))
+        assertEquals(0f, st.dampedProgress(), 0.001f)
+        assertFalse(st.armed)
+
+        assertFalse(st.onPostScroll(consumedY = 0f, availableY = -60f, isUserInput = true, enabled = true))
+        assertTrue(st.dampedProgress() > 0.3f)
+        assertFalse(st.armed)
+
+        // Crossing 128px triggers the haptic detent exactly once.
+        assertTrue(st.onPostScroll(consumedY = 0f, availableY = -60f, isUserInput = true, enabled = true))
+        assertTrue(st.armed)
+        assertFalse(st.onPostScroll(consumedY = 0f, availableY = -20f, isUserInput = true, enabled = true))
+
+        // Pulling back down past hysteresis disarms cleanly so user can cancel.
+        val unwound = st.onPreScroll(availableY = 60f, isUserInput = true)
+        assertEquals(60f, unwound, 0.001f)
+        assertFalse(st.armed)
+        assertFalse(st.onRelease())
+
+        // Fresh pull past threshold commits cleanly on release.
+        st.resetGesture()
+        assertTrue(st.onPostScroll(consumedY = 0f, availableY = -140f, isUserInput = true, enabled = true))
+        assertTrue(st.onRelease())
+        assertEquals(0f, st.rawPullPx, 0.001f)
+    }
 }

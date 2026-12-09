@@ -699,3 +699,60 @@ export function allowsEmptyLoginAnswer(flow) {
   return !isSecret && /blank/i.test(promptText);
 }
 
+// Pure state machine for bottom-overscroll pull-up to Overview Grid View on mobile touch screens.
+// Only engages when a touch gesture begins while the scrollable list is ALREADY resting at the bottom.
+export function createBottomPullController({ deadzone = 28, commit = 128 } = {}) {
+  let tracking = false;
+  let startX = 0;
+  let startY = 0;
+  let rawPull = 0;
+  let armed = false;
+
+  function dampedProgress() {
+    if (rawPull <= deadzone || commit <= deadzone) return 0;
+    const effective = (rawPull - deadzone) / (commit - deadzone);
+    const p =
+      effective <= 1
+        ? effective * 0.85
+        : 0.85 + 0.15 * (1 - Math.exp(-(effective - 1) * 1.8));
+    return Math.max(0, Math.min(1, p));
+  }
+
+  return {
+    start({ x, y, atBottom, enabled }) {
+      rawPull = 0;
+      armed = false;
+      tracking = !!(atBottom && enabled);
+      startX = x;
+      startY = y;
+    },
+    move({ x, y }) {
+      if (!tracking) return { active: false, progress: 0, armed: false, crossedDetent: false };
+      const dy = startY - y; // positive when dragging upward
+      const dx = Math.abs(x - startX);
+      if (rawPull === 0 && (dy < 0 || (dy > 8 && dx > dy * 0.65))) {
+        // User scrolled up into the list or swiped horizontally — abort pull-to-grid for this gesture.
+        tracking = false;
+        return { active: false, progress: 0, armed: false, crossedDetent: false };
+      }
+      rawPull = Math.max(0, Math.min(dy, commit * 2.2));
+      let crossedDetent = false;
+      if (!armed && rawPull >= commit) {
+        armed = true;
+        crossedDetent = true;
+      } else if (armed && rawPull < commit * 0.86) {
+        armed = false;
+      }
+      const progress = dampedProgress();
+      return { active: rawPull > 0, progress, armed, crossedDetent };
+    },
+    release() {
+      const shouldCommit = tracking && armed;
+      tracking = false;
+      rawPull = 0;
+      armed = false;
+      return shouldCommit;
+    },
+  };
+}
+

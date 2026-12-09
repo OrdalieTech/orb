@@ -5,6 +5,9 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+- Mobile bottom-overscroll pull-up to Overview Grid View (`platforms/android`, `platforms/browser/web`):
+  - Pulling upward when already resting at the bottom of a conversation smoothly shrinks the active window (`1.0 → 0.89`, `20dp`/`20px` rounded corners, subtle upward lift, quiet `"pull for grid"` / `"release for grid"` hint) with a `28dp` deadzone, a subtle haptic detent on crossing the `128dp` threshold (hysteresis cancel on pulling back down), and a release vibration that opens Overview Grid View — ignoring fling momentum and mid-scroll gestures that hit the bottom so normal scrolling never triggers it accidentally.
+
 - Official Mistral account browser sign-in, GitHub Copilot login fix, and full provider/account standardization (`ai/auth/oauth`, `ai/providers`, `mitosis/view`, `platforms/desktop`, `platforms/browser/web`):
   - Added official **Mistral account sign-in** (`ai/auth/oauth/mistral.go`, registered on `mistral` alongside `MISTRAL_API_KEY`): implements Mistral's official PKCE S256 browser sign-in + polling + exchange protocol (`https://console.mistral.ai/api/vibe/sign-in`), working without a localhost callback port across CLI (`orb login mistral`), TUI (`/login`), Desktop, Web, Android, and remote Mitosis peers.
   - Propagated `AuthPrompt.AllowEmpty` (`allow_empty`) end-to-end from `ai/auth` through `mitosis/view` to Desktop and Web, fixing GitHub Copilot OAuth login for default `github.com` (blank enterprise domain submission), and fixed Web `Settings.svelte` to render real `browser` OAuth instructions with a `copy link` action.

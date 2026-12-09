@@ -360,6 +360,9 @@ func hostile(ctx context.Context, method string, params, result any) error {
 // Every intent an app sends, malformed or hostile, over machines answering as hostile does, gets
 // its reply without a panic, and nothing it started runs on once the app ends.
 func TestEveryIntentSurvivesHostileInput(t *testing.T) {
+	// Warm the Go runtime's GC background worker before taking the goroutine baseline so
+	// an unrelated runtime worker spawned mid-test is not miscounted as an app leak.
+	runtime.GC()
 	synctest.Test(t, func(t *testing.T) {
 		before := runtime.NumGoroutine()
 		ctx, stop := context.WithCancel(t.Context())
@@ -434,7 +437,13 @@ func TestEveryIntentSurvivesHostileInput(t *testing.T) {
 		synctest.Wait()
 		if n := runtime.NumGoroutine(); n > before {
 			buf := make([]byte, 1<<20)
-			t.Fatalf("%d goroutines before the app, %d after it ended\n%s", before, n, buf[:runtime.Stack(buf, true)])
+			stack := buf[:runtime.Stack(buf, true)]
+			// Go 1.27's NumGoroutine can transiently include a runtime system worker that is
+			// not a user goroutine; fail whenever any actual user goroutine remains above baseline.
+			live := strings.Count(string(stack), "\ngoroutine ") + 1
+			if live > before {
+				t.Fatalf("%d goroutines before the app, %d live after it ended\n%s", before, live, stack)
+			}
 		}
 	})
 }

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createMockPeer } from "../src/lib/mock.js";
 import {
   allowsEmptyLoginAnswer,
+  createBottomPullController,
   filterAccountsByQuery,
   handleListKeydown,
   providerHasAccount,
@@ -179,4 +180,42 @@ test("createMockPeer supports Mistral OAuth + API key, GitHub Copilot blank subm
   peer.app(JSON.stringify({ do: "accounts", id: "acc-after" }));
   const after = replies.get("acc-after").result.filter(a => a.provider === "anthropic");
   assert.equal(after.find(a => a.active).id, "acc-3");
+});
+
+test("createBottomPullController requires starting at bottom and honors deadzone + hysteresis", () => {
+  const ctrl = createBottomPullController({ deadzone: 28, commit: 128 });
+
+  // Starting NOT at bottom must never activate.
+  ctrl.start({ x: 200, y: 600, atBottom: false, enabled: true });
+  assert.equal(ctrl.move({ x: 200, y: 400 }).active, false);
+  assert.equal(ctrl.release(), false);
+
+  // Starting at bottom with horizontal swipe aborts cleanly.
+  ctrl.start({ x: 200, y: 600, atBottom: true, enabled: true });
+  assert.equal(ctrl.move({ x: 260, y: 580 }).active, false);
+  assert.equal(ctrl.release(), false);
+
+  // Starting at bottom: inside deadzone -> 0 progress; past deadzone -> shrinks; past commit -> detent + commit.
+  ctrl.start({ x: 200, y: 600, atBottom: true, enabled: true });
+  let r = ctrl.move({ x: 200, y: 580 }); // 20px pull (inside 28px deadzone)
+  assert.equal(r.progress, 0);
+  assert.equal(r.armed, false);
+
+  r = ctrl.move({ x: 200, y: 510 }); // 90px pull
+  assert.ok(r.progress > 0.3 && r.progress < 0.85);
+  assert.equal(r.armed, false);
+
+  r = ctrl.move({ x: 200, y: 465 }); // 135px pull -> crosses 128px detent
+  assert.equal(r.armed, true);
+  assert.equal(r.crossedDetent, true);
+
+  // Pulling back down disarms via hysteresis.
+  r = ctrl.move({ x: 200, y: 520 }); // 80px pull (< 128 * 0.86)
+  assert.equal(r.armed, false);
+  assert.equal(ctrl.release(), false);
+
+  // Fresh pull past threshold commits cleanly on release.
+  ctrl.start({ x: 200, y: 600, atBottom: true, enabled: true });
+  assert.equal(ctrl.move({ x: 200, y: 450 }).armed, true);
+  assert.equal(ctrl.release(), true);
 });

@@ -21,14 +21,19 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.*
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -49,10 +54,84 @@ fun Modifier.morph(key: String): Modifier {
 }
 
 /**
- * Interactive two-finger pinch wrapper around the deck and overview:
- * pinching inward on a conversation shrinks it 1:1 with rounded card corners and a haptic detent
- * before handing off into the shared-element morph to Overview; pinching outward in Overview zooms
- * back into the active conversation. Single-finger scrolls and swipes pass through untouched.
+ * Pure state machine for bottom-overscroll pull-up to Overview Grid View.
+ * Only arms when a direct user drag starts while the list is ALREADY resting at the bottom
+ * (ignoring fling momentum and mid-scroll gestures that hit the bottom) so normal scrolling
+ * to the bottom of a conversation never triggers Grid View accidentally.
+ */
+internal class BottomPullOverviewState(
+    val deadzonePx: Float,
+    val commitPx: Float,
+) {
+    var rawPullPx: Float = 0f
+        private set
+    var listScrolledInGesture: Boolean = false
+        private set
+    var armed: Boolean = false
+        private set
+
+    fun resetGesture() {
+        listScrolledInGesture = false
+    }
+
+    /** Lets a user pulling back down unwind the shrink smoothly before scrolling the list up. */
+    fun onPreScroll(availableY: Float, isUserInput: Boolean): Float {
+        if (!isUserInput || rawPullPx <= 0f || availableY <= 0f) return 0f
+        val consumed = minOf(availableY, rawPullPx)
+        rawPullPx = (rawPullPx - consumed).coerceAtLeast(0f)
+        if (armed && rawPullPx < commitPx * 0.86f) {
+            armed = false
+        }
+        return consumed
+    }
+
+    /**
+     * Feeds post-scroll deltas from the nested scroll child.
+     * Returns true on the exact frame the pull crosses the commit threshold (for haptic detent).
+     */
+    fun onPostScroll(consumedY: Float, availableY: Float, isUserInput: Boolean, enabled: Boolean): Boolean {
+        if (!isUserInput || !enabled) return false
+        if (abs(consumedY) > 0.5f) {
+            listScrolledInGesture = true
+            return false
+        }
+        if (listScrolledInGesture || availableY >= -0.5f) return false
+        rawPullPx = (rawPullPx + -availableY).coerceAtMost(commitPx * 2.2f)
+        if (!armed && rawPullPx >= commitPx) {
+            armed = true
+            return true
+        }
+        return false
+    }
+
+    /** Smooth rubber-band visual progress in [0..1], staying 0 inside the deadzone. */
+    fun dampedProgress(): Float {
+        if (rawPullPx <= deadzonePx || commitPx <= deadzonePx) return 0f
+        val effective = (rawPullPx - deadzonePx) / (commitPx - deadzonePx)
+        val p = if (effective <= 1f) {
+            effective * 0.85f
+        } else {
+            0.85f + 0.15f * (1f - exp(-(effective - 1f) * 1.8f).toFloat())
+        }
+        return p.coerceIn(0f, 1f)
+    }
+
+    /** Finalizes the pull on release; returns true when Overview Grid View should open. */
+    fun onRelease(): Boolean {
+        val shouldCommit = armed
+        rawPullPx = 0f
+        armed = false
+        listScrolledInGesture = false
+        return shouldCommit
+    }
+}
+
+/**
+ * Interactive pinch + bottom-overscroll pull-up wrapper around the deck and overview:
+ * - Pinching inward shrinks the active conversation into Overview; pinching outward zooms back in.
+ * - Pulling upward when ALREADY resting at the bottom of a conversation gently shrinks the window
+ *   with rounded corners and a subtle haptic detent before releasing into Overview Grid View.
+ *   Normal scrolling/flinging to the bottom of a long list never triggers it.
  */
 @Composable
 fun PinchOverviewHost(
@@ -63,33 +142,115 @@ fun PinchOverviewHost(
 ) {
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
     val pinchScale = remember { Animatable(1f) }
+    val pullVisual = remember { Animatable(0f) }
+    var pullArmed by remember { mutableStateOf(false) }
+    val pullState = remember(density) {
+        BottomPullOverviewState(
+            deadzonePx = with(density) { 28.dp.toPx() },
+            commitPx = with(density) { 128.dp.toPx() },
+        )
+    }
     val overviewState by rememberUpdatedState(overview)
     val enabledState by rememberUpdatedState(enabled)
     val onChangeState by rememberUpdatedState(onOverviewChange)
 
-    // Normalize live pinch progress (0 = resting, 1 = full pinch) for the active direction.
+    fun finishPull() {
+        val hadPull = pullState.rawPullPx > 0f || pullVisual.value > 0.001f
+        val commit = pullState.onRelease()
+        pullArmed = false
+        if (commit && enabledState && !overviewState) {
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            onChangeState(true)
+            scope.launch { pullVisual.snapTo(0f) }
+        } else if (hadPull) {
+            scope.launch {
+                pullVisual.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 460f))
+            }
+        }
+    }
+
+    LaunchedEffect(overview) {
+        if (overview) {
+            pullState.onRelease()
+            pullArmed = false
+            pullVisual.snapTo(0f)
+        }
+    }
+
+    val pullConnection = remember(pullState) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                val consumedY = pullState.onPreScroll(available.y, source == NestedScrollSource.UserInput)
+                if (consumedY != 0f) {
+                    pullArmed = pullState.armed
+                    val p = pullState.dampedProgress()
+                    scope.launch { pullVisual.snapTo(p) }
+                    return Offset(0f, consumedY)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                val crossedDetent = pullState.onPostScroll(
+                    consumedY = consumed.y,
+                    availableY = available.y,
+                    isUserInput = source == NestedScrollSource.UserInput,
+                    enabled = enabledState && !overviewState,
+                )
+                if (crossedDetent) {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                }
+                if (pullState.rawPullPx > 0f) {
+                    pullArmed = pullState.armed
+                    val p = pullState.dampedProgress()
+                    scope.launch { pullVisual.snapTo(p) }
+                    return Offset(0f, available.y)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (pullState.rawPullPx > 0f || pullVisual.value > 0.001f) {
+                    finishPull()
+                    return available
+                }
+                return Velocity.Zero
+            }
+        }
+    }
+
+    // Normalize live pinch & pull-up progress (0 = resting, 1 = full gesture).
     val s = pinchScale.value
     val deckProgress = if (!overview && s < 1f) ((1f - s) / 0.30f).coerceIn(0f, 1f) else 0f
     val overProgress = if (overview && s > 1f) ((s - 1f) / 0.32f).coerceIn(0f, 1f) else 0f
-    val activeScale = when {
+    val pullProgress = if (!overview) pullVisual.value.coerceIn(0f, 1f) else 0f
+    val shrinkProgress = maxOf(deckProgress, pullProgress)
+    val pinchActiveScale = when {
         !overview && s < 1f -> 1f - 0.22f * deckProgress
         !overview && s > 1f -> 1f + ((s - 1f) * 0.08f).coerceAtMost(0.04f) // gentle rubber-band
         overview && s > 1f -> 1f + 0.12f * overProgress
         overview && s < 1f -> 1f - ((1f - s) * 0.06f).coerceAtMost(0.03f)
         else -> 1f
     }
-    val corner = (18f * deckProgress).dp
+    val pullScale = 1f - 0.11f * pullProgress
+    val activeScale = if (deckProgress >= pullProgress) pinchActiveScale else pullScale
+    val pullLiftPx = with(density) { (26.dp * pullProgress).toPx() }
+    val corner = (20f * shrinkProgress).dp
     val ruleColor = p.rule
     val bg = p.bg
+    val recessed = p.recessed
 
     Box(
         Modifier
             .fillMaxSize()
-            .background(bg)
+            .background(if (pullProgress > 0.01f) recessed else bg)
+            .nestedScroll(pullConnection)
             .pointerInput(Unit) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    pullState.resetGesture()
                     var engaged = false
                     var cumZoom = 1f
                     var detentHit = false
@@ -169,26 +330,48 @@ fun PinchOverviewHost(
                                 pinchScale.animateTo(1f, spring(dampingRatio = 0.76f, stiffness = 460f))
                             }
                         }
+                    } else if (!engaged && (pullState.rawPullPx > 0f || pullVisual.value > 0.001f)) {
+                        // Slow pull release without fling velocity still commits or springs back cleanly.
+                        finishPull()
                     }
                 }
             },
     ) {
+        if (pullProgress > 0.12f) {
+            val hintAlpha = ((pullProgress - 0.12f) / 0.35f).coerceIn(0f, 1f)
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 16.dp)
+                    .alpha(hintAlpha),
+            ) {
+                T(
+                    text = if (pullArmed) "release for grid" else "pull for grid",
+                    size = 11.sp,
+                    weight = if (pullArmed) Medium else Regular,
+                    color = if (pullArmed) p.fg else p.meta,
+                    lines = 1,
+                )
+            }
+        }
         Box(
             Modifier
                 .fillMaxSize()
                 .graphicsLayer {
                     scaleX = activeScale
                     scaleY = activeScale
+                    translationY = -pullLiftPx
                     alpha = 1f - 0.16f * overProgress
-                    if (deckProgress > 0.01f) {
+                    if (shrinkProgress > 0.01f) {
                         shape = RoundedCornerShape(corner)
                         clip = true
-                        shadowElevation = (12f * deckProgress)
+                        shadowElevation = (12f * shrinkProgress)
                     }
                 }
                 .then(
-                    if (deckProgress > 0.01f) {
-                        Modifier.border(1.dp, ruleColor.copy(alpha = deckProgress.coerceIn(0f, 1f)), RoundedCornerShape(corner))
+                    if (shrinkProgress > 0.01f) {
+                        Modifier.border(1.dp, ruleColor.copy(alpha = shrinkProgress.coerceIn(0f, 1f)), RoundedCornerShape(corner))
                     } else Modifier,
                 ),
         ) {

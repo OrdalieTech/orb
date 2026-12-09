@@ -2,6 +2,7 @@
   import { onDestroy, onMount } from "svelte";
   import { orb } from "./lib/store.svelte.js";
   import { findLeaf } from "./lib/tiles.js";
+  import { createBottomPullController } from "./lib/utils.js";
   import PairScreen from "./components/PairScreen.svelte";
   import TopBar from "./components/TopBar.svelte";
   import Overview from "./components/Overview.svelte";
@@ -479,6 +480,75 @@
     }
   }
 
+  let pullProgress = $state(0);
+  let pullArmed = $state(false);
+  let pullActive = $state(false);
+  const bottomPull = createBottomPullController({ deadzone: 28, commit: 128 });
+
+  function isScrolledToBottom(target) {
+    const scroller = target?.closest?.(".transcript, .home, .file-body, .scroll");
+    if (!scroller) return true;
+    return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 2;
+  }
+
+  function onWorkspaceTouchStart(e) {
+    if (e.touches.length !== 1) {
+      bottomPull.release();
+      pullProgress = 0;
+      pullArmed = false;
+      pullActive = false;
+      return;
+    }
+    const canGrid =
+      orb.screen === "app" &&
+      !orb.overview &&
+      !orb.mitosisMap &&
+      !askingTab &&
+      !orb.paletteOpen &&
+      !orb.launcherOpen &&
+      !orb.modelDeckOpen &&
+      !orb.shortcutsOpen &&
+      (orb.state.tabs?.length || 0) > 0 &&
+      !isEditable(e.target);
+    const t = e.touches[0];
+    bottomPull.start({
+      x: t.clientX,
+      y: t.clientY,
+      atBottom: isScrolledToBottom(e.target),
+      enabled: canGrid,
+    });
+  }
+
+  function onWorkspaceTouchMove(e) {
+    if (e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const res = bottomPull.move({ x: t.clientX, y: t.clientY });
+    if (res.active) {
+      pullActive = true;
+      pullProgress = res.progress;
+      pullArmed = res.armed;
+      if (res.progress > 0 && e.cancelable) e.preventDefault();
+      if (res.crossedDetent) {
+        try { navigator.vibrate?.(8); } catch {}
+      }
+    } else if (pullActive) {
+      pullActive = false;
+      pullProgress = 0;
+      pullArmed = false;
+    }
+  }
+
+  function onWorkspaceTouchEnd() {
+    const commit = bottomPull.release();
+    pullActive = false;
+    pullProgress = 0;
+    pullArmed = false;
+    if (commit && !orb.overview && (orb.state.tabs?.length || 0) > 0) {
+      try { navigator.vibrate?.(12); } catch {}
+      orb.overview = true;
+    }
+  }
+
   window.addEventListener("keydown", onGlobalKeyDown, true);
   window.addEventListener("dragenter", onWindowDragEnter);
   window.addEventListener("dragover", onWindowDragOver);
@@ -503,25 +573,52 @@
   <div class="app-shell">
     <TopBar />
 
-    <div class="workspace">
-      {#if orb.mitosisMap}
-        <MitosisMap />
-      {:else if orb.overview}
-        <Overview />
-      {:else if !orb.isHome && !orb.isSplit && orb.carouselEnabled && orb.workspaces.length >= 2}
-        <WorkspaceCarousel node={displayTree} />
-      {:else}
-        <div class="panes">
-          <TileTree node={displayTree} />
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div
+      class="workspace"
+      class:pull-bg={pullProgress > 0.01}
+      ontouchstart={onWorkspaceTouchStart}
+      ontouchmove={onWorkspaceTouchMove}
+      ontouchend={onWorkspaceTouchEnd}
+      ontouchcancel={onWorkspaceTouchEnd}
+    >
+      {#if pullProgress > 0.12}
+        <div
+          class="pull-grid-hint"
+          class:armed={pullArmed}
+          style="opacity: {Math.min(1, (pullProgress - 0.12) / 0.35)}"
+          aria-hidden="true"
+        >
+          {pullArmed ? "release for grid" : "pull for grid"}
         </div>
       {/if}
+      <div
+        class="workspace-card"
+        class:pulling={pullActive}
+        class:shrunk={pullProgress > 0.01}
+        style={pullProgress > 0.01
+          ? `transform: translateY(${(-24 * pullProgress).toFixed(1)}px) scale(${(1 - 0.11 * pullProgress).toFixed(4)}); border-radius: ${(20 * pullProgress).toFixed(1)}px;`
+          : ""}
+      >
+        {#if orb.mitosisMap}
+          <MitosisMap />
+        {:else if orb.overview}
+          <Overview />
+        {:else if !orb.isHome && !orb.isSplit && orb.carouselEnabled && orb.workspaces.length >= 2}
+          <WorkspaceCarousel node={displayTree} />
+        {:else}
+          <div class="panes">
+            <TileTree node={displayTree} />
+          </div>
+        {/if}
 
-      {#if termTab}
-        <!-- A drawer opens its terminal on its conversation's machine: another conversation gets its own. -->
-        {#key termTab.id}
-          <TerminalDrawer tab={termTab} onClose={() => (orb.terminalTab = "")} />
-        {/key}
-      {/if}
+        {#if termTab}
+          <!-- A drawer opens its terminal on its conversation's machine: another conversation gets its own. -->
+          {#key termTab.id}
+            <TerminalDrawer tab={termTab} onClose={() => (orb.terminalTab = "")} />
+          {/key}
+        {/if}
+      </div>
     </div>
 
     {#if orb.error}
@@ -600,10 +697,47 @@
     animation: backdrop-in var(--t-fast) var(--ease);
   }
   .workspace {
+    position: relative;
     flex: 1;
     min-height: 0;
     display: flex;
     flex-direction: column;
+    overflow: hidden;
+  }
+  .workspace.pull-bg {
+    background: var(--recessed);
+  }
+  .workspace-card {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+    transform-origin: center center;
+    transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), border-radius 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms ease;
+    overflow: hidden;
+  }
+  .workspace-card.pulling {
+    transition: none;
+  }
+  .workspace-card.shrunk {
+    border: 1px solid var(--rule);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+  }
+  .pull-grid-hint {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 14px;
+    text-align: center;
+    font-size: 11px;
+    color: var(--meta);
+    pointer-events: none;
+    z-index: 0;
+  }
+  .pull-grid-hint.armed {
+    color: var(--fg);
+    font-weight: 500;
   }
   .panes {
     flex: 1;
