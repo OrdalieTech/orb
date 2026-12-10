@@ -52,7 +52,7 @@
   let activeCode = $derived(inviteMode === "browser" ? (browserCode || code) : code);
   let activeUrl = $derived(
     inviteMode === "browser"
-      ? (browserUrl || (activeCode ? `https://ordalietech.github.io/orb/#join=${activeCode}` : ""))
+      ? (browserUrl || (activeCode ? `https://orb.ordalie.com/#join=${activeCode}` : ""))
       : code,
   );
   let qrSvg = $derived(activeUrl ? qrToSvg(activeUrl, { size: 168, margin: 3 }) : "");

@@ -338,13 +338,13 @@ test("createMockPeer handles fs.find with fuzzy matching across shared and peer 
   assert.ok(res2.matches.some(m => m.rel === "notes" && m.dir === true));
 });
 
-test("createMockPeer invite with browser: true returns ordalietech.github.io/orb/#join= URL", () => {
+test("createMockPeer invite with browser: true returns orb.ordalie.com/#join= URL", () => {
   const { peer, replyFor, frames } = makePeer();
   peer.app(JSON.stringify({ do: "invite", id: "inv-b1", browser: true }));
   const res = replyFor("inv-b1").result;
   assert.equal(res.browser_remote, true);
   assert.ok(res.browser_code.startsWith("orb-mitosis:v1:"));
-  assert.equal(res.browser_url, `https://ordalietech.github.io/orb/#join=${res.browser_code}`);
+  assert.equal(res.browser_url, `https://orb.ordalie.com/#join=${res.browser_code}`);
   const st = [...frames].reverse().find(f => f.t === "state");
   assert.equal(st.invitation.browser_url, res.browser_url);
 });

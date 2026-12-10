@@ -1835,7 +1835,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
           .replace(/\//g, "_")
           .replace(/=+$/, "");
         const browserCode = `orb-mitosis:v1:${browserPayload}`;
-        const browserUrl = `https://ordalietech.github.io/orb/#join=${browserCode}`;
+        const browserUrl = `https://orb.ordalie.com/#join=${browserCode}`;
         invitation = m.browser
           ? {
               code: appCode,

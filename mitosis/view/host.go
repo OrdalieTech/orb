@@ -22,8 +22,8 @@ type Claim struct {
 	Claimant   string `json:"claimant"`
 }
 
-// BrowserJoinPage is the hosted browser/iOS entry point that accepts #join=<code>.
-const BrowserJoinPage = "https://ordalietech.github.io/orb/"
+// BrowserJoinPage is the hosted browser entry point that accepts #join=<code>.
+const BrowserJoinPage = "https://orb.ordalie.com/"
 
 // Invitation is the code another device joins this machine with; it works once, until Expires.
 type Invitation struct {

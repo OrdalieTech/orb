@@ -297,9 +297,9 @@ func (a *app) inviteScreen() {
 	if inv != nil && strings.TrimSpace(inv.BrowserURL) != "" {
 		browserURL = strings.TrimSpace(inv.BrowserURL)
 	} else if code != "" {
-		browserURL = "https://ordalietech.github.io/orb/#join=" + code
+		browserURL = "https://orb.ordalie.com/#join=" + code
 	} else {
-		browserURL = "https://ordalietech.github.io/orb/#join=…"
+		browserURL = "https://orb.ordalie.com/#join=…"
 	}
 	if code == "" {
 		installAndJoin += "…"

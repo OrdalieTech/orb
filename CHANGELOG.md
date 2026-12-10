@@ -5,6 +5,13 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+## [0.34.1] - 2026-12-10
+
+Moves the hosted Orb Web PWA and browser QR pairing links to the custom domain `https://orb.ordalie.com/` (preserving `CNAME` in GitHub Pages builds and allowing `https://orb.ordalie.com` in Mitosis daemon loopback origins), and fixes browser-tab (`js/wasm`) OpenAI Codex SSE streaming + multi-account failover, live model catalog refresh on peer connect, and capture-phase image drag-and-drop.
+
+- Custom domain `https://orb.ordalie.com/` (`Makefile`, `platforms/browser/web`, `mitosis/view`, `cmd/orb`, `platforms/desktop`, `platforms/native/mitosis/daemon`):
+  - Added `platforms/browser/web/public/CNAME` (`orb.ordalie.com`) staged into `browser-dist`, allowed `https://orb.ordalie.com` in daemon `browserOrigins`, and switched default browser join/QR URLs to `https://orb.ordalie.com/`.
+
 - Fixed Web browser (`this tab` WASM) Codex subscription support, live model catalog refresh, and image drag-and-drop (`ai/api`, `platforms/worker`, `cmd/orb-worker`, `platforms/browser/web`):
   - Defaulted `openai-codex` transport to SSE on `js/wasm` (`openaicodexresponses_websocket.go`) so browser sessions never stall on forbidden `fetch()` WebSocket upgrades and stream directly through `peer.Relay`.
   - Wired `accounts.Store` + automatic multi-account failover (`withAccountFailover` & `resolveCodexToken`) into `worker.Instance`, so `this tab` honors synced named accounts in `accounts.json` and automatically fails over when an expired/revoked default Codex token sits alongside a healthy account.

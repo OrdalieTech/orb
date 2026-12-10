@@ -130,7 +130,7 @@ func runMitosisPair(ctx context.Context, profile string, auto, browser bool, str
 	return reportInSync(ctx, client, streams, claimed.Claimant, client.Call(ctx, "sync", map[string]string{"add": claimed.Claimant}, nil))
 }
 
-const browserPage = "https://ordalietech.github.io/orb/"
+const browserPage = "https://orb.ordalie.com/"
 
 // reportInSync waits up to a minute for this Orb and peer to share the sync group, then says so
 // in one line. added is how adding peer to the group went, nil from the device that joins.

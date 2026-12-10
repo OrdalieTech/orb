@@ -40,7 +40,7 @@ VERSION ?= $(shell git describe --tags --always)
 browser-dist: browser-build
 	cd .tools && dir="$(VERSION)-$$(find browser -type f | sort | xargs cat | shasum -a 256 | cut -c1-12)" && rm -rf browser-dist && \
 	mkdir -p "browser-dist/$$dir" && cp -R browser/. "browser-dist/$$dir/" && \
-	cp browser/sw.js browser/manifest.webmanifest browser/icon-192.png browser/icon-512.png browser/apple-touch-icon.png browser-dist/ && \
+	cp browser/CNAME browser/sw.js browser/manifest.webmanifest browser/icon-192.png browser/icon-512.png browser/apple-touch-icon.png browser-dist/ && \
 	sed "s|<head>|&<base href=\"$$dir/\">|" browser/index.html > browser-dist/index.html && \
 	tar -czf "orb_$(VERSION)_browser.tar.gz" -C browser-dist .
 
