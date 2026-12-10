@@ -5,25 +5,18 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
-## [0.34.2] - 2026-12-10
+## [0.34.4] - 2026-12-10
 
-Adds a minimal, zero-clutter first-run onboarding frame with a 3-step breadcrumb (`01 Connect a provider › 02 Pair a device › 03 Send a prompt`) and 1-click provider shortcuts across Web (`Home.svelte` + `PairScreen.svelte`), Desktop (`platforms/desktop/home.go`), and Android (`Home.kt`).
-
-- Minimal first-run onboarding (`platforms/browser/web`, `platforms/desktop`, `platforms/android`):
-  - Added a centered, auto-dismissing onboarding card on Home whenever no provider/model is connected yet (reusing existing tokens and components, with quick-connect buttons for Anthropic, OpenAI, Mistral, Google, and Mitosis pairing) and upgraded Web's `PairScreen` with a 1-line Orb summary, 3-step breadcrumb, and 1-click command copy.
-
-## [0.34.1] - 2026-12-10
-
-Moves the hosted Orb Web PWA and browser QR pairing links to the custom domain `https://orb.ordalie.com/` (preserving `CNAME` in GitHub Pages builds and allowing `https://orb.ordalie.com` in Mitosis daemon loopback origins), and fixes browser-tab (`js/wasm`) OpenAI Codex SSE streaming + multi-account failover, live model catalog refresh on peer connect, and capture-phase image drag-and-drop.
+Ships the custom hosted Web PWA domain `https://orb.ordalie.com/` (including `CNAME` in GitHub Pages builds, Mitosis daemon loopback origin support, and updated QR/pairing links across all clients), minimal first-run onboarding with a 3-step breadcrumb across Web, Desktop, and Android, and browser-tab (`js/wasm`) fixes for OpenAI Codex SSE streaming + multi-account failover, live model catalog refresh on peer connect, and capture-phase image drag-and-drop.
 
 - Custom domain `https://orb.ordalie.com/` (`Makefile`, `platforms/browser/web`, `mitosis/view`, `cmd/orb`, `platforms/desktop`, `platforms/native/mitosis/daemon`):
   - Added `platforms/browser/web/public/CNAME` (`orb.ordalie.com`) staged into `browser-dist`, allowed `https://orb.ordalie.com` in daemon `browserOrigins`, and switched default browser join/QR URLs to `https://orb.ordalie.com/`.
-
-- Fixed Web browser (`this tab` WASM) Codex subscription support, live model catalog refresh, and image drag-and-drop (`ai/api`, `platforms/worker`, `cmd/orb-worker`, `platforms/browser/web`):
-  - Defaulted `openai-codex` transport to SSE on `js/wasm` (`openaicodexresponses_websocket.go`) so browser sessions never stall on forbidden `fetch()` WebSocket upgrades and stream directly through `peer.Relay`.
-  - Wired `accounts.Store` + automatic multi-account failover (`withAccountFailover` & `resolveCodexToken`) into `worker.Instance`, so `this tab` honors synced named accounts in `accounts.json` and automatically fails over when an expired/revoked default Codex token sits alongside a healthy account.
-  - Added automatic `RefreshModels` on first Mitosis peer connection (`peer.refreshModelsOnConnect`, `instance.ModelsFresh()`, and Web `home` peer-connect refresh in `store.svelte.js`), fixing stale model catalogs when a tab boots before any relay peer connects.
-  - Hardened Web image/file drag-and-drop with capture-phase window `dragover`/`drop` routing (`App.svelte`), `data-prompt-key` per-pane targeting (`PromptBox.svelte`), and dual `dataTransfer.files` + `dataTransfer.items` extraction (`extractTransferFiles` / `isExternalFileTransfer` in `utils.js`).
+- Minimal first-run onboarding (`platforms/browser/web`, `platforms/desktop`, `platforms/android`):
+  - Added a centered, auto-dismissing onboarding card on Home (`01 Connect a provider › 02 Pair a device › 03 Send a prompt`) with 1-click provider shortcuts (Anthropic, OpenAI, Mistral, Google) and Mitosis pairing, plus an upgraded `PairScreen` with 1-click command copy.
+- Web browser (`this tab` WASM) Codex, models, and image drop fixes (`platforms/worker`, `cmd/orb-worker`, `platforms/browser/web`):
+  - Defaulted Worker/browser streaming transport to SSE (keeping `ai/api` kernel conformance untouched) and wired `accounts.Store` + automatic multi-account failover into `worker.Instance` (`withAccountFailover`, `resolveCodexToken`).
+  - Added `peer.RefreshModelsOnConnect` + `instance.ModelsFresh()` and Web peer-connect refresh in `store.svelte.js` so live model catalogs always update once a Mitosis relay peer connects.
+  - Hardened Web image/file drag-and-drop with capture-phase window listeners (`App.svelte`), per-pane `data-prompt-key` routing (`PromptBox.svelte`), and dual `dataTransfer.files` + `dataTransfer.items` extraction (`utils.js`).
 
 ## [0.34.0] - 2026-12-10
 
