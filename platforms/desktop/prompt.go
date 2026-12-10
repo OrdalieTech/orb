@@ -229,6 +229,11 @@ func (a *app) promptBox(t *Tab, placeholder string) {
 
 			// Completions & attachment chips update in their own isolated scope ABOVE the TextArea
 			// so typing or attaching files NEVER unmounts the TextArea or moves the caret!
+			choicePick := 0
+			choiceKB := newKBList(&choicePick, true)
+			choiceDismissed := ""
+			choiceScroll := a.scrollFor("prompt-choices:" + id)
+
 			ui.DynamicOn(func() string {
 				curDraft := draftSig.Get()
 				rev := a.bothRev()
@@ -237,7 +242,7 @@ func (a *app) promptBox(t *Tab, placeholder string) {
 				if !hasSlashOrAt && attCount == 0 {
 					return "empty"
 				}
-				return fmt.Sprintf("%d:%d:%s", rev, attCount, curDraft)
+				return fmt.Sprintf("%d:%d:%s:%s", rev, attCount, curDraft, choiceDismissed)
 			}, func(string) {
 				prevBuilding, prevNeighbor := a.building, a.carouselNeighbor
 				a.building, a.carouselNeighbor = tilePtr, isNeighbor
@@ -250,18 +255,26 @@ func (a *app) promptBox(t *Tab, placeholder string) {
 				if id != "" {
 					curTab = o.tab(id)
 				}
-				choices := computeChoices(draftSig.Peek(), curTab)
+				curDraft := draftSig.Peek()
+				var choices []choice
+				if curDraft != choiceDismissed {
+					choices = computeChoices(curDraft, curTab)
+				}
+				choiceKB.resetRows()
+				choiceKB.clamp(len(choices))
 				if len(choices) > 0 {
-					ui.ScrollView().Key("prompt-choices").Style(s.Width(s.Fill), s.MaxHeight(220), s.BorderColor(pal.rule.Alpha(0.6)), s.BorderWidth(0, 0, 1, 0), s.Padding(6, 6, 2)).Children(func() {
-						for _, ch := range choices {
-							ch := ch
-							row := hover(ui.Row().Key(ch.name).Style(s.Width(s.Fill), s.Padding(6, 10), s.Gap(12), s.Radius(8)), pal.bg).Children(func() {
+					ui.ScrollView().Key("prompt-choices").TrackScroll(choiceScroll).OnPointerMove(choiceKB.onPointerMove).Style(s.Width(s.Fill), s.MaxHeight(220), s.Overflow(s.Scroll), s.BorderColor(pal.rule.Alpha(0.6)), s.BorderWidth(0, 0, 1, 0), s.Padding(6, 6, 2)).Children(func() {
+						for ci, ch := range choices {
+							ci, ch := ci, ch
+							row := ui.Row().Key(ch.name).Style(s.Width(s.Fill), s.Padding(6, 10), s.Gap(12), s.Radius(8)).Children(func() {
 								ui.Text(ch.name).Style(s.FontWeight(s.Weight(strong)), s.SingleLine(true))
 								ui.Text(ch.hint).Style(s.Grow(1), s.Basis(0), s.FontSize(small), s.TextColor(pal.meta), s.SingleLine(true))
 							})
-							if press(row) {
+							choiceKB.bindRow(ci, row, pal.bg)
+							onPress(row, func() {
 								ch.pick()
-							}
+								a.bump()
+							})
 						}
 					})
 				}
@@ -306,6 +319,10 @@ func (a *app) promptBox(t *Tab, placeholder string) {
 			}
 			in := ui.TextAreaBase(draftSig).Lines(1, maxLines).Placeholder(hint).OnChange(func() {
 				a.drafts[id] = draftSig.Peek()
+				choicePick = 0
+				choiceKB.lockPointer()
+				choiceKB.set(0)
+				choiceDismissed = ""
 			})
 			in.Key("prompt"+id).Style(s.Width(s.Fill), pad, s.FontSize(size), s.LineHeight(1.5), s.PlaceholderColor(pal.meta))
 			if ranges := promptTextRanges(draftSig.Peek(), *pal); len(ranges) > 0 {
@@ -322,25 +339,54 @@ func (a *app) promptBox(t *Tab, placeholder string) {
 					curTab = o.tab(id)
 				}
 				curBusy := curTab != nil && curTab.Busy
+				curText := k.Text()
+				var activeChoices []choice
+				if curText != choiceDismissed {
+					activeChoices = computeChoices(curText, curTab)
+				}
 				switch {
-				case k.Key == ui.KeyUp && k.Mods == 0 && k.Text() == "" && curTab != nil:
+				case len(activeChoices) > 0 && ((k.Key == ui.KeyDown && k.Mods == 0) || (k.Key == ui.KeyN && k.Mods == ui.Ctrl)):
+					choiceKB.move(1, len(activeChoices))
+					return true
+				case len(activeChoices) > 0 && ((k.Key == ui.KeyUp && k.Mods == 0) || (k.Key == ui.KeyP && k.Mods == ui.Ctrl)):
+					choiceKB.move(-1, len(activeChoices))
+					return true
+				case len(activeChoices) > 0 && k.Key == ui.KeyEscape && k.Mods == 0:
+					choiceDismissed = curText
+					a.bump()
+					return true
+				case len(activeChoices) > 0 && k.Key == ui.KeyTab && k.Mods == 0:
+					activeChoices[clampIndex(choicePick, len(activeChoices))].pick()
+					k.SetText(draftSig.Peek())
+					a.bump()
+					return true
+				case k.Key == ui.KeyUp && k.Mods == 0 && curText == "" && curTab != nil:
 					rows := o.rows[curTab.ID]
 					for i := len(rows) - 1; i >= 0; i-- {
 						if rows[i].Kind == "you" && rows[i].EntryID != "" {
 							a.startEditMessage(curTab.ID, rows[i].EntryID, rows[i].Text)
+							a.bump()
 							return true
 						}
 					}
 					return false
-				case k.Mods == ui.Shift && (k.Key == ui.KeyLeft || k.Key == ui.KeyRight) && k.Text() == "":
+				case k.Mods == ui.Shift && (k.Key == ui.KeyLeft || k.Key == ui.KeyRight) && curText == "":
 					if k.Key == ui.KeyLeft {
 						a.move(-1)
 					} else {
 						a.move(1)
 					}
+					a.bump()
 					return true
 				case k.Key == ui.KeyEnter && k.Mods == 0:
-					text := a.composeMessage(id, k.Text())
+					if len(activeChoices) > 0 {
+						picked := activeChoices[clampIndex(choicePick, len(activeChoices))]
+						picked.pick()
+						k.SetText(draftSig.Peek())
+						a.bump()
+						return true
+					}
+					text := a.composeMessage(id, curText)
 					k.SetText("")
 					draftSig.Set("")
 					a.drafts[id] = ""
@@ -350,13 +396,6 @@ func (a *app) promptBox(t *Tab, placeholder string) {
 						send(text)
 					}
 					return true
-				case k.Key == ui.KeyTab && k.Mods == 0:
-					choices := computeChoices(k.Text(), curTab)
-					if len(choices) > 0 {
-						choices[0].pick()
-						k.SetText(draftSig.Peek())
-						return true
-					}
 				}
 				return false
 			})

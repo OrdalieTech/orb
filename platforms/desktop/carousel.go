@@ -106,9 +106,9 @@ type stageKey struct {
 }
 
 func (a *app) currentStageKey(winW float32, darkMode bool) stageKey {
-	rev := a.bothRev()
+	_ = a.bothRev()
 	if a.overview {
-		return stageKey{mode: "overview", dark: darkMode, rev: rev}
+		return stageKey{mode: "overview", dark: darkMode, rev: a.bothRev()}
 	}
 	if a.carouselActive(winW) {
 		parts := make([]string, len(a.workspaces))
@@ -126,7 +126,45 @@ func (a *app) currentStageKey(winW float32, darkMode bool) stageKey {
 			dark:   darkMode,
 		}
 	}
-	return stageKey{mode: "plain", dark: darkMode, rev: rev}
+	// Plain mode (1 tab, narrow window, or carousel off): keep stage structural so live
+	// streaming bumpData() ticks NEVER destroy promptBox, inline message editors, or FilePane!
+	// Home screen still rebuilds on bothRev so live peer/thread lists stay fresh.
+	if a.home || a.onScreen() == nil {
+		return stageKey{mode: "plain-home", dark: darkMode, rev: a.bothRev()}
+	}
+	var sb strings.Builder
+	sb.Grow(96)
+	fmt.Fprintf(&sb, "ws%d|", a.activeWS)
+	if a.dragging {
+		sb.WriteString("D|")
+	}
+	if a.zoomed != nil {
+		fmt.Fprintf(&sb, "Z%p|", a.zoomed)
+	}
+	if a.cardClickRev != nil {
+		if r := a.cardClickRev["plain"]; r != 0 {
+			fmt.Fprintf(&sb, "C%d|", r)
+		}
+	}
+	top := a.onScreen()
+	for _, pane := range top.tiles(nil) {
+		fmt.Fprintf(&sb, "%p:%s", pane, pane.tab)
+		if pane.shell {
+			sb.WriteString(":sh")
+		}
+		if pane == a.active {
+			sb.WriteString(":f")
+		}
+		if isFileTab(pane.tab) {
+			if st := a.files[pane.tab]; st != nil {
+				fmt.Fprintf(&sb, ":F%d:%v:%v:%v:%d:%d", len(st.content), st.loading, st.content != st.savedContent, st.saving, len(st.err), len(st.name))
+			}
+		} else if a.o != nil && a.o.tab(pane.tab) != nil {
+			sb.WriteString(":T")
+		}
+		sb.WriteByte(';')
+	}
+	return stageKey{mode: "plain", wsSpec: sb.String(), dark: darkMode}
 }
 
 // cardRenderKey is a per-workspace reactive fingerprint so switching activeWS or streaming

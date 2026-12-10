@@ -327,7 +327,7 @@ func (a *app) explorer() {
 	}
 	scroll := a.scrollFor("explorer")
 	scroll.ScrollTo(0, 0)
-	pickSig := ui.NewSignal(a.dirPick)
+	kb := newKBList(&a.dirPick, true)
 
 	computeShown := func() (FSList, []FSEntry, string) {
 		d := a.dirFiles
@@ -353,11 +353,7 @@ func (a *app) explorer() {
 	}
 	movePick := func(delta int) {
 		_, shown, _ := computeShown()
-		if len(shown) == 0 {
-			return
-		}
-		a.dirPick = (a.dirPick + delta + len(shown)) % len(shown)
-		pickSig.Set(a.dirPick)
+		kb.move(delta, len(shown))
 	}
 	body := func() {
 		ui.DynamicOn(func() string {
@@ -403,8 +399,8 @@ func (a *app) explorer() {
 		in := field(&a.path, "filter · or a path, ↩", false)
 		in.Style(style.Margin(6, 10, 4), style.FontSize(small)).AutoFocus()
 		in.OnChange(func() {
-			a.dirPick = 0
-			pickSig.Set(0)
+			kb.lockPointer()
+			kb.set(0)
 			scroll.ScrollTo(0, 0)
 			a.bumpOverlayFilter()
 		})
@@ -442,7 +438,7 @@ func (a *app) explorer() {
 			}
 		})
 		ui.Shortcut(0, ui.KeyEscape, func() { a.exploring = ""; a.bump() })
-		ui.ScrollView().Key("explorer-scroll").TrackScroll(scroll).Style(style.Width(style.Fill), style.MaxHeight(340), style.Overflow(style.Scroll), style.Shrink(1), style.Padding(2, 10, 4)).Children(func() {
+		ui.ScrollView().Key("explorer-scroll").TrackScroll(scroll).OnPointerMove(kb.onPointerMove).Style(style.Width(style.Fill), style.MaxHeight(340), style.Overflow(style.Scroll), style.Shrink(1), style.Padding(2, 10, 4)).Children(func() {
 			type dirListKey struct {
 				ovRev int
 				path  string
@@ -461,8 +457,8 @@ func (a *app) explorer() {
 				}
 			}, func(dirListKey) {
 				d, shown, q := computeShown()
-				a.dirPick = clampIndex(a.dirPick, len(shown))
-				pickSig.Set(a.dirPick)
+				kb.resetRows()
+				kb.clamp(len(shown))
 				if a.dirErr != "" {
 					ui.Text(a.dirErr).Style(style.FontSize(12), style.TextColor(rupture), style.Padding(6, 4))
 				}
@@ -479,18 +475,13 @@ func (a *app) explorer() {
 					if x.Dir {
 						labelName += "/"
 					}
-					bgFn := func() style.Color {
-						if pickSig.Get() == i {
-							return pal.raised
-						}
-						return style.Transparent
-					}
-					row := dirRow(labelName, x.Git).Style(style.Background(bgFn))
-					row.OnHover(func(in bool) {
-						if in {
-							a.dirPick = i
+					row := ui.Row().Key("d:"+labelName).Style(style.Width(style.Fill), style.Padding(6, 8), style.Radius(soft), style.Gap(8), style.Align(style.Center)).Children(func() {
+						ui.Text(labelName).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.SingleLine(true))
+						if x.Git {
+							label("git").Style(style.TextColor(pal.meta))
 						}
 					})
+					kb.bindRow(i, row, pal.raised)
 					if x.Dir {
 						row.OnPointer(func(e ui.PointerEvent) {
 							if e.Kind == ui.PointerPress && e.Clicks >= 2 {

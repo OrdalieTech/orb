@@ -73,6 +73,23 @@ func (a *app) tabTranscriptKey(tabID string, neighbor bool) string {
 			fmt.Fprintf(&sb, ":c%d", r)
 		}
 	}
+	if a.activityToggled[tabID] {
+		sb.WriteString(":act1")
+	}
+	var expKeys []string
+	for k, v := range a.expanded {
+		if v && strings.Contains(k, tabID) {
+			expKeys = append(expKeys, k)
+		}
+	}
+	if len(expKeys) > 0 {
+		slices.Sort(expKeys)
+		sb.WriteString(":ex:")
+		sb.WriteString(strings.Join(expKeys, ","))
+	}
+	if d := a.details[tabID]; len(d) > 0 {
+		fmt.Fprintf(&sb, ":dt%d", len(d))
+	}
 	if a.editingEntry != "" {
 		sb.WriteString(":ed:")
 		sb.WriteString(a.editingEntry)
@@ -422,7 +439,12 @@ func (a *app) turn(rows []Row, first bool, t *Tab) {
 					ed := ui.TextAreaBase(editSig).Lines(1, 8).OnChange(func() { a.editingText = editSig.Get() })
 					ed.Key("edit-in:"+you.EntryID).Style(style.Width(style.Fill), style.FontSize(size), style.TextColor(pal.fg))
 					if a.editingFocus {
+						c := ui.Current()
+						ed.Focus(ui.FocusOptions{PreventScroll: true})
 						ed.AutoFocus()
+						c.After(0, func() {
+							ed.Focus(ui.FocusOptions{PreventScroll: true})
+						})
 						a.editingFocus = false
 					}
 					ed.OnTextKey(func(k ui.TextKey) bool {
@@ -1593,14 +1615,12 @@ func (a *app) modelSheet() {
 		bumpFilter()
 	}
 
+	kb := newKBList(&a.modelPick, true)
+	a.modelPickSig = kb.pickSig
 	movePick := func(delta int) {
 		t := currentTab()
 		vis, _, _, _ := computeVisible(t)
-		if len(vis) == 0 {
-			return
-		}
-		a.modelPick = (a.modelPick + delta + len(vis)) % len(vis)
-		a.modelPickSig.Set(a.modelPick)
+		kb.move(delta, len(vis))
 	}
 
 	open := true
@@ -1684,8 +1704,8 @@ func (a *app) modelSheet() {
 		in := field(&a.query, "Search models", false)
 		in.Style(style.Margin(10, 12, 6)).AutoFocus()
 		in.OnChange(func() {
-			a.modelPick = 0
-			a.modelPickSig.Set(0)
+			kb.lockPointer()
+			kb.set(0)
 			a.modelScroll.ScrollTo(0, 0)
 			bumpFilter()
 		})
@@ -1783,10 +1803,12 @@ func (a *app) modelSheet() {
 		})
 
 		// 4. Persistent Scrollable Model List (TrackScroll preserves Y across all updates;
-		// NEVER rebuilds on hover, NEVER rebuilds on unrelated background streaming!)
+		// NEVER rebuilds on hover, NEVER rebuilds on unrelated background streaming;
+		// kbList locks out stationary mouse hover during keyboard arrow navigation & auto-scrolls!)
 		ui.ScrollView().
 			Key("model-sheet-scroll").
 			TrackScroll(a.modelScroll).
+			OnPointerMove(kb.onPointerMove).
 			Style(style.Width(style.Fill), style.MaxHeight(300), style.Overflow(style.Scroll), style.Shrink(1), style.Padding(0, 4, 4)).
 			Children(func() {
 				type listKey struct {
@@ -1825,26 +1847,20 @@ func (a *app) modelSheet() {
 					}
 					def := a.defaults[t.Peer]
 					visible, used, models, _ := computeVisible(t)
-					a.modelPick = clampIndex(a.modelPick, len(visible))
-					a.modelPickSig.Set(a.modelPick)
+					kb.resetRows()
+					kb.clamp(len(visible))
 
 					modelRow := func(idx int, key, short, prov, id string) {
 						isDef := def != nil && id == def.Model
 						chosen := id == t.Model
-						bgFn := func() style.Color {
-							if a.modelPickSig.Get() == idx {
-								return pal.raised
-							}
-							return style.Transparent
-						}
-						row := hover(ui.Row().Key(key).Style(
+						row := ui.Row().Key(key).Style(
 							style.Width(style.Fill),
 							style.Padding(8, 12),
 							style.Radius(8),
 							style.Gap(10),
 							style.Align(style.Center),
-							style.Background(bgFn),
-						), pal.hover)
+						)
+						kb.bindRow(idx, row, pal.raised)
 						row.Children(func() {
 							w := 400
 							if chosen {

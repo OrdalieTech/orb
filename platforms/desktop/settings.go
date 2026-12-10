@@ -99,8 +99,9 @@ func (a *app) providersScreen(peer string) {
 		a.reloadAccounts(peer)
 		a.readDefault(peer, nil)
 	}
-	q := strings.ToLower(strings.TrimSpace(pg.query))
+	queryRev := ui.NewSignal(0)
 	has := func(s ...string) bool {
+		q := strings.ToLower(strings.TrimSpace(pg.query))
 		for _, v := range s {
 			if strings.Contains(strings.ToLower(v), q) {
 				return true
@@ -122,77 +123,88 @@ func (a *app) providersScreen(peer string) {
 	}
 	page(func() {
 		header("Providers", sub, a.up(), nil)
-		field(&pg.query, "Anthropic, OpenAI, Groq…", false).Style(style.Margin(0, margin, 4))
+		in := field(&pg.query, "Anthropic, OpenAI, Groq…", false)
+		in.Style(style.Margin(0, margin, 4)).OnChange(func() {
+			if activePageScroll != nil {
+				activePageScroll.ScrollTo(0, 0)
+			}
+			queryRev.Set(queryRev.Peek() + 1)
+		})
 	}, func() {
-		var accounts []Account
-		for _, ac := range pg.accounts {
-			if has(ac.Name, ac.ProviderName) {
-				accounts = append(accounts, ac)
-			}
-		}
-		if pg.note != "" {
-			ui.Text(pg.note).Style(style.FontSize(small), style.TextColor(rupture), style.Padding(6, 0, 6, 0))
-		}
-		if d := a.defaults[peer]; d != nil && len(d.Models) > 0 {
-			_, model, ok := strings.Cut(d.Model, "/")
-			if !ok {
-				model = d.Model
-			}
-			if press(settingsLine("default model", strings.Trim(model+" · "+d.Thinking, " ·"), "change ›", true)) {
-				a.chooseModel(d, false)
-			}
-		}
-		if len(accounts) > 0 {
-			label("accounts · quota left").Style(style.Padding(22, 0, 4), style.TextColor(pal.meta))
-			for _, ac := range accounts {
-				a.accountRow(peer, ac)
-			}
-		}
-		// The ready ones a line each; the rest, many and alike, in a grid of names to sign in to.
-		group := func(name string, keep func(Provider) bool) {
-			var in []Provider
-			for _, pr := range pg.providers {
-				if keep(pr) && has(pr.Name, pr.ID) {
-					in = append(in, pr)
+		ui.DynamicOn(queryRev.Get, func(int) {
+			q := strings.ToLower(strings.TrimSpace(pg.query))
+			var accounts []Account
+			for _, ac := range pg.accounts {
+				if has(ac.Name, ac.ProviderName) {
+					accounts = append(accounts, ac)
 				}
 			}
-			if len(in) == 0 {
-				return
+			if pg.note != "" {
+				ui.Text(pg.note).Style(style.FontSize(small), style.TextColor(rupture), style.Padding(6, 0, 6, 0))
 			}
-			label(name).Style(style.Padding(22, 0, 4), style.TextColor(pal.meta))
-			if in[0].Ready {
-				for _, pr := range in {
-					a.providerRow(peer, pr)
+			if d := a.defaults[peer]; d != nil && len(d.Models) > 0 {
+				_, model, ok := strings.Cut(d.Model, "/")
+				if !ok {
+					model = d.Model
 				}
-				return
+				if press(settingsLine("default model", strings.Trim(model+" · "+d.Thinking, " ·"), "change ›", true)) {
+					a.chooseModel(d, false)
+				}
 			}
-			ui.Box().Style(style.Width(style.Fill), style.Columns(style.Repeat(map[bool]int{true: 2, false: 3}[a.narrow], style.Fr(1))), style.Gap(6)).Children(func() {
-				for _, pr := range in {
-					cell := ui.Row().Key(pr.ID).Style(style.Padding(8, 10), style.Gap(8), style.Radius(soft), style.BorderWidth(1), style.BorderColor(pal.rule), style.Align(style.Center)).Children(func() {
-						ui.Text(pr.Name).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.FontSize(small), style.FontWeight(style.Weight(medium)), style.SingleLine(true))
-						ui.Text("›").Style(style.TextColor(pal.meta))
-					})
-					hover(cell, pal.hover)
-					if press(cell) {
-						a.push(screen{kind: "vendor", peer: peer, arg: pr.ID})
+			if len(accounts) > 0 {
+				label("accounts · quota left").Style(style.Padding(22, 0, 4), style.TextColor(pal.meta))
+				for _, ac := range accounts {
+					a.accountRow(peer, ac)
+				}
+			}
+			// The ready ones a line each; the rest, many and alike, in a grid of names to sign in to.
+			group := func(name string, keep func(Provider) bool) {
+				var in []Provider
+				for _, pr := range pg.providers {
+					if keep(pr) && has(pr.Name, pr.ID) {
+						in = append(in, pr)
 					}
 				}
-			})
-		}
-		account := func(pr Provider) bool {
-			for _, m := range pr.Methods {
-				if m.Account {
-					return true
+				if len(in) == 0 {
+					return
 				}
+				label(name).Style(style.Padding(22, 0, 4), style.TextColor(pal.meta))
+				if in[0].Ready {
+					for _, pr := range in {
+						a.providerRow(peer, pr)
+					}
+					return
+				}
+				ui.Box().Style(style.Width(style.Fill), style.Columns(style.Repeat(map[bool]int{true: 2, false: 3}[a.narrow], style.Fr(1))), style.Gap(6)).Children(func() {
+					for _, pr := range in {
+						pr := pr
+						cell := ui.Row().Key(pr.ID).Style(style.Padding(8, 10), style.Gap(8), style.Radius(soft), style.BorderWidth(1), style.BorderColor(pal.rule), style.Align(style.Center)).Children(func() {
+							ui.Text(pr.Name).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.FontSize(small), style.FontWeight(style.Weight(medium)), style.SingleLine(true))
+							ui.Text("›").Style(style.TextColor(pal.meta))
+						})
+						hover(cell, pal.hover)
+						onPress(cell, func() {
+							a.push(screen{kind: "vendor", peer: peer, arg: pr.ID})
+							a.bump()
+						})
+					}
+				})
 			}
-			return false
-		}
-		group("ready", func(pr Provider) bool { return pr.Ready })
-		group("sign in with your subscription", func(pr Provider) bool { return !pr.Ready && account(pr) })
-		group("add an api key", func(pr Provider) bool { return !pr.Ready && !account(pr) })
-		if q != "" && !slices.ContainsFunc(pg.providers, func(pr Provider) bool { return has(pr.Name, pr.ID) }) && len(accounts) == 0 {
-			empty("no provider matches “" + pg.query + "”")
-		}
+			account := func(pr Provider) bool {
+				for _, m := range pr.Methods {
+					if m.Account {
+						return true
+					}
+				}
+				return false
+			}
+			group("ready", func(pr Provider) bool { return pr.Ready })
+			group("sign in with your subscription", func(pr Provider) bool { return !pr.Ready && account(pr) })
+			group("add an api key", func(pr Provider) bool { return !pr.Ready && !account(pr) })
+			if q != "" && !slices.ContainsFunc(pg.providers, func(pr Provider) bool { return has(pr.Name, pr.ID) }) && len(accounts) == 0 {
+				empty("no provider matches “" + pg.query + "”")
+			}
+		})
 	})
 }
 

@@ -632,7 +632,7 @@ func (a *app) launcherSheet() {
 	open := true
 	scroll := a.scrollFor("launcher")
 	scroll.ScrollTo(0, 0)
-	pickSig := ui.NewSignal(a.launcher.pick)
+	kb := newKBList(&a.launcher.pick, true)
 
 	computeItems := func() ([]launcherItem, bool) {
 		a.scheduleLauncherFind()
@@ -660,12 +660,7 @@ func (a *app) launcherSheet() {
 
 	movePick := func(delta int) {
 		items, _ := computeItems()
-		if len(items) == 0 {
-			return
-		}
-		a.launcher.pick = (a.launcher.pick + delta + len(items)) % len(items)
-		a.launcher.pointerLocked = true
-		pickSig.Set(a.launcher.pick)
+		kb.move(delta, len(items))
 	}
 
 	modal(&open, 600, func() {
@@ -680,9 +675,8 @@ func (a *app) launcherSheet() {
 				onPress(backBtn, func() {
 					a.launcher.browsePeer = ""
 					a.launcher.query = ""
-					a.launcher.pick = 0
-					a.launcher.pointerLocked = true
-					pickSig.Set(0)
+					kb.lockPointer()
+					kb.set(0)
 					scroll.ScrollTo(0, 0)
 					a.bumpOverlayFilter()
 				})
@@ -700,9 +694,8 @@ func (a *app) launcherSheet() {
 		in := field(&a.launcher.query, "New tab: search files, conversations, ~/path, terminal…", false)
 		in.Style(s.Margin(10, 12, 6)).AutoFocus()
 		in.OnChange(func() {
-			a.launcher.pick = 0
-			a.launcher.pointerLocked = true
-			pickSig.Set(0)
+			kb.lockPointer()
+			kb.set(0)
 			scroll.ScrollTo(0, 0)
 			a.bumpOverlayFilter()
 		})
@@ -723,9 +716,8 @@ func (a *app) launcherSheet() {
 			if a.launcher.pick < len(items) {
 				if next, ok := launcherTabComplete(items[a.launcher.pick]); ok {
 					a.launcher.query = next
-					a.launcher.pick = 0
-					a.launcher.pointerLocked = true
-					pickSig.Set(0)
+					kb.lockPointer()
+					kb.set(0)
 					a.bumpOverlayFilter()
 				}
 			}
@@ -740,18 +732,13 @@ func (a *app) launcherSheet() {
 				a.launcherBrowse(a.launcher.browsePeer, "")
 			} else {
 				a.launcher.browsePeer = ""
-				a.launcher.pick = 0
-				a.launcher.pointerLocked = true
+				kb.lockPointer()
+				kb.set(0)
 			}
 			a.bumpOverlayFilter()
 		})
 
-		ui.ScrollView().Key("launcher-scroll").TrackScroll(scroll).Style(s.Width(s.Fill), s.MaxHeight(420), s.Overflow(s.Scroll), s.Shrink(1), s.Padding(0, 6, 8)).OnPointerMove(func(x, y float32) {
-			if x != a.launcher.lastPtrX || y != a.launcher.lastPtrY {
-				a.launcher.lastPtrX, a.launcher.lastPtrY = x, y
-				a.launcher.pointerLocked = false
-			}
-		}).Children(func() {
+		ui.ScrollView().Key("launcher-scroll").TrackScroll(scroll).OnPointerMove(kb.onPointerMove).Style(s.Width(s.Fill), s.MaxHeight(420), s.Overflow(s.Scroll), s.Shrink(1), s.Padding(0, 6, 8)).Children(func() {
 			type launcherListKey struct {
 				ovRev   int
 				rev     int
@@ -776,8 +763,8 @@ func (a *app) launcherSheet() {
 				}
 			}, func(launcherListKey) {
 				items, browsing := computeItems()
-				a.launcher.pick = min(max(a.launcher.pick, 0), max(len(items)-1, 0))
-				pickSig.Set(a.launcher.pick)
+				kb.resetRows()
+				kb.clamp(len(items))
 				if browsing && a.launcher.browseErr != "" {
 					ui.Text(a.launcher.browseErr).Style(s.Padding(12, 10), s.FontSize(12), s.TextColor(rupture))
 				}
@@ -791,13 +778,7 @@ func (a *app) launcherSheet() {
 						lastSection = it.section
 						label(it.section).Style(s.Padding(8, 10, 2))
 					}
-					bgFn := func() s.Color {
-						if pickSig.Get() == i {
-							return pal.raised
-						}
-						return s.Transparent
-					}
-					row := hover(ui.Row().Key(fmt.Sprint(i)).Style(s.Width(s.Fill), s.Padding(7, 10), s.Gap(10), s.Radius(8), s.Align(s.Center), s.Background(bgFn)), pal.hover).Children(func() {
+					row := ui.Row().Key(fmt.Sprint(i)).Style(s.Width(s.Fill), s.Padding(7, 10), s.Gap(10), s.Radius(8), s.Align(s.Center)).Children(func() {
 						if it.icon != nil {
 							feather(it.icon, 14, pal.mute)
 						} else if it.hue >= 0 {
@@ -814,11 +795,7 @@ func (a *app) launcherSheet() {
 							ui.Text(it.meta).Style(s.FontSize(12), s.TextColor(pal.meta), s.SingleLine(true))
 						}
 					})
-					row.OnHover(func(in bool) {
-						if in && !a.launcher.pointerLocked {
-							a.launcher.pick = i
-						}
-					})
+					kb.bindRow(i, row, pal.raised)
 					onPress(row, func() {
 						a.launcher.pick = i
 						choose(clickSplit(row))

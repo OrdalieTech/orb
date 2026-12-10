@@ -1337,6 +1337,11 @@ func (a *app) bumpCard(scope string) {
 			a.cardClickRev = map[string]int{}
 		}
 		a.cardClickRev[wsID]++
+	} else if scope == "plain" {
+		if a.cardClickRev == nil {
+			a.cardClickRev = map[string]int{}
+		}
+		a.cardClickRev["plain"]++
 	} else if tabID, ok := strings.CutPrefix(scope, "chat:"); ok {
 		if a.chatClickRev == nil {
 			a.chatClickRev = map[string]int{}
@@ -1360,16 +1365,21 @@ func (a *app) chatScrollFor(tabID string) *ui.ScrollState {
 	return st
 }
 
+func (a *app) overlayOrEditOpen() bool {
+	return a.editingEntry != "" || a.model != "" || a.palette || a.launcher.open ||
+		a.shortcutsOpen || a.picker != nil || a.exploring != "" || a.rename != nil || len(a.stack) > 0
+}
+
 // bump triggers a re-evaluation of the dynamic view.
 func (a *app) bump() {
-	wasFocused := a.active != nil && a.active.boxAt.FocusWithin()
+	wasFocused := !a.overlayOrEditOpen() && a.active != nil && a.active.boxAt.FocusWithin()
 	if wasFocused {
 		a.keepPromptFocus = true
 	}
 	if a.rev != nil {
 		a.rev.Set(a.rev.Get() + 1)
 	}
-	if wasFocused && (a.active == nil || !a.active.boxAt.FocusWithin()) {
+	if wasFocused && !a.overlayOrEditOpen() && (a.active == nil || !a.active.boxAt.FocusWithin()) {
 		a.promptEl.Focus(ui.FocusOptions{PreventScroll: true})
 	}
 }
@@ -1405,14 +1415,14 @@ func (a *app) overlayRev() int {
 
 // bumpData updates live Mitosis state in Top Bar and panes WITHOUT disturbing any open modal or popover.
 func (a *app) bumpData() {
-	wasFocused := a.active != nil && a.active.boxAt.FocusWithin()
+	wasFocused := !a.overlayOrEditOpen() && a.active != nil && a.active.boxAt.FocusWithin()
 	if wasFocused {
 		a.keepPromptFocus = true
 	}
 	if a.dataRev != nil {
 		a.dataRev.Set(a.dataRev.Get() + 1)
 	}
-	if wasFocused && (a.active == nil || !a.active.boxAt.FocusWithin()) {
+	if wasFocused && !a.overlayOrEditOpen() && (a.active == nil || !a.active.boxAt.FocusWithin()) {
 		a.promptEl.Focus(ui.FocusOptions{PreventScroll: true})
 	}
 }
@@ -1454,6 +1464,135 @@ func watchDialog(open *bool, onClose func()) *ui.Signal[bool] {
 		}
 	})
 	return sig
+}
+
+// kbList implements keyboard-first list navigation across every picker/palette/model/launcher/
+// explorer/completion list in Orb Desktop:
+//   - Arrow keys (Up/Down/Ctrl+N/Ctrl+P) take priority, lock out stationary mouse hover
+//     (ptrLocked = true), update a reactive signal (zero rebuilds!), and auto-scroll the
+//     selected row into view via ScrollIntoView(Align: Nearest).
+//   - A mouse cursor parked over a row NEVER steals focus or renders a competing second
+//     highlight while the user navigates with the keyboard.
+//   - Pointer selection unlocks ONLY on a genuine physical pointer movement (>= 2px), and
+//     updates the single highlight via signal with zero Go rebuilds or dropped clicks.
+type kbList struct {
+	pickPtr    *int
+	pickSig    *ui.Signal[int]
+	ptrLocked  *ui.Signal[bool]
+	wrap       bool
+	lastX      float32
+	lastY      float32
+	hasPtr     bool
+	hoveredRow int
+	rows       map[int]ui.Element
+}
+
+func newKBList(pickPtr *int, wrap bool) *kbList {
+	init := 0
+	if pickPtr != nil {
+		init = *pickPtr
+	}
+	return &kbList{
+		pickPtr:    pickPtr,
+		pickSig:    ui.NewSignal(init),
+		ptrLocked:  ui.NewSignal(true),
+		wrap:       wrap,
+		hoveredRow: -1,
+		rows:       map[int]ui.Element{},
+	}
+}
+
+func (k *kbList) resetRows() {
+	clear(k.rows)
+	k.hoveredRow = -1
+}
+
+func (k *kbList) set(i int) {
+	if k.pickPtr != nil {
+		*k.pickPtr = i
+	}
+	k.pickSig.Set(i)
+}
+
+func (k *kbList) clamp(n int) int {
+	cur := 0
+	if k.pickPtr != nil {
+		cur = *k.pickPtr
+	}
+	cur = clampIndex(cur, n)
+	k.set(cur)
+	return cur
+}
+
+func (k *kbList) lockPointer() {
+	k.ptrLocked.Set(true)
+	k.hasPtr = false
+}
+
+func (k *kbList) move(delta, n int) {
+	if n <= 0 {
+		return
+	}
+	cur := 0
+	if k.pickPtr != nil {
+		cur = *k.pickPtr
+	}
+	var next int
+	if k.wrap {
+		next = (cur + delta + n) % n
+		if next < 0 {
+			next += n
+		}
+	} else {
+		next = min(max(cur+delta, 0), n-1)
+	}
+	k.lockPointer()
+	k.set(next)
+	if el, ok := k.rows[next]; ok && el.Valid() {
+		el.ScrollIntoView(ui.ScrollIntoViewOptions{})
+	}
+}
+
+func (k *kbList) onPointerMove(x, y float32) {
+	if !k.hasPtr {
+		k.lastX, k.lastY, k.hasPtr = x, y, true
+		return
+	}
+	dx := x - k.lastX
+	dy := y - k.lastY
+	if dx*dx+dy*dy >= 4 {
+		k.lastX, k.lastY = x, y
+		if k.ptrLocked.Peek() {
+			k.ptrLocked.Set(false)
+			if k.hoveredRow >= 0 {
+				k.set(k.hoveredRow)
+			}
+		}
+	}
+}
+
+func (k *kbList) bindRow(i int, row ui.Element, selectedBg style.Color) ui.Element {
+	k.rows[i] = row
+	row.Style(
+		style.Cursor(style.CursorPointer),
+		style.Background(func() style.Color {
+			if k.pickSig.Get() == i {
+				return selectedBg
+			}
+			return style.Transparent
+		}),
+	)
+	row.OnHover(func(in bool) {
+		if in {
+			k.hoveredRow = i
+			if !k.ptrLocked.Peek() {
+				k.set(i)
+			}
+		} else if k.hoveredRow == i {
+			k.hoveredRow = -1
+		}
+	})
+	return row
 }
 
 // listNav unifies keyboard navigation (Up/Down/Ctrl+P/Ctrl+N), pointer-lock on keyboard move,
@@ -1637,15 +1776,17 @@ func (a *app) pickerSheet() {
 	} else {
 		a.pickerPick = 0
 	}
-	pickSig := ui.NewSignal(a.pickerPick)
-	nav := listNav{pick: &a.pickerPick, n: n, wrap: true, bump: func() { pickSig.Set(a.pickerPick) }}
+	kb := newKBList(&a.pickerPick, true)
 	scroll := a.scrollFor("picker:" + pk.title)
 	scroll.ScrollTo(0, 0)
 	list := func() {
-		nav.bindKeys()
+		ui.Shortcut(0, ui.KeyDown, func() { kb.move(1, n) })
+		ui.Shortcut(0, ui.KeyUp, func() { kb.move(-1, n) })
+		ui.Shortcut(ui.Ctrl, ui.KeyN, func() { kb.move(1, n) })
+		ui.Shortcut(ui.Ctrl, ui.KeyP, func() { kb.move(-1, n) })
 		ui.Shortcut(0, ui.KeyEnter, func() {
 			if n > 0 {
-				chosen := pk.options[a.pickerPick]
+				chosen := pk.options[clampIndex(a.pickerPick, n)]
 				a.picker = nil
 				pk.pick(chosen)
 				a.bump()
@@ -1653,23 +1794,18 @@ func (a *app) pickerSheet() {
 		})
 		ui.Shortcut(0, ui.KeyEscape, func() { a.picker = nil; a.bump() })
 		label(pk.title).Style(style.Padding(12, 16, 6))
-		ui.ScrollView().TrackScroll(scroll).Style(style.Width(style.Fill), style.MaxHeight(420), style.Overflow(style.Scroll), style.Shrink(1), style.Padding(0, 4, 6)).Children(func() {
+		ui.ScrollView().TrackScroll(scroll).OnPointerMove(kb.onPointerMove).Style(style.Width(style.Fill), style.MaxHeight(420), style.Overflow(style.Scroll), style.Shrink(1), style.Padding(0, 4, 6)).Children(func() {
+			kb.resetRows()
 			for i, o := range pk.options {
 				i, o := i, o
 				hue := -1
 				if i < len(pk.hues) {
 					hue = pk.hues[i]
 				}
-				bgFn := func() style.Color {
-					if pickSig.Get() == i {
-						return pal.raised
-					}
-					return style.Transparent
-				}
 				var row ui.Element
 				if hue >= 0 {
 					chosen := o == pk.selected
-					row = hover(ui.Row().Key(o).Style(style.Width(style.Fill), style.Padding(8, 12), style.Radius(8), style.Gap(10), style.Align(style.Center), style.Background(bgFn)), pal.hover).Children(func() {
+					row = ui.Row().Key(o).Style(style.Width(style.Fill), style.Padding(8, 12), style.Radius(8), style.Gap(10), style.Align(style.Center)).Children(func() {
 						where(hue, false, false, pal.fg)
 						w := 400
 						if chosen {
@@ -1681,9 +1817,19 @@ func (a *app) pickerSheet() {
 						}
 					})
 				} else {
-					row = menuRow(o, "", o == pk.selected).Style(style.Background(bgFn))
+					chosen := o == pk.selected
+					row = ui.Row().Key(o).Style(style.Width(style.Fill), style.Padding(8, 12), style.Radius(8), style.Gap(10), style.Align(style.Center)).Children(func() {
+						w := 400
+						if chosen {
+							w = strong
+						}
+						ui.Text(o).Style(style.Grow(1), style.Basis(0), style.FontWeight(style.Weight(w)), style.SingleLine(true)).Tooltip(o)
+						if chosen {
+							dot(pal.fg, 6, false, false)
+						}
+					})
 				}
-				row.OnHover(nav.onHover(i))
+				kb.bindRow(i, row, pal.raised)
 				onPress(row, func() {
 					a.picker = nil
 					pk.pick(o)

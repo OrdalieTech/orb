@@ -952,7 +952,7 @@ func (a *app) paletteSheet() {
 		}
 		return hits
 	}
-	pickSig := ui.NewSignal(a.pick)
+	kb := newKBList(&a.pick, false)
 	choose := func(splitSide string) {
 		hits := computeHits()
 		a.pick = min(max(a.pick, 0), max(len(hits)-1, 0))
@@ -981,20 +981,14 @@ func (a *app) paletteSheet() {
 	}
 	movePick := func(delta int) {
 		hits := computeHits()
-		if len(hits) == 0 {
-			return
-		}
-		a.pick = min(max(a.pick+delta, 0), len(hits)-1)
-		a.palettePtrLocked = true
-		pickSig.Set(a.pick)
+		kb.move(delta, len(hits))
 	}
 	modal(&open, 600, func() {
 		in := field(&a.search, "Go to a conversation, a thread, a file, a new session…", false)
 		in.Style(s.Margin(12, 12, 6)).AutoFocus()
 		in.OnChange(func() {
-			a.pick = 0
-			a.palettePtrLocked = true
-			pickSig.Set(0)
+			kb.lockPointer()
+			kb.set(0)
 			scroll.ScrollTo(0, 0)
 			a.bumpOverlayFilter()
 		})
@@ -1010,12 +1004,7 @@ func (a *app) paletteSheet() {
 		ui.Shortcut(ui.Alt, ui.KeyEnter, func() { choose("right"); a.bump() })
 		ui.Shortcut(ui.Alt|ui.Shift, ui.KeyEnter, func() { choose("bottom"); a.bump() })
 		ui.Shortcut(0, ui.KeyEscape, func() { a.palette = false; a.restorePromptFocus(); a.bump() })
-		ui.ScrollView().Key("palette-scroll").TrackScroll(scroll).Style(s.Width(s.Fill), s.MaxHeight(440), s.Overflow(s.Scroll), s.Shrink(1), s.Padding(0, 6, 8)).OnPointerMove(func(x, y float32) {
-			if x != a.palettePtrX || y != a.palettePtrY {
-				a.palettePtrX, a.palettePtrY = x, y
-				a.palettePtrLocked = false
-			}
-		}).Children(func() {
+		ui.ScrollView().Key("palette-scroll").TrackScroll(scroll).OnPointerMove(kb.onPointerMove).Style(s.Width(s.Fill), s.MaxHeight(440), s.Overflow(s.Scroll), s.Shrink(1), s.Padding(0, 6, 8)).Children(func() {
 			type paletteListKey struct {
 				ovRev    int
 				rev      int
@@ -1036,20 +1025,14 @@ func (a *app) paletteSheet() {
 				}
 			}, func(paletteListKey) {
 				hits := computeHits()
-				a.pick = min(max(a.pick, 0), max(len(hits)-1, 0))
-				pickSig.Set(a.pick)
+				kb.resetRows()
+				kb.clamp(len(hits))
 				if len(hits) == 0 {
 					ui.Text("Nothing matches “"+strings.TrimSpace(a.search)+"”").Style(s.Padding(12, 10), s.FontSize(12), s.TextColor(pal.meta))
 				}
 				for i, h := range hits {
 					i, h := i, h
-					bgFn := func() s.Color {
-						if pickSig.Get() == i {
-							return pal.raised
-						}
-						return s.Transparent
-					}
-					row := hover(ui.Row().Key(fmt.Sprint(i)).Style(s.Width(s.Fill), s.Padding(8, 10), s.Gap(10), s.Radius(8), s.Align(s.Center), s.Background(bgFn)), pal.hover).Children(func() {
+					row := ui.Row().Key(fmt.Sprint(i)).Style(s.Width(s.Fill), s.Padding(8, 10), s.Gap(10), s.Radius(8), s.Align(s.Center)).Children(func() {
 						if h.icon != nil {
 							feather(h.icon, 13, pal.meta)
 						} else {
@@ -1065,11 +1048,7 @@ func (a *app) paletteSheet() {
 						}
 						ui.Text(h.meta).Style(s.FontSize(12), s.TextColor(ink), s.SingleLine(true))
 					})
-					row.OnHover(func(in bool) {
-						if in && !a.palettePtrLocked {
-							a.pick = i
-						}
-					})
+					kb.bindRow(i, row, pal.raised)
 					if h.thread != nil {
 						if h.archived {
 							e := *h.thread
