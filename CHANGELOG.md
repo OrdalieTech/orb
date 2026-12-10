@@ -5,6 +5,13 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+## [0.34.2] - 2026-12-10
+
+Adds a minimal, zero-clutter first-run onboarding frame with a 3-step breadcrumb (`01 Connect a provider › 02 Pair a device › 03 Send a prompt`) and 1-click provider shortcuts across Web (`Home.svelte` + `PairScreen.svelte`), Desktop (`platforms/desktop/home.go`), and Android (`Home.kt`).
+
+- Minimal first-run onboarding (`platforms/browser/web`, `platforms/desktop`, `platforms/android`):
+  - Added a centered, auto-dismissing onboarding card on Home whenever no provider/model is connected yet (reusing existing tokens and components, with quick-connect buttons for Anthropic, OpenAI, Mistral, Google, and Mitosis pairing) and upgraded Web's `PairScreen` with a 1-line Orb summary, 3-step breadcrumb, and 1-click command copy.
+
 ## [0.34.1] - 2026-12-10
 
 Moves the hosted Orb Web PWA and browser QR pairing links to the custom domain `https://orb.ordalie.com/` (preserving `CNAME` in GitHub Pages builds and allowing `https://orb.ordalie.com` in Mitosis daemon loopback origins), and fixes browser-tab (`js/wasm`) OpenAI Codex SSE streaming + multi-account failover, live model catalog refresh on peer connect, and capture-phase image drag-and-drop.

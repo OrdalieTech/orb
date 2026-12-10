@@ -110,6 +110,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
   const demoMode = demo || search?.get("demo") || "";
   const runningMode = demoMode === "running";
   const subagentsMode = demoMode === "subagents";
+  const onboardMode = demoMode === "onboard";
   const requestedTabs = tabCount > 0 ? tabCount : (parseInt(search?.get("tabs") || "0", 10) || 0);
   const selfId = "orb:ed25519:TABBENCH00000000000000000000000000000000001";
   const macId = "orb:ed25519:MACBOOKP00000000000000000000000000000000002";
@@ -1112,6 +1113,15 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
     for (const w of ws) w();
   }
 
+  if (onboardMode) {
+    tabs.length = 0;
+    entries.length = 0;
+    machines.length = 0;
+    machines.push(
+      { id: selfId, name: "this tab", self: true, connected: true, launch: false, hue: 0, running: [], folders: [] },
+      { id: macId, name: "MacBook Pro", self: false, connected: true, launch: true, hue: 1, running: [], folders: [] },
+    );
+  }
   return {
     async mitosisAdmin(method, paramsJSON) {
       const p = JSON.parse(paramsJSON || "{}");
@@ -1309,11 +1319,15 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         return;
       }
       if (m.do === "models") {
+        if (onboardMode) {
+          reply({ default: "", thinking: "off", levels: [], models: [] });
+          return;
+        }
         reply({
           default: "anthropic/claude-sonnet-4-6",
           thinking: "high",
           levels: ["off", "low", "medium", "high", "max"],
-          models: tabs[0].models,
+          models: tabs[0]?.models || [],
         });
         return;
       }
@@ -1864,6 +1878,9 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
       return JSON.stringify({ memory: true, tasks: true, titles: true, questions: true });
     },
     async models() {
+      if (onboardMode) {
+        return JSON.stringify({ default: "", thinking: "off", levels: [], models: [] });
+      }
       return JSON.stringify({
         default: "anthropic/claude-sonnet-4-6",
         thinking: "high",

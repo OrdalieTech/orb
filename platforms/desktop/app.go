@@ -128,6 +128,7 @@ type app struct {
 	dismissedBlue    map[string]bool            // tabs whose PATTERN BLUE banner was dismissed while acting
 	hiddenPeers      map[string]bool            // peers hidden from the Home peer grid
 	showHiddenPeers  bool                       // whether hidden peers are currently revealed in the Home peer grid
+	onboardDismissed bool                       // user dismissed the centered Home onboarding card
 	found            map[string][]Completion    // each conversation's @ completions
 	foundFor         map[string]string          // the @ token they were asked for
 	focused          int                        // the last focus request the prompt box took

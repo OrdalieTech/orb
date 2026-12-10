@@ -5,6 +5,7 @@
 
   let folderFilter = $state("");
   let showHiddenPeers = $state(false);
+  let onboardDismissed = $state(false);
 
   let aim = $derived.by(() => {
     void orb.aimVersion;
@@ -76,6 +77,27 @@
   let showBrowseBtn = $derived(
     !!(selectedMachine && !selectedMachine.self && selectedMachine.launch && selectedMachine.connected && scopeFolders.length === 0),
   );
+
+  // Show the centered mini-onboarding card only when the target machine has loaded with zero
+  // available models (i.e. no provider signed in yet) and the user hasn't dismissed it.
+  let targetPeerId = $derived(aim.machine?.id || orb.defaultPeer() || orb.state.self);
+  let targetDefaults = $derived(targetPeerId ? orb.defaultsByPeer[targetPeerId] : null);
+  let hasModels = $derived(
+    (targetDefaults?.models?.length || 0) > 0 || (orb.state.tabs || []).some(t => (t.models?.length || 0) > 0),
+  );
+  let hasPairedPeer = $derived((orb.home.machines || []).some(m => !m.self && m.connected));
+  let providerPeer = $derived(
+    (orb.home.machines || []).find(m => !m.self && m.connected)?.id || targetPeerId || orb.state.self,
+  );
+  let showOnboarding = $derived(
+    !onboardDismissed && orb.state.up && targetDefaults !== null && targetDefaults !== undefined && !hasModels,
+  );
+  const QUICK_PROVIDERS = [
+    { id: "anthropic", label: "Anthropic" },
+    { id: "openai-codex", label: "OpenAI" },
+    { id: "mistral", label: "Mistral" },
+    { id: "google", label: "Google" },
+  ];
 </script>
 
 <div class="home">
@@ -231,6 +253,60 @@
       </button>
     {/if}
 
+    {#if showOnboarding}
+      <section class="onboard-wrap" aria-label="Get started with Orb">
+        <div class="onboard-card">
+          <div class="onboard-head">
+            <div class="onboard-brand">
+              <img class="onboard-mark" src="ordalie.svg" alt="" width="15" height="15" />
+              <strong>Welcome to Orb</strong>
+            </div>
+            <button type="button" class="onboard-x" aria-label="Dismiss" onclick={() => (onboardDismissed = true)}>×</button>
+          </div>
+          <p class="onboard-sub">One peer-to-peer agent across your devices — local-first, encrypted memory, no central server.</p>
+
+          <ol class="onboard-crumb" aria-label="Setup steps">
+            <li class:on={!hasModels} class:done={hasModels}>
+              <span class="ob-idx">{hasModels ? "✓" : "01"}</span>
+              <span>Connect a provider</span>
+            </li>
+            <li class="ob-sep" aria-hidden="true">›</li>
+            <li class:done={hasPairedPeer}>
+              <span class="ob-idx">{hasPairedPeer ? "✓" : "02"}</span>
+              <span>Pair a device</span>
+            </li>
+            <li class="ob-sep" aria-hidden="true">›</li>
+            <li class:on={hasModels}>
+              <span class="ob-idx">03</span>
+              <span>Send a prompt</span>
+            </li>
+          </ol>
+
+          <div class="onboard-actions">
+            <button
+              type="button"
+              class="btn inverted"
+              onclick={() => orb.openSettings("providers", providerPeer)}
+            >Connect a provider</button>
+            {#each QUICK_PROVIDERS as qp (qp.id)}
+              <button
+                type="button"
+                class="btn subtle"
+                onclick={() => orb.openSettings("providers", providerPeer, qp.id)}
+              >{qp.label}</button>
+            {/each}
+            {#if !hasPairedPeer}
+              <button
+                type="button"
+                class="btn plain"
+                onclick={() => (orb.spreadOpen = true)}
+              >Pair a device ›</button>
+            {/if}
+          </div>
+        </div>
+      </section>
+    {/if}
+
     <!-- Unified threads list (open/live/asking at top, then recent stored threads) -->
     <section class="home-section">
       <div class="entries">
@@ -314,7 +390,7 @@
           <p class="meta reading"><span class="sig-loader" aria-hidden="true"><i></i><i></i><i></i><i></i></span> reading conversations…</p>
         {:else if reading.length > 0}
           <p class="meta reading"><span class="sig-loader" aria-hidden="true"><i></i><i></i><i></i><i></i></span> reading {reading.map(m => m.name).join(", ")}…</p>
-        {:else if entries.length === 0}
+        {:else if entries.length === 0 && !showOnboarding}
           <p class="meta empty-msg">no conversations here yet</p>
         {/if}
       </div>
@@ -344,6 +420,83 @@
     margin: 0 calc(-1 * var(--margin));
     padding: 14px var(--margin) 18px;
     mask-image: linear-gradient(#000 calc(100% - 14px), transparent);
+  }
+
+  .onboard-wrap {
+    display: flex;
+    justify-content: center;
+    padding: 26px 0 12px;
+  }
+  .onboard-card {
+    width: 100%;
+    max-width: 580px;
+    padding: 20px 22px;
+    border: 1px solid var(--rule);
+    border-radius: var(--radius-md);
+    background: var(--raised);
+  }
+  .onboard-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .onboard-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 16px;
+    letter-spacing: -0.02em;
+    color: var(--fg);
+  }
+  .onboard-mark { display: block; }
+  :global([data-theme="dark"]) .onboard-mark { filter: invert(1); }
+  .onboard-x {
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--meta);
+    font-size: 15px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .onboard-x:hover { background: var(--hover); color: var(--fg); }
+  .onboard-sub {
+    margin: 6px 0 14px;
+    color: var(--mute);
+    font-size: var(--small);
+    line-height: 1.5;
+  }
+  .onboard-crumb {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 7px;
+    list-style: none;
+    margin: 0 0 16px;
+    padding: 8px 11px;
+    border: 1px solid var(--rule);
+    border-radius: var(--radius-sm);
+    background: var(--bg);
+    font-size: 11.5px;
+    color: var(--meta);
+  }
+  .onboard-crumb li { display: inline-flex; align-items: center; gap: 5px; }
+  .onboard-crumb li.on { color: var(--fg); font-weight: 600; }
+  .onboard-crumb li.done { color: var(--mute); }
+  .ob-idx { font-variant-numeric: tabular-nums; font-weight: 700; color: var(--meta); }
+  .onboard-crumb li.on .ob-idx { color: var(--fg); }
+  .ob-sep { color: var(--meta); opacity: 0.45; }
+  .onboard-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
   }
 
   /* Wrapping peer grid: compact 2-column on mobile, auto-fill on desktop */

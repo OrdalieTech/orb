@@ -39,6 +39,12 @@ fun ColumnScope.Home(c: Ctx) {
     // Newer threads arriving from other machines land above; a reader at the top stays at the top.
     val list = rememberLazyListState()
     var browsed by remember { mutableStateOf(false) } // the reader scrolled down on purpose
+    var onboardDismissed by rememberSaveable { mutableStateOf(false) }
+    val targetPeerId = device.ifEmpty { c.nav.target?.first?.ifEmpty { null } ?: v.state.self }
+    val targetModels = v.defaults[targetPeerId]
+    val hasAnyModel = (targetModels?.models?.isNotEmpty() == true) || v.state.tabs.any { it.models.isNotEmpty() }
+    val hasPairedPeer = v.home.machines.any { !it.self && it.connected }
+    val showOnboarding = !onboardDismissed && v.state.up && targetModels != null && !hasAnyModel
     LaunchedEffect(list) { snapshotFlow { list.isScrollInProgress }.collect { if (!it) browsed = list.firstVisibleItemIndex > 0 } }
     LaunchedEffect(shown.firstOrNull()?.key) { if (!browsed) list.scrollToItem(0) }
     LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list) {
@@ -94,6 +100,14 @@ fun ColumnScope.Home(c: Ctx) {
             }
         }
         item(key = "launching") { Box(Modifier.padding(horizontal = Margin)) { Launching(c) } }
+        if (showOnboarding) item(key = "onboarding") {
+            HomeOnboardingCard(
+                hasPaired = hasPairedPeer,
+                onConnect = { c.nav.go(Screen.Providers(targetPeerId)) },
+                onPair = { c.nav.go(Screen.Mitosis) },
+                onDismiss = { onboardDismissed = true },
+            )
+        }
         browsable?.let { m ->
             item(key = "folders") {
                 Row(
@@ -129,6 +143,56 @@ fun ColumnScope.Home(c: Ctx) {
         item { Spacer(Modifier.height(12.dp)) }
     }
     PromptBox(null, c, c.palette(null), placeholder = "Message…") { c.send(null, it) }
+}
+
+@Composable
+private fun HomeOnboardingCard(
+    hasPaired: Boolean,
+    onConnect: () -> Unit,
+    onPair: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = Margin, vertical = 14.dp)
+            .clip(Pane).background(p.raised).border(1.dp, p.rule, Pane)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Dot(color = p.fg, size = 6.dp)
+            T("Welcome to Orb", Modifier.weight(1f), size = 16.sp, weight = Strong)
+            Box(Modifier.clip(Soft).press(onClick = onDismiss).padding(horizontal = 6.dp, vertical = 2.dp)) {
+                T("×", size = 15.sp, color = p.meta)
+            }
+        }
+        T(
+            "One peer-to-peer agent across your devices — local-first, encrypted memory, no central server.",
+            size = 13.sp,
+            color = p.mute,
+        )
+        FlowRow(
+            Modifier.fillMaxWidth().clip(Soft).background(p.bg).border(1.dp, p.rule, Soft).padding(horizontal = 10.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            T("01 Connect a provider", size = 11.5.sp, weight = Medium, color = p.fg, lines = 1)
+            T("›", size = 11.5.sp, color = p.rule, lines = 1)
+            T(if (hasPaired) "✓ Pair a device" else "02 Pair a device", size = 11.5.sp, color = if (hasPaired) p.mute else p.meta, lines = 1)
+            T("›", size = 11.5.sp, color = p.rule, lines = 1)
+            T("03 Send a prompt", size = 11.5.sp, color = p.meta, lines = 1)
+        }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(Modifier.clip(Soft).background(p.fg).press(onClick = onConnect).padding(horizontal = 12.dp, vertical = 7.dp)) {
+                T("Connect a provider", size = 13.sp, weight = Medium, color = p.bg, lines = 1)
+            }
+            Box(Modifier.clip(Soft).background(p.bg).border(1.dp, p.rule, Soft).press(onClick = onPair).padding(horizontal = 12.dp, vertical = 7.dp)) {
+                T("Pair a device ›", size = 13.sp, color = p.mute, lines = 1)
+            }
+        }
+    }
 }
 
 @Composable

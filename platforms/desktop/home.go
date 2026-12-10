@@ -94,6 +94,7 @@ func (a *app) homeBody(small bool) {
 	a.homeFolders()
 	a.launching()
 	a.boot()
+	a.homeOnboarding()
 
 	// Main body: ONE clean, unified threads list (open sessions first, then recent stored threads).
 	var openTabs []Tab
@@ -876,6 +877,130 @@ func (a *app) homeScopeBar() {
 				}
 			})
 		}
+	})
+}
+
+// homeOnboarding shows a minimal centered setup frame on Home whenever the target machine has
+// zero connected providers/models, guiding new users in three steps without verbosity.
+func (a *app) homeOnboarding() {
+	o, pal := a.o, p()
+	if a.onboardDismissed || !o.state.Up {
+		return
+	}
+	peer := cmp.Or(a.deviceFilter, a.target[0], o.state.Self)
+	def := a.defaults[peer]
+	if peer == o.state.Self && a.fresh != nil {
+		def = a.fresh
+	}
+	if def == nil || len(def.Models) > 0 {
+		return
+	}
+	for _, t := range o.state.Tabs {
+		if len(t.Models) > 0 {
+			return
+		}
+	}
+	hasPaired := false
+	for _, m := range o.home.Machines {
+		if !m.Self && m.Connected {
+			hasPaired = true
+			break
+		}
+	}
+
+	ui.Row().Key("home-onboard").Style(style.Width(style.Fill), style.Justify(style.Center), style.Padding(22, 0, 14)).Children(func() {
+		ui.Column().Style(
+			style.Width(style.Fill),
+			style.MaxWidth(580),
+			style.Padding(20, 22),
+			style.Gap(12),
+			style.Radius(pane),
+			style.Background(pal.raised),
+			style.BorderWidth(1),
+			style.BorderColor(pal.rule),
+		).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(8)).Children(func() {
+				dot(pal.fg, 6, false, false)
+				ui.Text("Welcome to Orb").Style(style.Grow(1), style.FontSize(16), style.FontWeight(style.Weight(strong)), style.TextColor(pal.fg))
+				dis := hover(ui.Row().Key("ob-dismiss").Style(style.Width(24), style.Height(24), style.Radius(6), style.Justify(style.Center), style.Align(style.Center)), pal.hover).Children(func() {
+					ui.Text("×").Style(style.FontSize(15), style.TextColor(pal.meta))
+				})
+				onPress(dis, func() {
+					a.onboardDismissed = true
+					a.bump()
+				})
+			})
+			ui.Text("One peer-to-peer agent across your devices — local-first, encrypted memory, no central server.").Style(style.FontSize(small), style.TextColor(pal.mute))
+
+			// 3-step compact breadcrumb (01 -> 02 -> 03)
+			ui.Row().Style(
+				style.Width(style.Fill),
+				style.Wrap(true),
+				style.Align(style.Center),
+				style.Gap(6),
+				style.Padding(8, 11),
+				style.Radius(soft),
+				style.Background(pal.bg),
+				style.BorderWidth(1),
+				style.BorderColor(pal.rule),
+			).Children(func() {
+				step := func(idx, text string, active, done bool) {
+					ink := pal.meta
+					w := 400
+					if active {
+						ink = pal.fg
+						w = medium
+					} else if done {
+						ink = pal.mute
+					}
+					ui.Row().Style(style.Gap(5), style.Align(style.Center)).Children(func() {
+						ui.Text(idx).Style(style.FontSize(11.5), style.FontWeight(style.Weight(strong)), style.TextColor(ink), style.SingleLine(true))
+						ui.Text(text).Style(style.FontSize(11.5), style.FontWeight(style.Weight(w)), style.TextColor(ink), style.SingleLine(true))
+					})
+				}
+				step("01", "Connect a provider", true, false)
+				ui.Text("›").Style(style.FontSize(11.5), style.TextColor(pal.meta.Alpha(0.5)))
+				step(map[bool]string{true: "✓", false: "02"}[hasPaired], "Pair a device", false, hasPaired)
+				ui.Text("›").Style(style.FontSize(11.5), style.TextColor(pal.meta.Alpha(0.5)))
+				step("03", "Send a prompt", false, false)
+			})
+
+			// Direct quick-connect actions
+			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(6), style.Align(style.Center)).Children(func() {
+				primary := ui.Row().Key("ob-providers").Style(style.Padding(6, 12), style.Radius(soft), style.Background(pal.fg), style.Cursor(style.CursorPointer)).Children(func() {
+					ui.Text("Connect a provider").Style(style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(pal.bg), style.SingleLine(true))
+				})
+				onPress(primary, func() {
+					reread()
+					a.stack = []screen{{kind: "providers", peer: peer}}
+					a.bump()
+				})
+				for _, qp := range []struct{ id, name string }{
+					{"anthropic", "Anthropic"},
+					{"openai-codex", "OpenAI"},
+					{"mistral", "Mistral"},
+					{"google", "Google"},
+				} {
+					qp := qp
+					chip := hover(ui.Row().Key("ob-"+qp.id).Style(style.Padding(6, 10), style.Radius(soft), style.Background(pal.bg), style.BorderWidth(1), style.BorderColor(pal.rule)), pal.hover).Children(func() {
+						ui.Text(qp.name).Style(style.FontSize(small), style.TextColor(pal.fg), style.SingleLine(true))
+					})
+					onPress(chip, func() {
+						reread()
+						a.stack = []screen{{kind: "providers", peer: peer}, {kind: "vendor", peer: peer, arg: qp.id}}
+						a.bump()
+					})
+				}
+				pairBtn := hover(ui.Row().Key("ob-pair").Style(style.Padding(6, 10), style.Radius(soft)), pal.hover).Children(func() {
+					ui.Text("Pair a device ›").Style(style.FontSize(small), style.TextColor(pal.mute), style.SingleLine(true))
+				})
+				onPress(pairBtn, func() {
+					reread()
+					a.stack = []screen{{kind: "mitosis"}}
+					a.bump()
+				})
+			})
+		})
 	})
 }
 

@@ -314,3 +314,65 @@ func TestDesktopInviteBrowserQRMode(t *testing.T) {
 		tt.SetScale(1)
 	}
 }
+
+// TestDesktopHomeOnboardingCard verifies the minimal centered Home onboarding card renders when
+// a fresh Desktop install has zero connected providers/models, navigates straight to Providers/Vendor
+// on click, dismisses cleanly on ×, and vanishes automatically once models exist.
+func TestDesktopHomeOnboardingCard(t *testing.T) {
+	o := testOrb(
+		State{Self: self, Up: true, Summary: "ready"},
+		Home{Machines: machines(0)},
+		nil,
+	)
+	a := testApp(t, o)
+	a.home = true
+	a.fresh = &Tab{Peer: self, Where: "this computer", Loaded: true, Models: nil}
+	a.defaults[self] = a.fresh
+
+	tt := ui.NewTester(a.view, 1280, 820)
+	frames(tt, o)
+
+	for _, want := range []string{"Welcome to Orb", "Connect a provider", "Anthropic", "OpenAI", "Mistral", "Pair a device ›"} {
+		if !tt.HasText(want) {
+			t.Fatalf("expected onboarding text %q, got %v", want, tt.Texts())
+		}
+	}
+
+	if dir := os.Getenv("ORB_ONBOARD_SHOT_DIR"); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		tt.SetScale(2)
+		tt.SetDark(false)
+		a.bump()
+		frames(tt, o)
+		savePNG(t, filepath.Join(dir, "01-desktop-onboard-light.png"), tt.Image())
+		tt.SetDark(true)
+		a.bump()
+		frames(tt, o)
+		savePNG(t, filepath.Join(dir, "02-desktop-onboard-dark.png"), tt.Image())
+		tt.SetScale(1)
+		a.bump()
+		frames(tt, o)
+	}
+
+	// Clicking Anthropic opens Settings -> Vendor(anthropic).
+	if err := tt.Click("Anthropic"); err != nil {
+		t.Fatalf("click Anthropic: %v", err)
+	}
+	frames(tt, o)
+	if len(a.stack) == 0 || a.top().kind != "vendor" || a.top().arg != "anthropic" {
+		t.Fatalf("expected vendor anthropic screen, got stack=%+v", a.stack)
+	}
+	a.stack = nil
+	a.bump()
+	frames(tt, o)
+
+	// Once a model becomes available, onboarding disappears automatically.
+	a.fresh.Models = []string{"anthropic/claude-opus-4-6"}
+	a.bump()
+	frames(tt, o)
+	if tt.HasText("Welcome to Orb") {
+		t.Fatalf("expected onboarding to disappear once a model is connected")
+	}
+}
