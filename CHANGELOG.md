@@ -5,6 +5,14 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+## [0.34.5] - 2026-12-10
+
+Adds stream-time pre-content authentication failover (`agent.WrapStreamAuthFailover`) across CLI, daemon, Desktop, Mobile, and Browser/Worker runtimes.
+
+- Stream-time multi-account auth failover (`agent/auth_failover.go`, `cmd/orb/runtime.go`, `platforms/worker/instance.go`):
+  - When a provider rejects a credential before emitting any assistant content (such as a server-revoked OpenAI Codex OAuth token whose local expiry timestamp has not yet passed), Orb now transparently fails over to another healthy configured account in `accounts.Store` and selects/pins it for subsequent turns instead of surfacing a `401` / expired-token error.
+  - Preserves partial output and non-auth errors cleanly (never retries after content has been emitted or on non-auth errors like `429`/`500`).
+
 ## [0.34.4] - 2026-12-10
 
 Ships the custom hosted Web PWA domain `https://orb.ordalie.com/` (including `CNAME` in GitHub Pages builds, Mitosis daemon loopback origin support, and updated QR/pairing links across all clients), minimal first-run onboarding with a 3-step breadcrumb across Web, Desktop, and Android, and browser-tab (`js/wasm`) fixes for OpenAI Codex SSE streaming + multi-account failover, live model catalog refresh on peer connect, and capture-phase image drag-and-drop.

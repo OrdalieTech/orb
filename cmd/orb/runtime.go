@@ -626,8 +626,11 @@ func createRuntimeInputs(cwd string, args CLIArgs, priorMessages engine.AgentMes
 		}
 		return result
 	}
+	streamFn := agent.WrapStreamAuthFailover(registry.StreamSimple, registry, accountStore, func(provider, accountID string) {
+		runtimeAuth.pinAccount(context.Background(), accountStore, provider, accountID)
+	})
 	created := engine.NewAgent(
-		registry.StreamSimple, engine.WithInitialState(state),
+		streamFn, engine.WithInitialState(state),
 		engine.WithConvertToLLM(agent.ConvertToLLMWithBlockImages(settings.GetBlockImages)),
 		engine.WithSteeringMode(engine.QueueMode(settings.GetSteeringMode())),
 		engine.WithFollowUpMode(engine.QueueMode(settings.GetFollowUpMode())),
@@ -643,7 +646,7 @@ func createRuntimeInputs(cwd string, args CLIArgs, priorMessages engine.AgentMes
 		engine.WithModelHeadersResolver(resolveModelHeaders),
 	)
 	return runtimeInputs{
-		Agent: created, Settings: settings, StreamFn: registry.StreamSimple, AvailableModels: availableModels, ScopedModels: scopedModels, GetAPIKey: resolveAPIKey,
+		Agent: created, Settings: settings, StreamFn: streamFn, AvailableModels: availableModels, ScopedModels: scopedModels, GetAPIKey: resolveAPIKey,
 		GetRequestAuth:  resolveRequestAuth,
 		GetModelHeaders: resolveModelHeaders,
 		SlashResolver:   &agent.SlashResolver{Skills: resources.Skills, PromptTemplates: resources.PromptTemplates},

@@ -218,10 +218,11 @@ func (instance *Instance) start(ctx context.Context, journal *harness.Session) (
 		}
 	}
 	// Browsers forbid raw HTTP Upgrade: websocket on fetch(), and Mitosis HTTP relay streams
-	// request/response SSE rather than hijacked sockets. Default to SSE when no transport is set.
+	// request/response SSE rather than hijacked sockets. Default to SSE when no transport is set,
+	// and fail over transparently across synced accounts if a provider rejects a stale token (401).
 	if instance.streamFn == nil && instance.registry != nil {
 		baseStream := instance.registry.StreamSimple
-		options.StreamFn = func(ctx context.Context, model *ai.Model, llmCtx ai.Context, opts *ai.SimpleStreamOptions) (ai.AssistantMessageEventStream, error) {
+		sseStream := func(ctx context.Context, model *ai.Model, llmCtx ai.Context, opts *ai.SimpleStreamOptions) (ai.AssistantMessageEventStream, error) {
 			if opts == nil {
 				opts = &ai.SimpleStreamOptions{}
 			} else {
@@ -234,6 +235,9 @@ func (instance *Instance) start(ctx context.Context, journal *harness.Session) (
 			}
 			return baseStream(ctx, model, llmCtx, opts)
 		}
+		options.StreamFn = agent.WrapStreamAuthFailover(sseStream, instance.registry, instance.accounts, func(provider, accountID string) {
+			_ = instance.accounts.Select(context.Background(), provider, accountID)
+		})
 	}
 	result, err := agent.NewAgentSession(options)
 	if err != nil {
