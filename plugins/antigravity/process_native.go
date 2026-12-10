@@ -39,16 +39,23 @@ func findAgyBinary(env []string) (string, error) {
 	if home == "" && runtime.GOOS == "windows" {
 		home = envValue(env, "USERPROFILE")
 	}
+	var candidates []string
 	if home != "" {
-		for _, rel := range []string{
-			filepath.Join(".local", "bin", exe),
-			filepath.Join("bin", exe),
-			filepath.Join(".antigravity", "bin", exe),
-		} {
-			cand := filepath.Join(home, rel)
-			if st, err := os.Stat(cand); err == nil && !st.IsDir() {
-				return cand, nil
-			}
+		candidates = append(candidates,
+			filepath.Join(home, ".local", "bin", exe),
+			filepath.Join(home, "bin", exe),
+			filepath.Join(home, ".antigravity", "bin", exe),
+		)
+	}
+	if runtime.GOOS != "windows" {
+		candidates = append(candidates,
+			filepath.Join("/opt/homebrew/bin", exe),
+			filepath.Join("/usr/local/bin", exe),
+		)
+	}
+	for _, cand := range candidates {
+		if st, err := os.Stat(cand); err == nil && !st.IsDir() {
+			return cand, nil
 		}
 	}
 	return "", errors.New("antigravity CLI (`agy`) not found on PATH; install via `curl -fsSL https://antigravity.google/cli/install.sh | bash` (or `brew install antigravity-cli`), then sign in with `agy acp --login`")

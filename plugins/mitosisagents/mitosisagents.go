@@ -32,9 +32,15 @@ type Mitosis interface {
 	Self() string
 }
 
-const name = "agents"
+const (
+	name              = "agents"
+	maxStoredPreview  = 3
+	maxQueryMatches   = 10
+	maxSessionPages   = 4
+	storedFirstCutLen = 48
+)
 
-var schema = ai.JSONSchema(`{"type":"object","required":["action"],"properties":{"action":{"type":"string","enum":["list","read","send"]},"agent":{"type":"string","description":"An agent's id from list, or an unambiguous start of it."},"conversation":{"type":"string","description":"A conversation's id from list. Without one, the agent's default conversation."},"text":{"type":"string","description":"The message to send."}}}`)
+var schema = ai.JSONSchema(`{"type":"object","required":["action"],"properties":{"action":{"type":"string","enum":["list","read","send"]},"agent":{"type":"string","description":"An agent's id from list, or an unambiguous start of it or its device name."},"conversation":{"type":"string","description":"A conversation's id, unique id prefix, or unique title from list (open or stored). Required for read and send unless folder is given on send."},"folder":{"type":"string","description":"For send without conversation: start a new dedicated conversation in this folder on the target machine (e.g. ~/project)."},"query":{"type":"string","description":"For list: optional case-insensitive filter across open and stored sessions (title, folder, id, or device name)."},"text":{"type":"string","description":"The message to send."}}}`)
 
 // Extension registers the agents tool, active only while another conversation
 // is reachable: no Mitosis, or nobody else on it, costs the model nothing.
@@ -43,13 +49,13 @@ func Extension(b Mitosis) extensions.Factory {
 		t := &tool{mitosis: b}
 		api.RegisterTool(extensions.ToolDefinition{
 			Name: name, Label: "Agents", Parameters: schema,
-			Description: "Your Orb agents, this machine's and those of connected devices, and their conversations. list gives each agent's id and name, and the conversations open in it with their id, folder, title and state; read shows a conversation's latest messages; send gives it a message, queued while it works. agent accepts an agent's name, id, or unambiguous id prefix; without a conversation, read and send go to the agent's default one, its latest.",
+			Description: "Your Orb agents, this machine's and those of connected devices, and their conversations. list shows open conversations and up to 3 recent stored ones per machine (prioritizing sessions you already contacted); pass query to search all stored sessions without context bloat. read shows a conversation's latest messages. send delivers a message to a specific conversation (waking stored ones automatically) or starts a fresh conversation in folder when conversation is omitted; send never guesses an unrelated default conversation.",
 			Execute: func(ctx context.Context, _ string, raw any, _ engine.AgentToolUpdateCallback, _ extensions.Context) (engine.AgentToolResult, error) {
-				var input struct{ Action, Agent, Conversation, Text string }
+				var input struct{ Action, Agent, Conversation, Folder, Query, Text string }
 				if err := toolutil.Decode(raw, &input); err != nil {
 					return engine.AgentToolResult{}, err
 				}
-				text, details, err := t.run(ctx, input.Action, input.Agent, input.Conversation, input.Text)
+				text, details, err := t.run(ctx, input.Action, input.Agent, input.Conversation, input.Folder, input.Query, input.Text)
 				if err != nil {
 					return engine.AgentToolResult{}, err
 				}
@@ -95,14 +101,17 @@ type tool struct {
 	home    string // this machine's agent and its name, from the last list
 	machine string
 	names   map[string]string // peer -> clean machine name from the last list
-	seen    time.Time         // when reachable last looked
+	recent  map[string]int64  // peer+"\x00"+session -> last interaction seq (prioritized in list)
+	seq     int64
+	seen    time.Time // when reachable last looked
 	others  bool
 }
 
-// orbAgent is one Orb agent as list shows it: a peer, and the conversations open in it.
+// orbAgent is one Orb agent as list shows it: a peer, its live open conversations, and its stored sessions.
 type orbAgent struct {
 	peer, name    string
 	conversations []conversation
+	stored        []storedSession
 }
 
 // conversation is one agent.describe lists.
@@ -113,58 +122,219 @@ type conversation struct {
 	State string `json:"state"`
 }
 
+// storedSession is a closed session returned by host.sessions.
+type storedSession struct {
+	ID       string `json:"session_id"`
+	Name     string `json:"name"`
+	CWD      string `json:"cwd"`
+	Modified int64  `json:"modified"`
+	First    string `json:"first"`
+}
+
+func (s storedSession) label() string {
+	if title := strings.TrimSpace(s.Name); title != "" {
+		return title
+	}
+	first := strings.TrimSpace(strings.ReplaceAll(s.First, "\n", " "))
+	if len(first) > storedFirstCutLen {
+		first = strings.ToValidUTF8(first[:storedFirstCutLen], "") + "…"
+	}
+	return first
+}
+
 func (c conversation) state() string {
 	return map[string]string{"asking": "waiting for an answer", "running": "working"}[c.State]
 }
 
-func (t *tool) run(ctx context.Context, action, agentID, session, text string) (string, map[string]any, error) {
+func (t *tool) markRecent(peer, sessionID string) {
+	if peer == "" || sessionID == "" {
+		return
+	}
+	t.mu.Lock()
+	if t.recent == nil {
+		t.recent = map[string]int64{}
+	}
+	t.seq++
+	t.recent[peer+"\x00"+sessionID] = t.seq
+	t.mu.Unlock()
+}
+
+func (t *tool) recentRank(peer, sessionID string) int64 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.recent == nil {
+		return 0
+	}
+	return t.recent[peer+"\x00"+sessionID]
+}
+
+func (t *tool) run(ctx context.Context, action, agentID, session, folder, query, text string) (string, map[string]any, error) {
 	switch action {
 	case "list":
-		found, err := t.agents(ctx)
+		return t.list(ctx, agentID, query), nil, nil
+	case "read":
+		peer, resolved, err := t.locateTarget(ctx, agentID, session)
 		if err != nil {
 			return "", nil, err
 		}
-		if len(found) == 0 {
-			return "No other agent is reachable.", nil, nil
+		if resolved == "" {
+			return "", nil, errors.New("agents: conversation is required for read (pick an id or title from list)")
 		}
-		var lines []string
-		for _, a := range found {
-			lines = append(lines, "Agent "+a.peer+" · "+a.name)
-			for _, c := range a.conversations {
-				fields := []string{c.ID, c.CWD, c.Title, cmp.Or(c.state(), "idle")}
-				lines = append(lines, "  "+strings.Join(slices.DeleteFunc(fields, func(field string) bool { return field == "" }), " · "))
-			}
-			if len(a.conversations) == 0 {
-				lines = append(lines, "  no conversation open: send reaches its default one")
-			}
+		out, err := t.read(ctx, peer, resolved)
+		if err == nil {
+			t.markRecent(peer, resolved)
 		}
-		return strings.Join(lines, "\n"), nil, nil
-	case "read", "send":
-		peer, err := t.locate(ctx, agentID, session)
-		if err != nil {
-			return "", nil, err
-		}
-		if action == "read" {
-			out, err := t.read(ctx, peer, session)
-			return out, nil, err
-		}
+		return out, nil, err
+	case "send":
 		if strings.TrimSpace(text) == "" {
 			return "", nil, errors.New("agents: text is required")
 		}
-		return t.send(ctx, peer, session, text)
+		folder = strings.TrimSpace(folder)
+		session = strings.TrimSpace(session)
+		if session == "" && folder == "" {
+			return "", nil, errors.New("agents: specify conversation (id or unique title from list) or folder (to start a new conversation) — refusing to guess an unrelated conversation")
+		}
+		if session == "" && folder != "" {
+			peer, err := t.locate(ctx, agentID, "")
+			if err != nil {
+				return "", nil, err
+			}
+			var launched struct {
+				SessionID string `json:"session_id"`
+			}
+			if err := t.mitosis.Call(ctx, peer, "host.launch", map[string]string{"cwd": folder}, &launched); err != nil {
+				return "", nil, fmt.Errorf("agents: launch in %q failed: %w", folder, err)
+			}
+			if launched.SessionID == "" {
+				return "", nil, errors.New("agents: host.launch returned no session_id")
+			}
+			out, details, err := t.send(ctx, peer, launched.SessionID, text)
+			if err == nil {
+				t.markRecent(peer, launched.SessionID)
+			}
+			return out, details, err
+		}
+		peer, resolved, err := t.locateTarget(ctx, agentID, session)
+		if err != nil {
+			return "", nil, err
+		}
+		out, details, err := t.send(ctx, peer, resolved, text)
+		if err == nil {
+			t.markRecent(peer, resolved)
+		}
+		return out, details, err
 	}
 	return "", nil, errors.New("agents: action must be list, read or send")
 }
 
-// agents are the reachable agents, this machine's first, each with its conversations but this one.
-func (t *tool) agents(ctx context.Context) ([]orbAgent, error) {
+func (t *tool) list(ctx context.Context, agentFilter, query string) string {
+	found, err := t.agents(ctx, true)
+	if err != nil {
+		return "Error listing agents: " + err.Error()
+	}
+	if len(found) == 0 {
+		return "No other agent is reachable."
+	}
+	q := strings.ToLower(strings.TrimSpace(query))
+	af := strings.ToLower(strings.TrimSpace(agentFilter))
+	matchesQuery := func(machineName, id, cwd, title string) bool {
+		if q == "" {
+			return true
+		}
+		hay := strings.ToLower(machineName + " " + id + " " + cwd + " " + title)
+		for _, tok := range strings.Fields(q) {
+			if !strings.Contains(hay, tok) {
+				return false
+			}
+		}
+		return true
+	}
+	var lines []string
+	for _, a := range found {
+		if af != "" {
+			full := strings.ToLower(a.peer + " " + a.name)
+			if !strings.Contains(full, af) {
+				continue
+			}
+		}
+		openList := slices.Clone(a.conversations)
+		slices.SortStableFunc(openList, func(x, y conversation) int {
+			rx, ry := t.recentRank(a.peer, x.ID), t.recentRank(a.peer, y.ID)
+			if rx != ry {
+				return cmp.Compare(ry, rx)
+			}
+			return 0
+		})
+		storedList := slices.Clone(a.stored)
+		slices.SortStableFunc(storedList, func(x, y storedSession) int {
+			rx, ry := t.recentRank(a.peer, x.ID), t.recentRank(a.peer, y.ID)
+			if rx != ry {
+				return cmp.Compare(ry, rx)
+			}
+			return cmp.Compare(y.Modified, x.Modified)
+		})
+
+		var agentLines []string
+		shown := 0
+		for _, c := range openList {
+			if !matchesQuery(a.name, c.ID, c.CWD, c.Title) {
+				continue
+			}
+			if q != "" && shown >= maxQueryMatches {
+				break
+			}
+			fields := []string{c.ID, c.CWD, c.Title, cmp.Or(c.state(), "idle")}
+			agentLines = append(agentLines, "  "+strings.Join(slices.DeleteFunc(fields, func(field string) bool { return field == "" }), " · "))
+			shown++
+		}
+		storedMatches := make([]storedSession, 0, len(storedList))
+		for _, s := range storedList {
+			if matchesQuery(a.name, s.ID, s.CWD, s.label()) {
+				storedMatches = append(storedMatches, s)
+			}
+		}
+		storedCap := maxStoredPreview
+		if q != "" {
+			storedCap = max(maxQueryMatches-shown, 0)
+		}
+		for i, s := range storedMatches {
+			if i >= storedCap {
+				break
+			}
+			fields := []string{s.ID, s.CWD, s.label(), "stored"}
+			agentLines = append(agentLines, "  "+strings.Join(slices.DeleteFunc(fields, func(field string) bool { return field == "" }), " · "))
+		}
+		if extra := len(storedMatches) - min(len(storedMatches), storedCap); extra > 0 {
+			if q == "" {
+				agentLines = append(agentLines, fmt.Sprintf("  (+%d more stored — pass query=\"...\" to search, or folder=\"...\" on send to start fresh)", extra))
+			} else {
+				agentLines = append(agentLines, fmt.Sprintf("  (+%d more matching stored sessions)", extra))
+			}
+		}
+		if q != "" && len(agentLines) == 0 {
+			continue
+		}
+		lines = append(lines, "Agent "+a.peer+" · "+a.name)
+		if len(agentLines) == 0 {
+			lines = append(lines, "  no conversation open (pass folder=\"...\" on send to start a new one)")
+		} else {
+			lines = append(lines, agentLines...)
+		}
+	}
+	if len(lines) == 0 {
+		return fmt.Sprintf("No agent or conversation matches %q.", cmp.Or(query, agentFilter))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// agents are the reachable agents, this machine's first, each with its conversations (excluding self).
+// When includeStored is true, also fetches stored sessions via host.sessions (best-effort).
+func (t *tool) agents(ctx context.Context, includeStored bool) ([]orbAgent, error) {
 	machines, err := t.mitosis.Machines(ctx)
 	if err != nil {
 		return nil, err
 	}
 	self := t.mitosis.Self()
-	// Each device is described at once, so one out of reach (a peer just gone still shows
-	// connected until its channel times out) delays nothing and only lists nothing.
 	listed := make([]*orbAgent, len(machines))
 	var wg sync.WaitGroup
 	for i, peer := range machines {
@@ -184,6 +354,36 @@ func (t *tool) agents(ctx context.Context) ([]orbAgent, error) {
 				a.conversations = append(a.conversations, slices.DeleteFunc(page.Items, func(c conversation) bool { return c.ID == self })...)
 				if cursor = page.Cursor; cursor == "" {
 					break
+				}
+			}
+			if includeStored {
+				openIDs := make(map[string]bool, len(a.conversations)+1)
+				if self != "" {
+					openIDs[self] = true
+				}
+				for _, c := range a.conversations {
+					openIDs[c.ID] = true
+				}
+				sCursor := ""
+				for range maxSessionPages {
+					var sp struct {
+						Host   string          `json:"host"`
+						Items  []storedSession `json:"items"`
+						Cursor string          `json:"cursor"`
+					}
+					if err := t.mitosis.Call(ctx, peer, "host.sessions", map[string]any{"cursor": sCursor}, &sp); err != nil {
+						break
+					}
+					a.name = cmp.Or(a.name, sp.Host)
+					for _, s := range sp.Items {
+						if s.ID != "" && !openIDs[s.ID] {
+							openIDs[s.ID] = true
+							a.stored = append(a.stored, s)
+						}
+					}
+					if sCursor = sp.Cursor; sCursor == "" {
+						break
+					}
 				}
 			}
 			listed[i] = &a
@@ -222,18 +422,84 @@ func (t *tool) agents(ctx context.Context) ([]orbAgent, error) {
 	return found, nil
 }
 
+// locateTarget resolves both peer and concrete session ID from agent + conversation (exact ID,
+// unique ID prefix, or unique case-insensitive title match across open and stored sessions).
+func (t *tool) locateTarget(ctx context.Context, agentID, session string) (string, string, error) {
+	session = strings.TrimSpace(session)
+	if session == "" {
+		peer, err := t.locate(ctx, agentID, "")
+		return peer, "", err
+	}
+	var peer string
+	if agentID != "" {
+		var err error
+		peer, err = t.locate(ctx, agentID, "")
+		if err != nil {
+			return "", "", err
+		}
+	}
+	found, err := t.agents(ctx, true)
+	if err != nil {
+		return "", "", err
+	}
+	type cand struct {
+		peer, id string
+	}
+	var exactID, prefixID, exactTitle, subTitle []cand
+	q := strings.ToLower(session)
+	check := func(p, id, title string) {
+		if id == session {
+			exactID = append(exactID, cand{p, id})
+			return
+		}
+		if strings.HasPrefix(id, session) {
+			prefixID = append(prefixID, cand{p, id})
+		}
+		lt := strings.ToLower(strings.TrimSpace(title))
+		if lt != "" && lt == q {
+			exactTitle = append(exactTitle, cand{p, id})
+		} else if lt != "" && strings.Contains(lt, q) {
+			subTitle = append(subTitle, cand{p, id})
+		}
+	}
+	for _, a := range found {
+		if peer != "" && a.peer != peer {
+			continue
+		}
+		for _, c := range a.conversations {
+			check(a.peer, c.ID, c.Title)
+		}
+		for _, s := range a.stored {
+			check(a.peer, s.ID, s.label())
+		}
+	}
+	for _, bucket := range [][]cand{exactID, prefixID, exactTitle, subTitle} {
+		if len(bucket) == 1 {
+			return bucket[0].peer, bucket[0].id, nil
+		}
+		if len(bucket) > 1 {
+			return "", "", fmt.Errorf("agents: %d conversations match %q; pass the exact session_id from list", len(bucket), session)
+		}
+	}
+	if peer != "" {
+		return peer, session, nil
+	}
+	return "", "", fmt.Errorf("agents: no conversation %q is reachable; list them again", session)
+}
+
 // locate is the agent a name, id or start of one names, or the one where a conversation from list is.
 func (t *tool) locate(ctx context.Context, id, session string) (string, error) {
 	if id == "" {
 		if session == "" {
 			return "", errors.New("agents: agent or conversation is required")
 		}
-		found, err := t.agents(ctx)
+		found, err := t.agents(ctx, true)
 		if err != nil {
 			return "", err
 		}
 		for _, a := range found {
-			if slices.ContainsFunc(a.conversations, func(c conversation) bool { return c.ID == session }) {
+			if slices.ContainsFunc(a.conversations, func(c conversation) bool { return c.ID == session }) ||
+				slices.ContainsFunc(a.stored, func(s storedSession) bool { return s.ID == session }) {
 				return a.peer, nil
 			}
 		}
@@ -253,7 +519,7 @@ func (t *tool) locate(ctx context.Context, id, session string) (string, error) {
 		return "", fmt.Errorf("agents: %d reachable agents match %q; list them again", len(matches), id)
 	}
 	// No peer ID prefix matched: resolve by device name from list.
-	found, err := t.agents(ctx)
+	found, err := t.agents(ctx, false)
 	if err != nil {
 		return "", err
 	}
@@ -445,7 +711,7 @@ func (t *tool) reachable(ctx context.Context) bool {
 	t.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	found, err := t.agents(ctx)
+	found, err := t.agents(ctx, false)
 	if err != nil {
 		return false
 	}

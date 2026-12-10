@@ -37,9 +37,10 @@ import (
 // transcripts follow across accounts, and a conversation continues when the
 // account changes.
 
-// accountDirHeader carries an account's directory from its credential to the
+// AccountDirHeader carries an account's directory from its credential to the
 // driver; it never reaches a network request.
-const accountDirHeader = "x-orb-claude-config-dir"
+const AccountDirHeader = "x-orb-claude-config-dir"
+const accountDirHeader = AccountDirHeader
 
 // sharedConfig is what every account links from the user's own configuration.
 var sharedConfig = []string{
@@ -69,13 +70,18 @@ func (status claudeStatus) label() string {
 // authStatus asks the CLI who is signed in for env's configuration. A signed-out
 // CLI still prints its JSON status and exits non-zero.
 func authStatus(ctx context.Context, claude string, env []string) (claudeStatus, error) {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, claude, "auth", "status", "--json")
 	cmd.Env = env
 	out, runErr := cmd.Output()
 	var status claudeStatus
-	if err := json.Unmarshal(out, &status); err != nil {
+	// Extract the JSON object even if the CLI emits a notice/warning line before or after it.
+	payload := out
+	if start, end := strings.IndexByte(string(out), '{'), strings.LastIndexByte(string(out), '}'); start >= 0 && end > start {
+		payload = out[start : end+1]
+	}
+	if err := json.Unmarshal(payload, &status); err != nil {
 		if runErr != nil {
 			return status, runErr
 		}
@@ -292,18 +298,35 @@ func (p *provider) claude() (string, error) {
 // ambientStatus is the user's own Claude Code login, rechecked at most every
 // half minute. Only the first reading is waited for: later ones refresh in the
 // background while the last one answers, so listing models never waits on the CLI.
+// Transient CLI errors/timeouts NEVER wipe a previously confirmed LoggedIn state.
 func (p *provider) ambientStatus(ctx context.Context) claudeStatus {
 	ambient.Lock()
 	if ambient.pending == nil && time.Since(ambient.checked) >= 30*time.Second {
 		done := make(chan struct{})
 		ambient.pending = done
 		go func() {
-			var status claudeStatus
-			if claude, err := p.claude(); err == nil {
-				status, _ = authStatus(context.Background(), claude, p.env)
+			var (
+				status claudeStatus
+				err    error
+			)
+			claude, cErr := p.claude()
+			if cErr != nil {
+				err = cErr
+			} else {
+				status, err = authStatus(context.Background(), claude, p.env)
 			}
 			ambient.Lock()
-			ambient.status, ambient.checked, ambient.pending = status, time.Now(), nil
+			if err == nil {
+				ambient.status = status
+				ambient.checked = time.Now()
+			} else if !ambient.status.LoggedIn {
+				// First check or already signed out: back off briefly so we retry soon.
+				ambient.checked = time.Now().Add(-20 * time.Second)
+			} else {
+				// Preserve confirmed LoggedIn state across transient timeouts/errors and retry in 10s.
+				ambient.checked = time.Now().Add(-20 * time.Second)
+			}
+			ambient.pending = nil
 			ambient.Unlock()
 			close(done)
 		}()
@@ -321,6 +344,64 @@ func (p *provider) ambientStatus(ctx context.Context) claudeStatus {
 	ambient.Lock()
 	defer ambient.Unlock()
 	return ambient.status
+}
+
+type dirStatusEntry struct {
+	status  claudeStatus
+	checked time.Time
+}
+
+var dirCache struct {
+	sync.Mutex
+	entries map[string]dirStatusEntry
+}
+
+// AccountHealthy reports whether a stored Claude account directory exists on this host
+// and is currently logged in. Results are cached for 30s and preserve a previously
+// confirmed LoggedIn state across transient CLI errors/timeouts.
+func AccountHealthy(ctx context.Context, settings *config.SettingsManager, env []string, dir string) bool {
+	if dir == "" {
+		return false
+	}
+	st, err := os.Stat(dir)
+	if err != nil || !st.IsDir() {
+		return false
+	}
+	dirCache.Lock()
+	if dirCache.entries == nil {
+		dirCache.entries = map[string]dirStatusEntry{}
+	}
+	cached, ok := dirCache.entries[dir]
+	dirCache.Unlock()
+	if ok && time.Since(cached.checked) < 30*time.Second {
+		return cached.status.LoggedIn
+	}
+	p := newProvider(settings, "", env)
+	claude, err := p.claude()
+	if err != nil {
+		if ok {
+			return cached.status.LoggedIn
+		}
+		return false
+	}
+	status, err := authStatus(ctx, claude, withConfigDir(env, dir))
+	dirCache.Lock()
+	if dirCache.entries == nil {
+		dirCache.entries = map[string]dirStatusEntry{}
+	}
+	if err == nil {
+		dirCache.entries[dir] = dirStatusEntry{status: status, checked: time.Now()}
+		dirCache.Unlock()
+		return status.LoggedIn
+	}
+	// Transient CLI error: preserve prior confirmed login and retry in 10s.
+	if ok && cached.status.LoggedIn {
+		dirCache.entries[dir] = dirStatusEntry{status: cached.status, checked: time.Now().Add(-20 * time.Second)}
+		dirCache.Unlock()
+		return true
+	}
+	dirCache.Unlock()
+	return false
 }
 
 func (p *provider) registration() extensions.Provider {
@@ -449,6 +530,9 @@ func (claudeLogin) ToAuth(credential *aiauth.Credential) (aiauth.ModelAuth, erro
 	dir := accountDir(credential)
 	if dir == "" {
 		return aiauth.ModelAuth{}, errors.New("claude account has no configuration directory")
+	}
+	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+		return aiauth.ModelAuth{}, errors.New("claude account configuration directory does not exist on this host")
 	}
 	return aiauth.ModelAuth{Headers: map[string]*string{accountDirHeader: &dir}}, nil
 }

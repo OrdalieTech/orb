@@ -492,13 +492,36 @@ func executable(name string, env []string) (string, error) {
 		return "", errors.New("executable path must be absolute")
 	}
 	resolved, err := toolenv.LookPath(name, env)
-	if err != nil && filepath.IsAbs(name) {
+	if err == nil {
+		return resolved, nil
+	}
+	if filepath.IsAbs(name) {
 		if _, statErr := os.Stat(name); statErr != nil {
 			return "", statErr
 		}
 		return "", fmt.Errorf("%s is not executable", name)
 	}
-	return resolved, err
+	// LaunchAgents / systemd daemons often run with a minimal PATH: probe standard user & Homebrew dirs.
+	var home string
+	for _, item := range env {
+		if v, ok := strings.CutPrefix(item, "HOME="); ok && v != "" {
+			home = v
+		}
+	}
+	var dirs []string
+	if home != "" {
+		dirs = append(dirs, filepath.Join(home, ".local", "bin"), filepath.Join(home, "bin"))
+	}
+	if runtime.GOOS != "windows" {
+		dirs = append(dirs, "/opt/homebrew/bin", "/usr/local/bin")
+	}
+	for _, d := range dirs {
+		cand := filepath.Join(d, name)
+		if info, statErr := os.Stat(cand); statErr == nil && !info.IsDir() && (runtime.GOOS == "windows" || info.Mode()&0o111 != 0) {
+			return cand, nil
+		}
+	}
+	return "", err
 }
 
 // These tools provide presentation only; the SDK alone executes native calls.

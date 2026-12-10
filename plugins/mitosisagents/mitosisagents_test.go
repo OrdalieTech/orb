@@ -22,9 +22,11 @@ import (
 // device's, lab (p1). An agent missing from conversations is out of reach.
 type fakeMitosis struct {
 	mu            sync.Mutex
-	conversations map[string][]string // peer → the conversations open in its agent
-	calls         []map[string]any    // agent.call payloads but inspect
-	open          int                 // snapshots not given back
+	conversations map[string][]string        // peer → the conversations open in its agent
+	stored        map[string][]storedSession // peer → closed stored sessions returned by host.sessions
+	launches      []map[string]any           // host.launch calls
+	calls         []map[string]any           // agent.call payloads but inspect
+	open          int                        // snapshots not given back
 }
 
 var descriptors = map[string]string{
@@ -73,6 +75,20 @@ func (b *fakeMitosis) Call(_ context.Context, peer, method string, params, resul
 	case "events.unsubscribe":
 		b.open--
 		return nil
+	case "host.sessions":
+		items := b.stored[peer]
+		if items == nil {
+			items = []storedSession{}
+		}
+		data, _ := json.Marshal(map[string]any{"host": map[string]string{"p0": "mac", "p1": "lab"}[peer], "items": items})
+		reply = string(data)
+	case "host.launch":
+		b.launches = append(b.launches, p)
+		sid := fmt.Sprintf("launched-%d", len(b.launches))
+		cwd, _ := p["cwd"].(string)
+		descriptors[sid] = fmt.Sprintf(`{"name":"new","cwd":%q,"registration_generation":"gn","target":{"session_id":%q,"session_revision":"rn"}}`, cwd, sid)
+		b.conversations[peer] = append(b.conversations[peer], sid)
+		reply = fmt.Sprintf(`{"session_id":%q}`, sid)
 	case "agent.call":
 		session, _ := p["session_id"].(string)
 		if session == "" { // the agent's default conversation: its first here
@@ -117,7 +133,7 @@ func TestAgentsListReadAndMessageOtherConversations(t *testing.T) {
 		{"action": "list"},
 		{"action": "read", "conversation": "s1"},
 		{"action": "send", "agent": "p0", "conversation": "s1", "text": "Docs build is green?"},
-		{"action": "send", "agent": "p1", "text": "Stop after the build."},
+		{"action": "send", "agent": "p1", "conversation": "Build", "text": "Stop after the build."},
 	}
 	var shown bool
 	var results []string
@@ -213,20 +229,72 @@ func TestAgentsLocateByName(t *testing.T) {
 	}
 }
 
-// TestAgentsOnlyListsActiveOpenConversations verifies that the agents tool only queries
-// agent.describe (active open conversations) and never queries stored/archived sessions
-// (host.sessions), nor registers any additional LLM tools beyond "agents".
-func TestAgentsOnlyListsActiveOpenConversations(t *testing.T) {
-	others := &fakeMitosis{conversations: map[string][]string{"p0": {"s0", "s1"}}}
+// TestAgentsStoredPreviewQueryRecentAndSafeSend verifies:
+//   - list stays compact (max 3 stored sessions + "+N more stored" hint, never bloating context),
+//   - query filters across all open + stored sessions cleanly,
+//   - previously contacted sessions are prioritized first,
+//   - send without conversation or folder refuses instead of hijacking an unrelated default session,
+//   - send with folder launches a dedicated conversation via host.launch({cwd: folder}).
+func TestAgentsStoredPreviewQueryRecentAndSafeSend(t *testing.T) {
+	stored := []storedSession{
+		{ID: "st-1", Name: "Alpha", CWD: "/work/a", Modified: 500},
+		{ID: "st-2", Name: "Beta", CWD: "/work/b", Modified: 400},
+		{ID: "st-3", Name: "Gamma", CWD: "/work/c", Modified: 300},
+		{ID: "st-4", Name: "Folio Mac", CWD: "/work/folio", Modified: 200},
+		{ID: "st-5", Name: "Old Task", CWD: "/work/old", Modified: 100},
+	}
+	descriptors["st-4"] = `{"name":"Folio Mac","cwd":"/work/folio","registration_generation":"g4","target":{"session_id":"st-4","session_revision":"r4"}}`
+	others := &fakeMitosis{
+		conversations: map[string][]string{"p0": {"s0", "s1"}, "p1": {"s2"}},
+		stored:        map[string][]storedSession{"p1": stored},
+	}
 	agents := &tool{mitosis: others}
-	// fakeMitosis.Call returns an error for any method other than agent.describe,
-	// conversation.describe, events.subscribe, events.unsubscribe, and agent.call
-	// (specifically rejecting host.sessions or host.session.archive).
-	out, _, err := agents.run(context.Background(), "list", "", "", "")
+
+	// 1. Default list shows open + at most 3 stored + compact "+2 more stored" hint.
+	out, _, err := agents.run(context.Background(), "list", "", "", "", "", "")
 	if err != nil {
 		t.Fatalf("list failed: %v", err)
 	}
-	if want := "Agent p0 · mac (this machine)\n  s1 · /work/docs · Docs · idle"; out != want {
-		t.Fatalf("list = %q, want %q", out, want)
+	if !strings.Contains(out, "st-1 · /work/a · Alpha · stored") ||
+		!strings.Contains(out, "(+2 more stored") ||
+		strings.Contains(out, "st-5") {
+		t.Fatalf("default list should cap stored preview to 3 without bloating context:\n%s", out)
+	}
+
+	// 2. Query search finds deep stored session "Folio Mac" without listing unrelated ones.
+	qOut, _, err := agents.run(context.Background(), "list", "", "", "", "folio", "")
+	if err != nil {
+		t.Fatalf("query list failed: %v", err)
+	}
+	if !strings.Contains(qOut, "st-4 · /work/folio · Folio Mac · stored") || strings.Contains(qOut, "Alpha") {
+		t.Fatalf("query list did not filter cleanly:\n%s", qOut)
+	}
+
+	// 3. send WITHOUT conversation AND WITHOUT folder MUST fail (never hijack buzz/latest!).
+	if _, _, err := agents.run(context.Background(), "send", "lab", "", "", "", "hello?"); err == nil {
+		t.Fatal("send without conversation or folder succeeded; must refuse to guess an unrelated conversation")
+	}
+
+	// 4. send addressing stored session by unique title wakes it and prioritizes it in subsequent list!
+	if _, _, err := agents.run(context.Background(), "send", "lab", "Folio Mac", "", "", "sync please"); err != nil {
+		t.Fatalf("send by stored title failed: %v", err)
+	}
+	outAfter, _, err := agents.run(context.Background(), "list", "lab", "", "", "", "")
+	if err != nil {
+		t.Fatalf("list after send failed: %v", err)
+	}
+	idxFolio := strings.Index(outAfter, "st-4")
+	idxAlpha := strings.Index(outAfter, "st-1")
+	if idxFolio < 0 || idxAlpha < 0 || idxFolio > idxAlpha {
+		t.Fatalf("recently contacted session st-4 was not prioritized above st-1:\n%s", outAfter)
+	}
+
+	// 5. send with folder (no conversation) launches a fresh dedicated session via host.launch!
+	res, _, err := agents.run(context.Background(), "send", "lab", "", "/work/new-proj", "", "bootstrap this")
+	if err != nil {
+		t.Fatalf("send with folder failed: %v", err)
+	}
+	if len(others.launches) != 1 || others.launches[0]["cwd"] != "/work/new-proj" || !strings.Contains(res, "launched-1") {
+		t.Fatalf("send with folder launches=%v res=%q", others.launches, res)
 	}
 }
