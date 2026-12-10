@@ -213,6 +213,7 @@ func (a *app) checkForUpdates(interactive ...bool) {
 				if showFeedback {
 					a.say("Update check failed: " + err.Error())
 				}
+				a.bumpData()
 			})
 			return
 		}
@@ -226,6 +227,7 @@ func (a *app) checkForUpdates(interactive ...bool) {
 				if showFeedback {
 					a.say("Update check failed: " + err.Error())
 				}
+				a.bumpData()
 			})
 			return
 		}
@@ -242,11 +244,13 @@ func (a *app) checkForUpdates(interactive ...bool) {
 				if showFeedback {
 					a.say("Update check failed: " + err.Error())
 				}
+				a.bumpData()
 			})
 			return
 		}
 		ver := strings.TrimPrefix(strings.TrimSpace(rel.TagName), "v")
 		a.o.win.Update(func() {
+			defer a.bumpData()
 			a.upd.checking = false
 			if ver != "" {
 				a.upd.latest = ver
@@ -360,6 +364,7 @@ func (a *app) runUpdate() {
 					cmd.Dir = filepath.Dir(buildSh)
 					out, err := cmd.CombinedOutput()
 					a.o.win.Update(func() {
+						defer a.bumpData()
 						a.upd.updating = false
 						if err != nil {
 							a.upd.err = fmt.Sprintf("build.sh failed: %s", strings.TrimSpace(string(out)))
@@ -387,6 +392,7 @@ func (a *app) runUpdate() {
 func (a *app) installMacDesktopAsset(asset releaseAsset, bundle, targetVer string) {
 	fail := func(msg string) {
 		a.o.win.Update(func() {
+			defer a.bumpData()
 			a.upd.updating = false
 			a.upd.needsDownload = true
 			a.upd.err = msg
@@ -483,6 +489,7 @@ func (a *app) installMacDesktopAsset(asset releaseAsset, bundle, targetVer strin
 	_ = os.RemoveAll(backup)
 
 	a.o.win.Update(func() {
+		defer a.bumpData()
 		a.upd.updating = false
 		a.upd.status = "Updated to Orb " + targetVer + " · restarting…"
 		a.say("Restarting into Orb " + targetVer + "…")

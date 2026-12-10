@@ -32,7 +32,7 @@ func main() {
 	// Windows the link starts the app again, which hands it to this one.
 	join := func(url string) {
 		if strings.HasPrefix(url, "orb-mitosis:") && a.o.win != nil {
-			a.o.win.Update(func() { a.push(screen{kind: "join", arg: url}) })
+			a.o.win.Update(func() { a.push(screen{kind: "join", arg: url}); a.bump() })
 		}
 	}
 	mygo.App.OnOpenURL(join)
@@ -75,7 +75,7 @@ func main() {
 func (a *app) notify(tab, title, text string) {
 	n := mygo.NewNotification(mygo.NotificationOptions{ID: tab, Title: title, Body: text})
 	n.OnClick(func() {
-		a.o.win.Update(func() { a.show(tab) })
+		a.o.win.Update(func() { a.show(tab); a.bump() })
 		a.o.win.Focus()
 	})
 	_ = n.Show()

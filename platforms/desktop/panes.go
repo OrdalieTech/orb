@@ -629,6 +629,7 @@ func (a *app) newStandaloneShell(id, peer, cwd string, remote bool) *shell {
 		a.o.win.Update(func() {
 			if a.shells[id] == s {
 				a.close(id)
+				a.bump()
 			}
 		})
 	}

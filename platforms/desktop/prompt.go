@@ -683,7 +683,7 @@ func (a *app) attachFile(tabID, machine, localPath string) {
 				return
 			}
 			if a.o != nil && a.o.win != nil {
-				a.o.win.Update(func() { a.setAttachmentThumb(tabID, aid, bmp) })
+				a.o.win.Update(func() { a.setAttachmentThumb(tabID, aid, bmp); a.bumpData() })
 			}
 		}()
 	}
@@ -716,7 +716,7 @@ func (a *app) attachImageData(tabID, machine, name string, data []byte) {
 			return
 		}
 		if a.o != nil && a.o.win != nil {
-			a.o.win.Update(func() { a.setAttachmentThumb(tabID, aid, bmp) })
+			a.o.win.Update(func() { a.setAttachmentThumb(tabID, aid, bmp); a.bumpData() })
 		}
 	}(data)
 	isLocal := machine == "" || (a.o != nil && machine == a.o.state.Self)

@@ -332,22 +332,23 @@ func (a *app) renderNativeCarousel(winW float32) {
 		}
 	})
 
-	// Velocity-envelope magnetic flick + zero-lockout rapid multi-swipe + rock-solid progressive drag:
+	// Native-momentum 1-card-per-flick + zero-lockout rapid multi-swipe + rock-solid progressive drag:
 	//   - Vertical gestures lock immediately (zero sideways drift even at top/bottom of a chat).
 	//   - Horizontal mode unlocks on clear horizontal intent (>10px & >2.2:1 dx/dy).
-	//   - Quick flick snaps IMMEDIATELY in-flight (0ms wait!) via our 150ms spring WITHOUT rebuilding
-	//     any cards mid-glide.
-	//   - Momentum tail is absorbed cleanly by tracking the decaying velocity envelope — the VERY
-	//     INSTANT you reverse direction, push a new finger impulse (adx spike), or momentum fades
-	//     below 1.2px after 120ms, scrolling unlocks IMMEDIATELY so rapid flick-flick-flick never stalls!
+	//   - Quick flick snaps IMMEDIATELY in-flight (0ms wait!) by STRICTLY ±1 workspace via our 150ms
+	//     spring WITHOUT rebuilding any cards mid-glide.
+	//   - macOS inertial coasting (ev.Momentum == true) after a snap is ALWAYS swallowed completely,
+	//     so one hard trackpad flick can NEVER skip 2 or 3 conversations!
+	//   - The VERY INSTANT fingers touch back down (!ev.Momentum after momentum, or direction flip,
+	//     or >140ms pause), a fresh ±1 swipe unlocks immediately with zero lockout.
 	var (
 		axisLock         int // 0=undecided, 1=vertical, 2=horizontal
 		lastEventAt      time.Time
 		gestureStart     time.Time
-		snappedAt        time.Time
 		snappedInGesture bool
+		sawMomentum      bool
 		snappedDir       float32 // -1 or +1
-		tailAbsDX        float32
+		peakAbsDX        float32
 		accAbsX          float32
 		accAbsY          float32
 		dragDeltaX       float32
@@ -356,6 +357,15 @@ func (a *app) renderNativeCarousel(winW float32) {
 		liveX            float32
 	)
 	maxScrollX := targets[n-1]
+
+	clampStep := func(base, target int) int {
+		if target > base+1 {
+			target = base + 1
+		} else if target < base-1 {
+			target = base - 1
+		}
+		return min(max(target, 0), len(targets)-1)
+	}
 
 	canActiveScrollY := func(dy float32) bool {
 		st := a.activeChatScroll
@@ -402,7 +412,7 @@ func (a *app) renderNativeCarousel(winW float32) {
 			return
 		}
 		base := min(max(dragStartWS, 0), len(targets)-1)
-		target := nearestIdx(liveX)
+		target := clampStep(base, nearestIdx(liveX))
 		cardSpan := widths[base] + carouselGap
 		if target == base && abs32(dragDeltaX) >= cardSpan*0.18 {
 			if dragDeltaX > 0 && base+1 < len(targets) {
@@ -453,9 +463,11 @@ func (a *app) renderNativeCarousel(winW float32) {
 				}
 				adx, ady := abs32(dx), abs32(dy)
 
-				if now.Sub(lastEventAt) > 150*time.Millisecond {
+				if !ev.Momentum && now.Sub(lastEventAt) > 150*time.Millisecond {
 					axisLock = 0
 					snappedInGesture = false
+					sawMomentum = false
+					peakAbsDX = 0
 					accAbsX, accAbsY = 0, 0
 					dragDeltaX = 0
 					gestureStart = now
@@ -464,16 +476,27 @@ func (a *app) renderNativeCarousel(winW float32) {
 				}
 				lastEventAt = now
 
-				// Velocity-envelope momentum filter: absorbs decaying macOS momentum tail,
-				// but IMMEDIATELY unlocks the instant the user starts a new swipe (direction flip,
-				// new impulse spike, or momentum faded below 1.2px after 120ms)!
+				// Once a flick has snapped by ±1, NEVER allow the same stroke or its macOS inertial
+				// momentum tail (ev.Momentum == true) to skip a 2nd or 3rd conversation!
+				// Unlock immediately only on genuine new user input: fingers returning after momentum
+				// (!ev.Momentum && sawMomentum), explicit direction reversal while touching, or pause.
 				if snappedInGesture {
-					sinceSnap := now.Sub(snappedAt)
-					reversed := dx*snappedDir < -1.5
-					newImpulse := sinceSnap > 65*time.Millisecond && adx > tailAbsDX*1.45+3.0
-					faded := sinceSnap > 120*time.Millisecond && adx < 1.2
-					if reversed || newImpulse || faded {
+					if ev.Momentum {
+						sawMomentum = true
+						if adx > ady*1.2 {
+							return true
+						}
+						if ady >= 0.5 && canActiveScrollY(dy) {
+							return false
+						}
+						return true
+					}
+					reversed := dx*snappedDir < -2.0
+					freshTouchAfterMomentum := sawMomentum && adx >= 2.0
+					if reversed || freshTouchAfterMomentum {
 						snappedInGesture = false
+						sawMomentum = false
+						peakAbsDX = 0
 						axisLock = 0
 						accAbsX, accAbsY = 0, 0
 						dragDeltaX = 0
@@ -481,8 +504,8 @@ func (a *app) renderNativeCarousel(winW float32) {
 						dragStartWS = a.activeWS
 						liveX = scroll.X()
 					} else {
-						if adx < tailAbsDX {
-							tailAbsDX = adx
+						if adx > peakAbsDX {
+							peakAbsDX = adx
 						}
 						if adx > ady*1.2 {
 							return true
@@ -492,6 +515,37 @@ func (a *app) renderNativeCarousel(winW float32) {
 						}
 						return true
 					}
+				}
+
+				// If inertial momentum arrives mid-horizontal-drag (fingers just lifted off trackpad),
+				// commit the ±1 snap ONCE right now and swallow the rest of the momentum coast!
+				if ev.Momentum {
+					if axisLock == 2 {
+						sawMomentum = true
+						snappedInGesture = true
+						if dragDeltaX >= 0 {
+							snappedDir = 1
+						} else {
+							snappedDir = -1
+						}
+						base := min(max(dragStartWS, 0), len(targets)-1)
+						target := clampStep(base, nearestIdx(liveX))
+						cardSpan := widths[base] + carouselGap
+						if target == base && (abs32(dragDeltaX) >= cardSpan*0.14 || adx >= 10) {
+							if dx > 0 || dragDeltaX > 0 {
+								target = clampStep(base, base+1)
+							} else if dx < 0 || dragDeltaX < 0 {
+								target = clampStep(base, base-1)
+							}
+						}
+						dragSeq++
+						glideTo(target)
+						return true
+					}
+					if axisLock == 1 || (ady >= adx*0.8 && canActiveScrollY(dy)) {
+						return false
+					}
+					return true
 				}
 
 				accAbsX += adx
@@ -520,7 +574,7 @@ func (a *app) renderNativeCarousel(winW float32) {
 					return true
 				}
 
-				// Locked horizontal: snap IMMEDIATELY in-flight on a quick flick!
+				// Locked horizontal: snap IMMEDIATELY in-flight on a quick flick by STRICTLY ±1!
 				a.carouselTarget = -1
 				dragDeltaX += dx
 				elapsed := now.Sub(gestureStart)
@@ -536,18 +590,26 @@ func (a *app) renderNativeCarousel(winW float32) {
 					}
 					if dir != 0 {
 						snappedInGesture = true
-						snappedAt = now
+						sawMomentum = false
 						snappedDir = dir
-						tailAbsDX = adx
+						peakAbsDX = adx
 						dragSeq++
 						glideTo(nextIdx)
 						return true
 					}
 				}
 
-				// Slow held progressive drag: smooth 1:1 finger tracking (gentle edge resistance at ends),
-				// calm 120ms finger-lift settle so pausing slowly never yanks the page prematurely!
+				// Slow held progressive drag: smooth 1:1 finger tracking strictly bounded within
+				// ±1 adjacent workspace from dragStartWS so one drag never skips multiple conversations.
+				base := min(max(dragStartWS, 0), len(targets)-1)
+				minX := targets[max(base-1, 0)]
+				maxX := targets[min(base+1, len(targets)-1)]
 				nextX := liveX + dx
+				if nextX < minX {
+					nextX = minX
+				} else if nextX > maxX {
+					nextX = maxX
+				}
 				if nextX < 0 {
 					nextX = 0
 				} else if nextX > maxScrollX {

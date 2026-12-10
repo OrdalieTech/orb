@@ -61,6 +61,7 @@ func (a *app) newShell(t *Tab) *shell {
 						a.unsplit(x)
 					}
 				}
+				a.bump()
 			}
 		})
 	}

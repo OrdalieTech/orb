@@ -114,6 +114,11 @@ type app struct {
 
 	query            string                  // the model sheet's search
 	modelProvider    string                  // selected provider filter inside modelSheet
+	modelScroll      *ui.ScrollState         // persistent ScrollState for modelSheet list (never resets on updates/hover)
+	modelAnchor      ui.Rect                 // frozen screen rect of the trigger when modelSheet opened (never jumps!)
+	modelFilterRev   *ui.Signal[int]         // bumped on search/provider/reasoning changes inside persistent modelSheet
+	modelPickSig     *ui.Signal[int]         // reactive keyboard highlight index (zero row teardown on move/hover!)
+	anchorCache      map[*ui.Element]ui.Rect // last non-zero measured bounds per popover anchor
 	accounts         []Account               // the accounts of the machine the model sheet shows
 	accountsOf       string                  // that machine
 	providers        []Provider              // the providers of the machine the model sheet shows
@@ -456,6 +461,53 @@ func (a *app) view() {
 				a.building = nil
 				a.saveTiles()
 			}
+		})
+
+		// Persistent Settings modal: DialogBase mounts ONCE while len(a.stack) > 0 so live
+		// background Mitosis updates refresh content inside panel without ever flashing the modal!
+		type settingsDialogKey struct {
+			open bool
+			dark bool
+		}
+		ui.DynamicOn(func() settingsDialogKey {
+			_ = a.bothRev()
+			return settingsDialogKey{open: len(a.stack) > 0, dark: c.Theme().Dark}
+		}, func(k settingsDialogKey) {
+			if !k.open {
+				return
+			}
+			a.settingsModal()
+		})
+
+		// Persistent model popover: keyed ONLY on open/target/modal-mode so DialogBase, its frozen
+		// anchor position, the search TextInput, and ScrollView NEVER unmount, jump, or lose clicks
+		// during background Mitosis updates, hover, typing, or reasoning changes!
+		type modelDialogKey struct {
+			tab     string
+			peer    string
+			inStack bool
+			dark    bool
+		}
+		ui.DynamicOn(func() modelDialogKey {
+			_ = a.bothRev()
+			if a.model == "" {
+				return modelDialogKey{}
+			}
+			t := o.tab(a.model)
+			if a.model == next {
+				t = a.defaults[a.defaultOf]
+			}
+			if t == nil {
+				return modelDialogKey{}
+			}
+			return modelDialogKey{tab: a.model, peer: t.Peer, inStack: len(a.stack) > 0, dark: c.Theme().Dark}
+		}, func(k modelDialogKey) {
+			if k.tab == "" {
+				a.model, a.accountsOf, a.providersOf = "", "", ""
+				return
+			}
+			defer beginClickScope(c, "modelSheet")()
+			a.modelSheet()
 		})
 
 		// Overlays (reactive ONLY on a.rev — background Mitosis updates never flash ⌘P / ⌘K!).
@@ -819,11 +871,23 @@ func (a *app) chooseModel(t *Tab, keyed bool) {
 		t = a.nextOn(cmp.Or(a.target[0], a.o.state.Self))
 	}
 	a.model, a.defaultOf = cmp.Or(t.ID, next), t.Peer
+	a.query, a.modelProvider, a.modelPick = "", "", 0
+	a.modelScroll = ui.NewScrollState()
+	a.modelAnchor = ui.Rect{}
+	if a.active != nil && a.active.modelAt.Valid() {
+		if b := a.active.modelAt.Bounds(); b.W > 0 || b.H > 0 {
+			a.modelAnchor = b
+		}
+	}
+	if a.modelPickSig != nil {
+		a.modelPickSig.Set(0)
+	}
 	if t.ID == "" {
 		a.defaults[t.Peer] = t
 	}
 	// Asked as it opens: a conversation elsewhere may have changed it.
 	a.readDefault(t.Peer, nil)
+	a.bump()
 }
 
 // closeTab closes a screen, else ONLY the active pane (un-splitting cleanly; closing the last
@@ -847,7 +911,18 @@ func (a *app) closeTab() {
 // keys to before the view. It has no Close Window, which would take ⌘W.
 func (a *app) menu() *mygo.Menu {
 	do := func(f func()) func(*mygo.MenuItem, *mygo.Window) {
-		return func(*mygo.MenuItem, *mygo.Window) { a.o.win.Update(func() { a.instant = true; f() }) }
+		return func(*mygo.MenuItem, *mygo.Window) {
+			run := func() {
+				a.instant = true
+				f()
+				a.bump()
+			}
+			if a.o != nil && a.o.win != nil {
+				a.o.win.Update(run)
+				return
+			}
+			run()
+		}
 	}
 	checkItem := &mygo.MenuItem{
 		ID:    "check-updates",
@@ -1162,10 +1237,6 @@ func (a *app) overlays() {
 	} else if cl := o.state.Claim; cl != nil && cl.Claimant != a.answered {
 		a.pairRequest(*cl)
 	}
-	// Settings and its sub-screens float in a centered modal over the workspace (never inside a split tile).
-	if len(a.stack) > 0 {
-		a.settingsModal()
-	}
 	if a.picker != nil {
 		a.pickerSheet()
 	}
@@ -1180,16 +1251,6 @@ func (a *app) overlays() {
 	}
 	if a.exploring != "" {
 		a.explorer()
-	}
-	t := o.tab(a.model)
-	if a.model == next {
-		t = a.defaults[a.defaultOf]
-	}
-	if t != nil {
-		a.modelSheet(t)
-	} else {
-		// Closed, it reads its machine's accounts again as it opens: their quotas move, new ones sign in.
-		a.model, a.accountsOf, a.providersOf = "", "", ""
 	}
 	if a.rename != nil && a.rename.row == "" {
 		a.renameSheet()
@@ -1245,7 +1306,7 @@ func (a *app) bump() {
 	}
 }
 
-// bumpData updates live Mitosis state in Top Bar and panes WITHOUT disturbing open overlays (⌘P / ⌘K).
+// bumpData updates live Mitosis state in Top Bar and panes WITHOUT disturbing open overlays (⌘P / ⌘K / Model / Settings).
 func (a *app) bumpData() {
 	wasFocused := a.active != nil && a.active.boxAt.FocusWithin()
 	if wasFocused {
@@ -1254,7 +1315,7 @@ func (a *app) bumpData() {
 	if a.dataRev != nil {
 		a.dataRev.Set(a.dataRev.Get() + 1)
 	}
-	if a.model != "" || a.exploring != "" || len(a.stack) > 0 || a.launcher.open {
+	if a.exploring != "" || a.launcher.open {
 		if a.rev != nil {
 			a.rev.Set(a.rev.Get() + 1)
 		}
@@ -1350,8 +1411,9 @@ func (ln listNav) onPointerMove(x, y float32) {
 func (ln listNav) onHover(i int) func(bool) {
 	return func(in bool) {
 		if in && (ln.locked == nil || !*ln.locked) {
+			// Native hover(row, pal.hover) already highlights the row on GPU; NEVER call
+			// ln.bump() on pointer hover, or tearing down DialogBase cancels in-flight clicks!
 			*ln.pick = i
-			ln.bump()
 		}
 	}
 }
@@ -1361,15 +1423,25 @@ func (ln listNav) onHover(i int) func(bool) {
 // the lower half of the window, below otherwise). Anchoring by measured rect inside DialogBase
 // keeps the popover rock-solid even when background Mitosis updates rebuild the pane underneath.
 func popover(at *ui.Element, open *bool, width float32, keyed bool, body func(), onClose ...func()) {
-	c := ui.Current()
-	pal := p()
 	anchor := *at
 	if !anchor.Valid() {
 		*open = false
 		return
 	}
-	sz := c.Size().Get()
 	b := anchor.Bounds()
+	popoverRect(b, open, width, keyed, body, onClose...)
+}
+
+// popoverRect opens a floating panel anchored to an explicit frozen screen rect b so background
+// layout rebuilds of the trigger element can NEVER cause the popover to jump to (0,0) top-left.
+func popoverRect(b ui.Rect, open *bool, width float32, keyed bool, body func(), onClose ...func()) {
+	c := ui.Current()
+	pal := p()
+	sz := c.Size().Get()
+	if b.W == 0 && b.H == 0 && b.X == 0 && b.Y == 0 {
+		// Fallback gracefully near bottom-center if trigger bounds haven't been measured yet.
+		b = ui.Rect{X: max((sz.Width-width)/2, 8), Y: max(sz.Height-80, 64), W: width, H: 28}
+	}
 	above := b.Y > sz.Height/2
 	room := sz.Height - b.Y - b.H
 	if above {
@@ -1388,6 +1460,7 @@ func popover(at *ui.Element, open *bool, width float32, keyed bool, body func(),
 			pos = style.Bottom(sz.Height - b.Y + 6)
 		}
 		panel.Style(
+			style.Direction(style.Vertical),
 			style.Position(style.Absolute),
 			style.Left(left),
 			pos,
@@ -1416,6 +1489,7 @@ func modal(open *bool, width float32, body func(), onClose ...func()) {
 	ui.DialogBase(openSig, func(backdrop, panel ui.Element) {
 		backdrop.Style(style.Background(style.RGBA(0, 0, 0, 0.32)))
 		panel.Style(
+			style.Direction(style.Vertical),
 			style.Width(width), style.MaxHeight(style.Percent(80)), style.Radius(14),
 			style.Background(pal.bg), style.BorderWidth(1), style.BorderColor(pal.rule), style.Overflow(style.Clip),
 			style.Shadow(style.BoxShadow{X: 0, Y: 16, Blur: 48, Color: style.RGBA(0, 0, 0, 0.25)}),
@@ -1607,15 +1681,19 @@ func (a *app) settingsModal() {
 			style.Background(style.RGBA(0, 0, 0, map[bool]float32{true: 0.52, false: 0.30}[c.Theme().Dark])),
 		)
 		panel.Style(
+			style.Direction(style.Vertical),
 			style.Width(w), style.Height(h), style.Radius(14), style.Background(pal.bg),
 			style.BorderWidth(1), style.BorderColor(pal.rule), style.Overflow(style.Clip),
 			style.Shadow(style.BoxShadow{X: 0, Y: 20, Blur: 56, Color: style.RGBA(0, 0, 0, map[bool]float32{true: 0.45, false: 0.22}[c.Theme().Dark])}),
 		)
-		if a.settingsOpen() {
-			a.settingsPage()
-		} else if top := a.top(); top.kind != "" {
-			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(8, 16, 12)).Children(func() { a.screen(top) })
-		}
+		ui.DynamicOn(a.bothRev, func(int) {
+			defer beginClickScope(c, "settings")()
+			if a.settingsOpen() {
+				a.settingsPage()
+			} else if top := a.top(); top.kind != "" {
+				ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(8, 16, 12)).Children(func() { a.screen(top) })
+			}
+		})
 	})
 }
 

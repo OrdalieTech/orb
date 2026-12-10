@@ -1023,7 +1023,7 @@ func (a *app) ensurePicture(ref, tab string, px int) {
 			a.pics[key] = r.b
 		}
 		if a.pics[key] == nil { // asked again a while later, not each frame: an evicted image stays not found
-			time.AfterFunc(10*time.Second, func() { a.o.win.Update(func() { delete(a.loading, key) }) })
+			time.AfterFunc(10*time.Second, func() { a.o.win.Update(func() { delete(a.loading, key); a.bumpData() }) })
 		}
 	}, "image", "tab", tab, "ref", ref, "px", px)
 }
@@ -1457,74 +1457,267 @@ func bindHotkey(panel ui.Element, key string, fn func()) {
 // reasoning says each level in words.
 var reasoning = map[string]string{"off": "no thinking", "minimal": "barely", "low": "light", "medium": "balanced", "high": "thorough", "xhigh": "very thorough", "max": "as long as it takes"}
 
-// modelSheet: the model and its reasoning on top, every model below, those in use first, then
-// grouped by provider and narrowed by search; the accounts of its provider on the machine it runs
-// on. With no conversation (Home, Providers) it chooses the default new conversations start on,
-// on its machine.
-func (a *app) modelSheet(t *Tab) {
+// modelSheet renders the persistent model & reasoning sheet inside a DialogBase that mounts
+// ONCE per open session (never torn down on background Mitosis updates, mouse hover, typing,
+// or reasoning clicks). The anchor rect is frozen at open time, ScrollView holds a persistent
+// ScrollState, and model rows never trigger a.bump() on hover so scrolling and clicking are
+// 100% reliable even while agents stream live.
+func (a *app) modelSheet() {
 	o, pal := a.o, p()
-	open := true
-	home, def := t.ID == "", a.defaults[t.Peer]
-	provider, name, _ := strings.Cut(t.Model, "/")
-	if a.accountsOf != t.Peer {
-		a.accountsOf, a.accounts = t.Peer, nil
-		peer := t.Peer
+	if a.modelScroll == nil {
+		a.modelScroll = ui.NewScrollState()
+	}
+	if a.modelFilterRev == nil {
+		a.modelFilterRev = ui.NewSignal(0)
+	}
+	if a.modelPickSig == nil {
+		a.modelPickSig = ui.NewSignal(a.modelPick)
+	} else {
+		a.modelPickSig.Set(a.modelPick)
+	}
+	bumpFilter := func() {
+		a.modelFilterRev.Set(a.modelFilterRev.Peek() + 1)
+	}
+	currentTab := func() *Tab {
+		if a.model == next {
+			return a.defaults[a.defaultOf]
+		}
+		return o.tab(a.model)
+	}
+	t0 := currentTab()
+	if t0 == nil {
+		return
+	}
+	if a.accountsOf != t0.Peer {
+		a.accountsOf, a.accounts = t0.Peer, nil
+		peer := t0.Peer
 		then(o, func(list []Account, err error) {
 			if a.accountsOf == peer {
 				a.accounts = list
+				bumpFilter()
 			}
 		}, "accounts", "machine", peer)
 	}
-	if a.providersOf != t.Peer {
-		a.providersOf, a.providers = t.Peer, nil
-		peer := t.Peer
+	if a.providersOf != t0.Peer {
+		a.providersOf, a.providers = t0.Peer, nil
+		peer := t0.Peer
 		then(o, func(list []Provider, err error) {
 			if a.providersOf == peer {
 				a.providers = list
+				bumpFilter()
 			}
 		}, "providers", "machine", peer)
 	}
-	// Unique providers present in t.Models, in order.
-	var modelProviders []string
-	for _, id := range t.Models {
-		if prov, _, ok := strings.Cut(id, "/"); ok && prov != "" && !slices.Contains(modelProviders, prov) {
-			modelProviders = append(modelProviders, prov)
+
+	computeVisible := func(t *Tab) (visible, used, models, modelProviders []string) {
+		if t == nil {
+			return nil, nil, nil, nil
 		}
-	}
-	if a.modelProvider != "" && !slices.Contains(modelProviders, a.modelProvider) {
-		a.modelProvider = ""
-	}
-	body := func() {
-		ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center), style.Padding(12, 14, 0)).Children(func() {
-			dot(pal.fg, 6, false, false)
-			ui.Text(cmp.Or(name, "no model")).Style(style.FontSize(14), style.FontWeight(style.Weight(strong)), style.SingleLine(true), style.Shrink(1))
-			if sub := strings.Join(nonEmpty(provider, map[bool]string{true: t.Where}[home]), " · "); sub != "" {
-				ui.Text(sub).Style(style.FontSize(11.5), style.TextColor(pal.meta), style.SingleLine(true), style.Shrink(1))
+		for _, id := range t.Models {
+			if prov, _, ok := strings.Cut(id, "/"); ok && prov != "" && !slices.Contains(modelProviders, prov) {
+				modelProviders = append(modelProviders, prov)
 			}
-			ui.Spacer()
-			if !home && def != nil && t.Model != "" && t.Model != def.Model {
-				if btn("make default", false, pal.fg, pal.bg) {
-					a.makeDefault(t.Peer, t.Model, t.Thinking)
+		}
+		if a.modelProvider != "" && !slices.Contains(modelProviders, a.modelProvider) {
+			a.modelProvider = ""
+		}
+		models = t.Models
+		if a.modelProvider != "" {
+			prefix := a.modelProvider + "/"
+			models = make([]string, 0, len(t.Models))
+			for _, id := range t.Models {
+				if strings.HasPrefix(id, prefix) {
+					models = append(models, id)
 				}
 			}
-			if press(control(func() {
-				ui.Text("providers ›").Style(style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(pal.mute))
-			}).Tooltip("Connect and edit providers  " + keys(","))) {
-				a.model, a.query, a.modelProvider = "", "", ""
-				a.push(screen{kind: "providers", peer: t.Peer})
+		}
+		q := strings.TrimSpace(a.query)
+		if q != "" {
+			visible = fuzzyFilterModels(models, q)
+			return visible, nil, models, modelProviders
+		}
+		def := a.defaults[t.Peer]
+		use := func(id string) {
+			if slices.Contains(models, id) && !slices.Contains(used, id) {
+				used = append(used, id)
+			}
+		}
+		if def != nil {
+			use(def.Model)
+		}
+		for _, x := range o.state.Tabs {
+			if x.Peer == t.Peer {
+				use(x.Model)
+			}
+		}
+		visible = append(visible, used...)
+		for _, id := range models {
+			if !slices.Contains(used, id) {
+				visible = append(visible, id)
+			}
+		}
+		return visible, used, models, modelProviders
+	}
+
+	pickModel := func(t *Tab, id string) {
+		if t == nil {
+			return
+		}
+		if t.ID == "" {
+			a.makeDefault(t.Peer, id, "")
+		} else {
+			t.Model = id
+			o.send("model", "tab", t.ID, "name", id)
+		}
+		a.model, a.query, a.modelProvider = "", "", ""
+		a.restorePromptFocus()
+		a.bump()
+	}
+
+	shiftReasoning := func(delta int) {
+		t := currentTab()
+		if t == nil || len(t.Levels) < 2 {
+			return
+		}
+		curIdx := slices.Index(t.Levels, t.Thinking)
+		if curIdx < 0 {
+			curIdx = 0
+		}
+		nextLvl := t.Levels[(curIdx+delta+len(t.Levels))%len(t.Levels)]
+		t.Thinking = nextLvl
+		if t.ID == "" {
+			a.makeDefault(t.Peer, "", nextLvl)
+		} else {
+			o.send("thinking", "tab", t.ID, "name", nextLvl)
+		}
+		bumpFilter()
+	}
+
+	movePick := func(delta int) {
+		t := currentTab()
+		vis, _, _, _ := computeVisible(t)
+		if len(vis) == 0 {
+			return
+		}
+		a.modelPick = (a.modelPick + delta + len(vis)) % len(vis)
+		a.modelPickSig.Set(a.modelPick)
+	}
+
+	open := true
+	body := func() {
+		// Keyboard navigation operates cleanly via signals without tearing down the sheet.
+		ui.Shortcut(0, ui.KeyDown, func() { movePick(1) })
+		ui.Shortcut(0, ui.KeyUp, func() { movePick(-1) })
+		ui.Shortcut(ui.Ctrl, ui.KeyN, func() { movePick(1) })
+		ui.Shortcut(ui.Ctrl, ui.KeyP, func() { movePick(-1) })
+		ui.Shortcut(ui.Shift, ui.KeyTab, func() { shiftReasoning(1) })
+		ui.Shortcut(0, ui.KeyLeft, func() {
+			if strings.TrimSpace(a.query) == "" {
+				shiftReasoning(-1)
 			}
 		})
-		pick := func(id string) {
-			if home {
-				a.makeDefault(t.Peer, id, "")
-			} else {
-				o.send("model", "tab", t.ID, "name", id)
+		ui.Shortcut(0, ui.KeyRight, func() {
+			if strings.TrimSpace(a.query) == "" {
+				shiftReasoning(1)
 			}
+		})
+		ui.Shortcut(0, ui.KeyEscape, func() {
 			a.model, a.query, a.modelProvider = "", "", ""
+			a.restorePromptFocus()
+			a.bump()
+		})
+
+		// 1. Header: current model + make default + providers ›
+		type headerKey struct {
+			model, thinking, defModel, where string
+			home                             bool
 		}
+		ui.DynamicOn(func() headerKey {
+			_ = a.bothRev()
+			_ = a.modelFilterRev.Get()
+			t := currentTab()
+			if t == nil {
+				return headerKey{}
+			}
+			var defModel string
+			if d := a.defaults[t.Peer]; d != nil {
+				defModel = d.Model
+			}
+			return headerKey{model: t.Model, thinking: t.Thinking, defModel: defModel, where: t.Where, home: t.ID == ""}
+		}, func(headerKey) {
+			t := currentTab()
+			if t == nil {
+				return
+			}
+			home, def := t.ID == "", a.defaults[t.Peer]
+			provider, name, _ := strings.Cut(t.Model, "/")
+			ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center), style.Padding(12, 14, 0)).Children(func() {
+				dot(pal.fg, 6, false, false)
+				ui.Text(cmp.Or(name, "no model")).Style(style.FontSize(14), style.FontWeight(style.Weight(strong)), style.SingleLine(true), style.Shrink(1))
+				if sub := strings.Join(nonEmpty(provider, map[bool]string{true: t.Where}[home]), " · "); sub != "" {
+					ui.Text(sub).Style(style.FontSize(11.5), style.TextColor(pal.meta), style.SingleLine(true), style.Shrink(1))
+				}
+				ui.Spacer()
+				if !home && def != nil && t.Model != "" && t.Model != def.Model {
+					b := ui.Row().Style(style.Padding(5, 10), style.Radius(soft), style.Align(style.Center), style.BorderWidth(1), style.BorderColor(pal.rule), style.Cursor(style.CursorPointer))
+					hover(b, pal.hover)
+					b.Children(func() {
+						ui.Text("make default").Style(style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(pal.fg), style.SingleLine(true))
+					})
+					onPress(b, func() {
+						a.makeDefault(t.Peer, t.Model, t.Thinking)
+						bumpFilter()
+					})
+				}
+				provBtn := control(func() {
+					ui.Text("providers ›").Style(style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(pal.mute))
+				}).Tooltip("Connect and edit providers  " + keys(","))
+				onPress(provBtn, func() {
+					a.model, a.query, a.modelProvider = "", "", ""
+					a.push(screen{kind: "providers", peer: t.Peer})
+					a.bump()
+				})
+			})
+		})
+
+		// 2. Persistent Search Input (never unmounts while typing or streaming!)
 		in := field(&a.query, "Search models", false)
 		in.Style(style.Margin(10, 12, 6)).AutoFocus()
-		if len(modelProviders) > 1 {
+		in.OnChange(func() {
+			a.modelPick = 0
+			a.modelPickSig.Set(0)
+			a.modelScroll.ScrollTo(0, 0)
+			bumpFilter()
+		})
+		in.OnSubmit(func() {
+			t := currentTab()
+			vis, _, _, _ := computeVisible(t)
+			if len(vis) > 0 {
+				pickModel(t, vis[clampIndex(a.modelPick, len(vis))])
+			}
+		})
+
+		// 3. Provider Filter Chips (rebuild only when provider filter, models, or accounts change)
+		type chipKey struct {
+			selected  string
+			nModels   int
+			nAccounts int
+		}
+		ui.DynamicOn(func() chipKey {
+			_ = a.bothRev()
+			_ = a.modelFilterRev.Get()
+			t := currentTab()
+			nModels := 0
+			if t != nil {
+				nModels = len(t.Models)
+			}
+			return chipKey{selected: a.modelProvider, nModels: nModels, nAccounts: len(a.accounts)}
+		}, func(chipKey) {
+			t := currentTab()
+			_, _, _, modelProviders := computeVisible(t)
+			if len(modelProviders) <= 1 {
+				return
+			}
 			ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Width(style.Fill), style.Padding(0, 12, 6)).Children(func() {
 				ui.Row().Style(style.Gap(4), style.Align(style.Center)).Children(func() {
 					allOn := a.modelProvider == ""
@@ -1537,9 +1730,13 @@ func (a *app) modelSheet(t *Tab) {
 					allChip.Children(func() {
 						ui.Text("all").Style(style.FontSize(11.5), style.FontWeight(style.Weight(map[bool]int{true: medium, false: 400}[allOn])), style.TextColor(map[bool]style.Color{true: pal.fg, false: pal.meta}[allOn]), style.SingleLine(true))
 					})
-					if press(allChip) {
+					onPress(allChip, func() {
 						a.modelProvider = ""
-					}
+						a.modelPick = 0
+						a.modelPickSig.Set(0)
+						a.modelScroll.ScrollTo(0, 0)
+						bumpFilter()
+					})
 					for _, prov := range modelProviders {
 						prov := prov
 						on := a.modelProvider == prov
@@ -1569,164 +1766,193 @@ func (a *app) modelSheet(t *Tab) {
 								ui.Text(sub).Style(style.FontSize(10.5), style.TextColor(map[bool]style.Color{true: rupture, false: pal.meta}[low]), style.SingleLine(true))
 							}
 						})
-						if press(chip) {
+						onPress(chip, func() {
 							if on {
 								a.modelProvider = ""
 							} else {
 								a.modelProvider = prov
 							}
-						}
+							a.modelPick = 0
+							a.modelPickSig.Set(0)
+							a.modelScroll.ScrollTo(0, 0)
+							bumpFilter()
+						})
 					}
 				})
 			})
-		}
-		models := t.Models
-		if a.modelProvider != "" {
-			prefix := a.modelProvider + "/"
-			models = make([]string, 0, len(t.Models))
-			for _, id := range t.Models {
-				if strings.HasPrefix(id, prefix) {
-					models = append(models, id)
-				}
-			}
-		}
-		q := strings.TrimSpace(a.query)
-		var visible []string
-		var used []string
-		if q != "" {
-			visible = fuzzyFilterModels(models, q)
-		} else {
-			use := func(id string) {
-				if slices.Contains(models, id) && !slices.Contains(used, id) {
-					used = append(used, id)
-				}
-			}
-			if def != nil {
-				use(def.Model)
-			}
-			for _, x := range o.state.Tabs {
-				if x.Peer == t.Peer {
-					use(x.Model)
-				}
-			}
-			visible = append(visible, used...)
-			for _, id := range models {
-				if !slices.Contains(used, id) {
-					visible = append(visible, id)
-				}
-			}
-		}
-		in.OnChange(func() {
-			a.modelPick = 0
-			a.bump()
 		})
-		a.modelPick = clampIndex(a.modelPick, len(visible))
-		in.OnSubmit(func() {
-			if len(visible) > 0 {
-				pick(visible[a.modelPick])
-				a.bump()
+
+		// 4. Persistent Scrollable Model List (TrackScroll preserves Y across all updates;
+		// NEVER rebuilds on hover, NEVER rebuilds on unrelated background streaming!)
+		ui.ScrollView().
+			Key("model-sheet-scroll").
+			TrackScroll(a.modelScroll).
+			Style(style.Width(style.Fill), style.MaxHeight(300), style.Overflow(style.Scroll), style.Shrink(1), style.Padding(0, 4, 4)).
+			Children(func() {
+				type listKey struct {
+					query     string
+					provider  string
+					curModel  string
+					defModel  string
+					nModels   int
+					loaded    bool
+					filterRev int
+				}
+				ui.DynamicOn(func() listKey {
+					_ = a.bothRev()
+					frev := a.modelFilterRev.Get()
+					t := currentTab()
+					if t == nil {
+						return listKey{}
+					}
+					var defModel string
+					if d := a.defaults[t.Peer]; d != nil {
+						defModel = d.Model
+					}
+					return listKey{
+						query:     strings.TrimSpace(a.query),
+						provider:  a.modelProvider,
+						curModel:  t.Model,
+						defModel:  defModel,
+						nModels:   len(t.Models),
+						loaded:    t.Loaded,
+						filterRev: frev,
+					}
+				}, func(k listKey) {
+					t := currentTab()
+					if t == nil {
+						return
+					}
+					def := a.defaults[t.Peer]
+					visible, used, models, _ := computeVisible(t)
+					a.modelPick = clampIndex(a.modelPick, len(visible))
+					a.modelPickSig.Set(a.modelPick)
+
+					modelRow := func(idx int, key, short, prov, id string) {
+						isDef := def != nil && id == def.Model
+						chosen := id == t.Model
+						bgFn := func() style.Color {
+							if a.modelPickSig.Get() == idx {
+								return pal.raised
+							}
+							return style.Transparent
+						}
+						row := hover(ui.Row().Key(key).Style(
+							style.Width(style.Fill),
+							style.Padding(8, 12),
+							style.Radius(8),
+							style.Gap(10),
+							style.Align(style.Center),
+							style.Background(bgFn),
+						), pal.hover)
+						row.Children(func() {
+							w := 400
+							if chosen {
+								w = strong
+							}
+							ui.Text(short).Style(style.Grow(1), style.Basis(0), style.FontWeight(style.Weight(w)), style.SingleLine(true)).Tooltip(short)
+							note := strings.Join(nonEmpty(prov, map[bool]string{true: "default"}[isDef]), " · ")
+							if note != "" {
+								label(note).Style(style.TextColor(pal.meta))
+							}
+							if chosen {
+								dot(pal.fg, 6, false, false)
+							}
+						})
+						onPress(row, func() {
+							pickModel(currentTab(), id)
+						})
+					}
+
+					if k.query != "" {
+						for idx, id := range visible {
+							prov, short, hasSlash := strings.Cut(id, "/")
+							if !hasSlash {
+								short, prov = id, ""
+							}
+							modelRow(idx, "q:"+id, short, prov, id)
+						}
+						if len(visible) == 0 && len(models) > 0 {
+							label("no matching models").Style(style.TextColor(pal.meta), style.Padding(10, 12))
+						}
+					} else {
+						var last string
+						idx := 0
+						for _, id := range used {
+							if last != "in use" {
+								last = "in use"
+								label("in use").Style(style.TextColor(pal.meta), style.Padding(10, 12, 2))
+							}
+							prov, short, hasSlash := strings.Cut(id, "/")
+							if !hasSlash {
+								short, prov = id, ""
+							}
+							modelRow(idx, "in use:"+id, short, prov, id)
+							idx++
+						}
+						for _, id := range models {
+							if slices.Contains(used, id) {
+								continue
+							}
+							group, short, hasSlash := strings.Cut(id, "/")
+							if !hasSlash {
+								group, short = "models", id
+							}
+							if group != last {
+								last = group
+								label(group).Style(style.TextColor(pal.meta), style.Padding(10, 12, 2))
+							}
+							modelRow(idx, group+":"+id, short, "", id)
+							idx++
+						}
+					}
+					if len(t.Models) == 0 {
+						label(map[bool]string{true: "no model: connect a provider", false: "reading models…"}[t.Loaded]).Style(style.TextColor(pal.meta), style.Padding(10, 12))
+					}
+				})
+			})
+
+		// 5. Accounts on this provider
+		type acctKey struct {
+			provider  string
+			nAccounts int
+			filterRev int
+		}
+		ui.DynamicOn(func() acctKey {
+			_ = a.bothRev()
+			frev := a.modelFilterRev.Get()
+			t := currentTab()
+			var prov string
+			if t != nil {
+				prov, _, _ = strings.Cut(t.Model, "/")
+			}
+			return acctKey{provider: cmp.Or(a.modelProvider, prov), nAccounts: len(a.accounts), filterRev: frev}
+		}, func(k acctKey) {
+			if t := currentTab(); t != nil {
+				a.accountsOn(t, k.provider)
 			}
 		})
-		nav := listNav{pick: &a.modelPick, n: len(visible), wrap: true, bump: a.bump}
-		shiftReasoning := func(delta int) {
-			if len(t.Levels) < 2 {
+
+		// 6. Reasoning segmented bar (isolated reactive scope: instant click, zero dialog teardown!)
+		type reasoningKey struct {
+			thinking  string
+			levels    string
+			filterRev int
+		}
+		ui.DynamicOn(func() reasoningKey {
+			_ = a.bothRev()
+			frev := a.modelFilterRev.Get()
+			t := currentTab()
+			if t == nil {
+				return reasoningKey{}
+			}
+			return reasoningKey{thinking: t.Thinking, levels: strings.Join(t.Levels, ","), filterRev: frev}
+		}, func(reasoningKey) {
+			t := currentTab()
+			if t == nil || len(t.Levels) == 0 {
 				return
 			}
-			curIdx := slices.Index(t.Levels, t.Thinking)
-			if curIdx < 0 {
-				curIdx = 0
-			}
-			nextLvl := t.Levels[(curIdx+delta+len(t.Levels))%len(t.Levels)]
-			if home {
-				a.makeDefault(t.Peer, "", nextLvl)
-			} else {
-				o.send("thinking", "tab", t.ID, "name", nextLvl)
-			}
-		}
-		nav.bindKeys()
-		ui.Shortcut(ui.Shift, ui.KeyTab, func() { shiftReasoning(1); a.bump() })
-		if q == "" {
-			ui.Shortcut(0, ui.KeyLeft, func() { shiftReasoning(-1); a.bump() })
-			ui.Shortcut(0, ui.KeyRight, func() { shiftReasoning(1); a.bump() })
-		}
-		ui.Shortcut(0, ui.KeyEscape, func() { a.model, a.query, a.modelProvider = "", "", ""; a.bump() })
-		modelRow := func(idx int, key, short, prov, id string) {
-			isDef := def != nil && id == def.Model
-			chosen := id == t.Model
-			row := hover(ui.Row().Key(key).Style(style.Width(style.Fill), style.Padding(8, 12), style.Radius(8), style.Gap(10), style.Align(style.Center)), pal.hover)
-			if idx == a.modelPick {
-				row.Style(style.Background(pal.raised))
-			}
-			row.OnHover(nav.onHover(idx))
-			row.Children(func() {
-				w := 400
-				if chosen {
-					w = strong
-				}
-				ui.Text(short).Style(style.Grow(1), style.Basis(0), style.FontWeight(style.Weight(w)), style.SingleLine(true)).Tooltip(short)
-				note := strings.Join(nonEmpty(prov, map[bool]string{true: "default"}[isDef]), " · ")
-				if note != "" {
-					label(note).Style(style.TextColor(pal.meta))
-				}
-				if chosen {
-					dot(pal.fg, 6, false, false)
-				}
-			})
-			onPress(row, func() {
-				pick(id)
-				a.bump()
-			})
-		}
-		ui.ScrollView().Style(style.Width(style.Fill), style.MaxHeight(300), style.Shrink(1), style.Padding(0, 4, 4)).Children(func() {
-			if q != "" {
-				for idx, id := range visible {
-					prov, short, hasSlash := strings.Cut(id, "/")
-					if !hasSlash {
-						short, prov = id, ""
-					}
-					modelRow(idx, "q:"+id, short, prov, id)
-				}
-				if len(visible) == 0 && len(models) > 0 {
-					label("no matching models").Style(style.TextColor(pal.meta), style.Padding(10, 12))
-				}
-			} else {
-				var last string
-				idx := 0
-				for _, id := range used {
-					if last != "in use" {
-						last = "in use"
-						label("in use").Style(style.TextColor(pal.meta), style.Padding(10, 12, 2))
-					}
-					prov, short, hasSlash := strings.Cut(id, "/")
-					if !hasSlash {
-						short, prov = id, ""
-					}
-					modelRow(idx, "in use:"+id, short, prov, id)
-					idx++
-				}
-				for _, id := range models {
-					if slices.Contains(used, id) {
-						continue
-					}
-					group, short, hasSlash := strings.Cut(id, "/")
-					if !hasSlash {
-						group, short = "models", id
-					}
-					if group != last {
-						last = group
-						label(group).Style(style.TextColor(pal.meta), style.Padding(10, 12, 2))
-					}
-					modelRow(idx, group+":"+id, short, "", id)
-					idx++
-				}
-			}
-			if len(t.Models) == 0 {
-				label(map[bool]string{true: "no model: connect a provider", false: "reading models…"}[t.Loaded]).Style(style.TextColor(pal.meta), style.Padding(10, 12))
-			}
-		})
-		a.accountsOn(t, cmp.Or(a.modelProvider, provider))
-		// Reasoning is what changes most often: it sits last.
-		if len(t.Levels) > 0 {
+			home := t.ID == ""
 			rule(pal.rule)
 			ui.Column().Style(style.Width(style.Fill), style.Padding(10, 16, 14)).Children(func() {
 				ui.Row().Style(style.Width(style.Fill)).Children(func() {
@@ -1744,17 +1970,22 @@ func (a *app) modelSheet(t *Tab) {
 							ui.Text(strings.NewReplacer("minimal", "min", "medium", "med").Replace(l)).Style(style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(ink), style.SingleLine(true))
 						})
 						onPress(seg, func() {
-							if home {
-								a.makeDefault(t.Peer, t.Model, l)
-							} else {
-								o.send("thinking", "tab", t.ID, "name", l)
+							cur := currentTab()
+							if cur == nil {
+								return
 							}
-							a.bump()
+							cur.Thinking = l
+							if home {
+								a.makeDefault(cur.Peer, cur.Model, l)
+							} else {
+								o.send("thinking", "tab", cur.ID, "name", l)
+							}
+							bumpFilter()
 						})
 					}
 				})
 			})
-		}
+		})
 	}
 	closeModel := func() {
 		a.model, a.query, a.modelProvider = "", "", ""
@@ -1764,7 +1995,14 @@ func (a *app) modelSheet(t *Tab) {
 	if len(a.stack) > 0 {
 		modal(&open, 420, body, closeModel)
 	} else {
-		popover(&a.active.modelAt, &open, 400, a.keyed, body, closeModel) // opened by a key, it shows at once
+		anchor := a.modelAnchor
+		if anchor.W == 0 && anchor.H == 0 && a.active != nil && a.active.modelAt.Valid() {
+			anchor = a.active.modelAt.Bounds()
+			if anchor.W > 0 || anchor.H > 0 {
+				a.modelAnchor = anchor
+			}
+		}
+		popoverRect(anchor, &open, 400, a.keyed, body, closeModel)
 	}
 	if !open {
 		a.model, a.query, a.modelProvider = "", "", ""

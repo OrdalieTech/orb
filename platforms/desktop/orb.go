@@ -137,7 +137,7 @@ func (o *Orb) run() {
 		if time.Since(began) > 30*time.Second {
 			wait = time.Second
 		}
-		o.win.Update(func() { o.state.Up, o.state.Summary = false, "orb app ended: "+err.Error() })
+		o.update(func() { o.state.Up, o.state.Summary = false, "orb app ended: "+err.Error() })
 		time.Sleep(wait)
 		wait = min(wait*2, 30*time.Second)
 	}
