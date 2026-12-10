@@ -434,13 +434,27 @@ func (a *app) renderNativeCarousel(winW float32) {
 			a.carouselTarget = target
 			scroll.ScrollTo(targets[target], 0, carouselGlide)
 		}
-		// Fallback settle in case ScrollIntoView completes without another scroll.X tick.
+		// Defer neighbor mount/unmount until AFTER the spring has genuinely landed so a
+		// mid-glide mount/unmount layout pass can NEVER cancel the spring halfway!
 		expected := target
-		c.After(185*time.Millisecond, func() {
-			if a.carouselScroll == scroll && a.activeWS == expected && a.carouselMountWS != nil && a.carouselMountWS.Peek() != expected {
+		var settle func(int)
+		settle = func(tries int) {
+			if a.carouselScroll != scroll || a.activeWS != expected {
+				return
+			}
+			if scroll.Scrolling() && tries > 0 {
+				c.After(60*time.Millisecond, func() { settle(tries - 1) })
+				return
+			}
+			if expected < len(targets) && abs32(scroll.X()-targets[expected]) > 1.5 {
+				scroll.ScrollTo(targets[expected], 0)
+			}
+			a.carouselTarget = -1
+			if a.carouselMountWS != nil && a.carouselMountWS.Peek() != expected {
 				a.carouselMountWS.Set(expected)
 			}
-		})
+		}
+		c.After(220*time.Millisecond, func() { settle(6) })
 	}
 
 	finishHorizontalGesture := func(seq int) {
