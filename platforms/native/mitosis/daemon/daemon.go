@@ -235,7 +235,7 @@ func publicClient() *http.Client {
 // browserListen once the owner turns it on with `orb mitosis --browser` (DECISIONS.md P4: listening stays explicit).
 const browserListen = "127.0.0.1:8789"
 
-var browserOrigins = []string{"https://ordalietech.github.io", "https://netapy.com"}
+var browserOrigins = []string{"https://orb.ordalie.com", "https://ordalietech.github.io", "https://netapy.com"}
 
 type Web struct {
 	Listen  string
