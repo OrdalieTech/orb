@@ -1630,6 +1630,13 @@ func (a *app) modelSheet() {
 		ui.Shortcut(0, ui.KeyUp, func() { movePick(-1) })
 		ui.Shortcut(ui.Ctrl, ui.KeyN, func() { movePick(1) })
 		ui.Shortcut(ui.Ctrl, ui.KeyP, func() { movePick(-1) })
+		ui.Shortcut(0, ui.KeyEnter, func() {
+			t := currentTab()
+			vis, _, _, _ := computeVisible(t)
+			if len(vis) > 0 {
+				pickModel(t, vis[clampIndex(a.modelPick, len(vis))])
+			}
+		})
 		ui.Shortcut(ui.Shift, ui.KeyTab, func() { shiftReasoning(1) })
 		ui.Shortcut(0, ui.KeyLeft, func() {
 			if strings.TrimSpace(a.query) == "" {

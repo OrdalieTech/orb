@@ -418,6 +418,12 @@ func (a *app) explorer() {
 		ui.Shortcut(0, ui.KeyUp, func() { movePick(-1) })
 		ui.Shortcut(ui.Ctrl, ui.KeyN, func() { movePick(1) })
 		ui.Shortcut(ui.Ctrl, ui.KeyP, func() { movePick(-1) })
+		ui.Shortcut(0, ui.KeyEnter, func() {
+			d, shown, _ := computeShown()
+			if len(shown) > 0 {
+				openEntry(d, shown[clampIndex(a.dirPick, len(shown))], "")
+			}
+		})
 		ui.Shortcut(ui.Alt, ui.KeyEnter, func() {
 			d, shown, _ := computeShown()
 			if len(shown) > 0 {

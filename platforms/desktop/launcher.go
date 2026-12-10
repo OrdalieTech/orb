@@ -708,6 +708,7 @@ func (a *app) launcherSheet() {
 		ui.Shortcut(0, ui.KeyUp, func() { movePick(-1) })
 		ui.Shortcut(ui.Ctrl, ui.KeyN, func() { movePick(1) })
 		ui.Shortcut(ui.Ctrl, ui.KeyP, func() { movePick(-1) })
+		ui.Shortcut(0, ui.KeyEnter, func() { choose(""); a.bump() })
 		ui.Shortcut(ui.Alt, ui.KeyEnter, func() { choose("right"); a.bump() })
 		ui.Shortcut(ui.Alt|ui.Shift, ui.KeyEnter, func() { choose("bottom"); a.bump() })
 		ui.Shortcut(0, ui.KeyEscape, func() { a.launcher.open = false; a.restorePromptFocus(); a.bump() })
