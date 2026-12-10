@@ -18,6 +18,8 @@ import (
 	"github.com/OrdalieTech/orb/agent/rpc"
 	sessionstore "github.com/OrdalieTech/orb/agent/session"
 	"github.com/OrdalieTech/orb/ai"
+	aiauth "github.com/OrdalieTech/orb/ai/auth"
+	"github.com/OrdalieTech/orb/ai/auth/accounts"
 	"github.com/OrdalieTech/orb/engine"
 	"github.com/OrdalieTech/orb/engine/harness"
 	"github.com/OrdalieTech/orb/host"
@@ -83,10 +85,12 @@ type Instance struct {
 
 	mu               sync.Mutex
 	session          *agent.AgentSession
+	accounts         *accounts.Store
 	rebind           func(*agent.SessionRuntime) error
 	control          *agent.SessionControl
 	observers        map[uint64]func(*agent.AgentSession)
 	nextObserver     uint64
+	modelsFetchedAt  int64
 	codexRefreshedAt int64
 	codexToken       string
 }
@@ -123,6 +127,12 @@ func Open(ctx context.Context, options Options) (*Instance, error) {
 		repo: harness.NewJSONLSessionRepo(files, path.Join(AgentDir, "sessions")),
 	}
 	instance.Host = &host.Host{AgentDir: AgentDir, FS: files, Store: NewStore(documents, defaults), Env: options.Env, Sessions: instance.repo}
+	authDoc := aiauth.NewDocumentStore(instance.Host.Store.Document(path.Join(AgentDir, "auth.json"))).
+		WithRemoved(instance.Host.Store.Document(path.Join(AgentDir, "auth-removed.json")))
+	instance.accounts = accounts.NewStoreWithDocument(
+		instance.Host.Store.Document(path.Join(AgentDir, "accounts.json")),
+		authDoc,
+	)
 	session, err := instance.resume(ctx)
 	if err != nil {
 		return nil, err
@@ -165,9 +175,30 @@ func (instance *Instance) start(ctx context.Context, journal *harness.Session) (
 	if err != nil {
 		return nil, err
 	}
+	if instance.registry == nil {
+		var regOpts []config.ModelRegistryOption
+		if instance.Host.Env != nil {
+			regOpts = append(regOpts, config.WithEnvironment(instance.Host.Env))
+		}
+		if reg, rErr := config.NewModelRegistryWithDocuments(AgentDir, instance.accounts, instance.Host.Document("models.json"), instance.Host.Document("models-store.json"), false, regOpts...); rErr == nil {
+			instance.registry = reg
+		}
+	}
 	options := agent.AgentSessionOptions{
 		CWD: Workspace, Host: instance.Host, SessionManager: manager, Model: instance.model, StreamFn: instance.streamFn,
 		Resources: &agent.Resources{}, DeferExtensionStart: true, ModelRegistry: instance.registry,
+	}
+	if instance.streamFn == nil && instance.registry != nil && instance.accounts != nil {
+		baseReqAuth, _ := agent.RequestAuthResolvers(instance.registry, instance.accounts)
+		wrappedReqAuth := instance.withAccountFailover(baseReqAuth)
+		options.GetRequestAuth = wrappedReqAuth
+		options.GetAPIKey = func(ctx context.Context, provider ai.ProviderID) (*string, error) {
+			resolved, err := wrappedReqAuth(ctx, provider)
+			if err != nil || resolved == nil {
+				return nil, err
+			}
+			return resolved.APIKey, nil
+		}
 	}
 	settings, err := instance.Settings()
 	if err != nil {

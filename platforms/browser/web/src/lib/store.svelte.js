@@ -448,7 +448,16 @@ function createOrbStore() {
       return;
     }
     if (m.t === "home") {
+      const prevConnected = new Set((home.machines || []).filter(x => !x.self && x.connected).map(x => x.id));
       home = m;
+      const newlyConnected = (m.machines || []).filter(x => !x.self && x.connected && !prevConnected.has(x.id));
+      if (newlyConnected.length > 0 && tab && state.self) {
+        // Once a Mitosis relay peer comes online, refresh this tab's live models + synced accounts.
+        loadTabDefaults().catch(() => {});
+        for (const peer of newlyConnected) {
+          refreshPeerMeta(peer.id);
+        }
+      }
       return;
     }
     if (m.t === "rows") {
@@ -942,11 +951,11 @@ function createOrbStore() {
     };
   }
 
-  function dispatchDroppedFiles(files) {
+  function dispatchDroppedFiles(files, targetKey) {
     const list = [...(files || [])];
     if (!list.length) return false;
-    const key = activeTabId() || "";
-    const handler = promptDropHandlers.get(key) || promptDropHandlers.values().next().value;
+    const key = targetKey !== undefined && targetKey !== null ? targetKey : (activeTabId() || "");
+    const handler = promptDropHandlers.get(key) || promptDropHandlers.get(activeTabId() || "") || promptDropHandlers.values().next().value;
     if (!handler) return false;
     handler(list);
     return true;

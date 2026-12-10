@@ -61,6 +61,7 @@ type identity struct {
 
 type Peer struct {
 	mitosis    *mitosis.Mitosis
+	instance   *worker.Instance
 	instanceID string
 	attachment *attach.Attachment
 	peers      *mitosis.Peers // set by Dial
@@ -149,7 +150,7 @@ func Open(instance *worker.Instance, alias string) (*Peer, error) {
 		_ = attachment.Close()
 		return nil, err
 	}
-	return &Peer{mitosis: b, instanceID: self.InstanceID, attachment: attachment, store: store, joinWake: make(chan struct{}, 1)}, nil
+	return &Peer{mitosis: b, instance: instance, instanceID: self.InstanceID, attachment: attachment, store: store, joinWake: make(chan struct{}, 1)}, nil
 }
 
 // Alias turns an object name into a Mitosis instance alias.
@@ -219,6 +220,48 @@ func (p *Peer) Dial(ctx context.Context, dial func(ctx context.Context, peer, lo
 	go p.peers.Reconcile()
 	go p.peers.Greet()
 	go p.followGroup(ctx)
+	go p.refreshModelsOnConnect(ctx)
+}
+
+// refreshModelsOnConnect retries RefreshModels once at least one Mitosis peer connects,
+// since browser tabs boot before any relay peer is online to proxy models.dev / Codex models.
+func (p *Peer) refreshModelsOnConnect(ctx context.Context) {
+	if p.instance == nil {
+		return
+	}
+	ticker := time.NewTicker(3 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-p.mitosis.Changes():
+		case <-ticker.C:
+		}
+		if p.instance.ModelsFresh() {
+			continue
+		}
+		raw, err := p.mitosis.Admin(ctx, "status", mitosis.JSON(struct{}{}))
+		if err != nil {
+			continue
+		}
+		var st struct {
+			States map[string]string `json:"peer_states"`
+		}
+		if json.Unmarshal(raw, &st) != nil {
+			continue
+		}
+		connected := false
+		for _, v := range st.States {
+			if v == "connected" {
+				connected = true
+				break
+			}
+		}
+		if connected {
+			_ = p.instance.RefreshModels(ctx, false)
+		}
+	}
 }
 
 // wantJoin records (or clears, when peer == "") the inviter whose sync group this dialling peer

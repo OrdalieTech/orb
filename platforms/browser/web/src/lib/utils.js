@@ -560,6 +560,44 @@ export function toBase64(bytes) {
   return btoa(binary);
 }
 
+// isExternalFileTransfer reports whether a drag/drop event carries external files (images, docs)
+// rather than an internal Orb tab drag. Handles Finder, Chrome, Safari, and Screenshot drags.
+export function isExternalFileTransfer(e) {
+  const dt = e?.dataTransfer;
+  if (!dt) return false;
+  const types = Array.from(dt.types || []);
+  if (types.includes("text/orb-tab")) return false;
+  if (types.includes("Files")) return true;
+  if (dt.files?.length > 0) return true;
+  if (dt.items?.length > 0) {
+    for (const item of dt.items) {
+      if (item.kind === "file") return true;
+    }
+  }
+  return false;
+}
+
+// extractTransferFiles pulls all File objects from a DataTransfer, checking both dt.files and
+// dt.items (needed on macOS Safari/Chrome when dragging screenshots or images from other apps).
+export function extractTransferFiles(dt) {
+  if (!dt) return [];
+  const out = [];
+  if (dt.files?.length) {
+    for (const f of dt.files) {
+      if (f) out.push(f);
+    }
+  }
+  if (out.length === 0 && dt.items?.length) {
+    for (const item of dt.items) {
+      if (item.kind === "file") {
+        const f = item.getAsFile?.();
+        if (f) out.push(f);
+      }
+    }
+  }
+  return out;
+}
+
 export function tabName() {
   const ua = navigator.userAgent || "";
   if (/iPhone|iPad/.test(ua)) return "Browser (iOS)";

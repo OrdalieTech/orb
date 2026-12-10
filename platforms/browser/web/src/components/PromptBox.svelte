@@ -1,7 +1,7 @@
 <script>
   import { onDestroy, untrack } from "svelte";
   import { orb } from "../lib/store.svelte.js";
-  import { ago, base, formatTokens, HOME_COMMANDS, tidy, tightestWindow, usageLabel } from "../lib/utils.js";
+  import { ago, base, extractTransferFiles, formatTokens, HOME_COMMANDS, isExternalFileTransfer, tidy, tightestWindow, usageLabel } from "../lib/utils.js";
   import Icon from "./Icon.svelte";
 
   let {
@@ -487,29 +487,30 @@
   }
 
   function onDragEnter(e) {
-    if (!isExternalFileDrag(e)) return;
+    if (!isExternalFileTransfer(e)) return;
     localDragDepth++;
     dragging = true;
   }
 
   function onDragOver(e) {
-    if (!isExternalFileDrag(e)) return;
+    if (!isExternalFileTransfer(e)) return;
     e.preventDefault();
     dragging = true;
   }
 
   function onDragLeave(e) {
-    if (!isExternalFileDrag(e)) return;
+    if (!isExternalFileTransfer(e)) return;
     localDragDepth = Math.max(0, localDragDepth - 1);
     if (localDragDepth === 0) dragging = false;
   }
 
   function onDrop(e) {
-    if (!isExternalFileDrag(e)) return;
+    if (!isExternalFileTransfer(e)) return;
     e.preventDefault();
     localDragDepth = 0;
     dragging = false;
-    if (e.dataTransfer?.files?.length) handleFiles(e.dataTransfer.files);
+    const files = extractTransferFiles(e.dataTransfer);
+    if (files.length) handleFiles(files);
   }
 
   function onPaste(e) {
@@ -570,6 +571,7 @@
 <form
   class="prompt-deck"
   class:dragging
+  data-prompt-key={tabKey}
   onsubmit={e => { e.preventDefault(); submit("send"); }}
   ondragenter={onDragEnter}
   ondragover={onDragOver}

@@ -200,9 +200,9 @@ func open(object js.Value) js.Value {
 				if err := instance.SetDefaultModel(context.Background(), args[0].String(), args[1].String(), level); err != nil {
 					return nil, err
 				}
-			} else if !instance.HasModelStore(context.Background()) {
-				// First model list before the background catalog fetch completed: wait briefly so
-				// newly released models (models.dev + live Codex) appear immediately when opening Ctrl+M.
+			} else if !instance.ModelsFresh() {
+				// Model list hasn't been fetched cleanly since boot (e.g. before a Mitosis relay peer
+				// connected): wait briefly so live models.dev + Codex models appear immediately.
 				ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 				_ = instance.RefreshModels(ctx, false)
 				cancel()
@@ -231,6 +231,7 @@ func open(object js.Value) js.Value {
 				if err := store.Select(ctx, args[0].String(), args[1].String()); err != nil {
 					return nil, err
 				}
+				go func() { _ = instance.RefreshModels(context.Background(), false) }()
 			}
 			rows, err := store.Accounts(ctx)
 			if err != nil {

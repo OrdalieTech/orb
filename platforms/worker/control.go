@@ -14,6 +14,7 @@ import (
 	"github.com/OrdalieTech/orb/ai"
 	"github.com/OrdalieTech/orb/ai/auth/oauth"
 	aimodels "github.com/OrdalieTech/orb/ai/models"
+	"github.com/OrdalieTech/orb/engine"
 )
 
 // ToolsFunc supplies extra tools for each session the object starts, decided
@@ -202,8 +203,12 @@ func (instance *Instance) refreshModels(ctx context.Context, force bool, modelsU
 	_, refreshErr := aimodels.Refresh(timeoutCtx, opts)
 	// Reload credentials first so a freshly synced openai-codex OAuth token is visible to RefreshCodex.
 	_ = instance.registry.RefreshAuth()
-	if auth, err := instance.registry.ResolveProviderAuth(timeoutCtx, "openai-codex", nil); err == nil && auth != nil && auth.Auth.APIKey != nil && *auth.Auth.APIKey != "" {
-		token := *auth.Auth.APIKey
+	if refreshErr == nil {
+		instance.mu.Lock()
+		instance.modelsFetchedAt = time.Now().UnixMilli()
+		instance.mu.Unlock()
+	}
+	if token := instance.resolveCodexToken(timeoutCtx); token != "" {
 		now := time.Now().UnixMilli()
 		instance.mu.Lock()
 		skipCodex := !force && instance.codexToken == token && now-instance.codexRefreshedAt < int64(15*time.Minute/time.Millisecond)
@@ -234,4 +239,73 @@ func (instance *Instance) refreshModels(ctx context.Context, force bool, modelsU
 		}
 	}
 	return refreshErr
+}
+
+// ModelsFresh reports whether this runtime has successfully fetched live models within the last 15 minutes.
+func (instance *Instance) ModelsFresh() bool {
+	if instance == nil {
+		return false
+	}
+	instance.mu.Lock()
+	at := instance.modelsFetchedAt
+	instance.mu.Unlock()
+	return at > 0 && time.Now().UnixMilli()-at < int64(15*time.Minute/time.Millisecond)
+}
+
+// resolveCodexToken finds a healthy openai-codex access token across all synced accounts
+// (active account first, failing over to other stored accounts if one fails OAuth refresh).
+func (instance *Instance) resolveCodexToken(ctx context.Context) string {
+	if instance == nil || instance.registry == nil {
+		return ""
+	}
+	if auth, err := instance.registry.ResolveProviderAuth(ctx, "openai-codex", nil); err == nil && auth != nil && auth.Auth.APIKey != nil && *auth.Auth.APIKey != "" {
+		return *auth.Auth.APIKey
+	}
+	if instance.accounts == nil {
+		return ""
+	}
+	all, err := instance.accounts.Accounts(ctx)
+	if err != nil {
+		return ""
+	}
+	for _, a := range all {
+		if a.Provider != "openai-codex" {
+			continue
+		}
+		res, rErr := instance.registry.DefaultRequestAuthResolver(instance.accounts.View("openai-codex", a.ID))(ctx, "openai-codex")
+		if rErr == nil && res != nil && res.APIKey != nil && *res.APIKey != "" {
+			return *res.APIKey
+		}
+	}
+	return ""
+}
+
+// withAccountFailover wraps request auth so a browser/Worker runtime with multiple synced accounts
+// (e.g. an expired default openai-codex token alongside a valid named Pro account) automatically
+// fails over to the first healthy account and selects it.
+func (instance *Instance) withAccountFailover(base engine.GetRequestAuthFunc) engine.GetRequestAuthFunc {
+	if base == nil || instance.accounts == nil || instance.registry == nil {
+		return base
+	}
+	return func(ctx context.Context, provider ai.ProviderID) (*engine.RequestAuth, error) {
+		res, err := base(ctx, provider)
+		if err == nil && res != nil {
+			return res, nil
+		}
+		all, listErr := instance.accounts.Accounts(ctx)
+		if listErr != nil {
+			return res, err
+		}
+		for _, a := range all {
+			if a.Provider != string(provider) || a.Active {
+				continue
+			}
+			candResolve, _ := agent.RequestAuthResolvers(instance.registry, instance.accounts.View(string(provider), a.ID))
+			if candRes, candErr := candResolve(ctx, provider); candErr == nil && candRes != nil {
+				_ = instance.accounts.Select(ctx, string(provider), a.ID)
+				return candRes, nil
+			}
+		}
+		return res, err
+	}
 }

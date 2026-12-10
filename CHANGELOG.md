@@ -5,6 +5,12 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+- Fixed Web browser (`this tab` WASM) Codex subscription support, live model catalog refresh, and image drag-and-drop (`ai/api`, `platforms/worker`, `cmd/orb-worker`, `platforms/browser/web`):
+  - Defaulted `openai-codex` transport to SSE on `js/wasm` (`openaicodexresponses_websocket.go`) so browser sessions never stall on forbidden `fetch()` WebSocket upgrades and stream directly through `peer.Relay`.
+  - Wired `accounts.Store` + automatic multi-account failover (`withAccountFailover` & `resolveCodexToken`) into `worker.Instance`, so `this tab` honors synced named accounts in `accounts.json` and automatically fails over when an expired/revoked default Codex token sits alongside a healthy account.
+  - Added automatic `RefreshModels` on first Mitosis peer connection (`peer.refreshModelsOnConnect`, `instance.ModelsFresh()`, and Web `home` peer-connect refresh in `store.svelte.js`), fixing stale model catalogs when a tab boots before any relay peer connects.
+  - Hardened Web image/file drag-and-drop with capture-phase window `dragover`/`drop` routing (`App.svelte`), `data-prompt-key` per-pane targeting (`PromptBox.svelte`), and dual `dataTransfer.files` + `dataTransfer.items` extraction (`extractTransferFiles` / `isExternalFileTransfer` in `utils.js`).
+
 ## [0.34.0] - 2026-12-10
 
 Ships the installable standalone Web PWA (service worker cache, native-feel mobile swipe/pinch/pull-up gestures, O(1) Desktop-parity carousel, hardened OAuth across all flow archetypes), compact stacked multi-subagent rows across Desktop/Web/Android with generic one-scan browser QR pairing, rock-solid Desktop macOS/AppKit stability (persistent modals/popovers, keyboard-first `kbList` with auto-scroll across all 6 lists, `NSMenu` `⌘,` fix, strict 1-card trackpad flick physics), lightweight zero-bloat Mitosis `agents` discovery with safe routing, and automatic multi-account auth failover for Claude (`claude-sessions`), OpenAI Codex, and Antigravity (`agy`).

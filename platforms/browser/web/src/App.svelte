@@ -6,6 +6,8 @@
     createBottomPullController,
     createMobilePagerController,
     createPinchOverviewController,
+    extractTransferFiles,
+    isExternalFileTransfer,
   } from "./lib/utils.js";
   import PairScreen from "./components/PairScreen.svelte";
   import TopBar from "./components/TopBar.svelte";
@@ -445,43 +447,38 @@
   let dragDepth = 0;
   let fileDragging = $state(false);
 
-  function isExternalFileDrag(e) {
-    const types = e.dataTransfer?.types;
-    if (!types) return false;
-    const arr = Array.from(types);
-    if (arr.includes("text/orb-tab")) return false;
-    return arr.includes("Files");
-  }
-
   function onWindowDragEnter(e) {
-    if (orb.screen !== "app" || !isExternalFileDrag(e)) return;
+    if (orb.screen !== "app" || !isExternalFileTransfer(e)) return;
+    e.preventDefault();
     dragDepth++;
     fileDragging = true;
   }
 
   function onWindowDragOver(e) {
-    if (!isExternalFileDrag(e)) return;
+    if (!isExternalFileTransfer(e)) return;
     e.preventDefault();
     if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
     if (orb.screen === "app") fileDragging = true;
   }
 
   function onWindowDragLeave(e) {
-    if (!isExternalFileDrag(e)) return;
+    if (!isExternalFileTransfer(e)) return;
     dragDepth = Math.max(0, dragDepth - 1);
     if (dragDepth === 0) fileDragging = false;
   }
 
   function onWindowDrop(e) {
-    if (!isExternalFileDrag(e)) return;
+    if (!isExternalFileTransfer(e)) return;
     e.preventDefault();
+    e.stopPropagation();
     dragDepth = 0;
     fileDragging = false;
     if (orb.screen !== "app") return;
-    if (e.target?.closest?.(".prompt-deck")) return;
-    if (e.dataTransfer?.files?.length) {
-      orb.dispatchDroppedFiles(e.dataTransfer.files);
-    }
+    const files = extractTransferFiles(e.dataTransfer);
+    if (!files.length) return;
+    const deck = e.target?.closest?.(".prompt-deck");
+    const targetKey = deck ? deck.getAttribute("data-prompt-key") : undefined;
+    orb.dispatchDroppedFiles(files, targetKey);
   }
 
   let pullProgress = $state(0);
@@ -752,16 +749,16 @@
   });
 
   window.addEventListener("keydown", onGlobalKeyDown, true);
-  window.addEventListener("dragenter", onWindowDragEnter);
-  window.addEventListener("dragover", onWindowDragOver);
-  window.addEventListener("dragleave", onWindowDragLeave);
-  window.addEventListener("drop", onWindowDrop);
+  window.addEventListener("dragenter", onWindowDragEnter, true);
+  window.addEventListener("dragover", onWindowDragOver, true);
+  window.addEventListener("dragleave", onWindowDragLeave, true);
+  window.addEventListener("drop", onWindowDrop, true);
   onDestroy(() => {
     window.removeEventListener("keydown", onGlobalKeyDown, true);
-    window.removeEventListener("dragenter", onWindowDragEnter);
-    window.removeEventListener("dragover", onWindowDragOver);
-    window.removeEventListener("dragleave", onWindowDragLeave);
-    window.removeEventListener("drop", onWindowDrop);
+    window.removeEventListener("dragenter", onWindowDragEnter, true);
+    window.removeEventListener("dragover", onWindowDragOver, true);
+    window.removeEventListener("dragleave", onWindowDragLeave, true);
+    window.removeEventListener("drop", onWindowDrop, true);
   });
 </script>
 
