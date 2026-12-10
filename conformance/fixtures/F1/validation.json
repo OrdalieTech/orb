@@ -7507,11 +7507,19 @@
           },
           "agent": {
             "type": "string",
-            "description": "An agent's id from list, or an unambiguous start of it."
+            "description": "An agent's id from list, or an unambiguous start of it or its device name."
           },
           "conversation": {
             "type": "string",
-            "description": "A conversation's id from list. Without one, the agent's default conversation."
+            "description": "A conversation's id, unique id prefix, or unique title from list (open or stored). Required for read and send unless folder is given on send."
+          },
+          "folder": {
+            "type": "string",
+            "description": "For send without conversation: start a new dedicated conversation in this folder on the target machine (e.g. ~/project)."
+          },
+          "query": {
+            "type": "string",
+            "description": "For list: optional case-insensitive filter across open and stored sessions (title, folder, id, or device name)."
           },
           "text": {
             "type": "string",
@@ -7545,11 +7553,19 @@
           },
           "agent": {
             "type": "string",
-            "description": "An agent's id from list, or an unambiguous start of it."
+            "description": "An agent's id from list, or an unambiguous start of it or its device name."
           },
           "conversation": {
             "type": "string",
-            "description": "A conversation's id from list. Without one, the agent's default conversation."
+            "description": "A conversation's id, unique id prefix, or unique title from list (open or stored). Required for read and send unless folder is given on send."
+          },
+          "folder": {
+            "type": "string",
+            "description": "For send without conversation: start a new dedicated conversation in this folder on the target machine (e.g. ~/project)."
+          },
+          "query": {
+            "type": "string",
+            "description": "For list: optional case-insensitive filter across open and stored sessions (title, folder, id, or device name)."
           },
           "text": {
             "type": "string",
