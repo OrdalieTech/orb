@@ -430,7 +430,9 @@ func (a *app) renderNativeCarousel(winW float32) {
 		if target != a.activeWS {
 			a.selectWorkspaceQuiet(target)
 		} else {
-			a.syncCarouselScroll(target, false)
+			// Spring back cleanly to the exact centered offset when a small drag cancels.
+			a.carouselTarget = target
+			scroll.ScrollTo(targets[target], 0, carouselGlide)
 		}
 		// Fallback settle in case ScrollIntoView completes without another scroll.X tick.
 		expected := target
@@ -568,8 +570,7 @@ func (a *app) renderNativeCarousel(winW float32) {
 						}
 						base := min(max(dragStartWS, 0), len(targets)-1)
 						target := clampStep(base, nearestIdx(liveX))
-						cardSpan := widths[base] + carouselGap
-						if target == base && (abs32(dragDeltaX) >= cardSpan*0.14 || adx >= 10) {
+						if target == base && (abs32(dragDeltaX) >= 24 || adx >= 5) {
 							if dx > 0 || dragDeltaX > 0 {
 								target = clampStep(base, base+1)
 							} else if dx < 0 || dragDeltaX < 0 {
