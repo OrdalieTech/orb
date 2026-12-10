@@ -217,6 +217,24 @@ func (instance *Instance) start(ctx context.Context, journal *harness.Session) (
 			}
 		}
 	}
+	// Browsers forbid raw HTTP Upgrade: websocket on fetch(), and Mitosis HTTP relay streams
+	// request/response SSE rather than hijacked sockets. Default to SSE when no transport is set.
+	if instance.streamFn == nil && instance.registry != nil {
+		baseStream := instance.registry.StreamSimple
+		options.StreamFn = func(ctx context.Context, model *ai.Model, llmCtx ai.Context, opts *ai.SimpleStreamOptions) (ai.AssistantMessageEventStream, error) {
+			if opts == nil {
+				opts = &ai.SimpleStreamOptions{}
+			} else {
+				cp := *opts
+				opts = &cp
+			}
+			if opts.Transport == nil || *opts.Transport == "" || *opts.Transport == ai.TransportAuto {
+				sse := ai.TransportSSE
+				opts.Transport = &sse
+			}
+			return baseStream(ctx, model, llmCtx, opts)
+		}
+	}
 	result, err := agent.NewAgentSession(options)
 	if err != nil {
 		return nil, err

@@ -220,22 +220,21 @@ func (p *Peer) Dial(ctx context.Context, dial func(ctx context.Context, peer, lo
 	go p.peers.Reconcile()
 	go p.peers.Greet()
 	go p.followGroup(ctx)
-	go p.refreshModelsOnConnect(ctx)
 }
 
-// refreshModelsOnConnect retries RefreshModels once at least one Mitosis peer connects,
-// since browser tabs boot before any relay peer is online to proxy models.dev / Codex models.
-func (p *Peer) refreshModelsOnConnect(ctx context.Context) {
+// RefreshModelsOnConnect watches peer connectivity in a browser tab and refreshes live models
+// once at least one Mitosis relay peer is online (without interfering with peer.Dial unit tests).
+func (p *Peer) RefreshModelsOnConnect(ctx context.Context) {
 	if p.instance == nil {
 		return
 	}
-	ticker := time.NewTicker(3 * time.Second)
+	ticker := time.NewTicker(4 * time.Second)
 	defer ticker.Stop()
+	var inFlight sync.Mutex
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-p.mitosis.Changes():
 		case <-ticker.C:
 		}
 		if p.instance.ModelsFresh() {
@@ -258,8 +257,11 @@ func (p *Peer) refreshModelsOnConnect(ctx context.Context) {
 				break
 			}
 		}
-		if connected {
-			_ = p.instance.RefreshModels(ctx, false)
+		if connected && inFlight.TryLock() {
+			go func() {
+				defer inFlight.Unlock()
+				_ = p.instance.RefreshModels(ctx, false)
+			}()
 		}
 	}
 }

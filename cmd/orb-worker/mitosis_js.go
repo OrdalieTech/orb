@@ -72,6 +72,7 @@ func (b *mitosisPeer) open(context.Context) (*peer.Peer, error) {
 		}
 		return websocket.Dial(ctx, locator)
 	})
+	go self.RefreshModelsOnConnect(ctx)
 	return self, nil
 }
 

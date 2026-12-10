@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -579,13 +578,6 @@ func codexWebSocketRequestID(options *ai.StreamOptions) (string, error) {
 }
 
 func codexTransport(options *ai.StreamOptions) ai.Transport {
-	if runtime.GOOS == "js" {
-		// Browsers forbid raw HTTP Upgrade: websocket on fetch(), and Mitosis HTTP relay
-		// streams request/response SSE rather than hijacked sockets.
-		if options == nil || options.Transport == nil || *options.Transport == "" || *options.Transport == ai.TransportAuto {
-			return ai.TransportSSE
-		}
-	}
 	if options == nil || options.Transport == nil || *options.Transport == "" {
 		return ai.TransportAuto
 	}
