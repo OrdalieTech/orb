@@ -149,6 +149,21 @@
     }
   }
 
+  let deckListEl = $state(null);
+  let lastPtrX = -1;
+  let lastPtrY = -1;
+
+  function onListPointerMove(e) {
+    if (lastPtrX < 0) { lastPtrX = e.clientX; lastPtrY = e.clientY; return; }
+    const dx = e.clientX - lastPtrX;
+    const dy = e.clientY - lastPtrY;
+    if (dx * dx + dy * dy >= 4) {
+      lastPtrX = e.clientX;
+      lastPtrY = e.clientY;
+      pointerUnlocked = true;
+    }
+  }
+
   function onKeyDown(e) {
     if (!query && (e.key === "ArrowLeft" || e.key === "ArrowRight") && source.levels?.length) {
       e.preventDefault();
@@ -164,7 +179,9 @@
       onClose: close,
       onIndex: next => {
         pointerUnlocked = false;
+        lastPtrX = -1;
         deckAt = next;
+        queueMicrotask(() => deckListEl?.querySelector(".mdl-row.hi")?.scrollIntoView({ block: "nearest" }));
       },
       onSelect: idx => {
         const target = flatList[idx];
@@ -255,7 +272,7 @@
       {/if}
 
       <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div class="deck-list scroll" onpointermove={() => (pointerUnlocked = true)}>
+      <div class="deck-list scroll" class:kb-nav={!pointerUnlocked} bind:this={deckListEl} onpointermove={onListPointerMove}>
         {#if isSearching}
           {#if filteredModels.length > 0}
             <p class="sec-lbl">matches · {filteredModels.length}</p>

@@ -262,6 +262,21 @@
     item.run(split);
   }
 
+  let launcherListEl = $state(null);
+  let ptrX = -1;
+  let ptrY = -1;
+
+  function onLauncherPointerMove(e) {
+    if (ptrX < 0) { ptrX = e.clientX; ptrY = e.clientY; return; }
+    const dx = e.clientX - ptrX;
+    const dy = e.clientY - ptrY;
+    if (dx * dx + dy * dy >= 4) {
+      ptrX = e.clientX;
+      ptrY = e.clientY;
+      pointerUnlocked = true;
+    }
+  }
+
   function onKeydown(e) {
     if (e.key === "Tab") {
       const cur = filteredItems[selected];
@@ -298,7 +313,9 @@
       },
       onIndex: next => {
         pointerUnlocked = false;
+        ptrX = -1;
         selected = next;
+        queueMicrotask(() => launcherListEl?.querySelector(".launcher-row.on")?.scrollIntoView({ block: "nearest" }));
       },
       onSelect: (idx, ev) => activate(filteredItems[idx], ev),
     });
@@ -327,7 +344,7 @@
         />
       </div>
 
-      <div class="launcher-list scroll" role="listbox" tabindex="-1" onpointermove={() => (pointerUnlocked = true)}>
+      <div class="launcher-list scroll" class:kb-nav={!pointerUnlocked} bind:this={launcherListEl} role="listbox" tabindex="-1" onpointermove={onLauncherPointerMove}>
         {#if browser?.loading}
           <div class="launcher-empty">Loading…</div>
         {:else if browser?.error}

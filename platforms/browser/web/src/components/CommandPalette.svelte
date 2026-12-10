@@ -169,12 +169,28 @@
     }
   });
 
+  let palListEl = $state(null);
+  let palPtrX = -1;
+  let palPtrY = -1;
+
+  function onPalPointerMove(e) {
+    if (palPtrX < 0) { palPtrX = e.clientX; palPtrY = e.clientY; return; }
+    const dx = e.clientX - palPtrX;
+    const dy = e.clientY - palPtrY;
+    if (dx * dx + dy * dy >= 4) {
+      palPtrX = e.clientX;
+      palPtrY = e.clientY;
+      pointerUnlocked = true;
+    }
+  }
+
   function onPalKey(e) {
     if (e.key === "Tab" && paletteItems[palAt]?.completeText) {
       e.preventDefault();
       palQuery = paletteItems[palAt].completeText;
       palAt = 0;
       pointerUnlocked = false;
+      palPtrX = -1;
       return;
     }
     handleListKeydown(e, {
@@ -187,7 +203,9 @@
       },
       onIndex: next => {
         pointerUnlocked = false;
+        palPtrX = -1;
         palAt = next;
+        queueMicrotask(() => palListEl?.querySelector(".sheet-row.on")?.scrollIntoView({ block: "nearest" }));
       },
       onSelect: (idx, ev) => {
         const it = paletteItems[idx];
@@ -366,7 +384,7 @@
         spellcheck="false"
       />
       <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div class="sheet-list scroll" onpointermove={() => (pointerUnlocked = true)}>
+      <div class="sheet-list scroll" class:kb-nav={!pointerUnlocked} bind:this={palListEl} onpointermove={onPalPointerMove}>
         {#if showArchived && archivedLoading}
           <p class="meta pad">loading archived threads…</p>
         {:else}
