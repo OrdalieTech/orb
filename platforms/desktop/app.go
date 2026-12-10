@@ -112,33 +112,35 @@ type app struct {
 	pics            map[string]*ui.Bitmap        // pictures by reference and size
 	loading         map[string]bool              // pictures asked for
 
-	query            string                  // the model sheet's search
-	modelProvider    string                  // selected provider filter inside modelSheet
-	modelScroll      *ui.ScrollState         // persistent ScrollState for modelSheet list (never resets on updates/hover)
-	modelAnchor      ui.Rect                 // frozen screen rect of the trigger when modelSheet opened (never jumps!)
-	modelFilterRev   *ui.Signal[int]         // bumped on search/provider/reasoning changes inside persistent modelSheet
-	modelPickSig     *ui.Signal[int]         // reactive keyboard highlight index (zero row teardown on move/hover!)
-	anchorCache      map[*ui.Element]ui.Rect // last non-zero measured bounds per popover anchor
-	accounts         []Account               // the accounts of the machine the model sheet shows
-	accountsOf       string                  // that machine
-	providers        []Provider              // the providers of the machine the model sheet shows
-	providersOf      string                  // that machine
-	dismissedBlue    map[string]bool         // tabs whose PATTERN BLUE banner was dismissed while acting
-	hiddenPeers      map[string]bool         // peers hidden from the Home peer grid
-	showHiddenPeers  bool                    // whether hidden peers are currently revealed in the Home peer grid
-	found            map[string][]Completion // each conversation's @ completions
-	foundFor         map[string]string       // the @ token they were asked for
-	focused          int                     // the last focus request the prompt box took
-	path             string                  // what filters the explorer, or a path typed into it
-	dir              Dirs                    // the folder it shows
-	dirOf            string                  // on that machine
-	dirErr           string                  // why it could not list it
-	exploring        string                  // the machine the explorer shows, "" closed
-	gone             map[string]bool         // tabs closed here, until the view says so too
-	palette          bool                    // Go to (⌘K) shows
-	search           string                  // what it looks for
-	pick             int                     // the line ↩ chooses
-	palettePtrLocked bool                    // ignore hover until pointer moves
+	query            string                     // the model sheet's search
+	modelProvider    string                     // selected provider filter inside modelSheet
+	modelScroll      *ui.ScrollState            // persistent ScrollState for modelSheet list (never resets on updates/hover)
+	modelAnchor      ui.Rect                    // frozen screen rect of the trigger when modelSheet opened (never jumps!)
+	modelFilterRev   *ui.Signal[int]            // bumped on search/provider/reasoning changes inside persistent modelSheet
+	modelPickSig     *ui.Signal[int]            // reactive keyboard highlight index (zero row teardown on move/hover!)
+	overlayFilterRev *ui.Signal[int]            // bumped on search/nav inside persistent palette/launcher/explorer/shortcuts/picker
+	scrolls          map[string]*ui.ScrollState // persistent ScrollState by key (Home, Overview, Settings, Palette, Launcher, Explorer, Shortcuts, Files)
+	anchorCache      map[*ui.Element]ui.Rect    // last non-zero measured bounds per popover anchor
+	accounts         []Account                  // the accounts of the machine the model sheet shows
+	accountsOf       string                     // that machine
+	providers        []Provider                 // the providers of the machine the model sheet shows
+	providersOf      string                     // that machine
+	dismissedBlue    map[string]bool            // tabs whose PATTERN BLUE banner was dismissed while acting
+	hiddenPeers      map[string]bool            // peers hidden from the Home peer grid
+	showHiddenPeers  bool                       // whether hidden peers are currently revealed in the Home peer grid
+	found            map[string][]Completion    // each conversation's @ completions
+	foundFor         map[string]string          // the @ token they were asked for
+	focused          int                        // the last focus request the prompt box took
+	path             string                     // what filters the explorer, or a path typed into it
+	dir              Dirs                       // the folder it shows
+	dirOf            string                     // on that machine
+	dirErr           string                     // why it could not list it
+	exploring        string                     // the machine the explorer shows, "" closed
+	gone             map[string]bool            // tabs closed here, until the view says so too
+	palette          bool                       // Go to (⌘K) shows
+	search           string                     // what it looks for
+	pick             int                        // the line ↩ chooses
+	palettePtrLocked bool                       // ignore hover until pointer moves
 	palettePtrX      float32
 	palettePtrY      float32
 	showArchived     bool                       // Go to (⌘K): whether archived threads are shown
@@ -463,8 +465,9 @@ func (a *app) view() {
 			}
 		})
 
-		// Persistent Settings modal: DialogBase mounts ONCE while len(a.stack) > 0 so live
-		// background Mitosis updates refresh content inside panel without ever flashing the modal!
+		// Persistent overlays: each modal/popover mounts its DialogBase ONCE while open so typing,
+		// scrolling, hovering, or background Mitosis updates NEVER tear down DialogBase, jump
+		// anchors, reset scroll, or cancel clicks!
 		type settingsDialogKey struct {
 			open bool
 			dark bool
@@ -479,9 +482,6 @@ func (a *app) view() {
 			a.settingsModal()
 		})
 
-		// Persistent model popover: keyed ONLY on open/target/modal-mode so DialogBase, its frozen
-		// anchor position, the search TextInput, and ScrollView NEVER unmount, jump, or lose clicks
-		// during background Mitosis updates, hover, typing, or reasoning changes!
 		type modelDialogKey struct {
 			tab     string
 			peer    string
@@ -510,7 +510,93 @@ func (a *app) view() {
 			a.modelSheet()
 		})
 
-		// Overlays (reactive ONLY on a.rev — background Mitosis updates never flash ⌘P / ⌘K!).
+		type openDarkKey struct {
+			open bool
+			dark bool
+		}
+		ui.DynamicOn(func() openDarkKey {
+			_ = a.bothRev()
+			return openDarkKey{open: a.palette, dark: c.Theme().Dark}
+		}, func(k openDarkKey) {
+			if !k.open {
+				return
+			}
+			defer beginClickScope(c, "palette")()
+			a.paletteSheet()
+		})
+
+		ui.DynamicOn(func() openDarkKey {
+			_ = a.bothRev()
+			return openDarkKey{open: a.launcher.open, dark: c.Theme().Dark}
+		}, func(k openDarkKey) {
+			if !k.open {
+				return
+			}
+			defer beginClickScope(c, "launcher")()
+			a.launcherSheet()
+		})
+
+		ui.DynamicOn(func() openDarkKey {
+			_ = a.bothRev()
+			return openDarkKey{open: a.shortcutsOpen, dark: c.Theme().Dark}
+		}, func(k openDarkKey) {
+			if !k.open {
+				return
+			}
+			defer beginClickScope(c, "shortcuts")()
+			a.shortcutsSheet()
+		})
+
+		type pickerKey struct {
+			pk   *picker
+			dark bool
+		}
+		ui.DynamicOn(func() pickerKey {
+			_ = a.bothRev()
+			return pickerKey{pk: a.picker, dark: c.Theme().Dark}
+		}, func(k pickerKey) {
+			if k.pk == nil {
+				return
+			}
+			defer beginClickScope(c, "picker")()
+			a.pickerSheet()
+		})
+
+		type exploreKey struct {
+			peer    string
+			inStack bool
+			dark    bool
+		}
+		ui.DynamicOn(func() exploreKey {
+			_ = a.bothRev()
+			return exploreKey{peer: a.exploring, inStack: len(a.stack) > 0, dark: c.Theme().Dark}
+		}, func(k exploreKey) {
+			if k.peer == "" {
+				return
+			}
+			defer beginClickScope(c, "explorer")()
+			a.explorer()
+		})
+
+		type renameKey struct {
+			r    *renaming
+			dark bool
+		}
+		ui.DynamicOn(func() renameKey {
+			_ = a.bothRev()
+			if a.rename == nil || a.rename.row != "" {
+				return renameKey{}
+			}
+			return renameKey{r: a.rename, dark: c.Theme().Dark}
+		}, func(k renameKey) {
+			if k.r == nil {
+				return
+			}
+			defer beginClickScope(c, "rename")()
+			a.renameSheet()
+		})
+
+		// Remaining lightweight overlays (interrupt, pairRequest, image viewer, toast).
 		ui.DynamicOn(a.rev.Get, func(int) {
 			defer beginClickScope(c, "overlays")()
 			a.overlays()
@@ -718,7 +804,7 @@ func (a *app) forget(id string) {
 }
 
 func (a *app) renameTab(t Tab) {
-	a.rename = &renaming{name: t.Title, row: t.ID, apply: func(name string) { a.o.send("rename", "tab", t.ID, "name", name) }}
+	a.rename = &renaming{name: t.Title, apply: func(name string) { a.o.send("rename", "tab", t.ID, "name", name) }}
 }
 
 func (a *app) renameThread(e Entry) {
@@ -1237,24 +1323,6 @@ func (a *app) overlays() {
 	} else if cl := o.state.Claim; cl != nil && cl.Claimant != a.answered {
 		a.pairRequest(*cl)
 	}
-	if a.picker != nil {
-		a.pickerSheet()
-	}
-	if a.launcher.open {
-		a.launcherSheet()
-	}
-	if a.shortcutsOpen {
-		a.shortcutsSheet()
-	}
-	if a.palette {
-		a.paletteSheet()
-	}
-	if a.exploring != "" {
-		a.explorer()
-	}
-	if a.rename != nil && a.rename.row == "" {
-		a.renameSheet()
-	}
 	if a.viewing[0] != "" {
 		a.viewer()
 	}
@@ -1306,7 +1374,36 @@ func (a *app) bump() {
 	}
 }
 
-// bumpData updates live Mitosis state in Top Bar and panes WITHOUT disturbing open overlays (⌘P / ⌘K / Model / Settings).
+// scrollFor returns a persistent ScrollState for key so scrolling never resets on reactive updates.
+func (a *app) scrollFor(key string) *ui.ScrollState {
+	if a.scrolls == nil {
+		a.scrolls = map[string]*ui.ScrollState{}
+	}
+	st := a.scrolls[key]
+	if st == nil {
+		st = ui.NewScrollState()
+		a.scrolls[key] = st
+	}
+	return st
+}
+
+// bumpOverlayFilter refreshes the inner list of persistent overlays (palette/launcher/explorer/shortcuts/picker)
+// WITHOUT rebuilding their outer DialogBase or losing TextInput focus!
+func (a *app) bumpOverlayFilter() {
+	if a.overlayFilterRev == nil {
+		a.overlayFilterRev = ui.NewSignal(0)
+	}
+	a.overlayFilterRev.Set(a.overlayFilterRev.Peek() + 1)
+}
+
+func (a *app) overlayRev() int {
+	if a.overlayFilterRev == nil {
+		a.overlayFilterRev = ui.NewSignal(0)
+	}
+	return a.overlayFilterRev.Get()
+}
+
+// bumpData updates live Mitosis state in Top Bar and panes WITHOUT disturbing any open modal or popover.
 func (a *app) bumpData() {
 	wasFocused := a.active != nil && a.active.boxAt.FocusWithin()
 	if wasFocused {
@@ -1314,11 +1411,6 @@ func (a *app) bumpData() {
 	}
 	if a.dataRev != nil {
 		a.dataRev.Set(a.dataRev.Get() + 1)
-	}
-	if a.exploring != "" || a.launcher.open {
-		if a.rev != nil {
-			a.rev.Set(a.rev.Get() + 1)
-		}
 	}
 	if wasFocused && (a.active == nil || !a.active.boxAt.FocusWithin()) {
 		a.promptEl.Focus(ui.FocusOptions{PreventScroll: true})
@@ -1422,13 +1514,29 @@ func (ln listNav) onHover(i int) func(bool) {
 // popover opens a floating panel anchored to the screen rect of *at (above if *at sits in
 // the lower half of the window, below otherwise). Anchoring by measured rect inside DialogBase
 // keeps the popover rock-solid even when background Mitosis updates rebuild the pane underneath.
-func popover(at *ui.Element, open *bool, width float32, keyed bool, body func(), onClose ...func()) {
-	anchor := *at
-	if !anchor.Valid() {
+func (a *app) popover(at *ui.Element, open *bool, width float32, keyed bool, body func(), onClose ...func()) {
+	var b ui.Rect
+	if at != nil && at.Valid() {
+		b = at.Bounds()
+		if b.W > 0 || b.H > 0 {
+			if a.anchorCache == nil {
+				a.anchorCache = map[*ui.Element]ui.Rect{}
+			}
+			a.anchorCache[at] = b
+		} else if cached, ok := a.anchorCache[at]; ok {
+			b = cached
+		}
+	} else if at != nil {
+		if cached, ok := a.anchorCache[at]; ok {
+			b = cached
+		} else {
+			*open = false
+			return
+		}
+	} else {
 		*open = false
 		return
 	}
-	b := anchor.Bounds()
 	popoverRect(b, open, width, keyed, body, onClose...)
 }
 
@@ -1519,6 +1627,9 @@ func menuRow(text, note string, chosen bool) ui.Element {
 
 func (a *app) pickerSheet() {
 	pk, pal := a.picker, p()
+	if pk == nil {
+		return
+	}
 	open := true
 	n := len(pk.options)
 	if n > 0 {
@@ -1526,7 +1637,10 @@ func (a *app) pickerSheet() {
 	} else {
 		a.pickerPick = 0
 	}
-	nav := listNav{pick: &a.pickerPick, n: n, wrap: true, bump: a.bump}
+	pickSig := ui.NewSignal(a.pickerPick)
+	nav := listNav{pick: &a.pickerPick, n: n, wrap: true, bump: func() { pickSig.Set(a.pickerPick) }}
+	scroll := a.scrollFor("picker:" + pk.title)
+	scroll.ScrollTo(0, 0)
 	list := func() {
 		nav.bindKeys()
 		ui.Shortcut(0, ui.KeyEnter, func() {
@@ -1539,17 +1653,23 @@ func (a *app) pickerSheet() {
 		})
 		ui.Shortcut(0, ui.KeyEscape, func() { a.picker = nil; a.bump() })
 		label(pk.title).Style(style.Padding(12, 16, 6))
-		ui.ScrollView().Style(style.MaxHeight(420), style.Shrink(1), style.Padding(0, 4, 6)).Children(func() {
+		ui.ScrollView().TrackScroll(scroll).Style(style.Width(style.Fill), style.MaxHeight(420), style.Overflow(style.Scroll), style.Shrink(1), style.Padding(0, 4, 6)).Children(func() {
 			for i, o := range pk.options {
 				i, o := i, o
 				hue := -1
 				if i < len(pk.hues) {
 					hue = pk.hues[i]
 				}
+				bgFn := func() style.Color {
+					if pickSig.Get() == i {
+						return pal.raised
+					}
+					return style.Transparent
+				}
 				var row ui.Element
 				if hue >= 0 {
 					chosen := o == pk.selected
-					row = hover(ui.Row().Key(o).Style(style.Width(style.Fill), style.Padding(8, 12), style.Radius(8), style.Gap(10), style.Align(style.Center)), pal.hover).Children(func() {
+					row = hover(ui.Row().Key(o).Style(style.Width(style.Fill), style.Padding(8, 12), style.Radius(8), style.Gap(10), style.Align(style.Center), style.Background(bgFn)), pal.hover).Children(func() {
 						where(hue, false, false, pal.fg)
 						w := 400
 						if chosen {
@@ -1561,10 +1681,7 @@ func (a *app) pickerSheet() {
 						}
 					})
 				} else {
-					row = menuRow(o, "", o == pk.selected)
-				}
-				if i == a.pickerPick {
-					row.Style(style.Background(pal.raised))
+					row = menuRow(o, "", o == pk.selected).Style(style.Background(bgFn))
 				}
 				row.OnHover(nav.onHover(i))
 				onPress(row, func() {
@@ -1577,7 +1694,7 @@ func (a *app) pickerSheet() {
 	}
 	closePicker := func() { a.picker = nil }
 	if pk.at != nil {
-		popover(pk.at, &open, 340, a.keyed, list, closePicker)
+		a.popover(pk.at, &open, 340, a.keyed, list, closePicker)
 	} else {
 		modal(&open, 420, list, closePicker)
 	}
@@ -1686,15 +1803,84 @@ func (a *app) settingsModal() {
 			style.BorderWidth(1), style.BorderColor(pal.rule), style.Overflow(style.Clip),
 			style.Shadow(style.BoxShadow{X: 0, Y: 20, Blur: 56, Color: style.RGBA(0, 0, 0, map[bool]float32{true: 0.45, false: 0.22}[c.Theme().Dark])}),
 		)
-		ui.DynamicOn(a.bothRev, func(int) {
+		ui.DynamicOn(a.settingsContentKey, func(settingsContentSig) {
 			defer beginClickScope(c, "settings")()
+			top := a.top()
+			activePageScroll = a.scrollFor("settings:" + top.kind + ":" + top.peer + ":" + top.arg)
+			defer func() { activePageScroll = nil }()
 			if a.settingsOpen() {
 				a.settingsPage()
-			} else if top := a.top(); top.kind != "" {
+			} else if top.kind != "" {
 				ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(8, 16, 12)).Children(func() { a.screen(top) })
 			}
 		})
 	})
+}
+
+// settingsContentSig tracks ONLY state relevant to Settings screens (explicit user bumps, OAuth
+// login transitions, Mitosis peer/invite/join changes, updates) so background chat streaming
+// ticks NEVER rebuild Settings forms or steal focus while typing API keys / MCP URLs / codes!
+type settingsContentSig struct {
+	rev       int
+	rpcSeq    int
+	loginSig  string
+	inviteSig string
+	joining   string
+	machines  int
+	connected int
+	updStatus string
+	updErr    string
+	updBusy   bool
+	latest    string
+}
+
+func (a *app) settingsContentKey() settingsContentSig {
+	rev := 0
+	if a.rev != nil {
+		rev = a.rev.Get()
+	}
+	if a.dataRev != nil {
+		_ = a.dataRev.Get()
+	}
+	var loginSig, inviteSig, joining string
+	var nMach, nConn int
+	if a.o != nil {
+		if l := a.o.state.Login; l != nil {
+			var pMsg string
+			if l.Prompt != nil {
+				pMsg = l.Prompt.Kind + "|" + l.Prompt.Message
+			}
+			loginSig = strings.Join([]string{l.Machine, l.Provider, l.State, l.Code, l.URL, l.Detail, pMsg}, "|")
+		}
+		if inv := a.o.state.Invitation; inv != nil {
+			inviteSig = inv.Code + "|" + inv.BrowserURL
+		}
+		joining = a.o.state.Joining
+		nMach = len(a.o.home.Machines)
+		for _, m := range a.o.home.Machines {
+			if m.Connected {
+				nConn++
+			}
+		}
+	}
+	return settingsContentSig{
+		rev: rev,
+		rpcSeq: func() int {
+			if a.o != nil {
+				return a.o.rpcSeq
+			}
+			return 0
+		}(),
+		loginSig:  loginSig,
+		inviteSig: inviteSig,
+		joining:   joining,
+		machines:  nMach,
+		connected: nConn,
+		updStatus: a.upd.status,
+		updErr:    a.upd.err,
+		updBusy:   a.upd.updating || a.upd.checking,
+		latest:    a.latestKnownVersion(),
+	}
 }
 
 // settingsOpen reports whether the floating Settings modal shows its tabbed layout.

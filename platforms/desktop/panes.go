@@ -432,7 +432,7 @@ func (a *app) filePane(id string, x *tile) {
 			})
 		default:
 			ranges := highlightCode(st.content, ext, *pal)
-			ui.ScrollView().Key("code-scroll:"+id).Style(style.Grow(1), style.Basis(0), style.Width(style.Fill)).Children(func() {
+			ui.ScrollView().Key("code-scroll:"+id).TrackScroll(a.scrollFor("file:"+id)).Style(style.Grow(1), style.Basis(0), style.Width(style.Fill)).Children(func() {
 				ed := ui.TextAreaBase(a.strSig("editor:"+id, &st.content))
 				ed.Key("editor:"+id).
 					Style(style.Width(style.Fill), style.FontSize(body), style.TextColor(pal.fg), style.LineHeight(1.5), style.Padding(14, margin, 40))
@@ -502,7 +502,7 @@ func (a *app) imagePaneBody(id string, st *filePaneState) {
 		st.zoom = 1
 	}
 	ui.Column().Style(style.Grow(1), style.Basis(0), style.Width(style.Fill)).Children(func() {
-		ui.ScrollView().Key("img-scroll:"+id).Style(style.Grow(1), style.Basis(0), style.Width(style.Fill)).Children(func() {
+		ui.ScrollView().Key("img-scroll:"+id).TrackScroll(a.scrollFor("file:"+id)).Style(style.Grow(1), style.Basis(0), style.Width(style.Fill)).Children(func() {
 			ui.Column().Style(style.Width(style.Fill), style.Padding(20), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 				img := ui.Image(st.bitmap).Fit(ui.Contain).Key("img:" + id)
 				if st.zoom != 1 {

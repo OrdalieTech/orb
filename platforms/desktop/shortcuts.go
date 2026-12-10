@@ -130,34 +130,23 @@ func (a *app) shortcutsSheet() {
 		a.restorePromptFocus()
 		a.bump()
 	})
+	scroll := a.scrollFor("shortcuts")
+	scroll.ScrollTo(0, 0)
 	ui.DialogBase(open, func(backdrop, panel ui.Element) {
 		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.42)))
-		panel.Style(s.MaxWidth(680), s.Width(s.Fill), s.Margin(0, 24), s.Radius(12), s.Background(pal.bg), s.BorderWidth(1), s.BorderColor(pal.rule), s.Overflow(s.Clip))
+		panel.Style(s.Direction(s.Vertical), s.MaxWidth(680), s.Width(s.Fill), s.Margin(0, 24), s.Radius(12), s.Background(pal.bg), s.BorderWidth(1), s.BorderColor(pal.rule), s.Overflow(s.Clip))
 		ui.Shortcut(0, ui.KeyEscape, func() { open.Set(false) })
 
-		q := strings.ToLower(strings.TrimSpace(a.shortcutsQuery))
-		var groups []shortcutGroup
-		for _, g := range a.shortcutGroups() {
-			var matched []shortcutEntry
-			for _, it := range g.items {
-				if q == "" || strings.Contains(strings.ToLower(it.desc+" "+strings.Join(it.keys, " ")+" "+g.title), q) {
-					matched = append(matched, it)
-				}
-			}
-			if len(matched) > 0 {
-				groups = append(groups, shortcutGroup{title: g.title, items: matched})
-			}
-		}
-
 		ui.Column().Style(s.Width(s.Fill), s.Gap(12), s.Padding(14, 16, 16)).Children(func() {
-			// Top header + filter input (Ghostty-inspired clean bar).
+			// Top header + persistent filter input (never unmounts while typing!).
 			ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
 				feather(icSearch, 14, pal.meta)
 				qSig := a.strSig("shortcuts-filter", &a.shortcutsQuery)
 				in := ui.TextInputBase(qSig).
 					Placeholder("Filter shortcuts…").OnChange(func() {
 					a.shortcutsQuery = qSig.Get()
-					a.bump()
+					scroll.ScrollTo(0, 0)
+					a.bumpOverlayFilter()
 				})
 				in.Key("shortcuts-filter").Style(s.Grow(1), s.Basis(0), s.FontSize(body), s.PlaceholderColor(pal.meta))
 				if !a.shortcutsFocused {
@@ -172,34 +161,52 @@ func (a *app) shortcutsSheet() {
 			})
 			ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(pal.rule.Alpha(0.7)))
 
-			w := c.Size().Get().Width
-			cols := 2
-			if w < 640 {
-				cols = 1
-			}
-			ui.ScrollView().Key("shortcuts-scroll").Style(s.Width(s.Fill), s.MaxHeight(460)).Children(func() {
-				if len(groups) == 0 {
-					ui.Text("No matching shortcuts").Style(s.Padding(16, 4), s.FontSize(small), s.TextColor(pal.meta))
-					return
-				}
-				ui.Box().Style(s.Width(s.Fill), s.Columns(s.Repeat(cols, s.Fr(1))), s.Gap(18)).Children(func() {
-					for _, g := range groups {
-						ui.Column().Key("sg:"+g.title).Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-							ui.Text(g.title).Style(s.FontSize(12), s.FontWeight(s.Weight(strong)), s.TextColor(pal.fg), s.SingleLine(true))
-							for _, it := range g.items {
-								ui.Row().Key("si:"+it.desc).Style(s.Width(s.Fill), s.Gap(10), s.Padding(3, 0), s.Align(s.Center)).Children(func() {
-									ui.Text(it.desc).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.FontSize(12), s.TextColor(pal.mute), s.MaxLines(2))
-									ui.Row().Style(s.Gap(3), s.Align(s.Center)).Children(func() {
-										for ki, k := range it.keys {
-											ui.Row().Key(it.desc+"-"+k+string(rune('0'+ki))).Style(s.Padding(2, 6), s.Radius(4), s.Background(pal.recessed), s.BorderWidth(1), s.BorderColor(pal.rule), s.Align(s.Center)).Children(func() {
-												ui.Text(k).Style(s.FontSize(11), s.FontWeight(s.Weight(medium)), s.TextColor(pal.fg), s.SingleLine(true))
-											})
-										}
-									})
-								})
+			ui.ScrollView().Key("shortcuts-scroll").TrackScroll(scroll).Style(s.Width(s.Fill), s.MaxHeight(460), s.Overflow(s.Scroll)).Children(func() {
+				ui.DynamicOn(func() string {
+					_ = a.overlayRev()
+					_ = a.rev.Get()
+					return strings.ToLower(strings.TrimSpace(a.shortcutsQuery))
+				}, func(q string) {
+					var groups []shortcutGroup
+					for _, g := range a.shortcutGroups() {
+						var matched []shortcutEntry
+						for _, it := range g.items {
+							if q == "" || strings.Contains(strings.ToLower(it.desc+" "+strings.Join(it.keys, " ")+" "+g.title), q) {
+								matched = append(matched, it)
 							}
-						})
+						}
+						if len(matched) > 0 {
+							groups = append(groups, shortcutGroup{title: g.title, items: matched})
+						}
 					}
+					w := c.Size().Get().Width
+					cols := 2
+					if w < 640 {
+						cols = 1
+					}
+					if len(groups) == 0 {
+						ui.Text("No matching shortcuts").Style(s.Padding(16, 4), s.FontSize(small), s.TextColor(pal.meta))
+						return
+					}
+					ui.Box().Style(s.Width(s.Fill), s.Columns(s.Repeat(cols, s.Fr(1))), s.Gap(18)).Children(func() {
+						for _, g := range groups {
+							ui.Column().Key("sg:"+g.title).Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+								ui.Text(g.title).Style(s.FontSize(12), s.FontWeight(s.Weight(strong)), s.TextColor(pal.fg), s.SingleLine(true))
+								for _, it := range g.items {
+									ui.Row().Key("si:"+it.desc).Style(s.Width(s.Fill), s.Gap(10), s.Padding(3, 0), s.Align(s.Center)).Children(func() {
+										ui.Text(it.desc).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.FontSize(12), s.TextColor(pal.mute), s.MaxLines(2))
+										ui.Row().Style(s.Gap(3), s.Align(s.Center)).Children(func() {
+											for ki, k := range it.keys {
+												ui.Row().Key(it.desc+"-"+k+string(rune('0'+ki))).Style(s.Padding(2, 6), s.Radius(4), s.Background(pal.recessed), s.BorderWidth(1), s.BorderColor(pal.rule), s.Align(s.Center)).Children(func() {
+													ui.Text(k).Style(s.FontSize(11), s.FontWeight(s.Weight(medium)), s.TextColor(pal.fg), s.SingleLine(true))
+												})
+											}
+										})
+									})
+								}
+							})
+						}
+					})
 				})
 			})
 		})

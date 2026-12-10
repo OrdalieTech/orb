@@ -630,19 +630,25 @@ func (a *app) launcherBrowseItems() []launcherItem {
 func (a *app) launcherSheet() {
 	pal := p()
 	open := true
-	browsing := a.launcher.browsePeer != ""
+	scroll := a.scrollFor("launcher")
+	scroll.ScrollTo(0, 0)
+	pickSig := ui.NewSignal(a.launcher.pick)
 
-	a.scheduleLauncherFind()
-
-	var items []launcherItem
-	if browsing {
-		items = a.launcherBrowseItems()
-	} else {
-		items = a.launcherTopItems()
+	computeItems := func() ([]launcherItem, bool) {
+		a.scheduleLauncherFind()
+		browsing := a.launcher.browsePeer != ""
+		var items []launcherItem
+		if browsing {
+			items = a.launcherBrowseItems()
+		} else {
+			items = a.launcherTopItems()
+		}
+		return items, browsing
 	}
-	a.launcher.pick = min(max(a.launcher.pick, 0), max(len(items)-1, 0))
 
 	choose := func(splitSide string) {
+		items, browsing := computeItems()
+		a.launcher.pick = min(max(a.launcher.pick, 0), max(len(items)-1, 0))
 		if a.launcher.pick < len(items) {
 			it := items[a.launcher.pick]
 			if !it.isDir && it.open != nil && !browsing && it.section != "Shared files (Mitosis)" && it.section != "Open file…" {
@@ -652,18 +658,34 @@ func (a *app) launcherSheet() {
 		}
 	}
 
+	movePick := func(delta int) {
+		items, _ := computeItems()
+		if len(items) == 0 {
+			return
+		}
+		a.launcher.pick = (a.launcher.pick + delta + len(items)) % len(items)
+		a.launcher.pointerLocked = true
+		pickSig.Set(a.launcher.pick)
+	}
+
 	modal(&open, 600, func() {
-		if browsing {
+		ui.DynamicOn(func() int { return a.overlayRev() + a.rev.Get()*1000003 }, func(int) {
+			if a.launcher.browsePeer == "" {
+				return
+			}
 			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Padding(10, 14, 2)).Children(func() {
 				backBtn := hover(ui.Row().Key("l-back").Style(s.Padding(2, 7), s.Radius(5), s.BorderWidth(1), s.BorderColor(pal.rule)), pal.hover).Children(func() {
 					ui.Text("‹ Back").Style(s.FontSize(12), s.TextColor(pal.mute))
 				})
-				if press(backBtn) {
+				onPress(backBtn, func() {
 					a.launcher.browsePeer = ""
 					a.launcher.query = ""
 					a.launcher.pick = 0
 					a.launcher.pointerLocked = true
-				}
+					pickSig.Set(0)
+					scroll.ScrollTo(0, 0)
+					a.bumpOverlayFilter()
+				})
 				if a.launcher.browsePeer == "mitosis" {
 					feather(icShared, 13, pal.fg)
 					ui.Text("Mitosis shared").Style(s.FontSize(12), s.FontWeight(s.Weight(strong)), s.TextColor(pal.fg))
@@ -673,117 +695,141 @@ func (a *app) launcherSheet() {
 				}
 				ui.Text(cmp.Or(tidy(a.launcher.browsePath), "/")).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.FontSize(12), s.TextColor(pal.meta), s.SingleLine(true))
 			})
-		}
+		})
 
-		placeholder := "New tab: search files, conversations, ~/path, terminal…"
-		if browsing {
-			if a.launcher.browsePeer == "mitosis" {
-				placeholder = "Filter or type a new shared file path (e.g. notes/todo.md)…"
-			} else {
-				placeholder = "Filter files and folders…"
-			}
-		}
-		in := field(&a.launcher.query, placeholder, false)
+		in := field(&a.launcher.query, "New tab: search files, conversations, ~/path, terminal…", false)
 		in.Style(s.Margin(10, 12, 6)).AutoFocus()
 		in.OnChange(func() {
 			a.launcher.pick = 0
 			a.launcher.pointerLocked = true
-			a.bump()
+			pickSig.Set(0)
+			scroll.ScrollTo(0, 0)
+			a.bumpOverlayFilter()
 		})
 		in.OnSubmit(func() {
 			choose("")
+			a.bump()
 		})
 
-		nav := listNav{
-			pick:   &a.launcher.pick,
-			n:      len(items),
-			wrap:   true,
-			locked: &a.launcher.pointerLocked,
-			lastX:  &a.launcher.lastPtrX,
-			lastY:  &a.launcher.lastPtrY,
-			bump:   a.bump,
-		}
-		nav.bindKeys()
+		ui.Shortcut(0, ui.KeyDown, func() { movePick(1) })
+		ui.Shortcut(0, ui.KeyUp, func() { movePick(-1) })
+		ui.Shortcut(ui.Ctrl, ui.KeyN, func() { movePick(1) })
+		ui.Shortcut(ui.Ctrl, ui.KeyP, func() { movePick(-1) })
 		ui.Shortcut(ui.Alt, ui.KeyEnter, func() { choose("right"); a.bump() })
 		ui.Shortcut(ui.Alt|ui.Shift, ui.KeyEnter, func() { choose("bottom"); a.bump() })
+		ui.Shortcut(0, ui.KeyEscape, func() { a.launcher.open = false; a.restorePromptFocus(); a.bump() })
 		ui.Shortcut(0, ui.KeyTab, func() {
+			items, _ := computeItems()
 			if a.launcher.pick < len(items) {
 				if next, ok := launcherTabComplete(items[a.launcher.pick]); ok {
 					a.launcher.query = next
 					a.launcher.pick = 0
 					a.launcher.pointerLocked = true
-					a.bump()
+					pickSig.Set(0)
+					a.bumpOverlayFilter()
 				}
 			}
 		})
-		if browsing && a.launcher.query == "" {
-			ui.Shortcut(0, ui.KeyBackspace, func() {
-				if a.launcher.browseList.Parent != "" && a.launcher.browseList.Parent != a.launcher.browsePath {
-					a.launcherBrowse(a.launcher.browsePeer, a.launcher.browseList.Parent)
-				} else if a.launcher.browsePath != "" {
-					a.launcherBrowse(a.launcher.browsePeer, "")
-				} else {
-					a.launcher.browsePeer = ""
-					a.launcher.pick = 0
-					a.launcher.pointerLocked = true
-				}
-				a.bump()
-			})
-		}
+		ui.Shortcut(0, ui.KeyBackspace, func() {
+			if a.launcher.browsePeer == "" || a.launcher.query != "" {
+				return
+			}
+			if a.launcher.browseList.Parent != "" && a.launcher.browseList.Parent != a.launcher.browsePath {
+				a.launcherBrowse(a.launcher.browsePeer, a.launcher.browseList.Parent)
+			} else if a.launcher.browsePath != "" {
+				a.launcherBrowse(a.launcher.browsePeer, "")
+			} else {
+				a.launcher.browsePeer = ""
+				a.launcher.pick = 0
+				a.launcher.pointerLocked = true
+			}
+			a.bumpOverlayFilter()
+		})
 
-		ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(420), s.Shrink(1), s.Padding(0, 6, 8)).OnPointerMove(nav.onPointerMove).Children(func() {
-			if browsing && a.launcher.browseErr != "" {
-				ui.Text(a.launcher.browseErr).Style(s.Padding(12, 10), s.FontSize(12), s.TextColor(rupture))
+		ui.ScrollView().Key("launcher-scroll").TrackScroll(scroll).Style(s.Width(s.Fill), s.MaxHeight(420), s.Overflow(s.Scroll), s.Shrink(1), s.Padding(0, 6, 8)).OnPointerMove(func(x, y float32) {
+			if x != a.launcher.lastPtrX || y != a.launcher.lastPtrY {
+				a.launcher.lastPtrX, a.launcher.lastPtrY = x, y
+				a.launcher.pointerLocked = false
 			}
-			if len(items) == 0 && !a.launcher.loading {
-				ui.Text("Nothing matches").Style(s.Padding(12, 10), s.FontSize(12), s.TextColor(pal.meta))
+		}).Children(func() {
+			type launcherListKey struct {
+				ovRev   int
+				rev     int
+				q       string
+				peer    string
+				path    string
+				loading bool
+				nFind   int
+				nBrowse int
 			}
-			lastSection := ""
-			for i, it := range items {
-				i := i
-				if !browsing && it.section != "" && it.section != lastSection && strings.TrimSpace(a.launcher.query) == "" {
-					lastSection = it.section
-					label(it.section).Style(s.Padding(8, 10, 2))
+			ui.DynamicOn(func() launcherListKey {
+				_ = a.bothRev()
+				return launcherListKey{
+					ovRev:   a.overlayRev(),
+					rev:     a.rev.Get(),
+					q:       a.launcher.query,
+					peer:    a.launcher.browsePeer,
+					path:    a.launcher.browsePath,
+					loading: a.launcher.loading,
+					nFind:   len(a.launcher.findShared) + len(a.launcher.findLocal),
+					nBrowse: len(a.launcher.browseList.Entries),
 				}
-				row := ui.Row().Key(fmt.Sprint(i)).Style(s.Width(s.Fill), s.Padding(7, 10), s.Gap(10), s.Radius(8), s.Align(s.Center)).Children(func() {
-					if it.icon != nil {
-						ink := pal.mute
-						if i == a.launcher.pick {
-							ink = pal.fg
+			}, func(launcherListKey) {
+				items, browsing := computeItems()
+				a.launcher.pick = min(max(a.launcher.pick, 0), max(len(items)-1, 0))
+				pickSig.Set(a.launcher.pick)
+				if browsing && a.launcher.browseErr != "" {
+					ui.Text(a.launcher.browseErr).Style(s.Padding(12, 10), s.FontSize(12), s.TextColor(rupture))
+				}
+				if len(items) == 0 && !a.launcher.loading {
+					ui.Text("Nothing matches").Style(s.Padding(12, 10), s.FontSize(12), s.TextColor(pal.meta))
+				}
+				lastSection := ""
+				for i, it := range items {
+					i := i
+					if !browsing && it.section != "" && it.section != lastSection && strings.TrimSpace(a.launcher.query) == "" {
+						lastSection = it.section
+						label(it.section).Style(s.Padding(8, 10, 2))
+					}
+					bgFn := func() s.Color {
+						if pickSig.Get() == i {
+							return pal.raised
 						}
-						feather(it.icon, 14, ink)
-					} else if it.hue >= 0 {
-						where(it.hue, false, false, pal.mute)
-					} else {
-						ui.Box().Style(s.Width(14), s.Height(14))
+						return s.Transparent
 					}
-					title := it.title
-					if it.isDir {
-						title += "/"
-					}
-					ui.Text(title).Style(s.Grow(1), s.Basis(0), s.FontSize(small), s.TextColor(pal.fg), s.SingleLine(true))
-					if it.meta != "" {
-						ui.Text(it.meta).Style(s.FontSize(12), s.TextColor(pal.meta), s.SingleLine(true))
-					}
-				})
-				if i == a.launcher.pick {
-					row.Style(s.Background(pal.raised))
+					row := hover(ui.Row().Key(fmt.Sprint(i)).Style(s.Width(s.Fill), s.Padding(7, 10), s.Gap(10), s.Radius(8), s.Align(s.Center), s.Background(bgFn)), pal.hover).Children(func() {
+						if it.icon != nil {
+							feather(it.icon, 14, pal.mute)
+						} else if it.hue >= 0 {
+							where(it.hue, false, false, pal.mute)
+						} else {
+							ui.Box().Style(s.Width(14), s.Height(14))
+						}
+						title := it.title
+						if it.isDir {
+							title += "/"
+						}
+						ui.Text(title).Style(s.Grow(1), s.Basis(0), s.FontSize(small), s.TextColor(pal.fg), s.SingleLine(true))
+						if it.meta != "" {
+							ui.Text(it.meta).Style(s.FontSize(12), s.TextColor(pal.meta), s.SingleLine(true))
+						}
+					})
+					row.OnHover(func(in bool) {
+						if in && !a.launcher.pointerLocked {
+							a.launcher.pick = i
+						}
+					})
+					onPress(row, func() {
+						a.launcher.pick = i
+						choose(clickSplit(row))
+						a.bump()
+					})
 				}
-				row.OnHover(nav.onHover(i))
-				onPress(row, func() {
-					a.launcher.pick = i
-					choose(clickSplit(row))
-					a.bump()
-				})
-			}
+			})
 		})
 
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Padding(6, 16, 10)).Children(func() {
-			hint := "↩ open · ⌥↩ split right · ⌥⇧↩ split down · ⇥ complete · esc close"
-			if browsing {
-				hint = "↩ open · ⌥↩ split right · ⌫ up · esc close"
-			}
-			ui.Text(hint).Style(s.Grow(1), s.FontSize(labelSize+1), s.TextColor(pal.meta), s.SingleLine(true))
+			ui.Text("↩ open · ⌥↩ split right · ⌥⇧↩ split down · ⇥ complete · esc close").Style(s.Grow(1), s.FontSize(labelSize+1), s.TextColor(pal.meta), s.SingleLine(true))
 		})
 	}, func() {
 		a.launcher.open = false

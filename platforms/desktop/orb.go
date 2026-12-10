@@ -37,6 +37,7 @@ type Orb struct {
 	replies  map[string]chan reply
 	ready    chan struct{} // closed once win is set: what `orb app` says waits for it
 	later    func(func())  // takes what update runs in place of the window, for tests
+	rpcSeq   int           // incremented on main thread whenever an explicit RPC reply completes (then())
 	onUpdate func()        // called on main thread after update runs fn, to bump reactive view
 }
 
@@ -341,7 +342,10 @@ func then[T any](o *Orb, done func(T, error), name string, args ...any) {
 		if err == nil && len(raw) > 0 && string(raw) != "null" {
 			err = json.Unmarshal(raw, &v)
 		}
-		o.update(func() { done(v, err) })
+		o.update(func() {
+			o.rpcSeq++
+			done(v, err)
+		})
 	}()
 }
 

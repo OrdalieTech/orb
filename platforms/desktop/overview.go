@@ -157,7 +157,7 @@ func (a *app) overviewScreen() {
 			cols = 4
 		}
 
-		ui.ScrollView().Key("in:overview").Style(style.Grow(1), style.Basis(0), style.Width(style.Fill)).Children(func() {
+		ui.ScrollView().Key("in:overview").TrackScroll(a.scrollFor("overview")).Style(style.Grow(1), style.Basis(0), style.Width(style.Fill)).Children(func() {
 			ui.Column().Style(style.Width(style.Fill), style.MaxWidth(1360), style.Margin(0, style.AutoMargin), style.Gap(16), style.Padding(20, 24, 36)).Children(func() {
 				ui.Box().Style(style.Width(style.Fill), style.Columns(style.Repeat(cols, style.Fr(1))), style.Gap(12)).Children(func() {
 					for idx, t := range tabs {

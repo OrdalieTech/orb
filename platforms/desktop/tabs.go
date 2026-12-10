@@ -751,204 +751,211 @@ type hit struct {
 func (a *app) paletteSheet() {
 	o, pal := a.o, p()
 	open := true
-	q := strings.TrimSpace(a.search)
-	match := func(fields ...string) (int, bool) {
-		if q == "" {
-			return 0, true
-		}
-		return fuzzyTextScore(strings.Join(fields, " "), q)
-	}
-	var hits []hit
-	add := func(h hit, fields ...string) {
-		if sc, ok := match(fields...); ok {
-			h.score = sc
-			hits = append(hits, h)
-		}
-	}
-	for _, t := range o.state.Tabs {
-		t := t
-		add(hit{title: cmp.Or(t.Title, "new session"), meta: strings.Join(nonEmpty("open", map[bool]string{true: t.Where}[t.Remote]), " · "), live: t.Busy, asks: t.Ask != nil, hue: o.hue(t.Peer),
-			here:  func() { a.show(t.ID) },
-			right: func() { a.place(a.active, "right", t.ID, false) },
-			below: func() { a.place(a.active, "bottom", t.ID, false) }}, t.Title, t.Where, t.CWD, "open")
-	}
-	// Open file & terminal tabs and recent files
-	if q != "" {
-		a.scheduleFindForQuery(q)
-		for _, m := range a.launcher.findShared {
-			m := m
-			if m.Dir {
-				continue
+	scroll := a.scrollFor("palette")
+	scroll.ScrollTo(0, 0)
+	computeHits := func() []hit {
+		q := strings.TrimSpace(a.search)
+		match := func(fields ...string) (int, bool) {
+			if q == "" {
+				return 0, true
 			}
-			add(hit{title: m.Name, meta: "Mitosis · " + cmp.Or(m.Rel, m.Path), icon: icShared, hue: -1,
-				here:  func() { a.openFile("mitosis", m.Path, "") },
-				right: func() { a.openFile("mitosis", m.Path, "right") },
-				below: func() { a.openFile("mitosis", m.Path, "bottom") }}, m.Name, m.Rel, "shared mitosis")
+			return fuzzyTextScore(strings.Join(fields, " "), q)
 		}
-		peer := a.launcher.findLocalMachine
-		for _, m := range a.launcher.findLocal {
-			m := m
-			if m.Dir {
-				continue
+		var hits []hit
+		add := func(h hit, fields ...string) {
+			if sc, ok := match(fields...); ok {
+				h.score = sc
+				hits = append(hits, h)
 			}
-			add(hit{title: m.Name, meta: a.machineLabel(peer) + " · " + tidy(cmp.Or(m.Rel, m.Path)), icon: fileKindIcon(m.Name, false), hue: o.hue(peer),
-				here:  func() { a.openFile(peer, m.Path, "") },
-				right: func() { a.openFile(peer, m.Path, "right") },
-				below: func() { a.openFile(peer, m.Path, "bottom") }}, m.Name, m.Rel, m.Path)
 		}
-	}
-	seenFiles := map[string]bool{}
-	for _, x := range a.root.tiles(nil) {
-		for _, id := range x.tabs {
-			if isClientTab(id) && !seenFiles[id] {
-				seenFiles[id] = true
-				id := id
-				title, tip, hue, _ := a.clientTabMeta(id)
-				ic := fileKindIcon(title, false)
-				if isTermTab(id) {
-					ic = icTerminal
+		for _, t := range o.state.Tabs {
+			t := t
+			add(hit{title: cmp.Or(t.Title, "new session"), meta: strings.Join(nonEmpty("open", map[bool]string{true: t.Where}[t.Remote]), " · "), live: t.Busy, asks: t.Ask != nil, hue: o.hue(t.Peer),
+				here:  func() { a.show(t.ID) },
+				right: func() { a.place(a.active, "right", t.ID, false) },
+				below: func() { a.place(a.active, "bottom", t.ID, false) }}, t.Title, t.Where, t.CWD, "open")
+		}
+		// Open file & terminal tabs and recent files
+		if q != "" {
+			a.scheduleFindForQuery(q)
+			for _, m := range a.launcher.findShared {
+				m := m
+				if m.Dir {
+					continue
 				}
-				add(hit{title: title, meta: "open", icon: ic, hue: hue,
-					here:  func() { a.show(id) },
-					right: func() { a.place(a.active, "right", id, false) },
-					below: func() { a.place(a.active, "bottom", id, false) }}, title, tip, "open file terminal")
+				add(hit{title: m.Name, meta: "Mitosis · " + cmp.Or(m.Rel, m.Path), icon: icShared, hue: -1,
+					here:  func() { a.openFile("mitosis", m.Path, "") },
+					right: func() { a.openFile("mitosis", m.Path, "right") },
+					below: func() { a.openFile("mitosis", m.Path, "bottom") }}, m.Name, m.Rel, "shared mitosis")
+			}
+			peer := a.launcher.findLocalMachine
+			for _, m := range a.launcher.findLocal {
+				m := m
+				if m.Dir {
+					continue
+				}
+				add(hit{title: m.Name, meta: a.machineLabel(peer) + " · " + tidy(cmp.Or(m.Rel, m.Path)), icon: fileKindIcon(m.Name, false), hue: o.hue(peer),
+					here:  func() { a.openFile(peer, m.Path, "") },
+					right: func() { a.openFile(peer, m.Path, "right") },
+					below: func() { a.openFile(peer, m.Path, "bottom") }}, m.Name, m.Rel, m.Path)
 			}
 		}
-	}
-	for _, rf := range a.recentFiles {
-		rf := rf
-		id := fileTabID(rf.Machine, rf.Path)
-		if seenFiles[id] {
-			continue
-		}
-		hue := o.hue(rf.Machine)
-		ic := fileKindIcon(rf.Path, false)
-		if rf.Machine == "mitosis" {
-			hue = -1
-			ic = icShared
-		}
-		add(hit{title: tidy(rf.Path), meta: a.machineLabel(rf.Machine), icon: ic, hue: hue,
-			here:  func() { a.openFile(rf.Machine, rf.Path, "") },
-			right: func() { a.openFile(rf.Machine, rf.Path, "right") },
-			below: func() { a.openFile(rf.Machine, rf.Path, "bottom") }}, rf.Path, a.machineLabel(rf.Machine), "file")
-	}
-	// Quick workspace & model actions (aligned with Web CommandPalette).
-	if len(o.state.Tabs) > 0 || a.overview {
-		add(hit{title: "Overview · live agent grid", meta: keys("G") + " · pinch", icon: icGrid,
-			here: func() { a.overview = !a.overview; a.pinchScale = 1 }, right: func() { a.overview = !a.overview; a.pinchScale = 1 }}, "overview grid all agents tabs pinch")
-	}
-	carouselState := "on"
-	if a.carouselOff {
-		carouselState = "off"
-	}
-	add(hit{title: "Toggle workspace carousel", meta: keys("\\") + " · " + carouselState, icon: icSplitH,
-		here: func() { a.carouselOff = !a.carouselOff }, right: func() { a.carouselOff = !a.carouselOff }}, "toggle workspace carousel barillet peek margins center focus")
-	if cur := o.tab(a.tab); cur != nil {
-		add(hit{title: "Rename session", meta: keys("R"), icon: icEdit, here: func() { a.renameTab(*cur) }, right: func() { a.renameTab(*cur) }}, "rename session", cur.Title)
-	}
-	add(hit{title: "Model & reasoning", meta: map[bool]string{true: "⌃M", false: "Ctrl+M"}[runtime.GOOS == "darwin"], icon: icOptions,
-		here: func() { a.chooseModel(o.tab(a.tab), true) }, right: func() { a.chooseModel(o.tab(a.tab), true) }}, "model reasoning thinking switch")
-	add(hit{title: "Cycle reasoning level", meta: "⇧Tab", icon: icOptions,
-		here: a.cycleReasoning, right: a.cycleReasoning}, "cycle reasoning thinking effort")
-	add(hit{title: "Toggle tool outputs", meta: map[bool]string{true: "⌃O", false: "Ctrl+O"}[runtime.GOOS == "darwin"], icon: icTerminal,
-		here: a.toggleToolOutputs, right: a.toggleToolOutputs}, "toggle expand collapse tool outputs")
-	add(hit{title: "Split right", meta: keys("D"), icon: icSplitH,
-		here: func() { a.split(a.active, "right", &tile{}) }, right: func() { a.split(a.active, "right", &tile{}) }}, "split right tile pane")
-	add(hit{title: "Split down", meta: keys("⇧D"), icon: icSplitV,
-		here: func() { a.split(a.active, "bottom", &tile{}) }, right: func() { a.split(a.active, "bottom", &tile{}) }}, "split down tile pane")
-	if !a.root.leaf() {
-		add(hit{title: "Even out tiles", meta: keys("⌃="), icon: icGrid,
-			here: func() { a.root.even(true); a.reshape() }, right: func() { a.root.even(true); a.reshape() }}, "even equalize tiles split")
-	}
-	add(hit{title: "MCP servers", meta: "Settings → MCP", icon: icActivity,
-		here: func() {
-			peer := o.state.Self
-			if cur := o.tab(a.tab); cur != nil {
-				peer = cur.Peer
+		seenFiles := map[string]bool{}
+		for _, x := range a.root.tiles(nil) {
+			for _, id := range x.tabs {
+				if isClientTab(id) && !seenFiles[id] {
+					seenFiles[id] = true
+					id := id
+					title, tip, hue, _ := a.clientTabMeta(id)
+					ic := fileKindIcon(title, false)
+					if isTermTab(id) {
+						ic = icTerminal
+					}
+					add(hit{title: title, meta: "open", icon: ic, hue: hue,
+						here:  func() { a.show(id) },
+						right: func() { a.place(a.active, "right", id, false) },
+						below: func() { a.place(a.active, "bottom", id, false) }}, title, tip, "open file terminal")
+				}
 			}
-			reread()
-			a.stack = []screen{{kind: "mcp", peer: peer}}
-		},
-		right: func() {
-			peer := o.state.Self
-			if cur := o.tab(a.tab); cur != nil {
-				peer = cur.Peer
+		}
+		for _, rf := range a.recentFiles {
+			rf := rf
+			id := fileTabID(rf.Machine, rf.Path)
+			if seenFiles[id] {
+				continue
 			}
-			reread()
-			a.stack = []screen{{kind: "mcp", peer: peer}}
-		}}, "mcp servers tools oauth remote stdio")
-	add(hit{title: "Keyboard shortcuts", meta: "?", icon: icKeyboard,
-		here: func() {
-			a.shortcutsOpen = true
-			a.shortcutsQuery = ""
-			a.shortcutsFocused = false
-		},
-		right: func() {
-			a.shortcutsOpen = true
-			a.shortcutsQuery = ""
-			a.shortcutsFocused = false
-		}}, "keyboard shortcuts hotkeys help ?")
-	add(hit{title: "Settings", meta: keys(","), icon: icSettings, here: a.settings, right: a.settings}, "settings preferences providers plugins mcp mitosis")
-	if a.updateAvailable() {
-		ver := a.latestKnownVersion()
-		add(hit{title: "Update Orb to " + ver, meta: "install latest release", icon: icReload, hue: -1,
-			here: a.runUpdate, right: a.runUpdate}, "update upgrade version release "+ver)
-	}
-	add(hit{title: "Check for updates", meta: cmp.Or(a.currentOrbVersion(), "release check"), icon: icReload, hue: -1,
-		here: a.checkForUpdatesInteractive, right: a.checkForUpdatesInteractive}, "check for updates version release")
+			hue := o.hue(rf.Machine)
+			ic := fileKindIcon(rf.Path, false)
+			if rf.Machine == "mitosis" {
+				hue = -1
+				ic = icShared
+			}
+			add(hit{title: tidy(rf.Path), meta: a.machineLabel(rf.Machine), icon: ic, hue: hue,
+				here:  func() { a.openFile(rf.Machine, rf.Path, "") },
+				right: func() { a.openFile(rf.Machine, rf.Path, "right") },
+				below: func() { a.openFile(rf.Machine, rf.Path, "bottom") }}, rf.Path, a.machineLabel(rf.Machine), "file")
+		}
+		// Quick workspace & model actions (aligned with Web CommandPalette).
+		if len(o.state.Tabs) > 0 || a.overview {
+			add(hit{title: "Overview · live agent grid", meta: keys("G") + " · pinch", icon: icGrid,
+				here: func() { a.overview = !a.overview; a.pinchScale = 1 }, right: func() { a.overview = !a.overview; a.pinchScale = 1 }}, "overview grid all agents tabs pinch")
+		}
+		carouselState := "on"
+		if a.carouselOff {
+			carouselState = "off"
+		}
+		add(hit{title: "Toggle workspace carousel", meta: keys("\\") + " · " + carouselState, icon: icSplitH,
+			here: func() { a.carouselOff = !a.carouselOff }, right: func() { a.carouselOff = !a.carouselOff }}, "toggle workspace carousel barillet peek margins center focus")
+		if cur := o.tab(a.tab); cur != nil {
+			add(hit{title: "Rename session", meta: keys("R"), icon: icEdit, here: func() { a.renameTab(*cur) }, right: func() { a.renameTab(*cur) }}, "rename session", cur.Title)
+		}
+		add(hit{title: "Model & reasoning", meta: map[bool]string{true: "⌃M", false: "Ctrl+M"}[runtime.GOOS == "darwin"], icon: icOptions,
+			here: func() { a.chooseModel(o.tab(a.tab), true) }, right: func() { a.chooseModel(o.tab(a.tab), true) }}, "model reasoning thinking switch")
+		add(hit{title: "Cycle reasoning level", meta: "⇧Tab", icon: icOptions,
+			here: a.cycleReasoning, right: a.cycleReasoning}, "cycle reasoning thinking effort")
+		add(hit{title: "Toggle tool outputs", meta: map[bool]string{true: "⌃O", false: "Ctrl+O"}[runtime.GOOS == "darwin"], icon: icTerminal,
+			here: a.toggleToolOutputs, right: a.toggleToolOutputs}, "toggle expand collapse tool outputs")
+		add(hit{title: "Split right", meta: keys("D"), icon: icSplitH,
+			here: func() { a.split(a.active, "right", &tile{}) }, right: func() { a.split(a.active, "right", &tile{}) }}, "split right tile pane")
+		add(hit{title: "Split down", meta: keys("⇧D"), icon: icSplitV,
+			here: func() { a.split(a.active, "bottom", &tile{}) }, right: func() { a.split(a.active, "bottom", &tile{}) }}, "split down tile pane")
+		if !a.root.leaf() {
+			add(hit{title: "Even out tiles", meta: keys("⌃="), icon: icGrid,
+				here: func() { a.root.even(true); a.reshape() }, right: func() { a.root.even(true); a.reshape() }}, "even equalize tiles split")
+		}
+		add(hit{title: "MCP servers", meta: "Settings → MCP", icon: icActivity,
+			here: func() {
+				peer := o.state.Self
+				if cur := o.tab(a.tab); cur != nil {
+					peer = cur.Peer
+				}
+				reread()
+				a.stack = []screen{{kind: "mcp", peer: peer}}
+			},
+			right: func() {
+				peer := o.state.Self
+				if cur := o.tab(a.tab); cur != nil {
+					peer = cur.Peer
+				}
+				reread()
+				a.stack = []screen{{kind: "mcp", peer: peer}}
+			}}, "mcp servers tools oauth remote stdio")
+		add(hit{title: "Keyboard shortcuts", meta: "?", icon: icKeyboard,
+			here: func() {
+				a.shortcutsOpen = true
+				a.shortcutsQuery = ""
+				a.shortcutsFocused = false
+			},
+			right: func() {
+				a.shortcutsOpen = true
+				a.shortcutsQuery = ""
+				a.shortcutsFocused = false
+			}}, "keyboard shortcuts hotkeys help ?")
+		add(hit{title: "Settings", meta: keys(","), icon: icSettings, here: a.settings, right: a.settings}, "settings preferences providers plugins mcp mitosis")
+		if a.updateAvailable() {
+			ver := a.latestKnownVersion()
+			add(hit{title: "Update Orb to " + ver, meta: "install latest release", icon: icReload, hue: -1,
+				here: a.runUpdate, right: a.runUpdate}, "update upgrade version release "+ver)
+		}
+		add(hit{title: "Check for updates", meta: cmp.Or(a.currentOrbVersion(), "release check"), icon: icReload, hue: -1,
+			here: a.checkForUpdatesInteractive, right: a.checkForUpdatesInteractive}, "check for updates version release")
 
-	for _, m := range o.home.Machines {
-		m := m
-		if m.Launch {
-			add(hit{title: "New session on " + m.Name, hue: o.hue(m.ID),
-				here: func() { a.start(m.ID, "") }, right: func() { a.start(m.ID, "") }}, "new session", m.Name)
-			add(hit{title: "Browse folders on " + m.Name, hue: o.hue(m.ID),
-				here: func() { a.exploring = m.ID }, right: func() { a.exploring = m.ID }}, "browse folders directory", m.Name)
-		}
-	}
-	for _, e := range o.home.Entries {
-		if len(hits) >= 80 && q == "" {
-			break
-		}
-		if !e.Open {
-			e := e
-			meta := ago(e.Modified)
-			mName := ""
-			if m := o.machine(e.Machine); m != nil && !m.Self {
-				mName = m.Name
-				meta = m.Name + " · " + meta
+		for _, m := range o.home.Machines {
+			m := m
+			if m.Launch {
+				add(hit{title: "New session on " + m.Name, hue: o.hue(m.ID),
+					here: func() { a.start(m.ID, "") }, right: func() { a.start(m.ID, "") }}, "new session", m.Name)
+				add(hit{title: "Browse folders on " + m.Name, hue: o.hue(m.ID),
+					here: func() { a.exploring = m.ID }, right: func() { a.exploring = m.ID }}, "browse folders directory", m.Name)
 			}
-			add(hit{title: e.Title, meta: meta, live: e.Live, asks: e.Asks, hue: o.hue(e.Machine),
-				here:   func() { a.open(e.Key) },
-				right:  func() { a.dropped(a.active, "right", carried{key: e.Key}) },
-				below:  func() { a.dropped(a.active, "bottom", carried{key: e.Key}) },
-				thread: &e}, e.Title, e.CWD, mName)
 		}
-	}
-	if a.showArchived {
-		for _, e := range a.archived {
-			e := e
-			meta := "archived"
-			if age := ago(e.Modified); age != "" {
-				meta = "archived · " + age
+		for _, e := range o.home.Entries {
+			if len(hits) >= 80 && q == "" {
+				break
 			}
-			mName := ""
-			if m := o.machine(e.Machine); m != nil && !m.Self {
-				mName = m.Name
-				meta = m.Name + " · " + meta
+			if !e.Open {
+				e := e
+				meta := ago(e.Modified)
+				mName := ""
+				if m := o.machine(e.Machine); m != nil && !m.Self {
+					mName = m.Name
+					meta = m.Name + " · " + meta
+				}
+				add(hit{title: e.Title, meta: meta, live: e.Live, asks: e.Asks, hue: o.hue(e.Machine),
+					here:   func() { a.open(e.Key) },
+					right:  func() { a.dropped(a.active, "right", carried{key: e.Key}) },
+					below:  func() { a.dropped(a.active, "bottom", carried{key: e.Key}) },
+					thread: &e}, e.Title, e.CWD, mName)
 			}
-			add(hit{title: e.Title, meta: meta, archived: true, hue: o.hue(e.Machine),
-				here: func() { a.unarchiveThread(e) }, right: func() { a.unarchiveThread(e) }, thread: &e}, e.Title, e.CWD, mName, "archived")
 		}
-	}
-	if q != "" {
-		slices.SortStableFunc(hits, func(x, y hit) int { return y.score - x.score })
-		if len(hits) > 60 {
-			hits = hits[:60]
+		if a.showArchived {
+			for _, e := range a.archived {
+				e := e
+				meta := "archived"
+				if age := ago(e.Modified); age != "" {
+					meta = "archived · " + age
+				}
+				mName := ""
+				if m := o.machine(e.Machine); m != nil && !m.Self {
+					mName = m.Name
+					meta = m.Name + " · " + meta
+				}
+				add(hit{title: e.Title, meta: meta, archived: true, hue: o.hue(e.Machine),
+					here: func() { a.unarchiveThread(e) }, right: func() { a.unarchiveThread(e) }, thread: &e}, e.Title, e.CWD, mName, "archived")
+			}
 		}
+		if q != "" {
+			slices.SortStableFunc(hits, func(x, y hit) int { return y.score - x.score })
+			if len(hits) > 60 {
+				hits = hits[:60]
+			}
+		}
+		return hits
 	}
-	a.pick = min(max(a.pick, 0), max(len(hits)-1, 0))
+	pickSig := ui.NewSignal(a.pick)
 	choose := func(splitSide string) {
+		hits := computeHits()
+		a.pick = min(max(a.pick, 0), max(len(hits)-1, 0))
 		if a.pick < len(hits) {
 			a.palette = false
 			h := hits[a.pick]
@@ -972,99 +979,144 @@ func (a *app) paletteSheet() {
 			}
 		}
 	}
+	movePick := func(delta int) {
+		hits := computeHits()
+		if len(hits) == 0 {
+			return
+		}
+		a.pick = min(max(a.pick+delta, 0), len(hits)-1)
+		a.palettePtrLocked = true
+		pickSig.Set(a.pick)
+	}
 	modal(&open, 600, func() {
 		in := field(&a.search, "Go to a conversation, a thread, a file, a new session…", false)
 		in.Style(s.Margin(12, 12, 6)).AutoFocus()
 		in.OnChange(func() {
 			a.pick = 0
 			a.palettePtrLocked = true
-			a.bump()
+			pickSig.Set(0)
+			scroll.ScrollTo(0, 0)
+			a.bumpOverlayFilter()
 		})
 		in.OnSubmit(func() {
 			choose("")
 			a.bump()
 		})
-		nav := listNav{
-			pick:   &a.pick,
-			n:      len(hits),
-			locked: &a.palettePtrLocked,
-			lastX:  &a.palettePtrX,
-			lastY:  &a.palettePtrY,
-			bump:   a.bump,
-		}
-		nav.bindKeys()
+		ui.Shortcut(0, ui.KeyDown, func() { movePick(1) })
+		ui.Shortcut(0, ui.KeyUp, func() { movePick(-1) })
+		ui.Shortcut(ui.Ctrl, ui.KeyN, func() { movePick(1) })
+		ui.Shortcut(ui.Ctrl, ui.KeyP, func() { movePick(-1) })
 		ui.Shortcut(cmd, ui.KeyEnter, func() { choose("right"); a.bump() })
 		ui.Shortcut(ui.Alt, ui.KeyEnter, func() { choose("right"); a.bump() })
 		ui.Shortcut(ui.Alt|ui.Shift, ui.KeyEnter, func() { choose("bottom"); a.bump() })
-		ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(440), s.Shrink(1), s.Padding(0, 6, 8)).OnPointerMove(nav.onPointerMove).Children(func() {
-			if len(hits) == 0 {
-				ui.Text("Nothing matches “"+strings.TrimSpace(a.search)+"”").Style(s.Padding(12, 10), s.FontSize(12), s.TextColor(pal.meta))
+		ui.Shortcut(0, ui.KeyEscape, func() { a.palette = false; a.restorePromptFocus(); a.bump() })
+		ui.ScrollView().Key("palette-scroll").TrackScroll(scroll).Style(s.Width(s.Fill), s.MaxHeight(440), s.Overflow(s.Scroll), s.Shrink(1), s.Padding(0, 6, 8)).OnPointerMove(func(x, y float32) {
+			if x != a.palettePtrX || y != a.palettePtrY {
+				a.palettePtrX, a.palettePtrY = x, y
+				a.palettePtrLocked = false
 			}
-			for i, h := range hits {
-				i, h := i, h
-				row := ui.Row().Key(fmt.Sprint(i)).Style(s.Width(s.Fill), s.Padding(8, 10), s.Gap(10), s.Radius(8), s.Align(s.Center)).Children(func() {
-					if h.icon != nil {
-						feather(h.icon, 13, pal.meta)
-					} else {
-						where(h.hue, h.live, h.asks, pal.mute)
-					}
-					title := ui.Text(h.title).Style(s.Grow(1), s.Basis(0), s.SingleLine(true))
-					if h.archived {
-						title.Style(s.TextColor(pal.meta))
-					}
-					ink := pal.meta
-					if h.asks {
-						ink = rupture
-					}
-					ui.Text(h.meta).Style(s.FontSize(12), s.TextColor(ink), s.SingleLine(true))
-				})
-				if i == a.pick {
-					row.Style(s.Background(pal.raised))
+		}).Children(func() {
+			type paletteListKey struct {
+				ovRev    int
+				rev      int
+				q        string
+				archived bool
+				nArch    int
+				nFind    int
+			}
+			ui.DynamicOn(func() paletteListKey {
+				_ = a.bothRev()
+				return paletteListKey{
+					ovRev:    a.overlayRev(),
+					rev:      a.rev.Get(),
+					q:        strings.TrimSpace(a.search),
+					archived: a.showArchived,
+					nArch:    len(a.archived),
+					nFind:    len(a.launcher.findShared) + len(a.launcher.findLocal),
 				}
-				row.OnHover(nav.onHover(i))
-				if h.thread != nil {
-					if h.archived {
-						e := *h.thread
-						row.ContextMenu(func(m *ui.Menu) {
-							m.Item("Unarchive").OnClick(func() {
-								a.unarchiveThread(e)
-								a.bump()
+			}, func(paletteListKey) {
+				hits := computeHits()
+				a.pick = min(max(a.pick, 0), max(len(hits)-1, 0))
+				pickSig.Set(a.pick)
+				if len(hits) == 0 {
+					ui.Text("Nothing matches “"+strings.TrimSpace(a.search)+"”").Style(s.Padding(12, 10), s.FontSize(12), s.TextColor(pal.meta))
+				}
+				for i, h := range hits {
+					i, h := i, h
+					bgFn := func() s.Color {
+						if pickSig.Get() == i {
+							return pal.raised
+						}
+						return s.Transparent
+					}
+					row := hover(ui.Row().Key(fmt.Sprint(i)).Style(s.Width(s.Fill), s.Padding(8, 10), s.Gap(10), s.Radius(8), s.Align(s.Center), s.Background(bgFn)), pal.hover).Children(func() {
+						if h.icon != nil {
+							feather(h.icon, 13, pal.meta)
+						} else {
+							where(h.hue, h.live, h.asks, pal.mute)
+						}
+						title := ui.Text(h.title).Style(s.Grow(1), s.Basis(0), s.SingleLine(true))
+						if h.archived {
+							title.Style(s.TextColor(pal.meta))
+						}
+						ink := pal.meta
+						if h.asks {
+							ink = rupture
+						}
+						ui.Text(h.meta).Style(s.FontSize(12), s.TextColor(ink), s.SingleLine(true))
+					})
+					row.OnHover(func(in bool) {
+						if in && !a.palettePtrLocked {
+							a.pick = i
+						}
+					})
+					if h.thread != nil {
+						if h.archived {
+							e := *h.thread
+							row.ContextMenu(func(m *ui.Menu) {
+								m.Item("Unarchive").OnClick(func() {
+									a.unarchiveThread(e)
+									a.bump()
+								})
 							})
-						})
-					} else {
-						row.ContextMenu(func(m *ui.Menu) { a.threadMenu(m, *h.thread) })
+						} else {
+							row.ContextMenu(func(m *ui.Menu) { a.threadMenu(m, *h.thread) })
+						}
 					}
+					onPress(row, func() {
+						a.pick = i
+						choose(clickSplit(row))
+						a.bump()
+					})
 				}
-				onPress(row, func() {
-					a.pick = i
-					choose(clickSplit(row))
-					a.bump()
-				})
-			}
-		})
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Padding(6, 16, 10)).Children(func() {
-			ui.Text("↩ open · "+keys("↩")+" open at the right · esc close").Style(s.Grow(1), s.FontSize(labelSize+1), s.TextColor(pal.meta), s.SingleLine(true))
-			label := "Show archived"
-			if a.showArchived && a.archivedLoading {
-				label = "Archived…"
-			}
-			chip := hover(ui.Row().Key("palette:archived").Style(s.Padding(2, 8), s.Radius(4), s.BorderWidth(1), s.BorderColor(pal.rule)), pal.hover)
-			if a.showArchived {
-				chip.Style(s.Background(pal.raised), s.BorderWidth(1), s.BorderColor(pal.meta))
-			}
-			chip.Children(func() {
-				ink := pal.meta
-				if a.showArchived {
-					ink = pal.fg
-				}
-				ui.Text(label).Style(s.FontSize(labelSize+1), s.TextColor(ink), s.SingleLine(true))
 			})
-			if press(chip) {
-				a.showArchived = !a.showArchived
-				if a.showArchived {
-					a.loadArchived()
+		})
+		ui.DynamicOn(func() int { return a.overlayRev() + a.rev.Get()*1000003 }, func(int) {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Padding(6, 16, 10)).Children(func() {
+				ui.Text("↩ open · "+keys("↩")+" open at the right · esc close").Style(s.Grow(1), s.FontSize(labelSize+1), s.TextColor(pal.meta), s.SingleLine(true))
+				lbl := "Show archived"
+				if a.showArchived && a.archivedLoading {
+					lbl = "Archived…"
 				}
-			}
+				chip := hover(ui.Row().Key("palette:archived").Style(s.Padding(2, 8), s.Radius(4), s.BorderWidth(1), s.BorderColor(pal.rule)), pal.hover)
+				if a.showArchived {
+					chip.Style(s.Background(pal.raised), s.BorderWidth(1), s.BorderColor(pal.meta))
+				}
+				chip.Children(func() {
+					ink := pal.meta
+					if a.showArchived {
+						ink = pal.fg
+					}
+					ui.Text(lbl).Style(s.FontSize(labelSize+1), s.TextColor(ink), s.SingleLine(true))
+				})
+				onPress(chip, func() {
+					a.showArchived = !a.showArchived
+					if a.showArchived {
+						a.loadArchived()
+					}
+					a.bumpOverlayFilter()
+				})
+			})
 		})
 	}, func() {
 		a.palette = false

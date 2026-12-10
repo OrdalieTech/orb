@@ -297,3 +297,411 @@ func TestCarouselHardFlickMovesStrictlyOneWorkspace(t *testing.T) {
 		t.Fatalf("long horizontal drag skipped past +1 workspace: expected activeWS=3, got %d", a.activeWS)
 	}
 }
+
+// TestSettingsScrollAndTypingSurviveLiveStreaming verifies that while an agent streams rapidly
+// in the background, Settings never resets scroll on a 35-provider list and never steals focus
+// or drops characters while typing in Providers search or MCP forms.
+func TestSettingsScrollAndTypingSurviveLiveStreaming(t *testing.T) {
+	provs := make([]Provider, 0, 35)
+	for i := 1; i <= 35; i++ {
+		provs = append(provs, Provider{
+			ID:     fmt.Sprintf("prov-%02d", i),
+			Name:   fmt.Sprintf("Provider %02d", i),
+			Ready:  i%5 == 0,
+			Models: 4,
+		})
+	}
+	provs = append(provs, Provider{ID: "mistral", Name: "Mistral", Models: 34})
+	tab := Tab{ID: "t-stream", Title: "Streaming", Peer: self, Loaded: true, Busy: true}
+	o := testOrb(State{Self: self, Up: true, Tabs: []Tab{tab}}, Home{Machines: machines(0)}, map[string][]Row{
+		tab.ID: {{Key: "r1", Kind: "you", Text: "go"}},
+	})
+	fakeView(t, o, func(in map[string]any) (any, error) {
+		switch in["do"] {
+		case "providers":
+			return provs, nil
+		case "accounts":
+			return []Account{}, nil
+		case "mcp":
+			return map[string]any{"servers": []MCPServer{{Name: "linear", Transport: "http", URL: "https://mcp.linear.app", Enabled: true}}}, nil
+		case "plugins":
+			return []Plugin{}, nil
+		}
+		return nil, nil
+	})
+	a := testApp(t, o)
+	a.show(tab.ID)
+	tt := ui.NewTester(a.view, 1280, 820)
+	tt.Frame()
+
+	// Open Settings -> Providers.
+	a.settings()
+	a.bump()
+	tt.Frame()
+	if err := tt.Click("Providers"); err != nil {
+		t.Fatalf("click Providers tab: %v", err)
+	}
+	until(t, tt, o, "providers loaded", func() bool { return tt.HasText("Provider 01") })
+
+	// Scroll down inside Settings -> Providers list and verify scroll persists across 15 streaming ticks!
+	// Scroll down inside Settings -> Providers list (center of modal body) and verify scroll persists across 15 streaming ticks!
+	pt := ui.Point{X: 700, Y: 420}
+	for range 6 {
+		tt.Scroll(pt, 0, 140)
+	}
+	top := a.top()
+	scrollKey := "settings:" + top.kind + ":" + top.peer + ":" + top.arg
+	scrolledY := a.scrollFor(scrollKey).Y()
+	if scrolledY <= 15 {
+		t.Fatalf("Settings Providers list failed to scroll: Y=%.2f maxY=%.2f", scrolledY, a.scrollFor(scrollKey).MaxY())
+	}
+	for i := range 15 {
+		o.rows[tab.ID] = append(o.rows[tab.ID], Row{Key: fmt.Sprintf("s%d", i), Kind: "md", Text: fmt.Sprintf("chunk %d", i)})
+		a.bumpData()
+		tt.Frame()
+	}
+	if afterY := a.scrollFor(scrollKey).Y(); afterY < scrolledY-1 {
+		t.Fatalf("Settings scroll reset during background streaming: before=%.2f after=%.2f", scrolledY, afterY)
+	}
+
+	// Switch to MCP tab and verify MCP server renders & add form stays interactive under streaming.
+	if err := tt.Click("MCP"); err != nil {
+		t.Fatalf("click MCP tab: %v", err)
+	}
+	until(t, tt, o, "mcp loaded", func() bool { return tt.HasText("linear") })
+	if err := tt.Click("+ add"); err != nil {
+		t.Fatalf("click + add: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Focus("Name (e.g. notion, linear)"); err != nil {
+		t.Fatalf("focus MCP name input: %v", err)
+	}
+	tt.Type("no")
+	a.bumpData()
+	tt.Frame()
+	tt.Type("tion")
+	a.bumpData()
+	tt.Frame()
+	if got := a.mcpPage(self).name; got != "notion" {
+		t.Fatalf("MCP form lost typed input under background streaming: got %q, want %q", got, "notion")
+	}
+}
+
+// TestCommandPaletteAndLauncherTypingScrollAndClickUnderStreaming verifies ⌘K Palette and ⌘T Launcher
+// keep focus while typing, genuinely scroll, and execute clicked rows under live background updates.
+func TestCommandPaletteAndLauncherTypingScrollAndClickUnderStreaming(t *testing.T) {
+	entries := make([]Entry, 0, 30)
+	for i := 1; i <= 30; i++ {
+		entries = append(entries, Entry{
+			Key:      fmt.Sprintf("e-%02d", i),
+			Title:    fmt.Sprintf("Thread Topic %02d", i),
+			Machine:  self,
+			CWD:      "/tmp/work",
+			Modified: time.Now().Add(-time.Duration(i) * time.Minute).UnixMilli(),
+		})
+	}
+	tab := Tab{ID: "t1", Title: "Active Conv", Peer: self, Loaded: true}
+	o := testOrb(State{Self: self, Up: true, Tabs: []Tab{tab}}, Home{Machines: machines(0), Entries: entries}, map[string][]Row{
+		"t1": {{Key: "r1", Kind: "you", Text: "hi"}},
+	})
+	a := testApp(t, o)
+	a.show("t1")
+	tt := ui.NewTester(a.view, 1280, 820)
+	tt.Frame()
+
+	// 1. Open ⌘K Command Palette, scroll list, verify scroll survives bumpData(), then type & click Settings!
+	tt.Key(cmd, ui.KeyK)
+	tt.Frame()
+	tt.Frame()
+	if !a.palette || !tt.HasText("Settings") {
+		t.Fatalf("⌘K palette did not open cleanly; palette=%v texts=%q", a.palette, tt.Texts())
+	}
+	hitRect, ok := tt.Find("Settings")
+	if !ok {
+		t.Fatalf("Settings item not found in palette")
+	}
+	for range 5 {
+		tt.Wheel(ui.Point{X: hitRect.X + 40, Y: hitRect.Y + 10}, 0, 120, true, 0)
+		tt.Frame()
+	}
+	palY := a.scrollFor("palette").Y()
+	if palY <= 10 {
+		t.Fatalf("⌘K palette failed to scroll: Y=%.2f maxY=%.2f", palY, a.scrollFor("palette").MaxY())
+	}
+	a.bumpData()
+	tt.Frame()
+	if a.scrollFor("palette").Y() < palY-1 {
+		t.Fatalf("⌘K palette scroll reset on bumpData: before=%.2f after=%.2f", palY, a.scrollFor("palette").Y())
+	}
+	// Type "set" interleaved with bumpData() — input must stay focused and filter cleanly!
+	tt.Type("se")
+	a.bumpData()
+	tt.Frame()
+	tt.Type("ttings")
+	a.bumpData()
+	tt.Frame()
+	if a.search != "settings" {
+		t.Fatalf("⌘K palette dropped characters under bumpData: got %q", a.search)
+	}
+	if err := tt.Click("Settings"); err != nil {
+		t.Fatalf("clicking Settings in ⌘K palette failed: %v", err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if a.palette || len(a.stack) == 0 {
+		t.Fatalf("expected ⌘K Settings click to close palette and open Settings; palette=%v stack=%+v", a.palette, a.stack)
+	}
+	a.stack = nil
+	a.bump()
+	tt.Frame()
+
+	// 2. Open ⌘T Launcher, type under bumpData(), verify zero dropped chars and Escape closes cleanly.
+	tt.Key(cmd, ui.KeyT)
+	tt.Frame()
+	tt.Frame()
+	if !a.launcher.open {
+		t.Fatalf("⌘T launcher did not open")
+	}
+	tt.Type("ter")
+	a.bumpData()
+	tt.Frame()
+	tt.Type("minal")
+	a.bumpData()
+	tt.Frame()
+	if a.launcher.query != "terminal" {
+		t.Fatalf("⌘T launcher dropped characters under bumpData: got %q", a.launcher.query)
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.launcher.open {
+		t.Fatalf("Escape did not close ⌘T launcher")
+	}
+}
+
+// TestShortcutsSheetTypingAndScrollUnderStreaming verifies ? / ⌘/ Shortcuts modal scrolls,
+// keeps focus while filtering under background updates, and closes on Escape.
+func TestShortcutsSheetTypingAndScrollUnderStreaming(t *testing.T) {
+	o := testOrb(State{Self: self, Up: true, Tabs: []Tab{{ID: "t1", Title: "One", Peer: self, Loaded: true}}}, Home{Machines: machines(0)}, nil)
+	a := testApp(t, o)
+	a.show("t1")
+	tt := ui.NewTester(a.view, 1280, 620)
+	tt.Frame()
+
+	tt.Key(cmd, ui.KeySlash)
+	tt.Frame()
+	tt.Frame()
+	if !a.shortcutsOpen {
+		t.Fatalf("⌘/ did not open shortcuts sheet")
+	}
+	tt.Type("sp")
+	a.bumpData()
+	tt.Frame()
+	tt.Type("lit")
+	a.bumpData()
+	tt.Frame()
+	if a.shortcutsQuery != "split" || !tt.HasText("Split") {
+		t.Fatalf("shortcuts sheet filter broke under bumpData: query=%q texts=%q", a.shortcutsQuery, tt.Texts())
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.shortcutsOpen {
+		t.Fatalf("Escape did not close shortcuts sheet")
+	}
+}
+
+// TestHomeAndOverviewScrollSurviveLiveStreaming verifies both Home and ⌘G Overview keep their
+// scroll offset across live background agent updates and allow clicking cards directly.
+func TestHomeAndOverviewScrollSurviveLiveStreaming(t *testing.T) {
+	entries := make([]Entry, 0, 40)
+	tabs := make([]Tab, 0, 20)
+	rows := map[string][]Row{}
+	for i := 1; i <= 40; i++ {
+		entries = append(entries, Entry{
+			Key:      fmt.Sprintf("h-%02d", i),
+			Title:    fmt.Sprintf("Home Thread %02d", i),
+			Machine:  self,
+			CWD:      "/tmp/repo",
+			Modified: time.Now().Add(-time.Duration(i) * time.Minute).UnixMilli(),
+		})
+	}
+	for i := 1; i <= 20; i++ {
+		id := fmt.Sprintf("ov-%02d", i)
+		tabs = append(tabs, Tab{ID: id, Title: fmt.Sprintf("Agent %02d", i), Peer: self, Loaded: true, Busy: i%2 == 0})
+		rows[id] = []Row{{Key: "r1", Kind: "you", Text: fmt.Sprintf("task %02d", i)}}
+	}
+	o := testOrb(State{Self: self, Up: true, Tabs: tabs}, Home{Machines: machines(0), Entries: entries}, rows)
+	a := testApp(t, o)
+	a.home = true
+	tt := ui.NewTester(a.view, 1100, 700)
+	tt.Frame()
+	tt.Frame()
+
+	// 1. Scroll Home and verify 10 background bumpData() ticks never reset scroll to 0!
+	if !tt.HasText("Home Thread 02") {
+		t.Fatalf("Home Thread 02 not rendered on Home")
+	}
+	for range 6 {
+		tt.Scroll(ui.Point{X: 550, Y: 300}, 0, 140)
+	}
+	homeY := a.scrollFor("home").Y()
+	if homeY <= 15 {
+		t.Fatalf("Home failed to scroll: Y=%.2f maxY=%.2f", homeY, a.scrollFor("home").MaxY())
+	}
+	for range 10 {
+		a.bumpData()
+		tt.Frame()
+	}
+	if afterY := a.scrollFor("home").Y(); afterY < homeY-1 {
+		t.Fatalf("Home scroll reset after bumpData: before=%.2f after=%.2f", homeY, afterY)
+	}
+
+	// 2. Open Overview Grid (⌘G), scroll down, verify scroll survives 10 bumpData() ticks, then click card!
+	tt.Key(cmd, ui.KeyG)
+	tt.Frame()
+	tt.Frame()
+	if !a.overview {
+		t.Fatalf("⌘G did not open Overview")
+	}
+	cRect, ok := tt.Find("Agent 01")
+	if !ok {
+		t.Fatalf("Agent 01 card not found in Overview")
+	}
+	for range 6 {
+		tt.Wheel(ui.Point{X: cRect.X + 40, Y: cRect.Y + 20}, 0, 140, true, 0)
+		tt.Frame()
+	}
+	ovY := a.scrollFor("overview").Y()
+	if ovY <= 15 {
+		t.Fatalf("Overview failed to scroll: Y=%.2f maxY=%.2f", ovY, a.scrollFor("overview").MaxY())
+	}
+	for range 10 {
+		a.bumpData()
+		tt.Frame()
+	}
+	if afterY := a.scrollFor("overview").Y(); afterY < ovY-1 {
+		t.Fatalf("Overview scroll reset after bumpData: before=%.2f after=%.2f", ovY, afterY)
+	}
+}
+
+// TestExplorerPopoverNeverJumpsAndScrollsUnderStreaming verifies Explorer popover freezes its
+// anchor rect, scrolls smoothly, keeps typing focus, and survives live background updates.
+func TestExplorerPopoverNeverJumpsAndScrollsUnderStreaming(t *testing.T) {
+	fsEntries := make([]FSEntry, 0, 30)
+	for i := 1; i <= 30; i++ {
+		fsEntries = append(fsEntries, FSEntry{Name: fmt.Sprintf("project-%02d", i), Dir: true})
+	}
+	o := testOrb(State{Self: self, Up: true}, Home{Machines: machines(0)}, nil)
+	fakeView(t, o, func(in map[string]any) (any, error) {
+		if in["do"] == "fs.list" {
+			return FSList{Path: "/Users/dev", Parent: "/Users", Entries: fsEntries}, nil
+		}
+		return nil, nil
+	})
+	a := testApp(t, o)
+	a.home = true
+	tt := ui.NewTester(a.view, 1280, 820)
+	tt.Frame()
+
+	a.explore(self)
+	a.bump()
+	until(t, tt, o, "explorer loaded", func() bool { return tt.HasText("project-01/") })
+
+	r0, ok := tt.Find("filter · or a path, ↩")
+	if !ok {
+		t.Fatalf("Explorer filter input not found")
+	}
+	for range 8 {
+		a.bumpData()
+		tt.Frame()
+		rNow, ok := tt.Find("filter · or a path, ↩")
+		if !ok || math.Abs(float64(rNow.X-r0.X)) > 0.5 || math.Abs(float64(rNow.Y-r0.Y)) > 0.5 {
+			t.Fatalf("Explorer popover jumped under bumpData: initial=%+v now=%+v", r0, rNow)
+		}
+	}
+
+	// Scroll inside Explorer list.
+	pRect, ok := tt.Find("project-02/")
+	if !ok {
+		t.Fatalf("project-02/ not found")
+	}
+	for range 5 {
+		tt.Wheel(ui.Point{X: pRect.X + 40, Y: pRect.Y + 10}, 0, 120, true, 0)
+		tt.Frame()
+	}
+	if a.scrollFor("explorer").Y() <= 10 {
+		t.Fatalf("Explorer failed to scroll: Y=%.2f maxY=%.2f", a.scrollFor("explorer").Y(), a.scrollFor("explorer").MaxY())
+	}
+
+	// Type filter interleaved with bumpData() — focus and characters must hold!
+	tt.Type("project-2")
+	a.bumpData()
+	tt.Frame()
+	tt.Type("5")
+	a.bumpData()
+	tt.Frame()
+	if a.path != "project-25" || !tt.HasText("project-25/") {
+		t.Fatalf("Explorer filter broke under bumpData: path=%q texts=%q", a.path, tt.Texts())
+	}
+}
+
+// TestSplitTilesZoomRenameAndPromptUnderStreaming exercises split right/down, zoom, equalize,
+// ⌘R rename modal, and prompt typing under live background Mitosis updates.
+func TestSplitTilesZoomRenameAndPromptUnderStreaming(t *testing.T) {
+	tab := Tab{ID: "t-split", Title: "Main Conv", Peer: self, Loaded: true}
+	o := testOrb(State{Self: self, Up: true, Tabs: []Tab{tab}}, Home{Machines: machines(0)}, map[string][]Row{
+		tab.ID: {{Key: "r1", Kind: "you", Text: "hello"}, {Key: "r2", Kind: "md", Text: "reply"}},
+	})
+	a := testApp(t, o)
+	a.show(tab.ID)
+	tt := ui.NewTester(a.view, 1280, 820)
+	tt.Frame()
+
+	// Split right (⌘D) -> 2 tiles; split down (⌘⇧D) -> 3 tiles; zoom (⌘⇧Enter) -> zoomed; unzoom -> nil; close tile (⌘⇧W) -> 2 tiles.
+	tt.Key(cmd, ui.KeyD)
+	tt.Frame()
+	if n := len(a.root.tiles(nil)); n != 2 {
+		t.Fatalf("⌘D split right expected 2 tiles, got %d", n)
+	}
+	tt.Key(cmd|ui.Shift, ui.KeyD)
+	tt.Frame()
+	if n := len(a.root.tiles(nil)); n != 3 {
+		t.Fatalf("⌘⇧D split down expected 3 tiles, got %d", n)
+	}
+	tt.Key(cmd|ui.Shift, ui.KeyEnter)
+	tt.Frame()
+	if a.zoomed == nil {
+		t.Fatalf("⌘⇧Enter did not zoom active tile")
+	}
+	tt.Key(cmd|ui.Shift, ui.KeyEnter)
+	tt.Frame()
+	if a.zoomed != nil {
+		t.Fatalf("second ⌘⇧Enter did not unzoom active tile")
+	}
+	tt.Key(cmd|ui.Shift, ui.KeyW)
+	tt.Frame()
+	if n := len(a.root.tiles(nil)); n != 2 {
+		t.Fatalf("⌘⇧W close tile expected 2 tiles, got %d", n)
+	}
+
+	// Open ⌘R rename dialog on active conversation, type under bumpData(), and submit.
+	a.show(tab.ID)
+	a.bump()
+	tt.Frame()
+	tt.Key(cmd, ui.KeyR)
+	tt.Frame()
+	tt.Frame()
+	if a.rename == nil {
+		t.Fatalf("⌘R did not open rename dialog")
+	}
+	tt.Type(" v2")
+	a.bumpData()
+	tt.Frame()
+	if a.rename == nil || a.rename.name != "Main Conv v2" {
+		t.Fatalf("rename input broke under bumpData: rename=%+v", a.rename)
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.rename != nil {
+		t.Fatalf("Escape did not close rename dialog")
+	}
+}

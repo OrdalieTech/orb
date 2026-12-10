@@ -665,10 +665,18 @@ func header(name, sub string, back func(), right func()) {
 	})
 }
 
+// activePageScroll optionally attaches a persistent ScrollState to page()'s ScrollView so
+// Settings screens keep their scroll position across live login/Mitosis/RPC updates.
+var activePageScroll *ui.ScrollState
+
 // page is a screen's header and its scrolling body, in a column of reading width.
 func page(top func(), body func()) {
 	ui.Column().Style(style.Width(style.Fill), style.MaxWidth(760), style.Margin(0, style.AutoMargin)).Children(top)
-	ui.ScrollView().Style(style.Grow(1), style.Basis(0), style.Width(style.Fill)).Children(func() {
+	sv := ui.ScrollView().Style(style.Grow(1), style.Basis(0), style.Width(style.Fill))
+	if activePageScroll != nil {
+		sv.TrackScroll(activePageScroll)
+	}
+	sv.Children(func() {
 		ui.Column().Style(style.Width(style.Fill), style.MaxWidth(760), style.Margin(0, style.AutoMargin), style.Gap(10), style.Padding(0, margin, 24)).Children(body)
 	})
 }

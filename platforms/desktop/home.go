@@ -20,7 +20,7 @@ func (a *app) homeScreen() {
 	small := a.narrow || a.building != nil && a.building.height > 0 && a.building.height < 480
 	pane := ui.Column().Key("in:home").Style(style.Grow(1), style.Basis(0), style.Width(style.Fill), a.entering)
 	pane.Children(func() {
-		ui.ScrollView().Key("in:home:scroll").Style(style.Grow(1), style.Basis(0), style.Width(style.Fill)).Children(func() {
+		ui.ScrollView().Key("in:home:scroll").TrackScroll(a.scrollFor("home")).Style(style.Grow(1), style.Basis(0), style.Width(style.Fill)).Children(func() {
 			ui.Column().Style(style.Width(style.Fill), style.MaxWidth(column), style.Margin(0, style.AutoMargin), style.Padding(20, margin, 24)).Children(func() {
 				a.homeBody(small)
 			})
@@ -318,166 +318,241 @@ func (a *app) explorer() {
 	peer := a.exploring
 	m := o.machine(peer)
 	open := m != nil
+	if !open {
+		a.exploring = ""
+		return
+	}
 	if a.dirOf != peer {
 		a.readDirs(peer, "")
 	}
-	d := a.dirFiles
-	q := strings.ToLower(strings.TrimSpace(a.path))
-	var shown []FSEntry
-	for _, x := range d.Entries {
-		if q == "" || strings.Contains(strings.ToLower(x.Name), q) {
-			shown = append(shown, x)
+	scroll := a.scrollFor("explorer")
+	scroll.ScrollTo(0, 0)
+	pickSig := ui.NewSignal(a.dirPick)
+
+	computeShown := func() (FSList, []FSEntry, string) {
+		d := a.dirFiles
+		q := strings.ToLower(strings.TrimSpace(a.path))
+		var shown []FSEntry
+		for _, x := range d.Entries {
+			if q == "" || strings.Contains(strings.ToLower(x.Name), q) {
+				shown = append(shown, x)
+			}
 		}
+		return d, shown, q
 	}
-	a.dirPick = clampIndex(a.dirPick, len(shown))
-	openEntry := func(e FSEntry, splitSide string) {
+	openEntry := func(d FSList, e FSEntry, splitSide string) {
 		at := path.Join(d.Path, e.Name)
 		if e.Dir {
 			a.readDirs(peer, at)
+			a.bumpOverlayFilter()
 			return
 		}
 		a.exploring = ""
 		a.openFile(peer, at, splitSide)
+		a.bump()
+	}
+	movePick := func(delta int) {
+		_, shown, _ := computeShown()
+		if len(shown) == 0 {
+			return
+		}
+		a.dirPick = (a.dirPick + delta + len(shown)) % len(shown)
+		pickSig.Set(a.dirPick)
 	}
 	body := func() {
-		ui.Row().Style(style.Width(style.Fill), style.Padding(12, 12, 2, 8), style.Gap(2), style.Align(style.Center)).Children(func() {
-			// Back to the machines it was chosen among.
-			if press(hover(ui.Row().Style(style.Width(22), style.Height(22), style.Radius(soft), style.Justify(style.Center), style.Align(style.Center)), pal.hover).Children(func() {
-				ui.Text("‹").Style(style.FontSize(16), style.TextColor(pal.mute))
-			}).Tooltip("Back")) {
-				a.exploring = ""
-				a.chooseWhere()
-			}
-			where(o.hue(peer), false, false, pal.fg)
-			label(m.Name).Style(style.TextColor(pal.meta), style.MarginStart(4), style.MarginEnd(8), style.MaxWidth(120)).Tooltip(m.Name)
-			// Between the folders a / (none after the root, which is one); the last, where it is, in ink.
-			cs := crumbs(d.Path)
-			if len(cs) > 4 { // a deep path keeps where it starts and where it is
-				cs = append(append(cs[:1:1], [2]string{"…", cs[len(cs)-3][1]}), cs[len(cs)-2:]...)
-			}
-			for i, cr := range cs {
-				if i > 0 && cs[i-1][0] != "/" {
-					ui.Text("/").Key("/"+cr[1]).Style(style.FontSize(12), style.TextColor(pal.rule))
+		ui.DynamicOn(func() string {
+			_ = a.bothRev()
+			_ = a.overlayRev()
+			return a.dirFiles.Path
+		}, func(string) {
+			d := a.dirFiles
+			ui.Row().Style(style.Width(style.Fill), style.Padding(12, 12, 2, 8), style.Gap(2), style.Align(style.Center)).Children(func() {
+				backBtn := hover(ui.Row().Style(style.Width(22), style.Height(22), style.Radius(soft), style.Justify(style.Center), style.Align(style.Center)), pal.hover).Children(func() {
+					ui.Text("‹").Style(style.FontSize(16), style.TextColor(pal.mute))
+				}).Tooltip("Back")
+				onPress(backBtn, func() {
+					a.exploring = ""
+					a.chooseWhere()
+					a.bump()
+				})
+				where(o.hue(peer), false, false, pal.fg)
+				label(m.Name).Style(style.TextColor(pal.meta), style.MarginStart(4), style.MarginEnd(8), style.MaxWidth(120)).Tooltip(m.Name)
+				cs := crumbs(d.Path)
+				if len(cs) > 4 {
+					cs = append(append(cs[:1:1], [2]string{"…", cs[len(cs)-3][1]}), cs[len(cs)-2:]...)
 				}
-				ink := pal.mute
-				if i == len(cs)-1 {
-					ink = pal.fg
+				for i, cr := range cs {
+					cr := cr
+					if i > 0 && cs[i-1][0] != "/" {
+						ui.Text("/").Key("/"+cr[1]).Style(style.FontSize(12), style.TextColor(pal.rule))
+					}
+					ink := pal.mute
+					if i == len(cs)-1 {
+						ink = pal.fg
+					}
+					crBtn := hover(ui.Row().Key(cr[1]).Style(style.Padding(2, 4), style.Radius(5)).Children(func() {
+						ui.Text(cr[0]).Style(style.FontSize(12), style.FontWeight(style.Weight(medium)), style.TextColor(ink))
+					}), pal.hover)
+					onPress(crBtn, func() {
+						a.readDirs(peer, cr[1])
+						a.bumpOverlayFilter()
+					})
 				}
-				if press(ui.Row().Key(cr[1]).Style(style.Padding(2, 4), style.Radius(5)).Children(func() {
-					ui.Text(cr[0]).Style(style.FontSize(12), style.FontWeight(style.Weight(medium)), style.TextColor(ink))
-				})) {
-					a.readDirs(peer, cr[1])
-				}
-			}
+			})
 		})
 		in := field(&a.path, "filter · or a path, ↩", false)
 		in.Style(style.Margin(6, 10, 4), style.FontSize(small)).AutoFocus()
 		in.OnChange(func() {
 			a.dirPick = 0
-			a.bump()
+			pickSig.Set(0)
+			scroll.ScrollTo(0, 0)
+			a.bumpOverlayFilter()
 		})
 		in.OnSubmit(func() {
+			d, shown, _ := computeShown()
 			switch t := strings.TrimSpace(a.path); {
 			case strings.HasPrefix(t, "/") || strings.HasPrefix(t, "~"):
 				a.readDirs(peer, t)
+				a.bumpOverlayFilter()
 			case len(shown) > 0:
-				openEntry(shown[a.dirPick], "")
+				openEntry(d, shown[clampIndex(a.dirPick, len(shown))], "")
 			}
-			a.bump()
 		})
-		nav := listNav{pick: &a.dirPick, n: len(shown), wrap: true, bump: a.bump}
-		nav.bindKeys()
+		ui.Shortcut(0, ui.KeyDown, func() { movePick(1) })
+		ui.Shortcut(0, ui.KeyUp, func() { movePick(-1) })
+		ui.Shortcut(ui.Ctrl, ui.KeyN, func() { movePick(1) })
+		ui.Shortcut(ui.Ctrl, ui.KeyP, func() { movePick(-1) })
 		ui.Shortcut(ui.Alt, ui.KeyEnter, func() {
+			d, shown, _ := computeShown()
 			if len(shown) > 0 {
-				openEntry(shown[a.dirPick], "right")
-				a.bump()
+				openEntry(d, shown[clampIndex(a.dirPick, len(shown))], "right")
 			}
 		})
 		ui.Shortcut(ui.Alt|ui.Shift, ui.KeyEnter, func() {
+			d, shown, _ := computeShown()
 			if len(shown) > 0 {
-				openEntry(shown[a.dirPick], "bottom")
-				a.bump()
+				openEntry(d, shown[clampIndex(a.dirPick, len(shown))], "bottom")
 			}
 		})
-		if q == "" && d.Parent != "" && d.Parent != d.Path {
-			ui.Shortcut(0, ui.KeyBackspace, func() { a.readDirs(peer, d.Parent); a.bump() })
-		}
+		ui.Shortcut(0, ui.KeyBackspace, func() {
+			d, _, q := computeShown()
+			if q == "" && d.Parent != "" && d.Parent != d.Path {
+				a.readDirs(peer, d.Parent)
+				a.bumpOverlayFilter()
+			}
+		})
 		ui.Shortcut(0, ui.KeyEscape, func() { a.exploring = ""; a.bump() })
-		ui.ScrollView().Style(style.Width(style.Fill), style.MaxHeight(340), style.Shrink(1), style.Padding(2, 10, 4)).Children(func() {
-			if a.dirErr != "" {
-				ui.Text(a.dirErr).Style(style.FontSize(12), style.TextColor(rupture), style.Padding(6, 4))
+		ui.ScrollView().Key("explorer-scroll").TrackScroll(scroll).Style(style.Width(style.Fill), style.MaxHeight(340), style.Overflow(style.Scroll), style.Shrink(1), style.Padding(2, 10, 4)).Children(func() {
+			type dirListKey struct {
+				ovRev int
+				path  string
+				err   string
+				n     int
+				q     string
 			}
-			if d.Parent != "" && q == "" {
-				onPress(dirRow("..", false), func() {
-					a.readDirs(peer, d.Parent)
-					a.bump()
-				})
-			}
-			for i, x := range shown {
-				i, x := i, x
-				at := path.Join(d.Path, x.Name)
-				labelName := x.Name
-				if x.Dir {
-					labelName += "/"
+			ui.DynamicOn(func() dirListKey {
+				_ = a.bothRev()
+				return dirListKey{
+					ovRev: a.overlayRev(),
+					path:  a.dirFiles.Path,
+					err:   a.dirErr,
+					n:     len(a.dirFiles.Entries),
+					q:     strings.ToLower(strings.TrimSpace(a.path)),
 				}
-				row := dirRow(labelName, x.Git)
-				if i == a.dirPick {
-					row.Style(style.Background(pal.raised))
+			}, func(dirListKey) {
+				d, shown, q := computeShown()
+				a.dirPick = clampIndex(a.dirPick, len(shown))
+				pickSig.Set(a.dirPick)
+				if a.dirErr != "" {
+					ui.Text(a.dirErr).Style(style.FontSize(12), style.TextColor(rupture), style.Padding(6, 4))
 				}
-				row.OnHover(nav.onHover(i))
-				if x.Dir {
-					row.OnPointer(func(e ui.PointerEvent) {
-						if e.Kind == ui.PointerPress && e.Clicks >= 2 {
-							a.exploring = ""
-							a.start(peer, at)
-							a.bump()
-						}
+				if d.Parent != "" && q == "" {
+					onPress(dirRow("..", false), func() {
+						a.readDirs(peer, d.Parent)
+						a.bumpOverlayFilter()
 					})
 				}
-				onPress(row, func() {
-					openEntry(x, clickSplit(row))
-					a.bump()
-				})
-			}
-			switch {
-			case d.Path == "" && a.dirErr == "":
-				empty("reading…").Style(style.Padding(0, 8, 0, 8))
-			case d.Path != "" && len(shown) == 0 && q != "":
-				empty("nothing here matches · ↩ opens a path").Style(style.Padding(0, 8, 0, 8))
-			case d.Path != "" && len(d.Entries) == 0:
-				empty("empty folder").Style(style.Padding(0, 8, 0, 8))
-			}
-			if q == "" && d.Parent != "" && tidy(d.Path) == "~" && len(m.Folders) > 0 {
-				label("recent").Style(style.Padding(12, 0, 2), style.TextColor(pal.meta))
-				for i, f := range m.Folders {
-					if i == 5 {
-						break
+				for i, x := range shown {
+					i, x := i, x
+					at := path.Join(d.Path, x.Name)
+					labelName := x.Name
+					if x.Dir {
+						labelName += "/"
 					}
-					if press(dirRow(tidy(f.CWD), false)) {
-						a.readDirs(peer, f.CWD)
+					bgFn := func() style.Color {
+						if pickSig.Get() == i {
+							return pal.raised
+						}
+						return style.Transparent
+					}
+					row := dirRow(labelName, x.Git).Style(style.Background(bgFn))
+					row.OnHover(func(in bool) {
+						if in {
+							a.dirPick = i
+						}
+					})
+					if x.Dir {
+						row.OnPointer(func(e ui.PointerEvent) {
+							if e.Kind == ui.PointerPress && e.Clicks >= 2 {
+								a.exploring = ""
+								a.start(peer, at)
+								a.bump()
+							}
+						})
+					}
+					onPress(row, func() {
+						openEntry(d, x, clickSplit(row))
+					})
+				}
+				switch {
+				case d.Path == "" && a.dirErr == "":
+					empty("reading…").Style(style.Padding(0, 8, 0, 8))
+				case d.Path != "" && len(shown) == 0 && q != "":
+					empty("nothing here matches · ↩ opens a path").Style(style.Padding(0, 8, 0, 8))
+				case d.Path != "" && len(d.Entries) == 0:
+					empty("empty folder").Style(style.Padding(0, 8, 0, 8))
+				}
+				if q == "" && d.Parent != "" && tidy(d.Path) == "~" && len(m.Folders) > 0 {
+					label("recent").Style(style.Padding(12, 0, 2), style.TextColor(pal.meta))
+					for i, f := range m.Folders {
+						if i == 5 {
+							break
+						}
+						f := f
+						onPress(dirRow(tidy(f.CWD), false), func() {
+							a.readDirs(peer, f.CWD)
+							a.bumpOverlayFilter()
+						})
 					}
 				}
-			}
+			})
 		})
 		rule(pal.rule)
-		ui.Row().Style(style.Width(style.Fill), style.Padding(8, 10, 10, 14), style.Gap(8), style.Align(style.Center)).Children(func() {
-			ui.Text("↩ open · ⌥↩ split right · ⌫ up").Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.FontSize(12), style.TextColor(pal.meta), style.SingleLine(true))
-			if d.Path != "" && btn("use this folder", true, pal.fg, pal.bg) {
-				a.exploring = ""
-				a.start(peer, d.Path)
-			}
+		ui.DynamicOn(func() string {
+			_ = a.bothRev()
+			_ = a.overlayRev()
+			return a.dirFiles.Path
+		}, func(curPath string) {
+			ui.Row().Style(style.Width(style.Fill), style.Padding(8, 10, 10, 14), style.Gap(8), style.Align(style.Center)).Children(func() {
+				ui.Text("↩ open · ⌥↩ split right · ⌫ up").Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.FontSize(12), style.TextColor(pal.meta), style.SingleLine(true))
+				if curPath != "" {
+					useBtn := ui.Row().Style(style.Padding(5, 10), style.Radius(soft), style.Align(style.Center), style.Background(pal.fg), style.Cursor(style.CursorPointer)).Children(func() {
+						ui.Text("use this folder").Style(style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(pal.bg), style.SingleLine(true))
+					})
+					onPress(useBtn, func() {
+						a.exploring = ""
+						a.start(peer, curPath)
+						a.bump()
+					})
+				}
+			})
 		})
-	}
-	if !open {
-		a.exploring = ""
-		return
 	}
 	closeExplore := func() { a.exploring = "" }
 	if len(a.stack) > 0 || a.active == nil {
 		modal(&open, 440, body, closeExplore)
 	} else {
-		// Out of the prompt box, its left edge on the box's, clear of it.
-		popover(&a.active.boxAt, &open, 440, true, body, closeExplore)
+		a.popover(&a.active.boxAt, &open, 440, true, body, closeExplore)
 	}
 	if !open {
 		a.exploring = ""

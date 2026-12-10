@@ -1353,7 +1353,7 @@ func (a *app) interrupt(ask Ask, answer func(*string)) {
 	})
 	ui.DialogBase(open, func(backdrop, panel ui.Element) {
 		backdrop.Style(style.Background(rupture), ui.Animate(&ui.Transition{Animation: opening, Opacity: true}))
-		panel.Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(rupture), style.Padding(c.TitleBar().Get().Height, 0, 0), ui.Animate(&ui.Transition{Animation: opening, Opacity: true}))
+		panel.Style(style.Direction(style.Vertical), style.Width(style.Fill), style.Height(style.Fill), style.Background(rupture), style.Padding(c.TitleBar().Get().Height, 0, 0), ui.Animate(&ui.Transition{Animation: opening, Opacity: true}))
 		// Framed in warning stripes, as an emergency is in Evangelion.
 		hazard(14, rupture, ink)
 		reply := func(v string) { answer(&v) }
