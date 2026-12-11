@@ -2,13 +2,23 @@
   import { onDestroy, onMount } from "svelte";
   import { orb } from "../lib/store.svelte.js";
   import TileTree from "./TileTree.svelte";
+  import Home from "./Home.svelte";
 
   let { node } = $props();
 
   const CARD_GAP = 24;
 
   let workspaces = $derived(orb.workspaces || []);
-  let activeIdx = $derived(Math.max(0, workspaces.findIndex(w => w.id === orb.activeWorkspaceId)));
+  // Unified horizontal rail matching mobile & desktop: [Home (index 0), ws[0], ws[1], ...].
+  let cards = $derived([
+    { kind: "home", id: "__home__", ws: null },
+    ...workspaces.map(ws => ({ kind: "ws", id: ws.id, ws })),
+  ]);
+  let activeIdx = $derived.by(() => {
+    if (orb.isHome || !orb.activeWorkspaceId) return 0;
+    const idx = workspaces.findIndex(w => w.id === orb.activeWorkspaceId);
+    return idx >= 0 ? idx + 1 : 0;
+  });
 
   // Defer neighbor mount/unmount until after the 190ms glide settles so ZERO <TileTree>
   // components mount or unmount on Frame 0 of a flick (locked 60/120 FPS even at 50 tabs x 1000 rows!).
@@ -73,9 +83,9 @@
     return Math.min(860, Math.max(760, w * 0.58));
   }
 
-  // Exact per-card widths & center offset so single-pane and split workspaces sit centered seamlessly on the same rail.
+  // Exact per-card widths & center offset so Home, single-pane, and split workspaces sit centered seamlessly on the same rail.
   let layout = $derived.by(() => {
-    const widths = workspaces.map(ws => cardWidthFor(ws));
+    const widths = cards.map(card => (card.kind === "home" ? cardWidthFor(null) : cardWidthFor(card.ws)));
     let leftBeforeActive = 0;
     for (let i = 0; i < activeIdx && i < widths.length; i++) {
       leftBeforeActive += widths[i] + CARD_GAP;
@@ -129,7 +139,7 @@
   }
 
   function onWheel(e) {
-    if (workspaces.length < 2) return;
+    if (cards.length < 2) return;
     const absX = Math.abs(e.deltaX);
     const absY = Math.abs(e.deltaY);
 
@@ -178,11 +188,11 @@
     if (vel > peakVel) peakVel = vel;
 
     const canLeft = activeIdx > 0;
-    const canRight = activeIdx + 1 < workspaces.length;
+    const canRight = activeIdx + 1 < cards.length;
     const nextRaw = dragX - e.deltaX;
     const pitch = cardPitch(nextRaw < 0 ? 1 : -1);
 
-    // Apply soft rubber-band resistance past the first/last workspace.
+    // Apply soft rubber-band resistance past Home (far left) or the last workspace (far right).
     let next = nextRaw;
     if ((next > 0 && !canLeft) || (next < 0 && !canRight)) {
       next = dragX - e.deltaX * 0.22;
@@ -208,7 +218,7 @@
     settleTimer = setTimeout(() => {
       const dir = dragX < 0 ? 1 : -1;
       const threshold = cardPitch(dir) * 0.24;
-      if (dragX < -threshold && activeIdx + 1 < workspaces.length) {
+      if (dragX < -threshold && activeIdx + 1 < cards.length) {
         commitSnap(1, absX);
       } else if (dragX > threshold && activeIdx > 0) {
         commitSnap(-1, absX);
@@ -221,13 +231,17 @@
     }, 110);
   }
 
-  function selectNeighbor(ws) {
-    if (!ws) return;
+  function selectCard(card) {
+    if (!card) return;
     dragging = false;
     dragX = 0;
     intentX = 0;
     absorbingTail = false;
-    orb.focusWorkspacePane(ws.id);
+    if (card.kind === "home") {
+      orb.focus("");
+    } else {
+      orb.focusWorkspacePane(card.ws.id);
+    }
     orb.bumpFocus();
   }
 
@@ -272,11 +286,11 @@
   <div class="edge-fade edge-fade-left" aria-hidden="true"></div>
   <div class="edge-fade edge-fade-right" aria-hidden="true"></div>
 
-  <!-- Wide continuous seamless horizontal rail (>= 1160px) -->
+  <!-- Wide continuous seamless horizontal rail (>= 1160px): Home at far left (index 0), workspaces 1..N -->
   <div class="carousel-track" style={`transform:${trackTransform}`}>
-    {#each workspaces as ws, i (ws.id)}
+    {#each cards as card, i (card.id)}
       {@const isActive = i === activeIdx}
-      {@const mounted = isActive || Math.abs(i - mountIdx) <= 1}
+      {@const mounted = isActive || Math.abs(i - mountIdx) <= 1 || Math.abs(i - activeIdx) <= 1}
       {@const w = layout.widths[i] || layout.activeW}
       {#if mounted}
         <div
@@ -286,15 +300,19 @@
           style={cardStyle(i, w)}
         >
           <div class="card-inner" class:inert={!isActive} aria-hidden={!isActive ? "true" : undefined}>
-            <TileTree node={isActive ? node : ws.tree} />
+            {#if card.kind === "home"}
+              <Home />
+            {:else}
+              <TileTree node={isActive ? node : card.ws.tree} />
+            {/if}
           </div>
           {#if !isActive}
             <button
               type="button"
               class="neighbor-hit"
-              onclick={() => selectNeighbor(ws)}
-              aria-label={`Switch to workspace ${i + 1}`}
-              title={`Switch to workspace ${i + 1}`}
+              onclick={() => selectCard(card)}
+              aria-label={card.kind === "home" ? "Switch to Home" : `Switch to workspace ${i}`}
+              title={card.kind === "home" ? "Home" : `Switch to workspace ${i}`}
             ></button>
           {/if}
         </div>

@@ -177,11 +177,18 @@ func (a *app) workspaceTabs() {
 	}
 
 	ui.Row().Key("ws-strip").Style(s.Gap(4), s.Grow(1), s.Basis(0), s.MinWidth(0), s.Overflow(s.Clip), s.Align(s.Center)).Children(func() {
-		// ORB (Home) pinned at left
-		orbBtn := ui.Row().Key("orb").Style(s.Height(28), s.Padding(0, 7), s.Radius(6), s.NoShrink(true), s.Align(s.Center))
-		if a.home {
-			orbBtn.Style(s.Background(pal.recessed))
-		} else {
+		// ORB (Home) pinned at left — progressively illuminates at 120Hz as you swipe left to Home.
+		orbBtn := ui.Row().Key("orb").Style(
+			s.Height(28), s.Padding(0, 7), s.Radius(6), s.NoShrink(true), s.Align(s.Center),
+			s.Background(func() s.Color {
+				f := a.homeFocusProgress()
+				if f <= 0.01 {
+					return s.Transparent
+				}
+				return pal.recessed.Alpha(f)
+			}),
+		)
+		if !a.home {
 			hover(orbBtn, pal.hover)
 		}
 		orbBtn.Children(func() {

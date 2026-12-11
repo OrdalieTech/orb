@@ -21,8 +21,12 @@ func (a *app) homeScreen() {
 	pane := ui.Column().Key("in:home").Style(style.Grow(1), style.Basis(0), style.Width(style.Fill), a.entering)
 	pane.Children(func() {
 		ui.ScrollView().Key("in:home:scroll").TrackScroll(a.scrollFor("home")).Style(style.Grow(1), style.Basis(0), style.Width(style.Fill)).Children(func() {
-			ui.Column().Style(style.Width(style.Fill), style.MaxWidth(column), style.Margin(0, style.AutoMargin), style.Padding(20, margin, 24)).Children(func() {
-				a.homeBody(small)
+			// Isolate live devices/threads/onboarding inside its own DynamicOn so background
+			// Mitosis updates never tear down Home's promptBox or jump the input caret to the end.
+			ui.DynamicOn(a.bothRev, func(int) {
+				ui.Column().Style(style.Width(style.Fill), style.MaxWidth(column), style.Margin(0, style.AutoMargin), style.Padding(20, margin, 24)).Children(func() {
+					a.homeBody(small)
+				})
 			})
 		})
 		a.promptBox(nil, a.homePlaceholder())
@@ -45,7 +49,7 @@ func (a *app) homePlaceholder() string {
 	case remote:
 		return fmt.Sprintf("New session on %s…", m.Name)
 	default:
-		return "Message…"
+		return "New session…"
 	}
 }
 

@@ -411,3 +411,24 @@ func TestCarouselNeighborsRenderLiveStreamingProgression(t *testing.T) {
 		t.Fatal("right neighbor failed to render live streaming progression")
 	}
 }
+
+func TestOverviewGridFollowsWorkspaceTabOrder(t *testing.T) {
+	st := State{
+		Up:   true,
+		Self: "self",
+		Tabs: []Tab{
+			{ID: "t0", Title: "First", Peer: "self", Online: true, Loaded: true},
+			{ID: "t1", Title: "Second", Peer: "self", Online: true, Loaded: true},
+			{ID: "t2", Title: "Third", Peer: "self", Online: true, Loaded: true},
+		},
+	}
+	o := testOrb(st, Home{}, map[string][]Row{})
+	a := testApp(t, o)
+	a.syncTabs()
+	a.reorderWorkspace(2, 0)
+
+	ordered := a.orderedTabs()
+	if len(ordered) != 3 || ordered[0].ID != "t2" || ordered[1].ID != "t0" || ordered[2].ID != "t1" {
+		t.Fatalf("expected overview order [t2 t0 t1], got [%s %s %s]", ordered[0].ID, ordered[1].ID, ordered[2].ID)
+	}
+}

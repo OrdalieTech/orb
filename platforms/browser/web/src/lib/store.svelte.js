@@ -559,12 +559,17 @@ function createOrbStore() {
   function stepWorkspace(dir) {
     if (!workspaces.length) return;
     const step = dir < 0 ? -1 : 1;
-    const idx = workspaces.findIndex(w => w.id === activeWorkspaceId);
-    const nextIdx = idx < 0
-      ? (step < 0 ? workspaces.length - 1 : 0)
-      : (idx + step + workspaces.length) % workspaces.length;
+    // Unified rail order matching mobile & desktop: [Home (0), ws[0] (1), ..., ws[n-1] (n)].
+    const curRail = !activeWorkspaceId ? 0 : (workspaces.findIndex(w => w.id === activeWorkspaceId) + 1);
+    const total = workspaces.length + 1;
+    const nextRail = Math.max(0, Math.min(total - 1, curRail + step));
+    if (nextRail === curRail) return;
     carouselDir = step;
-    focusWorkspacePane(workspaces[nextIdx].id);
+    if (nextRail === 0) {
+      focus("");
+    } else {
+      focusWorkspacePane(workspaces[nextRail - 1].id);
+    }
     focusTick++;
   }
 

@@ -198,15 +198,18 @@ func (a *app) selectWorkspace(i int, focusPrompt bool) {
 	if focusPrompt {
 		a.focus++
 	}
-	a.syncCarouselScroll(i, false)
+	a.syncCarouselScroll(i+1, false)
 }
 
-// showHome switches the window to Home (ORB), preserving all workspaces' split trees.
-func (a *app) showHome(focusPrompt bool) {
+// activateHome switches app state to Home (ORB) without triggering a carousel scroll.
+func (a *app) activateHome(focusPrompt bool) {
 	a.syncWorkspace()
 	a.home = true
-	a.root = &tile{}
-	a.active = a.root
+	if a.homeTile == nil {
+		a.homeTile = &tile{}
+	}
+	a.root = a.homeTile
+	a.active = a.homeTile
 	a.tab = ""
 	a.zoomed = nil
 	a.overview = false
@@ -214,6 +217,14 @@ func (a *app) showHome(focusPrompt bool) {
 	if focusPrompt {
 		a.focus++
 	}
+	a.syncShownTabs()
+}
+
+// showHome switches the window to Home (ORB), preserving all workspaces' split trees and
+// gliding smoothly to rail slot 0 when the carousel is active.
+func (a *app) showHome(focusPrompt bool) {
+	a.activateHome(focusPrompt)
+	a.syncCarouselScroll(0, false)
 }
 
 // workspaceOf finds the workspace index and leaf tile showing tab (non-shell), or (-1, nil).
@@ -254,6 +265,21 @@ func (a *app) reorderWorkspace(from, to int) {
 		}
 	}
 	a.scrollActiveTabIntoView()
+	if a.o != nil && len(a.o.state.Tabs) > 1 {
+		ordered := a.orderedTabs()
+		if len(ordered) == len(a.o.state.Tabs) {
+			a.o.state.Tabs = ordered
+			for _, pane := range ws.root.tiles(nil) {
+				if !pane.shell && pane.tab != "" && !isClientTab(pane.tab) {
+					if idx := slices.IndexFunc(ordered, func(t Tab) bool { return t.ID == pane.tab }); idx >= 0 {
+						a.o.send("move", "tab", pane.tab, "to", idx)
+					}
+					break
+				}
+			}
+		}
+	}
+	a.saveTiles()
 }
 
 // closeWorkspacePane closes a single pane inside workspace i (un-splitting cleanly; closing the

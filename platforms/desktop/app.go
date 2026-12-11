@@ -161,6 +161,7 @@ type app struct {
 	opening          string                     // the thread being opened, until its Orb answers
 	overview         bool                       // live agent grid view (pinch out or ⌘G)
 	dataRev          *ui.Signal[int]            // bumped on background Mitosis updates without disturbing open overlays
+	homeTile         *tile                      // persistent tile backing Home inside the carousel rail
 	carouselOff      bool                       // disables the wide single-pane horizontal workspace carousel
 	carouselScroll   *ui.ScrollState            // persistent native MyGo 1.0 ScrollSnap state for the carousel rail
 	carouselCards    []ui.Element               // persistent card elements inside the native ScrollSnap rail
@@ -708,13 +709,21 @@ func (a *app) syncShownTabs() {
 				}
 			}
 		}
-		if !a.carouselOff && !a.home && len(a.workspaces) >= 2 {
-			for delta := -carouselMountSpan; delta <= carouselMountSpan; delta++ {
-				idx := a.activeWS + delta
-				if idx >= 0 && idx < len(a.workspaces) {
-					for _, t := range a.workspaces[idx].root.tiles(nil) {
-						if t.tab != "" && !isClientTab(t.tab) && !slices.Contains(shown, t.tab) {
-							shown = append(shown, t.tab)
+		if !a.carouselOff && len(a.workspaces) >= 1 {
+			if a.home {
+				for _, t := range a.workspaces[0].root.tiles(nil) {
+					if t.tab != "" && !isClientTab(t.tab) && !slices.Contains(shown, t.tab) {
+						shown = append(shown, t.tab)
+					}
+				}
+			} else {
+				for delta := -carouselMountSpan; delta <= carouselMountSpan; delta++ {
+					idx := a.activeWS + delta
+					if idx >= 0 && idx < len(a.workspaces) {
+						for _, t := range a.workspaces[idx].root.tiles(nil) {
+							if t.tab != "" && !isClientTab(t.tab) && !slices.Contains(shown, t.tab) {
+								shown = append(shown, t.tab)
+							}
 						}
 					}
 				}
@@ -1334,16 +1343,17 @@ func (a *app) move(by int) {
 	if len(a.workspaces) == 0 {
 		return
 	}
-	if a.home {
-		if by < 0 {
-			a.selectWorkspace(len(a.workspaces)-1, false)
-		} else {
-			a.selectWorkspace(0, false)
-		}
+	// Unified rail order matching mobile & web: [Home (0), ws[0] (1), ..., ws[N-1] (N)].
+	cur := a.carouselRailIndex()
+	next := min(max(cur+by, 0), len(a.workspaces))
+	if next == cur {
 		return
 	}
-	next := (a.activeWS + by + len(a.workspaces)) % len(a.workspaces)
-	a.selectWorkspace(next, false)
+	if next == 0 {
+		a.showHome(false)
+		return
+	}
+	a.selectWorkspace(next-1, false)
 }
 
 // keys names a shortcut as the platform writes it.

@@ -101,15 +101,48 @@ type overviewDrag struct {
 	tab string
 }
 
+// orderedTabs returns open tabs in the exact visual order of the Top Bar workspaces
+// (including after drag-reordering, splitting, detaching, or unsplitting), followed by any
+// tab in o.state.Tabs not currently attached to a workspace.
+func (a *app) orderedTabs() []Tab {
+	o := a.o
+	if o == nil || len(o.state.Tabs) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(o.state.Tabs))
+	out := make([]Tab, 0, len(o.state.Tabs))
+	for _, ws := range a.workspaces {
+		if ws == nil || ws.root == nil {
+			continue
+		}
+		for _, pane := range ws.root.tiles(nil) {
+			if pane.shell || pane.tab == "" || isClientTab(pane.tab) || seen[pane.tab] {
+				continue
+			}
+			if t := o.tab(pane.tab); t != nil {
+				out = append(out, *t)
+				seen[pane.tab] = true
+			}
+		}
+	}
+	for _, t := range o.state.Tabs {
+		if !seen[t.ID] {
+			out = append(out, t)
+			seen[t.ID] = true
+		}
+	}
+	return out
+}
+
 // overviewScreen draws every open agent conversation as a live streaming card grid,
 // matching the Android & Web Overview grids with keyboard navigation, drag-to-reorder, and pinch-back.
 func (a *app) overviewScreen() {
 	c := ui.Current()
-	o, pal := a.o, p()
+	pal := p()
 	ui.Shortcut(0, ui.KeyEscape, func() { a.overview = false; a.bump() })
 
-	// Always follow exact tab order so tiles never jump around while agents start/stop working.
-	tabs := o.state.Tabs
+	// Always follow exact Top Bar workspace/tab order so tiles match the Top Bar 1:1.
+	tabs := a.orderedTabs()
 	cardH := overviewCardHeight(len(tabs))
 
 	tb := c.TitleBar().Get()

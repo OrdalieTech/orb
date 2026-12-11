@@ -480,16 +480,22 @@ export function computeShownTabs({
   if (
     carouselEnabled &&
     viewportWidth >= CAROUSEL_MIN_VIEWPORT_WIDTH &&
-    activeWorkspaceId &&
     !isSplit &&
-    workspaces.length >= 2
+    workspaces.length >= 1
   ) {
-    const idx = workspaces.findIndex(w => w.id === activeWorkspaceId);
-    if (idx >= 0) {
-      for (const nIdx of [idx - 1, idx + 1]) {
-        if (nIdx >= 0 && nIdx < workspaces.length) {
-          for (const id of visibleTabIds(workspaces[nIdx].tree)) {
-            if (id && !visible.includes(id)) visible.push(id);
+    if (!activeWorkspaceId) {
+      // On Home (rail slot 0): preload workspace 0 peeking on the right.
+      for (const id of visibleTabIds(workspaces[0].tree)) {
+        if (id && !visible.includes(id)) visible.push(id);
+      }
+    } else {
+      const idx = workspaces.findIndex(w => w.id === activeWorkspaceId);
+      if (idx >= 0) {
+        for (const nIdx of [idx - 1, idx + 1]) {
+          if (nIdx >= 0 && nIdx < workspaces.length) {
+            for (const id of visibleTabIds(workspaces[nIdx].tree)) {
+              if (id && !visible.includes(id)) visible.push(id);
+            }
           }
         }
       }

@@ -199,14 +199,20 @@ func (a *app) conversation(t *Tab) {
 					rows := o.rows[cur.ID]
 					lastLive := len(rows) > 0 && rows[len(rows)-1].Live
 					hasLiveAct := !collectTabActivity(cur, rows).empty()
-					reading().Style(style.Height(40), style.Padding(6, margin, 0)).Children(func() {
+					reading().Style(style.Height(44), style.Padding(6, margin, 0)).Children(func() {
 						switch {
 						case cur.Streaming:
-							caret()
+							ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
+								caret()
+								telemetryLoader(rupture, 16, 11)
+								if s := strings.TrimSpace(cur.Status); s != "" {
+									ui.Text(s).Style(style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(pal.mute))
+								}
+							})
 						case cur.Busy && !cur.Streaming && !lastLive && !hasLiveAct:
-							ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
-								telemetryLoader(pal.fg, 14, 11)
-								ui.Text(cmp.Or(strings.TrimSpace(cur.Status), "working…")).Style(style.FontSize(small), style.TextColor(pal.meta))
+							ui.Row().Style(style.Gap(9), style.Padding(5, 11), style.Radius(8), style.Background(pal.recessed), style.BorderWidth(1), style.BorderColor(pal.rule), style.Align(style.Center)).Children(func() {
+								telemetryLoader(rupture, 18, 12)
+								ui.Text(cmp.Or(strings.TrimSpace(cur.Status), "working…")).Style(style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(pal.fg))
 							})
 						}
 					})
@@ -224,9 +230,9 @@ func (a *app) conversation(t *Tab) {
 			case !cur.Loaded:
 				a.pending()
 			case cur.Busy:
-				ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Attach(style.AnchorCenter, style.AnchorCenter)).Children(func() {
-					telemetryLoader(pal.fg, 16, 12)
-					label("working…").Style(style.TextColor(pal.meta))
+				ui.Row().Style(style.Gap(10), style.Padding(7, 14), style.Radius(8), style.Background(pal.recessed), style.BorderWidth(1), style.BorderColor(pal.rule), style.Align(style.Center), style.Attach(style.AnchorCenter, style.AnchorCenter)).Children(func() {
+					telemetryLoader(rupture, 20, 14)
+					ui.Text(cmp.Or(strings.TrimSpace(cur.Status), "working…")).Style(style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(pal.fg))
 				})
 			case cur.Asleep:
 				label("asleep · a message wakes it").Style(style.TextColor(pal.meta), style.Attach(style.AnchorCenter, style.AnchorCenter))
@@ -342,18 +348,16 @@ func caret() {
 	})
 }
 
-// pending says what the tile shows is on its way: a dot breathing in its middle, once the tile has
-// waited 150 ms, so what comes at once never flashes it.
+// pending shows a clear, immediate loading pill while a conversation's transcript is loading.
 func (a *app) pending() {
-	c := ui.Current()
-	if wait := 150*time.Millisecond - time.Since(a.building.since); wait > 0 {
-		c.After(wait, func() { a.bump() })
-		return
-	}
 	pal := p()
-	ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Attach(style.AnchorCenter, style.AnchorCenter)).Children(func() {
-		dot(pal.meta, 6, true, false)
-		label("loading").Style(style.TextColor(pal.meta))
+	ui.Row().Style(
+		style.Gap(10), style.Padding(8, 14), style.Radius(8),
+		style.Background(pal.recessed), style.BorderWidth(1), style.BorderColor(pal.rule),
+		style.Align(style.Center), style.Attach(style.AnchorCenter, style.AnchorCenter),
+	).Children(func() {
+		telemetryLoader(rupture, 20, 14)
+		ui.Text("Loading conversation…").Style(style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(pal.fg))
 	})
 }
 

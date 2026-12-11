@@ -325,11 +325,8 @@ func (a *app) promptBox(t *Tab, placeholder string) {
 				choiceDismissed = ""
 			})
 			in.Key("prompt"+id).Style(s.Width(s.Fill), pad, s.FontSize(size), s.LineHeight(1.5), s.PlaceholderColor(pal.meta))
-			if ranges := promptTextRanges(draftSig.Peek(), *pal); len(ranges) > 0 {
-				in.TextRanges(ranges)
-			}
-			ui.Watch(draftSig.Get, func(txt, _ string) {
-				in.TextRanges(promptTextRanges(txt, *pal))
+			in.TextRanges(func() []ui.TextRange {
+				return promptTextRanges(draftSig.Get(), *pal)
 			})
 			// Enter sends (steers a turn under way, as its button says), Shift+Enter breaks the
 			// line; Tab takes the first choice; Shift+Left/Right switches tabs when the draft is empty.
@@ -424,13 +421,27 @@ func (a *app) promptBox(t *Tab, placeholder string) {
 					a.attachFile(id, machine, f)
 				}
 			})
-			if tilePtr == a.active {
+			isCenteredPrompt := func() bool {
+				if a.home {
+					return tilePtr == a.homeTile || tilePtr == a.active
+				}
+				return tilePtr != a.homeTile && tilePtr == a.active
+			}
+			in.IgnoreInput(func() bool {
+				_ = a.bothRev()
+				if a.carouselActiveWS != nil {
+					_ = a.carouselActiveWS.Get()
+				}
+				return !isCenteredPrompt()
+			})
+			if isCenteredPrompt() {
 				in.Ref(&a.promptEl)
 			}
 			applyFocus := func() {
-				if tilePtr != a.active {
+				if !isCenteredPrompt() {
 					return
 				}
+				in.Ref(&a.promptEl)
 				if a.focus != a.focused || a.keepPromptFocus {
 					a.focused = a.focus
 					a.keepPromptFocus = false
@@ -438,7 +449,7 @@ func (a *app) promptBox(t *Tab, placeholder string) {
 						in.Focus(ui.FocusOptions{PreventScroll: true})
 						in.AutoFocus(ui.FocusOptions{PreventScroll: true})
 						c.After(0, func() {
-							if tilePtr == a.active && (tilePtr == nil || !tilePtr.boxAt.FocusWithin()) {
+							if isCenteredPrompt() && (tilePtr == nil || !tilePtr.boxAt.FocusWithin()) {
 								in.Focus(ui.FocusOptions{PreventScroll: true})
 							}
 						})

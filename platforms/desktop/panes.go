@@ -347,7 +347,7 @@ func (a *app) filePane(id string, x *tile) {
 	}
 	pal := p()
 	ext := strings.ToLower(path.Ext(st.name))
-	dirty := !st.binary && st.content != st.savedContent
+	edSig := a.strSig("editor:"+id, &st.content)
 
 	if x == a.active {
 		ui.Shortcut(cmd, ui.KeyS, func() {
@@ -358,46 +358,54 @@ func (a *app) filePane(id string, x *tile) {
 	}
 
 	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(pal.bg)).Children(func() {
-		// Full-bleed clean text editor: omit the redundant header bar when a text/code/Markdown
-		// file is clean and conflict-free (the Top Bar tab chip already shows icon, name, path).
-		showBar := dirty || st.conflict || st.binary || st.bitmap != nil || st.video != nil || st.err != ""
-		if showBar {
-			ui.Row().Style(style.Width(style.Fill), style.Height(30), style.Padding(0, margin), style.Gap(8), style.Align(style.Center), style.BorderColor(pal.rule.Alpha(0.55)), style.BorderWidth(0, 0, 1, 0)).Children(func() {
-				ui.Text(tidy(st.path)).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.FontSize(12), style.TextColor(pal.meta), style.SingleLine(true)).Tooltip(st.path)
-				if dirty {
-					ui.Text("•").Style(style.FontSize(small), style.FontWeight(style.Weight(strong)), style.TextColor(rupture))
-					saveLbl := "Save " + keys("S")
-					if st.saving {
-						saveLbl = "Saving…"
+		// Reactive header bar: dirty/saving/conflict changes update only this bar without
+		// tearing down the TextArea editor below or jumping the user's cursor.
+		ui.DynamicOn(func() string {
+			_ = a.bothRev()
+			cur := edSig.Get()
+			dirty := !st.binary && (cur != st.savedContent || st.content != st.savedContent)
+			return fmt.Sprintf("%v:%v:%v:%v:%v:%v:%d", dirty, st.saving, st.conflict, st.binary, st.bitmap != nil, st.video != nil, len(st.err))
+		}, func(string) {
+			dirty := !st.binary && (edSig.Peek() != st.savedContent || st.content != st.savedContent)
+			showBar := dirty || st.conflict || st.binary || st.bitmap != nil || st.video != nil || st.err != ""
+			if showBar {
+				ui.Row().Style(style.Width(style.Fill), style.Height(30), style.Padding(0, margin), style.Gap(8), style.Align(style.Center), style.BorderColor(pal.rule.Alpha(0.55)), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+					ui.Text(tidy(st.path)).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.FontSize(12), style.TextColor(pal.meta), style.SingleLine(true)).Tooltip(st.path)
+					if dirty {
+						ui.Text("•").Style(style.FontSize(small), style.FontWeight(style.Weight(strong)), style.TextColor(rupture))
+						saveLbl := "Save " + keys("S")
+						if st.saving {
+							saveLbl = "Saving…"
+						}
+						btn := hover(ui.Row().Key("save").Style(style.Padding(2, 9), style.Radius(6), style.Background(pal.fg)), pal.fg.Alpha(0.85)).Children(func() {
+							ui.Text(saveLbl).Style(style.FontSize(12), style.FontWeight(style.Weight(medium)), style.TextColor(pal.bg))
+						})
+						if press(btn) && !st.saving {
+							a.saveFilePane(id, false)
+						}
 					}
-					btn := hover(ui.Row().Key("save").Style(style.Padding(2, 9), style.Radius(6), style.Background(pal.fg)), pal.fg.Alpha(0.85)).Children(func() {
-						ui.Text(saveLbl).Style(style.FontSize(12), style.FontWeight(style.Weight(medium)), style.TextColor(pal.bg))
-					})
-					if press(btn) && !st.saving {
-						a.saveFilePane(id, false)
-					}
-				}
-			})
-		}
+				})
+			}
 
-		// Conflict banner when modified externally.
-		if st.conflict {
-			ui.Row().Style(style.Width(style.Fill), style.Padding(8, margin), style.Gap(10), style.Align(style.Center), style.Background(rupture.Alpha(0.08)), style.BorderColor(rupture.Alpha(0.3)), style.BorderWidth(0, 0, 1, 0)).Children(func() {
-				ui.Text("File changed on disk since you opened it.").Style(style.Grow(1), style.FontSize(12), style.TextColor(rupture))
-				rBtn := hover(ui.Row().Key("conflict-reload").Style(style.Padding(3, 9), style.Radius(6), style.BorderWidth(1), style.BorderColor(pal.rule)), pal.hover).Children(func() {
-					ui.Text("Reload").Style(style.FontSize(12), style.TextColor(pal.fg))
+			// Conflict banner when modified externally.
+			if st.conflict {
+				ui.Row().Style(style.Width(style.Fill), style.Padding(8, margin), style.Gap(10), style.Align(style.Center), style.Background(rupture.Alpha(0.08)), style.BorderColor(rupture.Alpha(0.3)), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+					ui.Text("File changed on disk since you opened it.").Style(style.Grow(1), style.FontSize(12), style.TextColor(rupture))
+					rBtn := hover(ui.Row().Key("conflict-reload").Style(style.Padding(3, 9), style.Radius(6), style.BorderWidth(1), style.BorderColor(pal.rule)), pal.hover).Children(func() {
+						ui.Text("Reload").Style(style.FontSize(12), style.TextColor(pal.fg))
+					})
+					if press(rBtn) {
+						a.loadFilePane(id)
+					}
+					oBtn := hover(ui.Row().Key("conflict-overwrite").Style(style.Padding(3, 9), style.Radius(6), style.Background(rupture)), rupture.Alpha(0.85)).Children(func() {
+						ui.Text("Overwrite").Style(style.FontSize(12), style.FontWeight(style.Weight(medium)), style.TextColor(style.RGB(255, 255, 255)))
+					})
+					if press(oBtn) {
+						a.saveFilePane(id, true)
+					}
 				})
-				if press(rBtn) {
-					a.loadFilePane(id)
-				}
-				oBtn := hover(ui.Row().Key("conflict-overwrite").Style(style.Padding(3, 9), style.Radius(6), style.Background(rupture)), rupture.Alpha(0.85)).Children(func() {
-					ui.Text("Overwrite").Style(style.FontSize(12), style.FontWeight(style.Weight(medium)), style.TextColor(style.RGB(255, 255, 255)))
-				})
-				if press(oBtn) {
-					a.saveFilePane(id, true)
-				}
-			})
-		}
+			}
+		})
 
 		// Body
 		switch {
@@ -431,15 +439,15 @@ func (a *app) filePane(id string, x *tile) {
 				}
 			})
 		default:
-			ranges := highlightCode(st.content, ext, *pal)
 			ui.ScrollView().Key("code-scroll:"+id).TrackScroll(a.scrollFor("file:"+id)).Style(style.Grow(1), style.Basis(0), style.Width(style.Fill)).Children(func() {
-				ed := ui.TextAreaBase(a.strSig("editor:"+id, &st.content))
+				ed := ui.TextAreaBase(edSig).OnChange(func() {
+					st.content = edSig.Peek()
+				})
 				ed.Key("editor:"+id).
 					Style(style.Width(style.Fill), style.FontSize(body), style.TextColor(pal.fg), style.LineHeight(1.5), style.Padding(14, margin, 40))
-
-				if len(ranges) > 0 {
-					ed.TextRanges(ranges)
-				}
+				ed.TextRanges(func() []ui.TextRange {
+					return highlightCode(edSig.Get(), ext, *pal)
+				})
 			})
 		}
 	})

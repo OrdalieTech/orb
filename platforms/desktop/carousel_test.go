@@ -143,18 +143,36 @@ func TestCarouselWideNarrowSplitToggleAndClick(t *testing.T) {
 	if a.activeWS != 0 || a.tab != "ws-left" {
 		t.Fatalf("clicking left peek: activeWS=%d tab=%q, want 0 / ws-left", a.activeWS, a.tab)
 	}
-	// Mid-glide check: at 65ms into the 185ms spring, scrollX must be strictly in transit.
+	// Mid-glide check: at 65ms into the spring, scrollX must be strictly in transit between targets[1] and targets[2].
 	tt.Advance(65 * time.Millisecond)
 	midX := a.carouselScroll.X()
-	if midX <= 10 || midX >= a.carouselPitch-10 {
-		t.Fatalf("expected smooth mid-glide scrollX in (10, %.1f) at 65ms, got %.1f", a.carouselPitch-10, midX)
+	lo, hi := a.carouselTargets[1]+10, a.carouselTargets[2]-10
+	if midX <= lo || midX >= hi {
+		t.Fatalf("expected smooth mid-glide scrollX in (%.1f, %.1f) at 65ms, got %.1f", lo, hi, midX)
 	}
-	// Advance past the 185ms spring glide so card 0 settles cleanly in center.
+	// Advance past the spring glide so ws[0] (rail slot 1) settles cleanly in center.
 	tt.Advance(350 * time.Millisecond)
 	frames(tt, a.o)
-	if a.carouselScroll != nil && a.carouselScroll.X() > 2 {
-		t.Fatalf("expected carousel scroll to settle near 0, got X=%.1f", a.carouselScroll.X())
+	if a.carouselScroll != nil && abs32(a.carouselScroll.X()-a.carouselTargets[1]) > 2 {
+		t.Fatalf("expected carousel scroll to settle near targets[1]=%.1f, got X=%.1f", a.carouselTargets[1], a.carouselScroll.X())
 	}
+
+	// Clicking the far-left peek neighbor from ws[0] glides cleanly onto the ORB Home page (rail slot 0).
+	tt.ClickAt(ui.Point{X: 120, Y: 360})
+	tt.Frame()
+	if !a.home || a.carouselRailIndex() != 0 {
+		t.Fatalf("clicking left peek from ws[0]: home=%v railIdx=%d, want true / 0", a.home, a.carouselRailIndex())
+	}
+	tt.Advance(350 * time.Millisecond)
+	frames(tt, a.o)
+	// Clicking the right peek neighbor from Home glides smoothly back to ws[0].
+	tt.ClickAt(ui.Point{X: 1320, Y: 360})
+	tt.Frame()
+	if a.home || a.activeWS != 0 {
+		t.Fatalf("clicking right peek from Home: home=%v activeWS=%d, want false / 0", a.home, a.activeWS)
+	}
+	tt.Advance(350 * time.Millisecond)
+	frames(tt, a.o)
 
 	// Clicking the right peek neighbor glides smoothly back to 1.
 	tt.ClickAt(ui.Point{X: 1320, Y: 360})
@@ -393,5 +411,38 @@ func TestMidParagraphEditNeverJumpsCaretDuringLiveUpdates(t *testing.T) {
 	tt.Frame()
 	if got := a.drafts["ws-center"]; got != "hello dear world" {
 		t.Fatalf("caret jumped during live updates: draft = %q, want %q", got, "hello dear world")
+	}
+}
+
+func TestHomePromptNeverJumpsCaretDuringLiveUpdates(t *testing.T) {
+	o := testOrb(State{Up: true, Self: self, Tabs: []Tab{
+		{ID: "bg-1", Title: "bg", Peer: self, Where: "this computer", Loaded: true, Busy: true},
+	}}, Home{Machines: machines(1)}, map[string][]Row{})
+	a := testApp(t, o)
+	a.syncTabs()
+	a.showHome(true)
+	tt := ui.NewTester(a.view, 1280, 820)
+	frames(tt, a.o)
+
+	tt.Type("hello world")
+	tt.Frame()
+	for range 6 {
+		tt.KeyPress(0, ui.KeyLeft)
+	}
+	tt.Frame()
+
+	// Fire repeated background Mitosis updates + UI bumps while typing mid-sentence on Home!
+	for i := range 5 {
+		o.state.Tabs[0].Status = "streaming tick " + string(rune('0'+i))
+		a.bumpData()
+		tt.Frame()
+		a.bump()
+		tt.Frame()
+	}
+
+	tt.Type(" sweet")
+	tt.Frame()
+	if got := a.drafts[""]; got != "hello sweet world" {
+		t.Fatalf("Home prompt caret jumped during live updates: draft = %q, want %q", got, "hello sweet world")
 	}
 }

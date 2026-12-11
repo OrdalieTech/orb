@@ -801,7 +801,7 @@
           <MitosisMap />
         {:else if orb.overview}
           <Overview />
-        {:else if !orb.isHome && orb.carouselEnabled && orb.workspaces.length >= 2}
+        {:else if orb.carouselEnabled && orb.workspaces.length >= 1}
           <WorkspaceCarousel node={displayTree} />
         {:else}
           <div class="panes">
