@@ -432,3 +432,36 @@ func TestOverviewGridFollowsWorkspaceTabOrder(t *testing.T) {
 		t.Fatalf("expected overview order [t2 t0 t1], got [%s %s %s]", ordered[0].ID, ordered[1].ID, ordered[2].ID)
 	}
 }
+
+func TestClosingNonLastTabViaTopBarXNeverPanics(t *testing.T) {
+	st := State{
+		Up:   true,
+		Self: "self",
+		Tabs: []Tab{
+			{ID: "t0", Title: "Alpha", Peer: "self", Online: true, Loaded: true},
+			{ID: "t1", Title: "Beta", Peer: "self", Online: true, Loaded: true},
+			{ID: "t2", Title: "Gamma", Peer: "self", Online: true, Loaded: true},
+		},
+	}
+	o := testOrb(st, Home{}, map[string][]Row{})
+	a := testApp(t, o)
+	a.syncTabs()
+	a.selectWorkspace(0, false)
+
+	tt := ui.NewTester(a.view, 1280, 820)
+	frames(tt, a.o)
+
+	// Clicking × on every tab from first to last must never panic when slices.Delete mutates a.workspaces.
+	for wantLeft := 2; wantLeft >= 0; wantLeft-- {
+		if err := tt.Click("×"); err != nil {
+			t.Fatalf("click × (wantLeft=%d): %v", wantLeft, err)
+		}
+		frames(tt, a.o)
+		if len(a.workspaces) != wantLeft {
+			t.Fatalf("expected %d remaining workspaces after closing active tab, got %d", wantLeft, len(a.workspaces))
+		}
+	}
+	if !a.home {
+		t.Fatal("expected Home after closing all workspaces")
+	}
+}

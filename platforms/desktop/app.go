@@ -1086,7 +1086,11 @@ func (a *app) menu() *mygo.Menu {
 			{Label: "New Tab…", Accelerator: "Cmd+T", Click: do(a.openLauncher)},
 			{Label: "New Session", Accelerator: "Cmd+N", Click: do(a.newSession)},
 			{Label: "Close Tab", Accelerator: "Cmd+W", Click: do(a.closeTab)},
-			{Label: "Close Tile", Accelerator: "Shift+Cmd+W", Click: do(func() { a.unsplit(a.active) })},
+			{Label: "Close Tile", Accelerator: "Shift+Cmd+W", Click: do(func() {
+				if a.active != nil {
+					a.unsplit(a.active)
+				}
+			})},
 			{Label: "Reopen Closed Tab", Accelerator: "Shift+Cmd+T", Click: do(a.reopen)},
 		}},
 		{Role: mygo.RoleEditMenu},
@@ -1113,7 +1117,12 @@ func (a *app) menu() *mygo.Menu {
 			// As Ghostty's splits; in the menu, where a text field cannot take them as word moves.
 			{Label: "Previous Tile", Accelerator: "Alt+Cmd+Left", Click: do(func() { a.cycle(-1) })},
 			{Label: "Next Tile", Accelerator: "Alt+Cmd+Right", Click: do(func() { a.cycle(1) })},
-			{Label: "Even Out Tiles", Accelerator: "Ctrl+Cmd+=", Click: do(func() { a.root.even(true); a.reshape() })},
+			{Label: "Even Out Tiles", Accelerator: "Ctrl+Cmd+=", Click: do(func() {
+				if a.root != nil {
+					a.root.even(true)
+					a.reshape()
+				}
+			})},
 			mygo.Separator(),
 			{Label: "Zoom In", Accelerator: "Cmd+=", Click: do(func() { a.zoomBy(1) })},
 			{Label: "Zoom Out", Accelerator: "Cmd+-", Click: do(func() { a.zoomBy(-1) })},

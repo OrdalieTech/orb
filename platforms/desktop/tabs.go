@@ -221,10 +221,20 @@ func (a *app) workspaceTabs() {
 				return false
 			})
 		tabsStrip.Children(func() {
-			for i, ws := range a.workspaces {
+			// Snapshot a.workspaces so mutating actions (× close, unsplit, ⌥Click split) fired via
+			// press() mid-render cannot zero the tail of the slice being iterated by range.
+			wss := slices.Clone(a.workspaces)
+			for i, ws := range wss {
+				if ws == nil || ws.root == nil {
+					continue
+				}
+				wsPtr := ws
 				wsIdx := i
 				wsID := ws.id
-				panes := ws.root.tiles(nil)
+				panes := slices.Clone(ws.root.tiles(nil))
+				if len(panes) == 0 {
+					continue
+				}
 				wsActive := !a.home && a.activeWS == wsIdx
 
 				if len(panes) <= 1 {
@@ -273,7 +283,9 @@ func (a *app) workspaceTabs() {
 						}
 						if wsActive {
 							if closeX("Close  " + keys("W")) {
-								a.closeWorkspacePane(wsIdx, pane)
+								if curIdx := slices.Index(a.workspaces, wsPtr); curIdx >= 0 {
+									a.closeWorkspacePane(curIdx, pane)
+								}
 							}
 						} else {
 							ui.Box().Style(s.Width(18), s.Height(18), s.NoShrink(true))
@@ -382,7 +394,9 @@ func (a *app) workspaceTabs() {
 							}
 							if paneFocused {
 								if closeX("Close pane  " + keys("W")) {
-									a.closeWorkspacePane(wsIdx, panePtr)
+									if curIdx := slices.Index(a.workspaces, wsPtr); curIdx >= 0 {
+										a.closeWorkspacePane(curIdx, panePtr)
+									}
 								}
 							}
 						}).Tooltip(tip)
@@ -433,7 +447,9 @@ func (a *app) workspaceTabs() {
 							glyph(icExternal, 11, pal.meta)
 						}).Tooltip("Separate split tabs")
 						if press(sepBtn) {
-							a.unsplitWorkspace(wsIdx)
+							if curIdx := slices.Index(a.workspaces, wsPtr); curIdx >= 0 {
+								a.unsplitWorkspace(curIdx)
+							}
 						}
 					}
 				})
