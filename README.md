@@ -8,6 +8,26 @@ recorded in [docs/DECISIONS.md](docs/DECISIONS.md). Native CLI state lives in SQ
 import/export and file-backed SDK defaults. The `orb` binary deliberately coexists with upstream's
 `pi`.
 
+## Apps
+
+The terminal, web, desktop, and Android apps draw the same session view. The captures show a fictional workspace.
+
+| Terminal | Web |
+|---|---|
+| ![Orb in the terminal](docs/img/tui.png) | ![Orb in the browser](docs/img/web-chat.png) |
+
+| Desktop | Desktop, tiled |
+|---|---|
+| ![Orb desktop app](docs/img/desktop-chat-dark.png) | ![Orb desktop app with two tiles](docs/img/desktop-tiles.png) |
+
+| Web: Home | Web: devices (Mitosis) |
+|---|---|
+| ![Orb web Home](docs/img/web-home.png) | ![Orb web devices](docs/img/web-devices.png) |
+
+| Android: Home | Android: session | Android: devices |
+|---|---|---|
+| ![Orb for Android, Home](docs/img/android-home.png) | ![Orb for Android, a session](docs/img/android-chat.png) | ![Orb for Android, devices](docs/img/android-devices.png) |
+
 ## Install
 
 ```sh
