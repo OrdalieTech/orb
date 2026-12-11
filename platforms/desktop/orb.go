@@ -25,6 +25,7 @@ type Orb struct {
 	state   State
 	home    Home
 	rows    map[string][]Row // each followed conversation's rows, as the view last patched them
+	rowRev  map[string]int   // incremented on every rows patch per tab so streaming spans always re-render
 	alert   func(tab, title, text string)
 	visible bool
 	shown   []string
@@ -246,6 +247,7 @@ func (o *Orb) heard(line []byte) {
 			for id := range o.rows {
 				if o.tab(id) == nil {
 					delete(o.rows, id)
+					delete(o.rowRev, id)
 				}
 			}
 		})
@@ -258,6 +260,10 @@ func (o *Orb) heard(line []byte) {
 		o.update(func() {
 			rows := o.rows[m.Tab]
 			o.rows[m.Tab] = append(rows[:min(m.At, len(rows)):min(m.At, len(rows))], m.Rows...)
+			if o.rowRev == nil {
+				o.rowRev = map[string]int{}
+			}
+			o.rowRev[m.Tab]++
 		})
 	case "alert":
 		var a struct{ Tab, Title, Text string }

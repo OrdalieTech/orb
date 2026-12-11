@@ -185,6 +185,7 @@ func (a *app) activateWorkspace(i int) bool {
 	a.overview = false
 	a.stack, a.fresh = nil, nil
 	a.scrollActiveTabIntoView()
+	a.syncShownTabs()
 	a.saveTiles()
 	return true
 }
@@ -972,6 +973,15 @@ func (a *app) layout(x *tile, corner, left bool) {
 		glide.Animation = moving
 	}
 	e := ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(pal.bg), ui.Animate(&glide)).Ref(&x.at)
+	if !a.carouselNeighbor && many {
+		tileRef := x
+		e.OnPointer(func(ev ui.PointerEvent) {
+			if ev.Kind == ui.PointerPress && a.active != tileRef {
+				a.activate(tileRef)
+				a.bump()
+			}
+		})
+	}
 	if !a.carouselNeighbor && many && x != a.active {
 		dim := float32(0.84)
 		if o.state.Prefs.UnfocusedDim != nil {

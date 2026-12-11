@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -308,5 +309,105 @@ func TestTabsStress_ToastAutoDismissAndRapidReplacement(t *testing.T) {
 	}
 	if a.rev.Get() <= revBefore {
 		t.Fatalf("expected expired toast to bump a.rev (before=%d after=%d)", revBefore, a.rev.Get())
+	}
+}
+
+func TestCarouselTabFocusFollowsSideFocusAndUpdatesShownNeighbors(t *testing.T) {
+	st := State{
+		Up:   true,
+		Self: "self",
+		Tabs: []Tab{
+			{ID: "t0", Title: "Alpha", Peer: "self", Online: true, Loaded: true},
+			{ID: "t1", Title: "Beta", Peer: "self", Online: true, Loaded: true},
+			{ID: "t2", Title: "Gamma", Peer: "self", Online: true, Loaded: true},
+			{ID: "t3", Title: "Delta", Peer: "self", Online: true, Loaded: true},
+		},
+	}
+	rows := map[string][]Row{
+		"t0": {{Key: "r0", Kind: "md", Block: &Block{Type: "p", Spans: []Span{{Text: "left-0"}}}}},
+		"t1": {{Key: "r1", Kind: "md", Block: &Block{Type: "p", Spans: []Span{{Text: "center-1"}}}}},
+		"t2": {{Key: "r2", Kind: "md", Block: &Block{Type: "p", Spans: []Span{{Text: "right-2"}}}}},
+		"t3": {{Key: "r3", Kind: "md", Block: &Block{Type: "p", Spans: []Span{{Text: "far-3"}}}}},
+	}
+	o := testOrb(st, Home{}, rows)
+	a := testApp(t, o)
+	a.syncTabs()
+	a.selectWorkspace(1, false)
+
+	tt := ui.NewTester(a.view, 1440, 900)
+	frames(tt, a.o)
+
+	// Switching via carousel must immediately update o.shown to include the new ±1 neighbors
+	// and bump Top Bar state so tab focus follows side focus.
+	revBefore := a.rev.Get()
+	a.selectWorkspaceFromCarousel(2)
+	frames(tt, a.o)
+
+	if a.activeWS != 2 || a.tab != "t2" {
+		t.Fatalf("expected activeWS=2 tab=t2, got ws=%d tab=%q", a.activeWS, a.tab)
+	}
+	if a.rev.Get() <= revBefore {
+		t.Fatalf("expected selectWorkspaceFromCarousel to bump Top Bar rev")
+	}
+	for _, want := range []string{"t1", "t2", "t3"} {
+		if !slices.Contains(a.o.shown, want) {
+			t.Fatalf("expected o.shown to include neighbor/center %q, got %v", want, a.o.shown)
+		}
+	}
+	for _, idx := range []int{1, 2, 3} {
+		if k := a.wsCardRenderKey(idx); !k.mounted {
+			t.Fatalf("expected workspace %d to remain mounted around activeWS=2", idx)
+		}
+	}
+}
+
+func TestCarouselNeighborsRenderLiveStreamingProgression(t *testing.T) {
+	st := State{
+		Up:   true,
+		Self: "self",
+		Tabs: []Tab{
+			{ID: "t0", Title: "Left", Peer: "self", Online: true, Loaded: true, Busy: true, Streaming: true},
+			{ID: "t1", Title: "Center", Peer: "self", Online: true, Loaded: true},
+			{ID: "t2", Title: "Right", Peer: "self", Online: true, Loaded: true, Busy: true, Streaming: true},
+		},
+	}
+	rows := map[string][]Row{
+		"t0": {{Key: "p0", Kind: "md", Block: &Block{Type: "p", Spans: []Span{{Text: "step 1"}}}}},
+		"t1": {{Key: "p1", Kind: "md", Block: &Block{Type: "p", Spans: []Span{{Text: "center"}}}}},
+		"t2": {{Key: "p2", Kind: "md", Block: &Block{Type: "p", Spans: []Span{{Text: "alpha"}}}}},
+	}
+	o := testOrb(st, Home{}, rows)
+	o.rowRev = map[string]int{"t0": 1, "t1": 1, "t2": 1}
+	a := testApp(t, o)
+	a.syncTabs()
+	a.selectWorkspace(1, false)
+
+	tt := ui.NewTester(a.view, 1440, 900)
+	frames(tt, a.o)
+
+	kLeftBefore := a.tabTranscriptKey("t0", true)
+	kRightBefore := a.tabTranscriptKey("t2", true)
+
+	// Simulate streaming token arrival inside an existing Markdown paragraph span (len(rows)
+	// and len(Block.Text) stay unchanged; only Block.Spans + o.rowRev + Processes update).
+	a.o.rows["t0"][0].Block.Spans[0].Text = "step 1 -> step 2 live progress"
+	a.o.rowRev["t0"]++
+	a.o.state.Tabs[2].Processes = []Process{{ID: "sub-1", Kind: "subagent", Verb: "worker", Detail: "running tests", State: "running"}}
+	a.o.rows["t2"][0].Block.Spans[0].Text = "alpha -> beta live progress"
+	a.o.rowRev["t2"]++
+	a.bumpData()
+	frames(tt, a.o)
+
+	if a.tabTranscriptKey("t0", true) == kLeftBefore {
+		t.Fatal("left neighbor tabTranscriptKey did not change on streaming span update")
+	}
+	if a.tabTranscriptKey("t2", true) == kRightBefore {
+		t.Fatal("right neighbor tabTranscriptKey did not change on streaming span + process update")
+	}
+	if !tt.HasText("step 2 live progress") {
+		t.Fatal("left neighbor failed to render live streaming progression")
+	}
+	if !tt.HasText("beta live progress") {
+		t.Fatal("right neighbor failed to render live streaming progression")
 	}
 }

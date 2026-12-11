@@ -34,18 +34,42 @@ var (
 	desatSatVar = desatShader.Uniform("Saturation")
 )
 
+// carouselSpanAt returns the scroll distance between workspace i and its adjacent neighbor so
+// focus curves remain exact even when single-pane and wider split workspaces sit side by side.
+func carouselSpanAt(targets []float32, i int, fallback float32) float32 {
+	if i >= 0 && i < len(targets) {
+		var span float32
+		if i > 0 {
+			span = abs32(targets[i] - targets[i-1])
+		}
+		if i+1 < len(targets) {
+			right := abs32(targets[i+1] - targets[i])
+			if span == 0 || (right > 0 && right < span) {
+				span = right
+			}
+		}
+		if span > 0 {
+			return span
+		}
+	}
+	if fallback > 0 {
+		return fallback
+	}
+	return 840
+}
+
 // wsFocusProgress returns a reactive [0..1] focus level for workspace i driven directly by
 // ScrollState.X() at 120Hz so Top Bar tabs progressively brighten and bold as you scroll.
 func (a *app) wsFocusProgress(i int) float32 {
+	if a.home || a.overview {
+		return 0
+	}
 	if a.carouselScroll != nil && i >= 0 && i < len(a.carouselTargets) {
-		span := a.carouselPitch
-		if span <= 0 {
-			span = 840
-		}
+		span := carouselSpanAt(a.carouselTargets, i, a.carouselPitch)
 		d := abs32(a.carouselScroll.X()-a.carouselTargets[i]) / span
 		return min(max(1-d, 0), 1)
 	}
-	if !a.home && i == a.activeWS {
+	if i == a.activeWS {
 		return 1
 	}
 	return 0
@@ -188,12 +212,13 @@ func (a *app) wsCardRenderKey(idx int) cardRenderKey {
 	if dist < 0 {
 		dist = -dist
 	}
-	// Keep the target card mounted immediately during a glide too so it's always ready on screen!
+	// Keep neighbors of BOTH the settled mount center AND the active destination mounted so
+	// adjacent conversations never drop out or show blank while gliding or switching rapidly.
 	activeDist := idx - a.activeWS
 	if activeDist < 0 {
 		activeDist = -activeDist
 	}
-	mounted := dist <= carouselMountSpan || activeDist == 0
+	mounted := dist <= carouselMountSpan || activeDist <= carouselMountSpan
 	if !mounted {
 		return cardRenderKey{mounted: false}
 	}
@@ -238,6 +263,47 @@ func (a *app) wsCardRenderKey(idx int) cardRenderKey {
 	return cardRenderKey{mounted: true, sig: sb.String()}
 }
 
+// scheduleCarouselSettle guarantees carouselTarget, carouselMountWS, and Top Bar focus settle
+// cleanly after any animated glide (whether initiated by touchpad swipe, side click, or Top Bar).
+func (a *app) scheduleCarouselSettle(scroll *ui.ScrollState, target int) {
+	if scroll == nil || a.o == nil || a.o.win == nil {
+		return
+	}
+	expected := target
+	var settle func(int)
+	settle = func(tries int) {
+		if a.carouselScroll != scroll || a.activeWS != expected {
+			return
+		}
+		if scroll.Scrolling() && tries > 0 {
+			time.AfterFunc(60*time.Millisecond, func() {
+				if a.o != nil && a.o.win != nil {
+					a.o.win.Update(func() { settle(tries - 1) })
+				}
+			})
+			return
+		}
+		if expected >= 0 && expected < len(a.carouselTargets) && abs32(scroll.X()-a.carouselTargets[expected]) > 1.5 {
+			scroll.ScrollTo(a.carouselTargets[expected], 0)
+		}
+		a.carouselTarget = -1
+		if a.carouselActiveWS != nil && a.carouselActiveWS.Peek() != expected {
+			a.carouselActiveWS.Set(expected)
+		}
+		if a.carouselMountWS != nil && a.carouselMountWS.Peek() != expected {
+			a.carouselMountWS.Set(expected)
+		}
+		a.scrollActiveTabIntoView()
+		a.syncShownTabs()
+		a.bump()
+	}
+	time.AfterFunc(200*time.Millisecond, func() {
+		if a.o != nil && a.o.win != nil {
+			a.o.win.Update(func() { settle(6) })
+		}
+	})
+}
+
 // syncCarouselScroll smoothly glides the persistent native ScrollSnap rail to workspace idx
 // using card.ScrollIntoView (which routes through MyGo's native snap.reveal so layout bumps
 // inside cards never cancel the 150ms spring glide).
@@ -277,6 +343,7 @@ func (a *app) syncCarouselScroll(idx int, instant bool) {
 			Align:     style.Center,
 			Animation: &anim,
 		})
+		a.scheduleCarouselSettle(a.carouselScroll, idx)
 		return
 	}
 	if instant {
@@ -289,6 +356,7 @@ func (a *app) syncCarouselScroll(idx int, instant bool) {
 	}
 	a.carouselTarget = idx
 	a.carouselScroll.ScrollTo(targetX, 0, carouselGlide)
+	a.scheduleCarouselSettle(a.carouselScroll, idx)
 }
 
 // renderNativeCarousel mounts ONE persistent MyGo 1.0 ScrollSnap horizontal strip containing
@@ -312,7 +380,6 @@ func (a *app) renderNativeCarousel(winW float32) {
 	a.carouselCards = make([]ui.Element, n)
 
 	initialIdx := min(max(a.activeWS, 0), n-1)
-	a.carouselTarget = initialIdx
 	if a.carouselActiveWS == nil {
 		a.carouselActiveWS = ui.NewSignal(initialIdx)
 	} else {
@@ -324,6 +391,16 @@ func (a *app) renderNativeCarousel(winW float32) {
 		a.carouselMountWS.Set(initialIdx)
 	}
 	scroll.ScrollTo(targets[initialIdx], 0)
+	if targets[initialIdx] > 1 {
+		a.carouselTarget = initialIdx
+		c.After(120*time.Millisecond, func() {
+			if a.carouselScroll == scroll && a.carouselTarget == initialIdx {
+				a.carouselTarget = -1
+			}
+		})
+	} else {
+		a.carouselTarget = -1
+	}
 	if !a.home && !isClientTab(a.tab) && a.active != nil && !a.active.shell {
 		a.focus++
 	}
@@ -343,18 +420,23 @@ func (a *app) renderNativeCarousel(winW float32) {
 			return
 		}
 		if a.carouselTarget >= 0 && a.carouselTarget < len(targets) {
-			if abs32(x-targets[a.carouselTarget]) < 5 {
+			if abs32(x-targets[a.carouselTarget]) < 12 {
 				settled := a.carouselTarget
 				a.carouselTarget = -1
-				// Defer neighbor mount/unmount until AFTER the 150ms glide has landed (zero stutter!).
+				if a.carouselActiveWS != nil && a.carouselActiveWS.Peek() != settled {
+					a.carouselActiveWS.Set(settled)
+				}
 				if a.carouselMountWS != nil && a.carouselMountWS.Peek() != settled {
 					a.carouselMountWS.Set(settled)
 				}
+				a.scrollActiveTabIntoView()
+				a.syncShownTabs()
+				a.bump()
 			}
 			return
 		}
 		idx := nearestIdx(x)
-		if idx < len(targets) && abs32(x-targets[idx]) < 5 {
+		if idx < len(targets) && abs32(x-targets[idx]) < 12 {
 			if a.carouselMountWS != nil && a.carouselMountWS.Peek() != idx {
 				a.carouselMountWS.Set(idx)
 			}
@@ -363,7 +445,18 @@ func (a *app) renderNativeCarousel(winW float32) {
 			}
 		}
 	}
-	ui.Watch(scroll.X, func(x, _ float32) { syncFromScroll(x) })
+	ui.Watch(scroll.X, func(x, _ float32) {
+		if a.carouselScroll == scroll && len(a.workspaces) > 0 {
+			// Keep Top Bar scroll following the currently centered workspace in real time during drags.
+			if idx := nearestIdx(x); idx >= 0 && idx < len(a.workspaces) {
+				if el, ok := a.wsTabEls[a.workspaces[idx].id]; ok && a.wsLastScrolledID != a.workspaces[idx].id {
+					a.wsLastScrolledID = a.workspaces[idx].id
+					el.ScrollIntoView(ui.ScrollIntoViewOptions{})
+				}
+			}
+		}
+		syncFromScroll(x)
+	})
 	ui.Watch(scroll.Scrolling, func(scrolling, was bool) {
 		if !scrolling && was {
 			syncFromScroll(scroll.X())
@@ -424,7 +517,8 @@ func (a *app) renderNativeCarousel(winW float32) {
 	}
 
 	// glideTo switches active workspace and launches the 150ms magnetic spring WITHOUT rebuilding
-	// card subtrees during the glide (zero stutter!). Neighbor mounting settles once landed.
+	// card subtrees during the glide (zero stutter!). Neighbor mounting and Top Bar active state
+	// settle cleanly once landed via scheduleCarouselSettle.
 	glideTo := func(target int) {
 		target = min(max(target, 0), len(targets)-1)
 		if target != a.activeWS {
@@ -433,28 +527,8 @@ func (a *app) renderNativeCarousel(winW float32) {
 			// Spring back cleanly to the exact centered offset when a small drag cancels.
 			a.carouselTarget = target
 			scroll.ScrollTo(targets[target], 0, carouselGlide)
+			a.scheduleCarouselSettle(scroll, target)
 		}
-		// Defer neighbor mount/unmount until AFTER the spring has genuinely landed so a
-		// mid-glide mount/unmount layout pass can NEVER cancel the spring halfway!
-		expected := target
-		var settle func(int)
-		settle = func(tries int) {
-			if a.carouselScroll != scroll || a.activeWS != expected {
-				return
-			}
-			if scroll.Scrolling() && tries > 0 {
-				c.After(60*time.Millisecond, func() { settle(tries - 1) })
-				return
-			}
-			if expected < len(targets) && abs32(scroll.X()-targets[expected]) > 1.5 {
-				scroll.ScrollTo(targets[expected], 0)
-			}
-			a.carouselTarget = -1
-			if a.carouselMountWS != nil && a.carouselMountWS.Peek() != expected {
-				a.carouselMountWS.Set(expected)
-			}
-		}
-		c.After(220*time.Millisecond, func() { settle(6) })
 	}
 
 	finishHorizontalGesture := func(seq int) {
@@ -685,7 +759,7 @@ func (a *app) renderNativeCarousel(winW float32) {
 				ws := a.workspaces[idx]
 				cardW := widths[idx]
 				targetX := targets[idx]
-				span := cardW + carouselGap
+				span := carouselSpanAt(targets, idx, cardW+carouselGap)
 
 				focusOf := func() float32 {
 					d := abs32(scroll.X()-targetX) / span
@@ -836,6 +910,7 @@ func (a *app) selectWorkspaceFromCarousel(i int) {
 	if a.carouselMountWS != nil {
 		a.carouselMountWS.Set(i)
 	}
+	a.bump()
 }
 
 func abs32(v float32) float32 {

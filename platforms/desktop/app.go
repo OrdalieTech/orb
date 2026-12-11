@@ -684,15 +684,28 @@ func (a *app) syncStateForFrame() {
 		a.linger--
 	}
 	a.dragging, a.dragNow = a.linger > 0, false
+	a.syncShownTabs()
+	a.selSeen = false
+	a.settlePinch()
+}
+
+// syncShownTabs tells Mitosis view which tabs are currently visible (active workspace + carousel
+// neighbors ±1, or all tabs in Overview) so neighbors always receive live streaming progression.
+func (a *app) syncShownTabs() {
+	if a.o == nil {
+		return
+	}
 	var shown []string
 	if a.overview {
-		for _, t := range o.state.Tabs {
+		for _, t := range a.o.state.Tabs {
 			shown = append(shown, t.ID)
 		}
 	} else {
-		for _, t := range a.onScreen().tiles(nil) {
-			if t.tab != "" && !isClientTab(t.tab) && !slices.Contains(shown, t.tab) {
-				shown = append(shown, t.tab)
+		if top := a.onScreen(); top != nil {
+			for _, t := range top.tiles(nil) {
+				if t.tab != "" && !isClientTab(t.tab) && !slices.Contains(shown, t.tab) {
+					shown = append(shown, t.tab)
+				}
 			}
 		}
 		if !a.carouselOff && !a.home && len(a.workspaces) >= 2 {
@@ -708,9 +721,7 @@ func (a *app) syncStateForFrame() {
 			}
 		}
 	}
-	o.show(shown)
-	a.selSeen = false
-	a.settlePinch()
+	a.o.show(shown)
 }
 
 // titleBar is the top of a tile: it drags the window, leaves the window's controls their room in

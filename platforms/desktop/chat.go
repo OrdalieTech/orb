@@ -62,9 +62,15 @@ func (a *app) tabTranscriptKey(tabID string, neighbor bool) string {
 	}
 	rows := a.o.rows[tabID]
 	var sb strings.Builder
-	sb.Grow(96)
-	fmt.Fprintf(&sb, "%v:%v:%v:%v:%v:%v:%v:%d:%s:%d",
-		neighbor, t.Acting, t.Busy, t.Streaming, t.Loaded, t.Asleep, t.Earlier, len(rows), t.Status, len(t.Slots))
+	sb.Grow(128)
+	fmt.Fprintf(&sb, "%v:%v:%v:%v:%v:%v:%v:%d:%d:%s:%d:%d",
+		neighbor, t.Acting, t.Busy, t.Streaming, t.Loaded, t.Asleep, t.Earlier, len(rows), a.o.rowRev[tabID], t.Status, len(t.Slots), len(t.Processes))
+	if t.Ask != nil {
+		fmt.Fprintf(&sb, ":ask:%s:%s", t.Ask.ID, t.Ask.Title)
+	}
+	for _, pr := range t.Processes {
+		fmt.Fprintf(&sb, "|p:%s:%s:%s", pr.ID, pr.State, pr.Detail)
+	}
 	if a.dismissedBlue[tabID] {
 		sb.WriteString(":db")
 	}
@@ -96,9 +102,12 @@ func (a *app) tabTranscriptKey(tabID string, neighbor bool) string {
 	}
 	if len(rows) > 0 {
 		last := rows[len(rows)-1]
-		fmt.Fprintf(&sb, ":%s:%d:%s:%s:%v:%d", last.Key, len(last.Text), last.What, last.Now, last.Live, last.Failed)
+		fmt.Fprintf(&sb, ":%s:%d:%s:%s:%v:%d:%d", last.Key, len(last.Text), last.What, last.Now, last.Live, last.Failed, len(last.Actions))
 		if last.Block != nil {
-			fmt.Fprintf(&sb, ":%s:%d", last.Block.Type, len(last.Block.Text))
+			fmt.Fprintf(&sb, ":%s:%d:%d:%d:%d", last.Block.Type, len(last.Block.Text), len(last.Block.Spans), len(last.Block.Blocks), len(last.Block.Rows))
+		}
+		if last.Exchange != nil {
+			fmt.Fprintf(&sb, ":ex:%s:%v:%d", last.Exchange.Status, last.Exchange.Live, len(last.Exchange.Children))
 		}
 	}
 	for _, s := range t.Slots {
