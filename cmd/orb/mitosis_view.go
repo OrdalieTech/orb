@@ -502,7 +502,7 @@ func runMitosisView(parent context.Context, link remoteLink, streams cliStreams)
 	if agentDir, err := config.GetAgentDir(); err == nil {
 		if settings, err := config.NewSettingsManager("", config.WithAgentDir(agentDir), config.WithProjectTrusted(false)); err == nil {
 			reg := modetheme.Load(modetheme.LoadOptions{AgentDir: agentDir})
-			modetheme.Initialize(reg, settings.GetTheme(), modetheme.TerminalThemeUnknown, nil)
+			modetheme.Initialize(reg, settings.GetTheme(), modetheme.Dark, nil)
 		}
 	}
 	ui := tui.NewTUI(tui.NewProcessTerminal())
