@@ -2,6 +2,7 @@ package subagents
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -43,7 +44,7 @@ const (
 // ponytail: `mode` is the only unconditionally required field — task/tasks are
 // required per branch, which plain JSON Schema cannot say without a oneOf that
 // several providers reject. Execute rejects the wrong pairing with a clear error.
-var subagentSchema = ai.JSONSchema(`{"type":"object","required":["mode"],"properties":{"mode":{"type":"string","enum":["single","parallel"],"description":"single runs one child from task/agent; parallel runs every entry of tasks concurrently."},"task":{"type":"string","description":"Self-contained instruction for the child, including any context it needs. Required when mode is single."},"agent":{"type":"string","enum":["scout","worker","reviewer"],"description":"Built-in role or configured external CLI. An external CLI receives only the task text on stdin (context and tools do not apply) and must finish within 10 minutes. Defaults to worker."},"context":{"type":"string","enum":["fresh","fork"],"description":"fresh starts with an empty conversation; fork continues from the parent conversation so far. Defaults to fresh."},"tools":{"type":"array","items":{"type":"string"},"description":"Optional subset of the role's tools; names outside the role are dropped, and an empty array leaves the child with no tools."},"tasks":{"type":"array","maxItems":32,"description":"Children to run concurrently, at most 32 per call. Required when mode is parallel; ignored otherwise.","items":{"type":"object","required":["task"],"properties":{"task":{"type":"string","description":"Self-contained instruction for this child."},"agent":{"type":"string","enum":["scout","worker","reviewer"],"description":"Built-in role or configured external CLI. An external CLI receives only the task text on stdin (context and tools do not apply) and must finish within 10 minutes. Defaults to worker."},"context":{"type":"string","enum":["fresh","fork"],"description":"fresh or fork for this task. Defaults to fresh."},"tools":{"type":"array","items":{"type":"string"},"description":"Optional subset of this role's tools."}}}}}}`)
+var subagentSchema = ai.JSONSchema(`{"type":"object","required":["mode"],"properties":{"mode":{"type":"string","enum":["single","parallel"],"description":"single runs one child from task/agent; parallel runs every entry of tasks concurrently."},"task":{"type":"string","description":"Self-contained instruction for the child, including any context it needs. Required when mode is single."},"agent":{"type":"string","enum":["scout","worker","reviewer"],"description":"Built-in role or configured external CLI. An external CLI receives only the task text on stdin (context and tools do not apply) and must finish within 10 minutes. Defaults to worker."},"context":{"type":"string","enum":["fresh","fork"],"description":"fresh starts with an empty conversation; fork continues from the parent conversation so far. Defaults to fresh."},"thinking":{"type":"string","enum":["off","minimal","low","medium","high","xhigh","max"],"description":"Effort for built-in children; defaults to your thinking level."},"tools":{"type":"array","items":{"type":"string"},"description":"Optional subset of the role's tools; names outside the role are dropped, and an empty array leaves the child with no tools."},"tasks":{"type":"array","maxItems":32,"description":"Children to run concurrently, at most 32 per call. Required when mode is parallel; ignored otherwise.","items":{"type":"object","required":["task"],"properties":{"task":{"type":"string","description":"Self-contained instruction for this child."},"agent":{"type":"string","enum":["scout","worker","reviewer"],"description":"Built-in role or configured external CLI. An external CLI receives only the task text on stdin (context and tools do not apply) and must finish within 10 minutes. Defaults to worker."},"context":{"type":"string","enum":["fresh","fork"],"description":"fresh or fork for this task. Defaults to fresh."},"thinking":{"type":"string","enum":["off","minimal","low","medium","high","xhigh","max"],"description":"Override the call's thinking level for this built-in child."},"tools":{"type":"array","items":{"type":"string"},"description":"Optional subset of this role's tools."}}}}}}`)
 
 type archetype struct {
 	prompt string
@@ -59,21 +60,23 @@ var archetypes = map[string]archetype{
 }
 
 type subagentInput struct {
-	Task    string         `json:"task"`
-	Agent   string         `json:"agent"`
-	Mode    string         `json:"mode"`
-	Tasks   []subagentTask `json:"tasks"`
-	Context string         `json:"context"`
-	Tools   []string       `json:"tools"`
-	Model   string         `json:"model"`
+	Task     string                `json:"task"`
+	Agent    string                `json:"agent"`
+	Mode     string                `json:"mode"`
+	Tasks    []subagentTask        `json:"tasks"`
+	Context  string                `json:"context"`
+	Tools    []string              `json:"tools"`
+	Model    string                `json:"model"`
+	Thinking ai.ModelThinkingLevel `json:"thinking"`
 }
 
 type subagentTask struct {
-	Task    string   `json:"task"`
-	Agent   string   `json:"agent"`
-	Context string   `json:"context"`
-	Tools   []string `json:"tools"`
-	Model   string   `json:"model"`
+	Task     string                `json:"task"`
+	Agent    string                `json:"agent"`
+	Context  string                `json:"context"`
+	Tools    []string              `json:"tools"`
+	Model    string                `json:"model"`
+	Thinking ai.ModelThinkingLevel `json:"thinking"`
 }
 
 // cappedOutput grows on demand up to externalOutputLimit; each stream has a
@@ -272,6 +275,7 @@ func Extension(injected engine.StreamFn, policy *permissions.Policy, settings *c
 				default:
 					return engine.AgentToolResult{}, fmt.Errorf("subagent: mode must be single or parallel")
 				}
+				parentLevel := extensionContext.ThinkingLevel()
 				for index := range tasks {
 					if strings.TrimSpace(tasks[index].Task) == "" {
 						return engine.AgentToolResult{}, fmt.Errorf("subagent: task is required")
@@ -289,9 +293,15 @@ func Extension(injected engine.StreamFn, policy *permissions.Policy, settings *c
 					if tasks[index].Context != "fresh" && tasks[index].Context != "fork" {
 						return engine.AgentToolResult{}, fmt.Errorf("subagent: context must be fresh or fork")
 					}
-					if model := tasks[index].Model; model != "" && !slices.Contains(models, model) {
-						return engine.AgentToolResult{}, fmt.Errorf("subagent: model %q is not offered", model)
+					level := parentLevel
+					if model := tasks[index].Model; model != "" {
+						if !slices.Contains(models, model) {
+							return engine.AgentToolResult{}, fmt.Errorf("subagent: model %q is not offered", model)
+						}
+						provider, id, _ := strings.Cut(model, "/")
+						level = cmp.Or(settings.GetModelThinkingLevel(provider, id), parentLevel)
 					}
+					tasks[index].Thinking = cmp.Or(tasks[index].Thinking, input.Thinking, level)
 				}
 
 				// Capture the session and bus while live; joined children may outlive disposal.
@@ -552,7 +562,7 @@ func runChild(ctx context.Context, parent extensions.Context, injected engine.St
 		}
 	}
 	options.CWD, options.Model = parent.CWD(), model
-	options.ThinkingLevel, options.Tools = ai.ModelThinkingOff, tools
+	options.ThinkingLevel, options.Tools = task.Thinking, tools
 	options.SessionManager, options.Settings = manager, settings
 	options.Resources = &agent.Resources{SystemPrompt: &prompt}
 	options.ExtensionRegistry = extensionRegistry

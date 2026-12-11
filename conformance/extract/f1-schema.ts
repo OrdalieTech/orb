@@ -790,6 +790,8 @@ async function validationCases(Type: any, StringEnum: any): Promise<ValidationCa
 			arguments: j({ mode: "parallel", tasks: Array.from({ length: 33 }, () => ({ task: "a" })) }),
 		},
 		{ name: "subagent-bad-agent", tool: "subagent", schema: subagentSchema, arguments: j({ mode: "single", task: "a", agent: "Worker" }) },
+		{ name: "subagent-thinking", tool: "subagent", schema: subagentSchema, arguments: j({ mode: "single", task: "a", thinking: "high" }) },
+		{ name: "subagent-task-thinking-invalid", tool: "subagent", schema: subagentSchema, arguments: j({ mode: "parallel", tasks: [{ task: "a", thinking: "none" }] }) },
 		{ name: "subagent-tools-string", tool: "subagent", schema: subagentSchema, arguments: j({ mode: "single", task: "a", tools: "read" }) },
 		{
 			name: "subagent-model-outside-offer",

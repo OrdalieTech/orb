@@ -133,6 +133,63 @@ func externalSubagentTool(t *testing.T, commands map[string]any) engine.AgentToo
 	return pluginTool(t, "subagents", "subagent", Extension(nil, nil, settings), extensions.RunnerOptions{})
 }
 
+func TestSubagentThinkingAtDispatch(t *testing.T) {
+	root := t.TempDir()
+	settings := must(config.NewSettingsManager(root, config.WithAgentDir(root+"/agent")))
+	settings.SetPluginSetting("subagents", "models", []any{"openai-codex/gpt-6.1-sol"})
+	settings.SetModelThinkingLevel("openai-codex", "gpt-6.1-sol", ai.ModelThinkingMedium)
+	model := &ai.Model{ID: "gpt-6.3-astra", Provider: "openai-codex", API: ai.APIOpenAICodexResponses, Reasoning: true}
+	parent := ai.ModelThinkingHigh
+	stream := func(ctx context.Context, m *ai.Model, request ai.Context, opts *ai.SimpleStreamOptions) (ai.AssistantMessageEventStream, error) {
+		effort := "none"
+		if opts.Reasoning != nil {
+			effort = string(*opts.Reasoning)
+		}
+		p := faux.New(faux.Options{TokenSize: faux.FixedTokenSize(1000)})
+		p.SetResponses([]faux.ResponseStep{faux.AssistantMessage(m.ID + ":" + effort)})
+		return p.StreamSimple(ctx, m, request, opts)
+	}
+	tool := pluginTool(t, "subagents", "subagent", Extension(stream, nil, settings), extensions.RunnerOptions{
+		CWD: root, ModelRegistry: must(config.NewModelRegistry(root + "/agent")),
+		ContextActions: extensions.ContextActions{GetModel: func() *ai.Model { return model }},
+		Actions:        extensions.Actions{GetThinkingLevel: func() (engine.ThinkingLevel, error) { return parent, nil }},
+	})
+	run := func(input map[string]any) string {
+		t.Helper()
+		result, err := tool.Execute(context.Background(), "delegate", input, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ai.ContentText(result.Content)
+	}
+	if got := run(map[string]any{"mode": "single", "task": "first"}); got != "gpt-6.3-astra:high" {
+		t.Fatalf("single = %q", got)
+	}
+	tasks := make([]any, 10)
+	for i := range tasks {
+		tasks[i] = map[string]any{"task": "review"}
+	}
+	if got := run(map[string]any{"mode": "parallel", "tasks": tasks}); strings.Count(got, "gpt-6.3-astra:high") != 10 {
+		t.Fatalf("parallel = %q", got)
+	}
+	parent = ai.ModelThinkingMedium
+	if got := run(map[string]any{"mode": "single", "task": "second"}); got != "gpt-6.3-astra:medium" {
+		t.Fatalf("stale parent = %q", got)
+	}
+	parent = ai.ModelThinkingHigh
+	if got := run(map[string]any{"mode": "single", "task": "other", "model": "openai-codex/gpt-6.1-sol"}); got != "gpt-6.1-sol:medium" {
+		t.Fatalf("model override = %q", got)
+	}
+	model.ThinkingLevelMap = &map[ai.ModelThinkingLevel]*string{"off": nil, "minimal": nil}
+	tasks = []any{map[string]any{"task": "one"}, map[string]any{"task": "two", "thinking": "off"}}
+	got := run(map[string]any{"mode": "parallel", "thinking": "medium", "tasks": tasks})
+	require(t, strings.Contains(got, "gpt-6.3-astra:medium") && strings.Contains(got, "gpt-6.3-astra:low"), "overrides = %q", got)
+	model.Reasoning = false
+	if got := run(map[string]any{"mode": "single", "task": "plain"}); got != "gpt-6.3-astra:none" {
+		t.Fatalf("non-reasoning = %q", got)
+	}
+}
+
 func TestSubagentParallelReturnsTwoChildResults(t *testing.T) {
 	provider := faux.New(faux.Options{TokenSize: faux.FixedTokenSize(1000)})
 	var returned string

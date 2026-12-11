@@ -124,10 +124,44 @@ func codexModels(known *Catalog, live []codexLiveModel) []ai.Model {
 			}
 			model.Reasoning = len(item.ReasoningLevels) > 0
 		}
+		if levels := codexThinkingLevels(item.ReasoningLevels); levels != nil {
+			model.Reasoning, model.ThinkingLevelMap = true, &levels
+		}
 		if item.ContextWindow > 0 {
 			model.ContextWindow = item.ContextWindow
 		}
 		models = append(models, model)
 	}
 	return models
+}
+
+// A live list is exhaustive. Absent keys in ThinkingLevelMap would implicitly
+// enable off and minimal, even on models that reject both.
+func codexThinkingLevels(entries []any) map[ai.ModelThinkingLevel]*string {
+	if len(entries) == 0 {
+		return nil
+	}
+	levels := make(map[ai.ModelThinkingLevel]*string)
+	for _, level := range ai.SupportedThinkingLevels(nil) {
+		levels[level] = nil
+	}
+	found := false
+	for _, entry := range entries {
+		effort, _ := entry.(string)
+		if obj, ok := entry.(map[string]any); ok {
+			effort, _ = obj["effort"].(string)
+		}
+		level := ai.ModelThinkingLevel(effort)
+		if effort == "none" {
+			level = ai.ModelThinkingOff
+		}
+		if _, ok := levels[level]; ok {
+			levels[level] = &effort
+			found = true
+		}
+	}
+	if !found {
+		return nil
+	}
+	return levels
 }

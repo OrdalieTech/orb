@@ -5,6 +5,8 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+Built-in subagents inherit the parent's thinking level in single and parallel calls, with optional `thinking` overrides per call or task. Codex model refresh now respects the efforts each model supports, avoiding `none` on models such as GPT-6.3 Astra.
+
 ## [0.34.6] - 2026-12-11
 
 Hardens Mitosis P2P sync, accounts, shared files, permissions, editdiff, and Web workspace state from deep deterministic model-based and property-based testing (16 bugs fixed with permanent regression tests), replaces the raw TUI live-view dump with Orb's standard themed Markdown/TUI renderer, fixes eternal Desktop undo toasts, and overhauls split-tab detaching/unsplitting and 50+ tab management across Desktop, Web, and Android.

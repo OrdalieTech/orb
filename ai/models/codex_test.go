@@ -70,6 +70,28 @@ func TestRefreshCodexStoresAccountModels(t *testing.T) {
 	}
 }
 
+func TestCodexLiveEffortsReplaceTemplateAndCachedLevels(t *testing.T) {
+	catalog := mustBuiltin(t)
+	var live []codexLiveModel
+	if err := json.Unmarshal([]byte(`[
+		{"slug":"gpt-6-sol","visibility":"list"},
+		{"slug":"gpt-6.3-astra","visibility":"list","supported_reasoning_levels":[{"effort":"low"},{"effort":"medium"},{"effort":"high"},{"effort":"xhigh"},{"effort":"max"}]},
+		{"slug":"gpt-6.1-sol","visibility":"list","supported_reasoning_levels":[{"effort":"none"},{"effort":"high"}]}
+	]`), &live); err != nil {
+		t.Fatal(err)
+	}
+	got := codexModels(catalog, live)
+	if levels := ai.SupportedThinkingLevels(&got[1]); !reflect.DeepEqual(levels, []ai.ModelThinkingLevel{"low", "medium", "high", "xhigh", "max"}) {
+		t.Fatalf("Astra inherited another model's levels: %v", levels)
+	}
+	if levels := ai.SupportedThinkingLevels(&got[2]); !reflect.DeepEqual(levels, []ai.ModelThinkingLevel{"off", "high"}) {
+		t.Fatalf("known model ignored live levels: %v", levels)
+	}
+	if ai.ClampThinkingLevel(&got[0], ai.ModelThinkingOff) != ai.ModelThinkingOff {
+		t.Fatal("template changed")
+	}
+}
+
 func TestCodexModelsUsesLiveContextWindow(t *testing.T) {
 	catalog := mustBuiltin(t)
 	before, _ := catalog.Find("openai-codex", "gpt-6.1-sol")

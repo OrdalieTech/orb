@@ -82,6 +82,12 @@ A child runs on the parent's model. `models` lists others, as `provider/id`, tha
 may give a child: the tool then has an optional `model` field limited to that list, for one
 call or each parallel task. Without `models` the field does not exist.
 
+Built-in children inherit the parent's current thinking level. Selecting an offered model uses
+its configured level if set. Optional `thinking` on the call overrides either default, and
+`thinking` on an individual parallel task takes precedence over the call. The child's model
+limits the effective level, so `off` becomes `low` on a model whose lowest effort is `low`.
+External CLIs keep their own settings.
+
 Each `external` value is either the command string or
 `{"command": "…", "enabled": false}` — the object form switches a CLI off
 without losing its configuration (the `/plugins` window toggles between the
