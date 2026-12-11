@@ -50,61 +50,67 @@ type pendingAttachment struct {
 // app is everything the window shows that the view does not say: where it is, each conversation's
 // draft, the sheets open.
 type app struct {
-	o            *Orb
-	stack        []screen
-	tab          string                         // the conversation shown, "" for Home
-	allOpen      bool                           // Home shows every open conversation, not the first few
-	target       [2]string                      // the machine and folder Home's next message starts in; none, this computer
-	deviceFilter string                         // Home peer filter (synced with target when picked from MAGI)
-	folderFilter string                         // Home folder filter (synced with target when picked from folder pills)
-	instant      bool                           // a key acted: the frame shows what it did at once, nothing a key does animates
-	closed       []string                       // the threads of the tabs closed, newest last, which ⌘⇧T reopens
-	scale        float32                        // the window's zoom (⌘= ⌘- ⌘0), 0 for 1
-	scaleInited  bool                           // true once initial Prefs.FontScale was applied or user zoomed
-	entering     style.Attr                     // how the tile being built shows what it switched to
-	rev          *ui.Signal[int]                // bumped when state changes to re-run dynamic view
-	sigs         map[string]*ui.Signal[string]  // cached text-input signals keyed by id
-	drafts       map[string]string              // each conversation's draft, "" for Home's
-	attachments  map[string][]pendingAttachment // per-tab pending attachments, "" for Home
-	attachSeq    int                            // monotonic id for pendingAttachment
-	focus        int                            // asked to focus the prompt box, each time it grows
-	typed        string                         // printable text typed while unfocused, forwarded into the active prompt box
-	lastSel      string                         // latest non-empty text selection in a turn or file editor
-	lastSelTab   string                         // tab/pane ID that owns lastSel
-	selSeen      bool                           // true if any selectable element had a selection this frame
-	picker       *picker
-	rename       *renaming
-	root         *tile             // the active workspace's tile tree (or Home leaf when a.home)
-	active       *tile             // the tile the keys act on; a.tab is its conversation
-	workspaces   []*workspace      // Arc-style top-level tabs, each owning its own split tree
-	activeWS     int               // index into workspaces
-	home         bool              // true when showing Home (ORB) instead of a workspace
-	wsSeq        int               // monotonic id generator for workspaces
-	building     *tile             // the tile being built
-	corner       bool              // it reaches the window's top right, where the window's controls are
-	left         bool              // or its top left, where the traffic lights are
-	narrow       bool              // it is too narrow for its bar's details
-	tight        bool              // and for its gauges: a column among four or five
-	barHover     bool              // the pointer is on its bar, which shows its controls
-	tools        bool              // they are drawn: left of its readings, which then stay put
-	dragging     bool              // something is dragged: the tiles show where it would drop
-	dragNow      bool              // a source said so in this frame
-	linger       int               // frames the tiles keep taking a drop after the drag, which arrives after release
-	morph        time.Time         // until when the tiles glide to new places
-	zoomed       *tile             // the tile shown alone, nil for the layout
-	savedTiles   []byte            // the layout as last saved
-	model        string            // the conversation whose model sheet shows, next for a machine's default
-	defaultOf    string            // that machine
-	fresh        *Tab              // what a new conversation starts on: this computer's models and default, nil until read
-	reading      bool              // fresh is being read
-	viewing      [2]string         // an image shown whole: its reference and conversation
-	viewRefs     []string          // all image references in the conversation for gallery navigation
-	viewIndex    int               // current index in viewRefs
-	notice       string            // one line that fades: copied, or why something failed
-	undo         func()            // what takes back what it says, while it shows
-	shells       map[string]*shell // each conversation's terminal, while it lives
-	answer       map[string]string // the free answer typed to an interrupt
-	defaults     map[string]*Tab   // what a new conversation on each machine starts on, as it last said
+	o                *Orb
+	stack            []screen
+	tab              string                         // the conversation shown, "" for Home
+	allOpen          bool                           // Home shows every open conversation, not the first few
+	target           [2]string                      // the machine and folder Home's next message starts in; none, this computer
+	deviceFilter     string                         // Home peer filter (synced with target when picked from MAGI)
+	folderFilter     string                         // Home folder filter (synced with target when picked from folder pills)
+	instant          bool                           // a key acted: the frame shows what it did at once, nothing a key does animates
+	closed           []string                       // the threads of the tabs closed, newest last, which ⌘⇧T reopens
+	scale            float32                        // the window's zoom (⌘= ⌘- ⌘0), 0 for 1
+	scaleInited      bool                           // true once initial Prefs.FontScale was applied or user zoomed
+	entering         style.Attr                     // how the tile being built shows what it switched to
+	rev              *ui.Signal[int]                // bumped when state changes to re-run dynamic view
+	sigs             map[string]*ui.Signal[string]  // cached text-input signals keyed by id
+	drafts           map[string]string              // each conversation's draft, "" for Home's
+	attachments      map[string][]pendingAttachment // per-tab pending attachments, "" for Home
+	attachSeq        int                            // monotonic id for pendingAttachment
+	focus            int                            // asked to focus the prompt box, each time it grows
+	typed            string                         // printable text typed while unfocused, forwarded into the active prompt box
+	lastSel          string                         // latest non-empty text selection in a turn or file editor
+	lastSelTab       string                         // tab/pane ID that owns lastSel
+	selSeen          bool                           // true if any selectable element had a selection this frame
+	picker           *picker
+	rename           *renaming
+	root             *tile                 // the active workspace's tile tree (or Home leaf when a.home)
+	active           *tile                 // the tile the keys act on; a.tab is its conversation
+	workspaces       []*workspace          // Arc-style top-level tabs, each owning its own split tree
+	activeWS         int                   // index into workspaces
+	home             bool                  // true when showing Home (ORB) instead of a workspace
+	wsSeq            int                   // monotonic id generator for workspaces
+	wsDragOverID     string                // workspace id hovered during workspace-tab drag ("" when none)
+	wsDragAfter      bool                  // true when drop-insertion bar shows on right edge of wsDragOverID
+	wsTabEls         map[string]ui.Element // workspace tab elements for ScrollIntoView
+	wsLastScrolledID string                // last active workspace id scrolled into view
+	building         *tile                 // the tile being built
+	corner           bool                  // it reaches the window's top right, where the window's controls are
+	left             bool                  // or its top left, where the traffic lights are
+	narrow           bool                  // it is too narrow for its bar's details
+	tight            bool                  // and for its gauges: a column among four or five
+	barHover         bool                  // the pointer is on its bar, which shows its controls
+	tools            bool                  // they are drawn: left of its readings, which then stay put
+	dragging         bool                  // something is dragged: the tiles show where it would drop
+	dragNow          bool                  // a source said so in this frame
+	linger           int                   // frames the tiles keep taking a drop after the drag, which arrives after release
+	morph            time.Time             // until when the tiles glide to new places
+	zoomed           *tile                 // the tile shown alone, nil for the layout
+	savedTiles       []byte                // the layout as last saved
+	model            string                // the conversation whose model sheet shows, next for a machine's default
+	defaultOf        string                // that machine
+	fresh            *Tab                  // what a new conversation starts on: this computer's models and default, nil until read
+	reading          bool                  // fresh is being read
+	viewing          [2]string             // an image shown whole: its reference and conversation
+	viewRefs         []string              // all image references in the conversation for gallery navigation
+	viewIndex        int                   // current index in viewRefs
+	notice           string                // one line that fades: copied, or why something failed
+	noticeSeq        int                   // guards toast expiry timers against stomping newer notices
+	noticeTTL        time.Duration         // optional override for toast auto-dismissal (0 = default 3s/4.5s)
+	undo             func()                // what takes back what it says, while it shows
+	shells           map[string]*shell     // each conversation's terminal, while it lives
+	answer           map[string]string     // the free answer typed to an interrupt
+	defaults         map[string]*Tab       // what a new conversation on each machine starts on, as it last said
 
 	expanded        map[string]bool              // the actions open, by tab and key
 	activityToggled map[string]bool              // tabs where user explicitly toggled liveActivityBar
@@ -340,13 +346,37 @@ func (a *app) showTab(tab string, focusPrompt bool) {
 // say shows a line for a moment.
 func (a *app) say(s string) { a.offer(s, nil) }
 
-// offer shows a line with what takes it back, for longer: the hand has to reach it.
+// dismissNotice clears the current toast immediately and cancels any pending expiry timer.
+func (a *app) dismissNotice() {
+	a.noticeSeq++
+	if a.notice == "" && a.undo == nil {
+		return
+	}
+	a.notice, a.undo = "", nil
+	a.bump()
+}
+
+// offer shows a line with what takes it back, and auto-dismisses cleanly with a UI bump.
 func (a *app) offer(s string, undo func()) {
+	a.noticeSeq++
+	seq := a.noticeSeq
 	a.notice, a.undo = s, undo
-	time.AfterFunc(map[bool]time.Duration{true: 4, false: 8}[undo == nil]*time.Second, func() {
+	a.bump()
+	dur := a.noticeTTL
+	if dur <= 0 {
+		dur = 3 * time.Second
+		if undo != nil {
+			dur = 4500 * time.Millisecond
+		}
+	}
+	time.AfterFunc(dur, func() {
+		if a.o == nil || a.o.win == nil {
+			return
+		}
 		a.o.win.Update(func() {
-			if a.notice == s {
-				a.notice = ""
+			if a.noticeSeq == seq && a.notice != "" {
+				a.notice, a.undo = "", nil
+				a.bump()
 			}
 		})
 	})
@@ -1045,6 +1075,16 @@ func (a *app) menu() *mygo.Menu {
 			mygo.Separator(),
 			{Label: "Split Right", Accelerator: "Cmd+D", Click: do(func() { a.split(a.active, "right", &tile{}) })},
 			{Label: "Split Down", Accelerator: "Shift+Cmd+D", Click: do(func() { a.split(a.active, "bottom", &tile{}) })},
+			{Label: "Detach Pane to Own Tab", Accelerator: "Shift+Cmd+U", Click: do(func() {
+				if !a.home && a.activeWS >= 0 && a.active != nil {
+					a.detachPane(a.activeWS, a.active)
+				}
+			})},
+			{Label: "Separate Split Tabs", Click: do(func() {
+				if !a.home && a.activeWS >= 0 {
+					a.unsplitWorkspace(a.activeWS)
+				}
+			})},
 			{Label: "Terminal", Accelerator: "Cmd+J", Click: do(func() {
 				if a.tab != "" {
 					a.terminalOf(a.tab)
@@ -1889,16 +1929,20 @@ func (a *app) toast() {
 				return
 			}
 			ui.Row().Key("toast").Style(
-				style.Padding(8, 14), style.Radius(10), style.Background(pal.fg),
-				style.Shadow(style.BoxShadow{X: 0, Y: 8, Blur: 24, Spread: 0, Color: style.RGBA(0, 0, 0, 0.18)}), style.Gap(14),
+				style.Padding(8, 12, 8, 14), style.Radius(10), style.Background(pal.fg),
+				style.Shadow(style.BoxShadow{X: 0, Y: 8, Blur: 24, Spread: 0, Color: style.RGBA(0, 0, 0, 0.18)}), style.Gap(12), style.Align(style.Center),
 				style.Enter(style.Y(16)), style.Exit(style.Y(16)),
 				ui.Animate(&ui.Transition{Animation: passing, Pose: true, Opacity: true}),
 			).
 				Children(func() {
 					ui.Text(a.notice).Style(style.FontSize(small), style.TextColor(pal.bg), style.MaxWidth(520), style.MaxLines(3))
-					if a.undo != nil && press(ui.Text("undo").Style(style.FontSize(small), style.FontWeight(style.Weight(strong)), style.TextColor(pal.bg))) {
-						a.undo()
-						a.notice, a.undo = "", nil
+					if a.undo != nil && press(ui.Text("undo").Style(style.FontSize(small), style.FontWeight(style.Weight(strong)), style.TextColor(pal.bg), style.Cursor(style.CursorPointer))) {
+						fn := a.undo
+						a.dismissNotice()
+						fn()
+					}
+					if press(ui.Text("×").Style(style.FontSize(14), style.TextColor(pal.bg.Alpha(0.72)), style.Cursor(style.CursorPointer)).Tooltip("Dismiss")) {
+						a.dismissNotice()
 					}
 				})
 		})

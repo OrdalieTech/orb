@@ -385,6 +385,41 @@ export function closeWorkspaceLeaf(workspaces, activeWorkspaceId, workspaceId, l
   return { workspaces: nextList, activeWorkspaceId, closedTab, removedWorkspace: false };
 }
 
+export function detachWorkspaceLeaf(workspaces, activeWorkspaceId, workspaceId, leafId) {
+  const list = workspaces || [];
+  const idx = list.findIndex(w => w.id === workspaceId);
+  if (idx < 0) return { workspaces: list, activeWorkspaceId };
+  const ws = list[idx];
+  if (isLeaf(ws.tree)) return { workspaces: list, activeWorkspaceId };
+  const leaf = findLeaf(ws.tree, leafId);
+  if (!leaf) return { workspaces: list, activeWorkspaceId };
+
+  const res = closeTile(ws.tree, leafId);
+  const nextActiveTile = ws.activeTileId === leafId ? res.nextActiveId : ws.activeTileId;
+  const remaining = { ...ws, tree: res.tree, activeTileId: nextActiveTile };
+  const detached = makeWorkspace(leaf.tab || "");
+  const nextList = [...list.slice(0, idx), remaining, detached, ...list.slice(idx + 1)];
+  return { workspaces: nextList, activeWorkspaceId: detached.id };
+}
+
+export function unsplitWorkspace(workspaces, activeWorkspaceId, workspaceId) {
+  const list = workspaces || [];
+  const idx = list.findIndex(w => w.id === workspaceId);
+  if (idx < 0) return { workspaces: list, activeWorkspaceId };
+  const ws = list[idx];
+  const leaves = listLeaves(ws.tree);
+  if (leaves.length <= 1) return { workspaces: list, activeWorkspaceId };
+
+  let focusOffset = 0;
+  const created = leaves.map((leaf, i) => {
+    if (leaf.id === ws.activeTileId) focusOffset = i;
+    return makeWorkspace(leaf.tab || "");
+  });
+  const nextList = [...list.slice(0, idx), ...created, ...list.slice(idx + 1)];
+  const nextActive = activeWorkspaceId === workspaceId ? created[focusOffset].id : activeWorkspaceId;
+  return { workspaces: nextList, activeWorkspaceId: nextActive };
+}
+
 export function serializeWorkspaces(workspaces, activeWorkspaceId) {
   return {
     v: 2,

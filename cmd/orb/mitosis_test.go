@@ -1276,10 +1276,10 @@ func TestASecondOrbFollowsTheOrbHoldingItsConversation(t *testing.T) {
 	if _, err := input.Write([]byte(`{"type":"prompt","message":"from the first"}` + "\n")); err != nil {
 		t.Fatal(err)
 	}
-	wait("the follower", followed, "user: from the first", "assistant: first answer", "idle")
+	wait("the follower", followed, "from the first", "first answer", "idle")
 	requests <- remoteRequest{text: "from the second"}
 	wait("the holder", held, `"text":"from the second"`, `"text":"second answer"`)
-	wait("the follower", followed, "assistant: second answer")
+	wait("the follower", followed, "second answer")
 
 	// Closing the holder leaves the follower free to open the conversation here.
 	_ = input.Close()

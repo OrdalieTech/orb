@@ -120,14 +120,20 @@ class Ctx(
         v.send("close", "tab" to t.id)
         v.home.entries.firstOrNull { it.tab == t.id }?.let { e ->
             val again: () -> Unit = {
-                rt.scope.launch { v.ask("open", "key" to e.key).obj?.optString("tab")?.takeIf(String::isNotEmpty)?.let { id -> v.send("move", "tab" to id, "to" to at); nav.show(id) } }
+                rt.scope.launch {
+                    v.ask("open", "key" to e.key).obj?.optString("tab")?.takeIf(String::isNotEmpty)?.let { id ->
+                        val target = clampReopenIndex(at, v.state.tabs.size)
+                        v.send("move", "tab" to id, "to" to target)
+                        nav.show(id)
+                    }
+                }
             }
             nav.closed = t.name to again
             nav.reopen += again
         }
         if (!shown) return
-        val next = tabs.getOrNull(at + 1) ?: tabs.getOrNull(at - 1) ?: return nav.home()
-        rt.scope.launch { snapshotFlow { v.state.tabs.none { it.id == t.id } }.first { it }; nav.show(next.id) }
+        val nextId = nextTabAfterClose(tabs.map { it.id }, at) ?: return nav.home()
+        rt.scope.launch { snapshotFlow { v.state.tabs.none { it.id == t.id } }.first { it }; nav.show(nextId) }
     }
 
     /** A conversation's plan windows: what is left of each and when it resets, from its Orb's last reading. */

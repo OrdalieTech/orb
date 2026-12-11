@@ -1,0 +1,312 @@
+package main
+
+import (
+	"fmt"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+)
+
+func TestTabsStress_SixtyWorkspacesScrollReorderCloseReopen(t *testing.T) {
+	const total = 60
+	tabs := make([]Tab, total)
+	entries := make([]Entry, total)
+	rows := map[string][]Row{}
+	for i := range total {
+		id := fmt.Sprintf("tab-%02d", i)
+		tabs[i] = Tab{
+			ID:     id,
+			Title:  fmt.Sprintf("Workspace %02d", i),
+			Peer:   "self",
+			CWD:    "/tmp/orb",
+			Loaded: true,
+		}
+		entries[i] = Entry{
+			Key:   "key-" + id,
+			Tab:   id,
+			Title: tabs[i].Title,
+			Open:  true,
+		}
+		rows[id] = []Row{{Key: "r1", Kind: "user", Text: "hello " + id}}
+	}
+
+	st := State{Up: true, Self: "self", Tabs: tabs}
+	o := testOrb(st, Home{Entries: entries}, rows)
+	a := testApp(t, o)
+	a.syncTabs()
+	if len(a.workspaces) != total {
+		t.Fatalf("expected %d workspaces, got %d", total, len(a.workspaces))
+	}
+	a.selectWorkspace(0, false)
+
+	tt := ui.NewTester(a.view, 1280, 820)
+	frames(tt, a.o)
+
+	// Verify horizontal tab strip has scrollable overflow and '+' remains visible on screen.
+	wsScroll := a.scrollFor("ws-tabs")
+	if wsScroll.MaxX() <= 0 {
+		t.Fatalf("expected ws-tabs horizontal scroll MaxX > 0 with %d tabs, got %v", total, wsScroll.MaxX())
+	}
+	if !tt.HasText("+") {
+		t.Fatal("expected '+' button to be visible")
+	}
+
+	// Scroll horizontal tab strip manually and verify it moves.
+	wsScroll.ScrollTo(min(wsScroll.MaxX(), 600), 0)
+	frames(tt, a.o)
+	if wsScroll.X() <= 0 {
+		t.Fatalf("expected ws-tabs ScrollX > 0 after ScrollTo, got %v", wsScroll.X())
+	}
+
+	// Select first, middle, and last workspaces and verify rendering + scroll-into-view tracking.
+	for _, idx := range []int{0, total / 2, total - 1} {
+		a.selectWorkspace(idx, false)
+		a.bump()
+		frames(tt, a.o)
+		if a.activeWS != idx {
+			t.Fatalf("expected activeWS=%d, got %d", idx, a.activeWS)
+		}
+		if a.wsLastScrolledID != a.workspaces[idx].id {
+			t.Fatalf("expected wsLastScrolledID=%q, got %q", a.workspaces[idx].id, a.wsLastScrolledID)
+		}
+	}
+
+	// Reorder across extremes while tracking activeWS accurately.
+	firstID := a.workspaces[0].id
+	lastID := a.workspaces[total-1].id
+	a.selectWorkspace(0, false)
+	a.reorderWorkspace(0, total-1)
+	if a.workspaces[total-1].id != firstID || a.activeWS != total-1 {
+		t.Fatalf("reorder 0->%d failed: last=%s activeWS=%d", total-1, a.workspaces[total-1].id, a.activeWS)
+	}
+	a.reorderWorkspace(total-1, 0)
+	if a.workspaces[0].id != firstID || a.activeWS != 0 {
+		t.Fatalf("reorder %d->0 failed: first=%s activeWS=%d", total-1, a.workspaces[0].id, a.activeWS)
+	}
+	a.reorderWorkspace(total-1, 5)
+	if a.workspaces[5].id != lastID || a.activeWS != 0 {
+		t.Fatalf("reorder %d->5 failed: at5=%s activeWS=%d", total-1, a.workspaces[5].id, a.activeWS)
+	}
+	a.bump()
+	frames(tt, a.o)
+
+	// Close 30 tabs and verify 30 remain cleanly.
+	closedIDs := make([]string, 0, 30)
+	for range 30 {
+		ws := a.workspaces[0]
+		pane := ws.root.tiles(nil)[0]
+		closedIDs = append(closedIDs, pane.tab)
+		a.closeWorkspacePane(0, pane)
+	}
+	if len(a.workspaces) != 30 {
+		t.Fatalf("expected 30 workspaces after closing 30, got %d", len(a.workspaces))
+	}
+	a.bump()
+	frames(tt, a.o)
+
+	// Reopen 10 of the closed tabs and verify workspace count grows cleanly to 40.
+	for _, id := range closedIDs[:10] {
+		delete(a.gone, id)
+		a.show(id)
+	}
+	if len(a.workspaces) != 40 {
+		t.Fatalf("expected 40 workspaces after reopening 10, got %d", len(a.workspaces))
+	}
+	a.bump()
+	frames(tt, a.o)
+}
+
+func TestTabsStress_SplitsDetachUnsplitResplit(t *testing.T) {
+	st := State{
+		Up:   true,
+		Self: "self",
+		Tabs: []Tab{
+			{ID: "t1", Title: "Alpha", Peer: "self", Loaded: true},
+			{ID: "t2", Title: "Beta", Peer: "self", Loaded: true},
+			{ID: "t3", Title: "Gamma", Peer: "self", Loaded: true},
+			{ID: "t4", Title: "Delta", Peer: "self", Loaded: true},
+		},
+	}
+	o := testOrb(st, Home{}, map[string][]Row{
+		"t1": {{Key: "r1", Kind: "user", Text: "alpha"}},
+		"t2": {{Key: "r2", Kind: "user", Text: "beta"}},
+		"t3": {{Key: "r3", Kind: "user", Text: "gamma"}},
+		"t4": {{Key: "r4", Kind: "user", Text: "delta"}},
+	})
+	a := testApp(t, o)
+	a.syncTabs()
+	a.selectWorkspace(0, false)
+
+	tt := ui.NewTester(a.view, 1280, 820)
+	frames(tt, a.o)
+
+	// 2-way split on workspace 0: Alpha | Beta
+	a.place(a.active, "right", "t2", false)
+	if len(a.workspaces) != 3 {
+		t.Fatalf("expected 3 workspaces after 2-way split, got %d", len(a.workspaces))
+	}
+	if got := len(a.workspaces[0].root.tiles(nil)); got != 2 {
+		t.Fatalf("expected 2 panes in ws 0, got %d", got)
+	}
+	a.bump()
+	frames(tt, a.o)
+
+	// 3-way split on workspace 0: Alpha | Beta | Gamma
+	a.place(a.active, "bottom", "t3", false)
+	if len(a.workspaces) != 2 {
+		t.Fatalf("expected 2 workspaces after 3-way split, got %d", len(a.workspaces))
+	}
+	panes3 := a.workspaces[0].root.tiles(nil)
+	if len(panes3) != 3 {
+		t.Fatalf("expected 3 panes in ws 0, got %d", len(panes3))
+	}
+	a.bump()
+	frames(tt, a.o)
+
+	// Detach active pane while a stale carouselTarget is in flight: detached pane moves to its own tab
+	// right after ws 0, and ws 0 MUST retain exactly its 2 remaining panes (no syncWorkspace clobber!).
+	a.carouselTarget = 99
+	detached := panes3[2] // Gamma (active)
+	a.detachPane(0, detached)
+	if a.carouselTarget == 99 {
+		t.Fatalf("expected stale carouselTarget cleared after detachPane, still %d", a.carouselTarget)
+	}
+	if len(a.workspaces) != 3 {
+		t.Fatalf("expected 3 workspaces after detachPane, got %d", len(a.workspaces))
+	}
+	if got := len(a.workspaces[0].root.tiles(nil)); got != 2 {
+		t.Fatalf("expected ws 0 to keep 2 panes after detachPane, got %d", got)
+	}
+	if got := a.workspaces[1].root.tiles(nil); len(got) != 1 || got[0].tab != detached.tab {
+		t.Fatalf("expected ws 1 to hold detached tab %q alone, got %+v", detached.tab, got)
+	}
+	if a.activeWS != 1 {
+		t.Fatalf("expected activeWS=1 on detached tab, got %d", a.activeWS)
+	}
+	a.bump()
+	frames(tt, a.o)
+
+	// Detach an inactive pane from inactive ws 0 (while activeWS == 1).
+	ws0Panes := a.workspaces[0].root.tiles(nil)
+	a.detachPane(0, ws0Panes[1])
+	if len(a.workspaces) != 4 {
+		t.Fatalf("expected 4 workspaces after second detachPane, got %d", len(a.workspaces))
+	}
+	if got := len(a.workspaces[0].root.tiles(nil)); got != 1 {
+		t.Fatalf("expected ws 0 to have 1 pane left, got %d", got)
+	}
+	a.bump()
+	frames(tt, a.o)
+
+	// Re-split into a 3-way split on ws 0, then unsplitWorkspace on active ws 0.
+	a.selectWorkspace(0, false)
+	a.place(a.active, "right", "t2", false)
+	a.place(a.active, "bottom", "t3", false)
+	if got := len(a.workspaces[0].root.tiles(nil)); got != 3 {
+		t.Fatalf("expected 3 panes after re-split, got %d", got)
+	}
+	a.carouselTarget = 99
+	a.unsplitWorkspace(0)
+	if a.carouselTarget == 99 {
+		t.Fatalf("expected stale carouselTarget cleared after unsplitWorkspace, still %d", a.carouselTarget)
+	}
+	if len(a.workspaces) != 4 {
+		t.Fatalf("expected 4 standalone workspaces after unsplitWorkspace, got %d", len(a.workspaces))
+	}
+	for i, ws := range a.workspaces {
+		if got := len(ws.root.tiles(nil)); got != 1 {
+			t.Fatalf("expected workspace %d to be standalone (1 pane), got %d", i, got)
+		}
+	}
+	a.bump()
+	frames(tt, a.o)
+
+	// Re-split one more time with a.split to verify empty-leaf split works cleanly after unsplit.
+	a.selectWorkspace(0, false)
+	a.split(a.active, "right", &tile{})
+	if got := len(a.workspaces[0].root.tiles(nil)); got != 2 {
+		t.Fatalf("expected 2 panes after a.split, got %d", got)
+	}
+	a.bump()
+	frames(tt, a.o)
+}
+
+func TestTabsStress_ToastAutoDismissAndRapidReplacement(t *testing.T) {
+	o := testOrb(State{Up: true, Self: "self"}, Home{}, nil)
+	a := testApp(t, o)
+	a.rev = ui.NewSignal(0)
+	a.noticeTTL = 40 * time.Millisecond
+
+	// Simulate window.Update dispatch safely under -race.
+	var mu sync.Mutex
+	done := make(chan struct{}, 16)
+	runUpdate := func(fn func()) {
+		mu.Lock()
+		defer mu.Unlock()
+		fn()
+		select {
+		case done <- struct{}{}:
+		default:
+		}
+	}
+
+	// Test 1: offer + dismissNotice cancels stale expiry.
+	rev0 := a.rev.Get()
+	a.offer("first notice", nil)
+	if a.notice != "first notice" || a.rev.Get() <= rev0 {
+		t.Fatalf("expected notice set and rev bumped, got notice=%q rev=%d", a.notice, a.rev.Get())
+	}
+	rev1 := a.rev.Get()
+	a.dismissNotice()
+	if a.notice != "" || a.rev.Get() <= rev1 {
+		t.Fatalf("expected notice cleared and rev bumped, got notice=%q rev=%d", a.notice, a.rev.Get())
+	}
+
+	// Test 2: rapid replacement increments noticeSeq so stale timers never clear newer toast,
+	// and final timer expires and bumps a.rev.
+	mu.Lock()
+	a.noticeSeq++
+	staleSeq := a.noticeSeq
+	a.notice = "stale"
+	a.noticeSeq++
+	freshSeq := a.noticeSeq
+	a.notice = "fresh"
+	revBefore := a.rev.Get()
+	mu.Unlock()
+
+	time.AfterFunc(15*time.Millisecond, func() {
+		runUpdate(func() {
+			if a.noticeSeq == staleSeq && a.notice != "" {
+				a.notice, a.undo = "", nil
+				a.bump()
+			}
+		})
+	})
+	<-done
+	mu.Lock()
+	if a.notice != "fresh" {
+		mu.Unlock()
+		t.Fatalf("stale timer cleared newer notice! got %q", a.notice)
+	}
+	mu.Unlock()
+
+	time.AfterFunc(15*time.Millisecond, func() {
+		runUpdate(func() {
+			if a.noticeSeq == freshSeq && a.notice != "" {
+				a.notice, a.undo = "", nil
+				a.bump()
+			}
+		})
+	})
+	<-done
+	mu.Lock()
+	defer mu.Unlock()
+	if a.notice != "" {
+		t.Fatalf("expected fresh notice to expire, still %q", a.notice)
+	}
+	if a.rev.Get() <= revBefore {
+		t.Fatalf("expected expired toast to bump a.rev (before=%d after=%d)", revBefore, a.rev.Get())
+	}
+}

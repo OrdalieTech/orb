@@ -151,6 +151,20 @@ func (a *app) moveTab(id string, to int) {
 	}
 }
 
+// scrollActiveTabIntoView scrolls the active workspace tab into view in the horizontal Top Bar strip.
+func (a *app) scrollActiveTabIntoView() {
+	if a.home || a.activeWS < 0 || a.activeWS >= len(a.workspaces) {
+		return
+	}
+	id := a.workspaces[a.activeWS].id
+	if el, ok := a.wsTabEls[id]; ok && el.Valid() {
+		el.ScrollIntoView(ui.ScrollIntoViewOptions{})
+		a.wsLastScrolledID = id
+	} else {
+		a.wsLastScrolledID = ""
+	}
+}
+
 // activateWorkspace switches the active workspace state to workspace i, preserving the previous
 // workspace's split tree and persisting the tile layout. Returns false if i is out of range.
 func (a *app) activateWorkspace(i int) bool {
@@ -170,6 +184,7 @@ func (a *app) activateWorkspace(i int) bool {
 	a.zoomed = nil
 	a.overview = false
 	a.stack, a.fresh = nil, nil
+	a.scrollActiveTabIntoView()
 	a.saveTiles()
 	return true
 }
@@ -217,6 +232,8 @@ func (a *app) workspaceOf(tab string) (int, *tile) {
 
 // reorderWorkspace moves workspace from index `from` to index `to`, keeping activeWS aligned.
 func (a *app) reorderWorkspace(from, to int) {
+	a.wsDragOverID = ""
+	a.wsDragAfter = false
 	if from < 0 || from >= len(a.workspaces) || to < 0 || to >= len(a.workspaces) || from == to {
 		return
 	}
@@ -235,6 +252,7 @@ func (a *app) reorderWorkspace(from, to int) {
 			a.activeWS = idx
 		}
 	}
+	a.scrollActiveTabIntoView()
 }
 
 // closeWorkspacePane closes a single pane inside workspace i (un-splitting cleanly; closing the
@@ -626,6 +644,73 @@ func (a *app) unsplit(x *tile) {
 	a.remove(x)
 }
 
+// detachPane extracts a single pane out of a split workspace into its own standalone top-level tab
+// inserted right after wsIdx, without closing the conversation or disturbing the remaining panes.
+func (a *app) detachPane(wsIdx int, pane *tile) {
+	if wsIdx < 0 || wsIdx >= len(a.workspaces) || pane == nil {
+		return
+	}
+	a.syncWorkspace()
+	ws := a.workspaces[wsIdx]
+	panes := ws.root.tiles(nil)
+	if len(panes) <= 1 || !slices.Contains(panes, pane) {
+		return
+	}
+	a.removeFromWorkspace(wsIdx, pane)
+	// Keep a.root / a.active aligned with the pruned workspace before selectWorkspace calls syncWorkspace.
+	if !a.home && a.activeWS == wsIdx {
+		a.root = ws.root
+		a.active = ws.active
+	}
+	leaf := &tile{tab: pane.tab, tabs: slices.Clone(pane.tabs), shell: pane.shell}
+	if len(leaf.tabs) == 0 && leaf.tab != "" {
+		leaf.tabs = []string{leaf.tab}
+	}
+	newWS := a.newWorkspace(leaf)
+	insertAt := min(wsIdx+1, len(a.workspaces))
+	a.workspaces = slices.Insert(a.workspaces, insertAt, newWS)
+	a.carouselTarget = -1
+	a.selectWorkspace(insertAt, true)
+	a.reshape()
+}
+
+// unsplitWorkspace separates every pane in split workspace wsIdx into its own standalone top-level tab.
+func (a *app) unsplitWorkspace(wsIdx int) {
+	if wsIdx < 0 || wsIdx >= len(a.workspaces) {
+		return
+	}
+	a.syncWorkspace()
+	ws := a.workspaces[wsIdx]
+	panes := ws.root.tiles(nil)
+	if len(panes) <= 1 {
+		return
+	}
+	focusOffset := 0
+	created := make([]*workspace, 0, len(panes))
+	for i, pane := range panes {
+		if pane == ws.active || (!a.home && a.activeWS == wsIdx && pane == a.active) {
+			focusOffset = i
+		}
+		leaf := &tile{tab: pane.tab, tabs: slices.Clone(pane.tabs), shell: pane.shell}
+		if len(leaf.tabs) == 0 && leaf.tab != "" {
+			leaf.tabs = []string{leaf.tab}
+		}
+		created = append(created, a.newWorkspace(leaf))
+	}
+	a.workspaces = slices.Replace(a.workspaces, wsIdx, wsIdx+1, created...)
+	a.carouselTarget = -1
+	if !a.home {
+		if a.activeWS == wsIdx {
+			// Prevent selectWorkspace's syncWorkspace() from overwriting created[0] with the old split root.
+			a.activeWS = -1
+			a.selectWorkspace(wsIdx+focusOffset, true)
+		} else if a.activeWS > wsIdx {
+			a.activeWS += len(created) - 1
+		}
+	}
+	a.reshape()
+}
+
 // remove takes x out of the layout, its sibling taking its room; closing the last pane of a
 // workspace closes that workspace (or turns Home when no workspaces are used).
 func (a *app) remove(x *tile) {
@@ -1000,6 +1085,18 @@ func (a *app) appendTileLayoutItems(m *ui.Menu, x *tile, many bool) {
 	})
 	if many {
 		m.Separator()
+		if !a.home && a.activeWS >= 0 && a.activeWS < len(a.workspaces) {
+			wsIdx := a.activeWS
+			m.Item("Move to own tab").Shortcut(cmd|ui.Shift, ui.KeyU).OnClick(func() {
+				a.detachPane(wsIdx, x)
+				a.bump()
+			})
+			m.Item("Separate all tabs").OnClick(func() {
+				a.unsplitWorkspace(wsIdx)
+				a.bump()
+			})
+			m.Separator()
+		}
 		zoomLabel := "Zoom tile"
 		if a.zoomed == x {
 			zoomLabel = "Back to tiles"

@@ -61,14 +61,64 @@ func (a *app) topBarUpdatePill() {
 	}
 }
 
-// workspaceTabs renders ORB + all top-level workspace tabs (single chips or Arc-style grouped
-// split pills) + the + launcher button.
+// workspaceTabs renders ORB + horizontally scrollable top-level workspace tabs (single chips
+// or Arc-style grouped split pills) + pinned + launcher button.
 func (a *app) workspaceTabs() {
 	o, pal := a.o, p()
+	if a.wsTabEls == nil {
+		a.wsTabEls = map[string]ui.Element{}
+	}
+	clear(a.wsTabEls)
+	wsScroll := a.scrollFor("ws-tabs")
+	splitHint := "Alt+Click split"
+	if runtime.GOOS == "darwin" {
+		splitHint = "⌥Click split"
+	}
 	closeX := func(tip string) bool {
-		return press(ui.Row().Style(s.Width(16), s.Height(16), s.Radius(soft), s.Justify(s.Center), s.Align(s.Center)).Children(func() {
+		btn := hover(ui.Row().Style(s.Width(18), s.Height(18), s.Radius(soft), s.Justify(s.Center), s.Align(s.Center), s.NoShrink(true)), pal.hover).Children(func() {
 			ui.Text("×").Style(s.FontSize(13), s.TextColor(pal.meta))
-		}).Tooltip(tip))
+		}).Tooltip(tip)
+		return press(btn)
+	}
+	bindWSDrag := func(el ui.Element, wsID string, wsIdx int) {
+		el.OnDragOver(func(v carried, over bool) {
+			if v.ws <= 0 || v.ws-1 == wsIdx {
+				return
+			}
+			if over {
+				after := v.ws-1 < wsIdx
+				if a.wsDragOverID != wsID || a.wsDragAfter != after {
+					a.wsDragOverID = wsID
+					a.wsDragAfter = after
+					a.bump()
+				}
+			} else if a.wsDragOverID == wsID {
+				a.wsDragOverID = ""
+				a.wsDragAfter = false
+				a.bump()
+			}
+		})
+		el.OnDrop(func(v carried, _ ui.Point) {
+			wasDragOver := a.wsDragOverID != ""
+			a.wsDragOverID = ""
+			a.wsDragAfter = false
+			if v.ws > 0 && v.ws-1 != wsIdx {
+				a.reorderWorkspace(v.ws-1, wsIdx)
+				a.bump()
+			} else if wasDragOver {
+				a.bump()
+			}
+		})
+		if a.wsDragOverID == wsID {
+			after := a.wsDragAfter
+			el.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+				x := r.X
+				if after {
+					x = r.X + r.W - 2
+				}
+				pt.Fill(ui.Rect{X: x, Y: r.Y + 4, W: 2, H: r.H - 8}, rupture, 1)
+			})
+		}
 	}
 
 	paneLabel := func(t *tile, activePane, compact bool) (title, tip string, asking bool, unread int, dirty bool, drawPip func()) {
@@ -127,7 +177,7 @@ func (a *app) workspaceTabs() {
 	}
 
 	ui.Row().Key("ws-strip").Style(s.Gap(4), s.Grow(1), s.Basis(0), s.MinWidth(0), s.Overflow(s.Clip), s.Align(s.Center)).Children(func() {
-		// ORB (Home)
+		// ORB (Home) pinned at left
 		orbBtn := ui.Row().Key("orb").Style(s.Height(28), s.Padding(0, 7), s.Radius(6), s.NoShrink(true), s.Align(s.Center))
 		if a.home {
 			orbBtn.Style(s.Background(pal.recessed))
@@ -141,183 +191,256 @@ func (a *app) workspaceTabs() {
 			a.show("")
 		}
 
-		// Top-level workspace tabs
-		for i, ws := range a.workspaces {
-			wsIdx := i
-			panes := ws.root.tiles(nil)
-			wsActive := !a.home && a.activeWS == wsIdx
-
-			if len(panes) <= 1 {
-				pane := panes[0]
-				title, tip, asking, unread, dirty, drawPip := paneLabel(pane, wsActive, false)
-				e := ui.Row().Key(ws.id).Style(
-					s.Height(28), s.Padding(0, 6, 0, 9), s.Gap(6), s.Radius(6), s.Shrink(1), s.MinWidth(0), s.Align(s.Center),
-					s.Background(func() s.Color {
-						f := a.wsFocusProgress(wsIdx)
-						if f <= 0.01 {
-							return s.Transparent
-						}
-						return pal.recessed.Alpha(f)
-					}),
-				)
-				if !wsActive {
-					hover(e, pal.hover)
+		// Horizontally scrollable workspace tabs strip (hidden scrollbar, mouse wheel horizontal support)
+		tabsStrip := ui.Row().
+			Key("ws-tabs-scroll").
+			Scrollbars(false).
+			TrackScroll(wsScroll).
+			Style(s.Gap(4), s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(32), s.Overflow(s.ScrollX), s.Align(s.Center)).
+			OnScroll(func(ev ui.ScrollEvent) bool {
+				dx, dy := ev.DX, ev.DY
+				if !ev.Precise {
+					dx, dy = ev.Distance()
 				}
-				e.Children(func() {
-					drawPip()
-					if !a.renameField(pane.tab) {
-						ui.Text(title).Style(
-							s.MaxWidth(160), s.Shrink(1), s.MinWidth(32), s.FontSize(small), s.SingleLine(true),
-							s.FontWeight(func() s.Weight {
-								if unread > 0 || a.wsFocusProgress(wsIdx) >= 0.45 {
-									return s.Weight(strong)
-								}
-								return s.Weight(400)
-							}),
-							s.TextColor(func() s.Color {
-								return pal.mute.Mix(pal.fg, a.wsFocusProgress(wsIdx))
-							}),
-						)
-					}
-					if dirty {
-						ui.Text("•").Style(s.FontSize(small), s.FontWeight(s.Weight(strong)), s.TextColor(rupture))
-					}
-					switch {
-					case asking:
-						ui.Text("asks").Style(s.FontSize(11), s.TextColor(rupture))
-					case unread > 0 && !wsActive:
-						ui.Text("("+map[bool]string{true: "99+", false: strconv.Itoa(unread)}[unread > 99]+")").Style(s.TextColor(pal.meta), s.FontSize(labelSize+1), s.FontWeight(s.Weight(strong)))
-					}
-					if wsActive {
-						if closeX("Close  " + keys("W")) {
-							a.closeWorkspacePane(wsIdx, pane)
-						}
-					} else {
-						ui.Box().Style(s.Width(16), s.Height(16))
-					}
-				}).Tooltip(tip)
-				a.carry(e, carried{tab: pane.tab, ws: wsIdx + 1})
-				e.OnDrop(func(v carried, _ ui.Point) {
-					if v.ws > 0 && v.ws-1 != wsIdx {
-						a.reorderWorkspace(v.ws-1, wsIdx)
-						a.bump()
-					}
-				})
-				e.ContextMenu(func(m *ui.Menu) {
-					if t := o.tab(pane.tab); t != nil {
-						m.Item("Rename…").OnClick(func() {
-							a.renameTab(*t)
-							a.bump()
-						})
-					}
+				delta := dx
+				if abs32(dy) > abs32(dx) {
+					delta = dy
+				}
+				if delta != 0 {
+					nextX := min(max(wsScroll.X()+delta, 0), wsScroll.MaxX())
+					wsScroll.ScrollTo(nextX, 0)
+					return true
+				}
+				return false
+			})
+		tabsStrip.Children(func() {
+			for i, ws := range a.workspaces {
+				wsIdx := i
+				wsID := ws.id
+				panes := ws.root.tiles(nil)
+				wsActive := !a.home && a.activeWS == wsIdx
+
+				if len(panes) <= 1 {
+					pane := panes[0]
+					title, tip, asking, unread, dirty, drawPip := paneLabel(pane, wsActive, false)
 					if pane.tab != "" {
-						m.Item("Split into current tab").OnClick(func() {
-							a.place(a.active, "right", pane.tab, false)
-							a.bump()
-						})
+						tip = strings.Join(nonEmpty(tip, splitHint), "\n")
 					}
-					if wsIdx > 0 {
-						m.Item("Move left").OnClick(func() {
-							a.reorderWorkspace(wsIdx, wsIdx-1)
-							a.bump()
-						})
+					e := ui.Row().Key(wsID).Style(
+						s.Height(28), s.MinWidth(72), s.MaxWidth(180), s.Padding(0, 6, 0, 9), s.Gap(6), s.Radius(6), s.NoShrink(true), s.Align(s.Center),
+						s.Background(func() s.Color {
+							f := a.wsFocusProgress(wsIdx)
+							if f <= 0.01 {
+								return s.Transparent
+							}
+							return pal.recessed.Alpha(f)
+						}),
+					)
+					if !wsActive {
+						hover(e, pal.hover)
 					}
-					if wsIdx+1 < len(a.workspaces) {
-						m.Item("Move right").OnClick(func() {
-							a.reorderWorkspace(wsIdx, wsIdx+1)
-							a.bump()
-						})
-					}
-					m.Item("Close").Shortcut(cmd, ui.KeyW).OnClick(func() {
-						a.closeWorkspacePane(wsIdx, pane)
-						a.bump()
-					})
-				})
-				if press(e) {
-					if sp := clickSplit(e); sp != "" && pane.tab != "" {
-						a.place(a.active, sp, pane.tab, false)
-					} else {
-						a.selectWorkspace(wsIdx, true)
-					}
-				}
-				e.OnPointer(func(ev ui.PointerEvent) {
-					if ev.Kind == ui.PointerPress && ev.Clicks >= 2 {
-						if t := o.tab(pane.tab); t != nil {
-							a.renameTab(*t)
-							a.bump()
-						}
-					}
-				})
-				continue
-			}
-
-			// Multi-pane split workspace: ONE unified Arc-style grouped pill with uniform hairline border.
-			pill := ui.Row().Key(ws.id).Style(
-				s.Height(28), s.Radius(7), s.Shrink(1), s.MinWidth(0), s.Align(s.Center), s.BorderWidth(1), s.BorderColor(pal.rule), s.Overflow(s.Clip),
-				s.Background(func() s.Color {
-					return pal.recessed.Mix(pal.raised, a.wsFocusProgress(wsIdx))
-				}),
-			)
-			pill.Children(func() {
-				for pi, pane := range panes {
-					if pi > 0 {
-						ui.Box().Style(s.Width(1), s.Height(16), s.Background(pal.rule))
-					}
-					panePtr := pane
-					paneFocused := wsActive && a.active == panePtr
-					title, tip, asking, _, dirty, drawPip := paneLabel(panePtr, paneFocused, true)
-					sub := ui.Row().Key(fmt.Sprintf("%s-%d", ws.id, pi)).Style(s.Height(26), s.Padding(0, 5, 0, 7), s.Gap(5), s.Shrink(1), s.MinWidth(0), s.Align(s.Center))
-					if !paneFocused {
-						hover(sub, pal.hover)
-					}
-					sub.Children(func() {
+					e.Children(func() {
 						drawPip()
-						ui.Text(title).Style(
-							s.MaxWidth(110), s.Shrink(1), s.MinWidth(24), s.FontSize(small), s.SingleLine(true),
-							s.FontWeight(func() s.Weight {
-								if paneFocused || (!wsActive && a.wsFocusProgress(wsIdx) >= 0.45 && pi == 0) {
-									return s.Weight(strong)
-								}
-								return s.Weight(400)
-							}),
-							s.TextColor(func() s.Color {
-								if paneFocused {
+						if !a.renameField(pane.tab) {
+							ui.Text(title).Style(
+								s.Grow(1), s.Basis(0), s.MinWidth(24), s.FontSize(small), s.SingleLine(true),
+								s.FontWeight(func() s.Weight {
+									if unread > 0 || a.wsFocusProgress(wsIdx) >= 0.45 {
+										return s.Weight(strong)
+									}
+									return s.Weight(400)
+								}),
+								s.TextColor(func() s.Color {
 									return pal.mute.Mix(pal.fg, a.wsFocusProgress(wsIdx))
-								}
-								if !wsActive && pi == 0 {
-									return pal.mute.Mix(pal.fg, a.wsFocusProgress(wsIdx))
-								}
-								return pal.mute
-							}),
-						)
+								}),
+							)
+						}
 						if dirty {
 							ui.Text("•").Style(s.FontSize(small), s.FontWeight(s.Weight(strong)), s.TextColor(rupture))
 						}
-						if asking {
+						switch {
+						case asking:
 							ui.Text("asks").Style(s.FontSize(11), s.TextColor(rupture))
+						case unread > 0 && !wsActive:
+							ui.Text("("+map[bool]string{true: "99+", false: strconv.Itoa(unread)}[unread > 99]+")").Style(s.TextColor(pal.meta), s.FontSize(labelSize+1), s.FontWeight(s.Weight(strong)))
 						}
-						if paneFocused {
-							if closeX("Close pane  " + keys("W")) {
-								a.closeWorkspacePane(wsIdx, panePtr)
+						if wsActive {
+							if closeX("Close  " + keys("W")) {
+								a.closeWorkspacePane(wsIdx, pane)
 							}
+						} else {
+							ui.Box().Style(s.Width(18), s.Height(18), s.NoShrink(true))
 						}
 					}).Tooltip(tip)
-					if press(sub) {
-						a.selectWorkspace(wsIdx, true)
-						a.activate(panePtr)
+					a.wsTabEls[wsID] = e
+					if wsActive && a.wsLastScrolledID != wsID {
+						a.wsLastScrolledID = wsID
+						e.ScrollIntoView(ui.ScrollIntoViewOptions{})
 					}
+					a.carry(e, carried{tab: pane.tab, ws: wsIdx + 1})
+					bindWSDrag(e, wsID, wsIdx)
+					e.ContextMenu(func(m *ui.Menu) {
+						if t := o.tab(pane.tab); t != nil {
+							m.Item("Rename…").OnClick(func() {
+								a.renameTab(*t)
+								a.bump()
+							})
+						}
+						if pane.tab != "" {
+							m.Item("Split into current tab").OnClick(func() {
+								a.place(a.active, "right", pane.tab, false)
+								a.bump()
+							})
+						}
+						if wsIdx > 0 {
+							m.Item("Move left").OnClick(func() {
+								a.reorderWorkspace(wsIdx, wsIdx-1)
+								a.bump()
+							})
+						}
+						if wsIdx+1 < len(a.workspaces) {
+							m.Item("Move right").OnClick(func() {
+								a.reorderWorkspace(wsIdx, wsIdx+1)
+								a.bump()
+							})
+						}
+						m.Item("Close").Shortcut(cmd, ui.KeyW).OnClick(func() {
+							a.closeWorkspacePane(wsIdx, pane)
+							a.bump()
+						})
+					})
+					if press(e) {
+						if sp := clickSplit(e); sp != "" && pane.tab != "" {
+							a.place(a.active, sp, pane.tab, false)
+						} else {
+							a.selectWorkspace(wsIdx, true)
+						}
+					}
+					e.OnPointer(func(ev ui.PointerEvent) {
+						if ev.Kind == ui.PointerPress && ev.Clicks >= 2 {
+							if t := o.tab(pane.tab); t != nil {
+								a.renameTab(*t)
+								a.bump()
+							}
+						}
+					})
+					continue
 				}
-			})
-			a.carry(pill, carried{ws: wsIdx + 1})
-			pill.OnDrop(func(v carried, _ ui.Point) {
-				if v.ws > 0 && v.ws-1 != wsIdx {
-					a.reorderWorkspace(v.ws-1, wsIdx)
-					a.bump()
-				}
-			})
-		}
 
-		// + opens ⌘T Launcher
+				// Multi-pane split workspace: ONE unified Arc-style grouped pill with uniform hairline border.
+				pill := ui.Row().Key(wsID).Style(
+					s.Height(28), s.Radius(7), s.NoShrink(true), s.Align(s.Center), s.BorderWidth(1), s.BorderColor(pal.rule), s.Overflow(s.Clip),
+					s.Background(func() s.Color {
+						return pal.recessed.Mix(pal.raised, a.wsFocusProgress(wsIdx))
+					}),
+				)
+				pill.Children(func() {
+					for pi, pane := range panes {
+						if pi > 0 {
+							ui.Box().Style(s.Width(1), s.Height(16), s.Background(pal.rule), s.NoShrink(true))
+						}
+						panePtr := pane
+						paneFocused := wsActive && a.active == panePtr
+						title, tip, asking, _, dirty, drawPip := paneLabel(panePtr, paneFocused, true)
+						tip = strings.Join(nonEmpty(tip, keys("⇧U")+" detach"), "\n")
+						sub := ui.Row().Key(fmt.Sprintf("%s-%d", wsID, pi)).Style(s.Height(26), s.Padding(0, 5, 0, 7), s.Gap(5), s.NoShrink(true), s.Align(s.Center))
+						if !paneFocused {
+							hover(sub, pal.hover)
+						}
+						sub.Children(func() {
+							drawPip()
+							ui.Text(title).Style(
+								s.MaxWidth(110), s.MinWidth(24), s.FontSize(small), s.SingleLine(true),
+								s.FontWeight(func() s.Weight {
+									if paneFocused || (!wsActive && a.wsFocusProgress(wsIdx) >= 0.45 && pi == 0) {
+										return s.Weight(strong)
+									}
+									return s.Weight(400)
+								}),
+								s.TextColor(func() s.Color {
+									if paneFocused {
+										return pal.mute.Mix(pal.fg, a.wsFocusProgress(wsIdx))
+									}
+									if !wsActive && pi == 0 {
+										return pal.mute.Mix(pal.fg, a.wsFocusProgress(wsIdx))
+									}
+									return pal.mute
+								}),
+							)
+							if dirty {
+								ui.Text("•").Style(s.FontSize(small), s.FontWeight(s.Weight(strong)), s.TextColor(rupture))
+							}
+							if asking {
+								ui.Text("asks").Style(s.FontSize(11), s.TextColor(rupture))
+							}
+							if paneFocused {
+								if closeX("Close pane  " + keys("W")) {
+									a.closeWorkspacePane(wsIdx, panePtr)
+								}
+							}
+						}).Tooltip(tip)
+						sub.ContextMenu(func(m *ui.Menu) {
+							m.Item("Move to own tab").Shortcut(cmd|ui.Shift, ui.KeyU).OnClick(func() {
+								a.detachPane(wsIdx, panePtr)
+								a.bump()
+							})
+							m.Item("Separate all tabs").OnClick(func() {
+								a.unsplitWorkspace(wsIdx)
+								a.bump()
+							})
+							m.Separator()
+							m.Item("Split right").Shortcut(cmd, ui.KeyD).OnClick(func() {
+								a.selectWorkspace(wsIdx, true)
+								a.split(panePtr, "right", &tile{})
+								a.bump()
+							})
+							m.Item("Split down").Shortcut(cmd|ui.Shift, ui.KeyD).OnClick(func() {
+								a.selectWorkspace(wsIdx, true)
+								a.split(panePtr, "bottom", &tile{})
+								a.bump()
+							})
+							if t := o.tab(panePtr.tab); t != nil {
+								m.Separator()
+								m.Item("Rename…").OnClick(func() {
+									a.selectWorkspace(wsIdx, true)
+									a.activate(panePtr)
+									a.renameTab(*t)
+									a.bump()
+								})
+							}
+							m.Separator()
+							m.Item("Close pane").Shortcut(cmd, ui.KeyW).OnClick(func() {
+								a.closeWorkspacePane(wsIdx, panePtr)
+								a.bump()
+							})
+						})
+						if press(sub) {
+							a.selectWorkspace(wsIdx, true)
+							a.activate(panePtr)
+						}
+					}
+					if wsActive {
+						ui.Box().Style(s.Width(1), s.Height(16), s.Background(pal.rule), s.NoShrink(true))
+						sepBtn := hover(ui.Row().Key(wsID+"-unsplit").Style(s.Width(24), s.Height(26), s.Justify(s.Center), s.Align(s.Center), s.NoShrink(true)), pal.hover)
+						sepBtn.Children(func() {
+							glyph(icExternal, 11, pal.meta)
+						}).Tooltip("Separate split tabs")
+						if press(sepBtn) {
+							a.unsplitWorkspace(wsIdx)
+						}
+					}
+				})
+				a.wsTabEls[wsID] = pill
+				if wsActive && a.wsLastScrolledID != wsID {
+					a.wsLastScrolledID = wsID
+					pill.ScrollIntoView(ui.ScrollIntoViewOptions{})
+				}
+				a.carry(pill, carried{ws: wsIdx + 1})
+				bindWSDrag(pill, wsID, wsIdx)
+			}
+		})
+
+		// + opens ⌘T Launcher, pinned cleanly after the scrollable strip so it is never pushed off-screen
 		plus := ui.Row().Key("+").Style(s.Width(28), s.Height(28), s.Radius(6), s.Justify(s.Center), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 			ui.Text("+").Style(s.FontSize(18), s.TextColor(pal.mute))
 		}).Tooltip("New tab  " + keys("T"))

@@ -18,6 +18,8 @@ import {
   focusWorkspaceTab,
   splitWorkspace,
   closeWorkspaceLeaf,
+  detachWorkspaceLeaf,
+  unsplitWorkspace,
   serializeWorkspaces,
   deserializeWorkspaces,
   computeShownTabs,
@@ -317,4 +319,139 @@ test("createShowSync deduplicates identical show payloads until tabs change or r
   showSync.reset();
   assert.equal(showSync.sync({ ...opts, currentTree: workspaces[1].tree, activeWorkspaceId: workspaces[1].id }), true);
   assert.equal(sent.length, 3);
+});
+
+test("detachWorkspaceLeaf extracts a split pane into its own workspace and focuses it", () => {
+  let workspaces = syncWorkspaces([], ["tab-1", "tab-2", "tab-3"]);
+  const ws1Id = workspaces[0].id;
+  let activeWsId = ws1Id;
+
+  // Build a 3-way split in ws1
+  let res = splitWorkspace(workspaces, activeWsId, "right", "tab-2");
+  workspaces = res.workspaces;
+  activeWsId = res.activeWorkspaceId;
+  res = splitWorkspace(workspaces, activeWsId, "bottom", "tab-3");
+  workspaces = res.workspaces;
+  activeWsId = res.activeWorkspaceId;
+  assert.equal(workspaces.length, 1);
+  assert.equal(listLeaves(workspaces[0].tree).length, 3);
+
+  // Detach tab-2 -> leaves 2-way split [tab-1, tab-3] and new standalone [tab-2] right after it
+  const leaf2 = listLeaves(workspaces[0].tree).find(l => l.tab === "tab-2");
+  const detached = detachWorkspaceLeaf(workspaces, activeWsId, ws1Id, leaf2.id);
+  workspaces = detached.workspaces;
+  activeWsId = detached.activeWorkspaceId;
+  assert.equal(workspaces.length, 2);
+  assert.deepEqual(listLeaves(workspaces[0].tree).map(l => l.tab), ["tab-1", "tab-3"]);
+  assert.deepEqual(listLeaves(workspaces[1].tree).map(l => l.tab), ["tab-2"]);
+  assert.equal(activeWsId, workspaces[1].id);
+
+  // Detaching from a single-leaf workspace is a safe no-op
+  const soloLeaf = listLeaves(workspaces[1].tree)[0];
+  const noop = detachWorkspaceLeaf(workspaces, activeWsId, workspaces[1].id, soloLeaf.id);
+  assert.equal(noop.workspaces.length, 2);
+  assert.equal(noop.activeWorkspaceId, activeWsId);
+});
+
+test("unsplitWorkspace separates all panes into standalone workspaces and preserves active focus", () => {
+  let workspaces = syncWorkspaces([], ["tab-1", "tab-2", "tab-3", "tab-4"]);
+  const ws1Id = workspaces[0].id;
+  let activeWsId = ws1Id;
+
+  let res = splitWorkspace(workspaces, activeWsId, "right", "tab-2");
+  workspaces = res.workspaces;
+  res = splitWorkspace(workspaces, ws1Id, "bottom", "tab-3");
+  workspaces = res.workspaces;
+  // Focus tab-2 inside the split
+  const leaf2 = listLeaves(workspaces[0].tree).find(l => l.tab === "tab-2");
+  workspaces = workspaces.map(w => (w.id === ws1Id ? { ...w, activeTileId: leaf2.id } : w));
+  activeWsId = ws1Id;
+
+  const unsplit = unsplitWorkspace(workspaces, activeWsId, ws1Id);
+  assert.equal(unsplit.workspaces.length, 4);
+  assert.deepEqual(
+    unsplit.workspaces.map(w => listLeaves(w.tree).map(l => l.tab)),
+    [["tab-1"], ["tab-2"], ["tab-3"], ["tab-4"]],
+  );
+  const activeWs = unsplit.workspaces.find(w => w.id === unsplit.activeWorkspaceId);
+  assert.equal(listLeaves(activeWs.tree)[0].tab, "tab-2");
+
+  // Unsplitting a single-leaf workspace is a safe no-op
+  const noop = unsplitWorkspace(unsplit.workspaces, unsplit.activeWorkspaceId, unsplit.workspaces[0].id);
+  assert.equal(noop.workspaces.length, 4);
+});
+
+test("50-tab stress sequence: sync, split, reorder, detach, close, unsplit, and serialize invariants", () => {
+  const tabIds = Array.from({ length: 50 }, (_, i) => `tab-${i + 1}`);
+  let workspaces = syncWorkspaces([], tabIds);
+  let activeWsId = workspaces[0].id;
+  assert.equal(workspaces.length, 50);
+
+  // Split 5 groups of 3 tabs each (15 tabs -> 5 split workspaces + 35 single workspaces = 40)
+  for (let g = 0; g < 5; g++) {
+    const baseTab = `tab-${g * 3 + 1}`;
+    const found = workspaces.find(w => listLeaves(w.tree).some(l => l.tab === baseTab));
+    let r = splitWorkspace(workspaces, found.id, "right", `tab-${g * 3 + 2}`);
+    workspaces = r.workspaces;
+    r = splitWorkspace(workspaces, found.id, "bottom", `tab-${g * 3 + 3}`);
+    workspaces = r.workspaces;
+    activeWsId = r.activeWorkspaceId;
+  }
+  assert.equal(workspaces.length, 40);
+
+  // Reorder: move last workspace to index 0, and first split to index 20
+  workspaces = [workspaces[workspaces.length - 1], ...workspaces.slice(0, -1)];
+  const [moved] = workspaces.splice(1, 1);
+  workspaces.splice(20, 0, moved);
+
+  // Detach a leaf from a split workspace
+  const splitWs = workspaces.find(w => listLeaves(w.tree).length === 3);
+  const detached = detachWorkspaceLeaf(workspaces, activeWsId, splitWs.id, listLeaves(splitWs.tree)[1].id);
+  workspaces = detached.workspaces;
+  activeWsId = detached.activeWorkspaceId;
+  assert.equal(workspaces.length, 41);
+
+  // Unsplit another 3-way workspace -> +2 workspaces (43)
+  const splitWs2 = workspaces.find(w => listLeaves(w.tree).length === 3);
+  const unsplit = unsplitWorkspace(workspaces, activeWsId, splitWs2.id);
+  workspaces = unsplit.workspaces;
+  activeWsId = unsplit.activeWorkspaceId;
+  assert.equal(workspaces.length, 43);
+
+  // Close 5 single-tab workspaces
+  const closedTabs = new Set();
+  for (let i = 0; i < 5; i++) {
+    const solo = workspaces.find(w => isLeaf(w.tree));
+    const c = closeWorkspaceLeaf(workspaces, activeWsId, solo.id, solo.tree.id);
+    workspaces = c.workspaces;
+    activeWsId = c.activeWorkspaceId;
+    closedTabs.add(c.closedTab);
+  }
+  assert.equal(workspaces.length, 38);
+
+  // Re-sync with remaining 45 tabs + 5 new tabs = 50 total tabs
+  const nextTabIds = [
+    ...tabIds.filter(id => !closedTabs.has(id)),
+    "tab-51",
+    "tab-52",
+    "tab-53",
+    "tab-54",
+    "tab-55",
+  ];
+  workspaces = syncWorkspaces(workspaces, nextTabIds);
+
+  // Verify invariants: every tab appears exactly once, no empty leaves, serialization round-trips
+  const seen = new Set();
+  for (const ws of workspaces) {
+    for (const leaf of listLeaves(ws.tree)) {
+      assert.ok(leaf.tab, "no empty leaf");
+      assert.equal(seen.has(leaf.tab), false, `duplicate tab ${leaf.tab}`);
+      seen.add(leaf.tab);
+    }
+  }
+  assert.equal(seen.size, 50);
+
+  const restored = deserializeWorkspaces(serializeWorkspaces(workspaces, activeWsId));
+  assert.equal(restored.workspaces.length, workspaces.length);
+  assert.equal(restored.activeWorkspaceId, activeWsId);
 });

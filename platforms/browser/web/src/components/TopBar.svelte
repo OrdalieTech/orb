@@ -8,19 +8,71 @@
   let workspaces = $derived(orb.workspaces);
   let strip = $state(null);
 
-  // The active workspace/tab keeps its chip in sight when the strip scrolls (phones).
+  // Horizontal overflow state for subtle edge fade masks and quiet count pill.
+  let canScrollLeft = $state(false);
+  let canScrollRight = $state(false);
+  let isOverflowing = $state(false);
+
+  // Drag-and-drop state for tactile insertion bars and split-pane detach.
+  let dragInfo = $state(null); // { tabId, wsId, leafId, fromSplit }
+  let dropTarget = $state(null); // { wsId, side: "before" | "after" } | { kind: "detach" }
+
+  function updateScrollEdges() {
+    if (!strip) return;
+    const overflow = strip.scrollWidth - strip.clientWidth > 2;
+    isOverflowing = overflow;
+    canScrollLeft = overflow && strip.scrollLeft > 2;
+    canScrollRight = overflow && strip.scrollLeft < strip.scrollWidth - strip.clientWidth - 2;
+  }
+
+  $effect(() => {
+    if (!strip) return;
+    updateScrollEdges();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => updateScrollEdges());
+    ro.observe(strip);
+    return () => ro.disconnect();
+  });
+
+  // Keep the active tab/group smoothly scrolled into view whenever it changes.
   let activeWsId = $derived(orb.overview || orb.mitosisMap ? "" : orb.activeWorkspaceId);
   let wsCount = $derived(workspaces.length);
   $effect(() => {
     void wsCount;
     if (activeWsId) {
-      strip?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      const target = strip?.querySelector('[aria-selected="true"], .tab-group.on');
+      target?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
     }
+    const raf = requestAnimationFrame(updateScrollEdges);
+    return () => cancelAnimationFrame(raf);
   });
 
-  function leafMeta(tabId) {
+  function onStripWheel(e) {
+    if (!strip || e.ctrlKey) return;
+    if (strip.scrollWidth <= strip.clientWidth + 1) return;
+    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+      e.preventDefault();
+      strip.scrollLeft += e.deltaY;
+      updateScrollEdges();
+    }
+  }
+
+  function leafMeta(tabId, wsIndex = -1, isSplitPane = false) {
+    const shortcut = wsIndex >= 0 && wsIndex < 9 ? `Alt+${wsIndex + 1}` : "";
+    const hints = [shortcut, !isSplitPane ? "Alt+Click split" : "", "Middle-click close"].filter(Boolean).join(" · ");
+
     if (!tabId) {
-      return { kind: "home", title: "New session", hue: "var(--mute)", tooltip: "Home", busy: false, ask: false, unread: 0, dirty: false, tab: null };
+      return {
+        kind: "home",
+        title: "New session",
+        hue: "var(--mute)",
+        tooltip: ["Home", hints].filter(Boolean).join(" · "),
+        busy: false,
+        ask: false,
+        unread: 0,
+        dirty: false,
+        tab: null,
+      };
     }
     if (isFileTabId(tabId)) {
       const f = orb.openFiles.find(x => x.id === tabId);
@@ -32,7 +84,9 @@
         icon: isShared ? "shared" : fileIconName(parsed?.name || "", false),
         title: parsed?.name || "file",
         hue: isShared ? "var(--accent)" : `var(--hue${m?.hue || 0})`,
-        tooltip: `${isShared ? "mitosis shared" : (m?.name || parsed?.machine || "")} · ${parsed?.path || ""}`,
+        tooltip: [isShared ? "mitosis shared" : (m?.name || parsed?.machine || ""), parsed?.path || "", hints]
+          .filter(Boolean)
+          .join(" · "),
         busy: false,
         ask: false,
         unread: 0,
@@ -46,7 +100,7 @@
       kind: "chat",
       title: c ? named(c.title) : "New session",
       hue: `var(--hue${m?.hue || 0})`,
-      tooltip: c ? [c.where, word(c)].filter(Boolean).join(" · ") : "",
+      tooltip: [c?.where, c ? word(c) : "", hints].filter(Boolean).join(" · "),
       busy: !!c?.busy,
       ask: !!c?.ask,
       unread: c?.unread || 0,
@@ -55,18 +109,97 @@
     };
   }
 
-  function onDragStart(e, tabId) {
-    if (tabId) e.dataTransfer.setData("text/orb-tab", tabId);
+  function clearDrag() {
+    dragInfo = null;
+    dropTarget = null;
   }
 
-  function onDropOnTab(e, targetTabId) {
-    e.preventDefault();
-    const id = e.dataTransfer.getData("text/orb-tab");
-    if (!id || !targetTabId || id === targetTabId) return;
-    const targetIdx = tabs.findIndex(t => t.id === targetTabId);
-    if (targetIdx >= 0 && tabs.some(t => t.id === id)) {
-      orb.moveTab(id, targetIdx);
+  function onDragStart(e, wsId, leafId, tabId, fromSplit) {
+    dragInfo = { tabId: tabId || "", wsId, leafId: leafId || "", fromSplit: !!fromSplit };
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = "move";
+      if (tabId) e.dataTransfer.setData("text/orb-tab", tabId);
+      e.dataTransfer.setData("text/orb-ws", wsId);
     }
+  }
+
+  function onWorkspaceDragOver(e, targetWsId) {
+    if (!dragInfo) return;
+    if (dragInfo.wsId === targetWsId && !dragInfo.fromSplit) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+    const rect = e.currentTarget.getBoundingClientRect();
+    const side = e.clientX < rect.left + rect.width / 2 ? "before" : "after";
+    if (dropTarget?.wsId !== targetWsId || dropTarget?.side !== side) {
+      dropTarget = { wsId: targetWsId, side };
+    }
+  }
+
+  function onWorkspaceDrop(e, targetWsId) {
+    e.preventDefault();
+    e.stopPropagation();
+    const info = dragInfo;
+    const side = dropTarget?.wsId === targetWsId ? dropTarget.side : "before";
+    clearDrag();
+    if (!info) return;
+
+    const targetIdx = workspaces.findIndex(w => w.id === targetWsId);
+    if (targetIdx < 0) return;
+
+    // Dragging a sub-tab out of a split group onto another tab detaches it and places it there.
+    if (info.fromSplit && info.wsId !== targetWsId) {
+      orb.detachWorkspacePane(info.wsId, info.leafId);
+      const detachedWsId = orb.activeWorkspaceId;
+      if (detachedWsId) {
+        const nextIdx = workspaces.findIndex(w => w.id === targetWsId);
+        if (nextIdx >= 0) {
+          const fromIdx = workspaces.findIndex(w => w.id === detachedWsId);
+          let dest = side === "after" ? nextIdx + 1 : nextIdx;
+          if (fromIdx >= 0 && fromIdx < dest) dest -= 1;
+          orb.moveWorkspace(detachedWsId, dest);
+        }
+      }
+      return;
+    }
+
+    if (info.wsId === targetWsId) return;
+    const fromIdx = workspaces.findIndex(w => w.id === info.wsId);
+    if (fromIdx < 0) return;
+    let toIdx = side === "after" ? targetIdx + 1 : targetIdx;
+    if (fromIdx < toIdx) toIdx -= 1;
+    orb.moveWorkspace(info.wsId, toIdx);
+  }
+
+  function onStripDragOver(e) {
+    if (!dragInfo?.fromSplit) return;
+    if (e.target !== strip) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+    if (dropTarget?.kind !== "detach") dropTarget = { kind: "detach" };
+  }
+
+  function onStripDrop(e) {
+    if (!dragInfo?.fromSplit) return;
+    if (e.target !== strip) return;
+    e.preventDefault();
+    const info = dragInfo;
+    clearDrag();
+    orb.detachWorkspacePane(info.wsId, info.leafId);
+  }
+
+  function onPlusDragOver(e) {
+    if (!dragInfo?.fromSplit) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+    if (dropTarget?.kind !== "detach") dropTarget = { kind: "detach" };
+  }
+
+  function onPlusDrop(e) {
+    if (!dragInfo?.fromSplit) return;
+    e.preventDefault();
+    const info = dragInfo;
+    clearDrag();
+    orb.detachWorkspacePane(info.wsId, info.leafId);
   }
 </script>
 
@@ -82,15 +215,32 @@
     <b class="stretch">ORB</b>
   </button>
 
-  <div class="tab-strip scroll" bind:this={strip}>
-    {#each workspaces as ws (ws.id)}
+  <div
+    class="tab-strip scroll"
+    role="tablist"
+    tabindex="-1"
+    aria-label="Open tabs"
+    class:fade-left={canScrollLeft}
+    class:fade-right={canScrollRight}
+    bind:this={strip}
+    onscroll={updateScrollEdges}
+    onwheel={onStripWheel}
+    ondragover={onStripDragOver}
+    ondrop={onStripDrop}
+  >
+    {#each workspaces as ws, i (ws.id)}
       {@const wsActive = !orb.overview && !orb.mitosisMap && ws.id === orb.activeWorkspaceId}
+      {@const dropBefore = dropTarget?.wsId === ws.id && dropTarget?.side === "before"}
+      {@const dropAfter = dropTarget?.wsId === ws.id && dropTarget?.side === "after"}
       {#if !ws.isSplit}
         {@const leaf = ws.leaves[0]}
-        {@const meta = leafMeta(leaf?.tab)}
+        {@const meta = leafMeta(leaf?.tab, i, false)}
         <div
           class="tab-chip"
           class:on={wsActive}
+          class:dragging={dragInfo?.wsId === ws.id && !dragInfo?.fromSplit}
+          class:drop-before={dropBefore}
+          class:drop-after={dropAfter}
           role="tab"
           tabindex="0"
           aria-selected={wsActive}
@@ -104,9 +254,10 @@
           onauxclick={e => { if (e.button === 1) orb.closeWorkspacePane(ws.id, leaf?.id); }}
           oncontextmenu={e => { if (meta.tab) { e.preventDefault(); orb.openTabMenu(meta.tab); } }}
           ondblclick={e => { if (meta.tab) { e.preventDefault(); orb.openTabMenu(meta.tab); } }}
-          ondragstart={e => onDragStart(e, leaf?.tab)}
-          ondragover={e => e.preventDefault()}
-          ondrop={e => onDropOnTab(e, leaf?.tab)}
+          ondragstart={e => onDragStart(e, ws.id, leaf?.id, leaf?.tab, false)}
+          ondragend={clearDrag}
+          ondragover={e => onWorkspaceDragOver(e, ws.id)}
+          ondrop={e => onWorkspaceDrop(e, ws.id)}
         >
           {#if meta.kind === "file"}
             <Icon name={meta.icon} size={12} class="tab-ico" />
@@ -127,13 +278,23 @@
           >×</button>
         </div>
       {:else}
-        <div class="tab-group" class:on={wsActive} role="group" aria-label="Split workspace">
+        <div
+          class="tab-group"
+          class:on={wsActive}
+          class:drop-before={dropBefore}
+          class:drop-after={dropAfter}
+          role="group"
+          aria-label="Split workspace"
+          ondragover={e => onWorkspaceDragOver(e, ws.id)}
+          ondrop={e => onWorkspaceDrop(e, ws.id)}
+        >
           {#each ws.leaves as leaf (leaf.id)}
-            {@const meta = leafMeta(leaf.tab)}
+            {@const meta = leafMeta(leaf.tab, i, true)}
             {@const paneActive = wsActive && ws.activeTileId === leaf.id}
             <div
               class="sub-tab"
               class:active={paneActive}
+              class:dragging={dragInfo?.wsId === ws.id && dragInfo?.leafId === leaf.id}
               role="tab"
               tabindex="0"
               aria-selected={paneActive}
@@ -143,7 +304,8 @@
               onkeydown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); orb.focusWorkspacePane(ws.id, leaf.id); } }}
               onauxclick={e => { if (e.button === 1) orb.closeWorkspacePane(ws.id, leaf.id); }}
               oncontextmenu={e => { if (meta.tab) { e.preventDefault(); orb.openTabMenu(meta.tab); } }}
-              ondragstart={e => onDragStart(e, leaf.tab)}
+              ondragstart={e => onDragStart(e, ws.id, leaf.id, leaf.tab, true)}
+              ondragend={clearDrag}
             >
               {#if meta.kind === "file"}
                 <Icon name={meta.icon} size={12} class="tab-ico" />
@@ -162,12 +324,42 @@
               >×</button>
             </div>
           {/each}
+          {#if wsActive}
+            <button
+              type="button"
+              class="tab-unsplit"
+              title="Separate split tabs"
+              aria-label="Separate split tabs"
+              onclick={e => { e.stopPropagation(); orb.unsplitWorkspace(ws.id); }}
+            >
+              <Icon name="external" size={11} />
+            </button>
+          {/if}
         </div>
       {/if}
     {/each}
   </div>
 
-  <button type="button" class="bar-btn plus" onclick={() => (orb.launcherOpen = true)} title="New tab / file (Alt+T)" aria-label="New tab">+</button>
+  <button
+    type="button"
+    class="bar-btn plus"
+    class:drop-detach={dropTarget?.kind === "detach"}
+    onclick={() => (orb.launcherOpen = true)}
+    ondragover={onPlusDragOver}
+    ondrop={onPlusDrop}
+    title="New tab / file (Alt+T)"
+    aria-label="New tab"
+  >+</button>
+
+  {#if isOverflowing}
+    <button
+      type="button"
+      class="overflow-count"
+      onclick={() => orb.toggleOverview()}
+      title="{workspaces.length} tabs · Overview grid (Alt+G)"
+      aria-label="{workspaces.length} tabs"
+    >{workspaces.length}</button>
+  {/if}
 
   <div class="bar-right">
     {#if orb.shouldShowUpdatePill}
@@ -220,7 +412,7 @@
   .orb-mark {
     display: inline-flex;
     align-items: center;
-    height: 26px;
+    height: 28px;
     padding: 0 10px;
     border: 0;
     border-radius: var(--radius-sm);
@@ -246,18 +438,36 @@
     gap: 3px;
     min-width: 0;
     overflow-x: auto;
+    overflow-y: hidden;
     scrollbar-width: none;
+    padding: 0 2px;
   }
+  .tab-strip::-webkit-scrollbar {
+    display: none;
+  }
+  .tab-strip.fade-left {
+    -webkit-mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 100%);
+    mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 100%);
+  }
+  .tab-strip.fade-right {
+    -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 18px), transparent 100%);
+    mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 18px), transparent 100%);
+  }
+  .tab-strip.fade-left.fade-right {
+    -webkit-mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 calc(100% - 18px), transparent 100%);
+    mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 calc(100% - 18px), transparent 100%);
+  }
+
   .tab-chip {
     position: relative;
     display: flex;
     align-items: center;
     gap: 7px;
-    flex-shrink: 1;
-    height: 26px;
-    min-width: 72px;
+    flex-shrink: 0;
+    height: 28px;
+    min-width: 96px;
     max-width: 210px;
-    padding: 0 5px 0 10px;
+    padding: 0 4px 0 10px;
     border: 0;
     border-radius: var(--radius-sm);
     background: transparent;
@@ -266,24 +476,56 @@
     font-weight: 500;
     cursor: pointer;
     user-select: none;
-    transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+    transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease);
   }
   .tab-chip.on {
     color: var(--fg);
     font-weight: 600;
     background: var(--recessed);
   }
+  .tab-chip.dragging,
+  .sub-tab.dragging {
+    opacity: 0.45;
+  }
+
+  /* Crisp 2px drag-over insertion indicator */
+  .tab-chip.drop-before::before,
+  .tab-group.drop-before::before {
+    content: "";
+    position: absolute;
+    left: -2px;
+    top: 4px;
+    bottom: 4px;
+    width: 2px;
+    border-radius: 1px;
+    background: var(--accent);
+    pointer-events: none;
+    z-index: 2;
+  }
+  .tab-chip.drop-after::after,
+  .tab-group.drop-after::after {
+    content: "";
+    position: absolute;
+    right: -2px;
+    top: 4px;
+    bottom: 4px;
+    width: 2px;
+    border-radius: 1px;
+    background: var(--accent);
+    pointer-events: none;
+    z-index: 2;
+  }
 
   /* Arc-style unified split-tab group */
   .tab-group {
+    position: relative;
     display: inline-flex;
     align-items: center;
-    height: 26px;
+    height: 28px;
     flex-shrink: 0;
     border: 1px solid var(--rule);
     border-radius: 7px;
     background: var(--recessed);
-    overflow: hidden;
     transition: background-color var(--t-fast) var(--ease);
   }
   .tab-group.on {
@@ -294,15 +536,23 @@
     align-items: center;
     gap: 6px;
     height: 100%;
-    min-width: 60px;
+    min-width: 72px;
     max-width: 164px;
-    padding: 0 5px 0 9px;
+    padding: 0 4px 0 9px;
     color: var(--mute);
     font-size: 12px;
     font-weight: 500;
     cursor: pointer;
     user-select: none;
-    transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+    transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease);
+  }
+  .sub-tab:first-child {
+    border-top-left-radius: 6px;
+    border-bottom-left-radius: 6px;
+  }
+  .sub-tab:last-child {
+    border-top-right-radius: 6px;
+    border-bottom-right-radius: 6px;
   }
   .sub-tab + .sub-tab {
     border-left: 1px solid var(--rule);
@@ -335,25 +585,46 @@
   .tab-x {
     display: grid;
     place-items: center;
-    width: 18px;
-    height: 18px;
+    width: 20px;
+    height: 20px;
     flex-shrink: 0;
     border: 0;
     border-radius: var(--radius-sm);
     background: none;
     color: inherit;
     font-size: 13px;
+    line-height: 1;
     cursor: pointer;
     opacity: 0;
     transition: opacity var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
   }
   .tab-chip.on .tab-x,
   .tab-group.on .sub-tab.active .tab-x { opacity: 0.65; }
+  .tab-unsplit {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 100%;
+    border: 0;
+    border-left: 1px solid var(--rule);
+    border-top-right-radius: 6px;
+    border-bottom-right-radius: 6px;
+    background: transparent;
+    color: var(--meta);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+  }
+  .tab-unsplit:hover {
+    color: var(--fg);
+    background: var(--hover);
+  }
 
   .bar-btn {
     display: grid;
     place-items: center;
-    height: 26px;
+    height: 28px;
     min-width: 28px;
     padding: 0 7px;
     flex-shrink: 0;
@@ -365,12 +636,40 @@
     transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
   }
   .bar-btn.plus {
-    font-size: 15px;
+    min-width: 30px;
+    font-size: 16px;
     font-weight: 500;
     color: var(--meta);
   }
+  .bar-btn.plus.drop-detach {
+    background: var(--recessed);
+    color: var(--accent);
+  }
   .bar-btn.on {
     background: var(--recessed);
+    color: var(--fg);
+  }
+  .overflow-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 22px;
+    min-width: 24px;
+    padding: 0 6px;
+    flex-shrink: 0;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: var(--recessed);
+    color: var(--mute);
+    font: inherit;
+    font-size: 11px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+  }
+  .overflow-count:hover {
+    background: var(--hover);
     color: var(--fg);
   }
   .bar-right {
@@ -408,8 +707,8 @@
     .tab-x:hover { opacity: 1; background: rgba(128, 128, 128, 0.25); }
   }
   @media (max-width: 720px) {
-    .tab-chip { flex-shrink: 0; min-width: 0; max-width: 136px; }
-    .sub-tab { max-width: 112px; }
+    .tab-chip { min-width: 76px; max-width: 136px; }
+    .sub-tab { min-width: 60px; max-width: 112px; }
     .tab-chip:not(.on) .tab-x { display: none; }
   }
 </style>

@@ -399,7 +399,7 @@ fun Overview(c: Ctx, done: () -> Unit) {
     val haptic = LocalHapticFeedback.current
     LaunchedEffect(Unit) { c.nav.fromOverview = false }
     // It opens on the conversation that was on screen.
-    val grid = rememberLazyGridState(tabs.indexOfFirst { it.id == c.nav.open?.id }.coerceAtLeast(0))
+    val grid = rememberLazyGridState(clampTabIndex(tabs.indexOfFirst { it.id == c.nav.open?.id }, tabs.size).coerceAtLeast(0))
 
     // Optimistic tile order while long-press dragging so displaced tiles slide live under the finger.
     var orderedIds by remember { mutableStateOf(tabs.map { it.id }) }
@@ -506,7 +506,12 @@ fun Overview(c: Ctx, done: () -> Unit) {
                     )
                 },
             state = grid,
-            contentPadding = PaddingValues(start = Margin - 4.dp, end = Margin - 4.dp, top = 10.dp, bottom = 14.dp),
+            contentPadding = PaddingValues(
+                start = Margin - 4.dp,
+                end = Margin - 4.dp,
+                top = 10.dp,
+                bottom = 14.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+            ),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -524,7 +529,7 @@ fun Overview(c: Ctx, done: () -> Unit) {
                 } else {
                     Modifier.animateItem()
                 }
-                Card(t, c, tileHeight, compact, dragging = draggingId != null, modifier = liftMod) {
+                Card(t, c, tileHeight, compact, active = c.nav.open?.id == t.id, dragging = draggingId != null, modifier = liftMod) {
                     scope.launch {
                         val idx = c.v.state.tabs.indexOfFirst { it.id == t.id }.coerceAtLeast(0)
                         c.nav.pager.scrollToPage(1 + idx)
@@ -538,7 +543,7 @@ fun Overview(c: Ctx, done: () -> Unit) {
 }
 
 @Composable
-private fun Card(t: Tab, c: Ctx, tileHeight: Dp, compact: Boolean, dragging: Boolean, modifier: Modifier, open: () -> Unit) {
+private fun Card(t: Tab, c: Ctx, tileHeight: Dp, compact: Boolean, active: Boolean, dragging: Boolean, modifier: Modifier, open: () -> Unit) {
     val tabHue = c.v.hue(t.peer)
     // Swiped aside, it closes its conversation, as an app switcher's card does (paused while reordering).
     val swipe = remember { Animatable(0f) }
@@ -572,7 +577,7 @@ private fun Card(t: Tab, c: Ctx, tileHeight: Dp, compact: Boolean, dragging: Boo
             .height(tileHeight)
             .clip(Pane)
             .background(cardGround)
-            .border(1.dp, p.rule, Pane)
+            .border(if (active) 1.5.dp else 1.dp, if (active) p.fg else p.rule, Pane)
             .press(onClick = open)
             .padding(horizontal = if (compact) 8.dp else 10.dp, vertical = if (compact) 6.dp else 8.dp),
     ) {

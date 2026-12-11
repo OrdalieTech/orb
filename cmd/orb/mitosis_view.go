@@ -15,7 +15,10 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/OrdalieTech/orb/agent/config"
 	"github.com/OrdalieTech/orb/agent/extensions"
+	"github.com/OrdalieTech/orb/agent/modes"
+	modetheme "github.com/OrdalieTech/orb/agent/modes/theme"
 	"github.com/OrdalieTech/orb/platforms/native"
 	"github.com/OrdalieTech/orb/platforms/native/mitosis/daemon"
 	"github.com/OrdalieTech/orb/platforms/native/sqlite"
@@ -30,10 +33,102 @@ import (
 	"golang.org/x/term"
 )
 
-// remoteTranscript draws text a peer sent; tui.Text caches its wrapped lines.
-type remoteTranscript struct{ tui.Text }
+// remoteTranscript draws a held or remote conversation using Orb's standard themed TUI
+// components (Markdown, user prompt box, muted tool lines) rather than raw text dumps.
+type remoteTranscript struct {
+	mu      sync.Mutex
+	plain   tui.Text
+	useRich bool
+	items   []remoteItem
+	partial []remoteItem
+}
 
-func (v *remoteTranscript) set(s string) { v.SetText(peerText(s, true)) }
+type remoteItem struct {
+	kind string // "user", "assistant", "toolCall", "toolResult"
+	name string
+	text string
+	comp tui.Component
+}
+
+func (v *remoteTranscript) set(s string) {
+	v.mu.Lock()
+	v.useRich = false
+	v.items = nil
+	v.partial = nil
+	v.plain.SetText(peerText(s, true))
+	v.mu.Unlock()
+}
+
+func (v *remoteTranscript) setRich(items []remoteItem, partial []remoteItem) {
+	v.mu.Lock()
+	v.useRich = true
+	v.items = append(v.items[:0], items...)
+	v.partial = append(v.partial[:0], partial...)
+	v.mu.Unlock()
+}
+
+func (v *remoteTranscript) Invalidate() {
+	v.mu.Lock()
+	v.plain.Invalidate()
+	for i := range v.items {
+		if inv, ok := v.items[i].comp.(interface{ Invalidate() }); ok {
+			inv.Invalidate()
+		}
+	}
+	for i := range v.partial {
+		if inv, ok := v.partial[i].comp.(interface{ Invalidate() }); ok {
+			inv.Invalidate()
+		}
+	}
+	v.mu.Unlock()
+}
+
+func (v *remoteTranscript) Render(width int) []string {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if !v.useRich {
+		return v.plain.Render(width)
+	}
+	mdTheme := modetheme.MarkdownTheme()
+	var lines []string
+	renderItem := func(it *remoteItem) {
+		if it.comp == nil {
+			switch it.kind {
+			case "user":
+				it.comp = modes.NewUserMessageComponent(peerText(it.text, true), mdTheme, 0, nil)
+			case "assistant":
+				it.comp = tui.NewMarkdown(peerText(it.text, true), 1, 0, mdTheme, nil, nil)
+			case "toolCall":
+				it.comp = tui.NewText(
+					modetheme.FG("toolTitle", "→ "+peerText(it.name, false))+" "+
+						modetheme.FG("muted", peerText(it.text, false)),
+					1, 0, nil,
+				)
+			case "toolResult":
+				it.comp = tui.NewText(
+					modetheme.FG("muted", "← "+peerText(it.name, false)+": "+peerText(it.text, false)),
+					1, 0, nil,
+				)
+			default:
+				it.comp = tui.NewText(peerText(it.text, true), 1, 0, nil)
+			}
+		}
+		rendered := it.comp.Render(width)
+		if len(rendered) > 0 {
+			if len(lines) > 0 {
+				lines = append(lines, "")
+			}
+			lines = append(lines, rendered...)
+		}
+	}
+	for i := range v.items {
+		renderItem(&v.items[i])
+	}
+	for i := range v.partial {
+		renderItem(&v.partial[i])
+	}
+	return lines
+}
 
 // peerText is text a peer sent, safe to draw: no escape sequences (a peer could otherwise write
 // the clipboard or forge links) and no control characters; lines only when a transcript keeps them.
@@ -50,14 +145,18 @@ func peerText(s string, lines bool) string {
 		return r
 	}, tui.StripANSI(s))
 }
-func remoteMessage(raw json.RawMessage) string {
+
+func remoteItems(raw json.RawMessage) []remoteItem {
 	var m struct {
 		Role     string          `json:"role"`
 		ToolName string          `json:"toolName"`
 		Content  json.RawMessage `json:"content"`
 	}
 	if json.Unmarshal(raw, &m) != nil || m.Role == "system" {
-		return ""
+		return nil
+	}
+	line := func(s string, n int) string {
+		return tui.TruncateToWidth(strings.Join(strings.Fields(s), " "), n, "…", false)
 	}
 	var content []struct {
 		Type      string          `json:"type"`
@@ -67,29 +166,60 @@ func remoteMessage(raw json.RawMessage) string {
 	}
 	if json.Unmarshal(m.Content, &content) != nil {
 		var text string
-		_ = json.Unmarshal(m.Content, &text)
-		return m.Role + ": " + text + "\n"
+		if json.Unmarshal(m.Content, &text) != nil || strings.TrimSpace(text) == "" {
+			return nil
+		}
+		kind := m.Role
+		if kind != "user" && kind != "assistant" {
+			kind = "assistant"
+		}
+		return []remoteItem{{kind: kind, text: text}}
 	}
-	// Tools show as one line each: what was called, and the start of what it returned.
-	line := func(s string, n int) string {
-		return tui.TruncateToWidth(strings.Join(strings.Fields(s), " "), n, "…", false)
+	if m.Role == "toolResult" {
+		var text strings.Builder
+		for _, block := range content {
+			if block.Type == "text" {
+				text.WriteString(block.Text)
+			}
+		}
+		if text.Len() == 0 {
+			return nil
+		}
+		return []remoteItem{{kind: "toolResult", name: cmp.Or(m.ToolName, "tool"), text: line(text.String(), 160)}}
 	}
-	var out strings.Builder
+	var items []remoteItem
+	var text strings.Builder
+	flushText := func() {
+		s := strings.TrimSpace(text.String())
+		text.Reset()
+		if s == "" {
+			return
+		}
+		kind := m.Role
+		if kind != "user" && kind != "assistant" {
+			kind = "assistant"
+		}
+		items = append(items, remoteItem{kind: kind, text: s})
+	}
 	for _, block := range content {
 		switch block.Type {
 		case "text":
-			out.WriteString(block.Text)
+			text.WriteString(block.Text)
 		case "toolCall":
-			fmt.Fprintf(&out, "\n→ %s %s", block.Name, line(string(block.Arguments), 160))
+			flushText()
+			items = append(items, remoteItem{kind: "toolCall", name: cmp.Or(block.Name, "tool"), text: line(string(block.Arguments), 160)})
 		}
 	}
-	if out.Len() == 0 {
-		return ""
+	flushText()
+	return items
+}
+
+func remoteItemsSize(items []remoteItem) int {
+	n := 0
+	for _, it := range items {
+		n += len(it.name) + len(it.text)
 	}
-	if m.Role == "toolResult" {
-		return "← " + m.ToolName + ": " + line(out.String(), 160) + "\n\n"
-	}
-	return m.Role + ": " + strings.TrimPrefix(out.String(), "\n") + "\n\n"
+	return n
 }
 
 type remoteRequest struct{ text, inputID string }
@@ -132,7 +262,16 @@ func (c remoteControls) Render(width int) []string {
 	if prompt := c.v.currentPrompt(); prompt != nil {
 		return prompt.Render(width)
 	}
-	return append(c.v.status.Render(width), c.v.input.Render(width)...)
+	rule := modetheme.FG("borderMuted", strings.Repeat("─", max(1, width)))
+	statusLines := c.v.status.Render(width)
+	for i, l := range statusLines {
+		statusLines[i] = modetheme.FG("dim", l)
+	}
+	lines := make([]string, 0, 1+len(statusLines)+2)
+	lines = append(lines, rule)
+	lines = append(lines, c.v.input.Render(width)...)
+	lines = append(lines, statusLines...)
+	return lines
 }
 func (v *remoteConversation) HandleInput(key tui.KeyEvent) {
 	if tui.MatchesKey(key.Raw, "pageup") {
@@ -360,6 +499,11 @@ func runMitosisView(parent context.Context, link remoteLink, streams cliStreams)
 	}
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
+	if agentDir, err := config.GetAgentDir(); err == nil {
+		if settings, err := config.NewSettingsManager("", config.WithAgentDir(agentDir), config.WithProjectTrusted(false)); err == nil {
+			_ = modetheme.SetTheme(settings.GetTheme())
+		}
+	}
 	ui := tui.NewTUI(tui.NewProcessTerminal())
 	v := newRemoteConversation(ctx, link, ui.RequestRender, func() int { return ui.Terminal().Rows() }, cancel, extensions.NewNoopUI().Theme())
 	defer v.Dispose()
@@ -464,8 +608,9 @@ func runRemoteConversation(ctx context.Context, session string, remote func(stri
 	var info attach.Descriptor
 	var err error
 	cursor := ""
-	partial := ""
-	var transcript strings.Builder
+	var partial []remoteItem
+	var items []remoteItem
+	transcriptBytes := 0
 	pending := ""
 	notice := ""
 	var threads []string // the last /sessions list, so /switch can take its numbers
@@ -473,10 +618,6 @@ func runRemoteConversation(ctx context.Context, session string, remote func(stri
 	revoked := false
 	var preview sqlite.ForeignSession
 	var ticket int64
-	cacheWarning := ""
-	if cache == nil {
-		cacheWarning = " · offline cache unavailable"
-	}
 	deny := func(err error) bool {
 		if mitosis.Code(err) != "unauthorized" {
 			return false
@@ -484,8 +625,9 @@ func runRemoteConversation(ctx context.Context, session string, remote func(stri
 		connected = false
 		updateInput(nil)
 		body.set("")
-		transcript.Reset()
-		partial = ""
+		items = nil
+		partial = nil
+		transcriptBytes = 0
 		cursor = ""
 		message := "Access revoked · cached preview removed"
 		if cache != nil && !revoked {
@@ -638,7 +780,7 @@ func runRemoteConversation(ctx context.Context, session string, remote func(stri
 				connected = false
 				updateInput(nil)
 				if !deny(err) {
-					status.set("Offline · cached content is stale · read-only · reconnecting" + cacheWarning)
+					status.set("Offline · cached content is stale · read-only · reconnecting")
 				}
 				invalidate()
 				continue
@@ -654,26 +796,26 @@ func runRemoteConversation(ctx context.Context, session string, remote func(stri
 			connected = false
 			if previous != info.Target.SessionID {
 				cursor = ""
-				transcript.Reset()
-				partial = ""
+				items = nil
+				transcriptBytes = 0
+				partial = nil
 			}
 			if pending != "" {
 				var receipt mitosis.Receipt
 				if remote("operations.get", map[string]string{"session_id": session, "operation_id": pending}, &receipt) == nil {
-					status.set(strings.Join(slices.DeleteFunc([]string{receipt.Status, receipt.Error, "Esc closes view"}, func(part string) bool { return part == "" }), " · "))
+					status.set(strings.Join(slices.DeleteFunc([]string{receipt.Status, receipt.Error, "Esc closes"}, func(part string) bool { return part == "" }), " · "))
 				}
 			}
 			cacheDirty := cursor == ""
 			if cursor == "" {
 				if cache != nil {
 					ticket, err = cache.Begin(ctx, peer)
-					if err != nil {
-						cacheWarning = " · cache write failed"
-					}
+					_ = err
 				}
 				snapshot, offset := "", ""
 				preview = sqlite.ForeignSession{Peer: peer, Namespace: protocol.Service, ID: info.Target.SessionID, Instance: session, Name: info.Name, CWD: info.CWD}
-				transcript.Reset()
+				items = nil
+				transcriptBytes = 0
 				for pages := 0; ; pages++ {
 					if pages >= 128 {
 						err = mitosis.Fail("resource_exhausted")
@@ -691,14 +833,16 @@ func runRemoteConversation(ctx context.Context, session string, remote func(stri
 						break
 					}
 					for _, m := range page.Messages {
-						transcript.WriteString(remoteMessage(m))
+						added := remoteItems(m)
+						items = append(items, added...)
+						transcriptBytes += remoteItemsSize(added)
 						preview.AddMessage(m)
 					}
-					if transcript.Len() > 8<<20 || page.Offset != "" && page.Offset == offset {
+					if transcriptBytes > 8<<20 || page.Offset != "" && page.Offset == offset {
 						err = mitosis.Fail("resource_exhausted")
 						break
 					}
-					partial = remoteMessage(page.Partial)
+					partial = remoteItems(page.Partial)
 					snapshot, offset = page.SnapshotID, page.Offset
 					if offset == "" {
 						cursor = page.Cursor
@@ -723,14 +867,16 @@ func runRemoteConversation(ctx context.Context, session string, remote func(stri
 						if json.Unmarshal(e.Data, &event) == nil {
 							switch event.Type {
 							case "message_start", "message_update":
-								partial = remoteMessage(event.Message)
+								partial = remoteItems(event.Message)
 							case "message_end":
-								partial = ""
-								transcript.WriteString(remoteMessage(event.Message))
+								partial = nil
+								added := remoteItems(event.Message)
+								items = append(items, added...)
+								transcriptBytes += remoteItemsSize(added)
 								preview.AddMessage(event.Message)
 								cacheDirty = true
 							case "agent_end":
-								partial = ""
+								partial = nil
 							}
 						}
 					}
@@ -764,33 +910,23 @@ func runRemoteConversation(ctx context.Context, session string, remote func(stri
 			preview.Name = current.Name
 			preview.CWD = current.CWD
 			if cache != nil && ticket > 0 && cacheDirty {
-				if err := cache.Put(ctx, ticket, preview); err != nil {
-					if errors.Is(err, sqlite.ErrForeignSuperseded) {
-						cursor = ""
-					} else {
-						cacheWarning = " · cache write failed"
-					}
-				} else {
-					cacheWarning = ""
+				if err := cache.Put(ctx, ticket, preview); errors.Is(err, sqlite.ErrForeignSuperseded) {
+					cursor = ""
 				}
 			}
-			if transcript.Len() > 8<<20 {
+			if transcriptBytes > 8<<20 {
 				cursor = ""
-				transcript.Reset()
+				items = nil
+				transcriptBytes = 0
 			}
-			body.set(transcript.String() + partial)
+			body.setRich(items, partial)
 			if pending == "" {
 				state := "idle"
 				if info.Target.ExecutionID != "" {
-					state = "running"
+					state = "working"
 				}
-				if info.Model != "" {
-					state = info.Model + " · " + state
-				}
-				if info.Status != "" {
-					state += " · " + info.Status
-				}
-				status.set(state + cacheWarning + " · " + strings.Join(info.Methods, " · ") + " · Esc closes view")
+				parts := slices.DeleteFunc([]string{info.Model, state, info.Status, "Esc closes"}, func(s string) bool { return strings.TrimSpace(s) == "" })
+				status.set(strings.Join(parts, " · "))
 			}
 			if notice != "" {
 				status.set(notice)

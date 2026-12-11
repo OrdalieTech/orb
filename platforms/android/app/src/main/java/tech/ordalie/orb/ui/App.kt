@@ -183,7 +183,10 @@ fun App(rt: Runtime, cites: SnapshotStateList<String>, onCite: () -> Unit, share
             // What a shortcut opens takes the place of any sheet up.
             fun calm() { picker = null; menu = false; deck = null; renaming = null; viewing = null }
             fun show(tab: String?) { calm(); overview = false; nav.show(tab) }
-            fun step(by: Int) = (tabs.size + 1).let { n -> show(tabs.getOrNull(((nav.pager.currentPage + by) % n + n) % n - 1)?.id) }
+            fun step(by: Int) {
+                val nextPage = stepPageIndex(nav.pager.currentPage, by, tabs.size)
+                show(tabs.getOrNull(nextPage - 1)?.id)
+            }
             val inDeck = top is Screen.Home && !overview && picker == null && !menu && deck == null && renaming == null && viewing == null && nav.open?.ask == null
             if (e.action == KeyEvent.ACTION_DOWN && !cmd && !e.isAltPressed && inDeck && !nav.promptFocused) {
                 // Shift+Left / Shift+Right switch tabs when not focused in a text field.
@@ -295,13 +298,30 @@ fun App(rt: Runtime, cites: SnapshotStateList<String>, onCite: () -> Unit, share
                 }
             }
         }
-        // A conversation just closed can come back for a few seconds, as a mail app's undo.
-        LaunchedEffect(nav.closed) { if (nav.closed != null) { delay(8000); nav.closed = null } }
+        // A conversation just closed can come back briefly, as a mail app's undo.
+        LaunchedEffect(nav.closed) { if (nav.closed != null) { delay(5000); nav.closed = null } }
         Overlay(nav.closed) { (name, undo) ->
             Box(Modifier.fillMaxWidth().statusBarsPadding().padding(top = 52.dp), contentAlignment = Alignment.TopCenter) {
-                Row(Modifier.clip(Soft).background(p.fg).press { nav.closed = null; nav.reopen.remove(undo); undo() }.padding(horizontal = 14.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-                    T("closed · " + name, Modifier.widthIn(max = 220.dp), size = 14.sp, color = p.bg, lines = 1)
-                    T("  undo", size = 14.sp, weight = Strong, color = p.bg)
+                Row(
+                    Modifier.clip(Soft).background(p.fg).padding(start = 14.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    T("closed · " + name, Modifier.widthIn(max = 190.dp).padding(vertical = 9.dp), size = 14.sp, color = p.bg, lines = 1)
+                    Box(
+                        Modifier.press { nav.closed = null; nav.reopen.remove(undo); undo() }
+                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        T("undo", size = 14.sp, weight = Strong, color = p.bg, lines = 1)
+                    }
+                    Box(
+                        Modifier.sizeIn(minWidth = 34.dp, minHeight = 36.dp)
+                            .press { nav.closed = null }
+                            .semantics { contentDescription = "dismiss" },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CloseIcon(p.bg.copy(alpha = 0.72f), size = 11.dp)
+                    }
                 }
             }
         }
@@ -318,9 +338,16 @@ fun App(rt: Runtime, cites: SnapshotStateList<String>, onCite: () -> Unit, share
     } }
 }
 
-/** Four squares, the overview: filled while it shows. */
+/** Four squares, the overview: filled while it shows, with a subtle tab count when tabs are open. */
 @Composable
-private fun GridMark(on: Boolean, onClick: () -> Unit) = Box(Modifier.press(onClick = onClick).padding(10.dp)) {
+private fun GridMark(on: Boolean, count: Int, onClick: () -> Unit) = Row(
+    Modifier
+        .sizeIn(minWidth = 40.dp, minHeight = 40.dp)
+        .press(onClick = onClick)
+        .padding(horizontal = 10.dp, vertical = 8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(5.dp),
+) {
     val ink = p.fg
     val fill by animateFloatAsState(if (on) 1f else 0f, tween(200), label = "grid")
     Canvas(Modifier.size(13.dp)) {
@@ -330,6 +357,9 @@ private fun GridMark(on: Boolean, onClick: () -> Unit) = Box(Modifier.press(onCl
             drawRect(ink, o + Offset(line / 2, line / 2), androidx.compose.ui.geometry.Size(s - line, s - line), style = Stroke(line))
             drawRect(ink.copy(alpha = fill), o, androidx.compose.ui.geometry.Size(s, s))
         }
+    }
+    if (count > 0) {
+        T("$count", size = 11.sp, weight = if (on) Strong else Medium, color = if (on) p.fg else p.meta, lines = 1)
     }
 }
 
@@ -527,11 +557,15 @@ private fun TopBar(c: Ctx, overview: Boolean, menu: () -> Unit, toggle: () -> Un
             val fade = 28.dp.toPx()
             if (strip.canScrollForward) drawRect(Brush.horizontalGradient(listOf(Color.Transparent, ground), startX = size.width - fade, endX = size.width))
             if (strip.canScrollBackward) drawRect(Brush.horizontalGradient(listOf(ground, Color.Transparent), startX = 0f, endX = fade))
-        }, state = strip, contentPadding = PaddingValues(start = 10.dp)) {
+        }, state = strip, contentPadding = PaddingValues(start = 10.dp, end = 12.dp)) {
             items(order, key = { it }) { id ->
                 val t = c.rt.view.state.tabs.firstOrNull { it.id == id } ?: return@items
                 val page = ids.indexOf(id) + 1
-                val drag = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = if (dragged == id) null else spring(stiffness = Spring.StiffnessMediumLow))
+                val drag = Modifier.animateItem(
+                    fadeInSpec = tween(160),
+                    fadeOutSpec = tween(140),
+                    placementSpec = if (dragged == id) null else spring(stiffness = Spring.StiffnessMediumLow),
+                )
                     .onSizeChanged { widths[id] = it.width }.zIndex(if (dragged == id) 1f else 0f)
                     .graphicsLayer { translationX = if (dragged == id) dx else 0f }
                 // Inside the tab's tap, which would otherwise take the touch before a hold is seen.
@@ -566,16 +600,35 @@ private fun TopBar(c: Ctx, overview: Boolean, menu: () -> Unit, toggle: () -> Un
                 TabMark(t, c.v.word(t), c.v.hue(t.peer), pager.currentPage == page, { (1f - abs(pager.getOffsetDistanceInPages(page))).coerceIn(0f, 1f) }, drag, hold, { c.close(t) }) { c.nav.show(id) }
             }
         }
-        GridMark(overview, toggle)
+        GridMark(overview, ids.size, toggle)
         MenuMark(menu)
     }
     Rule()
 }
 
+/** Clamps a tab index into [0, count - 1], or returns -1 when no tabs are open. */
+internal fun clampTabIndex(index: Int, count: Int): Int = if (count <= 0) -1 else index.coerceIn(0, count - 1)
+
+/** Wraps a pager step across Home (0) and [tabCount] open tabs. */
+internal fun stepPageIndex(currentPage: Int, by: Int, tabCount: Int): Int {
+    val total = (tabCount + 1).coerceAtLeast(1)
+    return ((currentPage + by) % total + total) % total
+}
+
+/** Returns the neighbour tab id to focus after closing [closedIndex], or null for Home. */
+internal fun nextTabAfterClose(tabIds: List<String>, closedIndex: Int): String? {
+    if (closedIndex !in tabIds.indices) return null
+    return tabIds.getOrNull(closedIndex + 1) ?: tabIds.getOrNull(closedIndex - 1)
+}
+
+/** Clamps a saved close position into [0, currentTabCount] when reopening a tab. */
+internal fun clampReopenIndex(savedIndex: Int, currentTabCount: Int): Int =
+    savedIndex.coerceIn(0, currentTabCount.coerceAtLeast(0))
+
 /** [near] is how close the pager is to this tab's page, read at draw time so a swipe redraws only the line. */
 @Composable
 private fun TabMark(s: Tab, word: String, hue: Int, on: Boolean, near: () -> Float, modifier: Modifier, hold: Modifier, close: () -> Unit, open: () -> Unit) {
-    Column(modifier.fillMaxHeight().width(IntrinsicSize.Max).press(onClick = open).then(hold).padding(horizontal = 8.dp)) {
+    Column(modifier.fillMaxHeight().width(IntrinsicSize.Max).press(onClick = open).then(hold).padding(start = 10.dp, end = if (on) 4.dp else 10.dp)) {
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
             Where(hue, s.busy, s.ask != null, if (on) p.fg else p.mute)
             Spacer(Modifier.width(7.dp))
@@ -585,7 +638,13 @@ private fun TabMark(s: Tab, word: String, hue: Int, on: Boolean, near: () -> Flo
             // A run stopped short says so until the next one (on screen, its page does); working and asking show in its square.
             else if (word == "stopped" && !on) T(word, Modifier.padding(start = 6.dp), size = Size.Label, color = p.meta)
             // The tab on screen closes from its own ×; any tab from its menu, held down.
-            if (on) Box(Modifier.press(onClick = close).semantics { contentDescription = "close" }.padding(start = 8.dp, end = 2.dp, top = 6.dp, bottom = 6.dp), contentAlignment = Alignment.Center) {
+            if (on) Box(
+                Modifier.padding(start = 4.dp)
+                    .sizeIn(minWidth = 32.dp, minHeight = 40.dp)
+                    .press(onClick = close)
+                    .semantics { contentDescription = "close" },
+                contentAlignment = Alignment.Center,
+            ) {
                 CloseIcon(p.meta, size = 12.dp)
             }
         }

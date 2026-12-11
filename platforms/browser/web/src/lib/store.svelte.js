@@ -15,10 +15,12 @@ import { createMockPeer } from "./mock.js";
 import {
   closeWorkspaceLeaf,
   createShowSync,
+  detachWorkspaceLeaf,
   deserializeWorkspaces,
   equalizeTree,
   findLeaf,
   findLeafByTab,
+  findWorkspaceByTab,
   focusWorkspaceTab,
   isFileTabId,
   isLeaf,
@@ -31,6 +33,7 @@ import {
   setSplitRatio as setSplitRatioNode,
   splitWorkspace,
   syncWorkspaces,
+  unsplitWorkspace as unsplitWorkspaceNode,
   visibleTabIds,
 } from "./tiles.js";
 
@@ -690,6 +693,26 @@ function createOrbStore() {
     updateTitle();
   }
 
+  function detachWorkspacePane(wsId, leafId) {
+    const res = detachWorkspaceLeaf(workspaces, activeWorkspaceId, wsId, leafId);
+    workspaces = res.workspaces;
+    activeWorkspaceId = res.activeWorkspaceId;
+    syncVisibleTabs();
+    persistLayout();
+    updateTitle();
+    focusTick++;
+  }
+
+  function unsplitWorkspace(wsId) {
+    const res = unsplitWorkspaceNode(workspaces, activeWorkspaceId, wsId);
+    workspaces = res.workspaces;
+    activeWorkspaceId = res.activeWorkspaceId;
+    syncVisibleTabs();
+    persistLayout();
+    updateTitle();
+    focusTick++;
+  }
+
   function closeTileById(tileId = "") {
     const ws = activeWorkspace();
     if (!ws) return;
@@ -1147,11 +1170,12 @@ function createOrbStore() {
   }
 
   async function openTabMenu(c) {
-    const tree = currentTree();
-    const inSplit = !!findLeafByTab(tree, c.id) && !isLeaf(tree);
+    const found = findWorkspaceByTab(workspaces, c.id);
+    const inSplit = !!found && !isLeaf(found.workspace.tree);
     const what = await pick(named(c.title), [
       { label: "rename" },
       ...(c.remote ? [{ label: "open terminal" }] : []),
+      ...(inSplit ? [{ label: "move to own tab" }, { label: "separate all tabs" }] : []),
       { label: "split right" },
       { label: "split down" },
       ...(inSplit ? [{ label: "close tile" }] : []),
@@ -1159,11 +1183,18 @@ function createOrbStore() {
     ]);
     if (what === "rename") renamePrompt(c.title, name => send({ do: "rename", tab: c.id, name }));
     if (what === "open terminal") terminalTab = c.id;
-    if (what === "split right") splitActiveTile("right", c.id);
-    if (what === "split down") splitActiveTile("bottom", c.id);
-    if (what === "close tile") {
-      const leaf = findLeafByTab(tree, c.id);
-      if (leaf) closeTileById(leaf.id);
+    if (what === "move to own tab" && found) detachWorkspacePane(found.workspace.id, found.leaf.id);
+    if (what === "separate all tabs" && found) unsplitWorkspace(found.workspace.id);
+    if (what === "split right") {
+      if (found) focusWorkspacePane(found.workspace.id, found.leaf.id);
+      splitActiveTile("right", "", found?.leaf.id || "");
+    }
+    if (what === "split down") {
+      if (found) focusWorkspacePane(found.workspace.id, found.leaf.id);
+      splitActiveTile("bottom", "", found?.leaf.id || "");
+    }
+    if (what === "close tile" && found) {
+      closeWorkspacePane(found.workspace.id, found.leaf.id);
     }
     if (what === "close conversation") closeTab(c);
   }
@@ -1771,6 +1802,8 @@ function createOrbStore() {
     focusTile,
     focusWorkspacePane,
     closeWorkspacePane,
+    detachWorkspacePane,
+    unsplitWorkspace,
     cycleTile,
     toggleOverview,
     toggleMitosisMap,
@@ -1789,6 +1822,42 @@ function createOrbStore() {
     archiveEntry,
     openExchange,
     closeTab,
+    moveWorkspace(workspaceId, toIndex) {
+      const from = workspaces.findIndex(w => w.id === workspaceId);
+      if (from < 0 || workspaces.length < 2) return;
+      const to = Math.max(0, Math.min(toIndex, workspaces.length - 1));
+      if (from === to) return;
+      const nextWs = workspaces.slice();
+      const [movedWs] = nextWs.splice(from, 1);
+      nextWs.splice(to, 0, movedWs);
+      workspaces = nextWs;
+      persistLayout();
+
+      // Keep backend chat tab order aligned when moving a single chat tab.
+      const leaves = listLeaves(movedWs.tree);
+      if (leaves.length === 1 && leaves[0].tab && !isFileTabId(leaves[0].tab)) {
+        const tabId = leaves[0].tab;
+        const tabs = state.tabs || [];
+        const tabFrom = tabs.findIndex(t => t.id === tabId);
+        if (tabFrom >= 0 && tabs.length > 1) {
+          const chatOrder = [];
+          for (const w of nextWs) {
+            for (const l of listLeaves(w.tree)) {
+              if (l.tab && !isFileTabId(l.tab) && !chatOrder.includes(l.tab)) chatOrder.push(l.tab);
+            }
+          }
+          const tabTo = Math.max(0, Math.min(chatOrder.indexOf(tabId), tabs.length - 1));
+          if (tabTo >= 0 && tabTo !== tabFrom) {
+            const nextTabs = tabs.slice();
+            const [movedTab] = nextTabs.splice(tabFrom, 1);
+            nextTabs.splice(tabTo, 0, movedTab);
+            state = { ...state, tabs: nextTabs };
+            send({ do: "move", tab: tabId, to: tabTo });
+          }
+        }
+      }
+      updateTitle();
+    },
     moveTab(tabId, toIndex) {
       const tabs = state.tabs || [];
       const from = tabs.findIndex(t => t.id === tabId);
