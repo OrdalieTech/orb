@@ -176,13 +176,16 @@ func FromSettings(value map[string]any) (*Policy, error) {
 		if !validAction(rule.Action) {
 			return nil, fmt.Errorf("plugins: permissions.rules[%d].action must be allow, deny, or ask", index)
 		}
-		for _, pattern := range []string{ruleTool(rule), strings.ReplaceAll(rule.Command, "/", "\ue000"), filepath.ToSlash(rule.Path)} {
+		for _, pattern := range []string{ruleTool(rule), strings.ReplaceAll(rule.Command, "/", "\ue000")} {
 			if pattern == "" {
 				continue
 			}
 			if _, err := path.Match(pattern, ""); err != nil {
 				return nil, fmt.Errorf("plugins: permissions.rules[%d] contains an invalid glob", index)
 			}
+		}
+		if rule.Path != "" && !doublestar.ValidatePattern(filepath.ToSlash(rule.Path)) {
+			return nil, fmt.Errorf("plugins: permissions.rules[%d] contains an invalid glob", index)
 		}
 	}
 	return policy, nil

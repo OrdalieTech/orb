@@ -70,6 +70,7 @@ type state struct {
 	Owners       []string                      `json:"sync_owners,omitempty"`
 	Prior        []string                      `json:"sync_prior,omitempty"` // the owners of the membership version this one replaced
 	GroupVersion uint64                        `json:"sync_version,omitempty"`
+	GroupEpoch   int                           `json:"sync_epoch,omitempty"`    // incremented on leave so re-founding never collides with a prior group ID
 	Versions     map[string]map[string]version `json:"sync_versions,omitempty"` // class -> entry -> where it stands
 	Merged       map[string]string             `json:"sync_merged,omitempty"`   // "<member> <class>" -> digest of the hand-in an owner folded in
 	Transport    json.RawMessage               `json:"transport,omitempty"`

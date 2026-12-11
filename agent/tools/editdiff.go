@@ -216,6 +216,9 @@ func ApplyEditsToNormalizedContent(normalizedContent string, edits []Edit, path 
 			return AppliedEditsResult{}, notFoundError(path, index, len(edits))
 		}
 		occurrences := countOccurrences(replacementBase, edit.OldText)
+		if !match.UsedFuzzyMatch {
+			occurrences = max(occurrences, strings.Count(replacementBase, edit.OldText))
+		}
 		if occurrences > 1 {
 			return AppliedEditsResult{}, duplicateError(path, index, len(edits), occurrences)
 		}
@@ -360,6 +363,11 @@ func applyReplacements(content string, replacements []textReplacement, offset in
 func widenReplacementsToLines(originalContent, baseContent string, replacements []textReplacement) ([]textReplacement, error) {
 	originalLines := getLineSpans(originalContent)
 	baseLines := getLineSpans(baseContent)
+	if len(originalLines) == len(baseLines)+1 && strings.HasSuffix(baseContent, "\n") {
+		// NormalizeForFuzzyMatch trims trailing whitespace on a whitespace-only final line,
+		// turning "\n   " into "\n" so getLineSpans omits the trailing empty span.
+		baseLines = append(baseLines, lineSpan{start: len(baseContent), end: len(baseContent)})
+	}
 	if len(originalLines) != len(baseLines) {
 		return nil, upstreamToolError("Cannot preserve unchanged lines because the base content has a different line count.")
 	}
