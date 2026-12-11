@@ -571,7 +571,7 @@ export function isExternalFileTransfer(e) {
   if (dt.files?.length > 0) return true;
   if (dt.items?.length > 0) {
     for (const item of dt.items) {
-      if (item.kind === "file") return true;
+      if (item?.kind === "file") return true;
     }
   }
   return false;
@@ -589,7 +589,7 @@ export function extractTransferFiles(dt) {
   }
   if (out.length === 0 && dt.items?.length) {
     for (const item of dt.items) {
-      if (item.kind === "file") {
+      if (item?.kind === "file") {
         const f = item.getAsFile?.();
         if (f) out.push(f);
       }
@@ -644,29 +644,32 @@ export function invitationCode(invitation, now = Date.now()) {
 // Extract an orb-mitosis:v1:... invitation token from URL hash or query string.
 // Supports #join=orb-mitosis:v1:..., #orb-mitosis:v1:..., and ?join=orb-mitosis:v1:...
 export function extractInvitationFromURL({ hash = "", search = "" } = {}) {
-  const tryExtract = raw => {
+  const tryTrim = raw => {
+    if (!raw) return "";
+    const trimmed = raw.trim();
+    return trimmed.startsWith("orb-mitosis:v1:") ? trimmed : "";
+  };
+  const tryDecode = raw => {
     if (!raw) return "";
     let decoded = raw;
     try {
       decoded = decodeURIComponent(raw);
     } catch {}
-    const trimmed = decoded.trim();
-    if (trimmed.startsWith("orb-mitosis:v1:")) return trimmed;
-    return "";
+    return tryTrim(decoded);
   };
 
   if (hash) {
     const rawHash = hash.startsWith("#") ? hash.slice(1) : hash;
-    const direct = tryExtract(rawHash);
+    const direct = tryDecode(rawHash);
     if (direct) return direct;
-    // Handle #join=... or #foo=1&join=...
+    // URLSearchParams already percent-decodes values once; do not decode a second time.
     try {
       const hp = new URLSearchParams(rawHash);
-      const joined = tryExtract(hp.get("join") || "");
+      const joined = tryTrim(hp.get("join") || "");
       if (joined) return joined;
     } catch {}
     if (rawHash.startsWith("join=")) {
-      const joined = tryExtract(rawHash.slice(5));
+      const joined = tryDecode(rawHash.slice(5));
       if (joined) return joined;
     }
   }
@@ -675,7 +678,7 @@ export function extractInvitationFromURL({ hash = "", search = "" } = {}) {
     const rawSearch = search.startsWith("?") ? search.slice(1) : search;
     try {
       const sp = new URLSearchParams(rawSearch);
-      const joined = tryExtract(sp.get("join") || "");
+      const joined = tryTrim(sp.get("join") || "");
       if (joined) return joined;
     } catch {}
   }
@@ -759,8 +762,9 @@ export function handleListKeydown(e, { count, index = 0, onIndex, onSelect, onCl
   }
   if (e.key === "Enter" && onSelect && count > 0) {
     e.preventDefault();
-    onSelect(index >= 0 ? index : 0, e);
-    return { handled: true, index };
+    const clamped = Math.max(0, Math.min(count - 1, index));
+    onSelect(clamped, e);
+    return { handled: true, index: clamped };
   }
   return { handled: false, index };
 }

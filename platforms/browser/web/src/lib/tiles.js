@@ -147,7 +147,7 @@ export function closeTile(tree, targetId) {
 }
 
 export function setSplitRatio(node, splitId, ratio) {
-  if (!node || isLeaf(node)) return node;
+  if (!node || isLeaf(node) || !Number.isFinite(ratio)) return node;
   const clamped = Math.max(0.18, Math.min(0.82, ratio));
   if (node.id === splitId) {
     return { ...node, ratio: clamped };
@@ -170,7 +170,7 @@ export function equalizeTree(node) {
   const b = equalizeTree(node.b);
   const sa = axisSpan(a, node.dir);
   const sb = axisSpan(b, node.dir);
-  return { ...node, ratio: sa / (sa + sb), a, b };
+  return { ...node, ratio: Math.max(0.18, Math.min(0.82, sa / (sa + sb))), a, b };
 }
 
 export function pruneTree(node, validTabIds) {
@@ -201,7 +201,7 @@ export function deserializeTree(raw) {
     const a = deserializeTree(raw.a);
     const b = deserializeTree(raw.b);
     if (!a || !b) return a || b || null;
-    const ratio = typeof raw.ratio === "number" ? Math.max(0.18, Math.min(0.82, raw.ratio)) : 0.5;
+    const ratio = Number.isFinite(raw.ratio) ? Math.max(0.18, Math.min(0.82, raw.ratio)) : 0.5;
     return { id: nextId("split-"), dir: raw.dir, ratio, a, b };
   }
   return makeLeaf(typeof raw.tab === "string" ? raw.tab : "");
@@ -302,11 +302,19 @@ export function focusWorkspaceTab(workspaces, activeWorkspaceId, tabId, explicit
     const activeWs = list.find(w => w.id === activeWorkspaceId);
     if (activeWs && findLeaf(activeWs.tree, explicitTileId)) {
       const cleaned = tabId ? removeTabFromWorkspaces(list, tabId, activeWs.id) : list;
-      const updated = cleaned.map(w =>
-        w.id === activeWs.id
-          ? { ...w, tree: setTileTab(w.tree, explicitTileId, tabId || ""), activeTileId: explicitTileId }
-          : w,
-      );
+      const updated = cleaned.map(w => {
+        if (w.id !== activeWs.id) return w;
+        let nextTree = w.tree;
+        if (tabId) {
+          for (const leaf of listLeaves(nextTree)) {
+            if (leaf.id !== explicitTileId && leaf.tab === tabId) {
+              nextTree = setTileTab(nextTree, leaf.id, "");
+            }
+          }
+        }
+        nextTree = setTileTab(nextTree, explicitTileId, tabId || "");
+        return { ...w, tree: nextTree, activeTileId: explicitTileId };
+      });
       return { workspaces: updated, activeWorkspaceId: activeWs.id };
     }
   }
@@ -333,6 +341,11 @@ export function splitWorkspace(workspaces, activeWorkspaceId, side = "right", ne
   }
   const targetId = tileId && findLeaf(ws.tree, tileId) ? tileId : ws.activeTileId;
   if (newTab) {
+    const existingLeaf = findLeafByTab(ws.tree, newTab);
+    if (existingLeaf) {
+      const updated = list.map(w => (w.id === ws.id ? { ...w, activeTileId: existingLeaf.id } : w));
+      return { workspaces: updated, activeWorkspaceId: ws.id, createdId: "" };
+    }
     list = removeTabFromWorkspaces(list, newTab, ws.id);
   }
   const res = splitTile(ws.tree, targetId, side, newTab);
@@ -437,10 +450,12 @@ export function computeShownTabs({
     workspaces.length >= 2
   ) {
     const idx = workspaces.findIndex(w => w.id === activeWorkspaceId);
-    for (const nIdx of [idx - 1, idx + 1]) {
-      if (nIdx >= 0 && nIdx < workspaces.length) {
-        for (const id of visibleTabIds(workspaces[nIdx].tree)) {
-          if (id && !visible.includes(id)) visible.push(id);
+    if (idx >= 0) {
+      for (const nIdx of [idx - 1, idx + 1]) {
+        if (nIdx >= 0 && nIdx < workspaces.length) {
+          for (const id of visibleTabIds(workspaces[nIdx].tree)) {
+            if (id && !visible.includes(id)) visible.push(id);
+          }
         }
       }
     }

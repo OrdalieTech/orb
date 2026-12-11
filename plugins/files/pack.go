@@ -575,19 +575,19 @@ func (p *Pack) MergeShared(ctx context.Context, incoming []map[string]json.RawMe
 					}
 				}
 			} else {
-				// Member taking group's version: if local differs from the last synced hash,
-				// this device edited or created the file offline concurrently, so preserve local
-				// as a conflict sibling before taking the group's version. A normal remote update
-				// (localHash == synced[clean]) updates cleanly with no bogus conflict file.
-				if localHash != synced[clean] {
-					if err := preserveConflict(clean, local, localHash); err != nil {
-						return nil, err
-					}
-				}
+				// Member taking group's version: apply the group's entry first so a quota rejection
+				// never leaves behind an orphan conflict copy, then preserve the displaced local
+				// edit as a conflict sibling when it differed from the last synced hash.
+				hadLocalConflict := localHash != synced[clean]
 				if ok, err := putEntry(inEntry, true); err != nil {
 					return nil, err
 				} else if ok {
 					updatedInCall[clean] = true
+					if hadLocalConflict {
+						if err := preserveConflict(clean, local, localHash); err != nil {
+							return nil, err
+						}
+					}
 				}
 			}
 		}

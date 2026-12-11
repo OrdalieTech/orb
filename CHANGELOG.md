@@ -5,6 +5,14 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+- Deep hardening from deterministic model-based and property-based testing (`anomalyco/tear` across 7 suites / ~150k steps):
+  - `mitosis/sync.go`, `mitosis/mitosis.go`, `mitosis/transport.go`: clear stale owner-stamped `Versions` on demotion so un-replicated local entries converge; adopt longer `Prior`-owner branches to prevent dual-owner partitioned split-brain; allocate distinct group IDs via `GroupEpoch` when a founder leaves and re-founds a group; treat `sync join` to a peer already in the same group as a no-op instead of wiping `GroupVersion`/`Scopes`/`Records`.
+  - `ai/auth/accounts/shared.go`: clear stale `Active[oldProvider]` in `MergeShared` when an incoming record reassigns an active account ID's provider, preventing `selected account is missing` store corruption.
+  - `plugins/files/pack.go`: apply incoming files before writing `.conflict-*` siblings in `MergeShared` (`keepOwn=false`) so quota rejections never leave orphan conflict duplicates.
+  - `plugins/permissions/permissions.go`: validate `rule.Path` with `doublestar.ValidatePattern` (matching `matchesPath`) so malformed brace globs fail closed at config load instead of failing open on `deny` rules.
+  - `agent/tools/editdiff.go`: preserve trailing empty line span on whitespace-only final lines during fuzzy matching, and enforce exact duplicate-occurrence detection for whitespace-only `oldText`.
+  - `platforms/browser/web/src/lib/{tiles.js,utils.js}`: deduplicate active-workspace tabs in `splitWorkspace` and `focusWorkspaceTab`, clamp `equalizeTree` 6-way split ratios to `[0.18, 0.82]`, reject non-finite split ratios in `setSplitRatio` and `deserializeTree`, prevent `computeShownTabs` leaking `workspaces[0]` when `activeWorkspaceId` is unknown, avoid double-decoding percent-encoded `#join=`/`?join=` invite tokens, clamp `handleListKeydown` `Enter` index to valid bounds, and null-guard `dt.items` entries during drag-and-drop.
+
 ## [0.34.5] - 2026-12-10
 
 Adds stream-time pre-content authentication failover (`agent.WrapStreamAuthFailover`) across CLI, daemon, Desktop, Mobile, and Browser/Worker runtimes.

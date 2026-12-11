@@ -505,7 +505,7 @@ func (b *Mitosis) Handle(ctx context.Context, peer, method string, params json.R
 			return nil, Fail("unauthorized")
 		}
 		if self := b.PeerID(); b.state.Group == "" {
-			return JSON(map[string]any{"group_id": groupID(self), "owners": []string{self}}), nil
+			return JSON(map[string]any{"group_id": nextGroupID(self, b.state.GroupEpoch), "owners": []string{self}}), nil
 		}
 		return JSON(map[string]any{"group_id": b.state.Group, "owners": b.state.Owners}), nil
 	case "sync.leave": // a member voluntarily leaving this owner's sync group (authenticated as peer)

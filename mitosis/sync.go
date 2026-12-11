@@ -21,6 +21,7 @@ import (
 	"maps"
 	"math/big"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -159,12 +160,23 @@ func groupID(founder string) string {
 	return base64.RawURLEncoding.EncodeToString(sum[:16])
 }
 
+func nextGroupID(founder string, epoch int) string {
+	if epoch <= 0 {
+		return groupID(founder)
+	}
+	sum := sha256.Sum256([]byte("orb-mitosis-group/" + founder + "/" + strconv.Itoa(epoch)))
+	return base64.RawURLEncoding.EncodeToString(sum[:16])
+}
+
 func (b *Mitosis) current() doc {
 	return doc{b.state.GroupVersion, b.state.Owners, b.state.Scopes[b.state.Group]}
 }
 
 func (b *Mitosis) leave() {
 	group := b.state.Group
+	if group != "" && group == nextGroupID(b.PeerID(), b.state.GroupEpoch) {
+		b.state.GroupEpoch++
+	}
 	delete(b.state.Scopes, group)
 	b.state.Group, b.state.Owners, b.state.Prior, b.state.GroupVersion, b.state.Versions, b.state.Merged = "", nil, nil, 0, nil, nil
 	b.pruneRecordsLocked()
@@ -259,6 +271,7 @@ func (b *Mitosis) change(kind, peer string) error {
 // outside b.mu for peers that left the group (keeping explicit pairwise pairings/grants untouched).
 func (b *Mitosis) adopt() revocation {
 	self, adopted := b.PeerID(), false
+	wasOwner := slices.Contains(b.state.Owners, self)
 	before := slices.Clone(b.state.Scopes[b.state.Group])
 	for changed := true; changed && b.state.Group != ""; {
 		changed = false
@@ -271,6 +284,10 @@ func (b *Mitosis) adopt() revocation {
 			}
 			if d.Version > cur.Version && slices.Contains(cur.Owners, p) {
 				b.state.Prior = cur.Owners
+			} else if d.Version > cur.Version && slices.Contains(b.state.Prior, p) {
+				// A sibling owner from Prior advanced further (e.g. v5 -> v6) while we made a
+				// conflicting change at v5, overwriting their v5 record; adopt their longer branch
+				// so partitioned dual-owner edits always converge instead of split-braining.
 			} else if d.Version != cur.Version || d.digest() >= cur.digest() || !slices.Contains(b.state.Prior, p) {
 				continue
 			}
@@ -281,6 +298,11 @@ func (b *Mitosis) adopt() revocation {
 	cur, op := b.current(), b.op
 	if b.state.Group != "" && !slices.Contains(cur.Members, self) {
 		b.leave()
+	}
+	if adopted && wasOwner && b.state.Group != "" && !slices.Contains(b.state.Owners, self) {
+		// Clear owner-stamped versions on demotion so un-replicated local entries are
+		// handed in to the remaining owner(s) on the next sync instead of being skipped.
+		b.state.Versions = nil
 	}
 	var rev revocation
 	if adopted {
@@ -366,6 +388,10 @@ func (b *Mitosis) SyncAdmin(ctx context.Context, params json.RawMessage, endpoin
 	group := b.state.Group
 	switch {
 	case p.Join != "":
+		if group != "" && joined.Group == group {
+			// Already a member of this sync group: avoid b.leave() wiping version/records/scopes.
+			break
+		}
 		if len(b.state.Scopes) >= 128 && group == "" {
 			err = Fail("resource_exhausted")
 			break
@@ -399,7 +425,7 @@ func (b *Mitosis) SyncAdmin(ctx context.Context, params json.RawMessage, endpoin
 			err = Fail("resource_exhausted")
 			break
 		}
-		b.state.Group, b.state.Owners, b.state.GroupVersion = groupID(self), []string{self}, 0
+		b.state.Group, b.state.Owners, b.state.GroupVersion = nextGroupID(self, b.state.GroupEpoch), []string{self}, 0
 		b.state.Scopes[b.state.Group] = []string{self}
 		fallthrough
 	default:

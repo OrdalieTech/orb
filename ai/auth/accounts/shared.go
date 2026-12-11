@@ -163,6 +163,9 @@ func (s *Store) MergeShared(ctx context.Context, incoming []map[string]json.RawM
 					if bytes.Equal(haveJSON, nextJSON) || oauth && next.Credential.Expires < have.Credential.Expires || keepOwn && (!oauth || next.Credential.Expires <= have.Credential.Expires) {
 						continue
 					}
+					if have.Provider != next.Provider && d.Active[have.Provider] == key {
+						delete(d.Active, have.Provider)
+					}
 					d.Accounts[i] = record{ID: key, Provider: next.Provider, Name: name, Credential: next.Credential.Clone()}
 					changed = append(changed, key)
 					wrote = true
