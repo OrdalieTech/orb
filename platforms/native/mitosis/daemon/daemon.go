@@ -1,8 +1,8 @@
 // Package daemon is the native Mitosis service: the process `orb mitosis run`
 // serves, reached over private IPC sockets in the profile directory, its peers
 // over Tailcat and WebSocket, the machine-level calls it answers peers
-// (host.*), and its installation as a systemd user service or on a server
-// over SSH. Its documents live in the native database when there is one.
+// (host.*), and its installation as a systemd or launchd service or on a
+// server over SSH. Its documents live in the native database when there is one.
 package daemon
 
 import (
