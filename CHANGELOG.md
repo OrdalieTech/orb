@@ -5,6 +5,10 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+## [0.34.6] - 2026-12-11
+
+Hardens Mitosis P2P sync, accounts, shared files, permissions, editdiff, and Web workspace state from deep deterministic model-based and property-based testing (16 bugs fixed with permanent regression tests), replaces the raw TUI live-view dump with Orb's standard themed Markdown/TUI renderer, fixes eternal Desktop undo toasts, and overhauls split-tab detaching/unsplitting and 50+ tab management across Desktop, Web, and Android.
+
 - TUI live view, split-tab detaching, toast expiry, and high-count tabs UX/UI across CLI, Desktop, Web, and Android:
   - `cmd/orb/mitosis_view.go`: render held and remote live sessions with Orb's real themed TUI components (`modes.NewUserMessageComponent`, `tui.NewMarkdown`, muted tool lines, clean 1-line status bar) instead of raw `assistant:`/`user:` text, `offline cache unavailable`, and the 20-method RPC dump; initialize the user's configured theme in standalone `runMitosisView`.
   - `platforms/desktop/{app.go,tiles.go,tabs.go}`: fix eternal "closed ... undo" toasts by bumping UI revision on `offer()` and expiry (`noticeSeq`-guarded) plus click-to-dismiss `×`; add `detachPane` and `unsplitWorkspace` with a 1-click separate button on active split pills, full right-click menus on split sub-tabs (`Move to own tab`, `Separate all tabs`, `Split right`, `Split down`, `Rename`, `Close pane`), and macOS menu shortcuts (`Cmd+Shift+U`); upgrade the tab strip to a horizontally scrollable `ws-tabs-scroll` with pinned `ORB` and `+`, fixed readable tab widths for 60+ tabs, auto-scroll to active tab, and `2px` drag-insertion indicators.
