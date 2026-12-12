@@ -29,8 +29,9 @@ func desktopShortcuts() []shortcutGroup {
 		{
 			title: "Workspace & tabs",
 			items: []shortcutEntry{
-				{[]string{mod, "T"}, "New tab launcher (chat, file, shared pack, terminal)"},
-				{[]string{mod, "K"}, "Command palette & fuzzy file finder"},
+				{[]string{mod, "T"}, "New tab (conversation, terminal or file)"},
+				{[]string{mod, "K / P"}, "Go to a conversation or action"},
+				{[]string{"↑ / ↓ or Ctrl+P / N"}, "Move through results in Go to or New tab"},
 				{[]string{mod, "W"}, "Close active pane or tab"},
 				{[]string{mod, "⇧", "T"}, "Reopen last closed tab"},
 				{[]string{mod, "1–9"}, "Jump to tab 1–8 or last tab (⌘' for 4 on AZERTY)"},
@@ -49,12 +50,17 @@ func desktopShortcuts() []shortcutGroup {
 				{[]string{opt, "Click"}, "Open file, link, or thread in right split"},
 				{[]string{opt, "⇧", "Click"}, "Open file, link, or thread in bottom split"},
 				{[]string{mod, "S"}, "Save open file"},
-				{[]string{"Tab"}, "Autocomplete path in launcher or @file in prompt"},
+				{[]string{"@"}, "Search the current folder in Go to or New tab"},
+				{[]string{"@shared:"}, "Search shared files in Go to or New tab"},
+				{[]string{"Tab"}, "Complete a path in either search or @file in the prompt"},
+				{[]string{opt, "Enter"}, "Open selection in a right split"},
+				{[]string{opt, "⇧", "Enter"}, "Open selection in a bottom split"},
 			},
 		},
 		{
 			title: "Conversation",
 			items: []shortcutEntry{
+				{[]string{"← / →"}, "Previous / next image in the viewer"},
 				{[]string{mod, "L"}, "Quote selected text (or focus prompt)"},
 				{[]string{"↑"}, "Edit last user message (when prompt is empty)"},
 				{[]string{"Enter"}, "Send message or steer active turn"},
@@ -148,6 +154,7 @@ func (a *app) shortcutsSheet() {
 					scroll.ScrollTo(0, 0)
 					a.bumpOverlayFilter()
 				})
+				in.OnTextKey(a.searchKey)
 				in.Key("shortcuts-filter").Style(s.Grow(1), s.Basis(0), s.FontSize(body), s.PlaceholderColor(pal.meta))
 				if !a.shortcutsFocused {
 					a.shortcutsFocused = true

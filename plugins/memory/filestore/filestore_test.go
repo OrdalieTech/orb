@@ -20,9 +20,11 @@ import (
 type countingDocument struct {
 	inner  document.Memory
 	writes atomic.Int64
+	reads  atomic.Int64
 }
 
 func (d *countingDocument) Read(ctx context.Context) ([]byte, error) {
+	d.reads.Add(1)
 	return d.inner.Read(ctx)
 }
 
@@ -287,6 +289,33 @@ func TestCompactionAndReopenDurability(t *testing.T) {
 	parsed, err := ParseJournal(raw)
 	if err != nil || string(parsed["k/churn"]) != want {
 		t.Fatalf("ParseJournal mismatch: err=%v, len=%d", err, len(parsed["k/churn"]))
+	}
+}
+
+func TestConvergedMemoryReadsJournalOnce(t *testing.T) {
+	doc := &countingDocument{}
+	j := Journal{Document: doc}
+	shared := memory.Shared{Store: j, RecentTurns: 1000}
+	var ops []memory.BatchOp
+	for i := range 1000 {
+		ts := time.Unix(1700000000+int64(i), 0).UTC()
+		k := memory.NewTurnKey(ts, "peer")
+		v, _ := json.Marshal(memory.Turn{ID: k, Peer: "peer", User: "hello", Talk: "world", TS: ts})
+		ops = append(ops, memory.BatchOp{Key: k, Value: v})
+	}
+	if err := j.Batch(t.Context(), ops); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := shared.Shareable(t.Context())
+	if err != nil || len(snap) != len(ops) {
+		t.Fatalf("snapshot: %d %v", len(snap), err)
+	}
+	doc.reads.Store(0)
+	start := time.Now()
+	changed, err := shared.MergeShared(t.Context(), []map[string]json.RawMessage{snap}, false, nil)
+	t.Logf("1000 turns: %d reads, %v", doc.reads.Load(), time.Since(start))
+	if err != nil || len(changed) != 0 || doc.reads.Load() != 1 || doc.writes.Load() != 1 {
+		t.Fatalf("merge: %d changes, %v", len(changed), err)
 	}
 }
 

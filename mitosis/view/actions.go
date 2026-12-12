@@ -17,14 +17,16 @@ type ActionSpec struct {
 func DefaultActions() []ActionSpec {
 	return []ActionSpec{
 		// Workspace & tabs
-		{ID: "tab.launcher", Group: "Workspace & tabs", Title: "New tab launcher (chat, file, shared pack, terminal)", KeysMac: []string{"⌘", "T"}, KeysOther: []string{"Ctrl", "T"}, KeysWeb: []string{"Alt", "T"}},
-		{ID: "palette.open", Group: "Workspace & tabs", Title: "Command palette & fuzzy file finder", KeysMac: []string{"⌘", "K"}, KeysOther: []string{"Ctrl", "K"}, KeysWeb: []string{"⌘", "K"}},
+		{ID: "tab.launcher", Group: "Workspace & tabs", Title: "New tab (conversation, terminal or file)", KeysMac: []string{"⌘", "T"}, KeysOther: []string{"Ctrl", "T"}, KeysWeb: []string{"Alt", "T"}},
+		{ID: "palette.open", Group: "Workspace & tabs", Title: "Go to a conversation or action, @ to find files", KeysMac: []string{"⌘", "K"}, KeysOther: []string{"Ctrl", "K"}, KeysWeb: []string{"⌘", "K"}},
 		{ID: "pane.close", Group: "Workspace & tabs", Title: "Close active pane or tab", KeysMac: []string{"⌘", "W"}, KeysOther: []string{"Ctrl", "W"}, KeysWeb: []string{"Alt", "W"}},
 		{ID: "tab.reopen", Group: "Workspace & tabs", Title: "Reopen last closed tab", KeysMac: []string{"⌘", "⇧", "T"}, KeysOther: []string{"Ctrl", "⇧", "T"}, KeysWeb: []string{"Alt", "⇧", "T"}},
 		{ID: "tab.jump", Group: "Workspace & tabs", Title: "Jump to tab 1–8 or last tab (⌘' for 4 on AZERTY)", KeysMac: []string{"⌘", "1–9"}, KeysOther: []string{"Ctrl", "1–9"}, KeysWeb: []string{"Alt", "1–9"}},
 		{ID: "tab.step", Group: "Workspace & tabs", Title: "Previous / next workspace tab", KeysMac: []string{"⇧", "← / →"}, KeysOther: []string{"⇧", "← / →"}, KeysWeb: []string{"⇧", "← / →"}},
 		{ID: "overview.toggle", Group: "Workspace & tabs", Title: "Agent overview grid", KeysMac: []string{"⌘", "G"}, KeysOther: []string{"Ctrl", "G"}, KeysWeb: []string{"Ctrl", "G"}},
 		{ID: "settings.open", Group: "Workspace & tabs", Title: "Settings", KeysMac: []string{"⌘", ","}, KeysOther: []string{"Ctrl", ","}, KeysWeb: []string{"⌘", ","}},
+
+		{ID: "launcher.navigate", Group: "Workspace & tabs", Title: "Move through results in Go to or New tab", KeysMac: []string{"↑ / ↓ or Ctrl+P / N"}, KeysOther: []string{"↑ / ↓ or Ctrl+P / N"}, KeysWeb: []string{"↑ / ↓ or Ctrl+P / N"}},
 
 		// Splits & files
 		{ID: "split.right", Group: "Splits & files", Title: "Split right inside active tab", KeysMac: []string{"⌘", "D"}, KeysOther: []string{"Ctrl", "D"}, KeysWeb: []string{"⌘", "D"}},
@@ -37,6 +39,7 @@ func DefaultActions() []ActionSpec {
 		{ID: "path.complete", Group: "Splits & files", Title: "Autocomplete path in launcher or @file in prompt", KeysMac: []string{"Tab"}, KeysOther: []string{"Tab"}, KeysWeb: []string{"Tab"}},
 
 		// Conversation
+		{ID: "image.step", Group: "Conversation", Title: "Previous / next image in the viewer", KeysMac: []string{"← / →"}, KeysOther: []string{"← / →"}, KeysWeb: []string{"← / →"}},
 		{ID: "prompt.quote", Group: "Conversation", Title: "Quote selected text (or focus prompt)", KeysMac: []string{"⌘", "L"}, KeysOther: []string{"Ctrl", "L"}, KeysWeb: []string{"⌘", "L"}},
 		{ID: "message.edit_last", Group: "Conversation", Title: "Edit last user message (when prompt is empty)", KeysMac: []string{"↑"}, KeysOther: []string{"↑"}, KeysWeb: []string{"↑"}},
 		{ID: "prompt.send", Group: "Conversation", Title: "Send message or steer active turn", KeysMac: []string{"Enter"}, KeysOther: []string{"Enter"}, KeysWeb: []string{"Enter"}},

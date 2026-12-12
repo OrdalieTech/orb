@@ -31,6 +31,7 @@
     streaming = false,
     hasLiveActivity = false,
     status = "",
+    sync = "",
     onEarlier = () => {},
   } = $props();
 
@@ -388,7 +389,10 @@
 
       {#if rows.length === 0}
         <div class="empty-state">
-          {#if !loaded}
+          {#if statusAlarm || status.startsWith("offline") || sync.includes("interrupted")}
+            <p class="status-banner" class:alarm={statusAlarm} role="alert">{status || sync}</p>
+            <button type="button" class="btn subtle" onclick={() => orb.send({ do: "tab.sync", tab: tabId })}>Refresh conversation</button>
+          {:else if !loaded && !statusWorking}
             <i class="led round live"></i>
             <span>loading…</span>
           {:else if statusWorking}
@@ -397,8 +401,6 @@
           {:else if busy}
             <i class="led round live"></i>
             <span class="empty-working">{status || "working…"}</span>
-          {:else if statusAlarm}
-            <p class="status-banner alarm" role="alert">{status}</p>
           {:else if asleep}
             <span>asleep · a message wakes it</span>
           {:else}
@@ -425,7 +427,10 @@
             <span>{status || "working…"}</span>
           </div>
         {/if}
-        {#if status && !statusWorking && !showingTailWorking && (rows.length > 0 || !statusAlarm)}
+        {#if sync && rows.length > 0}
+          <p class="status-line">{sync}</p>
+        {/if}
+        {#if status && !statusWorking && !showingTailWorking && rows.length > 0}
           <p class="status-line" class:alarm={statusAlarm}>{status}</p>
         {/if}
       </div>

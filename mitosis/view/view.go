@@ -110,7 +110,6 @@ type App struct {
 	prefs      ClientPrefs       // flat portable UI preferences
 	saved      []byte            // the tabs last kept
 	asked      map[*tab]bool     // whether each tab had a question pending at the last flush
-	threadsAt  time.Time         // when every machine's threads were read
 	refreshNow chan struct{}
 }
 
@@ -328,6 +327,12 @@ func (a *App) now(in intent) (any, error) {
 			t.watched = shown
 		}
 		a.balance()
+		return nil, nil
+	case "threads.sync":
+		if m := a.machine(in.Machine); m != nil {
+			m.loadDone, m.stale, m.threadsDigest = false, false, ""
+			a.readCatalog(m)
+		}
 		return nil, nil
 	case "tab.sync":
 		if t != nil {
@@ -610,7 +615,12 @@ func (a *App) alert() {
 		ended := t.ended
 		t.ended = false
 		if ended {
-			a.threadsAt = time.Time{} // the turn changed a thread: Home reads them again
+			if m := a.machine(t.Peer); m != nil {
+				m.threadsAt = time.Time{}
+				if !m.loading && a.visible && m.state == "connected" {
+					a.readCatalog(m)
+				}
+			}
 		}
 		if a.visible && t.watched {
 			continue

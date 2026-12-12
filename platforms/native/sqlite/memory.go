@@ -70,6 +70,28 @@ func (m *Memory) Get(ctx context.Context, key string) ([]byte, error) {
 	return payload, err
 }
 
+func (m *Memory) GetMany(ctx context.Context, keys []string) (map[string][]byte, error) {
+	raw, err := json.Marshal(keys)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := m.db.QueryContext(ctx, `SELECT key,payload FROM memory_records WHERE namespace=? AND key IN (SELECT value FROM json_each(?))`, m.namespace, string(raw))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := make(map[string][]byte, len(keys))
+	for rows.Next() {
+		var key string
+		var value []byte
+		if err := rows.Scan(&key, &value); err != nil {
+			return nil, err
+		}
+		out[key] = value
+	}
+	return out, rows.Err()
+}
+
 func (m *Memory) Put(ctx context.Context, key string, value []byte) error {
 	if value == nil {
 		value = []byte{}

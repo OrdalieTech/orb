@@ -33,6 +33,7 @@ type Tab struct {
 	Online        bool      `json:"online"`
 	Asleep        bool      `json:"asleep"`
 	Loaded        bool      `json:"loaded"`
+	Sync          string    `json:"sync"`
 	Earlier       bool      `json:"earlier"`
 	Streaming     bool      `json:"streaming"`
 	Status        string    `json:"status"`
@@ -161,6 +162,9 @@ type Machine struct {
 	Name      string    `json:"name"`
 	Self      bool      `json:"self"`
 	Connected bool      `json:"connected"`
+	Reading   bool      `json:"reading"`
+	Stale     bool      `json:"stale"`
+	Outdated  bool      `json:"outdated"`
 	Version   string    `json:"version"`
 	Launch    bool      `json:"launch"`
 	Hue       int       `json:"hue"`

@@ -119,7 +119,7 @@
     const tick = orb.focusTick;
     if (tick === 0 || tick === seenFocusTick) return;
     seenFocusTick = tick;
-    if (orb.screen === "app" && !orb.overview && !orb.modelDeckOpen && !orb.paletteOpen && !orb.shortcutsOpen && !orb.explorerPeer && !orb.terminalTab) {
+    if (orb.screen === "app" && !orb.overview && !orb.modelDeckOpen && !orb.launcherMode && !orb.shortcutsOpen && !orb.explorerPeer && !orb.terminalTab) {
       if (!tab || orb.activeTabId() === tab.id) {
         textarea?.focus({ preventScroll: true });
       }
@@ -578,7 +578,7 @@
   ondragleave={onDragLeave}
   ondrop={onDrop}
 >
-  {#if paletteChoices.length > 0}
+  {#if !orb.launcherMode && paletteChoices.length > 0}
     <div class="palette scroll" role="listbox">
       {#each paletteChoices as ch, i}
         <button

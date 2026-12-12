@@ -347,10 +347,10 @@
     type="button"
     class="bar-btn plus"
     class:drop-detach={dropTarget?.kind === "detach"}
-    onclick={() => (orb.launcherOpen = true)}
+    onclick={() => (orb.launcherMode = "new")}
     ondragover={onPlusDragOver}
     ondrop={onPlusDrop}
-    title="New tab / file (Alt+T)"
+    title="New tab (⌘T or Alt+T)"
     aria-label="New tab"
   >+</button>
 

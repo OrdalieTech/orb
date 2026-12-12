@@ -686,12 +686,17 @@ export function extractInvitationFromURL({ hash = "", search = "" } = {}) {
   return "";
 }
 
+export const LAUNCHER_SHORTCUTS = {
+  "tab.launcher": ["⌘T / Ctrl + T / Alt + T", "New tab (chat, file, shared pack, terminal)"],
+  "palette.open": ["⌘K / Ctrl + K / Ctrl + P", "Go to a conversation or action, @ to find files"],
+};
+
 export const SHORTCUT_GROUPS = [
   {
     title: "Workspace & tabs",
     items: [
-      ["Alt + T", "New tab launcher (chat, file, shared pack, terminal)"],
-      ["Ctrl + P / ⌘K", "Command palette & fuzzy file finder"],
+      ...Object.values(LAUNCHER_SHORTCUTS),
+      ["↑ / ↓ or Ctrl+P / N", "Move through results in Go to or New tab"],
       ["Alt + 1–9", "Jump to tab 1–8 or last tab"],
       ["Shift + ← / →", "Previous / next workspace tab"],
       ["Ctrl + G / Alt + G", "Agent overview grid"],
@@ -707,8 +712,8 @@ export const SHORTCUT_GROUPS = [
       ["⌘ / Alt + ⇧D", "Split down inside active tab"],
       ["⌘[ / ⌘]", "Focus previous / next pane in split"],
       ["⌘⇧↩", "Zoom / restore active split pane"],
-      ["⌥ + Click", "Open file, link, or thread in right split"],
-      ["⌥⇧ + Click", "Open file, link, or thread in bottom split"],
+      ["⌥ + Click / ⌥↵", "Open file, link, or thread in right split"],
+      ["⌥⇧ + Click / ⌥⇧↵", "Open file, link, or thread in bottom split"],
       ["⌘S / Ctrl + S", "Save open file"],
       ["Tab", "Autocomplete path in launcher or @file in prompt"],
     ],
@@ -717,6 +722,7 @@ export const SHORTCUT_GROUPS = [
     title: "Conversation",
     items: [
       ["⌘L / Ctrl + L", "Quote selected text (or focus prompt)"],
+      ["← / →", "Previous / next image in the viewer"],
       ["↑  (empty input)", "Edit last user message (creates branch)"],
       ["Enter / ⇧Enter", "Send or steer · insert newline"],
       ["Ctrl + M / Alt + M", "Model & reasoning selector"],

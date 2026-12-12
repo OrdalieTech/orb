@@ -13,6 +13,10 @@ Desktop supports selecting multiple answers. Desktop and Web reset the choices a
 
 Web and Desktop keep adjacent conversations warm without marking them read or starting sleeping agents. Overview no longer opens every conversation. Streaming updates stay local to the affected transcript and preview. Desktop batches layout saves after navigation, decodes images off the UI thread and only copies remote videos to disk for playback. Web retains one editor across window sizes, preserves unsaved file edits when switching workspaces, and shares in-flight model and account reads. Long conversations can load earlier pages repeatedly without exhausting the snapshot limit.
 
+Desktop and Web share one keyboard-first launcher for Go to and New tab. Conversation rows use their device colors and prioritize waiting questions and unread replies. File lookup starts only on an explicit file query or path. Escape restores the draft and selection. Left and Right move through conversation images without moving the editor caret.
+
+Mitosis refreshes the affected device’s conversation list when a turn ends, keeps cached results available during retries and shows sync progress on Desktop and Web. Canceling a read no longer disconnects other tabs, and concurrent updates are reconciled on the next exchange. Routing skips transcript inspection, memory sync batches comparisons, and settled members skip empty vault uploads.
+
 ## [0.34.6] - 2026-12-11
 
 Hardens Mitosis P2P sync, accounts, shared files, permissions, editdiff, and Web workspace state from deep deterministic model-based and property-based testing (16 bugs fixed with permanent regression tests), replaces the raw TUI live-view dump with Orb's standard themed Markdown/TUI renderer, fixes eternal Desktop undo toasts, and overhauls split-tab detaching/unsplitting and 50+ tab management across Desktop, Web, and Android.

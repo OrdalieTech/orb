@@ -22,7 +22,7 @@ func (a *app) onPinch(scale float32) {
 		return
 	}
 	// Ignore pinches while a blocking modal, viewer, terminal, or settings screen is open.
-	if a.picker != nil || a.palette || a.exploring != "" || a.model != "" || a.rename != nil || a.viewing[0] != "" || len(a.stack) > 0 {
+	if a.picker != nil || a.palette || a.launcher.open || a.exploring != "" || a.model != "" || a.rename != nil || a.viewing[0] != "" || len(a.stack) > 0 {
 		return
 	}
 	if a.active != nil && a.active.shell {

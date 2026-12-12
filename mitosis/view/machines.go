@@ -21,7 +21,8 @@ type Machine struct {
 	Name      string    `json:"name"`
 	Self      bool      `json:"self,omitempty"`
 	Connected bool      `json:"connected,omitempty"`
-	Reading   bool      `json:"reading,omitempty"` // connected, first thread read still in flight
+	Reading   bool      `json:"reading,omitempty"` // initial read or explicit refresh in flight
+	Stale     bool      `json:"stale,omitempty"`   // last catalog read failed
 	Version   string    `json:"version,omitempty"`
 	Launch    bool      `json:"launch,omitempty"`   // it lets this app start Orb there
 	Outdated  bool      `json:"outdated,omitempty"` // in this app's sync group, but its Orb predates group access
@@ -67,7 +68,9 @@ type machine struct {
 	id, host, version, state         string
 	instances                        []instance // the conversations its Orbs run
 	threads                          []thread
-	threadsDigest                    string    // last host.sessions digest for unchanged short-circuit
+	threadsDigest                    string    // valid only for a complete, single-page catalog
+	threadsAt                        time.Time // zero during a read queues one more pass
+	loading, stale                   bool
 	launch, fetching, read, loadDone bool      // read: its running Orbs were read; loadDone: host.sessions answered or refused
 	member, outdated                 bool      // in this app's sync group; outdated: a member refusing it all the same
 	retryAt                          time.Time // backoff for offline/unreachable machines on background refresh
@@ -219,14 +222,15 @@ func (a *App) refresh(first bool) {
 		if state == "connected" {
 			m.retryAt = time.Time{}
 		}
-		if m.state != "connected" || len(m.instances) == 0 {
-			// A device that just connected has its threads read now, not at the next periodic read.
-			if state == "connected" && m.state != "connected" && id != s.PeerID {
-				a.threadsAt = time.Time{}
-				m.loadDone = false
+		if state == "connected" && m.state != "connected" && id != s.PeerID {
+			m.threadsAt, m.loadDone = time.Time{}, false
+			for _, t := range a.tabs {
+				if t.Peer == id && (t.watched || t.follows) && !t.Online {
+					t.refresh()
+				}
 			}
-			m.state = state
 		}
+		m.state = state
 		next = append(next, m)
 	}
 	a.machines = next
@@ -250,40 +254,26 @@ func (a *App) refresh(first bool) {
 	for _, m := range a.machines {
 		if !m.fetching && (m.state == "connected" || !now.Before(m.retryAt)) {
 			m.fetching = true
-			go a.fetch(m.id)
+			go a.fetch(m)
 		}
-	}
-	if time.Since(a.threadsAt) > 60*time.Second {
-		a.threadsAt = now
-		for _, m := range a.machines {
-			if m.state == "connected" {
-				go a.loadThreads(m.id)
-			}
+		if m.state == "connected" && now.Sub(m.threadsAt) >= time.Minute {
+			a.readCatalog(m)
 		}
 	}
 }
 
 // fetch reads the conversations a machine's Orbs run (agent.describe), and its name when a peer
 // was not named yet.
-func (a *App) fetch(peer string) {
+func (a *App) fetch(m *machine) {
 	ctx, cancel := context.WithTimeout(a.ctx, time.Minute)
 	defer cancel()
-	a.mu.Lock()
-	m := a.machine(peer)
-	unnamed := m != nil && peer != a.self && m.host == ""
-	a.mu.Unlock()
-	var named struct{ Name string }
-	if unnamed && a.remote(ctx, peer, "mitosis.ping", struct{}{}, &named) == nil && named.Name != "" {
-		a.mu.Lock()
-		m.host = named.Name
-		a.mu.Unlock()
-	}
+	peer, name := m.id, ""
 	var found []instance
 	var err error
 	defer func() {
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		if m := a.machine(peer); m != nil {
+		if a.machine(peer) == m {
 			m.fetching = false
 			if err == nil {
 				wasUp := m.state == "connected"
@@ -291,8 +281,11 @@ func (a *App) fetch(peer string) {
 				if len(found) > 0 || peer != a.self {
 					m.state = "connected"
 				}
+				if m.host == "" {
+					m.host = name
+				}
 				if !wasUp && peer != a.self {
-					go a.loadThreads(peer)
+					a.readCatalog(m)
 				}
 			} else if m.state != "connected" {
 				m.retryAt = time.Now().Add(30 * time.Second)
@@ -303,12 +296,13 @@ func (a *App) fetch(peer string) {
 	cursor := ""
 	for range 32 {
 		var page struct {
-			Items  []mitosis.Conversation
-			Cursor string
+			Items        []mitosis.Conversation
+			Cursor, Name string
 		}
 		if err = a.remote(ctx, peer, "agent.describe", map[string]string{"cursor": cursor}, &page); err != nil {
 			return
 		}
+		name = cmp.Or(page.Name, name)
 		for _, c := range page.Items {
 			found = append(found, instance{title: c.Title, cwd: c.CWD, session: c.SessionID, busy: c.State == "running", asks: c.State == "asking"})
 		}
@@ -318,17 +312,20 @@ func (a *App) fetch(peer string) {
 	}
 }
 
-// loadThreads reads a machine's stored threads, open or not: those of a machine that lets this
-// app start Orb there (host.sessions).
-func (a *App) loadThreads(peer string) {
+// readCatalog runs under a.mu. An invalidation during pagination supersedes the whole read.
+func (a *App) readCatalog(m *machine) {
+	if m.loading {
+		m.threadsAt = time.Time{}
+		return
+	}
+	m.loading, m.threadsAt = true, time.Now()
+	go a.loadThreads(m, m.threadsDigest)
+}
+
+func (a *App) loadThreads(m *machine, prevDigest string) {
 	ctx, cancel := context.WithTimeout(a.ctx, time.Minute)
 	defer cancel()
-	a.mu.Lock()
-	var prevDigest string
-	if m := a.machine(peer); m != nil {
-		prevDigest = m.threadsDigest
-	}
-	a.mu.Unlock()
+	peer := m.id
 	var found []thread
 	var host, version, newDigest string
 	var unchanged bool
@@ -362,7 +359,7 @@ func (a *App) loadThreads(peer string) {
 			}
 			break
 		}
-		if cursor == "" {
+		if cursor == "" && page.Cursor == "" {
 			newDigest = page.Digest
 		}
 		host, version = page.Host, page.Version
@@ -379,13 +376,20 @@ func (a *App) loadThreads(peer string) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	m := a.machine(peer)
-	switch {
-	case m == nil:
+	if a.machine(peer) != m {
 		return
+	}
+	m.loading = false
+	if m.threadsAt.IsZero() && a.ctx.Err() == nil {
+		if m.state == "connected" {
+			a.readCatalog(m)
+		}
+		return
+	}
+	m.stale = false
+	switch {
 	case err == nil && unchanged:
 		m.threadsDigest, m.launch, m.loadDone, m.outdated, m.retryAt = newDigest, true, true, false, time.Time{}
-		return
 	case err == nil:
 		m.threads, m.threadsDigest, m.launch, m.version, m.loadDone, m.outdated, m.retryAt = found, newDigest, true, version, true, false, time.Time{}
 		if peer != a.self {
@@ -398,6 +402,7 @@ func (a *App) loadThreads(peer string) {
 		// A member of the group lets every other one in, unless its Orb predates that (0.25).
 		m.threads, m.threadsDigest, m.launch, m.loadDone, m.outdated, m.retryAt = nil, "", false, true, m.member, time.Time{}
 	default:
+		m.stale, m.loadDone = true, true
 		if m.state != "connected" {
 			m.retryAt = time.Now().Add(30 * time.Second)
 		}
@@ -413,7 +418,7 @@ func (a *App) machinesState() ([]Machine, []Entry) {
 	hues := hues(a.machines, a.self, a.hues)
 	for _, m := range a.machines {
 		name := a.name(m)
-		out := Machine{ID: m.id, Name: name, Self: m.id == a.self, Connected: m.state == "connected", Reading: m.id != a.self && m.state == "connected" && !m.loadDone, Version: m.version, Launch: m.launch, Outdated: m.outdated, Hue: hues[m.id]}
+		out := Machine{ID: m.id, Name: name, Self: m.id == a.self, Connected: m.state == "connected", Reading: m.loading && !m.loadDone, Stale: m.stale, Version: m.version, Launch: m.launch, Outdated: m.outdated, Hue: hues[m.id]}
 		for _, i := range m.instances {
 			what := cmp.Or(a.tabTitle(m.id, i.session), i.title)
 			for _, th := range m.threads {
@@ -677,9 +682,10 @@ func (a *App) renameThread(key, name string) (any, error) {
 		return nil, err
 	}
 	a.mu.Lock()
-	a.threadsAt = time.Time{}
+	if m := a.machine(peer); m != nil {
+		a.readCatalog(m)
+	}
 	a.mu.Unlock()
-	a.wakeMachines()
 	return nil, nil
 }
 
@@ -692,8 +698,9 @@ func (a *App) delete(key string) (any, error) {
 		return nil, err
 	}
 	a.mu.Lock()
-	a.threadsAt = time.Time{}
+	if m := a.machine(a.self); m != nil {
+		a.readCatalog(m)
+	}
 	a.mu.Unlock()
-	a.wakeMachines()
 	return nil, nil
 }

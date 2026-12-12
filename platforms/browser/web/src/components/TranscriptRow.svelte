@@ -116,29 +116,30 @@
     }
   });
 
-  function openViewer(ref) {
-    orb.openImageViewer(tabId, ref);
-  }
 </script>
+
+{#snippet pictures()}
+  {#if row.images?.length}
+    <div class="pictures scroll">
+      {#each row.images as ref, i (ref)}
+        {#if thumbs[ref]}
+          <button type="button" class="pic-btn" aria-label={`Open image ${i + 1}`} onclick={() => orb.openImageViewer(tabId, ref)}>
+            <img src={thumbs[ref]} alt="" loading="lazy" />
+          </button>
+        {:else}
+          <div class="pic-ph"></div>
+        {/if}
+      {/each}
+    </div>
+  {/if}
+{/snippet}
 
 {#if row.kind === "you"}
   <div class="row-you">
     {#if row.via}
       <small class="via">from a peer</small>
     {/if}
-    {#if row.images?.length}
-      <div class="pictures scroll">
-        {#each row.images as ref (ref)}
-          {#if thumbs[ref]}
-            <button type="button" class="pic-btn" onclick={() => openViewer(ref)}>
-              <img src={thumbs[ref]} alt="" loading="lazy" />
-            </button>
-          {:else}
-            <div class="pic-ph"></div>
-          {/if}
-        {/each}
-      </div>
-    {/if}
+    {@render pictures()}
     {#if isEditing}
       <div class="you-edit-box">
         <textarea
@@ -246,19 +247,7 @@
         {/if}
       </div>
     {/if}
-    {#if row.images?.length}
-      <div class="pictures scroll">
-        {#each row.images as ref (ref)}
-          {#if thumbs[ref]}
-            <button type="button" class="pic-btn" onclick={() => openViewer(ref)}>
-              <img src={thumbs[ref]} alt="" loading="lazy" />
-            </button>
-          {:else}
-            <div class="pic-ph"></div>
-          {/if}
-        {/each}
-      </div>
-    {/if}
+    {@render pictures()}
   </div>
 {:else if row.kind === "peer" && row.exchange}
   {@const ex = row.exchange}

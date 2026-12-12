@@ -147,18 +147,15 @@ type app struct {
 	palette          bool                       // Go to (⌘K) shows
 	search           string                     // what it looks for
 	pick             int                        // the line ↩ chooses
-	palettePtrLocked bool                       // ignore hover until pointer moves
-	palettePtrX      float32
-	palettePtrY      float32
-	showArchived     bool      // Go to (⌘K): whether archived threads are shown
-	archived         []Entry   // Go to (⌘K): archived threads fetched via threads.archived
-	archivedLoading  bool      // Go to (⌘K): true while fetching archived threads
-	listing          time.Time // until when a tab shown waits for the view to list it
-	answered         string    // the pairing claim answered, until the view drops it
-	keyed            bool      // what shows now was opened by a key, so it shows at once
-	carded           bool      // the start screen's title has wiped in, once a launch
-	opening          string    // the thread being opened, until its Orb answers
-	overview         bool      // live agent grid view (pinch out or ⌘G)
+	showArchived     bool                       // Go to (⌘K): whether archived threads are shown
+	archived         []Entry                    // Go to (⌘K): archived threads fetched via threads.archived
+	archivedLoading  bool                       // Go to (⌘K): true while fetching archived threads
+	listing          time.Time                  // until when a tab shown waits for the view to list it
+	answered         string                     // the pairing claim answered, until the view drops it
+	keyed            bool                       // what shows now was opened by a key, so it shows at once
+	carded           bool                       // the start screen's title has wiped in, once a launch
+	opening          string                     // the thread being opened, until its Orb answers
+	overview         bool                       // live agent grid view (pinch out or ⌘G)
 	overviewFilter   string
 	dataRev          *ui.Signal[int] // bumped on background Mitosis updates without disturbing open overlays
 	homeTile         *tile           // persistent tile backing Home inside the carousel rail
@@ -189,7 +186,7 @@ type app struct {
 	termSeq     int
 	recentFiles []recentFile
 
-	// ⌘T centered new-tab launcher
+	// Go to and New tab share one dialog and one file browser.
 	launcher         launcherState
 	shortcutsOpen    bool // ? / ⌘/ keyboard shortcuts sheet
 	shortcutsQuery   string
@@ -426,7 +423,7 @@ func (a *app) view() {
 	).OnPinch(func(ev ui.Pinch) {
 		a.onPinch(ev.Scale)
 	}).ObserveInput(func(ev ui.InputEvent) {
-		if ev.Kind == ui.InputKeyDown && ev.Mods == cmd &&
+		if ev.Kind == ui.InputKeyDown && ev.Mods == cmd && !a.overlayOrEditOpen() &&
 			ev.Code >= ui.CodeDigit1 && ev.Code <= ui.CodeDigit9 &&
 			(ev.Key < ui.Key1 || ev.Key > ui.Key9) && ev.Key != ui.KeyQuote {
 			a.showTabIndex(int(ev.Code - ui.CodeDigit1))
@@ -561,24 +558,19 @@ func (a *app) view() {
 		}
 		ui.DynamicOn(func() openDarkKey {
 			_ = a.bothRev()
-			return openDarkKey{open: a.palette, dark: c.Theme().Dark}
-		}, func(k openDarkKey) {
-			if !k.open {
-				return
-			}
-			defer beginClickScope(c, "palette")()
-			a.paletteSheet()
-		})
-
-		ui.DynamicOn(func() openDarkKey {
-			_ = a.bothRev()
-			return openDarkKey{open: a.launcher.open, dark: c.Theme().Dark}
+			return openDarkKey{open: a.palette || a.launcher.open, dark: c.Theme().Dark}
 		}, func(k openDarkKey) {
 			if !k.open {
 				return
 			}
 			defer beginClickScope(c, "launcher")()
-			a.launcherSheet()
+			open := true
+			modal(&open, 560, func() {
+				ui.DynamicOn(func() bool {
+					_ = a.rev.Get()
+					return a.palette
+				}, a.launcherSheet)
+			}, a.closeLauncher)
 		})
 
 		ui.DynamicOn(func() openDarkKey {
@@ -654,11 +646,9 @@ func (a *app) view() {
 			}
 			a.interrupt(q.ask, q.where, func(v *string, ticked []string) { o.send("answer", "tab", q.tab, "value", v, "ticked", ticked) })
 		})
+		ui.Show(func() bool { _ = a.rev.Get(); return a.viewing[0] != "" }, a.viewer)
 		ui.DynamicOn(a.rev.Get, func(int) {
 			defer beginClickScope(c, "overlays")()
-			if a.viewing[0] != "" {
-				a.viewer()
-			}
 			a.toast()
 		})
 	})
@@ -881,6 +871,7 @@ func (a *app) renameThread(e Entry) {
 // delete one no Orb has open, which unlike closing cannot come back, so it asks first.
 func (a *app) threadMenu(m *ui.Menu, e Entry) {
 	m.Item("Rename…").OnClick(func() {
+		a.closeLauncher()
 		a.renameThread(e)
 		a.bump()
 	})
@@ -890,6 +881,7 @@ func (a *app) threadMenu(m *ui.Menu, e Entry) {
 	})
 	if e.Deletable {
 		m.Item("Delete forever…").OnClick(func() {
+			a.closeLauncher()
 			a.picker = &picker{title: "delete “" + e.Title + "”? it cannot come back", options: []string{"delete forever", "keep it"}, pick: func(s string) {
 				if s == "delete forever" {
 					a.o.send("delete", "key", e.Key)
@@ -1062,7 +1054,7 @@ func (a *app) closeTab() {
 // menu is the macOS menu bar, as Ghostty's: the tile keys are its items, which macOS gives the
 // keys to before the view. It has no Close Window, which would take ⌘W.
 func (a *app) menu() *mygo.Menu {
-	do := func(f func()) func(*mygo.MenuItem, *mygo.Window) {
+	dispatch := func(f func()) func(*mygo.MenuItem, *mygo.Window) {
 		return func(*mygo.MenuItem, *mygo.Window) {
 			run := func() {
 				a.instant = true
@@ -1075,6 +1067,14 @@ func (a *app) menu() *mygo.Menu {
 			}
 			run()
 		}
+	}
+	do := func(f func()) func(*mygo.MenuItem, *mygo.Window) {
+		return dispatch(func() {
+			if a.palette || a.launcher.open {
+				a.closeLauncher()
+			}
+			f()
+		})
 	}
 	checkItem := &mygo.MenuItem{
 		ID:    "check-updates",
@@ -1098,7 +1098,7 @@ func (a *app) menu() *mygo.Menu {
 			{Role: mygo.RoleQuit},
 		}},
 		{Label: "File", Submenu: []*mygo.MenuItem{
-			{Label: "New Tab…", Accelerator: "Cmd+T", Click: do(a.openLauncher)},
+			{Label: "New Tab…", Accelerator: "Cmd+T", Click: dispatch(a.openLauncher)},
 			{Label: "New Session", Accelerator: "Cmd+N", Click: do(a.newSession)},
 			{Label: "Close Tab", Accelerator: "Cmd+W", Click: do(a.closeTab)},
 			{Label: "Close Tile", Accelerator: "Shift+Cmd+W", Click: do(func() {
@@ -1144,7 +1144,7 @@ func (a *app) menu() *mygo.Menu {
 			{Label: "Actual Size", Accelerator: "Cmd+0", Click: do(func() { a.resetZoom() })},
 			mygo.Separator(),
 			{Label: "Models", Accelerator: "Ctrl+M", Click: do(func() { a.chooseModel(a.o.tab(a.tab), true) })},
-			{Label: "Go to…", Accelerator: "Cmd+K", Click: do(a.openPalette)},
+			{Label: "Go to…", Accelerator: "Cmd+K", Click: dispatch(a.openPalette)},
 		}},
 		{Role: mygo.RoleWindowMenu},
 	})
@@ -1451,7 +1451,7 @@ func (a *app) chatScrollFor(tabID string) *ui.ScrollState {
 }
 
 func (a *app) overlayOrEditOpen() bool {
-	return a.editingEntry != "" || a.model != "" || a.palette || a.launcher.open ||
+	return a.editingEntry != "" || a.model != "" || a.palette || a.launcher.open || a.viewing[0] != "" ||
 		a.shortcutsOpen || a.picker != nil || a.exploring != "" || a.rename != nil || len(a.stack) > 0
 }
 

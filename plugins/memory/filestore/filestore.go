@@ -150,6 +150,21 @@ type kvOps struct {
 	apply func(context.Context, opsFunc) error
 }
 
+func (k kvOps) GetMany(ctx context.Context, keys []string) (map[string][]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	state, err := k.read(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string][]byte, len(keys))
+	for _, key := range keys {
+		out[key] = state[key]
+	}
+	return out, nil
+}
+
 func (k kvOps) Get(ctx context.Context, key string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -426,6 +441,9 @@ func (j Journal) applyBatch(ctx context.Context, opsFor opsFunc) error {
 	})
 }
 
+func (j Journal) GetMany(ctx context.Context, keys []string) (map[string][]byte, error) {
+	return j.ops().GetMany(ctx, keys)
+}
 func (j Journal) Get(ctx context.Context, key string) ([]byte, error) { return j.ops().Get(ctx, key) }
 func (j Journal) Put(ctx context.Context, key string, value []byte) error {
 	return j.ops().Put(ctx, key, value)

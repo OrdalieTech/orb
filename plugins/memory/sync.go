@@ -185,13 +185,22 @@ func (s Shared) MergeShared(ctx context.Context, incoming []map[string]json.RawM
 		}
 	}
 
+	keys := slices.Sorted(maps.Keys(want))
+	deleted := slices.Sorted(maps.Keys(drop))
+	lookup := slices.Concat(keys, deleted)
+	for _, key := range lookup {
+		if strings.HasPrefix(key, PrefixProfile) {
+			lookup = append(lookup, PrefixDelete+key)
+		}
+	}
+	have, err := readShared(ctx, s.Store, lookup)
+	if err != nil {
+		return nil, err
+	}
 	var ops []BatchOp
 	changedSet := make(map[string]bool)
-	for _, targetKey := range slices.Sorted(maps.Keys(want)) {
-		existing, err := s.Store.Get(ctx, targetKey)
-		if err != nil {
-			return nil, err
-		}
+	for _, targetKey := range keys {
+		existing := have[targetKey]
 		if existing != nil && (keepOwn || bytes.Equal(existing, want[targetKey].value)) {
 			continue
 		}
@@ -201,23 +210,19 @@ func (s Shared) MergeShared(ctx context.Context, incoming []map[string]json.RawM
 		// Clear any local tombstone if a profile entry is re-added.
 		if strings.HasPrefix(targetKey, PrefixProfile) {
 			delKey := PrefixDelete + targetKey
-			if tomb, err := s.Store.Get(ctx, delKey); err == nil && tomb != nil {
+			if have[delKey] != nil {
 				ops = append(ops, BatchOp{Key: delKey, Value: nil})
 			}
 		}
 	}
 
-	for _, targetKey := range slices.Sorted(maps.Keys(drop)) {
-		existing, err := s.Store.Get(ctx, targetKey)
-		if err != nil {
-			return nil, err
-		}
-		if existing != nil {
+	for _, targetKey := range deleted {
+		if have[targetKey] != nil {
 			ops = append(ops, BatchOp{Key: targetKey, Value: nil})
 			changedSet[targetKey] = true
 		}
 		delKey := PrefixDelete + targetKey
-		if tomb, err := s.Store.Get(ctx, delKey); err == nil && tomb != nil {
+		if have[delKey] != nil {
 			ops = append(ops, BatchOp{Key: delKey, Value: nil})
 		}
 	}
@@ -235,6 +240,23 @@ func (s Shared) MergeShared(ctx context.Context, incoming []map[string]json.RawM
 	}
 	slices.Sort(changed)
 	return changed, nil
+}
+
+func readShared(ctx context.Context, store Store, keys []string) (map[string][]byte, error) {
+	if batch, ok := store.(interface {
+		GetMany(context.Context, []string) (map[string][]byte, error)
+	}); ok && len(keys) > 0 {
+		return batch.GetMany(ctx, keys)
+	}
+	out := make(map[string][]byte, len(keys))
+	for _, key := range keys {
+		v, err := store.Get(ctx, key)
+		if err != nil {
+			return nil, err
+		}
+		out[key] = v
+	}
+	return out, nil
 }
 
 func isSyncableKey(k string) bool {

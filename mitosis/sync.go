@@ -814,6 +814,14 @@ func (b *Mitosis) sync(ctx context.Context, endpoints []Locator) (json.RawMessag
 	b.handing = false
 	for name, entries := range out {
 		body := vaultBody{Entries: entries, Removed: outRemoved[name], Edited: outEdited[name]}
+		if !owner && len(entries) == 0 && len(body.Removed) == 0 && len(body.Edited) == 0 {
+			// An unacknowledged hand-in can still be in flight. Once settled, an empty
+			// replacement would only force owners to reseal the entire class to acknowledge it.
+			key := self + " " + name
+			if current[key] == "" || current[key] == merged[key] {
+				continue
+			}
+		}
 		b.handing = b.handing || !owner && (len(entries) > 0 || len(body.Removed) > 0)
 		if owner {
 			body.Versions, body.Handins = versions[name], map[string]string{}

@@ -396,6 +396,20 @@ func TestAFollowerOpensAConversationLargerThanTheWindow(t *testing.T) {
 }
 
 // A describe that sends the catalog digest it holds gets the descriptor without models and commands.
+func TestRoutingDoesNotInspectTheTranscript(t *testing.T) {
+	a, host := attached(t)
+	if _, err := host.Session().Manager().AppendMessage(json.RawMessage(`{"role":"user","content":"hello"}`)); err != nil {
+		t.Fatal(err)
+	}
+	var full, route map[string]json.RawMessage
+	if json.Unmarshal(a.inspect(""), &full) != nil || json.Unmarshal(a.inspect(mitosis.RoutingCatalog), &route) != nil {
+		t.Fatal("bad descriptor")
+	}
+	if !bytes.Equal(full["target"], route["target"]) || !bytes.Equal(full["cwd"], route["cwd"]) || len(full["entry_ids"]) == 0 || len(route) != 2 {
+		t.Fatalf("unexpected routing descriptor: %s", mitosis.JSON(route))
+	}
+}
+
 func TestADescribeLeavesOutTheCatalogItHolds(t *testing.T) {
 	a, _ := attached(t)
 	var full, brief map[string]json.RawMessage

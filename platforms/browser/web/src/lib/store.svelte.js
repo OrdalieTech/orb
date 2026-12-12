@@ -241,8 +241,7 @@ function createOrbStore() {
   // Modals & Drawers
   let modelDeckOpen = $state(false);
   let modelDeckTab = $state(null); // null = use active conversation or Home aim
-  let paletteOpen = $state(false);
-  let launcherOpen = $state(false);
+  let launcherMode = $state("");
   let shortcutsOpen = $state(false);
   let spreadModalOpen = $state(false);
   let explorerPeer = $state("");
@@ -678,8 +677,9 @@ function createOrbStore() {
   }
 
   function splitActiveTile(side = "right", targetTab = "", tileId = "") {
-    let pickTab = targetTab;
-    if (!pickTab) {
+    // A new conversation explicitly needs a Home pane, even with other tabs available.
+    let pickTab = targetTab ?? "";
+    if (targetTab === "") {
       const shownSet = new Set(visibleTabIds(currentTree()));
       pickTab = (state.tabs || []).find(t => !shownSet.has(t.id))?.id || "";
     }
@@ -1165,6 +1165,7 @@ function createOrbStore() {
     const inSplit = !!found && !isLeaf(found.workspace.tree);
     const what = await pick(named(c.title), [
       { label: "rename" },
+      { label: "refresh conversation" },
       ...(c.remote ? [{ label: "open terminal" }] : []),
       ...(inSplit ? [{ label: "move to own tab" }, { label: "separate all tabs" }] : []),
       { label: "split right" },
@@ -1173,6 +1174,7 @@ function createOrbStore() {
       { label: "close conversation" },
     ]);
     if (what === "rename") renamePrompt(c.title, name => send({ do: "rename", tab: c.id, name }));
+    if (what === "refresh conversation") send({ do: "tab.sync", tab: c.id });
     if (what === "open terminal") terminalTab = c.id;
     if (what === "move to own tab" && found) detachWorkspacePane(found.workspace.id, found.leaf.id);
     if (what === "separate all tabs" && found) unsplitWorkspace(found.workspace.id);
@@ -1273,14 +1275,16 @@ function createOrbStore() {
   async function openDeviceMenu(m) {
     const hidden = isPeerHidden(m.id);
     const what = await pick(m.self ? "this tab" : m.name, [
+      { label: "refresh conversations" },
       ...(!m.self && m.launch && m.connected ? [{ label: "browse folders" }] : []),
       { label: "change color", detail: m.hue ? HUE_NAMES[m.hue - 1] || "" : "auto", hue: m.hue || 0 },
       { label: "providers & accounts" },
       { label: "plugins" },
       ...(m.self ? [] : [{ label: "rename" }]),
       { label: hidden ? "unhide peer" : "hide peer", detail: hidden ? "show on home" : "hide from home" },
-      ...(m.self ? [] : [{ label: "forget", detail: "takes it out of this tab's view" }]),
+      ...(m.self ? [] : [{ label: "forget", detail: "revoke this device’s access" }]),
     ]);
+    if (what === "refresh conversations") send({ do: "threads.sync", machine: m.id });
     if (what === "browse folders") explorerPeer = m.id;
     if (what === "change color") pickMachineHue(m);
     if (what === "providers & accounts") openSettings("providers", m.id);
@@ -1631,8 +1635,7 @@ function createOrbStore() {
       !overview &&
       !mitosisMap &&
       !modelDeckOpen &&
-      !paletteOpen &&
-      !launcherOpen &&
+      !launcherMode &&
       !shortcutsOpen &&
       !spreadModalOpen &&
       !explorerPeer &&
@@ -1729,17 +1732,13 @@ function createOrbStore() {
       if (was && !v) maybeRestoreFocus();
     },
     get modelDeckTab() { return modelDeckTab; },
-    get paletteOpen() { return paletteOpen; },
-    set paletteOpen(v) {
-      const was = paletteOpen;
-      paletteOpen = v;
-      if (was && !v) maybeRestoreFocus();
-    },
-    get launcherOpen() { return launcherOpen; },
-    set launcherOpen(v) {
-      const was = launcherOpen;
-      launcherOpen = v;
-      if (was && !v) maybeRestoreFocus();
+    get launcherMode() { return launcherMode; },
+    set launcherMode(mode) {
+      launcherMode = mode;
+      if (mode) {
+        modelDeckOpen = shortcutsOpen = spreadModalOpen = false;
+        explorerPeer = "";
+      }
     },
     get editingEntry() { return editingEntry; },
     get openFiles() { return openFiles; },

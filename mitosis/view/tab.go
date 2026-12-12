@@ -36,6 +36,7 @@ type Tab struct {
 	Earlier       bool      `json:"earlier,omitempty"`
 	Streaming     bool      `json:"streaming,omitempty"`
 	Status        string    `json:"status,omitempty"`
+	Sync          string    `json:"sync,omitempty"`  // progress independent of prompt and operation errors
 	Model         string    `json:"model,omitempty"` // provider/id
 	Thinking      string    `json:"thinking,omitempty"`
 	Levels        []string  `json:"levels,omitempty"`  // reasoning levels the model takes, lowest first
@@ -204,6 +205,9 @@ func (t *tab) wakeUp() {
 func (t *tab) refresh() {
 	t.stale = true
 	t.nextTry = time.Time{}
+	if t.running && !t.gone && t.Loaded {
+		t.Sync = "checking…"
+	}
 	if !t.running || t.gone {
 		t.threadRead = false
 	}
@@ -249,23 +253,16 @@ func (t *tab) step() time.Duration {
 		}
 		return time.Second
 	}
-	if describe {
-		if !t.describe() {
-			if t.gone {
-				return 5 * time.Second
-			}
-			return 2 * time.Second
-		}
-		a.mu.Lock()
-		t.stale = false
-		a.mu.Unlock()
+	if describe && !t.describe() {
+		return 2 * time.Second
 	}
+	a.mu.Lock()
+	live, waits = t.watched || t.follows, t.info.Waits
+	cursor := t.cursor
+	a.mu.Unlock()
 	if !live {
 		return 5 * time.Second
 	}
-	a.mu.Lock()
-	cursor := t.cursor
-	a.mu.Unlock()
 	var streamed bool
 	if cursor == "" {
 		streamed = t.snapshot()
@@ -300,7 +297,9 @@ func (t *tab) remote(method string, params, result any) error {
 func (t *tab) describe() bool {
 	a := t.a
 	a.mu.Lock()
-	params := map[string]string{"session_id": t.session}
+	t.stale = false
+	session := t.session
+	params := map[string]string{"session_id": session}
 	// Its models and commands come only when they changed since the digest this side holds; an Orb
 	// that never gave one (before 0.19) takes no such parameter.
 	if t.info.Catalog != "" {
@@ -312,8 +311,11 @@ func (t *tab) describe() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	defer a.flush()
+	if t.session != session {
+		return false
+	}
 	if err != nil {
-		t.Online = false
+		t.Online, t.stale, t.Sync = false, true, ""
 		// Unreachable is a network matter; not found means the Orb itself ended over there.
 		t.gone = mitosis.Code(err) == "not_found" && t.info.Target.Session != ""
 		t.Status = map[bool]string{true: ended, false: "offline · read-only · reconnecting"}[t.gone || t.Peer == a.self]
@@ -332,6 +334,11 @@ func (t *tab) describe() bool {
 	} else if prevRev != "" && d.Target.Revision != "" && d.Target.Revision != prevRev && t.cursor != "" {
 		// Another peer advanced this session: drain missed events non-blocking on the next step.
 		t.catchUp = true
+	}
+	if t.catchUp || t.cursor == "" && t.Loaded {
+		t.Sync = "catching up…"
+	} else if t.Sync == "checking…" {
+		t.Sync = ""
 	}
 	if d.Catalog == t.info.Catalog && d.Models == nil {
 		d.Models, d.Commands = t.info.Models, t.info.Commands
@@ -493,7 +500,12 @@ func (t *tab) snapshot() bool {
 		}
 		if err := t.remote("events.subscribe", params, &r); err != nil {
 			a.mu.Lock()
-			t.from, t.stale = -1, true // a compacted conversation may be shorter now; an ended Orb is told by describe
+			if t.session != session {
+				a.mu.Unlock()
+				return true
+			}
+			t.from, t.stale, t.Sync = -1, true, "sync interrupted · retrying" // a compacted conversation may be shorter now
+			a.flush()
 			a.mu.Unlock()
 			return mitosis.Code(err) == "cursor_expired"
 		}
@@ -512,13 +524,20 @@ func (t *tab) snapshot() bool {
 	if offset != "" {
 		// Never keep replaying an oversized or stalled history window. Recover from the tail.
 		a.mu.Lock()
-		t.from = -1
+		if t.session == session {
+			t.from, t.Sync = -1, "sync interrupted · retrying"
+			a.flush()
+		}
 		a.mu.Unlock()
 		return false
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	defer a.flush()
+	if t.session != session || t.from != asked {
+		return true
+	}
+	t.Sync = ""
 	t.from, t.Earlier = from, from > 0 && (asked < 0 || from <= asked)
 	t.tr.clear()
 	t.tr.load(messages, from)
@@ -526,7 +545,7 @@ func (t *tab) snapshot() bool {
 		t.Busy = true
 		t.tr.apply(json.RawMessage(`{"type":"message_update","message":` + string(partial) + `}`))
 	}
-	t.cursor, t.Loaded = cursor, true
+	t.cursor, t.Loaded, t.catchUp = cursor, true, false
 	return true
 }
 
@@ -560,10 +579,9 @@ func (t *tab) readThread(waking bool) {
 func (t *tab) events(waits bool) bool {
 	a := t.a
 	a.mu.Lock()
-	catchUp := t.catchUp
-	t.catchUp = false
-	params := map[string]any{"session_id": t.session, "cursor": t.cursor}
-	if waits && !catchUp {
+	session, cursor, catchUp := t.session, t.cursor, t.catchUp
+	params := map[string]any{"session_id": session, "cursor": cursor}
+	if waits && !catchUp && t.Sync == "" {
 		params["wait"], params["state"] = true, t.pulse
 	}
 	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
@@ -581,6 +599,9 @@ func (t *tab) events(waits bool) bool {
 	homeChanged := true
 	defer func() { a.flushWith(homeChanged) }()
 	t.cancelPoll = nil
+	if session != t.session || cursor != t.cursor {
+		return true
+	}
 	if err != nil {
 		// Deliberate cancellation (from refresh/resume/earlier) loops immediately with 0ms wait.
 		if errors.Is(ctx.Err(), context.Canceled) && a.ctx.Err() == nil {
@@ -588,17 +609,20 @@ func (t *tab) events(waits bool) bool {
 			return true
 		}
 		code := mitosis.Code(err)
+		t.Sync = "sync interrupted · retrying"
 		if code == "cursor_expired" || code == "invalid_params" {
-			t.cursor = ""
+			t.cursor, t.Sync = "", "catching up…"
 		}
 		t.stale = true
 		return code == "cursor_expired"
 	}
+	t.catchUp = false
 	if catchUp && len(r.Events) == 0 {
 		// Revision advanced elsewhere yet cursor returned no stream events: force a clean snapshot.
 		t.cursor = ""
 		return true
 	}
+	t.Sync = ""
 	prevBusy, prevTitle, prevEnded := t.Busy, t.Title, t.ended
 	if len(r.Events) > 0 && t.Status == "sending…" {
 		t.Status = ""
@@ -946,7 +970,7 @@ func (t *tab) rename(name string) {
 
 // earlier shows a hundred more of the older messages.
 func (t *tab) earlier() {
-	t.from, t.cursor = max(0, t.from-100), ""
+	t.from, t.cursor, t.Sync = max(0, t.from-100), "", "loading earlier messages…"
 	if t.cancelPoll != nil {
 		t.cancelPoll()
 	}

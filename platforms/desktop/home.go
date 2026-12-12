@@ -666,7 +666,7 @@ func (a *app) boot() {
 }
 
 type homePeer struct {
-	id, name              string
+	id, name, syncStatus  string
 	hue, live             int
 	up, working, selected bool
 }
@@ -693,6 +693,14 @@ func (a *app) homePeers() []homePeer {
 		if m.Self {
 			v.name, v.up = device, o.state.Up
 		}
+		switch {
+		case m.Outdated:
+			v.syncStatus = "update Orb"
+		case m.Reading:
+			v.syncStatus = "refreshing…"
+		case m.Stale:
+			v.syncStatus = "refresh failed"
+		}
 		v.working = slices.ContainsFunc(m.Running, func(r Running) bool { return r.Busy })
 		visible = append(visible, v)
 	}
@@ -707,6 +715,7 @@ func (a *app) peerMenu(menu *ui.Menu, m Machine) {
 	} else {
 		menu.Item("Target for new sessions").OnClick(func() { a.aimHome(m.ID, ""); a.bump() })
 	}
+	menu.Item("Refresh conversations").OnClick(func() { o.send("threads.sync", "machine", m.ID) })
 	if m.Launch {
 		menu.Item("Browse folders…").OnClick(func() {
 			a.exploring = m.ID
@@ -810,6 +819,8 @@ func (a *app) homeScopeBar() {
 									if id == o.state.Self {
 										status = "starting…"
 									}
+								case v.syncStatus != "":
+									status = v.syncStatus
 								case v.live > 0:
 									status = fmt.Sprintf("%d live", v.live)
 									if v.working {

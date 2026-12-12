@@ -7,6 +7,7 @@
     createPinchOverviewController,
     extractTransferFiles,
     isExternalFileTransfer,
+    stepGallery,
   } from "./lib/utils.js";
   import PairScreen from "./components/PairScreen.svelte";
   import TopBar from "./components/TopBar.svelte";
@@ -20,7 +21,7 @@
   import ModelDeck from "./components/ModelDeck.svelte";
   import FolderExplorer from "./components/FolderExplorer.svelte";
   import CommandPalette from "./components/CommandPalette.svelte";
-  import NewTabLauncher from "./components/NewTabLauncher.svelte";
+  import { launcherShortcut } from "./lib/launcher.js";
   import SpreadModal from "./components/SpreadModal.svelte";
 
   onMount(() => {
@@ -81,8 +82,7 @@
     if (orb.pickerState) { orb.pickerState.resolve(null); return true; }
     if (orb.shortcutsOpen) { orb.shortcutsOpen = false; return true; }
     if (orb.spreadModalOpen) { orb.spreadModalOpen = false; return true; }
-    if (orb.launcherOpen) { orb.launcherOpen = false; return true; }
-    if (orb.paletteOpen) { orb.paletteOpen = false; return true; }
+    if (orb.launcherMode) { orb.launcherMode = ""; return true; }
     if (orb.modelDeckOpen) { orb.modelDeckOpen = false; return true; }
     if (orb.explorerPeer) { orb.explorerPeer = ""; return true; }
     if (orb.terminalTab) { orb.terminalTab = ""; return true; }
@@ -90,7 +90,7 @@
   }
 
   function onGlobalKeyDown(e) {
-    if (askingTab) return; // The modal dialog owns Escape and all answer shortcuts.
+    if (askingTab || e.isComposing) return; // The modal dialog owns Escape and all answer shortcuts.
     const key = (e.key || "").toLowerCase();
     const code = e.code;
     const alt = e.altKey && !e.ctrlKey && !e.metaKey;
@@ -99,8 +99,25 @@
     const inApp = orb.screen === "app";
     const inAppOrSettings = inApp || orb.screen === "settings";
 
-    // When focus is inside the embedded terminal, let xterm receive every key
-    // (including Esc, Ctrl+C, Ctrl+R, Shift+Tab, arrows) except the toggle shortcut (Ctrl/Alt+J).
+    if (orb.viewerImage && e.key !== "Escape") {
+      if (!mod && !e.altKey && !e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+        e.preventDefault();
+        e.stopPropagation();
+        orb.viewerImage = stepGallery(orb.viewerImage, e.key === "ArrowLeft" ? -1 : 1);
+      }
+      return;
+    }
+
+    // Keep Ctrl chords in xterm and Ctrl+P in a list that owns navigation.
+    if (inAppOrSettings && !orb.pickerState && !orb.viewerImage && (!isInTerminal(e.target) || e.metaKey)) {
+      const mode = launcherShortcut(e, orb.launcherMode || orb.modelDeckOpen);
+      if (mode) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!e.repeat) orb.launcherMode = orb.launcherMode === mode ? "" : mode;
+        return;
+      }
+    }
     if (isInTerminal(e.target)) {
       if ((ctrlOnly && key === "j") || (alt && altMatches(e, "j", "KeyJ"))) {
         e.preventDefault();
@@ -153,33 +170,10 @@
     // Primary TUI palette & model toggles work even from Settings or another non-blocking modal
     // (layout-independent e.key match so AZERTY Ctrl+M / Ctrl+P work reliably).
     if (!askingTab && !orb.pickerState && !orb.viewerImage && inAppOrSettings) {
-      if (alt && !e.shiftKey && altMatches(e, "t", "KeyT")) {
-        e.preventDefault();
-        if (orb.screen === "settings") orb.screen = "app";
-        orb.paletteOpen = false;
-        orb.modelDeckOpen = false;
-        orb.shortcutsOpen = false;
-        orb.spreadModalOpen = false;
-        orb.explorerPeer = "";
-        orb.launcherOpen = !orb.launcherOpen;
-        if (!orb.launcherOpen) orb.bumpFocus();
-        return;
-      }
-      if ((ctrlOnly && key === "p") || (mod && (key === "k" || key === "p"))) {
-        e.preventDefault();
-        if (orb.screen === "settings") orb.screen = "app";
-        orb.modelDeckOpen = false;
-        orb.shortcutsOpen = false;
-        orb.spreadModalOpen = false;
-        orb.explorerPeer = "";
-        orb.paletteOpen = !orb.paletteOpen;
-        if (!orb.paletteOpen) orb.bumpFocus();
-        return;
-      }
       if ((ctrlOnly && key === "m") || (alt && !e.shiftKey && altMatches(e, "m", "KeyM"))) {
         e.preventDefault();
         if (orb.screen === "settings") orb.screen = "app";
-        orb.paletteOpen = false;
+        orb.launcherMode = "";
         orb.shortcutsOpen = false;
         orb.spreadModalOpen = false;
         orb.explorerPeer = "";
@@ -191,7 +185,7 @@
         }
         return;
       }
-      if (mod && (key === "l" || code === "KeyL")) {
+      if (!orb.launcherMode && mod && (key === "l" || code === "KeyL")) {
         const sel = window.getSelection?.()?.toString().trim() || "";
         e.preventDefault();
         if (sel) {
@@ -201,13 +195,14 @@
         }
         return;
       }
-      if ((mod || alt) && !e.shiftKey && (e.key === "\\" || code === "Backslash")) {
+      if (!orb.launcherMode && (mod || alt) && !e.shiftKey && (e.key === "\\" || code === "Backslash")) {
         e.preventDefault();
         orb.toggleCarousel();
         return;
       }
       if (mod && (key === "/" || code === "Slash")) {
         e.preventDefault();
+        if (orb.launcherMode || orb.modelDeckOpen || orb.explorerPeer || orb.spreadModalOpen) closeTopOverlay();
         orb.shortcutsOpen = !orb.shortcutsOpen;
         return;
       }
@@ -225,7 +220,7 @@
     }
 
     // Let active modal / interrupt handle its own navigation keys (↑/↓/Enter/etc.)
-    if (askingTab || orb.pickerState || orb.viewerImage || orb.explorerPeer || orb.modelDeckOpen || orb.paletteOpen || orb.launcherOpen || orb.shortcutsOpen || orb.spreadModalOpen) {
+    if (askingTab || orb.pickerState || orb.viewerImage || orb.explorerPeer || orb.modelDeckOpen || orb.launcherMode || orb.shortcutsOpen || orb.spreadModalOpen) {
       return;
     }
 
@@ -542,8 +537,7 @@
       orb.screen === "app" &&
       !orb.mitosisMap &&
       !askingTab &&
-      !orb.paletteOpen &&
-      !orb.launcherOpen &&
+      !orb.launcherMode &&
       !orb.modelDeckOpen &&
       !orb.shortcutsOpen &&
       !orb.spreadModalOpen &&
@@ -840,7 +834,6 @@
 <ModelDeck />
 <FolderExplorer />
 <CommandPalette />
-<NewTabLauncher />
 <SpreadModal />
 
 {#if fileDragging}

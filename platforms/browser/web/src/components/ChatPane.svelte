@@ -54,6 +54,7 @@
     streaming={!!tab.streaming}
     {hasLiveActivity}
     status={tab.status || ""}
+    sync={tab.sync || ""}
     onEarlier={() => orb.send({ do: "earlier", tab: tab.id })}
   />
 

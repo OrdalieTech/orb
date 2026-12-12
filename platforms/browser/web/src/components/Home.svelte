@@ -109,7 +109,7 @@
         {@const isHidden = orb.isPeerHidden(m.id)}
         {@const activity = peerActivity(m)}
         {@const isWorking = ok && activity.working > 0}
-        {@const hasBot = !up || m.outdated || activity.working > 0 || activity.open > 0}
+        {@const hasBot = !up || m.outdated || m.reading || m.stale || activity.working > 0 || activity.open > 0}
         <div
           role="button"
           tabindex="0"
@@ -150,6 +150,10 @@
                   offline
                 {:else if m.outdated}
                   update Orb
+                {:else if m.reading}
+                  refreshing…
+                {:else if m.stale}
+                  refresh failed
                 {:else if activity.working > 0}
                   <strong class="magi-working">{activity.working} live</strong>
                 {:else if activity.open > 0}

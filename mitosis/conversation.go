@@ -70,9 +70,11 @@ func (b *Mitosis) observe(ctx context.Context, p Principal, e Endpoint, method, 
 	}{id, o}}))
 }
 
-// runtimes describes the agent's available runtimes. A describe leaves out the models and commands
-// whose digest is catalog when set, else the digest each runtime last sent: resolving a session
-// needs neither.
+// RoutingCatalog is outside the base64url digest alphabet. It requests only the fields
+// needed for routing and agent.describe. Older attachments see a cache miss and reply in full.
+const RoutingCatalog = ":route"
+
+// runtimes describes the agent's available runtimes.
 func (b *Mitosis) runtimes(ctx context.Context, catalog *string) []held {
 	b.mu.Lock()
 	ids := make([]string, 0, len(b.active))
@@ -98,8 +100,13 @@ func (b *Mitosis) describe(ctx context.Context, id string, catalog *string) (hel
 		return held{}, false
 	}
 	known := r.catalog
-	if catalog != nil {
+	if catalog == nil && known == "" {
+		known = RoutingCatalog
+	} else if catalog != nil {
 		known = *catalog
+		if known == RoutingCatalog {
+			known = ""
+		}
 	}
 	raw, err := b.observe(ctx, b.Principal(), r.endpoint, "instances.describe", id, observation{Catalog: known})
 	h := held{id: id, generation: r.generation, endpoint: r.endpoint}
@@ -107,7 +114,8 @@ func (b *Mitosis) describe(ctx context.Context, id string, catalog *string) (hel
 		return held{}, false
 	}
 	var digest string
-	hasDigest := json.Unmarshal(h.descriptor["catalog"], &digest) == nil && digest != ""
+	// Only older attachments return a digest to a routing request.
+	hasDigest := catalog == nil && json.Unmarshal(h.descriptor["catalog"], &digest) == nil && digest != ""
 	if hasDigest || h.target.Session != "" {
 		b.mu.Lock()
 		if hasDigest {
@@ -151,15 +159,6 @@ func (b *Mitosis) holder(ctx context.Context, session string, catalog *string) (
 	}
 	for _, h := range b.runtimes(ctx, catalog) {
 		if h.target.Session == session {
-			b.mu.Lock()
-			if b.sessionHolder == nil {
-				b.sessionHolder = map[string]string{}
-			}
-			if len(b.sessionHolder) >= 1024 {
-				clear(b.sessionHolder)
-			}
-			b.sessionHolder[session] = h.id
-			b.mu.Unlock()
 			return h, nil
 		}
 	}

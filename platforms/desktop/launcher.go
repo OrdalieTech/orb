@@ -7,119 +7,114 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// launcherState holds the state of the ⌘T centered new-tab launcher.
+const fileResultLimit = 10
+
 type launcherState struct {
-	open          bool
-	query         string
-	pick          int
-	pointerLocked bool
-	lastPtrX      float32
-	lastPtrY      float32
-	browsePeer    string // "" = top-level launcher; "mitosis" or peer ID = inline file browser
-	browsePath    string
-	browseList    FSList
-	browseErr     string
-	loading       bool
+	open       bool
+	query      string
+	pick       int
+	keys       *kbList
+	input      ui.Element
+	browsePeer string
+	browsePath string
+	browseList FSList
+	browseErr  string
+	page       int
+	loading    bool
+	request    *fileLookup
+	cancel     func()
+	matches    []FSFindMatch
+}
 
-	// Live debounced fs.find results
-	findQuery        string
-	findPending      string
-	findAt           time.Time
-	findShared       []FSFindMatch
-	findLocal        []FSFindMatch
-	findLocalMachine string
-	findLocalRoot    string
-
-	// Live path-prefix completion via fs.list
-	pathDir  string
-	pathPeer string
-	pathList FSList
+type fileLookup struct {
+	peer, dir, find string
 }
 
 type launcherItem struct {
-	section      string
-	title        string
-	meta         string
-	icon         *ui.SVG
-	hue          int
-	shared       bool
-	isDir        bool
-	completePath string // if non-empty, Tab autocompletes query to this path
-	score        int
-	open         func(splitSide string)
+	id, title, meta       string
+	icon                  *ui.SVG
+	hue                   int
+	live, asks            bool
+	archived, archiveMode bool
+	prefix                string
+	thread                *Entry
+	isDir                 bool
+	file                  bool
+	completePath          string
+	score                 int
+	browse, dir           string
+	pageStep              int
+	open                  func(splitSide string)
 }
 
-func (a *app) openLauncher() {
-	a.launcher = launcherState{
-		open:          true,
-		pointerLocked: true,
-	}
-}
+func (a *app) openPalette()  { a.openSearch(true) }
+func (a *app) openLauncher() { a.openSearch(false) }
 
-func (a *app) launcherBrowse(peer, dir string) {
-	a.launcher.browsePeer = peer
-	a.launcher.browsePath = dir
-	a.launcher.query = ""
-	a.launcher.pick = 0
-	a.launcher.pointerLocked = true
-	a.launcher.browseErr = ""
-	a.launcher.loading = true
-	then(a.o, func(r FSList, err error) {
-		if a.launcher.browsePeer != peer {
-			return
-		}
-		a.launcher.loading = false
-		if err != nil {
-			a.launcher.browseErr = err.Error()
-			return
-		}
-		a.launcher.browseList = r
-		a.launcher.browsePath = r.Path
-	}, "fs.list", "machine", peer, "path", dir)
-}
-
-func (a *app) launcherMove(delta, count int) {
-	a.launcher.pointerLocked = true
-	if count <= 0 {
-		a.launcher.pick = 0
+func (a *app) openSearch(goTo bool) {
+	if a.picker != nil || a.rename != nil || len(a.stack) > 0 || a.viewing[0] != "" {
 		return
 	}
-	a.launcher.pick = (a.launcher.pick + delta + count) % count
+	if a.palette && goTo || a.launcher.open && !goTo {
+		a.launcher.input.Focus(ui.FocusOptions{PreventScroll: true})
+		return
+	}
+	a.shortcutsOpen, a.model, a.exploring = false, "", ""
+	a.closeLauncher()
+	a.palette, a.search, a.pick, a.showArchived = goTo, "", 0, false
+	a.launcher = launcherState{open: !goTo}
+	pick := &a.launcher.pick
+	if goTo {
+		pick = &a.pick
+	}
+	a.launcher.keys = newKBList(pick, true)
+}
+
+func (a *app) closeLauncher() {
+	a.launcher.clearLookup()
+	a.palette, a.launcher.open = false, false
+	a.launcher.input = ui.Element{}
+}
+
+func (l *launcherState) clearLookup() {
+	if l.cancel != nil {
+		l.cancel()
+	}
+	l.cancel, l.request, l.matches = nil, nil, nil
+	l.browseList, l.browseErr, l.loading = FSList{}, "", false
 }
 
 func (a *app) launcherActiveTarget() (machine, root string) {
 	if t := a.o.tab(a.tab); t != nil {
 		return cmp.Or(t.Peer, a.o.state.Self), t.CWD
 	}
+	if term := a.terms[a.tab]; term != nil {
+		return term.peer, term.cwd
+	}
+	if peer, file, ok := parseFileTab(a.tab); ok && peer != "mitosis" {
+		return peer, path.Dir(file)
+	}
 	return cmp.Or(a.target[0], a.o.state.Self), a.target[1]
 }
 
-// isPathQuery reports whether q looks like a filesystem path prefix for live path completion.
 func isPathQuery(q string) bool {
-	return strings.HasPrefix(q, "~/") || strings.HasPrefix(q, "/") || strings.HasPrefix(q, "./") || strings.Contains(q, "/")
+	dir, _, ok := strings.Cut(q, "/")
+	return ok && !strings.Contains(q, "://") && !strings.ContainsAny(dir, " \t")
 }
 
-// splitPathQuery splits a typed path prefix into its parent directory and base filter.
 func splitPathQuery(q string) (dir, base string) {
-	if strings.HasSuffix(q, "/") {
-		return strings.TrimSuffix(q, "/"), ""
+	dir, base = path.Split(q)
+	if dir != "/" {
+		dir = strings.TrimSuffix(dir, "/")
 	}
-	idx := strings.LastIndexByte(q, '/')
-	if idx < 0 {
-		return "", q
-	}
-	if idx == 0 {
-		return "/", q[1:]
-	}
-	return q[:idx], q[idx+1:]
+	return dir, base
 }
 
-// launcherTabComplete returns the autocompleted query string when Tab is pressed on an item.
 func launcherTabComplete(it launcherItem) (string, bool) {
 	if it.completePath == "" {
 		return "", false
@@ -131,691 +126,717 @@ func launcherTabComplete(it launcherItem) (string, bool) {
 	return next, true
 }
 
-func (a *app) scheduleLauncherFind() {
-	if a.launcher.browsePeer != "" {
-		return
-	}
-	q := strings.TrimSpace(a.launcher.query)
-	if q == "" {
-		a.launcher.findQuery = ""
-		a.launcher.findPending = ""
-		a.launcher.findShared = nil
-		a.launcher.findLocal = nil
-		a.launcher.pathDir = ""
-		a.launcher.pathList = FSList{}
-		return
-	}
+func (a *app) lookupFor(q string) (fileLookup, string) {
+	q = strings.TrimSpace(q)
 	machine, root := a.launcherActiveTarget()
-	if isPathQuery(q) {
-		dir, _ := splitPathQuery(q)
-		reqDir := dir
-		if reqDir == "" {
-			reqDir = root
-		} else if !strings.HasPrefix(reqDir, "/") && !strings.HasPrefix(reqDir, "~") && root != "" {
-			reqDir = path.Join(root, reqDir)
-		}
-		if reqDir != a.launcher.pathDir || machine != a.launcher.pathPeer {
-			a.launcher.pathDir = reqDir
-			a.launcher.pathPeer = machine
-			then(a.o, func(r FSList, err error) {
-				if a.launcher.pathDir != reqDir || a.launcher.pathPeer != machine {
-					return
-				}
-				if err != nil {
-					a.launcher.pathList = FSList{}
-					return
-				}
-				a.launcher.pathList = r
-			}, "fs.list", "machine", machine, "path", reqDir)
-		}
+	if name, ok := strings.CutPrefix(q, "@shared:"); ok {
+		return fileLookup{peer: "mitosis", find: strings.TrimSpace(name)}, "Type at least two characters to search shared files"
 	}
-
-	a.scheduleFindForQuery(q)
+	if name, ok := strings.CutPrefix(q, "@"); ok {
+		if root == "" || root == "/" || root == "~" {
+			return fileLookup{peer: "mitosis", find: strings.TrimSpace(name)}, "Type at least two characters to search shared files"
+		}
+		return fileLookup{peer: machine, dir: root, find: strings.TrimSpace(name)}, "Type at least two characters to search " + tidy(root)
+	}
+	if !isPathQuery(q) {
+		return fileLookup{}, ""
+	}
+	dir, _ := splitPathQuery(q)
+	if !strings.HasPrefix(dir, "/") && !strings.HasPrefix(dir, "~") {
+		dir = path.Join(cmp.Or(root, "~"), dir)
+	}
+	return fileLookup{peer: machine, dir: dir}, ""
 }
 
-// scheduleFindForQuery debounces (~100ms) and dispatches fs.find on both "mitosis" and the active machine.
-func (a *app) scheduleFindForQuery(q string) {
-	c := ui.Current()
-	if q == "" || q == a.launcher.findQuery {
+// A request owns its timer and reply, even across closing and reopening with the same query.
+func (a *app) scheduleLookup(q string) {
+	l := &a.launcher
+	if l.browsePeer != "" {
 		return
 	}
-	now := time.Now()
-	if q != a.launcher.findPending {
-		a.launcher.findPending = q
-		a.launcher.findAt = now.Add(100 * time.Millisecond)
-		c.After(100*time.Millisecond, func() { a.bump() })
+	req, hint := a.lookupFor(q)
+	if l.request != nil && *l.request == req && l.browseErr == "" {
 		return
 	}
-	if now.Before(a.launcher.findAt) {
-		c.After(time.Until(a.launcher.findAt), func() { a.bump() })
+	l.clearLookup()
+	if req.peer == "" || hint != "" && utf8.RuneCountInString(req.find) < 2 {
+		l.browseErr = hint
 		return
 	}
-	machine, root := a.launcherActiveTarget()
-	a.launcher.findQuery = q
-	a.launcher.findLocalMachine = machine
-	a.launcher.findLocalRoot = root
+	l.request, l.loading = &req, true
+	l.cancel = ui.Current().After(180*time.Millisecond, func() {
+		if !a.currentLookup(&req, q) {
+			return
+		}
+		l.cancel = nil
+		if req.find == "" {
+			a.listLauncherDir(&req, q)
+			return
+		}
+		then(a.o, func(r FSFindResult, err error) {
+			if !a.currentLookup(&req, q) {
+				return
+			}
+			l.loading = false
+			if err != nil {
+				l.browseErr = err.Error()
+			} else {
+				l.matches = r.Matches[:min(len(r.Matches), fileResultLimit)]
+			}
+			a.bumpOverlayFilter()
+		}, "fs.find", "machine", req.peer, "path", req.dir, "query", req.find, "limit", fileResultLimit)
+	})
+}
 
-	then(a.o, func(r FSFindResult, err error) {
-		if a.launcher.findQuery != q {
-			return
+func (a *app) currentLookup(req *fileLookup, query string) bool {
+	l := &a.launcher
+	if l.request != req {
+		return false
+	}
+	if l.browsePeer == "" {
+		if now, _ := a.lookupFor(query); now != *req {
+			l.clearLookup()
+			l.browseErr = "Working folder changed. Edit the search to try again."
+			a.bumpOverlayFilter()
+			return false
 		}
-		if err != nil {
-			a.launcher.findShared = nil
-			return
-		}
-		a.launcher.findShared = r.Matches
-	}, "fs.find", "machine", "mitosis", "path", "", "query", q, "limit", 40)
+	}
+	return true
+}
 
-	then(a.o, func(r FSFindResult, err error) {
-		if a.launcher.findQuery != q {
+func (a *app) listLauncherDir(req *fileLookup, query string) {
+	then(a.o, func(r FSList, err error) {
+		l := &a.launcher
+		if !a.currentLookup(req, query) {
 			return
 		}
+		l.loading = false
 		if err != nil {
-			a.launcher.findLocal = nil
-			return
+			l.browseErr = err.Error()
+		} else {
+			l.browseList = r
+			if l.browsePeer != "" {
+				l.browsePath = r.Path
+			}
 		}
-		a.launcher.findLocal = r.Matches
-		if r.Root != "" {
-			a.launcher.findLocalRoot = r.Root
-		}
-	}, "fs.find", "machine", machine, "path", root, "query", q, "limit", 40)
+		a.bumpOverlayFilter()
+	}, "fs.list", "machine", req.peer, "path", req.dir)
+}
+
+func (a *app) launcherBrowse(peer, dir string) {
+	l := &a.launcher
+	l.clearLookup()
+	l.browsePeer, l.browsePath = peer, dir
+	if peer != "" {
+		l.request, l.loading = &fileLookup{peer: peer, dir: dir}, true
+		a.listLauncherDir(l.request, "")
+	}
 }
 
 func (a *app) launcherTopItems() []launcherItem {
-	o := a.o
-	q := strings.TrimSpace(a.launcher.query)
-	match := func(fields ...string) (int, bool) {
-		if q == "" {
-			return 0, true
-		}
-		return fuzzyTextScore(strings.Join(fields, " "), q)
+	o, l := a.o, &a.launcher
+	query := l.query
+	if a.palette {
+		query = a.search
+	}
+	q := strings.TrimSpace(query)
+	if l.browsePeer != "" {
+		return a.launcherBrowseItems()
+	}
+	if !a.showArchived && (l.request != nil || l.browseErr != "") {
+		return a.launcherFiles(q)
 	}
 	var items []launcherItem
 	add := func(it launcherItem, fields ...string) {
-		if sc, ok := match(fields...); ok {
+		if q != "" {
+			sc, ok := fuzzyTextScore(it.title+" "+strings.Join(fields, " "), q)
+			if !ok {
+				return
+			}
 			it.score = sc
-			items = append(items, it)
 		}
+		if it.thread != nil {
+			it.id = "thread:" + it.thread.Key
+		}
+		if it.id == "" {
+			it.id = it.title
+		}
+		items = append(items, it)
 	}
 
-	// 0. Live path-prefix suggestions when typing a path (~/, /, ./, or dir/)
-	if q != "" && isPathQuery(q) && len(a.launcher.pathList.Entries) > 0 {
-		dirPrefix, base := splitPathQuery(q)
-		peer := a.launcher.pathPeer
-		for _, e := range a.launcher.pathList.Entries {
-			e := e
-			sc := 100
-			if base != "" {
-				var ok bool
-				sc, ok = fuzzyTextScore(e.Name, base)
-				if !ok {
-					continue
-				}
+	if a.showArchived {
+		for _, e := range a.archived {
+			add(launcherItem{title: e.Title, meta: "unarchive · " + a.machineLabel(e.Machine), archived: true,
+				hue: o.hue(e.Machine), thread: &e, open: func(string) { a.unarchiveThread(e) }}, e.CWD, a.machineLabel(e.Machine))
+		}
+		return items
+	}
+	tab := func(id string) func(string) {
+		return func(side string) {
+			if side == "" {
+				a.show(id)
+			} else {
+				a.place(a.active, side, id, false)
 			}
-			full := path.Join(a.launcher.pathList.Path, e.Name)
-			comp := e.Name
-			if dirPrefix != "" {
-				if dirPrefix == "/" {
-					comp = "/" + e.Name
-				} else {
-					comp = dirPrefix + "/" + e.Name
-				}
-			}
-			meta := a.machineLabel(peer)
-			if e.Dir {
-				meta += " · dir"
-			} else if e.Size > 0 {
-				meta += " · " + formatBytes(e.Size)
-			}
-			items = append(items, launcherItem{
-				section:      "Path",
-				title:        e.Name,
-				meta:         meta,
-				icon:         fileKindIcon(e.Name, e.Dir),
-				hue:          o.hue(peer),
-				isDir:        e.Dir,
-				completePath: comp,
-				score:        sc + 200,
-				open: func(split string) {
-					if e.Dir {
-						a.launcherBrowse(peer, full)
-						return
-					}
-					a.launcher.open = false
-					a.openFile(peer, full, split)
-				},
-			})
 		}
 	}
-
-	// 0b. Live fs.find matches from Mitosis shared pack & active machine
-	if q != "" {
-		for _, m := range a.launcher.findShared {
-			m := m
-			sc, ok := fuzzyTextScore(cmp.Or(m.Rel, m.Name), q)
-			if !ok {
-				sc = 10
+	tabs := make([]*Tab, len(o.state.Tabs))
+	for i := range tabs {
+		tabs[i] = &o.state.Tabs[i]
+	}
+	if q == "" {
+		priority := func(t *Tab) int {
+			switch {
+			case t.ID == a.tab:
+				return 3
+			case t.Ask != nil:
+				return 0
+			case t.Unread > 0:
+				return 1
+			default:
+				return 2
 			}
-			items = append(items, launcherItem{
-				section:      "Shared files",
-				title:        m.Name,
-				meta:         "Mitosis · " + cmp.Or(m.Rel, m.Path),
-				icon:         icShared,
-				hue:          -1,
-				shared:       true,
-				isDir:        m.Dir,
-				completePath: cmp.Or(m.Rel, m.Path),
-				score:        sc + 50,
-				open: func(split string) {
-					if m.Dir {
-						a.launcherBrowse("mitosis", m.Path)
-						return
-					}
-					a.launcher.open = false
-					a.openFile("mitosis", m.Path, split)
-				},
-			})
 		}
-		peer := a.launcher.findLocalMachine
-		for _, m := range a.launcher.findLocal {
-			m := m
-			sc, ok := fuzzyTextScore(cmp.Or(m.Rel, m.Name), q)
-			if !ok {
-				sc = 10
+		slices.SortStableFunc(tabs, func(x, y *Tab) int { return priority(x) - priority(y) })
+	}
+	conversations := func(tabs []*Tab) {
+		for _, t := range tabs {
+			meta := "open"
+			if t.Ask != nil {
+				meta = "needs you"
+			} else if t.Unread > 0 {
+				meta = fmt.Sprintf("%d unread", t.Unread)
 			}
-			items = append(items, launcherItem{
-				section:      "Files",
-				title:        m.Name,
-				meta:         a.machineLabel(peer) + " · " + tidy(cmp.Or(m.Rel, m.Path)),
-				icon:         fileKindIcon(m.Name, m.Dir),
-				hue:          o.hue(peer),
-				isDir:        m.Dir,
-				completePath: tidy(m.Path),
-				score:        sc + 40,
-				open: func(split string) {
-					if m.Dir {
-						a.launcherBrowse(peer, m.Path)
-						return
-					}
-					a.launcher.open = false
-					a.openFile(peer, m.Path, split)
-				},
-			})
+			if t.Remote {
+				meta += " · " + t.Where
+			}
+			add(launcherItem{id: "tab:" + t.ID, title: cmp.Or(t.Title, "new session"), meta: meta, hue: o.hue(t.Peer),
+				live: t.Busy, asks: t.Ask != nil, open: tab(t.ID)}, meta, t.CWD, "open conversation")
 		}
 	}
-
-	// 1. New conversation (this computer + connected peers)
-	if len(o.home.Machines) == 0 {
-		add(launcherItem{
-			section: "New conversation",
-			title:   "New conversation on " + device,
-			meta:    "local",
-			icon:    icChat,
-			hue:     o.hue(o.state.Self),
-			open: func(split string) {
-				if split != "" {
-					a.split(a.active, split, &tile{})
-				}
-				a.start(o.state.Self, "")
-			},
-		}, "new conversation session local", device)
-	} else {
-		for _, m := range o.home.Machines {
-			m := m
-			if !m.Launch && !m.Self {
-				continue
-			}
-			lbl := m.Name
-			if m.Self {
-				lbl = device
-			}
-			add(launcherItem{
-				section: "New conversation",
-				title:   "New conversation on " + lbl,
-				meta:    map[bool]string{true: "this computer", false: "peer"}[m.Self],
-				icon:    icChat,
-				hue:     o.hue(m.ID),
-				open: func(split string) {
-					if split != "" {
-						a.split(a.active, split, &tile{})
-					}
-					a.start(m.ID, "")
-				},
-			}, "new conversation session", lbl, m.Name)
-		}
+	if a.palette {
+		n := min(4, len(tabs))
+		conversations(tabs[:n])
+		tabs = tabs[n:]
+		add(launcherItem{title: "New tab", meta: keys("T"), icon: icPlus, open: func(string) { a.openLauncher() }})
+		a.launcherActions(add)
 	}
 
-	// 2. Shared files (Mitosis)
-	add(launcherItem{
-		section: "Shared files (Mitosis)",
-		title:   "Browse shared files (Mitosis)",
-		meta:    "synced across peers",
-		icon:    icShared,
-		hue:     -1,
-		shared:  true,
-		open: func(string) {
-			a.launcherBrowse("mitosis", "")
-		},
-	}, "shared files mitosis sync notes skills")
-
-	// 3. Open file… (this computer + paired peers)
-	if len(o.home.Machines) == 0 {
-		add(launcherItem{
-			section: "Open file…",
-			title:   "Open file on " + device,
-			meta:    "browse",
-			icon:    icFolder,
-			hue:     o.hue(o.state.Self),
-			open: func(string) {
-				a.launcherBrowse(o.state.Self, "")
-			},
-		}, "open file browse", device)
-	} else {
-		for _, m := range o.home.Machines {
-			m := m
-			if !m.Connected && !m.Self {
-				continue
+	machines := o.home.Machines
+	if len(machines) == 0 {
+		machines = []Machine{{ID: o.state.Self, Self: true}}
+	}
+	start := func(peer, cwd string) {
+		name := a.machineLabel(peer)
+		title, meta := "New conversation on "+name, ""
+		if cwd != "" {
+			title, meta = "New conversation in "+path.Base(cwd), name
+		}
+		add(launcherItem{id: "start:" + peer + cwd, title: title, meta: meta, hue: o.hue(peer), open: func(side string) {
+			if side != "" {
+				a.split(a.active, side, &tile{})
 			}
-			lbl := m.Name
-			if m.Self {
-				lbl = device
-			}
-			add(launcherItem{
-				section: "Open file…",
-				title:   "Open file on " + lbl,
-				meta:    "browse",
-				icon:    icFolder,
-				hue:     o.hue(m.ID),
-				open: func(string) {
-					a.launcherBrowse(m.ID, "")
-				},
-			}, "open file browse", lbl, m.Name)
+			a.start(peer, cwd)
+		}}, "new session chat", name, cwd)
+	}
+	if peer, root := a.launcherActiveTarget(); root != "" && root != "/" && root != "~" && !a.hiddenPeers[peer] {
+		if m := o.machine(peer); m != nil && (m.Self || m.Connected && m.Launch) {
+			start(peer, root)
 		}
 	}
-
-	// 4. New terminal (this computer + paired peers)
-	if len(o.home.Machines) == 0 {
-		add(launcherItem{
-			section: "New terminal",
-			title:   "New terminal on " + device,
-			meta:    "shell",
-			icon:    icTerminal,
-			hue:     o.hue(o.state.Self),
-			open: func(split string) {
-				a.openTerm(o.state.Self, "", split)
-			},
-		}, "new terminal shell", device)
-	} else {
-		for _, m := range o.home.Machines {
-			m := m
-			if !m.Connected && !m.Self {
-				continue
-			}
-			lbl := m.Name
-			if m.Self {
-				lbl = device
-			}
-			add(launcherItem{
-				section: "New terminal",
-				title:   "New terminal on " + lbl,
-				meta:    "shell",
-				icon:    icTerminal,
-				hue:     o.hue(m.ID),
-				open: func(split string) {
-					a.openTerm(m.ID, "", split)
-				},
-			}, "new terminal shell", lbl, m.Name)
+	for _, m := range machines {
+		if !a.hiddenPeers[m.ID] && (m.Self || m.Launch && m.Connected) {
+			start(m.ID, "")
 		}
 	}
-
-	// 5. Recent files
-	for _, rf := range a.recentFiles {
-		rf := rf
-		hue := o.hue(rf.Machine)
-		ic := fileKindIcon(rf.Path, false)
-		if rf.Machine == "mitosis" {
-			hue = -1
-			ic = icShared
-		}
-		add(launcherItem{
-			section: "Recent files",
-			title:   path.Base(rf.Path),
-			meta:    a.machineLabel(rf.Machine) + " · " + tidy(rf.Path),
-			icon:    ic,
-			hue:     hue,
-			shared:  rf.Machine == "mitosis",
-			open: func(split string) {
-				a.openFile(rf.Machine, rf.Path, split)
-			},
-		}, rf.Path, path.Base(rf.Path), a.machineLabel(rf.Machine), "recent file")
-	}
-
-	// 6. Open & recent conversations
-	for _, t := range o.state.Tabs {
-		t := t
-		add(launcherItem{
-			section: "Conversations",
-			title:   cmp.Or(t.Title, "new session"),
-			meta:    strings.Join(nonEmpty("open", map[bool]string{true: t.Where}[t.Remote]), " · "),
-			icon:    icChat,
-			hue:     o.hue(t.Peer),
-			open: func(split string) {
-				if split != "" {
-					a.place(a.active, split, t.ID, false)
-				} else {
-					a.show(t.ID)
-				}
-			},
-		}, t.Title, t.Where, t.CWD, "open conversation")
-	}
-	for i, e := range o.home.Entries {
-		if i >= 12 && q == "" {
-			break
-		}
-		if e.Open {
+	for _, m := range machines {
+		if a.hiddenPeers[m.ID] {
 			continue
 		}
-		e := e
+		label := a.machineLabel(m.ID)
+		if m.Self || m.Connected {
+			add(launcherItem{id: "terminal:" + m.ID, title: "New terminal on " + label, icon: icTerminal, open: func(side string) {
+				a.openTerm(m.ID, "", side)
+			}}, "shell", m.Name)
+		}
+	}
+	add(launcherItem{title: "Find files", meta: "@", icon: icSearch, prefix: "@"})
+	conversations(tabs)
+	for i, e := range o.home.Entries {
+		if q == "" && i >= 24 {
+			break
+		}
+		if e.Open || a.hiddenPeers[e.Machine] {
+			continue
+		}
 		meta := ago(e.Modified)
 		if m := o.machine(e.Machine); m != nil && !m.Self {
 			meta = m.Name + " · " + meta
 		}
-		add(launcherItem{
-			section: "Conversations",
-			title:   e.Title,
-			meta:    meta,
-			icon:    icChat,
-			hue:     o.hue(e.Machine),
-			open: func(split string) {
-				if split != "" {
-					a.dropped(a.active, split, carried{key: e.Key})
-				} else {
+		add(launcherItem{title: e.Title, meta: meta, live: e.Live, asks: e.Asks, hue: o.hue(e.Machine),
+			thread: &e, open: func(side string) {
+				if side == "" {
 					a.open(e.Key)
+				} else {
+					a.dropped(a.active, side, carried{key: e.Key})
 				}
-			},
-		}, e.Title, e.CWD, meta)
+			}}, e.CWD, meta)
 	}
-
-	if q != "" {
-		slices.SortStableFunc(items, func(x, y launcherItem) int { return y.score - x.score })
-		if len(items) > 50 {
-			items = items[:50]
+	add(launcherItem{title: "Browse shared files", meta: "Mitosis", icon: icShared, browse: "mitosis"}, "mitosis sync notes skills")
+	for _, m := range machines {
+		if a.hiddenPeers[m.ID] || !m.Self && !m.Connected || m.ID == "" {
+			continue
+		}
+		label := a.machineLabel(m.ID)
+		add(launcherItem{id: "browse:" + m.ID, title: "Open file on " + label, icon: icFolder, browse: m.ID}, "browse", m.Name)
+		if m.Launch {
+			add(launcherItem{id: "folder:" + m.ID, title: "Browse folders on " + label, icon: icFolder, open: func(string) { a.explore(m.ID) }}, "directory", m.Name)
 		}
 	}
+
+	seen := map[string]bool{}
+	for _, ws := range a.workspaces {
+		for _, tile := range ws.root.tiles(nil) {
+			for _, id := range tile.tabs {
+				if !isClientTab(id) || seen[id] || q == "" && !isTermTab(id) {
+					continue
+				}
+				seen[id] = true
+				title, tip, hue, _ := a.clientTabMeta(id)
+				icon, kind := icTerminal, "terminal"
+				if !isTermTab(id) {
+					icon, kind = fileKindIcon(title, false), "file"
+				}
+				add(launcherItem{id: "tab:" + id, title: title, meta: "open", icon: icon, hue: hue, file: isFileTab(id), open: tab(id)}, tip, "open", kind)
+			}
+		}
+	}
+	if q == "" {
+		return items
+	}
+	for _, rf := range a.recentFiles {
+		if seen[fileTabID(rf.Machine, rf.Path)] {
+			continue
+		}
+		add(launcherItem{id: fileTabID(rf.Machine, rf.Path), title: path.Base(rf.Path), file: true, meta: a.machineLabel(rf.Machine) + " · " + tidy(rf.Path),
+			icon: fileKindIcon(rf.Path, false), open: func(side string) { a.openFile(rf.Machine, rf.Path, side) }},
+			rf.Path, a.machineLabel(rf.Machine), "recent file")
+	}
+	slices.SortStableFunc(items, func(x, y launcherItem) int { return cmp.Compare(y.score, x.score) })
+	files := 0
+	items = slices.DeleteFunc(items, func(it launcherItem) bool {
+		if it.file {
+			files++
+			return files > 3
+		}
+		return false
+	})
+	return items[:min(len(items), 60)]
+}
+
+func (a *app) launcherActions(add func(launcherItem, ...string)) {
+	o := a.o
+	action := func(title, meta, keywords string, icon *ui.SVG, run func()) {
+		add(launcherItem{title: title, meta: meta, icon: icon, open: func(string) { run() }}, keywords)
+	}
+	action("Home", "", "devices threads", icHome, func() { a.showHome(true) })
+	action("Settings", keys(","), "preferences providers plugins mcp mitosis", icSettings, a.settings)
+	action("Model & reasoning", ui.ShortcutText(ui.Ctrl, ui.KeyM), "thinking switch", icOptions, func() {
+		a.chooseModel(o.tab(a.tab), true)
+	})
+	if len(o.state.Tabs) > 0 || a.overview {
+		action("Overview", keys("G"), "grid all agents tabs pinch", icGrid, func() {
+			a.overview, a.pinchScale = !a.overview, 1
+		})
+	}
+	add(launcherItem{title: "Archived threads", icon: icFolder, archiveMode: true})
+	if cur := o.tab(a.tab); cur != nil {
+		action("Rename session", keys("R"), cur.Title, icEdit, func() { a.renameTab(*cur) })
+		action("Refresh conversation", "", "sync reconnect", icReload, func() { o.send("tab.sync", "tab", cur.ID) })
+	}
+	action("Split right", keys("D"), "tile pane", icSplitH, func() { a.split(a.active, "right", &tile{}) })
+	action("Split down", keys("⇧D"), "tile pane", icSplitV, func() { a.split(a.active, "bottom", &tile{}) })
+	if !a.root.leaf() {
+		action("Even out tiles", keys("⌃="), "equalize split", icGrid, func() { a.root.even(true); a.reshape() })
+	}
+	action("Cycle reasoning level", "⇧Tab", "thinking effort", icOptions, a.cycleReasoning)
+	action("Toggle tool outputs", ui.ShortcutText(ui.Ctrl, ui.KeyO), "expand collapse", icTerminal, a.toggleToolOutputs)
+	action("Toggle workspace carousel", keys("\\"), "barillet peek margins center focus", icSplitH, func() {
+		a.carouselOff = !a.carouselOff
+	})
+	action("MCP servers", "Settings", "tools oauth remote stdio", icActivity, func() {
+		peer := o.state.Self
+		if cur := o.tab(a.tab); cur != nil {
+			peer = cur.Peer
+		}
+		reread()
+		a.stack = []screen{{kind: "mcp", peer: peer}}
+	})
+	action("Keyboard shortcuts", keys("/"), "hotkeys help ?", icKeyboard, func() {
+		a.shortcutsOpen, a.shortcutsQuery, a.shortcutsFocused = true, "", false
+	})
+	if a.updateAvailable() {
+		action("Update Orb to "+a.latestKnownVersion(), "install latest release", "upgrade version", icReload, a.runUpdate)
+	}
+	action("Check for updates", a.currentOrbVersion(), "version release", icReload, a.checkForUpdatesInteractive)
+}
+
+func (a *app) launcherFiles(q string) []launcherItem {
+	l := &a.launcher
+	req := l.request
+	if req == nil {
+		return nil
+	}
+	if req.find == "" {
+		return a.directoryItems(req.peer, q, false)
+	}
+	var items []launcherItem
+	for _, m := range l.matches {
+		comp := m.Path
+		if req.peer == "mitosis" {
+			comp = "@shared:" + m.Path
+		}
+		items = append(items, a.fileItem(req.peer, m.Path, m.Name, comp, tidy(cmp.Or(m.Rel, m.Path)), m.Dir))
+	}
 	return items
+}
+
+func (a *app) fileItem(peer, full, name, comp, meta string, dir bool) launcherItem {
+	it := launcherItem{title: name, meta: meta, icon: fileKindIcon(name, dir), completePath: comp, isDir: dir}
+	if dir {
+		it.browse, it.dir = peer, full
+	} else {
+		it.open = func(side string) { a.openFile(peer, full, side) }
+	}
+	return it
 }
 
 func (a *app) launcherBrowseItems() []launcherItem {
-	peer := a.launcher.browsePeer
-	dir := a.launcher.browseList.Path
-	q := strings.TrimSpace(a.launcher.query)
-	var items []launcherItem
-	hue := a.o.hue(peer)
-	if peer == "mitosis" {
-		hue = -1
+	q := a.launcher.query
+	if a.palette {
+		q = a.search
 	}
-
-	// Offer creating a new shared file when browsing Mitosis and typing a filename.
-	if peer == "mitosis" && q != "" && !strings.HasSuffix(q, "/") {
-		targetPath := q
-		if dir != "" {
-			targetPath = strings.TrimPrefix(path.Join(dir, q), "/")
-		}
-		exists := slices.ContainsFunc(a.launcher.browseList.Entries, func(e FSEntry) bool {
-			return !e.Dir && e.Name == q
-		})
-		if !exists {
-			tp := targetPath
-			items = append(items, launcherItem{
-				title:  "Create shared file: " + tp,
-				meta:   "Mitosis shared",
-				icon:   icPlus,
-				hue:    -1,
-				shared: true,
-				open: func(split string) {
-					then(a.o, func(_ FSWrite, err error) {
-						if err != nil {
-							a.say("Create failed: " + err.Error())
-							return
-						}
-						a.openFile("mitosis", tp, split)
-					}, "fs.write", "machine", "mitosis", "path", tp, "content", "", "binary", false)
-				},
-			})
-		}
-	}
-
-	for _, e := range a.launcher.browseList.Entries {
-		e := e
-		if q != "" {
-			if _, ok := fuzzyTextScore(e.Name, q); !ok {
-				continue
-			}
-		}
-		full := path.Join(dir, e.Name)
-		if peer == "mitosis" {
-			full = strings.TrimPrefix(full, "/")
-		}
-		meta := ""
-		if e.Dir {
-			if e.Git {
-				meta = "git · dir"
-			} else {
-				meta = "dir"
-			}
-		} else if e.Size > 0 {
-			meta = formatBytes(e.Size)
-		}
-		items = append(items, launcherItem{
-			title:        e.Name,
-			meta:         meta,
-			icon:         fileKindIcon(e.Name, e.Dir),
-			hue:          hue,
-			shared:       peer == "mitosis",
-			isDir:        e.Dir,
-			completePath: e.Name,
-			open: func(split string) {
-				if e.Dir {
-					a.launcherBrowse(peer, full)
-					return
-				}
-				a.launcher.open = false
-				a.openFile(peer, full, split)
-			},
-		})
-	}
-	return items
+	return a.directoryItems(a.launcher.browsePeer, strings.TrimSpace(q), true)
 }
 
-func (a *app) launcherSheet() {
-	pal := p()
-	open := true
-	scroll := a.scrollFor("launcher")
-	scroll.ScrollTo(0, 0)
-	kb := newKBList(&a.launcher.pick, true)
-
-	computeItems := func() ([]launcherItem, bool) {
-		a.scheduleLauncherFind()
-		browsing := a.launcher.browsePeer != ""
-		var items []launcherItem
-		if browsing {
-			items = a.launcherBrowseItems()
+func (a *app) directoryItems(peer, q string, browsing bool) []launcherItem {
+	l := &a.launcher
+	if l.loading || l.browseErr != "" {
+		return nil
+	}
+	dir := l.browseList.Path
+	prefix := ""
+	if !browsing {
+		prefix, q = path.Split(q)
+	}
+	var items []launcherItem
+	exists := false
+	for _, e := range l.browseList.Entries {
+		if e.Name == q {
+			exists = true
+		}
+		score, ok := fuzzyTextScore(e.Name, q)
+		if !ok {
+			continue
+		}
+		if !browsing && len(items) == fileResultLimit && score <= items[len(items)-1].score {
+			continue
+		}
+		meta := ""
+		if e.Dir && e.Git {
+			meta = "git"
+		} else if !e.Dir && e.Size > 0 {
+			meta = formatBytes(e.Size)
+		}
+		it := a.fileItem(peer, path.Join(dir, e.Name), e.Name, prefix+e.Name, meta, e.Dir)
+		it.score = score
+		if !browsing {
+			idx := len(items)
+			for idx > 0 && items[idx-1].score < score {
+				idx--
+			}
+			items = slices.Insert(items, idx, it)
+			items = items[:min(len(items), fileResultLimit)]
 		} else {
-			items = a.launcherTopItems()
+			items = append(items, it)
 		}
-		return items, browsing
-	}
-
-	choose := func(splitSide string) {
-		items, browsing := computeItems()
-		a.launcher.pick = min(max(a.launcher.pick, 0), max(len(items)-1, 0))
-		if a.launcher.pick < len(items) {
-			it := items[a.launcher.pick]
-			if !it.isDir && it.open != nil && !browsing && it.section != "Shared files (Mitosis)" && it.section != "Open file…" {
-				a.launcher.open = false
-			}
-			it.open(splitSide)
+		if !browsing && q == "" && len(items) == fileResultLimit {
+			break
 		}
 	}
-
-	movePick := func(delta int) {
-		items, _ := computeItems()
-		kb.move(delta, len(items))
+	if !browsing {
+		return items
 	}
-
-	modal(&open, 600, func() {
-		ui.DynamicOn(func() int { return a.overlayRev() + a.rev.Get()*1000003 }, func(int) {
-			if a.launcher.browsePeer == "" {
-				return
-			}
-			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Padding(10, 14, 2)).Children(func() {
-				backBtn := hover(ui.Row().Key("l-back").Style(s.Padding(2, 7), s.Radius(5), s.BorderWidth(1), s.BorderColor(pal.rule)), pal.hover).Children(func() {
-					ui.Text("‹ Back").Style(s.FontSize(12), s.TextColor(pal.mute))
-				})
-				onPress(backBtn, func() {
-					a.launcher.browsePeer = ""
-					a.launcher.query = ""
-					kb.lockPointer()
-					kb.set(0)
-					scroll.ScrollTo(0, 0)
-					a.bumpOverlayFilter()
-				})
-				if a.launcher.browsePeer == "mitosis" {
-					feather(icShared, 13, pal.fg)
-					ui.Text("Mitosis shared").Style(s.FontSize(12), s.FontWeight(s.Weight(strong)), s.TextColor(pal.fg))
-				} else {
-					where(a.o.hue(a.launcher.browsePeer), a.launcher.loading, false, pal.fg)
-					ui.Text(a.machineLabel(a.launcher.browsePeer)).Style(s.FontSize(12), s.FontWeight(s.Weight(strong)), s.TextColor(pal.fg))
+	if q != "" {
+		slices.SortStableFunc(items, func(x, y launcherItem) int { return cmp.Compare(y.score, x.score) })
+	}
+	if peer == "mitosis" && q != "" && !exists && !strings.HasSuffix(q, "/") {
+		target := strings.TrimPrefix(path.Join(dir, q), "/")
+		items = append(items, launcherItem{title: "Create shared file: " + target, icon: icPlus, open: func(side string) {
+			then(a.o, func(_ FSWrite, err error) {
+				if err != nil {
+					a.say("Create failed: " + err.Error())
+					return
 				}
-				ui.Text(cmp.Or(tidy(a.launcher.browsePath), "/")).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.FontSize(12), s.TextColor(pal.meta), s.SingleLine(true))
-			})
-		})
+				a.openFile("mitosis", target, side)
+			}, "fs.write", "machine", "mitosis", "path", target, "content", "", "binary", false)
+		}})
+	}
+	const pageSize = 32
+	start := min(l.page*pageSize, len(items))
+	end := min(start+pageSize, len(items))
+	rows := items[start:end:end]
+	if end < len(items) {
+		rows = append(rows, launcherItem{title: "Next files", icon: icFolder, pageStep: 1})
+	}
+	if start > 0 {
+		rows = append(rows, launcherItem{title: "Previous files", icon: icFolder, pageStep: -1})
+	}
+	return rows
+}
 
-		in := field(&a.launcher.query, "New tab: search files, conversations, ~/path, terminal…", false)
-		in.Style(s.Margin(10, 12, 6)).AutoFocus()
-		in.OnChange(func() {
-			kb.lockPointer()
-			kb.set(0)
-			scroll.ScrollTo(0, 0)
-			a.bumpOverlayFilter()
-		})
-		in.OnSubmit(func() {
-			choose("")
+func (a *app) searchKey(k ui.TextKey) bool {
+	switch {
+	case k.Mods == cmd && k.Key == ui.KeyT:
+		a.openLauncher()
+	case k.Mods == cmd && (k.Key == ui.KeyK || k.Key == ui.KeyP),
+		k.Mods == cmd|ui.Shift && k.Key == ui.KeyP:
+		a.openPalette()
+	default:
+		return false
+	}
+	a.bump()
+	return true
+}
+
+func (a *app) launcherSheet(goTo bool) {
+	pal, l := p(), &a.launcher
+	query, pick, key := &l.query, &l.pick, "launcher"
+	hint := "New tab · Conversation, terminal or file…"
+	if goTo {
+		query, pick, key = &a.search, &a.pick, "palette"
+		hint = "Go to · Conversations and actions…"
+	}
+	scroll := a.scrollFor(key)
+	scroll.ScrollTo(0, 0)
+	kb := l.keys
+	if kb == nil {
+		kb = newKBList(pick, true)
+	}
+	kb.resetRows()
+	sig := ui.NewSignal(*query)
+	in := fieldInput(sig).Placeholder(func() string {
+		_ = a.overlayRev()
+		if a.showArchived {
+			return "Filter archived threads…"
+		}
+		if l.browsePeer != "" {
+			return "Filter " + a.machineLabel(l.browsePeer) + " · " + cmp.Or(tidy(l.browsePath), "/")
+		}
+		return hint
+	})
+	in.Key("launcher-search").Style(s.Margin(10, 10, 4), s.BorderWidth(0))
+	l.input = in.Element
+	in.Focus(ui.FocusOptions{PreventScroll: true})
+
+	var items []launcherItem
+	reset := func() {
+		items = nil
+		kb.lockPointer()
+		kb.set(0)
+		scroll.ScrollTo(0, 0)
+		a.bumpOverlayFilter()
+	}
+	change := func(q string) {
+		*query, l.page = q, 0
+		sig.Set(q)
+		if !a.showArchived {
+			a.scheduleLookup(q)
+		}
+		reset()
+	}
+	in.OnChange(func() { change(sig.Peek()) })
+	browse := func(peer, dir string) {
+		a.launcherBrowse(peer, dir)
+		change("")
+		in.Focus(ui.FocusOptions{PreventScroll: true})
+	}
+	choose := func(it launcherItem, side string) {
+		if it.prefix != "" {
+			in.ReplaceText(0, utf8.RuneCountInString(*query), it.prefix)
+			return
+		}
+		if it.archiveMode {
+			a.showArchived = true
+			a.archived = nil
+			change("")
+			if !a.archivedLoading {
+				a.loadArchived()
+			}
+			return
+		}
+		if it.pageStep != 0 {
+			l.page += it.pageStep
+			reset()
+			return
+		}
+		if it.browse != "" {
+			browse(it.browse, it.dir)
+			return
+		}
+		if it.open != nil {
+			a.closeLauncher()
+			it.open(side)
 			a.bump()
-		})
-
-		ui.Shortcut(0, ui.KeyDown, func() { movePick(1) })
-		ui.Shortcut(0, ui.KeyUp, func() { movePick(-1) })
-		ui.Shortcut(ui.Ctrl, ui.KeyN, func() { movePick(1) })
-		ui.Shortcut(ui.Ctrl, ui.KeyP, func() { movePick(-1) })
-		ui.Shortcut(0, ui.KeyEnter, func() { choose(""); a.bump() })
-		ui.Shortcut(ui.Alt, ui.KeyEnter, func() { choose("right"); a.bump() })
-		ui.Shortcut(ui.Alt|ui.Shift, ui.KeyEnter, func() { choose("bottom"); a.bump() })
-		ui.Shortcut(0, ui.KeyEscape, func() { a.launcher.open = false; a.restorePromptFocus(); a.bump() })
-		ui.Shortcut(0, ui.KeyTab, func() {
-			items, _ := computeItems()
-			if a.launcher.pick < len(items) {
-				if next, ok := launcherTabComplete(items[a.launcher.pick]); ok {
-					a.launcher.query = next
-					kb.lockPointer()
-					kb.set(0)
-					a.bumpOverlayFilter()
+		}
+	}
+	in.OnTextKey(func(k ui.TextKey) bool {
+		switch {
+		case k.Key == ui.KeyDown && k.Mods == 0, k.Key == ui.KeyN && k.Mods == ui.Ctrl:
+			kb.move(1, len(items))
+		case k.Key == ui.KeyUp && k.Mods == 0, k.Key == ui.KeyP && k.Mods == ui.Ctrl:
+			kb.move(-1, len(items))
+		case k.Key == ui.KeyPageDown && k.Mods == 0:
+			kb.move(min(9, len(items)-1-*pick), len(items))
+		case k.Key == ui.KeyPageUp && k.Mods == 0:
+			kb.move(-min(9, *pick), len(items))
+		case k.Key == ui.KeyEnter && (k.Mods == 0 || k.Mods == cmd || k.Mods == cmd|ui.Shift || k.Mods == ui.Alt || k.Mods == ui.Alt|ui.Shift):
+			if *pick < len(items) {
+				side := splitForMods(k.Mods)
+				if k.Mods == cmd {
+					side = "right"
+				} else if k.Mods == cmd|ui.Shift {
+					side = "bottom"
+				}
+				choose(items[*pick], side)
+			}
+		case k.Key == ui.KeyTab && k.Mods == 0:
+			if *pick < len(items) {
+				it := items[*pick]
+				if it.isDir && (l.browsePeer != "" || it.browse == "mitosis") {
+					choose(it, "")
+				} else if next, ok := launcherTabComplete(it); ok {
+					in.ReplaceText(0, utf8.RuneCountInString(k.Text()), next)
 				}
 			}
-		})
-		ui.Shortcut(0, ui.KeyBackspace, func() {
-			if a.launcher.browsePeer == "" || a.launcher.query != "" {
-				return
-			}
-			if a.launcher.browseList.Parent != "" && a.launcher.browseList.Parent != a.launcher.browsePath {
-				a.launcherBrowse(a.launcher.browsePeer, a.launcher.browseList.Parent)
-			} else if a.launcher.browsePath != "" {
-				a.launcherBrowse(a.launcher.browsePeer, "")
+		case k.Key == ui.KeyBackspace && k.Mods == 0 && k.Text() == "" && a.showArchived:
+			a.showArchived = false
+			change("")
+		case k.Key == ui.KeyBackspace && k.Mods == 0 && k.Text() == "" && l.browsePeer != "":
+			if parent := l.browseList.Parent; parent != "" || l.browsePeer == "mitosis" && l.browsePath != "" {
+				browse(l.browsePeer, parent)
 			} else {
-				a.launcher.browsePeer = ""
-				kb.lockPointer()
-				kb.set(0)
+				browse("", "")
 			}
-			a.bumpOverlayFilter()
-		})
-
-		ui.ScrollView().Key("launcher-scroll").TrackScroll(scroll).OnPointerMove(kb.onPointerMove).Style(s.Width(s.Fill), s.MaxHeight(420), s.Overflow(s.Scroll), s.Shrink(1), s.Padding(0, 6, 8)).Children(func() {
-			type launcherListKey struct {
-				ovRev   int
-				rev     int
-				q       string
-				peer    string
-				path    string
-				loading bool
-				nFind   int
-				nBrowse int
-			}
-			ui.DynamicOn(func() launcherListKey {
-				_ = a.bothRev()
-				return launcherListKey{
-					ovRev:   a.overlayRev(),
-					rev:     a.rev.Get(),
-					q:       a.launcher.query,
-					peer:    a.launcher.browsePeer,
-					path:    a.launcher.browsePath,
-					loading: a.launcher.loading,
-					nFind:   len(a.launcher.findShared) + len(a.launcher.findLocal),
-					nBrowse: len(a.launcher.browseList.Entries),
-				}
-			}, func(launcherListKey) {
-				items, browsing := computeItems()
-				kb.resetRows()
-				kb.clamp(len(items))
-				if browsing && a.launcher.browseErr != "" {
-					ui.Text(a.launcher.browseErr).Style(s.Padding(12, 10), s.FontSize(12), s.TextColor(rupture))
-				}
-				if len(items) == 0 && !a.launcher.loading {
-					ui.Text("Nothing matches").Style(s.Padding(12, 10), s.FontSize(12), s.TextColor(pal.meta))
-				}
-				lastSection := ""
-				for i, it := range items {
-					i := i
-					if !browsing && it.section != "" && it.section != lastSection && strings.TrimSpace(a.launcher.query) == "" {
-						lastSection = it.section
-						label(it.section).Style(s.Padding(8, 10, 2))
-					}
-					row := ui.Row().Key(fmt.Sprint(i)).Style(s.Width(s.Fill), s.Padding(7, 10), s.Gap(10), s.Radius(8), s.Align(s.Center)).Children(func() {
-						if it.icon != nil {
-							feather(it.icon, 14, pal.mute)
-						} else if it.hue >= 0 {
-							where(it.hue, false, false, pal.mute)
-						} else {
-							ui.Box().Style(s.Width(14), s.Height(14))
-						}
-						title := it.title
-						if it.isDir {
-							title += "/"
-						}
-						ui.Text(title).Style(s.Grow(1), s.Basis(0), s.FontSize(small), s.TextColor(pal.fg), s.SingleLine(true))
-						if it.meta != "" {
-							ui.Text(it.meta).Style(s.FontSize(12), s.TextColor(pal.meta), s.SingleLine(true))
-						}
-					})
-					kb.bindRow(i, row, pal.raised)
-					onPress(row, func() {
-						a.launcher.pick = i
-						choose(clickSplit(row))
-						a.bump()
-					})
-				}
-			})
-		})
-
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Padding(6, 16, 10)).Children(func() {
-			ui.Text("↩ open · ⌥↩ split right · ⌥⇧↩ split down · ⇥ complete · esc close").Style(s.Grow(1), s.FontSize(labelSize+1), s.TextColor(pal.meta), s.SingleLine(true))
-		})
-	}, func() {
-		a.launcher.open = false
-		a.restorePromptFocus()
+		case k.Mods == cmd && k.Key == ui.KeyComma:
+			a.closeLauncher()
+			a.settings()
+			a.bump()
+		case k.Mods == cmd && k.Key == ui.KeySlash:
+			a.closeLauncher()
+			a.shortcutsOpen, a.shortcutsQuery, a.shortcutsFocused = true, "", false
+			a.bump()
+		default:
+			return a.searchKey(k)
+		}
+		return true
 	})
 
-	if !open {
-		a.launcher.open = false
-		a.restorePromptFocus()
-	}
+	ui.ScrollView().Key(key+"-scroll").KeepFocus().TrackScroll(scroll).OnPointerMove(kb.onPointerMove).
+		Style(s.Width(s.Fill), s.MaxHeight(348), s.Overflow(s.Scroll), s.Shrink(1), s.Padding(0, 6)).Children(func() {
+		// Keep the hit targets across unrelated peer updates, but never reuse
+		// callbacks from a previous query or directory with identical labels.
+		type results struct {
+			rev  int
+			rows []launcherItem
+		}
+		shown := ui.NewMemoFunc(func() results {
+			rev := a.overlayRev()
+			if l.request == nil && !a.showArchived && a.dataRev != nil {
+				_ = a.dataRev.Get()
+			}
+			return results{rev, a.launcherTopItems()}
+		}, func(x, y results) bool {
+			return x.rev == y.rev && slices.EqualFunc(x.rows, y.rows, func(i, j launcherItem) bool {
+				return i.id == j.id && i.title == j.title && i.meta == j.meta && i.hue == j.hue && i.live == j.live && i.asks == j.asks
+			})
+		})
+		ui.Dynamic(func() {
+			next := shown.Get().rows
+			before := *pick
+			if before >= 0 && before < len(items) && items[before].id != "" {
+				id := items[before].id
+				if i := slices.IndexFunc(next, func(r launcherItem) bool { return r.id == id }); i >= 0 {
+					kb.set(i)
+				}
+			}
+			items = next
+			kb.resetRows()
+			kb.clamp(len(items))
+			if len(items) == 0 {
+				msg := cmp.Or(l.browseErr, "Nothing matches")
+				if a.showArchived && a.archivedLoading {
+					msg = "Loading archived threads…"
+				} else if l.loading {
+					msg = "Looking for files…"
+				}
+				ui.Text(msg).Style(s.Padding(10), s.FontSize(small), s.TextColor(pal.meta), s.SingleLine(true))
+			}
+			for i, it := range items {
+				row := ui.Row().Key(fmt.Sprint(i)).Style(s.Width(s.Fill), s.Height(34), s.Padding(0, 10), s.Gap(10), s.Radius(soft), s.Align(s.Center)).Children(func() {
+					if it.icon != nil {
+						feather(it.icon, 14, pal.mute)
+					} else {
+						where(it.hue, it.live, it.asks, pal.fg).Style(s.Margin(0, 3.5))
+					}
+					title, ink := it.title, pal.fg
+					if it.isDir {
+						title += "/"
+					}
+					if it.archived {
+						ink = pal.meta
+					}
+					ui.Text(title).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.FontSize(small), s.TextColor(ink), s.SingleLine(true))
+					if it.meta != "" {
+						ui.Text(it.meta).Style(s.MaxWidth(s.Percent(42)), s.FontSize(labelSize+1), s.TextColor(pal.meta), s.SingleLine(true))
+					}
+				})
+				kb.bindRow(i, row, pal.violet.Alpha(0.16))
+				if it.thread != nil {
+					row.ContextMenu(func(m *ui.Menu) {
+						if it.archived {
+							m.Item("Unarchive").OnClick(func() { a.unarchiveThread(*it.thread) })
+						} else {
+							a.threadMenu(m, *it.thread)
+						}
+					})
+				}
+				onPress(row, func() { choose(it, clickSplit(row)) })
+			}
+			if before != *pick && len(items) > 0 {
+				kb.rows[*pick].ScrollIntoView(ui.ScrollIntoViewOptions{})
+			}
+		})
+	})
+
+	ui.DynamicOn(a.overlayRev, func(int) {
+		ui.Row().KeepFocus().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10), s.Padding(6, 14, 10)).Children(func() {
+			if l.browsePeer != "" {
+				back := ui.Text("‹ Back").Style(s.FontSize(small), s.TextColor(pal.fg))
+				onPress(back, func() { browse("", "") })
+				ui.Text(a.machineLabel(l.browsePeer)+" · "+cmp.Or(tidy(l.browsePath), "/")).Style(s.Grow(1), s.Basis(0), s.FontSize(labelSize+1), s.TextColor(pal.meta), s.SingleLine(true))
+				return
+			}
+			if a.showArchived {
+				onPress(ui.Text("‹ Back").Style(s.FontSize(small), s.TextColor(pal.fg)), func() { a.showArchived = false; change("") })
+				return
+			}
+			help := "@ to find files · @shared: for shared files"
+			if l.request != nil {
+				help = "Tab to complete · " + ui.ShortcutText(ui.Alt, ui.KeyEnter) + " to split"
+			}
+			ui.Text(help).Style(s.Grow(1), s.Basis(0), s.FontSize(labelSize+1), s.TextColor(pal.meta), s.SingleLine(true))
+
+		})
+	})
 }

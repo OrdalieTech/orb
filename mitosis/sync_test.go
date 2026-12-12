@@ -1417,6 +1417,9 @@ func TestSyncIdempotentConvergenceAndEmptyVaultDedup(t *testing.T) {
 	group := owner1.state.Group
 	p1 := owner1.pointers(group, owner1.PeerID())
 	p2 := owner2.pointers(group, owner2.PeerID())
+	if p := member.pointers(group, member.PeerID()); len(p) != 0 {
+		t.Fatalf("settled member still advertises empty hand-ins: %v", p)
+	}
 	if _, bothHaveEmpty := p1["empty"]; bothHaveEmpty {
 		if _, dup := p2["empty"]; dup {
 			t.Fatalf("both co-owners published redundant empty vaults: p1=%v p2=%v", p1, p2)

@@ -512,6 +512,53 @@ func TestImageGalleryViewerAndNavigation(t *testing.T) {
 	if !a.loading["img1:2048"] || !a.loading["img3:2048"] {
 		t.Fatalf("expected neighbours prefetched, loading = %v", a.loading)
 	}
+	for _, step := range []struct {
+		key   ui.Key
+		index int
+	}{{ui.KeyRight, 2}, {ui.KeyRight, 2}, {ui.KeyLeft, 1}, {ui.KeyLeft, 0}, {ui.KeyLeft, 0}, {ui.KeyRight, 1}} {
+		if a.promptEl.FocusWithin() {
+			t.Fatal("composer took focus from image viewer")
+		}
+		tt.Key(0, step.key)
+		tt.Frame()
+		if a.viewing[0] != all[step.index] || !tt.HasText(fmt.Sprintf("%d / 3", step.index+1)) || a.tab != "x" {
+			t.Fatalf("key %v: gallery %v, want %s, shown %q", step.key, a.viewing, all[step.index], tt.Texts())
+		}
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.viewing[0] != "" || tt.HasText("2 / 3") {
+		t.Fatal("Escape left the gallery open")
+	}
+	if err := tt.Focus("Message…"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("abcd")
+	tt.Key(0, ui.KeyLeft)
+	if err := tt.Click("Open image 2"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyRight)
+	if !tt.HasText("3 / 3") {
+		t.Fatal("thumbnail did not open a navigable gallery")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Type("!")
+	if got := a.drafts["x"]; got != "abc!d" {
+		t.Fatalf("gallery stole the caret or focus: %q", got)
+	}
+	if err := tt.Focus("Open image 1"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyEnter)
+	tt.Key(0, ui.KeyRight)
+	if !tt.HasText("2 / 3") {
+		t.Fatal("Enter didn't open a navigable gallery")
+	}
+	tt.Key(0, ui.KeyEscape)
+	if !tt.Focused("Open image 1") {
+		t.Fatal("Escape didn't restore keyboard focus to the thumbnail")
+	}
 }
 
 func TestGalleryOnlyKeepsCurrentAndAdjacentFullImages(t *testing.T) {

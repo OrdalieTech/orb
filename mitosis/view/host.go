@@ -193,11 +193,12 @@ func (a *App) slow(in intent) func() (any, error) {
 			if m := a.machine(peer); m != nil {
 				if archived {
 					m.threads = slices.DeleteFunc(m.threads, func(th thread) bool { return th.id == sessionID })
-					a.flush()
-				} else {
-					m.loadDone = false
-					go a.loadThreads(peer)
 				}
+				m.threadsDigest = ""
+				if !archived || m.loading {
+					a.readCatalog(m)
+				}
+				a.flush()
 			}
 			a.mu.Unlock()
 			return map[string]any{"machine": peer, "session_id": sessionID, "archived": archived}, nil
@@ -444,7 +445,7 @@ func (a *App) slow(in intent) func() (any, error) {
 				}
 				var page struct{ Host, Version string }
 				probeCtx, probeCancel := context.WithTimeout(ctx, 4*time.Second)
-				probeErr := a.remote(probeCtx, in.Machine, "host.sessions", map[string]any{"limit": 1}, &page)
+				probeErr := a.remote(probeCtx, in.Machine, "host.sessions", struct{}{}, &page)
 				probeCancel()
 				if probeErr == nil && page.Version != "" && (page.Version == r.To || page.Version != prevVersion) {
 					a.mu.Lock()
@@ -454,10 +455,10 @@ func (a *App) slow(in intent) func() (any, error) {
 							m.host = page.Host
 						}
 						m.state, m.retryAt = "connected", time.Time{}
+						a.readCatalog(m)
 					}
 					a.flush()
 					a.mu.Unlock()
-					go a.loadThreads(in.Machine)
 					return "updated to " + page.Version, nil
 				}
 			}

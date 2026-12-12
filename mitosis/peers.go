@@ -373,6 +373,7 @@ func remoteTimeout(method string) time.Duration {
 }
 
 func (ps *Peers) Remote(ctx context.Context, id, method string, p any) (json.RawMessage, error) {
+	caller := ctx
 	ctx, cancel := context.WithTimeout(ctx, remoteTimeout(method))
 	defer cancel()
 	// The owner reaches its own machine with the same calls, served here: one client for every Orb.
@@ -411,6 +412,10 @@ func (ps *Peers) Remote(ctx context.Context, id, method string, p any) (json.Raw
 		var rpc *protocol.RPCError
 		if err == nil || errors.As(err, &rpc) {
 			return result, err
+		}
+		// A tab abandoning its poll says nothing about the other calls sharing this link.
+		if caller.Err() != nil {
+			return nil, caller.Err()
 		}
 		_ = c.Close()
 		if ctx.Err() != nil || attempt == retries {
@@ -724,7 +729,8 @@ func (ps *Peers) Reconcile() {
 				// each change held the next round, and the hand-in it was woken for, for the dial's
 				// timeout. A member with a channel is tried again at once.
 				live := ps.Mitosis.Connection(peer)
-				if ok && time.Now().Before(m.until) && (m.failed && live == nil || m.versions == string(JSON(versions)) && m.c == live) {
+				sent := string(JSON(versions))
+				if ok && time.Now().Before(m.until) && (m.failed && live == nil || m.versions == sent && m.c == live) {
 					continue
 				}
 				wg.Add(1)
@@ -737,9 +743,10 @@ func (ps *Peers) Reconcile() {
 					if err == nil {
 						err = ps.exchange(ctx, c, scope, peer, versions)
 					}
-					m := mark{string(JSON(versions)), ps.Mitosis.Connection(peer), time.Now().Add(time.Minute), true}
-					if after, e := ps.Mitosis.Versions(peer, scope); err == nil && e == nil {
-						m = mark{string(JSON(after)), c, time.Now().Add(5 * time.Minute), false}
+					// A concurrent exchange may have learned revisions this peer hasn't seen.
+					m := mark{sent, c, time.Now().Add(5 * time.Minute), false}
+					if err != nil {
+						m = mark{sent, ps.Mitosis.Connection(peer), time.Now().Add(time.Minute), true}
 					}
 					mu.Lock()
 					last[k] = m

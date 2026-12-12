@@ -368,17 +368,22 @@ const (
 
 // field is the one text field: a round outline that firms up once it holds something.
 func field(value *string, hint string, secret bool) *ui.TextInputElement {
-	pal := p()
-	edge := pal.rule
-	if *value != "" {
-		edge = pal.fg
-	}
 	sig := ui.NewSignal(*value)
-	in := ui.TextInputBase(sig).Placeholder(hint).OnChange(func() { *value = sig.Get() })
-	in.Style(style.PlaceholderColor(pal.meta), style.Padding(6, 10), style.Radius(soft), style.BorderWidth(1), style.BorderColor(edge), style.FontSize(body))
+	in := fieldInput(sig).Placeholder(hint).OnChange(func() { *value = sig.Peek() })
 	if secret {
 		in.Password(true)
 	}
+	return in
+}
+
+func fieldInput(sig *ui.Signal[string]) *ui.TextInputElement {
+	pal := p()
+	edge := pal.rule
+	if sig.Peek() != "" {
+		edge = pal.fg
+	}
+	in := ui.TextInputBase(sig)
+	in.Style(style.PlaceholderColor(pal.meta), style.Padding(6, 10), style.Radius(soft), style.BorderWidth(1), style.BorderColor(edge), style.FontSize(body))
 	return in
 }
 

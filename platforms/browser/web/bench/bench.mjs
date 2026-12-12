@@ -284,6 +284,62 @@ try {
     await wait();
     const palClosedOnEsc = !document.querySelector(".sheet.wide");
 
+    const editor = document.querySelector('.carousel-card.active [data-prompt-key="tab-heavy"] .prompt-input');
+    function typeIn(field, text) {
+      field.value = text;
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    editor.focus();
+    typeIn(editor, "keep my draft");
+    editor.setSelectionRange(2, 6);
+    const fileCalls = () => (counts["fs.find"] || 0) + (counts["fs.list"] || 0);
+    const initialCalls = fileCalls();
+    press("k", { metaKey: true });
+    await wait(0);
+    const field = document.querySelector("dialog.launcher[open] input");
+    const goFocused = field === document.activeElement && field.getAttribute("aria-label") === "Go to";
+    const peerSquare = document.querySelector("#pal-0 .led");
+    const conversationColor = peerSquare && getComputedStyle(peerSquare).backgroundColor !== "rgba(0, 0, 0, 0)";
+    press("PageDown");
+    await wait(0);
+    const advanced = Number(document.querySelector('#pal-list .on')?.dataset.index) > 1;
+    press("PageUp");
+    await wait(0);
+    const pages = advanced && document.querySelector('#pal-list .on')?.id === 'pal-0';
+    typeIn(field, "split");
+    await wait(0);
+    press("ArrowDown");
+    await wait(0);
+    const activeRow = () => document.querySelector("#pal-list .on");
+    const selected = activeRow();
+    document.querySelector("#pal-list .sheet-row").dispatchEvent(new PointerEvent("pointermove", { bubbles: true }));
+    await window.__orbBench.startStreamBurst("tab-heavy", 2, 10);
+    await wait(200);
+    const selectionStable = selected?.id === "pal-1" && selected === activeRow() && field.value === "split";
+    press("p", { ctrlKey: true });
+    await wait(0);
+    const ctrlPNavigates = activeRow()?.id === "pal-0";
+    press("t", { metaKey: true });
+    await wait(0);
+    const newFocused = field === document.activeElement && field.getAttribute("aria-label") === "New tab" &&
+      field.value === "" && activeRow()?.textContent.includes("New chat") && document.querySelectorAll(".sheet.wide").length === 1;
+    const localOnly = fileCalls() === initialCalls;
+    typeIn(field, "@shared:todo");
+    await wait(280);
+    const scopedFind = fileCalls() === initialCalls + 1 && activeRow()?.textContent.includes("todo.md");
+    press("Tab");
+    await wait(0);
+    const pathCompleted = field.value === "@shared:notes/todo.md";
+    press("k", { metaKey: true });
+    await wait(0);
+    const goAgain = field === document.activeElement && field.value === "" && field.getAttribute("aria-label") === "Go to";
+    press("Escape");
+    await wait(220);
+    const draftRestored = document.activeElement === editor && editor.value === "keep my draft" &&
+      editor.selectionStart === 2 && editor.selectionEnd === 6 && fileCalls() === initialCalls + 1;
+    typeIn(editor, "");
+    editor.blur();
+
     // 3. ? opens Keyboard Shortcuts (even with no input inside); Esc closes reliably.
     document.activeElement?.blur?.();
     press("?", { code: "Slash", shiftKey: true });
@@ -332,6 +388,7 @@ try {
       singleEditor: document.querySelectorAll('[data-prompt-key="tab-heavy"]').length === 1,
       modelClosedOnEsc,
       ctrlPOpened,
+      goFocused, conversationColor, pages, selectionStable, ctrlPNavigates, newFocused, localOnly, scopedFind, pathCompleted, goAgain, draftRestored,
       palClosedOnEsc,
       shortcutsOpened,
       shortcutsClosedOnEsc,
@@ -391,6 +448,23 @@ try {
     await frame();
     while (panel.isConnected && Date.now() < deadline) await frame();
     const promptRestored = document.activeElement === input && input.value === 'next request';
+    window.__orbBench.showImages('tab-running');
+    while (document.querySelectorAll('.pic-btn').length < 3 && Date.now() < deadline) await frame();
+    const thumbs = [...document.querySelectorAll('.pic-btn')];
+    thumbs[1].focus();
+    thumbs[1].click();
+    await frame();
+    const key = name => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
+    let gallery = !!document.querySelector('dialog.img-backdrop:modal');
+    for (const [arrow, index] of [['ArrowRight', 2], ['ArrowRight', 2], ['ArrowLeft', 1], ['ArrowLeft', 0], ['ArrowLeft', 0]]) {
+      key(arrow);
+      await frame();
+      gallery &&= document.querySelector('.img-count')?.textContent === (index + 1) + ' / 3' &&
+        document.querySelector('.img-backdrop img')?.src === thumbs[index].querySelector('img').src;
+    }
+    key('Escape');
+    await frame();
+    gallery &&= !document.querySelector('.img-backdrop') && document.activeElement === thumbs[1] && input.value === 'next request';
     document.querySelector('.overview-toggle').click();
     await frame();
     const filters = document.querySelectorAll('.channels button');
@@ -400,7 +474,7 @@ try {
     filters[2].click();
     await frame();
     const waitingOnly = document.querySelectorAll('.ov-card').length === 1 && !!document.querySelector('.ov-card[data-tab-id="tab-ask"] .signal.ask');
-    return { singleRow, takeover, checked, freshQuestion, promptRestored, runningOnly, waitingOnly };
+    return { singleRow, takeover, checked, freshQuestion, promptRestored, gallery, runningOnly, waitingOnly };
   })()`));
   await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1360, height: 860, deviceScaleFactor: 2, mobile: false });
   results.interactive = interactive;

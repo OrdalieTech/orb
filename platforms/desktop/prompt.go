@@ -347,6 +347,9 @@ func (a *app) promptBox(t *Tab) {
 			// Enter sends (steers a turn under way, as its button says), Shift+Enter breaks the
 			// line; Tab takes the first choice; Shift+Left/Right switches tabs when the draft is empty.
 			in.OnTextKey(func(k ui.TextKey) bool {
+				if !(k.Mods == ui.Ctrl && k.Key == ui.KeyP) && a.searchKey(k) {
+					return true
+				}
 				curTab := t
 				if id != "" {
 					curTab = o.tab(id)
@@ -364,6 +367,8 @@ func (a *app) promptBox(t *Tab) {
 				case len(activeChoices) > 0 && ((k.Key == ui.KeyUp && k.Mods == 0) || (k.Key == ui.KeyP && k.Mods == ui.Ctrl)):
 					choiceKB.move(-1, len(activeChoices))
 					return true
+				case k.Mods == ui.Ctrl && k.Key == ui.KeyP:
+					return a.searchKey(k)
 				case len(activeChoices) > 0 && k.Key == ui.KeyEscape && k.Mods == 0:
 					choiceDismissed = curText
 					a.bump()
@@ -447,7 +452,7 @@ func (a *app) promptBox(t *Tab) {
 				in.Ref(&a.promptEl)
 			}
 			applyFocus := func() {
-				if !isCenteredPrompt() {
+				if !isCenteredPrompt() || a.overlayOrEditOpen() {
 					return
 				}
 				in.Ref(&a.promptEl)
@@ -458,7 +463,7 @@ func (a *app) promptBox(t *Tab) {
 						in.Focus(ui.FocusOptions{PreventScroll: true})
 						in.AutoFocus(ui.FocusOptions{PreventScroll: true})
 						c.After(0, func() {
-							if isCenteredPrompt() && (tilePtr == nil || !tilePtr.boxAt.FocusWithin()) {
+							if !a.overlayOrEditOpen() && isCenteredPrompt() && (tilePtr == nil || !tilePtr.boxAt.FocusWithin()) {
 								in.Focus(ui.FocusOptions{PreventScroll: true})
 							}
 						})

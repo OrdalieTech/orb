@@ -125,11 +125,11 @@ func TestLauncherKeyboardNavigationAndSharedCreate(t *testing.T) {
 	if len(items) < 4 {
 		t.Fatalf("expected at least 4 top-level launcher items, got %d", len(items))
 	}
-	a.launcherMove(1, len(items))
+	a.launcher.keys.move(1, len(items))
 	if a.launcher.pick != 1 {
 		t.Fatalf("pick after down = %d, want 1", a.launcher.pick)
 	}
-	a.launcherMove(-2, len(items))
+	a.launcher.keys.move(-2, len(items))
 	if a.launcher.pick != len(items)-1 {
 		t.Fatalf("pick wrap up = %d, want %d", a.launcher.pick, len(items)-1)
 	}
@@ -336,13 +336,13 @@ func TestPromptTextRangesMarkdown(t *testing.T) {
 func TestLauncherKeyboardPriorityAndTabComplete(t *testing.T) {
 	a := &app{o: &Orb{}}
 	a.openLauncher()
-	if !a.launcher.pointerLocked {
+	if !a.launcher.keys.ptrLocked.Peek() {
 		t.Fatalf("openLauncher should lock pointer until it moves")
 	}
-	a.launcher.pointerLocked = false
-	a.launcherMove(1, 5)
-	if !a.launcher.pointerLocked || a.launcher.pick != 1 {
-		t.Fatalf("launcherMove should lock pointer and advance pick, got locked=%v pick=%d", a.launcher.pointerLocked, a.launcher.pick)
+	a.launcher.keys.ptrLocked.Set(false)
+	a.launcher.keys.move(1, 5)
+	if !a.launcher.keys.ptrLocked.Peek() || a.launcher.pick != 1 {
+		t.Fatalf("keyboard should lock pointer and advance pick, got locked=%v pick=%d", a.launcher.keys.ptrLocked.Peek(), a.launcher.pick)
 	}
 
 	if !isPathQuery("~/notes/to") || !isPathQuery("/etc/hosts") || !isPathQuery("./src") || !isPathQuery("a/b") || isPathQuery("readme") {

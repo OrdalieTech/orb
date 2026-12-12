@@ -593,9 +593,28 @@ func (a *Attachment) inspect(known string) json.RawMessage {
 	a.mu.Lock()
 	generation := a.generation
 	a.mu.Unlock()
-	d := Descriptor{InstanceID: a.options.InstanceID, Service: protocol.Service, Generation: generation, State: a.pulse(), Target: a.control.Target(), Methods: methods, Waits: true}
-	if session := a.host.Session(); session != nil {
+	d := Descriptor{InstanceID: a.options.InstanceID, Service: protocol.Service, Generation: generation, Methods: methods, Waits: true}
+	if known != mitosis.RoutingCatalog {
+		d.State = a.pulse()
+	}
+	d.Target = a.control.Target()
+	session := a.host.Session()
+	if session != nil {
 		d.CWD = session.Manager().GetCWD()
+		if title := session.Manager().GetSessionName(); title != nil {
+			d.Name = *title
+		}
+		d.Input = session.PendingInput()
+	}
+	if known == mitosis.RoutingCatalog {
+		return mitosis.JSON(struct {
+			Target runtime.ControlTarget `json:"target"`
+			Name   string                `json:"name,omitempty"`
+			CWD    string                `json:"cwd,omitempty"`
+			Input  bool                  `json:"input,omitempty"`
+		}{d.Target, d.Name, d.CWD, d.Input != nil})
+	}
+	if session != nil {
 		state := session.Agent().StateWithoutMessages()
 		if state.Model != nil {
 			d.Model, d.Provider = state.Model.Name, string(state.Model.Provider)
@@ -621,10 +640,7 @@ func (a *Attachment) inspect(known string) json.RawMessage {
 				d.Status = ""
 			}
 		}
-		d.Input, d.Slots = session.PendingInput(), session.Slots()
-		if title := session.Manager().GetSessionName(); title != nil {
-			d.Name = *title
-		}
+		d.Slots = session.Slots()
 		d.EntryIDs, d.Branches = branchMetadata(session.Manager())
 		sum := sha256.Sum256(mitosis.JSON([]any{d.Models, d.Commands}))
 		if d.Catalog = base64.RawURLEncoding.EncodeToString(sum[:12]); d.Catalog == known {

@@ -80,8 +80,8 @@ func (a *app) tabTranscriptKey(tabID string, neighbor bool) string {
 	rows := a.o.rows[tabID]
 	var sb strings.Builder
 	sb.Grow(128)
-	fmt.Fprintf(&sb, "%v:%v:%v:%v:%v:%v:%v:%d:%d:%s:%d:%d",
-		neighbor, t.Acting, t.Busy, t.Streaming, t.Loaded, t.Asleep, t.Earlier, len(rows), a.o.rowRevision(tabID).Get(), t.Status, len(t.Slots), len(t.Processes))
+	fmt.Fprintf(&sb, "%v:%v:%v:%v:%v:%v:%v:%d:%d:%s:%d:%d:%s",
+		neighbor, t.Acting, t.Busy, t.Streaming, t.Loaded, t.Asleep, t.Earlier, len(rows), a.o.rowRevision(tabID).Get(), t.Status, len(t.Slots), len(t.Processes), t.Sync)
 	if t.Ask != nil {
 		fmt.Fprintf(&sb, ":ask:%s:%s", t.Ask.ID, t.Ask.Title)
 	}
@@ -230,7 +230,7 @@ func (a *app) conversation(t *Tab) {
 			}
 			list.Key("list:"+key).Style(style.Grow(1), style.Basis(0), style.Width(style.Fill), style.Justify(style.End), style.Margin(0, 0, 6, 0))
 			switch {
-			case len(rows) > 0:
+			case len(rows) > 0 || cur.Sync != "" || cur.Status != "" && !cur.Loaded:
 			case !cur.Loaded:
 				a.pending()
 			case cur.Busy:
@@ -252,8 +252,11 @@ func (a *app) conversation(t *Tab) {
 					visibleSlots = append(visibleSlots, s)
 				}
 			}
-			if cur.Status != "" || len(visibleSlots) > 0 {
+			if cur.Status != "" || cur.Sync != "" || len(visibleSlots) > 0 {
 				reading().Style(style.Padding(0, 0, 6), style.Gap(2)).Children(func() {
+					if cur.Sync != "" {
+						label(cur.Sync).Style(style.Padding(2, margin+6), style.TextColor(pal.meta))
+					}
 					if cur.Status != "" {
 						ui.Text(cur.Status).Style(style.Padding(2, margin+6), style.FontSize(small), style.TextColor(pal.meta))
 					}
@@ -994,8 +997,7 @@ func (a *app) pictures(refs []string, t *Tab) {
 	const thumbH float32 = 112
 	ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Width(style.Fill)).Children(func() {
 		ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
-			for _, ref := range refs {
-				ref := ref
+			for i, ref := range refs {
 				// Size each thumbnail to its actual aspect ratio so MyGo doesn't reserve the
 				// raw 384px bitmap width and leave empty gaps beside portrait/square shots.
 				w := thumbH
@@ -1004,7 +1006,7 @@ func (a *app) pictures(refs []string, t *Tab) {
 						w = min(max(thumbH*float32(bw)/float32(bh), 44), 240)
 					}
 				}
-				pic := a.picture(ref, t.ID, 384).Key(ref).Style(
+				pic := a.picture(ref, t.ID, 384).Key(ref).Label(fmt.Sprintf("Open image %d", i+1)).Focusable().KeepFocus().Style(
 					style.Width(w),
 					style.Height(thumbH),
 					style.Radius(soft),
@@ -1127,17 +1129,7 @@ func (a *app) viewer() {
 		refs = []string{a.viewing[0]}
 	}
 	a.viewIndex = min(max(a.viewIndex, 0), len(refs)-1)
-	ref, tab := refs[a.viewIndex], a.viewing[1]
-	a.viewing[0] = ref
-	a.trimGallery()
-	a.ensurePicture(ref, tab, 2048)
-
-	if a.viewIndex > 0 {
-		a.ensurePicture(refs[a.viewIndex-1], tab, 2048)
-	}
-	if a.viewIndex+1 < len(refs) {
-		a.ensurePicture(refs[a.viewIndex+1], tab, 2048)
-	}
+	tab := a.viewing[1]
 
 	step := func(delta int) {
 		next := a.viewIndex + delta
@@ -1147,11 +1139,6 @@ func (a *app) viewer() {
 			a.bump()
 		}
 	}
-	if len(refs) > 1 {
-		ui.Shortcut(0, ui.KeyLeft, func() { step(-1) })
-		ui.Shortcut(0, ui.KeyRight, func() { step(1) })
-	}
-
 	open := watchDialog(nil, func() {
 		a.viewing = [2]string{}
 		a.viewRefs = nil
@@ -1160,27 +1147,35 @@ func (a *app) viewer() {
 		a.bump()
 	})
 	ui.DialogBase(open, func(backdrop, panel ui.Element) {
+		panel.Focusable().Label("Image viewer").OverlayShortcut(0, ui.KeyLeft, func() { step(-1) }).OverlayShortcut(0, ui.KeyRight, func() { step(1) })
+		panel.Focus(ui.FocusOptions{PreventScroll: true})
 		backdrop.Style(style.Background(style.RGBA(0, 0, 0, 0.92)))
 		panel.Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(24))
 		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Gap(12), style.Align(style.Center)).Children(func() {
-			onPress(a.viewerPicture(ref).Style(style.Grow(1), style.Basis(0), style.Width(style.Fill)), func() {
-				open.Set(false)
+			ui.DynamicOn(a.rev.Get, func(int) {
+				a.trimGallery()
+				for i := max(0, a.viewIndex-1); i <= min(a.viewIndex+1, len(refs)-1); i++ {
+					a.ensurePicture(refs[i], tab, 2048)
+				}
+				onPress(a.viewerPicture(refs[a.viewIndex]).Label("Close image viewer").Style(style.Grow(1), style.Basis(0), style.Width(style.Fill)), func() { open.Set(false) })
 			})
 			if len(refs) > 1 {
 				ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
-					prev := ui.Row().Style(style.Width(32), style.Height(32), style.Radius(16), style.Background(style.RGBA(255, 255, 255, 0.14)), style.Justify(style.Center), style.Align(style.Center)).Children(func() {
-						ui.Text("‹").Style(style.FontSize(18), style.FontWeight(style.Weight(strong)), style.TextColor(texte.Alpha(map[bool]float32{true: 1, false: 0.35}[a.viewIndex > 0])))
-					})
-					if a.viewIndex > 0 {
-						onPress(prev, func() { step(-1) })
+					arrow := func(delta int, label, glyph string) {
+						disabled := func() bool { _ = a.rev.Get(); i := a.viewIndex + delta; return i < 0 || i >= len(refs) }
+						btn := ui.Row().Label(label).Focusable().Disabled(disabled).Style(style.Width(32), style.Height(32), style.Radius(16), style.Background(style.RGBA(255, 255, 255, 0.14)), style.Justify(style.Center), style.Align(style.Center)).Children(func() {
+							ui.Text(glyph).Style(style.FontSize(18), style.FontWeight(style.Weight(strong)), style.TextColor(func() style.Color {
+								if disabled() {
+									return texte.Alpha(0.35)
+								}
+								return texte
+							}))
+						})
+						onPress(btn, func() { step(delta) })
 					}
-					ui.Textf("%d / %d", a.viewIndex+1, len(refs)).Style(style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(texte.Alpha(0.85)))
-					next := ui.Row().Style(style.Width(32), style.Height(32), style.Radius(16), style.Background(style.RGBA(255, 255, 255, 0.14)), style.Justify(style.Center), style.Align(style.Center)).Children(func() {
-						ui.Text("›").Style(style.FontSize(18), style.FontWeight(style.Weight(strong)), style.TextColor(texte.Alpha(map[bool]float32{true: 1, false: 0.35}[a.viewIndex+1 < len(refs)])))
-					})
-					if a.viewIndex+1 < len(refs) {
-						onPress(next, func() { step(1) })
-					}
+					arrow(-1, "Previous image", "‹")
+					ui.Text(func() string { _ = a.rev.Get(); return fmt.Sprintf("%d / %d", a.viewIndex+1, len(refs)) }).Style(style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(texte.Alpha(0.85)))
+					arrow(1, "Next image", "›")
 				})
 			}
 		})

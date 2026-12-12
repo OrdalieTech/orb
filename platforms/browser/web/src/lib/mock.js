@@ -991,6 +991,12 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
   const requests = {};
   window.__orbBench = {
     rowCount, requests,
+    showImages(tabId) {
+      const rows = rowMap.get(tabId);
+      const row = { k: 'photos', kind: 'you', images: ['first', 'second', 'third'] };
+      rows.push(row);
+      emitRows(tabId, rows.length - 1, [row]);
+    },
     startStreamBurst(tabId = "tab-heavy", chunks = 120, intervalMs = 16) {
       return new Promise(resolve => {
         const list = rowMap.get(tabId) || [];
@@ -1285,6 +1291,12 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
       }
       if (m.do === "threads.archived") {
         reply({ entries: [...archivedEntries] });
+        return;
+      }
+      if (m.do === "image") {
+        const color = { first: 'red', second: 'green', third: 'blue' }[m.ref];
+        const data = btoa(`<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="${color}"/></svg>`);
+        setTimeout(() => reply({ mime_type: 'image/svg+xml', data }), m.px === 2048 ? 100 : 0);
         return;
       }
       if (m.do === "detail") {
