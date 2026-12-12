@@ -1,7 +1,4 @@
-/* Ordalie — Pure teenage engineering (OP-1 field / OP-XY) × Evangelion (NERV MAGI)
-   Anodized warm aluminum paper light & matte-black dark, quiet architectural hairlines,
-   microscopic 2px/3px machined chamfers (circular hardware action key only),
-   zero shadows, zero glassmorphism, zero colored decorative chips, zero uppercase eyebrows. */
+/* Selection is violet, live activity is green, requests are amber. Machine hues stay independent. */
 
 @font-face {
   font-family: "Ubuntu Sans Mono";
@@ -13,29 +10,30 @@
 :root {
   --font-mono: "Ubuntu Sans Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  /* Light — OP-1 field bead-blasted warm aluminum paper */
-  --bg: #ECEAE3;
-  --fg: #1C1C19;
-  --mute: #575650;
-  --meta: #7F7D76;
-  --rule: #D3CFC6;
-  --rule-focus: #8B8880;
-  --rule-strong: #1C1C19;
-  --rule-soft: #E0DDD6;
-  --raised: #F6F5F0;
-  --recessed: #E3E0D8;
-  --hover: #DDD9CF;
+  --bg: #E7E6DF;
+  --fg: #201D29;
+  --mute: #4B4855;
+  --meta: #615D69;
+  --rule: #CDC9CE;
+  --rule-focus: #898592;
+  --rule-strong: var(--fg);
+  --rule-soft: #DAD7D6;
+  --raised: #F8F7F1;
+  --recessed: #DCD9E5;
+  --hover: #D6D1DD;
+  --violet: #443B70;
+  --active: #126558;
   --backdrop: rgba(28, 28, 25, 0.44);
 
-  /* Signal colors: TE Field Vermilion, NERV MAGI Amber, Pattern Blue */
-  --rupture: #EB431E;
+  /* Interruptions, pending decisions and links */
+  --rupture: #EC401A;
   --rupture-soft: rgba(235, 67, 30, 0.10);
-  --amber: #B86800;
+  --amber: #944402;
   --blue: #0044CC;
   --paper-ink: #FFFFFF;
 
   /* Hardware peer channel LEDs — 8 refined matte TE encoder-cap hues */
-  --hue0: #1C1C19;
+  --hue0: var(--fg);
   --hue1: #2563BE;
   --hue2: #1E7E5B;
   --hue3: #B27219;
@@ -50,7 +48,7 @@
   --body: 14px;
   --small: 12.5px;
   --label: 11px;
-  --round: 30px;
+  --round: 32px;
   --margin: 16px;
   --radius-sm: 2px;
   --radius-md: 3px;
@@ -76,24 +74,23 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    /* Dark — OP-XY light-absorbing matte-black anodized aluminum */
-    --bg: #111211;
-    --fg: #E5E3DD;
-    --mute: #A19F98;
-    --meta: #73726C;
-    --rule: #2B2D29;
-    --rule-focus: #56554F;
-    --rule-strong: #E5E3DD;
-    --rule-soft: #1D1E1C;
-    --raised: #191A18;
-    --recessed: #0D0E0D;
-    --hover: #232522;
+    --bg: #131219;
+    --fg: #F2EFE6;
+    --mute: #BDB9CB;
+    --meta: #A09BAF;
+    --rule: #3F394D;
+    --rule-focus: #777082;
+    --rule-soft: #2C2935;
+    --raised: #201E29;
+    --recessed: #292436;
+    --hover: #322C40;
+    --violet: #C0B9DF;
+    --active: #86DAC0;
     --backdrop: rgba(0, 0, 0, 0.68);
     --rupture: #FF4E26;
     --rupture-soft: rgba(255, 78, 38, 0.14);
-    --amber: #E5A00D;
+    --amber: #FFB32C;
     --blue: #2968FF;
-    --hue0: #E5E3DD;
     --hue1: #5B9BE6;
     --hue2: #3DBB86;
     --hue3: #DDA43B;
@@ -107,23 +104,23 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #111211;
-  --fg: #E5E3DD;
-  --mute: #A19F98;
-  --meta: #73726C;
-  --rule: #2B2D29;
-  --rule-focus: #56554F;
-  --rule-strong: #E5E3DD;
-  --rule-soft: #1D1E1C;
-  --raised: #191A18;
-  --recessed: #0D0E0D;
-  --hover: #232522;
+  --bg: #131219;
+  --fg: #F2EFE6;
+  --mute: #BDB9CB;
+  --meta: #A09BAF;
+  --rule: #3F394D;
+  --rule-focus: #777082;
+  --rule-soft: #2C2935;
+  --raised: #201E29;
+  --recessed: #292436;
+  --hover: #322C40;
+  --violet: #C0B9DF;
+  --active: #86DAC0;
   --backdrop: rgba(0, 0, 0, 0.68);
   --rupture: #FF4E26;
   --rupture-soft: rgba(255, 78, 38, 0.14);
-  --amber: #E5A00D;
+  --amber: #FFB32C;
   --blue: #2968FF;
-  --hue0: #E5E3DD;
   --hue1: #5B9BE6;
   --hue2: #3DBB86;
   --hue3: #DDA43B;
@@ -141,7 +138,7 @@
 @media (max-width: 600px) {
   :root {
     --margin: 12px;
-    --round: 34px;
+    --round: 40px;
   }
 }
 
@@ -233,16 +230,14 @@ button, textarea, input { font: inherit; color: inherit; }
     color: var(--bg);
   }
   .btn.inverted:hover:enabled {
-    background: var(--rupture);
-    border-color: var(--rupture);
-    color: #FFFFFF;
+    background: var(--mute);
   }
   .btn.danger:hover:enabled {
     background: var(--rupture);
     color: #FFFFFF;
   }
   .btn.subtle:hover:enabled {
-    border-color: var(--fg);
+    background: var(--hover);
     color: var(--fg);
   }
   .btn.plain:hover:enabled {
@@ -307,15 +302,12 @@ kbd {
   color: var(--rupture) !important;
 }
 
-/* Authentic Evangelion condensed stretched display type (ORB, NEW SESSION, Interrupt) */
-.stretch {
-  display: block;
-  flex-shrink: 0;
-  font-weight: 700;
-  white-space: nowrap;
-  pointer-events: none;
-  transform: scale(var(--squeeze, 1), 1.85);
-  transform-origin: 0 50%;
+.leader {
+  flex: 1;
+  height: 2px;
+  margin-inline: 5px;
+  background: radial-gradient(circle at 1px 1px, var(--meta) .9px, transparent 1px) 0 0 / 6px 2px;
+  opacity: .6;
 }
 
 /* Raw square hardware LED pixel */
@@ -332,10 +324,10 @@ kbd {
 }
 .led.live {
   animation: led-breathe 1.4s ease-in-out infinite;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--hue, var(--fg)) 18%, transparent);
 }
 .led.asks {
-  background: var(--rupture);
+  animation: none;
+  background: var(--amber);
 }
 
 /* 4-bar staggered harmonic CSS telemetry loader (strictly monochrome) */
@@ -368,7 +360,6 @@ kbd {
   height: 24px;
   padding: 0 8px;
   background: var(--bg);
-  border-left: 1px solid var(--rule);
   font-size: 11px;
   font-weight: 700;
   color: var(--fg);
@@ -406,7 +397,7 @@ kbd {
 }
 @keyframes led-breathe {
   0%, 100% { opacity: 1; }
-  50% { opacity: 0.28; }
+  50% { opacity: 0.55; }
 }
 @keyframes sig-bar {
   0%, 100% { transform: scaleY(0.28); opacity: 0.45; }
@@ -432,17 +423,12 @@ kbd {
   from { opacity: 0; transform: translateY(2px); }
   to { opacity: 1; transform: translateY(0); }
 }
-@keyframes wipe {
-  from { clip-path: inset(0 100% 0 0); }
-  to { clip-path: inset(0 0 0 0); }
-}
-@keyframes appear {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
+    animation-delay: 0s !important;
+    transition-delay: 0s !important;
+    scroll-behavior: auto !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;

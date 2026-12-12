@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -374,6 +375,114 @@ func TestSettingsProvidersLiveSearchAndVendorFlow(t *testing.T) {
 		t.Fatalf("click Plugins: %v", err)
 	}
 	until(t, tt, o, "plugins loaded", func() bool { return tt.HasText("memory") })
+}
+
+func TestCompletionReadsOnlyTheSettledToken(t *testing.T) {
+	o := testOrb(State{Self: self, Up: true, Tabs: []Tab{{ID: "main", Peer: self, Loaded: true}}}, Home{}, nil)
+	queries := make(chan string, 10)
+	fakeView(t, o, func(in map[string]any) (any, error) {
+		if in["do"] == "complete" {
+			queries <- fmt.Sprint(in["text"])
+			return []Completion{{Label: "example.go", Text: "@example.go"}}, nil
+		}
+		return nil, nil
+	})
+	a := testApp(t, o)
+	a.syncTabs()
+	a.selectWorkspace(0, true)
+	tt := ui.NewTester(a.view, 1080, 860)
+	frames(tt, o)
+	tt.Type("@")
+	tt.Frame()
+	tt.Key(0, ui.KeyBackspace)
+	tt.Frame()
+	tt.Advance(150 * time.Millisecond)
+	for _, ch := range "@exam" {
+		tt.Type(string(ch))
+		tt.Frame()
+	}
+	tt.Advance(150 * time.Millisecond)
+	until(t, tt, o, "completion", func() bool { return tt.HasText("example.go") })
+	if len(queries) != 1 || <-queries != "exam" {
+		t.Fatal("sent a stale or duplicate completion request")
+	}
+}
+
+func TestMultiQuestionKeepsSelectionsOnlyForItsStep(t *testing.T) {
+	o := testOrb(State{Self: self, Up: true, Tabs: []Tab{{ID: "main", Peer: self, Ask: &Ask{ID: "series", Title: "Targets", Message: "1 / 2", Choices: []string{"web", "desktop"}, Free: true, Multi: true}}}}, Home{}, nil)
+	a := testApp(t, o)
+	sent := wireCapture(t, o, nil)
+	a.syncTabs()
+	a.selectWorkspace(0, false)
+	tt := ui.NewTester(a.view, 1080, 860)
+	frames(tt, o)
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+	}
+	click("web")
+	a.bumpData()
+	tt.Frame()
+	click("desktop")
+	click("Send")
+	if !sent(func(m map[string]any) bool {
+		return m["do"] == "answer" && m["value"] == "" && fmt.Sprint(m["ticked"]) == "[web desktop]"
+	}) {
+		t.Fatal("missing multi-choice answer")
+	}
+	o.state.Tabs[0].Ask.Message = "2 / 2"
+	a.bumpData()
+	tt.Frame()
+	tt.Key(0, ui.Key1)
+	tt.Frame()
+	if tt.HasExactText("✓") {
+		t.Fatal("next question inherited a selection or an armed shortcut")
+	}
+}
+
+func TestInterruptKeepsChoicesReachable(t *testing.T) {
+	for _, owner := range []string{"permissions", "mitosis"} {
+		t.Run(owner, func(t *testing.T) {
+			ask := &Ask{ID: "ask", Owner: owner, Title: "Proceed?", Message: strings.Repeat("details\n", 200), Choices: []string{"allow", "deny"}}
+			a := newApp()
+			var answers []string
+			tt := ui.NewTester(func() {
+				a.interrupt(*ask, "workstation", func(v *string, _ []string) {
+					if v != nil {
+						answers = append(answers, *v)
+					}
+				})
+			}, 480, 440)
+			tt.Frame()
+			tt.Frame()
+			tt.Key(0, ui.KeyY)
+			if len(answers) != 0 {
+				t.Fatal("typed through the initial guard")
+			}
+			tt.Advance(time.Second)
+			tt.Key(0, ui.KeyY)
+			if owner == "mitosis" {
+				if len(answers) != 0 {
+					t.Fatal("keyboard approved a pairing request")
+				}
+				if err := tt.Click("allow"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if len(answers) != 1 || answers[0] != "allow" {
+				t.Fatalf("got answers %v", answers)
+			}
+			if err := tt.Click("deny"); err != nil {
+				t.Fatal(err)
+			}
+			if len(answers) != 2 || answers[1] != "deny" {
+				t.Fatal("details pushed deny off screen")
+			}
+		})
+	}
 }
 
 // TestChatTranscriptToolExpandBranchEditAndInterrupt tests real clicks & keyboard actions inside

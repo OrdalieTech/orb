@@ -70,7 +70,7 @@ test("computeShownTabs does not leak workspaces[0] when activeWorkspaceId is not
     workspaces: [wsA, wsB],
     viewportWidth: 1400,
   });
-  assert.deepEqual(shown, []);
+  assert.deepEqual(shown, { tabs: [] });
 });
 
 test("extractInvitationFromURL does not double-decode percent-encoded tokens", () => {

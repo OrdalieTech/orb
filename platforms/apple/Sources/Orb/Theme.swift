@@ -11,17 +11,24 @@ let device = "this iPhone", local = false
 /// Ordalie tokens, as on Android (ui/Theme.kt), Desktop and Web: pure teenage engineering
 /// (OP-1 field aluminum light & OP-XY matte-black dark) × Evangelion NERV.
 enum Ink {
-    static let bg = tone(0xECEAE3, 0x111211)
-    static let fg = tone(0x1C1C19, 0xE5E3DD)
-    static let mute = tone(0x575650, 0xA19F98)
-    static let meta = tone(0x7F7D76, 0x73726C)
-    static let rule = tone(0xD3CFC6, 0x2B2D29)
-    static let raised = tone(0xF6F5F0, 0x191A18)
-    static let hover = tone(0xDDD9CF, 0x232522)
-    static let recessed = tone(0xE3E0D8, 0x0D0E0D)
+    static let bg = tone(0xE7E6DF, 0x131219)
+    static let fg = tone(0x201D29, 0xF2EFE6)
+    static let mute = tone(0x4B4855, 0xBDB9CB)
+    static let meta = tone(0x615D69, 0xA09BAF)
+    static let rule = tone(0xCDC9CE, 0x3F394D)
+    static let raised = tone(0xF8F7F1, 0x201E29)
+    static let hover = tone(0xD6D1DD, 0x322C40)
+    static let recessed = tone(0xDCD9E5, 0x292436)
+    static let violet = tone(0x443B70, 0xC0B9DF)
+    static let active = tone(0x126558, 0x86DAC0)
     static let rupture = tone(0xEB431E, 0xFF4E26)
     static let blue = tone(0x0044CC, 0x2968FF)
+    /// Pending: something waits on you (a question, a sign-in, a plan running low). Never a
+    /// machine's identity, which has hues of its own.
+    static let amber = tone(0x944402, 0xFFB32C)
     static let paper = Color(rgb: 0xFFFFFF)
+    /// Lettering on the rupture red, in either mode.
+    static let black = Color(rgb: 0x111211)
 
     static let hueNames = ["Cobalt", "Emerald", "Amber", "Violet", "Cyan", "Magenta", "Tangerine", "Lime"]
 
@@ -94,26 +101,16 @@ struct Caps: View {
     var body: some View { Text(text).font(.mono(Size.small, .semibold)).foregroundStyle(color) }
 }
 
-/// The EVA title card: Ubuntu Sans Mono Bold stretched 1.9 times as tall. Reserved for events and identities.
-struct Stretch: View {
-    let text: String
-    var height: CGFloat = 28
-    var color = Ink.fg
-    var body: some View {
-        Text(text).font(.mono(height / 1.9 / 0.7, .bold)).tracking(-0.5).foregroundStyle(color)
-            .scaleEffect(x: 1, y: 1.9, anchor: .center).frame(height: height).fixedSize()
-    }
-}
-
-/// Live is a pulsing dot; asking for someone is a solid one.
+/// Live is a pulsing dot; waiting on someone is a solid amber one.
 struct Dot: View {
-    var color = Ink.rupture
+    var color = Ink.amber
     var size: CGFloat = 7
     var pulse = false
     @State private var dim = false
+    @Environment(\.accessibilityReduceMotion) private var still
     var body: some View {
         Circle().fill(color).frame(width: size, height: size).opacity(pulse && dim ? 0.25 : 1)
-            .onAppear { if pulse { withAnimation(.easeInOut(duration: 0.7).repeatForever()) { dim = true } } }
+            .onAppear { if pulse && !still { withAnimation(.easeInOut(duration: 0.7).repeatForever()) { dim = true } } }
     }
 }
 
@@ -123,8 +120,11 @@ struct TelemetryLoader: View {
     var width: CGFloat = 14
     var height: CGFloat = 11
 
+    @Environment(\.accessibilityReduceMotion) private var still
+
     var body: some View {
-        TimelineView(.animation) { timeline in
+        // Reduce Motion holds the bars at one frame: still readable as "working", no movement.
+        TimelineView(.animation(paused: still)) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
             Canvas { ctx, size in
                 let bars = 4
@@ -159,18 +159,18 @@ struct WorkingCue: View {
 
 extension View {
     /// The surface a box floats on over the conversation: Liquid Glass where iOS has it (built
-    /// with its SDK), the raised ink with a hairline before; [accent] edges it either way.
-    @ViewBuilder func surface(_ radius: CGFloat, accent: Color? = nil) -> some View {
+    /// with its SDK), the raised ink with a hairline before.
+    @ViewBuilder func surface(_ radius: CGFloat) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius)
         #if compiler(>=6.2)
         if #available(macOS 26, iOS 26, *) {
             // Tinted with the page, so what scrolls under it never competes with what is typed.
-            glassEffect(.regular.tint(Ink.bg.opacity(0.65)), in: shape).overlay(shape.stroke(accent ?? .clear))
+            glassEffect(.regular.tint(Ink.bg.opacity(0.65)), in: shape)
         } else {
-            background(Ink.raised, in: shape).overlay(shape.stroke(accent ?? Ink.rule.opacity(0.7)))
+            background(Ink.raised, in: shape).overlay(shape.stroke(Ink.rule.opacity(0.7)))
         }
         #else
-        background(Ink.raised, in: shape).overlay(shape.stroke(accent ?? Ink.rule.opacity(0.7)))
+        background(Ink.raised, in: shape).overlay(shape.stroke(Ink.rule.opacity(0.7)))
         #endif
     }
 }

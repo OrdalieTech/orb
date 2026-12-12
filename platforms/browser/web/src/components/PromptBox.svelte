@@ -643,7 +643,8 @@
       class="deck-chip aim"
       disabled={!!tab}
       onclick={chooseWhere}
-      title={tab ? tidy(tab.cwd || tab.where) : "Where new sessions run"}
+      aria-label={aimLabel}
+      title={tab ? [aimLabel, tidy(tab.cwd)].filter(Boolean).join(" · ") : "Where new sessions run"}
     >
       <i class="led" style="--hue: var(--hue{targetHue})"></i>
       <span>{aimLabel}{!tab ? " ▾" : ""}</span>
@@ -653,9 +654,9 @@
       type="button"
       class="deck-chip model"
       onclick={() => orb.openModelDeck(tab)}
-      title="Model and reasoning (Ctrl+M · Shift+Tab cycles reasoning)"
+      title={`${modelLabel} · Model and reasoning (Ctrl+M · Shift+Tab cycles reasoning)`}
     >
-      <span class="model-name">{modelLabel} ▾</span>
+      <span class="model-name">{#if modelLabel.startsWith("claude-")}<span class="vendor">claude-</span>{modelLabel.slice(7)}{:else}{modelLabel}{/if}</span>
       {#if shownLevels.length > 0}
         <span class="meter" aria-hidden="true">
           {#each shownLevels as _, i}
@@ -739,8 +740,9 @@
     margin: 6px auto max(14px, env(safe-area-inset-bottom));
     padding: 0;
     border: 1px solid var(--rule);
-    border-radius: 14px;
+    border-radius: 5px;
     background: var(--raised);
+    container-type: inline-size;
   }
   .attach-strip {
     display: flex;
@@ -1071,6 +1073,26 @@
   .pal-row b { font-weight: 700; flex-shrink: 0; }
   .pal-row span { color: var(--meta); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .pal-row.on { background: var(--fg); color: var(--bg); }
+
+  /* A narrow split needs the same space for model names as a phone. */
+  @container (max-width: 520px) {
+    .deck-bar { gap: 2px; padding: 0 7px 6px; }
+    .deck-chip { padding-inline: 4px; gap: 5px; height: 38px; border: 0; }
+    .deck-chip.aim { max-width: 40%; }
+    .deck-ctx, .deck-quota, .deck-queue { padding-inline: 4px; }
+    .deck-icon { width: 36px; height: 40px; }
+    .deck-queue { min-height: 36px; flex: none; }
+  }
+  /* An existing tab's device is fixed. Keep the picker labelled on Home. */
+  @container (max-width: 420px) {
+    .deck-chip.aim:disabled { flex: none; }
+    .deck-chip.aim:disabled span { display: none; }
+    .deck-bar:has(.deck-queue, .deck-quota) :is(.meter, .vendor) { display: none; }
+  }
+  @container (max-width: 310px) {
+    .vendor, .meter, .deck-bar:has(.deck-queue, .deck-quota) .deck-ctx:not(.alarm) { display: none; }
+    .deck-icon { width: 32px; }
+  }
   .pal-row.on span { color: color-mix(in srgb, var(--bg) 72%, transparent); }
   @media (hover: hover) {
     .pal-row:hover:not(.on) { background: var(--hover); }

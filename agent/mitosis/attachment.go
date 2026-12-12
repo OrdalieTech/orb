@@ -58,7 +58,8 @@ type Options struct {
 const updateEvery = 50 * time.Millisecond
 
 type frozen struct {
-	first    int // the index in the conversation of messages[0]
+	complete bool // retain the last page for retries, but never block another reader on it
+	first    int  // the index in the conversation of messages[0]
 	messages []json.RawMessage
 	partial  json.RawMessage
 	cursor   string
@@ -1122,20 +1123,22 @@ func (a *Attachment) observe(cursor, id, offset string, tail int, limits ...int)
 	if a.stream == nil {
 		return nil, mitosis.Fail("unavailable")
 	}
+	var oldest string
 	for key, s := range a.snapshots {
 		if time.Now().After(s.expires) {
 			delete(a.snapshots, key)
+		} else if s.complete && (oldest == "" || s.expires.Before(a.snapshots[oldest].expires)) {
+			oldest = key
 		}
 	}
+	snap, ok := a.snapshots[id]
 	if id == "" {
-		if a.exhausted || len(a.snapshots) >= 4 {
+		if a.exhausted || (len(a.snapshots) >= 4 && oldest == "") {
 			return nil, mitosis.Fail("resource_exhausted")
 		}
 		id = protocol.NewID()
-		a.snapshots[id] = frozen{first: a.dropped, partial: append(json.RawMessage(nil), a.partial...), messages: append([]json.RawMessage(nil), a.messages...), cursor: a.stream.Cursor(), expires: time.Now().Add(time.Minute)}
-	}
-	snap, ok := a.snapshots[id]
-	if !ok {
+		snap = frozen{first: a.dropped, partial: append(json.RawMessage(nil), a.partial...), messages: append([]json.RawMessage(nil), a.messages...), cursor: a.stream.Cursor(), expires: time.Now().Add(time.Minute)}
+	} else if !ok {
 		return nil, mitosis.Fail("cursor_expired")
 	}
 	n := uint64(0)
@@ -1174,6 +1177,11 @@ func (a *Attachment) observe(cursor, id, offset string, tail int, limits ...int)
 		}
 		out.Offset = strconv.FormatUint(n, 10)
 	}
+	if !ok && len(a.snapshots) >= 4 {
+		delete(a.snapshots, oldest)
+	}
+	snap.complete = out.Offset == ""
+	a.snapshots[id] = snap
 	return mitosis.JSON(out), nil
 }
 

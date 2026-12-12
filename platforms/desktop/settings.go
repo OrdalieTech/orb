@@ -97,7 +97,7 @@ func (a *app) providersScreen(peer string) {
 		pg.loaded = true
 		a.reloadProviders(peer)
 		a.reloadAccounts(peer)
-		a.readDefault(peer, nil)
+		a.readDefault(peer)
 	}
 	queryRev := ui.NewSignal(0)
 	has := func(s ...string) bool {
@@ -863,7 +863,7 @@ func (a *app) settings() {
 // and at its foot the close button (Escape).
 func (a *app) settingsMenu() {
 	pal, root := p(), a.stack[0]
-	ui.Column().Style(style.Width(200), style.Gap(2), style.Background(pal.raised), style.BorderColor(pal.rule.Alpha(0.75)), style.BorderWidth(0, 1, 0, 0), style.Padding(16, 10, 12)).Children(func() {
+	ui.Column().Style(style.Width(200), style.Gap(2), style.Background(pal.raised), style.Padding(16, 10, 12)).Children(func() {
 		ui.Text("Settings").Style(style.FontSize(title), style.FontWeight(style.Weight(strong)), style.Padding(0, 10, 2))
 		peer := cmp.Or(root.peer, a.o.state.Self)
 		ui.Row().Style(style.Padding(0, 10, 14), style.Gap(6), style.Align(style.Center)).Children(func() {

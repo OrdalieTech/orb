@@ -2,6 +2,7 @@
   import { orb } from "../lib/store.svelte.js";
   import { ago, base, named, peerActivity, tidy, word } from "../lib/utils.js";
   import PromptBox from "./PromptBox.svelte";
+  import field from "../../../../desktop/field.svg";
 
   let folderFilter = $state("");
   let showHiddenPeers = $state(false);
@@ -86,9 +87,7 @@
     (targetDefaults?.models?.length || 0) > 0 || (orb.state.tabs || []).some(t => (t.models?.length || 0) > 0),
   );
   let hasPairedPeer = $derived((orb.home.machines || []).some(m => !m.self && m.connected));
-  let providerPeer = $derived(
-    (orb.home.machines || []).find(m => !m.self && m.connected)?.id || targetPeerId || orb.state.self,
-  );
+  let providerPeer = $derived(targetPeerId || orb.state.self);
   let showOnboarding = $derived(
     !onboardDismissed && orb.state.up && targetDefaults !== null && targetDefaults !== undefined && !hasModels,
   );
@@ -120,8 +119,9 @@
           class:working={isWorking}
           class:hidden-peer={isHidden}
           onclick={() => selectPeer(m)}
+          aria-pressed={orb.deviceFilter === m.id}
           onkeydown={e => {
-            if (e.key === "Enter" || e.key === " ") {
+            if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
               e.preventDefault();
               selectPeer(m);
             }
@@ -166,7 +166,7 @@
         onclick={() => (orb.spreadModalOpen = true)}
         title="Spread or pair another device with Mitosis"
       >
-        <span class="magi-pair-title">+ pair</span>
+        <span class="magi-pair-title">+ Pair a device</span>
       </button>
     </div>
 
@@ -256,31 +256,12 @@
     {#if showOnboarding}
       <section class="onboard-wrap" aria-label="Get started with Orb">
         <div class="onboard-card">
+          <img class="field" src={field} alt="" width="480" height="180" />
           <div class="onboard-head">
-            <div class="onboard-brand">
-              <img class="onboard-mark" src="ordalie.svg" alt="" width="15" height="15" />
-              <strong>Welcome to Orb</strong>
-            </div>
+            <strong>Welcome to Orb</strong>
             <button type="button" class="onboard-x" aria-label="Dismiss" onclick={() => (onboardDismissed = true)}>×</button>
           </div>
-          <p class="onboard-sub">One peer-to-peer agent across your devices — local-first, encrypted memory, no central server.</p>
-
-          <ol class="onboard-crumb" aria-label="Setup steps">
-            <li class:on={!hasModels} class:done={hasModels}>
-              <span class="ob-idx">{hasModels ? "✓" : "01"}</span>
-              <span>Connect a provider</span>
-            </li>
-            <li class="ob-sep" aria-hidden="true">›</li>
-            <li class:done={hasPairedPeer}>
-              <span class="ob-idx">{hasPairedPeer ? "✓" : "02"}</span>
-              <span>Pair a device</span>
-            </li>
-            <li class="ob-sep" aria-hidden="true">›</li>
-            <li class:on={hasModels}>
-              <span class="ob-idx">03</span>
-              <span>Send a prompt</span>
-            </li>
-          </ol>
+          <p class="onboard-sub">Choose a provider to send your first message. You can pair another device later.</p>
 
           <div class="onboard-actions">
             <button
@@ -299,7 +280,7 @@
               <button
                 type="button"
                 class="btn plain"
-                onclick={() => (orb.spreadOpen = true)}
+                onclick={() => (orb.spreadModalOpen = true)}
               >Pair a device ›</button>
             {/if}
           </div>
@@ -334,7 +315,7 @@
               }
             }}
             onkeydown={ev => {
-              if (ev.key === "Enter" || ev.key === " ") {
+              if (ev.target === ev.currentTarget && (ev.key === "Enter" || ev.key === " ")) {
                 ev.preventDefault();
                 followed ? orb.focus(followed.id) : orb.openEntry(e.key);
               }
@@ -349,7 +330,7 @@
                 <span class="meta-sep">·</span>
               {/if}
               {#if isAsks}
-                <span>asks</span>
+                <span>Needs input</span>
               {:else if isLive}
                 <span class="meta-live">
                   <span class="sig-loader" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
@@ -431,26 +412,16 @@
     width: 100%;
     max-width: 580px;
     padding: 20px 22px;
-    border: 1px solid var(--rule);
-    border-radius: var(--radius-md);
-    background: var(--raised);
   }
+  .field { display: block; width: min(100%, 360px); height: auto; margin: 0 auto 24px; }
   .onboard-head {
+    font-size: 20px;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
   }
-  .onboard-brand {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 16px;
-    letter-spacing: -0.02em;
-    color: var(--fg);
-  }
-  .onboard-mark { display: block; }
-  :global([data-theme="dark"]) .onboard-mark { filter: invert(1); }
+  .onboard-actions .btn.inverted { background: var(--violet); border: none; }
   .onboard-x {
     width: 24px;
     height: 24px;
@@ -472,26 +443,6 @@
     font-size: var(--small);
     line-height: 1.5;
   }
-  .onboard-crumb {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 7px;
-    list-style: none;
-    margin: 0 0 16px;
-    padding: 8px 11px;
-    border: 1px solid var(--rule);
-    border-radius: var(--radius-sm);
-    background: var(--bg);
-    font-size: 11.5px;
-    color: var(--meta);
-  }
-  .onboard-crumb li { display: inline-flex; align-items: center; gap: 5px; }
-  .onboard-crumb li.on { color: var(--fg); font-weight: 600; }
-  .onboard-crumb li.done { color: var(--mute); }
-  .ob-idx { font-variant-numeric: tabular-nums; font-weight: 700; color: var(--meta); }
-  .onboard-crumb li.on .ob-idx { color: var(--fg); }
-  .ob-sep { color: var(--meta); opacity: 0.45; }
   .onboard-actions {
     display: flex;
     flex-wrap: wrap;
@@ -502,7 +453,7 @@
   /* Wrapping peer grid: compact 2-column on mobile, auto-fill on desktop */
   .magi {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(176px, 1fr));
     gap: 6px;
   }
   .magi-unit {
@@ -515,8 +466,8 @@
     min-height: 36px;
     padding: 7px 9px;
     text-align: left;
-    border: 1px solid var(--rule-soft);
-    border-radius: 6px;
+    border: 1px solid var(--rule);
+    border-radius: var(--radius-md);
     background: var(--raised);
     cursor: pointer;
     transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
@@ -603,7 +554,6 @@
   @media (hover: hover) {
     .magi-unit:hover:not(.on) {
       background: var(--hover);
-      border-color: var(--rule);
     }
     .magi-pair:hover .magi-pair-title {
       color: var(--fg);
@@ -756,7 +706,7 @@
     font-size: 12px;
     color: var(--meta);
   }
-  .entry-meta.asks { color: var(--rupture); font-weight: 700; }
+  .entry-meta.asks { color: var(--amber); font-weight: 600; }
   .meta-live {
     display: inline-flex;
     align-items: center;
@@ -809,4 +759,27 @@
     padding: 18px 0;
   }
   .empty-msg { padding: 18px 0; }
+  @media (max-width: 600px) {
+    .magi-pair:last-child:nth-child(odd) { grid-column: 1 / -1; }
+    .magi-unit { min-height: 42px; }
+    .magi-more { min-width: 28px; min-height: 28px; margin: -5px; opacity: 1; }
+    .folder-pill { min-height: 34px; }
+    .onboard-card { padding: 14px; }
+    .onboard-actions { display: grid; grid-template-columns: repeat(2, 1fr); }
+    .onboard-actions .btn { min-height: 44px; }
+    .onboard-actions .inverted, .onboard-actions .plain { grid-column: 1 / -1; }
+    .entry-row {
+      display: grid;
+      grid-template-columns: 6px minmax(0, 1fr) auto auto;
+      gap: 2px 0;
+      padding: 10px 0 10px 4px;
+    }
+    .entry-title, .entry-meta { grid-column: 2; padding-inline: 10px 4px; }
+    .entry-meta { grid-row: 2; min-width: 0; }
+    .meta-peer { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    .entry-meta > :last-child { flex-shrink: 0; }
+    .entry-act, .entry-x { grid-row: 1 / 3; width: 40px; height: 40px; }
+    .entry-act { grid-column: 3; }
+    .entry-x { grid-column: 4; }
+  }
 </style>

@@ -169,6 +169,35 @@ func TestEightDistinctHuesAndSelfPin(t *testing.T) {
 	}
 }
 
+func TestOverviewAttentionTakesPriorityAndResets(t *testing.T) {
+	tabs := []Tab{
+		{ID: "a", Title: "Waiting", Busy: true, Ask: &Ask{Title: "Continue?"}},
+		{ID: "b", Title: "Streaming", Streaming: true},
+		{ID: "c", Title: "Ready"},
+	}
+	counts := overviewCounts(tabs)
+	if counts[""] != 3 || counts["Needs you"] != 1 || counts["Running"] != 1 || counts["Idle"] != 1 {
+		t.Fatalf("overlapping or missing states: %v", counts)
+	}
+	o := testOrb(State{Self: "m1", Up: true, Tabs: tabs}, Home{}, nil)
+	a := testApp(t, o)
+	a.overview, a.overviewFilter = true, "Needs you"
+	tt := ui.NewTester(a.view, 980, 600)
+	frames(tt, o)
+	if _, ok := tt.Find("Continue?"); !ok {
+		t.Fatal("request missing from filtered overview")
+	}
+	if _, ok := tt.Find("Streaming"); ok {
+		t.Fatal("streaming tab shown in requests")
+	}
+	o.state.Tabs[0].Ask = nil
+	o.onUpdate()
+	frames(tt, o)
+	if _, ok := tt.Find("Streaming"); !ok || a.overviewFilter != "" {
+		t.Fatal("empty filter hid the other tabs")
+	}
+}
+
 func TestOverviewPreservesStrictTabOrder(t *testing.T) {
 	// Tabs deliberately ordered: asleep first, idle second, busy third, asking last.
 	// Overview must NOT re-sort them by status.

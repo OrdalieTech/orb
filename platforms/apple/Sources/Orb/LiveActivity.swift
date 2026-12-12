@@ -57,7 +57,7 @@ struct LiveActivityBar: View {
     var body: some View {
         let snap = collectTabActivity(tab: tab, rows: orb.feed(tab.id).rows)
         if !snap.isEmpty {
-            let ink = snap.input == nil ? Ink.fg : Ink.rupture
+            let ink = snap.input == nil ? Ink.fg : Ink.amber
             VStack(alignment: .leading, spacing: 0) {
                 Button { withAnimation(.easeInOut(duration: 0.18)) { open.toggle() } } label: {
                     HStack(spacing: 7) {
@@ -71,23 +71,20 @@ struct LiveActivityBar: View {
                 .buttonStyle(.plain)
 
                 if open {
-                    HStack(alignment: .top, spacing: 10) {
-                        Rectangle().fill(Ink.rule).frame(width: 1)
-                        VStack(alignment: .leading, spacing: 4) {
-                            if let item = snap.input {
-                                HStack(alignment: .top, spacing: 6) {
-                                    Text("input").font(.mono(11.5, .semibold)).foregroundStyle(Ink.rupture).lineLimit(1)
-                                    Text(item.question).font(.mono(11.5, .medium)).foregroundStyle(Ink.fg).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
-                                }
-                                .padding(.vertical, 1)
+                    VStack(alignment: .leading, spacing: 4) {
+                        if let item = snap.input {
+                            HStack(alignment: .top, spacing: 6) {
+                                Text("input").font(.mono(11.5, .semibold)).foregroundStyle(Ink.amber).lineLimit(1)
+                                Text(item.question).font(.mono(11.5, .medium)).foregroundStyle(Ink.fg).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
                             }
+                            .padding(.vertical, 1)
+                        }
 
-                            ForEach(snap.processes) { proc in
-                                HStack(alignment: .top, spacing: 6) {
-                                    Text(proc.verb).font(.mono(11.5, .medium)).foregroundStyle(Ink.fg).lineLimit(1)
-                                    if !proc.target.isEmpty {
-                                        Text(proc.target).font(.mono(11.5)).foregroundStyle(Ink.mute).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
-                                    }
+                        ForEach(snap.processes) { proc in
+                            HStack(alignment: .top, spacing: 6) {
+                                Text(proc.verb).font(.mono(11.5, .medium)).foregroundStyle(Ink.fg).lineLimit(1)
+                                if !proc.target.isEmpty {
+                                    Text(proc.target).font(.mono(11.5)).foregroundStyle(Ink.mute).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
                                 }
                             }
                         }

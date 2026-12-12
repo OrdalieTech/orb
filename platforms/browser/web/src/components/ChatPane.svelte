@@ -17,10 +17,8 @@
 
   let rows = $derived(orb.rowsByTab[tab.id] || []);
   let visibleSlots = $derived((tab.slots || []).filter(s => hasVisibleText(s.lines)));
-  let hasLiveActivity = $derived.by(() => {
-    const snap = collectTabActivity(tab, rows);
-    return !!snap.input || snap.processes.length > 0;
-  });
+  let activity = $derived(collectTabActivity(tab, rows));
+  let hasLiveActivity = $derived(!!activity.input || activity.processes.length > 0);
   let isFocusedPane = $derived(orb.isSplit && orb.activeTileId === tileId);
 </script>
 
@@ -31,8 +29,7 @@
 >
   {#if tab.acting && !dismissedActing}
     <div class="acting">
-      <b class="stretch">PATTERN BLUE</b>
-      <p>パターン青 · another Orb is driving this tab</p>
+      <p>Another device is controlling this session.</p>
       <div class="acting-actions">
         <button type="button" class="btn" onclick={() => orb.send({ do: "abort", tab: tab.id })}>stop</button>
         <button
@@ -79,7 +76,7 @@
     {/if}
 
     <div class="composer-activity">
-      <LiveActivityBar {tab} />
+      <LiveActivityBar {tab} {activity} />
     </div>
 
     <PromptBox {tab} onSent={() => transcriptRef?.scrollToBottom()} />
@@ -107,17 +104,11 @@
     display: none;
   }
   .composer-dock {
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
+    position: relative;
+    flex: none;
+    display: flex;
+    flex-direction: column;
     z-index: 3;
-    pointer-events: none;
-    background: linear-gradient(to bottom, transparent, var(--bg) 34%);
-    padding-top: 20px;
-  }
-  .composer-dock > :global(*) {
-    pointer-events: auto;
   }
   .acting {
     pointer-events: auto;
@@ -129,15 +120,11 @@
     padding: 10px var(--margin);
     color: var(--paper-ink);
     background: var(--blue);
-    border-top: 4px solid;
-    border-image: repeating-linear-gradient(45deg, #FFFFFF66 0 6px, transparent 6px 12px) 4;
     animation: drop-in var(--t-med) var(--ease);
   }
-  .acting b { font-size: 14px; line-height: 20px; }
   .acting p {
     flex: 1;
-    font-size: 12px;
-    opacity: 0.85;
+    font-size: var(--small);
   }
   .acting-actions {
     display: inline-flex;
@@ -168,7 +155,6 @@
   }
   .acting-dismiss:hover {
     background: #FFFFFF22;
-    border-color: #FFFFFF88;
   }
   .slots {
     width: 100%;

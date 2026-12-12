@@ -127,7 +127,7 @@ private fun Strip(t: Tab, word: String, hasLiveActivity: Boolean, usage: () -> U
             val showBusy = t.busy && !hasLiveActivity
             val label = word.ifEmpty { if (showBusy) "working" else "" }
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (showBusy || t.ask != null) Dot(color = if (t.ask != null) Ink.Rupture else p.fg, size = 5.dp, pulse = true)
+                if (showBusy || t.ask != null) Dot(color = if (t.ask != null) p.amber else p.fg, size = 5.dp, pulse = true)
                 T(listOfNotNull(t.where.takeIf { t.remote }, label.ifEmpty { null }).joinToString(" · "), size = 13.sp, weight = Medium, color = if (showBusy) p.fg else p.meta, lines = 1)
             }
             // Context as a synchronisation rate, as Evangelion reads one out.
@@ -182,7 +182,6 @@ private fun Turn(rows: List<Row>, first: Boolean, t: Tab, c: Ctx) {
                 Column(
                     Modifier.fillMaxWidth()
                         .background(p.raised, RoundedCornerShape(8.dp))
-                        .border(1.dp, p.fg.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -219,7 +218,6 @@ private fun Turn(rows: List<Row>, first: Boolean, t: Tab, c: Ctx) {
                         onFile = openFile,
                     ),
                     Modifier.background(p.recessed, RoundedCornerShape(8.dp))
-                        .border(1.dp, p.rule.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                     type(SIZE.sp, p.fg),
                 )
@@ -233,7 +231,6 @@ private fun Turn(rows: List<Row>, first: Boolean, t: Tab, c: Ctx) {
                         Row(
                             Modifier.clip(RoundedCornerShape(6.dp))
                                 .background(p.recessed)
-                                .border(1.dp, p.rule.copy(alpha = 0.65f), RoundedCornerShape(6.dp))
                                 .padding(horizontal = 6.dp, vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -490,24 +487,17 @@ fun tokens(text: String, fg: Color, bg: Color, onLink: ((String) -> Unit)? = nul
     }
 }
 
-/** Another Orb is driving this phone. Blue fills space here and nowhere else. */
+/** Another device is driving this session: one compact blue notice, with stop and, where given, dismiss. */
 @Composable
-fun PatternBlue(stop: () -> Unit, dismiss: (() -> Unit)? = null) = Column(Modifier.fillMaxWidth().background(Ink.Blue)) {
-    Hazard(6.dp, Ink.Blue, Ink.Texte.copy(alpha = 0.5f))
-    Column(Modifier.padding(horizontal = Margin, vertical = 14.dp)) { PatternBlueBody(stop, dismiss) }
-}
-
-@Composable
-private fun PatternBlueBody(stop: () -> Unit, dismiss: (() -> Unit)? = null) {
-    Stretch("PATTERN BLUE", 30.dp, Ink.Texte)
-    T("パターン青 · another orb is driving", Modifier.padding(top = 6.dp), label = true, color = Ink.Texte.copy(alpha = 0.75f))
-    Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        T("A peer is prompting this phone", Modifier.weight(1f), color = Ink.Texte, weight = Medium)
-        Btn("stop", inverted = true, color = Ink.Texte, on = Ink.Blue, onClick = stop)
-        if (dismiss != null) {
-            Box(Modifier.clip(Soft).press(onClick = dismiss).semantics { contentDescription = "close" }.padding(horizontal = 8.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
-                CloseIcon(Ink.Texte, size = 14.dp)
-            }
+fun PatternBlue(stop: () -> Unit, dismiss: (() -> Unit)? = null) = Row(
+    Modifier.fillMaxWidth().background(Ink.Blue).padding(start = Margin, end = 8.dp, top = 10.dp, bottom = 10.dp),
+    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+) {
+    T("Another device is controlling this session", Modifier.weight(1f), size = 14.sp, color = Ink.Texte, weight = Medium, lines = 2)
+    Btn("stop", inverted = true, color = Ink.Texte, on = Ink.Blue, onClick = stop)
+    if (dismiss != null) {
+        Box(Modifier.clip(Soft).press(onClick = dismiss).semantics { contentDescription = "close" }.padding(horizontal = 8.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
+            CloseIcon(Ink.Texte, size = 14.dp)
         }
     }
 }

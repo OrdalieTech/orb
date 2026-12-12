@@ -419,12 +419,7 @@
       <div class="tail-space">
         {#if streaming}
           <span class="caret" aria-hidden="true"></span>
-        {:else if statusWorking && rows.length > 0}
-          <div class="working-line">
-            <i class="led round live"></i>
-            <span>{status}</span>
-          </div>
-        {:else if busy && !lastRowLive && !hasLiveActivity && rows.length > 0}
+        {:else if showingTailWorking && (!hasLiveActivity || status === 'reconnecting')}
           <div class="working-line">
             <i class="led round live"></i>
             <span>{status || "working…"}</span>
@@ -495,8 +490,7 @@
     contain: layout style;
   }
   .tail-space {
-    min-height: 136px;
-    padding: 8px 0 120px;
+    padding: 8px 0 12px;
   }
   .caret {
     display: block;

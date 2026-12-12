@@ -136,6 +136,24 @@ func (a *app) orderedTabs() []Tab {
 
 // overviewScreen draws every open agent conversation as a live streaming card grid,
 // matching the Android & Web Overview grids with keyboard navigation, drag-to-reorder, and pinch-back.
+func overviewState(t Tab) string {
+	if t.Ask != nil {
+		return "Needs you"
+	}
+	if t.Busy || t.Streaming {
+		return "Running"
+	}
+	return "Idle"
+}
+
+func overviewCounts(tabs []Tab) map[string]int {
+	counts := map[string]int{"": len(tabs)}
+	for _, t := range tabs {
+		counts[overviewState(t)]++
+	}
+	return counts
+}
+
 func (a *app) overviewScreen() {
 	c := ui.Current()
 	pal := p()
@@ -143,8 +161,7 @@ func (a *app) overviewScreen() {
 
 	// Always follow exact Top Bar workspace/tab order so tiles match the Top Bar 1:1.
 	tabs := a.orderedTabs()
-	cardH := overviewCardHeight(len(tabs))
-
+	counts := overviewCounts(tabs)
 	tb := c.TitleBar().Get()
 	left, right := float32(16), float32(16)
 	if tb.Left > 0 {
@@ -153,17 +170,43 @@ func (a *app) overviewScreen() {
 	if tb.Right > 0 {
 		right = tb.Right + 12
 	}
+	showFilters := len(tabs) > 1 && c.Size().Get().Width-left-right >= 450
+	if !showFilters || counts[a.overviewFilter] == 0 {
+		a.overviewFilter = ""
+	}
+	cardH := overviewCardHeight(counts[a.overviewFilter])
 
 	ui.Column().Style(
 		style.Width(style.Fill), style.Height(style.Fill), style.Background(pal.bg),
 	).Children(func() {
-		// Minimal window titlebar: ORB (Home), compact +, and quiet Esc.
-		ui.Row().Style(style.Width(style.Fill), style.Height(max(tb.Height, 44)), style.Padding(0, right, 0, left), style.Gap(8), style.Align(style.Center), style.BorderColor(pal.rule.Alpha(0.65)), style.BorderWidth(0, 0, 1, 0)).DragWindow().Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Height(max(tb.Height, 44)), style.Padding(0, right, 0, left), style.Gap(8), style.Align(style.Center)).DragWindow().Children(func() {
 			if press(hover(ui.Row().Style(style.Height(28), style.Padding(0, 8), style.Radius(6), style.Align(style.Center)), pal.hover).Children(func() {
-				stretch("ORB", 15, pal.fg, 1)
+				wordmark(pal.fg)
 			}).Tooltip("Home")) {
 				a.overview = false
 				a.show("")
+			}
+			if showFilters {
+				for _, key := range []string{"", "Running", "Needs you"} {
+					bg, fg := pal.bg, pal.mute
+					switch {
+					case a.overviewFilter == key:
+						bg, fg = pal.violet, pal.bg
+					case counts[key] == 0:
+						fg = pal.meta
+					case key == "Needs you":
+						fg = pal.amber
+					case key == "Running":
+						fg = pal.active
+					}
+					b := ui.Row().Key("filter:"+key).Style(style.Height(28), style.Padding(0, 10), style.Radius(soft), style.Background(bg), style.Align(style.Center)).Children(func() {
+						ui.Textf("%s %d", cmp.Or(key, "All"), counts[key]).Style(style.FontSize(12), style.FontWeight(style.Weight(strong)), style.TextColor(fg), style.SingleLine(true))
+					})
+					if counts[key] > 0 && press(b) {
+						a.overviewFilter = key
+						a.bump()
+					}
+				}
 			}
 			ui.Spacer()
 			if press(hover(ui.Row().Style(style.Width(28), style.Height(28), style.Radius(6), style.Justify(style.Center), style.Align(style.Center)), pal.hover).Children(func() {
@@ -194,7 +237,9 @@ func (a *app) overviewScreen() {
 			ui.Column().Style(style.Width(style.Fill), style.MaxWidth(1360), style.Margin(0, style.AutoMargin), style.Gap(16), style.Padding(20, 24, 36)).Children(func() {
 				ui.Box().Style(style.Width(style.Fill), style.Columns(style.Repeat(cols, style.Fr(1))), style.Gap(12)).Children(func() {
 					for idx, t := range tabs {
-						a.overviewCard(t, idx, cardH)
+						if a.overviewFilter == "" || overviewState(t) == a.overviewFilter {
+							a.overviewCard(t, idx, cardH)
+						}
 					}
 				})
 			})
@@ -209,7 +254,10 @@ func (a *app) overviewCard(t Tab, idx int, cardH float32) {
 	if active {
 		bg = pal.recessed
 	}
-	card := ui.Column().Key("ov:"+t.ID).Style(style.Height(cardH), style.Padding(10, 12), style.Gap(6), style.Radius(8), style.Background(bg), style.BorderWidth(1), style.BorderColor(pal.rule.Alpha(0.75)), style.Overflow(style.Clip))
+	if t.Ask != nil {
+		bg = pal.raised.Mix(pal.amber, 0.11)
+	}
+	card := ui.Column().Key("ov:"+t.ID).Style(style.Height(cardH), style.Padding(10, 12), style.Gap(6), style.Radius(soft), style.Background(bg), style.Overflow(style.Clip))
 	if t.Asleep {
 		card.Style(ui.LiveOpacity(0.72))
 	}
@@ -243,13 +291,9 @@ func (a *app) overviewCard(t Tab, idx int, cardH float32) {
 		})
 	})
 	card.Children(func() {
-		// Slim 1-line header: channel pip + title + monochrome loader if busy + quiet hover ×.
 		ui.Row().Style(style.Width(style.Fill), style.Gap(7), style.Align(style.Center)).Children(func() {
-			where(o.hue(t.Peer), false, t.Ask != nil, map[bool]style.Color{true: pal.fg, false: pal.mute}[active])
+			agentSignal(t.Busy || t.Streaming, t.Ask != nil)
 			ui.Text(cmp.Or(t.Title, "new session")).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.FontSize(13), style.FontWeight(style.Weight(strong)), style.TextColor(pal.fg), style.SingleLine(true))
-			if t.Busy {
-				telemetryLoader(pal.mute, 12, 9)
-			}
 			if press(ui.Row().Style(style.Width(18), style.Height(18), style.Radius(4), style.Justify(style.Center), style.Align(style.Center)).Children(func() {
 				ui.Text("×").Style(style.FontSize(13), style.TextColor(pal.meta))
 			}).Tooltip("Close · it runs on")) {
@@ -257,19 +301,26 @@ func (a *app) overviewCard(t Tab, idx int, cardH float32) {
 			}
 		})
 
-		// Live transcript tail directly on pal.raised (~80% of the tile is readable live text).
-		preview := overviewTail(o.rows[t.ID])
-		if preview == "" {
-			switch {
-			case t.Ask != nil:
-				preview = cmp.Or(t.Ask.Title, "waiting for approval")
-			case t.Busy:
-				preview = cmp.Or(tabBusyLabel(t, o.rows[t.ID]), "working…")
-			case t.Asleep:
-				preview = "asleep"
-			default:
-				preview = "ready"
+		previewInk := pal.mute
+		if t.Ask != nil {
+			previewInk = pal.amber
+		}
+		preview := func() string {
+			if t.Ask != nil {
+				return cmp.Or(t.Ask.Title, t.Ask.Message, "waiting for approval")
 			}
+			_ = o.rowRevision(t.ID).Get()
+			rows := o.rows[t.ID]
+			if text := overviewTail(rows); text != "" {
+				return text
+			}
+			if t.Busy {
+				return cmp.Or(tabBusyLabel(t, rows), "working…")
+			}
+			if t.Asleep {
+				return "asleep"
+			}
+			return "ready"
 		}
 		maxLines := 9
 		if cardH <= 176 {
@@ -280,42 +331,30 @@ func (a *app) overviewCard(t Tab, idx int, cardH float32) {
 		}
 		tail := ui.Column().Style(style.Grow(1), style.Basis(0), style.Width(style.Fill), style.Justify(style.End), style.Overflow(style.Clip))
 		tail.Children(func() {
-			ui.Text(preview).Style(style.MaxWidth(style.Percent(100)), style.FontSize(11.5), style.LineHeight(1.42), style.TextColor(pal.mute), style.MaxLines(maxLines))
+			ui.Text(preview).Style(style.MaxWidth(style.Percent(100)), style.FontSize(11.5), style.LineHeight(1.42), style.TextColor(previewInk), style.MaxLines(maxLines))
 		})
 
-		// Ultra-minimal 1-line footer: left "asks" when asking; right tokens + pct + 24px hairline bar.
-		if t.Ask != nil || t.Tokens > 0 || t.Context > 0 {
-			ui.Row().Style(style.Width(style.Fill), style.Gap(6), style.Align(style.Center)).Children(func() {
-				if t.Ask != nil {
-					ui.Text("asks").Style(style.FontSize(10.5), style.FontWeight(style.Weight(medium)), style.TextColor(rupture), style.SingleLine(true))
+		ui.Row().Style(style.Width(style.Fill), style.Gap(6), style.Align(style.Center)).Children(func() {
+			where(o.hue(t.Peer), false, false, pal.mute)
+			ui.Text(t.Where).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.FontSize(11), style.TextColor(pal.meta), style.SingleLine(true), style.Ellipsis("…"))
+			var parts []string
+			if t.Tokens > 0 {
+				parts = append(parts, formatTokens(t.Tokens))
+			}
+			if t.Context > 0 {
+				parts = append(parts, fmt.Sprintf("%d%%", int(math.Round(t.Context*100))))
+			}
+			if len(parts) > 0 {
+				ink := pal.meta
+				if t.Context > 0.8 {
+					ink = rupture
 				}
-				ui.Spacer()
-				var parts []string
-				if t.Tokens > 0 {
-					parts = append(parts, formatTokens(t.Tokens))
-				}
-				if t.Context > 0 {
-					parts = append(parts, fmt.Sprintf("%d%%", int(math.Round(t.Context*100))))
-				}
-				if len(parts) > 0 {
-					ink := pal.meta
-					if t.Context > 0.8 {
-						ink = rupture
-					}
-					ui.Text(strings.Join(parts, " · ")).Style(style.FontSize(10.5), style.TextColor(ink), style.SingleLine(true))
-				}
-				if t.Context > 0 {
-					fillInk := pal.mute
-					if t.Context > 0.8 {
-						fillInk = rupture
-					}
-					pct := min(max(t.Context, 0), 1)
-					ui.Box().Style(style.Width(24), style.Height(2), style.Radius(1), style.Background(pal.rule), style.Overflow(style.Clip)).Children(func() {
-						ui.Box().Style(style.Width(float32(24*pct)), style.Height(2), style.Background(fillInk))
-					})
-				}
-			})
-		}
+				ui.Text(strings.Join(parts, " · ")).Style(style.FontSize(10.5), style.TextColor(ink), style.SingleLine(true))
+			}
+			if t.Context > 0 {
+				gauge(t.Context, 0.8)
+			}
+		})
 	})
 	if press(card) {
 		a.overview = false
@@ -368,21 +407,32 @@ func excerptText(s string, maxRunes int) string {
 	return s
 }
 
-// overviewButton draws the quiet 4-square grid icon in the title bar.
+// The nine cells fill in attention order: requests, active agents, then idle tabs.
 func (a *app) overviewButton() {
 	pal := p()
-	ink := pal.meta
-	if a.overview {
-		ink = pal.fg
-	}
+	counts := overviewCounts(a.o.state.Tabs)
+	waiting, running := counts["Needs you"], counts["Running"]
 	btn := hover(ui.Row().Style(style.Width(28), style.Height(28), style.Radius(6), style.Justify(style.Center), style.Align(style.Center)), pal.hover)
 	if a.overview {
 		btn.Style(style.Background(pal.recessed))
 	}
 	btn.Children(func() {
-		feather(icGrid, 14, ink)
+		ui.Box().Style(style.Width(16), style.Height(16)).Draw(func(pt *ui.Painter, r ui.Rect) {
+			for i := range 9 {
+				ink := pal.rule
+				switch {
+				case i < waiting:
+					ink = pal.amber
+				case i < waiting+running:
+					ink = pal.active
+				case i < counts[""]:
+					ink = pal.meta
+				}
+				pt.Fill(ui.Rect{X: r.X + float32(i%3)*6, Y: r.Y + float32(i/3)*6, W: 4, H: 4}, ink, 0)
+			}
+		})
 	})
-	if press(btn.Tooltip("Overview · live agent grid  " + keys("G") + " · pinch")) {
+	if press(btn.Tooltip(fmt.Sprintf("Overview  %s · %d running · %d need input", keys("G"), running, waiting))) {
 		a.overview = !a.overview
 		a.pinchScale = 1
 	}

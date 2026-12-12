@@ -1,5 +1,7 @@
 <script>
   import { onDestroy, onMount } from "svelte";
+  import { innerWidth } from "svelte/reactivity/window";
+  import { CAROUSEL_MIN_VIEWPORT_WIDTH } from "../lib/tiles.js";
   import { orb } from "../lib/store.svelte.js";
   import TileTree from "./TileTree.svelte";
   import Home from "./Home.svelte";
@@ -7,6 +9,7 @@
   let { node } = $props();
 
   const CARD_GAP = 24;
+  let wide = $derived(innerWidth.current >= CAROUSEL_MIN_VIEWPORT_WIDTH);
 
   let workspaces = $derived(orb.workspaces || []);
   // Unified horizontal rail matching mobile & desktop: [Home (index 0), ws[0], ws[1], ...].
@@ -20,8 +23,7 @@
     return idx >= 0 ? idx + 1 : 0;
   });
 
-  // Defer neighbor mount/unmount until after the 190ms glide settles so ZERO <TileTree>
-  // components mount or unmount on Frame 0 of a flick (locked 60/120 FPS even at 50 tabs x 1000 rows!).
+  // Keep the outgoing neighbor mounted until the glide settles.
   let mountIdx = $state(0);
   let mountTimer = null;
   $effect(() => {
@@ -139,7 +141,7 @@
   }
 
   function onWheel(e) {
-    if (cards.length < 2) return;
+    if (!wide || cards.length < 2) return;
     const absX = Math.abs(e.deltaX);
     const absY = Math.abs(e.deltaY);
 
@@ -277,29 +279,24 @@
   class:dragging
   onwheel={onWheel}
 >
-  <!-- Narrow fallback (< 1160px): active workspace full-bleed -->
-  <div class="carousel-narrow-only">
-    <TileTree {node} />
-  </div>
-
   <!-- Linear-style 110px atmospheric edge fades (>= 1160px) -->
   <div class="edge-fade edge-fade-left" aria-hidden="true"></div>
   <div class="edge-fade edge-fade-right" aria-hidden="true"></div>
 
   <!-- Wide continuous seamless horizontal rail (>= 1160px): Home at far left (index 0), workspaces 1..N -->
-  <div class="carousel-track" style={`transform:${trackTransform}`}>
+  <div class="carousel-track" style:transform={wide ? trackTransform : undefined}>
     {#each cards as card, i (card.id)}
       {@const isActive = i === activeIdx}
-      {@const mounted = isActive || Math.abs(i - mountIdx) <= 1 || Math.abs(i - activeIdx) <= 1}
-      {@const w = layout.widths[i] || layout.activeW}
+      {@const mounted = isActive || (wide && Math.abs(i - mountIdx) <= 1)}
+      {@const w = wide ? layout.widths[i] : 0}
       {#if mounted}
         <div
           class="carousel-card"
           class:active={isActive}
           class:neighbor={!isActive}
-          style={cardStyle(i, w)}
+          style={wide ? cardStyle(i, w) : undefined}
         >
-          <div class="card-inner" class:inert={!isActive} aria-hidden={!isActive ? "true" : undefined}>
+          <div class="card-inner" class:inert={!isActive} inert={!isActive} aria-hidden={!isActive ? "true" : undefined}>
             {#if card.kind === "home"}
               <Home />
             {:else}
@@ -316,7 +313,7 @@
             ></button>
           {/if}
         </div>
-      {:else}
+      {:else if wide}
         <div
           class="carousel-card spacer"
           aria-hidden="true"
@@ -337,22 +334,17 @@
     background: var(--bg);
   }
 
-  .carousel-narrow-only {
+  /* Keep the same keyed editor mounted when the window crosses the breakpoint. */
+  .carousel-track, .carousel-card, .card-inner {
     display: flex;
     width: 100%;
     height: 100%;
     min-height: 0;
   }
 
-  .carousel-track,
-  .edge-fade {
-    display: none;
-  }
+  .edge-fade { display: none; }
 
   @media (min-width: 1160px) {
-    .carousel-narrow-only {
-      display: none;
-    }
 
     .edge-fade {
       display: block;
@@ -376,10 +368,8 @@
 
     .carousel-track {
       --card-gap: 24px;
-      display: flex;
       align-items: stretch;
       gap: var(--card-gap);
-      height: 100%;
       will-change: transform;
       transition: transform 170ms cubic-bezier(0.2, 0.9, 0.2, 1);
     }
@@ -390,9 +380,6 @@
 
     .carousel-card {
       position: relative;
-      height: 100%;
-      min-height: 0;
-      display: flex;
       background: var(--bg);
       overflow: hidden;
       contain: layout style paint;
@@ -414,17 +401,14 @@
       filter: grayscale(1);
     }
 
-    .carousel-card.neighbor:hover {
+    .carousel-card.neighbor:hover,
+    .carousel-card.neighbor:focus-within {
       opacity: 0.68;
       filter: grayscale(0.35);
     }
 
     .card-inner {
       flex: 1 1 0;
-      width: 100%;
-      height: 100%;
-      min-height: 0;
-      display: flex;
     }
 
     .card-inner.inert {
@@ -445,7 +429,8 @@
     }
 
     .neighbor-hit:focus-visible {
-      outline: none;
+      outline: 1px solid var(--rule-focus);
+      outline-offset: -1px;
     }
   }
 

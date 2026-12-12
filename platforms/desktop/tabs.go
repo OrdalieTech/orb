@@ -17,7 +17,6 @@ import (
 func (a *app) topBar() {
 	c := ui.Current()
 	tb := c.TitleBar().Get()
-	pal := p()
 	left, right := float32(10), float32(margin)
 	if tb.Left > 0 {
 		left = tb.Left + 16
@@ -25,7 +24,7 @@ func (a *app) topBar() {
 	if tb.Right > 0 {
 		right = tb.Right + 12
 	}
-	bar := ui.Row().Key("window-topbar").Style(s.Width(s.Fill), s.Height(max(tb.Height, 44)), s.Padding(0, right, 0, left), s.Gap(8), s.Align(s.Center), s.BorderColor(pal.rule.Alpha(0.65)), s.Overflow(s.Clip), s.BorderWidth(0, 0, 1, 0)).DragWindow()
+	bar := ui.Row().Key("window-topbar").Style(s.Width(s.Fill), s.Height(max(tb.Height, 44)), s.Padding(0, right, 0, left), s.Gap(8), s.Align(s.Center), s.Overflow(s.Clip)).DragWindow()
 	bar.Children(func() {
 		a.workspaceTabs()
 		if a.shouldRemindUpdate() || a.upd.updating || a.upd.needsDownload {
@@ -75,8 +74,8 @@ func (a *app) workspaceTabs() {
 		splitHint = "⌥Click split"
 	}
 	closeX := func(tip string) bool {
-		btn := hover(ui.Row().Style(s.Width(18), s.Height(18), s.Radius(soft), s.Justify(s.Center), s.Align(s.Center), s.NoShrink(true)), pal.hover).Children(func() {
-			ui.Text("×").Style(s.FontSize(13), s.TextColor(pal.meta))
+		btn := hover(ui.Row().Style(s.Width(18), s.Height(18), s.Radius(soft), s.Justify(s.Center), s.Align(s.Center), s.NoShrink(true)), pal.bg.Alpha(0.18)).Children(func() {
+			ui.Text("×").Style(s.FontSize(13), s.TextColor(pal.bg))
 		}).Tooltip(tip)
 		return press(btn)
 	}
@@ -166,7 +165,12 @@ func (a *app) workspaceTabs() {
 				ink = pal.meta
 			}
 			drawPip = func() {
-				where(o.hue(tab.Peer), tab.Busy || strings.TrimSpace(tab.Status) != "", tab.Ask != nil, ink)
+				live := tab.Busy || strings.TrimSpace(tab.Status) != ""
+				if activePane {
+					dot(pal.bg, 7, live && !asking, true)
+				} else {
+					where(o.hue(tab.Peer), live, asking, ink)
+				}
 			}
 			return
 		}
@@ -179,20 +183,19 @@ func (a *app) workspaceTabs() {
 	ui.Row().Key("ws-strip").Style(s.Gap(4), s.Grow(1), s.Basis(0), s.MinWidth(0), s.Overflow(s.Clip), s.Align(s.Center)).Children(func() {
 		// ORB (Home) pinned at left — progressively illuminates at 120Hz as you swipe left to Home.
 		orbBtn := ui.Row().Key("orb").Style(
-			s.Height(28), s.Padding(0, 7), s.Radius(6), s.NoShrink(true), s.Align(s.Center),
+			s.Height(28), s.Padding(0, 8), s.Radius(pane), s.NoShrink(true), s.Align(s.Center),
 			s.Background(func() s.Color {
-				f := a.homeFocusProgress()
-				if f <= 0.01 {
-					return s.Transparent
+				if a.home {
+					return pal.violet
 				}
-				return pal.recessed.Alpha(f)
+				return pal.hover.Alpha(a.homeFocusProgress())
 			}),
 		)
 		if !a.home {
 			hover(orbBtn, pal.hover)
 		}
 		orbBtn.Children(func() {
-			stretch("ORB", 15, map[bool]s.Color{true: pal.fg, false: pal.meta}[a.home], 1)
+			wordmark(map[bool]s.Color{true: pal.bg, false: pal.mute}[a.home])
 		}).Tooltip("Home  " + keys("N"))
 		if press(orbBtn) {
 			a.show("")
@@ -231,7 +234,7 @@ func (a *app) workspaceTabs() {
 				wsPtr := ws
 				wsIdx := i
 				wsID := ws.id
-				panes := slices.Clone(ws.root.tiles(nil))
+				panes := ws.root.tiles(nil)
 				if len(panes) == 0 {
 					continue
 				}
@@ -244,13 +247,12 @@ func (a *app) workspaceTabs() {
 						tip = strings.Join(nonEmpty(tip, splitHint), "\n")
 					}
 					e := ui.Row().Key(wsID).Style(
-						s.Height(28), s.MinWidth(72), s.MaxWidth(180), s.Padding(0, 6, 0, 9), s.Gap(6), s.Radius(6), s.NoShrink(true), s.Align(s.Center),
+						s.Height(28), s.MinWidth(72), s.MaxWidth(248), s.Padding(0, 6, 0, 9), s.Gap(6), s.Radius(soft), s.NoShrink(true), s.Align(s.Center),
 						s.Background(func() s.Color {
-							f := a.wsFocusProgress(wsIdx)
-							if f <= 0.01 {
-								return s.Transparent
+							if wsActive {
+								return pal.violet
 							}
-							return pal.recessed.Alpha(f)
+							return pal.hover.Alpha(a.wsFocusProgress(wsIdx))
 						}),
 					)
 					if !wsActive {
@@ -262,12 +264,15 @@ func (a *app) workspaceTabs() {
 							ui.Text(title).Style(
 								s.Grow(1), s.Basis(0), s.MinWidth(24), s.FontSize(small), s.SingleLine(true),
 								s.FontWeight(func() s.Weight {
-									if unread > 0 || a.wsFocusProgress(wsIdx) >= 0.45 {
+									if wsActive || unread > 0 || a.wsFocusProgress(wsIdx) >= 0.45 {
 										return s.Weight(strong)
 									}
 									return s.Weight(400)
 								}),
 								s.TextColor(func() s.Color {
+									if wsActive {
+										return pal.bg
+									}
 									return pal.mute.Mix(pal.fg, a.wsFocusProgress(wsIdx))
 								}),
 							)
@@ -277,7 +282,7 @@ func (a *app) workspaceTabs() {
 						}
 						switch {
 						case asking:
-							ui.Text("asks").Style(s.FontSize(11), s.TextColor(rupture))
+							ui.Text("asks").Style(s.FontSize(11), s.TextColor(map[bool]s.Color{true: pal.bg, false: pal.amber}[wsActive]))
 						case unread > 0 && !wsActive:
 							ui.Text("("+map[bool]string{true: "99+", false: strconv.Itoa(unread)}[unread > 99]+")").Style(s.TextColor(pal.meta), s.FontSize(labelSize+1), s.FontWeight(s.Weight(strong)))
 						}
@@ -348,22 +353,21 @@ func (a *app) workspaceTabs() {
 
 				// Multi-pane split workspace: ONE unified Arc-style grouped pill with uniform hairline border.
 				pill := ui.Row().Key(wsID).Style(
-					s.Height(28), s.Radius(7), s.NoShrink(true), s.Align(s.Center), s.BorderWidth(1), s.BorderColor(pal.rule), s.Overflow(s.Clip),
+					s.Height(28), s.Radius(pane), s.NoShrink(true), s.Align(s.Center), s.BorderWidth(1), s.BorderColor(pal.rule), s.Overflow(s.Clip),
 					s.Background(func() s.Color {
 						return pal.recessed.Mix(pal.raised, a.wsFocusProgress(wsIdx))
 					}),
 				)
 				pill.Children(func() {
 					for pi, pane := range panes {
-						if pi > 0 {
-							ui.Box().Style(s.Width(1), s.Height(16), s.Background(pal.rule), s.NoShrink(true))
-						}
 						panePtr := pane
 						paneFocused := wsActive && a.active == panePtr
 						title, tip, asking, _, dirty, drawPip := paneLabel(panePtr, paneFocused, true)
 						tip = strings.Join(nonEmpty(tip, keys("⇧U")+" detach"), "\n")
 						sub := ui.Row().Key(fmt.Sprintf("%s-%d", wsID, pi)).Style(s.Height(26), s.Padding(0, 5, 0, 7), s.Gap(5), s.NoShrink(true), s.Align(s.Center))
-						if !paneFocused {
+						if paneFocused {
+							sub.Style(s.Background(pal.violet))
+						} else {
 							hover(sub, pal.hover)
 						}
 						sub.Children(func() {
@@ -378,7 +382,7 @@ func (a *app) workspaceTabs() {
 								}),
 								s.TextColor(func() s.Color {
 									if paneFocused {
-										return pal.mute.Mix(pal.fg, a.wsFocusProgress(wsIdx))
+										return pal.bg
 									}
 									if !wsActive && pi == 0 {
 										return pal.mute.Mix(pal.fg, a.wsFocusProgress(wsIdx))
@@ -390,7 +394,7 @@ func (a *app) workspaceTabs() {
 								ui.Text("•").Style(s.FontSize(small), s.FontWeight(s.Weight(strong)), s.TextColor(rupture))
 							}
 							if asking {
-								ui.Text("asks").Style(s.FontSize(11), s.TextColor(rupture))
+								ui.Text("asks").Style(s.FontSize(11), s.TextColor(map[bool]s.Color{true: pal.bg, false: pal.amber}[paneFocused]))
 							}
 							if paneFocused {
 								if closeX("Close pane  " + keys("W")) {
@@ -441,7 +445,6 @@ func (a *app) workspaceTabs() {
 						}
 					}
 					if wsActive {
-						ui.Box().Style(s.Width(1), s.Height(16), s.Background(pal.rule), s.NoShrink(true))
 						sepBtn := hover(ui.Row().Key(wsID+"-unsplit").Style(s.Width(24), s.Height(26), s.Justify(s.Center), s.Align(s.Center), s.NoShrink(true)), pal.hover)
 						sepBtn.Children(func() {
 							glyph(icExternal, 11, pal.meta)
@@ -520,7 +523,7 @@ func (a *app) tabChips(x *tile) {
 	ui.Row().Style(s.Gap(2), s.Grow(1), s.Basis(0), s.MinWidth(0), s.Overflow(s.Clip), s.Align(s.Center)).DrawOver(func(_ *ui.Painter, r ui.Rect) { x.tabsW = r.W }).Children(func() {
 		if a.left {
 			e := chip("orb", home, func(bool) {
-				stretch("ORB", 15, map[bool]s.Color{true: pal.fg, false: pal.meta}[home], 1)
+				wordmark(map[bool]s.Color{true: pal.fg, false: pal.meta}[home])
 			}).Style(s.Padding(0, 6), s.NoShrink(true)).Tooltip("Home  " + keys("T"))
 			if press(e) {
 				a.activate(x)

@@ -1,10 +1,11 @@
 <script>
   import { untrack } from "svelte";
   import { orb } from "../lib/store.svelte.js";
-  import { collectTabActivity, processIconName } from "../lib/utils.js";
+  import { processIconName } from "../lib/utils.js";
   import Icon from "./Icon.svelte";
+  import AgentSignal from "./AgentSignal.svelte";
 
-  let { tab = null, defaultOpen = false } = $props();
+  let { tab, activity, defaultOpen = false } = $props();
 
   const urlExpand =
     typeof location !== "undefined" &&
@@ -17,8 +18,6 @@
   let procDetail = $state({});
   let procLoading = $state({});
 
-  let rows = $derived(tab ? orb.rowsByTab[tab.id] || [] : []);
-  let activity = $derived(collectTabActivity(tab, rows));
   let hasActivity = $derived(!!activity.input || activity.processes.length > 0);
   let hasInput = $derived(!!activity.input);
   let tabKey = $derived(tab?.id || "");
@@ -63,8 +62,16 @@
       aria-expanded={open}
       onclick={toggleBar}
     >
-      <i class="led" class:live={!hasInput} class:asks={hasInput} aria-hidden="true"></i>
-      <span class="la-summary" class:asks={hasInput}>{activity.summary}</span>
+      {#if !hasInput && activity.processes.length > 1 && activity.processes.every(p => p.kind === 'subagent')}
+        <span class="la-summary">{activity.processes.map(p => p.verb).join(' · ')}</span>
+        <span class="leader" aria-hidden="true"></span>
+        {#each activity.processes.slice(0, 4) as proc}
+          <AgentSignal state={proc.state} />
+        {/each}
+      {:else}
+        <i class="led" class:live={!hasInput} class:asks={hasInput} aria-hidden="true"></i>
+        <span class="la-summary" class:asks={hasInput}>{activity.summary}</span>
+      {/if}
       <span class="la-chev" class:open aria-hidden="true">›</span>
     </button>
 
@@ -190,7 +197,8 @@
     white-space: nowrap;
   }
   .la-summary, .la-title { font-weight: 500; color: var(--fg); }
-  .la-summary.asks, .la-tag.asks { color: var(--rupture); }
+  .la-summary.asks, .la-tag.asks { color: var(--amber); }
+  .la-summary:has(+ .leader) { flex: 0 1 auto; }
 
   .la-chev, .la-tag, .la-verb, .la-proc-chev { flex-shrink: 0; }
   .la-chev {
@@ -208,7 +216,6 @@
     gap: 4px;
     margin: 2px 0 4px 4px;
     padding: 4px 0 4px 11px;
-    border-left: 1px solid var(--rule);
     max-height: 280px;
     overflow-y: auto;
   }
@@ -262,10 +269,7 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    padding: 1px 6px;
-    border-radius: 999px;
-    border: 1px solid var(--rule-soft, var(--rule));
-    background: var(--recessed, var(--hover));
+    padding: 2px 4px;
     color: var(--fg);
     font-size: 10.5px;
     font-weight: 600;
@@ -289,9 +293,8 @@
   .la-detail {
     margin: 2px 4px 4px 18px;
     padding: 6px 8px;
-    border-left: 1px solid var(--rule);
     background: var(--hover);
-    border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+    border-radius: var(--radius-sm);
     max-height: 140px;
     overflow: auto;
   }
@@ -315,6 +318,5 @@
   .la-detail-pre + .la-detail-pre {
     margin-top: 5px;
     padding-top: 5px;
-    border-top: 1px solid var(--rule);
   }
 </style>

@@ -15,22 +15,25 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 )
 
 // Orb is the app's side of `orb app`, the view every Orb app draws (mitosis/view): what it shows,
 // kept as the view sends it, and the intents it sends back. Its fields are read and written on the
 // main thread only.
 type Orb struct {
-	win     *mygo.Window
-	state   State
-	home    Home
-	rows    map[string][]Row // each followed conversation's rows, as the view last patched them
-	rowRev  map[string]int   // incremented on every rows patch per tab so streaming spans always re-render
-	alert   func(tab, title, text string)
-	visible bool
-	shown   []string
-	began   time.Time // when the app started
-	running string    // the orb `orb app` runs, once started
+	win         *mygo.Window
+	state       State
+	home        Home
+	rows        map[string][]Row           // each followed conversation's rows, as the view last patched them
+	rowRev      map[string]*ui.Signal[int] // only the mounted transcript and its Overview preview follow this signal
+	alert       func(tab, title, text string)
+	visible     bool
+	suspended   bool // minimized or hidden, not just unfocused
+	shown       []string
+	activeCount int       // active panes precede inert previews in shown
+	began       time.Time // when the app started
+	running     string    // the orb `orb app` runs, once started
 
 	mu       sync.Mutex // guards what the reader and the askers share
 	in       *os.File
@@ -42,19 +45,31 @@ type Orb struct {
 	onUpdate func()        // called on main thread after update runs fn, to bump reactive view
 }
 
-// update runs fn on the main thread, then draws the window again.
+func (o *Orb) post(fn func()) {
+	if o.later != nil {
+		o.later(fn)
+		return
+	}
+	o.win.Update(fn)
+}
+
 func (o *Orb) update(fn func()) {
-	run := func() {
+	o.post(func() {
 		fn()
 		if o.onUpdate != nil {
 			o.onUpdate()
 		}
+	})
+}
+
+func (o *Orb) rowRevision(id string) *ui.Signal[int] {
+	if o.rowRev == nil {
+		o.rowRev = make(map[string]*ui.Signal[int])
 	}
-	if o.later != nil {
-		o.later(run)
-		return
+	if o.rowRev[id] == nil {
+		o.rowRev[id] = ui.NewSignal(0)
 	}
-	o.win.Update(run)
+	return o.rowRev[id]
 }
 
 type reply struct {
@@ -191,7 +206,7 @@ func (o *Orb) serve() error {
 		o.mu.Unlock()
 		o.send("hello", "budget", 4)
 		o.send("visible", "on", o.visible)
-		o.send("show", "tabs", o.shown)
+		o.sendShown()
 		o.running = cmd.Path
 		o.win.Invalidate()
 	})
@@ -244,10 +259,20 @@ func (o *Orb) heard(line []byte) {
 		_ = json.Unmarshal(line, &s)
 		o.update(func() {
 			o.state = s
-			for id := range o.rows {
-				if o.tab(id) == nil {
-					delete(o.rows, id)
-					delete(o.rowRev, id)
+			if len(o.rows)+len(o.rowRev) > 0 {
+				open := make(map[string]bool, len(s.Tabs))
+				for _, t := range s.Tabs {
+					open[t.ID] = true
+				}
+				for id := range o.rows {
+					if !open[id] {
+						delete(o.rows, id)
+					}
+				}
+				for id := range o.rowRev {
+					if !open[id] {
+						delete(o.rowRev, id)
+					}
 				}
 			}
 		})
@@ -257,13 +282,20 @@ func (o *Orb) heard(line []byte) {
 		_ = json.Unmarshal(line, &home)
 		o.update(func() { o.home = home })
 	case "rows":
-		o.update(func() {
+		o.post(func() {
 			rows := o.rows[m.Tab]
-			o.rows[m.Tab] = append(rows[:min(m.At, len(rows)):min(m.At, len(rows))], m.Rows...)
-			if o.rowRev == nil {
-				o.rowRev = map[string]int{}
+			at := min(max(0, m.At), len(rows))
+			if at == 0 {
+				o.rows[m.Tab] = m.Rows
+			} else {
+				if end := at + len(m.Rows); end < len(rows) {
+					clear(rows[end:])
+				}
+				o.rows[m.Tab] = append(rows[:at], m.Rows...)
 			}
-			o.rowRev[m.Tab]++
+			if rev := o.rowRev[m.Tab]; rev != nil {
+				rev.Set(rev.Peek() + 1)
+			}
 		})
 	case "alert":
 		var a struct{ Tab, Title, Text string }
@@ -360,12 +392,30 @@ func (o *Orb) setVisible(on bool) {
 		o.visible = on
 		o.send("visible", "on", on)
 	}
+	if on && o.suspended {
+		o.suspended = false
+		o.sendShown()
+	}
 }
 
-func (o *Orb) show(tabs []string) {
-	if !slices.Equal(tabs, o.shown) {
-		o.shown = tabs
-		o.send("show", "tabs", tabs)
+func (o *Orb) suspend() {
+	o.setVisible(false)
+	if !o.suspended {
+		o.suspended = true
+		o.send("show")
+	}
+}
+
+func (o *Orb) show(tabs []string, active int) {
+	if active != o.activeCount || !slices.Equal(tabs, o.shown) {
+		o.shown, o.activeCount = tabs, active
+		o.sendShown()
+	}
+}
+
+func (o *Orb) sendShown() {
+	if !o.suspended {
+		o.send("show", "tabs", o.shown[:o.activeCount], "preview", o.shown[o.activeCount:])
 	}
 }
 

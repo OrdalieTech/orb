@@ -626,7 +626,7 @@ func (a *app) pairRequest(claim Claim) {
 		Title:   "Pair with " + fingerprint(claim.Claimant, 8) + "?",
 		Message: "Check the other device shows this fingerprint:\n" + claim.Claimant + "\nAllowing lets it read and drive this computer's conversations, run what they run, and start Orb here.",
 		Choices: []string{"allow", "deny"},
-	}, func(v *string) {
+	}, "", func(v *string, _ []string) {
 		// Answered once: the claim stays in the view's state until its next reading of the machines.
 		a.answered = claim.Claimant
 		if v != nil && *v == "allow" {

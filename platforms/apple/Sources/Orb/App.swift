@@ -57,6 +57,7 @@ struct Outcome: Decodable, Empty {
 }
 
 struct Main: View {
+    @Environment(\.accessibilityReduceMotion) private var still
     @Environment(Orb.self) private var orb
     @Environment(Nav.self) private var nav
 
@@ -74,12 +75,7 @@ struct Main: View {
             orb.show(nav.tab.map { [$0] } ?? [])
         }
         .modifier(Lifecycle())
-        .alert("Pair a device?", isPresented: .constant(orb.state.claim.map { $0.id != nav.answered } ?? false), presenting: orb.state.claim) { claim in
-            Button("Allow") { nav.answered = claim.id; orb.send("approve") }
-            Button("Deny", role: .cancel) { nav.answered = claim.id; orb.send("deny") }
-        } message: { claim in
-            Text("Check the other device shows this fingerprint:\n\(claim.claimant)\n\nAllowing lets it read and drive \(device)'s conversations, run what they run, and start Orb here.")
-        }
+        .overlay { interrupt.animation(still ? nil : .easeOut(duration: 0.22), value: orb.state.claim?.id ?? orb.tab(nav.tab)?.ask?.id) }
         .environment(\.go) { outcome in
             if !outcome.tab.isEmpty { nav.tab = outcome.tab }
             if !outcome.copy.isEmpty { copy(outcome.copy) }
@@ -109,6 +105,19 @@ extension Main {
         .background(Ink.bg)
     }
 
+    /// A device asking to pair, or the conversation shown asking something, takes the whole screen.
+    @ViewBuilder private var interrupt: some View {
+        if let claim = orb.state.claim, claim.id != nav.answered {
+            let ask = Ask(id: claim.id, owner: "mitosis", title: "Pair a device?", message: "Check the other device shows this fingerprint:\n\(claim.claimant)\n\nAllowing lets it read and drive \(device)'s conversations, run what they run, and start Orb here.", choices: ["Allow", "Deny"], free: false)
+            Interrupt(ask: ask) { nav.answered = claim.id; orb.send($0 == "Allow" ? "approve" : "deny") }
+                // The claim comes in while Settings shows the invitation: it closes so the request is seen.
+                .onAppear { nav.settings = false }
+        } else if let t = orb.tab(nav.tab), let ask = t.ask {
+            Interrupt(ask: ask) { orb.send("answer", ["tab": t.id, "value": $0 as Any? ?? NSNull()]) }
+                .id(ask)
+        }
+    }
+
     private var page: some View {
         Group {
             if let t = orb.tab(nav.tab) { Conversation(t: t).id(t.id) } else { Start() }
@@ -119,14 +128,14 @@ extension Main {
 }
 
 /// The phone's one bar, as on Android: the wordmark, which is Home; a tab per open conversation,
-/// its square in the colour of the machine it runs on, red while it asks; the menu.
+/// its square in the colour of the machine it runs on, amber while it asks; the menu.
 private struct Bar: View {
     @Environment(Orb.self) private var orb
     @Environment(Nav.self) private var nav
 
     var body: some View {
         HStack(spacing: 0) {
-            Button { nav.tab = nil } label: { Stretch(text: "ORB", height: 18, color: orb.tab(nav.tab) == nil ? Ink.fg : Ink.meta) }
+            Button { nav.tab = nil } label: { Text("Orb").font(.mono(16, .semibold)).foregroundStyle(orb.tab(nav.tab) == nil ? Ink.fg : Ink.meta) }
                 .padding(.horizontal, 14)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 0) { ForEach(orb.state.tabs) { tab($0) } }
@@ -146,18 +155,16 @@ private struct Bar: View {
         return HStack(spacing: 7) {
             Button { nav.tab = t.id } label: {
                 HStack(spacing: 7) {
-                    Rectangle().fill(t.ask != nil ? Ink.rupture : orb.hue(t.peer)).frame(width: 7, height: 7).opacity(t.busy ? 0.5 : 1)
+                    Rectangle().fill(on ? Ink.bg : t.ask != nil ? Ink.amber : orb.hue(t.peer)).frame(width: 7, height: 7)
                     Text(t.title.isEmpty ? "new session" : t.title).font(.mono(Size.small + 1, on || t.unread > 0 ? .semibold : .regular)).lineLimit(1).frame(maxWidth: 150)
                     if t.unread > 0 { Text("\(t.unread)").font(.mono(Size.label, .semibold)) }
                 }
                 .frame(maxHeight: .infinity)
             }
-            if on { Button("×") { nav.close(t.id, orb) }.foregroundStyle(Ink.meta) }
+            if on { Button("×") { nav.close(t.id, orb) }.frame(width: 28, height: 38) }
         }
-        .foregroundStyle(on ? Ink.fg : Ink.mute).padding(.horizontal, 8)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(on ? Ink.fg : .clear).frame(height: 2)
-        }
+        .foregroundStyle(on ? Ink.bg : Ink.mute).padding(.horizontal, 8)
+        .background(on ? Ink.violet : .clear, in: .rect(cornerRadius: 3)).padding(.vertical, 4)
     }
 }
 
@@ -191,7 +198,7 @@ private struct Start: View {
                         if anyBusy { TelemetryLoader(color: Ink.fg, width: 13, height: 10) }
                         Text(summary)
                             .font(.mono(Size.small, anyBusy || needs ? .medium : .regular))
-                            .foregroundStyle(needs ? Ink.rupture : anyBusy ? Ink.fg : Ink.meta)
+                            .foregroundStyle(needs ? Ink.amber : anyBusy ? Ink.fg : Ink.meta)
                     }
                 }
                 // No rules between rows, on the page's own ground.
@@ -223,7 +230,7 @@ private struct Start: View {
                 Dot()
             } else if live {
                 HStack(spacing: 5) {
-                    TelemetryLoader(color: Ink.fg, width: 12, height: 10)
+                    TelemetryLoader(color: Ink.active, width: 12, height: 10)
                     Text("working").font(.mono(Size.small, .medium)).foregroundStyle(Ink.fg)
                 }
             }

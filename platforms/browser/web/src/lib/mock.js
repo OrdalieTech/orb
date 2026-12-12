@@ -988,8 +988,9 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
   }
 
   // Expose benchmark hooks on window so bench.mjs can drive streaming bursts directly.
+  const requests = {};
   window.__orbBench = {
-    rowCount,
+    rowCount, requests,
     startStreamBurst(tabId = "tab-heavy", chunks = 120, intervalMs = 16) {
       return new Promise(resolve => {
         const list = rowMap.get(tabId) || [];
@@ -1025,12 +1026,12 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         }, intervalMs);
       });
     },
-    triggerInterrupt(multi = false) {
+    triggerInterrupt(multi = false, step = '') {
       tabs[0].ask = {
-        id: `ask-${Date.now()}`,
+        id: step ? 'series' : `ask-${Date.now()}`,
         owner: multi ? "questions" : "permissions",
         title: multi ? "Which build targets should we verify?" : "Allow bash command?\ngit push origin main",
-        message: multi ? "Select one or more platforms" : "Working directory: ~/Documents/GitHub/orb",
+        message: step || (multi ? "Select one or more platforms" : "Working directory: ~/Documents/GitHub/orb"),
         choices: multi ? ["web (svelte)", "desktop (mygo)", "android (kotlin)", "ios (swift)"] : ["y allow once", "a allow session", "n deny"],
         free: true,
         multi,
@@ -1189,6 +1190,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
     },
     app(line) {
       const m = JSON.parse(line);
+      requests[m.do] = (requests[m.do] || 0) + 1;
       const reply = (result, error) => {
         if (!m.id) return;
         emit(JSON.stringify({ t: "reply", id: m.id, ...(error ? { error } : { result }) }));

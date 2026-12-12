@@ -176,6 +176,7 @@ type intent struct {
 	Px          int               `json:"px"`
 	On          *bool             `json:"on"`
 	Tabs        []string          `json:"tabs"`
+	Preview     []string          `json:"preview"`
 	Budget      int               `json:"budget"`
 	To          int               `json:"to"`
 	Hue         int               `json:"hue"`
@@ -312,19 +313,19 @@ func (a *App) now(in intent) (any, error) {
 		}
 		return nil, nil
 	case "show":
-		// The tabs on screen follow at full pace; the ones seen last keep up off screen.
+		// A peeking neighbor may follow, but only opening it reads or wakes it.
 		for _, t := range a.tabs {
 			shown := slices.Contains(in.Tabs, t.ID)
-			if shown != t.watched {
-				t.watched = shown
-				if shown {
-					t.seen, t.Unread = time.Now(), 0
+			t.preview = !shown && slices.Contains(in.Preview, t.ID)
+			if shown && !t.watched {
+				t.seen, t.Unread = time.Now(), 0
+				if !t.follows || !t.running || t.gone || !t.Online {
 					t.refresh()
+				} else {
+					t.wakeUp() // end the background throttle without cancelling a live poll
 				}
-			} else if shown && time.Since(t.describedAt) > 1500*time.Millisecond {
-				// Re-displaying an already-open tab still triggers a lightweight freshness check.
-				t.refresh()
 			}
+			t.watched = shown
 		}
 		a.balance()
 		return nil, nil
@@ -469,12 +470,30 @@ func navigation(command string) string {
 // the app said it can hold, so a swipe finds them current.
 func (a *App) balance() {
 	order := slices.Clone(a.tabs)
-	slices.SortStableFunc(order, func(x, y *tab) int { return y.seen.Compare(x.seen) })
+	slices.SortStableFunc(order, func(x, y *tab) int {
+		if x.watched != y.watched {
+			if x.watched {
+				return -1
+			}
+			return 1
+		}
+		if x.preview != y.preview {
+			if x.preview {
+				return -1
+			}
+			return 1
+		}
+		return y.seen.Compare(x.seen)
+	})
 	woken := 0
 	for i, t := range order {
 		if follows := a.visible && i < a.budget; follows != t.follows {
 			t.follows = follows
 			t.wakeUp()
+		}
+		if !t.follows && !t.watched && t.cancelPoll != nil {
+			t.cancelPoll()
+			t.cancelPoll = nil
 		}
 		// Only the conversations on screen seen last start an Orb by themselves: a Mitosis starts
 		// eight at most, and an overview of more would have them end each other in turn.

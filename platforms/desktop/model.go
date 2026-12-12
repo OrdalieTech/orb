@@ -99,6 +99,7 @@ type Ask struct {
 	Message string   `json:"message"`
 	Choices []string `json:"choices"`
 	Free    bool     `json:"free"`
+	Multi   bool     `json:"multi"`
 }
 
 type Slot struct {

@@ -180,7 +180,7 @@ struct Quota: View {
         HStack(spacing: 10) {
             Text(w.name).foregroundStyle(Ink.meta).frame(width: 64, alignment: .leading)
             Gauge(value: min(max(w.left, 0), 100), in: 0...100) {}.gaugeStyle(.linearCapacity).labelsHidden()
-                .tint(w.left < 15 ? Ink.rupture : w.left < 40 ? .orange : Ink.fg)
+                .tint(w.left < 15 ? Ink.rupture : w.left < 40 ? Ink.amber : Ink.fg)
             Text("\(Int(w.left))%").monospacedDigit().frame(width: 40, alignment: .trailing)
             Group {
                 if w.resets > 0 { Text(Date(timeIntervalSince1970: Double(w.resets) / 1000), style: .relative) } else { Text("") }
@@ -593,7 +593,7 @@ struct MCPView: View {
 
         return HStack(spacing: 12) {
             Circle()
-                .fill(!s.enabled ? Ink.rule : (needsAuth ? Ink.rupture : Ink.fg))
+                .fill(!s.enabled ? Ink.rule : (needsAuth ? Ink.amber : Ink.fg))
                 .frame(width: 8, height: 8)
             VStack(alignment: .leading, spacing: 2) {
                 Text(s.name)
@@ -602,7 +602,7 @@ struct MCPView: View {
                     .lineLimit(1)
                 Text(subtitle)
                     .font(.mono(Size.small))
-                    .foregroundStyle(needsAuth ? Ink.rupture : Ink.meta)
+                    .foregroundStyle(needsAuth ? Ink.amber : Ink.meta)
                     .lineLimit(1)
             }
             Spacer(minLength: 8)
@@ -612,7 +612,7 @@ struct MCPView: View {
                     orb.send("login", ["machine": here, "provider": "mcp:" + s.name, "auth": "oauth"])
                 }
                 .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Ink.rupture)
+                .foregroundStyle(Ink.amber)
                 .buttonStyle(.plain)
             }
             Toggle(s.name, isOn: Binding { s.enabled } set: { on in

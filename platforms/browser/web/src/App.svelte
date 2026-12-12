@@ -1,7 +1,6 @@
 <script>
   import { onDestroy, onMount } from "svelte";
   import { orb } from "./lib/store.svelte.js";
-  import { findLeaf } from "./lib/tiles.js";
   import {
     createBottomPullController,
     createMobilePagerController,
@@ -28,15 +27,16 @@
     orb.init();
   });
 
-  let displayTree = $derived(
-    orb.zoomedTileId ? (findLeaf(orb.tileTree, orb.zoomedTileId) || orb.tileTree) : orb.tileTree,
-  );
+  let displayTree = $derived(orb.displayTree);
   let termTab = $derived(orb.terminalTab ? orb.getTab(orb.terminalTab) : null);
 
-  // An ask on any conversation currently visible stops the world (Evangelion Rupture overlay).
+  // Only visible panes can interrupt the current workspace.
   let askingTab = $derived.by(() => {
     if (orb.screen !== "app") return null;
-    for (const id of orb.visibleTabs) {
+    const visible = orb.visibleTabs;
+    const focused = visible.includes(orb.shown) && orb.getTab(orb.shown);
+    if (focused?.ask) return focused;
+    for (const id of visible) {
       const t = orb.getTab(id);
       if (t?.ask) return t;
     }
@@ -86,11 +86,11 @@
     if (orb.modelDeckOpen) { orb.modelDeckOpen = false; return true; }
     if (orb.explorerPeer) { orb.explorerPeer = ""; return true; }
     if (orb.terminalTab) { orb.terminalTab = ""; return true; }
-    if (askingTab) { orb.send({ do: "answer", tab: askingTab.id, value: null }); return true; }
     return false;
   }
 
   function onGlobalKeyDown(e) {
+    if (askingTab) return; // The modal dialog owns Escape and all answer shortcuts.
     const key = (e.key || "").toLowerCase();
     const code = e.code;
     const alt = e.altKey && !e.ctrlKey && !e.metaKey;
@@ -832,7 +832,10 @@
   <Settings />
 {/if}
 {#if askingTab}
-  <Interrupt tab={askingTab} ask={askingTab.ask} />
+  <!-- A series of questions shares an id. Reset the answers and keyboard guard per question. -->
+  {#key JSON.stringify([askingTab.id, askingTab.ask])}
+    <Interrupt tab={askingTab} ask={askingTab.ask} />
+  {/key}
 {/if}
 <ModelDeck />
 <FolderExplorer />

@@ -122,8 +122,9 @@
           if (f.provider?.startsWith("mcp:")) {
             if (pageName === "mcp" && f.machine === peerId) loadMcp(peerId);
           } else if (f.machine) {
+            orb.invalidateMeta(f.machine);
+            orb.ensureDefaults(f.machine, true);
             loadProviders(f.machine, "");
-            orb.ensureDefaults(f.machine);
           }
         });
       }
@@ -176,25 +177,10 @@
     loadingProviders = !orb.providersByPeer[peer];
     loadingAccounts = !orb.accountsByPeer[peer];
     orb.ensureDefaults(peer);
-    orb.ask("providers", { machine: peer }).then(
-      list => {
-        orb.setProviders(peer, list || []);
-        loadingProviders = false;
-      },
-      err => {
-        loadingProviders = false;
-        orb.showError(err.message);
-      },
-    );
-    orb.ask("accounts", { machine: peer }).then(
-      list => {
-        orb.setAccounts(peer, list || []);
-        loadingAccounts = false;
-      },
-      () => {
-        loadingAccounts = false;
-      },
-    );
+    orb.readMeta(peer, "providers").catch(err => orb.showError(err.message))
+      .finally(() => { if (peer === peerId) loadingProviders = false; });
+    orb.readMeta(peer, "accounts").catch(() => {})
+      .finally(() => { if (peer === peerId) loadingAccounts = false; });
   }
 
   async function loadPlugins(peer) {
@@ -1411,7 +1397,6 @@
     width: 220px;
     flex-shrink: 0;
     padding: 0;
-    border-right: 1px solid var(--rule);
     background: var(--bg);
   }
   .side-head { padding: 14px 14px 12px; border-bottom: 1px solid var(--rule); }
@@ -1506,7 +1491,6 @@
   .seg button {
     padding: 4px 11px;
     border: 0;
-    border-right: 1px solid var(--rule);
     background: var(--raised);
     font-size: 11.5px;
     font-weight: 700;
@@ -1514,7 +1498,6 @@
     cursor: pointer;
     transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
   }
-  .seg button:last-child { border-right: 0; }
   .seg button.on {
     background: var(--fg);
     color: var(--bg);
@@ -1534,11 +1517,9 @@
     gap: 10px;
     padding: 6px 11px;
     border: 0;
-    border-right: 1px solid var(--rule);
     background: var(--raised);
     font-size: 12px;
   }
-  .mini-card:last-child { border-right: 0; }
   .mini-card span { display: flex; align-items: center; gap: 7px; font-weight: 600; }
   .mini-card b { font-size: 10px; font-weight: 700; color: var(--amber); }
   .mini-card.down b { color: var(--rupture); }
@@ -1855,8 +1836,6 @@
       padding: 8px;
       overflow-x: auto;
       scrollbar-width: none;
-      border-right: 0;
-      border-bottom: 1px solid var(--rule);
     }
     .side-head, .side-idx, .back-btn kbd { display: none; }
     .side-item { flex-shrink: 0; }

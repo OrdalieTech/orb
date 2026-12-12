@@ -125,6 +125,43 @@ func TestAcceptedWorkOutlivesConnectionAndAttachment(t *testing.T) {
 	}
 }
 
+func TestCompletedPagesDoNotExhaustSnapshotSlots(t *testing.T) {
+	a, _ := attached(t)
+	a.mu.Lock()
+	for range 3 {
+		a.appendMessage(json.RawMessage(`{"role":"user","content":"hello"}`))
+	}
+	a.mu.Unlock()
+	page := func(id, offset string, limit int) (string, string) {
+		t.Helper()
+		raw, err := a.observe("", id, offset, 0, limit)
+		var p struct {
+			ID     string `json:"snapshot_id"`
+			Offset string `json:"offset"`
+		}
+		if err != nil || json.Unmarshal(raw, &p) != nil || p.ID == "" {
+			t.Fatalf("page: %v %s", err, raw)
+		}
+		return p.ID, p.Offset
+	}
+	id, next := page("", "", 1)
+	if next == "" {
+		t.Fatal("expected multiple pages")
+	}
+	for range 8 {
+		page("", "", 10)
+	}
+	if _, offset := page(id, next, 10); offset != "" {
+		t.Fatal("lost in-progress snapshot")
+	}
+	for range 4 {
+		page("", "", 1)
+	}
+	if _, err := a.observe("", "", "", 0, 1); mitosis.Code(err) != "resource_exhausted" {
+		t.Fatalf("active snapshot limit: %v", err)
+	}
+}
+
 func TestSnapshotExpiresWhenLocalTranscriptResets(t *testing.T) {
 	a, host := attached(t)
 	raw, err := a.observe("", "", "", 0)

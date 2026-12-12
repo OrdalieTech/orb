@@ -6,6 +6,9 @@
 
   let tabs = $derived(orb.state.tabs || []);
   let workspaces = $derived(orb.workspaces);
+  let waiting = $derived(tabs.filter(t => t.ask).length);
+  let running = $derived(tabs.filter(t => !t.ask && (t.busy || t.streaming)).length);
+  let overviewLabel = $derived(`Overview grid · ${workspaces.length} tabs · ${running} running · ${waiting} need input`);
   let strip = $state(null);
 
   // Horizontal overflow state for subtle edge fade masks and quiet count pill.
@@ -212,7 +215,7 @@
     title="Home (Alt+H)"
     aria-label="Home"
   >
-    <b class="stretch">ORB</b>
+    <b>Orb</b>
   </button>
 
   <div
@@ -351,16 +354,6 @@
     aria-label="New tab"
   >+</button>
 
-  {#if isOverflowing}
-    <button
-      type="button"
-      class="overflow-count"
-      onclick={() => orb.toggleOverview()}
-      title="{workspaces.length} tabs · Overview grid (Alt+G)"
-      aria-label="{workspaces.length} tabs"
-    >{workspaces.length}</button>
-  {/if}
-
   <div class="bar-right">
     {#if orb.shouldShowUpdatePill}
       <button
@@ -375,13 +368,19 @@
     {#if tabs.length > 0}
       <button
         type="button"
-        class="bar-btn"
+        class="bar-btn overview-toggle"
         class:on={orb.overview}
         onclick={() => orb.toggleOverview()}
-        title="Overview grid (Alt+G)"
-        aria-label="Overview grid"
+        title="{overviewLabel} (Ctrl+G)"
+        aria-label={overviewLabel}
+        aria-pressed={orb.overview}
       >
-        <Icon name="grid" size={14} />
+        <span class="matrix" aria-hidden="true">
+          {#each Array(9) as _, i}
+            <i class:waiting={i < waiting} class:running={i >= waiting && i < waiting + running} class:idle={i >= waiting + running && i < tabs.length}></i>
+          {/each}
+        </span>
+        {#if isOverflowing}<span class="overflow-count">{workspaces.length}</span>{/if}
       </button>
     {/if}
 
@@ -406,7 +405,6 @@
     flex-shrink: 0;
     padding: 0 8px;
     background: var(--bg);
-    border-bottom: 1px solid var(--rule-soft);
     z-index: 5;
   }
   .orb-mark {
@@ -422,15 +420,13 @@
     transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
   }
   .orb-mark b {
-    font-size: 11px;
-    line-height: 14px;
-    letter-spacing: 0.08em;
+    font-size: 15px;
+    line-height: 18px;
+    letter-spacing: -0.04em;
     color: var(--mute);
   }
-  .orb-mark.on {
-    background: var(--recessed);
-  }
-  .orb-mark.on b { color: var(--fg); }
+  .orb-mark.on { background: var(--violet); }
+  .orb-mark.on b { color: var(--bg); }
 
   .tab-strip {
     display: flex;
@@ -466,7 +462,7 @@
     flex-shrink: 0;
     height: 28px;
     min-width: 96px;
-    max-width: 210px;
+    max-width: 248px;
     padding: 0 4px 0 10px;
     border: 0;
     border-radius: var(--radius-sm);
@@ -479,10 +475,12 @@
     transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease);
   }
   .tab-chip.on {
-    color: var(--fg);
+    color: var(--bg);
     font-weight: 600;
-    background: var(--recessed);
+    background: var(--violet);
   }
+  .tab-chip.on .led, .tab-group.on .sub-tab.active .led { background: currentColor; }
+  .tab-chip.on .tab-asks, .tab-group.on .sub-tab.active .tab-asks { color: inherit; }
   .tab-chip.dragging,
   .sub-tab.dragging {
     opacity: 0.45;
@@ -554,11 +552,9 @@
     border-top-right-radius: 6px;
     border-bottom-right-radius: 6px;
   }
-  .sub-tab + .sub-tab {
-    border-left: 1px solid var(--rule);
-  }
-  .sub-tab.active {
-    color: var(--fg);
+  .tab-group.on .sub-tab.active {
+    color: var(--bg);
+    background: var(--violet);
     font-weight: 600;
   }
 
@@ -572,16 +568,14 @@
   .tab-asks {
     font-size: 11px;
     font-weight: 600;
-    color: var(--rupture);
+    color: var(--amber);
   }
   .tab-unread {
     font-size: 11px;
     font-weight: 600;
     color: var(--meta);
   }
-  .tab-chip.on .tab-unread {
-    color: var(--mute);
-  }
+  .tab-chip.on .tab-unread { color: inherit; }
   .tab-x {
     display: grid;
     place-items: center;
@@ -607,7 +601,6 @@
     width: 24px;
     height: 100%;
     border: 0;
-    border-left: 1px solid var(--rule);
     border-top-right-radius: 6px;
     border-bottom-right-radius: 6px;
     background: transparent;
@@ -649,29 +642,13 @@
     background: var(--recessed);
     color: var(--fg);
   }
-  .overflow-count {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    height: 22px;
-    min-width: 24px;
-    padding: 0 6px;
-    flex-shrink: 0;
-    border: 0;
-    border-radius: var(--radius-sm);
-    background: var(--recessed);
-    color: var(--mute);
-    font: inherit;
-    font-size: 11px;
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-    cursor: pointer;
-    transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
-  }
-  .overflow-count:hover {
-    background: var(--hover);
-    color: var(--fg);
-  }
+  .overview-toggle { display: flex; justify-content: center; gap: 6px; }
+  .overflow-count { font-size: 11px; font-weight: 600; }
+  .matrix { display: grid; grid-template-columns: repeat(3, 4px); gap: 2px; }
+  .matrix i { height: 4px; background: var(--rule); }
+  .matrix .idle { background: var(--meta); }
+  .matrix .running { background: var(--active); }
+  .matrix .waiting { background: var(--amber); }
   .bar-right {
     display: flex;
     align-items: center;
@@ -707,7 +684,11 @@
     .tab-x:hover { opacity: 1; background: rgba(128, 128, 128, 0.25); }
   }
   @media (max-width: 720px) {
-    .tab-chip { min-width: 76px; max-width: 136px; }
+    .topbar { height: 46px; padding-inline: 4px; gap: 2px; }
+    .tab-chip { min-width: 76px; max-width: 186px; height: 36px; }
+    .tab-chip .tab-x { width: 30px; height: 34px; }
+    .orb-mark { height: 36px; padding-inline: 7px; }
+    .bar-btn, .bar-btn.plus { min-width: 36px; height: 36px; }
     .sub-tab { min-width: 60px; max-width: 112px; }
     .tab-chip:not(.on) .tab-x { display: none; }
   }

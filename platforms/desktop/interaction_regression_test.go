@@ -275,8 +275,7 @@ func TestCarouselHardFlickMovesStrictlyOneWorkspace(t *testing.T) {
 		t.Fatalf("violent single flick skipped multiple workspaces: expected activeWS=1, got %d", a.activeWS)
 	}
 
-	// 2. After a brief real pause (>160ms), a second flick advances strictly 1 -> 2.
-	time.Sleep(170 * time.Millisecond)
+	// 2. The 220 ms on MyGo's clock separates the next flick, which advances strictly 1 -> 2.
 	for _, dx := range []float32{18, 45, 30, 15, 6} {
 		tt.Wheel(center, dx, 0, true, 0)
 		tt.Frame()
@@ -287,7 +286,6 @@ func TestCarouselHardFlickMovesStrictlyOneWorkspace(t *testing.T) {
 	}
 
 	// 3. Long slow held drag covering >2 card widths must STILL clamp strictly to +1 (2 -> 3, never 4!).
-	time.Sleep(170 * time.Millisecond)
 	for range 120 {
 		tt.Wheel(center, 11, 0, true, 0)
 		tt.Frame()

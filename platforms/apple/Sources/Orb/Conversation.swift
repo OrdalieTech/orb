@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// A conversation as the view sends it: its rows grouped in turns, what streams in followed only by
-/// a reader at the bottom, earlier messages loading as the reader reaches them, the prompt (or the
-/// question it asks) under it, and the terminal where it runs, when asked for.
+/// a reader at the bottom, earlier messages loading as the reader reaches them, the prompt under
+/// it, and the terminal where it runs, when asked for.
 struct Conversation: View {
     @Environment(Orb.self) private var orb
     @Environment(Nav.self) private var nav
@@ -48,16 +48,13 @@ struct Conversation: View {
                         }
                         .padding(.horizontal, 12).padding(.vertical, 6).surface(10)
                     }
-                    if let ask = t.ask {
-                        Interrupt(ask: ask) { orb.send("answer", ["tab": t.id, "value": $0 as Any? ?? NSNull()]) }
-                    } else {
-                        VStack(spacing: 0) {
-                            LiveActivityBar(tab: t).padding(.horizontal, 16)
-                            PromptBox(tab: t, place: Text(t.remote ? t.where : device).foregroundStyle(t.remote ? orb.hue(t.peer) : Ink.mute)) { text in
-                                follow = true
-                                position.scrollTo(edge: .bottom)
-                                Task { (try? await orb.ask("send", ["tab": t.id, "text": text], as: Outcome.self)).map(go) }
-                            }
+                    // A question it asks covers the whole app (Main), this box with it.
+                    VStack(spacing: 0) {
+                        LiveActivityBar(tab: t).padding(.horizontal, 16)
+                        PromptBox(tab: t, place: Text(t.remote ? t.where : device).foregroundStyle(t.remote ? orb.hue(t.peer) : Ink.mute)) { text in
+                            follow = true
+                            position.scrollTo(edge: .bottom)
+                            Task { (try? await orb.ask("send", ["tab": t.id, "text": text], as: Outcome.self)).map(go) }
                         }
                     }
                 }
@@ -499,26 +496,23 @@ struct Picture: View {
     }
 }
 
-/// Another Orb is driving this device. Blue fills space here and nowhere else.
+/// Another device is driving this session: one compact blue notice, with stop and dismiss.
 private struct PatternBlue: View {
     let stop: () -> Void
     let dismiss: () -> Void
     var body: some View {
         HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 8) {
-                Stretch(text: "PATTERN BLUE", height: 26, color: Ink.paper)
-                Text("A peer is prompting \(device)").font(.mono(Size.body, .medium)).foregroundStyle(Ink.paper)
-            }
-            Spacer()
-            Button("stop", action: stop).buttonStyle(.plain).font(.mono(Size.body, .semibold)).foregroundStyle(Ink.blue)
-                .padding(.horizontal, 14).padding(.vertical, 6).background(Ink.paper, in: .capsule)
+            Text("Another device is controlling this session").font(.mono(Size.small + 1, .medium)).foregroundStyle(Ink.paper)
+                .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+            Button("stop", action: stop).buttonStyle(.plain).font(.mono(Size.small, .semibold)).foregroundStyle(Ink.blue)
+                .padding(.horizontal, 12).padding(.vertical, 5).background(Ink.paper, in: .capsule)
             Button(action: dismiss) {
                 Text("×").font(.mono(18, .semibold)).foregroundStyle(Ink.paper)
                     .frame(width: 28, height: 28).contentShape(.rect)
             }
             .buttonStyle(.plain).help("Dismiss")
         }
-        .padding(.horizontal, 24).padding(.vertical, 14).background(Ink.blue)
+        .padding(.horizontal, 16).padding(.vertical, 10).background(Ink.blue)
     }
 }
 

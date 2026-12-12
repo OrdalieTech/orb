@@ -586,7 +586,7 @@ private fun Card(t: Tab, c: Ctx, tileHeight: Dp, compact: Boolean, active: Boole
             Where(tabHue, live = false, asks = t.ask != null, phone = p.fg, size = 6.dp)
             T(t.name, Modifier.weight(1f), size = 13.sp, weight = Strong, lines = 1)
             if (t.busy && t.ask == null) {
-                TelemetryLoader(color = p.fg, size = 10.dp)
+                TelemetryLoader(color = p.active, size = 10.dp)
             }
             if (t.unread > 0) {
                 T("${t.unread}", size = 11.sp, weight = Strong, color = p.fg, lines = 1)
@@ -615,7 +615,7 @@ private fun Card(t: Tab, c: Ctx, tileHeight: Dp, compact: Boolean, active: Boole
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (t.ask != null) {
-                    T("asks", Modifier.weight(1f), size = 10.sp, weight = Medium, color = Ink.Rupture, lines = 1)
+                    T("asks", Modifier.weight(1f), size = 10.sp, weight = Medium, color = p.amber, lines = 1)
                 } else {
                     Spacer(Modifier.weight(1f))
                 }

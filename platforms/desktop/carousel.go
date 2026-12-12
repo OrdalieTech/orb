@@ -508,7 +508,6 @@ func (a *app) renderNativeCarousel(winW float32) {
 		snappedInGesture bool
 		sawMomentum      bool
 		snappedDir       float32 // -1 or +1
-		peakAbsDX        float32
 		accAbsX          float32
 		accAbsY          float32
 		dragDeltaX       float32
@@ -613,18 +612,15 @@ func (a *app) renderNativeCarousel(winW float32) {
 					a.exploring != "" || a.model != "" || a.rename != nil || a.viewing[0] != "" || len(a.stack) > 0 {
 					return false
 				}
-				now := time.Now()
-				dx, dy := ev.DX, ev.DY
-				if !ev.Precise {
-					dx, dy = ev.Distance()
-				}
+				now := c.Now()
+				dx, dy := ev.Distance()
 				adx, ady := abs32(dx), abs32(dy)
 
-				if !ev.Momentum && now.Sub(lastEventAt) > 150*time.Millisecond {
+				fresh := now.Sub(lastEventAt) > 150*time.Millisecond || (snappedInGesture && (dx*snappedDir < -2 || sawMomentum && adx >= 2))
+				if !ev.Momentum && fresh {
 					axisLock = 0
 					snappedInGesture = false
 					sawMomentum = false
-					peakAbsDX = 0
 					accAbsX, accAbsY = 0, 0
 					dragDeltaX = 0
 					gestureStart = now
@@ -634,40 +630,8 @@ func (a *app) renderNativeCarousel(winW float32) {
 				lastEventAt = now
 
 				if snappedInGesture {
-					if ev.Momentum {
-						sawMomentum = true
-						if adx > ady*1.2 {
-							return true
-						}
-						if ady >= 0.5 && canActiveScrollY(dy) {
-							return false
-						}
-						return true
-					}
-					reversed := dx*snappedDir < -2.0
-					freshTouchAfterMomentum := sawMomentum && adx >= 2.0
-					if reversed || freshTouchAfterMomentum {
-						snappedInGesture = false
-						sawMomentum = false
-						peakAbsDX = 0
-						axisLock = 0
-						accAbsX, accAbsY = 0, 0
-						dragDeltaX = 0
-						gestureStart = now
-						dragStartRail = a.carouselRailIndex()
-						liveX = scroll.X()
-					} else {
-						if adx > peakAbsDX {
-							peakAbsDX = adx
-						}
-						if adx > ady*1.2 {
-							return true
-						}
-						if ady >= 0.5 && canActiveScrollY(dy) {
-							return false
-						}
-						return true
-					}
+					sawMomentum = sawMomentum || ev.Momentum
+					return adx > ady*1.2 || ady < 0.5 || !canActiveScrollY(dy)
 				}
 
 				if ev.Momentum {
@@ -742,7 +706,6 @@ func (a *app) renderNativeCarousel(winW float32) {
 						snappedInGesture = true
 						sawMomentum = false
 						snappedDir = dir
-						peakAbsDX = adx
 						dragSeq++
 						glideTo(nextIdx)
 						return true
@@ -1006,51 +969,22 @@ func (a *app) renderNativeCarousel(winW float32) {
 // launches the smooth 150ms spring glide without triggering a Frame-0 rebuild.
 func (a *app) selectRailQuiet(railIdx int) {
 	if railIdx == 0 {
-		a.activateHome(false)
-		a.syncCarouselScroll(0, false)
+		a.showHome(false)
 		return
 	}
-	a.selectWorkspaceQuiet(railIdx - 1)
+	a.selectWorkspace(railIdx-1, false)
 }
 
-// selectRailFromCarousel updates active rail slot after native ScrollSnap settles.
+// Native ScrollSnap already settled, so don't issue another ScrollIntoView.
 func (a *app) selectRailFromCarousel(railIdx int) {
+	if railIdx == a.carouselRailIndex() {
+		return
+	}
 	if railIdx == 0 {
-		if a.home {
-			return
-		}
 		a.activateHome(false)
-		if a.carouselActiveWS != nil {
-			a.carouselActiveWS.Set(0)
-		}
-		if a.carouselMountWS != nil {
-			a.carouselMountWS.Set(0)
-		}
-		a.bump()
+	} else if !a.activateWorkspace(railIdx - 1) {
 		return
 	}
-	a.selectWorkspaceFromCarousel(railIdx - 1)
-}
-
-// selectWorkspaceQuiet switches active workspace state and launches the smooth 150ms spring glide
-// WITHOUT triggering a global a.bump() on Frame 0 (zero stutter during touchpad glides!).
-func (a *app) selectWorkspaceQuiet(i int) {
-	if !a.activateWorkspace(i) {
-		return
-	}
-	a.syncCarouselScroll(i+1, false)
-}
-
-// selectWorkspaceFromCarousel updates active workspace state after native ScrollSnap settles
-// on workspace i (rail slot i+1), without issuing a redundant ScrollIntoView.
-func (a *app) selectWorkspaceFromCarousel(i int) {
-	if !a.home && i == a.activeWS {
-		return
-	}
-	if !a.activateWorkspace(i) {
-		return
-	}
-	railIdx := i + 1
 	if a.carouselActiveWS != nil {
 		a.carouselActiveWS.Set(railIdx)
 	}

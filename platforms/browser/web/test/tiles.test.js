@@ -276,7 +276,7 @@ test("computeShownTabs includes carousel neighbors only on desktop viewports (>=
     workspaces,
     viewportWidth: 390,
   });
-  assert.deepEqual(mobile, ["tab-2"]);
+  assert.deepEqual(mobile, { tabs: ["tab-2"] });
 
   const desktop = computeShownTabs({
     allTabIds: ["tab-1", "tab-2", "tab-3"],
@@ -287,7 +287,17 @@ test("computeShownTabs includes carousel neighbors only on desktop viewports (>=
     workspaces,
     viewportWidth: 1280,
   });
-  assert.deepEqual(desktop, ["tab-2", "tab-1", "tab-3"]);
+  assert.deepEqual(desktop, { tabs: ["tab-2"], preview: ["tab-1", "tab-3"] });
+});
+
+test("file-only switches never subscribe to file paths", () => {
+  const sent = [];
+  const show = createShowSync(msg => sent.push(msg));
+  const workspaces = syncWorkspaces([], ["file:host|/first", "file:host|/second"]);
+  for (const ws of workspaces) {
+    show.sync({ workspaces, currentTree: ws.tree, activeWorkspaceId: ws.id, carouselEnabled: true });
+  }
+  assert.deepEqual(sent, [{ do: "show", tabs: [] }]);
 });
 
 test("createShowSync deduplicates identical show payloads until tabs change or reset", () => {
@@ -319,6 +329,24 @@ test("createShowSync deduplicates identical show payloads until tabs change or r
   showSync.reset();
   assert.equal(showSync.sync({ ...opts, currentTree: workspaces[1].tree, activeWorkspaceId: workspaces[1].id }), true);
   assert.equal(sent.length, 3);
+});
+
+test("previews are not read, even when the same tab moves from Home into focus", () => {
+  const sent = [];
+  const show = createShowSync(msg => sent.push(msg));
+  const workspaces = syncWorkspaces([], ["a"]);
+  const opts = { workspaces, carouselEnabled: true };
+  show.sync(opts);
+  const active = { ...opts, currentTree: workspaces[0].tree, activeWorkspaceId: workspaces[0].id };
+  show.sync(active);
+  show.sync({ ...active, overview: true });
+  show.sync({ ...active, mitosisMap: true });
+  assert.deepEqual(sent, [
+    { do: "show", tabs: [], preview: ["a"] },
+    { do: "show", tabs: ["a"] },
+    { do: "show", tabs: [] },
+  ]);
+  assert.equal(syncWorkspaces(workspaces, ["a"]), workspaces);
 });
 
 test("detachWorkspaceLeaf extracts a split pane into its own workspace and focuses it", () => {

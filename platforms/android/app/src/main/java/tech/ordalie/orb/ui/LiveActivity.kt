@@ -160,7 +160,7 @@ fun LiveActivityBar(t: Tab, rows: List<Row>, modifier: Modifier = Modifier) {
 
     var open by remember(t.id) { mutableStateOf(false) }
     var inspected by remember(t.id) { mutableStateOf<String?>(null) }
-    val ink = if (snap.input != null) Ink.Rupture else p.fg
+    val ink = if (snap.input != null) p.amber else p.fg
     val rule = p.rule
 
     Column(modifier.fillMaxWidth().animateContentSize()) {
@@ -176,7 +176,7 @@ fun LiveActivityBar(t: Tab, rows: List<Row>, modifier: Modifier = Modifier) {
             Column(Modifier.leftRail(rule, indent = 10.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 snap.input?.let { item ->
                     Row(Modifier.fillMaxWidth().padding(vertical = 1.dp), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        T("input", size = 11.5.sp, weight = Strong, color = Ink.Rupture, lines = 1)
+                        T("input", size = 11.5.sp, weight = Strong, color = p.amber, lines = 1)
                         T(item.question, Modifier.weight(1f), size = 11.5.sp, weight = Medium, color = p.fg, lines = 2)
                     }
                 }

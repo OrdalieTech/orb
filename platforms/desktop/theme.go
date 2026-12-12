@@ -1,8 +1,7 @@
 package main
 
 import (
-	"bytes"
-	_ "embed"
+	"embed"
 	"fmt"
 	"math"
 	"os"
@@ -16,49 +15,62 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/go-text/typesetting/font"
-	ot "github.com/go-text/typesetting/font/opentype"
 )
 
-// ordalie is the maker's mark, kept small and faint where the app waits on you, as the TUI's
-// empty chat shows it.
+// Web imports these same vector originals through Vite.
 //
-//go:embed ordalie.svg
-var ordalieSVG []byte
-var ordalie = ui.MustParseSVG(ordalieSVG)
+//go:embed *.svg
+var illustrations embed.FS
 
-// Ordalie tokens, as on Android (ui/Theme.kt), Apple (Theme.swift) and Web: pure teenage
-// engineering (OP-1 field warm aluminum light & OP-XY matte-black dark) × Evangelion NERV.
+func illustration(name string) *ui.SVG {
+	data, err := illustrations.ReadFile(name)
+	if err != nil {
+		panic(err)
+	}
+	return ui.MustParseSVG(data)
+}
+
+var (
+	ordalie      = illustration("ordalie.svg")
+	fieldArt     = illustration("field.svg")
+	intervention = illustration("intervention.svg")
+)
+
 var (
 	texte    = style.Hex("#FFFFFF")
-	rupture  = style.Hex("#EB431E")
+	rupture  = style.Hex("#F54B24")
 	blue     = style.Hex("#0044CC")
 	charcoal = style.Hex("#161614")
 )
 
-// palette is OP-1 field bead-blasted aluminum paper in light, OP-XY matte-black in dark.
-type palette struct{ bg, fg, mute, meta, rule, raised, hover, recessed style.Color }
+type palette struct{ bg, fg, mute, meta, rule, raised, hover, recessed, amber, violet, active style.Color }
 
 var (
 	light = palette{
-		bg:       style.Hex("#ECEAE3"),
-		fg:       style.Hex("#1C1C19"),
-		mute:     style.Hex("#575650"),
-		meta:     style.Hex("#7F7D76"),
-		rule:     style.Hex("#D3CFC6"),
-		raised:   style.Hex("#F6F5F0"),
-		hover:    style.Hex("#DDD9CF"),
-		recessed: style.Hex("#E3E0D8"),
+		bg:       style.Hex("#E7E6DF"),
+		fg:       style.Hex("#201D29"),
+		mute:     style.Hex("#4B4855"),
+		meta:     style.Hex("#615D69"),
+		amber:    style.Hex("#944402"),
+		violet:   style.Hex("#443B70"),
+		active:   style.Hex("#126558"),
+		rule:     style.Hex("#CDC9CE"),
+		raised:   style.Hex("#F8F7F1"),
+		hover:    style.Hex("#D6D1DD"),
+		recessed: style.Hex("#DCD9E5"),
 	}
 	dark = palette{
-		bg:       style.Hex("#111211"),
-		fg:       style.Hex("#E5E3DD"),
-		mute:     style.Hex("#A19F98"),
-		meta:     style.Hex("#73726C"),
-		rule:     style.Hex("#2B2D29"),
-		raised:   style.Hex("#191A18"),
-		hover:    style.Hex("#232522"),
-		recessed: style.Hex("#0D0E0D"),
+		bg:       style.Hex("#131219"),
+		fg:       style.Hex("#F2EFE6"),
+		mute:     style.Hex("#BDB9CB"),
+		meta:     style.Hex("#A09BAF"),
+		amber:    style.Hex("#FFB32C"),
+		violet:   style.Hex("#C0B9DF"),
+		active:   style.Hex("#86DAC0"),
+		rule:     style.Hex("#3F394D"),
+		raised:   style.Hex("#201E29"),
+		hover:    style.Hex("#322C40"),
+		recessed: style.Hex("#292436"),
 	}
 	// A peer's hue (1 to 8, as the view assigns them; 0 = auto / ink): eight distinct
 	// matte Teenage Engineering encoder-cap tones apart from signal vermilion, light then dark.
@@ -80,7 +92,7 @@ var (
 // without tracking at reading sizes (a monospace's cells are already tight), opened up for small
 // caps, closed a little for titles.
 const (
-	title, body, small, labelSize = 18, 14, 13, 10
+	title, body, small, labelSize = 18, 14, 13, 11
 	medium, strong                = 500, 600
 	soft, pane                    = 2, 3 // machined teenage engineering aluminum chamfer
 	margin                        = 16
@@ -135,15 +147,8 @@ func loadFont() {
 	}
 	if b, err := os.ReadFile(filepath.Join(dir, "ubuntu_sans_mono.ttf")); err == nil {
 		_ = ui.RegisterFont(b, mono)
-		if face, err := font.ParseTTF(bytes.NewReader(b)); err == nil {
-			face.SetVariations([]font.Variation{{Tag: ot.MustNewTag("wght"), Value: 700}})
-			bold = face
-		}
 	}
 }
-
-// bold is Ubuntu Sans Mono Bold, whose outlines the title cards draw; nil without the font.
-var bold *font.Face
 
 // theme makes the system's light or dark theme Orb's: its face, its paper and ink.
 func makeTheme(isDark bool) *ui.Theme {
@@ -295,13 +300,17 @@ func hover(e ui.Element, on style.Color) ui.Element {
 // link is a small action in words, unlike the labels it sits by: sentence case, its keycap after
 // it, a ground under the pointer; its words stay on the column's edge.
 func link(text, key string) bool {
+	return pressAt(linkElement(text, key), 2)
+}
+
+func linkElement(text, key string) ui.Element {
 	pal := p()
-	return pressAt(hover(ui.Row().Style(style.Height(24), style.Padding(0, 8), style.Margin(0, -8), style.Gap(8), style.Radius(soft), style.Align(style.Center)), pal.hover).Children(func() {
+	return hover(ui.Row().Style(style.Height(24), style.Padding(0, 8), style.Margin(0, -8), style.Gap(8), style.Radius(soft), style.Align(style.Center)), pal.hover).Children(func() {
 		ui.Text(text).Style(style.FontSize(12), style.FontWeight(style.Weight(medium)), style.TextColor(pal.mute))
 		if key != "" {
 			keycap(key)
 		}
-	}), 2)
+	})
 }
 
 // keycap renders a shortcut legend like a miniature hardware keycap.
@@ -477,6 +486,38 @@ func telemetryLoader(color style.Color, w, h float32) ui.Element {
 	})
 }
 
+func agentSignal(live, waiting bool) {
+	pal := p()
+	ink, label := pal.meta, "Idle"
+	if waiting {
+		ink, label = pal.amber, "Needs input"
+	} else if live {
+		ink, label = pal.active, "Running"
+	}
+	ui.Box().Label(label).Style(style.Width(14), style.Height(16), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Draw(func(pt *ui.Painter, r ui.Rect) {
+		var path ui.Path
+		if waiting {
+			pt.Fill(ui.Rect{X: r.X + 6, Y: r.Y, W: 2, H: 7}, ink, 0)
+			pt.FillPath(path.Circle(r.X+7, r.Y+10, 4.5), ink)
+		} else {
+			pt.StrokePath(path.Circle(r.X+7, r.Y+8, 5), 1.4, ink)
+		}
+	}).Children(func() {
+		if live && !waiting {
+			dot(ink, 5, true, false)
+		}
+	})
+}
+
+func dotLeader() {
+	ink := p().meta.Alpha(0.6)
+	ui.Box().Style(style.Grow(1), style.Height(2)).Draw(func(pt *ui.Painter, r ui.Rect) {
+		for x := float32(4); x < r.W-4; x += 6 {
+			pt.Fill(ui.Rect{X: r.X + x, Y: r.Y, W: 2, H: 2}, ink, 1)
+		}
+	})
+}
+
 // dot marks what lives: round, or square for where a session runs; it pulses while it works.
 func dot(color style.Color, size float32, pulse, square bool) ui.Element {
 	c := ui.Current()
@@ -493,7 +534,7 @@ func dot(color style.Color, size float32, pulse, square bool) ui.Element {
 	return e.Draw(func(p *ui.Painter, r ui.Rect) {
 		// It breathes: down and back up again in each beat.
 		at := float32(p.Now().UnixNano()%int64(beat)) / float32(beat)
-		p.Fill(r, color.Alpha(0.25+0.75*ui.EaseInOut(abs(1-2*at))), radius)
+		p.Fill(r, color.Alpha(0.55+0.45*ui.EaseInOut(abs(1-2*at))), radius)
 		p.AnimationFrameRate(beatRate)
 	})
 }
@@ -510,11 +551,12 @@ func signalInk(c style.Color) style.Color {
 }
 
 // where is where a session runs, as a square: the ink for this computer, a paired device's own hue,
-// red while it asks you something; it pulses while it works. Tabs, rows and the prompt box share it.
+// steady amber when input is needed, pulsing while it works.
 func where(n int, live, asks bool, here style.Color) ui.Element {
 	color := hue(n, here)
 	if asks {
-		color = rupture
+		color = p().amber
+		live = false
 	}
 	if monoRender {
 		color = p().mute
@@ -522,69 +564,8 @@ func where(n int, live, asks bool, here style.Color) ui.Element {
 	return dot(color, 7, live, true)
 }
 
-// stretch is the EVA title card: Ubuntu Sans Mono Bold stretched ×1.9 tall, squeezed as needed;
-// reserved for events and identities.
-//
-// The capitals are the font's own outlines, stretched as vectors and filled at the screen's
-// resolution: text laid out and then scaled would stretch its pixels.
-func stretch(text string, height float32, color style.Color, squeeze float32) ui.Element {
-	if bold == nil {
-		size := height / 1.9 / 0.7 // the cap height of Ubuntu Sans Mono is about 0.7em
-		return ui.Row().Style(style.Height(height)).Children(func() {
-			ui.Text(text).Style(style.FontSize(size), style.FontWeight(style.Bold), style.FixedLineHeight(size), style.TextColor(color), style.NoWrap(true), style.ScaleX(squeeze), style.ScaleY(1.9), style.Origin(0, 0.5))
-		})
-	}
-	h, _ := bold.NominalGlyph('H')
-	caps, _ := bold.GlyphExtents(h)
-	sy := height / caps.YBearing // font units to DIPs, capitals filling the height
-	sx := sy / 1.9 * squeeze
-	// Letters are set by their ink, a fixed gap apart, as Matisse is: the mono's equal advances
-	// would leave an I or an S floating in its cell.
-	em := float32(bold.Upem())
-	set := func(at func(g ot.GID, x float32)) (x float32) {
-		for i, r := range text {
-			if r == ' ' {
-				x += 0.3 * em
-				continue
-			}
-			g, _ := bold.NominalGlyph(r)
-			ink, _ := bold.GlyphExtents(g)
-			if i > 0 && text[i-1] != ' ' {
-				x += 0.035 * em
-			}
-			at(g, x-ink.XBearing)
-			x += ink.Width
-		}
-		return x
-	}
-	return ui.Box().Style(style.Width(set(func(ot.GID, float32) {})*sx), style.Height(height)).Label(text).Draw(func(p *ui.Painter, b ui.Rect) {
-		var path ui.Path
-		set(func(g ot.GID, gx float32) {
-			x := b.X + gx*sx
-			if o, ok := bold.GlyphDataOutline(g); ok {
-				for _, s := range o.Segments {
-					a := s.Args
-					px := func(i int) (float32, float32) { return x + a[i].X*sx, b.Y + height - a[i].Y*sy }
-					switch s.Op {
-					case ot.SegmentOpMoveTo:
-						path.MoveTo(px(0))
-					case ot.SegmentOpLineTo:
-						path.LineTo(px(0))
-					case ot.SegmentOpQuadTo:
-						x1, y1 := px(0)
-						x2, y2 := px(1)
-						path.QuadTo(x1, y1, x2, y2)
-					case ot.SegmentOpCubeTo:
-						x1, y1 := px(0)
-						x2, y2 := px(1)
-						x3, y3 := px(2)
-						path.CubeTo(x1, y1, x2, y2, x3, y3)
-					}
-				}
-			}
-		})
-		p.FillPath(&path, color)
-	})
+func wordmark(ink style.Color) {
+	ui.Text("Orb").Style(style.FontSize(15), style.FontWeight(style.Bold), style.TextColor(ink))
 }
 
 // actionLine is one line per action (a tool call, a thought, a group of them): a mark, the verb,
@@ -715,38 +696,14 @@ func ago(ms int64) string {
 
 func abs(x float32) float32 { return max(x, -x) }
 
-// The NERV look, after Evangelion's interfaces: spent where it carries meaning (focus, a takeover,
-// a gauge, a title card), never on every row.
-
-// reveal is 0 to 1 over 260 ms, easing out, the first time e is built with key: what wipes or
-// draws in plays it once. Reduce Motion skips to the end.
-func reveal(e ui.Element, key any, delay time.Duration) float32 {
-	return 1
-}
-
-// wipe hides what of e is right of v (0 to 1) under its ground, so e is uncovered from the left.
-func wipe(e ui.Element, v float32, ground style.Color) {
-	if v < 1 {
-		e.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			p.Fill(ui.Rect{X: r.X + r.W*v, Y: r.Y - 4, W: r.W*(1-v) + 1, H: r.H + 8}, ground, 0)
-		})
-	}
-}
-
-// hazard is a band of warning stripes: ink slanting over ground.
-func hazard(height float32, ground, ink style.Color) ui.Element {
-	return ui.Box().Style(style.Width(style.Fill), style.Height(height), style.Background(ground), ui.GradientFill(ui.Stripes{Color: ink, Width: 6, Gap: 6, Angle: 45}))
-}
-
-// gauge is a reading in segments, as Evangelion shows a synchronisation rate and a TE synth shows
-// level: housed in a recessed bay, lit up to value (0 to 1), vermilion past alarm.
+// Context usage, in tenths of a full window.
 func gauge(value float64, alarm float64) ui.Element {
 	pal := p()
 	const segments = 10
 	lit := int(value*segments + 0.5)
-	return ui.Row().Style(style.Gap(2), style.Padding(3, 4), style.Radius(3), style.Background(pal.recessed), style.BorderWidth(1), style.BorderColor(pal.rule.Alpha(0.55)), style.NoShrink(true)).Children(func() {
+	return ui.Row().Style(style.Gap(1), style.NoShrink(true)).Children(func() {
 		for i := range segments {
-			ink := pal.rule.Alpha(0.45)
+			ink := pal.rule
 			switch {
 			case i < lit && value > alarm:
 				ink = rupture
@@ -754,7 +711,7 @@ func gauge(value float64, alarm float64) ui.Element {
 				ink = pal.fg
 			}
 			// A change runs along the segments, 15 ms apart, as a reading climbs on a NERV screen.
-			ui.Box().Key(i).Style(style.Width(3), style.Height(9), style.Radius(1), style.Background(ink), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: easeOut, Delay: time.Duration(i) * 15 * time.Millisecond}, Colors: true}))
+			ui.Box().Key(i).Style(style.Width(3), style.Height(8), style.Background(ink), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: easeOut, Delay: time.Duration(i) * 15 * time.Millisecond}, Colors: true}))
 		}
 	})
 }

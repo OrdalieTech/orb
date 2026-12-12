@@ -1,4 +1,5 @@
 <script>
+  import { untrack } from "svelte";
   import { orb } from "../lib/store.svelte.js";
   import { parseFileTabId } from "../lib/tiles.js";
   import { tidy } from "../lib/utils.js";
@@ -59,13 +60,19 @@
   }
 
   $effect(() => {
-    orb.setFileDirty(fileId, dirty);
+    if (loading) return;
+    const draft = dirty ? { content, savedContent, modTime, mime, size, conflict } : null;
+    untrack(() => orb.setFileDraft(fileId, draft));
   });
 
   $effect(() => {
     const p = parsed;
     if (!p) return;
-    loadFile(p.machine, p.path);
+    const draft = orb.fileDrafts.get(fileId);
+    if (draft) {
+      ({ content, savedContent, modTime, mime, size, conflict } = draft);
+      loading = false;
+    } else loadFile(p.machine, p.path);
   });
 
   async function loadFile(machine, path) {
@@ -99,7 +106,8 @@
     error = "";
     conflict = false;
     try {
-      const res = await orb.fsWrite(parsed.machine, parsed.path, content, {
+      const written = content;
+      const res = await orb.fsWrite(parsed.machine, parsed.path, written, {
         binary: false,
         modTime: force ? 0 : modTime,
       });
@@ -113,9 +121,9 @@
         saving = false;
         return;
       }
-      savedContent = content;
+      savedContent = written;
       modTime = res.mod_time || Date.now();
-      size = res.size ?? content.length;
+      size = res.size ?? written.length;
       orb.showToast(`Saved ${parsed.name}`);
     } catch (err) {
       if (err?.message?.includes("conflict")) {

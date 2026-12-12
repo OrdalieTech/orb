@@ -95,8 +95,8 @@ fun ColumnScope.Home(c: Ctx) {
         // Only show summary when something explicitly needs the user's attention.
         if (needs) item(key = "summary") {
             Row(Modifier.padding(horizontal = Margin + 2.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (anyBusy) Dot(color = Ink.Rupture, size = 6.dp, pulse = true)
-                T(v.state.summary, size = 13.sp, weight = Medium, color = Ink.Rupture, lines = 1)
+                if (anyBusy) Dot(color = p.amber, size = 6.dp, pulse = true)
+                T(v.state.summary, size = 13.sp, weight = Medium, color = p.amber, lines = 1)
             }
         }
         item(key = "launching") { Box(Modifier.padding(horizontal = Margin)) { Launching(c) } }
@@ -166,21 +166,10 @@ private fun HomeOnboardingCard(
             }
         }
         T(
-            "One peer-to-peer agent across your devices — local-first, encrypted memory, no central server.",
+            if (hasPaired) "Choose a provider to send your first message." else "Choose a provider to send your first message. You can pair another device later.",
             size = 13.sp,
             color = p.mute,
         )
-        FlowRow(
-            Modifier.fillMaxWidth().clip(Soft).background(p.bg).border(1.dp, p.rule, Soft).padding(horizontal = 10.dp, vertical = 7.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            T("01 Connect a provider", size = 11.5.sp, weight = Medium, color = p.fg, lines = 1)
-            T("›", size = 11.5.sp, color = p.rule, lines = 1)
-            T(if (hasPaired) "✓ Pair a device" else "02 Pair a device", size = 11.5.sp, color = if (hasPaired) p.mute else p.meta, lines = 1)
-            T("›", size = 11.5.sp, color = p.rule, lines = 1)
-            T("03 Send a prompt", size = 11.5.sp, color = p.meta, lines = 1)
-        }
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -399,7 +388,7 @@ fun SessionRow(title: String, meta: String, age: String, live: Boolean, asks: Bo
         Where(hue, live, asks)
         T(title, Modifier.weight(1f), size = 15.sp, weight = if (current || live) Strong else Regular, lines = 1)
         if (asks) {
-            T(listOf(meta, "asks").filter(String::isNotEmpty).joinToString(" · "), size = 13.sp, color = Ink.Rupture, lines = 1)
+            T(listOf(meta, "asks").filter(String::isNotEmpty).joinToString(" · "), size = 13.sp, color = p.amber, lines = 1)
         } else if (live) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 if (meta.isNotEmpty()) T("$meta ·", size = 13.sp, color = p.meta, lines = 1)
@@ -411,11 +400,11 @@ fun SessionRow(title: String, meta: String, age: String, live: Boolean, asks: Bo
         }
     }
 
-/** Where a session runs, as a square: the ink for this phone, a paired device's own hue, red while
+/** Where a session runs, as a square: the ink for this phone, a paired device's own hue, amber while
  *  it asks you something; it steps as a 2x2 micro-matrix while it works. Tabs, rows and the prompt box share it. */
 @Composable
 fun Where(hue: Int, live: Boolean = false, asks: Boolean = false, phone: Color = p.mute, size: Dp = 7.dp) {
-    val color = if (asks) Ink.Rupture else hue(hue, phone)
-    if (live) MatrixPulse(color, size = (size + 1.dp))
+    val color = if (asks) p.amber else hue(hue, phone)
+    if (live && !asks) MatrixPulse(color, size = (size + 1.dp))
     else Dot(color, size, pulse = false, square = true)
 }

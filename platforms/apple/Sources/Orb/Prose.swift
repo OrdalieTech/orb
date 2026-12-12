@@ -1,11 +1,9 @@
 import SwiftUI
 import UIKit
-/// iOS lays out no text blocks: a quote indents instead of keeping its bar.
-private typealias NSTextBlock = Never
 
 /// Consecutive paragraphs, headings, list items, quotes and rules of an answer as one native text:
 /// a selection runs across them, copies with their formatting, and gets the system's Look Up,
-/// Services and links; lists hang from their marks, quotes keep their bar.
+/// Services and links; lists hang from their marks, quotes indent in a quieter ink, with no bar.
 struct Prose: Equatable {
     let blocks: [Block]
 
@@ -19,12 +17,12 @@ struct Prose: Equatable {
             if i > 0 { out.append(NSAttributedString(string: "\n")) }
             // A list ends with a paragraph's room after it, not an item's.
             let after = i > 0 && blocks[i - 1].type == "li" && b.type != "li" ? 6.0 : 0
-            append(b, to: out, indent: CGFloat(b.depth) * 18, ink: NativeColor(Ink.fg), quotes: [], before: after)
+            append(b, to: out, indent: CGFloat(b.depth) * 18, ink: NativeColor(Ink.fg), before: after)
         }
         return out
     }
 
-    private static func append(_ b: Block, to out: NSMutableAttributedString, indent: CGFloat, ink: NativeColor, quotes: [NSTextBlock], before: CGFloat = 0) {
+    private static func append(_ b: Block, to out: NSMutableAttributedString, indent: CGFloat, ink: NativeColor, before: CGFloat = 0) {
         let style = NSMutableParagraphStyle()
         style.lineSpacing = 4
         style.paragraphSpacing = 10
@@ -33,11 +31,10 @@ struct Prose: Equatable {
         style.headIndent = indent
         switch b.type {
         case "quote":
-            // A quote holds blocks of its own, its bar as tall as they are.
-            let inside = (quotes, indent + 16)
+            // A quote holds blocks of its own, set in from the text around it.
             for (j, inner) in b.blocks.enumerated() {
                 if j > 0 { out.append(NSAttributedString(string: "\n")) }
-                append(inner, to: out, indent: inside.1, ink: NativeColor(Ink.mute), quotes: inside.0)
+                append(inner, to: out, indent: indent + 16, ink: NativeColor(Ink.mute))
             }
             return
         case "rule":
@@ -73,10 +70,6 @@ struct Prose: Equatable {
         }
         return out
     }
-}
-
-private extension Array {
-    var nonEmpty: Self? { isEmpty ? nil : self }
 }
 
 extension Prose: UIViewRepresentable {

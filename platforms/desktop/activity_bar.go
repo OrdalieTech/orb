@@ -60,7 +60,8 @@ func collectTabActivity(tab *Tab, rows []Row) tabActivitySnapshot {
 			})
 		}
 	} else if tab.Busy || tab.Streaming {
-		for _, r := range rows {
+		for i := range rows {
+			r := &rows[i]
 			switch {
 			case r.Kind == "run" && r.Live:
 				for _, act := range r.Actions {
@@ -171,11 +172,7 @@ func tabActivitySummary(s tabActivitySnapshot) string {
 // liveActivityBar renders a quiet 1-line collapsible & expandable hairline drawer
 // above the prompt box showing ONLY the active tab's pending input and live child
 // processes (tools/subagents). When nothing is active, it renders nothing (0px).
-func (a *app) liveActivityBar(t *Tab) {
-	if t == nil {
-		return
-	}
-	s := collectTabActivity(t, a.o.rows[t.ID])
+func (a *app) liveActivityBar(t *Tab, s tabActivitySnapshot) {
 	if s.empty() {
 		return
 	}
@@ -185,7 +182,7 @@ func (a *app) liveActivityBar(t *Tab) {
 	open := a.expanded[expKey]
 	ink, chevron := pal.fg, "›"
 	if s.Input != nil {
-		ink = rupture
+		ink = pal.amber
 	}
 	if open {
 		chevron = "⌄"
@@ -193,8 +190,22 @@ func (a *app) liveActivityBar(t *Tab) {
 
 	reading().Style(style.Padding(0, margin+6, 4)).Unselectable().Children(func() {
 		hdr := ui.Row().Style(style.Width(style.Fill), style.Padding(4, 2), style.Radius(soft), style.Gap(8), style.Align(style.Center)).Children(func() {
-			dot(ink, 5, true, s.Input != nil)
-			ui.Text(tabActivitySummary(s)).Style(style.Grow(1), style.Basis(0), style.FontSize(small), style.TextColor(ink), style.SingleLine(true), style.Ellipsis("…"))
+			team := s.Input == nil && len(s.Processes) > 1
+			for _, pr := range s.Processes {
+				team = team && pr.Kind == "subagent"
+			}
+			if !team {
+				dot(ink, 5, s.Input == nil, s.Input != nil)
+			}
+			text := ui.Text(tabActivitySummary(s)).Style(style.Shrink(1), style.MinWidth(0), style.FontSize(small), style.TextColor(ink), style.SingleLine(true), style.Ellipsis("…"))
+			if team {
+				dotLeader()
+				for _, pr := range s.Processes[:min(4, len(s.Processes))] {
+					agentCue(pr.State, pal)
+				}
+			} else {
+				text.Style(style.Grow(1))
+			}
 			ui.Text(chevron).Style(style.FontSize(small), style.TextColor(pal.meta), style.SingleLine(true))
 		})
 		hover(hdr, pal.hover).OnClick(func() {
@@ -211,12 +222,11 @@ func (a *app) liveActivityBar(t *Tab) {
 
 		ui.ScrollView().Style(style.Width(style.Fill), style.MaxHeight(260), style.Padding(4, 0, 6, 4), fold).Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Gap(10)).Children(func() {
-				ui.Box().Style(style.Width(1), style.Height(style.Fill), style.Background(pal.rule))
 				ui.Column().Style(style.Grow(1), style.Basis(0), style.Gap(4)).Children(func() {
 					if s.Input != nil {
 						ui.Row().Key("in:"+t.ID).Style(style.Width(style.Fill), style.Padding(3, 6), style.Radius(soft), style.Gap(8), style.Align(style.Center)).Children(func() {
-							dot(rupture, 6, true, true)
-							ui.Text("input").Style(style.FontSize(12), style.FontWeight(style.Weight(medium)), style.TextColor(rupture), style.SingleLine(true))
+							dot(pal.amber, 6, false, true)
+							ui.Text("input").Style(style.FontSize(12), style.FontWeight(style.Weight(medium)), style.TextColor(pal.amber), style.SingleLine(true))
 							ui.Text(s.Input.Prompt).Style(style.Grow(1), style.Basis(0), style.FontSize(12), style.TextColor(pal.fg), style.SingleLine(true), style.Ellipsis("…"))
 						})
 					}
@@ -244,8 +254,12 @@ func (a *app) liveActivityBar(t *Tab) {
 
 						ui.Column().Key(pKey).Style(style.Width(style.Fill), style.Gap(2)).Children(func() {
 							pCard := ui.Row().Style(style.Width(style.Fill), style.Padding(4, 8), style.Radius(soft), style.Background(pal.recessed), style.BorderWidth(1), style.BorderColor(pal.rule.Alpha(0.45)), style.Gap(6), style.Align(style.Center)).Children(func() {
-								processStatusCue(st, pal)
-								feather(processKindIcon(pr.Kind, pr.Verb), 12, roleInk)
+								if pr.Kind == "subagent" {
+									agentCue(st, pal)
+								} else {
+									processStatusCue(st, pal)
+									feather(processKindIcon(pr.Kind, pr.Verb), 12, roleInk)
+								}
 								ui.Text(pr.Verb).Style(style.FontSize(11.5), style.FontWeight(style.Weight(medium)), style.TextColor(roleInk), style.SingleLine(true))
 								if pr.Target != "" {
 									ui.Text(pr.Target).Style(style.Grow(1), style.Basis(0), style.FontSize(11.5), style.TextColor(targetInk), style.SingleLine(true), style.Ellipsis("…"))
@@ -299,6 +313,15 @@ func (a *app) liveActivityBar(t *Tab) {
 			})
 		})
 	})
+}
+
+func agentCue(state string, pal *palette) {
+	switch state {
+	case "completed", "done", "failed", "error":
+		ui.Row().Style(style.Width(14), style.Justify(style.Center)).Children(func() { processStatusCue(state, pal) })
+	default:
+		agentSignal(state == "running" || state == "", state == "input")
+	}
 }
 
 func processStatusCue(state string, pal *palette) {

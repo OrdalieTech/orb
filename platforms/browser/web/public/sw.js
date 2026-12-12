@@ -58,10 +58,13 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       caches.open(CACHE_NAME).then((cache) =>
         cache.match(request).then((cached) => {
+          // browser-dist names each release directory by version and content digest.
+          // In particular, never re-download peer.wasm.gz for a cache hit on the same release.
+          if (cached && /\/\d+\.\d+\.\d+[^/]*-[a-f0-9]{12}\/[^/]+$/.test(url.pathname)) return cached;
           const networkFetch = fetch(request)
             .then((response) => {
               if (response && response.ok) {
-                cache.put(request, response.clone());
+                event.waitUntil(cache.put(request, response.clone()).catch(() => {}));
               }
               return response;
             })

@@ -7,23 +7,26 @@ import (
 	"log"
 	"runtime"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
+
+func newApp() *app {
+	return &app{
+		drafts: map[string]string{}, found: map[string][]Completion{}, foundFor: map[string]string{}, shells: map[string]*shell{},
+		expanded: map[string]bool{}, details: map[string]map[string]string{},
+		pics: map[string]*ui.Bitmap{}, loading: map[string]bool{},
+		defaults: map[string]*Tab{},
+	}
+}
 
 func main() {
 	// One app per user: two would each run `orb app` over the same Mitosis and save its tabs over the other's.
 	if !mygo.App.RequestSingleInstanceLock() {
 		return
 	}
-	a := &app{
-		drafts: map[string]string{}, found: map[string][]Completion{}, foundFor: map[string]string{}, shells: map[string]*shell{},
-		answer: map[string]string{}, expanded: map[string]bool{}, details: map[string]map[string]string{},
-		pics: map[string]*ui.Bitmap{}, loading: map[string]bool{}, asked: map[string]time.Time{},
-		defaults: map[string]*Tab{},
-	}
+	a := newApp()
 	a.loadTiles()
 	// `orb app` (after the login shell's environment, a third of a second or more) starts now and
 	// boots while the window opens.
@@ -56,6 +59,8 @@ func main() {
 			TrafficLightPosition: &mygo.Point{X: 18, Y: 17},
 			Content:              ui.View(a.view),
 		})
+		win.OnClosed(a.flushTiles)
+		mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { a.flushTiles() })
 		a.o.open(win)
 		a.startUpdatePolling()
 		// The view follows what shows at full pace, and the rest at the pace of a window out of sight.
@@ -64,6 +69,8 @@ func main() {
 			a.checkForUpdatesIfStale()
 		})
 		win.OnBlur(func() { a.o.setVisible(false) })
+		win.OnMinimize(a.o.suspend)
+		win.OnHide(a.o.suspend)
 		a.o.setVisible(true)
 	})
 	if err := mygo.App.Run(); err != nil {

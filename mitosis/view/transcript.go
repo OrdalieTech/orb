@@ -56,6 +56,7 @@ type Action struct {
 // what Orb said and thought ('s'), a tool it ran ('t'), or a note ('n').
 type item struct {
 	key, kind                          string
+	userIndex                          int // index among all user messages, including machine-written turns
 	text, via, thinking                string
 	images                             []string
 	live, failed, alarm                bool
@@ -94,6 +95,7 @@ type transcript struct {
 	sent                []string // texts this side sent: a user message not among them came by Mitosis
 	userOpen, replaying bool
 	index, last         int
+	users, userBase     int
 	entryIDs            []string
 	branches            map[string]branchInfo
 }
@@ -333,6 +335,8 @@ func (t *transcript) load(messages []json.RawMessage, from int) {
 		}
 	}
 	t.replaying = false
+	// Only align the snapshot tail once. A describe may add IDs before their events arrive.
+	t.userBase = max(len(t.entryIDs)-t.users, 0)
 }
 
 func (t *transcript) message(m wireMessage, final bool) {
@@ -370,8 +374,9 @@ func (t *transcript) message(m wireMessage, final bool) {
 					}
 				}
 			}
-			t.add(&item{kind: "y", text: text, via: via, images: c.images})
+			t.add(&item{kind: "y", text: text, via: via, images: c.images, userIndex: t.users})
 		}
+		t.users++
 		t.userOpen = !final
 	case "assistant":
 		s := t.said
@@ -611,27 +616,18 @@ func (t *transcript) rows() (rows []Row, last []int) {
 			rows, last, run = append(rows, runRow(run)), append(last, end), nil
 		}
 	}
-	totalYou := 0
-	for _, it := range t.items {
-		if it.kind == "y" {
-			totalYou++
-		}
-	}
-	youOffset := max(len(t.entryIDs)-totalYou, 0)
-	youIdx := 0
 	for i, it := range t.items {
 		switch it.kind {
 		case "y":
 			flush()
 			row := Row{Key: it.key, Kind: "you", Text: it.text, Via: it.via, Images: it.images}
-			if pos := youOffset + youIdx; pos < len(t.entryIDs) {
+			if pos := t.userBase + it.userIndex; pos < len(t.entryIDs) {
 				row.EntryID = t.entryIDs[pos]
 				if b, ok := t.branches[row.EntryID]; ok && len(b.Siblings) > 1 {
 					row.Branch = b.Index
 					row.Branches = b.Siblings
 				}
 			}
-			youIdx++
 			rows, last = append(rows, row), append(last, i)
 		case "p":
 			flush()

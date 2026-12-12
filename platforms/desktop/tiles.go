@@ -218,6 +218,7 @@ func (a *app) activateHome(focusPrompt bool) {
 		a.focus++
 	}
 	a.syncShownTabs()
+	a.saveTiles()
 }
 
 // showHome switches the window to Home (ORB), preserving all workspaces' split trees and
@@ -788,7 +789,7 @@ func (a *app) remove(x *tile) {
 func (a *app) activate(x *tile) {
 	a.active = x
 	a.tab = x.tab
-	a.syncWorkspace()
+	a.saveTiles()
 	if a.zoomed != nil && a.zoomed != x {
 		a.zoomed = x
 		a.reshape()
@@ -976,7 +977,12 @@ func (a *app) layout(x *tile, corner, left bool) {
 			split = ui.SplitVerticalPercent
 		}
 		shareSig := ui.NewSignal(x.share)
-		ui.Watch(shareSig.Get, func(v, _ float32) { x.share = v })
+		ui.Watch(shareSig.Get, func(v, _ float32) {
+			if x.share != v {
+				x.share = v
+				a.saveTiles()
+			}
+		})
 		split(shareSig, first, second).Style(style.Width(style.Fill), style.Height(style.Fill)).DrawOver(func(_ *ui.Painter, r ui.Rect) { x.room = map[bool]float32{true: r.H, false: r.W}[x.below] })
 		return
 	}
@@ -1239,7 +1245,7 @@ type kept struct {
 	Active bool     `json:",omitempty"`
 }
 
-func (a *app) keep(x *tile) *kept {
+func keepTile(x, active *tile) *kept {
 	if x.leaf() {
 		var savedTabs []string
 		for _, id := range x.tabs {
@@ -1254,9 +1260,9 @@ func (a *app) keep(x *tile) *kept {
 				savedTab = savedTabs[0]
 			}
 		}
-		return &kept{Tab: savedTab, Tabs: savedTabs, Shell: x.shell, Active: x == a.active}
+		return &kept{Tab: savedTab, Tabs: savedTabs, Shell: x.shell, Active: x == active}
 	}
-	return &kept{A: a.keep(x.a), B: a.keep(x.b), Below: x.below, Share: x.share}
+	return &kept{A: keepTile(x.a, active), B: keepTile(x.b, active), Below: x.below, Share: x.share}
 }
 
 func (a *app) bringBack(k *kept) *tile {
@@ -1331,22 +1337,35 @@ func (a *app) loadTiles() {
 	a.focus++ // the focused tile's prompt box takes the keys, not the last one drawn
 }
 
-// saveTiles writes the workspaces layout when it changed.
+// Delay both encoding and disk I/O until after the workspace glide. Selection
+// during loadTiles runs before the view is mounted and needs no write-back.
 func (a *app) saveTiles() {
+	a.syncWorkspace()
+	if a.tileClock == nil {
+		return
+	}
+	if a.cancelTileSave != nil {
+		a.cancelTileSave()
+	}
+	a.cancelTileSave = a.tileClock.After(200*time.Millisecond, a.flushTiles)
+}
+
+func (a *app) flushTiles() {
+	if a.cancelTileSave == nil {
+		return
+	}
+	a.cancelTileSave()
+	a.cancelTileSave = nil
 	a.syncWorkspace()
 	kl := keptLayout{
 		ActiveWS: a.activeWS,
 		Home:     a.home,
 	}
 	for _, ws := range a.workspaces {
-		savedActive := a.active
-		a.active = ws.active
-		kl.Workspaces = append(kl.Workspaces, a.keep(ws.root))
-		a.active = savedActive
+		kl.Workspaces = append(kl.Workspaces, keepTile(ws.root, ws.active))
 	}
-	b, _ := json.Marshal(kl)
-	if !bytes.Equal(b, a.savedTiles) {
+	b, err := json.Marshal(kl)
+	if err == nil && !bytes.Equal(b, a.savedTiles) && os.WriteFile(tilesFile(), b, 0o600) == nil {
 		a.savedTiles = b
-		_ = os.WriteFile(tilesFile(), b, 0o600)
 	}
 }

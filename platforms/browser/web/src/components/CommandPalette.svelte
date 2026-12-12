@@ -181,16 +181,25 @@
       palPtrX = e.clientX;
       palPtrY = e.clientY;
       pointerUnlocked = true;
+      const row = e.target.closest("[data-index]");
+      if (row) palAt = Number(row.dataset.index);
     }
   }
 
+  function runItem(it, ev) {
+    if (!it) return;
+    if (it.group !== "archived") orb.paletteOpen = false;
+    it.run(ev.altKey ? (ev.shiftKey ? "bottom" : "right") : "");
+  }
+
   function onPalKey(e) {
-    if (e.key === "Tab" && paletteItems[palAt]?.completeText) {
+    // A focused button owns Enter; the list select would preventDefault its click.
+    if (e.key === "Enter" && e.target instanceof HTMLButtonElement) return;
+    if (e.key === "Tab" && !e.shiftKey && e.target === palInput && paletteItems[palAt]?.completeText) {
       e.preventDefault();
       palQuery = paletteItems[palAt].completeText;
       palAt = 0;
       pointerUnlocked = false;
-      palPtrX = -1;
       return;
     }
     handleListKeydown(e, {
@@ -203,21 +212,11 @@
       },
       onIndex: next => {
         pointerUnlocked = false;
-        palPtrX = -1;
+        palInput?.focus();
         palAt = next;
         queueMicrotask(() => palListEl?.querySelector(".sheet-row.on")?.scrollIntoView({ block: "nearest" }));
       },
-      onSelect: (idx, ev) => {
-        const it = paletteItems[idx];
-        if (!it) return;
-        const split = ev.altKey ? (ev.shiftKey ? "bottom" : "right") : "";
-        if (it.group === "archived") {
-          it.run(split);
-        } else {
-          orb.paletteOpen = false;
-          it.run(split);
-        }
-      },
+      onSelect: (idx, ev) => runItem(paletteItems[idx], ev),
     });
   }
 
@@ -361,7 +360,7 @@
   <div class="backdrop" role="dialog" aria-modal="true" aria-label="Command palette" tabindex="-1" onclick={e => { if (e.target === e.currentTarget) orb.paletteOpen = false; }} onkeydown={onPalKey}>
     <div class="sheet wide">
       <div class="sheet-head">
-        <span class="hud-label"><span class="idx">GO</span><span>{showArchived ? "archived threads" : "command palette"}</span></span>
+        <strong>{showArchived ? "Archived threads" : "Command palette"}</strong>
         <div class="sheet-head-actions">
           <button
             type="button"
@@ -379,12 +378,18 @@
         class="sheet-in"
         bind:value={palQuery}
         oninput={() => { palAt = 0; pointerUnlocked = false; }}
+        role="combobox"
+        aria-expanded="true"
+        aria-label="Search"
+        aria-haspopup="grid"
+        aria-controls="pal-list"
+        aria-autocomplete="list"
+        aria-activedescendant={paletteItems[palAt] ? `pal-${palAt}` : undefined}
         placeholder={showArchived ? "Filter archived threads…" : "Jump to conversation, thread, file, device, or action…"}
         autocomplete="off"
         spellcheck="false"
       />
-      <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div class="sheet-list scroll" class:kb-nav={!pointerUnlocked} bind:this={palListEl} onpointermove={onPalPointerMove}>
+      <div id="pal-list" role="grid" tabindex="-1" aria-label="Results" class="sheet-list scroll" class:kb-nav={!pointerUnlocked} bind:this={palListEl} onpointermove={onPalPointerMove}>
         {#if showArchived && archivedLoading}
           <p class="meta pad">loading archived threads…</p>
         {:else}
@@ -392,29 +397,14 @@
             <div
               class="sheet-row"
               class:on={i === palAt}
-              role="button"
-              tabindex="0"
-              onmouseenter={() => { if (pointerUnlocked) palAt = i; }}
-              onclick={ev => {
-                const split = ev.altKey ? (ev.shiftKey ? "bottom" : "right") : "";
-                if (it.group === "archived") {
-                  it.run(split);
-                } else {
-                  orb.paletteOpen = false;
-                  it.run(split);
-                }
-              }}
-              onkeydown={ev => {
-                if (ev.key === "Enter" || ev.key === " ") {
-                  ev.preventDefault();
-                  if (it.group === "archived") {
-                    it.run();
-                  } else {
-                    orb.paletteOpen = false;
-                    it.run();
-                  }
-                }
-              }}
+              id={`pal-${i}`}
+              role="row"
+              data-index={i}
+              aria-selected={i === palAt}
+            >
+              <div role="gridcell" class="result">
+              <button type="button" class="result-main" tabindex="-1"
+              onclick={ev => runItem(it, ev)}
               oncontextmenu={ev => {
                 if (it.group === "threads" && it.entry && !it.entry.unstored) {
                   ev.preventDefault();
@@ -430,24 +420,22 @@
               {/if}
               <span class="sr-lbl">{it.label}</span>
               {#if it.detail}<small class="sr-det">{it.detail}</small>{/if}
+              {#if it.kbd}<kbd>{it.kbd}</kbd>{/if}
+              {#if it.group === "archived"}<span>Unarchive</span>{/if}
+              </button>
+              </div>
               {#if it.group === "threads" && it.entry && !it.entry.unstored}
+                <div role="gridcell">
                 <button
                   type="button"
                   class="sr-act"
-                  onclick={ev => { ev.stopPropagation(); archiveThread(it.entry); }}
+                  tabindex={i === palAt ? 0 : -1}
+                  onclick={() => archiveThread(it.entry)}
                   aria-label="Archive thread"
                   title="Archive thread"
                 >archive</button>
+                </div>
               {/if}
-              {#if it.group === "archived" && it.entry}
-                <button
-                  type="button"
-                  class="sr-act always"
-                  onclick={ev => { ev.stopPropagation(); unarchiveThread(it.entry); }}
-                  aria-label="Unarchive thread"
-                >unarchive</button>
-              {/if}
-              {#if it.kbd}<kbd>{it.kbd}</kbd>{/if}
             </div>
           {/each}
           {#if paletteItems.length === 0}
@@ -680,7 +668,21 @@
     font-size: var(--small);
     transition: border-color var(--t-fast) var(--ease);
   }
-  .sheet-in:focus-visible { outline: 0; border-color: var(--rule-focus); }
+  .sheet-in:focus-visible { outline: 0; }
+  .result { flex: 1; min-width: 0; }
+  .result-main {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 9px;
+    background: none;
+    border: 0;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  #pal-list .sheet-row { padding: 0 8px 0 0; border: 0; }
   .sheet-list {
     flex: 1;
     min-height: 0;
@@ -703,7 +705,7 @@
   }
   .sheet-row.on { background: var(--fg); color: var(--bg); }
   .sheet-row.on .sr-det { color: color-mix(in srgb, var(--bg) 72%, transparent); }
-  @media (hover: hover) { .sheet-row:hover:not(.on) { background: var(--hover); } }
+  @media (hover: hover) { .sheet-list:not(.kb-nav) .sheet-row:hover:not(.on) { background: var(--hover); } }
   .sr-lbl {
     flex-shrink: 0;
     max-width: 65%;
@@ -735,9 +737,6 @@
     opacity: 0;
     transition: opacity var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
   }
-  .sr-act.always {
-    opacity: 1;
-  }
   .sheet-row:hover .sr-act,
   .sheet-row:focus-within .sr-act,
   .sheet-row.on .sr-act {
@@ -745,16 +744,13 @@
   }
   .sr-act:hover {
     background: var(--recessed);
-    border-color: var(--rule);
     color: var(--fg);
   }
   .sheet-row.on .sr-act {
-    border-color: color-mix(in srgb, var(--bg) 35%, transparent);
     color: var(--bg);
   }
   .sheet-row.on .sr-act:hover {
     background: color-mix(in srgb, var(--bg) 16%, transparent);
-    border-color: color-mix(in srgb, var(--bg) 60%, transparent);
     color: var(--bg);
   }
   @media (hover: none) {

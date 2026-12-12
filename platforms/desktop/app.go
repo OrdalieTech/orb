@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"iter"
 	"maps"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -55,8 +56,6 @@ type app struct {
 	tab              string                         // the conversation shown, "" for Home
 	allOpen          bool                           // Home shows every open conversation, not the first few
 	target           [2]string                      // the machine and folder Home's next message starts in; none, this computer
-	deviceFilter     string                         // Home peer filter (synced with target when picked from MAGI)
-	folderFilter     string                         // Home folder filter (synced with target when picked from folder pills)
 	instant          bool                           // a key acted: the frame shows what it did at once, nothing a key does animates
 	closed           []string                       // the threads of the tabs closed, newest last, which ⌘⇧T reopens
 	scale            float32                        // the window's zoom (⌘= ⌘- ⌘0), 0 for 1
@@ -97,20 +96,21 @@ type app struct {
 	morph            time.Time             // until when the tiles glide to new places
 	zoomed           *tile                 // the tile shown alone, nil for the layout
 	savedTiles       []byte                // the layout as last saved
-	model            string                // the conversation whose model sheet shows, next for a machine's default
-	defaultOf        string                // that machine
-	fresh            *Tab                  // what a new conversation starts on: this computer's models and default, nil until read
-	reading          bool                  // fresh is being read
-	viewing          [2]string             // an image shown whole: its reference and conversation
-	viewRefs         []string              // all image references in the conversation for gallery navigation
-	viewIndex        int                   // current index in viewRefs
-	notice           string                // one line that fades: copied, or why something failed
-	noticeSeq        int                   // guards toast expiry timers against stomping newer notices
-	noticeTTL        time.Duration         // optional override for toast auto-dismissal (0 = default 3s/4.5s)
-	undo             func()                // what takes back what it says, while it shows
-	shells           map[string]*shell     // each conversation's terminal, while it lives
-	answer           map[string]string     // the free answer typed to an interrupt
-	defaults         map[string]*Tab       // what a new conversation on each machine starts on, as it last said
+	tileClock        *ui.Context
+	cancelTileSave   func()
+	model            string            // the conversation whose model sheet shows, next for a machine's default
+	defaultOf        string            // that machine
+	fresh            *Tab              // what a new conversation starts on: this computer's models and default, nil until read
+	reading          map[string]*Tab   // in-flight default lookup per machine
+	viewing          [2]string         // an image shown whole: its reference and conversation
+	viewRefs         []string          // all image references in the conversation for gallery navigation
+	viewIndex        int               // current index in viewRefs
+	notice           string            // one line that fades: copied, or why something failed
+	noticeSeq        int               // guards toast expiry timers against stomping newer notices
+	noticeTTL        time.Duration     // optional override for toast auto-dismissal (0 = default 3s/4.5s)
+	undo             func()            // what takes back what it says, while it shows
+	shells           map[string]*shell // each conversation's terminal, while it lives
+	defaults         map[string]*Tab   // what a new conversation on each machine starts on, as it last said
 
 	expanded        map[string]bool              // the actions open, by tab and key
 	activityToggled map[string]bool              // tabs where user explicitly toggled liveActivityBar
@@ -150,18 +150,19 @@ type app struct {
 	palettePtrLocked bool                       // ignore hover until pointer moves
 	palettePtrX      float32
 	palettePtrY      float32
-	showArchived     bool                       // Go to (⌘K): whether archived threads are shown
-	archived         []Entry                    // Go to (⌘K): archived threads fetched via threads.archived
-	archivedLoading  bool                       // Go to (⌘K): true while fetching archived threads
-	listing          time.Time                  // until when a tab shown waits for the view to list it
-	answered         string                     // the pairing claim answered, until the view drops it
-	asked            map[string]time.Time       // when each question showed: its keys arm a moment later
-	keyed            bool                       // what shows now was opened by a key, so it shows at once
-	carded           bool                       // the start screen's title has wiped in, once a launch
-	opening          string                     // the thread being opened, until its Orb answers
-	overview         bool                       // live agent grid view (pinch out or ⌘G)
-	dataRev          *ui.Signal[int]            // bumped on background Mitosis updates without disturbing open overlays
-	homeTile         *tile                      // persistent tile backing Home inside the carousel rail
+	showArchived     bool      // Go to (⌘K): whether archived threads are shown
+	archived         []Entry   // Go to (⌘K): archived threads fetched via threads.archived
+	archivedLoading  bool      // Go to (⌘K): true while fetching archived threads
+	listing          time.Time // until when a tab shown waits for the view to list it
+	answered         string    // the pairing claim answered, until the view drops it
+	keyed            bool      // what shows now was opened by a key, so it shows at once
+	carded           bool      // the start screen's title has wiped in, once a launch
+	opening          string    // the thread being opened, until its Orb answers
+	overview         bool      // live agent grid view (pinch out or ⌘G)
+	overviewFilter   string
+	dataRev          *ui.Signal[int] // bumped on background Mitosis updates without disturbing open overlays
+	homeTile         *tile           // persistent tile backing Home inside the carousel rail
+	wide             bool
 	carouselOff      bool                       // disables the wide single-pane horizontal workspace carousel
 	carouselScroll   *ui.ScrollState            // persistent native MyGo 1.0 ScrollSnap state for the carousel rail
 	carouselCards    []ui.Element               // persistent card elements inside the native ScrollSnap rail
@@ -247,28 +248,38 @@ const next = "next"
 // after another screen or conversation showed (Providers signs in; a conversation's model change
 // becomes the default).
 func (a *app) starts() *Tab {
-	if a.fresh == nil && !a.reading && a.o.state.Up {
-		a.reading = true
-		a.readDefault(a.o.state.Self, func(t *Tab) { a.reading, a.fresh = false, t })
+	if a.fresh == nil && a.o.state.Up {
+		a.readDefault(a.o.state.Self)
 	}
 	return a.fresh
 }
 
 // readDefault reads what a new conversation on a machine starts on: its models, the default and
 // the default's reasoning. A machine that cannot say leaves the model to Providers, until the next read.
-func (a *app) readDefault(peer string, done func(*Tab)) {
+func (a *app) readDefault(peer string) {
+	if peer == "" || a.reading[peer] != nil {
+		return
+	}
+	if a.reading == nil {
+		a.reading = map[string]*Tab{}
+	}
+	t := &Tab{Peer: peer, Where: device}
+	a.reading[peer] = t
 	then(a.o, func(r struct {
 		Models, Levels    []string
 		Default, Thinking string
 	}, err error) {
-		t := &Tab{Peer: peer, Where: device, Model: r.Default, Models: r.Models, Thinking: r.Thinking, Levels: r.Levels, Loaded: err == nil}
-		if peer != a.o.state.Self {
+		if a.reading[peer] != t {
+			return
+		}
+		delete(a.reading, peer)
+		t.Model, t.Models, t.Thinking, t.Levels, t.Loaded = r.Default, r.Models, r.Thinking, r.Levels, err == nil
+		if peer == a.o.state.Self {
+			a.fresh = t
+		} else {
 			t.Where = a.machineName(peer)
 		}
 		a.defaults[peer] = t
-		if done != nil {
-			done(t)
-		}
 	}, "models", "machine", peer)
 }
 
@@ -302,11 +313,8 @@ func (a *app) makeDefault(peer, model, level string) {
 		if err != nil {
 			a.say(err.Error())
 		}
-		a.readDefault(peer, func(t *Tab) {
-			if peer == a.o.state.Self {
-				a.fresh = t
-			}
-		})
+		delete(a.reading, peer)
+		a.readDefault(peer)
 	}, "default", "machine", peer, "name", model, "level", level)
 }
 
@@ -394,6 +402,7 @@ func (a *app) view() {
 		a.o.onUpdate = a.bumpData
 	}
 	c := ui.Current()
+	a.tileClock = c
 	bindClickBridge(c, a.bumpCard)
 	theme()
 	o := a.o
@@ -473,6 +482,10 @@ func (a *app) view() {
 		ui.DynamicOn(func() stageKey {
 			return a.currentStageKey(c.Size().Get().Width, c.Theme().Dark)
 		}, func(k stageKey) {
+			if wide := c.Size().Get().Width >= carouselMinWidth; wide != a.wide {
+				a.wide = wide
+				a.syncShownTabs()
+			}
 			switch k.mode {
 			case "overview":
 				defer beginClickScope(c, "overview")()
@@ -628,10 +641,25 @@ func (a *app) view() {
 			a.renameSheet()
 		})
 
-		// Remaining lightweight overlays (interrupt, pairRequest, image viewer, toast).
+		// Successive questions can share an ID. Keep the dialog (and its text field)
+		// mounted across unrelated updates, but replace it when the question changes.
+		pending := ui.NewMemoFunc(a.pendingInterrupt, func(x, y *interruption) bool { return reflect.DeepEqual(x, y) })
+		ui.DynamicOn(pending.Get, func(q *interruption) {
+			if q == nil {
+				return
+			}
+			if q.claimant != "" {
+				a.pairRequest(Claim{Claimant: q.claimant})
+				return
+			}
+			a.interrupt(q.ask, q.where, func(v *string, ticked []string) { o.send("answer", "tab", q.tab, "value", v, "ticked", ticked) })
+		})
 		ui.DynamicOn(a.rev.Get, func(int) {
 			defer beginClickScope(c, "overlays")()
-			a.overlays()
+			if a.viewing[0] != "" {
+				a.viewer()
+			}
+			a.toast()
 		})
 	})
 }
@@ -690,47 +718,40 @@ func (a *app) syncStateForFrame() {
 	a.settlePinch()
 }
 
-// syncShownTabs tells Mitosis view which tabs are currently visible (active workspace + carousel
-// neighbors ±1, or all tabs in Overview) so neighbors always receive live streaming progression.
 func (a *app) syncShownTabs() {
 	if a.o == nil {
 		return
 	}
-	var shown []string
 	if a.overview {
-		for _, t := range a.o.state.Tabs {
-			shown = append(shown, t.ID)
+		// Use the latest tab metadata and retained previews without opening each thread.
+		a.o.show(nil, 0)
+		return
+	}
+	a.overviewFilter = ""
+	var shown []string
+	add := func(root *tile) {
+		if root == nil {
+			return
 		}
-	} else {
-		if top := a.onScreen(); top != nil {
-			for _, t := range top.tiles(nil) {
-				if t.tab != "" && !isClientTab(t.tab) && !slices.Contains(shown, t.tab) {
-					shown = append(shown, t.tab)
-				}
-			}
-		}
-		if !a.carouselOff && len(a.workspaces) >= 1 {
-			if a.home {
-				for _, t := range a.workspaces[0].root.tiles(nil) {
-					if t.tab != "" && !isClientTab(t.tab) && !slices.Contains(shown, t.tab) {
-						shown = append(shown, t.tab)
-					}
-				}
-			} else {
-				for delta := -carouselMountSpan; delta <= carouselMountSpan; delta++ {
-					idx := a.activeWS + delta
-					if idx >= 0 && idx < len(a.workspaces) {
-						for _, t := range a.workspaces[idx].root.tiles(nil) {
-							if t.tab != "" && !isClientTab(t.tab) && !slices.Contains(shown, t.tab) {
-								shown = append(shown, t.tab)
-							}
-						}
-					}
-				}
+		for _, t := range root.tiles(nil) {
+			if !t.shell && t.tab != "" && !isClientTab(t.tab) && !slices.Contains(shown, t.tab) {
+				shown = append(shown, t.tab)
 			}
 		}
 	}
-	a.o.show(shown)
+	if !a.home {
+		add(a.onScreen())
+	}
+	active := len(shown)
+	if a.wide && !a.carouselOff {
+		center := a.carouselRailIndex() - 1
+		for _, idx := range []int{center - 1, center + 1} {
+			if idx >= 0 && idx < len(a.workspaces) {
+				add(a.workspaces[idx].root)
+			}
+		}
+	}
+	a.o.show(shown, active)
 }
 
 // titleBar is the top of a tile: it drags the window, leaves the window's controls their room in
@@ -838,12 +859,6 @@ func (a *app) forget(id string) {
 		delete(a.files, id)
 	}
 	delete(a.terms, id)
-	if a.o != nil {
-		if t := a.o.tab(id); t != nil && t.Ask != nil {
-			delete(a.asked, t.Ask.ID)
-			delete(a.answer, t.Ask.ID)
-		}
-	}
 	delete(a.shells, id)
 	delete(a.drafts, id)
 	delete(a.found, id)
@@ -892,7 +907,7 @@ func (a *app) send(t *Tab, text string) {
 	if t != nil {
 		id = t.ID
 	}
-	if t == nil && a.target != [2]string{} && !strings.HasPrefix(text, "/") {
+	if t == nil && (a.target[1] != "" || a.target[0] != "" && a.target[0] != a.o.state.Self) && !strings.HasPrefix(text, "/") {
 		then(a.o, func(r struct{ Tab string }, err error) {
 			if err != nil && a.drafts[""] == "" {
 				a.drafts[""] = text // the text goes back where it was typed
@@ -945,23 +960,23 @@ func (a *app) open(key string) {
 	}, "open", "key", key)
 }
 
-// start starts Orb on a machine, in a folder or (cwd empty) where it starts, and opens it.
-// start makes a machine's folder where Home's next message goes, and shows Home: a conversation
-// opens with its first message, never as an empty tab.
+// Home filters and the next message share a target. An empty machine shows all
+// peers; an explicit self narrows the list without changing where messages go.
 func (a *app) aimHome(machine, cwd string) {
+	prev := cmp.Or(a.target[0], a.o.state.Self)
 	a.target = [2]string{machine, cwd}
 	peer := cmp.Or(machine, a.o.state.Self)
-	if peer != "" {
-		a.readDefault(peer, nil)
+	if peer != "" && peer != prev {
+		if len(a.attachments[""]) > 0 {
+			delete(a.attachments, "")
+			a.say("Device changed. Reattach files for this device.")
+		}
+		a.readDefault(peer)
 	}
 }
 
 func (a *app) start(machine, cwd string) {
 	a.aimHome(machine, cwd)
-	if machine != "" && machine != a.o.state.Self {
-		a.deviceFilter = machine
-	}
-	a.folderFilter = cwd
 	a.show("")
 }
 
@@ -993,7 +1008,7 @@ func (a *app) chooseWhere() {
 	}
 	a.picker = &picker{title: "start on", options: options, hues: hues, at: &a.active.whereAt, pick: func(s string) {
 		if at := slices.Index(options, s); at == 0 {
-			a.target = [2]string{}
+			a.aimHome("", "")
 		} else {
 			a.explore(hosts[at-1])
 		}
@@ -1023,7 +1038,7 @@ func (a *app) chooseModel(t *Tab, keyed bool) {
 		a.defaults[t.Peer] = t
 	}
 	// Asked as it opens: a conversation elsewhere may have changed it.
-	a.readDefault(t.Peer, nil)
+	a.readDefault(t.Peer)
 	a.bump()
 }
 
@@ -1373,31 +1388,30 @@ func keys(k string) string {
 	return "Ctrl+" + strings.ReplaceAll(k, "⇧", "Shift+")
 }
 
-// overlays: an interrupt stops the world once its conversation is on screen; out of sight it waits,
-// its tab marked and Home saying it needs you. Then the sheets.
-func (a *app) overlays() {
+type interruption struct {
+	tab, where, claimant string
+	ask                  Ask
+}
+
+func (a *app) pendingInterrupt() *interruption {
+	_ = a.bothRev()
 	o := a.o
-	var asking *Tab
-	if !a.overview {
-		if t := o.tab(a.tab); t != nil && t.Ask != nil && a.top().kind == "" {
-			asking = t
-		}
-		for i := range o.state.Tabs {
-			if t := &o.state.Tabs[i]; asking == nil && t.Ask != nil && slices.Contains(o.shown, t.ID) {
+	if !a.overview && !a.home {
+		active := o.shown[:o.activeCount]
+		var asking *Tab
+		for _, id := range active {
+			if t := o.tab(id); t != nil && t.Ask != nil && (asking == nil || id == a.tab) {
 				asking = t
 			}
 		}
+		if asking != nil {
+			return &interruption{tab: asking.ID, where: asking.Where, ask: *asking.Ask}
+		}
 	}
-	if asking != nil {
-		id := asking.ID
-		a.interrupt(*asking.Ask, func(v *string) { o.send("answer", "tab", id, "value", v) })
-	} else if cl := o.state.Claim; cl != nil && cl.Claimant != a.answered {
-		a.pairRequest(*cl)
+	if cl := o.state.Claim; cl != nil && cl.Claimant != a.answered {
+		return &interruption{claimant: cl.Claimant}
 	}
-	if a.viewing[0] != "" {
-		a.viewer()
-	}
-	a.toast()
+	return nil
 }
 
 // bumpCard refreshes UI after a press() bridge click; if the click came from inside a carousel
@@ -1782,14 +1796,13 @@ func popoverRect(b ui.Rect, open *bool, width float32, keyed bool, body func(), 
 			style.Position(style.Absolute),
 			style.Left(left),
 			pos,
-			style.Width(width),
+			style.Width(min(width, max(sz.Width-16, 1))),
 			style.MaxHeight(max(room-16, 160)),
-			style.Radius(12),
+			style.Radius(pane),
 			style.Background(pal.bg),
 			style.BorderWidth(1),
 			style.BorderColor(pal.rule),
 			style.Overflow(style.Clip),
-			style.Shadow(style.BoxShadow{X: 0, Y: 12, Blur: 32, Color: style.RGBA(0, 0, 0, map[bool]float32{true: 0.4, false: 0.14}[c.Theme().Dark])}),
 		)
 		_ = keyed
 		body()
@@ -1808,9 +1821,8 @@ func modal(open *bool, width float32, body func(), onClose ...func()) {
 		backdrop.Style(style.Background(style.RGBA(0, 0, 0, 0.32)))
 		panel.Style(
 			style.Direction(style.Vertical),
-			style.Width(width), style.MaxHeight(style.Percent(80)), style.Radius(14),
+			style.Width(width), style.MaxWidth(style.Percent(96)), style.MaxHeight(style.Percent(80)), style.Radius(pane),
 			style.Background(pal.bg), style.BorderWidth(1), style.BorderColor(pal.rule), style.Overflow(style.Clip),
-			style.Shadow(style.BoxShadow{X: 0, Y: 16, Blur: 48, Color: style.RGBA(0, 0, 0, 0.25)}),
 		)
 		body()
 	})

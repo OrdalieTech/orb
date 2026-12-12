@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// The prompt box: a draft per conversation, the slash palette and `@` completion above it, and
 /// under it where it runs, the model and its reasoning, what the context and plan have left, and
@@ -343,48 +344,120 @@ private struct Pill: View {
     }
 }
 
-/// A plugin stopping the world until someone answers: an approval, or one question of a series.
+/// A plugin waiting on an answer, over the whole app on the rupture red: an approval, a pairing, or
+/// one question of a series. The request's first line is the question, the rest scrolls under it;
+/// the choices wait at the bottom, the ordinary question's default filled black.
 struct Interrupt: View {
     let ask: Ask
     let answer: (String?) -> Void
     @State private var text = ""
+    @Environment(\.accessibilityReduceMotion) private var still
 
-    /// A choice, ⌘1 to ⌘9 for the first nine.
-    private func choice(_ i: Int) -> some View {
-        Button { answer(ask.choices[i]) } label: {
-            HStack(spacing: 10) {
-                Text(shortcut + "\(i + 1)").font(.mono(Size.small, .semibold)).foregroundStyle(Ink.meta)
-                Text(ask.choices[i]).frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(.horizontal, 12).padding(.vertical, 7).background(Ink.fg.opacity(0.06), in: .rect(cornerRadius: 8)).contentShape(.rect)
+    private var word: String {
+        switch ask.owner {
+        case "permissions": "Approval"
+        case "mitosis": "Pairing"
+        default: "Question"
         }
-        .buttonStyle(.plain)
-        .keyboardShortcut(i < 9 ? KeyboardShortcut(KeyEquivalent(Character(String(i + 1)))) : nil)
     }
 
+    /// Flat, a darker red: neutral choices and the answer field.
+    private let shade = Ink.black.opacity(0.12)
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Stretch(text: ask.owner == "permissions" ? "APPROVAL" : "QUESTION", height: 30, color: Ink.rupture)
-            Text(ask.title).font(.mono(Size.body + 1, .semibold)).textSelection(.enabled)
-            if !ask.message.isEmpty { Text(ask.message).font(.mono(Size.small)).foregroundStyle(Ink.meta) }
-            ForEach(ask.choices.indices, id: \.self) { i in choice(i) }
-            HStack {
-                if ask.free {
-                    TextField("answer", text: $text).textFieldStyle(.plain).padding(8)
-                        .background(Ink.fg.opacity(0.06), in: .rect(cornerRadius: 8))
-                        .onSubmit { if !text.isEmpty { answer(text); text = "" } }
+        let all = (ask.title + "\n" + ask.message).trimmingCharacters(in: .whitespacesAndNewlines)
+        let detail = all.drop { $0 != "\n" }.trimmingCharacters(in: .whitespacesAndNewlines)
+        GeometryReader { g in
+            VStack(alignment: .leading, spacing: 0) {
+                Card(word: word).frame(height: min(96, g.size.height * 0.15)).padding(.top, 8)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text(all.prefix { $0 != "\n" }).font(.mono(Size.body + 6, .bold))
+                        if !detail.isEmpty { Text(detail).font(.mono(Size.small + 1)) }
+                    }
+                    .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(16)
                 }
-                Spacer()
-                Button("dismiss") { answer(nil) }.buttonStyle(.plain).foregroundStyle(Ink.meta).keyboardShortcut(.cancelAction)
+                // Long choices scroll too, in at most half the screen.
+                ScrollView {
+                    VStack(spacing: 8) {
+                        ForEach(ask.choices.indices, id: \.self, content: choice)
+                        if ask.free {
+                            TextField("", text: $text, prompt: Text("Type an answer").foregroundStyle(Ink.black.opacity(0.6)))
+                                .textFieldStyle(.plain).font(.mono(Size.body + 1)).submitLabel(.send)
+                                .padding(.horizontal, 16).frame(minHeight: 56).background(shade)
+                                .onSubmit { if !text.isEmpty { answer(text); text = "" } }
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                }
+                .frame(maxHeight: g.size.height * 0.5).fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Text(ask.owner).lineLimit(1)
+                    Spacer()
+                    Button { answer(nil) } label: { Text("Dismiss").frame(minHeight: 44).contentShape(.rect) }.keyboardShortcut(.cancelAction)
+                }
+                .font(.mono(Size.small, .semibold)).padding(.horizontal, 16)
             }
         }
-        .padding(16)
-        .surface(14, accent: Ink.rupture.opacity(0.7))
-        .frame(maxWidth: 820).padding(.horizontal, 16).padding(.bottom, 16)
+        .foregroundStyle(Ink.black).tint(Ink.black).buttonStyle(.plain)
+        .background(Ink.rupture.ignoresSafeArea())
+        .accessibilityAddTraits(.isModal)
+        // It rises over the app; with Reduce Motion it only fades in.
+        .transition(still ? .opacity : .move(edge: .bottom))
+    }
+
+    /// A choice as a full-width row, ⌘1 to ⌘9 for the first nine; pairing takes no shortcut, so a
+    /// keystroke meant for something else never lets a device in.
+    private func choice(_ i: Int) -> some View {
+        let first = i == 0 && word == "Question", pairing = ask.owner == "mitosis"
+        return Button { answer(ask.choices[i]) } label: {
+            HStack(spacing: 12) {
+                if !pairing { Text("\(i + 1)") }
+                Text(ask.choices[i]).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .font(.mono(Size.body + 1, .semibold)).foregroundStyle(first ? Ink.rupture : Ink.black)
+            .padding(.horizontal, 16).padding(.vertical, 12).frame(minHeight: 56)
+            .background(first ? Ink.black : shade).contentShape(.rect)
+        }
+        .keyboardShortcut(i < 9 && !pairing ? KeyboardShortcut(KeyEquivalent(Character(String(i + 1)))) : nil)
     }
 }
 
-private let shortcut = ""
+/// The tangent circles use the same 128-unit space as desktop/intervention.svg.
+private struct Card: View {
+    let word: String
+    var body: some View {
+        Canvas { ctx, size in
+            let font = UIFont.systemFont(ofSize: 100, weight: .bold, width: .condensed)
+            let text = ctx.resolve(Text(word).font(Font(font as CTFont)).foregroundStyle(Ink.black))
+            let box = text.measure(in: CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude))
+            // Reserve room for ascenders and descenders outside the capital height.
+            let top = size.height * 0.06, base = size.height * 0.78, h = base - top
+            guard h > 0 else { return }
+            let sy = h / font.capHeight, sx = min((size.width * 0.7 - 16) / box.width, sy)
+            var letters = ctx
+            letters.translateBy(x: 16, y: base)
+            letters.scaleBy(x: sx, y: sy)
+            letters.draw(text, at: CGPoint(x: 0, y: -text.firstBaseline(in: box)), anchor: .topLeading)
+            let x0 = 16 + box.width * sx + h / 6
+            let remaining = size.width - x0 - 16
+            guard remaining > 0 else { return }
+            let unit = min(remaining, h) / 128
+            ctx.translateBy(x: x0 + remaining / 2, y: top + h / 2)
+            ctx.rotate(by: .degrees(-32))
+            ctx.scaleBy(x: unit, y: unit)
+            func circle(_ r: CGFloat) -> Path {
+                Path(ellipseIn: CGRect(x: 58 - 2 * r, y: -r, width: 2 * r, height: 2 * r))
+            }
+            let rings: [(CGFloat, CGFloat)] = [(58, 2), (54, 2.5), (49, 3), (43, 4), (36, 6)]
+            for (r, width) in rings {
+                ctx.stroke(circle(r), with: .color(Ink.black), lineWidth: width)
+            }
+            ctx.fill(circle(26), with: .color(Ink.black))
+        }
+        .accessibilityElement().accessibilityLabel(word).accessibilityAddTraits(.isHeader)
+    }
+}
 
 enum Key { case enter, up, down, tab, escape }
 

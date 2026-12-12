@@ -6,7 +6,7 @@
 // Measures:
 //   - Initial render time & mounted DOM node count for 2,000-row and 5,000-row conversations
 //   - Sustained scroll smoothness (frame P50/P95/P99 & FPS across 60 rapid scroll steps)
-//   - High-frequency token streaming (120 chunks @ 16ms) frame P50/P95/P99 & JS heap delta
+//   - High-frequency token streaming (100 chunks @ 16ms) frame P50/P95/P99 & JS heap delta
 //   - Tab switching latency & Overview / Command Palette / Interrupt interactive checks
 //   - Optional screenshot capture (--screenshots <dir>) for visual inspection
 
@@ -184,7 +184,7 @@ try {
     await cdp.eval(`new Promise((resolve, reject) => {
       const deadline = Date.now() + 12000;
       const check = () => {
-        if (document.querySelectorAll(".virt-row").length > 5 && window.__orbBench) resolve();
+        if (document.querySelectorAll(".carousel-card.active .virt-row").length > 5 && window.__orbBench) resolve();
         else if (Date.now() > deadline) reject(new Error("timeout waiting for .virt-row; html=" + document.body.innerHTML.slice(0, 400)));
         else setTimeout(check, 20);
       };
@@ -200,7 +200,7 @@ try {
 
     // Scroll benchmark: 60 steps across the full scrollHeight measuring real rAF frame times
     const scrollFrames = await cdp.eval(`new Promise(resolve => {
-      const el = document.querySelector(".transcript");
+      const el = document.querySelector(".carousel-card.active .transcript");
       const max = el.scrollHeight - el.clientHeight;
       const frames = [];
       let step = 0, last = performance.now();
@@ -218,7 +218,7 @@ try {
 
     // Streaming burst benchmark: 100 token chunks at 16ms while pinned to bottom
     const streamResult = await cdp.eval(`(async () => {
-      const el = document.querySelector(".transcript");
+      const el = document.querySelector(".carousel-card.active .transcript");
       el.scrollTop = el.scrollHeight;
       await new Promise(r => requestAnimationFrame(r));
       const frames = [];
@@ -232,6 +232,8 @@ try {
       requestAnimationFrame(track);
       await window.__orbBench.startStreamBurst("tab-heavy", 100, 16);
       running = false;
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      if (!el.innerText.includes('token_99')) throw new Error('Final token missing from the active transcript');
       return {
         frames,
         mountedRowsAfter: document.querySelectorAll(".virt-row").length,
@@ -262,9 +264,12 @@ try {
     };
 
     // 1. Ctrl+M on AZERTY keyboard (e.code === "Semicolon", e.key === "m") opens Model Deck; Esc closes even when blurred.
+    const counts = window.__orbBench.requests;
+    const before = { ...counts };
     press("m", { code: "Semicolon", ctrlKey: true });
     await wait();
     const azertyModelOpened = !!document.querySelector(".deck");
+    const singlePickerLoad = ["models", "providers", "accounts"].every(k => counts[k] === (before[k] || 0) + 1);
     document.activeElement?.blur?.();
     press("Escape", { code: "Escape" });
     await wait();
@@ -283,10 +288,11 @@ try {
     document.activeElement?.blur?.();
     press("?", { code: "Slash", shiftKey: true });
     await wait();
-    const shortcutsOpened = document.body.innerText.includes("TUI Core");
+    const shortcuts = '[role="dialog"][aria-label="Keyboard shortcuts"]';
+    const shortcutsOpened = document.querySelector(shortcuts)?.innerText.includes("Workspace & tabs") && !!document.querySelector(shortcuts + ' .kbd-row');
     press("Escape", { code: "Escape" });
     await wait();
-    const shortcutsClosedOnEsc = !document.body.innerText.includes("TUI Core");
+    const shortcutsClosedOnEsc = !document.querySelector(shortcuts);
 
     // 4. Shift+Tab cycles reasoning level.
     const beforeLit = document.querySelectorAll(".meter i.lit").length;
@@ -309,7 +315,7 @@ try {
       configurable: true,
       value: { permission: "default", requestPermission: () => undefined },
     });
-    const ta = document.querySelector(".prompt-input");
+    const ta = document.querySelector('.carousel-card.active [data-prompt-key="tab-heavy"] .prompt-input');
     ta.focus();
     ta.value = "bench send test safari";
     ta.dispatchEvent(new Event("input", { bubbles: true }));
@@ -317,11 +323,13 @@ try {
     ta.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
     await wait(120);
     const sentCleared = ta.value === "";
-    const sentRendered = (document.querySelector(".transcript")?.innerText || "").includes("bench send test safari");
+    const sentRendered = document.querySelector('.carousel-card.active .transcript').innerText.includes('bench send test safari');
     Object.defineProperty(window, "Notification", { configurable: true, value: origNotif });
 
     return {
       azertyModelOpened,
+      singlePickerLoad,
+      singleEditor: document.querySelectorAll('[data-prompt-key="tab-heavy"]').length === 1,
       modelClosedOnEsc,
       ctrlPOpened,
       palClosedOnEsc,
@@ -333,6 +341,68 @@ try {
       sentRendered,
     };
   })()`);
+  await cdp.eval(`(() => {
+    const input = document.querySelector('.carousel-card.active .prompt-input');
+    input.focus();
+    input.value = 'resize draft';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.setSelectionRange(2, 5);
+    window.__orbBench.editor = input;
+  })()`);
+  await cdp.send("Emulation.setDeviceMetricsOverride", { width: 320, height: 640, deviceScaleFactor: 2, mobile: true });
+  interactive.retainedEditor = await cdp.eval(`(async () => {
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const input = window.__orbBench.editor;
+    return input === document.activeElement && input.clientWidth > 0 && input.value === 'resize draft' &&
+      input.selectionStart === 2 && input.selectionEnd === 5 && document.querySelectorAll('.transcript').length === 1;
+  })()`);
+  await cdp.send("Page.navigate", { url: `${url}/?bench=1&demo=running&open=tab-running` });
+  Object.assign(interactive, await cdp.eval(`(async () => {
+    const frame = () => new Promise(requestAnimationFrame);
+    const deadline = Date.now() + 8000;
+    while (!document.querySelector('.prompt-deck[data-prompt-key="tab-running"]')) {
+      if (Date.now() > deadline) throw new Error("running prompt not mounted");
+      await frame();
+    }
+    await frame();
+    const input = [...document.querySelectorAll('[data-prompt-key="tab-running"] .prompt-input')].find(el => el.clientWidth);
+    input.focus();
+    input.value = 'next request';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await frame();
+    const bar = input.closest('form').querySelector('.deck-bar');
+    const centers = [...bar.querySelectorAll('button')].map(button => {
+      const r = button.getBoundingClientRect();
+      return r.y + r.height / 2;
+    });
+    const singleRow = !!bar.querySelector('.deck-queue') && bar.scrollWidth <= bar.clientWidth && Math.max(...centers) - Math.min(...centers) < 1;
+    window.__orbBench.triggerInterrupt(true, '1 / 2');
+    await frame();
+    document.querySelector('dialog.interrupt .choice').click();
+    window.__orbBench.triggerInterrupt(true, '2 / 2');
+    await frame();
+    const panel = document.querySelector('dialog.interrupt:modal');
+    const freshQuestion = !panel.querySelector('.choice[aria-pressed=true]');
+    const takeover = panel?.clientHeight === innerHeight && panel.clientWidth === innerWidth;
+    panel.querySelector('.choice').click();
+    await frame();
+    const checked = !!panel.querySelector('.choice[aria-pressed=true]');
+    panel.querySelector('button[type=submit]').click();
+    await frame();
+    while (panel.isConnected && Date.now() < deadline) await frame();
+    const promptRestored = document.activeElement === input && input.value === 'next request';
+    document.querySelector('.overview-toggle').click();
+    await frame();
+    const filters = document.querySelectorAll('.channels button');
+    filters[1].click();
+    await frame();
+    const runningOnly = document.querySelectorAll('.ov-card').length === 2 && document.querySelectorAll('.ov-card .signal.run').length === 2;
+    filters[2].click();
+    await frame();
+    const waitingOnly = document.querySelectorAll('.ov-card').length === 1 && !!document.querySelector('.ov-card[data-tab-id="tab-ask"] .signal.ask');
+    return { singleRow, takeover, checked, freshQuestion, promptRestored, runningOnly, waitingOnly };
+  })()`));
+  await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1360, height: 860, deviceScaleFactor: 2, mobile: false });
   results.interactive = interactive;
   for (const [k, v] of Object.entries(interactive)) {
     if (!v) throw new Error(`Interactive assertion failed: ${k} = ${v}`);
@@ -359,7 +429,7 @@ try {
     await snap("03-chat-dark");
     await cdp.eval(`document.documentElement.setAttribute("data-theme", "light")`);
     await snap("04-chat-light");
-    await cdp.eval(`document.querySelector('[aria-label="Overview grid"]')?.click()`);
+    await cdp.eval(`document.querySelector('.overview-toggle').click()`);
     await snap("05-overview-light");
     await cdp.eval(`document.querySelector('[aria-label="Settings"]')?.click()`);
     await snap("06-settings-light");

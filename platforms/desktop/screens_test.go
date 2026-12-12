@@ -98,12 +98,7 @@ func testApp(t *testing.T, o *Orb) *app {
 	pairing.editing, pairing.err, pairing.paired, pairing.inviting, pairing.invited = false, "", time.Time{}, false, false
 	pairing.updating, pairing.spreadLoaded, pairing.spreadLoading, pairing.spread = nil, false, false, SpreadInfo{}
 	pairing.sshTarget, pairing.sshBusy, pairing.sshStatus, pairing.sshErr = "", false, "", ""
-	a := &app{
-		drafts: map[string]string{}, found: map[string][]Completion{}, foundFor: map[string]string{}, shells: map[string]*shell{},
-		answer: map[string]string{}, expanded: map[string]bool{}, details: map[string]map[string]string{},
-		pics: map[string]*ui.Bitmap{}, loading: map[string]bool{}, asked: map[string]time.Time{},
-		defaults: map[string]*Tab{},
-	}
+	a := newApp()
 	a.root = &tile{}
 	a.active = a.root
 	a.o = o
@@ -365,7 +360,7 @@ func TestExplorerShowsOnlyItsMachinesFolders(t *testing.T) {
 		Name string `json:"name"`
 		Git  bool   `json:"git"`
 	}{{Name: "only-on-lab"}}}
-	a.deviceFilter = peer // Home narrowed to the peer: its folders' "browse ›"
+	a.aimHome(peer, "") // Home narrowed to the peer: its folders' "browse ›"
 	tt := ui.NewTester(a.view, 1080, 760)
 	if err := tt.Click("browse ›"); err != nil {
 		t.Fatal(err)
@@ -516,6 +511,22 @@ func TestImageGalleryViewerAndNavigation(t *testing.T) {
 	// Prefetch should have been requested for neighbours img1 and img3 at 2048px.
 	if !a.loading["img1:2048"] || !a.loading["img3:2048"] {
 		t.Fatalf("expected neighbours prefetched, loading = %v", a.loading)
+	}
+}
+
+func TestGalleryOnlyKeepsCurrentAndAdjacentFullImages(t *testing.T) {
+	a := app{viewRefs: []string{"one", "two", "three", "four"}, viewIndex: 1, viewing: [2]string{"two", "thread"}, pics: map[string]*ui.Bitmap{"four:384": nil}}
+	for _, ref := range a.viewRefs {
+		a.pics[ref+":2048"] = nil
+	}
+	a.trimGallery()
+	if _, ok := a.pics["four:2048"]; ok || len(a.pics) != 4 {
+		t.Fatalf("gallery contents %v", a.pics)
+	}
+	a.viewing = [2]string{}
+	a.trimGallery()
+	if _, ok := a.pics["four:384"]; !ok || len(a.pics) != 1 {
+		t.Fatalf("closed gallery contents %v", a.pics)
 	}
 }
 

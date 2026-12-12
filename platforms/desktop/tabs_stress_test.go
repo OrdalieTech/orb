@@ -340,14 +340,14 @@ func TestCarouselTabFocusFollowsSideFocusAndUpdatesShownNeighbors(t *testing.T) 
 	// Switching via carousel must immediately update o.shown to include the new ±1 neighbors
 	// and bump Top Bar state so tab focus follows side focus.
 	revBefore := a.rev.Get()
-	a.selectWorkspaceFromCarousel(2)
+	a.selectRailFromCarousel(3)
 	frames(tt, a.o)
 
 	if a.activeWS != 2 || a.tab != "t2" {
 		t.Fatalf("expected activeWS=2 tab=t2, got ws=%d tab=%q", a.activeWS, a.tab)
 	}
 	if a.rev.Get() <= revBefore {
-		t.Fatalf("expected selectWorkspaceFromCarousel to bump Top Bar rev")
+		t.Fatalf("expected selectRailFromCarousel to bump Top Bar rev")
 	}
 	for _, want := range []string{"t1", "t2", "t3"} {
 		if !slices.Contains(a.o.shown, want) {
@@ -359,6 +359,107 @@ func TestCarouselTabFocusFollowsSideFocusAndUpdatesShownNeighbors(t *testing.T) 
 			t.Fatalf("expected workspace %d to remain mounted around activeWS=2", idx)
 		}
 	}
+}
+
+func TestOnlyForegroundQuestionsInterruptOnStateUpdates(t *testing.T) {
+	o := testOrb(State{Self: self, Up: true, Tabs: []Tab{{ID: "a", Title: "First", Peer: self}, {ID: "b", Title: "Next", Peer: self}}}, Home{}, nil)
+	a := testApp(t, o)
+	a.syncTabs()
+	a.selectWorkspace(0, false)
+	tt := ui.NewTester(a.view, 1440, 800)
+	frames(tt, o)
+	state := func(title string) {
+		t.Helper()
+		ask := "null"
+		if title != "" {
+			ask = fmt.Sprintf(`{"id":"same","title":%q,"choices":["allow","deny"]}`, title)
+		}
+		o.heard([]byte(fmt.Sprintf(`{"t":"state","self":%q,"up":true,"tabs":[{"id":"a","title":"First","peer":%q,"ask":%s},{"id":"b","title":"Next","peer":%q,"ask":{"id":"other","title":"Other request","choices":["neighbor choice"]}}]}`, self, self, ask, self)))
+		frames(tt, o)
+		if tt.HasText("neighbor choice") || tt.HasExactText("Question") != (title != "") || title != "" && !tt.HasExactText(title) {
+			t.Fatalf("foreground %q, got %v", title, tt.Texts())
+		}
+	}
+	state("")
+	state("First request")
+	state("Next request")
+	state("")
+}
+
+func TestTurnSpansKeepTheLastTenCompleteTurns(t *testing.T) {
+	var rows []Row
+	for i := range 40 {
+		kind := "md"
+		if i%5 < 2 {
+			kind = "you"
+		}
+		rows = append(rows, Row{Key: fmt.Sprint(i), Kind: kind})
+		full := turns(rows, false, false)
+		preview := turns(rows, true, true)
+		if preview[0].from != -1 || !slices.Equal(preview[1:], full[max(0, len(full)-11):]) {
+			t.Fatalf("%d rows: preview %v, full %v", len(rows), preview, full)
+		}
+	}
+}
+
+func TestHiddenWindowSuspendsUntilFocus(t *testing.T) {
+	o := testOrb(State{}, Home{}, nil)
+	sent := wireCapture(t, o, nil)
+	o.setVisible(true)
+	o.show([]string{"a", "b"}, 1)
+	o.suspend()
+	o.suspend()
+	o.show([]string{"b", "c"}, 1)
+	o.setVisible(true)
+	if _, err := o.ask("barrier"); err != nil {
+		t.Fatal(err)
+	}
+	var shows []string
+	sent(func(m map[string]any) bool {
+		if m["do"] == "show" {
+			shows = append(shows, fmt.Sprint(m["tabs"], m["preview"]))
+		}
+		return m["do"] == "barrier"
+	})
+	if !slices.Equal(shows, []string{"[a] [b]", "<nil> <nil>", "[b] [c]"}) {
+		t.Fatalf("show sequence: %v", shows)
+	}
+}
+
+func TestRowsPatchUpdatesOnlyMountedReaders(t *testing.T) {
+	o := testOrb(State{Self: self, Up: true, Tabs: []Tab{{ID: "a", Title: "First", Peer: self, Loaded: true}, {ID: "b", Title: "Next", Peer: self, Loaded: true}}}, Home{}, nil)
+	a := testApp(t, o)
+	a.syncTabs()
+	a.selectWorkspace(0, false)
+	tt := ui.NewTester(a.view, 1440, 800)
+	frames(tt, o)
+	if !slices.Equal(o.shown, []string{"a", "b"}) || o.activeCount != 1 {
+		t.Fatalf("initial shown %v active %d", o.shown, o.activeCount)
+	}
+	stream := func(text string) {
+		t.Helper()
+		rev := a.dataRev.Peek()
+		o.heard([]byte(fmt.Sprintf(`{"t":"rows","tab":"a","at":0,"rows":[{"k":"same","kind":"md","block":{"type":"p","spans":[{"t":%q}]}}]}`, text)))
+		drain(o)
+		tt.Frame()
+		if !tt.HasText(text) || a.dataRev.Peek() != rev {
+			t.Fatalf("patch %q missing or triggered a global refresh", text)
+		}
+	}
+	stream("first answer")
+	stream("later answer")
+	tt.Resize(930, 800)
+	frames(tt, o)
+	if !slices.Equal(o.shown, []string{"a"}) || o.activeCount != 1 {
+		t.Fatalf("narrow window kept previews: %v", o.shown)
+	}
+	a.overview = true
+	a.bump()
+	frames(tt, o)
+	if len(o.shown) != 0 {
+		t.Fatalf("Overview opened tabs %v", o.shown)
+	}
+	stream("overview answer")
 }
 
 func TestCarouselNeighborsRenderLiveStreamingProgression(t *testing.T) {
@@ -377,7 +478,9 @@ func TestCarouselNeighborsRenderLiveStreamingProgression(t *testing.T) {
 		"t2": {{Key: "p2", Kind: "md", Block: &Block{Type: "p", Spans: []Span{{Text: "alpha"}}}}},
 	}
 	o := testOrb(st, Home{}, rows)
-	o.rowRev = map[string]int{"t0": 1, "t1": 1, "t2": 1}
+	for _, id := range []string{"t0", "t1", "t2"} {
+		o.rowRevision(id).Set(1)
+	}
 	a := testApp(t, o)
 	a.syncTabs()
 	a.selectWorkspace(1, false)
@@ -391,10 +494,10 @@ func TestCarouselNeighborsRenderLiveStreamingProgression(t *testing.T) {
 	// Simulate streaming token arrival inside an existing Markdown paragraph span (len(rows)
 	// and len(Block.Text) stay unchanged; only Block.Spans + o.rowRev + Processes update).
 	a.o.rows["t0"][0].Block.Spans[0].Text = "step 1 -> step 2 live progress"
-	a.o.rowRev["t0"]++
+	a.o.rowRevision("t0").Set(2)
 	a.o.state.Tabs[2].Processes = []Process{{ID: "sub-1", Kind: "subagent", Verb: "worker", Detail: "running tests", State: "running"}}
 	a.o.rows["t2"][0].Block.Spans[0].Text = "alpha -> beta live progress"
-	a.o.rowRev["t2"]++
+	a.o.rowRevision("t2").Set(2)
 	a.bumpData()
 	frames(tt, a.o)
 

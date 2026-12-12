@@ -1,9 +1,9 @@
 <script>
   import { orb } from "../lib/store.svelte.js";
-  import { processIconName, stripAnsi, tokenizeText } from "../lib/utils.js";
+  import { stripAnsi, tokenizeText } from "../lib/utils.js";
   import MarkdownBlocks from "./MarkdownBlocks.svelte";
   import ActionItem from "./ActionItem.svelte";
-  import Icon from "./Icon.svelte";
+  import AgentSignal from "./AgentSignal.svelte";
 
   let { row, tabId, expandedMap, onToggle } = $props();
 
@@ -226,7 +226,7 @@
         <button class="run-head" type="button" data-no-copy onclick={() => onToggle(row.k)} aria-expanded={groupOpen}>
           <span class="run-glyph">
             {#if row.live}
-              <i class="led round live" style="--hue: var(--rupture)"></i>
+              <i class="led round live" style="--hue: var(--active)"></i>
             {:else}
               <span>{groupOpen ? "⌄" : "›"}</span>
             {/if}
@@ -276,7 +276,11 @@
       {#if isPeer}
         <i class="led round" class:live={ex.live} style={peerHue !== null && peerHue !== undefined ? `--hue: var(--hue${peerHue})` : ""}></i>
       {/if}
-      <span class="peer-arrow" aria-hidden="true">{ex.dir === "in" ? "←" : "→"}</span>
+      {#if isPeer}
+        <span class="peer-arrow" aria-hidden="true">{ex.dir === "in" ? "←" : "→"}</span>
+      {:else if !ex.children?.length}
+        <AgentSignal state={ex.failed ? 'failed' : ex.state} live={ex.live} />
+      {/if}
       {#if canJump}
         <button
           type="button"
@@ -288,8 +292,8 @@
         <span class="peer-who">{ex.who}</span>
       {/if}
       {#if ex.status}
+        <span class="leader" aria-hidden="true"></span>
         <span class="peer-status" class:live={ex.live} class:failed={ex.failed}>
-          {#if ex.live && !isPeer}<i class="led round live"></i>{/if}
           {ex.status}
         </span>
       {/if}
@@ -315,21 +319,8 @@
               aria-expanded={cOpen}
               onclick={() => toggleChild(cKey)}
             >
-              <span class="peer-child-status" aria-label={cState}>
-                {#if cState === "completed" || cState === "done"}
-                  <span class="pc-mark done" aria-hidden="true">✓</span>
-                {:else if cState === "failed" || cState === "error"}
-                  <span class="pc-mark failed" aria-hidden="true">!</span>
-                {:else if cState === "queued" || cState === "waiting"}
-                  <i class="led round dim" aria-hidden="true"></i>
-                {:else}
-                  <i class="led round live" aria-hidden="true"></i>
-                {/if}
-              </span>
-              <span class="peer-child-role">
-                <Icon name={processIconName("subagent", cRole)} size={11} />
-                <span>{cRole}</span>
-              </span>
+              <AgentSignal state={cState} />
+              <span class="peer-child-role">{cRole}</span>
               {#if cPrompt}
                 <span class="peer-child-prompt">{cPrompt}</span>
               {/if}
@@ -405,15 +396,9 @@
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     word-break: break-word;
-    border-radius: 8px;
-    border: 1px solid var(--rule-soft);
+    border-radius: var(--radius-md);
     background: var(--recessed);
     line-height: 1.5;
-  }
-  .you-bubble::before {
-    content: "> ";
-    font-weight: 700;
-    color: var(--fg);
   }
   .tok-skill {
     padding: 0 5px;
@@ -454,33 +439,34 @@
   }
   .row-peer {
     margin: 6px 0;
-    padding: 7px 10px;
-    background: var(--recessed);
-    border: 1px solid var(--rule-soft);
-    border-radius: var(--radius-sm);
+    padding: 10px 12px;
+    background: var(--raised);
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 5px;
+    container-type: inline-size;
   }
   .peer-children {
     display: flex;
     flex-direction: column;
-    gap: 3px;
-    margin-top: 3px;
-    padding-top: 5px;
-    border-top: 1px solid var(--rule-soft);
+    margin-top: 2px;
   }
   .peer-child-wrap {
     display: flex;
     flex-direction: column;
   }
+  .peer-child-wrap + .peer-child-wrap::before {
+    content: '';
+    height: 1px;
+    background: repeating-linear-gradient(90deg, var(--rule) 0 4px, transparent 4px 8px);
+  }
   .peer-child {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 12px;
     width: 100%;
     min-width: 0;
-    padding: 4px 6px;
+    padding: 10px 0;
     border: 0;
     border-radius: var(--radius-sm);
     background: transparent;
@@ -491,31 +477,20 @@
   .peer-child:hover { background: var(--hover); }
   .peer-child.is-done { opacity: 0.78; }
   .peer-child.is-failed { color: var(--rupture); }
-  .peer-child-status {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 12px;
-    height: 16px;
-    flex-shrink: 0;
-  }
-  .peer-child-status .led.dim { opacity: 0.35; animation: none; }
-  .pc-mark { font-size: 11px; font-weight: 700; line-height: 1; }
-  .pc-mark.done { color: var(--ok, #4ade80); }
-  .pc-mark.failed { color: var(--rupture); }
   .peer-child-role {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 1px 6px;
-    border-radius: 999px;
-    border: 1px solid var(--rule-soft);
-    background: var(--bg);
-    color: var(--fg);
-    font-size: 10.5px;
+    flex: none;
+    width: 11ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 13px;
     font-weight: 600;
-    line-height: 1.35;
-    flex-shrink: 0;
+  }
+  @container (max-width: 440px) {
+    .peer-child { display: grid; grid-template-columns: 14px 1fr 10px; gap: 3px 10px; }
+    .peer-child-role { width: auto; }
+    .peer-child-prompt { grid-column: 2; }
+    .peer-child-chev { grid-area: 1 / 3 / 3 / 4; }
   }
   .peer-child-prompt {
     flex: 1;
@@ -537,9 +512,8 @@
   .peer-child-detail {
     margin: 2px 4px 4px 18px;
     padding: 6px 8px;
-    border-left: 1px solid var(--rule);
     background: var(--bg);
-    border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+    border-radius: var(--radius-sm);
     display: flex;
     flex-direction: column;
     gap: 4px;
@@ -564,9 +538,7 @@
     font-size: 11px;
     color: var(--meta);
   }
-  .row-peer.is-failed {
-    border-color: color-mix(in srgb, var(--rupture) 40%, var(--rule-soft));
-  }
+  .row-peer.is-failed .peer-who { color: var(--rupture); }
   .peer-head {
     display: flex;
     align-items: center;
@@ -601,7 +573,9 @@
   }
   .peer-status {
     margin-left: auto;
-    flex-shrink: 0;
+    max-width: 60%;
+    overflow: hidden;
+    overflow-wrap: anywhere;
     display: inline-flex;
     align-items: center;
     gap: 5px;
@@ -609,7 +583,7 @@
     color: var(--meta);
   }
   .peer-status.live {
-    color: var(--fg);
+    color: var(--active);
     font-weight: 600;
   }
   .peer-status.failed {
@@ -744,7 +718,6 @@
   .run-body {
     margin-left: 7px;
     padding-left: 11px;
-    border-left: 1px solid var(--rule);
     animation: drop-in 140ms var(--ease);
   }
   .pictures {

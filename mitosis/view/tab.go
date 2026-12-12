@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path"
 	"regexp"
 	"slices"
@@ -150,34 +151,33 @@ type question struct {
 // tab follows a conversation on Mitosis, this machine's or a peer's, by its session, with the
 // calls `orb mitosis view` makes and long polls. Its fields are guarded by the app's lock.
 type tab struct {
-	a                      *App
-	Tab                           // what the app draws
-	running                bool   // an Orb was found running its thread
-	session                string // the thread, kept across the Orbs that serve it
-	info                   descriptor
-	cursor, pulse          string
-	from                   int // the first message shown, once known: reloads keep the window, so rows keep their keys
-	stale, gone, reopening bool
-	catchUp                bool      // Revision moved ahead of cursor: drain events non-blocking on next step
-	threadRead             bool      // its thread was read while no Orb ran it
-	describedAt            time.Time // last successful conversation.describe timestamp
-	said                   int       // the answers its Orb counted, as last described
-	wakes                  bool      // on screen and among the last seen: it starts its Orb when none runs
-	ended                  bool      // a turn ended since the last flush, as the stream said
-	watched, follows       bool
-	seen                   time.Time
-	asked                  string
-	questions              []question
-	answers                []any
-	activityProcs          []Process // live records reported by plugins/activity via widget:activity slot
-	queued, queuedFrom     string    // a message waiting for the Orb (a new or reopened thread) to hold another session
-	nextTry                time.Time
-	tr                     transcript
-	rows                   []json.RawMessage // what the app last received
-	drawn                  []*item           // the items those rows showed
-	wake                   chan struct{}
-	done                   chan struct{}
-	cancelPoll             context.CancelFunc
+	a                         *App
+	Tab                              // what the app draws
+	running                   bool   // an Orb was found running its thread
+	session                   string // the thread, kept across the Orbs that serve it
+	info                      descriptor
+	cursor, pulse             string
+	from                      int // the first message shown, once known: reloads keep the window, so rows keep their keys
+	stale, gone, reopening    bool
+	catchUp                   bool // Revision moved ahead of cursor: drain events non-blocking on next step
+	threadRead                bool // its thread was read while no Orb ran it
+	said                      int  // the answers its Orb counted, as last described
+	wakes                     bool // on screen and among the last seen: it starts its Orb when none runs
+	ended                     bool // a turn ended since the last flush, as the stream said
+	watched, preview, follows bool
+	seen                      time.Time
+	asked                     string
+	questions                 []question
+	answers                   []any
+	activityProcs             []Process // live records reported by plugins/activity via widget:activity slot
+	queued, queuedFrom        string    // a message waiting for the Orb (a new or reopened thread) to hold another session
+	nextTry                   time.Time
+	tr                        transcript
+	rows                      []json.RawMessage // what the app last received
+	drawn                     []*item           // the items those rows showed
+	wake                      chan struct{}
+	done                      chan struct{}
+	cancelPoll                context.CancelFunc
 }
 
 // tail is how many messages a conversation opens with; earlier ones load on demand.
@@ -337,7 +337,17 @@ func (t *tab) describe() bool {
 		d.Models, d.Commands = t.info.Models, t.info.Commands
 	}
 	same := d.Target.Session == t.info.Target.Session
-	t.info, t.Online, t.gone, t.describedAt = d, true, false, time.Now()
+	t.info, t.Online, t.gone = d, true, false
+	// A sleeping thread's host.read can precede its first descriptor.
+	if len(t.tr.entryIDs) == 0 && len(d.EntryIDs) > 0 && t.from > 0 {
+		t.tr.userBase = max(len(d.EntryIDs)-t.tr.users, 0)
+	}
+	// Branch controls and entry IDs can change without a message event.
+	if !slices.Equal(t.tr.entryIDs, d.EntryIDs) || !maps.EqualFunc(t.tr.branches, d.Branches, func(x, y branchInfo) bool {
+		return x.Index == y.Index && slices.Equal(x.Siblings, y.Siblings)
+	}) {
+		t.drawn = nil
+	}
 	t.tr.entryIDs, t.tr.branches = d.EntryIDs, d.Branches
 	// The next long poll waits for a change since what this describes, not since the last page:
 	// a turn begun and ended in between would otherwise leave the tab working.
@@ -467,7 +477,8 @@ func (t *tab) snapshot() bool {
 			_ = t.remote("events.unsubscribe", map[string]string{"session_id": session, "snapshot_id": snap}, nil)
 		}
 	}()
-	for range 64 {
+	// The retained 16,384-message window needs 128 full pages, more for large messages.
+	for range 256 {
 		params := map[string]any{"session_id": session, "snapshot_id": snap, "offset": offset}
 		if snap == "" && asked < 0 && waits {
 			params["tail"] = tail
@@ -489,12 +500,20 @@ func (t *tab) snapshot() bool {
 		if snap == "" {
 			from = r.From
 		}
+		if r.Offset != "" && (r.Offset == offset || len(r.Messages) == 0) {
+			snap, offset = r.SnapshotID, r.Offset
+			break
+		}
 		messages, snap, offset, partial, cursor = append(messages, r.Messages...), r.SnapshotID, r.Offset, r.Partial, r.Cursor
 		if offset == "" {
 			break
 		}
 	}
 	if offset != "" {
+		// Never keep replaying an oversized or stalled history window. Recover from the tail.
+		a.mu.Lock()
+		t.from = -1
+		a.mu.Unlock()
 		return false
 	}
 	a.mu.Lock()
@@ -943,6 +962,9 @@ func (t *tab) render() {
 	from := 0
 	for from < len(items) && from < len(t.drawn) && items[from] == t.drawn[from] && items[from].face() == items[from].drawn {
 		from++
+	}
+	if from == len(items) && from == len(t.drawn) && (from > 0 || len(t.rows) == 0) {
+		return
 	}
 	rows, last := t.tr.rows()
 	k := 0

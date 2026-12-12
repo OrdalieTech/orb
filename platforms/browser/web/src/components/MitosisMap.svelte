@@ -547,10 +547,6 @@
     onwheel={onWheel}
   >
     <!-- Architectural registration frame marks -->
-    <span class="reg tl" aria-hidden="true"></span>
-    <span class="reg tr" aria-hidden="true"></span>
-    <span class="reg bl" aria-hidden="true"></span>
-    <span class="reg br" aria-hidden="true"></span>
 
     <div
       class="map-world"
@@ -787,19 +783,6 @@
   .map-stage.dragging {
     cursor: grabbing;
   }
-  .reg {
-    position: absolute;
-    width: 12px;
-    height: 12px;
-    pointer-events: none;
-    z-index: 4;
-    border-color: var(--fg);
-    opacity: 0.35;
-  }
-  .reg.tl { top: 12px; left: 12px; border-top: 1px solid; border-left: 1px solid; }
-  .reg.tr { top: 12px; right: 12px; border-top: 1px solid; border-right: 1px solid; }
-  .reg.bl { bottom: 12px; left: 12px; border-bottom: 1px solid; border-left: 1px solid; }
-  .reg.br { bottom: 12px; right: 12px; border-bottom: 1px solid; border-right: 1px solid; }
 
   .map-world {
     position: absolute;

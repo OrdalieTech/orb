@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -166,6 +167,44 @@ func (a *app) openTerm(peer, cwd, splitSide string) {
 	}
 }
 
+// then unmarshals on the RPC goroutine. Only the player needs to be created on the UI thread.
+type fileReply struct {
+	FSRead
+	raw       []byte
+	bitmap    *ui.Bitmap
+	animation ui.VideoDecoder
+}
+
+func (r *fileReply) UnmarshalJSON(b []byte) error {
+	if err := json.Unmarshal(b, &r.FSRead); err != nil || !r.Binary {
+		return err
+	}
+	raw, err := base64.StdEncoding.DecodeString(r.Content)
+	if err != nil {
+		return fmt.Errorf("could not decode binary file: %w", err)
+	}
+	r.Content = ""
+	ext := strings.ToLower(path.Ext(cmp.Or(r.Name, r.Path)))
+	switch ext {
+	case ".gif":
+		r.animation, _ = ui.NewGIFDecoder(raw)
+	case ".apng":
+		r.animation, _ = ui.NewAPNGDecoder(raw)
+	}
+	if r.animation != nil {
+		return nil
+	}
+	if isImageExt(ext) || strings.HasPrefix(r.MIME, "image/") {
+		r.bitmap, err = ui.DecodeBitmap(raw)
+		if err != nil {
+			return fmt.Errorf("could not decode image: %w", err)
+		}
+	} else {
+		r.raw = raw
+	}
+	return nil
+}
+
 func (a *app) loadFilePane(id string) {
 	a.ensurePaneMaps()
 	st := a.files[id]
@@ -182,10 +221,16 @@ func (a *app) loadFilePane(id string) {
 		}
 		a.files[id] = st
 	}
+	if st.loading {
+		return
+	}
 	st.loading = true
 	st.err = ""
 	st.conflict = false
-	then(a.o, func(r FSRead, err error) {
+	then(a.o, func(r fileReply, err error) {
+		if a.files[id] != st {
+			return
+		}
 		st.loading = false
 		if err != nil {
 			st.err = err.Error()
@@ -196,58 +241,19 @@ func (a *app) loadFilePane(id string) {
 		st.modTime = r.ModTime
 		st.binary = r.Binary
 		st.mime = r.MIME
-		st.bitmap = nil
+		st.content, st.savedContent = r.Content, r.Content
+		st.bitmap, st.rawBytes, st.tempPath = r.bitmap, r.raw, ""
 		if st.video != nil {
 			st.video.Close()
 			st.video = nil
 		}
-		if !r.Binary {
-			st.content = r.Content
-			st.savedContent = r.Content
-			return
-		}
-		raw, decErr := base64.StdEncoding.DecodeString(r.Content)
-		if decErr != nil {
-			st.err = "Could not decode binary file"
-			return
-		}
-		st.rawBytes = raw
-		ext := strings.ToLower(path.Ext(st.name))
-		switch {
-		case ext == ".gif":
-			if dec, err := ui.NewGIFDecoder(raw); err == nil {
-				if vp, err := ui.NewVideoPlayer(dec); err == nil {
-					vp.SetLoop(true)
-					st.video = vp
-					return
-				}
+		if r.animation != nil {
+			st.video, err = ui.NewVideoPlayer(r.animation)
+			if err != nil {
+				st.err = err.Error()
+				return
 			}
-			if bmp, err := ui.DecodeBitmap(raw); err == nil {
-				st.bitmap = bmp
-			}
-		case ext == ".apng":
-			if dec, err := ui.NewAPNGDecoder(raw); err == nil {
-				if vp, err := ui.NewVideoPlayer(dec); err == nil {
-					vp.SetLoop(true)
-					st.video = vp
-					return
-				}
-			}
-			if bmp, err := ui.DecodeBitmap(raw); err == nil {
-				st.bitmap = bmp
-			}
-		case isImageExt(ext) || strings.HasPrefix(r.MIME, "image/"):
-			if bmp, err := ui.DecodeBitmap(raw); err == nil {
-				st.bitmap = bmp
-			} else {
-				st.err = "Could not decode image: " + err.Error()
-			}
-		case isVideoExt(ext) || strings.HasPrefix(r.MIME, "video/"):
-			if f, err := os.CreateTemp("", "orb-media-*"+ext); err == nil {
-				_, _ = f.Write(raw)
-				_ = f.Close()
-				st.tempPath = f.Name()
-			}
+			st.video.SetLoop(true)
 		}
 	}, "fs.read", "machine", st.machine, "path", st.path)
 }
@@ -484,8 +490,15 @@ func (a *app) openExternally(st *filePaneState) {
 				a.say("Could not prepare file: " + err.Error())
 				return
 			}
-			_, _ = f.Write(data)
-			_ = f.Close()
+			_, err = f.Write(data)
+			if closeErr := f.Close(); err == nil {
+				err = closeErr
+			}
+			if err != nil {
+				_ = os.Remove(f.Name())
+				a.say("Could not prepare file: " + err.Error())
+				return
+			}
 			st.tempPath = f.Name()
 			target = st.tempPath
 		}
@@ -495,7 +508,7 @@ func (a *app) openExternally(st *filePaneState) {
 	case "darwin":
 		cmd = exec.Command("open", target)
 	case "windows":
-		cmd = exec.Command("cmd", "/c", "start", "", target)
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", target)
 	default:
 		cmd = exec.Command("xdg-open", target)
 	}
@@ -548,33 +561,12 @@ func (a *app) videoPaneBody(st *filePaneState) {
 			ui.Text("▶").Style(style.FontSize(22), style.TextColor(pal.fg))
 			ui.Text(st.name).Style(style.FontSize(15), style.FontWeight(style.Weight(strong)), style.TextColor(pal.fg), style.SingleLine(true))
 			ui.Textf("%s · %s", cmp.Or(st.mime, "video"), formatBytes(st.size)).Style(style.FontSize(12), style.TextColor(pal.meta))
-			target := st.tempPath
-			if target == "" && (st.machine == "" || st.machine == a.o.state.Self) {
-				target = st.path
-			}
-			if target != "" {
-				btn := hover(ui.Row().Key("open-video").Style(style.Margin(6, 0, 0, 0), style.Padding(7, 14), style.Radius(8), style.Background(pal.fg)), pal.fg.Alpha(0.85)).Children(func() {
-					ui.Text("Open in player").Style(style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(pal.bg))
-				})
-				if press(btn) {
-					openFileExternally(target)
-				}
-			}
+			btn := hover(ui.Row().Key("open-video").Style(style.Margin(6, 0, 0, 0), style.Padding(7, 14), style.Radius(8), style.Background(pal.fg)), pal.fg.Alpha(0.85)).Children(func() {
+				ui.Text("Open in player").Style(style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(pal.bg))
+			})
+			onPress(btn, func() { a.openExternally(st) })
 		})
 	})
-}
-
-func openFileExternally(p string) {
-	var cmd *exec.Cmd
-	switch runtime.GOOS {
-	case "darwin":
-		cmd = exec.Command("open", p)
-	case "windows":
-		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", p)
-	default:
-		cmd = exec.Command("xdg-open", p)
-	}
-	_ = cmd.Start()
 }
 
 func formatBytes(n int64) string {

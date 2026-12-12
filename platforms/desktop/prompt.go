@@ -119,12 +119,12 @@ func promptTextRanges(draft string, pal palette) []ui.TextRange {
 
 // promptBox is where a message is written: the slash palette and @ completions above it, where it
 // runs and its model below, and send (stop, queue or steer while it works). t is nil on Home.
-func (a *app) promptBox(t *Tab, placeholder string) {
+func (a *app) promptBox(t *Tab) {
 	c := ui.Current()
 	o, pal := a.o, p()
-	id, busy := "", false
+	id := ""
 	if t != nil {
-		id, busy = t.ID, t.Busy
+		id = t.ID
 	}
 	tilePtr := a.building
 	isNeighbor := a.carouselNeighbor
@@ -155,7 +155,7 @@ func (a *app) promptBox(t *Tab, placeholder string) {
 	// Key both the outer wrapper and box by conversation id so conditional siblings above
 	// (liveActivityBar, status/slots) never shift this node's positional index and drop focus.
 	ui.Column().Key("prompt-wrap:"+id).Style(s.Width(s.Fill), s.Padding(0, margin, 0, margin)).Children(func() {
-		box := ui.Column().Key("prompt-box:"+id).Style(s.Width(s.Fill), s.MaxWidth(column+2*overhang), s.Radius(14), s.Background(pal.raised), s.BorderWidth(1), s.BorderColor(pal.rule), s.Margin(0, s.AutoMargin, map[bool]float32{true: 8, false: 16}[short]))
+		box := ui.Column().Key("prompt-box:"+id).Style(s.Width(s.Fill), s.MaxWidth(column+2*overhang), s.Radius(5), s.Background(pal.raised), s.BorderWidth(1), s.BorderColor(pal.rule), s.Margin(0, s.AutoMargin, map[bool]float32{true: 8, false: 16}[short]))
 
 		if tilePtr != nil {
 			box.Ref(&tilePtr.boxAt) // what the explorer floats out of
@@ -165,6 +165,7 @@ func (a *app) promptBox(t *Tab, placeholder string) {
 				name, hint string
 				pick       func()
 			}
+			var cancelCompletion func()
 			computeChoices := func(curDraft string, curTab *Tab) []choice {
 				var choices []choice
 				if q, ok := strings.CutPrefix(curDraft, "/"); ok && !strings.ContainsFunc(curDraft, unicode.IsSpace) {
@@ -199,12 +200,21 @@ func (a *app) promptBox(t *Tab, placeholder string) {
 					delete(a.found, id)
 					delete(a.foundFor, id)
 				} else if word != a.foundFor[id] {
+					delete(a.found, id)
 					a.foundFor[id] = word
-					then(o, func(items []Completion, err error) {
-						if a.foundFor[id] == word {
-							a.found[id] = items
+					if cancelCompletion != nil {
+						cancelCompletion()
+					}
+					cancelCompletion = c.After(100*time.Millisecond, func() {
+						if a.foundFor[id] != word || o.tab(id) == nil {
+							return
 						}
-					}, "complete", "tab", curTab.ID, "text", at)
+						then(o, func(items []Completion, err error) {
+							if a.foundFor[id] == word {
+								a.found[id] = items
+							}
+						}, "complete", "tab", id, "text", at)
+					})
 				}
 				if len(choices) == 0 {
 					for _, f := range a.found[id] {
@@ -259,6 +269,9 @@ func (a *app) promptBox(t *Tab, placeholder string) {
 				var choices []choice
 				if curDraft != choiceDismissed {
 					choices = computeChoices(curDraft, curTab)
+				} else {
+					delete(a.found, id)
+					delete(a.foundFor, id)
 				}
 				choiceKB.resetRows()
 				choiceKB.clamp(len(choices))
@@ -304,12 +317,15 @@ func (a *app) promptBox(t *Tab, placeholder string) {
 				}
 			})
 
-			hint := placeholder
-			if hint == "" || hint == "What next?" {
-				hint = "Message…"
-			}
-			if busy {
-				hint = "Steer…"
+			hint := func() string {
+				_ = a.bothRev()
+				if t == nil {
+					return a.homePlaceholder()
+				}
+				if current := o.tab(id); current != nil && current.Busy {
+					return "Steer…"
+				}
+				return "Message…"
 			}
 			pad := s.Padding(11, inset, 4)
 			maxLines := 12
@@ -398,11 +414,8 @@ func (a *app) promptBox(t *Tab, placeholder string) {
 			})
 			// Files dropped on the box (fallback for pane-wide drop) and clipboard images pasted
 			// into it become visual attachment chips, cited with @ on send.
-			machine := a.target[0]
-			if t != nil {
-				machine = t.Peer
-			}
 			in.OnPaste(func(string) bool {
+				machine := a.promptMachine(t)
 				data := c.Clipboard().Data(transfer.PNG, transfer.Format("image/jpeg"))
 				if raw, err := data.Read(transfer.PNG); err == nil && len(raw) > 0 {
 					name := fmt.Sprintf("orb-paste-%d.png", time.Now().UnixNano())
@@ -416,11 +429,7 @@ func (a *app) promptBox(t *Tab, placeholder string) {
 				}
 				return false
 			})
-			in.OnFileDrop(func(files []string) {
-				for _, f := range files {
-					a.attachFile(id, machine, f)
-				}
-			})
+			a.handleDroppedFiles(in.Element, t)
 			isCenteredPrompt := func() bool {
 				if a.home {
 					return tilePtr == a.homeTile || tilePtr == a.active
@@ -518,10 +527,11 @@ func (a *app) promptBox(t *Tab, placeholder string) {
 						wh.Ref(&tilePtr.whereAt)
 					}
 					if curTab == nil {
-						if press(wh.Tooltip(full)) {
+						onPress(wh.Tooltip(full), func() {
 							a.activate(tilePtr)
 							a.chooseWhere()
-						}
+							a.bump()
+						})
 					} else {
 						wh.Tooltip(cmp.Or(tidy(curTab.CWD), curTab.Where))
 					}
@@ -664,7 +674,7 @@ const overhang, inset = 8, overhang + margin
 
 // control is a quiet button in the prompt box: its content on no ground until the pointer is over it.
 func control(body func()) ui.Element {
-	return hover(ui.Row().Style(s.Height(30), s.Padding(0, 9), s.Gap(7), s.Radius(8)), p().bg).Children(body)
+	return hover(ui.Row().Style(s.Height(30), s.Padding(0, 9), s.Gap(7), s.Radius(pane)), p().bg).Children(body)
 }
 
 // round is the prompt box's one action: a filled circle with its painted mark.
@@ -872,9 +882,21 @@ func (a *app) composeMessage(tabID, text string) string {
 	}
 }
 
-// handleDroppedFiles attaches any files dropped onto pane to tabID/machine.
-func (a *app) handleDroppedFiles(pane ui.Element, tabID, machine string) {
+// Home's target can change without remounting the input. Resolve it at paste/drop time.
+func (a *app) promptMachine(t *Tab) string {
+	if t != nil {
+		return t.Peer
+	}
+	return a.target[0]
+}
+
+func (a *app) handleDroppedFiles(pane ui.Element, t *Tab) {
+	tabID := ""
+	if t != nil {
+		tabID = t.ID
+	}
 	pane.OnFileDrop(func(files []string) {
+		machine := a.promptMachine(t)
 		for _, f := range files {
 			a.attachFile(tabID, machine, f)
 		}

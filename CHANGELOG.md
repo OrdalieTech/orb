@@ -7,6 +7,12 @@ shown by `/changelog`.
 
 Built-in subagents inherit the parent's thinking level in single and parallel calls, with optional `thinking` overrides per call or task. Codex model refresh now respects the efforts each model supports, avoiding `none` on models such as GPT-6.3 Astra.
 
+Desktop, Web, Android and iOS share a new light and dark palette and full-screen vermilion questions with scrollable details and choices. Desktop and Web add original illustrations, compact subagent indicators and Overview filters for running conversations and requests for input. Web keeps prompt controls on one line in narrow panes, improves mobile thread titles and keyboard navigation, and restores focus after answering.
+
+Desktop supports selecting multiple answers. Desktop and Web reset the choices and keyboard guard between questions in a series. Desktop Home keeps peer and folder controls clickable during live updates. Filtering, composing and starting a session use the same destination. Changing devices clears attachments that belong to the previous device.
+
+Web and Desktop keep adjacent conversations warm without marking them read or starting sleeping agents. Overview no longer opens every conversation. Streaming updates stay local to the affected transcript and preview. Desktop batches layout saves after navigation, decodes images off the UI thread and only copies remote videos to disk for playback. Web retains one editor across window sizes, preserves unsaved file edits when switching workspaces, and shares in-flight model and account reads. Long conversations can load earlier pages repeatedly without exhausting the snapshot limit.
+
 ## [0.34.6] - 2026-12-11
 
 Hardens Mitosis P2P sync, accounts, shared files, permissions, editdiff, and Web workspace state from deep deterministic model-based and property-based testing (16 bugs fixed with permanent regression tests), replaces the raw TUI live-view dump with Orb's standard themed Markdown/TUI renderer, fixes eternal Desktop undo toasts, and overhauls split-tab detaching/unsplitting and 50+ tab management across Desktop, Web, and Android.

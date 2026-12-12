@@ -521,13 +521,13 @@ private fun Deck(c: Ctx) = HorizontalPager(c.nav.pager, Modifier.fillMaxSize().b
 /**
  * The wordmark, which is Home; a tab for each open session — this phone's and those followed on
  * paired devices; the menu. A tab's square says where it runs, as in the prompt box: red when it
- * asks, pulsing while it works. Its underline follows a swipe.
+ * asks, pulsing while it works.
  */
 @Composable
 private fun TopBar(c: Ctx, overview: Boolean, menu: () -> Unit, toggle: () -> Unit) = Column(Modifier.statusBarsPadding()) {
     val pager = c.nav.pager
     Row(Modifier.fillMaxWidth().height(46.dp).padding(start = 10.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.press { if (overview) toggle(); c.nav.home() }.padding(horizontal = 6.dp, vertical = 8.dp)) { Stretch("ORB", 18.dp, if (pager.currentPage == 0 && !overview) p.fg else p.meta) }
+        Box(Modifier.press { if (overview) toggle(); c.nav.home() }.padding(horizontal = 6.dp, vertical = 8.dp)) { T("Orb", size = 16.sp, weight = Strong, color = if (pager.currentPage == 0 && !overview) p.fg else p.meta) }
         // A tab held then dragged along the bar takes another place, its neighbours making room as it
         // passes them; held and let go, it opens its menu.
         val ids = c.rt.view.state.tabs.map { it.id }
@@ -597,7 +597,7 @@ private fun TopBar(c: Ctx, overview: Boolean, menu: () -> Unit, toggle: () -> Un
                         },
                     )
                 }
-                TabMark(t, c.v.word(t), c.v.hue(t.peer), pager.currentPage == page, { (1f - abs(pager.getOffsetDistanceInPages(page))).coerceIn(0f, 1f) }, drag, hold, { c.close(t) }) { c.nav.show(id) }
+                TabMark(t, c.v.word(t), c.v.hue(t.peer), pager.currentPage == page, drag, hold, { c.close(t) }) { c.nav.show(id) }
             }
         }
         GridMark(overview, ids.size, toggle)
@@ -625,16 +625,15 @@ internal fun nextTabAfterClose(tabIds: List<String>, closedIndex: Int): String? 
 internal fun clampReopenIndex(savedIndex: Int, currentTabCount: Int): Int =
     savedIndex.coerceIn(0, currentTabCount.coerceAtLeast(0))
 
-/** [near] is how close the pager is to this tab's page, read at draw time so a swipe redraws only the line. */
 @Composable
-private fun TabMark(s: Tab, word: String, hue: Int, on: Boolean, near: () -> Float, modifier: Modifier, hold: Modifier, close: () -> Unit, open: () -> Unit) {
-    Column(modifier.fillMaxHeight().width(IntrinsicSize.Max).press(onClick = open).then(hold).padding(start = 10.dp, end = if (on) 4.dp else 10.dp)) {
+private fun TabMark(s: Tab, word: String, hue: Int, on: Boolean, modifier: Modifier, hold: Modifier, close: () -> Unit, open: () -> Unit) {
+    Column(modifier.fillMaxHeight().width(IntrinsicSize.Max).padding(vertical = 3.dp).background(if (on) p.violet else Color.Transparent, Soft).press(onClick = open).then(hold).padding(start = 10.dp, end = if (on) 4.dp else 10.dp)) {
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-            Where(hue, s.busy, s.ask != null, if (on) p.fg else p.mute)
+            Where(if (on) 0 else hue, s.busy, s.ask != null, if (on) p.bg else p.mute)
             Spacer(Modifier.width(7.dp))
-            T(s.name, Modifier.widthIn(max = 150.dp), size = 14.sp, weight = if (on || s.unread > 0) Strong else Regular, color = if (on) p.fg else if (s.online) p.mute else p.meta, lines = 1)
+            T(s.name, Modifier.widthIn(max = 150.dp), size = 14.sp, weight = if (on || s.unread > 0) Strong else Regular, color = if (on) p.bg else if (s.online) p.mute else p.meta, lines = 1)
             // Answers that came while it was out of sight, until it shows.
-            if (s.unread > 0) T("${s.unread}", Modifier.padding(start = 6.dp), size = Size.Label, weight = Strong, color = p.fg)
+            if (s.unread > 0) T("${s.unread}", Modifier.padding(start = 6.dp), size = Size.Label, weight = Strong, color = if (on) p.bg else p.fg)
             // A run stopped short says so until the next one (on screen, its page does); working and asking show in its square.
             else if (word == "stopped" && !on) T(word, Modifier.padding(start = 6.dp), size = Size.Label, color = p.meta)
             // The tab on screen closes from its own ×; any tab from its menu, held down.
@@ -645,10 +644,9 @@ private fun TabMark(s: Tab, word: String, hue: Int, on: Boolean, near: () -> Flo
                     .semantics { contentDescription = "close" },
                 contentAlignment = Alignment.Center,
             ) {
-                CloseIcon(p.meta, size = 12.dp)
+                CloseIcon(p.bg, size = 12.dp)
             }
         }
-        Box(Modifier.fillMaxWidth().height(2.dp).graphicsLayer { alpha = near() }.background(p.fg))
     }
 }
 

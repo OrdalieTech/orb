@@ -117,7 +117,9 @@
     ondrop={onDrop}
   >
     {#if isFileTabId(node.tab)}
-      <FilePane fileId={node.tab} tileId={node.id} />
+      {#key node.tab}
+        <FilePane fileId={node.tab} />
+      {/key}
     {:else if tab}
       <ChatPane {tab} tileId={node.id} />
     {:else}

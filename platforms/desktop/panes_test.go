@@ -5,9 +5,61 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
+
+func TestFileRepliesDecodeBeforeDelivery(t *testing.T) {
+	var media fileReply
+	if err := json.Unmarshal([]byte(`{"name":"video.mp4","binary":true,"content":"ZGF0YQ=="}`), &media); err != nil || string(media.raw) != "data" || media.Content != "" {
+		t.Fatalf("video reply: %v %+v", err, media)
+	}
+	var animation fileReply
+	if err := json.Unmarshal([]byte(`{"name":"image.gif","binary":true,"content":"R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="}`), &animation); err != nil || animation.animation == nil {
+		t.Fatalf("animation: %v", err)
+	}
+	var bad fileReply
+	if err := json.Unmarshal([]byte(`{"name":"bad.jpg","binary":true,"content":"!"}`), &bad); err == nil {
+		t.Fatal("accepted invalid data")
+	}
+}
+
+func TestCoalesceWorkspaceSelectionUntilAfterGlide(t *testing.T) {
+	o := testOrb(State{Self: self, Up: true, Tabs: []Tab{{ID: "first", Peer: self}, {ID: "second", Peer: self}}}, Home{}, nil)
+	a := testApp(t, o)
+	tt := ui.NewTester(a.view, 1440, 800)
+	frames(tt, o)
+	a.savedTiles = nil
+	for i := range 20 {
+		a.selectWorkspace(i%2, false)
+	}
+	tt.Advance(100 * time.Millisecond)
+	if len(a.savedTiles) != 0 {
+		t.Fatal("layout serialized during the glide")
+	}
+	tt.Advance(150 * time.Millisecond)
+	var layout keptLayout
+	if json.Unmarshal(a.savedTiles, &layout) != nil || layout.ActiveWS != 1 || layout.Home || len(layout.Workspaces) != 2 {
+		t.Fatalf("last layout: %s", a.savedTiles)
+	}
+	restored := &app{}
+	restored.loadTiles()
+	if restored.home || restored.tab != "second" {
+		t.Fatalf("restored tab = %q, home = %v", restored.tab, restored.home)
+	}
+	a.insert(a.active, "right", &tile{tab: "third"})
+	a.showHome(false)
+	a.flushTiles()
+	if json.Unmarshal(a.savedTiles, &layout) != nil || !layout.Home {
+		t.Fatalf("close did not save Home: %s", a.savedTiles)
+	}
+	restored = &app{}
+	restored.loadTiles()
+	if !restored.home || len(restored.workspaces) != 2 || restored.workspaces[1].active.tab != "third" {
+		t.Fatalf("lost Home or split focus after restart: %s", a.savedTiles)
+	}
+}
 
 func TestClientTabIDParsing(t *testing.T) {
 	id := fileTabID("lab-3", "/home/dev/main.go")

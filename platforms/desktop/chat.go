@@ -22,24 +22,41 @@ import (
 // size is conversation text, in DIPs; column is how wide it reads: some 80 characters of it.
 const size, column = 15, 720
 
-// turns groups rows by speaker: what the person said, or everything Orb said and did until the next one.
-// Turns are slices of rows, not copies, as the view groups them each frame: a patch writes the rows
-// to a new array (Orb.heard), never under turns a list still holds.
-func turns(rows []Row) [][]Row {
-	var out [][]Row
-	run := 0
-	for i, r := range rows {
-		if r.Kind == "you" {
-			if i > run {
-				out = append(out, rows[run:i])
+// A retained list needs stable keys, not a copy of the whole transcript. Only
+// mounted turns take a snapshot of their rows for selection and context menus.
+type turnSpan struct {
+	key      string
+	from, to int
+}
+
+func turns(rows []Row, earlier, neighbor bool) []turnSpan {
+	start := 0
+	if neighbor {
+		for i, n := len(rows)-1, 0; i > 0; i-- {
+			if rows[i].Kind == "you" || rows[i-1].Kind == "you" {
+				n++
 			}
-			out, run = append(out, rows[i:i+1]), i+1
+			if n == 10 {
+				start = i
+				break
+			}
 		}
 	}
-	if run < len(rows) {
-		out = append(out, rows[run:])
+	out := make([]turnSpan, 0, len(rows)-start+2)
+	if earlier {
+		out = append(out, turnSpan{key: "earlier", from: -1})
 	}
-	return out
+	for i := start; i < len(rows); {
+		j := i + 1
+		if rows[i].Kind != "you" {
+			for j < len(rows) && rows[j].Kind != "you" {
+				j++
+			}
+		}
+		out = append(out, turnSpan{rows[i].Key, i, j})
+		i = j
+	}
+	return append(out, turnSpan{key: "end", from: len(rows), to: len(rows)})
 }
 
 // reading centres what reads in a column of its own width, wherever the window is.
@@ -64,7 +81,7 @@ func (a *app) tabTranscriptKey(tabID string, neighbor bool) string {
 	var sb strings.Builder
 	sb.Grow(128)
 	fmt.Fprintf(&sb, "%v:%v:%v:%v:%v:%v:%v:%d:%d:%s:%d:%d",
-		neighbor, t.Acting, t.Busy, t.Streaming, t.Loaded, t.Asleep, t.Earlier, len(rows), a.o.rowRev[tabID], t.Status, len(t.Slots), len(t.Processes))
+		neighbor, t.Acting, t.Busy, t.Streaming, t.Loaded, t.Asleep, t.Earlier, len(rows), a.o.rowRevision(tabID).Get(), t.Status, len(t.Slots), len(t.Processes))
 	if t.Ask != nil {
 		fmt.Fprintf(&sb, ":ask:%s:%s", t.Ask.ID, t.Ask.Title)
 	}
@@ -156,62 +173,49 @@ func (a *app) conversation(t *Tab) {
 					a.dismissedBlue[cur.ID] = true
 				})
 			}
-			tt := turns(o.rows[cur.ID])
-			if isNeighbor && len(tt) > 10 {
-				tt = tt[len(tt)-10:]
-			}
+			rows := o.rows[cur.ID]
+			activity := collectTabActivity(cur, rows)
+			tt := turns(rows, cur.Earlier, isNeighbor)
+			lastLive := len(rows) > 0 && rows[len(rows)-1].Live
+			rev := o.rowRevision(tabID)
+			version := rev.Peek()
 			key := cur.ID
 			if tilePtr != nil && a.showing(cur.ID) != tilePtr {
 				key += fmt.Sprintf("@%p", tilePtr)
 			}
-			head := 0
-			if cur.Earlier {
-				head = 1
-			}
-			indices := make([]int, head+len(tt)+1)
-			for i := range indices {
-				indices[i] = i
-			}
 			// Preserve scroll position when the user scrolled up to read earlier messages:
 			// ONLY auto-follow the bottom while already near the bottom!
 			nearBottom := chatScroll.MaxY() <= 1 || chatScroll.MaxY()-chatScroll.Y() <= 28
-			list := ui.List(indices, func(i int) string {
-				switch {
-				case i < head:
-					return "earlier"
-				case i-head < len(tt):
-					return tt[i-head][0].Key
-				}
-				return "end"
-			}, func(i int, _ ui.ListRow) {
+			list := ui.List(tt, func(span turnSpan) string { return span.key }, func(span turnSpan, row ui.ListRow) {
 				defer beginClickScope(c, "chat:"+cur.ID)()
 				switch {
-				case i < head:
+				case span.from < 0:
 					e := reading().Style(style.Padding(12, 0, 12, 0), style.Align(style.Center)).Children(func() {
 						ui.Text("earlier messages").Style(style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(pal.meta))
 					})
 					if press(e) {
 						o.send("earlier", "tab", cur.ID)
 					}
-				case i-head < len(tt):
-					a.turn(tt[i-head], i == head, cur)
+				case span.from < span.to:
+					if live := o.rows[tabID]; rev.Peek() == version && span.to <= len(live) {
+						first := row.Index() == 0 || cur.Earlier && row.Index() == 1
+						a.turn(slices.Clone(live[span.from:span.to]), first, cur)
+					}
 				default:
-					rows := o.rows[cur.ID]
-					lastLive := len(rows) > 0 && rows[len(rows)-1].Live
-					hasLiveAct := !collectTabActivity(cur, rows).empty()
+					hasLiveAct := !activity.empty()
 					reading().Style(style.Height(44), style.Padding(6, margin, 0)).Children(func() {
 						switch {
-						case cur.Streaming:
+						case cur.Streaming && !hasLiveAct:
 							ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
 								caret()
-								telemetryLoader(rupture, 16, 11)
+								telemetryLoader(pal.active, 16, 11)
 								if s := strings.TrimSpace(cur.Status); s != "" {
 									ui.Text(s).Style(style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(pal.mute))
 								}
 							})
 						case cur.Busy && !cur.Streaming && !lastLive && !hasLiveAct:
 							ui.Row().Style(style.Gap(9), style.Padding(5, 11), style.Radius(8), style.Background(pal.recessed), style.BorderWidth(1), style.BorderColor(pal.rule), style.Align(style.Center)).Children(func() {
-								telemetryLoader(rupture, 18, 12)
+								telemetryLoader(pal.active, 18, 12)
 								ui.Text(cmp.Or(strings.TrimSpace(cur.Status), "working…")).Style(style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(pal.fg))
 							})
 						}
@@ -226,12 +230,12 @@ func (a *app) conversation(t *Tab) {
 			}
 			list.Key("list:"+key).Style(style.Grow(1), style.Basis(0), style.Width(style.Fill), style.Justify(style.End), style.Margin(0, 0, 6, 0))
 			switch {
-			case len(tt) > 0:
+			case len(rows) > 0:
 			case !cur.Loaded:
 				a.pending()
 			case cur.Busy:
 				ui.Row().Style(style.Gap(10), style.Padding(7, 14), style.Radius(8), style.Background(pal.recessed), style.BorderWidth(1), style.BorderColor(pal.rule), style.Align(style.Center), style.Attach(style.AnchorCenter, style.AnchorCenter)).Children(func() {
-					telemetryLoader(rupture, 20, 14)
+					telemetryLoader(pal.active, 20, 14)
 					ui.Text(cmp.Or(strings.TrimSpace(cur.Status), "working…")).Style(style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(pal.fg))
 				})
 			case cur.Asleep:
@@ -262,12 +266,12 @@ func (a *app) conversation(t *Tab) {
 					}
 				})
 			}
-			a.liveActivityBar(cur)
+			a.liveActivityBar(cur, activity)
 		})
-		a.promptBox(t, "Message…")
+		a.promptBox(t)
 		a.dropOverlay(pane)
 	})
-	a.handleDroppedFiles(pane, t.ID, t.Peer)
+	a.handleDroppedFiles(pane, t)
 }
 
 // usage is a conversation's plan windows: what is left of each and when it resets, from its Orb's last reading.
@@ -319,19 +323,14 @@ func (a *app) usage(t *Tab) {
 
 // patternBlue says another Orb is driving this computer. Blue fills space here and nowhere else.
 func patternBlue(stop, dismiss func()) {
-	hazard(6, blue, texte.Alpha(0.5))
-	ui.Column().Style(style.Width(style.Fill), style.Background(blue), style.Padding(14, margin)).Children(func() {
-		stretch("PATTERN BLUE", 30, texte, 1)
-		label("パターン青 · ANOTHER ORB IS DRIVING").Style(style.TextColor(texte.Alpha(0.75)), style.Margin(6, 0, 6, 0))
-		ui.Row().Style(style.Width(style.Fill), style.Margin(10, 0, 10, 0), style.Gap(8), style.Align(style.Center)).Children(func() {
-			ui.Text("A peer is prompting this computer").Style(style.Grow(1), style.FontWeight(style.Weight(medium)), style.TextColor(texte))
-			if btn("stop", true, texte, blue) {
-				stop()
-			}
-			if btn("dismiss", false, texte.Alpha(0.85), blue) {
-				dismiss()
-			}
-		})
+	ui.Row().Style(style.Width(style.Fill), style.Background(blue), style.Padding(8, margin), style.Gap(8), style.Align(style.Center)).Children(func() {
+		ui.Text("Another device is controlling this session.").Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.FontSize(small), style.TextColor(texte))
+		if btn("stop", true, texte, blue) {
+			stop()
+		}
+		if btn("dismiss", false, texte, blue) {
+			dismiss()
+		}
 	})
 }
 
@@ -356,7 +355,7 @@ func (a *app) pending() {
 		style.Background(pal.recessed), style.BorderWidth(1), style.BorderColor(pal.rule),
 		style.Align(style.Center), style.Attach(style.AnchorCenter, style.AnchorCenter),
 	).Children(func() {
-		telemetryLoader(rupture, 20, 14)
+		telemetryLoader(pal.active, 20, 14)
 		ui.Text("Loading conversation…").Style(style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(pal.fg))
 	})
 }
@@ -428,7 +427,7 @@ func (a *app) turn(rows []Row, first bool, t *Tab) {
 			top = 12
 		}
 		editing := you.EntryID != "" && a.editingTab == t.ID && a.editingEntry == you.EntryID
-		youEl := reading().Style(style.Padding(top, margin, 16, 48), style.Gap(6), style.Align(style.End)).Selectable()
+		youEl := reading().Style(style.Padding(top, margin, 16, margin), style.Gap(6), style.Align(style.End)).Selectable()
 		youEl.ContextMenu(func(m *ui.Menu) {
 			if you.EntryID != "" {
 				m.Item("Edit message").OnClick(func() {
@@ -494,7 +493,7 @@ func (a *app) turn(rows []Row, first bool, t *Tab) {
 					if full := resolveFilePath(t.CWD, p); full != "" {
 						a.openFile(t.Peer, full, splitSide)
 					}
-				}).Style(style.MaxWidth(style.Percent(100)), style.Padding(9, 13), style.Radius(8), style.Background(pal.recessed), style.BorderWidth(1), style.BorderColor(pal.rule.Alpha(0.55)), style.FontSize(size))
+				}).Style(style.Width(style.Fill), style.Padding(9, 13), style.Radius(pane), style.Background(pal.recessed), style.FontSize(size))
 				if you.EntryID != "" {
 					bubble.OnPointer(func(ev ui.PointerEvent) {
 						if ev.Kind == ui.PointerPress && ev.Clicks >= 2 {
@@ -596,8 +595,6 @@ func (a *app) turn(rows []Row, first bool, t *Tab) {
 	}
 }
 
-// peerExchange renders a lightweight inter-agent message (Mitosis peer or local subagent)
-// as a flat recessed panel with a one-line header and clean body.
 func (a *app) peerExchange(r Row, t *Tab) {
 	ex := r.Exchange
 	pal := p()
@@ -614,17 +611,19 @@ func (a *app) peerExchange(r Row, t *Tab) {
 	}
 	rowKey := t.ID + "\x00" + r.Key
 	open := a.expanded[rowKey]
-	border := pal.rule.Alpha(0.55)
-	if ex.Failed {
-		border = rupture.Alpha(0.45)
-	}
-	ui.Column().Style(style.Width(style.Fill), style.Padding(7, 10), style.Radius(pane), style.Background(pal.recessed), style.BorderWidth(1), style.BorderColor(border), style.Gap(4)).Unselectable().Children(func() {
+	ui.Column().Style(style.Width(style.Fill), style.Padding(10, 12), style.Background(pal.raised), style.Gap(4)).Unselectable().Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(6)).Children(func() {
 			if ex.Scope == "peer" {
 				dot(accent, 5, ex.Live, false)
+				ui.Text(arrow).Style(style.FontSize(labelSize), style.FontWeight(700), style.TextColor(pal.meta))
+			} else if len(ex.Children) == 0 {
+				if ex.Failed {
+					agentCue("failed", pal)
+				} else {
+					agentSignal(ex.Live, false)
+				}
 			}
-			ui.Text(arrow).Style(style.FontSize(labelSize), style.FontWeight(700), style.TextColor(pal.meta))
-			who := ui.Text(ex.Who).Style(style.FontSize(labelSize), style.FontWeight(700), style.TextColor(pal.fg), style.Ellipsis("…"))
+			who := ui.Text(ex.Who).Style(style.FontSize(12), style.FontWeight(700), style.TextColor(pal.fg), style.Ellipsis("…"))
 			if ex.Scope == "peer" && (ex.Session != "" || ex.Peer != "") {
 				if press(who) {
 					key := ""
@@ -644,13 +643,13 @@ func (a *app) peerExchange(r Row, t *Tab) {
 					}
 				}
 			}
-			ui.Box().Style(style.Grow(1))
 			if ex.Status != "" {
+				dotLeader()
 				ink := pal.meta
 				if ex.Failed {
 					ink = rupture
 				} else if ex.Live {
-					ink = pal.fg
+					ink = pal.active
 				}
 				ui.Text(ex.Status).Style(style.FontSize(11), style.TextColor(ink))
 			}
@@ -658,7 +657,9 @@ func (a *app) peerExchange(r Row, t *Tab) {
 		if len(ex.Children) > 0 {
 			ui.Column().Style(style.Width(style.Fill), style.Gap(3), style.Padding(2, 0)).Children(func() {
 				for ci, ch := range ex.Children {
-					ch := ch
+					if ci > 0 {
+						ui.Box().Style(style.Width(style.Fill), style.Height(1), ui.GradientFill(ui.Stripes{Color: pal.rule, Width: 4, Gap: 4, Angle: 90}))
+					}
 					st := strings.TrimSpace(ch.State)
 					if st == "" {
 						if ch.Error {
@@ -686,12 +687,11 @@ func (a *app) peerExchange(r Row, t *Tab) {
 					canExpand := ptxt != "" || step != ""
 
 					ui.Column().Key(chKey).Style(style.Width(style.Fill), style.Gap(2)).Children(func() {
-						row := ui.Row().Style(style.Width(style.Fill), style.Padding(4, 8), style.Radius(soft), style.Background(pal.bg.Alpha(0.35)), style.BorderWidth(1), style.BorderColor(pal.rule.Alpha(0.35)), style.Align(style.Center), style.Gap(6)).Children(func() {
-							processStatusCue(st, pal)
-							feather(processKindIcon("subagent", role), 12, roleInk)
-							ui.Text(role).Style(style.FontSize(11.5), style.FontWeight(style.Weight(medium)), style.TextColor(roleInk), style.SingleLine(true))
+						row := ui.Row().Style(style.Width(style.Fill), style.Padding(7, 0), style.Align(style.Center), style.Gap(12)).Children(func() {
+							agentCue(st, pal)
+							ui.Text(role).Style(style.Width(78), style.FontSize(13), style.FontWeight(style.Weight(strong)), style.TextColor(roleInk), style.SingleLine(true), style.Ellipsis("…"))
 							if ptxt != "" {
-								ui.Text(ptxt).Style(style.Grow(1), style.Basis(0), style.FontSize(11.5), style.TextColor(promptInk), style.SingleLine(true), style.Ellipsis("…"))
+								ui.Text(ptxt).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.FontSize(12), style.TextColor(promptInk), style.SingleLine(true), style.Ellipsis("…"))
 							} else {
 								ui.Box().Style(style.Grow(1))
 							}
@@ -776,7 +776,6 @@ var fold = style.Of(style.Enter(style.Opacity(0)), style.Exit(style.Opacity(0)),
 // worked folds a run of actions into one line, as the TUI folds exploration, naming what runs now;
 // it opens to the actions.
 func (a *app) worked(r Row, t *Tab) {
-	pal := p()
 	rowKey := t.ID + "\x00" + r.Key
 	open := a.expanded[rowKey]
 	ui.Column().Style(style.Width(style.Fill)).Children(func() {
@@ -794,7 +793,7 @@ func (a *app) worked(r Row, t *Tab) {
 			a.expanded[rowKey] = !open
 		}
 		if open {
-			ui.Column().Style(style.Width(style.Fill), style.MarginStart(5), style.PaddingStart(11), style.BorderColor(pal.rule), style.BorderWidth(0, 0, 0, 1), fold).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.MarginStart(5), style.PaddingStart(11), fold).Children(func() {
 				for _, x := range r.Actions {
 					a.action(x, t)
 				}
@@ -1054,11 +1053,22 @@ func (a *app) ensurePicture(ref, tab string, px int) {
 	}
 	a.loading[key] = true
 	then(a.o, func(r decoded, err error) {
-		if err == nil {
+		if err == nil && r.b != nil {
+			delete(a.loading, key)
+			if px == 2048 && !a.inGallery(ref) {
+				return
+			}
 			a.pics[key] = r.b
+			if a.viewing == [2]string{ref, tab} {
+				a.bump()
+			}
+			if px == 384 && a.o.tab(tab) != nil {
+				rev := a.o.rowRevision(tab)
+				rev.Set(rev.Peek() + 1)
+			}
 		}
 		if a.pics[key] == nil { // asked again a while later, not each frame: an evicted image stays not found
-			time.AfterFunc(10*time.Second, func() { a.o.win.Update(func() { delete(a.loading, key); a.bumpData() }) })
+			time.AfterFunc(10*time.Second, func() { a.o.post(func() { delete(a.loading, key) }) })
 		}
 	}, "image", "tab", tab, "ref", ref, "px", px)
 }
@@ -1075,8 +1085,7 @@ func (a *app) picture(ref, tab string, px int) ui.Element {
 
 // viewerPicture displays the full-resolution 2048px image when ready, falling back immediately to
 // the cached 384px thumbnail while 2048px loads.
-func (a *app) viewerPicture(ref, tab string) ui.Element {
-	a.ensurePicture(ref, tab, 2048)
+func (a *app) viewerPicture(ref string) ui.Element {
 	if b := a.pics[fmt.Sprint(ref, ":", 2048)]; b != nil {
 		return ui.Image(b).Fit(ui.Contain).Element
 	}
@@ -1084,6 +1093,30 @@ func (a *app) viewerPicture(ref, tab string) ui.Element {
 		return ui.Image(thumb).Fit(ui.Contain).Element
 	}
 	return ui.Box().Style(style.Width(96), style.Height(96), style.Background(p().raised))
+}
+
+// Full-resolution images only live in the current gallery's three-picture window.
+func (a *app) inGallery(ref string) bool {
+	if a.viewing[0] == "" {
+		return false
+	}
+	if a.viewing[0] == ref {
+		return true
+	}
+	for _, i := range []int{a.viewIndex - 1, a.viewIndex + 1} {
+		if i >= 0 && i < len(a.viewRefs) && a.viewRefs[i] == ref {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *app) trimGallery() {
+	for key := range a.pics {
+		if ref, ok := strings.CutSuffix(key, ":2048"); ok && !a.inGallery(ref) {
+			delete(a.pics, key)
+		}
+	}
 }
 
 // viewer shows an image whole, fetched at the window's size; a click or Escape closes it, and
@@ -1096,6 +1129,8 @@ func (a *app) viewer() {
 	a.viewIndex = min(max(a.viewIndex, 0), len(refs)-1)
 	ref, tab := refs[a.viewIndex], a.viewing[1]
 	a.viewing[0] = ref
+	a.trimGallery()
+	a.ensurePicture(ref, tab, 2048)
 
 	if a.viewIndex > 0 {
 		a.ensurePicture(refs[a.viewIndex-1], tab, 2048)
@@ -1120,6 +1155,7 @@ func (a *app) viewer() {
 	open := watchDialog(nil, func() {
 		a.viewing = [2]string{}
 		a.viewRefs = nil
+		a.trimGallery()
 		a.viewIndex = 0
 		a.bump()
 	})
@@ -1127,7 +1163,7 @@ func (a *app) viewer() {
 		backdrop.Style(style.Background(style.RGBA(0, 0, 0, 0.92)))
 		panel.Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(24))
 		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Gap(12), style.Align(style.Center)).Children(func() {
-			onPress(a.viewerPicture(ref, tab).Style(style.Grow(1), style.Basis(0), style.Width(style.Fill)), func() {
+			onPress(a.viewerPicture(ref).Style(style.Grow(1), style.Basis(0), style.Width(style.Fill)), func() {
 				open.Set(false)
 			})
 			if len(refs) > 1 {
@@ -1237,7 +1273,7 @@ func markdown(b Block, size float32, ink style.Color, rec *copyRecorder, quoteDe
 		})
 	case "quote":
 		// A quote holds blocks of its own, its bar as tall as they are.
-		ui.Column().Style(style.Width(style.Fill), style.MarginStart(indent), style.PaddingStart(14), style.Gap(size*0.6), style.BorderColor(pal.rule), style.BorderWidth(0, 0, 0, 2)).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.MarginStart(indent), style.PaddingStart(14), style.Gap(size*0.6), style.TextColor(pal.mute)).Children(func() {
 			for _, q := range b.Blocks {
 				markdown(q, size, pal.mute, rec, quoteDepth+1, onFile)
 			}
@@ -1370,62 +1406,59 @@ func table(rows [][][]Span, size, indent float32, rec *copyRecorder, quoteDepth 
 	})
 }
 
-// interrupt is a plugin stopping the world: the only place red fills space. The word names who is
-// asking; answer gets nil to dismiss it.
-func (a *app) interrupt(ask Ask, answer func(*string)) {
+// The full red field is reserved for an interruption. Keep the choices reachable
+// even when a tool supplies pages of arguments.
+func (a *app) interrupt(ask Ask, source string, answer func(*string, []string)) {
 	c := ui.Current()
-	word, caption := "QUESTION", "A QUESTION FOR YOU"
+	ink, paper := charcoal, style.Hex("#FF5028")
+	caption := "Question"
 	switch ask.Owner {
 	case "permissions":
-		word, caption = "APPROVAL", "APPROVAL REQUIRED"
+		caption = "Approval"
 	case "mitosis":
-		word, caption = "PAIR", "PAIRING REQUEST"
+		caption = "Pairing"
 	}
-	ink := charcoal
+	// Keep input on the mounted question, not its ID: a series shares one ID.
+	armed := c.Now().Add(800 * time.Millisecond)
+	draft := ui.NewSignal("")
+	var checked []*ui.Signal[bool]
+	if ask.Multi {
+		for range ask.Choices {
+			checked = append(checked, ui.NewSignal(false))
+		}
+	}
 	open := watchDialog(nil, func() {
-		answer(nil)
+		answer(nil, nil)
 		a.bump()
 	})
 	ui.DialogBase(open, func(backdrop, panel ui.Element) {
-		backdrop.Style(style.Background(rupture), ui.Animate(&ui.Transition{Animation: opening, Opacity: true}))
-		panel.Style(style.Direction(style.Vertical), style.Width(style.Fill), style.Height(style.Fill), style.Background(rupture), style.Padding(c.TitleBar().Get().Height, 0, 0), ui.Animate(&ui.Transition{Animation: opening, Opacity: true}))
-		// Framed in warning stripes, as an emergency is in Evangelion.
-		hazard(14, rupture, ink)
-		reply := func(v string) { answer(&v) }
-		// A key answers only once the question has been on screen a moment, so typing meant for the
-		// prompt cannot answer it; a pairing takes a click, after reading the fingerprint.
-		if _, ok := a.asked[ask.ID]; !ok {
-			a.asked[ask.ID] = time.Now()
-		}
-		armed := ask.Owner != "mitosis" && time.Since(a.asked[ask.ID]) > 800*time.Millisecond
-		ui.Column().Style(style.Width(style.Fill), style.MaxWidth(900), style.Margin(0, style.AutoMargin), style.Grow(1)).Children(func() {
-			ui.Row().Style(style.Width(style.Fill), style.Padding(16, margin)).Children(func() {
-				label(ask.Owner).Style(style.Grow(1), style.TextColor(ink))
-				ui.Text("waiting on you").Style(style.FontSize(labelSize), style.TextColor(ink))
-			})
-			rule(ink)
-			squeeze := float32(1)
-			if len(word) > 5 {
-				squeeze = 0.6
+		bar := c.TitleBar().Get().Height
+		size := c.Size().Get()
+		width, height := min(size.Width, 880), size.Height-bar
+		pad := min(width*0.04, 36)
+		backdrop.Style(style.Background(paper))
+		panel.Style(style.Direction(style.Vertical), style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Background(paper), style.Padding(bar, 0, 0), ui.Animate(&ui.Transition{Animation: opening, Opacity: true}))
+		var field *ui.TextInputElement
+		ui.ScrollView().Key("request:"+ask.ID).Style(style.Width(width), style.Grow(1), style.Basis(0), style.MinHeight(0)).Children(func() {
+			em := min(width*0.35, height*0.24, 200)
+			if height < 580 {
+				em = height * 0.13
 			}
-			ui.Column().Style(style.Padding(22, margin, 10), style.Gap(10)).Children(func() {
-				// The word wipes in from the left, then its caption: a rare moment, so it may take its time.
-				title := stretch(word, 150, ink, squeeze)
-				wipe(title, reveal(title, ask.ID, 0), rupture)
-				cap := label(caption).Style(style.TextColor(ink))
-				cap.Style(ui.LiveOpacity(reveal(cap, ask.ID, 140*time.Millisecond)))
-			})
-			// Orb's prompts put the request on the first line and its evidence below.
-			first, rest, _ := strings.Cut(ask.Title, "\n")
-			ui.Text(first).Style(style.Padding(0, margin, 0, margin), style.FontSize(title+2), style.TextColor(ink))
-			detail := strings.TrimSpace(strings.Join([]string{rest, ask.Message}, "\n"))
-			if detail != "" {
-				ui.ScrollView().Style(style.MaxHeight(220)).Children(func() {
-					ui.Text(detail).Style(style.Padding(10, margin), style.FontSize(small+1), style.FontWeight(style.Weight(medium)), style.TextColor(ink)).Selectable()
+			ui.Row().Style(style.Width(width-2*pad), style.Height(em), style.Margin(pad, pad, pad*1.4, pad), style.Align(style.Center)).Children(func() {
+				// Scale only the width so the tall lettering renders at native resolution.
+				target := min(width*0.68, em*3.1)
+				ui.Box().Style(style.Width(target+pad), style.Height(em)).Children(func() {
+					ui.Text(caption).Style(style.FontSize(em), style.FixedLineHeight(em), style.FontWeight(style.Bold), style.TextColor(ink), style.NoWrap(true), style.Width(6*em), style.Origin(0, 0), style.ScaleX(target/(float32(len(caption))*em*0.6)))
 				})
+				ui.Image(intervention).Style(style.Grow(1), style.Basis(0), style.Height(em*0.9), style.Margin(0.1*em, 0, 0))
+			})
+			first, rest, _ := strings.Cut(ask.Title, "\n")
+			ui.Text(cmp.Or(first, caption)).Style(style.Width(style.Fill), style.Padding(0, pad), style.FontSize(max(20, min(width*0.05, height*0.045, 36))), style.FontWeight(style.Weight(strong)), style.LineHeight(1.15), style.TextColor(ink))
+			if detail := strings.TrimSpace(strings.Join([]string{rest, ask.Message}, "\n")); detail != "" {
+				ui.Text(detail).Style(style.Width(style.Fill), style.Padding(12, pad), style.FontSize(16), style.TextColor(ink)).Selectable()
 			}
-			ui.Spacer()
-			rule(ink)
+		})
+		ui.ScrollView().Key("answers:"+ask.ID).Style(style.Width(width), style.MaxHeight(height*0.46)).Children(func() {
 			for i, choice := range ask.Choices {
 				// Orb's own prompts lead with their key ("y approve once"); others get one.
 				key, text := "", choice
@@ -1437,42 +1470,70 @@ func (a *app) interrupt(ask Ask, answer func(*string)) {
 						key = fmt.Sprint(i + 1)
 					}
 				}
-				fg, bg := ink, style.Transparent
-				if i == 0 {
-					fg, bg = rupture, ink
+				fg, bg := ink, paper.Mix(ink, 0.06)
+				if i == 0 && caption == "Question" && !ask.Multi {
+					fg, bg = paper, ink
 				}
-				row := ui.Row().Key(choice).Style(style.Width(style.Fill), style.Padding(14, 20), style.Background(bg)).Children(func() {
-					ui.Text(key).Style(style.Width(36), style.FontWeight(style.Weight(strong)), style.TextColor(fg))
-					ui.Text(text).Style(style.TextColor(fg))
+				row := hover(ui.Row().Key(i).Style(style.Width(style.Fill), style.Padding(14, pad), style.Align(style.Center), style.Background(bg)), bg.Mix(fg, 0.12)).Children(func() {
+					if ask.Multi {
+						ui.Text(func() string {
+							if checked[i].Get() {
+								return "✓"
+							}
+							return key
+						}).Style(style.Width(36), style.TextColor(fg))
+					} else if ask.Owner != "mitosis" && key != "" {
+						ui.Text(key).Style(style.Width(36), style.FontWeight(style.Weight(strong)), style.TextColor(fg))
+					}
+					ui.Text(text).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.FontSize(16), style.FontWeight(style.Weight(strong)), style.TextColor(fg))
 				})
-				choice := choice
-				onPress(row, func() { reply(choice) })
-				if armed {
-					bindHotkey(panel, key, func() { reply(choice) })
+				pick := func() {
+					if ask.Multi {
+						checked[i].Set(!checked[i].Peek())
+						return
+					}
+					answer(&choice, nil)
+				}
+				onPress(row, pick)
+				if ask.Owner != "mitosis" {
+					bindHotkey(panel, key, func() {
+						if !c.Now().Before(armed) && (field == nil || !field.Focused()) {
+							pick()
+						}
+					})
 				}
 			}
-			if ask.Free {
-				ui.Row().Style(style.Width(style.Fill), style.Padding(16), style.Gap(8)).Children(func() {
-					v := a.answer[ask.ID]
-					vSig := a.strSig("ask:"+ask.ID, &v)
-					submit := func() {
-						val := vSig.Get()
-						delete(a.answer, ask.ID)
-						reply(val)
-					}
-					in := ui.TextInputBase(vSig).Placeholder("type an answer").OnChange(func() { a.answer[ask.ID] = vSig.Get() }).OnSubmit(submit)
-					in.Style(style.Grow(1), style.Padding(12, 18), style.BorderWidth(1), style.BorderColor(ink), style.Radius(soft), style.TextColor(ink), style.PlaceholderColor(ink.Alpha(0.6))).AutoFocus()
-					if btn("send", true, ink, rupture) {
-						submit()
-					}
-				})
-			}
-			rule(ink)
-			onPress(ui.Text("esc  ·  dismiss").Style(style.Padding(16), style.FontSize(labelSize), style.TextColor(ink)), func() {
-				open.Set(false)
-			})
 		})
-		hazard(14, rupture, ink)
+		if ask.Free {
+			ui.Row().Style(style.Width(width), style.Padding(12, pad), style.Gap(10), style.Align(style.Center)).Children(func() {
+				submit := func() {
+					val := strings.TrimSpace(draft.Peek())
+					var ticked []string
+					for i, check := range checked {
+						if check.Peek() {
+							ticked = append(ticked, ask.Choices[i])
+						}
+					}
+					if val != "" || len(ticked) > 0 {
+						answer(&val, ticked)
+					}
+				}
+				hint := "Type an answer"
+				if ask.Multi {
+					hint = "Optional note"
+				}
+				field = ui.TextInputBase(draft).Placeholder(hint).OnSubmit(submit)
+				field.Style(style.Grow(1), style.MinWidth(0), style.Padding(12), style.Background(ink.Alpha(0.11)), style.TextColor(ink), style.PlaceholderColor(ink.Alpha(0.8)))
+				if len(ask.Choices) == 0 {
+					field.AutoFocus()
+				}
+				onPress(ui.Text("Send").Style(style.Padding(12, 18), style.Background(ink), style.TextColor(paper), style.FontWeight(style.Weight(strong))), submit)
+			})
+		}
+		ui.Row().Style(style.Width(width), style.Padding(0, pad, 12), style.Gap(12), style.Align(style.Center)).Children(func() {
+			ui.Text(cmp.Or(source, ask.Owner)).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.SingleLine(true), style.TextColor(ink))
+			onPress(ui.Text("Esc  Dismiss").Style(style.Padding(14, 0), style.TextColor(ink), style.FontWeight(style.Weight(strong))), func() { open.Set(false) })
+		})
 	})
 }
 
@@ -2107,7 +2168,8 @@ func (a *app) accountsOn(t *Tab, provider string) {
 						a.say(err.Error())
 					}
 					a.accountsOf = "" // read them again in place
-					a.readDefault(peer, func(d *Tab) { a.defaults[peer] = d })
+					delete(a.reading, peer)
+					a.readDefault(peer)
 				}, "account", "machine", peer, "provider", x.Provider, "account", x.ID)
 			}
 		}

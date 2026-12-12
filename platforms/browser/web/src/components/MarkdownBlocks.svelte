@@ -208,7 +208,7 @@
     margin: 8px 0;
     padding: 2px 0 2px 14px;
     color: var(--mute);
-    border-left: 2px solid var(--rule);
+    font-style: italic;
   }
   .md-code {
     padding: 1px 5px;

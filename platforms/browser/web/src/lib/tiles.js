@@ -63,7 +63,7 @@ export function visibleTabIds(node) {
   const seen = new Set();
   const ids = [];
   for (const leaf of listLeaves(node)) {
-    if (leaf.tab && !seen.has(leaf.tab)) {
+    if (leaf.tab && !isFileTabId(leaf.tab) && !seen.has(leaf.tab)) {
       seen.add(leaf.tab);
       ids.push(leaf.tab);
     }
@@ -290,7 +290,8 @@ export function syncWorkspaces(workspaces, orderedTabIds) {
     }
   }
 
-  return next;
+  // Streaming state snapshots typically leave the entire workspace tree intact.
+  return next.length === workspaces?.length && next.every((ws, i) => ws === workspaces[i]) ? workspaces : next;
 }
 
 export function focusWorkspaceTab(workspaces, activeWorkspaceId, tabId, explicitTileId = "") {
@@ -321,6 +322,9 @@ export function focusWorkspaceTab(workspaces, activeWorkspaceId, tabId, explicit
   if (tabId) {
     const found = findWorkspaceByTab(list, tabId);
     if (found) {
+      if (found.workspace.activeTileId === found.leaf.id) {
+        return { workspaces: list, activeWorkspaceId: found.workspace.id };
+      }
       const updated = list.map(w =>
         w.id === found.workspace.id ? { ...w, activeTileId: found.leaf.id } : w,
       );
@@ -465,54 +469,37 @@ export const CAROUSEL_MIN_VIEWPORT_WIDTH = 1160;
 export function computeShownTabs({
   overview = false,
   mitosisMap = false,
-  allTabIds = [],
   currentTree = null,
   carouselEnabled = false,
   activeWorkspaceId = "",
-  isSplit = false,
   workspaces = [],
   viewportWidth = CAROUSEL_MIN_VIEWPORT_WIDTH,
 }) {
-  if (overview || mitosisMap) {
-    return [...allTabIds];
-  }
-  const visible = visibleTabIds(currentTree);
-  if (
-    carouselEnabled &&
-    viewportWidth >= CAROUSEL_MIN_VIEWPORT_WIDTH &&
-    !isSplit &&
-    workspaces.length >= 1
-  ) {
-    if (!activeWorkspaceId) {
-      // On Home (rail slot 0): preload workspace 0 peeking on the right.
-      for (const id of visibleTabIds(workspaces[0].tree)) {
-        if (id && !visible.includes(id)) visible.push(id);
-      }
-    } else {
-      const idx = workspaces.findIndex(w => w.id === activeWorkspaceId);
-      if (idx >= 0) {
-        for (const nIdx of [idx - 1, idx + 1]) {
-          if (nIdx >= 0 && nIdx < workspaces.length) {
-            for (const id of visibleTabIds(workspaces[nIdx].tree)) {
-              if (id && !visible.includes(id)) visible.push(id);
-            }
-          }
-        }
-      }
+  // Overview and Map use tab metadata and the previews already in memory.
+  if (overview || mitosisMap) return { tabs: [] };
+  const tabs = visibleTabIds(currentTree);
+  if (!carouselEnabled || viewportWidth < CAROUSEL_MIN_VIEWPORT_WIDTH) return { tabs };
+  const idx = workspaces.findIndex(w => w.id === activeWorkspaceId);
+  if (activeWorkspaceId && idx < 0) return { tabs };
+  const preview = [];
+  for (const i of [idx - 1, idx + 1]) {
+    if (!workspaces[i]) continue;
+    for (const id of visibleTabIds(workspaces[i].tree)) {
+      if (!tabs.includes(id) && !preview.includes(id)) preview.push(id);
     }
   }
-  return visible;
+  return preview.length ? { tabs, preview } : { tabs };
 }
 
 export function createShowSync(send) {
   let lastShownKey = null;
   return {
     sync(opts) {
-      const tabs = computeShownTabs(opts);
-      const key = tabs.join("\0");
+      const shown = computeShownTabs(opts);
+      const key = JSON.stringify(shown);
       if (key === lastShownKey) return false;
       lastShownKey = key;
-      send({ do: "show", tabs });
+      send({ do: "show", ...shown });
       return true;
     },
     reset() {

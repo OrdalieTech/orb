@@ -11,8 +11,8 @@ import {
   tabName,
   toBase64,
 } from "./utils.js";
-import { createMockPeer } from "./mock.js";
 import {
+  CAROUSEL_MIN_VIEWPORT_WIDTH,
   closeWorkspaceLeaf,
   createShowSync,
   detachWorkspaceLeaf,
@@ -146,7 +146,7 @@ function createOrbStore() {
   let home = $state.raw({ machines: [], entries: [] });
   // Map tabId -> raw array of immutable Row objects; replaced by shallow copy on patch so only
   // the affected tab's VirtualTranscript re-evaluates.
-  let rowsByTab = $state({});
+  let rowsByTab = $state.raw({});
 
   // UI Navigation & Layout state (Arc-style Workspace Groups: splits live inside top-level tabs)
   const homeLeaf = makeLeaf("", "home");
@@ -251,6 +251,8 @@ function createOrbStore() {
   let pickerState = $state(null); // { title, options, field, value, hint, resolve }
   let inlinePaletteOpen = $state(false);
   let editingEntry = $state(null); // { tabId, entryId }
+  // Unsaved buffers live only as long as their open tab, never in localStorage.
+  const fileDrafts = new Map();
   let openFiles = $state.raw(
     (() => {
       try {
@@ -366,7 +368,7 @@ function createOrbStore() {
     if (pendingRows.size === 0) return;
     const nextMap = { ...rowsByTab };
     for (const [tabId, patches] of pendingRows) {
-      let arr = nextMap[tabId] ? nextMap[tabId].slice() : [];
+      const arr = nextMap[tabId]?.slice(0, patches[0].at) || [];
       for (const p of patches) {
         const incoming = p.rows || [];
         if (p.at <= arr.length) arr.length = p.at;
@@ -384,36 +386,25 @@ function createOrbStore() {
 
     // Prune rows for closed tabs
     const tabIds = new Set(next.tabs.map(t => t.id));
-    let pruned = false;
+    for (const id of pendingRows.keys()) if (!tabIds.has(id)) pendingRows.delete(id);
+    let pruned;
     for (const id of Object.keys(rowsByTab)) {
       if (!tabIds.has(id)) {
-        delete rowsByTab[id];
-        pendingRows.delete(id);
-        pruned = true;
+        pruned ??= { ...rowsByTab };
+        delete pruned[id];
       }
     }
-    if (pruned) rowsByTab = { ...rowsByTab };
+    if (pruned) rowsByTab = pruned;
 
     const orderedIds = [...next.tabs.map(t => t.id), ...openFiles.map(f => f.id)];
     const validIds = new Set(orderedIds);
-    if (restoreLayout) {
-      const restored = deserializeWorkspaces(restoreLayout);
-      restoreLayout = null;
-      if (restored) {
-        workspaces = syncWorkspaces(restored.workspaces, orderedIds);
-        if (restored.activeWorkspaceId && workspaces.some(w => w.id === restored.activeWorkspaceId)) {
-          activeWorkspaceId = restored.activeWorkspaceId;
-        } else if (restoreTab && validIds.has(restoreTab)) {
-          const res = focusWorkspaceTab(workspaces, activeWorkspaceId, restoreTab);
-          workspaces = res.workspaces;
-          activeWorkspaceId = res.activeWorkspaceId;
-        }
-        restoreTab = "";
-        syncVisibleTabs();
-      }
-    }
-    workspaces = syncWorkspaces(workspaces, orderedIds);
-    if (restoreTab && validIds.has(restoreTab)) {
+    const restored = restoreLayout && deserializeWorkspaces(restoreLayout);
+    restoreLayout = null;
+    const previous = workspaces;
+    workspaces = syncWorkspaces(restored?.workspaces || workspaces, orderedIds);
+    if (restored?.activeWorkspaceId && workspaces.some(w => w.id === restored.activeWorkspaceId)) {
+      activeWorkspaceId = restored.activeWorkspaceId;
+    } else if (restoreTab && validIds.has(restoreTab)) {
       const res = focusWorkspaceTab(workspaces, activeWorkspaceId, restoreTab);
       workspaces = res.workspaces;
       activeWorkspaceId = res.activeWorkspaceId;
@@ -424,6 +415,7 @@ function createOrbStore() {
     }
     if (zoomedTileId && !findLeaf(currentTree(), zoomedTileId)) zoomedTileId = "";
     if (terminalTab && !tabIds.has(terminalTab)) terminalTab = "";
+    if (previous !== workspaces) syncVisibleTabs();
 
     for (const w of waitingOnline.splice(0)) {
       const found = next.tabs.find(t => t.id === w.id);
@@ -455,10 +447,17 @@ function createOrbStore() {
       home = m;
       const newlyConnected = (m.machines || []).filter(x => !x.self && x.connected && !prevConnected.has(x.id));
       if (newlyConnected.length > 0 && tab && state.self) {
-        // Once a Mitosis relay peer comes online, refresh this tab's live models + synced accounts.
-        loadTabDefaults().catch(() => {});
-        for (const peer of newlyConnected) {
-          refreshPeerMeta(peer.id);
+        // Peers may have changed accounts offline. Fetch only the selected peer now.
+        const defaults = { ...defaultsByPeer };
+        for (const { id } of newlyConnected) {
+          invalidateMeta(id);
+          delete defaults[id];
+        }
+        defaultsByPeer = defaults;
+        const target = modelDeckTab?.peer || defaultPeer();
+        if (target === state.self || newlyConnected.some(peer => peer.id === target)) {
+          if (modelDeckOpen) refreshPeerMeta(target);
+          else ensureDefaults(target, true);
         }
       }
       return;
@@ -510,6 +509,11 @@ function createOrbStore() {
     return activeWorkspace()?.tree || homeLeaf;
   }
 
+  function displayTree() {
+    const tree = currentTree();
+    return (zoomedTileId && findLeaf(tree, zoomedTileId)) || tree;
+  }
+
   function currentActiveTileId() {
     return activeWorkspace()?.activeTileId || homeLeaf.id;
   }
@@ -534,17 +538,15 @@ function createOrbStore() {
   const showSync = createShowSync(send);
 
   function syncVisibleTabs() {
-    const viewportWidth = typeof window !== "undefined" ? window.innerWidth : 1160;
+    if (document.hidden) return showSync.sync({});
     showSync.sync({
       overview,
       mitosisMap,
-      allTabIds: (state.tabs || []).map(t => t.id),
-      currentTree: currentTree(),
+      currentTree: displayTree(),
       carouselEnabled,
       activeWorkspaceId,
-      isSplit: isSplit(),
       workspaces,
-      viewportWidth,
+      viewportWidth: window.innerWidth,
     });
   }
 
@@ -577,33 +579,32 @@ function createOrbStore() {
     const ws = activeWorkspace();
     if (!ws) return;
     const leaf = findLeaf(ws.tree, tileId);
-    if (!leaf) return;
+    if (!leaf || ws.activeTileId === leaf.id) return;
     workspaces = workspaces.map(w => (w.id === ws.id ? { ...w, activeTileId: leaf.id } : w));
     updateTitle();
     persistLayout();
   }
 
   function focusWorkspacePane(workspaceId, leafId) {
-    showError("");
-    if (toastState?.undo) dismissToast();
-    overview = false;
-    mitosisMap = false;
-    if (screen === "settings") screen = "app";
     const ws = workspaces.find(w => w.id === workspaceId);
     if (!ws) return;
-    const leaf = (leafId && findLeaf(ws.tree, leafId)) || listLeaves(ws.tree)[0];
+    const leaf = findLeaf(ws.tree, leafId || ws.activeTileId) || listLeaves(ws.tree)[0];
     if (!leaf) return;
-    const prevIdx = workspaces.findIndex(w => w.id === activeWorkspaceId);
-    const nextIdx = workspaces.findIndex(w => w.id === ws.id);
-    if (prevIdx >= 0 && nextIdx >= 0 && prevIdx !== nextIdx) {
-      carouselDir = nextIdx > prevIdx ? 1 : -1;
-    }
-    workspaces = workspaces.map(w => (w.id === ws.id ? { ...w, activeTileId: leaf.id } : w));
-    activeWorkspaceId = ws.id;
-    if (zoomedTileId && !findLeaf(ws.tree, zoomedTileId)) zoomedTileId = "";
-    syncVisibleTabs();
-    persistLayout();
-    updateTitle();
+    const next = ws.activeTileId === leaf.id ? workspaces :
+      workspaces.map(w => w === ws ? { ...w, activeTileId: leaf.id } : w);
+    activateWorkspace({ workspaces: next, activeWorkspaceId: ws.id });
+  }
+
+  function storeOpenFiles() {
+    try {
+      localStorage.setItem("orb.tab.openFiles", JSON.stringify(openFiles.map(({ dirty: _d, ...rest }) => rest)));
+    } catch {}
+  }
+
+  function forgetFile(id) {
+    fileDrafts.delete(id);
+    openFiles = openFiles.filter(f => f.id !== id);
+    storeOpenFiles();
   }
 
   function closeWorkspacePane(workspaceId, leafId) {
@@ -613,10 +614,7 @@ function createOrbStore() {
     if (zoomedTileId && !findLeaf(currentTree(), zoomedTileId)) zoomedTileId = "";
     if (res.closedTab) {
       if (isFileTabId(res.closedTab)) {
-        openFiles = openFiles.filter(f => f.id !== res.closedTab);
-        try {
-          localStorage.setItem("orb.tab.openFiles", JSON.stringify(openFiles.map(({ dirty: _d, ...rest }) => rest)));
-        } catch {}
+        forgetFile(res.closedTab);
       } else {
         const c = getTab(res.closedTab);
         if (c) closeTab(c, false);
@@ -641,14 +639,16 @@ function createOrbStore() {
   }
 
   function focus(id, tileId = "") {
+    activateWorkspace(focusWorkspaceTab(workspaces, activeWorkspaceId, id || "", tileId || ""));
+  }
+
+  function activateWorkspace(res) {
     showError("");
     if (toastState?.undo) dismissToast();
     overview = false;
     mitosisMap = false;
     if (screen === "settings") screen = "app";
-    const prevWsId = activeWorkspaceId;
-    const prevIdx = workspaces.findIndex(w => w.id === prevWsId);
-    const res = focusWorkspaceTab(workspaces, activeWorkspaceId, id || "", tileId || "");
+    const prevIdx = workspaces.findIndex(w => w.id === activeWorkspaceId);
     workspaces = res.workspaces;
     activeWorkspaceId = res.activeWorkspaceId;
     const nextIdx = workspaces.findIndex(w => w.id === activeWorkspaceId);
@@ -753,6 +753,7 @@ function createOrbStore() {
     if (!isSplit()) return;
     const targetId = tileId || currentActiveTileId();
     zoomedTileId = zoomedTileId === targetId ? "" : targetId;
+    syncVisibleTabs();
   }
 
   function dropTabOnTile(tabId, tileId, zone = "center") {
@@ -1017,58 +1018,44 @@ function createOrbStore() {
     );
   }
 
-  // Defaults / Providers / Accounts caching
-  async function loadTabDefaults() {
-    if (!tab) return null;
-    const [d, accts] = await Promise.all([tab.models(), tab.accounts().catch(() => [])]);
-    if (d?.models?.length) {
-      const st = await tab.rpc("get_state").catch(() => null);
-      if (!st?.model || st.model.provider === "unknown") await tab.rpc("new_session").catch(() => {});
-    }
-    defaultsByPeer = { ...defaultsByPeer, [state.self]: d || { models: [] } };
-    accountsByPeer = { ...accountsByPeer, [state.self]: accts || [] };
-    return d;
+  // Settings, the composer and the model deck can request the same data in one frame.
+  const loading = { models: new Map(), providers: new Map(), accounts: new Map() };
+  function invalidateMeta(peer) {
+    for (const reads of Object.values(loading)) reads.delete(peer);
   }
 
-  function ensureDefaults(peerId) {
-    if (!peerId || !tab) return;
-    if (peerId in defaultsByPeer) return;
-    defaultsByPeer = { ...defaultsByPeer, [peerId]: null };
-    if (peerId === state.self) {
-      loadTabDefaults().catch(() => {
-        const copy = { ...defaultsByPeer };
-        delete copy[peerId];
-        defaultsByPeer = copy;
-      });
-    } else {
-      ask("models", { machine: peerId }).then(
-        d => {
-          defaultsByPeer = { ...defaultsByPeer, [peerId]: d || { models: [] } };
-        },
-        () => {
-          const copy = { ...defaultsByPeer };
-          delete copy[peerId];
-          defaultsByPeer = copy;
-        },
-      );
-    }
+  function readMeta(peer, kind) {
+    const reads = loading[kind];
+    if (reads.has(peer)) return reads.get(peer);
+    const local = peer === state.self && kind !== "providers";
+    const read = local ? tab[kind]() : ask(kind, { machine: peer });
+    const pending = read.then(async value => {
+      if (reads.get(peer) !== pending) return;
+      if (kind === "models") {
+        defaultsByPeer = { ...defaultsByPeer, [peer]: value || { models: [] } };
+        if (local && value?.models?.length) await ensureLocalModel(value.models);
+      } else if (kind === "providers") {
+        providersByPeer = { ...providersByPeer, [peer]: value || [] };
+      } else {
+        accountsByPeer = { ...accountsByPeer, [peer]: value || [] };
+      }
+    }).finally(() => {
+      if (reads.get(peer) === pending) reads.delete(peer);
+    });
+    reads.set(peer, pending);
+    return pending;
   }
 
-  async function refreshPeerMeta(peerId) {
-    if (!peerId || !tab) return;
-    if (peerId === state.self) {
-      await loadTabDefaults();
-      return;
-    }
-    ask("models", { machine: peerId }).then(d => {
-      if (d) defaultsByPeer = { ...defaultsByPeer, [peerId]: d };
-    }, () => {});
-    ask("providers", { machine: peerId }).then(p => {
-      if (p) providersByPeer = { ...providersByPeer, [peerId]: p };
-    }, () => {});
-    ask("accounts", { machine: peerId }).then(a => {
-      if (a) accountsByPeer = { ...accountsByPeer, [peerId]: a };
-    }, () => {});
+  function ensureDefaults(peer, refresh = false) {
+    if (!peer || !tab || (!refresh && defaultsByPeer[peer])) return;
+    return readMeta(peer, "models").catch(() => {});
+  }
+
+  function refreshPeerMeta(peer) {
+    if (!peer || !tab) return;
+    ensureDefaults(peer, true);
+    readMeta(peer, "accounts").catch(() => {});
+    if (peer !== state.self) readMeta(peer, "providers").catch(() => {});
   }
 
   async function setDefaultModel(peerId, name, level = "") {
@@ -1076,11 +1063,12 @@ function createOrbStore() {
       if (peerId === state.self) {
         const [provider, ...rest] = name.split("/");
         const d = await tab.models(provider, rest.join("/"), level);
+        loading.models.delete(peerId);
         if (d) defaultsByPeer = { ...defaultsByPeer, [state.self]: d };
       } else {
         await ask("default", { machine: peerId, name, level });
-        const d = await ask("models", { machine: peerId }).catch(() => null);
-        if (d) defaultsByPeer = { ...defaultsByPeer, [peerId]: d };
+        loading.models.delete(peerId);
+        await ensureDefaults(peerId, true);
       }
     } catch (err) {
       showError(err.message);
@@ -1091,11 +1079,12 @@ function createOrbStore() {
     try {
       if (peerId === state.self) {
         const list = await tab.accounts(provider, accountId);
+        loading.accounts.delete(peerId);
         accountsByPeer = { ...accountsByPeer, [state.self]: list || [] };
       } else {
         await ask("account", { machine: peerId, provider, account: accountId });
-        const list = await ask("accounts", { machine: peerId }).catch(() => null);
-        if (list) accountsByPeer = { ...accountsByPeer, [peerId]: list };
+        loading.accounts.delete(peerId);
+        await readMeta(peerId, "accounts");
       }
     } catch (err) {
       showError(err.message);
@@ -1130,9 +1119,6 @@ function createOrbStore() {
   function openModelDeck(explicitTab = null) {
     modelDeckTab = explicitTab;
     modelDeckOpen = true;
-    const t = explicitTab || getTab(activeTabId());
-    const peer = t ? t.peer : getAim().machine?.id;
-    if (peer) refreshPeerMeta(peer);
   }
 
   function startLogin(machine, provider, auth = "oauth") {
@@ -1323,6 +1309,7 @@ function createOrbStore() {
       const rowCount = parseInt(params.get("rows") || "2000", 10) || 2000;
       const tabCount = parseInt(params.get("tabs") || "0", 10) || 0;
       const demo = params.get("demo") || "";
+      const { createMockPeer } = await import("./mock.js");
       const mock = createMockPeer({
         rowCount,
         tabCount,
@@ -1458,6 +1445,13 @@ function createOrbStore() {
     }
   }
 
+  async function ensureLocalModel(available) {
+    const { model } = await tab.rpc("get_state");
+    if (model && model.provider !== "unknown") return;
+    const models = available ?? (await tab.rpc("get_available_models")).models;
+    if (models.length) await tab.rpc("new_session");
+  }
+
   async function approval() {
     try {
       const owner = localStorage.getItem("orb.tab.owner");
@@ -1465,38 +1459,27 @@ function createOrbStore() {
         screen = "invite";
         return;
       }
-      const [synced, { models }] = await Promise.all([
-        tab
-          .admin("sync")
-          .catch(() => null)
-          .then(async res => {
-            if (!res?.group_id) {
-              await tab.admin("trust", { peer_id: owner }).catch(() => {});
-            } else if (!joinedAt) {
-              joinedAt = Date.now();
-            }
-            return res;
-          }),
-        tab.rpc("get_available_models"),
-      ]);
-      const ready =
-        !!localStorage.getItem("orb.tab.approved") ||
-        !!synced?.in_sync ||
-        models.length > 0 ||
-        (!!synced?.group_id &&
+      const sync = tab.admin("sync").catch(() => null).then(async res => {
+        if (!res?.group_id) await tab?.admin("trust", { peer_id: owner }).catch(() => {});
+        else if (!joinedAt) joinedAt = Date.now();
+        return res;
+      });
+      if (localStorage.getItem("orb.tab.approved")) {
+        // A returning tab can resume its local session while the group reconnects.
+        await ensureLocalModel();
+      } else {
+        const [synced, { models }] = await Promise.all([sync, tab.rpc("get_available_models")]);
+        const ready = synced?.in_sync || models.length || (synced?.group_id &&
           Date.now() - joinedAt > 12000 &&
-          (await tab
-            .admin("remote", { peer_id: owner, method: "agent.describe", params: {} })
-            .then(() => true, () => false)));
-      if (!ready) {
-        screen = "approve";
-        setTimeout(approval, 2000);
-        return;
-      }
-      localStorage.setItem("orb.tab.approved", "1");
-      if (models.length) {
-        const { model } = await tab.rpc("get_state");
-        if (!model || model.provider === "unknown") await tab.rpc("new_session");
+          await tab.admin("remote", { peer_id: owner, method: "agent.describe", params: {} })
+            .then(() => true, () => false));
+        if (!ready) {
+          screen = "approve";
+          setTimeout(approval, 2000);
+          return;
+        }
+        if (models.length) await ensureLocalModel(models);
+        localStorage.setItem("orb.tab.approved", "1");
       }
       showSync.reset();
       send({ do: "hello", budget: 6 });
@@ -1594,8 +1577,10 @@ function createOrbStore() {
       );
     }
 
+    window.matchMedia(`(min-width: ${CAROUSEL_MIN_VIEWPORT_WIDTH}px)`).addEventListener("change", syncVisibleTabs);
     document.addEventListener("visibilitychange", () => {
       send({ do: "visible", on: !document.hidden });
+      syncVisibleTabs();
       if (!document.hidden) checkForUpdates(false);
     });
     if (!isBench) {
@@ -1689,7 +1674,8 @@ function createOrbStore() {
     get activeTileId() { return currentActiveTileId(); },
     get zoomedTileId() { return zoomedTileId; },
     get isSplit() { return isSplit(); },
-    get visibleTabs() { return visibleTabIds(currentTree()); },
+    get displayTree() { return displayTree(); },
+    get visibleTabs() { return overview || mitosisMap ? [] : visibleTabIds(displayTree()); },
     get shown() { return activeTabId(); },
     get splitTab() {
       const tree = currentTree();
@@ -1894,7 +1880,8 @@ function createOrbStore() {
     registerPromptDrop,
     dispatchDroppedFiles,
     attachFiles,
-    loadTabDefaults,
+    readMeta,
+    invalidateMeta,
     ensureDefaults,
     refreshPeerMeta,
     setDefaultModel,
@@ -1937,13 +1924,7 @@ function createOrbStore() {
       pendingQuote = null;
       return txt;
     },
-    setProviders(peer, list) { providersByPeer = { ...providersByPeer, [peer]: list }; },
     setAccounts(peer, list) { accountsByPeer = { ...accountsByPeer, [peer]: list }; },
-    clearAccounts(peer) {
-      const copy = { ...accountsByPeer };
-      delete copy[peer];
-      accountsByPeer = copy;
-    },
     fsList(machine, path = "") {
       return ask("fs.list", { machine, path });
     },
@@ -1963,10 +1944,8 @@ function createOrbStore() {
       const id = makeFileTabId(machine, path);
       const parsed = parseFileTabId(id);
       if (!openFiles.some(f => f.id === id)) {
-        openFiles = [...openFiles, { id, machine: parsed.machine, path: parsed.path, name: parsed.name, dirty: false }];
-        try {
-          localStorage.setItem("orb.tab.openFiles", JSON.stringify(openFiles.map(({ dirty: _d, ...rest }) => rest)));
-        } catch {}
+        openFiles = [...openFiles, { id, ...parsed, dirty: false }];
+        storeOpenFiles();
       }
       const nextRecent = [{ machine: parsed.machine, path: parsed.path, name: parsed.name }, ...recentFiles.filter(f => !(f.machine === parsed.machine && f.path === parsed.path))].slice(0, 12);
       recentFiles = nextRecent;
@@ -1981,10 +1960,7 @@ function createOrbStore() {
       return id;
     },
     closeFileTab(id) {
-      openFiles = openFiles.filter(f => f.id !== id);
-      try {
-        localStorage.setItem("orb.tab.openFiles", JSON.stringify(openFiles.map(({ dirty: _d, ...rest }) => rest)));
-      } catch {}
+      forgetFile(id);
       const prevIdx = workspaces.findIndex(w => findLeafByTab(w.tree, id));
       workspaces = removeTabFromWorkspaces(workspaces, id);
       if (activeWorkspaceId && !workspaces.some(w => w.id === activeWorkspaceId)) {
@@ -1996,9 +1972,14 @@ function createOrbStore() {
       persistLayout();
       updateTitle();
     },
-    setFileDirty(id, dirty) {
-      if (!openFiles.some(f => f.id === id && f.dirty === !!dirty)) {
-        openFiles = openFiles.map(f => (f.id === id ? { ...f, dirty: !!dirty } : f));
+    fileDrafts,
+    setFileDraft(id, draft) {
+      const file = openFiles.find(f => f.id === id);
+      if (!file) return;
+      if (draft) fileDrafts.set(id, draft);
+      else fileDrafts.delete(id);
+      if (file.dirty !== !!draft) {
+        openFiles = openFiles.map(f => f === file ? { ...file, dirty: !!draft } : f);
       }
     },
     async editMessage(tabId, entryId, text) {

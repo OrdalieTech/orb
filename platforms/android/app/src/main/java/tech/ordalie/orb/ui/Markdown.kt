@@ -11,7 +11,6 @@ import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.*
@@ -128,12 +127,9 @@ fun Markdown(b: Block, size: Float = SIZE, ink: Color = p.fg, onFile: ((String) 
             DisableSelection { T(b.mark, Modifier.width(if (b.mark == "·") (size + 1).dp else (size * 1.8f).dp), size = size.sp, color = p.meta, weight = Medium) }
             BasicText(spans(b.spans, p.mute, p.raised, openLink, onFile), Modifier.weight(1f), body)
         }
-        // A quote holds blocks of its own, its bar as tall as they are.
-        "quote" -> {
-            val rule = p.rule
-            Column(indent.drawBehind { drawRect(rule, size = this.size.copy(width = 2.dp.toPx())) }.padding(start = 14.dp), verticalArrangement = Arrangement.spacedBy((size * 0.6f).dp)) {
-                b.blocks.forEach { Markdown(it, size, p.mute, onFile) }
-            }
+        // A quote holds blocks of its own, set in from the text and muted: no bar beside it.
+        "quote" -> Column(indent.padding(start = 14.dp), verticalArrangement = Arrangement.spacedBy((size * 0.6f).dp)) {
+            b.blocks.forEach { Markdown(it, size, p.mute, onFile) }
         }
         "code", "art" -> Code(b, size, indent)
         "table" -> Grid(b.rows, size, indent, onFile)

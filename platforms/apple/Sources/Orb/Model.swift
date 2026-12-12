@@ -35,7 +35,7 @@ struct Command: Decodable, Equatable, Hashable {
     @D var now: Bool
 }
 
-struct Ask: Decodable, Equatable {
+struct Ask: Decodable, Hashable {
     @D var id: String
     @D var owner: String
     @D var title: String

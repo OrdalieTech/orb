@@ -165,6 +165,8 @@
   }
 
   function onKeyDown(e) {
+    // A focused button owns Enter; the list select would preventDefault its click.
+    if (e.key === "Enter" && e.target instanceof HTMLButtonElement) return;
     if (!query && (e.key === "ArrowLeft" || e.key === "ArrowRight") && source.levels?.length) {
       e.preventDefault();
       const idx = Math.max(0, source.levels.indexOf(source.thinking));
@@ -226,7 +228,8 @@
               type="button"
               class="place-chip"
               class:on={d.id === peerId}
-              onclick={() => { orb.aimAt(d.id); orb.refreshPeerMeta(d.id); }}
+              aria-pressed={d.id === peerId}
+              onclick={() => orb.aimAt(d.id)}
             >
               <i class="led round" style="--hue: var(--hue{d.hue || 0})"></i>
               <span>{d.self ? "this tab" : d.name}</span>
@@ -251,6 +254,7 @@
             type="button"
             class="prov-pill"
             class:on={!providerFilter}
+            aria-pressed={!providerFilter}
             onclick={() => { providerFilter = ""; deckAt = -1; }}
           >
             all
@@ -260,6 +264,7 @@
               type="button"
               class="prov-pill"
               class:on={providerFilter === p.id}
+              aria-pressed={providerFilter === p.id}
               onclick={() => { providerFilter = providerFilter === p.id ? "" : p.id; deckAt = -1; }}
             >
               <span>{p.label}</span>
