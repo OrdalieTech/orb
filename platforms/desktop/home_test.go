@@ -103,6 +103,42 @@ func TestHomeClickAcrossRefresh(t *testing.T) {
 	}
 }
 
+func TestHomeKeyboardAndScope(t *testing.T) {
+	a, tt := homeTester(t, 980)
+	a.o.state.Tabs = append(a.o.state.Tabs, Tab{ID: "waiting", Title: "Release", Peer: self, Ask: &Ask{Title: "Run the checks?"}}, Tab{ID: "update", Title: "Review changes", Peer: self, Unread: 2})
+	a.o.onUpdate()
+	tt.Frame()
+	if !tt.HasText("Run the checks?") || !tt.HasText("2 unread") {
+		t.Fatalf("missing context: %q", tt.Texts())
+	}
+	if err := tt.Focus("peer 0"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyEnter)
+	if err := tt.Focus("alpha"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyRight)
+	tt.Key(0, ui.KeyEnter)
+	if a.target[1] != "/work/beta" {
+		t.Fatalf("keyboard folder target: %q", a.target)
+	}
+	if err := tt.Click("‹ All devices"); err != nil {
+		t.Fatal(err)
+	}
+	if a.target != [2]string{} {
+		t.Fatalf("scope not cleared %q", a.target)
+	}
+	if err := tt.Focus("Run the checks?"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyDown)
+	tt.Key(0, ui.KeyEnter)
+	if a.tab != "update" {
+		t.Fatalf("selected %q, want the unread conversation", a.tab)
+	}
+}
+
 func TestHomeSendUsesSelectedFolder(t *testing.T) {
 	a, tt := homeTester(t, 980)
 	sent := wireCapture(t, a.o, nil)

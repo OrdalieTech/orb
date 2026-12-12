@@ -766,7 +766,7 @@ function createOrbStore() {
   }
 
   function launchers() {
-    return (home.machines || []).filter(m => !m.self && m.launch && m.connected);
+    return (home.machines || []).filter(m => !m.self && m.launch && m.connected && !isPeerHidden(m.id));
   }
 
   function getAim() {
@@ -774,6 +774,9 @@ function createOrbStore() {
     try {
       saved = JSON.parse(localStorage.getItem("orb.tab.aim") || "{}");
     } catch {}
+    // A disconnected device can still be browsed. Never silently reroute its draft.
+    const selected = deviceFilter && getMachine(deviceFilter);
+    if (selected) return { machine: selected, cwd: selected.id === saved.machine ? saved.cwd || "" : "" };
     const all = launchers();
     const self = getMachine(state.self);
     if (saved.machine === state.self && self) return { machine: self, cwd: "" };
@@ -786,9 +789,10 @@ function createOrbStore() {
 
   let aimVersion = $state(0);
   function aimAt(id, cwd = "") {
+    deviceFilter = id;
     localStorage.setItem("orb.tab.aim", JSON.stringify({ machine: id, cwd }));
     aimVersion++;
-    ensureDefaults(id);
+    if (id === state.self || getMachine(id)?.connected) ensureDefaults(id);
   }
 
   function defaultPeer() {

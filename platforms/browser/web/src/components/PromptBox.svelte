@@ -153,9 +153,9 @@
     return orb.getAim();
   });
 
-  // Ensure defaults loaded for Home target machine
+  let unavailable = $derived(!tab && aim.machine && !aim.machine.self && (!aim.machine.connected || !aim.machine.launch));
   $effect(() => {
-    const machineId = !tab ? aim.machine?.id : "";
+    const machineId = !tab && !unavailable ? aim.machine?.id : "";
     if (machineId) {
       untrack(() => orb.ensureDefaults(machineId));
     }
@@ -176,6 +176,14 @@
   let litCount = $derived(shownLevels.indexOf(modelInfo?.thinking) + 1);
   let targetPeer = $derived(tab ? tab.peer : aim.machine?.id || orb.state.self);
   let targetHue = $derived(orb.getMachine(targetPeer)?.hue || 0);
+  let previousPeer;
+  $effect(() => {
+    if (!tab && previousPeer && previousPeer !== targetPeer && attachments.length) {
+      clearAttachments();
+      orb.showToast("Device changed. Reattach files for this device.");
+    }
+    previousPeer = targetPeer;
+  });
   let aimLabel = $derived.by(() => {
     if (tab) return tab.remote ? tab.where : "this tab";
     if (!aim.machine) return "no device";
@@ -183,8 +191,9 @@
     return `${name}${aim.cwd ? ` · ${base(aim.cwd)}` : ""}`;
   });
   let homePlaceholder = $derived.by(() => {
-    if (aim.cwd) return `${base(aim.cwd)}…`;
-    return "Message…";
+    if (unavailable) return `${aim.machine.name} is unavailable`;
+    if (aim.cwd) return `Work in ${base(aim.cwd)}…`;
+    return "New conversation…";
   });
 
   // Compute slash / @ palette choices
@@ -260,6 +269,7 @@
   });
 
   async function submit(mode = "send") {
+    if (unavailable) return orb.showToast("Choose an online device to send this draft.");
     const raw = textarea?.value ?? draft;
     const text = raw.trim();
     const ready = attachments.filter(a => a.path && !a.uploading && !a.error);
@@ -464,6 +474,7 @@
   }
 
   async function handleFiles(fileList) {
+    if (unavailable) return orb.showToast("Choose an online device to attach files.");
     const rawFiles = [...(fileList || [])];
     if (!rawFiles.length) return;
     const files = rawFiles.map(normalizeFile);
@@ -707,7 +718,7 @@
       type="button"
       class="deck-icon"
       onclick={() => fileInput?.click()}
-      disabled={uploading}
+      disabled={uploading || unavailable}
       title="Attach file or drop anywhere in box"
       aria-label="Attach file"
     >
@@ -724,7 +735,7 @@
       type="submit"
       class="te-action"
       class:stop={busy && !canSend}
-      disabled={!canSend && !busy}
+      disabled={unavailable || (!canSend && !busy)}
       aria-label={busy && !canSend ? "Stop" : busy ? "Steer" : "Send"}
       title={busy && !canSend ? "Stop (Esc)" : busy ? "Steer (Enter)" : "Send (Enter · Shift+Enter newline)"}
     ></button>

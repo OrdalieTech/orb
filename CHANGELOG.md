@@ -17,6 +17,8 @@ Desktop and Web share one keyboard-first launcher for Go to and New tab. Convers
 
 Mitosis refreshes the affected device’s conversation list when a turn ends, keeps cached results available during retries and shows sync progress on Desktop and Web. Canceling a read no longer disconnects other tabs, and concurrent updates are reconciled on the next exchange. Routing skips transcript inspection, memory sync batches comparisons, and settled members skip empty vault uploads.
 
+Desktop and Web Home give conversations more room, show pending questions and unread replies first, and let you navigate devices, folders and conversations with arrow keys. You can clear the device and folder together without losing the draft. Web keeps a draft addressed to an offline device instead of sending it elsewhere, and drops device-specific attachments when you switch machines.
+
 ## [0.34.6] - 2026-12-11
 
 Hardens Mitosis P2P sync, accounts, shared files, permissions, editdiff, and Web workspace state from deep deterministic model-based and property-based testing (16 bugs fixed with permanent regression tests), replaces the raw TUI live-view dump with Orb's standard themed Markdown/TUI renderer, fixes eternal Desktop undo toasts, and overhauls split-tab detaching/unsplitting and 50+ tab management across Desktop, Web, and Android.

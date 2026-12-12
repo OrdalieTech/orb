@@ -51,36 +51,21 @@ func (a *app) homeBody() {
 	o, pal := a.o, p()
 	// DynamicOn replaces its subtree, including any control holding the pointer.
 	// Keep the hit targets mounted; only the data inside them follows live updates.
-	a.homeScopeBar()
-	ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center), style.Margin(0, 0, 14)).Children(func() {
-		ui.DynamicOn(a.bothRev, func(int) {
-			workingCount := 0
-			for _, m := range o.home.Machines {
-				_, w := peerActivityLabel(m.Running)
-				workingCount += w
-			}
-			if workingCount == 0 {
-				for _, t := range o.state.Tabs {
-					if t.Busy {
-						workingCount++
-					}
-				}
-			}
-			needs := strings.HasPrefix(o.state.Summary, "needs")
-			ink := pal.meta
-			if needs {
-				ink = rupture
-			}
-			dotColor := map[bool]style.Color{true: pal.fg, false: pal.rule}[o.state.Up]
-			if needs {
-				dotColor = rupture
-			}
-			dot(dotColor, 6, !o.state.Up || workingCount > 0, false)
-			ui.Text(cmp.Or(o.state.Summary, "starting Mitosis…")).Style(style.Grow(1), style.Basis(0), style.FontSize(12), style.TextColor(ink), style.SingleLine(true))
+	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(18), style.Margin(0, 0, 9)).Children(func() {
+		ui.Show(func() bool { _ = a.rev.Get(); return a.target[0] == "" }, func() {
+			ui.Text("All devices").Style(style.FontSize(small), style.FontWeight(style.Weight(strong)), style.TextColor(pal.fg))
+		}, func() {
+			onPress(linkElement("‹ All devices", "").Focusable().KeepFocus().Tooltip("Clear device and folder"), func() { a.aimHome("", ""); a.bump() })
 		})
-		onPress(linkElement("settings", keys(",")), func() { a.settings(); a.bump() })
+		ui.Spacer()
+		onPress(linkElement("+ pair device", "").Focusable(), a.pairDevice)
+		onPress(linkElement("settings", keys(",")).Focusable(), func() { a.settings(); a.bump() })
 	})
+	a.homeScopeBar()
 	a.homeFolders()
+	ui.Show(func() bool { _ = a.bothRev(); return !o.state.Up }, func() {
+		ui.Text(func() string { _ = a.bothRev(); return cmp.Or(o.state.Summary, "starting Mitosis…") }).Style(style.FontSize(small), style.TextColor(pal.meta))
+	})
 	ui.DynamicOn(a.bothRev, func(int) {
 		a.launching()
 		a.boot()
@@ -131,14 +116,29 @@ func (a *app) homeBody() {
 		})
 	})
 	threads := ui.NewMemoFunc(a.homeThreads, slices.Equal[[]homeThread])
-	ui.Show(func() bool { return len(threads.Get()) > 0 }, func() {
-		ui.Column().Style(style.Width(style.Fill), style.Margin(10, 0, 0)).Children(func() {
-			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Margin(0, 0, 6)).Children(func() {
-				hudLabel(1, "threads", "").Style(style.Grow(1))
-				onPress(linkElement("all threads", keys("K")), func() { a.openPalette(); a.bump() })
-			})
+	ui.Show(func() bool { _ = a.bothRev(); return len(threads.Get()) > 0 || o.state.Up && a.target[0] != "" }, func() {
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Margin(12, 0, 8)).Children(func() {
+			ui.Text("Conversations").Style(style.Grow(1), style.FontSize(small), style.FontWeight(style.Weight(strong)), style.TextColor(pal.fg))
+			onPress(linkElement("all threads", keys("K")).Focusable(), func() { a.openPalette(); a.bump() })
+		})
+		ui.Show(func() bool { return len(threads.Get()) == 0 }, func() {
+			ui.Text(func() string {
+				_ = a.bothRev()
+				if m := o.machine(a.target[0]); m != nil && m.Reading {
+					return "Reading conversations…"
+				}
+				return "No conversations here yet."
+			}).Style(style.Padding(8, 0), style.FontSize(small), style.TextColor(pal.meta))
+		})
+		ui.Column().FocusGroup(ui.Vertical).Style(style.Width(style.Fill)).Children(func() {
 			ui.ForStore(threads, func(t homeThread) [2]string { return [2]string{t.Tab, t.Key} }, func(item *ui.Store[homeThread]) {
-				row := hover(ui.Row().Style(style.AlignSelf(style.Stretch), style.Padding(9, 8), style.Margin(0, -8), style.Gap(10), style.Radius(soft)), pal.hover)
+				row := ui.Row().Focusable().Role(ui.RoleButton).Style(style.AlignSelf(style.Stretch), style.Align(style.Center), style.Padding(9, 10), style.Margin(0, -10), style.Gap(10), style.Radius(soft),
+					style.Background(func() style.Color {
+						if item.Get().Asks {
+							return pal.amber.Alpha(0.09)
+						}
+						return style.Transparent
+					}), style.Hover(style.Background(pal.hover)), style.FocusVisible(style.Background(pal.hover)))
 				row.Children(func() { ui.DynamicOn(item.Get, sessionRow) })
 				id := item.Peek().Tab
 				if id != "" {
@@ -180,8 +180,8 @@ func (a *app) homeBody() {
 
 type homeThread struct {
 	Entry
-	meta, state string
-	rank, hue   int
+	meta, state, question string
+	rank, hue             int
 }
 
 func (a *app) homeThreads() []homeThread {
@@ -199,16 +199,16 @@ func (a *app) homeThreads() []homeThread {
 			continue
 		}
 		r := homeThread{Entry: Entry{Tab: t.ID, Title: cmp.Or(t.Title, "new session"), Live: t.Busy, Asks: t.Ask != nil}, hue: o.hue(t.Peer)}
-		if t.Remote {
+		if t.Remote && a.target[0] == "" {
 			r.meta = t.Where
 		}
 		switch {
 		case r.Asks:
-			r.rank = 0
-		case r.Live:
-			r.rank = 1
+			r.question = cmp.Or(t.Ask.Title, t.Ask.Message)
 		case t.Unread > 0:
-			r.rank, r.state = 2, fmt.Sprintf("%d new", t.Unread)
+			r.rank, r.state = 1, fmt.Sprintf("%d unread", t.Unread)
+		case r.Live:
+			r.rank = 2
 		case t.Asleep:
 			r.rank, r.state = 4, "asleep"
 		default:
@@ -216,14 +216,18 @@ func (a *app) homeThreads() []homeThread {
 		}
 		rows = append(rows, r)
 	}
-	slices.SortStableFunc(rows, func(x, y homeThread) int { return x.rank - y.rank })
 	limit := len(rows) + 12
 	for _, e := range o.home.Entries {
-		if e.Open || !matches(e.Machine, e.CWD) {
+		if e.Open || a.hiddenPeers[e.Machine] && !a.showHiddenPeers || !matches(e.Machine, e.CWD) {
 			continue
 		}
-		r := homeThread{Entry: e, state: ago(e.Modified), hue: o.hue(e.Machine)}
-		if m := o.machine(e.Machine); m != nil && !m.Self {
+		r := homeThread{Entry: e, state: ago(e.Modified), hue: o.hue(e.Machine), rank: 5}
+		if e.Asks {
+			r.rank = 0
+		} else if e.Live {
+			r.rank = 2
+		}
+		if m := o.machine(e.Machine); m != nil && !m.Self && a.target[0] == "" {
 			r.meta = m.Name
 		}
 		rows = append(rows, r)
@@ -231,12 +235,10 @@ func (a *app) homeThreads() []homeThread {
 			break
 		}
 	}
+	slices.SortStableFunc(rows, func(x, y homeThread) int { return x.rank - y.rank })
 	return rows
 }
 
-// sessionRow is one line per session: its title, then where it lives and its condition in words
-// (live, asking, or how long ago). No rules between rows: the space and the weight of the open one
-// are enough.
 func sessionRow(r homeThread) {
 	pal := p()
 	live, asks, current := r.Live, r.Asks, r.Tab != ""
@@ -246,12 +248,17 @@ func sessionRow(r homeThread) {
 	if current || live {
 		w = strong
 	}
-	ui.Text(title).Style(style.Grow(1), style.Basis(0), style.FontSize(15), style.FontWeight(style.Weight(w)), style.SingleLine(true)).Tooltip(title)
+	ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(2)).Children(func() {
+		ui.Text(title).Style(style.Width(style.Fill), style.FontSize(15), style.FontWeight(style.Weight(w)), style.SingleLine(true)).Tooltip(title)
+		if r.question != "" {
+			ui.Text(r.question).Style(style.Width(style.Fill), style.FontSize(small), style.TextColor(pal.amber), style.SingleLine(true)).Tooltip(r.question)
+		}
+	})
 	state := age
 	switch {
 	case asks:
-		state = "asks"
-	case live:
+		state = "Needs you"
+	case live && r.rank != 1:
 		state = "working"
 	}
 	ink := pal.meta
@@ -260,15 +267,16 @@ func sessionRow(r homeThread) {
 	case asks:
 		ink = pal.amber
 		stateWeight = medium
+	case r.rank == 1:
+		ink, stateWeight = pal.violet, medium
 	case live:
-		ink = pal.fg
-		stateWeight = medium
+		ink, stateWeight = pal.active, medium
 	}
-	ui.Row().Style(style.Gap(6), style.Align(style.Center), style.NoShrink(true)).Children(func() {
-		if live && !asks {
-			dot(pal.fg, 5, true, false)
-		}
-		ui.Text(strings.Join(nonEmpty(meta, state), " · ")).Style(style.FontSize(small), style.FontWeight(style.Weight(stateWeight)), style.TextColor(ink), style.SingleLine(true))
+	if meta != "" {
+		ui.Text(meta).Style(style.MaxWidth(style.Percent(25)), style.FontSize(12), style.TextColor(pal.meta), style.SingleLine(true))
+	}
+	ui.Row().Style(style.Width(80), style.Justify(style.End)).Children(func() {
+		ui.Text(state).Style(style.FontSize(12), style.FontWeight(style.Weight(stateWeight)), style.TextColor(ink), style.SingleLine(true))
 	})
 }
 
@@ -787,6 +795,17 @@ func (a *app) peerMenu(menu *ui.Menu, m Machine) {
 	}
 }
 
+func (a *app) pairDevice() {
+	a.picker = &picker{title: "pair device", options: []string{"invite a device · QR & command", "join a device · paste code"}, pick: func(s string) {
+		if strings.HasPrefix(s, "invite") {
+			a.push(screen{kind: "invite"})
+		} else {
+			a.push(screen{kind: "join"})
+		}
+	}}
+	a.bump()
+}
+
 func (a *app) homeScopeBar() {
 	o, pal := a.o, p()
 	c := ui.Current()
@@ -797,18 +816,19 @@ func (a *app) homeScopeBar() {
 				if narrow {
 					cols = 2
 				}
-				ui.Box().Style(style.Width(style.Fill), style.Columns(style.Repeat(cols, style.Fr(1))), style.Gap(8)).Children(func() {
+				ui.Box().FocusGroup(ui.Horizontal).Style(style.Width(style.Fill), style.Columns(style.Repeat(cols, style.Fr(1))), style.Gap(6)).Children(func() {
 					ui.ForStore(a.homePeers, func(v homePeer) string { return v.id }, func(item *ui.Store[homePeer]) {
 						id := item.Peek().id
-						card := ui.Row().Key("peer:"+id).Checked(func() bool { return item.Get().selected }).Style(
-							style.Width(style.Fill), style.Height(42), style.Padding(0, 10), style.Gap(7), style.Radius(6), style.Align(style.Center),
-							style.Background(pal.raised), style.Hover(style.Background(pal.hover)), style.Checked(style.Background(pal.violet)),
+						card := ui.Row().Key("peer:"+id).Focusable().KeepFocus().Role(ui.RoleButton).Checked(func() bool { return item.Get().selected }).Style(
+							style.Width(style.Fill), style.Height(40), style.Padding(0, 5, 0, 10), style.Gap(7), style.Radius(6), style.Align(style.Center),
+							style.Background(pal.raised), style.Hover(style.Background(pal.hover)), style.Checked(style.Background(pal.violet.Alpha(0.19))), style.FocusVisible(style.Background(pal.hover)),
 						)
-						card.ContextMenu(func(menu *ui.Menu) {
+						options := func(menu *ui.Menu) {
 							if m := o.machine(id); m != nil {
 								a.peerMenu(menu, *m)
 							}
-						})
+						}
+						card.ContextMenu(options)
 						card.Children(func() {
 							ui.DynamicOn(item.Get, func(v homePeer) {
 								ink, meta := pal.fg, pal.meta
@@ -828,14 +848,15 @@ func (a *app) homeScopeBar() {
 									}
 								}
 								if v.selected {
-									ink, meta = pal.bg, pal.bg
+									ink = pal.violet
 								}
 								where(v.hue, v.up && v.working, !v.up && id != o.state.Self, ink)
 								ui.Text(v.name).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.FontSize(13), style.FontWeight(style.Weight(strong)), style.TextColor(ink), style.SingleLine(true))
 								if status != "" {
-									ui.Text(status).Style(style.FontSize(11), style.TextColor(meta), style.SingleLine(true))
+									ui.Text(status).Style(style.FontSize(11), style.MaxWidth(style.Percent(38)), style.TextColor(meta), style.SingleLine(true))
 								}
 							})
+							hover(ui.Row().Style(style.Width(25), style.Height(30), style.Align(style.Center), style.Justify(style.Center), style.Radius(soft)), pal.hover).Children(func() { ui.Text("⋯").Style(style.TextColor(pal.mute)) }).Tooltip("Device options").Menu(options)
 						})
 						onPress(card.Tooltip("Click to filter or clear · right-click for options"), func() {
 							if a.target[0] == id {
@@ -845,25 +866,6 @@ func (a *app) homeScopeBar() {
 							}
 							a.bump()
 						})
-					})
-					pairCard := ui.Row().Key("peer:pair").Style(style.Width(style.Fill), style.Height(42), style.Padding(0, 10), style.Radius(6), style.BorderWidth(1), style.BorderColor(pal.rule.Alpha(0.45)), style.Justify(style.Center), style.Align(style.Center))
-					hover(pairCard, pal.hover)
-					pairCard.Children(func() {
-						ui.Text("+ pair device").Style(style.FontSize(12), style.FontWeight(style.Weight(medium)), style.TextColor(pal.mute), style.SingleLine(true))
-					})
-					onPress(pairCard.Tooltip("Pair another computer with this Orb"), func() {
-						a.picker = &picker{
-							title:   "pair device",
-							options: []string{"invite a device · QR & command", "join a device · paste code"},
-							pick: func(s string) {
-								if strings.HasPrefix(s, "invite") {
-									a.push(screen{kind: "invite"})
-								} else {
-									a.push(screen{kind: "join"})
-								}
-							},
-						}
-						a.bump()
 					})
 				})
 			})
@@ -1025,7 +1027,7 @@ func (a *app) homeFolders() {
 		if s.peer == "" {
 			return
 		}
-		ui.Row().Style(style.Width(style.Fill), style.Margin(0, 0, 10), style.Wrap(true), style.Gap(5), style.Align(style.Center)).Children(func() {
+		ui.Row().FocusGroup(ui.Horizontal).Style(style.Width(style.Fill), style.Margin(0, 0, 10), style.Wrap(true), style.Gap(5), style.Align(style.Center)).Children(func() {
 			folders := func() []Folder {
 				_ = a.bothRev()
 				m := o.machine(s.peer)
@@ -1053,8 +1055,8 @@ func (a *app) homeFolders() {
 				if cwd == "" {
 					bg = pal.recessed
 				}
-				pill := ui.Row().Key(key).Checked(selected).Style(style.Padding(6, 9), style.Gap(5), style.Radius(6), style.Align(style.Center),
-					style.Hover(style.Background(pal.hover)), style.Checked(style.Background(bg)))
+				pill := ui.Row().Key(key).Focusable().KeepFocus().Role(ui.RoleButton).Checked(selected).Style(style.Padding(6, 9), style.MaxWidth(style.Percent(85)), style.Gap(5), style.Radius(6), style.Align(style.Center),
+					style.Hover(style.Background(pal.hover)), style.FocusVisible(style.Background(pal.hover)), style.Checked(style.Background(bg)))
 				if cwd != "" {
 					pill.Tooltip(tidy(cwd))
 				}
