@@ -18,6 +18,11 @@ test("createMobilePagerController locks horizontally, rejects vertical scroll, a
   assert.equal(afterReject.active, false);
   assert.deepEqual(pager.end(), { committed: false, dir: 0 });
 
+  pager.start({ x: 200, y: 300, canNext: true });
+  assert.equal(pager.move({ x: 183, y: 290 }).active, false);
+  assert.equal(pager.move({ x: 180, y: 265 }).active, false);
+  assert.equal(pager.end().committed, false);
+
   // Horizontal swipe beyond 28% width commits to next (+1).
   pager.start({ x: 300, y: 300, width: 400, canPrev: true, canNext: true, enabled: true, now: 100 });
   const m1 = pager.move({ x: 280, y: 302, now: 120 });

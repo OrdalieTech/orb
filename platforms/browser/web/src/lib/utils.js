@@ -868,7 +868,7 @@ export function createMobilePagerController({
   snapRatio = 0.28,
   flickVelocity = 0.45,
   flickMinDx = 24,
-  lockRatio = 1.45,
+  lockRatio = 2.2,
   lockMinDx = 10,
   rubberBand = 0.22,
 } = {}) {

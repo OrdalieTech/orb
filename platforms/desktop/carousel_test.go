@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"image"
 	"image/png"
 	"os"
@@ -85,6 +86,97 @@ func carouselTestFixture(t *testing.T) *app {
 	return a
 }
 
+func TestCarouselVerticalIntent(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		path [][2]float32
+	}{
+		{"small lead-in", [][2]float32{{12, 0}, {8, 0}, {4, -26}}},
+		{"diagonal start", [][2]float32{{11, -4}, {3, -18}, {14, -2}, {0, -30}}},
+		{"lateral noise", [][2]float32{{1, -28}, {18, -1}, {15, 0}, {2, -18}, {-21, -1}, {3, -22}}},
+		{"changing direction", [][2]float32{{6, -1}, {-7, 0}, {1, -16}, {-13, 0}, {18, -1}, {4, -22}}},
+		{"top and bottom", [][2]float32{{4, 28}, {19, 1}, {1, -30}, {5, 50}, {3, 10}, {12, 0}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := carouselTestFixture(t)
+			a.o.rows[a.tab] = []Row{{Key: "text", Kind: "md", Block: &Block{Type: "p", Spans: []Span{{Text: strings.Repeat("Reading. ", 1200)}}}}}
+			tt := ui.NewTester(a.view, 1440, 800)
+			frames(tt, a.o)
+			tt.Advance(250 * time.Millisecond)
+			center := ui.Point{X: 720, Y: 400}
+			rail, chat := a.carouselScroll, a.chatScrollFor(a.tab)
+			x := rail.X()
+			if chat.MaxY() < 500 {
+				t.Fatal("expected a scrollable transcript")
+			}
+			for _, delta := range tc.path {
+				y := min(chat.MaxY(), max(0, chat.Y()+delta[1]))
+				tt.Wheel(center, delta[0], delta[1], true, 0)
+				tt.Advance(12 * time.Millisecond)
+				if rail.X() != x || a.activeWS != 1 || abs32(chat.Y()-y) > 0.5 {
+					t.Fatalf("after %v: workspace %d, x=%g want %g, y=%g want %g", delta, a.activeWS, rail.X(), x, chat.Y(), y)
+				}
+			}
+			tt.Wheel(center, 20, -1, true, 0)
+			if rail.X() != x || a.activeWS != 1 {
+				t.Fatal("a single sideways bump moved the rail")
+			}
+			tt.Wheel(center, 18, 0, true, 0)
+			tt.Wheel(center, 20, 1, true, 0)
+			if a.activeWS != 2 {
+				t.Fatal("deliberate change of axis required lifting the fingers")
+			}
+		})
+	}
+}
+
+func TestCarouselHomeScrollAndFreshFlick(t *testing.T) {
+	a := carouselTestFixture(t)
+	a.home = true
+	for i := range 40 {
+		a.o.home.Entries = append(a.o.home.Entries, Entry{Key: fmt.Sprint(i), Title: "Thread", Machine: self})
+	}
+	tt := ui.NewTester(a.view, 1440, 800)
+	frames(tt, a.o)
+	center := ui.Point{X: 720, Y: 400}
+	tt.Wheel(center, 3, 35, true, 0)
+	tt.Wheel(center, 21, 1, true, 0)
+	if y := a.scrollFor("home").Y(); y != 36 || !a.home || a.carouselScroll.X() != 0 {
+		t.Fatalf("expected vertical Home scroll, got y=%g x=%g", y, a.carouselScroll.X())
+	}
+	tt.Advance(130 * time.Millisecond)
+	tt.Wheel(center, 18, 0, true, 0)
+	if a.home || a.activeWS != 0 {
+		t.Fatal("previous vertical motion blocked a fresh flick")
+	}
+}
+
+func TestCarouselVerticalScrollFollowsPointer(t *testing.T) {
+	a := carouselTestFixture(t)
+	a.o.rows[a.tab] = []Row{{Key: "text", Kind: "md", Block: &Block{Type: "p", Spans: []Span{{Text: strings.Repeat("Reading. ", 1200)}}}}}
+	tt := ui.NewTester(a.view, 1440, 800)
+	frames(tt, a.o)
+	tt.Advance(250 * time.Millisecond)
+	x := a.carouselScroll.X()
+	tt.Wheel(ui.Point{X: 80, Y: 400}, 7, -21, true, 0)
+	if a.carouselScroll.X() != x {
+		t.Errorf("scrolling over the inert neighbor nudged the rail by %g", a.carouselScroll.X()-x)
+	}
+
+	a.o.state.Tabs = append(a.o.state.Tabs, Tab{ID: "short", Title: "Short", Peer: self, Loaded: true})
+	a.insert(a.active, "right", &tile{tab: "short"})
+	a.bump()
+	frames(tt, a.o)
+	tt.Advance(250 * time.Millisecond)
+	x = a.carouselScroll.X()
+	chat := a.chatScrollFor("ws-center")
+	y := chat.Y()
+	tt.Wheel(ui.Point{X: 420, Y: 400}, 5, -30, true, 0)
+	if a.carouselScroll.X() != x || abs32(chat.Y()-(y-30)) > 0.5 || a.active.tab != "short" {
+		t.Fatalf("expected scroll on left without focus change: tab=%s rail=%g chat=%g", a.active.tab, a.carouselScroll.X()-x, chat.Y()-y)
+	}
+}
+
 func TestWideTableOwnsHorizontalScroll(t *testing.T) {
 	a := carouselTestFixture(t)
 	columns := [][]Span{{{Text: "First column"}}, {{Text: "Second column"}}, {{Text: "Third column"}}}
@@ -140,9 +232,10 @@ func TestWideTableOwnsHorizontalScroll(t *testing.T) {
 		t.Fatal("Shift+wheel did not scroll the table")
 	}
 	stable()
-	y := a.activeChatScroll.Y()
+	chat := a.chatScrollFor(a.tab)
+	y := chat.Y()
 	tt.Wheel(point, 0, -72, true, 0)
-	if a.activeChatScroll.Y() >= y {
+	if chat.Y() >= y {
 		t.Fatal("vertical wheel did not scroll the transcript")
 	}
 	stable()

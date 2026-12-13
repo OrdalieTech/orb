@@ -503,7 +503,29 @@ try {
     home('.clear-scope').click();
     await frame();
     const homeScope = device && scoped && threads().length === 7 && input === home('.prompt-input') && input.value === 'draft on Home';
-    return { homePriority, homeArrows, homeScope };
+    const track = document.querySelector('.carousel-track');
+    const origin = track.style.transform;
+    const wheel = async (deltaX, deltaY) => {
+      const event = new WheelEvent('wheel', { deltaX, deltaY, bubbles: true, cancelable: true });
+      document.querySelector('.carousel-card.active').dispatchEvent(event);
+      await Promise.resolve();
+      return event.defaultPrevented;
+    };
+    let verticalStable = true;
+    for (const [x, y] of [[11, 4], [2, 20], [18, 1], [15, 0], [1, 25], [-19, 1], [3, 17], [20, 1]]) {
+      const taken = await wheel(x, y);
+      if ((taken && y) || track.style.transform !== origin) verticalStable = false;
+    }
+    await wheel(18, 0);
+    await wheel(20, 1);
+    await frame();
+    const active = () => [...document.querySelectorAll('.carousel-card')].findIndex(c => c.classList.contains('active'));
+    const turnedSideways = active() === 1;
+    for (const dx of [52, 85, 70, 54, 42, 32, 24, 18, 14, 10, 7, 4, 2]) await wheel(dx, 0);
+    const oneStep = active() === 1;
+    await wheel(-42, 0);
+    const reversed = active() === 0;
+    return { homePriority, homeArrows, homeScope, verticalStable, turnedSideways, oneStep, reversed };
   })()`));
   await cdp.send("Page.navigate", { url: `${url}/?bench=1&swarm=1` });
   interactive.offlineDraft = await cdp.eval(`(async () => {

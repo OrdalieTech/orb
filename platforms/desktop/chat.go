@@ -140,9 +140,6 @@ func (a *app) conversation(t *Tab) {
 	tilePtr := a.building
 	isNeighbor := a.carouselNeighbor
 	chatScroll := a.chatScrollFor(tabID)
-	if !isNeighbor && tilePtr == a.active {
-		a.activeChatScroll = chatScroll
-	}
 
 	pane := ui.Column().Key("in:"+tabID).Style(style.Position(style.Relative), style.Grow(1), style.Basis(0), style.Width(style.Fill), a.entering)
 	pane.Children(func() {
@@ -227,6 +224,9 @@ func (a *app) conversation(t *Tab) {
 			}
 			if !isNeighbor {
 				list.TrackScroll(chatScroll)
+				if tilePtr != nil {
+					tilePtr.listAt = list.Element
+				}
 			}
 			list.Key("list:"+key).Style(style.Grow(1), style.Basis(0), style.Width(style.Fill), style.Justify(style.End), style.Margin(0, 0, 6, 0))
 			switch {

@@ -484,13 +484,7 @@
   // Mobile 1:1 horizontal touch swipe pager (< 1160px) across [Home, ...workspaces].
   let pagerDx = $state(0);
   let pagerActive = $state(false);
-  const mobilePager = createMobilePagerController({
-    snapRatio: 0.28,
-    flickVelocity: 0.45,
-    flickMinDx: 24,
-    lockRatio: 1.45,
-    rubberBand: 0.22,
-  });
+  const mobilePager = createMobilePagerController();
 
   // 2-finger pinch-to-overview (enter/exit Overview).
   let pinchActive = $state(false);

@@ -5,6 +5,8 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+Desktop and Web keep the workspace still during vertical scrolling. A deliberate sideways turn switches workspaces without a pause. On Desktop, scrolling a split follows the pointer without changing keyboard focus.
+
 Desktop, Web, Android and iOS use Iosevka Term Curly with four bundled weights. Arrows, ellipses and box drawing stay on the same grid as code. Desktop embeds the fonts so standalone builds use them too. On the Web, the terminal waits for the font before sizing its grid, and the offline cache now covers the page as well as its versioned assets.
 
 Built-in subagents inherit the parent's thinking level in single and parallel calls, with optional `thinking` overrides per call or task. Codex model refresh now respects the efforts each model supports, avoiding `none` on models such as GPT-6.3 Astra.

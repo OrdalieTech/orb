@@ -48,12 +48,14 @@
   let lastWheelAt = 0;
   let peakVel = 0;
   let intentX = 0;
+  let vertical = false;
 
   // Velocity-envelope momentum tail absorption (zero fixed lockout!).
   let absorbingTail = false;
   let snapAt = 0;
   let snapDir = 0;
   let tailAbsX = 0;
+  let decaying = false;
 
   let vpObserver = null;
   onMount(() => {
@@ -136,57 +138,63 @@
       snapAt = performance.now();
       snapDir = dir;
       tailAbsX = Math.max(absX, 1);
+      decaying = false;
       orb.stepWorkspace(dir);
     }
   }
 
   function onWheel(e) {
-    if (!wide || cards.length < 2) return;
+    if (!wide || cards.length < 2 || e.ctrlKey || e.defaultPrevented) return;
     const absX = Math.abs(e.deltaX);
     const absY = Math.abs(e.deltaY);
-
-    // Strict vertical axis-lock: vertical chat scrolling must never wobble sideways.
-    if (absX < 2 || absX <= absY * 2.0) {
-      if (absY > 2 && !dragging) intentX = 0;
+    // A busy frame can delay delivery without the fingers having paused.
+    const gap = e.timeStamp - lastWheelAt;
+    lastWheelAt = e.timeStamp;
+    if (gap >= 120) {
+      if (gap >= 220) vertical = false;
+      intentX = 0;
+      absorbingTail = false;
+    }
+    if (dragging && absY >= 4 && absY > absX * 1.5) commitSnap(0);
+    if (absX <= absY * (vertical ? 4 : 3)) {
+      if (absY >= 2 && !dragging) vertical = true;
+      intentX = 0;
       return;
     }
-    if (isInsideHorizontalScroller(e.target)) return;
+    if (isInsideHorizontalScroller(e.target)) {
+      intentX = 0;
+      return;
+    }
 
-    e.preventDefault();
-    const now = performance.now();
-    const gap = now - lastWheelAt;
-
-    // Velocity-envelope tail unlock: unlock immediately on direction flip,
-    // new impulse spike (absX > tailAbsX * 1.45 + 3), decayed momentum (< 1.2px after 120ms),
-    // or idle gap (>= 90ms) so rapid flick-flick-flick never stalls.
+    // The snap can precede peak speed. A second impulse needs a slowdown first,
+    // but reversing direction can always start a new flick.
     if (absorbingTail) {
       const evDir = e.deltaX > 0 ? 1 : -1;
-      const elapsed = now - snapAt;
+      const elapsed = performance.now() - snapAt;
       const unlocked =
         evDir !== snapDir ||
-        absX > tailAbsX * 1.45 + 3 ||
+        (decaying && absX > tailAbsX * 1.45 + 3) ||
         (absX < 1.2 && elapsed >= 120) ||
         gap >= 90 ||
         elapsed >= 600;
       if (!unlocked) {
-        tailAbsX = Math.min(tailAbsX, absX);
-        lastWheelAt = now;
+        if (absX < tailAbsX) decaying = true;
+        tailAbsX = decaying ? Math.min(tailAbsX, absX) : absX;
+        e.preventDefault();
         return;
       }
       absorbingTail = false;
     }
 
+    // Match Desktop: a turn while reading needs more travel, not a pause or a finger lift.
+    const turning = vertical;
     if (!dragging) {
-      if (gap > 120) intentX = 0;
       intentX += e.deltaX;
-      lastWheelAt = now;
-      // Require 10px horizontal intent before engaging so incidental diagonal touches stay locked.
-      if (Math.abs(intentX) < 10) return;
+      if (Math.abs(intentX) < (vertical ? 48 : 24)) return;
+      vertical = false;
     }
-
-    const dt = Math.max(4, now - lastWheelAt);
-    lastWheelAt = now;
-    const vel = absX / dt; // px/ms
+    e.preventDefault();
+    const vel = absX / Math.max(4, gap); // px/ms
     if (vel > peakVel) peakVel = vel;
 
     const canLeft = activeIdx > 0;
@@ -207,7 +215,7 @@
     dragX = next;
 
     // Quick flick: snap immediately to the neighbor.
-    if ((absX >= 36 || (peakVel >= 0.9 && Math.abs(dragX) >= 32)) && Math.abs(dragX) >= 24) {
+    if ((turning && absX >= 14) || (absX >= 36 && Math.abs(dragX) >= 24) || (peakVel >= 0.9 && Math.abs(dragX) >= 32)) {
       const dir = dragX < 0 ? 1 : -1;
       if ((dir > 0 && canRight) || (dir < 0 && canLeft)) {
         commitSnap(dir, absX);
@@ -225,19 +233,15 @@
       } else if (dragX > threshold && activeIdx > 0) {
         commitSnap(-1, absX);
       } else {
-        dragging = false;
-        dragX = 0;
-        peakVel = 0;
-        intentX = 0;
+        commitSnap(0);
       }
     }, 110);
   }
 
   function selectCard(card) {
     if (!card) return;
-    dragging = false;
-    dragX = 0;
-    intentX = 0;
+    commitSnap(0);
+    vertical = false;
     absorbingTail = false;
     if (card.kind === "home") {
       orb.focus("");

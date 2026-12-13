@@ -31,6 +31,7 @@ type tile struct {
 	modelAt ui.Element // its prompt box's model and place, which their popovers open out of
 	whereAt ui.Element
 	boxAt   ui.Element // its prompt box
+	listAt  ui.Element // its transcript or Home, for wheel routing in split panes
 	tabsW   float32    // the room its tabs had, as last drawn
 	over    string     // the side a drag over it would drop on
 	shown   string     // the side its drop preview shows, as it fades

@@ -398,6 +398,25 @@ func (a *app) syncCarouselScroll(railIdx int, instant bool) {
 	a.scheduleCarouselSettle(a.carouselScroll, railIdx)
 }
 
+// MyGo passes unused X to the strip if no list under the pointer consumes Y.
+// A split can scroll without taking keyboard focus from another pane.
+func (a *app) canScrollAt(root *tile, point ui.Point, dy float32) bool {
+	if root == nil || dy == 0 {
+		return false
+	}
+	if !root.leaf() {
+		return a.canScrollAt(root.a, point, dy) || a.canScrollAt(root.b, point, dy)
+	}
+	if !root.listAt.Bounds().Contains(point) {
+		return false
+	}
+	st := a.chatScrolls[root.tab]
+	if root.tab == "" {
+		st = a.scrollFor("home")
+	}
+	return st != nil && (dy > 0 && st.Y() < st.MaxY() || dy < 0 && st.Y() > 0)
+}
+
 // renderNativeCarousel mounts ONE persistent MyGo 1.0 ScrollSnap horizontal strip containing
 // Home (far left, rail slot 0) followed by all REAL workspace components (rail slots 1..N).
 func (a *app) renderNativeCarousel(winW float32) {
@@ -508,8 +527,7 @@ func (a *app) renderNativeCarousel(winW float32) {
 		snappedInGesture bool
 		sawMomentum      bool
 		snappedDir       float32 // -1 or +1
-		accAbsX          float32
-		accAbsY          float32
+		intentX          float32
 		dragDeltaX       float32
 		dragSeq          int
 		dragStartRail    int
@@ -524,27 +542,6 @@ func (a *app) renderNativeCarousel(winW float32) {
 			target = base - 1
 		}
 		return min(max(target, 0), len(targets)-1)
-	}
-
-	canActiveScrollY := func(dy float32) bool {
-		st := a.activeChatScroll
-		if a.home {
-			st = a.scrollFor("home")
-		}
-		if st == nil {
-			return true
-		}
-		y, maxY := st.Y(), st.MaxY()
-		if maxY <= 0.5 {
-			return false
-		}
-		if dy > 0 {
-			return y < maxY-1
-		}
-		if dy < 0 {
-			return y > 1
-		}
-		return false
 	}
 
 	// glideTo switches active rail slot (0=Home, 1..N=workspaces) and launches the 150ms spring.
@@ -563,10 +560,11 @@ func (a *app) renderNativeCarousel(winW float32) {
 		if seq != dragSeq || a.carouselScroll != scroll {
 			return
 		}
-		axisLock = 0
-		if snappedInGesture {
+		if axisLock != 2 || snappedInGesture {
 			return
 		}
+		axisLock = 0
+		intentX = 0
 		base := min(max(dragStartRail, 0), len(targets)-1)
 		target := clampStep(base, nearestIdx(liveX))
 		cardSpan := widths[base] + carouselGap
@@ -615,28 +613,31 @@ func (a *app) renderNativeCarousel(winW float32) {
 				now := c.Now()
 				dx, dy := ev.Distance()
 				adx, ady := abs32(dx), abs32(dy)
-
-				fresh := now.Sub(lastEventAt) > 150*time.Millisecond || (snappedInGesture && (dx*snappedDir < -2 || sawMomentum && adx >= 2))
+				vertical := func() bool {
+					if dx == 0 {
+						return false
+					}
+					root := a.onScreen()
+					if a.home {
+						root = a.homeTile
+					}
+					x, y := clipHost.LocalToWindow(ev.X, ev.Y)
+					return !a.canScrollAt(root, ui.Point{X: x, Y: y}, dy)
+				}
+				fresh := now.Sub(lastEventAt) >= 120*time.Millisecond || sawMomentum || snappedInGesture && dx*snappedDir < -2
 				if !ev.Momentum && fresh {
 					axisLock = 0
 					snappedInGesture = false
-					sawMomentum = false
-					accAbsX, accAbsY = 0, 0
-					dragDeltaX = 0
-					gestureStart = now
-					dragStartRail = a.carouselRailIndex()
-					liveX = scroll.X()
+					intentX, dragDeltaX = 0, 0
 				}
-				lastEventAt = now
+				lastEventAt, sawMomentum = now, ev.Momentum
 
 				if snappedInGesture {
-					sawMomentum = sawMomentum || ev.Momentum
-					return adx > ady*1.2 || ady < 0.5 || !canActiveScrollY(dy)
+					return adx > ady*1.2 || vertical()
 				}
 
 				if ev.Momentum {
 					if axisLock == 2 {
-						sawMomentum = true
 						snappedInGesture = true
 						if dragDeltaX >= 0 {
 							snappedDir = 1
@@ -656,36 +657,38 @@ func (a *app) renderNativeCarousel(winW float32) {
 						glideTo(target)
 						return true
 					}
-					if axisLock == 1 || (ady >= adx*0.8 && canActiveScrollY(dy)) {
-						return false
-					}
-					return true
+					return vertical()
 				}
 
-				accAbsX += adx
-				accAbsY += ady
-
-				if axisLock == 0 {
-					switch {
-					case accAbsX >= 10 && accAbsX > accAbsY*2.2:
-						axisLock = 2
-						dragStartRail = a.carouselRailIndex()
-						liveX = scroll.X()
-					case accAbsY >= 5 && accAbsY >= accAbsX*0.75:
-						axisLock = 1
-					default:
-						if ady >= adx*0.6 && canActiveScrollY(dy) {
-							return false
+				if axisLock == 2 && ady >= 4 && ady > adx*1.5 {
+					dragSeq++
+					glideTo(dragStartRail)
+					axisLock = 1
+				}
+				if axisLock != 2 {
+					// After vertical motion require a sustained turn, never a timer or a finger lift.
+					threshold, ratio := float32(24), float32(3)
+					if axisLock == 1 {
+						threshold, ratio = 48, 4
+					} else if adx >= 18 && ady <= 1 {
+						threshold = 18 // A clean flick can arrive in one event.
+					}
+					if adx <= ratio*ady {
+						intentX = 0
+						if ady >= 2 {
+							axisLock = 1
 						}
-						return true
+						return vertical()
 					}
-				}
-
-				if axisLock == 1 {
-					if ady >= 0.5 && canActiveScrollY(dy) {
-						return false
+					intentX += dx
+					if abs32(intentX) < threshold {
+						return vertical()
 					}
-					return true
+					axisLock = 2
+					gestureStart = now
+					dragStartRail = a.carouselRailIndex()
+					liveX = scroll.X()
+					dragDeltaX = 0
 				}
 
 				// Locked horizontal: snap IMMEDIATELY in-flight on a quick flick by STRICTLY ±1!
@@ -704,7 +707,6 @@ func (a *app) renderNativeCarousel(winW float32) {
 					}
 					if dir != 0 {
 						snappedInGesture = true
-						sawMomentum = false
 						snappedDir = dir
 						dragSeq++
 						glideTo(nextIdx)

@@ -172,7 +172,6 @@ type app struct {
 	chatClickRev     map[string]int             // per-chat click revision so clicking inside chat transcript refreshes only that transcript
 	carouselNeighbor bool                       // true while building an unfocused neighbor workspace on the carousel rail
 	carouselRoot     *tile                      // workspace root currently being rendered inside a carousel card
-	activeChatScroll *ui.ScrollState            // active conversation's vertical List ScrollState for strict axis-locking
 	chatScrolls      map[string]*ui.ScrollState // persistent per-tab transcript ScrollState (survives focus/workspace switches)
 	keepPromptFocus  bool                       // preserves prompt focus across reactive a.rev rebuilds
 	promptEl         ui.Element                 // active conversation's TextArea element for post-rebuild focus restoration

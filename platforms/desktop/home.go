@@ -18,7 +18,11 @@ import (
 func (a *app) homeScreen() {
 	pane := ui.Column().Key("in:home").Style(style.Grow(1), style.Basis(0), style.Width(style.Fill), a.entering)
 	pane.Children(func() {
-		ui.ScrollView().Key("in:home:scroll").TrackScroll(a.scrollFor("home")).Style(style.Grow(1), style.Basis(0), style.Width(style.Fill)).Children(func() {
+		list := ui.ScrollView().Key("in:home:scroll").TrackScroll(a.scrollFor("home"))
+		if a.building != nil {
+			a.building.listAt = list
+		}
+		list.Style(style.Grow(1), style.Basis(0), style.Width(style.Fill)).Children(func() {
 			ui.Column().Style(style.Width(style.Fill), style.MaxWidth(column), style.Margin(0, style.AutoMargin), style.Padding(20, margin, 24)).Children(a.homeBody)
 		})
 		a.promptBox(nil)
