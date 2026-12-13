@@ -8,24 +8,22 @@ typealias NativeImage = UIImage
 /// iPhone runs no Orb of its own yet, and starts them on the machines it is paired with.
 let device = "this iPhone", local = false
 
-/// Ordalie tokens, as on Android (ui/Theme.kt), Desktop and Web: pure teenage engineering
-/// (OP-1 field aluminum light & OP-XY matte-black dark) × Evangelion NERV.
+/// Orb paper and matte black with inks from Steph Ango's Flexoki (https://stephango.com/flexoki).
 enum Ink {
-    static let bg = tone(0xE7E6DF, 0x131219)
-    static let fg = tone(0x201D29, 0xF2EFE6)
-    static let mute = tone(0x4B4855, 0xBDB9CB)
-    static let meta = tone(0x615D69, 0xA09BAF)
-    static let rule = tone(0xCDC9CE, 0x3F394D)
-    static let raised = tone(0xF8F7F1, 0x201E29)
-    static let hover = tone(0xD6D1DD, 0x322C40)
-    static let recessed = tone(0xDCD9E5, 0x292436)
-    static let violet = tone(0x443B70, 0xC0B9DF)
-    static let active = tone(0x126558, 0x86DAC0)
+    static let bg = tone(0xECEAE3, 0x111211)
+    static let fg = tone(0x1C1C19, 0xE5E3DD)
+    static let mute = tone(0x403E3C, 0xCECDC3)
+    static let meta = tone(0x575653, 0xA9A69E)
+    static let rule = tone(0xD3CFC6, 0x403E3C)
+    static let raised = tone(0xF6F5F0, 0x191A18)
+    static let hover = tone(0xDDD9CF, 0x343331)
+    static let recessed = tone(0xE3E0D8, 0x282726)
+    static let active = tone(0x126558, 0x5ABDAC)
     static let rupture = tone(0xEB431E, 0xFF4E26)
     static let blue = tone(0x0044CC, 0x2968FF)
     /// Pending: something waits on you (a question, a sign-in, a plan running low). Never a
     /// machine's identity, which has hues of its own.
-    static let amber = tone(0x944402, 0xFFB32C)
+    static let amber = tone(0x9D4310, 0xF9AE77)
     static let paper = Color(rgb: 0xFFFFFF)
     /// Lettering on the rupture red, in either mode.
     static let black = Color(rgb: 0x111211)

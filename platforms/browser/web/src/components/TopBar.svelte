@@ -425,7 +425,7 @@
     letter-spacing: -0.04em;
     color: var(--mute);
   }
-  .orb-mark.on { background: var(--violet); }
+  .orb-mark.on { background: var(--fg); }
   .orb-mark.on b { color: var(--bg); }
 
   .tab-strip {
@@ -477,7 +477,7 @@
   .tab-chip.on {
     color: var(--bg);
     font-weight: 600;
-    background: var(--violet);
+    background: var(--fg);
   }
   .tab-chip.on .led, .tab-group.on .sub-tab.active .led { background: currentColor; }
   .tab-chip.on .tab-asks, .tab-group.on .sub-tab.active .tab-asks { color: inherit; }
@@ -554,7 +554,7 @@
   }
   .tab-group.on .sub-tab.active {
     color: var(--bg);
-    background: var(--violet);
+    background: var(--fg);
     font-weight: 600;
   }
 

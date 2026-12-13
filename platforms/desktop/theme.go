@@ -43,34 +43,33 @@ var (
 	charcoal = style.Hex("#161614")
 )
 
-type palette struct{ bg, fg, mute, meta, rule, raised, hover, recessed, amber, violet, active style.Color }
+// Orb paper and matte black with inks from Steph Ango's Flexoki (https://stephango.com/flexoki).
+type palette struct{ bg, fg, mute, meta, rule, raised, hover, recessed, amber, active style.Color }
 
 var (
 	light = palette{
-		bg:       style.Hex("#E7E6DF"),
-		fg:       style.Hex("#201D29"),
-		mute:     style.Hex("#4B4855"),
-		meta:     style.Hex("#615D69"),
-		amber:    style.Hex("#944402"),
-		violet:   style.Hex("#443B70"),
+		bg:       style.Hex("#ECEAE3"),
+		fg:       style.Hex("#1C1C19"),
+		mute:     style.Hex("#403E3C"),
+		meta:     style.Hex("#575653"),
+		amber:    style.Hex("#9D4310"),
 		active:   style.Hex("#126558"),
-		rule:     style.Hex("#CDC9CE"),
-		raised:   style.Hex("#F8F7F1"),
-		hover:    style.Hex("#D6D1DD"),
-		recessed: style.Hex("#DCD9E5"),
+		rule:     style.Hex("#D3CFC6"),
+		raised:   style.Hex("#F6F5F0"),
+		hover:    style.Hex("#DDD9CF"),
+		recessed: style.Hex("#E3E0D8"),
 	}
 	dark = palette{
-		bg:       style.Hex("#131219"),
-		fg:       style.Hex("#F2EFE6"),
-		mute:     style.Hex("#BDB9CB"),
-		meta:     style.Hex("#A09BAF"),
-		amber:    style.Hex("#FFB32C"),
-		violet:   style.Hex("#C0B9DF"),
-		active:   style.Hex("#86DAC0"),
-		rule:     style.Hex("#3F394D"),
-		raised:   style.Hex("#201E29"),
-		hover:    style.Hex("#322C40"),
-		recessed: style.Hex("#292436"),
+		bg:       style.Hex("#111211"),
+		fg:       style.Hex("#E5E3DD"),
+		mute:     style.Hex("#CECDC3"),
+		meta:     style.Hex("#A9A69E"),
+		amber:    style.Hex("#F9AE77"),
+		active:   style.Hex("#5ABDAC"),
+		rule:     style.Hex("#403E3C"),
+		raised:   style.Hex("#191A18"),
+		hover:    style.Hex("#343331"),
+		recessed: style.Hex("#282726"),
 	}
 	// A peer's hue (1 to 8, as the view assigns them; 0 = auto / ink): eight distinct
 	// matte Teenage Engineering encoder-cap tones apart from signal vermilion, light then dark.

@@ -5,6 +5,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -82,6 +83,75 @@ func carouselTestFixture(t *testing.T) *app {
 	a.active = t1
 	a.tab = "ws-center"
 	return a
+}
+
+func TestWideTableOwnsHorizontalScroll(t *testing.T) {
+	a := carouselTestFixture(t)
+	columns := [][]Span{{{Text: "First column"}}, {{Text: "Second column"}}, {{Text: "Third column"}}}
+	for range 8 {
+		columns = append(columns, []Span{{Text: "Wide comparison column"}})
+	}
+	columns = append(columns, []Span{{Text: "Last column"}})
+	a.o.rows[a.tab] = []Row{
+		{Key: "prompt", Kind: "you", Text: "Compare"},
+		{Key: "text", Kind: "md", Block: &Block{Type: "p", Spans: []Span{{Text: strings.Repeat("Earlier paragraph. ", 240)}}}},
+		{Key: "small", Kind: "md", Block: &Block{Type: "table", Rows: [][][]Span{{{{Text: "Narrow table"}}}}}},
+		{Key: "wide", Kind: "md", Block: &Block{Type: "table", Rows: [][][]Span{columns}}},
+	}
+	tt := ui.NewTester(a.view, 1440, 860)
+	frames(tt, a.o)
+	tt.Advance(250 * time.Millisecond)
+	cell := func(text string) ui.Rect {
+		t.Helper()
+		r, ok := tt.Find(text)
+		if !ok || r.Y < 0 || r.Y > 860 {
+			t.Fatalf("missing table cell %q: %+v", text, r)
+		}
+		return r
+	}
+	start := cell("Second column")
+	point := ui.Point{X: start.X + 8, Y: start.Y + 8}
+	rail := a.carouselScroll.X()
+	stable := func() {
+		t.Helper()
+		if a.activeWS != 1 || a.home || a.carouselScroll.X() != rail {
+			t.Fatalf("scroll over table moved workspace: home=%v workspace=%d rail=%.1f, want %.1f", a.home, a.activeWS, a.carouselScroll.X(), rail)
+		}
+	}
+	tt.Wheel(point, 64, 3, true, 0)
+	stable()
+	if x := cell("Second column").X; abs32(start.X-x-64) > 1 {
+		t.Fatalf("table did not follow trackpad: %.1f -> %.1f", start.X, x)
+	}
+	tt.Wheel(point, 4000, 0, true, 0)
+	tt.Wheel(point, 80, 0, true, 0)
+	stable()
+	if r := cell("Last column"); r.X < point.X || r.X+r.W > (1440+carouselCardWidth(nil, 1440))/2 {
+		t.Fatalf("last column not visible: %+v", r)
+	}
+	tt.Wheel(point, -4000, 0, true, 0)
+	tt.Wheel(point, -80, 0, true, 0)
+	stable()
+	if x := cell("Second column").X; x != start.X {
+		t.Fatalf("table did not return to its start: %.1f, want %.1f", x, start.X)
+	}
+	tt.Wheel(point, 0, 40, false, ui.Shift)
+	if cell("Second column").X >= start.X {
+		t.Fatal("Shift+wheel did not scroll the table")
+	}
+	stable()
+	y := a.activeChatScroll.Y()
+	tt.Wheel(point, 0, -72, true, 0)
+	if a.activeChatScroll.Y() >= y {
+		t.Fatal("vertical wheel did not scroll the transcript")
+	}
+	stable()
+	tt.Advance(220 * time.Millisecond)
+	narrow := cell("Narrow table")
+	tt.Wheel(ui.Point{X: narrow.X + 8, Y: narrow.Y + 8}, 64, 0, true, 0)
+	if a.activeWS != 2 {
+		t.Fatal("a table that fits should not intercept a workspace flick")
+	}
 }
 
 func TestCarouselWideNarrowSplitToggleAndClick(t *testing.T) {

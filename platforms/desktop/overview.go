@@ -191,7 +191,7 @@ func (a *app) overviewScreen() {
 					bg, fg := pal.bg, pal.mute
 					switch {
 					case a.overviewFilter == key:
-						bg, fg = pal.violet, pal.bg
+						bg, fg = pal.fg, pal.bg
 					case counts[key] == 0:
 						fg = pal.meta
 					case key == "Needs you":

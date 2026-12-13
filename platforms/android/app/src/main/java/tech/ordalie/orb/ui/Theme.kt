@@ -22,32 +22,30 @@ object Ink {
 }
 
 @Immutable
-data class Palette(val bg: Color, val fg: Color, val mute: Color, val meta: Color, val rule: Color, val raised: Color, val recessed: Color, val amber: Color, val violet: Color, val active: Color)
+data class Palette(val bg: Color, val fg: Color, val mute: Color, val meta: Color, val rule: Color, val raised: Color, val recessed: Color, val amber: Color, val active: Color)
 
-/** OP-1 field bead-blasted aluminum paper light & OP-XY matte-black dark. */
+/** Orb paper and matte black with inks from Steph Ango's Flexoki (https://stephango.com/flexoki). */
 val LightPalette = Palette(
-    bg = Color(0xFFE7E6DF),
-    fg = Color(0xFF201D29),
-    mute = Color(0xFF4B4855),
-    meta = Color(0xFF615D69),
-    rule = Color(0xFFCDC9CE),
-    raised = Color(0xFFF8F7F1),
-    recessed = Color(0xFFDCD9E5),
-    amber = Color(0xFF944402),
-    violet = Color(0xFF443B70),
+    bg = Color(0xFFECEAE3),
+    fg = Color(0xFF1C1C19),
+    mute = Color(0xFF403E3C),
+    meta = Color(0xFF575653),
+    rule = Color(0xFFD3CFC6),
+    raised = Color(0xFFF6F5F0),
+    recessed = Color(0xFFE3E0D8),
+    amber = Color(0xFF9D4310),
     active = Color(0xFF126558),
 )
 val DarkPalette = Palette(
-    bg = Color(0xFF131219),
-    fg = Color(0xFFF2EFE6),
-    mute = Color(0xFFBDB9CB),
-    meta = Color(0xFFA09BAF),
-    rule = Color(0xFF3F394D),
-    raised = Color(0xFF201E29),
-    recessed = Color(0xFF292436),
-    amber = Color(0xFFFFB32C),
-    violet = Color(0xFFC0B9DF),
-    active = Color(0xFF86DAC0),
+    bg = Color(0xFF111211),
+    fg = Color(0xFFE5E3DD),
+    mute = Color(0xFFCECDC3),
+    meta = Color(0xFFA9A69E),
+    rule = Color(0xFF403E3C),
+    raised = Color(0xFF191A18),
+    recessed = Color(0xFF282726),
+    amber = Color(0xFFF9AE77),
+    active = Color(0xFF5ABDAC),
 )
 val LocalPalette = staticCompositionLocalOf { LightPalette }
 

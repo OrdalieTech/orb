@@ -1,4 +1,5 @@
-/* Selection is violet, live activity is green, requests are amber. Machine hues stay independent. */
+/* Orb paper and matte black with inks from Steph Ango's Flexoki (https://stephango.com/flexoki).
+   Machine hues stay independent. */
 
 @font-face {
   font-family: "Ubuntu Sans Mono";
@@ -10,25 +11,24 @@
 :root {
   --font-mono: "Ubuntu Sans Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  --bg: #E7E6DF;
-  --fg: #201D29;
-  --mute: #4B4855;
-  --meta: #615D69;
-  --rule: #CDC9CE;
-  --rule-focus: #898592;
+  --bg: #ECEAE3;
+  --fg: #1C1C19;
+  --mute: #403E3C;
+  --meta: #575653;
+  --rule: #D3CFC6;
+  --rule-focus: #8B8880;
   --rule-strong: var(--fg);
-  --rule-soft: #DAD7D6;
-  --raised: #F8F7F1;
-  --recessed: #DCD9E5;
-  --hover: #D6D1DD;
-  --violet: #443B70;
+  --rule-soft: #E0DDD6;
+  --raised: #F6F5F0;
+  --recessed: #E3E0D8;
+  --hover: #DDD9CF;
   --active: #126558;
   --backdrop: rgba(28, 28, 25, 0.44);
 
   /* Interruptions, pending decisions and links */
   --rupture: #EC401A;
   --rupture-soft: rgba(235, 67, 30, 0.10);
-  --amber: #944402;
+  --amber: #9D4310;
   --blue: #0044CC;
   --paper-ink: #FFFFFF;
 
@@ -74,22 +74,21 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #131219;
-    --fg: #F2EFE6;
-    --mute: #BDB9CB;
-    --meta: #A09BAF;
-    --rule: #3F394D;
-    --rule-focus: #777082;
-    --rule-soft: #2C2935;
-    --raised: #201E29;
-    --recessed: #292436;
-    --hover: #322C40;
-    --violet: #C0B9DF;
-    --active: #86DAC0;
+    --bg: #111211;
+    --fg: #E5E3DD;
+    --mute: #CECDC3;
+    --meta: #A9A69E;
+    --rule: #403E3C;
+    --rule-focus: #878580;
+    --rule-soft: #282726;
+    --raised: #191A18;
+    --recessed: #282726;
+    --hover: #343331;
+    --active: #5ABDAC;
     --backdrop: rgba(0, 0, 0, 0.68);
     --rupture: #FF4E26;
     --rupture-soft: rgba(255, 78, 38, 0.14);
-    --amber: #FFB32C;
+    --amber: #F9AE77;
     --blue: #2968FF;
     --hue1: #5B9BE6;
     --hue2: #3DBB86;
@@ -104,22 +103,21 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #131219;
-  --fg: #F2EFE6;
-  --mute: #BDB9CB;
-  --meta: #A09BAF;
-  --rule: #3F394D;
-  --rule-focus: #777082;
-  --rule-soft: #2C2935;
-  --raised: #201E29;
-  --recessed: #292436;
-  --hover: #322C40;
-  --violet: #C0B9DF;
-  --active: #86DAC0;
+  --bg: #111211;
+  --fg: #E5E3DD;
+  --mute: #CECDC3;
+  --meta: #A9A69E;
+  --rule: #403E3C;
+  --rule-focus: #878580;
+  --rule-soft: #282726;
+  --raised: #191A18;
+  --recessed: #282726;
+  --hover: #343331;
+  --active: #5ABDAC;
   --backdrop: rgba(0, 0, 0, 0.68);
   --rupture: #FF4E26;
   --rupture-soft: rgba(255, 78, 38, 0.14);
-  --amber: #FFB32C;
+  --amber: #F9AE77;
   --blue: #2968FF;
   --hue1: #5B9BE6;
   --hue2: #3DBB86;

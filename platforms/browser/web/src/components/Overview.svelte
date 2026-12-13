@@ -267,7 +267,7 @@
     color: var(--mute);
     cursor: pointer;
   }
-  .channels button[aria-pressed=true] { background: var(--violet); color: var(--bg); }
+  .channels button[aria-pressed=true] { background: var(--fg); color: var(--bg); }
   .channels button:nth-child(2):enabled[aria-pressed=false] b { color: var(--active); }
   .channels button[aria-pressed=false] .attention { color: var(--amber); }
   .channels button:disabled { opacity: .55; cursor: default; }

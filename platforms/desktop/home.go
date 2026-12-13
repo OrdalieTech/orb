@@ -268,7 +268,7 @@ func sessionRow(r homeThread) {
 		ink = pal.amber
 		stateWeight = medium
 	case r.rank == 1:
-		ink, stateWeight = pal.violet, medium
+		ink, stateWeight = pal.fg, medium
 	case live:
 		ink, stateWeight = pal.active, medium
 	}
@@ -821,7 +821,7 @@ func (a *app) homeScopeBar() {
 						id := item.Peek().id
 						card := ui.Row().Key("peer:"+id).Focusable().KeepFocus().Role(ui.RoleButton).Checked(func() bool { return item.Get().selected }).Style(
 							style.Width(style.Fill), style.Height(40), style.Padding(0, 5, 0, 10), style.Gap(7), style.Radius(6), style.Align(style.Center),
-							style.Background(pal.raised), style.Hover(style.Background(pal.hover)), style.Checked(style.Background(pal.violet.Alpha(0.19))), style.FocusVisible(style.Background(pal.hover)),
+							style.Background(pal.raised), style.Hover(style.Background(pal.hover)), style.Checked(style.Background(pal.fg.Alpha(0.14))), style.FocusVisible(style.Background(pal.hover)),
 						)
 						options := func(menu *ui.Menu) {
 							if m := o.machine(id); m != nil {
@@ -831,7 +831,7 @@ func (a *app) homeScopeBar() {
 						card.ContextMenu(options)
 						card.Children(func() {
 							ui.DynamicOn(item.Get, func(v homePeer) {
-								ink, meta := pal.fg, pal.meta
+								meta := pal.meta
 								status := ""
 								switch {
 								case !v.up:
@@ -847,11 +847,8 @@ func (a *app) homeScopeBar() {
 										meta = pal.fg
 									}
 								}
-								if v.selected {
-									ink = pal.violet
-								}
-								where(v.hue, v.up && v.working, !v.up && id != o.state.Self, ink)
-								ui.Text(v.name).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.FontSize(13), style.FontWeight(style.Weight(strong)), style.TextColor(ink), style.SingleLine(true))
+								where(v.hue, v.up && v.working, !v.up && id != o.state.Self, pal.fg)
+								ui.Text(v.name).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.FontSize(13), style.FontWeight(style.Weight(strong)), style.TextColor(pal.fg), style.SingleLine(true))
 								if status != "" {
 									ui.Text(status).Style(style.FontSize(11), style.MaxWidth(style.Percent(38)), style.TextColor(meta), style.SingleLine(true))
 								}
@@ -972,7 +969,7 @@ func (a *app) homeOnboarding() {
 
 				// Direct quick-connect actions
 				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(6), style.Align(style.Center)).Children(func() {
-					primary := ui.Row().Key("ob-providers").Style(style.Padding(6, 12), style.Radius(soft), style.Background(pal.violet), style.Cursor(style.CursorPointer)).Children(func() {
+					primary := ui.Row().Key("ob-providers").Style(style.Padding(6, 12), style.Radius(soft), style.Background(pal.fg), style.Cursor(style.CursorPointer)).Children(func() {
 						ui.Text("Connect a provider").Style(style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(pal.bg), style.SingleLine(true))
 					})
 					onPress(primary, func() {
@@ -1051,7 +1048,7 @@ func (a *app) homeFolders() {
 					key, name = "dir:all", "all"
 				}
 				selected := func() bool { _ = a.rev.Get(); return a.target[1] == cwd }
-				bg := pal.violet
+				bg := pal.fg
 				if cwd == "" {
 					bg = pal.recessed
 				}

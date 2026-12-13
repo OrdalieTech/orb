@@ -656,7 +656,7 @@
   .launcher .sr-lbl { flex-shrink: 1; max-width: none; }
   .launcher .sr-det { flex: 0 1 auto; max-width: 42%; margin-left: auto; }
   .result-main .led { margin: 0 4px; }
-  #pal-list .sheet-row.on { background: color-mix(in srgb, var(--violet) 16%, var(--raised)); color: var(--fg); }
+  #pal-list .sheet-row.on { background: color-mix(in srgb, var(--fg) 16%, var(--raised)); color: var(--fg); }
   #pal-list .sheet-row.on .sr-det { color: var(--mute); }
   .result-main :global(svg), .back :global(svg) { flex-shrink: 0; }
   .result-main kbd { margin-left: auto; }

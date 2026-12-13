@@ -164,7 +164,7 @@ private struct Bar: View {
             if on { Button("×") { nav.close(t.id, orb) }.frame(width: 28, height: 38) }
         }
         .foregroundStyle(on ? Ink.bg : Ink.mute).padding(.horizontal, 8)
-        .background(on ? Ink.violet : .clear, in: .rect(cornerRadius: 3)).padding(.vertical, 4)
+        .background(on ? Ink.fg : .clear, in: .rect(cornerRadius: 3)).padding(.vertical, 4)
     }
 }
 

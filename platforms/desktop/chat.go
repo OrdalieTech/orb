@@ -1365,7 +1365,19 @@ func table(rows [][][]Span, size, indent float32, rec *copyRecorder, quoteDepth 
 	}
 	sc := ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Width(style.Fill), style.MarginStart(indent))
 	at := ui.NewScrollState()
-	sc.TrackScroll(at).ContextMenu(func(m *ui.Menu) {
+	// MyGo runs the carousel's wheel handler before native scrolling. A wide
+	// table must claim horizontal input itself, including momentum at either edge.
+	sc.TrackScroll(at).OnScroll(func(ev ui.ScrollEvent) bool {
+		dx, dy := ev.Distance()
+		if ev.Mods&ui.Shift != 0 && dx == 0 {
+			dx, dy = dy, 0
+		}
+		if at.MaxX() <= 0 || abs32(dx) <= abs32(dy) {
+			return false
+		}
+		at.ScrollTo(at.X()+dx, 0)
+		return true
+	}).ContextMenu(func(m *ui.Menu) {
 		if md := tableToMarkdown(rows); md != "" {
 			m.Item("Copy table as Markdown").OnClick(func() {
 				mygo.Clipboard.WriteText(md)

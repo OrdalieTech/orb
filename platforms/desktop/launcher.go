@@ -801,7 +801,7 @@ func (a *app) launcherSheet(goTo bool) {
 						ui.Text(it.meta).Style(s.MaxWidth(s.Percent(42)), s.FontSize(labelSize+1), s.TextColor(pal.meta), s.SingleLine(true))
 					}
 				})
-				kb.bindRow(i, row, pal.violet.Alpha(0.16))
+				kb.bindRow(i, row, pal.fg.Alpha(0.16))
 				if it.thread != nil {
 					row.ContextMenu(func(m *ui.Menu) {
 						if it.archived {

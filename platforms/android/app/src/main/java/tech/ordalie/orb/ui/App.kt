@@ -627,7 +627,7 @@ internal fun clampReopenIndex(savedIndex: Int, currentTabCount: Int): Int =
 
 @Composable
 private fun TabMark(s: Tab, word: String, hue: Int, on: Boolean, modifier: Modifier, hold: Modifier, close: () -> Unit, open: () -> Unit) {
-    Column(modifier.fillMaxHeight().width(IntrinsicSize.Max).padding(vertical = 3.dp).background(if (on) p.violet else Color.Transparent, Soft).press(onClick = open).then(hold).padding(start = 10.dp, end = if (on) 4.dp else 10.dp)) {
+    Column(modifier.fillMaxHeight().width(IntrinsicSize.Max).padding(vertical = 3.dp).background(if (on) p.fg else Color.Transparent, Soft).press(onClick = open).then(hold).padding(start = 10.dp, end = if (on) 4.dp else 10.dp)) {
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
             Where(if (on) 0 else hue, s.busy, s.ask != null, if (on) p.bg else p.mute)
             Spacer(Modifier.width(7.dp))

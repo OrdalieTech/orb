@@ -186,7 +186,7 @@ func (a *app) workspaceTabs() {
 			s.Height(28), s.Padding(0, 8), s.Radius(pane), s.NoShrink(true), s.Align(s.Center),
 			s.Background(func() s.Color {
 				if a.home {
-					return pal.violet
+					return pal.fg
 				}
 				return pal.hover.Alpha(a.homeFocusProgress())
 			}),
@@ -250,7 +250,7 @@ func (a *app) workspaceTabs() {
 						s.Height(28), s.MinWidth(72), s.MaxWidth(248), s.Padding(0, 6, 0, 9), s.Gap(6), s.Radius(soft), s.NoShrink(true), s.Align(s.Center),
 						s.Background(func() s.Color {
 							if wsActive {
-								return pal.violet
+								return pal.fg
 							}
 							return pal.hover.Alpha(a.wsFocusProgress(wsIdx))
 						}),
@@ -367,7 +367,7 @@ func (a *app) workspaceTabs() {
 						tip = strings.Join(nonEmpty(tip, keys("⇧U")+" detach"), "\n")
 						sub := ui.Row().Key(fmt.Sprintf("%s-%d", wsID, pi)).Style(s.Height(26), s.Padding(0, 5, 0, 7), s.Gap(5), s.NoShrink(true), s.Align(s.Center))
 						if paneFocused {
-							sub.Style(s.Background(pal.violet))
+							sub.Style(s.Background(pal.fg))
 						} else {
 							hover(sub, pal.hover)
 						}
