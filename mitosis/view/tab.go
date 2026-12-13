@@ -240,13 +240,14 @@ func (t *tab) step() time.Duration {
 	idle := !t.running || t.gone
 	live, waits := t.watched || t.follows, t.info.Waits
 	describe := t.stale || !waits || !live
-	unread := idle && live && !t.threadRead && t.session != ""
+	session := t.session
+	unread := idle && live && !t.threadRead && session != ""
 	a.mu.Unlock()
 	// A tab whose Orb is not running (restored, or ended there) shows its thread as it was, and
 	// starts one once shown.
 	if idle {
 		if unread {
-			t.readThread(reopen)
+			t.readThread(session, reopen)
 		}
 		if reopen {
 			t.reopen("")
@@ -551,15 +552,18 @@ func (t *tab) snapshot() bool {
 
 // readThread reads the thread's last messages from its machine, which keeps them (host.read);
 // one about to wake is not said asleep.
-func (t *tab) readThread(waking bool) {
+func (t *tab) readThread(session string, waking bool) {
 	var r struct {
 		Messages []json.RawMessage `json:"messages"`
 		From     int               `json:"from"`
 	}
-	err := t.remote("host.read", map[string]any{"session_id": t.session, "tail": tail}, &r)
+	err := t.remote("host.read", map[string]any{"session_id": session, "tail": tail}, &r)
 	a := t.a
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if t.session != session {
+		return
+	}
 	t.threadRead = true
 	if err == nil && (!t.running || t.gone) {
 		if len(t.tr.items) == 0 || (len(r.Messages) > 0 && (r.From+len(r.Messages) > max(t.from, 0)+len(t.tr.items) || r.From != t.from)) {
@@ -688,6 +692,9 @@ func (t *tab) callOnce(method string, args any, retried bool) {
 	}
 	a.mu.Lock()
 	switch {
+	case t.session != session:
+		a.mu.Unlock()
+		return
 	case err != nil:
 		t.Status = err.Error()
 		if mitosis.Code(err) == "not_a_peer" {
@@ -700,6 +707,9 @@ func (t *tab) callOnce(method string, args any, retried bool) {
 		a.mu.Unlock()
 		return
 	case r.SessionID != "" && r.SessionID != t.session:
+		// The old session can disappear before session.new returns. Its failed
+		// reopen and backoff say nothing about the runtime holding the new one.
+		t.running, t.gone, t.threadRead, t.nextTry, t.Status = true, false, false, time.Time{}, ""
 		t.session, t.cursor, t.from, t.Loaded, t.stale = r.SessionID, "", -1, false, true
 		t.tr.clear()
 		if t.cancelPoll != nil {
@@ -867,7 +877,7 @@ func (t *tab) reopen(text string) {
 	}
 	// Being reopened, or its machine not read yet (just after a restart): the next step tries again.
 	m := a.machine(t.Peer)
-	if t.reopening || m == nil {
+	if t.reopening || m == nil || text == "" && t.running && !t.gone {
 		a.mu.Unlock()
 		return
 	}
@@ -880,7 +890,11 @@ func (t *tab) reopen(text string) {
 	cancel()
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	t.reopening, t.Status = false, ""
+	t.reopening = false
+	if t.session != session {
+		return
+	}
+	t.Status = ""
 	if err != nil {
 		t.Status, t.nextTry = err.Error(), time.Now().Add(30*time.Second)
 	} else {

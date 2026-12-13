@@ -64,6 +64,26 @@ func TestDelayedReplayCannotReplaceAnotherSession(t *testing.T) {
 	}
 }
 
+func TestNewSessionDoesNotInheritReopenBackoff(t *testing.T) {
+	a := &App{ctx: t.Context(), machines: []*machine{{id: "peer"}}, o: Options{Emit: func(any) {}}}
+	tb := &tab{a: a, Tab: Tab{Peer: "peer"}, running: true, session: "old"}
+	tb.info.Target.Session = "old"
+	a.o.Call = func(_ context.Context, _ string, params, result any) error {
+		p := params.(map[string]any)
+		if call, ok := p["params"].(mitosis.AgentCall); ok && call.Method == "session.new" {
+			// The runtime has already switched when the follower looks for the old session.
+			tb.describe()
+			tb.reopen("")
+			return json.Unmarshal([]byte(`{"session_id":"new"}`), result)
+		}
+		return mitosis.Fail("not_found")
+	}
+	tb.call("session.new", struct{}{})
+	if tb.session != "new" || tb.gone || !tb.nextTry.IsZero() || tb.Status != "" {
+		t.Fatalf("session %q: gone=%v retry=%v status=%q", tb.session, tb.gone, tb.nextTry, tb.Status)
+	}
+}
+
 func TestCatalogRefreshTracksOnlyChangedPeer(t *testing.T) {
 	for _, ms := range []int{20, 100, 300, 800} {
 		t.Run(fmt.Sprint(ms), func(t *testing.T) {

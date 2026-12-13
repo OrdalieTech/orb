@@ -17,6 +17,8 @@ Web and Desktop keep adjacent conversations warm without marking them read or st
 
 Desktop and Web share one keyboard-first launcher for Go to and New tab. Conversation rows use their device colors and prioritize waiting questions and unread replies. File lookup starts only on an explicit file query or path. Escape restores the draft and selection. Left and Right move through conversation images without moving the editor caret.
 
+A `/new` message sent immediately after opening a tab no longer waits for the previous session to reconnect.
+
 Mitosis refreshes the affected device’s conversation list when a turn ends, keeps cached results available during retries and shows sync progress on Desktop and Web. Canceling a read no longer disconnects other tabs, and concurrent updates are reconciled on the next exchange. Routing skips transcript inspection, memory sync batches comparisons, and settled members skip empty vault uploads.
 
 Desktop and Web Home give conversations more room, show pending questions and unread replies first, and let you navigate devices, folders and conversations with arrow keys. You can clear the device and folder together without losing the draft. Web keeps a draft addressed to an offline device instead of sending it elsewhere, and drops device-specific attachments when you switch machines.
