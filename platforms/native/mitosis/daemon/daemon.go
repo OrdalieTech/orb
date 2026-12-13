@@ -13,7 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/OrdalieTech/orb/agent/config"
+	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -26,6 +26,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/OrdalieTech/orb/agent/config"
 	"github.com/OrdalieTech/orb/internal/ctxsleep"
 	"github.com/OrdalieTech/orb/internal/document"
 	"github.com/OrdalieTech/orb/internal/filelock"
@@ -157,6 +158,13 @@ func Start(ctx context.Context, state *native.State, profile string, explicit bo
 	}
 }
 
+// LocalRunner lets an embedded host (such as the standalone iOS app, which cannot spawn child
+// processes) run Orb CLI commands, RPC agent sessions, and local PTY terminals in-process.
+type LocalRunner struct {
+	RunCLI       func(ctx context.Context, cwd string, ephemeral bool, argv []string, stdin io.Reader, stdout, stderr io.Writer) int
+	OpenTerminal func(cwd string, cols, rows uint16) (io.ReadWriteCloser, func(cols, rows uint16) error, error)
+}
+
 // Service is a running Mitosis on this machine: its peers, and the
 // machine-level calls it serves them (host.*). Its state is the native
 // database, or nil for files.
@@ -167,7 +175,9 @@ type Service struct {
 	version string
 	// loginExecutable is the orb a host sign-in runs; tests stand in a script.
 	loginExecutable func() (string, error)
-	mu              sync.Mutex
+	// local, when set, runs CLI commands, launched sessions, and PTY terminals in-process.
+	local *LocalRunner
+	mu    sync.Mutex
 	// launched: Orbs this Mitosis started in a folder for a peer (host.launch).
 	launched map[string]*launched
 	// logins: sign-ins this machine runs for a peer (host.login.*).
@@ -244,6 +254,10 @@ type Web struct {
 }
 
 func Run(ctx context.Context, state *native.State, profile, version string, web Web) error {
+	return RunWith(ctx, state, profile, version, web, nil)
+}
+
+func RunWith(ctx context.Context, state *native.State, profile, version string, web Web, local *LocalRunner) error {
 	dir, err := nativemitosis.Dir(profile)
 	if err != nil {
 		return err
@@ -305,6 +319,7 @@ func Run(ctx context.Context, state *native.State, profile, version string, web 
 	}
 	var listening sync.Mutex // held while the browser method turns the listener on
 	service := New(serviceCtx, state, profile, version, b, node, web.URL)
+	service.local = local
 	// service.log (or the journal) says what runs; nothing about peers or what they share.
 	_, _ = fmt.Fprintf(os.Stderr, "%s mitosis %s, profile %s, running as %s\n", time.Now().Format(time.RFC3339), version, profile, b.PeerID())
 	defer func() { _, _ = fmt.Fprintf(os.Stderr, "%s mitosis stopped\n", time.Now().Format(time.RFC3339)) }()
@@ -364,8 +379,8 @@ func Run(ctx context.Context, state *native.State, profile, version string, web 
 	defer service.stopLaunched()
 	reexec := ""
 	service.restart = func(path string) { reexec = path; time.AfterFunc(300*time.Millisecond, stop) }
-	// Windows cannot exec: there an update restarts Mitosis through its service manager.
-	if exe, err := os.Executable(); err == nil && runtime.GOOS != "windows" {
+	// Windows and iOS cannot exec a replacement binary on disk.
+	if exe, err := os.Executable(); err == nil && runtime.GOOS != "windows" && runtime.GOOS != "ios" {
 		go service.follow(exe, time.Minute)
 	}
 	admin := func(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error) {

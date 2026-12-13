@@ -1,63 +1,58 @@
+import OrbKit
 import SwiftUI
 import UIKit
 
 /// Consecutive paragraphs, headings, list items, quotes and rules of an answer as one native text:
-/// a selection runs across them, copies with their formatting, and gets the system's Look Up,
-/// Services and links; lists hang from their marks, quotes indent in a quieter ink, with no bar.
+/// selection runs across them, copies with formatting, and opens links natively.
 struct Prose: Equatable {
     let blocks: [Block]
+    var fontSize: CGFloat = Size.body
 
-    /// Whether a block reads as prose; code, drawings and tables keep views of their own.
     static func holds(_ b: Block) -> Bool { ["p", "h", "li", "quote", "rule"].contains(b.type) }
 
-    /// The blocks as attributed text, styled as the app's markdown is.
-    static func text(_ blocks: [Block]) -> NSAttributedString {
+    static func text(_ blocks: [Block], fontSize: CGFloat = Size.body) -> NSAttributedString {
         let out = NSMutableAttributedString()
         for (i, b) in blocks.enumerated() {
             if i > 0 { out.append(NSAttributedString(string: "\n")) }
-            // A list ends with a paragraph's room after it, not an item's.
             let after = i > 0 && blocks[i - 1].type == "li" && b.type != "li" ? 6.0 : 0
-            append(b, to: out, indent: CGFloat(b.depth) * 18, ink: NativeColor(Ink.fg), before: after)
+            append(b, to: out, indent: CGFloat(b.depth) * 16, ink: NativeColor(Ink.fg), fontSize: fontSize, before: after)
         }
         return out
     }
 
-    private static func append(_ b: Block, to out: NSMutableAttributedString, indent: CGFloat, ink: NativeColor, before: CGFloat = 0) {
+    private static func append(_ b: Block, to out: NSMutableAttributedString, indent: CGFloat, ink: NativeColor, fontSize: CGFloat, before: CGFloat = 0) {
         let style = NSMutableParagraphStyle()
-        style.lineSpacing = 4
-        style.paragraphSpacing = 10
+        style.lineSpacing = fontSize >= 15 ? 4.5 : 3.5
+        style.paragraphSpacing = fontSize >= 15 ? 10 : 8
         style.paragraphSpacingBefore = before
         style.firstLineHeadIndent = indent
         style.headIndent = indent
         switch b.type {
         case "quote":
-            // A quote holds blocks of its own, set in from the text around it.
             for (j, inner) in b.blocks.enumerated() {
                 if j > 0 { out.append(NSAttributedString(string: "\n")) }
-                append(inner, to: out, indent: indent + 16, ink: NativeColor(Ink.mute))
+                append(inner, to: out, indent: indent + 14, ink: NativeColor(Ink.mute), fontSize: fontSize)
             }
             return
         case "rule":
-            out.append(NSAttributedString(string: String(repeating: "─", count: 12), attributes: [.paragraphStyle: style, .font: UIFont.mono(Size.small), .foregroundColor: UIColor(Ink.rule)]))
+            out.append(NSAttributedString(string: String(repeating: "─", count: 14), attributes: [.paragraphStyle: style, .font: UIFont.mono(fontSize - 2), .foregroundColor: UIColor(Ink.rule)]))
             return
         case "h":
             style.paragraphSpacingBefore = max(before, 6)
-            out.append(runs(b.spans, size: b.level <= 2 ? Size.body + 4 : Size.body + 1, weight: .semibold, ink: ink, style: style))
+            out.append(runs(b.spans, size: b.level <= 2 ? fontSize + 3 : fontSize + 1.5, weight: .bold, ink: ink, style: style))
         case "li":
-            // The mark sits in the indent; the item's lines hang from where its text starts.
-            let width: CGFloat = b.mark == "·" ? 16 : 26
+            let width: CGFloat = b.mark == "·" ? 16 : 24
             style.headIndent = indent + width
             style.tabStops = [NSTextTab(textAlignment: .left, location: indent + width)]
-            style.paragraphSpacing = 4
-            let item = NSMutableAttributedString(string: b.mark + "\t", attributes: [.font: NativeFont.mono(Size.body, weight: .medium), .foregroundColor: NativeColor(Ink.meta), .paragraphStyle: style])
-            item.append(runs(b.spans, size: Size.body, weight: .regular, ink: ink, style: style))
+            style.paragraphSpacing = 4.5
+            let item = NSMutableAttributedString(string: b.mark + "\t", attributes: [.font: NativeFont.mono(fontSize, weight: .semibold), .foregroundColor: NativeColor(Ink.meta), .paragraphStyle: style])
+            item.append(runs(b.spans, size: fontSize, weight: .regular, ink: ink, style: style))
             out.append(item)
         default:
-            out.append(runs(b.spans, size: Size.body, weight: .regular, ink: ink, style: style))
+            out.append(runs(b.spans, size: fontSize, weight: .regular, ink: ink, style: style))
         }
     }
 
-    /// Styled runs: bold, italic, code on a raised ground, struck, links that open.
     private static func runs(_ spans: [Span], size: CGFloat, weight: Font.Weight, ink: NativeColor, style: NSParagraphStyle) -> NSAttributedString {
         let out = NSMutableAttributedString()
         for s in spans {
@@ -73,6 +68,16 @@ struct Prose: Equatable {
 }
 
 extension Prose: UIViewRepresentable {
+    final class Coordinator {
+        var lastBlocks: [Block] = []
+        var lastFontSize: CGFloat = 0
+        var lastDark: Bool? = nil
+        var cachedWidth: CGFloat = 0
+        var cachedHeight: CGFloat = 0
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
     func makeUIView(context: Context) -> UITextView {
         let view = UITextView()
         view.isEditable = false
@@ -82,21 +87,34 @@ extension Prose: UIViewRepresentable {
         view.textContainerInset = .zero
         view.textContainer.lineFragmentPadding = 0
         view.linkTextAttributes = [.foregroundColor: UIColor(Ink.fg), .underlineStyle: NSUnderlineStyle.single.rawValue]
-        view.attributedText = Self.text(blocks)
         return view
     }
 
     func updateUIView(_ view: UITextView, context: Context) {
-        let text = Self.text(blocks)
-        guard !view.attributedText.isEqual(to: text) else { return }
-        // A streamed answer grows under a reader's selection: it stays where it was.
+        let c = context.coordinator
+        let isDark = context.environment.colorScheme == .dark
+        guard c.lastBlocks != blocks || c.lastFontSize != fontSize || c.lastDark != isDark else { return }
+        c.lastBlocks = blocks
+        c.lastFontSize = fontSize
+        c.lastDark = isDark
+        c.cachedWidth = 0
+        let text = Self.text(blocks, fontSize: fontSize)
         let selected = view.selectedRange
         view.attributedText = text
-        if NSMaxRange(selected) <= text.length { view.selectedRange = selected }
+        if selected.length > 0 && NSMaxRange(selected) <= text.length {
+            view.selectedRange = selected
+        }
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView view: UITextView, context: Context) -> CGSize? {
-        guard let width = proposal.width, width > 0 else { return nil }
-        return CGSize(width: width, height: ceil(view.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height))
+        guard let width = proposal.width, width.isFinite, width > 0 else { return nil }
+        let c = context.coordinator
+        if c.cachedWidth > 0 && abs(c.cachedWidth - width) < 0.5 {
+            return CGSize(width: width, height: c.cachedHeight)
+        }
+        let h = ceil(view.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
+        c.cachedWidth = width
+        c.cachedHeight = h
+        return CGSize(width: width, height: h)
     }
 }

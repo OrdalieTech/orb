@@ -52,7 +52,7 @@ func openNativeState(ctx context.Context, agentDir string, migrate bool, session
 	state, err := native.Open(ctx, agentDir, migrate, teamenv.AuthDocument(), sessionDirs...)
 	if state != nil {
 		// At once, not debounced: `orb plugins` and `orb models use` exit right after writing.
-		state.OnSettingsWrite = func() { notifyMitosis(context.Background(), state, "personal") }
+		state.OnSettingsWrite = func() { notifyMitosis(context.Background(), state, defaultMitosisProfile()) }
 	}
 	return state, err
 }

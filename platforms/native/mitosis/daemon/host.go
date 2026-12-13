@@ -365,10 +365,6 @@ var settingName = lazyregexp.New(`^[a-zA-Z][a-zA-Z0-9]{0,63}$`)
 // sign-out. An Orb reads its plugins and credentials when it starts, so after a change the Orbs
 // this Mitosis started end, to reopen with it at their next message.
 func (s *Service) cli(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error) {
-	exe, err := s.loginExecutable()
-	if err != nil {
-		return nil, err
-	}
 	var q struct {
 		Name     string `json:"name,omitempty"`
 		On       *bool  `json:"on,omitempty"`
@@ -405,7 +401,30 @@ func (s *Service) cli(ctx context.Context, method string, params json.RawMessage
 	if args == nil {
 		return nil, mitosis.Fail("invalid_params")
 	}
-	output, err := exec.CommandContext(ctx, exe, args...).Output()
+	var output []byte
+	var stderrText string
+	var exitFailed bool
+	var err error
+	if s.local != nil && s.local.RunCLI != nil {
+		var stdout, stderr bytes.Buffer
+		if code := s.local.RunCLI(ctx, "", false, args, strings.NewReader(""), &stdout, &stderr); code != 0 {
+			exitFailed = true
+			stderrText = stderr.String()
+			err = errors.New("exit non-zero")
+		}
+		output = stdout.Bytes()
+	} else {
+		var exe string
+		exe, err = s.loginExecutable()
+		if err != nil {
+			return nil, err
+		}
+		output, err = exec.CommandContext(ctx, exe, args...).Output()
+		if exit := (*exec.ExitError)(nil); errors.As(err, &exit) {
+			exitFailed = true
+			stderrText = string(exit.Stderr)
+		}
+	}
 	if method == "host.plugins" || strings.HasPrefix(method, "host.accounts") || strings.HasPrefix(method, "host.models") {
 		// A refused account or model switch still says why, as an error line.
 		if err != nil && (method == "host.plugins" || len(output) == 0) {
@@ -413,9 +432,9 @@ func (s *Service) cli(ctx context.Context, method string, params json.RawMessage
 		}
 		return lines(args[0], output), nil
 	}
-	if exit := (*exec.ExitError)(nil); errors.As(err, &exit) {
+	if exitFailed {
 		// What orb said is wrong (a choice it does not offer, say) is the peer's to show.
-		return mitosis.JSON(map[string]string{"error": strings.TrimPrefix(strings.TrimSpace(string(exit.Stderr)), "Error: ")}), nil
+		return mitosis.JSON(map[string]string{"error": strings.TrimPrefix(strings.TrimSpace(stderrText), "Error: ")}), nil
 	} else if err != nil {
 		return nil, mitosis.Fail("unavailable")
 	}
@@ -469,18 +488,32 @@ var providerName = lazyregexp.New(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 var modelName = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$`)
 
 func (s *Service) login(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error) {
-	exe, err := s.loginExecutable()
-	if err != nil {
-		return nil, err
+	inProc := s.local != nil && s.local.RunCLI != nil
+	var exe string
+	if !inProc {
+		var err error
+		if exe, err = s.loginExecutable(); err != nil {
+			return nil, err
+		}
 	}
 	if method == "host.providers" {
 		var q struct{}
 		if err := protocol.Decode(params, &q); err != nil {
 			return nil, err
 		}
-		output, err := exec.CommandContext(ctx, exe, "login", "--json").Output()
-		if err != nil {
-			return nil, mitosis.Fail("unavailable")
+		var output []byte
+		if inProc {
+			var stdout bytes.Buffer
+			if code := s.local.RunCLI(ctx, "", false, []string{"login", "--json"}, strings.NewReader(""), &stdout, io.Discard); code != 0 {
+				return nil, mitosis.Fail("unavailable")
+			}
+			output = stdout.Bytes()
+		} else {
+			var err error
+			output, err = exec.CommandContext(ctx, exe, "login", "--json").Output()
+			if err != nil {
+				return nil, mitosis.Fail("unavailable")
+			}
 		}
 		return lines("providers", output), nil
 	}
@@ -565,24 +598,49 @@ func (s *Service) startLogin(exe, provider, method string) (json.RawMessage, err
 	l := &hostLogin{cancel: cancel, wake: make(chan struct{})}
 	s.logins[id] = l
 	s.mu.Unlock()
-	var command *exec.Cmd
+	var loginArgs []string
 	if serverName, ok := strings.CutPrefix(provider, "mcp:"); ok {
-		command = exec.CommandContext(ctx, exe, "mcp", "login", "--json", serverName)
+		loginArgs = []string{"mcp", "login", "--json", serverName}
 	} else {
-		command = exec.CommandContext(ctx, exe, "login", "--json", provider, method)
+		loginArgs = []string{"login", "--json", provider, method}
 	}
-	stdin, err := command.StdinPipe()
+	var stdin io.WriteCloser
 	var stdout io.ReadCloser
-	if err == nil {
-		stdout, err = command.StdoutPipe()
-	}
-	if err == nil {
-		err = command.Start()
-	}
-	if err != nil {
-		cancel()
-		s.endLogin(id)
-		return nil, err
+	var waitFn func() error
+	if s.local != nil && s.local.RunCLI != nil {
+		inR, inW := io.Pipe()
+		outR, outW := io.Pipe()
+		stdin, stdout = inW, outR
+		done := make(chan int, 1)
+		go func() {
+			code := s.local.RunCLI(ctx, "", false, loginArgs, inR, outW, io.Discard)
+			_ = outW.Close()
+			_ = inR.Close()
+			done <- code
+		}()
+		context.AfterFunc(ctx, func() { _ = inW.Close() })
+		waitFn = func() error {
+			if <-done != 0 {
+				return errors.New("login failed")
+			}
+			return nil
+		}
+	} else {
+		command := exec.CommandContext(ctx, exe, loginArgs...)
+		var err error
+		stdin, err = command.StdinPipe()
+		if err == nil {
+			stdout, err = command.StdoutPipe()
+		}
+		if err == nil {
+			err = command.Start()
+		}
+		if err != nil {
+			cancel()
+			s.endLogin(id)
+			return nil, err
+		}
+		waitFn = command.Wait
 	}
 	l.stdin = stdin
 	go func() {
@@ -595,7 +653,7 @@ func (s *Service) startLogin(exe, provider, method string) (json.RawMessage, err
 		}
 		// An Orb reads its accounts when it starts: the idle ones end, and reopen with the new
 		// credential at their next message.
-		if command.Wait() == nil {
+		if waitFn() == nil {
 			s.endLaunched(false)
 			s.notify()
 		}
@@ -624,13 +682,14 @@ const (
 )
 
 type hostTerminal struct {
-	pty  *os.File
-	idle *time.Timer
-	mu   sync.Mutex
-	out  []byte // the last terminalWindow bytes of output
-	end  int64  // the offset just past out
-	done bool
-	wake chan struct{}
+	pty    io.ReadWriteCloser
+	resize func(cols, rows uint16) error
+	idle   *time.Timer
+	mu     sync.Mutex
+	out    []byte // the last terminalWindow bytes of output
+	end    int64  // the offset just past out
+	done   bool
+	wake   chan struct{}
 }
 
 func (s *Service) terminal(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error) {
@@ -667,7 +726,9 @@ func (s *Service) terminal(ctx context.Context, method string, params json.RawMe
 		}
 		return mitosis.JSON(struct{}{}), nil
 	case "host.terminal.resize":
-		_ = pty.Setsize(t.pty, size)
+		if t.resize != nil {
+			_ = t.resize(size.Cols, size.Rows)
+		}
 		return mitosis.JSON(struct{}{}), nil
 	case "host.terminal.close":
 		s.endTerminal(q.ID)
@@ -700,20 +761,35 @@ func (s *Service) openTerminal(cwd string, size *pty.Winsize) (json.RawMessage, 
 	if len(s.terminals) >= maxTerminals {
 		return nil, mitosis.Fail("resource_exhausted")
 	}
-	command := exec.Command(cmp.Or(os.Getenv("SHELL"), "/bin/sh"), "-l")
-	command.Dir, command.Env = cwd, append(os.Environ(), "TERM=xterm-256color")
-	f, err := pty.StartWithSize(command, size)
-	if err != nil {
-		return nil, mitosis.Fail("unavailable")
+	var rw io.ReadWriteCloser
+	var resizeFn func(cols, rows uint16) error
+	var waitFn func()
+	if s.local != nil && s.local.OpenTerminal != nil {
+		var err error
+		rw, resizeFn, err = s.local.OpenTerminal(cwd, size.Cols, size.Rows)
+		if err != nil {
+			return nil, mitosis.Fail("unavailable")
+		}
+		waitFn = func() {}
+	} else {
+		command := exec.Command(cmp.Or(os.Getenv("SHELL"), "/bin/sh"), "-l")
+		command.Dir, command.Env = cwd, append(os.Environ(), "TERM=xterm-256color")
+		f, err := pty.StartWithSize(command, size)
+		if err != nil {
+			return nil, mitosis.Fail("unavailable")
+		}
+		rw = f
+		resizeFn = func(cols, rows uint16) error { return pty.Setsize(f, &pty.Winsize{Cols: cols, Rows: rows}) }
+		waitFn = func() { _ = command.Wait() }
 	}
 	id := protocol.NewID()
-	t := &hostTerminal{pty: f, wake: make(chan struct{})}
+	t := &hostTerminal{pty: rw, resize: resizeFn, wake: make(chan struct{})}
 	t.idle = time.AfterFunc(terminalIdle, func() { s.endTerminal(id) })
 	s.terminals[id] = t
 	go func() {
 		buf := make([]byte, 32<<10)
 		for {
-			n, err := f.Read(buf)
+			n, err := rw.Read(buf)
 			t.mu.Lock()
 			t.out = append(t.out, buf[:n]...)
 			t.out = t.out[max(len(t.out)-terminalWindow, 0):]
@@ -726,7 +802,7 @@ func (s *Service) openTerminal(cwd string, size *pty.Winsize) (json.RawMessage, 
 				break
 			}
 		}
-		_ = command.Wait()
+		waitFn()
 		// The last output and the end wait a minute for their peer's read.
 		time.AfterFunc(time.Minute, func() { s.endTerminal(id) })
 	}()
@@ -884,14 +960,37 @@ func (s *Service) launch(ctx context.Context, p mitosis.Principal, cwd, session 
 		}
 		return nil, mitosis.Fail("busy")
 	}
+	args := []string{"--mode", "rpc", "--mitosis", s.profile, "--instance", l.alias}
+	if session != "" {
+		args = append(args, "--session", session)
+	}
+	if s.local != nil && s.local.RunCLI != nil {
+		runCtx, runCancel := context.WithCancel(s.ctx)
+		inR, inW := io.Pipe()
+		outR, outW := io.Pipe()
+		s.mu.Lock()
+		l.input = inW
+		s.mu.Unlock()
+		go idle(outR, l, launchedIdle)
+		go func() {
+			_ = s.local.RunCLI(runCtx, cwd, true, args, inR, outW, os.Stderr)
+			_ = outW.Close()
+			_ = inR.Close()
+			runCancel()
+			release()
+			_ = inW.Close()
+		}()
+		result, err := s.launchedInstance(ctx, p, l.alias)
+		if err != nil {
+			runCancel()
+			_ = inW.Close()
+		}
+		return result, err
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		release()
 		return nil, err
-	}
-	args := []string{"--mode", "rpc", "--mitosis", s.profile, "--instance", l.alias}
-	if session != "" {
-		args = append(args, "--session", session)
 	}
 	cmd := exec.Command(exe, args...)
 	cmd.Dir = cwd

@@ -1,43 +1,168 @@
+import OrbKit
 import SwiftUI
 import UserNotifications
 
-/// Where the app is: the conversation shown (nil is the start screen, kept across launches), each
-/// one's draft, and Settings, its pane, and a pairing code to join there.
-@MainActor @Observable final class Nav {
-    var tab = UserDefaults.standard.string(forKey: "tab") {
-        didSet { UserDefaults.standard.set(tab, forKey: "tab") }
-    }
-    var drafts: [String: String] = [:]
-    var inspector = false
-    var picking = false // the model picker shows
-    var focus = 0 // asked to focus the prompt box, each time it grows
-    var settings = false // Settings shows
-    var pane = "providers"
-    var machine = "" // the machine Settings shows the providers and plugins of: "" is this device
-    var code = "" // a pairing code to join, from a link
-    var answered = "" // the pairing claim already answered, until the view drops it
-
-    /// Stops following a conversation; the one after it shows in its place.
-    func close(_ id: String, _ orb: Orb) {
-        let tabs = orb.state.tabs, rest = tabs.filter { $0.id != id }
-        if tab == id, let at = tabs.firstIndex(where: { $0.id == id }) { tab = rest.isEmpty ? nil : rest[min(at, rest.count - 1)].id }
-        drafts[id] = nil
-        orb.send("close", ["tab": id])
-    }
-
-    /// Opens Settings on a pane (the providers by default) of where [t] runs (this device with none).
-    func providers(of t: Tab?, pane: String = "providers") {
-        self.pane = pane
-        machine = t?.remote == true ? t!.peer : ""
-        settings = true
-    }
+/// Secondary routes pushed onto the main stage (on Duo unfolded, displayed in the right 2/3 stage;
+/// on compact folded iPhone, displayed full screen).
+enum Route: Equatable, Hashable {
+    case mitosis
+    case providers(peer: String)
+    case vendor(id: String, peer: String)
+    case plugins(peer: String)
+    case mcp(peer: String)
+    case device(peer: String)
+    case folder(peer: String, cwd: String)
+    case files(peer: String, path: String)
+    case file(peer: String, path: String)
+    case terminal(peer: String, cwd: String, label: String)
 }
 
-/// What `send`, `open` and `start` come back with: the tab to show, a screen to open, text to copy.
-struct Outcome: Decodable, Empty {
-    @D var tab = ""
-    @D var nav = ""
-    @D var copy = ""
+struct RenamePrompt: Identifiable {
+    let id = UUID()
+    let title: String
+    let apply: (String) -> Void
+}
+
+struct ClosedUndo: Identifiable {
+    let id = UUID()
+    let title: String
+    let undo: () -> Void
+}
+
+/// App navigation & ephemeral UI state shared across every iPhone Duo posture so folding/unfolding
+/// mid-conversation preserves exact tab, route stack, drafts, and attachments seamlessly.
+@MainActor @Observable final class Nav {
+    var tab: String? = UserDefaults.standard.string(forKey: "tab") {
+        didSet { UserDefaults.standard.set(tab, forKey: "tab") }
+    }
+    var routes: [Route] = []
+    var overview = false
+    var sidebarCollapsed = false
+    var drafts: [String: String] = [:]
+    var cites: [String: [String]] = [:]
+    var target: (machine: String, cwd: String)? = nil
+    var focusTargetKey: String? = nil
+    var focusGen = 0
+    var modelDeck: Tab? = nil
+    var menuSheet = false
+    var renaming: RenamePrompt? = nil
+    var gallery: ImageGalleryState? = nil
+    var closedUndo: ClosedUndo? = nil
+    var pendingCode = ""
+    var answeredClaim = ""
+    @ObservationIgnored private var openGen = 0
+
+    var route: Route? { routes.last }
+
+    func showHome() {
+        openGen += 1
+        focusTargetKey = nil
+        routes.removeAll()
+        overview = false
+        tab = nil
+    }
+
+    func selectTab(_ id: String) {
+        openGen += 1
+        focusTargetKey = nil
+        routes.removeAll()
+        overview = false
+        tab = id
+    }
+
+    /// Explicitly focuses the prompt box for the given tab key (`""` for Home) once.
+    func requestFocus(for key: String? = nil) {
+        focusTargetKey = key ?? (tab ?? "")
+        focusGen += 1
+    }
+
+    /// Race-free conversation opener: switches instantly if the entry is already open in a tab,
+    /// otherwise requests `open` guarded by a monotonic generation so rapid taps never clobber.
+    func openEntry(_ e: Entry, orb: Orb) {
+        if !e.tab.isEmpty, orb.tab(e.tab) != nil {
+            selectTab(e.tab)
+            return
+        }
+        openKey(e.key, orb: orb)
+    }
+
+    func openKey(_ key: String, orb: Orb) {
+        openGen += 1
+        let gen = openGen
+        Task { @MainActor [weak self] in
+            if let out = try? await orb.ask("open", ["key": key], as: Outcome.self),
+               !out.tab.isEmpty,
+               let self,
+               self.openGen == gen {
+                self.selectTab(out.tab)
+            }
+        }
+    }
+
+    func openRoute(_ r: Route) {
+        overview = false
+        if routes.last != r { routes.append(r) }
+    }
+
+    func popRoute() {
+        if !routes.isEmpty { routes.removeLast() }
+    }
+
+    func closeTab(_ t: Tab, orb: Orb) {
+        let tabs = orb.state.tabs
+        guard let at = tabs.firstIndex(where: { $0.id == t.id }) else { return }
+        let rest = tabs.filter { $0.id != t.id }
+        if tab == t.id {
+            tab = rest.isEmpty ? nil : rest[min(at, rest.count - 1)].id
+        }
+        let savedDraft = drafts[t.id]
+        let savedCites = cites[t.id]
+        drafts[t.id] = nil
+        cites[t.id] = nil
+        orb.send("close", ["tab": t.id])
+
+        // Undo toast (5 seconds) reopening the conversation in place and restoring unsent draft/cites.
+        if let entry = orb.home.entries.first(where: { $0.tab == t.id }) {
+            let entryKey = entry.key
+            let toast = ClosedUndo(title: t.displayName) { [weak self] in
+                Task { @MainActor in
+                    if let out = try? await orb.ask("open", ["key": entryKey], as: Outcome.self), !out.tab.isEmpty {
+                        orb.send("move", ["tab": out.tab, "to": min(at, orb.state.tabs.count)])
+                        if let savedDraft, !savedDraft.isEmpty { self?.drafts[out.tab] = savedDraft }
+                        if let savedCites, !savedCites.isEmpty { self?.cites[out.tab] = savedCites }
+                        self?.selectTab(out.tab)
+                    }
+                }
+            }
+            closedUndo = toast
+            let toastID = toast.id
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(5))
+                if closedUndo?.id == toastID { closedUndo = nil }
+            }
+        }
+    }
+
+    /// Applies an intent's `Outcome` (tab switch, clipboard copy, or screen navigation).
+    func apply(_ outcome: Outcome, orb: Orb) {
+        if !outcome.tab.isEmpty { selectTab(outcome.tab) }
+        if !outcome.copy.isEmpty { copy(outcome.copy) }
+        let currentPeer = orb.tab(tab)?.peer ?? orb.state.here
+        switch outcome.nav {
+        case "home": showHome()
+        case "model":
+            if let active = orb.tab(tab) ?? orb.defaults[currentPeer], !active.models.isEmpty {
+                modelDeck = active
+            } else {
+                openRoute(.providers(peer: currentPeer))
+            }
+        case "providers": openRoute(.providers(peer: currentPeer))
+        case "plugins": openRoute(.plugins(peer: currentPeer))
+        case "mcp": openRoute(.mcp(peer: currentPeer))
+        case "pair": openRoute(.mitosis)
+        default: break
+        }
+    }
 }
 
 @main struct OrbApp: App {
@@ -47,270 +172,848 @@ struct Outcome: Decodable, Empty {
 
     var body: some Scene {
         WindowGroup {
-            Main().environment(orb).environment(nav)
+            MainView()
+                .environment(orb)
+                .environment(nav)
                 .onAppear {
                     orb.alert = delegate.notify
-                    delegate.open = { nav.tab = $0 }
+                    delegate.open = { nav.selectTab($0) }
                 }
         }
     }
 }
 
-struct Main: View {
+struct MainView: View {
     @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.scenePhase) private var phase
     @Environment(Orb.self) private var orb
     @Environment(Nav.self) private var nav
 
+    @State private var pinchScale: CGFloat = 1
+    @State private var trailingRailWidth: CGFloat = 0
+    @State private var trailingRailCompact: Bool = false
+    @State private var showsActionRail: Bool = false
+    @State private var showsKeyboardDismissRail: Bool = false
+
     var body: some View {
         @Bindable var nav = nav
-        layout
+        DuoContainer { duo in
+            rootSurface(duo: duo)
+                .animation(still ? nil : .easeInOut(duration: 0.22), value: duo.mode.kind)
+                .onChange(of: duo.mode) { _, newMode in
+                    if !newMode.isCompact && nav.overview {
+                        nav.overview = false
+                    }
+                }
+                .onChange(of: duo.hasTrailingHardwareRail ? duo.safeAreaInsets.trailing : 0, initial: true) { _, w in
+                    if abs(trailingRailWidth - w) > 0.5 { trailingRailWidth = w }
+                }
+                .onChange(of: duo.mode.isCompact, initial: true) { _, c in
+                    trailingRailCompact = c
+                }
+                .onChange(of: duo.showsActionRail, initial: true) { _, show in
+                    showsActionRail = show
+                }
+                .onChange(of: duo.hasTrailingHardwareRail && duo.keyboardVisible, initial: true) { _, showKb in
+                    showsKeyboardDismissRail = showKb
+                }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Progressive eased veil strictly across the trailing hardware margin [390..466pt]:
+        // starts at 0.0 opacity on the left edge (zero hard seam) and dissolves into Ink.bg.
+        .overlay(alignment: .trailing) {
+            if trailingRailWidth >= 52 {
+                LinearGradient(
+                    stops: [
+                        .init(color: Ink.bg.opacity(0.00), location: 0.00),
+                        .init(color: Ink.bg.opacity(0.18), location: 0.22),
+                        .init(color: Ink.bg.opacity(0.55), location: 0.52),
+                        .init(color: Ink.bg.opacity(0.86), location: 0.80),
+                        .init(color: Ink.bg.opacity(0.97), location: 1.00),
+                    ],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+                .frame(width: trailingRailWidth)
+                .ignoresSafeArea(.all)
+                .offset(x: trailingRailWidth)
+                .allowsHitTesting(false)
+            }
+        }
+        // Floating rails live in overlays so they never alter MainView's layout or safe-area bounds.
+        .overlay(alignment: .bottomTrailing) {
+            if trailingRailWidth >= 52 {
+                DuoTrailingRail(railWidth: trailingRailWidth, compact: trailingRailCompact)
+                    .ignoresSafeArea(.keyboard)
+                    .ignoresSafeArea(.container, edges: [.trailing, .bottom])
+                    .opacity(showsActionRail ? 1 : 0)
+                    .allowsHitTesting(showsActionRail)
+                    .animation(still ? nil : .easeOut(duration: 0.18), value: showsActionRail)
+            }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if trailingRailWidth >= 52 {
+                DuoKeyboardDismissRail(railWidth: trailingRailWidth)
+                    .ignoresSafeArea(.container, edges: [.trailing])
+                    .opacity(showsKeyboardDismissRail ? 1 : 0)
+                    .allowsHitTesting(showsKeyboardDismissRail)
+                    .animation(still ? nil : .easeOut(duration: 0.18), value: showsKeyboardDismissRail)
+            }
+        }
         .font(.mono())
         .foregroundStyle(Ink.fg)
         .tint(Ink.fg)
-        .onChange(of: nav.tab, initial: true) {
-            // A Home row selected opens in a tab: the conversation it is, or one started on it.
-            if let key = nav.tab, key.hasPrefix("e:") {
-                Task { nav.tab = try? await orb.ask("open", ["key": String(key.dropFirst(2))], as: Outcome.self).tab }
-            }
-            orb.show(nav.tab.map { [$0] } ?? [])
+        .background(Ink.bg.ignoresSafeArea())
+        .onChange(of: nav.tab, initial: true) { syncSubscriptions() }
+        .onChange(of: nav.overview) { syncSubscriptions() }
+        .onChange(of: nav.route) { syncSubscriptions() }
+        .onChange(of: orb.state.tabs.map(\.id)) { syncSubscriptions() }
+        .onChange(of: phase, initial: true) { _, p in orb.visible(p == .active) }
+        .onChange(of: waitingBadgeCount, initial: true) { _, n in
+            UNUserNotificationCenter.current().setBadgeCount(n)
         }
-        .modifier(Lifecycle())
-        .overlay { interrupt.animation(still ? nil : .easeOut(duration: 0.22), value: orb.state.claim?.id ?? orb.tab(nav.tab)?.ask?.id) }
-        .environment(\.go) { outcome in
-            if !outcome.tab.isEmpty { nav.tab = outcome.tab }
-            if !outcome.copy.isEmpty { copy(outcome.copy) }
-            switch outcome.nav {
-            case "home": nav.tab = nil
-            // A conversation's models are in its picker; with none shown, they come from the providers.
-            case "model" where nav.tab != nil: nav.picking = true
-            case "model", "providers", "plugins", "mcp": nav.providers(of: orb.tab(nav.tab), pane: outcome.nav == "model" ? "providers" : outcome.nav)
-            case "pair":
-                nav.pane = outcome.nav
-                nav.settings = true
-            default: break
+        .onChange(of: orb.home.machines.count > 1, initial: true) { _, paired in
+            if paired {
+                UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
             }
         }
-    }
-}
-
-extension Main {
-    /// The phone draws its own bar over the conversation, as the Android app does, with no system
-    /// navigation.
-    @ViewBuilder private var layout: some View {
-        VStack(spacing: 0) {
-            Bar()
-            Rule()
-            page
+        .onChange(of: orb.home.machines.map(\.id)) { _, _ in
+            Task { await orb.readDefault(peer: nav.target?.machine ?? orb.state.here) }
         }
-        .background(Ink.bg)
+        .onOpenURL { url in
+            guard url.scheme == "orb-mitosis" else { return }
+            nav.pendingCode = url.absoluteString
+            nav.openRoute(.mitosis)
+        }
+        .overlay(alignment: .top) { undoToast }
+        .overlay {
+            interruptOverlay
+                .animation(still ? nil : .easeOut(duration: 0.22), value: orb.state.claim?.id ?? orb.tab(nav.tab)?.ask?.id)
+        }
+        .sheet(isPresented: $nav.menuSheet) { MenuSheetView() }
+        .sheet(item: $nav.modelDeck) { deckTab in
+            ModelDeckSheet(session: deckTab) { nav.modelDeck = nil }
+        }
+        .sheet(item: $nav.renaming) { prompt in
+            RenameSheetView(prompt: prompt) { nav.renaming = nil }
+        }
+        .fullScreenCover(isPresented: Binding(get: { nav.gallery != nil }, set: { if !$0 { nav.gallery = nil } })) {
+            if let g = nav.gallery {
+                ImageGalleryViewer(gallery: g) { nav.gallery = nil }
+            }
+        }
+        // Hardware keyboard shortcuts (for iPhone Duo + Bluetooth keyboard)
+        .background(keyboardShortcuts)
     }
 
-    /// A device asking to pair, or the conversation shown asking something, takes the whole screen.
-    @ViewBuilder private var interrupt: some View {
-        if let claim = orb.state.claim, claim.id != nav.answered {
-            let ask = Ask(id: claim.id, owner: "mitosis", title: "Pair a device?", message: "Check the other device shows this fingerprint:\n\(claim.claimant)\n\nAllowing lets it read and drive \(device)'s conversations, run what they run, and start Orb here.", choices: ["Allow", "Deny"], free: false)
-            Interrupt(ask: ask) { nav.answered = claim.id; orb.send($0 == "Allow" ? "approve" : "deny") }
-                // The claim comes in while Settings shows the invitation: it closes so the request is seen.
-                .onAppear { nav.settings = false }
-        } else if let t = orb.tab(nav.tab), let ask = t.ask {
-            Interrupt(ask: ask) { orb.send("answer", ["tab": t.id, "value": $0 as Any? ?? NSNull()]) }
-                .id(ask)
+    private var waitingBadgeCount: Int {
+        orb.state.tabs.reduce(0) { $0 + $1.unread + ($1.ask == nil ? 0 : 1) }
+    }
+
+    private func syncSubscriptions() {
+        if nav.route != nil {
+            orb.show([])
+        } else if nav.overview {
+            // Subscribe Overview as previews only so opening Overview never clears unread counts
+            // or automatically wakes sleeping remote Orbs.
+            orb.show([], preview: orb.state.tabs.map(\.id))
+        } else if let active = nav.tab, !active.isEmpty {
+            let ids = orb.state.tabs.map(\.id)
+            var preview: [String] = []
+            if let idx = ids.firstIndex(of: active) {
+                if idx > 0 { preview.append(ids[idx - 1]) }
+                if idx + 1 < ids.count { preview.append(ids[idx + 1]) }
+            }
+            orb.show([active], preview: preview)
+        } else {
+            orb.show([])
         }
     }
 
-    private var page: some View {
+    // MARK: - Adaptive Layout for Every iPhone Duo Posture
+
+    @ViewBuilder private func rootSurface(duo: DuoGeometry) -> some View {
+        switch duo.mode {
+        case .expandedSplit(let sidebarWidth):
+            // Unfolded iPhone Duo (flat): NO top tabs — direct left windows list + right stage!
+            HStack(spacing: 0) {
+                if !nav.sidebarCollapsed {
+                    DuoSidebar()
+                        .frame(width: sidebarWidth)
+                        .transition(.move(edge: .leading))
+                    VerticalRule()
+                        .ignoresSafeArea(.container, edges: [.top, .bottom])
+                }
+                mainStage(compact: false)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .ignoresSafeArea(.container, edges: .bottom)
+            }
+            .background(Ink.bg)
+
+        case .bookSplit(let leadingWidth, let hingeGap):
+            // Partially folded vertical hinge (Book posture): sidebar strictly left of crease, chat strictly right!
+            HStack(spacing: 0) {
+                DuoSidebar()
+                    .frame(width: leadingWidth)
+                // Clean physical fold clearance (subtle center hairline inside hinge area)
+                ZStack {
+                    Ink.bg
+                    VerticalRule(color: Ink.rule.opacity(0.45))
+                }
+                .frame(width: hingeGap)
+                mainStage(compact: false)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .background(Ink.bg)
+
+        case .tabletopSplit:
+            // Partially folded horizontal hinge (Laptop / Tabletop posture): full-width split handled inside stage!
+            mainStage(compact: false)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Ink.bg)
+
+        case .compactPortrait, .compactLandscape:
+            // Outer display / standard phone: Android-parity TopBar + swipeable Deck + Overview Grid!
+            compactShell(duo: duo)
+        }
+    }
+
+    @ViewBuilder private func mainStage(compact: Bool) -> some View {
+        if let route = nav.route {
+            routeView(route)
+        } else if let t = orb.tab(nav.tab) {
+            Conversation(t: t).id(t.id)
+        } else {
+            HomeView()
+        }
+    }
+
+    @ViewBuilder private func routeView(_ route: Route) -> some View {
+        switch route {
+        case .mitosis: MitosisScreenView()
+        case .providers(let peer): ProvidersScreenView(peer: peer)
+        case .vendor(let id, let peer): VendorScreenView(id: id, peer: peer)
+        case .plugins(let peer): PluginsScreenView(peer: peer)
+        case .mcp(let peer): MCPScreenView(initialPeer: peer)
+        case .device(let peer): DeviceScreenView(peer: peer)
+        case .folder(let peer, let cwd): FolderScreenView(peer: peer, cwd: cwd)
+        case .files(let peer, let path): FilesBrowserView(peer: peer, initialPath: path)
+        case .file(let peer, let path): FileEditorView(peer: peer, path: path)
+        case .terminal(let peer, let cwd, let label): TerminalScreenView(peer: peer, cwd: cwd, label: label)
+        }
+    }
+
+    /// Folded / compact phone experience matching Android's TopBar + swipeable Deck + Overview Grid.
+    @ViewBuilder private func compactShell(duo: DuoGeometry) -> some View {
+        if let route = nav.route {
+            routeView(route)
+        } else {
+            VStack(spacing: 0) {
+                CompactTopBar(duo: duo)
+                Rule()
+                Group {
+                    if nav.overview {
+                        OverviewGridView {
+                            withAnimation(.easeInOut(duration: 0.2)) { nav.overview = false }
+                        }
+                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                    } else {
+                        compactDeck
+                            .transition(.opacity)
+                    }
+                }
+                .scaleEffect(pinchScale)
+                .simultaneousGesture(
+                    MagnifyGesture()
+                        .onChanged { val in
+                            guard !duo.keyboardVisible, !orb.state.tabs.isEmpty else { return }
+                            if !nav.overview {
+                                pinchScale = val.magnification < 1 ? max(0.86, val.magnification) : 1
+                            } else {
+                                pinchScale = val.magnification > 1 ? min(1.08, val.magnification) : 1
+                            }
+                        }
+                        .onEnded { val in
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                                if !nav.overview && val.magnification < 0.78 && !orb.state.tabs.isEmpty {
+                                    haptic(.medium)
+                                    nav.overview = true
+                                } else if nav.overview && val.magnification > 1.22 {
+                                    haptic(.medium)
+                                    nav.overview = false
+                                }
+                                pinchScale = 1
+                            }
+                        }
+                )
+            }
+            .background(Ink.bg)
+            .ignoresSafeArea(.container, edges: .bottom)
+        }
+    }
+
+    /// Native iOS 18 pure-SwiftUI horizontal pager across Home and open conversations.
+    /// GeometryReader locks every page to the exact remaining height below CompactTopBar so the
+    /// deck never expands past the bottom edge or double-snaps safe area when keyboard hides.
+    private var compactDeck: some View {
+        let selection = Binding<String?>(
+            get: { nav.tab.flatMap { orb.tab($0)?.id } ?? "__home__" },
+            set: { next in
+                guard let next else { return }
+                nav.tab = (next == "__home__") ? nil : next
+            }
+        )
+        return GeometryReader { geo in
+            if geo.size.width > 0 && geo.size.height > 0 {
+                ScrollView(.horizontal) {
+                    LazyHStack(spacing: 0) {
+                        HomeView()
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .id("__home__")
+                        ForEach(orb.state.tabs) { t in
+                            Conversation(t: t)
+                                .frame(width: geo.size.width, height: geo.size.height)
+                                .id(t.id)
+                        }
+                    }
+                    .scrollTargetLayout()
+                }
+                .scrollIndicators(.hidden)
+                .scrollTargetBehavior(.viewAligned)
+                .scrollPosition(id: selection)
+                .scrollClipDisabled(true)
+            }
+        }
+    }
+
+    // MARK: - Overlays
+
+    @ViewBuilder private var undoToast: some View {
+        if let u = nav.closedUndo {
+            HStack(spacing: 10) {
+                Text("closed · \(u.title)")
+                    .font(.mono(Size.small))
+                    .foregroundStyle(Ink.bg)
+                    .lineLimit(1)
+                Button("undo") {
+                    haptic(.light)
+                    nav.closedUndo = nil
+                    u.undo()
+                }
+                .font(.mono(Size.small, .bold))
+                .foregroundStyle(Ink.bg)
+                .buttonStyle(.plain)
+                Button { nav.closedUndo = nil } label: {
+                    CloseIcon(color: Ink.bg.opacity(0.75), size: 10).frame(width: 24, height: 24)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.leading, 14)
+            .padding(.trailing, 6)
+            .padding(.vertical, 8)
+            .background(Ink.fg, in: RoundedRectangle(cornerRadius: Metric.softRadius))
+            .padding(.top, 54)
+            .transition(.move(edge: .top).combined(with: .opacity))
+        }
+    }
+
+    @ViewBuilder private var interruptOverlay: some View {
+        if let claim = orb.state.claim, claim.id != nav.answeredClaim {
+            let ask = Ask(
+                id: claim.id,
+                owner: "mitosis",
+                title: "Pair a device?",
+                message: "Check the other device shows this fingerprint:\n\(claim.claimant)\n\nAllowing lets it read and drive \(device)'s conversations, run tools, and start Orb here.",
+                choices: ["Allow", "Deny"],
+                free: false,
+                multi: false
+            )
+            Interrupt(ask: ask) { value, _ in
+                nav.answeredClaim = claim.id
+                orb.send(value == "Allow" ? "approve" : "deny")
+            }
+        } else if nav.route == nil, let t = orb.tab(nav.tab), let ask = t.ask {
+            Interrupt(ask: ask) { value, ticked in
+                var args: [String: Any] = ["tab": t.id, "value": value as Any? ?? NSNull()]
+                if !ticked.isEmpty { args["ticked"] = ticked }
+                orb.send("answer", args)
+            }
+            .id(ask)
+        }
+    }
+
+    private var keyboardShortcuts: some View {
         Group {
-            if let t = orb.tab(nav.tab) { Conversation(t: t).id(t.id) } else { Start() }
+            Button("") { nav.showHome(); nav.requestFocus(for: "") }.keyboardShortcut("t", modifiers: .command)
+            Button("") {
+                if nav.route != nil { nav.popRoute() }
+                else if let t = orb.tab(nav.tab) { nav.closeTab(t, orb: orb) }
+            }.keyboardShortcut("w", modifiers: .command)
+            Button("") { nav.requestFocus() }.keyboardShortcut("l", modifiers: .command)
+            Button("") {
+                let peer = orb.tab(nav.tab)?.peer ?? orb.state.here
+                if let active = orb.tab(nav.tab) ?? orb.defaults[peer], !active.models.isEmpty { nav.modelDeck = active }
+                else { nav.openRoute(.providers(peer: peer)) }
+            }.keyboardShortcut("m", modifiers: .command)
+            Button("") {
+                if case .terminal = nav.route { nav.popRoute() }
+                else {
+                    let t = orb.tab(nav.tab)
+                    let peer = t?.peer ?? orb.state.here
+                    nav.openRoute(.terminal(peer: peer, cwd: t?.cwd ?? "", label: t?.where ?? device))
+                }
+            }.keyboardShortcut("j", modifiers: .command)
+            Button("") { nav.menuSheet.toggle() }.keyboardShortcut(",", modifiers: .command)
+            Button("") {
+                if let t = orb.tab(nav.tab), t.busy || t.acting { orb.send("abort", ["tab": t.id]) }
+            }.keyboardShortcut(".", modifiers: .command)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Ink.bg)
+        .frame(width: 0, height: 0)
+        .opacity(0)
+        .accessibilityHidden(true)
     }
 }
 
-/// The phone's one bar, as on Android: the wordmark, which is Home; a tab per open conversation,
-/// its square in the colour of the machine it runs on, amber while it asks; the menu.
-private struct Bar: View {
+/// Native iPhone Duo vertical floating Liquid Glass action rail sitting directly beneath the
+/// system clock & status ring on the trailing hardware edge (matching Apple Mail's Duo right rail)
+/// on BOTH the unfolded inner landscape display AND the closed outer portrait display.
+private struct DuoTrailingRail: View {
     @Environment(Orb.self) private var orb
     @Environment(Nav.self) private var nav
+    let railWidth: CGFloat
+    let compact: Bool
 
-    var body: some View {
-        HStack(spacing: 0) {
-            Button { nav.tab = nil } label: { Text("Orb").font(.mono(16, .semibold)).foregroundStyle(orb.tab(nav.tab) == nil ? Ink.fg : Ink.meta) }
-                .padding(.horizontal, 14)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 0) { ForEach(orb.state.tabs) { tab($0) } }
-            }
-            Menu {
-                if let t = orb.tab(nav.tab) { Button("Details") { nav.inspector = true }; Button("Providers") { nav.providers(of: t) } }
-                Button("Mitosis") { nav.pane = "pair"; nav.settings = true }
-                Button("Plugins") { nav.providers(of: orb.tab(nav.tab), pane: "plugins") }
-                Button("MCP") { nav.providers(of: orb.tab(nav.tab), pane: "mcp") }
-            } label: { Image(systemName: "line.3.horizontal").frame(width: 44, height: 44) }.accessibilityLabel("Menu")
-        }
-        .frame(height: 46).buttonStyle(.plain).foregroundStyle(Ink.fg)
+    private var activePeer: String {
+        if let t = orb.tab(nav.tab), !t.peer.isEmpty { return t.peer }
+        if let target = nav.target, !target.machine.isEmpty { return target.machine }
+        return orb.state.here
     }
 
-    private func tab(_ t: Tab) -> some View {
-        let on = t.id == nav.tab
-        return HStack(spacing: 7) {
-            Button { nav.tab = t.id } label: {
-                HStack(spacing: 7) {
-                    Rectangle().fill(on ? Ink.bg : t.ask != nil ? Ink.amber : orb.hue(t.peer)).frame(width: 7, height: 7)
-                    Text(t.title.isEmpty ? "new session" : t.title).font(.mono(Size.small + 1, on || t.unread > 0 ? .semibold : .regular)).lineLimit(1).frame(maxWidth: 150)
-                    if t.unread > 0 { Text("\(t.unread)").font(.mono(Size.label, .semibold)) }
+    private var activeCWD: String {
+        if let t = orb.tab(nav.tab) { return t.cwd }
+        if let target = nav.target { return target.cwd }
+        return ""
+    }
+
+    private var isFiles: Bool {
+        if case .files(let p, _) = nav.route { return p != "mitosis" }
+        return false
+    }
+    private var isShared: Bool {
+        if case .files(let p, _) = nav.route { return p == "mitosis" }
+        return false
+    }
+    private var isTerminal: Bool {
+        if case .terminal = nav.route { return true }
+        return false
+    }
+    private var isMitosis: Bool {
+        if case .mitosis = nav.route { return true }
+        return false
+    }
+
+    var body: some View {
+        let activeTab = orb.tab(nav.tab)
+        let whereName = activeTab?.where ?? (activePeer == orb.state.here ? device : (orb.machine(activePeer)?.name ?? device))
+
+        VStack(spacing: 12) {
+            // Vertical floating Liquid Glass action capsule
+            VStack(spacing: 6) {
+                if compact {
+                    railButton("Overview", active: nav.overview) {
+                        withAnimation(.easeInOut(duration: 0.2)) { nav.overview.toggle() }
+                    } icon: {
+                        GridIcon(active: nav.overview, color: nav.overview ? Ink.fg : Ink.mute, size: 17)
+                    }
+                }
+
+                railButton("Files", active: isFiles) {
+                    nav.openRoute(.files(peer: activePeer, path: activeCWD))
+                } icon: { FolderIcon(color: isFiles ? Ink.fg : Ink.mute, size: 19) }
+
+                if !compact {
+                    railButton("Shared files", active: isShared) {
+                        nav.openRoute(.files(peer: "mitosis", path: ""))
+                    } icon: { SharedIcon(color: isShared ? Ink.fg : Ink.mute, size: 19) }
+                }
+
+                railButton("Terminal", active: isTerminal) {
+                    nav.openRoute(.terminal(peer: activePeer, cwd: activeCWD, label: whereName))
+                } icon: { TerminalIcon(color: isTerminal ? Ink.fg : Ink.mute, size: 19) }
+
+                if compact {
+                    railButton("Menu", active: nav.menuSheet) {
+                        nav.menuSheet = true
+                    } icon: { MenuIcon(color: Ink.fg, size: 18) }
+                } else {
+                    railButton("Mitosis", active: isMitosis) {
+                        nav.openRoute(.mitosis)
+                    } icon: {
+                        ZStack(alignment: .topTrailing) {
+                            OrdalieMark(size: 19, color: isMitosis ? Ink.fg : Ink.mute)
+                            Dot(color: orb.state.up ? Ink.active : Ink.rupture, size: 6)
+                                .offset(x: 3, y: -2)
+                        }
+                    }
+                }
+            }
+            .padding(.vertical, 8)
+            .padding(.horizontal, 4)
+            .glassSurface(in: Capsule())
+
+            // Separate primary floating Liquid Glass circle below it (New Conversation, like Mail's Compose button!)
+            Button {
+                haptic(.light)
+                nav.showHome()
+                nav.requestFocus(for: "")
+            } label: {
+                PlusIcon(color: Ink.fg, size: 19)
+                    .frame(width: 50, height: 50)
+                    .glassSurface(in: Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("New conversation")
+        }
+        .frame(width: max(railWidth, 64))
+        .padding(.bottom, 14)
+    }
+
+    private func railButton<Icon: View>(_ label: String, active: Bool, action: @escaping () -> Void, @ViewBuilder icon: () -> Icon) -> some View {
+        Button {
+            haptic(.light)
+            action()
+        } label: {
+            icon()
+                .frame(width: 44, height: 42)
+                .background(active ? Ink.fg.opacity(0.12) : .clear, in: Circle())
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+}
+
+/// Floating Liquid Glass keyboard-dismiss circle rendered in iPhone Duo's trailing hardware rail
+/// whenever the software keyboard is raised, giving effortless one-thumb dismissal.
+private struct DuoKeyboardDismissRail: View {
+    let railWidth: CGFloat
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Button {
+                selectionHaptic()
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            } label: {
+                Image(systemName: "keyboard.chevron.compact.down")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(Ink.fg)
+                    .frame(width: 50, height: 50)
+                    .glassSurface(in: Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss keyboard")
+        }
+        .frame(width: max(railWidth, 64))
+        .padding(.bottom, 14)
+    }
+}
+
+/// Compact phone top bar (outer display portrait & landscape), matching Android TopBar.
+private struct CompactTopBar: View {
+    @Environment(Orb.self) private var orb
+    @Environment(Nav.self) private var nav
+    let duo: DuoGeometry
+
+    var body: some View {
+        let onHome = nav.tab == nil && !nav.overview
+        let barH: CGFloat = duo.mode == .compactLandscape ? 42 : 52
+        let topPad: CGFloat = duo.safeAreaInsets.top > 20 ? 2 : 10
+
+        HStack(spacing: 0) {
+            Button {
+                haptic(.light)
+                nav.showHome()
+            } label: {
+                Text("Orb")
+                    .font(.mono(18, .bold))
+                    .foregroundStyle(onHome ? Ink.fg : Ink.meta)
+                    .padding(.leading, max(16, duo.topLeadingOcclusionInset + 8))
+                    .padding(.trailing, 10)
+                    .frame(maxHeight: .infinity)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            ScrollViewReader { scroll in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(Array(orb.state.tabs.enumerated()), id: \.element.id) { idx, t in
+                            tabChip(t, index: idx).id(t.id)
+                        }
+                    }
+                    .padding(.horizontal, 6)
+                }
+                .onChange(of: nav.tab) { _, id in
+                    if let id { withAnimation { scroll.scrollTo(id, anchor: .center) } }
+                }
+                .clipped()
+                .mask(
+                    HStack(spacing: 0) {
+                        Color.black
+                        LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                            .frame(width: 18)
+                    }
+                )
+            }
+            .padding(.trailing, duo.hasTrailingHardwareRail ? 6 : 0)
+
+            // When Duo's trailing hardware rail isn't present (standard iPhone / outer landscape), keep Grid + Menu here.
+            if !duo.hasTrailingHardwareRail {
+                Button {
+                    haptic(.light)
+                    withAnimation(.easeInOut(duration: 0.2)) { nav.overview.toggle() }
+                } label: {
+                    HStack(spacing: 5) {
+                        GridIcon(active: nav.overview, color: Ink.fg, size: 14)
+                        if !orb.state.tabs.isEmpty {
+                            Text("\(orb.state.tabs.count)")
+                                .font(.mono(Size.label, nav.overview ? .bold : .medium))
+                                .foregroundStyle(nav.overview ? Ink.fg : Ink.meta)
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(minWidth: 40, maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Overview")
+
+                Button {
+                    haptic(.light)
+                    nav.menuSheet = true
+                } label: {
+                    MenuIcon(color: Ink.fg, size: 18)
+                        .frame(width: 42, height: barH)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, max(6, duo.topTrailingOcclusionInset))
+                .accessibilityLabel("Menu")
+            }
+        }
+        .frame(height: barH)
+        .padding(.top, topPad)
+        .background(Ink.bg)
+    }
+
+    private func tabChip(_ t: Tab, index: Int) -> some View {
+        let on = !nav.overview && nav.tab == t.id
+        let hue = orb.hueIndex(t.peer)
+        return HStack(spacing: 6) {
+            Button {
+                haptic(.light)
+                nav.selectTab(t.id)
+            } label: {
+                HStack(spacing: 6) {
+                    WherePip(hue: on ? 0 : hue, live: t.busy, asks: t.ask != nil, fallback: on ? Ink.bg : Ink.mute, size: 7)
+                    Text(t.displayName)
+                        .font(.mono(Size.small + 0.5, on || t.unread > 0 ? .semibold : .regular))
+                        .foregroundStyle(on ? Ink.bg : (t.online ? Ink.mute : Ink.meta))
+                        .lineLimit(1)
+                        .frame(maxWidth: 140)
+                    if t.unread > 0 {
+                        Text("\(t.unread)").font(.mono(Size.label, .semibold)).foregroundStyle(on ? Ink.bg : Ink.fg)
+                    }
                 }
                 .frame(maxHeight: .infinity)
             }
-            if on { Button("×") { nav.close(t.id, orb) }.frame(width: 28, height: 38) }
+            .buttonStyle(.plain)
+
+            if on {
+                Button {
+                    haptic(.light)
+                    nav.closeTab(t, orb: orb)
+                } label: {
+                    CloseIcon(color: Ink.bg, size: 11)
+                        .frame(width: 24, height: 34)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
         }
-        .foregroundStyle(on ? Ink.bg : Ink.mute).padding(.horizontal, 8)
-        .background(on ? Ink.fg : .clear, in: .rect(cornerRadius: 3)).padding(.vertical, 4)
+        .padding(.leading, 9)
+        .padding(.trailing, on ? 3 : 9)
+        .background(on ? Ink.fg : .clear, in: RoundedRectangle(cornerRadius: Metric.softRadius))
+        .padding(.vertical, 5)
+        .contextMenu {
+            Button("Rename…") {
+                nav.renaming = RenamePrompt(title: t.title) { newName in
+                    orb.send("rename", ["tab": t.id, "name": newName])
+                }
+            }
+            if index > 0 {
+                Button("Move left") { orb.send("move", ["tab": t.id, "to": index - 1]) }
+            }
+            if index < orb.state.tabs.count - 1 {
+                Button("Move right") { orb.send("move", ["tab": t.id, "to": index + 1]) }
+            }
+            Divider()
+            Button("Close conversation", role: .destructive) { nav.closeTab(t, orb: orb) }
+        }
     }
 }
 
-/// Home, as on Android: every thread on every machine, newest first, where it lives a detail of
-/// the row; a way to pair while no machine is; a box that starts a conversation on a paired
-/// machine, since the phone runs no Orb of its own yet.
-private struct Start: View {
+/// Android-parity Menu Sheet: active conversation actions, machine settings (Files, Providers,
+/// Plugins, MCP, Terminal), Mitosis (Shared files, Devices), and version footer.
+private struct MenuSheetView: View {
     @Environment(Orb.self) private var orb
     @Environment(Nav.self) private var nav
-    @Environment(\.go) private var go
-    @State private var target: (machine: String, cwd: String, label: String)? = nil
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(spacing: 0) {
-            List {
-                Group {
-                    ForEach(orb.home.entries) { e in
-                        Button { nav.tab = "e:" + e.key } label: {
-                            row(e.title, dotted(orb.machine(e.machine)?.name ?? "", base(e.cwd), e.modified.ago), live: e.live, asks: e.asks, hue: orb.hue(e.machine))
+        let activeTab = orb.tab(nav.tab)
+        let peer = activeTab?.peer.isEmpty == false ? activeTab!.peer : orb.state.here
+        let machineLabel = peer == orb.state.here ? device : (orb.machine(peer)?.name ?? "its machine")
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
+
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                if let t = activeTab {
+                    HStack(spacing: 10) {
+                        WherePip(hue: orb.hueIndex(t.peer), live: t.busy, asks: t.ask != nil, size: 8)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(t.displayName).font(.mono(17, .semibold)).lineLimit(1)
+                            Text(dotted(t.shortModel, t.remote ? t.where : device))
+                                .font(.mono(Size.small)).foregroundStyle(Ink.meta).lineLimit(1)
                         }
                     }
-                    if orb.home.machines.count < 2 {
-                        Button { nav.pane = "pair"; nav.settings = true } label: {
-                            HStack { Text("No paired devices").foregroundStyle(Ink.mute); Spacer(); Text("Pair ›").fontWeight(.medium) }.padding(.vertical, 10)
+                    .padding(.horizontal, Metric.margin)
+                    .padding(.top, 18)
+                    .padding(.bottom, 8)
+
+                    menuItem("Rename") {
+                        nav.renaming = RenamePrompt(title: t.title) { newName in
+                            orb.send("rename", ["tab": t.id, "name": newName])
                         }
                     }
-                    let summary = orb.state.up ? (orb.state.launching.isEmpty ? orb.state.summary : orb.state.launching) : "starting Mitosis…"
-                    let anyBusy = orb.home.machines.contains { $0.running.contains { $0.busy } } || orb.state.tabs.contains { $0.busy }
-                    let needs = summary.hasPrefix("needs")
-                    HStack(spacing: 6) {
-                        if anyBusy { TelemetryLoader(color: Ink.fg, width: 13, height: 10) }
-                        Text(summary)
-                            .font(.mono(Size.small, anyBusy || needs ? .medium : .regular))
-                            .foregroundStyle(needs ? Ink.amber : anyBusy ? Ink.fg : Ink.meta)
+                    menuItem("Terminal", meta: tidyPath(t.cwd)) {
+                        nav.openRoute(.terminal(peer: peer, cwd: t.cwd, label: machineLabel))
+                    }
+                    menuItem("Close conversation") { nav.closeTab(t, orb: orb) }
+                    Rule().padding(.top, 6)
+                }
+
+                Caps(machineLabel)
+                    .padding(.horizontal, Metric.margin)
+                    .padding(.top, 16).padding(.bottom, 4)
+                menuItem("Files") { nav.openRoute(.files(peer: peer, path: activeTab?.cwd ?? "")) }
+                menuItem("Providers") { nav.openRoute(.providers(peer: peer)) }
+                menuItem("Plugins") { nav.openRoute(.plugins(peer: peer)) }
+                menuItem("MCP") { nav.openRoute(.mcp(peer: peer)) }
+                if activeTab == nil {
+                    menuItem("Terminal", meta: "Alpine Linux") {
+                        nav.openRoute(.terminal(peer: orb.state.here, cwd: "", label: device))
                     }
                 }
-                // No rules between rows, on the page's own ground.
-                .listRowBackground(Color.clear).listRowSeparator(.hidden)
-            }
-            .listStyle(.plain).scrollContentBackground(.hidden).buttonStyle(.plain)
-            if let t = target {
-                PromptBox(tab: nil, place: place) { text in
-                    Task { (try? await orb.ask("start", ["machine": t.machine, "cwd": t.cwd, "text": text], as: Outcome.self)).map(go) }
+
+                Rule().padding(.top, 6)
+                Caps("mitosis")
+                    .padding(.horizontal, Metric.margin)
+                    .padding(.top, 16).padding(.bottom, 4)
+                menuItem("Shared files") { nav.openRoute(.files(peer: "mitosis", path: "")) }
+                menuItem("Devices", meta: orb.state.summary) { nav.openRoute(.mitosis) }
+
+                HStack(spacing: 8) {
+                    OrdalieMark(size: 13, color: Ink.meta)
+                    Text("orb \(version) · local iSH Linux").font(.mono(Size.label)).foregroundStyle(Ink.meta)
                 }
+                .padding(.horizontal, Metric.margin)
+                .padding(.top, 18)
+                .padding(.bottom, 16)
             }
         }
-        .onChange(of: starts.first?.id, initial: true) {
-            if target == nil, let m = starts.first { target = (m.id, "", m.name) }
-        }
+        .background(Ink.bg)
+        .font(.mono())
+        .foregroundStyle(Ink.fg)
+        .presentationDetents([.medium, .large])
+        .presentationSizing(.form)
+        .presentationDragIndicator(.visible)
     }
 
-    /// The machines a conversation can start on.
-    private var starts: [Machine] { orb.home.machines.filter { $0.launch && !$0.here } }
-
-    private func row(_ title: String, _ sub: String, live: Bool, asks: Bool, hue: Color) -> some View {
-        HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.mono()).lineLimit(1)
-                Text(sub).font(.mono(Size.small)).foregroundStyle(hue).lineLimit(1)
-            }
-            Spacer(minLength: 0)
-            if asks {
-                Dot()
-            } else if live {
-                HStack(spacing: 5) {
-                    TelemetryLoader(color: Ink.active, width: 12, height: 10)
-                    Text("working").font(.mono(Size.small, .medium)).foregroundStyle(Ink.fg)
+    private func menuItem(_ title: String, meta: String = "", action: @escaping () -> Void) -> some View {
+        Button {
+            haptic(.light)
+            dismiss()
+            action()
+        } label: {
+            HStack {
+                Text(title).font(.mono(16)).foregroundStyle(Ink.fg).lineLimit(1)
+                Spacer(minLength: 12)
+                if !meta.isEmpty {
+                    Text(meta).font(.mono(Size.small)).foregroundStyle(Ink.meta).lineLimit(1).truncationMode(.middle)
                 }
             }
+            .padding(.horizontal, Metric.margin)
+            .padding(.vertical, 11)
+            .contentShape(Rectangle())
         }
-        .padding(.vertical, 2)
-    }
-
-    /// Where the next message goes: an Orb running somewhere, or a folder of a machine.
-    private var place: some View {
-        Menu(target?.label ?? device) {
-            let running = orb.home.machines.flatMap { $0.running }
-            if !running.isEmpty {
-                Section("Running") {
-                    ForEach(running, id: \.instance) { r in
-                        Button(r.label) { Task { (try? await orb.ask("open", ["key": "i:" + r.instance], as: Outcome.self)).map(go) } }
-                    }
-                }
-            }
-            ForEach(starts) { m in
-                Menu("on \(m.name)") {
-                    Button("where Orb starts") { target = (m.id, "", m.name) }
-                    ForEach(m.folders.prefix(12), id: \.cwd) { f in
-                        Button(f.cwd) { target = (m.id, f.cwd, dotted(m.name, base(f.cwd))) }
-                    }
-                }
-            }
-        }
-        // A long machine name gives way, or it would widen Home past the screen and push send off it.
-        .menuStyle(.borderlessButton).lineLimit(1).truncationMode(.middle)
+        .buttonStyle(.plain)
     }
 }
 
-/// What the system tells the view and shows of it: whether the app is in front, a count on its
-/// icon of what waits for you (questions, answers not read yet), Settings, and links to pair.
-private struct Lifecycle: ViewModifier {
-    @Environment(Orb.self) private var orb
-    @Environment(Nav.self) private var nav
-    @Environment(\.scenePhase) private var phase
+/// Clean bottom sheet for renaming a conversation or device.
+private struct RenameSheetView: View {
+    let prompt: RenamePrompt
+    let dismiss: () -> Void
+    @State private var text: String
+    @FocusState private var focused: Bool
 
-    func body(content: Content) -> some View {
-        let waiting = orb.state.tabs.reduce(0) { $0 + $1.unread + ($1.ask == nil ? 0 : 1) }
-        @Bindable var nav = nav
-        content
-            .onChange(of: waiting, initial: true) { _, n in UNUserNotificationCenter.current().setBadgeCount(n) }
-            .onChange(of: phase, initial: true) { orb.visible(phase == .active) }
-            // Asked once paired, when there is something to tell.
-            .onChange(of: orb.home.machines.count > 1, initial: true) { _, paired in
-                if paired { UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in } }
+    init(prompt: RenamePrompt, dismiss: @escaping () -> Void) {
+        self.prompt = prompt
+        self.dismiss = dismiss
+        _text = State(initialValue: prompt.title)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Caps("rename")
+            HStack(spacing: 10) {
+                TextField("Name", text: $text)
+                    .font(.mono(17, .medium))
+                    .textFieldStyle(.plain)
+                    .focused($focused)
+                    .onSubmit { save() }
+                OrbButton(label: "save", inverted: true) { save() }
             }
-            .sheet(isPresented: $nav.settings) { Preferences() }
-            // A pairing code opened as a link (the camera's, a message's) joins from Settings.
-            .onOpenURL { url in
-                guard url.scheme == "orb-mitosis" else { return }
-                nav.code = url.absoluteString
-                nav.pane = "pair"
-                nav.settings = true
-            }
+            Spacer()
+        }
+        .padding(Metric.margin)
+        .background(Ink.bg)
+        .font(.mono())
+        .foregroundStyle(Ink.fg)
+        .presentationDetents([.height(140)])
+        .presentationDragIndicator(.visible)
+        .onAppear { focused = true }
+    }
+
+    private func save() {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty && trimmed != prompt.title {
+            prompt.apply(trimmed)
+        }
+        dismiss()
     }
 }
 
-
-/// Does what an intent came back with: show a tab, open a screen, copy.
-private struct Go: EnvironmentKey {
-    static let defaultValue: @MainActor (Outcome) -> Void = { _ in }
-}
-
-extension EnvironmentValues {
-    var go: @MainActor (Outcome) -> Void {
-        get { self[Go.self] }
-        set { self[Go.self] = newValue }
-    }
-}
-
-/// Notifications for what the view says happened out of sight; clicking one shows its conversation.
-@MainActor final class Delegate: NSObject, UNUserNotificationCenterDelegate {
+/// Notifications delegate: tapping a notification opens its conversation directly.
+@MainActor final class Delegate: NSObject, UNUserNotificationCenterDelegate, UIApplicationDelegate {
     var open: (String) -> Void = { _ in }
     private var center: UNUserNotificationCenter? { Bundle.main.bundleIdentifier == nil ? nil : .current() }
 
-    func started() {
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         center?.delegate = self
+        return true
     }
 
     func notify(tab: String, title: String, text: String) {
@@ -327,15 +1030,6 @@ extension EnvironmentValues {
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let tab = response.notification.request.content.userInfo["tab"] as? String ?? ""
-        await MainActor.run {
-            open(tab)
-        }
-    }
-}
-
-extension Delegate: UIApplicationDelegate {
-    func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
-        started()
-        return true
+        await MainActor.run { open(tab) }
     }
 }

@@ -23,6 +23,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Install iSH build tools
+        run: brew install meson ninja llvm lld
       - name: Build Orb.app for the simulator
         run: platforms/ios/build.sh 0.0.0-ci simulator
       - name: Launch, then pair with an Orb on the runner

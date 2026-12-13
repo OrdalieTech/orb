@@ -2,14 +2,18 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/OrdalieTech/orb/mitosis/protocol"
@@ -42,24 +46,50 @@ func runApp(ctx context.Context, args []string, streams cliStreams) int {
 	}
 	call, done := mitosisOwner(ctx, *profile)
 	defer done()
-	cwd, _ := os.Getwd()
+	cwd, _ := cliWorkingDir(streams)
 	tabs, names, hues, prefs := filepath.Join(dir, "app-tabs.json"), filepath.Join(dir, "app-names.json"), filepath.Join(dir, "app-hues.json"), filepath.Join(dir, "app-prefs.json")
 	saved, _ := os.ReadFile(tabs)
 	named, _ := os.ReadFile(names)
 	hued, _ := os.ReadFile(hues)
 	prefData, _ := os.ReadFile(prefs)
 	out := json.NewEncoder(streams.Stdout)
-	app := view.New(ctx, view.Options{
-		Call: call,
-		Run: func(ctx context.Context, args ...string) (string, error) {
-			out, err := exec.CommandContext(ctx, exe, args...).CombinedOutput()
-			var exit *exec.ExitError
-			if errors.As(err, &exit) {
-				err = errors.New(string(out))
+	runFn := func(ctx context.Context, args ...string) (string, error) {
+		if platformLocalRunner != nil && platformLocalRunner.RunCLI != nil {
+			var combined syncBuffer
+			if code := platformLocalRunner.RunCLI(ctx, cwd, false, args, strings.NewReader(""), &combined, &combined); code != 0 {
+				return combined.String(), errors.New(combined.String())
 			}
-			return string(out), err
-		},
+			return combined.String(), nil
+		}
+		out, err := exec.CommandContext(ctx, exe, args...).CombinedOutput()
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			err = errors.New(string(out))
+		}
+		return string(out), err
+	}
+	writeFile := func(name string, data []byte) (string, error) {
+		citesDir := filepath.Join(cwd, "cites")
+		if err := os.MkdirAll(citesDir, 0o755); err != nil {
+			return "", err
+		}
+		base := filepath.Base(name)
+		if base == "" || base == "." || base == "/" {
+			base = "attachment"
+		}
+		target := filepath.Join(citesDir, fmt.Sprintf("%d-%s", time.Now().UnixMilli(), base))
+		if err := os.WriteFile(target, data, 0o600); err != nil {
+			return "", err
+		}
+		return target, nil
+	}
+	appCtx, appCancel := context.WithCancel(ctx)
+	defer appCancel()
+	app := view.New(appCtx, view.Options{
+		Call:      call,
+		Run:       runFn,
 		ReadFile:  os.ReadFile,
+		WriteFile: writeFile,
 		FetchCode: transport.Fetch, // the short code `orb mitosis` prints, read through the relay
 		Tabs:      saved,
 		SaveTabs:  func(b []byte) { _ = os.WriteFile(tabs, b, 0o600) },
@@ -83,4 +113,21 @@ func runApp(ctx context.Context, args []string, streams cliStreams) int {
 		app.Do(lines.Bytes())
 	}
 	return 0
+}
+
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }

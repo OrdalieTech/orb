@@ -1,0 +1,539 @@
+import Foundation
+
+// Portable wire models for `orb app` (`mitosis/view`), matching v0.34.7 byte-for-byte.
+// Go omits empty fields on the wire, so `@D` supplies their zero values.
+
+public protocol Empty {
+    static var zero: Self { get }
+}
+public extension Empty where Self: Decodable {
+    static var zero: Self { Self.blank }
+}
+extension String: Empty { public static var zero: String { "" } }
+extension Bool: Empty { public static var zero: Bool { false } }
+extension Int: Empty { public static var zero: Int { 0 } }
+extension Int64: Empty { public static var zero: Int64 { 0 } }
+extension Double: Empty { public static var zero: Double { 0 } }
+extension Array: Empty { public static var zero: [Element] { [] } }
+
+@propertyWrapper public struct D<T: Decodable & Empty & Equatable>: Decodable, Equatable {
+    public var wrappedValue: T
+    public init(wrappedValue: T) { self.wrappedValue = wrappedValue }
+    public init(from decoder: Decoder) throws { wrappedValue = try T(from: decoder) }
+}
+
+extension D: Encodable where T: Encodable {
+    public func encode(to encoder: Encoder) throws { try wrappedValue.encode(to: encoder) }
+}
+
+extension D: Sendable where T: Sendable {}
+extension D: Hashable where T: Hashable {}
+
+public extension Decodable {
+    static var blank: Self { try! JSONDecoder().decode(Self.self, from: Data("{}".utf8)) }
+}
+
+public extension KeyedDecodingContainer {
+    func decode<T>(_ type: D<T>.Type, forKey key: Key) throws -> D<T> {
+        try decodeIfPresent(type, forKey: key) ?? D(wrappedValue: T.zero)
+    }
+}
+
+public func namedTitle(_ title: String) -> String {
+    let raw = title.isEmpty ? "new session" : title
+    return raw.prefix(1).uppercased() + raw.dropFirst()
+}
+
+public struct Command: Decodable, Equatable, Hashable, Sendable {
+    @D public var name: String
+    @D public var hint: String
+    @D public var now: Bool
+}
+
+public struct Ask: Decodable, Hashable, Sendable {
+    @D public var id: String
+    @D public var owner: String
+    @D public var title: String
+    @D public var message: String
+    @D public var choices: [String]
+    @D public var free: Bool
+    @D public var multi: Bool
+    public init(id: String, owner: String, title: String, message: String, choices: [String], free: Bool, multi: Bool) {
+        self.id = id; self.owner = owner; self.title = title; self.message = message
+        self.choices = choices; self.free = free; self.multi = multi
+    }
+}
+
+public struct PluginSlot: Decodable, Equatable, Hashable, Sendable {
+    @D public var key: String
+    @D public var lines: [String]
+    @D public var alarm: Bool
+}
+
+public struct LiveProc: Decodable, Equatable, Hashable, Identifiable, Sendable {
+    @D public var id: String
+    @D public var kind: String
+    @D public var verb: String
+    @D public var target: String
+    @D public var detail: String
+    @D public var state: String
+}
+
+public struct Window: Decodable, Equatable, Hashable, Sendable {
+    @D public var name: String
+    @D public var left: Double
+    @D public var resets: Int64
+}
+
+public struct Usage: Decodable, Equatable, Sendable {
+    @D public var plan: String
+    @D public var at: Int64
+    @D public var windows: [Window]
+}
+
+public struct Tab: Decodable, Equatable, Identifiable, Sendable {
+    @D public var id: String
+    @D public var title: String
+    @D public var peer: String
+    @D public var `where`: String
+    @D public var remote: Bool
+    @D public var cwd: String
+    @D public var busy: Bool
+    @D public var acting: Bool
+    @D public var online: Bool
+    @D public var asleep: Bool
+    @D public var loaded: Bool
+    @D public var earlier: Bool
+    @D public var streaming: Bool
+    @D public var status: String
+    @D public var sync: String
+    @D public var model: String
+    @D public var thinking: String
+    @D public var levels: [String]
+    @D public var context: Double
+    @D public var tokens: Int64
+    @D public var context_window: Int64
+    @D public var cost: Double
+    public var usage: Usage?
+    public var ask: Ask?
+    @D public var slots: [PluginSlot]
+    @D public var processes: [LiveProc]
+    @D public var unread: Int
+    @D public var commands: [Command]
+    @D public var models: [String]
+}
+
+public extension Tab {
+    var displayName: String { namedTitle(title) }
+
+    var emptyLabel: String {
+        if asleep { return "asleep · a message wakes it" }
+        return loaded ? "ready" : "loading…"
+    }
+
+    var shortModel: String {
+        guard !model.isEmpty else { return "" }
+        if let slash = model.firstIndex(of: "/") { return String(model[model.index(after: slash)...]) }
+        return model
+    }
+
+    var providerID: String {
+        guard let slash = model.firstIndex(of: "/") else { return "" }
+        return String(model[..<slash])
+    }
+
+    var catalog: [(provider: String, models: [String])] {
+        var order: [String] = []
+        var grouped: [String: [String]] = [:]
+        for m in models {
+            let provider = String(m.prefix { $0 != "/" })
+            if grouped[provider] == nil { order.append(provider) }
+            grouped[provider, default: []].append(m)
+        }
+        return order.map { ($0, grouped[$0] ?? []) }
+    }
+
+    static func defaultModel(peer: String, whereName: String, reply: ModelsReply) -> Tab {
+        var t = Tab.blank
+        t.peer = peer
+        t.where = whereName
+        t.model = reply.default
+        t.thinking = reply.thinking
+        t.levels = reply.levels
+        t.models = reply.models
+        t.loaded = true
+        return t
+    }
+}
+
+public struct ModelsReply: Decodable, Equatable, Empty, Sendable {
+    @D public var models: [String]
+    @D public var `default`: String
+    @D public var thinking: String
+    @D public var levels: [String]
+}
+
+public struct Claim: Decodable, Equatable, Sendable {
+    @D public var invitation: String
+    @D public var claimant: String
+    public var id: String { invitation }
+}
+
+public struct Invitation: Decodable, Equatable, Sendable {
+    @D public var code: String
+    @D public var expires: Int64
+    @D public var browser_code: String
+    @D public var browser_url: String
+    @D public var browser_remote: Bool
+}
+
+public struct Option: Decodable, Equatable, Hashable, Sendable {
+    @D public var id: String
+    @D public var label: String
+}
+
+public struct Prompt: Decodable, Equatable, Sendable {
+    @D public var kind: String
+    @D public var message: String
+    @D public var placeholder: String
+    @D public var options: [Option]
+    @D public var allow_empty: Bool
+}
+
+public struct Login: Decodable, Equatable, Sendable {
+    @D public var machine: String
+    @D public var provider: String
+    @D public var state: String
+    @D public var url: String
+    @D public var instructions: String
+    @D public var code: String
+    @D public var detail: String
+    public var prompt: Prompt?
+}
+
+public struct ViewState: Decodable, Equatable, Sendable {
+    @D public var `self`: String
+    @D public var up: Bool
+    @D public var tabs: [Tab]
+    public var claim: Claim?
+    public var invitation: Invitation?
+    @D public var joining: String
+    @D public var launching: String
+    public var login: Login?
+    @D public var acting: Bool
+    @D public var summary: String
+    @D public var latest: String
+    @D public var commands: [Command]
+}
+
+public extension ViewState {
+    var here: String { self.`self` }
+    func behind(_ version: String) -> Bool {
+        !version.isEmpty && !latest.isEmpty && latest.compare(version, options: .numeric) == .orderedDescending
+    }
+}
+
+public struct Running: Decodable, Equatable, Hashable, Sendable {
+    @D public var instance: String
+    @D public var label: String
+    @D public var busy: Bool
+    @D public var open: Bool
+}
+
+public struct Folder: Decodable, Equatable, Hashable, Sendable {
+    @D public var cwd: String
+    @D public var threads: Int
+    @D public var modified: Int64
+    @D public var live: Bool
+}
+
+public struct Machine: Decodable, Equatable, Identifiable, Sendable {
+    @D public var id: String
+    @D public var name: String
+    @D public var `self`: Bool
+    @D public var connected: Bool
+    @D public var reading: Bool
+    @D public var stale: Bool
+    @D public var version: String
+    @D public var launch: Bool
+    @D public var outdated: Bool
+    @D public var hue: Int
+    @D public var running: [Running]
+    @D public var folders: [Folder]
+}
+
+public extension Machine {
+    var here: Bool { self.`self` }
+}
+
+public struct Entry: Decodable, Equatable, Identifiable, Sendable {
+    @D public var key: String
+    @D public var title: String
+    @D public var machine: String
+    @D public var cwd: String
+    @D public var modified: Int64
+    @D public var live: Bool
+    @D public var asks: Bool
+    @D public var open: Bool
+    @D public var tab: String
+    @D public var unstored: Bool
+    @D public var deletable: Bool
+    public var id: String { key }
+}
+
+public struct Home: Decodable, Equatable, Sendable {
+    @D public var machines: [Machine]
+    @D public var entries: [Entry]
+}
+
+public struct ArchivedReply: Decodable, Equatable, Empty, Sendable {
+    @D public var entries: [Entry]
+}
+
+public struct Span: Codable, Equatable, Hashable, Sendable {
+    @D public var t: String
+    @D public var b: Bool
+    @D public var i: Bool
+    @D public var c: Bool
+    @D public var s: Bool
+    @D public var h: String
+}
+
+public struct Block: Codable, Equatable, Sendable {
+    @D public var type: String
+    @D public var level: Int
+    @D public var mark: String
+    @D public var depth: Int
+    @D public var spans: [Span]
+    @D public var lang: String
+    @D public var text: String
+    @D public var blocks: [Block]
+    @D public var rows: [[[Span]]]
+}
+
+public struct Action: Codable, Equatable, Identifiable, Sendable {
+    @D public var k: String
+    @D public var verb: String
+    @D public var target: String
+    @D public var result: String
+    @D public var live: Bool
+    @D public var failed: Bool
+    public var id: String { k }
+}
+
+public struct ExchangeChild: Codable, Equatable, Hashable, Sendable {
+    @D public var agent: String
+    @D public var prompt: String
+    @D public var step: String
+    @D public var state: String
+    @D public var error: Bool
+}
+
+public struct Exchange: Codable, Equatable, Sendable {
+    @D public var dir: String
+    @D public var scope: String
+    @D public var who: String
+    @D public var peer: String
+    @D public var session: String
+    @D public var text: String
+    @D public var status: String
+    @D public var reply: String
+    @D public var steps: String
+    @D public var live: Bool
+    @D public var failed: Bool
+    @D public var children: [ExchangeChild]
+}
+
+public struct Row: Codable, Equatable, Identifiable, Sendable {
+    @D public var k: String
+    @D public var kind: String
+    @D public var text: String
+    @D public var via: String
+    @D public var alarm: Bool
+    @D public var images: [String]
+    public var block: Block?
+    public var exchange: Exchange?
+    @D public var live: Bool
+    @D public var what: String
+    @D public var now: String
+    @D public var failed: Int
+    @D public var actions: [Action]
+    @D public var entry_id: String
+    @D public var branch: Int
+    @D public var branches: [String]
+    public var id: String { k }
+}
+
+public struct Method: Decodable, Equatable, Hashable, Sendable {
+    @D public var auth: String
+    @D public var label: String
+    @D public var about: String
+    @D public var account: Bool
+}
+
+public struct Provider: Decodable, Equatable, Identifiable, Sendable {
+    @D public var id: String
+    @D public var name: String
+    @D public var methods: [Method]
+    @D public var models: Int
+    @D public var ready: Bool
+    @D public var holds: String
+    @D public var status: String
+    @D public var source: String
+    public init(id: String, name: String, methods: [Method], models: Int, ready: Bool, holds: String, status: String, source: String) {
+        self.id = id; self.name = name; self.methods = methods; self.models = models
+        self.ready = ready; self.holds = holds; self.status = status; self.source = source
+    }
+}
+
+public struct Account: Decodable, Equatable, Sendable {
+    @D public var provider: String
+    @D public var provider_name: String
+    @D public var id: String
+    @D public var name: String
+    @D public var active: Bool
+    @D public var plan: String
+    @D public var windows: [Window]
+}
+
+public struct Plugin: Decodable, Equatable, Identifiable, Sendable {
+    @D public var name: String
+    @D public var on: Bool
+    @D public var about: String
+    @D public var choices: [Choice]
+    public var id: String { name }
+}
+
+public struct Choice: Decodable, Equatable, Hashable, Sendable {
+    @D public var key: String
+    @D public var values: [String]
+    @D public var value: String
+}
+
+public struct Completion: Decodable, Equatable, Hashable, Sendable {
+    @D public var text: String
+    @D public var label: String
+    @D public var detail: String
+}
+
+public struct MCPServer: Decodable, Identifiable, Equatable, Sendable {
+    @D public var name: String
+    @D public var transport: String
+    @D public var target: String
+    @D public var url: String
+    @D public var command: String
+    @D public var args: [String]
+    @D public var enabled: Bool
+    @D public var oauth: Bool
+    @D public var signed_in: Bool
+    @D public var synced: Bool
+    @D public var description: String
+    public var id: String { name }
+}
+
+public struct MCPListReply: Decodable, Equatable, Empty, Sendable {
+    @D public var servers: [MCPServer]
+    @D public var errors: [String]
+}
+
+public struct FsEntry: Decodable, Equatable, Identifiable, Sendable {
+    @D public var name: String
+    @D public var dir: Bool
+    @D public var size: Int64
+    @D public var mod_time: Int64
+    @D public var git: Bool
+    public var id: String { (dir ? "d:" : "f:") + name }
+}
+
+public struct FsList: Decodable, Equatable, Empty, Sendable {
+    @D public var path: String
+    @D public var parent: String
+    @D public var entries: [FsEntry]
+}
+
+public extension Block {
+    /// Lightweight plain-text projection without UIKit or NSAttributedString allocations.
+    var plainText: String {
+        switch type {
+        case "code", "art":
+            return text
+        case "quote":
+            return blocks.map(\.plainText).filter { !$0.isEmpty }.joined(separator: "\n")
+        case "table":
+            return rows.map { $0.map { $0.map(\.t).joined() }.joined(separator: " · ") }.joined(separator: "\n")
+        case "rule":
+            return ""
+        default:
+            if !spans.isEmpty { return spans.map(\.t).joined() }
+            return text
+        }
+    }
+}
+
+public struct FsFile: Decodable, Equatable, Empty, Sendable {
+    @D public var path: String
+    @D public var name: String
+    @D public var size: Int64
+    @D public var mod_time: Int64
+    @D public var binary: Bool
+    @D public var mime: String
+    @D public var content: String
+}
+
+public struct FsWriteReply: Decodable, Equatable, Empty, Sendable {
+    @D public var path: String
+    @D public var size: Int64
+    @D public var mod_time: Int64
+}
+
+public struct FsMatch: Decodable, Equatable, Identifiable, Sendable {
+    @D public var path: String
+    @D public var rel: String
+    @D public var name: String
+    @D public var dir: Bool
+    @D public var size: Int64
+    @D public var mod_time: Int64
+    public var id: String { (dir ? "d:" : "f:") + path }
+}
+
+public struct FsFindReply: Decodable, Equatable, Empty, Sendable {
+    @D public var matches: [FsMatch]
+}
+
+public struct AttachReply: Decodable, Equatable, Empty, Sendable {
+    @D public var path: String
+}
+
+public struct ImageReply: Decodable, Equatable, Empty, Sendable {
+    @D public var data: String
+}
+
+public struct TerminalOpenReply: Decodable, Equatable, Empty, Sendable {
+    @D public var terminal_id: String
+}
+
+public struct TerminalReadReply: Decodable, Equatable, Empty, Sendable {
+    @D public var data: String
+    @D public var offset: Int64
+    @D public var done: Bool
+}
+
+public struct SpreadHost: Decodable, Equatable, Identifiable, Sendable {
+    @D public var alias: String
+    @D public var hostname: String
+    @D public var user: String
+    @D public var port: Int
+    public var id: String { alias }
+}
+
+public struct SpreadInfoReply: Decodable, Equatable, Empty, Sendable {
+    @D public var machine: String
+    @D public var machine_name: String
+    @D public var ssh_hosts: [SpreadHost]
+}
+
+public struct Outcome: Decodable, Empty, Sendable {
+    @D public var tab: String
+    @D public var nav: String
+    @D public var copy: String
+}

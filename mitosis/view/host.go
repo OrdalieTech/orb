@@ -643,6 +643,29 @@ func (a *App) slow(in intent) func() (any, error) {
 			}
 			return fsCall("host.fs.delete", "delete a shared file", map[string]any{"path": in.Path})
 		}
+	case "terminal.open", "terminal.read", "terminal.write", "terminal.resize", "terminal.close":
+		termCall := func(method, action string, params map[string]any) func() (any, error) {
+			return call(func() (any, error) {
+				var r json.RawMessage
+				return r, host(method, action, params, &r)
+			})
+		}
+		switch in.Do {
+		case "terminal.open":
+			cwd := in.CWD
+			if cwd == "" && machine == self {
+				cwd = a.o.CWD
+			}
+			return termCall("host.terminal.open", "open a terminal", map[string]any{"cwd": cwd, "cols": in.Cols, "rows": in.Rows})
+		case "terminal.read":
+			return termCall("host.terminal.read", "read terminal output", map[string]any{"terminal_id": in.TerminalID, "offset": in.Offset})
+		case "terminal.write":
+			return termCall("host.terminal.write", "write to a terminal", map[string]any{"terminal_id": in.TerminalID, "data": in.Data})
+		case "terminal.resize":
+			return termCall("host.terminal.resize", "resize a terminal", map[string]any{"terminal_id": in.TerminalID, "cols": in.Cols, "rows": in.Rows})
+		default:
+			return termCall("host.terminal.close", "close a terminal", map[string]any{"terminal_id": in.TerminalID})
+		}
 	case "spread.info":
 		return call(func() (any, error) {
 			var r struct {

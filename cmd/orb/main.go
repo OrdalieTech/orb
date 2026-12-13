@@ -67,6 +67,17 @@ type cliStreams struct {
 	StdinTTY  bool
 	StdoutTTY bool
 	StderrTTY bool
+	// CWD overrides os.Getwd() for in-process invocations (e.g. iOS standalone app).
+	CWD string
+	// Ephemeral marks an in-process host.launch RPC session without touching process env.
+	Ephemeral bool
+}
+
+func cliWorkingDir(streams cliStreams) (string, error) {
+	if streams.CWD != "" {
+		return streams.CWD, nil
+	}
+	return os.Getwd()
 }
 
 type cliDependencies struct {
@@ -173,7 +184,9 @@ func runSandboxChild() int {
 }
 
 func runCLI(ctx context.Context, argv []string, streams cliStreams) int {
-	defer replaceActiveExtensionHost(nil)
+	if platformLocalRunner == nil {
+		defer replaceActiveExtensionHost(nil)
+	}
 	return runCLIWithDependencies(ctx, argv, streams, platformCLIDependencies())
 }
 
@@ -279,6 +292,7 @@ func runCLIWithDependencies(ctx context.Context, argv []string, streams cliStrea
 	args.mitosisLink = &cliMitosisLink{}
 	args.usageCache = &usage.Cache{}
 	args.accounts = &hostAccounts{}
+	args.ephemeral = streams.Ephemeral
 	offlineValue, networkDisabled := os.LookupEnv("ORB_OFFLINE")
 	offlineValue = strings.ToLower(offlineValue)
 	offlineMode := args.Offline || offlineValue == "1" || offlineValue == "true" || offlineValue == "yes"
@@ -356,7 +370,7 @@ func runCLIWithDependencies(ctx context.Context, argv []string, streams cliStrea
 	}
 	if args.Help {
 		text := helpText
-		if cwd, cwdErr := os.Getwd(); cwdErr == nil {
+		if cwd, cwdErr := cliWorkingDir(streams); cwdErr == nil {
 			// Help needs extension flags, but no MCP or resource startup.
 			helpArgs := args
 			helpArgs.metadataOnly = true
@@ -378,7 +392,7 @@ func runCLIWithDependencies(ctx context.Context, argv []string, streams cliStrea
 	}
 	if len(args.UnknownFlags) > 0 && len(validationErrors) > 0 {
 		var registry *extensions.Registry
-		if validationCWD, cwdErr := os.Getwd(); cwdErr == nil {
+		if validationCWD, cwdErr := cliWorkingDir(streams); cwdErr == nil {
 			registry, _, _, _ = loadStartupExtensions(validationCWD, args)
 		}
 		flagErrors := agent.ApplyExtensionFlags(registry, args.UnknownFlags)
@@ -391,7 +405,7 @@ func runCLIWithDependencies(ctx context.Context, argv []string, streams cliStrea
 		return 1
 	}
 	if len(args.UnknownFlags) > 0 {
-		validationCWD, cwdErr := os.Getwd()
+		validationCWD, cwdErr := cliWorkingDir(streams)
 		if cwdErr != nil {
 			return reportCLIError(streams.Stderr, cwdErr)
 		}
@@ -416,7 +430,7 @@ func runCLIWithDependencies(ctx context.Context, argv []string, streams cliStrea
 	if args.ListModels != nil {
 		// Models are listed after full runtime creation so providers registered
 		// by extensions participate in the listing.
-		listCWD, err := os.Getwd()
+		listCWD, err := cliWorkingDir(streams)
 		if err != nil {
 			return reportCLIError(streams.Stderr, err)
 		}
@@ -448,7 +462,7 @@ func runCLIWithDependencies(ctx context.Context, argv []string, streams cliStrea
 		return runACP(ctx, args, dependencies, streams)
 	}
 	isInteractive := !args.Print && args.Mode != "json" && args.Mode != "rpc" && streams.StdinTTY && streams.StdoutTTY
-	cwd, err := os.Getwd()
+	cwd, err := cliWorkingDir(streams)
 	if err != nil {
 		return reportCLIError(streams.Stderr, err)
 	}

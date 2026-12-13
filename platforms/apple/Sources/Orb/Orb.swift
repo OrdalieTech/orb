@@ -1,111 +1,136 @@
 import Foundation
 import Observation
 import OrbCore
-
-/// A message from `orb app`, decoded off the main thread.
-enum Message: Sendable {
-    case state(ViewState), home(Home), rows(tab: String, at: Int, rows: [Row]), reply(id: String, line: Data), alert(tab: String, title: String, text: String)
-
-    private struct Envelope: Decodable {
-        @D var t: String
-        @D var id: String
-        @D var tab: String
-        @D var at: Int
-        @D var rows: [Row]
-        @D var title: String
-        @D var text: String
-    }
-
-    init?(_ line: Data) {
-        let json = JSONDecoder()
-        guard let e = try? json.decode(Envelope.self, from: line) else { return nil }
-        switch e.t {
-        case "state": guard let s = try? json.decode(ViewState.self, from: line) else { return nil }; self = .state(s)
-        case "home": guard let h = try? json.decode(Home.self, from: line) else { return nil }; self = .home(h)
-        case "rows": self = .rows(tab: e.tab, at: e.at, rows: e.rows)
-        case "reply": self = .reply(id: e.id, line: line)
-        case "alert": self = .alert(tab: e.tab, title: e.title, text: e.text)
-        default: return nil
-        }
-    }
-}
+import OrbKit
+import UIKit
 
 struct Failure: LocalizedError { let errorDescription: String? }
 
-/// A followed conversation's rows, observed on their own: a patch to one redraws its conversation only.
-@MainActor @Observable final class Feed {
-    var rows: [Row] = []
-}
-
-/// The app's side of `orb app`, the view every Orb app draws (mitosis/view): what it shows, kept as
-/// the view sends it, and the intents it sends back. Everything the app does with Orb goes here.
+/// The app's side of `orb app` (`mitosis/view`): holds the synced view state, machines, default
+/// models per machine, async-hydrated per-tab feeds backed by a coalesced `FeedStore`, embedded
+/// Linux boot status, and typed intent helpers.
 @MainActor @Observable final class Orb {
     private(set) var state = ViewState.blank
     private(set) var home = Home.blank
-    /// Each followed conversation's rows, as the view last patched them.
+    private(set) var defaults: [String: Tab] = [:]
+    private(set) var linuxStatus: String = ""
     @ObservationIgnored private var feeds: [String: Feed] = [:]
+    @ObservationIgnored private var tabByID: [String: Tab] = [:]
+    @ObservationIgnored private var machineByID: [String: Machine] = [:]
+    @ObservationIgnored private var loadingDefaults: Set<String> = []
+    @ObservationIgnored private let store = FeedStore()
+    @ObservationIgnored private let writeQueue = DispatchQueue(label: "tech.ordalie.orb.pipe-write", qos: .userInitiated)
     @ObservationIgnored var alert: (_ tab: String, _ title: String, _ text: String) -> Void = { _, _, _ in }
     @ObservationIgnored private var input: FileHandle?
-    @ObservationIgnored private var replies: [String: CheckedContinuation<Data, Never>] = [:]
+    @ObservationIgnored private var replies: [String: CheckedContinuation<Data, Error>] = [:]
     @ObservationIgnored private var asked = 0
     @ObservationIgnored private var visible = false
+    @ObservationIgnored private var hasSentVisible = false
     @ObservationIgnored private var shown: [String] = []
+    @ObservationIgnored private var previewed: [String] = []
 
     init() {
-        signal(SIGPIPE, SIG_IGN) // a view that ended fails the write instead of ending the app
+        signal(SIGPIPE, SIG_IGN)
         Task { await run() }
+        Task { await pollLinuxStatus() }
     }
 
-    /// Runs `orb app` for as long as the app lives; one that ends starts again, hears what this side
-    /// shows, and sends everything again.
+    private func pollLinuxStatus() async {
+        var buf = [UInt8](repeating: 0, count: 256)
+        for _ in 0..<180 {
+            if !visible && state.up {
+                try? await Task.sleep(for: .seconds(1))
+                continue
+            }
+            let n = buf.withUnsafeMutableBytes { ptr -> CInt in
+                guard let base = ptr.baseAddress?.assumingMemoryBound(to: CChar.self) else { return 0 }
+                return OrbCore.OrbLinuxStatus(base, CInt(ptr.count))
+            }
+            let text = n > 0 ? String(decoding: buf.prefix(Int(n)), as: UTF8.self) : ""
+            if text != linuxStatus { linuxStatus = text }
+            let terminal = text.isEmpty && state.up
+            let failed = text.localizedCaseInsensitiveContains("failed")
+                || text.localizedCaseInsensitiveContains("unavailable")
+                || text.localizedCaseInsensitiveContains("timed out")
+            if terminal || failed { break }
+            try? await Task.sleep(for: .milliseconds(450))
+        }
+    }
+
     private func run() async {
-        while true {
+        var backoffSeconds: UInt64 = 1
+        while !Task.isCancelled {
             let into = Pipe(), out = Pipe()
             let stop: () -> Void
             do { stop = try await Orb.start(into, out) } catch {
                 state.summary = "orb did not start: \(error.localizedDescription)"
-                try? await Task.sleep(for: .seconds(5))
+                try? await Task.sleep(for: .seconds(min(backoffSeconds, 10)))
+                backoffSeconds = min(backoffSeconds * 2, 10)
                 continue
             }
+            backoffSeconds = 1
             input = into.fileHandleForWriting
+            // Keep up to 4 open tabs warm (active + neighbors) to balance instant switching & battery.
             send("hello", ["budget": 4])
             send("visible", ["on": visible])
-            send("show", ["tabs": shown])
+            hasSentVisible = true
+            send("show", ["tabs": shown, "preview": previewed])
             for await m in Orb.messages(out.fileHandleForReading) { heard(m) }
             input = nil
-            for (_, r) in replies { r.resume(returning: Data(#"{"error":"Orb restarted"}"#.utf8)) }
+            let pending = replies
             replies = [:]
+            for (_, r) in pending { r.resume(throwing: Failure(errorDescription: "Orb restarted")) }
             stop()
             try? await Task.sleep(for: .seconds(1))
         }
     }
 
-    /// Starts `orb app` on the pipes, and returns what stops it.
     private static func start(_ into: Pipe, _ out: Pipe) async throws -> () -> Void {
-        // iOS runs no binary: the same orb, linked in, runs `orb app` on a thread of its own, on
-        // copies of its ends of the pipes, which it closes when its input does.
-        let input = dup(into.fileHandleForReading.fileDescriptor), output = dup(out.fileHandleForWriting.fileDescriptor)
+        let inputFD = dup(into.fileHandleForReading.fileDescriptor)
+        let outputFD = dup(out.fileHandleForWriting.fileDescriptor)
         try into.fileHandleForReading.close()
         try out.fileHandleForWriting.close()
         let home = NSHomeDirectory()
-        Thread.detachNewThread { _ = OrbCore.OrbApp(home, input, output) }
+        let name = device
+        let bundle = Bundle.main.resourcePath ?? Bundle.main.bundlePath
+        Thread.detachNewThread {
+            _ = OrbCore.OrbApp(home, name, bundle, inputFD, outputFD)
+        }
         return { try? into.fileHandleForWriting.close() }
     }
 
-    /// The view's messages, one per line (JSON keeps newlines escaped), read and decoded on a thread of their own.
     private nonisolated static func messages(_ from: FileHandle) -> AsyncStream<Message> {
         AsyncStream { sink in
             Thread.detachNewThread {
-                var buffer = Data(), chunk = [UInt8](repeating: 0, count: 1 << 16)
-                // read(2) hands over what the view wrote so far; FileHandle's read waits for a full chunk.
-                while case let n = read(from.fileDescriptor, &chunk, chunk.count), n > 0 {
-                    buffer.append(contentsOf: chunk[..<n])
-                    var start = buffer.startIndex
-                    while let end = buffer[start...].firstIndex(of: 10) {
-                        if let m = Message(Data(buffer[start..<end])) { sink.yield(m) }
-                        start = end + 1
+                var buffer = Data()
+                var scanOffset = 0
+                var chunk = [UInt8](repeating: 0, count: 1 << 16)
+                while true {
+                    let n = read(from.fileDescriptor, &chunk, chunk.count)
+                    if n < 0 {
+                        if errno == EINTR { continue }
+                        break
                     }
-                    buffer = Data(buffer[start...])
+                    if n == 0 { break }
+                    buffer.append(contentsOf: chunk[..<n])
+                    var lineStart = 0
+                    while let nl = buffer[scanOffset...].firstIndex(of: 10) {
+                        if nl > lineStart, let m = Message(Data(buffer[lineStart..<nl])) {
+                            sink.yield(m)
+                        }
+                        lineStart = nl + 1
+                        scanOffset = lineStart
+                    }
+                    if lineStart > 0 {
+                        if lineStart == buffer.count {
+                            buffer.removeAll(keepingCapacity: true)
+                        } else {
+                            buffer = Data(buffer[lineStart...])
+                        }
+                        scanOffset = buffer.count
+                    } else {
+                        scanOffset = buffer.count
+                    }
                 }
                 sink.finish()
             }
@@ -115,59 +140,187 @@ struct Failure: LocalizedError { let errorDescription: String? }
     private func heard(_ m: Message) {
         switch m {
         case .state(let s):
-            state = s
-            feeds = feeds.filter { id, _ in s.tabs.contains { $0.id == id } }
-        case .home(let h): home = h
-        case .rows(let tab, let at, let new):
-            let feed = feed(tab)
-            feed.rows = Array(feed.rows.prefix(at)) + new
-        case .reply(let id, let line): replies.removeValue(forKey: id)?.resume(returning: line)
-        case .alert(let tab, let title, let text): alert(tab, title, text)
+            if s != state {
+                state = s
+                tabByID = Dictionary(uniqueKeysWithValues: s.tabs.map { ($0.id, $0) })
+            }
+            if s.up {
+                let activeIDs = Set(s.tabs.map(\.id))
+                let stale = feeds.keys.filter { !activeIDs.contains($0) }
+                for removed in stale {
+                    feeds.removeValue(forKey: removed)
+                    Task { await store.remove(tabID: removed) }
+                }
+                if !stale.isEmpty {
+                    Task { await store.prune(keeping: activeIDs) }
+                }
+            }
+        case .home(let h):
+            if h != home {
+                home = h
+                machineByID = Dictionary(uniqueKeysWithValues: h.machines.map { ($0.id, $0) })
+            }
+        case .rows(let tabID, let at, let new):
+            let f = feed(tabID)
+            let t = tab(tabID)
+            let transient = t == nil || !t!.loaded || !t!.sync.isEmpty || t!.asleep || t!.status.hasPrefix("opening")
+            let changed = f.applyPatch(at: at, new: new, preserveOnTransientEmpty: transient)
+            if changed {
+                let snapshot = f.rows
+                let streaming = t?.streaming == true || t?.busy == true
+                Task { await store.scheduleSave(tabID: tabID, rows: snapshot, immediate: !streaming && snapshot.isEmpty) }
+            }
+        case .reply(let id, let line):
+            replies.removeValue(forKey: id)?.resume(returning: line)
+        case .alert(let tab, let title, let text):
+            alert(tab, title, text)
         }
     }
 
     private func write(_ intent: [String: Any]) {
-        guard let data = try? JSONSerialization.data(withJSONObject: intent) else { return }
-        try? input?.write(contentsOf: data + Data([10]))
+        guard let handle = input else { return }
+        guard var data = try? JSONSerialization.data(withJSONObject: intent) else { return }
+        data.append(10)
+        let frame = data
+        writeQueue.async {
+            try? handle.write(contentsOf: frame)
+        }
     }
 
-    /// Asks the view something it does at once or on its own time; nothing comes back.
-    func send(_ name: String, _ args: [String: Any] = [:]) { write(args.merging(["do": name]) { a, _ in a }) }
+    func send(_ name: String, _ args: [String: Any] = [:]) {
+        write(args.merging(["do": name]) { a, _ in a })
+    }
 
-    /// Asks the view something and waits for its reply.
-    func ask<T: Decodable>(_ name: String, _ args: [String: Any] = [:], as: T.Type = Ignored.self) async throws -> T {
-        // No view to answer (it failed to start, or restarts): say so instead of waiting for ever.
-        guard input != nil else { throw Failure(errorDescription: "Orb is not running yet") }
+    func ask<T: Decodable & Sendable>(_ name: String, _ args: [String: Any] = [:], as: T.Type = Ignored.self) async throws -> T {
+        guard let handle = input else { throw Failure(errorDescription: "Orb is not running yet") }
         asked += 1
         let id = String(asked)
-        let line = await withCheckedContinuation { r in
-            replies[id] = r
-            write(args.merging(["do": name, "id": id]) { a, _ in a })
+        let payload = args.merging(["do": name, "id": id]) { a, _ in a }
+        guard var rawFrame = try? JSONSerialization.data(withJSONObject: payload) else {
+            throw Failure(errorDescription: "failed to encode request")
         }
-        let reply = try JSONDecoder().decode(Reply<T>.self, from: line)
+        rawFrame.append(10)
+        let frame = rawFrame
+        // Guard against oversized single-frame messages exceeding Go's 1 MiB scanner limit.
+        if frame.count > (1 << 20) {
+            throw Failure(errorDescription: "request exceeds 1 MB limit")
+        }
+
+        let line: Data = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { cont in
+                replies[id] = cont
+                writeQueue.async { [weak self] in
+                    do {
+                        try handle.write(contentsOf: frame)
+                    } catch {
+                        Task { @MainActor in
+                            self?.replies.removeValue(forKey: id)?.resume(throwing: error)
+                        }
+                    }
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.replies.removeValue(forKey: id)?.resume(throwing: CancellationError())
+            }
+        }
+
+        let reply: Reply<T>
+        if line.count > 16_384 {
+            reply = try await Task.detached(priority: .userInitiated) {
+                try JSONDecoder().decode(Reply<T>.self, from: line)
+            }.value
+        } else {
+            reply = try JSONDecoder().decode(Reply<T>.self, from: line)
+        }
         if let error = reply.error { throw Failure(errorDescription: error) }
-        // An empty result comes as null or not at all.
-        guard let result = reply.result ?? ((T.self as? Empty.Type)?.init() as? T) else { throw Failure(errorDescription: "no answer") }
+        guard let result = reply.result ?? ((T.self as? Empty.Type)?.zero as? T) else {
+            throw Failure(errorDescription: "no answer")
+        }
         return result
     }
 
-    func visible(_ on: Bool) { visible = on; send("visible", ["on": on]) }
-    func show(_ tabs: [String]) { if tabs != shown { shown = tabs; send("show", ["tabs": tabs]) } }
-    func tab(_ id: String?) -> Tab? { state.tabs.first { $0.id == id } }
-    func feed(_ tab: String) -> Feed {
-        if let feed = feeds[tab] { return feed }
-        let feed = Feed()
-        feeds[tab] = feed
-        return feed
+    func visible(_ on: Bool) {
+        if hasSentVisible && visible == on { return }
+        visible = on
+        hasSentVisible = true
+        send("visible", ["on": on])
+        if !on {
+            Task { await store.flushAll() }
+        }
     }
-    func machine(_ id: String) -> Machine? { home.machines.first { $0.id == id } }
+
+    func show(_ tabs: [String], preview: [String] = []) {
+        if tabs != shown || preview != previewed {
+            shown = tabs
+            previewed = preview
+            send("show", ["tabs": tabs, "preview": preview])
+        }
+    }
+
+    func tab(_ id: String?) -> Tab? {
+        guard let id, !id.isEmpty else { return nil }
+        return tabByID[id]
+    }
+
+    func feed(_ tab: String) -> Feed {
+        if let existing = feeds[tab] { return existing }
+        let created = Feed()
+        feeds[tab] = created
+        // Hydrate cached transcript asynchronously off the main thread; live patches always win.
+        Task { [weak created, store] in
+            let cached = await store.load(tabID: tab)
+            if !cached.isEmpty {
+                created?.hydrateFromCache(cached)
+            }
+        }
+        return created
+    }
+
+    func machine(_ id: String) -> Machine? {
+        if id.isEmpty { return home.machines.first(where: \.here) }
+        return machineByID[id]
+    }
+
+    func readDefault(peer: String, force: Bool = false) async {
+        let target = peer.isEmpty ? state.here : peer
+        guard !target.isEmpty else { return }
+        if !force, defaults[target] != nil { return }
+        guard loadingDefaults.insert(target).inserted else { return }
+        defer { loadingDefaults.remove(target) }
+        if let reply = try? await ask("models", ["machine": target], as: ModelsReply.self) {
+            let whereName = machine(target)?.name ?? (target == state.here ? device : "device")
+            defaults[target] = Tab.defaultModel(peer: target, whereName: whereName, reply: reply)
+        }
+    }
+
+    func makeDefault(peer: String, model: String, level: String = "") async throws {
+        let target = peer.isEmpty ? state.here : peer
+        var args: [String: Any] = ["machine": target, "name": model]
+        if !level.isEmpty { args["level"] = level }
+        _ = try await ask("default", args)
+        await readDefault(peer: target, force: true)
+    }
+
+    func word(_ t: Tab) -> String {
+        if t.ask != nil { return "asks" }
+        if t.busy { return "working" }
+        if t.status.localizedCaseInsensitiveContains("stopped") || t.status.localizedCaseInsensitiveContains("aborted") { return "stopped" }
+        if !t.online { return "offline" }
+        if t.asleep { return "asleep" }
+        return ""
+    }
+
+    func attach(machine: String, name: String, data: Data) async throws -> String {
+        let target = machine.isEmpty ? state.here : machine
+        let b64 = await Task.detached(priority: .userInitiated) {
+            data.base64EncodedString()
+        }.value
+        let r = try await ask("attach", [
+            "machine": target,
+            "name": name,
+            "data": b64,
+        ], as: AttachReply.self)
+        return r.path
+    }
 }
-
-private struct Reply<T: Decodable>: Decodable {
-    var result: T?
-    var error: String?
-}
-
-/// A reply whose result does not matter, only whether it failed.
-struct Ignored: Decodable, Empty {}
-

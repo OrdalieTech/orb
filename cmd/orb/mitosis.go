@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,6 +25,13 @@ import (
 	webtransport "github.com/OrdalieTech/orb/platforms/websocket"
 )
 
+// platformLocalRunner is set only by embedded app shells (iOS) that run Orb in-process.
+var platformLocalRunner *daemon.LocalRunner
+
+func defaultMitosisProfile() string {
+	return cmp.Or(os.Getenv("ORB_MITOSIS_PROFILE"), "personal")
+}
+
 func mitosisAdmin(ctx context.Context, profile string) (*protocol.Conn, error) {
 	return daemon.Admin(ctx, stateFromContext(ctx), profile)
 }
@@ -32,7 +40,7 @@ func mitosisAdmin(ctx context.Context, profile string) (*protocol.Conn, error) {
 // a local change to a synced class; no-op when Mitosis is not running.
 func notifyMitosis(ctx context.Context, state *native.State, profile string) {
 	if profile == "" {
-		profile = "personal"
+		profile = defaultMitosisProfile()
 	}
 	callCtx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
 	defer cancel()
@@ -130,7 +138,7 @@ orb mitosis instances|peers|grants|scopes|prune|pipe`)
 		}
 		ctx, cancel := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 		defer cancel()
-		err := daemon.Run(ctx, stateFromContext(ctx), profile, version, web)
+		err := daemon.RunWith(ctx, stateFromContext(ctx), profile, version, web, platformLocalRunner)
 		var next daemon.RestartInto
 		if errors.As(err, &next) {
 			err = native.Exec(string(next), os.Args, os.Environ())

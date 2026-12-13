@@ -1292,8 +1292,9 @@ const waitLimit = 15 * time.Second
 // asked, a turn begun, a rename), or waitLimit passed: a follower needs no timer of its own.
 func (a *Attachment) await(ctx context.Context, cursor, state string, limit int) (json.RawMessage, error) {
 	deadline := time.Now().Add(waitLimit)
-	// Fallback ticker catches pulse changes that do not publish stream events (quota, slots, rename).
-	tick := time.NewTicker(250 * time.Millisecond)
+	// Fallback ticker catches pulse changes that do not publish stream events (quota, slots, rename);
+	// stream events still wake immediately via streamWait.
+	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for {
 		// Grab the stream wakeup channel before replaying so no Publish between Replay and select is missed.

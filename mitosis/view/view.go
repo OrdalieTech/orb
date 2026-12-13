@@ -204,6 +204,10 @@ type intent struct {
 	Query       string            `json:"query,omitempty"`
 	Limit       int               `json:"limit,omitempty"`
 	Browser     bool              `json:"browser,omitempty"`
+	TerminalID  string            `json:"terminal_id,omitempty"`
+	Cols        uint16            `json:"cols,omitempty"`
+	Rows        uint16            `json:"rows,omitempty"`
+	Offset      int64             `json:"offset,omitempty"`
 }
 
 // Do runs one intent. Those that wait on a machine run on their own; the rest apply at once and
@@ -291,17 +295,17 @@ func (a *App) now(in intent) (any, error) {
 			if a.visible && t.watched {
 				t.Unread = 0
 			}
-			if a.visible && !wasVisible && (t.watched || t.follows) {
-				t.refresh()
+			if a.visible && !wasVisible {
+				if t.watched {
+					t.refresh()
+				} else if t.follows {
+					t.wakeUp()
+				}
 			}
 		}
 		a.balance()
-		a.wakeMachines()
 		if a.visible && !wasVisible {
-			select {
-			case a.refreshNow <- struct{}{}:
-			default:
-			}
+			a.wakeMachines()
 			if a.o.Call != nil {
 				go func() {
 					ctx, cancel := context.WithTimeout(a.ctx, 3*time.Second)
@@ -347,6 +351,10 @@ func (a *App) now(in intent) (any, error) {
 		return nil, nil
 	case "close":
 		if t != nil {
+			if t.cancelPoll != nil {
+				t.cancelPoll()
+				t.cancelPoll = nil
+			}
 			a.tabs = slices.DeleteFunc(a.tabs, func(x *tab) bool { return x == t })
 			delete(a.asked, t)
 			close(t.done)
@@ -500,9 +508,8 @@ func (a *App) balance() {
 			t.cancelPoll()
 			t.cancelPoll = nil
 		}
-		// Only the conversations on screen seen last start an Orb by themselves: a Mitosis starts
-		// eight at most, and an overview of more would have them end each other in turn.
-		t.wakes = t.watched && woken < wakeable
+		// Only the conversations on screen seen last start an Orb by themselves while the app is visible.
+		t.wakes = a.visible && t.watched && woken < wakeable
 		if t.wakes {
 			woken++
 		}
@@ -535,9 +542,11 @@ func (a *App) flushWith(rebuildHome bool) {
 		a.sent = b
 		a.o.Emit(json.RawMessage(b))
 	}
-	for _, t := range a.tabs {
-		if t.watched || t.follows {
-			t.render()
+	if a.visible {
+		for _, t := range a.tabs {
+			if t.watched || t.follows {
+				t.render()
+			}
 		}
 	}
 	a.save()

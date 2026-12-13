@@ -15,6 +15,7 @@ import (
 	"github.com/OrdalieTech/orb/agent/config"
 	"github.com/OrdalieTech/orb/agent/extensions"
 	"github.com/OrdalieTech/orb/agent/modes"
+	"github.com/OrdalieTech/orb/agent/tools"
 	"github.com/OrdalieTech/orb/ai"
 	aiauth "github.com/OrdalieTech/orb/ai/auth"
 	"github.com/OrdalieTech/orb/ai/auth/accounts"
@@ -827,6 +828,10 @@ func normalizeRuntimeCLIArgs(args CLIArgs) CLIArgs {
 	return args
 }
 
+// platformToolOptions is set only by embedded app shells (iOS) to route built-in tools
+// through existing core tool-operation seams (e.g. FileSystemToolsOptions + iSH BashOperations).
+var platformToolOptions func(cwd string, opts *tools.ToolsOptions) *tools.ToolsOptions
+
 // createBuiltInTools builds the named built-in tools (all of them for nil
 // names), confined by the sandbox mode.
 func createBuiltInTools(cwd string, names []string, settings *config.SettingsManager, sandboxMode sandbox.Mode) ([]engine.AgentTool, error) {
@@ -834,7 +839,11 @@ func createBuiltInTools(cwd string, names []string, settings *config.SettingsMan
 	if err != nil {
 		return nil, err
 	}
-	all, err := agent.BuildBuiltInTools(cwd, settings, permissionnative.ToolOptions(sandboxMode, cwd, shellPath))
+	opts := permissionnative.ToolOptions(sandboxMode, cwd, shellPath)
+	if platformToolOptions != nil {
+		opts = platformToolOptions(cwd, opts)
+	}
+	all, err := agent.BuildBuiltInTools(cwd, settings, opts)
 	if err != nil || names == nil {
 		return all, err
 	}

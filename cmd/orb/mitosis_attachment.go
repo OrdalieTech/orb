@@ -82,8 +82,10 @@ func attachEnabledMitosis(lifetime context.Context, host attach.Host, args CLIAr
 		profile = "personal"
 	}
 	// A Mitosis that starts Orb for a peer (host.launch) names it, but it is as ephemeral as an unnamed one.
-	alias, throwaway := args.InstanceAlias, args.InstanceAlias == "" || os.Getenv("ORB_MITOSIS_EPHEMERAL") == "1"
-	_ = os.Unsetenv("ORB_MITOSIS_EPHEMERAL") // not inherited by what this Orb runs
+	alias, throwaway := args.InstanceAlias, args.InstanceAlias == "" || args.ephemeral || os.Getenv("ORB_MITOSIS_EPHEMERAL") == "1"
+	if os.Getenv("ORB_MITOSIS_EPHEMERAL") != "" {
+		_ = os.Unsetenv("ORB_MITOSIS_EPHEMERAL") // not inherited by what this Orb runs
+	}
 	if alias == "" {
 		alias = "instance-" + strings.ToLower(protocol.NewID()[:8])
 	}

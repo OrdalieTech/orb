@@ -236,15 +236,19 @@ func (t *tab) follow() {
 func (t *tab) step() time.Duration {
 	a := t.a
 	a.mu.Lock()
+	visible := a.visible
 	reopen := (!t.running || t.gone) && t.wakes && time.Now().After(t.nextTry)
+	nextTry := t.nextTry
+	wakes := t.wakes
 	idle := !t.running || t.gone
-	live, waits := t.watched || t.follows, t.info.Waits
+	busyOrWaiting := t.Busy || len(t.tr.sent) > 0
+	live, waits := t.watched || t.follows || busyOrWaiting, t.info.Waits
 	describe := t.stale || !waits || !live
 	session := t.session
 	unread := idle && live && !t.threadRead && session != ""
 	a.mu.Unlock()
 	// A tab whose Orb is not running (restored, or ended there) shows its thread as it was, and
-	// starts one once shown.
+	// starts one once shown. When neither reading nor reopening, park cleanly until woken.
 	if idle {
 		if unread {
 			t.readThread(session, reopen)
@@ -252,17 +256,31 @@ func (t *tab) step() time.Duration {
 		if reopen {
 			t.reopen("")
 		}
-		return time.Second
+		if wakes && !nextTry.IsZero() {
+			if d := time.Until(nextTry); d > 0 {
+				return min(d, 30*time.Second)
+			}
+			return time.Second
+		}
+		if wakes {
+			return 2 * time.Second
+		}
+		return 10 * time.Minute
+	}
+	// Park idle, unwatched, unfollowed tabs while hidden so zero background network polls run;
+	// an active turn keeps observing so unread counts and system alerts still fire on completion.
+	if !live && !visible {
+		return 10 * time.Minute
 	}
 	if describe && !t.describe() {
 		return 2 * time.Second
 	}
 	a.mu.Lock()
-	live, waits = t.watched || t.follows, t.info.Waits
+	live, waits = t.watched || t.follows || t.Busy || len(t.tr.sent) > 0, t.info.Waits
 	cursor := t.cursor
 	a.mu.Unlock()
 	if !live {
-		return 5 * time.Second
+		return 20 * time.Second
 	}
 	var streamed bool
 	if cursor == "" {
@@ -536,6 +554,13 @@ func (t *tab) snapshot() bool {
 	defer a.mu.Unlock()
 	defer a.flush()
 	if t.session != session || t.from != asked {
+		return true
+	}
+	// Guard against wiping an already-loaded transcript when an offset from a prior
+	// host.read or pre-compaction window lands past the end of the reopened session:
+	// reset to tail and let the next step fetch cleanly without blanking the UI.
+	if len(messages) == 0 && partial == nil && asked > 0 && len(t.tr.items) > 0 {
+		t.from, t.cursor, t.Sync = -1, "", "catching up…"
 		return true
 	}
 	t.Sync = ""
@@ -843,6 +868,7 @@ func (t *tab) invoking(text string) string {
 // prompt sends a message; while a turn runs it queues after it. Called with the lock held.
 func (t *tab) prompt(text string) {
 	t.tr.sent = append(t.tr.sent, text)
+	t.wakeUp()
 	switch {
 	case t.gone || !t.running:
 		go t.reopen(text)
@@ -898,7 +924,8 @@ func (t *tab) reopen(text string) {
 	if err != nil {
 		t.Status, t.nextTry = err.Error(), time.Now().Add(30*time.Second)
 	} else {
-		t.running, t.gone, t.cursor, t.stale = true, false, "", true
+		// Keep existing cached rows visible while re-subscribing from tail on the woke Orb.
+		t.running, t.gone, t.cursor, t.from, t.stale = true, false, "", -1, true
 		t.wakeUp()
 	}
 	a.flush()

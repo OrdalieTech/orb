@@ -101,6 +101,8 @@ type CLIArgs struct {
 	resolvedProjectTrust *bool
 	// mcpServers are the servers an ACP client supplied for this session.
 	mcpServers []mcp.Entry
+	// ephemeral marks an in-process launched Mitosis instance so it retires on exit without mutating env.
+	ephemeral bool
 }
 
 var sessionIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)

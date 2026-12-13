@@ -151,22 +151,33 @@ func (a *App) wakeMachines() {
 	}
 }
 
-// keepMachines reads the machines on Mitosis: often while the app shows, rarely when it does not.
+// keepMachines reads the machines on Mitosis: often while the app shows, parked while hidden.
 func (a *App) keepMachines() {
 	for first := true; ; first = false {
-		a.refresh(first)
 		a.mu.Lock()
-		wait := 15 * time.Second
-		if a.visible {
-			watchingTab := slices.ContainsFunc(a.tabs, func(t *tab) bool { return t.watched })
-			switch {
-			case watchingTab:
-				wait = 10 * time.Second
-			case len(a.machines) < 2:
-				wait = 4 * time.Second
-			default:
-				wait = 2500 * time.Millisecond
+		vis := a.visible
+		a.mu.Unlock()
+		if vis || first {
+			a.refresh(first)
+		}
+		a.mu.Lock()
+		vis = a.visible
+		if !vis {
+			a.mu.Unlock()
+			select {
+			case <-a.ctx.Done():
+				return
+			case <-a.refreshNow:
 			}
+			continue
+		}
+		watchingTab := slices.ContainsFunc(a.tabs, func(t *tab) bool { return t.watched })
+		wait := 5 * time.Second
+		switch {
+		case watchingTab:
+			wait = 12 * time.Second
+		case len(a.machines) < 2:
+			wait = 4 * time.Second
 		}
 		a.mu.Unlock()
 		select {
