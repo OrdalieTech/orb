@@ -42,6 +42,9 @@ func TestChangesReportsTurnsWrittenWhileOwnTurnRan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !strings.HasPrefix(delta, "\n\n<memory_changes>\n") || !strings.HasSuffix(delta, "\n</memory_changes>") {
+		t.Fatalf("Changes = %q; want leading blank line + <memory_changes> wrapper so merged user turns stay separated", delta)
+	}
 	if !strings.Contains(delta, "ship the buzz fix") || strings.Contains(delta, "own question") {
 		t.Fatalf("Changes = %q; want the other session's turn and not this session's own", delta)
 	}

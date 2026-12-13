@@ -387,8 +387,12 @@ func (r *Runtime) Changes(ctx context.Context) (string, error) {
 	}
 
 	var b strings.Builder
+	// Start with a blank line and the opening XML tag so providers that concatenate consecutive
+	// user turns (e.g. Anthropic/Google merging the prompt with this custom message) never glue
+	// the header onto the last word of the user's message (e.g. "TldrMemory updated...").
+	b.WriteString("\n\n<memory_changes>\n")
 	b.WriteString(changesHeader)
-	b.WriteString("\n<memory_changes>\n")
+	b.WriteByte('\n')
 	budget := memorysdk.MaxChangesBytes - b.Len() - len("\n</memory_changes>")
 	for i, l := range lines {
 		if i > 0 {
