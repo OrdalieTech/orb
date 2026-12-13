@@ -2,14 +2,32 @@
    Machine hues stay independent. */
 
 @font-face {
-  font-family: "Ubuntu Sans Mono";
-  src: url(ubuntu_sans_mono.ttf);
-  font-weight: 100 900;
+  font-family: "Iosevka Term Curly";
+  src: url(../fonts/iosevka_regular.woff2) format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Iosevka Term Curly";
+  src: url(../fonts/iosevka_medium.woff2) format("woff2");
+  font-weight: 500;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Iosevka Term Curly";
+  src: url(../fonts/iosevka_semibold.woff2) format("woff2");
+  font-weight: 600;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Iosevka Term Curly";
+  src: url(../fonts/iosevka_bold.woff2) format("woff2");
+  font-weight: 700;
   font-display: swap;
 }
 
 :root {
-  --font-mono: "Ubuntu Sans Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-mono: "Iosevka Term Curly", ui-monospace, SFMono-Regular, Menlo, monospace;
 
   --bg: #ECEAE3;
   --fg: #1C1C19;
@@ -45,9 +63,9 @@
 
   /* Scale — crisp dense technical readout */
   --title: 18px;
-  --body: 14px;
-  --small: 12.5px;
-  --label: 11px;
+  --body: 16px;
+  --small: 13px;
+  --label: 12px;
   --round: 32px;
   --margin: 16px;
   --radius-sm: 2px;
@@ -69,7 +87,7 @@
   font-variant-numeric: tabular-nums;
   color: var(--fg);
   background: var(--bg);
-  -webkit-font-smoothing: antialiased;
+  font-synthesis-weight: none;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -174,6 +192,7 @@ h1, h2, h3, h4 {
   line-height: 1.25;
 }
 button, textarea, input { font: inherit; color: inherit; }
+pre, code, kbd, samp { font-family: var(--font-mono); }
 
 /* Machined mechanical keycap buttons — quiet hairline, microscopic chamfer, zero shadow */
 .btn {

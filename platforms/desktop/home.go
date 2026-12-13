@@ -249,7 +249,7 @@ func sessionRow(r homeThread) {
 		w = strong
 	}
 	ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(2)).Children(func() {
-		ui.Text(title).Style(style.Width(style.Fill), style.FontSize(15), style.FontWeight(style.Weight(w)), style.SingleLine(true)).Tooltip(title)
+		ui.Text(title).Style(style.Width(style.Fill), style.FontSize(size), style.FontWeight(style.Weight(w)), style.SingleLine(true)).Tooltip(title)
 		if r.question != "" {
 			ui.Text(r.question).Style(style.Width(style.Fill), style.FontSize(small), style.TextColor(pal.amber), style.SingleLine(true)).Tooltip(r.question)
 		}

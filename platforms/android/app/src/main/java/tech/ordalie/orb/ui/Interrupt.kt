@@ -81,8 +81,7 @@ private fun Title(word: String, modifier: Modifier) {
     val context = LocalContext.current
     val paint = remember {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = context.resources.getFont(R.font.ubuntu_sans_mono)
-            fontVariationSettings = "'wght' 700"
+            typeface = context.resources.getFont(R.font.iosevka_bold)
             textSize = 100f
             color = Ink.Charcoal.toArgb()
         }

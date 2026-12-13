@@ -107,7 +107,7 @@ fun ColumnScope.TerminalScreen(c: Ctx, on: Tab?) {
                 setTerminalViewClient(Shell)
                 if (Shell.size == 0) Shell.size = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 13f, resources.displayMetrics).toInt()
                 setTextSize(Shell.size)
-                ResourcesCompat.getFont(context, R.font.ubuntu_sans_mono)?.let(::setTypeface)
+                ResourcesCompat.getFont(context, R.font.iosevka_regular)?.let(::setTypeface)
                 isFocusable = true; isFocusableInTouchMode = true
                 Shell.view = this
                 attachSession(Shell.session(c.rt.orb, peer, cwd))

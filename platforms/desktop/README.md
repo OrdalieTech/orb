@@ -24,7 +24,7 @@ The app runs `orb app` as a process and decodes what it prints into its own type
 
 ```sh
 go run .                       # the orb on PATH, or $ORB
-go tool mygo dev               # the same, with the face and resources mygo.json lists
+go tool mygo dev               # the same, with the resources mygo.json lists
 ```
 
 Under `go run` the terminal downloads libghostty-vt once into the user's cache, checked against
@@ -39,6 +39,6 @@ Go and, off macOS, `rsvg-convert` (librsvg) for the icon:
 ```
 
 Each app carries the orb it runs (`resources/<os>-<arch>/bin/orb`, built from this checkout),
-Ubuntu Sans Mono from the Android app, and libghostty-vt. On macOS `mygo build` signs the app
+Iosevka Term Curly (embedded in the binary), and libghostty-vt. On macOS `mygo build` signs the app
 (ad hoc unless `macos.signingIdentity` is set in `mygo.json`) and makes a disk image; on Linux an
 archive, a Debian package and a PKGBUILD; on Windows the executable, and an installer with NSIS.

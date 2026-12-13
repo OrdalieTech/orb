@@ -3,16 +3,14 @@ package main
 import (
 	"embed"
 	"fmt"
+	"log"
 	"math"
-	"os"
-	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -86,16 +84,13 @@ var (
 	hueNames = []string{"cobalt", "emerald", "amber", "violet", "cyan", "magenta", "tangerine", "lime"}
 )
 
-// One scale, denser than the phone's: title 18 · body 14 · small 13 · label 10; three weights:
-// regular reads, medium marks, semibold names. One face, the Android app's: Ubuntu Sans Mono, set
-// without tracking at reading sizes (a monospace's cells are already tight), opened up for small
-// caps, closed a little for titles.
+// Even sizes give Curly's half-em cells whole pixels at both 1x and 2x.
 const (
-	title, body, small, labelSize = 18, 14, 13, 11
+	title, body, small, labelSize = 18, 14, 14, 12
 	medium, strong                = 500, 600
 	soft, pane                    = 2, 3 // machined teenage engineering aluminum chamfer
 	margin                        = 16
-	mono                          = "Ubuntu Sans Mono"
+	mono                          = "Iosevka Term Curly"
 )
 
 // Motion, in Emil Kowalski's terms: strong curves rather than the built-in ones, and UI under 300 ms.
@@ -137,15 +132,19 @@ func hue(n int, here style.Color) style.Color {
 	return style.Hex(h[0])
 }
 
-// loadFont registers Ubuntu Sans Mono, the face the apps share, from the app's resources; the
-// system's monospaced font stands in without it.
-func loadFont() {
-	dir, err := mygo.App.Path(mygo.PathResources)
-	if err != nil {
-		return
-	}
-	if b, err := os.ReadFile(filepath.Join(dir, "ubuntu_sans_mono.ttf")); err == nil {
-		_ = ui.RegisterFont(b, mono)
+//go:embed assets/font/*.ttf
+var fonts embed.FS
+
+// Register before MyGo measures any view, including in a standalone binary and the tester.
+func init() {
+	for _, weight := range []string{"regular", "medium", "semibold", "bold"} {
+		data, err := fonts.ReadFile("assets/font/iosevka_" + weight + ".ttf")
+		if err != nil {
+			panic(err)
+		}
+		if err := ui.RegisterFont(data, mono); err != nil {
+			log.Printf("register %s %s: %v", mono, weight, err)
+		}
 	}
 }
 

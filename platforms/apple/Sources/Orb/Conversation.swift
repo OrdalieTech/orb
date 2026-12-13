@@ -594,7 +594,7 @@ private struct PeerExchangeView: View {
                 if open {
                     VStack(alignment: .leading, spacing: 4) {
                         if !ex.steps.isEmpty {
-                            Text(ex.steps).font(.caption2.monospaced()).foregroundStyle(Ink.meta).textSelection(.enabled)
+                            Text(ex.steps).font(.mono(Size.label)).foregroundStyle(Ink.meta).textSelection(.enabled)
                         }
                         if !ex.reply.isEmpty {
                             Text(ex.reply).font(.caption).foregroundStyle(Ink.fg).textSelection(.enabled)

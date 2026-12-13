@@ -31,7 +31,7 @@ const MIME = {
   ".js": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".svg": "image/svg+xml",
-  ".ttf": "font/ttf",
+  ".woff2": "font/woff2",
   ".gz": "application/gzip",
 };
 
@@ -526,6 +526,18 @@ try {
     await frame();
     const requests = window.__orbBench.requests;
     return blocked && !send.disabled && !requests.start && !requests.send && input.value === 'keep this offline';
+  })()`);
+  interactive.monoGrid = await cdp.eval(`(async () => {
+    const family = getComputedStyle(document.documentElement).getPropertyValue('--font-mono').trim();
+    const ctx = document.createElement('canvas').getContext('2d');
+    const sample = 'iMW01l éÀœç→⇧↩…╭─┬╮│▼!=->';
+    for (const weight of [400, 500, 600, 700]) {
+      ctx.font = weight + ' 16px ' + family;
+      const [face] = await document.fonts.load(ctx.font, sample);
+      if (!face || face.status !== 'loaded' || face.weight !== String(weight)) return false;
+      if (ctx.measureText(sample).width !== sample.length * 8) return false;
+    }
+    return true;
   })()`);
   results.interactive = interactive;
   for (const [k, v] of Object.entries(interactive)) {

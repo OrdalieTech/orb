@@ -466,8 +466,13 @@ func (a *app) view() {
 			}
 		})
 
-		// Top Bar (hidden in Overview, reactive on UI + data updates).
-		ui.DynamicOn(a.bothRev, func(int) {
+		type barKey struct {
+			rev  int
+			dark bool
+		}
+		ui.DynamicOn(func() barKey {
+			return barKey{a.bothRev(), c.Theme().Dark}
+		}, func(barKey) {
 			defer beginClickScope(c, "topBar")()
 			if !a.overview {
 				a.topBar()

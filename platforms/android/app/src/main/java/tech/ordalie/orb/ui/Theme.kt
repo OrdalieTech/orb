@@ -68,12 +68,14 @@ internal val Hues = listOf(
 fun hue(n: Int, phone: Color = p.mute): Color = if (n <= 0) phone else Hues[(n - 1) % Hues.size].let { (light, dark) -> Color(if (p == DarkPalette) dark else light) }
 val p: Palette @Composable get() = LocalPalette.current
 
-/** Ubuntu Sans Mono, variable, so its weights are real; set without tracking at reading sizes (a
- *  monospace's cells are already tight), tracked out for small caps, in for titles. */
-val Mono = FontFamily(listOf(400, 500, 600, 700).map { Font(R.font.ubuntu_sans_mono, FontWeight(it), variationSettings = FontVariation.Settings(FontVariation.weight(it))) })
+val Mono = FontFamily(
+    Font(R.font.iosevka_regular, FontWeight.Normal),
+    Font(R.font.iosevka_medium, FontWeight.Medium),
+    Font(R.font.iosevka_semibold, FontWeight.SemiBold),
+    Font(R.font.iosevka_bold, FontWeight.Bold),
+)
 
-/** One scale — title 19 · body 15 · label 11 — and three weights: regular reads, medium marks, semibold names. */
-object Size { val Title = 19.sp; val Body = 15.sp; val Label = 11.sp }
+object Size { val Title = 19.sp; val Body = 16.sp; val Label = 12.sp }
 val Regular = FontWeight.Normal
 val Medium = FontWeight.Medium
 val Strong = FontWeight.SemiBold

@@ -20,7 +20,7 @@ import (
 )
 
 // size is conversation text, in DIPs; column is how wide it reads: some 80 characters of it.
-const size, column = 15, 720
+const size, column = 16, 720
 
 // A retained list needs stable keys, not a copy of the whole transcript. Only
 // mounted turns take a snapshot of their rows for selection and context menus.
@@ -1285,12 +1285,12 @@ func markdown(b Block, size float32, ink style.Color, rec *copyRecorder, quoteDe
 			if b.Type == "art" {
 				// A drawing scrolls, its lines flush.
 				ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Width(style.Fill)).Children(func() {
-					e := ui.Text(b.Text).Style(style.NoWrap(true), style.FontSize(size-3), style.LineHeight(1.1))
+					e := ui.Text(b.Text).Style(style.NoWrap(true), style.FontSize(size-2), style.LineHeight(1.25))
 					rec.record(e, mdPart{kind: "art", lang: b.Lang, quoteDepth: quoteDepth, text: b.Text})
 				})
 			} else {
 				// Tabs draw as nothing in a text: code keeps its indentation as spaces.
-				e := ui.Text(strings.ReplaceAll(b.Text, "\t", "    ")).Style(style.MaxWidth(style.Percent(100)), style.FontSize(size-3), style.LineHeight(1.5), style.TextColor(pal.fg))
+				e := ui.Text(strings.ReplaceAll(b.Text, "\t", "    ")).Style(style.MaxWidth(style.Percent(100)), style.FontSize(size-2), style.LineHeight(1.5), style.TextColor(pal.fg))
 				rec.record(e, mdPart{kind: "code", lang: b.Lang, quoteDepth: quoteDepth, text: b.Text})
 			}
 		})
@@ -1322,7 +1322,7 @@ func spans(ss []Span, onFile func(path, splitSide string)) ui.Element {
 				e.Style(style.Strikethrough(true))
 			}
 			if s.Code {
-				e.Style(style.FontSize(size-1.5), style.TextColor(pal.mute), style.TextBackground(pal.recessed))
+				e.Style(style.FontSize(size-2), style.TextColor(pal.mute), style.TextBackground(pal.recessed))
 				if onFile != nil && s.Href == "" {
 					if fp, _, ok := detectFilePath(s.Text); ok {
 						e.Style(style.Cursor(style.CursorPointer)).Tooltip("Open · ⌥Click split right")
@@ -1356,7 +1356,7 @@ func table(rows [][][]Span, size, indent float32, rec *copyRecorder, quoteDepth 
 				n = max(n, min(l, 28))
 			}
 		}
-		widths[i] = float32(n)*(size-1)*0.58 + 16
+		widths[i] = float32(n)*size/2 + 16
 	}
 	tableID := 0
 	if rec != nil {
@@ -1404,7 +1404,7 @@ func table(rows [][][]Span, size, indent float32, rec *copyRecorder, quoteDepth 
 						if r == 0 {
 							w, ink = strong, pal.mute
 						}
-						ce := spans(cell, onFile).Style(style.Width(widths[i]), style.Padding(6, 8), style.FontSize(size-1), style.FontWeight(style.Weight(w)), style.TextColor(ink))
+						ce := spans(cell, onFile).Style(style.Width(widths[i]), style.Padding(6, 8), style.FontSize(size), style.FontWeight(style.Weight(w)), style.TextColor(ink))
 						rec.record(ce, mdPart{kind: "cell", tableID: tableID, row: r, col: i, quoteDepth: quoteDepth, spans: cell})
 					}
 				})
@@ -1455,7 +1455,7 @@ func (a *app) interrupt(ask Ask, source string, answer func(*string, []string)) 
 				// Scale only the width so the tall lettering renders at native resolution.
 				target := min(width*0.68, em*3.1)
 				ui.Box().Style(style.Width(target+pad), style.Height(em)).Children(func() {
-					ui.Text(caption).Style(style.FontSize(em), style.FixedLineHeight(em), style.FontWeight(style.Bold), style.TextColor(ink), style.NoWrap(true), style.Width(6*em), style.Origin(0, 0), style.ScaleX(target/(float32(len(caption))*em*0.6)))
+					ui.Text(caption).Style(style.FontSize(em), style.FixedLineHeight(em), style.FontWeight(style.Bold), style.TextColor(ink), style.NoWrap(true), style.Width(6*em), style.Origin(0, 0), style.ScaleX(target/(float32(len(caption))*em*0.5)))
 				})
 				ui.Image(intervention).Style(style.Grow(1), style.Basis(0), style.Height(em*0.9), style.Margin(0.1*em, 0, 0))
 			})

@@ -14,7 +14,7 @@ Compose UI ── core/View ── orb app (mitosis/view) ── this phone's Mi
   sends intents back. Following Orbs, folding their events into rows, markdown, interrupts,
   pairing and sign-in are the view's, in Go, shared with the iOS and desktop apps.
 - `ui/` draws six primitives — session row, turn, tool line, prompt box, slot, interrupt — in
-  Ubuntu Sans Mono (variable, so medium and semibold are real) on Ordalie's palette. One bar holds
+  Iosevka Term Curly, shared with Desktop via `platforms/desktop/assets`. One bar holds
   the wordmark (Home), a tab per open session once there are several, and the menu.
 
 The Gradle task `orbCore` cross-compiles `./cmd/orb` (`GOOS=android GOARCH=arm64 CGO_ENABLED=0`)

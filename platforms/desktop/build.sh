@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds Orb for the desktop with MyGo: this app, the orb it runs (built from this checkout for each
-# platform), the face it shares with the Android app and the mark on its icon. On macOS the app is
+# platform), the font licence and the mark on its icon. On macOS the app is
 # signed with mygo.json's identity, ad hoc without one, and put in a disk image.
 #   build.sh <version> [platforms]   dist/<os>-<arch>/…; platforms as `mygo build -platform` takes
 #                                    them, comma separated (default: this machine's)

@@ -1,14 +1,14 @@
 #!/bin/sh
 # Builds Orb.app for iOS, with Xcode: the SwiftUI app (platforms/apple), the orb
-# linked into it (cmd/orb as a static library, its entry core/app.go), and the face and mark it
-# shares with the Android app. A simulator build is signed ad hoc; a device build is signed, and
+# linked into it (cmd/orb as a static library, its entry core/app.go), and the shared fonts and icon.
+# A simulator build is signed ad hoc; a device build is signed, and
 # packed for App Store Connect, when an Apple Distribution identity and its profile are named.
 #   build.sh <version> [simulator|device]                build/<sdk>/Orb.app
 #   build.sh <version> device <identity> <profile>       build/Orb.ipa
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
-res="$repo/platforms/android/app/src/main/res"
+res="$repo/platforms/desktop/assets"
 version=$1 minimum=18.0
 case ${2:-simulator} in
 simulator) sdk=iphonesimulator triple=arm64-apple-ios$minimum-simulator platform=iPhoneSimulator ;;
@@ -28,7 +28,7 @@ printf '{"Replace":{"%s/cmd/orb/ios_app.go":"%s/core/app.go"}}' "$repo" "$here" 
 swift build -c release --package-path "$repo/platforms/apple" --scratch-path "$out/swift" --triple $triple --sdk "$sysroot" \
 	-Xlinker "$out/liborb.a" -Xlinker -framework -Xlinker CoreFoundation -Xlinker -framework -Xlinker Security -Xlinker -lresolv
 cp "$out/swift/release/Orb" "$app/Orb"
-cp "$res/font/ubuntu_sans_mono.ttf" "$here/PrivacyInfo.xcprivacy" "$app/"
+cp "$res"/font/iosevka_*.ttf "$res/raw/iosevka_license.txt" "$here/PrivacyInfo.xcprivacy" "$app/"
 
 # The icon, opaque and full bleed: iOS rounds it.
 tmp=$(mktemp -d)
@@ -62,7 +62,10 @@ cat >"$app/Info.plist" <<EOF
 	<key>UIRequiredDeviceCapabilities</key><array><string>arm64</string></array>
 	<key>UILaunchScreen</key><dict/>
 	<key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
-	<key>UIAppFonts</key><array><string>ubuntu_sans_mono.ttf</string></array>
+	<key>UIAppFonts</key><array>
+		<string>iosevka_regular.ttf</string><string>iosevka_medium.ttf</string>
+		<string>iosevka_semibold.ttf</string><string>iosevka_bold.ttf</string>
+	</array>
 	<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>tech.ordalie.orb.pair</string><key>CFBundleURLSchemes</key><array><string>orb-mitosis</string></array></dict></array>
 	<key>NSCameraUsageDescription</key><string>Orb reads the pairing code another of your devices shows.</string>
 	<key>NSLocalNetworkUsageDescription</key><string>Orb reaches your paired devices directly when they are on this network.</string>

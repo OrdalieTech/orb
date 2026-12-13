@@ -28,8 +28,7 @@ browser-build:
 	# The tab as a full Mitosis peer (peer.js) runs the Worker runtime.
 	$(GO_ENV) CGO_ENABLED=0 GOOS=js GOARCH=wasm go build -trimpath -ldflags=-s -o .tools/browser/peer.wasm ./cmd/orb-worker
 	cp "$$(go env GOROOT)/lib/wasm/wasm_exec.js" platforms/worker/deploy/helpers.js platforms/browser/web/peer.js .tools/browser/
-	# The apps' face and mark: the page takes them from Android and the desktop, never a copy.
-	cp platforms/android/app/src/main/res/font/ubuntu_sans_mono.ttf platforms/desktop/ordalie.svg .tools/browser/
+	cp platforms/desktop/assets/raw/iosevka_license.txt platforms/desktop/ordalie.svg .tools/browser/
 	# Gzipped, as the page fetches them: peer.wasm is over the 25 MiB a static host such as Cloudflare Pages takes.
 	gzip -9n .tools/browser/*.wasm
 

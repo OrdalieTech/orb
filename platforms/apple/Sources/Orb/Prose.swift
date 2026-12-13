@@ -42,26 +42,26 @@ struct Prose: Equatable {
             return
         case "h":
             style.paragraphSpacingBefore = max(before, 6)
-            out.append(runs(b.spans, size: b.level <= 2 ? Size.body + 4 : Size.body + 1, weight: 600, ink: ink, style: style))
+            out.append(runs(b.spans, size: b.level <= 2 ? Size.body + 4 : Size.body + 1, weight: .semibold, ink: ink, style: style))
         case "li":
             // The mark sits in the indent; the item's lines hang from where its text starts.
             let width: CGFloat = b.mark == "·" ? 16 : 26
             style.headIndent = indent + width
             style.tabStops = [NSTextTab(textAlignment: .left, location: indent + width)]
             style.paragraphSpacing = 4
-            let item = NSMutableAttributedString(string: b.mark + "\t", attributes: [.font: NativeFont.mono(Size.body, weight: 500), .foregroundColor: NativeColor(Ink.meta), .paragraphStyle: style])
-            item.append(runs(b.spans, size: Size.body, weight: 400, ink: ink, style: style))
+            let item = NSMutableAttributedString(string: b.mark + "\t", attributes: [.font: NativeFont.mono(Size.body, weight: .medium), .foregroundColor: NativeColor(Ink.meta), .paragraphStyle: style])
+            item.append(runs(b.spans, size: Size.body, weight: .regular, ink: ink, style: style))
             out.append(item)
         default:
-            out.append(runs(b.spans, size: Size.body, weight: 400, ink: ink, style: style))
+            out.append(runs(b.spans, size: Size.body, weight: .regular, ink: ink, style: style))
         }
     }
 
     /// Styled runs: bold, italic, code on a raised ground, struck, links that open.
-    private static func runs(_ spans: [Span], size: CGFloat, weight: CGFloat, ink: NativeColor, style: NSParagraphStyle) -> NSAttributedString {
+    private static func runs(_ spans: [Span], size: CGFloat, weight: Font.Weight, ink: NativeColor, style: NSParagraphStyle) -> NSAttributedString {
         let out = NSMutableAttributedString()
         for s in spans {
-            var a: [NSAttributedString.Key: Any] = [.font: NativeFont.mono(size, weight: s.b ? max(weight, 600) : weight), .foregroundColor: ink, .paragraphStyle: style]
+            var a: [NSAttributedString.Key: Any] = [.font: NativeFont.mono(size, weight: s.b ? .semibold : weight), .foregroundColor: ink, .paragraphStyle: style]
             if s.i { a[.obliqueness] = 0.15 }
             if s.c { a[.foregroundColor] = NativeColor(Ink.mute); a[.backgroundColor] = NativeColor(Ink.raised) }
             if s.s { a[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
@@ -98,14 +98,5 @@ extension Prose: UIViewRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, uiView view: UITextView, context: Context) -> CGSize? {
         guard let width = proposal.width, width > 0 else { return nil }
         return CGSize(width: width, height: ceil(view.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height))
-    }
-}
-
-extension NativeFont {
-    /// Ubuntu Sans Mono at a weight of its variable axis (400 regular, 500 medium, 600 semibold).
-    static func mono(_ size: CGFloat, weight: CGFloat) -> NativeFont {
-        let base = mono(size)
-        let wght = NSNumber(value: 0x7767_6874) // 'wght'
-        return UIFont(descriptor: base.fontDescriptor.addingAttributes([UIFontDescriptor.AttributeName(rawValue: kCTFontVariationAttribute as String): [wght: weight]]), size: size)
     }
 }

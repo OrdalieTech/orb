@@ -35,4 +35,8 @@ test("only immutable release assets skip revalidation on a cache hit", async () 
   await load("/peer.js");
   await load("/peer.js");
   assert.equal(requests.length, 4);
+  const face = "/0.34.6-384d54642428/asset-iosevka_regular-a7c31.woff2";
+  await load(face);
+  await load(face);
+  assert.equal(requests.length, 5);
 });

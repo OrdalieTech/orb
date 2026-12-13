@@ -428,7 +428,7 @@ private struct Card: View {
     let word: String
     var body: some View {
         Canvas { ctx, size in
-            let font = UIFont.systemFont(ofSize: 100, weight: .bold, width: .condensed)
+            let font = UIFont.mono(100, weight: .bold)
             let text = ctx.resolve(Text(word).font(Font(font as CTFont)).foregroundStyle(Ink.black))
             let box = text.measure(in: CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude))
             // Reserve room for ascenders and descenders outside the capital height.

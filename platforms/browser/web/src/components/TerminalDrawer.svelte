@@ -33,16 +33,20 @@
 
   onMount(async () => {
     try {
+      const fontFamily = getComputedStyle(document.documentElement).getPropertyValue("--font-mono").trim();
+      const fontSize = 14;
+      // xterm measures its cell grid when it opens, before late font swaps can reflow it.
       const [{ Terminal }, { FitAddon }] = await Promise.all([
         import("@xterm/xterm"),
         import("@xterm/addon-fit"),
         import("@xterm/xterm/css/xterm.css"),
+        document.fonts.load(`${fontSize}px ${fontFamily}`).catch(() => {}),
       ]);
       if (closed || !hostEl) return;
 
       term = new Terminal({
-        fontFamily: '"Ubuntu Sans Mono", ui-monospace, monospace',
-        fontSize: 13,
+        fontFamily,
+        fontSize,
         lineHeight: 1.3,
         cursorBlink: true,
         cursorStyle: "bar",

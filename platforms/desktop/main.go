@@ -48,7 +48,6 @@ func main() {
 		}
 	})
 	mygo.App.WhenReady(func() {
-		loadFont()
 		if runtime.GOOS == "darwin" {
 			mygo.App.SetMenu(a.menu())
 		}

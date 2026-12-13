@@ -39,6 +39,7 @@ android {
     lint { disable += "InvalidFragmentVersionForActivityResult" }
     // The Orb core ships as an executable; Android only executes files extracted to nativeLibraryDir.
     packaging { jniLibs { useLegacyPackaging = true; keepDebugSymbols += "**/liblinux.so" } } // a script, nothing to strip
+    sourceSets.getByName("main").res.directories.add(file("../../desktop/assets").path)
     sourceSets.getByName("main").jniLibs.directories.add(layout.buildDirectory.dir("orb/jniLibs").get().asFile.path)
 }
 

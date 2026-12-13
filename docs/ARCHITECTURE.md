@@ -153,7 +153,7 @@ WASI without mounts.
 `make browser-serve` builds and serves the browser page at `http://127.0.0.1:8787`
 (`BROWSER_PORT` overrides the port; Python 3 serves static assets only). `make browser-build`
 writes the deployable assets into `.tools/browser`, including the matching Go toolchain's
-`wasm_exec.js`, the Android app's Ubuntu Sans Mono and the desktop's Ordalie mark, with the wasm
+`wasm_exec.js`, the apps' Iosevka Term Curly and the desktop's Ordalie mark, with the wasm
 gzipped (the page inflates it, and `peer.wasm` alone is over Cloudflare Pages' 25 MiB file cap).
 No agent process or model proxy runs on the server. Each release attaches `make browser-dist`'s
 `orb_<version>_browser.tar.gz`, listed in the signed `checksums.txt`: an `index.html` whose

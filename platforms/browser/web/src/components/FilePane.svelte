@@ -350,9 +350,9 @@
     padding: 16px 20px;
     background: var(--bg);
     color: var(--ink);
-    font-family: var(--mono);
-    font-size: 12.5px;
-    line-height: 1.6;
+    font-family: var(--font-mono);
+    font-size: 14px;
+    line-height: 1.5;
     tab-size: 2;
   }
   .media-stage {

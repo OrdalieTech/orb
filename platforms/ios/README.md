@@ -22,7 +22,7 @@ later; iPad comes later.
    device) or that `orb mitosis pair` prints, from the app (VisionKit) or the system camera,
    whose `orb-mitosis:` link opens the app; a pasted code works too. Then approve the fingerprint
    on the other machine.
-4. **Look.** The Android app's: Ubuntu Sans Mono, the same inks and the one red, stretched
+4. **Look.** The Android app's: Iosevka Term Curly, the same inks and the one red, stretched
    capitals on interrupts, the Android app's mark for the icon.
 
 ## Build

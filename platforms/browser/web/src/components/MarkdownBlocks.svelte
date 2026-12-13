@@ -274,14 +274,14 @@
     margin: 0;
     padding: 6px 12px 11px;
     overflow-x: auto;
-    font-size: 12.5px;
+    font-size: 14px;
     line-height: 1.5;
     white-space: pre-wrap;
     tab-size: 4;
   }
   .md-pre.art {
     white-space: pre;
-    line-height: 1.15;
+    line-height: 1.25;
   }
   .md-table-box {
     position: relative;

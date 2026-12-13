@@ -72,22 +72,28 @@ extension Image {
     }
 }
 
-/// One scale: body 16 · small 13 · label 11.
 enum Size {
-    static let body: CGFloat = 16, small: CGFloat = 13, label: CGFloat = 11
+    static let body: CGFloat = 16, small: CGFloat = 13, label: CGFloat = 12
 }
 
 extension Font {
-    /// Ubuntu Sans Mono, variable, so its weights are real (Orb.app carries it; run from a checkout,
-    /// the system's face stands in).
     static func mono(_ size: CGFloat = Size.body, _ weight: Font.Weight = .regular) -> Font {
-        .custom("Ubuntu Sans Mono", size: size).weight(weight)
+        .custom(monoName(weight), size: size)
+    }
+}
+
+private func monoName(_ weight: Font.Weight) -> String {
+    switch weight {
+    case .medium: return "Iosevka-Term-Curly-Medium"
+    case .semibold: return "Iosevka-Term-Curly-Semibold"
+    case .bold: return "Iosevka-Term-Curly-Bold"
+    default: return "Iosevka-Term-Curly"
     }
 }
 
 extension NativeFont {
-    static func mono(_ size: CGFloat) -> NativeFont {
-        NativeFont(name: "Ubuntu Sans Mono", size: size) ?? .monospacedSystemFont(ofSize: size, weight: .regular)
+    static func mono(_ size: CGFloat, weight: Font.Weight = .regular) -> NativeFont {
+        NativeFont(name: monoName(weight), size: size) ?? .monospacedSystemFont(ofSize: size, weight: .regular)
     }
 }
 

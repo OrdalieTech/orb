@@ -5,6 +5,8 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+Desktop, Web, Android and iOS use Iosevka Term Curly with four bundled weights. Arrows, ellipses and box drawing stay on the same grid as code. Desktop embeds the fonts so standalone builds use them too. On the Web, the terminal waits for the font before sizing its grid, and the offline cache now covers the page as well as its versioned assets.
+
 Built-in subagents inherit the parent's thinking level in single and parallel calls, with optional `thinking` overrides per call or task. Codex model refresh now respects the efforts each model supports, avoiding `none` on models such as GPT-6.3 Astra.
 
 Desktop, Web, Android and iOS return to warm paper and matte black with Flexoki-inspired text and status colors. Selected controls use ink instead of purple. Full-screen vermilion questions have scrollable details and choices. Desktop and Web add original illustrations, compact subagent indicators and Overview filters for running conversations and requests for input. Web keeps prompt controls on one line in narrow panes, improves mobile thread titles and keyboard navigation, and restores focus after answering.

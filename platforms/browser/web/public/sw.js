@@ -2,7 +2,7 @@ const CACHE_NAME = "orb-shell-v1";
 const CACHE_PREFIX = "orb-shell-";
 
 const STATIC_ASSET_RE =
-  /(?:^|\/)(?:app-[^/]+\.js|chunk-[^/]+\.js|asset-[^/]+\.css|peer\.wasm\.gz|wasm_exec\.js|helpers\.js|peer\.js|ubuntu_sans_mono\.ttf|ordalie\.svg|[^/]+\.png|manifest\.webmanifest)$/;
+  /(?:^|\/)(?:app-[^/]+\.js|chunk-[^/]+\.js|asset-[^/]+\.(?:css|woff2)|peer\.wasm\.gz|wasm_exec\.js|helpers\.js|peer\.js|ordalie\.svg|[^/]+\.png|manifest\.webmanifest)$/;
 
 self.addEventListener("install", () => {
   self.skipWaiting();
