@@ -5,6 +5,10 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+## [0.34.7] - 2026-12-13
+
+Desktop no longer crashes when closing a tab before the last one. Desktop and Web keep the editor caret stable during updates and show workspaces in tab order in Overview.
+
 Desktop and Web keep the workspace still during vertical scrolling. A deliberate sideways turn switches workspaces without a pause. On Desktop, scrolling a split follows the pointer without changing keyboard focus.
 
 Desktop, Web, Android and iOS use Iosevka Term Curly with four bundled weights. Arrows, ellipses and box drawing stay on the same grid as code. Desktop embeds the fonts so standalone builds use them too. On the Web, the terminal waits for the font before sizing its grid, and the offline cache now covers the page as well as its versioned assets.
