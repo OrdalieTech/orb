@@ -29,11 +29,47 @@ struct ClosedUndo: Identifiable {
     let undo: () -> Void
 }
 
+enum AppTheme: String, CaseIterable, Equatable {
+    case auto
+    case light
+    case dark
+
+    var label: String {
+        switch self {
+        case .auto: return "System"
+        case .light: return "Light"
+        case .dark: return "Dark"
+        }
+    }
+
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .auto: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+
+    var interfaceStyle: UIUserInterfaceStyle {
+        switch self {
+        case .auto: return .unspecified
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+}
+
 /// App navigation & ephemeral UI state shared across every iPhone Duo posture so folding/unfolding
 /// mid-conversation preserves exact tab, route stack, drafts, and attachments seamlessly.
 @MainActor @Observable final class Nav {
     var tab: String? = UserDefaults.standard.string(forKey: "tab") {
         didSet { UserDefaults.standard.set(tab, forKey: "tab") }
+    }
+    var theme: AppTheme = AppTheme(rawValue: UserDefaults.standard.string(forKey: "theme") ?? "auto") ?? .auto {
+        didSet {
+            UserDefaults.standard.set(theme.rawValue, forKey: "theme")
+            applyWindowTheme(theme)
+        }
     }
     var routes: [Route] = []
     var overview = false
@@ -74,6 +110,20 @@ struct ClosedUndo: Identifiable {
     func requestFocus(for key: String? = nil) {
         focusTargetKey = key ?? (tab ?? "")
         focusGen += 1
+    }
+
+    func setTheme(_ next: AppTheme, orb: Orb) {
+        theme = next
+        orb.send("prefs.set", ["prefs": ["theme": next.rawValue]])
+    }
+
+    func applyWindowTheme(_ style: AppTheme) {
+        for scene in UIApplication.shared.connectedScenes {
+            guard let ws = scene as? UIWindowScene else { continue }
+            for window in ws.windows {
+                window.overrideUserInterfaceStyle = style.interfaceStyle
+            }
+        }
     }
 
     /// Race-free conversation opener: switches instantly if the entry is already open in a tab,
@@ -225,113 +275,133 @@ struct MainView: View {
 
     var body: some View {
         @Bindable var nav = nav
+        duoStage
+            .font(.mono())
+            .foregroundStyle(Ink.fg)
+            .tint(Ink.fg)
+            .background(Ink.bg.ignoresSafeArea())
+            .preferredColorScheme(nav.theme.colorScheme)
+            .onAppear { nav.applyWindowTheme(nav.theme) }
+            .onChange(of: orb.state.prefs.theme) { _, raw in
+                if UserDefaults.standard.string(forKey: "theme") == nil,
+                   let parsed = AppTheme(rawValue: raw), parsed != nav.theme {
+                    nav.theme = parsed
+                }
+            }
+            .onChange(of: nav.tab, initial: true) { syncSubscriptions() }
+            .onChange(of: nav.overview) { syncSubscriptions() }
+            .onChange(of: nav.route) { syncSubscriptions() }
+            .onChange(of: orb.state.tabs.map(\.id)) { syncSubscriptions() }
+            .onChange(of: phase, initial: true) { _, p in orb.visible(p == .active) }
+            .onChange(of: waitingBadgeCount, initial: true) { _, n in
+                UNUserNotificationCenter.current().setBadgeCount(n)
+            }
+            .onChange(of: orb.home.machines.count > 1, initial: true) { _, paired in
+                if paired {
+                    UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+                }
+            }
+            .onChange(of: orb.home.machines.map(\.id)) { _, _ in
+                Task { await orb.readDefault(peer: nav.target?.machine ?? orb.state.here) }
+            }
+            .onOpenURL { url in
+                guard url.scheme == "orb-mitosis" else { return }
+                nav.pendingCode = url.absoluteString
+                nav.openRoute(.mitosis)
+            }
+            .overlay(alignment: .top) { undoToast }
+            .overlay {
+                interruptOverlay
+                    .animation(still ? nil : .easeOut(duration: 0.22), value: orb.state.claim?.id ?? orb.tab(nav.tab)?.ask?.id)
+            }
+            .sheet(isPresented: $nav.menuSheet) { MenuSheetView() }
+            .sheet(item: $nav.modelDeck) { deckTab in
+                ModelDeckSheet(session: deckTab) { nav.modelDeck = nil }
+            }
+            .sheet(item: $nav.renaming) { prompt in
+                RenameSheetView(prompt: prompt) { nav.renaming = nil }
+            }
+            .fullScreenCover(isPresented: Binding(get: { nav.gallery != nil }, set: { if !$0 { nav.gallery = nil } })) {
+                if let g = nav.gallery {
+                    ImageGalleryViewer(gallery: g) { nav.gallery = nil }
+                }
+            }
+            .background(keyboardShortcuts)
+    }
+
+    private var duoStage: some View {
         DuoContainer { duo in
-            rootSurface(duo: duo)
-                .animation(still ? nil : .easeInOut(duration: 0.22), value: duo.mode.kind)
-                .onChange(of: duo.mode) { _, newMode in
-                    if !newMode.isCompact && nav.overview {
-                        nav.overview = false
-                    }
-                }
-                .onChange(of: duo.hasTrailingHardwareRail ? duo.safeAreaInsets.trailing : 0, initial: true) { _, w in
-                    if abs(trailingRailWidth - w) > 0.5 { trailingRailWidth = w }
-                }
-                .onChange(of: duo.mode.isCompact, initial: true) { _, c in
-                    trailingRailCompact = c
-                }
-                .onChange(of: duo.showsActionRail, initial: true) { _, show in
-                    showsActionRail = show
-                }
-                .onChange(of: duo.hasTrailingHardwareRail && duo.keyboardVisible, initial: true) { _, showKb in
-                    showsKeyboardDismissRail = showKb
-                }
+            duoTrackedRoot(duo: duo)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // Progressive eased veil strictly across the trailing hardware margin [390..466pt]:
-        // starts at 0.0 opacity on the left edge (zero hard seam) and dissolves into Ink.bg.
-        .overlay(alignment: .trailing) {
-            if trailingRailWidth >= 52 {
-                LinearGradient(
-                    stops: [
-                        .init(color: Ink.bg.opacity(0.00), location: 0.00),
-                        .init(color: Ink.bg.opacity(0.18), location: 0.22),
-                        .init(color: Ink.bg.opacity(0.55), location: 0.52),
-                        .init(color: Ink.bg.opacity(0.86), location: 0.80),
-                        .init(color: Ink.bg.opacity(0.97), location: 1.00),
-                    ],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-                .frame(width: trailingRailWidth)
-                .ignoresSafeArea(.all)
-                .offset(x: trailingRailWidth)
-                .allowsHitTesting(false)
+        .overlay(alignment: .trailing) { trailingVeilOverlay }
+        .overlay(alignment: .bottomTrailing) { trailingActionRailOverlay }
+        .overlay(alignment: .bottomTrailing) { trailingKeyboardRailOverlay }
+    }
+
+    private func duoTrackedRoot(duo: DuoGeometry) -> some View {
+        let railW: CGFloat = duo.hasTrailingHardwareRail ? duo.safeAreaInsets.trailing : 0
+        let showKbRail: Bool = duo.hasTrailingHardwareRail && duo.keyboardVisible
+        return rootSurface(duo: duo)
+            .animation(still ? nil : .easeInOut(duration: 0.22), value: duo.mode.kind)
+            .onChange(of: duo.mode) { _, newMode in
+                if !newMode.isCompact && nav.overview {
+                    nav.overview = false
+                }
             }
-        }
-        // Floating rails live in overlays so they never alter MainView's layout or safe-area bounds.
-        .overlay(alignment: .bottomTrailing) {
-            if trailingRailWidth >= 52 {
-                DuoTrailingRail(railWidth: trailingRailWidth, compact: trailingRailCompact)
-                    .ignoresSafeArea(.keyboard)
-                    .ignoresSafeArea(.container, edges: [.trailing, .bottom])
-                    .opacity(showsActionRail ? 1 : 0)
-                    .allowsHitTesting(showsActionRail)
-                    .animation(still ? nil : .easeOut(duration: 0.18), value: showsActionRail)
+            .onChange(of: railW, initial: true) { _, w in
+                if abs(trailingRailWidth - w) > 0.5 { trailingRailWidth = w }
             }
-        }
-        .overlay(alignment: .bottomTrailing) {
-            if trailingRailWidth >= 52 {
-                DuoKeyboardDismissRail(railWidth: trailingRailWidth)
-                    .ignoresSafeArea(.container, edges: [.trailing])
-                    .opacity(showsKeyboardDismissRail ? 1 : 0)
-                    .allowsHitTesting(showsKeyboardDismissRail)
-                    .animation(still ? nil : .easeOut(duration: 0.18), value: showsKeyboardDismissRail)
+            .onChange(of: duo.mode.isCompact, initial: true) { _, c in
+                trailingRailCompact = c
             }
-        }
-        .font(.mono())
-        .foregroundStyle(Ink.fg)
-        .tint(Ink.fg)
-        .background(Ink.bg.ignoresSafeArea())
-        .onChange(of: nav.tab, initial: true) { syncSubscriptions() }
-        .onChange(of: nav.overview) { syncSubscriptions() }
-        .onChange(of: nav.route) { syncSubscriptions() }
-        .onChange(of: orb.state.tabs.map(\.id)) { syncSubscriptions() }
-        .onChange(of: phase, initial: true) { _, p in orb.visible(p == .active) }
-        .onChange(of: waitingBadgeCount, initial: true) { _, n in
-            UNUserNotificationCenter.current().setBadgeCount(n)
-        }
-        .onChange(of: orb.home.machines.count > 1, initial: true) { _, paired in
-            if paired {
-                UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+            .onChange(of: duo.showsActionRail, initial: true) { _, show in
+                showsActionRail = show
             }
-        }
-        .onChange(of: orb.home.machines.map(\.id)) { _, _ in
-            Task { await orb.readDefault(peer: nav.target?.machine ?? orb.state.here) }
-        }
-        .onOpenURL { url in
-            guard url.scheme == "orb-mitosis" else { return }
-            nav.pendingCode = url.absoluteString
-            nav.openRoute(.mitosis)
-        }
-        .overlay(alignment: .top) { undoToast }
-        .overlay {
-            interruptOverlay
-                .animation(still ? nil : .easeOut(duration: 0.22), value: orb.state.claim?.id ?? orb.tab(nav.tab)?.ask?.id)
-        }
-        .sheet(isPresented: $nav.menuSheet) { MenuSheetView() }
-        .sheet(item: $nav.modelDeck) { deckTab in
-            ModelDeckSheet(session: deckTab) { nav.modelDeck = nil }
-        }
-        .sheet(item: $nav.renaming) { prompt in
-            RenameSheetView(prompt: prompt) { nav.renaming = nil }
-        }
-        .fullScreenCover(isPresented: Binding(get: { nav.gallery != nil }, set: { if !$0 { nav.gallery = nil } })) {
-            if let g = nav.gallery {
-                ImageGalleryViewer(gallery: g) { nav.gallery = nil }
+            .onChange(of: showKbRail, initial: true) { _, showKb in
+                showsKeyboardDismissRail = showKb
             }
+    }
+
+    @ViewBuilder private var trailingVeilOverlay: some View {
+        if trailingRailWidth >= 52 {
+            LinearGradient(
+                stops: [
+                    .init(color: Ink.bg.opacity(0.00), location: 0.00),
+                    .init(color: Ink.bg.opacity(0.18), location: 0.22),
+                    .init(color: Ink.bg.opacity(0.55), location: 0.52),
+                    .init(color: Ink.bg.opacity(0.86), location: 0.80),
+                    .init(color: Ink.bg.opacity(0.97), location: 1.00),
+                ],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+            .frame(width: trailingRailWidth)
+            .ignoresSafeArea(.all)
+            .offset(x: trailingRailWidth)
+            .allowsHitTesting(false)
         }
-        // Hardware keyboard shortcuts (for iPhone Duo + Bluetooth keyboard)
-        .background(keyboardShortcuts)
+    }
+
+    @ViewBuilder private var trailingActionRailOverlay: some View {
+        if trailingRailWidth >= 52 {
+            DuoTrailingRail(railWidth: trailingRailWidth, compact: trailingRailCompact)
+                .ignoresSafeArea(.keyboard)
+                .ignoresSafeArea(.container, edges: [.trailing, .bottom])
+                .opacity(showsActionRail ? 1 : 0)
+                .allowsHitTesting(showsActionRail)
+                .animation(still ? nil : .easeOut(duration: 0.18), value: showsActionRail)
+        }
+    }
+
+    @ViewBuilder private var trailingKeyboardRailOverlay: some View {
+        if trailingRailWidth >= 52 {
+            DuoKeyboardDismissRail(railWidth: trailingRailWidth)
+                .ignoresSafeArea(.container, edges: [.trailing])
+                .opacity(showsKeyboardDismissRail ? 1 : 0)
+                .allowsHitTesting(showsKeyboardDismissRail)
+                .animation(still ? nil : .easeOut(duration: 0.18), value: showsKeyboardDismissRail)
+        }
     }
 
     private var waitingBadgeCount: Int {
@@ -946,11 +1016,39 @@ private struct MenuSheetView: View {
                 }
 
                 Rule().padding(.top, 6)
-                Caps("mitosis")
+                Caps("Mitosis")
                     .padding(.horizontal, Metric.margin)
                     .padding(.top, 16).padding(.bottom, 4)
                 menuItem("Shared files") { nav.openRoute(.files(peer: "mitosis", path: "")) }
                 menuItem("Devices", meta: orb.state.summary) { nav.openRoute(.mitosis) }
+
+                Rule().padding(.top, 6)
+                Caps("Appearance")
+                    .padding(.horizontal, Metric.margin)
+                    .padding(.top, 16).padding(.bottom, 8)
+                HStack(spacing: 8) {
+                    ForEach(AppTheme.allCases, id: \.self) { option in
+                        let selected = nav.theme == option
+                        Button {
+                            selectionHaptic()
+                            nav.setTheme(option, orb: orb)
+                        } label: {
+                            Text(option.label)
+                                .font(.mono(Size.small, selected ? .semibold : .medium))
+                                .foregroundStyle(selected ? Ink.bg : Ink.fg)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 9)
+                                .background(selected ? Ink.fg : Ink.raised, in: RoundedRectangle(cornerRadius: Metric.softRadius, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: Metric.softRadius, style: .continuous)
+                                        .stroke(selected ? Ink.fg : Ink.rule, lineWidth: 1)
+                                )
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, Metric.margin)
 
                 HStack(spacing: 8) {
                     OrdalieMark(size: 13, color: Ink.meta)

@@ -211,6 +211,10 @@ public struct Login: Decodable, Equatable, Sendable {
     public var prompt: Prompt?
 }
 
+public struct ClientPrefs: Decodable, Equatable, Empty, Sendable {
+    @D public var theme: String
+}
+
 public struct ViewState: Decodable, Equatable, Sendable {
     @D public var `self`: String
     @D public var up: Bool
@@ -224,6 +228,7 @@ public struct ViewState: Decodable, Equatable, Sendable {
     @D public var summary: String
     @D public var latest: String
     @D public var commands: [Command]
+    @D public var prefs: ClientPrefs
 }
 
 public extension ViewState {
