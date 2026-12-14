@@ -225,6 +225,19 @@ func New(ctx context.Context, state *native.State, profile, version string, b *m
 		defer done()
 		return cache.Forget(ctx, peer)
 	}
+	if b != nil && state != nil {
+		b.SetHidden(func(ctx context.Context, ids []string) map[string]bool {
+			archived, err := state.Sessions().ArchivedIDs(ctx, ids)
+			if err != nil || len(archived) == 0 {
+				return nil
+			}
+			hidden := make(map[string]bool, len(archived))
+			for _, id := range archived {
+				hidden[id] = true
+			}
+			return hidden
+		})
+	}
 	return &Service{Peers: peers, state: state, profile: profile, version: version, loginExecutable: os.Executable, launched: map[string]*launched{}, logins: map[string]*hostLogin{}, terminals: map[string]*hostTerminal{}, relay: &relay.Server{Client: publicClient()}, ctx: ctx}
 }
 

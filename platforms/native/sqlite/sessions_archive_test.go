@@ -332,3 +332,35 @@ func TestMatchSessionsAndArchiveMatching(t *testing.T) {
 		t.Fatalf("expected 1 unarchived session, got %+v err=%v", unarchived, err)
 	}
 }
+
+func TestArchivedIDsLookup(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	db, err := Open(ctx, filepath.Join(root, "state", "archived_ids.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+
+	r := db.Sessions("default")
+	createTestSession(t, r, "s-active", root, "active", "hi")
+	createTestSession(t, r, "s-arch-1", root, "arch1", "hi")
+	createTestSession(t, r, "s-arch-local", root, "local", "hi")
+	createTestSession(t, r, "s-arch-other", root, "other", "hi")
+	for _, id := range []string{"s-arch-1", "s-arch-local", "s-arch-other"} {
+		if err := r.ArchiveSession(ctx, id, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.SetSessionLocalOnly(ctx, "s-arch-local", true); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := r.ArchivedIDs(ctx, []string{"s-active", "s-arch-local", "s-arch-1", "missing", ""})
+	if err != nil || len(got) != 2 || got[0] != "s-arch-1" || got[1] != "s-arch-local" {
+		t.Fatalf("ArchivedIDs = %v (%v), want [s-arch-1 s-arch-local]", got, err)
+	}
+	if got, err := r.ArchivedIDs(ctx, nil); err != nil || len(got) != 0 {
+		t.Fatalf("empty ArchivedIDs = %v (%v), want []", got, err)
+	}
+}

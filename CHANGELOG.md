@@ -5,6 +5,8 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+- Archived conversations stay out of the Home list even while their Orb instance is still open.
+
 - Desktop shows a notification and skips the download when the CLI is already up to date, is a development build, or fails to update.
 - Desktop and Web model pickers list Antigravity models when the plugin is enabled and `agy` is installed.
 

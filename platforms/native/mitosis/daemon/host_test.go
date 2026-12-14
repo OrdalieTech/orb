@@ -552,6 +552,17 @@ func TestHostSessionArchiveAndLocalOnlyVisibility(t *testing.T) {
 	remotePeer := mitosis.Principal{PeerID: "orb:ed25519:remote", Subject: mitosis.Subject{Kind: "controller"}}
 	localPeer := mitosis.Principal{PeerID: b.PeerID(), Subject: mitosis.Subject{Kind: "controller"}}
 
+	attachFakeRuntime(t, b, "open-normal", &fakeWakeEndpoint{sessionID: idNormal})
+	idleClosed := &closeFlag{}
+	busyClosed := &closeFlag{}
+	busyLaunch := &launched{session: idNormal, alias: "launch-busy", input: busyClosed}
+	busyLaunch.turn.Store(true)
+	idleLaunch := &launched{session: idNormal, alias: "launch-idle", input: idleClosed}
+	s.mu.Lock()
+	s.launched[idleLaunch.alias] = idleLaunch
+	s.launched[busyLaunch.alias] = busyLaunch
+	s.mu.Unlock()
+
 	listIDs := func(p mitosis.Principal, params any) []string {
 		t.Helper()
 		raw, err := s.host(t.Context(), p, "host.sessions", mitosis.JSON(params))
@@ -572,13 +583,34 @@ func TestHostSessionArchiveAndLocalOnlyVisibility(t *testing.T) {
 		}
 		return ids
 	}
+	describedIDs := func() []string {
+		t.Helper()
+		raw, err := b.Handle(t.Context(), b.PeerID(), "agent.describe", mitosis.JSON(struct{}{}))
+		if err != nil {
+			t.Fatalf("agent.describe: %v", err)
+		}
+		var out struct {
+			Items []mitosis.Conversation `json:"items"`
+		}
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatalf("unmarshal agent.describe: %v", err)
+		}
+		ids := make([]string, 0, len(out.Items))
+		for _, c := range out.Items {
+			ids = append(ids, c.SessionID)
+		}
+		return ids
+	}
 
-	// Remote peer cannot see local_only session; local owner can see both.
+	// Remote peer cannot see local_only session; local owner can see both; open idNormal is described.
 	if got := listIDs(remotePeer, struct{}{}); len(got) != 1 || got[0] != idNormal {
 		t.Fatalf("remote peer sessions = %v, want [%s]", got, idNormal)
 	}
 	if got := listIDs(localPeer, struct{}{}); len(got) != 2 {
 		t.Fatalf("local peer sessions = %v, want 2 sessions", got)
+	}
+	if got := describedIDs(); len(got) != 1 || got[0] != idNormal {
+		t.Fatalf("agent.describe before archive = %v, want [%s]", got, idNormal)
 	}
 
 	// Unknown ID returns not_found; missing ID returns invalid_params.
@@ -602,15 +634,24 @@ func TestHostSessionArchiveAndLocalOnlyVisibility(t *testing.T) {
 		t.Fatalf("archive response = %s (%v)", raw, err)
 	}
 
-	// Default host.sessions hides archived; archived:true returns it.
+	// Archiving hides idNormal from host.sessions and agent.describe, closes idle launched Orbs, and marks busy ones stale.
 	if got := listIDs(remotePeer, struct{}{}); len(got) != 0 {
 		t.Fatalf("remote active after archive = %v, want []", got)
 	}
 	if got := listIDs(remotePeer, map[string]any{"archived": true}); len(got) != 1 || got[0] != idNormal {
 		t.Fatalf("remote archived = %v, want [%s]", got, idNormal)
 	}
+	if got := describedIDs(); len(got) != 0 {
+		t.Fatalf("agent.describe after archive = %v, want []", got)
+	}
+	if !idleLaunch.stale.Load() || !idleClosed.closed.Load() {
+		t.Fatalf("idle launched: stale=%v closed=%v, want true/true", idleLaunch.stale.Load(), idleClosed.closed.Load())
+	}
+	if !busyLaunch.stale.Load() || busyClosed.closed.Load() {
+		t.Fatalf("busy launched: stale=%v closed=%v, want true/false", busyLaunch.stale.Load(), busyClosed.closed.Load())
+	}
 
-	// Unarchive idNormal (archived=false).
+	// Unarchive idNormal (archived=false) restores it in host.sessions and agent.describe.
 	raw, err = s.host(t.Context(), localPeer, "host.session.archive", mitosis.JSON(map[string]any{"id": idNormal, "archived": false}))
 	if err != nil {
 		t.Fatalf("unarchive: %v", err)
@@ -623,6 +664,9 @@ func TestHostSessionArchiveAndLocalOnlyVisibility(t *testing.T) {
 	}
 	if got := listIDs(remotePeer, map[string]any{"archived": true}); len(got) != 0 {
 		t.Fatalf("remote archived after unarchive = %v, want []", got)
+	}
+	if got := describedIDs(); len(got) != 1 || got[0] != idNormal {
+		t.Fatalf("agent.describe after unarchive = %v, want [%s]", got, idNormal)
 	}
 }
 
