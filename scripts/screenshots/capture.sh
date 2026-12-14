@@ -24,7 +24,7 @@ done
 
 mkdir -p "$out_dir"
 
-SCENES="chat home overview files terminal model"
+SCENES="chat model home terminal files overview"
 
 capture_ios_sim_device() {
     local label="$1"

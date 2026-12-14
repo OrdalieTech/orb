@@ -74,13 +74,13 @@ const BEZELS = {
 };
 
 const COPY = {
-  chat:     { title: "One agent across every machine", sub: "Multi-turn code, parallel subagents, and live benchmarks in sync." },
-  home:     { title: "All your devices, one workspace", sub: "Jump between Mac, Linux servers, and local iPhone sessions." },
-  overview: { title: "Monitor every session at a glance", sub: "Live monochrome tiles with instant swipe switching." },
-  files:    { title: "Browse and edit remote files", sub: "Full git-aware repository tree over encrypted Mitosis P2P." },
-  terminal: { title: "Native shell, local or remote", sub: "Embedded Alpine Linux on iPhone or direct PTY on paired hosts." },
-  model:    { title: "Switch models and reasoning", sub: "Anthropic, Gemini, and OpenAI Codex with live quota bars." },
-  split:    { title: "Side-by-side multi-agent splits", sub: "Compare live runs across machines in a single 120 Hz canvas." },
+  chat:     { title: "Native on every platform", sub: "iPhone, iPad, Android, Mac, Linux, Windows, and web — built natively for each device." },
+  model:    { title: "Use every subscription you own", sub: "Claude, ChatGPT, Gemini, Copilot, local models, or API keys. No extra subscription." },
+  home:     { title: "Truly decentralized", sub: "Direct encrypted peer-to-peer between your own machines. No central server, ever." },
+  terminal: { title: "A real Linux shell on your phone", sub: "Built-in Linux locally on iPhone, or open a shell straight on your Mac and servers." },
+  files:    { title: "Your code, straight from the source", sub: "Browse repositories, check git status, and edit files peer-to-peer with no cloud copy." },
+  overview: { title: "Every running session in one view", sub: "Jump between active sessions on your phone, laptop, and servers without losing context." },
+  split:    { title: "Same workspace on desktop and web", sub: "Run sessions from different machines side by side over direct peer-to-peer." },
 };
 
 function detectScene(filename) {
