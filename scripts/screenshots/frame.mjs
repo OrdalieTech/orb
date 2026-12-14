@@ -37,38 +37,38 @@ const BEZELS = {
     dark:  "iphone18/iPhone 18 Pro Max - Black - Portrait.png",
     light: "iphone18/iPhone 18 Pro Max - Silver - Portrait.png",
     w: 1470, h: 3000, x: 75, y: 66, sw: 1320, sh: 2868, clipRadiusPct: 12,
-    outW: 1320, outH: 2868, titlePx: 56, subPx: 26, pad: "88px 64px 44px", gap: "42px",
+    outW: 1320, outH: 2868, titlePx: 58, subPx: 27, pad: "118px 90px 76px", gap: "60px",
   },
   "ipad-13": {
     dark:  "ipadpro/iPad Pro (M5) 13\" - Space Black - Portrait.png",
     light: "ipadpro/iPad Pro (M5) 13\" - Silver - Portrait.png",
     w: 2300, h: 3000, x: 118, y: 124, sw: 2064, sh: 2752, clipRadiusPct: 3.5,
-    outW: 2064, outH: 2752, titlePx: 66, subPx: 30, pad: "76px 72px 48px", gap: "36px",
+    outW: 2064, outH: 2752, titlePx: 66, subPx: 30, pad: "108px 112px 82px", gap: "56px",
   },
   "iphone-duo-outer": {
     dark:  "duo/iPhone Duo - Night Sky - Outer Closed Portrait.png",
     light: "duo/iPhone Duo - Star White - Outer Closed Portrait.png",
     w: 1574, h: 2194, x: 88, y: 80, sw: 1398, sh: 2034, clipRadiusPct: 3,
-    outW: 1500, outH: 2400, titlePx: 56, subPx: 26, pad: "82px 58px 46px", gap: "38px",
+    outW: 1620, outH: 2320, titlePx: 58, subPx: 27, pad: "104px 110px 84px", gap: "56px",
   },
   "iphone-duo-inner": {
     dark:  "duo/iPhone Duo - Night Sky - Inner Open Landscape.png",
     light: "duo/iPhone Duo - Star White - Inner Open Landscape.png",
     w: 3093, h: 2247, x: 120, y: 120, sw: 2853, sh: 2007, clipRadiusPct: 4.5,
-    outW: 2880, outH: 2160, titlePx: 58, subPx: 27, pad: "62px 72px 48px", gap: "32px",
+    outW: 2880, outH: 2160, titlePx: 60, subPx: 27, pad: "88px 110px 74px", gap: "48px",
   },
   "desktop": {
     dark:  "macbookpro/MacBook Pro M5 16-inch Space Black.png",
     light: "macbookpro/MacBook Pro M5 16-inch Silver.png",
     w: 4260, h: 2840, x: 402, y: 303, sw: 3456, sh: 2234, clipRadiusPct: 1.5,
-    outW: 2880, outH: 2020, titlePx: 56, subPx: 25, pad: "54px 72px 44px", gap: "28px",
+    outW: 2880, outH: 2020, titlePx: 58, subPx: 26, pad: "82px 112px 68px", gap: "44px",
     isMac: true,
   },
   "web": {
     dark:  "macbookpro/MacBook Pro M5 16-inch Space Black.png",
     light: "macbookpro/MacBook Pro M5 16-inch Silver.png",
     w: 4260, h: 2840, x: 402, y: 303, sw: 3456, sh: 2234, clipRadiusPct: 1.5,
-    outW: 2880, outH: 2020, titlePx: 56, subPx: 25, pad: "54px 72px 44px", gap: "28px",
+    outW: 2880, outH: 2020, titlePx: 58, subPx: 26, pad: "82px 112px 68px", gap: "44px",
     isMac: true,
   },
 };
@@ -227,7 +227,7 @@ function buildHTML({ imgB64, bezelB64, bezel, dark, title, sub, isMobileWeb }) {
   }
   .mb-l, .mb-r { display: flex; align-items: center; gap: 18px; }
   .mac-win-wrap {
-    flex: 1; min-height: 0; padding: 1.4% 2.0% 1.8%;
+    flex: 1; min-height: 0; padding: 2.2% 3.2% 2.8%;
     display: flex; align-items: center; justify-content: center;
   }
   .mac-win {
