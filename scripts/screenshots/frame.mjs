@@ -158,9 +158,9 @@ function buildHTML({ imgB64, kind, dark, title, sub }) {
     object-fit: contain;
   }
   .hinge {
-    position: absolute; top: 0; bottom: 0; left: 50%; width: 3px;
+    position: absolute; top: 0; bottom: 0; left: 50%; width: 2px;
     transform: translateX(-50%);
-    background: linear-gradient(90deg, rgba(0,0,0,0.28), rgba(255,255,255,0.07), rgba(0,0,0,0.28));
+    background: linear-gradient(90deg, rgba(0,0,0,0.06), rgba(255,255,255,0.05), rgba(0,0,0,0.06));
     pointer-events: none;
   }
 </style></head>
@@ -281,11 +281,14 @@ try {
       frameId: targetId,
       html: `<img id="i" src="data:image/png;base64,${imgB64}">`,
     }, sessionId);
+    // Sample the top-left chrome strip (not the terminal canvas) so Light-mode Terminal shots
+    // still receive the matching warm paper studio backdrop.
     const { result: lumRes } = await cdp.send("Runtime.evaluate", {
       expression: `(() => {
         const img = document.getElementById('i');
         const c = document.createElement('canvas'); c.width = 16; c.height = 16;
-        const ctx = c.getContext('2d'); ctx.drawImage(img, 0, 0, 16, 16);
+        const ctx = c.getContext('2d');
+        ctx.drawImage(img, 0, 0, Math.max(1, img.naturalWidth * 0.25), Math.max(1, img.naturalHeight * 0.12), 0, 0, 16, 16);
         const d = ctx.getImageData(0, 0, 16, 16).data;
         let sum = 0;
         for (let k = 0; k < d.length; k += 4) sum += 0.299*d[k] + 0.587*d[k+1] + 0.114*d[k+2];
