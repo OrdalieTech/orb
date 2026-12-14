@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Fetches and caches Apple's official Design Resources transparent Product Bezel PNGs into
 # .tools/apple-bezels/raw/ (gitignored) for pixel-exact hardware framing on macOS local & CI.
+# Pass an optional screenshots directory to download only the bezels needed for those captures.
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "$0")/../.." && pwd)
 base="$repo_root/.tools/apple-bezels"
+shots_dir="${1:-}"
 mkdir -p "$base/dmgs" "$base/raw"
 
 fetch_bezel() {
@@ -18,21 +20,29 @@ fetch_bezel() {
     fi
     if [ ! -f "$dmg" ]; then
         echo "==> Downloading official Apple bezel: $key"
-        curl -fSL "$url" -o "$dmg"
+        curl -fSL --retry 3 "$url" -o "$dmg"
     fi
     local mnt
     mnt=$(mktemp -d /tmp/orb-bezel-mnt.XXXXXX)
-    yes | hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$dmg" >/dev/null
+    # Use PAGER=cat + process substitution so hdiutil never waits on a pager or fails pipefail on yes SIGPIPE.
+    PAGER=cat hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$dmg" < <(yes) >/dev/null
     mkdir -p "$out"
     find "$mnt" -type f -iname '*.png' -exec cp {} "$out/" \;
     hdiutil detach "$mnt" -quiet || hdiutil detach "$mnt" -force -quiet || true
     rmdir "$mnt" 2>/dev/null || true
-    # Remove large DMG once PNGs are extracted to keep CI/local disk slim.
     rm -f "$dmg"
 }
 
-fetch_bezel "iphone18"   "https://devimages-cdn.apple.com/design/resources/download/Bezel-iPhone-18.dmg"
-fetch_bezel "duo"        "https://devimages-cdn.apple.com/design/resources/download/Bezel-iPhone-Duo.dmg"
-fetch_bezel "ipadpro"    "https://devimages-cdn.apple.com/design/resources/download/Bezel-iPad-Pro-(M5).dmg"
-fetch_bezel "macbookpro" "https://devimages-cdn.apple.com/design/resources/download/Bezel-MacBook-Pro-M5.dmg"
+needs() {
+    [ -z "$shots_dir" ] && return 0
+    for d in "$@"; do
+        [ -d "$shots_dir/$d" ] && return 0
+    done
+    return 1
+}
+
+needs iphone-6.9 web       && fetch_bezel "iphone18"   "https://devimages-cdn.apple.com/design/resources/download/Bezel-iPhone-18.dmg"
+needs iphone-duo-outer iphone-duo-inner && fetch_bezel "duo" "https://devimages-cdn.apple.com/design/resources/download/Bezel-iPhone-Duo.dmg"
+needs ipad-13              && fetch_bezel "ipadpro"    "https://devimages-cdn.apple.com/design/resources/download/Bezel-iPad-Pro-(M5).dmg"
+needs desktop web          && fetch_bezel "macbookpro" "https://devimages-cdn.apple.com/design/resources/download/Bezel-MacBook-Pro-M5.dmg"
 echo "Official Apple Product Bezels ready in $base/raw"

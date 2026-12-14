@@ -159,7 +159,7 @@ run_desktop() {
 
 run_frame() {
     echo "==> Ensuring official Apple Product Bezels are cached..."
-    "$repo_root/scripts/screenshots/fetch-bezels.sh"
+    "$repo_root/scripts/screenshots/fetch-bezels.sh" "$out_dir"
     echo "==> Compositing official Apple hardware-framed studio cards..."
     node "$repo_root/scripts/screenshots/frame.mjs" "$out_dir"
 }
