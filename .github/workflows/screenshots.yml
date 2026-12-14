@@ -28,7 +28,7 @@ jobs:
         run: platforms/ios/build.sh 0.0.0-demo simulator
       - name: Capture iOS (iPhone 6.9" + iPad 13"), Web, Desktop, and studio-framed screenshots
         run: |
-          chmod +x scripts/screenshots/capture.sh scripts/screenshots/capture-web.mjs scripts/screenshots/frame.mjs
+          chmod +x scripts/screenshots/capture.sh scripts/screenshots/capture-web.mjs scripts/screenshots/frame.mjs scripts/screenshots/fetch-bezels.sh
           scripts/screenshots/capture.sh ios-sim --out dist/screenshots
           scripts/screenshots/capture.sh web --out dist/screenshots
           scripts/screenshots/capture.sh desktop --out dist/screenshots
