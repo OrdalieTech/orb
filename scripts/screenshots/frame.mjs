@@ -22,6 +22,7 @@ function findChrome() {
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     "/Applications/Chromium.app/Contents/MacOS/Chromium",
     "/Applications/Helium.app/Contents/MacOS/Helium",
+    "/Applications/Brave Browser.app/Contents/Brave Browser",
     "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
     "/usr/bin/google-chrome",
     "/usr/bin/chromium",
@@ -37,54 +38,117 @@ const BEZELS = {
     dark:  "iphone18/iPhone 18 Pro Max - Black - Portrait.png",
     light: "iphone18/iPhone 18 Pro Max - Silver - Portrait.png",
     w: 1470, h: 3000, x: 75, y: 66, sw: 1320, sh: 2868, clipRadiusPct: 12,
-    outW: 1320, outH: 2868, titlePx: 58, subPx: 27, pad: "118px 90px 76px", gap: "60px",
+    outW: 1320, outH: 2868,
+    eyebrowPx: 26, titlePx: 72, subPx: 40,
+    padTop: 112, padSide: 88, padBot: 86, gap: 56, portrait: true,
   },
   "ipad-13": {
     dark:  "ipadpro/iPad Pro (M5) 13\" - Space Black - Portrait.png",
     light: "ipadpro/iPad Pro (M5) 13\" - Silver - Portrait.png",
     w: 2300, h: 3000, x: 118, y: 124, sw: 2064, sh: 2752, clipRadiusPct: 3.5,
-    outW: 2064, outH: 2752, titlePx: 66, subPx: 30, pad: "108px 112px 82px", gap: "56px",
+    outW: 2064, outH: 2752,
+    eyebrowPx: 28, titlePx: 86, subPx: 42,
+    padTop: 108, padSide: 116, padBot: 86, gap: 54, portrait: true,
   },
   "iphone-duo-outer": {
     dark:  "duo/iPhone Duo - Night Sky - Outer Closed Portrait.png",
     light: "duo/iPhone Duo - Star White - Outer Closed Portrait.png",
     w: 1574, h: 2194, x: 88, y: 80, sw: 1398, sh: 2034, clipRadiusPct: 3,
-    outW: 1620, outH: 2320, titlePx: 58, subPx: 27, pad: "104px 110px 84px", gap: "56px",
+    outW: 1620, outH: 2320,
+    eyebrowPx: 24, titlePx: 70, subPx: 35,
+    padTop: 94, padSide: 102, padBot: 76, gap: 48, portrait: true,
   },
   "iphone-duo-inner": {
     dark:  "duo/iPhone Duo - Night Sky - Inner Open Landscape.png",
     light: "duo/iPhone Duo - Star White - Inner Open Landscape.png",
     w: 3093, h: 2247, x: 120, y: 120, sw: 2853, sh: 2007, clipRadiusPct: 4.5,
-    outW: 2880, outH: 2160, titlePx: 60, subPx: 27, pad: "88px 110px 74px", gap: "48px",
+    outW: 2880, outH: 2160,
+    eyebrowPx: 26, titlePx: 74, subPx: 36,
+    padTop: 88, padSide: 128, padBot: 76, gap: 46, portrait: false,
   },
   "desktop": {
     dark:  "macbookpro/MacBook Pro M5 16-inch Space Black.png",
     light: "macbookpro/MacBook Pro M5 16-inch Silver.png",
     w: 4260, h: 2840, x: 402, y: 303, sw: 3456, sh: 2234, clipRadiusPct: 1.5,
-    outW: 2880, outH: 2020, titlePx: 58, subPx: 26, pad: "82px 112px 68px", gap: "44px",
-    isMac: true,
+    outW: 2880, outH: 2020,
+    eyebrowPx: 25, titlePx: 74, subPx: 36,
+    padTop: 84, padSide: 128, padBot: 68, gap: 40, portrait: false, isMac: true,
   },
   "web": {
     dark:  "macbookpro/MacBook Pro M5 16-inch Space Black.png",
     light: "macbookpro/MacBook Pro M5 16-inch Silver.png",
     w: 4260, h: 2840, x: 402, y: 303, sw: 3456, sh: 2234, clipRadiusPct: 1.5,
-    outW: 2880, outH: 2020, titlePx: 58, subPx: 26, pad: "82px 112px 68px", gap: "44px",
-    isMac: true,
+    outW: 2880, outH: 2020,
+    eyebrowPx: 25, titlePx: 74, subPx: 36,
+    padTop: 84, padSide: 128, padBot: 68, gap: 40, portrait: false, isMac: true,
   },
 };
 
-const COPY = {
-  chat:     { title: "Native on every platform", sub: "iPhone, iPad, Android, Mac, Linux, Windows, and web — built natively for each device." },
-  model:    { title: "Use every subscription you own", sub: "Claude, ChatGPT, Gemini, Copilot, local models, or API keys. No extra subscription." },
-  home:     { title: "Truly decentralized", sub: "Direct encrypted peer-to-peer between your own machines. No central server, ever." },
-  terminal: { title: "A real Linux shell on your phone", sub: "Built-in Linux locally on iPhone, or open a shell straight on your Mac and servers." },
-  files:    { title: "Your code, straight from the source", sub: "Browse repositories, check git status, and edit files peer-to-peer with no cloud copy." },
-  overview: { title: "Every running session in one view", sub: "Jump between active sessions on your phone, laptop, and servers without losing context." },
-  split:    { title: "Same workspace on desktop and web", sub: "Run sessions from different machines side by side over direct peer-to-peer." },
+// Direct, plain-spoken copy + distinct editorial layouts per card.
+// Always uses a contrasting backdrop (light mineral stone for dark app; deep nocturnal slate for
+// light app) so the hardware and UI never blend into the canvas background.
+const SCENES = {
+  chat: {
+    eyebrow: "iPhone · iPad · Android · Mac · Linux · Web",
+    title: "Native on every platform",
+    sub: "Real native apps on every device — fast, local, and never a web wrapper.",
+    layout: "hero-left",
+    // Dark app -> warm alabaster stone; Light app -> deep graphite slate
+    bgForDarkApp:  "radial-gradient(125% 90% at 15% 0%, #F7F3EA 0%, #EBE4D6 56%, #DDD4C3 100%)",
+    bgForLightApp: "radial-gradient(125% 90% at 15% 0%, #24282E 0%, #15181C 56%, #0B0D10 100%)",
+  },
+  model: {
+    eyebrow: "Bring your own subscriptions",
+    title: "Use every plan you pay for",
+    sub: "Claude, ChatGPT, Gemini, Copilot, local models, or API keys — no extra Orb plan.",
+    layout: "bottom-left",
+    bgForDarkApp:  "radial-gradient(125% 90% at 85% 0%, #EEF2F5 0%, #DFE6EC 56%, #CFD9E2 100%)",
+    bgForLightApp: "radial-gradient(125% 90% at 85% 0%, #1E2530 0%, #11161E 56%, #080B10 100%)",
+  },
+  home: {
+    eyebrow: "Direct encrypted peer-to-peer",
+    title: "Truly decentralized",
+    sub: "Your phone, laptop, and servers talk directly. No central server ever sees your code or keys.",
+    layout: "center-top",
+    bgForDarkApp:  "radial-gradient(125% 90% at 50% 0%, #EDF2EC 0%, #DDE6DC 56%, #CCD8CA 100%)",
+    bgForLightApp: "radial-gradient(125% 90% at 50% 0%, #1D2722 0%, #111714 56%, #080C0A 100%)",
+  },
+  terminal: {
+    eyebrow: "Built-in Linux & remote shells",
+    title: "A real Linux shell in your pocket",
+    sub: "Run Alpine Linux right on iPhone, or attach straight into your Mac and servers.",
+    layout: "bleed-bottom",
+    bgForDarkApp:  "radial-gradient(125% 90% at 20% 100%, #F5F0E6 0%, #E8DFD0 56%, #D8CCB8 100%)",
+    bgForLightApp: "radial-gradient(125% 90% at 20% 100%, #29241E 0%, #181511 56%, #0C0A09 100%)",
+  },
+  files: {
+    eyebrow: "Zero cloud copies",
+    title: "Your code, straight from the source",
+    sub: "Browse repositories, inspect git changes, and edit files directly peer-to-peer.",
+    layout: "bottom-left",
+    bgForDarkApp:  "radial-gradient(125% 90% at 80% 100%, #F2F2EF 0%, #E4E4DF 56%, #D4D4CD 100%)",
+    bgForLightApp: "radial-gradient(125% 90% at 80% 100%, #24262B 0%, #15171A 56%, #0B0C0E 100%)",
+  },
+  overview: {
+    eyebrow: "Every machine, one view",
+    title: "Jump across live sessions",
+    sub: "Keep track of work running on your phone, Mac, and Linux hosts without losing context.",
+    layout: "center-top",
+    bgForDarkApp:  "radial-gradient(125% 90% at 50% 100%, #F5EDE8 0%, #E8DCD5 56%, #DACAC0 100%)",
+    bgForLightApp: "radial-gradient(125% 90% at 50% 100%, #272126 0%, #171316 56%, #0C0A0C 100%)",
+  },
+  split: {
+    eyebrow: "Desktop & web",
+    title: "Same workspace on every screen",
+    sub: "Put live sessions from different machines side by side over direct peer-to-peer.",
+    layout: "hero-left",
+    bgForDarkApp:  "radial-gradient(125% 90% at 25% 0%, #EFF1F4 0%, #E0E4EA 56%, #D0D7E0 100%)",
+    bgForLightApp: "radial-gradient(125% 90% at 25% 0%, #20262E 0%, #12161C 56%, #090C10 100%)",
+  },
 };
 
 function detectScene(filename) {
-  for (const key of Object.keys(COPY)) {
+  for (const key of Object.keys(SCENES)) {
     if (filename.includes(key)) return key;
   }
   return "chat";
@@ -102,28 +166,58 @@ function loadBezelB64(relPath) {
   return b64;
 }
 
-function buildHTML({ imgB64, bezelB64, bezel, dark, title, sub, isMobileWeb }) {
-  const bg = dark
-    ? "radial-gradient(110% 85% at 50% 0%, #222320 0%, #121312 52%, #090A09 100%)"
-    : "radial-gradient(110% 85% at 50% 0%, #FAF8F2 0%, #ECEAE3 55%, #DFDBD0 100%)";
-  const fg = dark ? "#ECEAE3" : "#1B1B18";
-  const mute = dark ? "#A5A29A" : "#5B5A55";
+function buildHTML({ imgB64, bezelB64, bezel, appDark, scene, isMobileWeb }) {
+  // Always invert canvas light/dark against the app's own theme so the backdrop never matches the app.
+  const lightCanvas = appDark;
+  const bg = lightCanvas ? scene.bgForDarkApp : scene.bgForLightApp;
+  const fg = lightCanvas ? "#141412" : "#F5F3EC";
+  const mute = lightCanvas ? "#45433D" : "#BDB9AE";
+  const pillBg = lightCanvas ? "rgba(20, 20, 18, 0.065)" : "rgba(245, 243, 236, 0.09)";
+  const pillBorder = lightCanvas ? "rgba(20, 20, 18, 0.14)" : "rgba(245, 243, 236, 0.18)";
+  const pillFg = lightCanvas ? "#2B2A26" : "#DDD9CE";
+
+  // Keep landscape Macs/Duo-inner top-header clean; vary all 4 editorial layouts on portrait phones/tablets.
+  const layout = bezel.portrait
+    ? scene.layout
+    : (scene.layout === "center-top" ? "center-top" : "hero-left");
 
   const leftPct = ((bezel.x / bezel.w) * 100).toFixed(4);
   const topPct = ((bezel.y / bezel.h) * 100).toFixed(4);
   const widthPct = ((bezel.sw / bezel.w) * 100).toFixed(4);
   const heightPct = ((bezel.sh / bezel.h) * 100).toFixed(4);
-  // Compute exact aspect-preserving fitted bezel pixel dimensions so neither bezel nor screenshot
-  // ever distorts or clips horizontally/vertically.
-  const padParts = bezel.pad.split(" ").map(v => parseInt(v, 10));
-  const padTop = padParts[0], padSide = padParts[1], padBot = padParts[2] ?? padParts[0];
-  const copyH = Math.ceil(bezel.titlePx * 1.15 + bezel.subPx * 1.4 + 24);
-  const gapPx = parseInt(bezel.gap, 10);
-  const availW = bezel.outW - padSide * 2;
-  const availH = bezel.outH - padTop - padBot - copyH - gapPx;
-  const fitScale = Math.min(availW / bezel.w, availH / bezel.h);
-  const boxW = Math.round(bezel.w * fitScale);
-  const boxH = Math.round(bezel.h * fitScale);
+
+  // Reserve generous room for eyebrow + 1-2 line headline + 2-3 line large subtitle.
+  const titleLines = bezel.portrait ? (scene.title.length > 24 ? 2 : 1) : 1;
+  const subLines = bezel.portrait ? 3 : 2;
+  const copyH = Math.ceil(
+    (bezel.eyebrowPx + 24) + 18 +
+    bezel.titlePx * 1.08 * titleLines + 18 +
+    bezel.subPx * 1.32 * subLines
+  );
+
+  const availW = bezel.outW - bezel.padSide * 2;
+  const availH = bezel.outH - bezel.padTop - bezel.padBot - copyH - bezel.gap;
+
+  let boxW, boxH;
+  if (layout === "bleed-bottom" && bezel.portrait) {
+    // Bold intentional bottom bleed so monospace terminal text is extra large and crisp.
+    const bleedScale = Math.min((availW * 1.09) / bezel.w, (availH * 1.24) / bezel.h);
+    boxW = Math.round(bezel.w * bleedScale);
+    boxH = Math.round(bezel.h * bleedScale);
+  } else {
+    const fitScale = Math.min(availW / bezel.w, availH / bezel.h);
+    boxW = Math.round(bezel.w * fitScale);
+    boxH = Math.round(bezel.h * fitScale);
+  }
+
+  const desktopWall = appDark
+    ? "radial-gradient(120% 100% at 20% 0%, #272B30 0%, #15171A 55%, #0C0D0F 100%)"
+    : "radial-gradient(120% 100% at 20% 0%, #F5F1E6 0%, #E7E2D6 55%, #D8D2C5 100%)";
+  const menuBg = appDark ? "rgba(22, 23, 21, 0.82)" : "rgba(246, 244, 238, 0.84)";
+  const menuInk = appDark ? "rgba(235, 233, 227, 0.92)" : "rgba(26, 26, 23, 0.90)";
+  const winChromeBg = appDark ? "#1A1B19" : "#EAE7DF";
+  const winStroke = appDark ? "rgba(255,255,255,0.14)" : "rgba(28,28,25,0.14)";
+  const winTitleFg = appDark ? "#A5A29A" : "#5B5A55";
 
   const screenContent = bezel.isMac
     ? `<div class="mac-desktop">
@@ -146,13 +240,28 @@ function buildHTML({ imgB64, bezelB64, bezel, dark, title, sub, isMobileWeb }) {
     : `<img class="shot" src="data:image/png;base64,${imgB64}" />
        ${isMobileWeb ? `<div class="fake-status"><span>9:41</span><span>5G · 100%</span></div>` : ""}`;
 
-  const desktopWall = dark
-    ? "radial-gradient(120% 100% at 20% 0%, #252825 0%, #141514 55%, #0B0C0B 100%)"
-    : "radial-gradient(120% 100% at 20% 0%, #F5F1E6 0%, #E7E2D6 55%, #D8D2C5 100%)";
-  const menuBg = dark ? "rgba(22, 23, 21, 0.80)" : "rgba(246, 244, 238, 0.82)";
-  const menuInk = dark ? "rgba(235, 233, 227, 0.92)" : "rgba(26, 26, 23, 0.90)";
-  const winChromeBg = dark ? "#1A1B19" : "#EAE7DF";
-  const winStroke = dark ? "rgba(255,255,255,0.14)" : "rgba(28,28,25,0.14)";
+  const isCentered = layout === "center-top";
+  const isBottomCopy = layout === "bottom-left";
+  const isBleed = layout === "bleed-bottom" && bezel.portrait;
+
+  const copyBlock = `
+    <div class="copy ${isCentered ? "copy-center" : "copy-left"}">
+      <div class="eyebrow">${scene.eyebrow}</div>
+      <h1>${scene.title}</h1>
+      <p>${scene.sub}</p>
+    </div>`;
+
+  const deviceBlock = `
+    <div class="device-wrap ${isBleed ? "device-bleed" : ""}">
+      <div class="device-box">
+        <div class="screen-slot">${screenContent}</div>
+        <img class="bezel-png" src="data:image/png;base64,${bezelB64}" />
+      </div>
+    </div>`;
+
+  const shadow = lightCanvas
+    ? "drop-shadow(0 46px 76px rgba(18, 17, 14, 0.28)) drop-shadow(0 12px 24px rgba(18, 17, 14, 0.14))"
+    : "drop-shadow(0 52px 86px rgba(0, 0, 0, 0.72)) drop-shadow(0 10px 24px rgba(0, 0, 0, 0.40))";
 
   return `<!doctype html>
 <html><head><meta charset="utf-8"><style>
@@ -165,26 +274,62 @@ function buildHTML({ imgB64, bezelB64, bezel, dark, title, sub, isMobileWeb }) {
   }
   .stage {
     width: 100%; height: 100%;
-    display: flex; flex-direction: column; align-items: center;
-    padding: ${bezel.pad}; gap: ${bezel.gap};
+    display: flex; flex-direction: column; align-items: stretch;
+    padding: ${bezel.padTop}px ${bezel.padSide}px ${isBleed ? 0 : bezel.padBot}px;
+    gap: ${bezel.gap}px;
   }
   .copy {
-    text-align: center; max-width: 92%;
-    display: flex; flex-direction: column; gap: 12px;
-    flex: 0 0 auto;
+    display: flex; flex-direction: column;
+    gap: 18px; flex: 0 0 auto;
   }
-  h1 { font-size: ${bezel.titlePx}px; font-weight: 650; letter-spacing: -0.03em; line-height: 1.08; }
-  p { font-size: ${bezel.subPx}px; font-weight: 420; letter-spacing: -0.01em; line-height: 1.32; color: ${mute}; }
+  .copy-left {
+    align-items: flex-start; text-align: left;
+  }
+  .copy-center {
+    align-items: center; text-align: center;
+  }
+  .eyebrow {
+    display: inline-flex; align-items: center;
+    padding: 10px 22px; border-radius: 999px;
+    background: ${pillBg};
+    border: 1.5px solid ${pillBorder};
+    color: ${pillFg};
+    font-size: ${bezel.eyebrowPx}px;
+    font-weight: 560;
+    letter-spacing: -0.01em;
+    line-height: 1.1;
+  }
+  h1 {
+    font-size: ${bezel.titlePx}px;
+    font-weight: 700;
+    letter-spacing: -0.036em;
+    line-height: 1.05;
+    text-wrap: balance;
+    max-width: ${bezel.portrait ? "100%" : "88%"};
+  }
+  p {
+    font-size: ${bezel.subPx}px;
+    font-weight: 460;
+    letter-spacing: -0.014em;
+    line-height: 1.32;
+    color: ${mute};
+    text-wrap: balance;
+    max-width: ${bezel.portrait ? "98%" : "78%"};
+  }
   .device-wrap {
     flex: 1; min-height: 0; width: 100%;
     display: flex; align-items: center; justify-content: center;
+  }
+  .device-bleed {
+    align-items: flex-start;
+    overflow: visible;
   }
   .device-box {
     position: relative;
     width: ${boxW}px;
     height: ${boxH}px;
     flex: 0 0 auto;
-    filter: drop-shadow(0 44px 72px rgba(0, 0, 0, ${dark ? "0.68" : "0.24"}));
+    filter: ${shadow};
   }
   .screen-slot {
     position: absolute;
@@ -192,7 +337,7 @@ function buildHTML({ imgB64, bezelB64, bezel, dark, title, sub, isMobileWeb }) {
     width: ${widthPct}%; height: ${heightPct}%;
     border-radius: ${bezel.clipRadiusPct}%;
     overflow: hidden;
-    background: ${dark ? "#111211" : "#ECEAE3"};
+    background: ${appDark ? "#111211" : "#ECEAE3"};
     z-index: 1;
   }
   .shot {
@@ -209,9 +354,9 @@ function buildHTML({ imgB64, bezelB64, bezel, dark, title, sub, isMobileWeb }) {
     position: absolute; top: 0; left: 0; right: 0; height: 4.5%;
     display: flex; align-items: center; justify-content: space-between;
     padding: 0 7%; font-size: 20px; font-weight: 600;
-    color: ${dark ? "#FFFFFF" : "#111211"};
+    color: ${appDark ? "#FFFFFF" : "#111211"};
   }
-  /* Authentic macOS Tahoe desktop inside the real MacBook Pro M5 16" bezel */
+  /* Authentic macOS desktop inside the real MacBook Pro M5 16" bezel */
   .mac-desktop {
     width: 100%; height: 100%;
     display: flex; flex-direction: column;
@@ -234,8 +379,8 @@ function buildHTML({ imgB64, bezelB64, bezel, dark, title, sub, isMobileWeb }) {
     height: 100%; aspect-ratio: 16 / 10.35; max-width: 100%;
     border-radius: 14px; overflow: hidden;
     display: flex; flex-direction: column;
-    background: ${dark ? "#111211" : "#ECEAE3"};
-    box-shadow: 0 28px 70px rgba(0,0,0,${dark ? "0.62" : "0.22"}), 0 0 0 1px ${winStroke};
+    background: ${appDark ? "#111211" : "#ECEAE3"};
+    box-shadow: 0 28px 70px rgba(0,0,0,${appDark ? "0.62" : "0.22"}), 0 0 0 1px ${winStroke};
   }
   .mac-winbar {
     height: 28px; flex: 0 0 28px;
@@ -248,23 +393,14 @@ function buildHTML({ imgB64, bezelB64, bezel, dark, title, sub, isMobileWeb }) {
   .d1 { background: #FF5F56; } .d2 { background: #FFBD2E; } .d3 { background: #27C93F; }
   .mac-title {
     position: absolute; left: 50%; transform: translateX(-50%);
-    font-size: 11.5px; font-weight: 600; color: ${mute};
+    font-size: 11.5px; font-weight: 600; color: ${winTitleFg};
   }
   .mac-winbody { flex: 1; min-height: 0; overflow: hidden; display: flex; align-items: center; justify-content: center; }
   .mac-winbody img { display: block; width: 100%; height: 100%; object-fit: contain; }
 </style></head>
 <body>
   <div class="stage">
-    <div class="copy">
-      <h1>${title}</h1>
-      <p>${sub}</p>
-    </div>
-    <div class="device-wrap">
-      <div class="device-box">
-        <div class="screen-slot">${screenContent}</div>
-        <img class="bezel-png" src="data:image/png;base64,${bezelB64}" />
-      </div>
-    </div>
+    ${isBottomCopy ? deviceBlock + copyBlock : copyBlock + deviceBlock}
   </div>
 </body></html>`;
 }
@@ -276,17 +412,16 @@ for (const [kind, bezel] of Object.entries(BEZELS)) {
   for (const name of fs.readdirSync(srcDir).filter(f => f.endsWith(".png")).sort()) {
     const isMobileWeb = kind === "web" && name.includes("mobile");
     const effectiveBezel = isMobileWeb ? BEZELS["iphone-6.9"] : bezel;
-    const scene = detectScene(name);
+    const sceneKey = detectScene(name);
     const dark = !name.includes("light");
-    const copy = COPY[scene] || COPY.chat;
+    const scene = SCENES[sceneKey] || SCENES.chat;
     jobs.push({
       src: path.join(srcDir, name),
       dst: path.join(framedDir, kind, name),
       bezel: effectiveBezel,
       dark,
       isMobileWeb,
-      title: copy.title,
-      sub: copy.sub,
+      scene,
     });
   }
 }
@@ -368,8 +503,8 @@ try {
     const detectedDark = typeof lumRes?.value === "number" ? lumRes.value < 128 : job.dark;
     const bezelB64 = loadBezelB64(detectedDark ? job.bezel.dark : job.bezel.light);
     const html = buildHTML({
-      imgB64, bezelB64, bezel: job.bezel, dark: detectedDark,
-      title: job.title, sub: job.sub, isMobileWeb: job.isMobileWeb,
+      imgB64, bezelB64, bezel: job.bezel, appDark: detectedDark,
+      scene: job.scene, isMobileWeb: job.isMobileWeb,
     });
     await cdp.send("Emulation.setDeviceMetricsOverride", {
       width: job.bezel.outW, height: job.bezel.outH, deviceScaleFactor: 1, mobile: false,
