@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Support — Orb</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #eceae3;
+      --fg: #1b1b18;
+      --mute: #5b5a55;
+      --rule: rgba(27, 27, 24, 0.14);
+      --card: #f5f3ec;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #111211;
+        --fg: #eceae3;
+        --mute: #9e9b93;
+        --rule: rgba(236, 234, 227, 0.14);
+        --card: #191a18;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 48px 20px 80px;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+    main { max-width: 680px; margin: 0 auto; }
+    header { padding-bottom: 24px; border-bottom: 1px solid var(--rule); margin-bottom: 32px; }
+    h1 { margin: 0 0 8px; font-size: 28px; font-weight: 650; letter-spacing: -0.02em; }
+    .meta { margin: 0; font-size: 14px; color: var(--mute); }
+    h2 { margin: 28px 0 10px; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
+    p, li { font-size: 15px; }
+    ul { padding-left: 20px; }
+    li { margin-bottom: 8px; }
+    a { color: inherit; text-underline-offset: 3px; }
+    footer {
+      margin-top: 48px;
+      padding-top: 20px;
+      border-top: 1px solid var(--rule);
+      font-size: 13px;
+      color: var(--mute);
+      display: flex;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Orb Support</h1>
+      <p class="meta">Native peer-to-peer workspace by Ordalie</p>
+    </header>
+
+    <h2>Getting help</h2>
+    <ul>
+      <li><strong>Email:</strong> <a href="mailto:support@ordalie.com">support@ordalie.com</a></li>
+      <li><strong>Bug reports &amp; documentation:</strong> <a href="https://github.com/OrdalieTech/orb/issues">github.com/OrdalieTech/orb/issues</a></li>
+      <li><strong>Web workspace:</strong> <a href="https://orb.ordalie.com">orb.ordalie.com</a></li>
+    </ul>
+
+    <h2>Quick setup</h2>
+    <ul>
+      <li>Open <strong>Settings &rarr; Providers</strong> to sign in with your own Claude, ChatGPT, Gemini, Copilot, OpenRouter, Ollama, or API key credentials.</li>
+      <li>Open <strong>Settings &rarr; Pair device</strong> (or tap <strong>+ Pair</strong> on Home) to connect your phone, laptop, and Linux servers directly peer-to-peer.</li>
+      <li>On iPhone and iPad, open <strong>Files</strong> or <strong>Terminal</strong> to use the built-in local Linux workspace or attach straight into a paired machine.</li>
+    </ul>
+
+    <footer>
+      <a href="/">Open Orb</a>
+      <a href="/privacy">Privacy Policy</a>
+      <a href="https://github.com/OrdalieTech/orb">Source on GitHub</a>
+    </footer>
+  </main>
+</body>
+</html>

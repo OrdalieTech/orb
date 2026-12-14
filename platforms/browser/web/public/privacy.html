@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy Policy — Orb</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #eceae3;
+      --fg: #1b1b18;
+      --mute: #5b5a55;
+      --rule: rgba(27, 27, 24, 0.14);
+      --card: #f5f3ec;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #111211;
+        --fg: #eceae3;
+        --mute: #9e9b93;
+        --rule: rgba(236, 234, 227, 0.14);
+        --card: #191a18;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 48px 20px 80px;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+    main { max-width: 680px; margin: 0 auto; }
+    header { padding-bottom: 24px; border-bottom: 1px solid var(--rule); margin-bottom: 32px; }
+    h1 { margin: 0 0 8px; font-size: 28px; font-weight: 650; letter-spacing: -0.02em; }
+    .meta { margin: 0; font-size: 14px; color: var(--mute); }
+    h2 { margin: 32px 0 10px; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
+    p, li { font-size: 15px; }
+    ul { padding-left: 20px; }
+    li { margin-bottom: 6px; }
+    .summary {
+      padding: 16px 20px;
+      border-radius: 10px;
+      background: var(--card);
+      border: 1px solid var(--rule);
+      margin-bottom: 28px;
+      font-size: 15px;
+    }
+    a { color: inherit; text-underline-offset: 3px; }
+    footer {
+      margin-top: 48px;
+      padding-top: 20px;
+      border-top: 1px solid var(--rule);
+      font-size: 13px;
+      color: var(--mute);
+      display: flex;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Orb Privacy Policy</h1>
+      <p class="meta">Effective December 14, 2026 &middot; Published by Ordalie</p>
+    </header>
+
+    <div class="summary">
+      <strong>Short version:</strong> Orb does not collect, store, sell, or share your personal data.
+      There is no Ordalie account and no central Orb server storing your conversations, code, files, or keys.
+    </div>
+
+    <h2>1. Data collected by Ordalie</h2>
+    <p>
+      <strong>None.</strong> Orb collects zero analytics, zero telemetry, zero advertising identifiers,
+      zero crash reports, and zero personal information. Ordalie does not operate a cloud database of
+      your Orb sessions, prompts, credentials, or files.
+    </p>
+
+    <h2>2. Local storage on your device</h2>
+    <p>
+      Your conversations, settings, provider credentials, API keys, workspace files, and local Linux
+      environment are stored exclusively on your own device (using standard local app storage and
+      system protections). Deleting the app or clearing its local state removes them.
+    </p>
+
+    <h2>3. Direct peer-to-peer sync (Mitosis)</h2>
+    <p>
+      When you pair your own devices (for example your iPhone, iPad, Mac, Android phone, or Linux
+      server), Orb connects them directly using end-to-end encrypted peer-to-peer links (Noise / TLS).
+      When devices are on different networks, standard peer-to-peer traversal helpers may forward
+      already-encrypted packets so your devices can reach each other; neither Ordalie nor any relay
+      can decrypt your traffic.
+    </p>
+
+    <h2>4. Third-party AI providers you choose</h2>
+    <p>
+      Orb works with your own accounts and API keys (such as Anthropic Claude, OpenAI ChatGPT, Google
+      Gemini, GitHub Copilot, OpenRouter, or self-hosted/local models like Ollama). When you send a
+      prompt to a provider you configured, your device communicates directly with that provider under
+      that provider's own privacy policy and terms.
+    </p>
+
+    <h2>5. Device permissions</h2>
+    <ul>
+      <li><strong>Camera</strong> (optional): used only when you scan a pairing QR code shown by another of your devices.</li>
+      <li><strong>Photos</strong> (optional): used only when you explicitly attach an image to a message.</li>
+      <li><strong>Local Network</strong> (optional): used only to reach your paired devices directly on your LAN.</li>
+    </ul>
+
+    <h2>6. Contact</h2>
+    <p>
+      Questions about Orb privacy can be sent to
+      <a href="mailto:support@ordalie.com">support@ordalie.com</a>.
+    </p>
+
+    <footer>
+      <a href="/">Open Orb</a>
+      <a href="/support">Support</a>
+      <a href="https://github.com/OrdalieTech/orb">Source on GitHub</a>
+    </footer>
+  </main>
+</body>
+</html>
