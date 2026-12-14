@@ -299,9 +299,10 @@ struct PromptBox: View {
         }
         .surface(Metric.promptRadius)
         .padding(.horizontal, duo.mode.showsSidebar ? (duo.size.width >= 760 ? 20 : 12) : 12)
-        // Constant bottom margin across keyboard open/closed eliminates reverse-direction bounce
-        // when the keyboard glides down, while aligning pixel-for-pixel with the Duo + rail button.
-        .padding(.bottom, (duo.mode.showsSidebar || duo.hasTrailingHardwareRail) ? 14 : (duo.keyboardVisible ? 10 : max(14, duo.safeAreaInsets.bottom > 0 ? 22 : 14)))
+        // On Duo (trailing hardware rail / unfolded sidebar), align bottom edge cleanly at 14pt
+        // with the floating + rail button; on standard iPhones, respect the full Home Indicator
+        // safe area (~34pt) when the keyboard is closed so display corners never clip PromptBox.
+        .padding(.bottom, (duo.mode.showsSidebar || duo.hasTrailingHardwareRail) ? 14 : (duo.keyboardVisible ? 10 : max(32, duo.safeAreaInsets.bottom)))
         .onChange(of: choices.count) { picked = 0 }
         .task(id: atToken) {
             guard let at = atToken, let tab else { found = []; return }
