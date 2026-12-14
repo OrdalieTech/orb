@@ -24,7 +24,11 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Install iSH build tools
-        run: brew install meson ninja llvm lld
+        run: brew install meson ninja llvm lld libarchive
+      - name: Run OrbKit Swift unit tests
+        run: |
+          swift build --package-path platforms/apple --target OrbTests
+          swift test --package-path platforms/apple --skip-build
       - name: Build Orb.app for the simulator
         run: platforms/ios/build.sh 0.0.0-ci simulator
       - name: Launch, then pair with an Orb on the runner
