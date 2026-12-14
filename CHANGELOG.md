@@ -5,6 +5,8 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+## [0.34.8] - 2026-12-14
+
 - iOS standalone local Orb instance with embedded ARM64 Alpine Linux (iSH-ARM64) and native iPhone Duo multi-posture UI:
   - Runs the unmodified Orb Go core in-process (`daemon.LocalRunner` seam + core `tools.FileSystemToolsOptions` and `tools.BashToolOptions` backed by embedded iSH-ARM64 Alpine 3.21.3 sharing `/workspace` with `Documents/workspace`), plus `terminal.*` intents in `mitosis/view` for local and remote interactive PTYs.
   - Full Android UI parity on iOS: MAGI machine cards, folder chips, onboarding, Overview grid with pinch gesture, Model Deck sheet with fuzzy search & quota chips, inline message editing & branching, stacked parallel subagents, Files browser & direct editor, Shared files, MCP management, Plugins, Mitosis invite/join/QR/SSH spread, and native VT100 interactive Terminal.
