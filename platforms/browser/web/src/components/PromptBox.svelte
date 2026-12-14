@@ -6,6 +6,7 @@
 
   let {
     tab = null, // null = Home prompt
+    tileId = "",
     onSent = () => {},
   } = $props();
 
@@ -52,7 +53,7 @@
     const joined = out.join("\n");
     return src.endsWith("\n") ? `${joined}\u200b` : joined;
   }
-  let tabKey = $derived(tab?.id || "");
+  let tabKey = $derived(tab?.id || tileId);
   let draft = $state("");
   let dragging = $state(false);
   let localDragDepth = 0;
@@ -120,7 +121,7 @@
     if (tick === 0 || tick === seenFocusTick) return;
     seenFocusTick = tick;
     if (orb.screen === "app" && !orb.overview && !orb.modelDeckOpen && !orb.launcherMode && !orb.shortcutsOpen && !orb.explorerPeer && !orb.terminalTab) {
-      if (!tab || orb.activeTabId() === tab.id) {
+      if (tab ? orb.activeTabId() === tab.id : orb.activeTileId === tileId) {
         textarea?.focus({ preventScroll: true });
       }
     }
@@ -168,8 +169,8 @@
   let modelLabel = $derived.by(() => {
     const raw = modelInfo?.model;
     if (raw) return raw.split("/").slice(1).join("/") || raw;
-    if (tab?.loaded && !tab.asleep && !tab.models?.length) return "connect a provider";
-    if (!tab && aim.machine?.self) return "own model";
+    if (tab?.loaded && !tab.asleep && !tab.models?.length) return "add API key";
+    if (!tab && aim.machine?.self && fresh && !fresh.models?.length) return "add API key";
     return "model";
   });
   let shownLevels = $derived((modelInfo?.levels || []).filter(l => l !== "off"));
@@ -282,20 +283,21 @@
     if (!text && !hasReady) return;
     const prefix = ready.map(a => `@${a.path}`).join(" ");
     const payload = prefix ? (text ? `${prefix} ${text}` : prefix) : text;
+    const key = tabKey;
     draft = "";
     if (textarea) textarea.value = "";
-    orb.setDraft(tabKey, "");
+    orb.setDraft(key, "");
     clearAttachments();
     histIdx = -1;
     dismissed = null;
     onSent();
     try {
-      await orb.submitMessage(tab?.id || "", payload, mode);
+      await orb.submitMessage(tab?.id || "", payload, mode, tileId);
     } catch (err) {
       if (!orb.error) orb.showError(err?.message || String(err));
-      if (!draft) {
-        draft = text;
-        orb.setDraft(tabKey, text);
+      if (!orb.getDraft(key)) {
+        orb.setDraft(key, text);
+        if (tabKey === key) draft = text;
       }
     }
   }
@@ -664,7 +666,10 @@
     <button
       type="button"
       class="deck-chip model"
-      onclick={() => orb.openModelDeck(tab)}
+      onclick={() => {
+        if (modelLabel === "add API key") orb.openSettings("providers", targetPeer);
+        else orb.openModelDeck(tab);
+      }}
       title={`${modelLabel} · Model and reasoning (Ctrl+M · Shift+Tab cycles reasoning)`}
     >
       <span class="model-name">{#if modelLabel.startsWith("claude-")}<span class="vendor">claude-</span>{modelLabel.slice(7)}{:else}{modelLabel}{/if}</span>

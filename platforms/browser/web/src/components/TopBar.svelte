@@ -2,6 +2,7 @@
   import { orb } from "../lib/store.svelte.js";
   import { isFileTabId, parseFileTabId } from "../lib/tiles.js";
   import { fileIconName, named, word } from "../lib/utils.js";
+  import { splitTabMinimums } from "../lib/tabDensity.js";
   import Icon from "./Icon.svelte";
 
   let tabs = $derived(orb.state.tabs || []);
@@ -28,26 +29,29 @@
     canScrollRight = overflow && strip.scrollLeft < strip.scrollWidth - strip.clientWidth - 2;
   }
 
+  // A reorder or a different focused pane can move the selection without resizing the strip.
+  let tabOrder = $derived(workspaces.map(ws =>
+    [ws.id, ws.activeTileId, ...ws.leaves.map(leaf => leaf.id)].join("/")
+  ).join("|"));
   $effect(() => {
     if (!strip) return;
-    updateScrollEdges();
-    if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => updateScrollEdges());
-    ro.observe(strip);
-    return () => ro.disconnect();
-  });
-
-  // Keep the active tab/group smoothly scrolled into view whenever it changes.
-  let activeWsId = $derived(orb.overview || orb.mitosisMap ? "" : orb.activeWorkspaceId);
-  let wsCount = $derived(workspaces.length);
-  $effect(() => {
-    void wsCount;
-    if (activeWsId) {
-      const target = strip?.querySelector('[aria-selected="true"], .tab-group.on');
-      target?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
+    void tabOrder;
+    const active = !orb.overview && !orb.mitosisMap && orb.activeWorkspaceId;
+    function fitSelection() {
+      updateScrollEdges();
+      if (!active || strip.scrollWidth <= strip.clientWidth) return;
+      const pane = strip.querySelector('[aria-selected="true"]');
+      const group = pane?.closest(".tab-group");
+      // Keep the focused close button clear of the two 18px edge fades.
+      const target = group && group.offsetWidth <= strip.clientWidth - 36 ? group : pane;
+      target?.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
-    const raf = requestAnimationFrame(updateScrollEdges);
-    return () => cancelAnimationFrame(raf);
+    fitSelection();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(fitSelection);
+    ro.observe(strip);
+    for (const tab of strip.children) ro.observe(tab);
+    return () => ro.disconnect();
   });
 
   function onStripWheel(e) {
@@ -103,7 +107,7 @@
       kind: "chat",
       title: c ? named(c.title) : "New session",
       hue: `var(--hue${m?.hue || 0})`,
-      tooltip: [c?.where, c ? word(c) : "", hints].filter(Boolean).join(" · "),
+      tooltip: [c?.title, c?.where, c ? word(c) : "", hints].filter(Boolean).join(" · "),
       busy: !!c?.busy,
       ask: !!c?.ask,
       unread: c?.unread || 0,
@@ -215,7 +219,7 @@
     title="Home (Alt+H)"
     aria-label="Home"
   >
-    <b>Orb</b>
+    <b>ORB</b>
   </button>
 
   <div
@@ -267,7 +271,8 @@
           {:else}
             <i class="led" class:live={meta.busy} class:asks={meta.ask} style="--hue: {meta.hue}"></i>
           {/if}
-          <span class="tab-label">{meta.title}{meta.dirty ? " •" : ""}</span>
+          <span class="tab-label">{meta.title}</span>
+          {#if meta.dirty}<span class="tab-dirty">•</span>{/if}
           {#if meta.ask}
             <small class="tab-asks">asks</small>
           {:else if meta.unread > 0}
@@ -281,8 +286,11 @@
           >×</button>
         </div>
       {:else}
+        {@const panes = ws.leaves.map(leaf => leafMeta(leaf.tab, i, true))}
+        {@const minimums = splitTabMinimums(panes, wsActive)}
         <div
           class="tab-group"
+          style:min-width={minimums.group + "px"}
           class:on={wsActive}
           class:drop-before={dropBefore}
           class:drop-after={dropAfter}
@@ -291,11 +299,12 @@
           ondragover={e => onWorkspaceDragOver(e, ws.id)}
           ondrop={e => onWorkspaceDrop(e, ws.id)}
         >
-          {#each ws.leaves as leaf (leaf.id)}
-            {@const meta = leafMeta(leaf.tab, i, true)}
+          {#each ws.leaves as leaf, index (leaf.id)}
+            {@const meta = panes[index]}
             {@const paneActive = wsActive && ws.activeTileId === leaf.id}
             <div
               class="sub-tab"
+              style:min-width={minimums.panes[index] + "px"}
               class:active={paneActive}
               class:dragging={dragInfo?.wsId === ws.id && dragInfo?.leafId === leaf.id}
               role="tab"
@@ -315,7 +324,8 @@
               {:else}
                 <i class="led" class:live={meta.busy} class:asks={meta.ask} style="--hue: {meta.hue}"></i>
               {/if}
-              <span class="tab-label">{meta.title}{meta.dirty ? " •" : ""}</span>
+              <span class="tab-label">{meta.title}</span>
+              {#if meta.dirty}<span>•</span>{/if}
               {#if meta.ask}
                 <small class="tab-asks">asks</small>
               {/if}
@@ -437,6 +447,7 @@
     overflow-y: hidden;
     scrollbar-width: none;
     padding: 0 2px;
+    scroll-padding-inline: 18px;
   }
   .tab-strip::-webkit-scrollbar {
     display: none;
@@ -458,12 +469,11 @@
     position: relative;
     display: flex;
     align-items: center;
-    gap: 7px;
-    flex-shrink: 0;
+    gap: 4px;
     height: 28px;
-    min-width: 96px;
+    min-width: 68px;
     max-width: 248px;
-    padding: 0 4px 0 10px;
+    padding: 0 4px 0 7px;
     border: 0;
     border-radius: var(--radius-sm);
     background: transparent;
@@ -474,6 +484,8 @@
     user-select: none;
     transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease);
   }
+  .tab-chip:has(small) { min-width: 100px; }
+  .tab-chip:has(.tab-dirty) { min-width: 84px; }
   .tab-chip.on {
     color: var(--bg);
     font-weight: 600;
@@ -520,7 +532,6 @@
     display: inline-flex;
     align-items: center;
     height: 28px;
-    flex-shrink: 0;
     border: 1px solid var(--rule);
     border-radius: 7px;
     background: var(--recessed);
@@ -532,11 +543,10 @@
   .sub-tab {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 4px;
     height: 100%;
-    min-width: 72px;
     max-width: 164px;
-    padding: 0 4px 0 9px;
+    padding: 0 4px 0 7px;
     color: var(--mute);
     font-size: 12px;
     font-weight: 500;
@@ -559,12 +569,15 @@
   }
 
   .tab-label {
-    flex: 1;
+    flex: 1 1 auto;
     min-width: 0;
+    max-width: 203px;
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
   }
+  .sub-tab .tab-label { max-width: 119px; }
+  .tab-asks, .tab-unread, .tab-strip :global(.tab-ico) { flex-shrink: 0; }
   .tab-asks {
     font-size: 11px;
     font-weight: 600;
@@ -685,11 +698,14 @@
   }
   @media (max-width: 720px) {
     .topbar { height: 46px; padding-inline: 4px; gap: 2px; }
-    .tab-chip { min-width: 76px; max-width: 186px; height: 36px; }
+    .tab-chip { min-width: 54px; max-width: 186px; height: 36px; }
+    .tab-chip.on { min-width: 80px; }
+    .tab-chip.on:has(small) { min-width: 112px; }
+    .tab-chip.on:has(.tab-dirty) { min-width: 94px; }
     .tab-chip .tab-x { width: 30px; height: 34px; }
     .orb-mark { height: 36px; padding-inline: 7px; }
     .bar-btn, .bar-btn.plus { min-width: 36px; height: 36px; }
-    .sub-tab { min-width: 60px; max-width: 112px; }
+    .sub-tab { max-width: 112px; }
     .tab-chip:not(.on) .tab-x { display: none; }
   }
 </style>

@@ -234,6 +234,7 @@ type Exchange struct {
 }
 
 type Row struct {
+	patch    int       // local suffix revision, never part of the wire format
 	Key      string    `json:"k"`
 	Kind     string    `json:"kind"` // you · md · run · peer · note
 	Text     string    `json:"text"`

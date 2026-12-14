@@ -846,7 +846,10 @@ func (a *app) pluginsScreen(peer string) {
 }
 
 // settingsKinds are the tabs of Settings (⌘,), in order.
-var settingsKinds = []struct{ kind, name string }{{"general", "General"}, {"providers", "Providers"}, {"plugins", "Plugins"}, {"mcp", "MCP"}, {"mitosis", "Mitosis"}}
+var settingsKinds = []struct{ kind, name string }{
+	{"general", "General"}, {"appearance", "Appearance"}, {"providers", "Providers"},
+	{"plugins", "Plugins"}, {"mcp", "MCP"}, {"mitosis", "Mitosis"},
+}
 
 // settings toggles the floating Settings modal on its first tab.
 func (a *app) settings() {
@@ -859,43 +862,75 @@ func (a *app) settings() {
 	a.stack = []screen{{kind: "general", peer: a.o.state.Self}}
 }
 
-// settingsMenu is Settings' left side inside the floating modal: its pages, the one shown lit,
-// and at its foot the close button (Escape).
-func (a *app) settingsMenu() {
-	pal, root := p(), a.stack[0]
-	ui.Column().Style(style.Width(200), style.Gap(2), style.Background(pal.raised), style.Padding(16, 10, 12)).Children(func() {
-		ui.Text("Settings").Style(style.FontSize(title), style.FontWeight(style.Weight(strong)), style.Padding(0, 10, 2))
-		peer := cmp.Or(root.peer, a.o.state.Self)
-		ui.Row().Style(style.Padding(0, 10, 14), style.Gap(6), style.Align(style.Center)).Children(func() {
-			where(a.o.hue(peer), false, false, pal.fg)
-			ui.Text(a.machineName(peer)).Style(style.FontSize(small), style.TextColor(pal.meta), style.SingleLine(true))
-		})
-		for _, s := range settingsKinds {
-			on := root.kind == s.kind
-			e := ui.Row().Key(s.kind).Style(style.Width(style.Fill), style.Padding(7, 10), style.Radius(7)).Children(func() {
-				ui.Text(s.name).Style(style.FontWeight(style.Weight(map[bool]int{true: strong, false: medium}[on])), style.TextColor(map[bool]style.Color{true: pal.fg, false: pal.mute}[on]))
-			})
-			if on {
-				e.Style(style.Background(pal.recessed))
-			} else {
-				hover(e, pal.hover)
-			}
-			if press(e) && (!on || len(a.stack) > 1) {
-				reread()
-				a.stack = []screen{{kind: s.kind, peer: cmp.Or(root.peer, a.o.state.Self)}}
-			}
-		}
-		ui.Box().Style(style.Grow(1))
-		done := ui.Row().Style(style.Width(style.Fill), style.Padding(7, 10), style.Radius(7)).Children(func() {
-			ui.Text("close").Style(style.Grow(1), style.TextColor(pal.mute))
-			label("esc").Style(style.TextColor(pal.meta))
-		})
-		hover(done, pal.hover)
-		if press(done) {
+func (a *app) settingsMenu(compact bool) {
+	c := ui.Current()
+	root := a.stack[0]
+	peer := cmp.Or(root.peer, a.o.state.Self)
+	button := func() ui.Element {
+		return ui.ButtonBase().Style(style.Padding(6, 8), style.Radius(soft), style.Cursor(style.CursorPointer),
+			style.Hover(style.Background(style.LightDark(light.hover, dark.hover))))
+	}
+	done := func() {
+		button().Label("Close settings").OnClick(func() {
 			a.stack = nil
 			a.fresh = nil
 			reread()
+			a.bump()
+		}).Children(func() {
+			ui.Text("close").Style(style.Grow(1))
+			ui.Text("esc").Style(style.MarginStart(8), style.TextColor(style.Palette.TextMuted))
+		})
+	}
+	pages := func() {
+		for _, s := range settingsKinds {
+			on := root.kind == s.kind
+			e := button().Key(s.kind).Label(s.name)
+			if compact {
+				e.Style(style.Padding(5, 1))
+			} else {
+				e.Style(style.Justify(style.Start), style.Width(style.Fill))
+			}
+			if on {
+				e.Current(ui.CurrentPage).Style(style.Background(style.LightDark(light.recessed, dark.recessed)), style.FontWeight(style.Weight(strong)))
+			}
+			e.Children(func() { ui.Text(s.name).Style(style.SingleLine(true)) })
+			e.OnClick(func() {
+				if on && len(a.stack) == 1 {
+					return
+				}
+				reread()
+				a.stack = []screen{{kind: s.kind, peer: peer}}
+				a.bump()
+			})
 		}
+	}
+	menu := ui.Column().Style(style.Background(style.Palette.Surface), style.Gap(2), style.NoShrink(true))
+	if compact {
+		menu.Style(style.Width(style.Fill), style.Padding(4, 6, 6))
+	} else {
+		menu.Style(style.Width(200), style.Padding(16, 10, 12))
+	}
+	menu.Children(func() {
+		if !compact {
+			ui.Text("Settings").Style(style.FontSize(title), style.FontWeight(style.Weight(strong)), style.Padding(0, 8, 2))
+		}
+		ui.Row().Style(style.Width(style.Fill), style.Padding(0, 8), style.Gap(6), style.Align(style.Center)).Children(func() {
+			ui.DynamicOn(func() bool { return c.Theme().Dark }, func(bool) {
+				where(a.o.hue(peer), false, false, p().fg)
+			})
+			ui.Text(a.machineName(peer)).Style(style.Grow(1), style.MinWidth(0), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+			if compact {
+				done()
+			}
+		})
+		if compact {
+			ui.Box().Style(style.Width(style.Fill), style.Columns(style.Repeat(3, style.Fr(1))), style.Gap(2)).Children(pages)
+			return
+		}
+		ui.Box().Style(style.Height(12))
+		pages()
+		ui.Spacer()
+		done()
 	})
 }
 

@@ -527,7 +527,7 @@ private fun Deck(c: Ctx) = HorizontalPager(c.nav.pager, Modifier.fillMaxSize().b
 private fun TopBar(c: Ctx, overview: Boolean, menu: () -> Unit, toggle: () -> Unit) = Column(Modifier.statusBarsPadding()) {
     val pager = c.nav.pager
     Row(Modifier.fillMaxWidth().height(46.dp).padding(start = 10.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.press { if (overview) toggle(); c.nav.home() }.padding(horizontal = 6.dp, vertical = 8.dp)) { T("Orb", size = 16.sp, weight = Strong, color = if (pager.currentPage == 0 && !overview) p.fg else p.meta) }
+        Box(Modifier.press { if (overview) toggle(); c.nav.home() }.padding(horizontal = 6.dp, vertical = 8.dp)) { T("ORB", size = 16.sp, weight = Strong, color = if (pager.currentPage == 0 && !overview) p.fg else p.meta) }
         // A tab held then dragged along the bar takes another place, its neighbours making room as it
         // passes them; held and let go, it opens its menu.
         val ids = c.rt.view.state.tabs.map { it.id }

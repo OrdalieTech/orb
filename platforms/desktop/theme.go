@@ -111,7 +111,7 @@ var (
 	moving = ui.Animation{Spring: ui.SpringOptions{Duration: 300 * time.Millisecond}}
 )
 
-// p is the palette of the appearance the system shows.
+// p is the palette of the window's current appearance.
 func p() *palette {
 	c := ui.Current()
 	if c.Theme().Dark {
@@ -148,7 +148,7 @@ func init() {
 	}
 }
 
-// theme makes the system's light or dark theme Orb's: its face, its paper and ink.
+// makeTheme gives MyGo Orb's face, paper and ink.
 func makeTheme(isDark bool) *ui.Theme {
 	var base ui.Theme
 	var pal *palette
@@ -169,9 +169,19 @@ func makeTheme(isDark bool) *ui.Theme {
 	return &base
 }
 
-func theme() {
-	c := ui.Current()
-	c.SetThemes(makeTheme(false), makeTheme(true))
+var lightTheme, darkTheme = makeTheme(false), makeTheme(true)
+
+func theme() { ui.Current().SetThemes(lightTheme, darkTheme) }
+
+func applyTheme(c *ui.Context, mode string) {
+	switch mode {
+	case "light":
+		c.SetTheme(lightTheme)
+	case "dark":
+		c.SetTheme(darkTheme)
+	default:
+		c.SetTheme(nil) // Resume the custom pair installed when the window opened.
+	}
 }
 
 // label is small caps in medium weight, tracked out as small text wants; everything else is
@@ -568,51 +578,40 @@ func where(n int, live, asks bool, here style.Color) ui.Element {
 }
 
 func wordmark(ink style.Color) {
-	ui.Text("Orb").Style(style.FontSize(15), style.FontWeight(style.Bold), style.TextColor(ink))
+	ui.Text("ORB").Style(style.FontSize(15), style.FontWeight(style.Bold), style.TextColor(ink))
 }
 
-// actionLine is one line per action (a tool call, a thought, a group of them): a mark, the verb,
-// what it acted on, what came of it. Settled rows sit quiet in mute/meta; live actions get the
-// pulsing dot and full ink; failures surface in rupture.
-func actionLine(verb, target, result string, live, failed bool, open *bool) ui.Element {
+// Status colors the disclosure, never replaces it: failed and running calls open too.
+func actionLine(verb, target, result string, live, failed, open bool) ui.Element {
 	pal := p()
 	verbInk, targetInk := pal.mute, pal.meta
-	if live || (open != nil && *open) {
+	if live || open {
 		verbInk, targetInk = pal.fg, pal.mute
 	}
 	return ui.Row().Style(style.Width(style.Fill), style.Padding(3, 0, 3, 0), style.Align(style.Center)).Children(func() {
 		ui.Row().Style(style.Width(16), style.Align(style.Center)).Children(func() {
-			switch {
-			case live:
-				telemetryLoader(pal.fg, 12, 10)
-			case failed:
-				ink := rupture
-				ui.Box().Style(style.Width(10), style.Height(10)).Draw(func(pt *ui.Painter, r ui.Rect) {
-					p0, p1 := r.X+2.2, r.X+r.W-2.2
-					q0, q1 := r.Y+2.2, r.Y+r.H-2.2
-					pt.Line(p0, q0, p1, q1, 1.5, ink)
-					pt.Line(p1, q0, p0, q1, 1.5, ink)
-				})
-			case open != nil:
-				opened := *open
-				ink := pal.meta.Alpha(0.8)
-				ui.Box().Style(style.Width(10), style.Height(10)).Draw(func(pt *ui.Painter, r ui.Rect) {
-					cx, cy := r.X+r.W/2, r.Y+r.H/2
-					if opened {
-						pt.StrokePolyline([][2]float32{
-							{cx - 3.2, cy - 1.5},
-							{cx, cy + 1.8},
-							{cx + 3.2, cy - 1.5},
-						}, 1.5, ink)
-					} else {
-						pt.StrokePolyline([][2]float32{
-							{cx - 1.5, cy - 3.2},
-							{cx + 1.8, cy},
-							{cx - 1.5, cy + 3.2},
-						}, 1.5, ink)
-					}
-				})
+			ink := pal.meta
+			if failed {
+				ink = rupture
+			} else if live {
+				ink = pal.active
 			}
+			ui.Box().Style(style.Width(10), style.Height(10)).Draw(func(pt *ui.Painter, r ui.Rect) {
+				cx, cy := r.X+r.W/2, r.Y+r.H/2
+				if open {
+					pt.StrokePolyline([][2]float32{
+						{cx - 3.2, cy - 1.5},
+						{cx, cy + 1.8},
+						{cx + 3.2, cy - 1.5},
+					}, 1.5, ink)
+				} else {
+					pt.StrokePolyline([][2]float32{
+						{cx - 1.5, cy - 3.2},
+						{cx + 1.8, cy},
+						{cx - 1.5, cy + 3.2},
+					}, 1.5, ink)
+				}
+			})
 		})
 		ui.Text(verb).Style(style.MinWidth(68), style.MarginEnd(8), style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(verbInk), style.SingleLine(true))
 		ui.Text(target).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.FontSize(12), style.TextColor(targetInk), style.SingleLine(true)).Tooltip(target)

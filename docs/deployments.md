@@ -43,13 +43,13 @@ is tested but is not released or is limited. **In progress** is under active dev
 | Team agent container | Preview: Buzz (native) live against a Buzz relay and a fake one in the Go suite; Telegram end-to-end in Docker, not in CI | all | SQLite on the agent's volume | full peer | `docker build platforms/agent` |
 | Go SDK embedding | Stable | host-defined | host-defined (`host.Host`) | library | `go get` |
 | Windows | Preview: full suite green in CI, not released yet | all | SQLite | full peer | build from source |
-| Browser (Wasm worker) | Preview: as a Mitosis peer, end-to-end under Node (and once by hand in headless Firefox) | FS tools | tab memory; IndexedDB as a peer | outbound client, or full peer (dials) | static files |
+| Browser (Wasm worker) | Preview: standalone local workspace on `orb.ordalie.com` + Mitosis peer, end-to-end under Node and Chromium | FS tools | tab memory & IndexedDB | standalone local peer, or joins a sync group | static files (`orb.ordalie.com`) |
 | Cloudflare Durable Objects | Preview: end-to-end in workerd (CI) and on Cloudflare | FS tools | Durable Object storage | full peer (accepts streams) | `make worker-deploy` |
 | Android (Termux) | Preview: builds, not validated on device | all | SQLite | full peer | build from source |
 | iOS via iSH | Preview: builds, not validated on device | all (slow) | SQLite | full peer | build from source |
 | WASI runtimes | Planned (core suites pass under wazero) | FS tools | preopened directories | — | — |
-| Android app | Preview: standalone and paired, tested on device | all (Android shell) | app sandbox SQLite | full peer | `./gradlew assembleDebug` |
-| iOS app | Preview: simulator build and pairing in CI | none on the phone; conversations run on paired machines | app sandbox SQLite | full peer | `platforms/ios/build.sh` |
+| Android app | Preview: standalone and paired, signed APK in releases | all (Android shell) | app sandbox SQLite | full peer | `./gradlew assembleDebug` |
+| iOS app | Preview: standalone local Orb with embedded ARM64 Alpine Linux (`iSH-ARM64`), iPhone/iPad/iPhone Duo UI, TestFlight & CI | all (embedded Alpine Linux) | app sandbox SQLite | full peer | `platforms/ios/build.sh` |
 | Desktop app | Preview | the local `orb`'s | the local `orb`'s | the local Mitosis | `platforms/desktop/build.sh` |
 
 ## Targets
@@ -110,17 +110,13 @@ release workflow packages and verifies them; until then, build with `go build ./
 
 ### Browser
 
-A browser tab can be one of your devices, a full Mitosis peer (`platforms/browser/web/peer.js`,
-which `make browser-build` ships with `peer.wasm`): it runs the Worker runtime over IndexedDB,
-joins an invitation, and follows its owner's sync group, so its Orb has the owner's providers and
-memory ("Profile sync" in ARCHITECTURE.md). The page does this and nothing else: run `orb mitosis
---browser` on your device, which from then on listens for the page on loopback and opens it at
-https://ordalietech.github.io/orb/ with the invitation in the link, then confirm the tab's
-fingerprint there. The tab is then in your sync group: its Home lists the threads of every device of the group, which
-open and go on from the tab where a device lets it, and the conversations it runs itself use your
-providers and memory with no key typed, across reloads; the calls
-the browser refuses for lack of CORS go through your online devices (see
-[ARCHITECTURE.md](ARCHITECTURE.md#wasm-host-and-browser-page)).
+A browser tab runs Orb locally as a full Mitosis peer (`platforms/browser/web/peer.js`, shipped with
+`peer.wasm` at `https://orb.ordalie.com`): it boots directly into an empty local workspace backed by
+IndexedDB so you can add an API key inline and start chatting immediately with no server or pairing
+step required. You can also pair the tab into your sync group at any time (`orb mitosis --browser`
+on another machine, or **Pair a device** in the workspace), after which its Home lists threads from
+every paired device and shares your synced providers and memory. Calls the browser refuses for lack
+of CORS route through your online devices (see [ARCHITECTURE.md](ARCHITECTURE.md#wasm-host-and-browser-page)).
 
 ```sh
 make browser-serve        # http://127.0.0.1:8787
@@ -196,12 +192,13 @@ session.
 
 ### iOS app
 
-iOS apps cannot spawn processes, so `platforms/ios` links `cmd/orb` into the app as a static
-library (`go build -buildmode=c-archive`) and runs `orb mitosis run`, then `orb app`, over two
-pipes; `platforms/apple` is the Swift renderer of that view. The phone has no shell and starts no
-Orb of its own: a new conversation starts on a paired machine. `platforms/ios/README.md` has the
-build and the CI run. Termux and iSH are GPLv3, so the apps interoperate with them rather than
-embed them.
+`platforms/ios` links `cmd/orb` into a native SwiftUI app (`platforms/apple`) as a static library
+(`go build -buildmode=c-archive`) and embeds an interpreted, zero-JIT ARM64 Alpine Linux runtime
+(`iSH-ARM64`) sharing `/workspace` with `Documents/workspace`. The phone runs a full standalone
+local Orb (local tools, files, interactive terminal, and sessions) and pairs directly over Mitosis
+with your Mac, Linux servers, Android devices, and browser tabs. `platforms/apple` also adapts
+natively to iPad split layouts and iPhone Duo (folded, unfolded, book, and tabletop postures).
+`platforms/ios/README.md` covers the local build, simulator tests, and CI.
 
 ### Desktop app
 

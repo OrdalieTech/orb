@@ -231,7 +231,7 @@ func open(object js.Value) js.Value {
 				if err := store.Select(ctx, args[0].String(), args[1].String()); err != nil {
 					return nil, err
 				}
-				go func() { _ = instance.RefreshModels(context.Background(), false) }()
+				_ = instance.SyncAuth(ctx)
 			}
 			rows, err := store.Accounts(ctx)
 			if err != nil {
@@ -252,6 +252,53 @@ func open(object js.Value) js.Value {
 					pName = def.Name
 				}
 				out = append(out, item{ID: r.ID, Provider: r.Provider, ProviderName: pName, Name: r.Name, Auth: string(r.Type), Active: r.Active})
+			}
+			raw, err := json.Marshal(out)
+			return string(raw), err
+		})
+	})
+	// providers lists single-key providers that can be configured directly in this browser tab.
+	set("providers", func(js.Value, []js.Value) any {
+		return promise(func() (any, error) {
+			instance := opened.Load()
+			if instance == nil {
+				return nil, errors.New("the object's Orb is not open")
+			}
+			raw, err := json.Marshal(instance.LocalProviders())
+			return string(raw), err
+		})
+	})
+	// setKey saves an API key into this tab's local store and returns updated models immediately.
+	set("setKey", func(_ js.Value, args []js.Value) any {
+		return promise(func() (any, error) {
+			instance := opened.Load()
+			if instance == nil {
+				return nil, errors.New("the object's Orb is not open")
+			}
+			if len(args) < 2 {
+				return nil, errors.New("provider and API key are required")
+			}
+			out, err := instance.SetAPIKey(context.Background(), args[0].String(), args[1].String())
+			if err != nil {
+				return nil, err
+			}
+			raw, err := json.Marshal(out)
+			return string(raw), err
+		})
+	})
+	// removeAccount removes a credential from this tab's local store and returns updated models.
+	set("removeAccount", func(_ js.Value, args []js.Value) any {
+		return promise(func() (any, error) {
+			instance := opened.Load()
+			if instance == nil {
+				return nil, errors.New("the object's Orb is not open")
+			}
+			if len(args) < 2 {
+				return nil, errors.New("provider and account id are required")
+			}
+			out, err := instance.RemoveAccount(context.Background(), args[0].String(), args[1].String())
+			if err != nil {
+				return nil, err
 			}
 			raw, err := json.Marshal(out)
 			return string(raw), err

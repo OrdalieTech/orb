@@ -38,6 +38,10 @@
   let loadingProviders = $state(false);
   let loadingAccounts = $state(false);
   let selfModelCounts = $state(new Map());
+  let localKeyVendor = $state("");
+  let localKeyValue = $state("");
+  let localKeySaving = $state(false);
+  let localKeyError = $state("");
   let secretText = $state("");
   let secretVisible = $state(false);
   let manualPasteOpen = $state(false);
@@ -144,16 +148,21 @@
     manualPasteOpen = false;
     copiedCode = false;
     copiedLink = false;
+    localKeyVendor = vendorId || "";
+    localKeyValue = "";
+    localKeyError = "";
   });
 
   async function loadProviders(peer, vendor) {
     const m = orb.getMachine(peer);
     if (!m || m.self) {
       loadingAccounts = true;
+      loadingProviders = !orb.providersByPeer[orb.state.self];
       try {
         const [rawAccounts, avail] = await Promise.all([
           orb.rawTab.accounts().catch(() => []),
           orb.rawTab.rpc("get_available_models").catch(() => ({ models: [] })),
+          orb.readMeta(orb.state.self, "providers").catch(() => {}),
         ]);
         const sorted = [...(rawAccounts || [])].sort(
           (a, b) =>
@@ -170,6 +179,7 @@
         orb.ensureDefaults(orb.state.self);
       } finally {
         loadingAccounts = false;
+        loadingProviders = false;
       }
       return;
     }
@@ -473,13 +483,43 @@
     manualPasteOpen = false;
   }
 
+  async function saveTabKey(providerId) {
+    const key = localKeyValue.trim();
+    if (!providerId || !key || localKeySaving) return;
+    localKeySaving = true;
+    localKeyError = "";
+    try {
+      await orb.saveLocalKey(providerId, key);
+      localKeyValue = "";
+      localKeyVendor = "";
+      orb.showToast("API key saved in this browser");
+      await loadProviders(orb.state.self, "");
+    } catch (err) {
+      localKeyError = err?.message || String(err);
+    } finally {
+      localKeySaving = false;
+    }
+  }
+
+  async function removeTabAccount(providerId, accountId) {
+    try {
+      await orb.removeLocalAccount(providerId, accountId);
+      orb.showToast("removed key");
+      await loadProviders(orb.state.self, "");
+    } catch (err) {
+      orb.showError(err?.message || String(err));
+    }
+  }
+
   let remoteProviders = $derived(orb.providersByPeer[peerId] || []);
+  let selfProviders = $derived(orb.providersByPeer[orb.state.self] || []);
   let remoteAccounts = $derived(orb.accountsByPeer[peerId] || []);
   let selfAccounts = $derived(orb.accountsByPeer[orb.state.self] || []);
   let filteredProviders = $derived.by(() => {
+    const list = activeMachine?.self || !activeMachine ? selfProviders : remoteProviders;
     const q = providerQuery.trim().toLowerCase();
-    if (!q) return remoteProviders;
-    return remoteProviders.filter(p => `${p.name} ${p.id}`.toLowerCase().includes(q));
+    if (!q) return list;
+    return list.filter(p => `${p.name} ${p.id}`.toLowerCase().includes(q));
   });
   let filteredAccounts = $derived(
     filterAccountsByQuery(
@@ -847,34 +887,98 @@
           {/if}
 
           {#if !activeMachine || activeMachine.self}
-            <p class="meta sub-gap">accounts synced to this tab</p>
+            <p class="meta sub-gap">keys stored locally in this browser (or synced via Mitosis)</p>
+            {#if filteredAccounts.length > 0 || loadingAccounts}
+              <div class="sec">
+                <div class="hud-label"><span class="idx">01</span><span>accounts</span></div>
+                {#if filteredAccounts.length > 0}
+                  {#each filteredAccounts as a (a.provider + "/" + a.id)}
+                    {@const cnt = selfModelCounts.get(a.provider)}
+                    <div class="row">
+                      <div class="row-main">
+                        <strong>{a.name}</strong>
+                        <p class="meta">
+                          {[
+                            providerLabel(a),
+                            a.auth === "oauth" ? "account" : "api key",
+                            cnt ? `${cnt} model${cnt === 1 ? "" : "s"}` : "",
+                          ].filter(Boolean).join(" · ")}
+                        </p>
+                      </div>
+                      <div class="actions">
+                        <button
+                          type="button"
+                          class="btn"
+                          class:subtle={!a.active}
+                          class:inverted={a.active}
+                          onclick={() => !a.active && orb.switchAccount(orb.state.self, a.provider, a.id)}
+                        >{a.active ? "in use" : "use ›"}</button>
+                        {#if a.auth === "api_key"}
+                          <button
+                            type="button"
+                            class="btn plain"
+                            onclick={() => removeTabAccount(a.provider, a.id)}
+                          >remove</button>
+                        {/if}
+                      </div>
+                    </div>
+                  {/each}
+                {:else}
+                  <p class="meta sub-gap">reading accounts…</p>
+                {/if}
+              </div>
+            {/if}
+
             <div class="sec">
-              <div class="hud-label"><span class="idx">01</span><span>accounts</span></div>
-              {#if filteredAccounts.length > 0}
-                {#each filteredAccounts as a (a.provider + "/" + a.id)}
-                  {@const cnt = selfModelCounts.get(a.provider)}
+              <div class="hud-label"><span class="idx">{filteredAccounts.length > 0 ? "02" : "01"}</span><span>api keys</span></div>
+              {#if loadingProviders && filteredProviders.length === 0}
+                <p class="meta sub-gap">loading providers…</p>
+              {:else}
+                {#each filteredProviders as p (p.id)}
+                  {@const editing = localKeyVendor === p.id}
                   <div class="row">
                     <div class="row-main">
-                      <strong>{a.name}</strong>
+                      <strong>{p.name}</strong>
                       <p class="meta">
-                        {[
-                          providerLabel(a),
-                          a.auth === "oauth" ? "account" : "api key",
-                          cnt ? `${cnt} model${cnt === 1 ? "" : "s"}` : "",
-                        ].filter(Boolean).join(" · ")}
+                        {p.ready ? `ready · ${p.models} model${p.models === 1 ? "" : "s"}` : `${p.models} model${p.models === 1 ? "" : "s"}`}
                       </p>
                     </div>
                     <button
                       type="button"
                       class="btn"
-                      class:subtle={!a.active}
-                      class:inverted={a.active}
-                      onclick={() => !a.active && orb.switchAccount(orb.state.self, a.provider, a.id)}
-                    >{a.active ? "in use" : "use ›"}</button>
+                      class:inverted={editing}
+                      class:subtle={!editing}
+                      onclick={() => {
+                        localKeyVendor = editing ? "" : p.id;
+                        localKeyValue = "";
+                        localKeyError = "";
+                      }}
+                    >{editing ? "cancel" : p.ready ? "replace key" : "add key ›"}</button>
                   </div>
+                  {#if editing}
+                    <div class="ans-row">
+                      <input
+                        type="password"
+                        bind:value={localKeyValue}
+                        placeholder={`Paste ${p.name} API key…`}
+                        aria-label={`${p.name} API key`}
+                        autocomplete="off"
+                        spellcheck="false"
+                        disabled={localKeySaving}
+                        onkeydown={e => { if (e.key === "Enter") saveTabKey(p.id); }}
+                      />
+                      <button
+                        type="button"
+                        class="btn inverted"
+                        disabled={localKeySaving || !localKeyValue.trim()}
+                        onclick={() => saveTabKey(p.id)}
+                      >{localKeySaving ? "saving…" : "save"}</button>
+                    </div>
+                    {#if localKeyError}
+                      <p class="meta alarm">{localKeyError}</p>
+                    {/if}
+                  {/if}
                 {/each}
-              {:else}
-                <p class="meta sub-gap">{loadingAccounts ? "reading accounts…" : "no shared accounts yet"}</p>
               {/if}
             </div>
           {:else}
@@ -1285,7 +1389,9 @@
           {/each}
 
           <div class="actions">
-            <button type="button" class="btn inverted" onclick={() => (orb.spreadModalOpen = true)}>+ pair another device</button>
+            <button type="button" class="btn inverted" onclick={() => (orb.spreadModalOpen = true)}>
+              {(orb.home.machines || []).some(m => !m.self) ? "+ pair another device" : "+ pair a device"}
+            </button>
           </div>
         </div>
 

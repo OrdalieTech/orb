@@ -16,6 +16,7 @@ import {
   parseFileTabId,
   syncWorkspaces,
   focusWorkspaceTab,
+  placeSplitSession,
   splitWorkspace,
   closeWorkspaceLeaf,
   detachWorkspaceLeaf,
@@ -244,6 +245,45 @@ test("Arc workspaces: splitting tab 1 leaves tab 2 unsplit, switching restores s
   assert.equal(closedLast.removedWorkspace, true);
   assert.equal(closedLast.workspaces.length, 1);
   assert.equal(closedLast.activeWorkspaceId, ws2.id);
+});
+
+test("a first message fills the submitting Home pane after the state frame adds a tab", () => {
+  const [ws] = syncWorkspaces([], ["chat"]);
+  const split = splitWorkspace([ws], ws.id);
+  const synced = syncWorkspaces(split.workspaces, ["chat", "new"]);
+  const placed = placeSplitSession(synced, ws.id, split.createdId, "new");
+  assert.equal(placed.length, 1);
+  assert.equal(placed[0].activeTileId, split.createdId);
+  assert.deepEqual(placed[0].tree.a, ws.tree);
+  assert.deepEqual(placed[0].tree.b, { id: split.createdId, tab: "new" });
+  assert.equal(syncWorkspaces(placed, ["chat", "new"]), placed);
+});
+
+test("a split of two Home panes survives sync and a reply leaves the user's new focus alone", () => {
+  const split = splitWorkspace([], "");
+  const [ws] = syncWorkspaces(split.workspaces, []);
+  const synced = syncWorkspaces([ws], ["other", "new"]);
+  for (const active of [ws.id, synced[1].id, ""]) {
+    const placed = placeSplitSession(synced, active, ws.tree.a.id, "new");
+    assert.deepEqual(placed.map(w => w.id), [ws.id, synced[1].id]);
+    assert.equal(placed[0].tree.a.tab, "new");
+    assert.equal(placed[0].tree.b.tab, "");
+    assert.equal(placed[0].activeTileId, ws.tree.b.id);
+    assert.equal(placed[1], synced[1]);
+  }
+});
+
+test("a late start cannot replace a filled or closed pane or steal a tab the user selected", () => {
+  const [ws] = syncWorkspaces([], ["chat"]);
+  const split = splitWorkspace([ws], ws.id);
+  const synced = syncWorkspaces(split.workspaces, ["chat", "new", "other"]);
+  const filled = focusWorkspaceTab(synced, ws.id, "other", split.createdId).workspaces;
+  const closed = closeWorkspaceLeaf(synced, ws.id, ws.id, split.createdId).workspaces;
+  for (const current of [filled, closed]) {
+    assert.equal(placeSplitSession(current, ws.id, split.createdId, "new"), current);
+  }
+  assert.equal(placeSplitSession(synced, synced[1].id, split.createdId, "new"), synced);
+  assert.equal(placeSplitSession(synced, ws.id, split.createdId, "chat"), synced);
 });
 
 test("serializeWorkspaces and deserializeWorkspaces round-trip v2 and migrate legacy trees", () => {

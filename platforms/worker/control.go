@@ -6,14 +6,17 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/OrdalieTech/orb/agent"
 	"github.com/OrdalieTech/orb/agent/config"
 	"github.com/OrdalieTech/orb/agent/extensions"
 	"github.com/OrdalieTech/orb/ai"
+	aiauth "github.com/OrdalieTech/orb/ai/auth"
 	"github.com/OrdalieTech/orb/ai/auth/oauth"
 	aimodels "github.com/OrdalieTech/orb/ai/models"
+	"github.com/OrdalieTech/orb/ai/providers"
 	"github.com/OrdalieTech/orb/engine"
 )
 
@@ -169,6 +172,103 @@ func (instance *Instance) SetDefaultModel(ctx context.Context, provider, id, lev
 		_ = session.SetModelAndThinking(ctx, m, ptr)
 	}
 	return nil
+}
+
+// LocalProvider describes a provider that can accept a direct API key in a browser or Worker runtime.
+type LocalProvider struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Models int    `json:"models"`
+	Ready  bool   `json:"ready"`
+}
+
+// LocalProviders lists built-in single-key providers along with model counts and auth status.
+func (instance *Instance) LocalProviders() []LocalProvider {
+	counts := map[string]int{}
+	if instance != nil && instance.registry != nil {
+		for _, m := range instance.registry.Models() {
+			counts[string(m.Provider)]++
+		}
+	}
+	out := make([]LocalProvider, 0, 24)
+	for _, p := range providers.List() {
+		if p.Methods.APIKey == nil {
+			continue
+		}
+		if _, ok := p.Methods.APIKey.(aiauth.EnvAPIKeyAuth); !ok && p.ID != "anthropic" {
+			continue
+		}
+		if p.ID == "azure" {
+			continue
+		}
+		id := string(p.ID)
+		ready := instance != nil && instance.registry != nil && instance.registry.HasConfiguredAuth(id, nil)
+		out = append(out, LocalProvider{ID: id, Name: p.Name, Models: counts[id], Ready: ready})
+	}
+	return out
+}
+
+// SyncAuth reloads stored credentials into the registry and updates an unset or unauthenticated
+// session model without blocking on a network catalog refresh.
+func (instance *Instance) SyncAuth(ctx context.Context) error {
+	if instance == nil || instance.registry == nil {
+		return nil
+	}
+	if err := instance.registry.RefreshAuth(); err != nil {
+		return err
+	}
+	if session := instance.Session(); session != nil {
+		session.RefreshCurrentModelFromRegistry(instance.registry)
+		cur := session.Agent().Model()
+		if cur == nil || agent.IsUnknownModel(cur) || !instance.registry.HasConfiguredAuth(string(cur.Provider), nil) {
+			if settings, err := instance.Settings(); err == nil {
+				if def := agent.DefaultModel(instance.registry, settings); def != nil {
+					_ = session.SetModelAndThinking(ctx, *def, nil)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// SetAPIKey stores a provider API key in this object's account store and activates its models immediately.
+func (instance *Instance) SetAPIKey(ctx context.Context, provider, key string) (DefaultModels, error) {
+	provider, key = strings.TrimSpace(provider), strings.TrimSpace(key)
+	if provider == "" || key == "" {
+		return DefaultModels{}, errors.New("provider and API key are required")
+	}
+	def, ok := providers.Get(ai.ProviderID(provider))
+	if !ok || def.Methods.APIKey == nil {
+		return DefaultModels{}, errors.New("unsupported provider " + provider)
+	}
+	if instance == nil || instance.accounts == nil {
+		return DefaultModels{}, errors.New("account store unavailable")
+	}
+	if _, err := instance.accounts.Login(ctx, provider, aiauth.APIKeyCredential(key)); err != nil {
+		return DefaultModels{}, err
+	}
+	if err := instance.SyncAuth(ctx); err != nil {
+		return DefaultModels{}, err
+	}
+	return instance.DefaultModels()
+}
+
+// RemoveAccount removes a stored credential from this object's account store and refreshes available models.
+func (instance *Instance) RemoveAccount(ctx context.Context, provider, id string) (DefaultModels, error) {
+	provider, id = strings.TrimSpace(provider), strings.TrimSpace(id)
+	if provider == "" || id == "" {
+		return DefaultModels{}, errors.New("provider and account id are required")
+	}
+	if instance == nil || instance.accounts == nil {
+		return DefaultModels{}, errors.New("account store unavailable")
+	}
+	if err := instance.accounts.Remove(ctx, provider, id); err != nil {
+		return DefaultModels{}, err
+	}
+	if err := instance.SyncAuth(ctx); err != nil {
+		return DefaultModels{}, err
+	}
+	return instance.DefaultModels()
 }
 
 // HasModelStore reports whether models-store.json has already been populated in this object's Store.

@@ -114,6 +114,9 @@
         {/if}
       </div>
       <p class="wait-row"><i class="led round live"></i><span>waiting for approval…</span></p>
+      <div class="actions">
+        <button type="button" class="btn subtle" onclick={() => orb.cancelApproval()}>use browser locally</button>
+      </div>
     </div>
   {:else if orb.screen === "elsewhere"}
     <div class="pair-card">

@@ -112,6 +112,8 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
   const subagentsMode = demoMode === "subagents";
   const onboardMode = demoMode === "onboard";
   const showcaseMode = demoMode === "showcase";
+  const standaloneMode = demoMode === "standalone";
+  let localKeys = new Map();
   const requestedTabs = tabCount > 0 ? tabCount : (parseInt(search?.get("tabs") || "0", 10) || 0);
   const selfId = "orb:ed25519:TABBENCH00000000000000000000000000000000001";
   const macId = "orb:ed25519:MACBOOKP00000000000000000000000000000000002";
@@ -1299,6 +1301,14 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
       { id: macId, name: "MacBook Pro", self: false, connected: true, launch: true, hue: 1, running: [], folders: [] },
     );
   }
+  if (standaloneMode) {
+    tabs.length = 0;
+    entries.length = 0;
+    machines.length = 0;
+    machines.push(
+      { id: selfId, name: "this tab", self: true, connected: true, launch: false, hue: 0, running: [{ instance: "inst-local", label: "this tab", busy: false, open: false }], folders: [] },
+    );
+  }
   return {
     async mitosisAdmin(method, paramsJSON) {
       const p = JSON.parse(paramsJSON || "{}");
@@ -2062,6 +2072,26 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
       return JSON.stringify({ memory: true, tasks: true, titles: true, questions: true });
     },
     async models() {
+      if (standaloneMode) {
+        if (localKeys.size === 0) {
+          return JSON.stringify({ default: "", thinking: "off", levels: [], models: [] });
+        }
+        const first = [...localKeys.keys()][0];
+        const sample = {
+          anthropic: ["anthropic/claude-sonnet-4-6", "anthropic/claude-opus-4-6"],
+          openai: ["openai/gpt-5.4", "openai/gpt-5.4-mini"],
+          google: ["google/gemini-2.5-pro", "google/gemini-2.5-flash"],
+          mistral: ["mistral/mistral-large-latest"],
+          openrouter: ["openrouter/anthropic/claude-sonnet-4-6"],
+        };
+        const list = [...localKeys.keys()].flatMap(k => sample[k] || [`${k}/default`]);
+        return JSON.stringify({
+          default: list[0],
+          thinking: "medium",
+          levels: ["off", "low", "medium", "high"],
+          models: list,
+        });
+      }
       if (onboardMode) {
         return JSON.stringify({ default: "", thinking: "off", levels: [], models: [] });
       }
@@ -2069,17 +2099,49 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         default: "anthropic/claude-sonnet-4-6",
         thinking: "high",
         levels: ["off", "low", "medium", "high", "max"],
-        models: tabs[0].models,
+        models: tabs[0]?.models || ["anthropic/claude-sonnet-4-6"],
       });
     },
+    async providers() {
+      const list = [
+        { id: "anthropic", name: "Anthropic", models: 12 },
+        { id: "openai", name: "OpenAI", models: 18 },
+        { id: "google", name: "Google", models: 14 },
+        { id: "mistral", name: "Mistral", models: 10 },
+        { id: "openrouter", name: "OpenRouter", models: 40 },
+      ];
+      return JSON.stringify(list.map(p => ({ ...p, ready: standaloneMode ? localKeys.has(p.id) : p.id === "anthropic" })));
+    },
     async accounts() {
+      if (standaloneMode) {
+        return JSON.stringify(
+          [...localKeys.keys()].map(p => ({ id: "default", provider: p, provider_name: p, name: "API key", auth: "api_key", active: true })),
+        );
+      }
       return JSON.stringify([
         { id: "acc-1", provider: "anthropic", provider_name: "Anthropic", name: "work@ordalie.com", auth: "oauth", active: true },
       ]);
     },
+    async setKey(provider, key) {
+      if (!provider || !String(key || "").trim()) throw new Error("provider and API key are required");
+      localKeys.set(provider, String(key).trim());
+      return this.models();
+    },
+    async removeAccount(provider) {
+      localKeys.delete(provider);
+      return this.models();
+    },
     async command(raw) {
       const f = JSON.parse(raw);
-      emit(JSON.stringify({ type: "response", id: f.id, success: true, data: { models: [{ provider: "anthropic", id: "claude-sonnet-4-6" }], model: { provider: "anthropic", id: "claude-sonnet-4-6" } } }));
+      const hasLocal = !standaloneMode || localKeys.size > 0;
+      emit(JSON.stringify({
+        type: "response",
+        id: f.id,
+        success: true,
+        data: hasLocal
+          ? { models: [{ provider: "anthropic", id: "claude-sonnet-4-6" }], model: { provider: "anthropic", id: "claude-sonnet-4-6" } }
+          : { models: [], model: null },
+      }));
       return null;
     },
   };

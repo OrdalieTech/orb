@@ -220,18 +220,12 @@
   {@const actions = row.actions || []}
   <div class="row-said">
     {#if actions.length === 1}
-      <ActionItem action={actions[0]} {tabId} {expandedMap} {onToggle} />
+      <ActionItem action={actions[0]} {tabId} {expandedMap} onToggle={key => onToggle(key, row.k)} />
     {:else if actions.length > 1}
       {@const groupOpen = !!expandedMap.get(row.k)}
       <div class="run-group">
         <button class="run-head" type="button" data-no-copy onclick={() => onToggle(row.k)} aria-expanded={groupOpen}>
-          <span class="run-glyph">
-            {#if row.live}
-              <i class="led round live" style="--hue: var(--active)"></i>
-            {:else}
-              <span>{groupOpen ? "⌄" : "›"}</span>
-            {/if}
-          </span>
+          <span class="run-glyph" aria-hidden="true">{groupOpen ? "⌄" : "›"}</span>
           <b class:live={row.live} class:open={groupOpen}>{row.live ? "working" : "worked"}</b>
           <span class="run-what">{[row.what, !groupOpen && row.now].filter(Boolean).join(" · ")}</span>
           {#if row.failed > 0}
@@ -705,9 +699,7 @@
     color: var(--rupture);
   }
   .run-body {
-    margin-left: 7px;
-    padding-left: 11px;
-    animation: drop-in 140ms var(--ease);
+    padding-left: 16px;
   }
   .pictures {
     display: flex;

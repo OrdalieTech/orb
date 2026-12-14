@@ -477,6 +477,51 @@ try {
     return { singleRow, takeover, checked, freshQuestion, promptRestored, gallery, runningOnly, waitingOnly };
   })()`));
   await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1360, height: 860, deviceScaleFactor: 2, mobile: false });
+  await cdp.eval(`localStorage.clear()`);
+  await cdp.send("Page.navigate", { url: `${url}/?bench=1&rows=500&open=heavy` });
+  Object.assign(interactive, await cdp.eval(`(async () => {
+    const frame = () => new Promise(requestAnimationFrame);
+    const deadline = Date.now() + 8000;
+    const active = s => document.querySelector('.carousel-card.active ' + s);
+    while (!active('[data-prompt-key="tab-heavy"]') && Date.now() < deadline) await frame();
+    const history = active('.transcript');
+    await document.fonts.ready;
+    await frame(); await frame();
+    history.dispatchEvent(new WheelEvent('wheel', { deltaY: -1400, bubbles: true }));
+    history.scrollTop = history.scrollHeight / 2;
+    await frame(); await frame();
+    const head = [...history.querySelectorAll('.run-head')].find(el => el.getBoundingClientRect().y >= 0);
+    head.scrollIntoView({ block: 'center' });
+    await frame(); await frame();
+    const group = head.closest('.run-group');
+    head.click(); await frame();
+    const edit = group.querySelectorAll('.act-line')[2];
+    edit.click(); await frame();
+    await window.__orbBench.startStreamBurst('tab-heavy', 2, 10);
+    await frame();
+    let historyToggle = history.scrollTop > 0 && history.scrollTop + history.clientHeight < history.scrollHeight &&
+      group.querySelectorAll('.act-pane').length === 1 && !!group.querySelector('.diff-line');
+    edit.click(); await frame();
+    historyToggle &&= !group.querySelector('.act-pane') && head.ariaExpanded === 'true';
+    head.click(); await frame();
+    historyToggle &&= !group.querySelector('.act-line') && head.ariaExpanded === 'false';
+    const tabs = () => document.querySelectorAll('.tab-strip > .tab-chip, .tab-strip > .tab-group').length;
+    const before = tabs();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'd', metaKey: true }));
+    await frame();
+    active('.home .peer-select').click();
+    await frame();
+    const input = active('.home .prompt-input');
+    input.focus();
+    input.value = 'In this split';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    while (active('.home') && Date.now() < deadline) await frame();
+    const splitSend = before === tabs() && !!active('[data-prompt-key="tab-heavy"]') &&
+      document.querySelector('.tab-group').textContent.includes('In this split') && active('.focused .prompt-input') === document.activeElement;
+    return { historyToggle, splitSend };
+  })()`));
+  await cdp.eval(`localStorage.clear()`);
   await cdp.send("Page.navigate", { url: `${url}/?bench=1&demo=running` });
   Object.assign(interactive, await cdp.eval(`(async () => {
     const frame = () => new Promise(requestAnimationFrame);

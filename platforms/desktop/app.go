@@ -59,7 +59,9 @@ type app struct {
 	instant          bool                           // a key acted: the frame shows what it did at once, nothing a key does animates
 	closed           []string                       // the threads of the tabs closed, newest last, which ⌘⇧T reopens
 	scale            float32                        // the window's zoom (⌘= ⌘- ⌘0), 0 for 1
-	scaleInited      bool                           // true once initial Prefs.FontScale was applied or user zoomed
+	appearanceLoaded bool                           // the first state supplied the window's preferences
+	themeMode        string                         // auto, light or dark
+	splitOpacity     *ui.Signal[float64]            // shared by retained split panes
 	entering         style.Attr                     // how the tile being built shows what it switched to
 	rev              *ui.Signal[int]                // bumped when state changes to re-run dynamic view
 	sigs             map[string]*ui.Signal[string]  // cached text-input signals keyed by id
@@ -112,11 +114,11 @@ type app struct {
 	shells           map[string]*shell // each conversation's terminal, while it lives
 	defaults         map[string]*Tab   // what a new conversation on each machine starts on, as it last said
 
-	expanded        map[string]bool              // the actions open, by tab and key
-	activityToggled map[string]bool              // tabs where user explicitly toggled liveActivityBar
-	details         map[string]map[string]string // what an open action was given and returned
-	pics            map[string]*ui.Bitmap        // pictures by reference and size
-	loading         map[string]bool              // pictures asked for
+	expanded        map[string]bool          // the actions open, by tab and key
+	activityToggled map[string]int           // per-tab disclosure revision of the live activity bar
+	details         map[string]*actionDetail // what an open action was given and returned
+	pics            map[string]*ui.Bitmap    // pictures by reference and size
+	loading         map[string]bool          // pictures asked for
 
 	query            string                     // the model sheet's search
 	modelProvider    string                     // selected provider filter inside modelSheet
@@ -401,6 +403,7 @@ func (a *app) view() {
 	a.tileClock = c
 	bindClickBridge(c, a.bumpCard)
 	theme()
+	a.splitOpacity = ui.NewSignal(0.0)
 	o := a.o
 	a.syncStateForFrame()
 
@@ -514,15 +517,11 @@ func (a *app) view() {
 		// Persistent overlays: each modal/popover mounts its DialogBase ONCE while open so typing,
 		// scrolling, hovering, or background Mitosis updates NEVER tear down DialogBase, jump
 		// anchors, reset scroll, or cancel clicks!
-		type settingsDialogKey struct {
-			open bool
-			dark bool
-		}
-		ui.DynamicOn(func() settingsDialogKey {
+		ui.DynamicOn(func() bool {
 			_ = a.bothRev()
-			return settingsDialogKey{open: len(a.stack) > 0, dark: c.Theme().Dark}
-		}, func(k settingsDialogKey) {
-			if !k.open {
+			return len(a.stack) > 0
+		}, func(open bool) {
+			if !open {
 				return
 			}
 			a.settingsModal()
@@ -671,23 +670,13 @@ func (a *app) bothRev() int {
 
 func (a *app) syncStateForFrame() {
 	c := ui.Current()
-	theme()
-	if a.scale != 0 {
-		c.SetZoom(a.scale)
-	}
+	a.restoreAppearance(c)
 	if a.instant {
 		c.DisableAnimations()
 		a.instant = false
 	}
 	o := a.o
 	if o.state.Up {
-		if !a.scaleInited {
-			a.scaleInited = true
-			if a.scale == 0 && o.state.Prefs.FontScale > 0 {
-				a.scale = float32(min(max(o.state.Prefs.FontScale, 0.75), 1.6))
-				c.SetZoom(a.scale)
-			}
-		}
 		a.syncTabs()
 		a.syncUpdateMenuItem()
 		a.maybeAutoUpdate()
@@ -860,7 +849,8 @@ func (a *app) forget(id string) {
 	prefix := id + "\x00"
 	// Actions are keyed by the tab's id and the action's key.
 	maps.DeleteFunc(a.expanded, func(key string, _ bool) bool { return strings.HasPrefix(key, prefix) })
-	maps.DeleteFunc(a.details, func(key string, _ map[string]string) bool { return strings.HasPrefix(key, prefix) })
+	delete(a.activityToggled, id)
+	maps.DeleteFunc(a.details, func(key string, _ *actionDetail) bool { return strings.HasPrefix(key, prefix) })
 }
 
 func (a *app) renameTab(t Tab) {
@@ -899,30 +889,47 @@ func (a *app) threadMenu(m *ui.Menu, e Entry) {
 // send sends what the prompt box holds: the view runs commands and messages, and names what only
 // the app does (a screen to open, text to copy).
 func (a *app) send(t *Tab, text string) {
+	a.sendFrom(t, nil, text)
+}
+
+func (a *app) sendFrom(t *Tab, pane *tile, text string) {
 	id := ""
 	if t != nil {
 		id = t.ID
 	}
+	peer := a.o.state.Self
+	method, args := "send", []any{"tab", id, "text", text}
 	if t == nil && (a.target[1] != "" || a.target[0] != "" && a.target[0] != a.o.state.Self) && !strings.HasPrefix(text, "/") {
-		then(a.o, func(r struct{ Tab string }, err error) {
-			if err != nil && a.drafts[""] == "" {
-				a.drafts[""] = text // the text goes back where it was typed
-			}
-			a.opened(r.Tab, err)
-		}, "start", "machine", a.target[0], "cwd", a.target[1], "text", text)
-		return
+		peer = cmp.Or(a.target[0], peer)
+		method, args = "start", []any{"machine", peer, "cwd", a.target[1], "text", text}
+	}
+	if pane != nil {
+		pane.starting = peer
 	}
 	then(a.o, func(r struct{ Tab, Nav, Copy string }, err error) {
+		if pane != nil {
+			pane.starting = ""
+		}
 		if err != nil {
 			a.say(err.Error())
-			// Refused (no Orb could start, say): the text goes back where it was typed.
-			if a.drafts[id] == "" {
+			if pane != nil {
+				if pane.draft != nil && pane.draft.Peek() == "" {
+					pane.draft.Set(text)
+				}
+			} else if a.drafts[id] == "" {
 				a.drafts[id] = text
+				if sig := a.sigs["prompt:"+id]; sig != nil {
+					sig.Set(text)
+				}
 			}
 			return
 		}
 		if r.Tab != "" {
-			a.show(r.Tab)
+			if pane == nil {
+				a.show(r.Tab)
+			} else {
+				a.fillSplit(pane, r.Tab)
+			}
 		}
 		if r.Copy != "" {
 			mygo.Clipboard.WriteText(r.Copy)
@@ -942,7 +949,7 @@ func (a *app) send(t *Tab, text string) {
 		case "providers", "plugins", "mcp":
 			a.push(screen{kind: r.Nav, peer: peer})
 		}
-	}, "send", "tab", id, "text", text)
+	}, method, args...)
 }
 
 // open opens a Home row or a running Orb in its tab.
@@ -973,6 +980,10 @@ func (a *app) aimHome(machine, cwd string) {
 
 func (a *app) start(machine, cwd string) {
 	a.aimHome(machine, cwd)
+	if !a.home && a.active != nil && a.active.tab == "" && !a.active.shell {
+		a.focus++
+		return
+	}
 	a.show("")
 }
 
@@ -1304,15 +1315,13 @@ func (a *app) toggleToolOutputs() {
 		if r.Kind != "run" {
 			continue
 		}
-		if a.expanded[a.tab+"\x00"+r.Key] {
+		key := r.Key
+		if len(r.Actions) == 1 {
+			key = r.Actions[0].Key
+		}
+		if a.expanded[a.tab+"\x00"+key] {
 			anyOpen = true
 			break
-		}
-		for _, x := range r.Actions {
-			if a.expanded[a.tab+"\x00"+x.Key] {
-				anyOpen = true
-				break
-			}
 		}
 	}
 	expand := !anyOpen
@@ -1320,14 +1329,11 @@ func (a *app) toggleToolOutputs() {
 		if r.Kind != "run" {
 			continue
 		}
-		a.expanded[a.tab+"\x00"+r.Key] = expand
+		if len(r.Actions) > 1 {
+			a.expanded[a.tab+"\x00"+r.Key] = expand
+		}
 		for _, x := range r.Actions {
-			key := a.tab + "\x00" + x.Key
-			a.expanded[key] = expand
-			if expand && a.details[key] == nil {
-				k := key
-				then(a.o, func(d map[string]string, err error) { a.details[k] = d }, "detail", "tab", a.tab, "key", x.Key)
-			}
+			a.expanded[a.tab+"\x00"+x.Key] = expand
 		}
 	}
 }
@@ -1344,27 +1350,17 @@ func (a *app) reopen() {
 	}
 }
 
-// zoomBy zooms the window a step in or out, as a browser does: 50% to 200%.
+// Keep every step inside ClientPrefs.Normalize's persisted range.
 func (a *app) zoomBy(step int) {
-	steps := []float32{0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2}
-	at := slices.Index(steps, cmp.Or(a.scale, 1))
-	if at < 0 {
-		at = 5
+	steps := []float32{0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.6}
+	at, exact := slices.BinarySearch(steps, cmp.Or(a.scale, 1))
+	if !exact && step > 0 {
+		at--
 	}
-	a.scale = steps[min(max(at+step, 0), len(steps)-1)]
-	a.scaleInited = true
-	if a.o != nil {
-		a.o.send("prefs.set", "font_scale", float64(a.scale))
-	}
+	a.setZoom(steps[min(max(at+step, 0), len(steps)-1)])
 }
 
-func (a *app) resetZoom() {
-	a.scale = 1
-	a.scaleInited = true
-	if a.o != nil {
-		a.o.send("prefs.set", "font_scale", 1.0)
-	}
-}
+func (a *app) resetZoom() { a.setZoom(1) }
 
 // move switches to the next or previous top-level workspace tab (⇧⌘] ⇧⌘[ / Shift+Arrows).
 func (a *app) move(by int) {
@@ -2000,6 +1996,8 @@ func (a *app) screen(top screen) {
 	switch top.kind {
 	case "general":
 		a.generalScreen()
+	case "appearance":
+		a.appearanceScreen()
 	case "mitosis":
 		a.mitosisScreen()
 	case "invite":
@@ -2020,10 +2018,15 @@ func (a *app) screen(top screen) {
 // settingsModal floats Settings (and any pushed sub-screen) in a centered dialog over the workspace.
 func (a *app) settingsModal() {
 	c := ui.Current()
-	pal := p()
-	sz := c.Size().Get()
-	w := min(max(sz.Width-48, 340), 900)
-	h := min(max(sz.Height-64, 380), 660)
+	size := c.Size()
+	w := func() style.Length {
+		width := size.Get().Width
+		return style.Px(min(width-min(48, width*0.06), 900))
+	}
+	h := func() style.Length {
+		height := size.Get().Height
+		return style.Px(min(height-min(64, height*0.08), 660))
+	}
 	open := watchDialog(nil, func() {
 		a.stack = nil
 		a.fresh = nil
@@ -2031,22 +2034,26 @@ func (a *app) settingsModal() {
 		a.bump()
 	})
 	ui.DialogBase(open, func(backdrop, panel ui.Element) {
+		ui.Shortcut(cmd, ui.KeyEqual, func() { a.zoomBy(1) })
+		ui.Shortcut(cmd|ui.Shift, ui.KeyEqual, func() { a.zoomBy(1) })
+		ui.Shortcut(cmd, ui.KeyMinus, func() { a.zoomBy(-1) })
+		ui.Shortcut(cmd, ui.Key0, a.resetZoom)
 		backdrop.Style(
-			style.Background(style.RGBA(0, 0, 0, map[bool]float32{true: 0.52, false: 0.30}[c.Theme().Dark])),
+			style.Background(style.LightDark(style.RGBA(0, 0, 0, 0.30), style.RGBA(0, 0, 0, 0.52))),
 		)
 		panel.Style(
 			style.Direction(style.Vertical),
-			style.Width(w), style.Height(h), style.Radius(14), style.Background(pal.bg),
-			style.BorderWidth(1), style.BorderColor(pal.rule), style.Overflow(style.Clip),
-			style.Shadow(style.BoxShadow{X: 0, Y: 20, Blur: 56, Color: style.RGBA(0, 0, 0, map[bool]float32{true: 0.45, false: 0.22}[c.Theme().Dark])}),
+			style.Width(w), style.Height(h), style.Radius(14), style.Background(style.Palette.Background),
+			style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Overflow(style.Clip),
+			style.Shadow(style.BoxShadow{X: 0, Y: 20, Blur: 56, Color: style.LightDark(style.RGBA(0, 0, 0, 0.22), style.RGBA(0, 0, 0, 0.45))}),
 		)
-		ui.DynamicOn(a.settingsContentKey, func(settingsContentSig) {
+		ui.DynamicOn(func() settingsContentSig { return a.settingsContentKey(c) }, func(key settingsContentSig) {
 			defer beginClickScope(c, "settings")()
 			top := a.top()
 			activePageScroll = a.scrollFor("settings:" + top.kind + ":" + top.peer + ":" + top.arg)
 			defer func() { activePageScroll = nil }()
 			if a.settingsOpen() {
-				a.settingsPage()
+				a.settingsPage(key.compact)
 			} else if top.kind != "" {
 				ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(8, 16, 12)).Children(func() { a.screen(top) })
 			}
@@ -2058,26 +2065,36 @@ func (a *app) settingsModal() {
 // login transitions, Mitosis peer/invite/join changes, updates) so background chat streaming
 // ticks NEVER rebuild Settings forms or steal focus while typing API keys / MCP URLs / codes!
 type settingsContentSig struct {
-	rev       int
-	rpcSeq    int
-	loginSig  string
-	inviteSig string
-	joining   string
-	machines  int
-	connected int
-	updStatus string
-	updErr    string
-	updBusy   bool
-	latest    string
+	compact    bool
+	dark       bool
+	appearance bool
+	loaded     bool
+	rev        int
+	rpcSeq     int
+	loginSig   string
+	inviteSig  string
+	joining    string
+	machines   int
+	connected  int
+	updStatus  string
+	updErr     string
+	updBusy    bool
+	latest     string
 }
 
-func (a *app) settingsContentKey() settingsContentSig {
+func (a *app) settingsContentKey(c *ui.Context) settingsContentSig {
 	rev := 0
 	if a.rev != nil {
 		rev = a.rev.Get()
 	}
 	if a.dataRev != nil {
 		_ = a.dataRev.Get()
+	}
+	sz := c.Size().Get()
+	compact := sz.Width < 620 || sz.Height < 430
+	if a.top().kind == "appearance" {
+		// Its controls follow live theme and zoom bindings. Keep the keyboard focus.
+		return settingsContentSig{appearance: true, compact: compact, loaded: a.appearanceLoaded}
 	}
 	var loginSig, inviteSig, joining string
 	var nMach, nConn int
@@ -2101,7 +2118,9 @@ func (a *app) settingsContentKey() settingsContentSig {
 		}
 	}
 	return settingsContentSig{
-		rev: rev,
+		compact: compact,
+		dark:    c.Theme().Dark,
+		rev:     rev,
 		rpcSeq: func() int {
 			if a.o != nil {
 				return a.o.rpcSeq
@@ -2125,10 +2144,17 @@ func (a *app) settingsOpen() bool {
 	return len(a.stack) > 0 && slices.ContainsFunc(settingsKinds, func(s struct{ kind, name string }) bool { return s.kind == a.stack[0].kind })
 }
 
-// settingsPage is Settings inside its floating modal: the sidebar at left, the page beside it.
-func (a *app) settingsPage() {
-	ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Stretch)).Children(func() {
-		a.settingsMenu()
-		ui.Column().Style(style.Grow(1), style.Basis(0), style.Height(style.Fill), style.Padding(8, 16, 12)).Children(func() { a.screen(a.top()) })
+func (a *app) settingsPage(compact bool) {
+	layout := ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Stretch))
+	if compact {
+		layout.Style(style.Direction(style.Vertical))
+	}
+	layout.Children(func() {
+		a.settingsMenu(compact)
+		content := ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.MinHeight(0), style.Padding(8, 16, 12))
+		if compact {
+			content.Style(style.Padding(6, 0, 4))
+		}
+		content.Children(func() { a.screen(a.top()) })
 	})
 }

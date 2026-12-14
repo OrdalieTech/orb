@@ -649,14 +649,7 @@ func (t *transcript) rows() (rows []Row, last []int) {
 				rows, last = append(rows, Row{Key: it.key, Kind: "peer", Text: ex.Text, Live: ex.Live, Images: it.images, Exchange: &ex}), append(last, i)
 				continue
 			}
-			lower := strings.ToLower(it.verb)
-			if lower == "edit" || lower == "write" {
-				// File mutations stay surfaced outside folded exploration runs, matching the TUI.
-				flush()
-				rows, last = append(rows, runRow([]*item{it})), append(last, i)
-			} else {
-				run, end = append(run, it), i
-			}
+			run, end = append(run, it), i
 		case "n":
 			flush()
 			rows, last = append(rows, Row{Key: it.key, Kind: "note", Text: it.text, Alarm: it.alarm}), append(last, i)
@@ -678,7 +671,8 @@ func (it *item) markdown() []Block {
 // runRow folds a run of actions into one row, as the TUI folds exploration: what they were,
 // counted by kind, what runs now, and how many failed.
 func runRow(run []*item) Row {
-	row := Row{Key: run[0].key, Kind: "run"}
+	// The group and its first action have independent disclosure state.
+	row := Row{Key: "run:" + run[0].key, Kind: "run"}
 	var order []string
 	count := map[string]int{}
 	for _, it := range run {

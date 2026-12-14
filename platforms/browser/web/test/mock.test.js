@@ -369,3 +369,20 @@ test("createMockPeer supports demo=subagents preset with 3 stacked parallel suba
   assert.ok(peerRow?.exchange?.children?.length === 3);
   assert.equal(peerRow.exchange.text, undefined);
 });
+
+test("createMockPeer supports standalone browser mode with local API keys", async () => {
+  const frames = [];
+  const peer = createMockPeer({ emit: s => frames.push(JSON.parse(s)), demo: "standalone" });
+  peer.app(JSON.stringify({ do: "hello", budget: 6 }));
+  const home = [...frames].reverse().find(f => f.t === "home");
+  assert.equal(home.machines.length, 1);
+  assert.equal(home.machines[0].self, true);
+  assert.deepEqual(JSON.parse(await peer.models()).models, []);
+
+  const saved = JSON.parse(await peer.setKey("anthropic", "sk-ant-test"));
+  assert.ok(saved.models.some(m => m.startsWith("anthropic/")));
+  assert.equal(JSON.parse(await peer.accounts()).length, 1);
+
+  const cleared = JSON.parse(await peer.removeAccount("anthropic", "default"));
+  assert.deepEqual(cleared.models, []);
+});

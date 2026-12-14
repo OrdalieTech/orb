@@ -206,7 +206,7 @@ func (a *app) workspaceTabs() {
 			Key("ws-tabs-scroll").
 			Scrollbars(false).
 			TrackScroll(wsScroll).
-			Style(s.Gap(4), s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(32), s.Overflow(s.ScrollX), s.Align(s.Center)).
+			Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(32), s.Align(s.Center)).
 			OnScroll(func(ev ui.ScrollEvent) bool {
 				dx, dy := ev.DX, ev.DY
 				if !ev.Precise {
@@ -223,7 +223,29 @@ func (a *app) workspaceTabs() {
 				}
 				return false
 			})
+		// Size arrives after layout. On mount, use bounded flex unless restoring
+		// overflow, where the minimum row width preserves the scroll position.
+		viewport := tabsStrip.Size()
+		overflowing := ui.Untrack(wsScroll.MaxX) > 0
+		tabsStrip.Style(s.Overflow(func() s.OverflowMode {
+			if viewport.Get().Width == 0 && !overflowing {
+				return s.Clip
+			}
+			return s.ScrollX
+		}))
+		var row, selected, focused ui.Element
 		tabsStrip.Children(func() {
+			// ScrollX is unbounded. Basis leaves the row's content minimum
+			// intact when the viewport can no longer fit all the controls.
+			row = ui.Row().Style(s.Gap(3), s.Basis(func() s.Length {
+				w := viewport.Get().Width
+				if w == 0 && !overflowing {
+					return s.Fill
+				}
+				return s.Px(w)
+			}))
+		})
+		row.Children(func() {
 			// Snapshot a.workspaces so mutating actions (× close, unsplit, ⌥Click split) fired via
 			// press() mid-render cannot zero the tail of the slice being iterated by range.
 			wss := slices.Clone(a.workspaces)
@@ -247,7 +269,7 @@ func (a *app) workspaceTabs() {
 						tip = strings.Join(nonEmpty(tip, splitHint), "\n")
 					}
 					e := ui.Row().Key(wsID).Style(
-						s.Height(28), s.MinWidth(72), s.MaxWidth(248), s.Padding(0, 6, 0, 9), s.Gap(6), s.Radius(soft), s.NoShrink(true), s.Align(s.Center),
+						s.Height(28), s.MaxWidth(248), s.Padding(0, 4, 0, 7), s.Gap(4), s.Radius(soft), s.Align(s.Center),
 						s.Background(func() s.Color {
 							if wsActive {
 								return pal.fg
@@ -261,8 +283,12 @@ func (a *app) workspaceTabs() {
 					e.Children(func() {
 						drawPip()
 						if !a.renameField(pane.tab) {
+							minTitle := 24
+							if wsActive {
+								minTitle = max(minTitle, min(56, len(title)*7))
+							}
 							ui.Text(title).Style(
-								s.Grow(1), s.Basis(0), s.MinWidth(24), s.FontSize(small), s.SingleLine(true),
+								s.MinWidth(float32(minTitle)), s.MaxWidth(204), s.FontSize(small), s.SingleLine(true),
 								s.FontWeight(func() s.Weight {
 									if wsActive || unread > 0 || a.wsFocusProgress(wsIdx) >= 0.45 {
 										return s.Weight(strong)
@@ -297,9 +323,9 @@ func (a *app) workspaceTabs() {
 						}
 					}).Tooltip(tip)
 					a.wsTabEls[wsID] = e
-					if wsActive && a.wsLastScrolledID != wsID {
+					if wsActive {
 						a.wsLastScrolledID = wsID
-						e.ScrollIntoView(ui.ScrollIntoViewOptions{})
+						selected = e
 					}
 					a.carry(e, carried{tab: pane.tab, ws: wsIdx + 1})
 					bindWSDrag(e, wsID, wsIdx)
@@ -354,7 +380,7 @@ func (a *app) workspaceTabs() {
 
 				// Multi-pane split workspace: ONE unified Arc-style grouped pill with uniform hairline border.
 				pill := ui.Row().Key(wsID).Style(
-					s.Height(28), s.Radius(pane), s.NoShrink(true), s.Align(s.Center), s.BorderWidth(1), s.BorderColor(pal.rule), s.Overflow(s.Clip),
+					s.Height(28), s.Radius(pane), s.Align(s.Center), s.BorderWidth(1), s.BorderColor(pal.rule),
 					s.Background(func() s.Color {
 						return pal.recessed.Mix(pal.raised, a.wsFocusProgress(wsIdx))
 					}),
@@ -365,8 +391,9 @@ func (a *app) workspaceTabs() {
 						paneFocused := wsActive && a.active == panePtr
 						title, tip, asking, _, dirty, drawPip := paneLabel(panePtr, paneFocused, true)
 						tip = strings.Join(nonEmpty(tip, keys("⇧U")+" detach"), "\n")
-						sub := ui.Row().Key(fmt.Sprintf("%s-%d", wsID, pi)).Style(s.Height(26), s.Padding(0, 5, 0, 7), s.Gap(5), s.NoShrink(true), s.Align(s.Center))
+						sub := ui.Row().Key(fmt.Sprintf("%s-%d", wsID, pi)).Style(s.Height(26), s.Padding(0, 4, 0, 7), s.Gap(4), s.Align(s.Center))
 						if paneFocused {
+							focused = sub
 							sub.Style(s.Background(pal.fg))
 						} else {
 							hover(sub, pal.hover)
@@ -459,14 +486,26 @@ func (a *app) workspaceTabs() {
 					}
 				})
 				a.wsTabEls[wsID] = pill
-				if wsActive && a.wsLastScrolledID != wsID {
+				if wsActive {
 					a.wsLastScrolledID = wsID
-					pill.ScrollIntoView(ui.ScrollIntoViewOptions{})
+					selected = pill
 				}
 				a.carry(pill, carried{ws: wsIdx + 1})
 				bindWSDrag(pill, wsID, wsIdx)
 			}
 		})
+		if selected.Valid() {
+			ui.Watch(viewport.Get, func(size, _ ui.Size) {
+				if size.Width <= 0 || a.wsDragOverID != "" {
+					return
+				}
+				target := selected
+				if focused.Valid() && selected.Bounds().W > size.Width {
+					target = focused
+				}
+				target.ScrollIntoView(ui.ScrollIntoViewOptions{})
+			})
+		}
 
 		// + opens ⌘T Launcher, pinned cleanly after the scrollable strip so it is never pushed off-screen
 		plus := ui.Row().Key("+").Style(s.Width(28), s.Height(28), s.Radius(6), s.Justify(s.Center), s.Align(s.Center), s.NoShrink(true)).Children(func() {

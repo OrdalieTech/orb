@@ -336,7 +336,7 @@ func (a *app) runUpdate() {
 	a.upd.err = ""
 	a.upd.needsDownload = false
 	a.upd.status = "Updating Orb CLI and restarting Mitosis…"
-	then(a.o, func(_ struct{}, err error) {
+	then(a.o, func(status string, err error) {
 		if err != nil {
 			a.upd.updating = false
 			a.upd.err = err.Error()
@@ -344,7 +344,6 @@ func (a *app) runUpdate() {
 			a.say("Update failed: " + err.Error())
 			return
 		}
-		a.upd.status = "Orb CLI updated"
 		asset, hasAsset := pickDesktopAsset(a.upd.assets, runtime.GOOS, runtime.GOARCH)
 		exe, exeErr := os.Executable()
 		if hasAsset && exeErr == nil && runtime.GOOS == "darwin" {
@@ -378,14 +377,9 @@ func (a *app) runUpdate() {
 			}
 		}
 		a.upd.updating = false
-		if !hasAsset {
-			a.upd.needsDownload = true
-			a.upd.status = "CLI & Mitosis updated · open release for desktop app"
-			a.say("CLI & Mitosis updated")
-			return
-		}
-		a.upd.status = "Orb updated · Mitosis restarted"
-		a.say("Orb updated")
+		a.upd.needsDownload = true
+		a.upd.status = "CLI: " + status
+		a.say(a.upd.status)
 	}, "update", "machine", a.o.state.Self)
 }
 

@@ -101,7 +101,7 @@ export function rootItems(orb, mode, text, scope) {
         detail: cwd ? m.name : "", keywords: "new conversation " + cwd,
         run(split) {
           orb.aimAt(m.id, cwd);
-          if (split) orb.splitActiveTile(split, null);
+          if (split) orb.splitActiveTile(split);
           else orb.focus("");
           orb.bumpFocus();
         },

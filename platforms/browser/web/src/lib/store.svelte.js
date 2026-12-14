@@ -28,6 +28,7 @@ import {
   makeFileTabId,
   makeLeaf,
   parseFileTabId,
+  placeSplitSession,
   removeTabFromWorkspaces,
   serializeWorkspaces,
   setSplitRatio as setSplitRatioNode,
@@ -677,13 +678,7 @@ function createOrbStore() {
   }
 
   function splitActiveTile(side = "right", targetTab = "", tileId = "") {
-    // A new conversation explicitly needs a Home pane, even with other tabs available.
-    let pickTab = targetTab ?? "";
-    if (targetTab === "") {
-      const shownSet = new Set(visibleTabIds(currentTree()));
-      pickTab = (state.tabs || []).find(t => !shownSet.has(t.id))?.id || "";
-    }
-    const res = splitWorkspace(workspaces, activeWorkspaceId, side, pickTab, tileId);
+    const res = splitWorkspace(workspaces, activeWorkspaceId, side, targetTab, tileId);
     if (!res.createdId) {
       showToast("maximum split tiles reached");
       return;
@@ -696,6 +691,7 @@ function createOrbStore() {
     syncVisibleTabs();
     persistLayout();
     updateTitle();
+    focusTick++;
   }
 
   function detachWorkspacePane(wsId, leafId) {
@@ -832,18 +828,42 @@ function createOrbStore() {
     if (key) await openEntry(key);
   }
 
-  async function startSession(text) {
+  async function startSession(text, tileId) {
     const { machine: m, cwd } = getAim();
     if (!m) throw new Error("no device to start on yet");
-    if (!m.self) {
-      const r = await ask("start", { machine: m.id, cwd, text });
-      if (r?.tab) focus(r.tab);
-      return;
+    const origin = activeWorkspaceId;
+    const split = isSplit();
+    const previousTabs = state.tabs;
+    const own = m.self && m.running?.[0];
+    if (m.self && !(defaultsByPeer[m.id]?.models?.length)) {
+      throw new Error("Add an API key or pair a device first.");
     }
-    const own = m.running?.[0];
-    if (!own) throw new Error("this tab's Orb is still starting");
-    const { tab: id } = await ask("open", { key: `i:${own.instance}` });
-    focus(id);
+    if (m.self && !own) throw new Error("this tab's Orb is still starting");
+    const result = own
+      ? await ask("open", { key: `i:${own.instance}` })
+      : await ask("start", { machine: m.id, cwd, text });
+    const id = result?.tab;
+    if (!id) return;
+    if (split) {
+      // /new replaces the session followed by an existing local tab.
+      if (own && (own.open || previousTabs.some(t => t.id === id) ||
+          !isLeaf(findWorkspaceByTab(workspaces, id)?.workspace.tree))) {
+        throw new Error("This tab's Orb is already open. Choose another device for this pane.");
+      }
+      const placed = placeSplitSession(workspaces, activeWorkspaceId, tileId, id);
+      if (placed !== workspaces) {
+        if (getDraft(tileId)) setDraft(id, getDraft(tileId));
+        drafts.delete(tileId);
+        workspaces = placed;
+        if (currentActiveTileId() === tileId) focusTick++;
+      }
+      syncVisibleTabs();
+      persistLayout();
+      updateTitle();
+    } else if (activeWorkspaceId === origin) {
+      focus(id);
+    }
+    if (!own) return;
     await waitOnline(id);
     await ask("send", { tab: id, text: `/new ${text}` });
   }
@@ -921,7 +941,7 @@ function createOrbStore() {
     return promptHistory;
   }
 
-  async function submitMessage(tabId, text, mode = "send") {
+  async function submitMessage(tabId, text, mode = "send", tileId = currentActiveTileId()) {
     try {
       const t = tabId ? getTab(tabId) : null;
       const trimmed = (text || "").trim();
@@ -948,7 +968,7 @@ function createOrbStore() {
         return true;
       }
       if (!t) {
-        await startSession(name === "new" ? trimmed.slice(4).trim() : trimmed);
+        await startSession(name === "new" ? trimmed.slice(4).trim() : trimmed, tileId);
         return true;
       }
       handleOutcome(await ask("send", { tab: t.id, text: trimmed }));
@@ -987,8 +1007,8 @@ function createOrbStore() {
   function dispatchDroppedFiles(files, targetKey) {
     const list = [...(files || [])];
     if (!list.length) return false;
-    const key = targetKey !== undefined && targetKey !== null ? targetKey : (activeTabId() || "");
-    const handler = promptDropHandlers.get(key) || promptDropHandlers.get(activeTabId() || "") || promptDropHandlers.values().next().value;
+    const activeKey = activeTabId() || currentActiveTileId();
+    const handler = promptDropHandlers.get(targetKey ?? activeKey) || promptDropHandlers.get(activeKey) || promptDropHandlers.values().next().value;
     if (!handler) return false;
     handler(list);
     return true;
@@ -1031,7 +1051,7 @@ function createOrbStore() {
   function readMeta(peer, kind) {
     const reads = loading[kind];
     if (reads.has(peer)) return reads.get(peer);
-    const local = peer === state.self && kind !== "providers";
+    const local = peer === state.self;
     const read = local ? tab[kind]() : ask(kind, { machine: peer });
     const pending = read.then(async value => {
       if (reads.get(peer) !== pending) return;
@@ -1059,7 +1079,34 @@ function createOrbStore() {
     if (!peer || !tab) return;
     ensureDefaults(peer, true);
     readMeta(peer, "accounts").catch(() => {});
-    if (peer !== state.self) readMeta(peer, "providers").catch(() => {});
+    readMeta(peer, "providers").catch(() => {});
+  }
+
+  async function saveLocalKey(provider, apiKey) {
+    if (!tab?.setKey) throw new Error("Orb is still starting");
+    const d = await tab.setKey(provider, apiKey);
+    invalidateMeta(state.self);
+    if (d) {
+      defaultsByPeer = { ...defaultsByPeer, [state.self]: d };
+      if (d.models?.length) await ensureLocalModel(d.models);
+    }
+    await Promise.all([
+      readMeta(state.self, "accounts").catch(() => {}),
+      readMeta(state.self, "providers").catch(() => {}),
+    ]);
+    return d;
+  }
+
+  async function removeLocalAccount(provider, accountId) {
+    if (!tab?.removeAccount) throw new Error("Orb is still starting");
+    const d = await tab.removeAccount(provider, accountId);
+    invalidateMeta(state.self);
+    defaultsByPeer = { ...defaultsByPeer, [state.self]: d || { models: [] } };
+    await Promise.all([
+      readMeta(state.self, "accounts").catch(() => {}),
+      readMeta(state.self, "providers").catch(() => {}),
+    ]);
+    return d;
   }
 
   async function setDefaultModel(peerId, name, level = "") {
@@ -1332,7 +1379,10 @@ function createOrbStore() {
         app: line => mock.app(line),
         plugins: async (...args) => JSON.parse(await mock.plugins(...args)),
         models: async (...args) => JSON.parse(await mock.models(...args)),
+        providers: async (...args) => JSON.parse(await mock.providers(...args)),
         accounts: async (...args) => JSON.parse(await mock.accounts(...args)),
+        setKey: async (...args) => JSON.parse(await mock.setKey(...args)),
+        removeAccount: async (...args) => JSON.parse(await mock.removeAccount(...args)),
         rpc: async (type, p = {}) => {
           if (!benchOnly && type === "get_available_models") return { models: [] };
           let ans;
@@ -1362,7 +1412,7 @@ function createOrbStore() {
       } else if (tabCount >= 4) {
         setTimeout(() => {
           focus("tab-live");
-          splitActiveTile("right");
+          splitActiveTile("right", "tab-heavy");
           focus("tab-bench-3");
           focus("tab-heavy");
         }, 40);
@@ -1438,7 +1488,10 @@ function createOrbStore() {
       app: line => peer.app(line),
       plugins: async (...args) => JSON.parse(await peer.plugins(...args)),
       models: async (...args) => JSON.parse(await peer.models(...args)),
+      providers: async (...args) => JSON.parse(await peer.providers(...args)),
       accounts: async (...args) => JSON.parse(await peer.accounts(...args)),
+      setKey: async (...args) => JSON.parse(await peer.setKey(...args)),
+      removeAccount: async (...args) => JSON.parse(await peer.removeAccount(...args)),
       rpc: (type, p = {}) =>
         new Promise((resolve, reject) => {
           const id = `tab-${++rpcSeq}`;
@@ -1472,7 +1525,13 @@ function createOrbStore() {
     try {
       const owner = localStorage.getItem("orb.tab.owner");
       if (!owner) {
-        screen = "invite";
+        // Browser runs its own Wasm agent locally without requiring Mitosis pairing first.
+        await ensureLocalModel();
+        showSync.reset();
+        send({ do: "hello", budget: 6 });
+        send({ do: "visible", on: !document.hidden });
+        syncVisibleTabs();
+        if (screen !== "settings") screen = "app";
         return;
       }
       const sync = tab.admin("sync").catch(() => null).then(async res => {
@@ -1506,6 +1565,13 @@ function createOrbStore() {
       showError(err.message);
       setTimeout(approval, 3000);
     }
+  }
+
+  function cancelApproval() {
+    localStorage.removeItem("orb.tab.owner");
+    joinedAt = 0;
+    showError("");
+    approval();
   }
 
   function parseInvitationCode(text) {
@@ -1606,12 +1672,7 @@ function createOrbStore() {
     window.addEventListener("hashchange", () => {
       const code = consumeHash();
       if (!code.startsWith("orb-mitosis:v1:")) return;
-      if (localStorage.getItem("orb.tab.owner")) {
-        joinInvitation(code, true).catch(err => showError(err.message));
-      } else {
-        screen = "invite";
-        joinInvitation(code, false).catch(err => showError(err.message));
-      }
+      joinInvitation(code, !!localStorage.getItem("orb.tab.owner")).catch(err => showError(err.message));
     });
 
     const params = new URLSearchParams(location.search);
@@ -1625,19 +1686,14 @@ function createOrbStore() {
       sessionStorage.removeItem("orb.moved");
       elsewhereText = "Your Orb moved to another tab of this page.";
       screen = "elsewhere";
-    } else if (localStorage.getItem("orb.tab.owner")) {
+    } else {
       boot()
         .then(ok => {
           if (ok && linked.startsWith("orb-mitosis:v1:")) {
-            return joinInvitation(linked, true);
+            return joinInvitation(linked, !!localStorage.getItem("orb.tab.owner"));
           }
         })
         .catch(err => showError(err.message));
-    } else {
-      screen = "invite";
-      if (linked.startsWith("orb-mitosis:v1:")) {
-        joinInvitation(linked, false).catch(err => showError(err.message));
-      }
     }
   }
 
@@ -1897,6 +1953,8 @@ function createOrbStore() {
     refreshPeerMeta,
     setDefaultModel,
     switchAccount,
+    saveLocalKey,
+    removeLocalAccount,
     cycleReasoning,
     toggleToolsExpanded,
     openModelDeck,
@@ -1914,6 +1972,7 @@ function createOrbStore() {
     isPeerHidden,
     parseInvitationCode,
     joinInvitation,
+    cancelApproval,
     pairDevicePrompt,
     forgetTab,
     takeOverTab,
@@ -1924,7 +1983,7 @@ function createOrbStore() {
         focusTick++;
         return;
       }
-      const targetTabId = activeTabId || "";
+      const targetTabId = activeTabId() || currentActiveTileId();
       pendingQuote = { tabId: targetTabId, text: formatted, nonce: Date.now() + Math.random() };
       focusTick++;
     },

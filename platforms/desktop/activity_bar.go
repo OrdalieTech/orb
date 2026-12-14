@@ -210,9 +210,9 @@ func (a *app) liveActivityBar(t *Tab, s tabActivitySnapshot) {
 		})
 		hover(hdr, pal.hover).OnClick(func() {
 			if a.activityToggled == nil {
-				a.activityToggled = map[string]bool{}
+				a.activityToggled = map[string]int{}
 			}
-			a.activityToggled[expKey] = true
+			a.activityToggled[t.ID]++
 			a.expanded[expKey] = !open
 			a.bump()
 		})
@@ -278,25 +278,29 @@ func (a *app) liveActivityBar(t *Tab, s tabActivitySnapshot) {
 								hover(pCard, pal.hover).OnClick(func() {
 									a.expanded[pKey] = !pOpen
 									if !pOpen && pr.Kind == "action" && pr.Key != "" {
-										then(a.o, func(d map[string]string, err error) { a.details[detKey] = d }, "detail", "tab", t.ID, "key", pr.Key)
+										delete(a.details, detKey)
 									}
+									a.activityToggled[t.ID]++
 									a.bump()
 								})
 							}
 							if pOpen && canInspect {
 								ui.Column().Style(style.Width(style.Fill), style.Margin(2, 0, 2, 10), style.Padding(6, 8), style.Radius(soft), style.Background(pal.recessed), style.Gap(4), fold).Children(func() {
 									if pr.Kind == "action" && pr.Key != "" {
-										d := a.details[detKey]
-										if d == nil {
-											ui.Text("…").Style(style.FontSize(11), style.TextColor(pal.meta))
-										} else {
-											if args := strings.TrimSpace(d["args"]); args != "" {
-												ui.Text(args).Style(style.FontSize(11), style.TextColor(pal.mute))
+										detail := a.actionDetail(t.ID, pr.Key, !done && !failed)
+										ui.Dynamic(func() {
+											d := detail.Get()
+											if d == nil {
+												ui.Text("…").Style(style.FontSize(11), style.TextColor(pal.meta))
+											} else {
+												if args := strings.TrimSpace(d["args"]); args != "" {
+													ui.Text(args).Style(style.FontSize(11), style.TextColor(pal.mute))
+												}
+												if out := strings.TrimSpace(cmp.Or(d["output"], d["text"])); out != "" {
+													ui.Text(out).Style(style.FontSize(11), style.TextColor(pal.fg))
+												}
 											}
-											if out := strings.TrimSpace(cmp.Or(d["output"], d["text"])); out != "" {
-												ui.Text(out).Style(style.FontSize(11), style.TextColor(pal.fg))
-											}
-										}
+										})
 									} else {
 										if pr.Target != "" {
 											ui.Text(pr.Target).Style(style.FontSize(11.5), style.TextColor(pal.fg))

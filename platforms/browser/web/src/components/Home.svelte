@@ -4,6 +4,7 @@
   import PromptBox from "./PromptBox.svelte";
   import field from "../../../../desktop/field.svg";
 
+  let { tileId = "home" } = $props();
   let showHiddenPeers = $state(false);
   let onboardDismissed = $state(false);
   let aim = $derived.by(() => {
@@ -89,127 +90,231 @@
   let providerPeer = $derived(aim.machine?.id || orb.defaultPeer() || orb.state.self);
   let defaults = $derived(providerPeer ? orb.defaultsByPeer[providerPeer] : null);
   let hasModels = $derived(defaults?.models?.length || (orb.state.tabs || []).some(t => t.models?.length));
+  let hasRemote = $derived(allMachines.some(m => !m.self));
+  let hasRealEntries = $derived(entries.some(x => !x.e.unstored || x.tab || x.live || x.asks));
+  let isFreshStandalone = $derived(!hasRemote && !hasRealEntries && orb.state.up);
   let showOnboarding = $derived(!onboardDismissed && orb.state.up && defaults && !hasModels);
-  const QUICK_PROVIDERS = [
+  const REMOTE_QUICK_PROVIDERS = [
     { id: "anthropic", label: "Anthropic" },
     { id: "openai-codex", label: "OpenAI" },
     { id: "mistral", label: "Mistral" },
     { id: "google", label: "Google" },
   ];
+  const LOCAL_QUICK_PROVIDERS = [
+    { id: "anthropic", label: "Anthropic", placeholder: "sk-ant-…" },
+    { id: "openai", label: "OpenAI", placeholder: "sk-…" },
+    { id: "google", label: "Google", placeholder: "AIza…" },
+    { id: "mistral", label: "Mistral", placeholder: "Mistral API key" },
+    { id: "openrouter", label: "OpenRouter", placeholder: "sk-or-…" },
+  ];
+
+  let pickedProvider = $state(null);
+  let localKey = $state("");
+  let savingKey = $state(false);
+  let keyError = $state("");
+  let keyInput = $state(null);
+
+  function pickLocalProvider(qp) {
+    if (pickedProvider?.id === qp.id) {
+      pickedProvider = null;
+      localKey = "";
+      keyError = "";
+      return;
+    }
+    pickedProvider = qp;
+    localKey = "";
+    keyError = "";
+    queueMicrotask(() => keyInput?.focus());
+  }
+
+  async function submitLocalKey(e) {
+    e?.preventDefault();
+    const key = localKey.trim();
+    if (!pickedProvider || !key || savingKey) return;
+    savingKey = true;
+    keyError = "";
+    try {
+      await orb.saveLocalKey(pickedProvider.id, key);
+      orb.showToast(`${pickedProvider.label} ready in this tab`);
+      pickedProvider = null;
+      localKey = "";
+      orb.bumpFocus();
+    } catch (err) {
+      keyError = err?.message || String(err);
+    } finally {
+      savingKey = false;
+    }
+  }
 </script>
 
 <div class="home">
-  <div class="home-scroll scroll">
-    <div class="toolbar">
-      {#if selected}
-        <button type="button" class="clear-scope" onclick={clearScope} title="Clear device and folder">‹ All devices</button>
-      {:else}
-        <strong>All devices</strong>
-      {/if}
-      {#if hiddenCount}
-        <button type="button" onclick={() => (showHiddenPeers = !showHiddenPeers)} aria-pressed={showHiddenPeers}>
-          {showHiddenPeers ? "Hide again" : `${hiddenCount} hidden`}
-        </button>
-      {/if}
-      <button type="button" class="magi-pair" onclick={() => (orb.spreadModalOpen = true)}>+ Pair a device</button>
-    </div>
-    <div class="magi" role="group" aria-label="Devices">
-      {#each machines as m (m.id)}
-        {@const up = m.self ? orb.state.up : m.connected}
-        {@const activity = peerActivity(m)}
-        {@const name = m.self ? "this tab" : m.name}
-        {@const status = !up ? "offline" : m.outdated ? "update Orb" : m.reading ? "refreshing…" : m.stale ? "refresh failed" : activity.working ? `${activity.working} live` : activity.open ? `${activity.open} open` : ""}
-        <div class="magi-unit" class:on={selected === m} class:hidden-peer={orb.isPeerHidden(m.id)}>
-          <button type="button" class="peer-select" aria-pressed={selected === m} onkeydown={navigate}
-            title={name + (status ? " · " + status : "")} onclick={() => selectPeer(m)}
-            oncontextmenu={ev => { ev.preventDefault(); orb.openDeviceMenu(m); }}>
-            <i class="led" class:live={up && activity.working > 0} style="--hue: var(--hue{m.hue || 0})"></i>
-            <span class="magi-name">{name}</span>
-            {#if status}<small class:down={!up || m.stale || m.outdated}>{status}</small>{/if}
-          </button>
-          <button type="button" class="more" aria-label={`Options for ${name}`} onclick={() => orb.openDeviceMenu(m)}>⋯</button>
-        </div>
-      {/each}
-    </div>
-    {#if !orb.state.up && orb.state.summary}<p class="meta">{orb.state.summary}</p>{/if}
-    {#if folders.length || canBrowse}
-      <div class="folder-strip" role="group" aria-label="Folder scope">
-        {#if folders.length}
-          <button type="button" class="folder-pill" onkeydown={navigate} aria-pressed={!folder} onclick={() => { if (folder) selectFolder(""); }}>all</button>
-          {#each folders as f (f.cwd)}
-            <button type="button" class="folder-pill" onkeydown={navigate} aria-pressed={folder === f.cwd} onclick={() => selectFolder(f.cwd)} title={tidy(f.cwd)}>
-              <span>{base(f.cwd) || tidy(f.cwd)}</span>
-              {#if f.threads}<small>{f.threads}</small>{/if}
-            </button>
-          {/each}
-        {/if}
-        {#if canBrowse}
-          <button type="button" class="folder-pill browse" onkeydown={navigate} title={`Browse folders on ${scope.name}`} onclick={() => (orb.explorerPeer = scope.id)}>browse ›</button>
-        {/if}
-      </div>
-    {/if}
-
-    {#if launching && launching !== orb.dismissedLaunch}
-      <button type="button" class="launch-line" class:down={!starting} onclick={() => { if (!starting) orb.dismissedLaunch = launching; }}>
-        {#if starting}<span class="sig-loader" aria-hidden="true"><i></i><i></i><i></i><i></i></span>{/if}
-        <span>{launching}</span>
-        {#if !starting}<span>×</span>{/if}
-      </button>
-    {/if}
-
-    {#if showOnboarding}
-      <section class="onboard-card" aria-label="Get started with Orb">
+  <div class="home-scroll scroll" class:empty-scroll={isFreshStandalone}>
+    {#if isFreshStandalone}
+      <section class="standalone-empty" aria-label="Local browser workspace">
         <img class="field" src={field} alt="" width="480" height="180" />
-        <div class="onboard-head">
-          <strong>Welcome to Orb</strong>
-          <button type="button" class="more" aria-label="Dismiss" onclick={() => (onboardDismissed = true)}>×</button>
-        </div>
-        <p>Choose a provider to send your first message. You can pair another device later.</p>
-        <div class="onboard-actions">
-          <button type="button" class="btn inverted" onclick={() => orb.openSettings("providers", providerPeer)}>Connect a provider</button>
-          {#each QUICK_PROVIDERS as qp (qp.id)}
-            <button type="button" class="btn subtle" onclick={() => orb.openSettings("providers", providerPeer, qp.id)}>{qp.label}</button>
-          {/each}
-          {#if !allMachines.some(m => !m.self && m.connected)}
-            <button type="button" class="btn plain" onclick={() => (orb.spreadModalOpen = true)}>Pair a device ›</button>
+        {#if defaults && !hasModels}
+          <strong class="empty-title">Running in this tab</strong>
+          <p class="empty-sub">Local to your browser. Add an API key to chat, or pair a device via Mitosis.</p>
+          <div class="onboard-actions">
+            {#each LOCAL_QUICK_PROVIDERS as qp (qp.id)}
+              <button
+                type="button"
+                class="btn"
+                class:inverted={pickedProvider?.id === qp.id}
+                class:subtle={pickedProvider?.id !== qp.id}
+                onclick={() => pickLocalProvider(qp)}
+              >{qp.label}</button>
+            {/each}
+            <button type="button" class="btn plain" onclick={() => orb.openSettings("providers", providerPeer)}>More ›</button>
+          </div>
+          {#if pickedProvider}
+            <form class="inline-key" onsubmit={submitLocalKey}>
+              <input
+                bind:this={keyInput}
+                type="password"
+                bind:value={localKey}
+                placeholder={pickedProvider.placeholder}
+                aria-label={`${pickedProvider.label} API key`}
+                autocomplete="off"
+                spellcheck="false"
+                disabled={savingKey}
+                onkeydown={e => { if (e.key === "Escape") { pickedProvider = null; keyError = ""; } }}
+              />
+              <button type="submit" class="btn inverted" disabled={savingKey || !localKey.trim()}>
+                {savingKey ? "saving…" : "Save"}
+              </button>
+            </form>
+            {#if keyError}
+              <p class="key-note alarm" role="alert">{keyError}</p>
+            {:else}
+              <p class="key-note">Stored locally in this browser. Sent only to {pickedProvider.label}.</p>
+            {/if}
+          {:else}
+            <p class="empty-pair">
+              Have Orb on another machine?
+              <button type="button" class="inline-link" onclick={() => (orb.spreadModalOpen = true)}>Pair a device ›</button>
+            </p>
           {/if}
-        </div>
+        {:else if hasModels}
+          <strong class="empty-title">Ready in this tab</strong>
+          <p class="empty-sub">
+            Running locally in your browser.
+            <button type="button" class="inline-link" onclick={() => (orb.spreadModalOpen = true)}>Pair a device ›</button>
+          </p>
+        {/if}
       </section>
-    {/if}
-
-    {#if entries.length || !showOnboarding}
-      <div class="toolbar threads">
-        <strong>Conversations</strong>
-        <button type="button" onclick={() => (orb.launcherMode = "go")} aria-label="Search all threads">All threads <kbd>⌘K</kbd></button>
+    {:else}
+      <div class="toolbar">
+        {#if selected}
+          <button type="button" class="clear-scope" onclick={clearScope} title="Clear device and folder">‹ All devices</button>
+        {:else}
+          <strong>All devices</strong>
+        {/if}
+        {#if hiddenCount}
+          <button type="button" onclick={() => (showHiddenPeers = !showHiddenPeers)} aria-pressed={showHiddenPeers}>
+            {showHiddenPeers ? "Hide again" : `${hiddenCount} hidden`}
+          </button>
+        {/if}
+        <button type="button" class="magi-pair" onclick={() => (orb.spreadModalOpen = true)}>+ Pair a device</button>
       </div>
-      <div class="entries" role="group" aria-label="Conversations">
-        {#each entries as { e, tab, m, asks, live, unread, status } (e.key)}
-          {@const question = tab?.ask?.title || tab?.ask?.message}
-          <div class="entry-row" class:open={e.open || !!tab} class:asks={!!asks}>
-            <button type="button" class="thread-open" onkeydown={navigate} onclick={ev => openThread(ev, e, tab)}
-              oncontextmenu={ev => { ev.preventDefault(); orb.openThreadMenu(e); }}>
-              <i class="led" class:live={!!live} class:asks={!!asks} style="--hue: var(--hue{m?.hue || 0})"></i>
-              <span class="entry-copy">
-                <span class="entry-title">{named(e.title)}</span>
-                {#if question}<small class="question">{question}</small>{/if}
-              </span>
-              <span class="entry-meta">
-                {#if !selected && m}<span class="meta-peer">{m.self ? "this tab" : m.name}</span>{/if}
-                <span class="status" class:working={!!live} class:unread={!!unread}>{status}</span>
-              </span>
+      <div class="magi" role="group" aria-label="Devices">
+        {#each machines as m (m.id)}
+          {@const up = m.self ? orb.state.up : m.connected}
+          {@const activity = peerActivity(m)}
+          {@const name = m.self ? "this tab" : m.name}
+          {@const status = !up ? "offline" : m.outdated ? "update Orb" : m.reading ? "refreshing…" : m.stale ? "refresh failed" : activity.working ? `${activity.working} live` : activity.open ? `${activity.open} open` : ""}
+          <div class="magi-unit" class:on={selected === m} class:hidden-peer={orb.isPeerHidden(m.id)}>
+            <button type="button" class="peer-select" aria-pressed={selected === m} onkeydown={navigate}
+              title={name + (status ? " · " + status : "")} onclick={() => selectPeer(m)}
+              oncontextmenu={ev => { ev.preventDefault(); orb.openDeviceMenu(m); }}>
+              <i class="led" class:live={up && activity.working > 0} style="--hue: var(--hue{m.hue || 0})"></i>
+              <span class="magi-name">{name}</span>
+              {#if status}<small class:down={!up || m.stale || m.outdated}>{status}</small>{/if}
             </button>
-            <button type="button" class="more" aria-label={`Options for ${named(e.title)}`} onclick={() => orb.openThreadMenu(e)}>⋯</button>
+            <button type="button" class="more" aria-label={`Options for ${name}`} onclick={() => orb.openDeviceMenu(m)}>⋯</button>
           </div>
         {/each}
-        {#if !orb.home.machines?.length || reading && !entries.length}
-          <p class="meta reading" role="status">Reading conversations…</p>
-        {:else if !entries.length}
-          <p class="meta">No conversations here yet.</p>
-        {/if}
       </div>
+      {#if !orb.state.up && orb.state.summary}<p class="meta">{orb.state.summary}</p>{/if}
+      {#if folders.length || canBrowse}
+        <div class="folder-strip" role="group" aria-label="Folder scope">
+          {#if folders.length}
+            <button type="button" class="folder-pill" onkeydown={navigate} aria-pressed={!folder} onclick={() => { if (folder) selectFolder(""); }}>all</button>
+            {#each folders as f (f.cwd)}
+              <button type="button" class="folder-pill" onkeydown={navigate} aria-pressed={folder === f.cwd} onclick={() => selectFolder(f.cwd)} title={tidy(f.cwd)}>
+                <span>{base(f.cwd) || tidy(f.cwd)}</span>
+                {#if f.threads}<small>{f.threads}</small>{/if}
+              </button>
+            {/each}
+          {/if}
+          {#if canBrowse}
+            <button type="button" class="folder-pill browse" onkeydown={navigate} title={`Browse folders on ${scope.name}`} onclick={() => (orb.explorerPeer = scope.id)}>browse ›</button>
+          {/if}
+        </div>
+      {/if}
+
+      {#if launching && launching !== orb.dismissedLaunch}
+        <button type="button" class="launch-line" class:down={!starting} onclick={() => { if (!starting) orb.dismissedLaunch = launching; }}>
+          {#if starting}<span class="sig-loader" aria-hidden="true"><i></i><i></i><i></i><i></i></span>{/if}
+          <span>{launching}</span>
+          {#if !starting}<span>×</span>{/if}
+        </button>
+      {/if}
+
+      {#if showOnboarding}
+        <section class="onboard-card" aria-label="Get started with Orb">
+          <img class="field" src={field} alt="" width="480" height="180" />
+          <div class="onboard-head">
+            <strong>Welcome to Orb</strong>
+            <button type="button" class="more" aria-label="Dismiss" onclick={() => (onboardDismissed = true)}>×</button>
+          </div>
+          <p>Choose a provider to send your first message. You can pair another device later.</p>
+          <div class="onboard-actions">
+            <button type="button" class="btn inverted" onclick={() => orb.openSettings("providers", providerPeer)}>Connect a provider</button>
+            {#each REMOTE_QUICK_PROVIDERS as qp (qp.id)}
+              <button type="button" class="btn subtle" onclick={() => orb.openSettings("providers", providerPeer, qp.id)}>{qp.label}</button>
+            {/each}
+            {#if !allMachines.some(m => !m.self && m.connected)}
+              <button type="button" class="btn plain" onclick={() => (orb.spreadModalOpen = true)}>Pair a device ›</button>
+            {/if}
+          </div>
+        </section>
+      {/if}
+
+      {#if entries.length || !showOnboarding}
+        <div class="toolbar threads">
+          <strong>Conversations</strong>
+          <button type="button" onclick={() => (orb.launcherMode = "go")} aria-label="Search all threads">All threads <kbd>⌘K</kbd></button>
+        </div>
+        <div class="entries" role="group" aria-label="Conversations">
+          {#each entries as { e, tab, m, asks, live, unread, status } (e.key)}
+            {@const question = tab?.ask?.title || tab?.ask?.message}
+            <div class="entry-row" class:open={e.open || !!tab} class:asks={!!asks}>
+              <button type="button" class="thread-open" onkeydown={navigate} onclick={ev => openThread(ev, e, tab)}
+                oncontextmenu={ev => { ev.preventDefault(); orb.openThreadMenu(e); }}>
+                <i class="led" class:live={!!live} class:asks={!!asks} style="--hue: var(--hue{m?.hue || 0})"></i>
+                <span class="entry-copy">
+                  <span class="entry-title">{named(e.title)}</span>
+                  {#if question}<small class="question">{question}</small>{/if}
+                </span>
+                <span class="entry-meta">
+                  {#if !selected && m}<span class="meta-peer">{m.self ? "this tab" : m.name}</span>{/if}
+                  <span class="status" class:working={!!live} class:unread={!!unread}>{status}</span>
+                </span>
+              </button>
+              <button type="button" class="more" aria-label={`Options for ${named(e.title)}`} onclick={() => orb.openThreadMenu(e)}>⋯</button>
+            </div>
+          {/each}
+          {#if !orb.home.machines?.length || reading && !entries.length}
+            <p class="meta reading" role="status">Reading conversations…</p>
+          {:else if !entries.length}
+            <p class="meta">No conversations here yet.</p>
+          {/if}
+        </div>
+      {/if}
     {/if}
   </div>
-  <PromptBox tab={null} />
+  <PromptBox tab={null} {tileId} />
 </div>
 
 <style>
@@ -300,6 +405,27 @@
     .entry-row:hover, .magi-unit:not(.on):hover, .folder-pill:hover:not([aria-pressed=true]), .more:hover:not(.btn) { background: var(--hover); }
   }
   .onboard-card { max-width: 580px; margin: 26px auto 12px; padding: 20px 22px; }
+  .empty-scroll { display: flex; flex-direction: column; justify-content: center; }
+  .standalone-empty { width: 100%; max-width: 560px; margin: auto; padding: 12px 4px 20px; }
+  .empty-title { display: block; font-size: 20px; font-weight: 650; }
+  .empty-sub { margin: 6px 0 16px; color: var(--mute); font-size: var(--small); line-height: 1.5; }
+  .empty-pair { margin: 14px 0 0; color: var(--meta); font-size: 12px; }
+  .inline-link { color: var(--fg); font-weight: 600; margin-left: 6px; padding: 2px 4px; }
+  .inline-link:hover { background: var(--hover); }
+  .inline-key { display: flex; gap: 6px; margin-top: 12px; }
+  .inline-key input {
+    flex: 1;
+    min-width: 0;
+    padding: 8px 10px;
+    border: 1px solid var(--rule);
+    border-radius: var(--radius-md);
+    background: var(--raised);
+    color: var(--fg);
+    font-family: var(--font-mono);
+    font-size: var(--small);
+  }
+  .inline-key input:focus-visible { outline: none; border-color: var(--fg); }
+  .key-note { margin: 8px 0 0; font-size: 12px; color: var(--meta); }
   .field { display: block; width: min(100%, 360px); height: auto; margin: 0 auto 24px; }
   .onboard-head { justify-content: space-between; font-size: 20px; }
   .onboard-card p { margin: 6px 0 14px; color: var(--mute); font-size: var(--small); line-height: 1.5; }
@@ -324,6 +450,6 @@
     .onboard-card { padding: 14px; }
     .onboard-actions { display: grid; grid-template-columns: repeat(2, 1fr); }
     .onboard-actions .btn { min-height: 44px; }
-    .onboard-actions .inverted, .onboard-actions .plain { grid-column: 1 / -1; }
+    .onboard-card .onboard-actions .inverted, .onboard-card .onboard-actions .plain { grid-column: 1 / -1; }
   }
 </style>

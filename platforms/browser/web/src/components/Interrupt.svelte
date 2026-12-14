@@ -76,7 +76,7 @@
     <div class="request scroll">
       <div class="mast">
         <svg viewBox="0 -10 480 145" preserveAspectRatio="none" role="img" aria-label={caption}>
-          <text x="-4" y="100" textLength="484" lengthAdjust="spacingAndGlyphs">{caption}</text>
+          <text x="-4" y="100" textLength="484" lengthAdjust="spacingAndGlyphs">{caption.toUpperCase()}</text>
         </svg>
       </div>
       <h2 id="ask-title">{titleLines[0] || ask.message || caption}</h2>

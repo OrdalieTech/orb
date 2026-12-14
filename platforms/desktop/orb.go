@@ -284,6 +284,11 @@ func (o *Orb) heard(line []byte) {
 	case "rows":
 		o.post(func() {
 			rows := o.rows[m.Tab]
+			rev := o.rowRevision(m.Tab)
+			next := rev.Peek() + 1
+			for i := range m.Rows {
+				m.Rows[i].patch = next
+			}
 			at := min(max(0, m.At), len(rows))
 			if at == 0 {
 				o.rows[m.Tab] = m.Rows
@@ -293,9 +298,7 @@ func (o *Orb) heard(line []byte) {
 				}
 				o.rows[m.Tab] = append(rows[:at], m.Rows...)
 			}
-			if rev := o.rowRev[m.Tab]; rev != nil {
-				rev.Set(rev.Peek() + 1)
-			}
+			rev.Set(next)
 		})
 	case "alert":
 		var a struct{ Tab, Title, Text string }

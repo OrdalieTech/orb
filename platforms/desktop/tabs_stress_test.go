@@ -376,7 +376,7 @@ func TestOnlyForegroundQuestionsInterruptOnStateUpdates(t *testing.T) {
 		}
 		o.heard([]byte(fmt.Sprintf(`{"t":"state","self":%q,"up":true,"tabs":[{"id":"a","title":"First","peer":%q,"ask":%s},{"id":"b","title":"Next","peer":%q,"ask":{"id":"other","title":"Other request","choices":["neighbor choice"]}}]}`, self, self, ask, self)))
 		frames(tt, o)
-		if tt.HasText("neighbor choice") || tt.HasExactText("Question") != (title != "") || title != "" && !tt.HasExactText(title) {
+		if tt.HasText("neighbor choice") || tt.HasExactText("QUESTION") != (title != "") || title != "" && !tt.HasExactText(title) {
 			t.Fatalf("foreground %q, got %v", title, tt.Texts())
 		}
 	}

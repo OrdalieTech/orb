@@ -15,7 +15,7 @@ import (
 func newApp() *app {
 	return &app{
 		drafts: map[string]string{}, found: map[string][]Completion{}, foundFor: map[string]string{}, shells: map[string]*shell{},
-		expanded: map[string]bool{}, details: map[string]map[string]string{},
+		expanded: map[string]bool{}, details: map[string]*actionDetail{},
 		pics: map[string]*ui.Bitmap{}, loading: map[string]bool{},
 		defaults: map[string]*Tab{},
 	}

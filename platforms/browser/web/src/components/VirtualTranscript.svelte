@@ -56,6 +56,7 @@
     const seq = orb.toolsToggleSeq;
     if (seq === lastToolsSeq) return;
     lastToolsSeq = seq;
+    if (orb.shown !== tabId) return;
     const expand = orb.toolsDefaultExpanded;
     expandedMap.clear();
     if (expand) {
@@ -337,9 +338,12 @@
     }
   }
 
-  function handleToggle(key) {
-    if (expandedMap.get(key)) expandedMap.delete(key);
-    else expandedMap.set(key, true);
+  function handleToggle(key, singletonParent) {
+    const open = !expandedMap.get(key);
+    // A detail already open when a second action arrives stays visible.
+    if (singletonParent) expandedMap.set(singletonParent, open);
+    if (open) pinned = false;
+    expandedMap.set(key, open);
   }
 
   function handleCopy(e) {

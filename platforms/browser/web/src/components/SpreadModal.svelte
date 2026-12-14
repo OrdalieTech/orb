@@ -33,10 +33,12 @@
     ),
   );
 
+  let hasRemotePeer = $derived((orb.home.machines || []).some(m => !m.self && m.connected));
+
   $effect(() => {
     if (!orb.spreadModalOpen) return;
     untrack(() => {
-      mode = "spread";
+      mode = hasRemotePeer ? "spread" : "join";
       sshTarget = "";
       sshBusy = false;
       sshStatus = "";
@@ -44,8 +46,9 @@
       joinCode = "";
       joinBusy = false;
       joinError = "";
+      loadError = "";
       copiedKey = "";
-      loadSpreadData();
+      if (hasRemotePeer) loadSpreadData();
     });
   });
 
@@ -141,7 +144,7 @@
   function browserLink() {
     if (browserUrl) return browserUrl;
     const c = browserCode || code;
-    return c ? `https://ordalietech.github.io/orb/#join=${c}` : "";
+    return c ? `https://orb.ordalie.com/#join=${c}` : "";
   }
 
   function clientPrompt(clientName) {
@@ -198,7 +201,8 @@
     joinBusy = true;
     joinError = "";
     try {
-      await orb.joinInvitation(raw, true);
+      const additional = !!localStorage.getItem("orb.tab.owner");
+      await orb.joinInvitation(raw, additional);
       close();
     } catch (err) {
       joinError = err?.message || String(err);
@@ -227,7 +231,10 @@
             aria-selected={mode === "spread"}
             class="spread-tab"
             class:on={mode === "spread"}
-            onclick={() => (mode = "spread")}
+            onclick={() => {
+              mode = "spread";
+              if (!code && !browserCode && !loading) loadSpreadData();
+            }}
           >Spread</button>
           <button
             type="button"
@@ -395,8 +402,16 @@
               <span>join an existing device</span>
             </div>
             <p class="spread-hint">
-              Paste an invitation code from another device running <code>orb mitosis --browser</code>.
+              Run on a laptop or server, then scan the QR or paste the code below:
             </p>
+            <div class="cmd-copy">
+              <code>orb mitosis --browser</code>
+              <button
+                type="button"
+                class="btn subtle cmd-copy-btn"
+                onclick={() => copyText("browser-cmd", "orb mitosis --browser", "command")}
+              >{copiedKey === "browser-cmd" ? "copied ✓" : "copy"}</button>
+            </div>
             <form class="ssh-row" onsubmit={runJoin}>
               <input
                 type="text"
@@ -697,10 +712,25 @@
     color: var(--meta);
     line-height: 1.45;
   }
-  .spread-hint code {
+  .cmd-copy {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px 6px 10px;
+    border: 1px solid var(--rule-soft);
+    border-radius: var(--radius-sm);
+    background: var(--raised);
+  }
+  .cmd-copy code {
     font-family: var(--mono);
-    font-size: 11.5px;
+    font-size: 12px;
     color: var(--fg);
+  }
+  .cmd-copy-btn {
+    flex-shrink: 0;
+    padding: 4px 10px;
+    font-size: 11.5px;
   }
   .spread-ok {
     margin: 0;

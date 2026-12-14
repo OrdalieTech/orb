@@ -112,6 +112,7 @@
     class:focused={isFocused}
     style="--unfocused-dim: {unfocusedDim}"
     onmousedown={() => { if (orb.activeTileId !== node.id) orb.focusTile(node.id); }}
+    onfocusin={() => orb.focusTile(node.id)}
     ondragover={onDragOver}
     ondragleave={onDragLeave}
     ondrop={onDrop}
@@ -132,7 +133,7 @@
           <button type="button" class="tile-btn" onclick={() => orb.closeTile(node.id)} title="Close tile (⌘/Alt+⇧W)">×</button>
         </div>
       {/if}
-      <Home />
+      <Home tileId={node.id} />
     {/if}
 
     {#if dropZone}

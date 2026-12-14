@@ -938,7 +938,7 @@ func TestStaleTargetPromptRetriesOnce(t *testing.T) {
 	})
 }
 
-func TestToolFormattingAndStandaloneEdits(t *testing.T) {
+func TestToolFormattingAndActionHierarchy(t *testing.T) {
 	var tr transcript
 	diff := `  1 a\n-2 old\n+2 new1\n+3 new2\n`
 	tr.load([]json.RawMessage{
@@ -957,12 +957,13 @@ func TestToolFormattingAndStandaloneEdits(t *testing.T) {
 	}, 0)
 
 	rows, _ := tr.rows()
-	// Quiet calls fold into one run; edit and write stay surfaced as standalone rows.
-	if len(rows) != 3 {
-		t.Fatalf("expected 3 rows (run + edit + write), got %d: %+v", len(rows), rows)
+	if len(rows) != 1 || len(rows[0].Actions) != 5 || rows[0].Failed != 1 || rows[0].Live {
+		t.Fatalf("expected a single finished group including both changes and the failed command: %+v", rows)
 	}
-	if len(rows[0].Actions) != 3 {
-		t.Fatalf("expected 3 quiet actions in first run, got %+v", rows[0].Actions)
+	for _, action := range rows[0].Actions {
+		if action.Key == rows[0].Key {
+			t.Fatalf("group shares the toggle for %s", action.Verb)
+		}
 	}
 	if got := rows[0].Actions[0]; got.Target != "a.go:10-29" || got.Result != "3 ln" {
 		t.Fatalf("read action = %+v", got)
@@ -979,14 +980,32 @@ func TestToolFormattingAndStandaloneEdits(t *testing.T) {
 	if got := rows[0].Actions[2]; got.Verb != "docs · fetch" {
 		t.Fatalf("mcp verb = %q", got.Verb)
 	}
-	if got := rows[1].Actions; len(got) != 1 || got[0].Verb != "edit" || got[0].Result != "+2 -1" {
-		t.Fatalf("edit row = %+v", got)
+	if got := rows[0].Actions[3]; got.Verb != "edit" || got.Result != "+2 -1" || tr.detail(got.Key)["diff"] == "" {
+		t.Fatalf("edit action = %+v", got)
 	}
-	if got := rows[2].Actions; len(got) != 1 || got[0].Verb != "write" || got[0].Result != "+3 ln" {
-		t.Fatalf("write row = %+v", got)
+	if got := rows[0].Actions[4]; got.Verb != "write" || got.Result != "+3 ln" {
+		t.Fatalf("write action = %+v", got)
 	}
-	if d := tr.detail(rows[2].Actions[0].Key); d["args"] != "line1\nline2\nline3\n" {
+	if d := tr.detail(rows[0].Actions[4].Key); d["args"] != "line1\nline2\nline3\n" {
 		t.Fatalf("write detail args = %q", d["args"])
+	}
+}
+
+func TestActionParentSurvivesStreaming(t *testing.T) {
+	var tr transcript
+	tr.tool("r", "read", nil)
+	first, _ := tr.rows()
+	tr.tool("w", "write", nil)
+	tr.add(&item{kind: "s", thinking: "Review"})
+	tr.tool("b", "bash", nil)
+	tr.add(&item{kind: "s", text: "A reply"})
+	tr.tool("e", "edit", nil)
+	rows, last := tr.rows()
+	if len(rows) != 3 || rows[0].Key != first[0].Key || rows[0].Key == first[0].Actions[0].Key || rows[0].What != "1 read · 1 edit · 1 thought · 1 command" || last[0] != 3 || !rows[0].Live {
+		t.Fatalf("live action hierarchy: %+v, last %v", rows, last)
+	}
+	if rows[1].Kind != "md" || len(rows[2].Actions) != 1 || rows[2].Actions[0].Verb != "edit" {
+		t.Fatalf("standalone edit must follow the reply: %+v", rows)
 	}
 }
 

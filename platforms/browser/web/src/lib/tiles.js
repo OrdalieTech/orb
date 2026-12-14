@@ -275,7 +275,7 @@ export function syncWorkspaces(workspaces, orderedTabIds) {
     }
     if (drop) continue;
     const leaves = listLeaves(tree);
-    if (!leaves.some(l => l.tab)) continue;
+    if (isLeaf(tree) && !tree.tab) continue;
     if (!findLeaf(tree, activeTileId)) activeTileId = leaves[0]?.id || "";
     for (const l of leaves) {
       if (l.tab) covered.add(l.tab);
@@ -334,6 +334,18 @@ export function focusWorkspaceTab(workspaces, activeWorkspaceId, tabId, explicit
     return { workspaces: [...list, ws], activeWorkspaceId: ws.id };
   }
   return { workspaces: list, activeWorkspaceId: "" };
+}
+
+// The state frame creates a standalone workspace before start/open replies.
+// Only move that provisional tab. The user may have changed either pane since submitting.
+export function placeSplitSession(workspaces, activeWorkspaceId, tileId, tabId) {
+  const source = findWorkspaceByTab(workspaces, tabId)?.workspace;
+  if (!source || !isLeaf(source.tree) || source.id === activeWorkspaceId) return workspaces;
+  const target = workspaces.find(w => findLeaf(w.tree, tileId)?.tab === "");
+  if (!target) return workspaces;
+  return workspaces.filter(w => w !== source).map(w =>
+    w === target ? { ...w, tree: setTileTab(w.tree, tileId, tabId) } : w,
+  );
 }
 
 export function splitWorkspace(workspaces, activeWorkspaceId, side = "right", newTab = "", tileId = "") {

@@ -101,3 +101,46 @@ func TestRefreshModelsPopulatesLiveModelsAndCodex(t *testing.T) {
 		t.Fatalf("missing openai-codex/gpt-6.2-sol in DefaultModels: %v", got.Models)
 	}
 }
+
+func TestLocalAPIKeyEnablesAndRemovesModelsImmediately(t *testing.T) {
+	ctx := t.Context()
+	instance, err := Open(ctx, Options{KV: newMemKV()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer instance.Dispose()
+
+	before, err := instance.DefaultModels()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(before.Models) != 0 {
+		t.Fatalf("expected no models before adding a key, got %v", before.Models)
+	}
+	provs := instance.LocalProviders()
+	if !slices.ContainsFunc(provs, func(p LocalProvider) bool { return p.ID == "anthropic" && !p.Ready }) {
+		t.Fatalf("expected anthropic unready in LocalProviders, got %+v", provs)
+	}
+
+	after, err := instance.SetAPIKey(ctx, "anthropic", "sk-ant-local-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after.Models) == 0 || after.Default == "" {
+		t.Fatalf("expected anthropic models immediately after SetAPIKey, got %+v", after)
+	}
+	if m := instance.Session().Agent().Model(); m == nil || m.Provider != "anthropic" {
+		t.Fatalf("expected session model upgraded to anthropic, got %+v", m)
+	}
+	if !slices.ContainsFunc(instance.LocalProviders(), func(p LocalProvider) bool { return p.ID == "anthropic" && p.Ready }) {
+		t.Fatal("expected anthropic marked ready after SetAPIKey")
+	}
+
+	removed, err := instance.RemoveAccount(ctx, "anthropic", "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(removed.Models) != 0 {
+		t.Fatalf("expected models cleared after RemoveAccount, got %v", removed.Models)
+	}
+}

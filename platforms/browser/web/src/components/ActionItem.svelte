@@ -8,7 +8,7 @@
   let detail = $state(null);
   let loading = $state(false);
   let copied = $state(false);
-  let lastFetchedResult = "";
+  let fetched = "";
 
   function copyDetail() {
     if (!detail) return;
@@ -26,27 +26,20 @@
   }
 
   $effect(() => {
-    const isOpen = open;
-    const live = action.live;
-    const res = action.result || "";
+    if (!open) return;
     const key = action.k;
-    const tid = tabId;
-    if (!isOpen) return;
-    untrack(() => {
-      if (!detail || live || res !== lastFetchedResult) {
-        lastFetchedResult = res;
-        loading = !detail;
-        orb
-          .ask("detail", { tab: tid, key })
-          .then(d => {
-            detail = d || {};
-            loading = false;
-          })
-          .catch(() => {
-            loading = false;
-          });
-      }
+    const version = `${tabId}\0${key}\0${action.result || ""}`;
+    const live = action.live;
+    if (!live && fetched === version) return;
+    let current = true;
+    loading = !untrack(() => detail);
+    orb.ask("detail", { tab: tabId, key }).catch(() => null).then(d => {
+      if (!current) return;
+      fetched = d && !live ? version : "";
+      detail = d;
+      loading = false;
     });
+    return () => { current = false; };
   });
 
   function toggle() {
@@ -56,15 +49,7 @@
 
 <div class="act-wrap">
   <button class="act-line" class:open type="button" data-no-copy onclick={toggle} aria-expanded={open}>
-    <span class="act-glyph">
-      {#if action.live}
-        <i class="led round live" style="--hue: var(--rupture)"></i>
-      {:else if action.failed}
-        <span class="fail-mark">×</span>
-      {:else}
-        <span class="chev">{open ? "⌄" : "›"}</span>
-      {/if}
-    </span>
+    <span class="act-glyph" class:live={action.live} class:failed={action.failed} aria-hidden="true">{open ? "⌄" : "›"}</span>
     <span class="act-verb" class:live={action.live} class:open>{action.verb}</span>
     <span class="act-target" class:open title={action.target}>{action.target}</span>
     {#if action.result}
@@ -76,6 +61,8 @@
     <div class="act-pane" class:failed={action.failed}>
       {#if loading && !detail}
         <span class="meta">loading…</span>
+      {:else if !detail}
+        <span class="meta">Details unavailable</span>
       {:else}
         <button class="pane-copy" type="button" data-no-copy onclick={copyDetail}>{copied ? "copied" : "copy"}</button>
         {#if action.verb === "thought"}
@@ -130,8 +117,8 @@
     flex-shrink: 0;
     color: var(--meta);
   }
-  .chev { font-size: 13px; line-height: 1; opacity: 0.75; }
-  .fail-mark { font-size: 12px; line-height: 1; color: var(--rupture); }
+  .act-glyph.live { color: var(--active); }
+  .act-glyph.failed { color: var(--rupture); }
   .act-verb {
     flex-shrink: 0;
     min-width: 64px;

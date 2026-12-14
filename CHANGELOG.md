@@ -5,6 +5,14 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+## [0.34.9] - 2026-12-14
+
+Web opens directly into the local browser workspace at `orb.ordalie.com` without requiring Mitosis pairing first, with inline API key setup stored locally in the browser and optional Mitosis pairing from the workspace.
+
+Consecutive thoughts, reads, commands and file changes now share one action group until a message or agent exchange. Desktop and Web keep group and detail toggles independent, including while reading earlier messages during a live turn.
+
+Desktop and Web open a split's first conversation in the pane where you typed and fit more tabs in the available width. Desktop Settings now remembers system, light or dark appearance, interface scale and inactive pane dimming, and the updater displays Mitosis's status instead of reporting a decoding error.
+
 ## [0.34.8] - 2026-12-14
 
 - iOS standalone local Orb instance with embedded ARM64 Alpine Linux (iSH-ARM64) and native iPhone Duo multi-posture UI:

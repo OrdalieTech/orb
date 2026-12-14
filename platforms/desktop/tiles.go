@@ -24,21 +24,23 @@ type tile struct {
 	share float32 // a's percentage of the room
 	room  float32 // that room's width (height below), as last drawn
 
-	tab     string   // a tile's conversation, "" for Home
-	tabs    []string // the conversations open in it, as its tabs, in order
-	shell   bool     // the tile shows tab's terminal
-	at      ui.Element
-	modelAt ui.Element // its prompt box's model and place, which their popovers open out of
-	whereAt ui.Element
-	boxAt   ui.Element // its prompt box
-	listAt  ui.Element // its transcript or Home, for wheel routing in split panes
-	tabsW   float32    // the room its tabs had, as last drawn
-	over    string     // the side a drag over it would drop on
-	shown   string     // the side its drop preview shows, as it fades
-	width   float32    // as last drawn
-	height  float32
-	showing [2]any    // what it shows, conversation and terminal or not
-	since   time.Time // since when
+	tab      string   // a tile's conversation, "" for Home
+	tabs     []string // the conversations open in it, as its tabs, in order
+	shell    bool     // the tile shows tab's terminal
+	at       ui.Element
+	modelAt  ui.Element // its prompt box's model and place, which their popovers open out of
+	whereAt  ui.Element
+	boxAt    ui.Element         // its prompt box
+	listAt   ui.Element         // its transcript or Home, for wheel routing in split panes
+	draft    *ui.Signal[string] // an empty split must not share Home's editor
+	starting string             // peer supplying this pane's first tab
+	tabsW    float32            // the room its tabs had, as last drawn
+	over     string             // the side a drag over it would drop on
+	shown    string             // the side its drop preview shows, as it fades
+	width    float32            // as last drawn
+	height   float32
+	showing  [2]any    // what it shows, conversation and terminal or not
+	since    time.Time // since when
 }
 
 // workspace is a top-level tab in the window's single Top Bar. A normal unsplit tab is a
@@ -579,6 +581,31 @@ func (a *app) drop(x *tile, tab string) {
 	}
 }
 
+// A launch can finish after a focus change, reorder or close. Only the original
+// empty pane can claim it. Otherwise syncTabs keeps it available in the background.
+func (a *app) fillSplit(pane *tile, id string) {
+	if i, _ := a.workspaceOf(id); i >= 0 || pane.tab != "" || pane.shell {
+		return
+	}
+	for _, ws := range a.workspaces {
+		if !slices.Contains(ws.root.tiles(nil), pane) {
+			continue
+		}
+		a.listing = time.Now().Add(5 * time.Second)
+		pane.tab, pane.tabs = id, []string{id}
+		if pane.draft != nil {
+			a.drafts[id] = pane.draft.Peek()
+			pane.draft = nil
+		}
+		if a.active == pane {
+			a.tab = id
+			a.focus++
+		}
+		a.saveTiles()
+		return
+	}
+}
+
 // syncTabs keeps the workspaces in sync with the conversations the view has open: one closed
 // elsewhere goes, one opened elsewhere (the phone, a thread opened) gets its own workspace tab.
 func (a *app) syncTabs() {
@@ -597,6 +624,7 @@ func (a *app) syncTabs() {
 	}
 	wait := time.Now().Before(a.listing) // a tab just opened shows before the view lists it
 	held := map[string]bool{}
+	starting := map[string]bool{}
 
 	for i := len(a.workspaces) - 1; i >= 0; i-- {
 		ws := a.workspaces[i]
@@ -608,6 +636,9 @@ func (a *app) syncTabs() {
 				continue
 			}
 			if x.tab == "" {
+				if x.starting != "" {
+					starting[x.starting] = true
+				}
 				continue
 			}
 			if isClientTab(x.tab) {
@@ -651,8 +682,9 @@ func (a *app) syncTabs() {
 			delete(a.gone, id) // the view closed it too
 		}
 	}
+	// The view can announce a new conversation one frame before replying to start.
 	for _, t := range a.o.state.Tabs {
-		if !held[t.ID] && !a.gone[t.ID] {
+		if !starting[t.Peer] && !held[t.ID] && !a.gone[t.ID] {
 			leaf := &tile{tab: t.ID, tabs: []string{t.ID}}
 			a.workspaces = append(a.workspaces, a.newWorkspace(leaf))
 			held[t.ID] = true
@@ -1016,13 +1048,8 @@ func (a *app) layout(x *tile, corner, left bool) {
 		})
 	}
 	if !a.carouselNeighbor && many && x != a.active {
-		dim := float32(0.84)
-		if o.state.Prefs.UnfocusedDim != nil {
-			dim = float32(min(max(*o.state.Prefs.UnfocusedDim, 0.50), 1.0))
-		}
-		if dim < 1 {
-			e.Style(ui.LiveOpacity(dim))
-		}
+		// Split panes outlive Settings, including those in the centered carousel card.
+		e.Style(style.Opacity(a.inactiveOpacity))
 	}
 	// What it switched to comes in under its bar, which stays: from the side of the tab it leaves
 	// (Home left of every tab), a fade alone for a terminal in place. Only once it showed

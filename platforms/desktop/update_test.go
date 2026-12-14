@@ -3,7 +3,27 @@ package main
 import (
 	"testing"
 	"time"
+
+	"github.com/egoist/mygo/ui"
 )
+
+func TestUpdateAcceptsMitosisStatus(t *testing.T) {
+	o := testOrb(State{Self: self, Up: true}, Home{}, nil)
+	fakeView(t, o, func(in map[string]any) (any, error) {
+		if in["do"] == "update" {
+			return "updated to 0.34.7 · reconnecting", nil
+		}
+		return nil, nil
+	})
+	a := testApp(t, o)
+	tt := ui.NewTester(a.view, 1080, 760)
+	frames(tt, o)
+	a.runUpdate()
+	until(t, tt, o, "update complete", func() bool { return !a.upd.updating })
+	if a.upd.err != "" || !a.upd.needsDownload || a.upd.status != "CLI: updated to 0.34.7 · reconnecting" {
+		t.Fatalf("string reply: %q, error %q", a.upd.status, a.upd.err)
+	}
+}
 
 func TestPickDesktopAsset(t *testing.T) {
 	assets := []releaseAsset{

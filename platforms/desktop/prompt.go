@@ -128,12 +128,30 @@ func (a *app) promptBox(t *Tab) {
 	}
 	tilePtr := a.building
 	isNeighbor := a.carouselNeighbor
-	draft := a.drafts[id]
-	draftSig := a.strSig("prompt:"+id, &draft)
+	var draftSig *ui.Signal[string]
+	var origin *tile
+	if t == nil && tilePtr != nil && tilePtr != a.homeTile && (!a.home || isNeighbor) {
+		origin = tilePtr
+		if tilePtr.draft == nil {
+			tilePtr.draft = ui.NewSignal("")
+		}
+		draftSig = tilePtr.draft
+	} else {
+		draft := a.drafts[id]
+		draftSig = a.strSig("prompt:"+id, &draft)
+	}
+	setDraft := func(text string) {
+		draftSig.Set(text)
+		if origin == nil {
+			a.drafts[id] = text
+		}
+	}
 	take := func() string {
+		if origin != nil && origin.starting != "" {
+			return ""
+		}
 		text := a.composeMessage(id, draftSig.Peek())
-		draftSig.Set("")
-		a.drafts[id] = ""
+		setDraft("")
 		return text
 	}
 	send := func(text string) {
@@ -146,7 +164,7 @@ func (a *app) promptBox(t *Tab) {
 				cur = live
 			}
 		}
-		a.send(cur, text)
+		a.sendFrom(cur, origin, text)
 	}
 	// The box reaches past the reading column on both sides, and keeps its margin when the window
 	// is narrower.
@@ -181,13 +199,11 @@ func (a *app) promptBox(t *Tab) {
 								cm := cm
 								choices = append(choices, choice{"/" + cm.Name, cm.Hint, func() {
 									if cm.Now {
-										draftSig.Set("")
-										a.drafts[id] = ""
+										setDraft("")
 										send("/" + cm.Name)
 									} else {
 										next := "/" + cm.Name + " "
-										draftSig.Set(next)
-										a.drafts[id] = next
+										setDraft(next)
 									}
 								}})
 							}
@@ -229,8 +245,7 @@ func (a *app) promptBox(t *Tab) {
 								gap = ""
 							}
 							next := strings.TrimSuffix(curDraft, word) + f.Text + gap
-							draftSig.Set(next)
-							a.drafts[id] = next
+							setDraft(next)
 						}})
 					}
 				}
@@ -334,7 +349,7 @@ func (a *app) promptBox(t *Tab) {
 				maxLines = 4
 			}
 			in := ui.TextAreaBase(draftSig).Lines(1, maxLines).Placeholder(hint).OnChange(func() {
-				a.drafts[id] = draftSig.Peek()
+				setDraft(draftSig.Peek())
 				choicePick = 0
 				choiceKB.lockPointer()
 				choiceKB.set(0)
@@ -397,6 +412,9 @@ func (a *app) promptBox(t *Tab) {
 					a.bump()
 					return true
 				case k.Key == ui.KeyEnter && k.Mods == 0:
+					if origin != nil && origin.starting != "" {
+						return true
+					}
 					if len(activeChoices) > 0 {
 						picked := activeChoices[clampIndex(choicePick, len(activeChoices))]
 						picked.pick()
@@ -406,8 +424,7 @@ func (a *app) promptBox(t *Tab) {
 					}
 					text := a.composeMessage(id, curText)
 					k.SetText("")
-					draftSig.Set("")
-					a.drafts[id] = ""
+					setDraft("")
 					if curBusy && text != "" {
 						o.send("steer", "tab", id, "text", text)
 					} else {
@@ -474,8 +491,7 @@ func (a *app) promptBox(t *Tab) {
 					n := len(curTxt)
 					in.ReplaceText(n, n, a.typed)
 					next := curTxt + a.typed
-					draftSig.Set(next)
-					a.drafts[id] = next
+					setDraft(next)
 					a.typed = ""
 				}
 			}
