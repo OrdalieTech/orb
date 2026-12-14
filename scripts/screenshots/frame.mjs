@@ -75,8 +75,6 @@ function buildHTML({ imgB64, kind, dark, title, sub }) {
        </div>`
     : "";
 
-  const hingeLine = isDuoInner ? `<div class="hinge"></div>` : "";
-
   return `<!doctype html>
 <html><head><meta charset="utf-8"><style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -157,12 +155,6 @@ function buildHTML({ imgB64, kind, dark, title, sub }) {
     width: auto; height: 100%;
     object-fit: contain;
   }
-  .hinge {
-    position: absolute; top: 0; bottom: 0; left: 50%; width: 2px;
-    transform: translateX(-50%);
-    background: linear-gradient(90deg, rgba(0,0,0,0.06), rgba(255,255,255,0.05), rgba(0,0,0,0.06));
-    pointer-events: none;
-  }
 </style></head>
 <body>
   <div class="stage">
@@ -175,7 +167,6 @@ function buildHTML({ imgB64, kind, dark, title, sub }) {
         ${windowBar}
         <div class="screen">
           <img src="data:image/png;base64,${imgB64}" />
-          ${hingeLine}
         </div>
       </div>
     </div>
