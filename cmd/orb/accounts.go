@@ -18,6 +18,7 @@ import (
 	"github.com/OrdalieTech/orb/ai"
 	aiauth "github.com/OrdalieTech/orb/ai/auth"
 	"github.com/OrdalieTech/orb/ai/auth/accounts"
+	"github.com/OrdalieTech/orb/plugins/antigravity"
 	"github.com/OrdalieTech/orb/plugins/claudesessions"
 	"github.com/OrdalieTech/orb/plugins/usage"
 )
@@ -259,11 +260,15 @@ func openBook(ctx context.Context) (accountBook, error) {
 	if err != nil {
 		return accountBook{}, err
 	}
-	if settings.GetPlugins()[claudesessions.Name] {
-		ext := extensions.NewRegistry(cwd)
+	plugins := settings.GetPlugins()
+	ext := extensions.NewRegistry(cwd)
+	if plugins[claudesessions.Name] {
 		_ = ext.Register(claudesessions.Name, claudesessions.Management(settings, agentDir, os.Environ()))
-		ext.BindModelRegistry(registry, nil)
 	}
+	if plugins[antigravity.Name] {
+		_ = ext.Register(antigravity.Name, antigravity.Management(settings, agentDir, os.Environ()))
+	}
+	ext.BindModelRegistry(registry, nil)
 	return accountBook{store: store, credentials: storage, registry: registry, settings: settings, agentDir: agentDir}, nil
 }
 
