@@ -436,13 +436,13 @@ struct OrbKitTests {
     func demoBundleValidatesAllScenes() {
         let bundle = DemoBundle.make(nowMillis: 1_700_000_000_000)
         #expect(bundle.state.up)
-        #expect(bundle.state.tabs.count == 4)
+        #expect(bundle.state.tabs.count == 6)
         #expect(bundle.home.machines.count == 4)
-        #expect(bundle.home.entries.count >= 5)
-        #expect(bundle.rowsByTab[bundle.defaultTabID]?.isEmpty == false)
+        #expect(bundle.home.entries.count >= 12)
+        #expect((bundle.rowsByTab[bundle.defaultTabID]?.count ?? 0) >= 12)
         let hasGit = bundle.fsList.entries.contains { $0.git }
         #expect(hasGit)
-        #expect(bundle.accounts.count == 2)
+        #expect(bundle.accounts.count == 3)
         #expect(bundle.terminalOutput.contains("PASS"))
     }
 }
