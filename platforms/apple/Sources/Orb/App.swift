@@ -579,23 +579,40 @@ struct MainView: View {
         )
         return GeometryReader { geo in
             if geo.size.width > 0 && geo.size.height > 0 {
-                ScrollView(.horizontal) {
-                    LazyHStack(spacing: 0) {
-                        HomeView()
-                            .frame(width: geo.size.width, height: geo.size.height)
-                            .id("__home__")
-                        ForEach(orb.state.tabs) { t in
-                            Conversation(t: t)
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal) {
+                        LazyHStack(spacing: 0) {
+                            HomeView()
                                 .frame(width: geo.size.width, height: geo.size.height)
-                                .id(t.id)
+                                .id("__home__")
+                            ForEach(orb.state.tabs) { t in
+                                Conversation(t: t)
+                                    .frame(width: geo.size.width, height: geo.size.height)
+                                    .id(t.id)
+                            }
+                        }
+                        .scrollTargetLayout()
+                    }
+                    .scrollIndicators(.hidden)
+                    .scrollTargetBehavior(.viewAligned)
+                    .scrollPosition(id: selection)
+                    .scrollClipDisabled(true)
+                    .onAppear {
+                        let target = nav.tab.flatMap { orb.tab($0)?.id } ?? "__home__"
+                        if target != "__home__" {
+                            proxy.scrollTo(target, anchor: .leading)
+                            DispatchQueue.main.async {
+                                proxy.scrollTo(target, anchor: .leading)
+                            }
                         }
                     }
-                    .scrollTargetLayout()
+                    .onChange(of: nav.tab) { _, next in
+                        let target = next.flatMap { orb.tab($0)?.id } ?? "__home__"
+                        withAnimation(.easeOut(duration: 0.22)) {
+                            proxy.scrollTo(target, anchor: .leading)
+                        }
+                    }
                 }
-                .scrollIndicators(.hidden)
-                .scrollTargetBehavior(.viewAligned)
-                .scrollPosition(id: selection)
-                .scrollClipDisabled(true)
             }
         }
     }
