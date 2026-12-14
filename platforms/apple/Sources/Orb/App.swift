@@ -274,7 +274,10 @@ struct MainView: View {
     @State private var showsKeyboardDismissRail: Bool = false
 
     var body: some View {
-        @Bindable var nav = nav
+        presentedStage
+    }
+
+    private var styledStage: some View {
         duoStage
             .font(.mono())
             .foregroundStyle(Ink.fg)
@@ -282,6 +285,10 @@ struct MainView: View {
             .background(Ink.bg.ignoresSafeArea())
             .preferredColorScheme(nav.theme.colorScheme)
             .onAppear { nav.applyWindowTheme(nav.theme) }
+    }
+
+    private var lifecycleStage: some View {
+        styledStage
             .onChange(of: orb.state.prefs.theme) { _, raw in
                 if UserDefaults.standard.string(forKey: "theme") == nil,
                    let parsed = AppTheme(rawValue: raw), parsed != nav.theme {
@@ -304,6 +311,15 @@ struct MainView: View {
             .onChange(of: orb.home.machines.map(\.id)) { _, _ in
                 Task { await orb.readDefault(peer: nav.target?.machine ?? orb.state.here) }
             }
+    }
+
+    private var presentedStage: some View {
+        @Bindable var nav = nav
+        let galleryPresented = Binding<Bool>(
+            get: { nav.gallery != nil },
+            set: { if !$0 { nav.gallery = nil } }
+        )
+        return lifecycleStage
             .onOpenURL { url in
                 guard url.scheme == "orb-mitosis" else { return }
                 nav.pendingCode = url.absoluteString
@@ -321,7 +337,7 @@ struct MainView: View {
             .sheet(item: $nav.renaming) { prompt in
                 RenameSheetView(prompt: prompt) { nav.renaming = nil }
             }
-            .fullScreenCover(isPresented: Binding(get: { nav.gallery != nil }, set: { if !$0 { nav.gallery = nil } })) {
+            .fullScreenCover(isPresented: galleryPresented) {
                 if let g = nav.gallery {
                     ImageGalleryViewer(gallery: g) { nav.gallery = nil }
                 }
