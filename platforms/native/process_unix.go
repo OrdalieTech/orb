@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -34,6 +35,10 @@ var procfs = "/proc"
 // RequireOfflineMigration refuses while another Orb process of this user
 // selects the same agent directory, as a RunningError.
 func RequireOfflineMigration(ctx context.Context, agentDir string) error {
+	// Sandboxed iOS apps run strictly single-process with no /bin/ps or external legacy writers.
+	if runtime.GOOS == "ios" {
+		return nil
+	}
 	processes, probe := orbProcessesFromPS, processEnvironmentFromPS
 	// Slim container images ship no ps; Linux exposes the same facts in procfs.
 	if _, err := os.Stat(filepath.Join(procfs, "self", "environ")); err == nil {
