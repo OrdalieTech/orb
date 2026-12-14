@@ -59,7 +59,11 @@ capture_ios_sim_device() {
             fi
             xcrun simctl terminate "$udid" tech.ordalie.orb 2>/dev/null || true
             xcrun simctl launch "$udid" tech.ordalie.orb --demo "$scene" >/dev/null
-            sleep 2.2
+            if [ "$appearance" = "dark" ] && [ "$idx" -eq 1 ]; then
+                sleep 5.5
+            else
+                sleep 2.5
+            fi
             local out="$dir/${appearance}-0${idx}-${scene}.png"
             xcrun simctl io "$udid" screenshot "$out" >/dev/null
             echo "  Captured $out"

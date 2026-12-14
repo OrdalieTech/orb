@@ -115,9 +115,11 @@ function buildHTML({ imgB64, kind, dark, title, sub }) {
   .device-wrap {
     flex: 1; min-height: 0; width: 100%;
     display: flex; align-items: center; justify-content: center;
+    overflow: hidden;
   }
   .device {
     position: relative;
+    height: 100%;
     max-width: 100%; max-height: 100%;
     padding: ${framePadding};
     background: ${bezelBg};
@@ -145,11 +147,14 @@ function buildHTML({ imgB64, kind, dark, title, sub }) {
     border-radius: ${innerRadius};
     overflow: hidden;
     display: flex;
+    align-items: center;
+    justify-content: center;
     background: ${dark ? "#111211" : "#ECEAE3"};
   }
   .screen img {
     display: block;
-    width: 100%; height: 100%;
+    max-width: 100%; max-height: 100%;
+    width: auto; height: 100%;
     object-fit: contain;
   }
   .hinge {
