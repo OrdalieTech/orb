@@ -336,12 +336,17 @@ func (a *app) runUpdate() {
 	a.upd.err = ""
 	a.upd.needsDownload = false
 	a.upd.status = "Updating Orb CLI and restarting Mitosis…"
-	then(a.o, func(_ struct{}, err error) {
+	then(a.o, func(result string, err error) {
 		if err != nil {
 			a.upd.updating = false
 			a.upd.err = err.Error()
 			a.upd.status = ""
 			a.say("Update failed: " + err.Error())
+			return
+		}
+		if !strings.HasPrefix(result, "updated to ") {
+			a.upd.updating = false
+			a.upd.status = result
 			return
 		}
 		a.upd.status = "Orb CLI updated"

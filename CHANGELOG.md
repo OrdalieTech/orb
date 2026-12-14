@@ -4,6 +4,7 @@ Orb's own release history (independent 0.x semver; upstream parity target record
 shown by `/changelog`.
 
 ## [Unreleased]
+- Desktop reads the updater's text reply correctly and stops when Orb is already current.
 
 ## [0.34.8] - 2026-12-14
 

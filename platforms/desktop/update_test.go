@@ -55,6 +55,27 @@ func TestShouldRemindUpdateSnooze(t *testing.T) {
 	}
 }
 
+func TestRunUpdateReadsTextReply(t *testing.T) {
+	o := testOrb(State{Self: "self", Up: true}, Home{Machines: []Machine{{ID: "self", Self: true, Version: "0.34.7"}}}, nil)
+	a := testApp(t, o)
+	a.upd.latest = "0.34.8"
+	fakeView(t, o, func(in map[string]any) (any, error) {
+		if in["do"] != "update" {
+			t.Errorf("unexpected intent: %v", in["do"])
+		}
+		return "already current", nil
+	})
+	a.runUpdate()
+	for deadline := time.Now().Add(time.Second); a.upd.updating && time.Now().Before(deadline); {
+		if !drain(o) {
+			time.Sleep(time.Millisecond)
+		}
+	}
+	if a.upd.updating || a.upd.err != "" || a.upd.status != "already current" {
+		t.Fatalf("update result = updating %t, error %q, status %q", a.upd.updating, a.upd.err, a.upd.status)
+	}
+}
+
 func TestMacAppMenuHasCheckForUpdates(t *testing.T) {
 	a := testApp(t, testOrb(State{Self: self, Up: true}, Home{Machines: machines(0)}, nil))
 	m := a.menu()
