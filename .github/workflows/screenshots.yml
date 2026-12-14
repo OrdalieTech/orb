@@ -1,0 +1,38 @@
+name: Screenshots
+
+# Programmatically captures App Store (6.9" iPhone + 13" iPad), Web (Desktop + Mobile), and
+# Desktop Retina screenshots from Orb's deterministic synthetic demo dataset (zero real data).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  capture:
+    name: Capture App Store & Multi-Platform Screenshots
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+      - name: Install iSH build tools
+        run: brew install meson ninja llvm lld libarchive
+      - name: Build iOS Simulator app
+        run: platforms/ios/build.sh 0.0.0-demo simulator
+      - name: Capture iOS (iPhone 6.9" + iPad 13"), Web, and Desktop screenshots
+        run: |
+          chmod +x scripts/screenshots/capture.sh
+          scripts/screenshots/capture.sh ios-sim --out dist/screenshots
+          scripts/screenshots/capture.sh web --out dist/screenshots
+          scripts/screenshots/capture.sh desktop --out dist/screenshots
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: orb-screenshots
+          path: dist/screenshots

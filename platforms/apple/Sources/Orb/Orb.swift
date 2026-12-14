@@ -10,10 +10,24 @@ struct Failure: LocalizedError { let errorDescription: String? }
 /// models per machine, async-hydrated per-tab feeds backed by a coalesced `FeedStore`, embedded
 /// Linux boot status, and typed intent helpers.
 @MainActor @Observable final class Orb {
+    /// Non-nil only when launched with `--demo <scene>` for automated App Store / docs screenshots.
+    static let demoScene: DemoScene? = {
+        let args = ProcessInfo.processInfo.arguments
+        if let idx = args.firstIndex(of: "--demo"), idx + 1 < args.count {
+            return DemoScene(rawValue: args[idx + 1].lowercased())
+        }
+        if let raw = ProcessInfo.processInfo.environment["ORB_DEMO_SCENE"], !raw.isEmpty {
+            return DemoScene(rawValue: raw.lowercased())
+        }
+        return nil
+    }()
+
     private(set) var state = ViewState.blank
     private(set) var home = Home.blank
     private(set) var defaults: [String: Tab] = [:]
     private(set) var linuxStatus: String = ""
+    @ObservationIgnored private var demoBundle: DemoBundle? = nil
+    @ObservationIgnored private var demoTermReadOnce = false
     @ObservationIgnored private var feeds: [String: Feed] = [:]
     @ObservationIgnored private var tabByID: [String: Tab] = [:]
     @ObservationIgnored private var machineByID: [String: Machine] = [:]
@@ -31,6 +45,23 @@ struct Failure: LocalizedError { let errorDescription: String? }
 
     init() {
         signal(SIGPIPE, SIG_IGN)
+        if Self.demoScene != nil {
+            let bundle = DemoBundle.make()
+            demoBundle = bundle
+            state = bundle.state
+            home = bundle.home
+            tabByID = Dictionary(uniqueKeysWithValues: bundle.state.tabs.map { ($0.id, $0) })
+            machineByID = Dictionary(uniqueKeysWithValues: bundle.home.machines.map { ($0.id, $0) })
+            for (tabID, rows) in bundle.rowsByTab {
+                let f = Feed()
+                f.applyPatch(at: 0, new: rows, preserveOnTransientEmpty: false)
+                feeds[tabID] = f
+            }
+            for m in bundle.home.machines {
+                defaults[m.id] = Tab.defaultModel(peer: m.id, whereName: m.name, reply: bundle.modelsReply)
+            }
+            return
+        }
         Task { await run() }
         Task { await pollLinuxStatus() }
     }
@@ -188,10 +219,14 @@ struct Failure: LocalizedError { let errorDescription: String? }
     }
 
     func send(_ name: String, _ args: [String: Any] = [:]) {
+        guard demoBundle == nil else { return }
         write(args.merging(["do": name]) { a, _ in a })
     }
 
     func ask<T: Decodable & Sendable>(_ name: String, _ args: [String: Any] = [:], as: T.Type = Ignored.self) async throws -> T {
+        if let demo = demoBundle {
+            return try demoReply(name, demo: demo, as: T.self)
+        }
         guard let handle = input else { throw Failure(errorDescription: "Orb is not running yet") }
         asked += 1
         let id = String(asked)
@@ -322,5 +357,35 @@ struct Failure: LocalizedError { let errorDescription: String? }
             "data": b64,
         ], as: AttachReply.self)
         return r.path
+    }
+
+    private func demoReply<T: Decodable>(_ name: String, demo: DemoBundle, as: T.Type) throws -> T {
+        switch name {
+        case "models":
+            if let r = demo.modelsReply as? T { return r }
+        case "accounts":
+            if let r = demo.accounts as? T { return r }
+        case "fs.list":
+            if let r = demo.fsList as? T { return r }
+        case "fs.read":
+            if let r = demo.fsFile as? T { return r }
+        case "terminal.open":
+            demoTermReadOnce = false
+            if let r = try JSONDecoder().decode(TerminalOpenReply.self, from: Data(#"{"terminal_id":"demo-term-1"}"#.utf8)) as? T { return r }
+        case "terminal.read":
+            let payload: String
+            if !demoTermReadOnce {
+                demoTermReadOnce = true
+                let b64 = Data(demo.terminalOutput.utf8).base64EncodedString()
+                payload = #"{"data":"\#(b64)","offset":\#(demo.terminalOutput.utf8.count),"done":true}"#
+            } else {
+                payload = #"{"data":"","offset":\#(demo.terminalOutput.utf8.count),"done":true}"#
+            }
+            if let r = try JSONDecoder().decode(TerminalReadReply.self, from: Data(payload.utf8)) as? T { return r }
+        default:
+            break
+        }
+        if let zero = (T.self as? Empty.Type)?.zero as? T { return zero }
+        throw Failure(errorDescription: "unavailable in demo mode")
     }
 }

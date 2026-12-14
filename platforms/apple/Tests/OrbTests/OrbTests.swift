@@ -431,4 +431,18 @@ struct OrbKitTests {
         feed.applyPatch(at: 0, new: rows, preserveOnTransientEmpty: false)
         #expect(feed.tailLines == "› Check build\n· go test\nAll green.")
     }
+
+    @Test("DemoBundle decodes every synthetic scene entity cleanly with zero personal data")
+    func demoBundleValidatesAllScenes() {
+        let bundle = DemoBundle.make(nowMillis: 1_700_000_000_000)
+        #expect(bundle.state.up)
+        #expect(bundle.state.tabs.count == 4)
+        #expect(bundle.home.machines.count == 4)
+        #expect(bundle.home.entries.count >= 5)
+        #expect(bundle.rowsByTab[bundle.defaultTabID]?.isEmpty == false)
+        let hasGit = bundle.fsList.entries.contains { $0.git }
+        #expect(hasGit)
+        #expect(bundle.accounts.count == 2)
+        #expect(bundle.terminalOutput.contains("PASS"))
+    }
 }

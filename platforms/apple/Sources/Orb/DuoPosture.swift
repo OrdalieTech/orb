@@ -36,6 +36,7 @@ struct DuoContainer<Content: View>: View {
     }
 
     @ViewBuilder private var inner: some View {
+        #if compiler(>=6.4)
         if #available(iOS 27.1, *) {
             DuoInner27(
                 hCompact: hClass == .compact,
@@ -53,6 +54,15 @@ struct DuoContainer<Content: View>: View {
                 content: content
             )
         }
+        #else
+        DuoFallback(
+            hCompact: hClass == .compact,
+            vCompact: vClass == .compact,
+            hingePhase: hingePhase,
+            keyboardVisible: keyboardVisible,
+            content: content
+        )
+        #endif
     }
 }
 
@@ -98,6 +108,7 @@ private struct DuoFallback<Content: View>: View {
     }
 }
 
+#if compiler(>=6.4)
 @available(iOS 27.1, *)
 private struct DuoInner27<Content: View>: View {
     @Environment(\.toolbarVerticalEdge) private var verticalEdge
@@ -145,11 +156,13 @@ private struct DuoInner27<Content: View>: View {
         }
     }
 }
+#endif
 
 private struct HingeObserver: ViewModifier {
     @Binding var phase: DuoGeometry.HingePhase
 
     func body(content: Content) -> some View {
+        #if compiler(>=6.4)
         if #available(iOS 27.1, *) {
             content.onHingeChange { _, newContext in
                 let next: DuoGeometry.HingePhase
@@ -168,5 +181,8 @@ private struct HingeObserver: ViewModifier {
         } else {
             content
         }
+        #else
+        content
+        #endif
     }
 }

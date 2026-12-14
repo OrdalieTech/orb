@@ -178,7 +178,35 @@ struct ClosedUndo: Identifiable {
                 .onAppear {
                     orb.alert = delegate.notify
                     delegate.open = { nav.selectTab($0) }
+                    if let scene = Orb.demoScene {
+                        applyDemoScene(scene)
+                    }
                 }
+        }
+    }
+
+    private func applyDemoScene(_ scene: DemoScene) {
+        let bundle = DemoBundle.make()
+        nav.routes = []
+        nav.overview = false
+        nav.modelDeck = nil
+        switch scene {
+        case .home:
+            nav.tab = nil
+        case .chat:
+            nav.tab = bundle.defaultTabID
+        case .overview:
+            nav.tab = bundle.defaultTabID
+            nav.overview = true
+        case .files:
+            nav.tab = bundle.defaultTabID
+            nav.routes = [.files(peer: bundle.macPeerID, path: bundle.projectCWD)]
+        case .terminal:
+            nav.tab = bundle.defaultTabID
+            nav.routes = [.terminal(peer: bundle.macPeerID, cwd: bundle.projectCWD, label: "MacBook Pro")]
+        case .model:
+            nav.tab = bundle.defaultTabID
+            nav.modelDeck = orb.tab(bundle.defaultTabID)
         }
     }
 }

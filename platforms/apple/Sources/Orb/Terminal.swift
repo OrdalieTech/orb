@@ -558,7 +558,7 @@ struct TerminalScreenView: View {
     @Environment(\.scenePhase) private var phase
     @State private var session: TerminalSessionModel
     @State private var fontSize: CGFloat = 13.5
-    @State private var focusTick = 1
+    @State private var focusTick = Orb.demoScene == nil ? 1 : 0
 
     init(peer: String, cwd: String, label: String) {
         self.peer = peer
