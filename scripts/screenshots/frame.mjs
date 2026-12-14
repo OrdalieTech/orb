@@ -33,54 +33,56 @@ function findChrome() {
 }
 
 // Measured exact pixel geometry of Apple's official transparent Product Bezel PNGs.
+// clipRadiusPx is a circular corner radius in native bezel pixels, measured to sit dead-center
+// inside each bezel's opaque frame (never elliptical %, which distorts tall portrait screens).
 const BEZELS = {
   "iphone-6.9": {
     dark:  "iphone18/iPhone 18 Pro Max - Black - Portrait.png",
     light: "iphone18/iPhone 18 Pro Max - Silver - Portrait.png",
-    w: 1470, h: 3000, x: 75, y: 66, sw: 1320, sh: 2868, clipRadiusPct: 12,
+    w: 1470, h: 3000, x: 75, y: 66, sw: 1320, sh: 2868, clipRadiusPx: 140,
     outW: 1320, outH: 2868,
-    eyebrowPx: 26, titlePx: 72, subPx: 40,
-    padTop: 112, padSide: 88, padBot: 86, gap: 56, portrait: true,
+    titlePx: 76, subPx: 41,
+    padTop: 118, padSide: 88, padBot: 88, gap: 58, portrait: true,
   },
   "ipad-13": {
     dark:  "ipadpro/iPad Pro (M5) 13\" - Space Black - Portrait.png",
     light: "ipadpro/iPad Pro (M5) 13\" - Silver - Portrait.png",
-    w: 2300, h: 3000, x: 118, y: 124, sw: 2064, sh: 2752, clipRadiusPct: 3.5,
+    w: 2300, h: 3000, x: 118, y: 124, sw: 2064, sh: 2752, clipRadiusPx: 30,
     outW: 2064, outH: 2752,
-    eyebrowPx: 28, titlePx: 86, subPx: 42,
-    padTop: 108, padSide: 116, padBot: 86, gap: 54, portrait: true,
+    titlePx: 88, subPx: 44,
+    padTop: 114, padSide: 116, padBot: 88, gap: 56, portrait: true,
   },
   "iphone-duo-outer": {
     dark:  "duo/iPhone Duo - Night Sky - Outer Closed Portrait.png",
     light: "duo/iPhone Duo - Star White - Outer Closed Portrait.png",
-    w: 1574, h: 2194, x: 88, y: 80, sw: 1398, sh: 2034, clipRadiusPct: 3,
+    w: 1574, h: 2194, x: 88, y: 80, sw: 1398, sh: 2034, clipRadiusPx: 12,
     outW: 1620, outH: 2320,
-    eyebrowPx: 24, titlePx: 70, subPx: 35,
-    padTop: 94, padSide: 102, padBot: 76, gap: 48, portrait: true,
+    titlePx: 72, subPx: 37,
+    padTop: 98, padSide: 102, padBot: 78, gap: 50, portrait: true,
   },
   "iphone-duo-inner": {
     dark:  "duo/iPhone Duo - Night Sky - Inner Open Landscape.png",
     light: "duo/iPhone Duo - Star White - Inner Open Landscape.png",
-    w: 3093, h: 2247, x: 120, y: 120, sw: 2853, sh: 2007, clipRadiusPct: 4.5,
+    w: 3093, h: 2247, x: 120, y: 120, sw: 2853, sh: 2007, clipRadiusPx: 90,
     outW: 2880, outH: 2160,
-    eyebrowPx: 26, titlePx: 74, subPx: 36,
-    padTop: 88, padSide: 128, padBot: 76, gap: 46, portrait: false,
+    titlePx: 76, subPx: 38,
+    padTop: 92, padSide: 128, padBot: 78, gap: 48, portrait: false,
   },
   "desktop": {
     dark:  "macbookpro/MacBook Pro M5 16-inch Space Black.png",
     light: "macbookpro/MacBook Pro M5 16-inch Silver.png",
-    w: 4260, h: 2840, x: 402, y: 303, sw: 3456, sh: 2234, clipRadiusPct: 1.5,
+    w: 4260, h: 2840, x: 402, y: 303, sw: 3456, sh: 2234, clipRadiusPx: 16,
     outW: 2880, outH: 2020,
-    eyebrowPx: 25, titlePx: 74, subPx: 36,
-    padTop: 84, padSide: 128, padBot: 68, gap: 40, portrait: false, isMac: true,
+    titlePx: 76, subPx: 38,
+    padTop: 88, padSide: 128, padBot: 68, gap: 42, portrait: false, isMac: true,
   },
   "web": {
     dark:  "macbookpro/MacBook Pro M5 16-inch Space Black.png",
     light: "macbookpro/MacBook Pro M5 16-inch Silver.png",
-    w: 4260, h: 2840, x: 402, y: 303, sw: 3456, sh: 2234, clipRadiusPct: 1.5,
+    w: 4260, h: 2840, x: 402, y: 303, sw: 3456, sh: 2234, clipRadiusPx: 16,
     outW: 2880, outH: 2020,
-    eyebrowPx: 25, titlePx: 74, subPx: 36,
-    padTop: 84, padSide: 128, padBot: 68, gap: 40, portrait: false, isMac: true,
+    titlePx: 76, subPx: 38,
+    padTop: 88, padSide: 128, padBot: 68, gap: 42, portrait: false, isMac: true,
   },
 };
 
@@ -89,16 +91,13 @@ const BEZELS = {
 // light app) so the hardware and UI never blend into the canvas background.
 const SCENES = {
   chat: {
-    eyebrow: "iPhone · iPad · Android · Mac · Linux · Web",
     title: "Native on every platform",
-    sub: "Real native apps on every device — fast, local, and never a web wrapper.",
+    sub: "iPhone, iPad, Android, Mac, Linux, Windows, and web — never a web wrapper.",
     layout: "hero-left",
-    // Dark app -> warm alabaster stone; Light app -> deep graphite slate
     bgForDarkApp:  "radial-gradient(125% 90% at 15% 0%, #F7F3EA 0%, #EBE4D6 56%, #DDD4C3 100%)",
     bgForLightApp: "radial-gradient(125% 90% at 15% 0%, #24282E 0%, #15181C 56%, #0B0D10 100%)",
   },
   model: {
-    eyebrow: "Bring your own subscriptions",
     title: "Use every plan you pay for",
     sub: "Claude, ChatGPT, Gemini, Copilot, local models, or API keys — no extra Orb plan.",
     layout: "bottom-left",
@@ -106,15 +105,13 @@ const SCENES = {
     bgForLightApp: "radial-gradient(125% 90% at 85% 0%, #1E2530 0%, #11161E 56%, #080B10 100%)",
   },
   home: {
-    eyebrow: "Direct encrypted peer-to-peer",
     title: "Truly decentralized",
-    sub: "Your phone, laptop, and servers talk directly. No central server ever sees your code or keys.",
+    sub: "Direct encrypted peer-to-peer between your machines. No central server, ever.",
     layout: "center-top",
     bgForDarkApp:  "radial-gradient(125% 90% at 50% 0%, #EDF2EC 0%, #DDE6DC 56%, #CCD8CA 100%)",
     bgForLightApp: "radial-gradient(125% 90% at 50% 0%, #1D2722 0%, #111714 56%, #080C0A 100%)",
   },
   terminal: {
-    eyebrow: "Built-in Linux & remote shells",
     title: "A real Linux shell in your pocket",
     sub: "Run Alpine Linux right on iPhone, or attach straight into your Mac and servers.",
     layout: "bleed-bottom",
@@ -122,7 +119,6 @@ const SCENES = {
     bgForLightApp: "radial-gradient(125% 90% at 20% 100%, #29241E 0%, #181511 56%, #0C0A09 100%)",
   },
   files: {
-    eyebrow: "Zero cloud copies",
     title: "Your code, straight from the source",
     sub: "Browse repositories, inspect git changes, and edit files directly peer-to-peer.",
     layout: "bottom-left",
@@ -130,15 +126,13 @@ const SCENES = {
     bgForLightApp: "radial-gradient(125% 90% at 80% 100%, #24262B 0%, #15171A 56%, #0B0C0E 100%)",
   },
   overview: {
-    eyebrow: "Every machine, one view",
     title: "Jump across live sessions",
-    sub: "Keep track of work running on your phone, Mac, and Linux hosts without losing context.",
+    sub: "Keep track of work running on your phone, Mac, and Linux hosts in one view.",
     layout: "center-top",
     bgForDarkApp:  "radial-gradient(125% 90% at 50% 100%, #F5EDE8 0%, #E8DCD5 56%, #DACAC0 100%)",
     bgForLightApp: "radial-gradient(125% 90% at 50% 100%, #272126 0%, #171316 56%, #0C0A0C 100%)",
   },
   split: {
-    eyebrow: "Desktop & web",
     title: "Same workspace on every screen",
     sub: "Put live sessions from different machines side by side over direct peer-to-peer.",
     layout: "hero-left",
@@ -172,11 +166,8 @@ function buildHTML({ imgB64, bezelB64, bezel, appDark, scene, isMobileWeb }) {
   const bg = lightCanvas ? scene.bgForDarkApp : scene.bgForLightApp;
   const fg = lightCanvas ? "#141412" : "#F5F3EC";
   const mute = lightCanvas ? "#45433D" : "#BDB9AE";
-  const pillBg = lightCanvas ? "rgba(20, 20, 18, 0.065)" : "rgba(245, 243, 236, 0.09)";
-  const pillBorder = lightCanvas ? "rgba(20, 20, 18, 0.14)" : "rgba(245, 243, 236, 0.18)";
-  const pillFg = lightCanvas ? "#2B2A26" : "#DDD9CE";
 
-  // Keep landscape Macs/Duo-inner top-header clean; vary all 4 editorial layouts on portrait phones/tablets.
+  // Keep landscape Macs/Duo-inner top-header clean; vary editorial layouts on portrait phones/tablets.
   const layout = bezel.portrait
     ? scene.layout
     : (scene.layout === "center-top" ? "center-top" : "hero-left");
@@ -186,11 +177,10 @@ function buildHTML({ imgB64, bezelB64, bezel, appDark, scene, isMobileWeb }) {
   const widthPct = ((bezel.sw / bezel.w) * 100).toFixed(4);
   const heightPct = ((bezel.sh / bezel.h) * 100).toFixed(4);
 
-  // Reserve generous room for eyebrow + 1-2 line headline + 2-3 line large subtitle.
-  const titleLines = bezel.portrait ? (scene.title.length > 24 ? 2 : 1) : 1;
-  const subLines = bezel.portrait ? 3 : 2;
+  // Reserve room for headline + large readable subtitle only (no chips).
+  const titleLines = bezel.portrait ? (scene.title.length > 26 ? 2 : 1) : 1;
+  const subLines = bezel.portrait ? 2.6 : 1.5;
   const copyH = Math.ceil(
-    (bezel.eyebrowPx + 24) + 18 +
     bezel.titlePx * 1.08 * titleLines + 18 +
     bezel.subPx * 1.32 * subLines
   );
@@ -198,17 +188,16 @@ function buildHTML({ imgB64, bezelB64, bezel, appDark, scene, isMobileWeb }) {
   const availW = bezel.outW - bezel.padSide * 2;
   const availH = bezel.outH - bezel.padTop - bezel.padBot - copyH - bezel.gap;
 
-  let boxW, boxH;
+  let scale, boxW, boxH;
   if (layout === "bleed-bottom" && bezel.portrait) {
     // Bold intentional bottom bleed so monospace terminal text is extra large and crisp.
-    const bleedScale = Math.min((availW * 1.09) / bezel.w, (availH * 1.24) / bezel.h);
-    boxW = Math.round(bezel.w * bleedScale);
-    boxH = Math.round(bezel.h * bleedScale);
+    scale = Math.min((availW * 1.09) / bezel.w, (availH * 1.24) / bezel.h);
   } else {
-    const fitScale = Math.min(availW / bezel.w, availH / bezel.h);
-    boxW = Math.round(bezel.w * fitScale);
-    boxH = Math.round(bezel.h * fitScale);
+    scale = Math.min(availW / bezel.w, availH / bezel.h);
   }
+  boxW = Math.round(bezel.w * scale);
+  boxH = Math.round(bezel.h * scale);
+  const clipRadius = Math.round(bezel.clipRadiusPx * scale);
 
   const desktopWall = appDark
     ? "radial-gradient(120% 100% at 20% 0%, #272B30 0%, #15171A 55%, #0C0D0F 100%)"
@@ -246,7 +235,6 @@ function buildHTML({ imgB64, bezelB64, bezel, appDark, scene, isMobileWeb }) {
 
   const copyBlock = `
     <div class="copy ${isCentered ? "copy-center" : "copy-left"}">
-      <div class="eyebrow">${scene.eyebrow}</div>
       <h1>${scene.title}</h1>
       <p>${scene.sub}</p>
     </div>`;
@@ -288,17 +276,6 @@ function buildHTML({ imgB64, bezelB64, bezel, appDark, scene, isMobileWeb }) {
   .copy-center {
     align-items: center; text-align: center;
   }
-  .eyebrow {
-    display: inline-flex; align-items: center;
-    padding: 10px 22px; border-radius: 999px;
-    background: ${pillBg};
-    border: 1.5px solid ${pillBorder};
-    color: ${pillFg};
-    font-size: ${bezel.eyebrowPx}px;
-    font-weight: 560;
-    letter-spacing: -0.01em;
-    line-height: 1.1;
-  }
   h1 {
     font-size: ${bezel.titlePx}px;
     font-weight: 700;
@@ -335,7 +312,7 @@ function buildHTML({ imgB64, bezelB64, bezel, appDark, scene, isMobileWeb }) {
     position: absolute;
     left: ${leftPct}%; top: ${topPct}%;
     width: ${widthPct}%; height: ${heightPct}%;
-    border-radius: ${bezel.clipRadiusPct}%;
+    border-radius: ${clipRadius}px;
     overflow: hidden;
     background: ${appDark ? "#111211" : "#ECEAE3"};
     z-index: 1;
