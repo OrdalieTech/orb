@@ -150,23 +150,37 @@ async function capture({ name, url, width, height, scale, dark, afterLoad }) {
 try {
   await capture({
     name: "web-desktop-dark-chat",
-    url: `${baseUrl}/?bench=1&rows=60&demo=subagents&open=heavy&theme=dark`,
+    url: `${baseUrl}/?bench=1&demo=showcase&open=demo-tab-1&theme=dark`,
     width: 1440, height: 900, scale: 2, dark: true,
+    afterLoad: `document.querySelectorAll('.transcript').forEach(el => { el.scrollTop = el.scrollHeight; })`,
   });
   await capture({
     name: "web-desktop-light-chat",
-    url: `${baseUrl}/?bench=1&rows=60&demo=subagents&open=heavy&theme=light`,
+    url: `${baseUrl}/?bench=1&demo=showcase&open=demo-tab-1&theme=light`,
     width: 1440, height: 900, scale: 2, dark: false,
+    afterLoad: `document.querySelectorAll('.transcript').forEach(el => { el.scrollTop = el.scrollHeight; })`,
+  });
+  await capture({
+    name: "web-desktop-dark-split",
+    url: `${baseUrl}/?bench=1&demo=showcase&open=split&theme=dark`,
+    width: 1440, height: 900, scale: 2, dark: true,
+    afterLoad: `document.querySelectorAll('.transcript').forEach(el => { el.scrollTop = el.scrollHeight; })`,
   });
   await capture({
     name: "web-desktop-dark-home",
-    url: `${baseUrl}/?bench=1&rows=60&theme=dark`,
+    url: `${baseUrl}/?bench=1&demo=showcase&theme=dark`,
+    width: 1440, height: 900, scale: 2, dark: true,
+  });
+  await capture({
+    name: "web-desktop-dark-overview",
+    url: `${baseUrl}/?bench=1&demo=showcase&open=overview&theme=dark`,
     width: 1440, height: 900, scale: 2, dark: true,
   });
   await capture({
     name: "web-mobile-dark-chat",
-    url: `${baseUrl}/?bench=1&rows=60&demo=subagents&open=heavy&theme=dark`,
+    url: `${baseUrl}/?bench=1&demo=showcase&open=demo-tab-1&theme=dark`,
     width: 430, height: 932, scale: 3, dark: true,
+    afterLoad: `document.querySelectorAll('.transcript').forEach(el => { el.scrollTop = el.scrollHeight; })`,
   });
 } finally {
   cdp.close();

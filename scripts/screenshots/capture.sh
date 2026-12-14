@@ -137,8 +137,9 @@ run_ios_duo() {
 }
 
 run_web() {
-    if [ ! -f "$repo_root/.tools/browser/index.html" ]; then
-        make browser-dist VERSION="0.0.0-demo"
+    # Always build fresh Vite assets when sources are newer so screenshots use current fonts & UI.
+    if [ ! -f "$repo_root/.tools/browser/index.html" ] || [ -n "$(find "$repo_root/platforms/browser/web/src" -newer "$repo_root/.tools/browser/index.html" 2>/dev/null | head -1)" ]; then
+        (cd "$repo_root/platforms/browser/web" && (test -d node_modules || npm ci --no-audit --no-fund --loglevel=error) && npx vite build --outDir "$repo_root/.tools/browser" --emptyOutDir=false)
     fi
     node "$repo_root/scripts/screenshots/capture-web.mjs" "$out_dir/web"
 }
@@ -146,9 +147,15 @@ run_web() {
 run_desktop() {
     local dir="$out_dir/desktop"
     mkdir -p "$dir"
-    echo "==> Capturing headless Retina Desktop screenshots..."
-    (cd "$repo_root/platforms/desktop" && ORB_SUBAGENT_SHOT_DIR="$dir" go test -count=1 . -run 'TestStackedMultiSubagentsCompactAndExpand|TestDesktopInviteBrowserQRMode') >/dev/null
+    dir=$(cd "$dir" && pwd)
+    echo "==> Capturing headless Retina Desktop showcase screenshots..."
+    (cd "$repo_root/platforms/desktop" && ORB_SHOWCASE_SHOT_DIR="$dir" go test -count=1 . -run '^TestDesktopShowcaseScreenshots$') >/dev/null
     ls -lh "$dir"
+}
+
+run_frame() {
+    echo "==> Compositing hardware-framed studio cards..."
+    node "$repo_root/scripts/screenshots/frame.mjs" "$out_dir"
 }
 
 case "$target" in
@@ -156,13 +163,15 @@ ios-sim) run_ios_sim ;;
 ios-duo) run_ios_duo ;;
 web) run_web ;;
 desktop) run_desktop ;;
+frame) run_frame ;;
 all)
     run_web
     run_desktop
     run_ios_sim || echo "(skipped ios-sim: no local simulator runtime)"
+    run_frame
     ;;
 *)
-    echo "usage: $0 [all|ios-sim|ios-duo|web|desktop] [--out <dir>] [--device <udid>]" >&2
+    echo "usage: $0 [all|ios-sim|ios-duo|web|desktop|frame] [--out <dir>] [--device <udid>]" >&2
     exit 2
     ;;
 esac

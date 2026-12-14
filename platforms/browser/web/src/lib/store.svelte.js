@@ -1349,6 +1349,14 @@ function createOrbStore() {
       const openParam = params.get("open");
       if (openParam === "heavy") {
         setTimeout(() => focus("tab-heavy"), 30);
+      } else if (openParam === "overview") {
+        setTimeout(() => { overview = true; }, 40);
+      } else if (openParam === "split") {
+        setTimeout(() => {
+          focus("demo-tab-1");
+          splitActiveTile("right");
+          focus("demo-tab-2");
+        }, 40);
       } else if (openParam) {
         setTimeout(() => focus(openParam), 30);
       } else if (tabCount >= 4) {

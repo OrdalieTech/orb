@@ -253,7 +253,7 @@ public struct DemoBundle: Sendable {
             {"key": "t:\(srvID):s6", "title": "Webhook replay worker", "machine": "\(srvID)", "cwd": "/srv/worker", "modified": \(nowMillis - 4 * 3_600_000), "live": false, "open": true, "tab": "demo-tab-6"},
             {"key": "t:\(macID):s7", "title": "Design token hairline alignment", "machine": "\(macID)", "cwd": "/Users/alex/code/web-studio", "modified": \(nowMillis - 6 * 3_600_000), "live": false, "open": false},
             {"key": "t:\(srvID):s8", "title": "Nightly backup retention audit", "machine": "\(srvID)", "cwd": "/srv/payments", "modified": \(nowMillis - 9 * 3_600_000), "live": false, "open": false},
-            {"key": "t:\(macID):s9", "title": "gRPC deadline propagation in gateway", "machine": "\(macID)", "cwd": "\(cwd)", "modified": \(nowMillis - 18 * 3_600_000), "live": false, "open": false},
+            {"key": "t:\(macID):s9", "title": "Deadline propagation in API gateway", "machine": "\(macID)", "cwd": "\(cwd)", "modified": \(nowMillis - 18 * 3_600_000), "live": false, "open": false},
             {"key": "t:\(selfID):s10", "title": "Quick jq script for CSV reconciliation", "machine": "\(selfID)", "cwd": "/workspace", "modified": \(nowMillis - 26 * 3_600_000), "live": false, "open": false},
             {"key": "t:\(macID):s11", "title": "Terraform state lock recovery", "machine": "\(macID)", "cwd": "/Users/alex/code/infra-k8s", "modified": \(nowMillis - 34 * 3_600_000), "live": false, "open": false},
             {"key": "t:\(srvID):s12", "title": "Stripe idempotency key deduplication", "machine": "\(srvID)", "cwd": "/srv/payments", "modified": \(nowMillis - 52 * 3_600_000), "live": false, "open": false},
@@ -304,7 +304,7 @@ public struct DemoBundle: Sendable {
             [[{"t": "Throughput"}], [{"t": "2.1M ops/s"}], [{"t": "26.4M ops/s"}]],
             [[{"t": "Allocations / op"}], [{"t": "2 allocs"}], [{"t": "0 allocs"}]]
           ]}},
-          {"k": "t1-10", "kind": "md", "block": {"type": "code", "lang": "go", "text": "func (b *Bucket) tryConsume(now, cost int64) bool {\\n    for {\\n        cur := b.state.Load()\\n        next, ok := refillAndTake(cur, now, cost, b.cap, b.rate)\\n        if !ok { return false }\\n        if b.state.CompareAndSwap(cur, next) { return true }\\n    }\\n}"}},
+          {"k": "t1-10", "kind": "md", "block": {"type": "code", "lang": "go", "text": "func (b *Bucket) tryConsume(now, n int64) bool {\\n    for {\\n        cur := b.state.Load()\\n        next, ok := refill(cur, now, n, b.cap)\\n        if !ok { return false }\\n        if b.state.CompareAndSwap(cur, next) {\\n            return true\\n        }\\n    }\\n}"}},
           {"k": "t1-11", "kind": "you", "text": "How does memory scale at 50k idle tenants? Do we need a background sweeper goroutine?", "entry_id": "e2"},
           {"k": "t1-12", "kind": "md", "block": {"type": "p", "spans": [
             {"t": "No background sweeper needed. Each bucket packs tokens + last-refill timestamp into a single "},
@@ -508,24 +508,24 @@ public struct DemoBundle: Sendable {
             + " M internal/ratelimit/bucket_test.go\r\n"
             + " M cmd/gateway/middleware.go\r\n\r\n"
             + "\u{1B}[1;32malex@macbook\u{1B}[0m \u{1B}[36m~/code/acme-api\u{1B}[0m $ git log --oneline -4\r\n"
-            + "\u{1B}[33m8f3a2c1\u{1B}[0m perf(ratelimit): 64-way sharded CAS token buckets\r\n"
-            + "\u{1B}[33m4b91e07\u{1B}[0m test(ratelimit): add 64-goroutine burst & clock-skew property tests\r\n"
-            + "\u{1B}[33m2e7c4a9\u{1B}[0m fix(payments): raise MaxIdleConnsPerHost to 64 on webhook transport\r\n"
-            + "\u{1B}[33m91d0f82\u{1B}[0m feat(migrations): concurrent partial index on settled invoices\r\n\r\n"
+            + "\u{1B}[33m8f3a2c1\u{1B}[0m perf: 64-way sharded CAS token buckets\r\n"
+            + "\u{1B}[33m4b91e07\u{1B}[0m test: burst & clock-skew property tests\r\n"
+            + "\u{1B}[33m2e7c4a9\u{1B}[0m fix: webhook MaxIdleConnsPerHost=64\r\n"
+            + "\u{1B}[33m91d0f82\u{1B}[0m feat: concurrent partial invoice index\r\n\r\n"
             + "\u{1B}[1;32malex@macbook\u{1B}[0m \u{1B}[36m~/code/acme-api\u{1B}[0m $ go test -race -v ./internal/ratelimit\r\n"
             + "=== RUN   TestBucketBurstRefill\r\n"
             + "--- \u{1B}[32mPASS\u{1B}[0m: TestBucketBurstRefill (0.01s)\r\n"
-            + "=== RUN   TestShardContention64Goroutines\r\n"
-            + "--- \u{1B}[32mPASS\u{1B}[0m: TestShardContention64Goroutines (0.14s)\r\n"
-            + "=== RUN   TestLazyEvictionBoundedMemory\r\n"
-            + "--- \u{1B}[32mPASS\u{1B}[0m: TestLazyEvictionBoundedMemory (0.08s)\r\n"
+            + "=== RUN   TestShardContention64\r\n"
+            + "--- \u{1B}[32mPASS\u{1B}[0m: TestShardContention64 (0.14s)\r\n"
+            + "=== RUN   TestLazyEvictionMemory\r\n"
+            + "--- \u{1B}[32mPASS\u{1B}[0m: TestLazyEvictionMemory (0.08s)\r\n"
             + "\u{1B}[32mPASS\u{1B}[0m\r\n"
-            + "ok   acme.dev/api/internal/ratelimit  0.421s\r\n\r\n"
-            + "\u{1B}[1;32malex@macbook\u{1B}[0m \u{1B}[36m~/code/acme-api\u{1B}[0m $ go test -bench=BenchmarkShardAllow -benchmem ./internal/ratelimit\r\n"
-            + "goos: darwin   goarch: arm64   cpu: Apple M4 Max\r\n"
-            + "BenchmarkShardAllow-12   31248910   38.2 ns/op   0 B/op   0 allocs/op\r\n"
+            + "ok   acme.dev/internal/ratelimit  0.421s\r\n\r\n"
+            + "\u{1B}[1;32malex@macbook\u{1B}[0m \u{1B}[36m~/code/acme-api\u{1B}[0m $ go test -bench=ShardAllow -benchmem\r\n"
+            + "goos: darwin  goarch: arm64  cpu: M4 Max\r\n"
+            + "ShardAllow-12  31248910  38.2 ns/op  0 allocs\r\n"
             + "\u{1B}[32mPASS\u{1B}[0m\r\n"
-            + "ok   acme.dev/api/internal/ratelimit  1.284s\r\n\r\n"
+            + "ok   acme.dev/internal/ratelimit  1.284s\r\n\r\n"
             + "\u{1B}[1;32malex@macbook\u{1B}[0m \u{1B}[36m~/code/acme-api\u{1B}[0m $ "
 
         return DemoBundle(

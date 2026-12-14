@@ -21,6 +21,9 @@ private let hardwareModel: String = {
 /// Cached device label resolved once per process; iOS runs a full standalone local Orb instance
 /// with embedded ARM64 Alpine Linux (iSH), so local conversations start right here on the iPhone.
 @MainActor let device: String = {
+    if Orb.demoScene != nil {
+        return UIDevice.current.userInterfaceIdiom == .pad ? "iPad Pro" : "iPhone"
+    }
     let n = UIDevice.current.name.trimmingCharacters(in: .whitespacesAndNewlines)
     if (n.isEmpty || n == "iPhone") && hardwareModel == "iPhone19,4" {
         return "iPhone Duo"

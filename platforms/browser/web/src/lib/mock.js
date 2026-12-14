@@ -111,6 +111,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
   const runningMode = demoMode === "running";
   const subagentsMode = demoMode === "subagents";
   const onboardMode = demoMode === "onboard";
+  const showcaseMode = demoMode === "showcase";
   const requestedTabs = tabCount > 0 ? tabCount : (parseInt(search?.get("tabs") || "0", 10) || 0);
   const selfId = "orb:ed25519:TABBENCH00000000000000000000000000000000001";
   const macId = "orb:ed25519:MACBOOKP00000000000000000000000000000000002";
@@ -689,6 +690,175 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
     ]);
 
     summaryText = "3 subagents · Parallel subagent audit";
+  }
+
+  if (showcaseMode) {
+    machines.length = 0;
+    tabs.length = 0;
+    entries.length = 0;
+    rowMap.clear();
+    const cwd = "/Users/alex/code/acme-api";
+    const showcaseModels = [
+      "anthropic/claude-opus-5-5",
+      "anthropic/claude-sonnet-4-6",
+      "google/gemini-4-neon",
+      "google/gemini-4-argon",
+      "openai-codex/gpt-6.3-astra",
+    ];
+
+    machines.push(
+      { id: selfId, name: "this browser", self: true, connected: true, version: "0.34.8", launch: false, hue: 0, running: [], folders: [] },
+      {
+        id: macId, name: "MacBook Pro", self: false, connected: true, version: "0.34.8", launch: true, hue: 1,
+        running: [{ instance: "inst-1", label: "acme-api · Rate limiter refactor", busy: false, open: true }],
+        folders: [
+          { cwd, threads: 18, modified: now - 60000, live: true },
+          { cwd: "/Users/alex/code/web-studio", threads: 9, modified: now - 3600000, live: false },
+          { cwd: "/Users/alex/code/infra-k8s", threads: 6, modified: now - 12 * 3600000, live: false },
+        ],
+      },
+      {
+        id: boxId, name: "prod-eu-1", self: false, connected: true, version: "0.34.8", launch: true, hue: 2,
+        running: [{ instance: "inst-2", label: "payments · Payments latency spike", busy: true, open: true }],
+        folders: [
+          { cwd: "/srv/payments", threads: 11, modified: now - 20000, live: true },
+          { cwd: "/srv/worker", threads: 7, modified: now - 4 * 3600000, live: false },
+        ],
+      },
+      { id: phnId, name: "iPhone", self: false, connected: true, version: "0.34.8", launch: true, hue: 3, running: [], folders: [{ cwd: "/workspace", threads: 4, modified: now - 4 * 60000, live: false }] },
+    );
+
+    tabs.push(
+      {
+        id: "demo-tab-1", title: "Rate limiter refactor", peer: macId, where: "MacBook Pro", remote: true, cwd,
+        busy: false, acting: false, online: true, asleep: false, loaded: true, earlier: true, streaming: false, status: "",
+        model: "anthropic/claude-opus-5-5", thinking: "high", levels: ["off", "low", "medium", "high"],
+        context: 0.42, tokens: 54200, cost: 1.84,
+        usage: { plan: "Max", at: now - 120000, windows: [{ name: "5h", left: 84, resets: now + 3 * 3600000 }, { name: "7d", left: 91, resets: now + 4 * 86400000 }] },
+        ask: null, slots: [], unread: 0, commands: [], models: showcaseModels,
+      },
+      {
+        id: "demo-tab-2", title: "Payments latency spike", peer: boxId, where: "prod-eu-1", remote: true, cwd: "/srv/payments",
+        busy: true, acting: false, online: true, asleep: false, loaded: true, earlier: false, streaming: false, status: "running tests…",
+        model: "google/gemini-4-neon", thinking: "high", levels: ["low", "medium", "high"],
+        context: 0.61, tokens: 78400, cost: 2.40, usage: null, ask: null, slots: [], unread: 2, commands: [], models: showcaseModels,
+        processes: [
+          { id: "p1", kind: "subagent", verb: "reviewer", target: "read transport.go" },
+          { id: "p2", kind: "tool", verb: "bash", target: "go test -race ./internal/payments" },
+        ],
+      },
+      {
+        id: "demo-tab-3", title: "Alpine log parser", peer: phnId, where: "iPhone", remote: true, cwd: "/workspace",
+        busy: false, acting: false, online: true, asleep: false, loaded: true, earlier: false, streaming: false, status: "",
+        model: "openai-codex/gpt-6.3-astra", thinking: "medium", levels: ["low", "medium", "high"],
+        context: 0.18, tokens: 23400, cost: 0.32, usage: null, ask: null, slots: [], unread: 0, commands: [], models: showcaseModels,
+      },
+      {
+        id: "demo-tab-4", title: "Postgres index migration", peer: macId, where: "MacBook Pro", remote: true, cwd,
+        busy: false, acting: false, online: true, asleep: true, loaded: true, earlier: false, streaming: false, status: "",
+        model: "anthropic/claude-sonnet-4-6", thinking: "medium", levels: ["off", "low", "medium", "high"],
+        context: 0.31, tokens: 39800, cost: 0.96, usage: null, ask: null, slots: [], unread: 0, commands: [], models: showcaseModels,
+      },
+      {
+        id: "demo-tab-5", title: "OAuth PKCE rotation", peer: macId, where: "MacBook Pro", remote: true, cwd: "/Users/alex/code/web-studio",
+        busy: false, acting: false, online: true, asleep: true, loaded: true, earlier: false, streaming: false, status: "",
+        model: "anthropic/claude-sonnet-4-6", thinking: "low", levels: ["off", "low", "medium", "high"],
+        context: 0.24, tokens: 31200, cost: 0.68, usage: null, ask: null, slots: [], unread: 0, commands: [], models: showcaseModels,
+      },
+      {
+        id: "demo-tab-6", title: "Webhook replay worker", peer: boxId, where: "prod-eu-1", remote: true, cwd: "/srv/worker",
+        busy: false, acting: false, online: true, asleep: true, loaded: true, earlier: false, streaming: false, status: "",
+        model: "google/gemini-4-argon", thinking: "medium", levels: ["low", "medium", "high"],
+        context: 0.53, tokens: 68100, cost: 1.15, usage: null, ask: null, slots: [], unread: 0, commands: [], models: showcaseModels,
+      },
+    );
+
+    entries.push(
+      { key: "t:demo-tab-2", title: "Payments latency spike", machine: boxId, cwd: "/srv/payments", modified: now - 15000, live: true, asks: false, open: true, tab: "demo-tab-2", deletable: false },
+      { key: "t:demo-tab-1", title: "Rate limiter refactor", machine: macId, cwd, modified: now - 90000, live: false, asks: false, open: true, tab: "demo-tab-1", deletable: false },
+      { key: "t:demo-tab-3", title: "Alpine log parser", machine: phnId, cwd: "/workspace", modified: now - 8 * 60000, live: false, asks: false, open: true, tab: "demo-tab-3", deletable: false },
+      { key: "t:demo-tab-4", title: "Postgres index migration", machine: macId, cwd, modified: now - 42 * 60000, live: false, asks: false, open: true, tab: "demo-tab-4", deletable: false },
+      { key: "t:demo-tab-5", title: "OAuth PKCE rotation", machine: macId, cwd: "/Users/alex/code/web-studio", modified: now - 2 * 3600000, live: false, asks: false, open: true, tab: "demo-tab-5", deletable: false },
+      { key: "t:demo-tab-6", title: "Webhook replay worker", machine: boxId, cwd: "/srv/worker", modified: now - 4 * 3600000, live: false, asks: false, open: true, tab: "demo-tab-6", deletable: false },
+      { key: "s:show-7", title: "Design token hairline alignment", machine: macId, cwd: "/Users/alex/code/web-studio", modified: now - 6 * 3600000, live: false, asks: false, open: false, tab: "", deletable: true },
+      { key: "s:show-8", title: "Nightly backup retention audit", machine: boxId, cwd: "/srv/payments", modified: now - 9 * 3600000, live: false, asks: false, open: false, tab: "", deletable: true },
+      { key: "s:show-9", title: "Deadline propagation in API gateway", machine: macId, cwd, modified: now - 18 * 3600000, live: false, asks: false, open: false, tab: "", deletable: true },
+      { key: "s:show-10", title: "Quick jq script for CSV reconciliation", machine: phnId, cwd: "/workspace", modified: now - 26 * 3600000, live: false, asks: false, open: false, tab: "", deletable: true },
+      { key: "s:show-11", title: "Terraform state lock recovery", machine: macId, cwd: "/Users/alex/code/infra-k8s", modified: now - 34 * 3600000, live: false, asks: false, open: false, tab: "", deletable: true },
+      { key: "s:show-12", title: "Stripe idempotency key deduplication", machine: boxId, cwd: "/srv/payments", modified: now - 52 * 3600000, live: false, asks: false, open: false, tab: "", deletable: true },
+    );
+
+    rowMap.set("demo-tab-1", [
+      { k: "t1-1", kind: "you", text: "Profile @internal/ratelimit/bucket.go under 64 concurrent tenants — p99 jumped above 4 ms during morning traffic spikes." },
+      { k: "t1-2", kind: "run", what: "2 reads · 1 command", actions: [
+        { k: "a0", verb: "read", target: "internal/ratelimit/bucket.go", result: "148 ln" },
+        { k: "a1", verb: "bash", target: "go test -bench=BenchmarkAllow -cpuprofile=/tmp/cpu.out ./internal/ratelimit", result: "4.82 ms p99" },
+      ] },
+      { k: "t1-3", kind: "md", block: { type: "p", spans: [{ t: "78% of CPU time sits inside " }, { t: "sync.Mutex.Lock", c: true }, { t: " in " }, { t: "Limiter.Allow()", c: true }, { t: ". Every tenant shares one global map lock, creating a lock convoy once concurrency exceeds 16 goroutines." }] } },
+      { k: "t1-4", kind: "you", text: "Replace the global mutex with 64-way sharded buckets and atomic CAS refill. Keep 0 allocs/op on the hot path and verify under -race." },
+      { k: "t1-5", kind: "peer", exchange: {
+        dir: "out", scope: "subagent", who: "parallel · 2 agents", live: false,
+        children: [
+          { agent: "scout", prompt: "Audit every Allow() caller across gateway & middleware", step: "12 callers verified", state: "done" },
+          { agent: "reviewer", prompt: "Verify atomic CAS wrap-around & monotonic clock safety", step: "approved · 0 issues", state: "done" },
+        ],
+      } },
+      { k: "t1-6", kind: "run", what: "2 edits · 2 commands", actions: [
+        { k: "a2", verb: "edit", target: "internal/ratelimit/bucket.go", result: "+64 -27" },
+        { k: "a3", verb: "edit", target: "internal/ratelimit/bucket_test.go", result: "+92 -11" },
+        { k: "a4", verb: "bash", target: "go test -race -bench=BenchmarkShardAllow -benchmem ./internal/ratelimit", result: "PASS 0.42s" },
+      ] },
+      { k: "t1-7", kind: "md", block: { type: "h", level: 2, spans: [{ t: "Sharded lock-free bucket results" }] } },
+      { k: "t1-8", kind: "md", block: { type: "p", spans: [{ t: "Replaced the global mutex with " }, { t: "64", c: true }, { t: " FNV-hashed shards and an atomic CAS token-refill loop in " }, { t: "internal/ratelimit/bucket.go", c: true }, { t: ". Added a randomized burst-refill property test covering monotonic clock skew and 64-goroutine contention." }] } },
+      { k: "t1-9", kind: "md", block: { type: "table", rows: [
+        [[{ t: "Metric", b: true }], [{ t: "Before", b: true }], [{ t: "After", b: true }]],
+        [[{ t: "p50 latency" }], [{ t: "410 ns" }], [{ t: "38 ns" }]],
+        [[{ t: "p99 (64 goroutines)" }], [{ t: "4.82 ms" }], [{ t: "0.19 ms" }]],
+        [[{ t: "Throughput" }], [{ t: "2.1M ops/s" }], [{ t: "26.4M ops/s" }]],
+        [[{ t: "Allocations / op" }], [{ t: "2 allocs" }], [{ t: "0 allocs" }]],
+      ] } },
+      { k: "t1-10", kind: "md", block: { type: "code", lang: "go", text: "func (b *Bucket) tryConsume(now, n int64) bool {\n    for {\n        cur := b.state.Load()\n        next, ok := refill(cur, now, n, b.cap)\n        if !ok { return false }\n        if b.state.CompareAndSwap(cur, next) {\n            return true\n        }\n    }\n}" } },
+      { k: "t1-11", kind: "you", text: "How does memory scale at 50k idle tenants? Do we need a background sweeper goroutine?" },
+      { k: "t1-12", kind: "md", block: { type: "p", spans: [{ t: "No background sweeper needed. Each bucket packs tokens + last-refill timestamp into a single " }, { t: "uint64", c: true }, { t: " atomic word (~5.2 MiB for 50k active tenants), with lazy eviction on new-tenant insert and " }, { t: "42/42", b: true }, { t: " tests passing under " }, { t: "-race", c: true }, { t: "." }] } },
+    ]);
+
+    rowMap.set("demo-tab-2", [
+      { k: "t2-1", kind: "you", text: "Trace why EU webhook deliveries spiked from 45 ms to 680 ms at 09:10 UTC and inspect both pgxpool waits and outbound TLS handshakes." },
+      { k: "t2-2", kind: "peer", exchange: {
+        dir: "out", scope: "subagent", who: "parallel · 2 agents", live: true,
+        children: [
+          { agent: "scout", prompt: "Inspect pgxpool acquire durations in logs", step: "pool_wait p99 = 3.1 ms (clean)", state: "done" },
+          { agent: "reviewer", prompt: "Audit outbound HTTP transport pooling", step: "reading internal/payments/transport.go", state: "running" },
+        ],
+      } },
+      { k: "t2-3", kind: "run", live: true, what: "2 commands", now: "go test -race ./internal/payments", actions: [
+        { k: "a10", verb: "grep", target: "MaxIdleConnsPerHost internal/payments", result: "0 matches" },
+        { k: "a11", verb: "bash", target: "go test -race ./internal/payments", live: true },
+      ] },
+      { k: "t2-4", kind: "md", block: { type: "p", spans: [{ t: "Root cause isolated: " }, { t: "http.DefaultTransport", c: true }, { t: " leaves " }, { t: "MaxIdleConnsPerHost = 2", c: true }, { t: ", forcing fresh TLS 1.3 handshakes during 40-way webhook bursts." }] } },
+      { k: "t2-5", kind: "md", block: { type: "code", lang: "go", text: "tr := http.DefaultTransport.(*http.Transport).Clone()\ntr.MaxIdleConns = 128\ntr.MaxIdleConnsPerHost = 64\ntr.IdleConnTimeout = 90 * time.Second\ntr.ForceAttemptHTTP2 = true" } },
+      { k: "t2-6", kind: "you", text: "Does HTTP/2 multiplexing stay safe if a single PSP stalls one stream?" },
+      { k: "t2-7", kind: "md", block: { type: "p", spans: [{ t: "Yes — added a " }, { t: "10 s", c: true }, { t: " per-delivery request context timeout plus " }, { t: "ReadIdleTimeout: 30s", c: true }, { t: " health pings so dead sockets recycle automatically. Staging replay dropped p99 from " }, { t: "680 ms → 34 ms", b: true }, { t: "." }] } },
+    ]);
+
+    rowMap.set("demo-tab-3", [
+      { k: "t3-1", kind: "you", text: "Parse /workspace/access-sample.jsonl locally on iPhone with jq and show the top 4 slowest routes." },
+      { k: "t3-2", kind: "md", block: { type: "p", spans: [{ t: "Analyzed 12,480 log lines locally inside embedded Alpine Linux: POST /v1/invoices/export (p95 412 ms), GET /v1/ledger/search (184 ms), POST /v1/webhooks/replay (96 ms)." }] } },
+    ]);
+    rowMap.set("demo-tab-4", [
+      { k: "t4-1", kind: "you", text: "Add a zero-downtime partial index on invoices(org_id, settled_at DESC) WHERE status = 'paid'." },
+      { k: "t4-2", kind: "md", block: { type: "p", spans: [{ t: "Created migration 0042_invoices_paid_idx.sql with CREATE INDEX CONCURRENTLY — query dropped from 184 ms to 2.4 ms on 4.2M rows." }] } },
+    ]);
+    rowMap.set("demo-tab-5", [
+      { k: "t5-1", kind: "you", text: "Verify OAuth refresh token rotation cancels duplicate concurrent refreshes cleanly." },
+      { k: "t5-2", kind: "md", block: { type: "p", spans: [{ t: "Coalesced in-flight refresh promises per account ID with a 5-second grace window; 18/18 Vitest suites pass." }] } },
+    ]);
+    rowMap.set("demo-tab-6", [
+      { k: "t6-1", kind: "you", text: "Add bounded exponential backoff + dead-letter inspection CLI to the webhook replay worker." },
+      { k: "t6-2", kind: "md", block: { type: "p", spans: [{ t: "Wired jittered backoff (2s → 15m cap, max 8 attempts) and worker dlq inspect --limit 20." }] } },
+    ]);
+
+    summaryText = "working · Payments latency spike";
   }
 
   if (runningMode) {
