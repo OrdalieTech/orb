@@ -304,7 +304,7 @@ struct MainView: View {
                 UNUserNotificationCenter.current().setBadgeCount(n)
             }
             .onChange(of: orb.home.machines.count > 1, initial: true) { _, paired in
-                if paired {
+                if paired && Orb.demoScene == nil {
                     UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
                 }
             }

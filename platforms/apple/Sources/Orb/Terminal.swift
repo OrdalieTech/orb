@@ -647,7 +647,7 @@ struct TerminalScreenView: View {
                 .onAppear {
                     let dims = gridSize(for: g.size)
                     session.start(orb: orb, cols: dims.cols, rows: dims.rows)
-                    focusTick += 1
+                    if Orb.demoScene == nil { focusTick += 1 }
                 }
                 .onChange(of: g.size) { _, newSize in
                     let dims = gridSize(for: newSize)
