@@ -445,4 +445,25 @@ struct OrbKitTests {
         #expect(bundle.accounts.count == 3)
         #expect(bundle.terminalOutput.contains("PASS"))
     }
+
+    @Test("tableColumnWidths computes bounded finite widths across short, dense, and ragged rows")
+    func tableColumnWidthsBounds() throws {
+        #expect(tableColumnWidths(rows: [], fontSize: 14).isEmpty)
+        let dense = String(repeating: "a", count: 140)
+        let decoded = try decodeRows("""
+        [
+          {"k":"t1","kind":"md","block":{"type":"table","rows":[
+            [[{"t":"Intégration"}],[{"t":"État actuel"}],[{"t":"Actions"}]],
+            [[{"t":"Notion"}],[{"t":"\(dense)"}]],
+            [[{"t":"UX/UI & OAuth partagé"}],[{"t":"OK"}],[{"t":"Lecture + écriture complète"}]]
+          ]}}
+        ]
+        """)
+        let rows = try #require(decoded.first?.block?.rows)
+        let widths = tableColumnWidths(rows: rows, fontSize: 14, minWidth: 68, maxWidth: 240, horizontalPadding: 20)
+        #expect(widths.count == 3)
+        #expect(widths[0] > 150 && widths[0] <= 240)
+        #expect(widths[1] == 240) // dense column clamped cleanly to maxWidth
+        #expect(widths[2] > 180 && widths[2] <= 240)
+    }
 }

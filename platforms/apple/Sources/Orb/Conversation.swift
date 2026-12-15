@@ -1031,11 +1031,11 @@ struct MarkdownBlock: View {
     }
 }
 
-func renderSpans(_ spans: [Span]) -> AttributedString {
+func renderSpans(_ spans: [Span], fontSize: CGFloat = Size.body) -> AttributedString {
     spans.reduce(into: AttributedString()) { out, s in
         var a = AttributedString(s.t)
-        if s.b { a.font = .mono(Size.body, .semibold) }
-        if s.i { a.font = (a.font ?? .mono()).italic() }
+        if s.b { a.font = .mono(fontSize, .semibold) }
+        if s.i { a.font = (a.font ?? .mono(fontSize)).italic() }
         if s.c { a.foregroundColor = Ink.mute; a.backgroundColor = Ink.raised }
         if s.s { a.strikethroughStyle = .single }
         if !s.h.isEmpty, let url = URL(string: s.h) { a.link = url; a.underlineStyle = .single }
@@ -1072,26 +1072,56 @@ private struct CodeBlock: View {
 }
 
 private struct TableBlock: View {
+    @Environment(\.duo) private var duo
     let rows: [[[Span]]]
+
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: true) {
-            Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
-                ForEach(rows.indices, id: \.self) { r in
-                    if r > 0 { Rule() }
-                    GridRow {
-                        ForEach(rows[r].indices, id: \.self) { c in
-                            Text(renderSpans(rows[r][c]))
-                                .font(.mono(Size.body - 1, r == 0 ? .semibold : .regular))
-                                .frame(maxWidth: 28 * 8, alignment: .leading)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 5)
+        let cellFontSize = max(12.5, duo.bodySize - 1)
+        let maxColW: CGFloat = duo.mode.showsSidebar ? 300 : 240
+        let colWidths = tableColumnWidths(rows: rows, fontSize: cellFontSize, minWidth: 68, maxWidth: maxColW, horizontalPadding: 20)
+        if !colWidths.isEmpty {
+            let totalWidth = colWidths.reduce(0, +)
+            ScrollView(.horizontal, showsIndicators: true) {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(rows.indices, id: \.self) { r in
+                        if r > 0 { Rule() }
+                        HStack(alignment: .top, spacing: 0) {
+                            ForEach(colWidths.indices, id: \.self) { c in
+                                let cellSpans: [Span] = c < rows[r].count ? rows[r][c] : []
+                                Text(renderSpans(cellSpans, fontSize: cellFontSize))
+                                    .font(.mono(cellFontSize, r == 0 ? .semibold : .regular))
+                                    .foregroundStyle(Ink.fg)
+                                    .lineSpacing(3)
+                                    .multilineTextAlignment(.leading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 7)
+                                    .frame(width: colWidths[c], alignment: .topLeading)
+                            }
+                        }
+                        .background(r == 0 ? Ink.raised : .clear)
+                    }
+                }
+                .overlay {
+                    HStack(spacing: 0) {
+                        ForEach(colWidths.indices, id: \.self) { c in
+                            Color.clear
+                                .frame(width: colWidths[c])
+                                .overlay(alignment: .leading) {
+                                    if c > 0 {
+                                        Rectangle()
+                                            .fill(Ink.rule.opacity(0.35))
+                                            .frame(width: 0.5)
+                                    }
+                                }
                         }
                     }
-                    .background(r == 0 ? Ink.raised : .clear)
+                    .allowsHitTesting(false)
                 }
+                .frame(width: totalWidth, alignment: .leading)
+                .clipShape(RoundedRectangle(cornerRadius: Metric.softRadius))
+                .overlay(RoundedRectangle(cornerRadius: Metric.softRadius).stroke(Ink.rule.opacity(0.6)))
             }
-            .overlay(RoundedRectangle(cornerRadius: Metric.softRadius).stroke(Ink.rule.opacity(0.6)))
         }
     }
 }

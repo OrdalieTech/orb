@@ -172,3 +172,31 @@ public struct DuoGeometry: Equatable, Sendable {
         return hit.map { max(0, size.width - $0.minX) }.max() ?? 0
     }
 }
+
+/// Computes deterministic concrete column widths for Markdown tables inside a horizontal ScrollView.
+/// SwiftUI Grid collapses row heights to 1 line when a horizontal ScrollView proposes nil width
+/// alongside `maxWidth` + `fixedSize(vertical: true)`, causing wrapped cells to overlap neighbors.
+/// Explicit finite column widths keep every row strictly as tall as its tallest wrapped cell.
+public func tableColumnWidths(
+    rows: [[[Span]]],
+    fontSize: CGFloat,
+    minWidth: CGFloat = 68,
+    maxWidth: CGFloat = 260,
+    horizontalPadding: CGFloat = 20
+) -> [CGFloat] {
+    let colCount = rows.map(\.count).max() ?? 0
+    guard colCount > 0 else { return [] }
+    // Iosevka Term Curly advance is ~0.58–0.62em including bold weight; use 0.64em for safe breathing room.
+    let charAdvance = max(6, fontSize * 0.64)
+    var widths = Array(repeating: minWidth, count: colCount)
+    for row in rows {
+        for c in 0..<row.count {
+            let textLen = row[c].reduce(0) { $0 + $1.t.count }
+            let natural = ceil(CGFloat(textLen) * charAdvance) + horizontalPadding
+            let clamped = min(maxWidth, max(minWidth, natural))
+            if clamped > widths[c] { widths[c] = clamped }
+        }
+    }
+    return widths
+}
+

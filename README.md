@@ -23,8 +23,16 @@ go install github.com/OrdalieTech/orb/cmd/orb@latest
 
 ## Native apps and browser
 
+<table>
+  <tr>
+    <td width="42%"><img src="docs/img/desktop.png" alt="Orb Desktop on macOS" /></td>
+    <td width="20%"><img src="docs/img/iphone.png" alt="Orb Agent on iPhone" /></td>
+    <td width="38%"><img src="docs/img/iphone-duo.png" alt="Orb Agent on iPhone Duo" /></td>
+  </tr>
+</table>
+
 - **Web (local Wasm workspace):** [orb.ordalie.com](https://orb.ordalie.com) — runs locally in your browser tab with optional peer-to-peer Mitosis pairing.
-- **iOS & iPadOS (including iPhone Duo):** [TestFlight beta](https://testflight.apple.com/join/ejd8upJr) (App Store review pending for **Orb Agent**). Runs a full local Orb with embedded Alpine Linux and pairs peer-to-peer with your other machines.
+- **iOS & iPadOS (including iPhone Duo):** [App Store (**Orb Agent**)](https://apps.apple.com/app/id6846796082) · [TestFlight beta](https://testflight.apple.com/join/ejd8upJr). Runs a full local Orb with embedded Alpine Linux and pairs peer-to-peer with your other machines.
 - **Android:** signed `orb_<version>_android_arm64.apk` attached to every [GitHub Release](https://github.com/OrdalieTech/orb/releases).
 - **Desktop (macOS, Linux, Windows):** native UI in [`platforms/desktop`](platforms/desktop/README.md).
 
@@ -62,16 +70,15 @@ The first machine owns the group; `orb mitosis sync` and `block` cover the rest.
 until explicitly stopped; turning it off retains saved pairings. Recent foreign previews are
 read-only offline.
 
-The current release controls attached conversations; a unified multi-Mitosis Sessions page remains
-planned.
+Home and Overview unify live and stored conversations across every paired device.
 
 ## Deploy anywhere
 
 Orb is a runtime you deploy, not a thin client of someone else's server: the same core runs on
-macOS and Linux, in containers, inside Go services and in a browser worker, and is being brought
-to Cloudflare Durable Objects, self-hosted workerd, Windows, Android, iOS and WASI. Each
-deployment runs its own model calls, tools and sessions, and deployments reach each other as Mitosis
-peers.
+macOS, Linux, Windows, Android, iOS/iPadOS (with embedded Alpine Linux), in containers, inside Go
+services, on Cloudflare Durable Objects / self-hosted workerd, and directly in a browser tab
+([orb.ordalie.com](https://orb.ordalie.com)). Each deployment runs its own model calls, tools and
+sessions, and deployments reach each other as Mitosis peers.
 [docs/deployments.md](docs/deployments.md) lists every target with its status, capabilities,
 deploy command and Mitosis role.
 

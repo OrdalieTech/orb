@@ -8,6 +8,8 @@ shown by `/changelog`.
 
 - Desktop and Web model pickers list Antigravity models when the plugin is enabled and `agy` is installed.
 
+- iOS Markdown tables now compute deterministic finite column widths instead of letting SwiftUI `Grid` inside a horizontal `ScrollView` collapse multi-line rows to 1 line and overlap neighboring rows.
+
 ## [0.34.9] - 2026-12-14
 
 Web opens directly into the local browser workspace at `orb.ordalie.com` without requiring Mitosis pairing first, with inline API key setup stored locally in the browser and optional Mitosis pairing from the workspace.
