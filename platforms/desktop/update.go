@@ -347,6 +347,7 @@ func (a *app) runUpdate() {
 		if !strings.HasPrefix(status, "updated to ") {
 			a.upd.updating = false
 			a.upd.status = status
+			a.say(status)
 			return
 		}
 		asset, hasAsset := pickDesktopAsset(a.upd.assets, runtime.GOOS, runtime.GOARCH)
