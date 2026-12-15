@@ -172,19 +172,26 @@ type fileReply struct {
 	FSRead
 	raw       []byte
 	bitmap    *ui.Bitmap
+	svg       *ui.SVG
 	animation ui.VideoDecoder
 }
 
 func (r *fileReply) UnmarshalJSON(b []byte) error {
-	if err := json.Unmarshal(b, &r.FSRead); err != nil || !r.Binary {
+	if err := json.Unmarshal(b, &r.FSRead); err != nil {
 		return err
+	}
+	ext := strings.ToLower(path.Ext(cmp.Or(r.Name, r.Path)))
+	if !r.Binary {
+		if (ext == ".svg" || r.MIME == "image/svg+xml") && r.Content != "" {
+			r.svg, _ = ui.ParseSVG([]byte(r.Content))
+		}
+		return nil
 	}
 	raw, err := base64.StdEncoding.DecodeString(r.Content)
 	if err != nil {
 		return fmt.Errorf("could not decode binary file: %w", err)
 	}
 	r.Content = ""
-	ext := strings.ToLower(path.Ext(cmp.Or(r.Name, r.Path)))
 	switch ext {
 	case ".gif":
 		r.animation, _ = ui.NewGIFDecoder(raw)

@@ -1,11 +1,36 @@
 <script>
+  import { untrack } from "svelte";
   import MarkdownBlocks from "./MarkdownBlocks.svelte";
   import Icon from "./Icon.svelte";
+  import { orb } from "../lib/store.svelte.js";
+  import { fileRef, isWebURL, resolveAssetPath } from "../lib/assets.js";
   import { tableToMarkdown } from "../lib/markdownCopy.js";
-  import { detectFilePath, isSafeHref } from "../lib/utils.js";
+  import { base, detectFilePath, isSafeHref } from "../lib/utils.js";
 
-  let { blocks = [], onOpenFile = null } = $props();
+  let { blocks = [], onOpenFile = null, tabId = "" } = $props();
   let copiedKey = $state("");
+  let imgUrls = $state({});
+
+  $effect(() => {
+    const imgs = (blocks || []).filter(b => b?.type === "image" && b.src);
+    if (!imgs.length || !tabId) return;
+    const cwd = orb.getTab(tabId)?.cwd || "";
+    untrack(() => {
+      for (const b of imgs) {
+        const resolved = resolveAssetPath(b.src, cwd);
+        const ref = fileRef(resolved);
+        if (imgUrls[ref]) continue;
+        const cached = orb.getCachedImage(ref, 1024);
+        if (cached) {
+          imgUrls = { ...imgUrls, [ref]: cached };
+          continue;
+        }
+        orb.getImage(tabId, ref, 1024).then(url => {
+          if (url) imgUrls = { ...imgUrls, [ref]: url };
+        });
+      }
+    });
+  });
 
   function copyText(text, key) {
     if (!text) return;
@@ -84,7 +109,7 @@
     </div>
   {:else if b.type === "quote"}
     <blockquote class="md-quote" style={indent}>
-      <MarkdownBlocks blocks={b.blocks || []} {onOpenFile} />
+      <MarkdownBlocks blocks={b.blocks || []} {onOpenFile} {tabId} />
     </blockquote>
   {:else if b.type === "code" || b.type === "art"}
     <div class="md-pre-wrap" style={indent}>
@@ -136,6 +161,43 @@
         </table>
       </div>
     </div>
+  {:else if b.type === "image" && b.src}
+    {@const cwd = tabId ? (orb.getTab(tabId)?.cwd || "") : ""}
+    {@const resolved = resolveAssetPath(b.src, cwd)}
+    {@const ref = fileRef(resolved)}
+    {@const srcUrl = imgUrls[ref] || (isWebURL(resolved) ? resolved : "")}
+    {@const name = base(resolved) || resolved}
+    <figure class="md-figure" style={indent}>
+      <button
+        type="button"
+        class="md-img-btn"
+        title={b.text || name}
+        onclick={e => {
+          if (e.altKey && !isWebURL(resolved) && onOpenFile) {
+            onOpenFile(resolved, e.shiftKey ? "bottom" : "right");
+          } else if (tabId) {
+            orb.openImageViewer(tabId, ref);
+          }
+        }}
+      >
+        {#if srcUrl}
+          <img src={srcUrl} alt={b.text || name} loading="lazy" />
+        {:else}
+          <span class="md-img-loading">{name}</span>
+        {/if}
+      </button>
+      <figcaption class="md-figcap">
+        <span class="md-fig-label" title={resolved}>{b.text || name}</span>
+        {#if !isWebURL(resolved) && onOpenFile}
+          <button
+            type="button"
+            class="md-fig-act"
+            onclick={() => onOpenFile(resolved, "right")}
+            title="Open side by side"
+          >split</button>
+        {/if}
+      </figcaption>
+    </figure>
   {:else if b.type === "rule"}
     <hr class="md-hr" />
   {:else}
@@ -350,4 +412,59 @@
     height: 1px;
     background: var(--rule);
   }
+  .md-figure {
+    margin: 10px 0 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    max-width: 100%;
+  }
+  .md-img-btn {
+    padding: 0;
+    border: 1px solid var(--rule-soft);
+    background: var(--raised);
+    overflow: hidden;
+    cursor: zoom-in;
+    display: inline-flex;
+    align-self: flex-start;
+    max-width: 100%;
+  }
+  .md-img-btn img {
+    display: block;
+    max-width: 100%;
+    max-height: 440px;
+    width: auto;
+    height: auto;
+    object-fit: contain;
+  }
+  .md-img-loading {
+    padding: 18px 20px;
+    font-size: 12px;
+    color: var(--meta);
+  }
+  .md-figcap {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 11.5px;
+    color: var(--meta);
+    max-width: 100%;
+  }
+  .md-fig-label {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .md-fig-act {
+    border: 0;
+    padding: 0 4px;
+    background: transparent;
+    color: var(--meta);
+    font: inherit;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .md-fig-act:hover { color: var(--fg); }
 </style>

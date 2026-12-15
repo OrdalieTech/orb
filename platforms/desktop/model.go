@@ -315,13 +315,14 @@ type Action struct {
 }
 
 type Block struct {
-	Type   string     `json:"type"` // p · h · li · quote · code · art · table · rule
+	Type   string     `json:"type"` // p · h · li · quote · code · art · table · image · rule
 	Level  int        `json:"level"`
 	Mark   string     `json:"mark"`
 	Depth  int        `json:"depth"`
 	Spans  []Span     `json:"spans"`
 	Lang   string     `json:"lang"`
 	Text   string     `json:"text"`
+	Src    string     `json:"src,omitempty"`
 	Blocks []Block    `json:"blocks"`
 	Rows   [][][]Span `json:"rows"`
 }

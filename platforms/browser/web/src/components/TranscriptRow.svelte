@@ -1,5 +1,6 @@
 <script>
   import { orb } from "../lib/store.svelte.js";
+  import { extractMentionedMedia } from "../lib/assets.js";
   import { stripAnsi, tokenizeText } from "../lib/utils.js";
   import MarkdownBlocks from "./MarkdownBlocks.svelte";
   import ActionItem from "./ActionItem.svelte";
@@ -97,10 +98,19 @@
     if (targetId) orb.switchBranch(tabId, targetId).catch(err => orb.showError(err?.message || "Branch switch failed"));
   }
 
+  let mentionedMedia = $derived.by(() => {
+    if (row.kind !== "md" || !row.block) return [];
+    const cwd = orb.getTab(tabId)?.cwd || "";
+    return extractMentionedMedia(row.block, cwd);
+  });
+
   $effect(() => {
-    const imgs = row.images;
-    if (!imgs?.length) return;
-    for (const ref of imgs) {
+    const refs = [
+      ...(row.images || []),
+      ...mentionedMedia.filter(m => m.kind === "image" && m.ref).map(m => m.ref),
+    ];
+    if (!refs.length) return;
+    for (const ref of refs) {
       if (thumbs[ref]) continue;
       const cached = orb.getCachedImage(ref, 384);
       if (cached) {
@@ -202,7 +212,43 @@
 {:else if row.kind === "md"}
   <div class="row-said">
     {#if row.block}
-      <MarkdownBlocks blocks={[row.block]} onOpenFile={openDetectedFile} />
+      <MarkdownBlocks blocks={[row.block]} onOpenFile={openDetectedFile} {tabId} />
+      {@const readyMedia = mentionedMedia.filter(m => m.kind !== "image" || thumbs[m.ref])}
+      {#if readyMedia.length > 0}
+        <div class="row-media-strip">
+          {#each readyMedia as m (m.path)}
+            <div class="row-media-card">
+              <button
+                type="button"
+                class="row-media-thumb"
+                title={m.path}
+                onclick={e => {
+                  if (e.altKey || m.kind !== "image") {
+                    openDetectedFile(m.path, e.altKey ? (e.shiftKey ? "bottom" : "right") : (window.innerWidth >= 860 ? "right" : ""));
+                  } else {
+                    orb.openImageViewer(tabId, m.ref);
+                  }
+                }}
+              >
+                {#if m.kind === "image" && thumbs[m.ref]}
+                  <img src={thumbs[m.ref]} alt={m.label} loading="lazy" />
+                {:else}
+                  <span class="row-media-kind">{m.kind}</span>
+                {/if}
+              </button>
+              <div class="row-media-meta">
+                <span class="row-media-name" title={m.path}>{m.label}</span>
+                <button
+                  type="button"
+                  class="row-media-split"
+                  title="Open side by side"
+                  onclick={() => openDetectedFile(m.path, "right")}
+                >split</button>
+              </div>
+            </div>
+          {/each}
+        </div>
+      {/if}
     {/if}
   </div>
 {:else if row.kind === "note"}
@@ -420,6 +466,68 @@
     max-width: 100%;
     overflow-wrap: anywhere;
   }
+  .row-media-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin: 8px 0 4px;
+  }
+  .row-media-card {
+    width: 210px;
+    max-width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .row-media-thumb {
+    width: 100%;
+    height: 128px;
+    padding: 0;
+    border: 1px solid var(--rule-soft);
+    background: var(--raised);
+    overflow: hidden;
+    display: grid;
+    place-items: center;
+    cursor: zoom-in;
+  }
+  .row-media-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .row-media-kind {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--meta);
+  }
+  .row-media-meta {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .row-media-name {
+    flex: 1;
+    min-width: 0;
+    font-size: 11px;
+    color: var(--meta);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .row-media-split {
+    border: 0;
+    padding: 0 3px;
+    background: transparent;
+    color: var(--meta);
+    font: inherit;
+    font-size: 10.5px;
+    font-weight: 600;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .row-media-split:hover { color: var(--fg); }
   .row-peer {
     margin: 6px 0;
     padding: 10px 12px;

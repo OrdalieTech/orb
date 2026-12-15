@@ -204,6 +204,11 @@ func TestBlocksMarkdownRoundTrip(t *testing.T) {
 			src:  "above\n\n---\n\nbelow",
 			want: "above\n\n---\n\nbelow",
 		},
+		{
+			name: "inline markdown image",
+			src:  "Here is the render:\n\n![Desktop dark](/home/ordalie/artifacts/shot.png)",
+			want: "Here is the render:\n\n![Desktop dark](/home/ordalie/artifacts/shot.png)",
+		},
 	}
 
 	for _, tc := range tests {
@@ -214,5 +219,31 @@ func TestBlocksMarkdownRoundTrip(t *testing.T) {
 				t.Fatalf("BlocksMarkdown(Blocks(src, true)) =\n%s\nwant:\n%s", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestMarkdownImageBlocksAndSafety(t *testing.T) {
+	blocks := Blocks("Before\n![Light](/tmp/light.png)\n![Remote](https://example.com/a.webp)\n![Bad](javascript:alert(1))\n![Data](data:image/png;base64,AAAA)", true)
+	var imgs []Block
+	for _, b := range blocks {
+		if b.Type == "image" {
+			imgs = append(imgs, b)
+		}
+	}
+	if len(imgs) != 2 {
+		t.Fatalf("expected 2 safe image blocks, got %+v (all=%+v)", imgs, blocks)
+	}
+	if imgs[0].Text != "Light" || imgs[0].Src != "/tmp/light.png" || imgs[1].Src != "https://example.com/a.webp" {
+		t.Fatalf("unexpected image blocks: %+v", imgs)
+	}
+	listBlocks := Blocks("- Light:\n  ![Light](/tmp/light.png)\n- ![Logo](assets/logo.svg)", true)
+	var listImgs []Block
+	for _, b := range listBlocks {
+		if b.Type == "image" {
+			listImgs = append(listImgs, b)
+		}
+	}
+	if len(listImgs) != 2 || listImgs[0].Src != "/tmp/light.png" || listImgs[1].Src != "assets/logo.svg" {
+		t.Fatalf("expected 2 list-item image blocks, got %+v (all=%+v)", listImgs, listBlocks)
 	}
 }

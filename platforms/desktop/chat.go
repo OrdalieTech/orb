@@ -304,6 +304,24 @@ func (a *app) conversation(t *Tab) {
 			}
 			a.liveActivityBar(cur, *activity.Get())
 		})
+		ui.DynamicOn(func() string {
+			_ = a.bothRev()
+			rowRev := o.rowRevision(tabID).Get()
+			if !a.assetsOpen[tabID] {
+				return "closed"
+			}
+			return fmt.Sprintf("open:%s:%d:%d", a.assetsFilter, rowRev, len(a.pics)+len(a.svgs))
+		}, func(string) {
+			if !a.assetsOpen[tabID] {
+				return
+			}
+			cur := o.tab(tabID)
+			if cur == nil {
+				return
+			}
+			defer beginClickScope(c, "assets:"+tabID)()
+			a.chatAssets(cur, collectConversationAssets(o.rows[tabID], cur.CWD))
+		})
 		a.promptBox(t)
 		a.dropOverlay(pane)
 	})
@@ -597,7 +615,10 @@ func (a *app) turn(rows []Row, first bool, t *Tab, list *transcriptList) {
 			switch r.Kind {
 			case "md":
 				if r.Block != nil {
-					markdown(*r.Block, size, pal.fg, rec, 0, onFile)
+					a.markdown(*r.Block, size, pal.fg, rec, 0, t, onFile)
+					if mentioned := extractMentionedMedia(*r.Block, t.CWD); len(mentioned) > 0 {
+						a.mentionedMediaStrip(mentioned, t, onFile)
+					}
 				}
 			case "run":
 				ui.Column().Key(r.Key).Style(style.Width(style.Fill)).Unselectable().Children(func() {
@@ -1116,16 +1137,7 @@ func (a *app) pictures(refs []string, t *Tab) {
 					style.Overflow(style.Clip),
 				)
 				onPress(pic, func() {
-					all := conversationImages(a.o.rows[t.ID])
-					idx := slices.Index(all, ref)
-					if idx < 0 {
-						all = []string{ref}
-						idx = 0
-					}
-					a.viewing = [2]string{ref, t.ID}
-					a.viewRefs = all
-					a.viewIndex = idx
-					a.bump()
+					a.openGalleryAt(t.ID, ref)
 				})
 			}
 		})
@@ -1148,10 +1160,72 @@ func (p *decoded) UnmarshalJSON(b []byte) error {
 	return err
 }
 
+func (a *app) hasPicture(ref string, px int) bool {
+	key := fmt.Sprint(ref, ":", px)
+	return a.pics[key] != nil || a.svgs[key] != nil
+}
+
+func (a *app) imageEl(ref string, px int) (el *ui.ImageElement, w, h float32, ok bool) {
+	key := fmt.Sprint(ref, ":", px)
+	if b := a.pics[key]; b != nil {
+		bw, bh := b.Size()
+		return ui.Image(b), float32(bw), float32(bh), true
+	}
+	if s := a.svgs[key]; s != nil {
+		sw, sh := s.Size()
+		return ui.Image(s), sw, sh, true
+	}
+	return nil, 0, 0, false
+}
+
 // ensurePicture starts fetching ref at px if not already cached or in flight.
+// Supports both tool attachment refs (`image` RPC) and workspace disk paths (`file:<path>` via `fs.read`),
+// including raster images and vector SVGs.
 func (a *app) ensurePicture(ref, tab string, px int) {
 	key := fmt.Sprint(ref, ":", px)
-	if a.pics[key] != nil || a.loading[key] {
+	if a.pics[key] != nil || a.svgs[key] != nil || a.loading[key] {
+		return
+	}
+	if filePath, ok := strings.CutPrefix(ref, "file:"); ok {
+		a.loading[key] = true
+		machine := a.o.state.Self
+		if cur := a.o.tab(tab); cur != nil && cur.Peer != "" {
+			machine = cur.Peer
+		}
+		then(a.o, func(r fileReply, err error) {
+			if err == nil && (r.bitmap != nil || r.svg != nil) {
+				delete(a.loading, key)
+				if px == 2048 && !a.inGallery(ref) {
+					return
+				}
+				if r.bitmap != nil {
+					a.pics[key] = r.bitmap
+					if px == 2048 {
+						a.pics[fmt.Sprint(ref, ":", 384)] = r.bitmap
+					}
+				} else if r.svg != nil {
+					if a.svgs == nil {
+						a.svgs = map[string]*ui.SVG{}
+					}
+					a.svgs[key] = r.svg
+					if px == 2048 {
+						a.svgs[fmt.Sprint(ref, ":", 384)] = r.svg
+					}
+				}
+				if a.viewing == [2]string{ref, tab} || a.assetsOpen[tab] {
+					a.bump()
+				}
+				if a.o.tab(tab) != nil {
+					rev := a.o.rowRevision(tab)
+					rev.Set(rev.Peek() + 1)
+				}
+				return
+			}
+			time.AfterFunc(10*time.Second, func() { a.o.post(func() { delete(a.loading, key) }) })
+		}, "fs.read", "machine", machine, "path", filePath)
+		return
+	}
+	if strings.HasPrefix(ref, "url:") {
 		return
 	}
 	a.loading[key] = true
@@ -1189,11 +1263,11 @@ func (a *app) picture(ref, tab string, px int) ui.Element {
 // viewerPicture displays the full-resolution 2048px image when ready, falling back immediately to
 // the cached 384px thumbnail while 2048px loads.
 func (a *app) viewerPicture(ref string) ui.Element {
-	if b := a.pics[fmt.Sprint(ref, ":", 2048)]; b != nil {
-		return ui.Image(b).Fit(ui.Contain).Element
+	if el, _, _, ok := a.imageEl(ref, 2048); ok {
+		return el.Fit(ui.Contain).Element
 	}
-	if thumb := a.pics[fmt.Sprint(ref, ":", 384)]; thumb != nil {
-		return ui.Image(thumb).Fit(ui.Contain).Element
+	if el, _, _, ok := a.imageEl(ref, 384); ok {
+		return el.Fit(ui.Contain).Element
 	}
 	return ui.Box().Style(style.Width(96), style.Height(96), style.Background(p().raised))
 }
@@ -1220,6 +1294,11 @@ func (a *app) trimGallery() {
 			delete(a.pics, key)
 		}
 	}
+	for key := range a.svgs {
+		if ref, ok := strings.CutSuffix(key, ":2048"); ok && !a.inGallery(ref) {
+			delete(a.svgs, key)
+		}
+	}
 }
 
 // viewer shows an image whole, fetched at the window's size; a click or Escape closes it, and
@@ -1243,6 +1322,7 @@ func (a *app) viewer() {
 	open := watchDialog(nil, func() {
 		a.viewing = [2]string{}
 		a.viewRefs = nil
+		a.viewLabels = nil
 		a.trimGallery()
 		a.viewIndex = 0
 		a.bump()
@@ -1260,25 +1340,49 @@ func (a *app) viewer() {
 				}
 				onPress(a.viewerPicture(refs[a.viewIndex]).Label("Close image viewer").Style(style.Grow(1), style.Basis(0), style.Width(style.Fill)), func() { open.Set(false) })
 			})
-			if len(refs) > 1 {
+			ui.DynamicOn(a.rev.Get, func(int) {
+				curRef := refs[a.viewIndex]
+				curLabel := ""
+				if a.viewIndex < len(a.viewLabels) {
+					curLabel = a.viewLabels[a.viewIndex]
+				}
+				filePath, isFile := strings.CutPrefix(curRef, "file:")
 				ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
-					arrow := func(delta int, label, glyph string) {
-						disabled := func() bool { _ = a.rev.Get(); i := a.viewIndex + delta; return i < 0 || i >= len(refs) }
-						btn := ui.Row().Label(label).Focusable().Disabled(disabled).Style(style.Width(32), style.Height(32), style.Radius(16), style.Background(style.RGBA(255, 255, 255, 0.14)), style.Justify(style.Center), style.Align(style.Center)).Children(func() {
-							ui.Text(glyph).Style(style.FontSize(18), style.FontWeight(style.Weight(strong)), style.TextColor(func() style.Color {
-								if disabled() {
-									return texte.Alpha(0.35)
-								}
-								return texte
-							}))
-						})
-						onPress(btn, func() { step(delta) })
+					if curLabel != "" {
+						ui.Text(curLabel).Style(style.MaxWidth(260), style.FontSize(small), style.TextColor(texte.Alpha(0.82)), style.SingleLine(true), style.Ellipsis("…"))
 					}
-					arrow(-1, "Previous image", "‹")
-					ui.Text(func() string { _ = a.rev.Get(); return fmt.Sprintf("%d / %d", a.viewIndex+1, len(refs)) }).Style(style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(texte.Alpha(0.85)))
-					arrow(1, "Next image", "›")
+					if len(refs) > 1 {
+						arrow := func(delta int, label, glyph string) {
+							disabled := func() bool { _ = a.rev.Get(); i := a.viewIndex + delta; return i < 0 || i >= len(refs) }
+							btn := ui.Row().Label(label).Focusable().Disabled(disabled).Style(style.Width(32), style.Height(32), style.Radius(16), style.Background(style.RGBA(255, 255, 255, 0.14)), style.Justify(style.Center), style.Align(style.Center)).Children(func() {
+								ui.Text(glyph).Style(style.FontSize(18), style.FontWeight(style.Weight(strong)), style.TextColor(func() style.Color {
+									if disabled() {
+										return texte.Alpha(0.35)
+									}
+									return texte
+								}))
+							})
+							onPress(btn, func() { step(delta) })
+						}
+						arrow(-1, "Previous image", "‹")
+						ui.Text(fmt.Sprintf("%d / %d", a.viewIndex+1, len(refs))).Style(style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(texte.Alpha(0.85)))
+						arrow(1, "Next image", "›")
+					}
+					if isFile && filePath != "" {
+						sp := ui.Row().Label("Open side by side").Focusable().Style(style.Padding(5, 10), style.Radius(4), style.Background(style.RGBA(255, 255, 255, 0.14))).Children(func() {
+							ui.Text("split").Style(style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(texte))
+						})
+						onPress(sp, func() {
+							peer := a.o.state.Self
+							if cur := a.o.tab(tab); cur != nil && cur.Peer != "" {
+								peer = cur.Peer
+							}
+							open.Set(false)
+							a.openFile(peer, filePath, "right")
+						})
+					}
 				})
-			}
+			})
 		})
 	})
 }
@@ -1342,8 +1446,8 @@ func detectFilePath(raw string) (filePath string, line int, ok bool) {
 }
 
 // markdown is one block of what Orb wrote, parsed by the view: a paragraph, heading, list item,
-// quote, code, drawing, table or rule.
-func markdown(b Block, size float32, ink style.Color, rec *copyRecorder, quoteDepth int, onFile func(path, splitSide string)) {
+// quote, code, drawing, table, image or rule.
+func (a *app) markdown(b Block, size float32, ink style.Color, rec *copyRecorder, quoteDepth int, t *Tab, onFile func(path, splitSide string)) {
 	pal := p()
 	indent := float32(b.Depth * 18)
 	switch b.Type {
@@ -1371,8 +1475,56 @@ func markdown(b Block, size float32, ink style.Color, rec *copyRecorder, quoteDe
 		// A quote holds blocks of its own, its bar as tall as they are.
 		ui.Column().Style(style.Width(style.Fill), style.MarginStart(indent), style.PaddingStart(14), style.Gap(size*0.6), style.TextColor(pal.mute)).Children(func() {
 			for _, q := range b.Blocks {
-				markdown(q, size, pal.mute, rec, quoteDepth+1, onFile)
+				a.markdown(q, size, pal.mute, rec, quoteDepth+1, t, onFile)
 			}
+		})
+	case "image":
+		if b.Src == "" || t == nil {
+			return
+		}
+		resolved := resolveAssetPath(b.Src, t.CWD)
+		ref := fileAssetRef(resolved)
+		a.ensurePicture(ref, t.ID, 384)
+		caption := cmp.Or(b.Text, assetBase(resolved), resolved)
+		ui.Column().Style(style.Margin(8, 0, 10, indent), style.Gap(5), style.Align(style.Start)).Unselectable().Children(func() {
+			var box ui.Element
+			if el, bw, bh, ok := a.imageEl(ref, 384); ok {
+				w, h := float32(480), float32(300)
+				if bw > 0 && bh > 0 {
+					w, h = bw, bh
+					if w > 640 {
+						h = h * (640 / w)
+						w = 640
+					}
+					if h > 360 {
+						w = w * (360 / h)
+						h = 360
+					}
+				}
+				box = el.Fit(ui.Contain).Style(style.Width(w), style.Height(h), style.BorderWidth(1), style.BorderColor(pal.rule.Alpha(0.6)))
+			} else {
+				box = ui.Row().Style(style.Padding(12, 16), style.Background(pal.raised), style.BorderWidth(1), style.BorderColor(pal.rule.Alpha(0.6))).Children(func() {
+					ui.Text(caption).Style(style.FontSize(small), style.TextColor(pal.meta))
+				})
+			}
+			onPress(box.Tooltip(resolved), func() {
+				if sp := clickSplit(box); sp != "" && !isWebAssetURL(resolved) && onFile != nil {
+					onFile(resolved, sp)
+				} else {
+					a.openGalleryAt(t.ID, ref)
+				}
+			})
+			ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
+				ui.Text(caption).Style(style.FontSize(11.5), style.TextColor(pal.meta), style.SingleLine(true))
+				if !isWebAssetURL(resolved) && onFile != nil {
+					sp := hover(ui.Row().Style(style.Padding(1, 4)), pal.hover).Children(func() {
+						ui.Text("split").Style(style.FontSize(11), style.FontWeight(style.Weight(medium)), style.TextColor(pal.meta))
+					})
+					if press(sp.Tooltip("Open side by side")) {
+						onFile(resolved, "right")
+					}
+				}
+			})
 		})
 	case "code", "art":
 		ui.Column().Style(style.Width(style.Fill), style.MarginStart(indent), style.Padding(10, 12), style.Radius(pane), style.Background(pal.recessed)).Children(func() {

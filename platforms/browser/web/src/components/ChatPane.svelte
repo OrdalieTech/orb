@@ -1,25 +1,33 @@
 <script>
   import { orb } from "../lib/store.svelte.js";
+  import { collectConversationAssets } from "../lib/assets.js";
   import { collectTabActivity, hasVisibleText, stripAnsi } from "../lib/utils.js";
   import VirtualTranscript from "./VirtualTranscript.svelte";
   import PromptBox from "./PromptBox.svelte";
   import LiveActivityBar from "./LiveActivityBar.svelte";
+  import ChatAssets from "./ChatAssets.svelte";
 
   let { tab, tileId = "" } = $props();
 
   let transcriptRef = $state(null);
   let expandedSlots = $state({});
   let dismissedActing = $state(false);
+  let assetsOpen = $state(false);
 
   $effect(() => {
     if (!tab.acting) dismissedActing = false;
   });
 
   let rows = $derived(orb.rowsByTab[tab.id] || []);
+  let assets = $derived(collectConversationAssets(rows, tab.cwd || ""));
   let visibleSlots = $derived((tab.slots || []).filter(s => hasVisibleText(s.lines)));
   let activity = $derived(collectTabActivity(tab, rows));
   let hasLiveActivity = $derived(!!activity.input || activity.processes.length > 0);
   let isFocusedPane = $derived(orb.isSplit && orb.activeTileId === tileId);
+
+  $effect(() => {
+    if (assetsOpen && assets.total === 0) assetsOpen = false;
+  });
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -80,7 +88,17 @@
       <LiveActivityBar {tab} {activity} />
     </div>
 
-    <PromptBox {tab} onSent={() => transcriptRef?.scrollToBottom()} />
+    {#if assetsOpen && assets.total > 0}
+      <ChatAssets {tab} {assets} onClose={() => (assetsOpen = false)} />
+    {/if}
+
+    <PromptBox
+      {tab}
+      assetsCount={assets.total}
+      {assetsOpen}
+      onToggleAssets={() => (assetsOpen = !assetsOpen)}
+      onSent={() => transcriptRef?.scrollToBottom()}
+    />
   </div>
 </div>
 

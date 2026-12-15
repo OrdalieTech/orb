@@ -7,6 +7,9 @@
   let {
     tab = null, // null = Home prompt
     tileId = "",
+    assetsCount = 0,
+    assetsOpen = false,
+    onToggleAssets = null,
     onSent = () => {},
   } = $props();
 
@@ -704,6 +707,21 @@
       </button>
     {/if}
 
+    {#if tab && assetsCount > 0 && onToggleAssets}
+      <button
+        type="button"
+        class="deck-assets"
+        class:on={assetsOpen}
+        onclick={onToggleAssets}
+        title="Conversation media & files"
+        aria-pressed={assetsOpen}
+        aria-label={`Assets (${assetsCount})`}
+      >
+        <Icon name="image" size={13} />
+        <span>{assetsCount}</span>
+      </button>
+    {/if}
+
     {#if tab && tab.remote}
       <button
         type="button"
@@ -959,6 +977,28 @@
   .deck-icon.on {
     color: var(--fg);
     background: var(--recessed);
+  }
+  .deck-assets {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 26px;
+    padding: 0 6px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--meta);
+    font: inherit;
+    font-size: 11px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .deck-assets:hover, .deck-assets.on { background: var(--recessed); color: var(--fg); }
+  @media (max-width: 380px) {
+    .deck-assets span { display: none; }
+    .deck-assets { padding: 0 4px; }
   }
   .meter {
     display: inline-flex;

@@ -513,8 +513,12 @@ func (a *app) promptBox(t *Tab) {
 			// busy/send-button state updates at full pace WITHOUT ever unmounting the TextArea!
 			ui.DynamicOn(func() string {
 				rev := a.bothRev()
+				rowRev := 0
+				if id != "" {
+					rowRev = o.rowRevision(id).Get()
+				}
 				hasText := strings.TrimSpace(draftSig.Get()) != ""
-				return fmt.Sprintf("%d:%v:%d", rev, hasText, len(a.attachments[id]))
+				return fmt.Sprintf("%d:%d:%v:%d:%v", rev, rowRev, hasText, len(a.attachments[id]), a.assetsOpen[id])
 			}, func(string) {
 				prevBuilding, prevNeighbor, prevQuiet := a.building, a.carouselNeighbor, quietAnim
 				a.building, a.carouselNeighbor, quietAnim = tilePtr, isNeighbor, isNeighbor
@@ -637,6 +641,21 @@ func (a *app) promptBox(t *Tab) {
 						})
 						if press(limit.Tooltip("Plan window remaining · click for details")) {
 							a.usage(curTab)
+						}
+					}
+					if curTab != nil {
+						assets := collectConversationAssets(o.rows[curTab.ID], curTab.CWD)
+						if n := assets.total(); n > 0 {
+							ab := ui.Row().Key("assets-btn").Style(s.Padding(2, 6), s.Radius(soft), s.NoShrink(true), s.Align(s.Center), s.Gap(4)).Children(func() {
+								feather(icImage, 12.5, curPal.mute)
+								ui.Textf("%d", n).Style(s.FontSize(11), s.FontWeight(s.Weight(medium)), s.TextColor(curPal.meta), s.SingleLine(true))
+							}).Tooltip("Conversation media & files")
+							if a.assetsOpen[curTab.ID] {
+								ab.Style(s.Background(curPal.raised))
+							}
+							if press(ab) {
+								a.toggleAssets(curTab.ID)
+							}
 						}
 					}
 					if curTab != nil {

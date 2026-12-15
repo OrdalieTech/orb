@@ -514,6 +514,9 @@
 {#if orb.viewerImage}
   {@const viewerCount = orb.viewerImage.refs?.length || 0}
   {@const viewerIndex = orb.viewerImage.index || 0}
+  {@const viewerRef = orb.viewerImage.refs?.[viewerIndex] || ""}
+  {@const viewerLabel = orb.viewerImage.labels?.[viewerIndex] || ""}
+  {@const viewerFilePath = viewerRef.startsWith("file:") ? viewerRef.slice(5) : ""}
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <dialog
     use:imageDialog
@@ -532,8 +535,22 @@
     ontouchend={onImgTouchEnd}
   >
     <div class="img-bar">
+      {#if viewerLabel}
+        <span class="img-label" title={viewerFilePath || viewerLabel}>{viewerLabel}</span>
+      {/if}
       {#if viewerCount > 1}
         <span class="img-count" aria-live="polite">{viewerIndex + 1} / {viewerCount}</span>
+      {/if}
+      {#if viewerFilePath}
+        <button
+          type="button"
+          class="btn"
+          onclick={() => {
+            const peer = orb.getTab(orb.viewerImage.tabId)?.peer || "mitosis";
+            orb.viewerImage = null;
+            orb.openFile(peer, viewerFilePath, "right");
+          }}
+        >split</button>
       {/if}
       <button type="button" class="btn" onclick={() => (imgZoom = Math.max(0.5, imgZoom - 0.5))}>−</button>
       <button type="button" class="btn" onclick={() => (imgZoom = 1)}>{Math.round(imgZoom * 100)}%</button>
@@ -847,6 +864,15 @@
     border: 1px solid rgba(255, 255, 255, 0.2);
     border-radius: var(--radius-sm);
     user-select: none;
+  }
+  .img-label {
+    max-width: 240px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.85);
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
   .img-nav {
     position: fixed;

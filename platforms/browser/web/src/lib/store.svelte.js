@@ -5,12 +5,15 @@ import {
   extractInvitationFromURL,
   formatQuote,
   named,
-  openGalleryState,
   quotePath,
   shortPeer,
   tabName,
   toBase64,
 } from "./utils.js";
+import {
+  collectGalleryItems,
+  parseFileRef,
+} from "./assets.js";
 import {
   CAROUSEL_MIN_VIEWPORT_WIDTH,
   closeWorkspaceLeaf,
@@ -405,17 +408,67 @@ function createOrbStore() {
   }
 
   const imageCache = createImageCache(128);
+  const fileImageCache = new Map();
+  const fileImageInFlight = new Map();
+
+  function getFileImage(machine, path) {
+    const key = `${machine}\0${path}`;
+    if (fileImageCache.has(key)) return Promise.resolve(fileImageCache.get(key));
+    if (fileImageInFlight.has(key)) return fileImageInFlight.get(key);
+    const pending = ask("fs.read", { machine, path })
+      .then(res => {
+        if (!res || res.error) return "";
+        const mime = res.mime || "";
+        let url = "";
+        if (res.binary && mime.startsWith("image/") && res.content) {
+          url = `data:${mime};base64,${res.content}`;
+        } else if (mime === "image/svg+xml" && res.content) {
+          url = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(res.content)}`;
+        }
+        if (url) {
+          fileImageCache.set(key, url);
+          if (fileImageCache.size > 48) {
+            const oldest = fileImageCache.keys().next().value;
+            if (oldest !== undefined) fileImageCache.delete(oldest);
+          }
+        }
+        return url;
+      })
+      .catch(() => "")
+      .finally(() => fileImageInFlight.delete(key));
+    fileImageInFlight.set(key, pending);
+    return pending;
+  }
 
   function getCachedImage(ref, px = 384) {
+    const parsed = parseFileRef(ref);
+    if (parsed?.kind === "url") return parsed.url;
+    if (parsed?.kind === "file") {
+      for (const [k, v] of fileImageCache) {
+        if (k.endsWith(`\0${parsed.path}`)) return v;
+      }
+      return "";
+    }
     return imageCache.get(ref, px);
   }
 
   function getImage(tabId, ref, px = 384) {
+    const parsed = parseFileRef(ref);
+    if (parsed?.kind === "url") return Promise.resolve(parsed.url);
+    if (parsed?.kind === "file") {
+      const peer = getTab(tabId)?.peer || "mitosis";
+      return getFileImage(peer, parsed.path);
+    }
     return imageCache.load(ref, px, () => ask("image", { tab: tabId, ref, px }));
   }
 
   function openImageViewer(tabId, ref) {
-    viewerImage = openGalleryState(tabId, rowsByTab[tabId] || [], ref);
+    const tab = getTab(tabId);
+    const { refs, labels } = collectGalleryItems(rowsByTab[tabId] || [], tab?.cwd || "");
+    const list = refs.includes(ref) ? refs : [ref, ...refs];
+    const lbls = refs.includes(ref) ? labels : ["", ...labels];
+    const index = Math.max(0, list.indexOf(ref));
+    viewerImage = { tabId, refs: list, labels: lbls, index };
   }
 
   function flushRows() {

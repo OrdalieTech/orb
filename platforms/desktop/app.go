@@ -113,7 +113,10 @@ type app struct {
 	reading           map[string]*Tab   // in-flight default lookup per machine
 	viewing           [2]string         // an image shown whole: its reference and conversation
 	viewRefs          []string          // all image references in the conversation for gallery navigation
+	viewLabels        []string          // display labels aligned with viewRefs
 	viewIndex         int               // current index in viewRefs
+	assetsOpen        map[string]bool   // per-tab open state of the in-conversation assets tray
+	assetsFilter      string            // active filter in assets tray: all · media · files
 	notice            string            // one line that fades: copied, or why something failed
 	noticeSeq         int               // guards toast expiry timers against stomping newer notices
 	noticeTTL         time.Duration     // optional override for toast auto-dismissal (0 = default 3s/4.5s)
@@ -125,6 +128,7 @@ type app struct {
 	activityToggled map[string]int           // per-tab disclosure revision of the live activity bar
 	details         map[string]*actionDetail // what an open action was given and returned
 	pics            map[string]*ui.Bitmap    // pictures by reference and size
+	svgs            map[string]*ui.SVG       // parsed vector SVGs by reference and size
 	loading         map[string]bool          // pictures asked for
 
 	query            string                     // the model sheet's search
