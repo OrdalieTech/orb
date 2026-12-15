@@ -140,12 +140,13 @@ func waterfillTabs(wants, mins, weights []float32, budget float32) []float32 {
 	return w
 }
 
-// computeTabLayout packs tabs with a readable word floor, smart label trimming,
-// adaptive padding/gaps, active-tab hero priority, and clean horizontal overflow once full.
+// computeTabLayout packs pure-polarity tabs tightly: no prefix icons on chat tabs,
+// tight padding/gaps, short titles at exact natural width, active/neighbor priority,
+// and a readable word floor before horizontal scroll.
 func computeTabLayout(tabs []tabLayoutInput, stripWidth float32) tabLayoutResult {
 	n := len(tabs)
 	if n == 0 {
-		return tabLayoutResult{gap: 3}
+		return tabLayoutResult{gap: 2}
 	}
 	width := stripWidth
 	if width <= 0 {
@@ -153,13 +154,11 @@ func computeTabLayout(tabs []tabLayoutInput, stripWidth float32) tabLayoutResult
 	}
 	narrow := width < 500
 	perTab := width / float32(n)
-	crowded := perTab < map[bool]float32{true: 88, false: 118}[narrow]
-	veryCrowded := perTab < map[bool]float32{true: 64, false: 90}[narrow]
-	gap := float32(4)
+	crowded := perTab < map[bool]float32{true: 82, false: 108}[narrow]
+	veryCrowded := perTab < map[bool]float32{true: 60, false: 82}[narrow]
+	gap := float32(2)
 	if veryCrowded {
-		gap = 2
-	} else if crowded {
-		gap = 3
+		gap = 1
 	}
 	avail := max(0, width-gap*float32(max(0, n-1)))
 	activeIdx := -1
@@ -210,32 +209,29 @@ func computeTabLayout(tabs []tabLayoutInput, stripWidth float32) tabLayoutResult
 			}
 			var gMin, gMax float32 = 2 + sp.unsplitW, 2 + sp.unsplitW
 			for pi, p := range t.panes {
-				pl, pr, ig := float32(7), float32(5), float32(4)
+				pl, pr, ig := float32(6), float32(5), float32(4)
 				if crowded {
-					pl, pr, ig = 5, 4, 3
+					pl, pr, ig = 4, 4, 3
 				}
 				lbl := smartTabLabel(p.title, pTitles, !p.active || narrow)
-				icoW := float32(7)
+				icoW := float32(0)
 				if p.isFile {
-					icoW = 12
+					icoW = 12 + ig
 				}
 				xW := float32(0)
 				if p.active {
-					xW = 18
-				}
-				askW := float32(0)
-				if p.asking {
-					askW = map[bool]float32{true: 12, false: 28}[badgeMode == "compact"]
+					xW = 18 + ig
 				}
 				dirtyW := float32(0)
 				if p.dirty {
-					dirtyW = 8
+					dirtyW = 8 + ig
 				}
-				ch := pl + pr + icoW + ig + xW + askW + dirtyW + 4
+				// +2 for 1px left/right border
+				ch := pl + pr + 2 + icoW + xW + dirtyW + 2
 				nat := ch + float32(utf8.RuneCountInString(lbl))*desktopTabCharW
-				minP := min(nat, map[bool]float32{true: 116, false: map[bool]float32{true: 62, false: 74}[crowded]}[p.active])
-				maxP := min(nat, map[bool]float32{true: 168, false: map[bool]float32{true: 98, false: 132}[crowded]}[p.active])
-				minP = max(52, minP)
+				minP := min(nat, map[bool]float32{true: 108, false: map[bool]float32{true: 56, false: 68}[crowded]}[p.active])
+				maxP := min(nat, map[bool]float32{true: 162, false: map[bool]float32{true: 92, false: 128}[crowded]}[p.active])
+				minP = max(46, minP)
 				maxP = max(minP, maxP)
 				sp.mins[pi], sp.maxs[pi] = minP, maxP
 				sp.weights[pi] = map[bool]float32{true: 1.8, false: 1.0}[p.active]
@@ -253,68 +249,67 @@ func computeTabLayout(tabs []tabLayoutInput, stripWidth float32) tabLayoutResult
 		isAct := t.active
 		isAsk := t.asking
 		isNear := d == 1 || isAsk
-		icoW := float32(7)
+		ig := float32(4)
+		if veryCrowded {
+			ig = 3
+		}
+		icoW := float32(0)
 		if t.isFile {
-			icoW = 12
+			icoW = 12 + ig
 		}
 		dirtyW := float32(0)
 		if t.dirty {
-			dirtyW = 8
-		}
-		askW := float32(0)
-		if isAsk {
-			askW = map[bool]float32{true: 12, false: 28}[badgeMode == "compact"]
+			dirtyW = 8 + ig
 		}
 		unrW := float32(0)
 		if !isAct && !isAsk && t.unread > 0 {
-			unrW = map[bool]float32{true: 12, false: 22}[badgeMode == "compact"]
+			unrW = map[bool]float32{true: 12, false: 20}[badgeMode == "compact"] + ig
 		}
 
 		if isAct {
-			pl, pr, ig := float32(9), float32(5), float32(4)
+			pl, pr := float32(7), float32(4)
 			if crowded {
-				pl, pr = 7, 4
+				pl, pr = 6, 4
 			}
 			lbl := t.title
 			if narrow {
 				lbl = smartTabLabel(t.title, allTitles, true)
 			}
-			ch := pl + pr + icoW + ig + 20 + askW + dirtyW + 4
+			// 1px border each side (2) + closeX (18) + gap (4) + 2px slack
+			ch := pl + pr + 2 + icoW + 18 + ig + dirtyW + 2
 			nat := ch + float32(utf8.RuneCountInString(lbl))*desktopTabCharW
-			heroFloor := min(float32(180), max(float32(120), width*0.24))
+			heroFloor := min(float32(174), max(float32(114), width*0.24))
 			if narrow {
-				heroFloor = min(float32(148), max(float32(96), width*0.52))
+				heroFloor = min(float32(142), max(float32(92), width*0.52))
 			}
-			fl := max(float32(54), min(nat, heroFloor))
-			cp := max(fl, min(nat, map[bool]float32{true: 184, false: 248}[narrow]))
+			fl := max(float32(46), min(nat, heroFloor))
+			cp := max(fl, min(nat, map[bool]float32{true: 180, false: 242}[narrow]))
 			mins[i], wants[i], weights[i] = fl, cp, 2.4
 			items[i] = tabLayoutItem{padL: pl, padR: pr, innerGap: ig, label: lbl, mode: "full", badgeMode: badgeMode}
 		} else {
-			pl, pr, ig := float32(8), float32(7), float32(4)
+			pl, pr := float32(6), float32(6)
 			if veryCrowded {
-				pl, pr, ig = 5, 5, 3
+				pl, pr = 4, 4
 			} else if crowded {
-				pl, pr = 6, 6
+				pl, pr = 5, 5
 			}
 			lbl := smartTabLabel(t.title, allTitles, crowded)
-			ch := pl + pr + icoW + ig + askW + unrW + dirtyW + 4
+			ch := pl + pr + 2 + icoW + unrW + dirtyW + 2
 			nat := ch + float32(utf8.RuneCountInString(lbl))*desktopTabCharW
-			// Every tab keeps a readable word floor (~8-11 chars on desktop, ~7-9 on narrow);
-			// short titles (CLI, iOS, API) stay at natural width without wasting pixels.
-			baseFloor := float32(82)
+			baseFloor := float32(74)
 			if narrow {
-				baseFloor = map[bool]float32{true: 78, false: 66}[isNear]
+				baseFloor = map[bool]float32{true: 70, false: 58}[isNear]
 			} else if isNear {
-				baseFloor = 104
+				baseFloor = 96
 			}
-			baseCap := float32(176)
+			baseCap := float32(166)
 			if narrow {
-				baseCap = map[bool]float32{true: 112, false: 96}[isNear]
+				baseCap = map[bool]float32{true: 108, false: 92}[isNear]
 			} else if isNear {
-				baseCap = 156
+				baseCap = 148
 			}
-			fl := max(float32(34), min(nat, baseFloor+askW+unrW))
-			cp := max(fl, min(nat, baseCap+askW+unrW))
+			fl := max(float32(26), min(nat, baseFloor+unrW))
+			cp := max(fl, min(nat, baseCap+unrW))
 			mins[i], wants[i], weights[i] = fl, cp, map[bool]float32{true: 1.4, false: 1.0}[isNear]
 			items[i] = tabLayoutItem{padL: pl, padR: pr, innerGap: ig, label: lbl, mode: "smart", badgeMode: badgeMode}
 		}

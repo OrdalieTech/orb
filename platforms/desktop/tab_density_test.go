@@ -27,7 +27,7 @@ func TestWorkspaceTabDensity(t *testing.T) {
 	checkVisible := func(i int) {
 		t.Helper()
 		el := chip(i)
-		if w := el.Bounds().W; w < 29 || el.Shown().W < w-1 {
+		if w := el.Bounds().W; w < 24 || el.Shown().W < w-1 {
 			t.Fatalf("tab %d has bounds %+v, visible portion %+v", i, el.Bounds(), el.Shown())
 		}
 	}
@@ -118,7 +118,7 @@ func TestRuleDTabLayoutMath(t *testing.T) {
 		inputs[i] = tabLayoutInput{title: title, active: i == 5, asking: i == 6, unread: map[bool]int{true: 2}[i == 3]}
 	}
 	res := computeTabLayout(inputs, 1100)
-	if res.items[5].w < 160 || res.items[4].w < 96 || res.items[20].w < 76 || res.items[20].mode != "smart" {
+	if res.items[5].w < 156 || res.items[4].w < 90 || res.items[20].w < 70 || res.items[20].mode != "smart" {
 		t.Fatalf("unexpected readable-floor layout: active=%+v near=%+v far=%+v", res.items[5], res.items[4], res.items[20])
 	}
 	if res.items[0].label != "CLI" || res.items[0].w >= res.items[20].w {

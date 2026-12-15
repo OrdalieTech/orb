@@ -294,8 +294,7 @@
         <div
           class="tab-chip"
           class:on={wsActive}
-          class:pip-only={lay?.mode === "pip"}
-          class:mono={lay?.mode === "mono"}
+          class:live-chip={meta.busy && !wsActive && !meta.ask}
           class:ask-chip={meta.ask && !wsActive}
           class:dragging={dragInfo?.wsId === ws.id && !dragInfo?.fromSplit}
           class:drop-before={dropBefore}
@@ -304,6 +303,7 @@
           style:padding-left={lay ? `${lay.padL}px` : undefined}
           style:padding-right={lay ? `${lay.padR}px` : undefined}
           style:gap={lay ? `${lay.innerGap}px` : undefined}
+          style:--tab-hue={meta.hue}
           role="tab"
           tabindex="0"
           aria-selected={wsActive}
@@ -324,16 +324,10 @@
         >
           {#if meta.kind === "file"}
             <Icon name={meta.icon} size={12} class="tab-ico" />
-          {:else}
-            <i class="led" class:live={meta.busy} class:asks={meta.ask} style="--hue: {meta.hue}"></i>
           {/if}
-          {#if lay?.mode !== "pip"}
-            <span class="tab-label">{lay ? lay.label : meta.title}</span>
-          {/if}
+          <span class="tab-label">{lay ? lay.label : meta.title}</span>
           {#if meta.dirty}<span class="tab-dirty">•</span>{/if}
-          {#if meta.ask && lay?.badgeMode !== "dot"}
-            <small class="tab-asks">{lay?.badgeMode === "compact" ? "!" : "asks"}</small>
-          {:else if meta.unread > 0 && !wsActive && lay?.badgeMode !== "dot"}
+          {#if meta.unread > 0 && !wsActive && !meta.ask}
             <small class="tab-unread">{lay?.badgeMode === "compact" ? (meta.unread > 99 ? "99" : meta.unread) : `(${meta.unread > 99 ? "99+" : meta.unread})`}</small>
           {/if}
           <button
@@ -367,7 +361,10 @@
               style:padding-left={pLay ? `${pLay.padL}px` : undefined}
               style:padding-right={pLay ? `${pLay.padR}px` : undefined}
               style:gap={pLay ? `${pLay.innerGap}px` : undefined}
+              style:--tab-hue={meta.hue}
               class:active={paneActive}
+              class:live-chip={meta.busy && !paneActive && !meta.ask}
+              class:ask-chip={meta.ask && !paneActive}
               class:dragging={dragInfo?.wsId === ws.id && dragInfo?.leafId === leaf.id}
               role="tab"
               tabindex="0"
@@ -383,14 +380,9 @@
             >
               {#if meta.kind === "file"}
                 <Icon name={meta.icon} size={12} class="tab-ico" />
-              {:else}
-                <i class="led" class:live={meta.busy} class:asks={meta.ask} style="--hue: {meta.hue}"></i>
               {/if}
               <span class="tab-label">{pLay ? pLay.label : meta.title}</span>
               {#if meta.dirty}<span>•</span>{/if}
-              {#if meta.ask && lay?.badgeMode !== "dot"}
-                <small class="tab-asks">{lay?.badgeMode === "compact" ? "!" : "asks"}</small>
-              {/if}
               <button
                 type="button"
                 class="tab-x"
@@ -484,10 +476,10 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    height: 28px;
-    padding: 0 8px;
+    height: 26px;
+    padding: 0 7px;
     border: 0;
-    border-radius: var(--radius-sm);
+    border-radius: 0;
     background: transparent;
     cursor: pointer;
     flex-shrink: 0;
@@ -538,10 +530,10 @@
     align-items: center;
     flex-shrink: 0;
     gap: 4px;
-    height: 28px;
-    padding: 0 4px 0 7px;
-    border: 0;
-    border-radius: var(--radius-sm);
+    height: 26px;
+    padding: 0 5px;
+    border: 1px solid transparent;
+    border-radius: 0;
     background: transparent;
     color: var(--meta);
     font-size: 12px;
@@ -554,16 +546,27 @@
       padding 165ms cubic-bezier(0.22, 1, 0.36, 1),
       gap 165ms cubic-bezier(0.22, 1, 0.36, 1),
       background-color 140ms var(--ease),
+      border-color 140ms var(--ease),
       color 140ms var(--ease),
       opacity var(--t-fast) var(--ease);
   }
-  .tab-chip.pip-only { justify-content: center; }
-  .tab-chip.mono { justify-content: center; font-size: 11px; font-weight: 600; letter-spacing: -0.02em; }
-  .tab-chip.ask-chip { background: color-mix(in srgb, var(--amber) 12%, transparent); color: var(--amber); }
+  .tab-chip.live-chip {
+    border-color: var(--tab-hue, var(--fg));
+    color: var(--fg);
+  }
+  .tab-chip.ask-chip {
+    background: var(--rupture);
+    border-color: var(--rupture);
+    color: var(--bg);
+    font-weight: 600;
+  }
+  :global(:root:not([data-theme="dark"])) .tab-chip.ask-chip,
+  :global(:root:not([data-theme="dark"])) .sub-tab.ask-chip { color: #FFFFFF; }
   .tab-chip.on {
     color: var(--bg);
     font-weight: 600;
     background: var(--fg);
+    border-color: var(--fg);
   }
   .tab-strip.no-anim .tab-chip,
   .tab-strip.no-anim .tab-group,
@@ -609,9 +612,9 @@
     display: inline-flex;
     align-items: center;
     flex-shrink: 0;
-    height: 28px;
+    height: 26px;
     border: 1px solid var(--rule);
-    border-radius: 7px;
+    border-radius: 0;
     background: var(--recessed);
     overflow: hidden;
     transition:
@@ -628,7 +631,8 @@
     flex-shrink: 0;
     gap: 4px;
     height: 100%;
-    padding: 0 4px 0 7px;
+    padding: 0 5px;
+    border: 1px solid transparent;
     color: var(--mute);
     font-size: 12px;
     font-weight: 500;
@@ -640,17 +644,12 @@
       padding 165ms cubic-bezier(0.22, 1, 0.36, 1),
       gap 165ms cubic-bezier(0.22, 1, 0.36, 1),
       background-color 140ms var(--ease),
+      border-color 140ms var(--ease),
       color 140ms var(--ease),
       opacity var(--t-fast) var(--ease);
   }
-  .sub-tab:first-child {
-    border-top-left-radius: 6px;
-    border-bottom-left-radius: 6px;
-  }
-  .sub-tab:last-child {
-    border-top-right-radius: 6px;
-    border-bottom-right-radius: 6px;
-  }
+  .sub-tab.live-chip { border-color: var(--tab-hue, var(--fg)); color: var(--fg); }
+  .sub-tab.ask-chip { background: var(--rupture); color: var(--bg); font-weight: 600; }
   .tab-group.on .sub-tab.active {
     color: var(--bg);
     background: var(--fg);
@@ -702,8 +701,6 @@
     pointer-events: none;
     background: var(--hover);
   }
-  .tab-chip.pip-only .tab-x.overlay-x,
-  .tab-chip.mono .tab-x.overlay-x { display: none; }
   .tab-chip.on .tab-x,
   .tab-group.on .sub-tab.active .tab-x { opacity: 0.65; }
   .tab-unsplit {

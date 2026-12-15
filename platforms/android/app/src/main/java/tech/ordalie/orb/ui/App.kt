@@ -682,12 +682,12 @@ internal fun computeMobileTabLayout(tabs: List<Tab>, activeIdx: Int, stripDp: Fl
     if (tabs.isEmpty()) return MobileTabStripLayout(3f, emptyList())
     val n = tabs.size
     val perTab = stripDp / n
-    val crowded = perTab < 68f
-    val veryCrowded = perTab < 48f
-    val gap = if (!crowded) 4f else if (!veryCrowded) 2f else 1f
-    val avail = (stripDp - 14f - gap * (n - 1).coerceAtLeast(0)).coerceAtLeast(0f)
+    val crowded = perTab < 82f
+    val veryCrowded = perTab < 60f
+    val gap = if (veryCrowded) 1f else 2f
+    val avail = (stripDp - 12f - gap * (n - 1).coerceAtLeast(0)).coerceAtLeast(0f)
     val allTitles = tabs.map { it.name }
-    val charW = 7.4f
+    val charW = 7.2f
 
     val mins = FloatArray(n)
     val maxs = FloatArray(n)
@@ -700,23 +700,23 @@ internal fun computeMobileTabLayout(tabs: List<Tab>, activeIdx: Int, stripDp: Fl
         val isNear = d == 1 || isAsk
         when {
             isAct -> {
-                val ps = if (crowded) 7f else 9f
+                val ps = if (crowded) 6f else 8f
                 val pe = 4f
                 val lbl = smartMobileTabLabel(t.name, allTitles, true)
-                val nat = ps + pe + 7f + 6f + 32f + lbl.length * charW
-                val fl = minOf(nat, minOf(152f, maxOf(96f, stripDp * 0.56f))).coerceAtLeast(68f)
-                val cp = maxOf(fl, minOf(nat, 196f))
+                val nat = ps + pe + 2f + 30f + lbl.length * charW
+                val fl = minOf(nat, minOf(148f, maxOf(92f, stripDp * 0.54f))).coerceAtLeast(62f)
+                val cp = maxOf(fl, minOf(nat, 192f))
                 mins[i] = fl; maxs[i] = cp; weights[i] = 2.4f
                 MobileTabItemLayout(fl, ps, pe, lbl, pipOnly = false, compactBadge = veryCrowded)
             }
             else -> {
-                val ps = if (veryCrowded) 5f else if (crowded) 6f else 8f
-                val pe = if (veryCrowded) 5f else if (crowded) 6f else 8f
+                val ps = if (veryCrowded) 4f else if (crowded) 5f else 6f
+                val pe = ps
                 val lbl = smartMobileTabLabel(t.name, allTitles, crowded)
-                val badgeW = if (t.unread > 0) (if (veryCrowded) 14f else 18f) else 0f
-                val nat = ps + pe + 7f + 5f + badgeW + lbl.length * charW
-                val fl = minOf(nat, (if (isNear) 84f else 68f) + badgeW).coerceAtLeast(36f)
-                val cp = maxOf(fl, minOf(nat, (if (isNear) 118f else 132f) + badgeW))
+                val badgeW = if (t.unread > 0 && !isAsk) (if (veryCrowded) 14f else 18f) else 0f
+                val nat = ps + pe + 2f + badgeW + lbl.length * charW
+                val fl = minOf(nat, (if (isNear) 80f else 62f) + badgeW).coerceAtLeast(30f)
+                val cp = maxOf(fl, minOf(nat, (if (isNear) 114f else 128f) + badgeW))
                 mins[i] = fl; maxs[i] = cp; weights[i] = if (isNear) 1.4f else 1.0f
                 MobileTabItemLayout(fl, ps, pe, lbl, pipOnly = false, compactBadge = veryCrowded)
             }
@@ -745,51 +745,61 @@ internal fun computeMobileTabLayout(tabs: List<Tab>, activeIdx: Int, stripDp: Fl
 @Composable
 private fun TabMark(s: Tab, word: String, hue: Int, on: Boolean, layout: MobileTabItemLayout?, modifier: Modifier, hold: Modifier, close: () -> Unit, open: () -> Unit) {
     val tabEase = tween<Dp>(durationMillis = 165, easing = FastOutSlowInEasing)
-    val targetWidth = (layout?.widthDp ?: if (on) 140f else 92f).dp
+    val targetWidth = (layout?.widthDp ?: if (on) 136f else 84f).dp
     val animWidth by animateDpAsState(targetWidth, tabEase, label = "tabWidth")
-    val animStart by animateDpAsState((layout?.padStartDp ?: 8f).dp, tabEase, label = "tabPadStart")
-    val animEnd by animateDpAsState((layout?.padEndDp ?: if (on) 4f else 8f).dp, tabEase, label = "tabPadEnd")
+    val animStart by animateDpAsState((layout?.padStartDp ?: 6f).dp, tabEase, label = "tabPadStart")
+    val animEnd by animateDpAsState((layout?.padEndDp ?: if (on) 4f else 6f).dp, tabEase, label = "tabPadEnd")
+    val ask = s.ask != null
+    val peerTint = hue(hue, p.fg)
     val bg by animateColorAsState(
         when {
             on -> p.fg
-            s.ask != null -> p.amber.copy(alpha = 0.12f)
+            ask -> Ink.Rupture
             else -> Color.Transparent
         },
         tween(140),
         label = "tabBg",
     )
-    val pipOnly = layout?.pipOnly == true && !on
+    val border by animateColorAsState(
+        when {
+            on -> p.fg
+            ask -> Ink.Rupture
+            s.busy -> peerTint
+            else -> Color.Transparent
+        },
+        tween(140),
+        label = "tabBorder",
+    )
     val labelText = layout?.label ?: s.name
+    val ink = when {
+        on -> p.bg
+        ask -> if (p == DarkPalette) p.bg else Color.White
+        s.busy -> p.fg
+        s.online -> p.mute
+        else -> p.meta
+    }
     Column(
-        modifier.fillMaxHeight().width(animWidth).padding(vertical = 4.dp)
-            .background(bg, Soft).clip(Soft).press(onClick = open).then(hold)
+        modifier.fillMaxHeight().width(animWidth).padding(vertical = 5.dp)
+            .background(bg, RectangleShape).border(1.dp, border, RectangleShape).press(onClick = open).then(hold)
             .padding(start = animStart, end = animEnd),
     ) {
-        Row(
-            Modifier.weight(1f).fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = if (pipOnly) Arrangement.Center else Arrangement.Start,
-        ) {
-            Where(if (on) 0 else hue, s.busy, s.ask != null, if (on) p.bg else p.mute)
-            if (!pipOnly) {
-                Spacer(Modifier.width(5.dp))
-                T(
-                    labelText,
-                    Modifier.weight(1f),
-                    size = 13.5.sp,
-                    weight = if (on || s.unread > 0) Strong else Regular,
-                    color = if (on) p.bg else if (s.ask != null) p.amber else if (s.online) p.mute else p.meta,
-                    lines = 1,
-                )
-                if (s.unread > 0 && layout?.compactBadge != true) {
-                    T("${s.unread}", Modifier.padding(start = 4.dp), size = Size.Label, weight = Strong, color = if (on) p.bg else p.fg)
-                } else if (word == "stopped" && !on && layout?.compactBadge != true) {
-                    T(word, Modifier.padding(start = 4.dp), size = Size.Label, color = p.meta)
-                }
+        Row(Modifier.weight(1f).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            T(
+                labelText,
+                Modifier.weight(1f),
+                size = 13.5.sp,
+                weight = if (on || ask || s.unread > 0) Strong else Regular,
+                color = ink,
+                lines = 1,
+            )
+            if (s.unread > 0 && !on && !ask) {
+                T("${s.unread}", Modifier.padding(start = 4.dp), size = Size.Label, weight = Strong, color = p.fg)
+            } else if (word == "stopped" && !on && !ask && layout?.compactBadge != true) {
+                T(word, Modifier.padding(start = 4.dp), size = Size.Label, color = p.meta)
             }
             if (on) Box(
                 Modifier.padding(start = 2.dp)
-                    .sizeIn(minWidth = 28.dp, minHeight = 36.dp)
+                    .sizeIn(minWidth = 26.dp, minHeight = 34.dp)
                     .press(onClick = close)
                     .semantics { contentDescription = "close" },
                 contentAlignment = Alignment.Center,

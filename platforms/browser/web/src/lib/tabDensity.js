@@ -68,19 +68,17 @@ function waterfill(wants, mins, weights, budget) {
   return w;
 }
 
-// Readable-floor elastic tab layout:
-// - Short titles take only their natural width and donate unused room to long titles.
-// - Padding, gaps and badges tighten progressively as crowding increases.
-// - Active tab gets a wide hero budget and immediate neighbors/asking tabs get a subtle boost.
-// - Every tab keeps a readable word floor (~72-84px desktop, ~64px mobile); beyond that the strip scrolls cleanly.
+// Pure-polarity tight tab layout: no prefix squares on chat tabs, tight padding/gaps,
+// short titles at exact natural width, active hero + neighbor priority, and a readable
+// word floor with clean horizontal scrolling once full.
 export function computeTabLayout(workspaces, stripWidth, mobile = false) {
   const n = workspaces.length;
-  if (n === 0) return { gap: 3, crowded: false, veryCrowded: false, items: [] };
+  if (n === 0) return { gap: 2, crowded: false, veryCrowded: false, items: [] };
   const width = stripWidth > 0 ? stripWidth : (mobile ? 260 : 960);
   const perTab = width / n;
-  const crowded = perTab < (mobile ? 88 : 112);
-  const veryCrowded = perTab < (mobile ? 64 : 84);
-  const gap = !crowded ? 4 : (!veryCrowded ? 3 : 2);
+  const crowded = perTab < (mobile ? 82 : 108);
+  const veryCrowded = perTab < (mobile ? 60 : 82);
+  const gap = veryCrowded ? 1 : 2;
   const avail = Math.max(0, width - gap * Math.max(0, n - 1));
   const activeIdx = workspaces.findIndex(w => w.active);
   const allTitles = workspaces.map(w => w.title || "");
@@ -98,18 +96,17 @@ export function computeTabLayout(workspaces, stripWidth, mobile = false) {
       const paneTitles = ws.panes.map(p => p.title || "");
       const paneLabels = ws.panes.map(p => smartTabLabel(p.title || "", paneTitles, !p.active || mobile));
       const paneSpecs = ws.panes.map((p, pi) => {
-        const pl = crowded ? 5 : 7;
+        const pl = crowded ? 4 : 6;
         const pr = crowded ? 4 : 5;
         const ig = crowded ? 3 : 4;
-        const xW = p.active ? 18 : 0;
-        const askW = p.ask ? (badgeMode === "text" ? 26 : 12) : 0;
-        const icoW = p.kind === "file" ? 12 : 6;
-        const dirtyW = p.dirty ? 8 : 0;
-        const ch = pl + pr + icoW + ig + xW + askW + dirtyW + 2;
+        const xW = p.active ? 18 + ig : 0;
+        const icoW = p.kind === "file" ? 12 + ig : 0;
+        const dirtyW = p.dirty ? 8 + ig : 0;
+        const ch = pl + pr + 2 + icoW + xW + dirtyW + 2;
         const nat = ch + paneLabels[pi].length * CHAR_W;
-        const minP = Math.min(nat, p.active ? (mobile ? 92 : 116) : (crowded ? 60 : 72));
-        const maxP = Math.min(nat, p.active ? (mobile ? 136 : 168) : (crowded ? 96 : 132));
-        return { pl, pr, ig, label: paneLabels[pi], minP: Math.max(52, minP), maxP: Math.max(52, maxP) };
+        const minP = Math.min(nat, p.active ? (mobile ? 88 : 108) : (crowded ? 54 : 66));
+        const maxP = Math.min(nat, p.active ? (mobile ? 132 : 162) : (crowded ? 90 : 126));
+        return { pl, pr, ig, label: paneLabels[pi], minP: Math.max(46, minP), maxP: Math.max(46, maxP) };
       });
       const unsplitW = ws.active ? 24 : 0;
       const groupMin = paneSpecs.reduce((s, p) => s + p.minP, 2 + unsplitW);
@@ -125,40 +122,36 @@ export function computeTabLayout(workspaces, stripWidth, mobile = false) {
     const isAsk = !!ws.ask;
     const isNear = d === 1 || isAsk;
     const title = ws.title || "";
-    const icoW = ws.kind === "file" ? 12 : 6;
-    const dirtyW = ws.dirty ? 8 : 0;
-    const askW = isAsk ? (badgeMode === "text" ? 26 : 12) : 0;
-    const unrW = !isAct && !isAsk && ws.unread > 0 ? (badgeMode === "text" ? 20 : 12) : 0;
+    const ig = veryCrowded ? 3 : 4;
+    const icoW = ws.kind === "file" ? 12 + ig : 0;
+    const dirtyW = ws.dirty ? 8 + ig : 0;
+    const unrW = !isAct && !isAsk && ws.unread > 0 ? (badgeMode === "text" ? 18 : 12) + ig : 0;
 
     if (isAct) {
-      const pl = crowded ? 7 : 9;
-      const pr = crowded ? 4 : 5;
-      const ig = 4;
+      const pl = crowded ? 6 : 7;
+      const pr = 4;
       const label = mobile ? smartTabLabel(title, allTitles, true) : title;
-      const ch = pl + pr + icoW + ig + 18 + askW + dirtyW + 4;
+      const ch = pl + pr + 2 + icoW + 18 + ig + dirtyW + 2;
       const nat = ch + label.length * CHAR_W;
-      const heroFloor = mobile ? Math.min(144, Math.max(96, width * 0.52)) : Math.min(176, Math.max(116, width * 0.24));
+      const heroFloor = mobile ? Math.min(140, Math.max(92, width * 0.52)) : Math.min(172, Math.max(112, width * 0.24));
       const fl = Math.min(nat, heroFloor);
-      const cp = Math.min(nat, mobile ? 184 : 244);
-      mins.push(Math.max(52, fl));
-      wants.push(Math.max(52, fl, cp));
+      const cp = Math.min(nat, mobile ? 180 : 240);
+      mins.push(Math.max(44, fl));
+      wants.push(Math.max(44, fl, cp));
       weights.push(2.4);
       specs.push({ mode: "full", padL: pl, padR: pr, innerGap: ig, label, badgeMode });
     } else {
-      const pl = veryCrowded ? 5 : (crowded ? 6 : 8);
-      const pr = veryCrowded ? 5 : (crowded ? 6 : 7);
-      const ig = veryCrowded ? 3 : 4;
+      const pl = veryCrowded ? 4 : (crowded ? 5 : 6);
+      const pr = pl;
       const label = smartTabLabel(title, allTitles, crowded);
-      const ch = pl + pr + icoW + ig + askW + unrW + dirtyW + 4;
+      const ch = pl + pr + 2 + icoW + unrW + dirtyW + 2;
       const nat = ch + label.length * CHAR_W;
-      // Readable word floor: every tab keeps ~8-11 visible chars on desktop (~7-9 on mobile),
-      // while short titles (CLI, iOS, API) stay at their natural width.
-      const baseFloor = mobile ? (isNear ? 76 : 64) : (isNear ? 98 : 76);
-      const baseCap = mobile ? (isNear ? 112 : 96) : (isNear ? 152 : 172);
-      const fl = Math.min(nat, baseFloor + askW + unrW);
-      const cp = Math.min(nat, baseCap + askW + unrW);
-      mins.push(Math.max(32, fl));
-      wants.push(Math.max(32, fl, cp));
+      const baseFloor = mobile ? (isNear ? 70 : 58) : (isNear ? 92 : 70);
+      const baseCap = mobile ? (isNear ? 108 : 90) : (isNear ? 144 : 164);
+      const fl = Math.min(nat, baseFloor + unrW);
+      const cp = Math.min(nat, baseCap + unrW);
+      mins.push(Math.max(26, fl));
+      wants.push(Math.max(26, fl, cp));
       weights.push(isNear ? 1.4 : 1.0);
       specs.push({ mode: "smart", padL: pl, padR: pr, innerGap: ig, label, badgeMode });
     }

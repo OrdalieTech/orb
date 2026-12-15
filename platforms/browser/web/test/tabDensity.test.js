@@ -38,9 +38,9 @@ test("computeTabLayout keeps every tab readable and scrolls cleanly when crowded
     dirty: false,
   }));
   const layout = computeTabLayout(tabs, 1100, false);
-  assert.ok(layout.items[5].w >= 160, `active tab should stay hero-sized, got ${layout.items[5].w}`);
-  assert.ok(layout.items[4].w >= 90, `neighbor tab should stay readable, got ${layout.items[4].w}`);
-  assert.ok(layout.items[20].w >= 72, `distant tab must keep readable word floor, got ${layout.items[20].w}`);
+  assert.ok(layout.items[5].w >= 156, `active tab should stay hero-sized, got ${layout.items[5].w}`);
+  assert.ok(layout.items[4].w >= 88, `neighbor tab should stay readable, got ${layout.items[4].w}`);
+  assert.ok(layout.items[20].w >= 68, `distant tab must keep readable word floor, got ${layout.items[20].w}`);
   assert.equal(layout.items[20].mode, "smart");
   assert.equal(layout.items[0].label, "CLI");
   assert.ok(layout.items[0].w < layout.items[20].w, "short tab should not waste space");
@@ -57,6 +57,6 @@ test("computeTabLayout keeps readable word labels on mobile and scrolls smoothly
   const layout = computeTabLayout(tabs, 248, true);
   assert.ok(layout.items[2].w >= 120, `mobile active width ${layout.items[2].w}`);
   assert.ok(!layout.items[2].label.startsWith("Implement "), `mobile active label should trim verb: ${layout.items[2].label}`);
-  assert.ok(layout.items[8].w >= 60, `mobile distant tab must stay readable, got ${layout.items[8].w}`);
+  assert.ok(layout.items[8].w >= 56, `mobile distant tab must stay readable, got ${layout.items[8].w}`);
   assert.equal(layout.items[8].mode, "smart");
 });

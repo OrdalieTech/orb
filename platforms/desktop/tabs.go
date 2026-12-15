@@ -125,39 +125,37 @@ func (a *app) workspaceTabs() {
 		}
 	}
 
-	paneLabel := func(t *tile, activePane, compact bool) (title, tip string, asking bool, unread int, dirty bool, drawPip func()) {
-		ink := pal.mute
-		if activePane {
-			ink = pal.fg
-		}
+	paneLabel := func(t *tile, activePane, compact bool) (title, tip string, asking, live bool, unread int, dirty, isFile bool, peerColor s.Color, drawFileIcon func()) {
+		peerColor = pal.fg
 		if t.shell {
 			title = ">_"
 			tip = "Terminal"
-			drawPip = func() {}
 			return
 		}
 		if t.tab == "" {
 			title = "new session"
 			tip = "New session"
-			drawPip = func() {
-				dot(pal.meta, 5, false, false)
-			}
 			return
 		}
 		if isClientTab(t.tab) {
-			var hue int
-			title, tip, hue, dirty = a.clientTabMeta(t.tab)
+			var h int
+			title, tip, h, dirty = a.clientTabMeta(t.tab)
+			peerColor = hue(h, pal.fg)
 			if isTermTab(t.tab) && compact {
 				title = ">_"
 			}
-			drawPip = func() {
-				if isFileTab(t.tab) {
-					if m, _, ok := parseFileTab(t.tab); ok && m == "mitosis" {
-						ui.Text("◈").Style(s.FontSize(11), s.TextColor(pal.meta))
-						return
-					}
+			if isFileTab(t.tab) {
+				isFile = true
+				ink := pal.mute
+				if activePane {
+					ink = pal.bg
 				}
-				where(hue, false, false, ink)
+				if m, _, ok := parseFileTab(t.tab); ok && m == "mitosis" {
+					peerColor = pal.active
+					drawFileIcon = func() { ui.Text("◈").Style(s.FontSize(11), s.TextColor(ink)) }
+				} else {
+					drawFileIcon = func() { glyph(icFile, 12, ink) }
+				}
 			}
 			return
 		}
@@ -165,30 +163,21 @@ func (a *app) workspaceTabs() {
 			title = cmp.Or(tab.Title, "new session")
 			tip = strings.Join(nonEmpty(tab.Title, strings.Join(nonEmpty(tab.Where, tidy(tab.CWD)), " · "), tab.Status), "\n")
 			asking = tab.Ask != nil
+			live = tab.Busy || strings.TrimSpace(tab.Status) != ""
 			unread = tab.Unread
-			if tab.Asleep && !activePane {
-				ink = pal.meta
-			}
-			drawPip = func() {
-				live := tab.Busy || strings.TrimSpace(tab.Status) != ""
-				if activePane {
-					dot(pal.bg, 7, live && !asking, true)
-				} else {
-					where(o.hue(tab.Peer), live, asking, ink)
-				}
-			}
+			peerColor = hue(o.hue(tab.Peer), pal.fg)
 			return
 		}
 		title = "opening…"
 		tip = "Opening…"
-		drawPip = func() { dot(pal.meta, 5, true, false) }
+		live = true
 		return
 	}
 
 	ui.Row().Key("ws-strip").Style(s.Gap(4), s.Grow(1), s.Basis(0), s.MinWidth(0), s.Overflow(s.Clip), s.Align(s.Center)).Children(func() {
 		// ORB (Home) pinned at left — progressively illuminates at 120Hz as you swipe left to Home.
 		orbBtn := ui.Row().Key("orb").Style(
-			s.Height(28), s.Padding(0, 8), s.Radius(pane), s.NoShrink(true), s.Align(s.Center),
+			s.Height(26), s.Padding(0, 7), s.Radius(0), s.NoShrink(true), s.Align(s.Center),
 			s.Background(func() s.Color {
 				if a.home {
 					return pal.fg
@@ -255,12 +244,13 @@ func (a *app) workspaceTabs() {
 			active bool
 			panes  []*tile
 			labels []struct {
-				title, tip string
-				asking     bool
-				unread     int
-				dirty      bool
-				isFile     bool
-				drawPip    func()
+				title, tip   string
+				asking, live bool
+				unread       int
+				dirty        bool
+				isFile       bool
+				peerColor    s.Color
+				drawFileIcon func()
 			}
 		}
 		snaps := make([]wsSnap, 0, len(wss))
@@ -277,19 +267,19 @@ func (a *app) workspaceTabs() {
 			snap := wsSnap{ws: ws, wsID: ws.id, wsIdx: i, active: wsActive, panes: panes}
 			if len(panes) <= 1 {
 				pane := panes[0]
-				title, tip, asking, unread, dirty, drawPip := paneLabel(pane, wsActive, false)
+				title, tip, asking, live, unread, dirty, isFile, peerColor, drawFileIcon := paneLabel(pane, wsActive, false)
 				if pane.tab != "" {
 					tip = strings.Join(nonEmpty(tip, splitHint), "\n")
 				}
-				isFile := isFileTab(pane.tab)
 				snap.labels = append(snap.labels, struct {
-					title, tip string
-					asking     bool
-					unread     int
-					dirty      bool
-					isFile     bool
-					drawPip    func()
-				}{title, tip, asking, unread, dirty, isFile, drawPip})
+					title, tip   string
+					asking, live bool
+					unread       int
+					dirty        bool
+					isFile       bool
+					peerColor    s.Color
+					drawFileIcon func()
+				}{title, tip, asking, live, unread, dirty, isFile, peerColor, drawFileIcon})
 				inputs = append(inputs, tabLayoutInput{
 					title: title, active: wsActive, asking: asking, unread: unread, dirty: dirty, isFile: isFile,
 				})
@@ -297,17 +287,17 @@ func (a *app) workspaceTabs() {
 				pInputs := make([]tabPaneInput, len(panes))
 				for pi, panePtr := range panes {
 					paneFocused := wsActive && a.active == panePtr
-					title, tip, asking, unread, dirty, drawPip := paneLabel(panePtr, paneFocused, true)
+					title, tip, asking, live, unread, dirty, isFile, peerColor, drawFileIcon := paneLabel(panePtr, paneFocused, true)
 					tip = strings.Join(nonEmpty(tip, keys("⇧U")+" detach"), "\n")
-					isFile := isFileTab(panePtr.tab)
 					snap.labels = append(snap.labels, struct {
-						title, tip string
-						asking     bool
-						unread     int
-						dirty      bool
-						isFile     bool
-						drawPip    func()
-					}{title, tip, asking, unread, dirty, isFile, drawPip})
+						title, tip   string
+						asking, live bool
+						unread       int
+						dirty        bool
+						isFile       bool
+						peerColor    s.Color
+						drawFileIcon func()
+					}{title, tip, asking, live, unread, dirty, isFile, peerColor, drawFileIcon})
 					pInputs[pi] = tabPaneInput{title: title, active: paneFocused, asking: asking, dirty: dirty, isFile: isFile}
 				}
 				inputs = append(inputs, tabLayoutInput{active: wsActive, panes: pInputs})
@@ -352,66 +342,84 @@ func (a *app) workspaceTabs() {
 				if len(panes) <= 1 {
 					pane := panes[0]
 					lbl := snap.labels[0]
-					tip, asking, unread, dirty, drawPip := lbl.tip, lbl.asking, lbl.unread, lbl.dirty, lbl.drawPip
+					tip, asking, live, unread, dirty, peerColor, drawFileIcon := lbl.tip, lbl.asking, lbl.live, lbl.unread, lbl.dirty, lbl.peerColor, lbl.drawFileIcon
+					askInk := s.RGB(255, 255, 255)
+					if ui.Current().Theme().Dark {
+						askInk = pal.bg
+					}
+					// Pure Polarity: flat unframed text when idle, sharp 1px outline when running,
+					// solid ink fill when active, solid vermilion fill when asking.
 					e := ui.Row().Key(wsID).Style(
-						s.Height(28), s.NoShrink(true), s.Overflow(s.Clip), s.Radius(soft), s.Align(s.Center),
+						s.Height(26), s.NoShrink(true), s.Overflow(s.Clip), s.Radius(0), s.Align(s.Center),
+						s.BorderWidth(1),
 						s.Width(func() s.Length { return s.Px(itemLay().w) }),
 						s.PaddingStart(func() float32 { return itemLay().padL }),
 						s.PaddingEnd(func() float32 { return itemLay().padR }),
 						s.Gap(func() float32 { return itemLay().innerGap }),
-						s.Background(func() s.Color {
-							if wsActive {
+						s.BorderColor(func() s.Color {
+							switch {
+							case wsActive:
 								return pal.fg
+							case asking:
+								return rupture
+							case live:
+								return peerColor
+							default:
+								return s.Transparent
 							}
-							if asking {
-								return pal.amber.Alpha(0.12)
+						}),
+						s.Background(func() s.Color {
+							switch {
+							case wsActive:
+								return pal.fg
+							case asking:
+								return rupture
+							default:
+								return pal.hover.Alpha(a.wsFocusProgress(wsIdx))
 							}
-							return pal.hover.Alpha(a.wsFocusProgress(wsIdx))
 						}),
 						animAttr,
 					)
-					if !wsActive {
+					if !wsActive && !asking {
 						hover(e, pal.hover)
 					}
 					e.Children(func() {
-						drawPip()
+						if drawFileIcon != nil {
+							drawFileIcon()
+						}
 						if !a.renameField(pane.tab) {
 							ui.Text(func() string { return itemLay().label }).Style(
 								s.Grow(1), s.Basis(0), s.MinWidth(0),
 								s.FontSize(small), s.SingleLine(true), s.Ellipsis("…"),
 								s.FontWeight(func() s.Weight {
-									if wsActive || unread > 0 || a.wsFocusProgress(wsIdx) >= 0.45 {
+									if wsActive || asking || unread > 0 || a.wsFocusProgress(wsIdx) >= 0.45 {
 										return s.Weight(strong)
 									}
 									return s.Weight(400)
 								}),
 								s.TextColor(func() s.Color {
-									if wsActive {
+									switch {
+									case wsActive:
 										return pal.bg
+									case asking:
+										return askInk
+									case live:
+										return pal.fg
+									default:
+										return pal.mute.Mix(pal.fg, a.wsFocusProgress(wsIdx))
 									}
-									if asking {
-										return pal.amber
-									}
-									return pal.mute.Mix(pal.fg, a.wsFocusProgress(wsIdx))
 								}),
 							)
 						}
 						if dirty {
 							ui.Text("•").Style(s.FontSize(small), s.FontWeight(s.Weight(strong)), s.TextColor(rupture))
 						}
-						switch {
-						case asking && lay.badgeMode != "dot":
-							askText := "asks"
-							if lay.badgeMode == "compact" {
-								askText = "!"
-							}
-							ui.Text(askText).Style(s.FontSize(11), s.TextColor(map[bool]s.Color{true: pal.bg, false: pal.amber}[wsActive]))
-						case unread > 0 && !wsActive && lay.badgeMode != "dot":
+						if unread > 0 && !wsActive && !asking {
 							badge := "(" + map[bool]string{true: "99+", false: strconv.Itoa(unread)}[unread > 99] + ")"
 							if lay.badgeMode == "compact" {
 								badge = map[bool]string{true: "99", false: strconv.Itoa(unread)}[unread > 99]
 							}
-							ui.Text(badge).Style(s.TextColor(pal.meta), s.FontSize(labelSize+1), s.FontWeight(s.Weight(strong)))
+							ui.Text(badge).Style(s.TextColor(pal.fg), s.FontSize(labelSize+1), s.FontWeight(s.Weight(strong)))
 						}
 						if wsActive {
 							if closeX("Close  " + keys("W")) {
@@ -477,9 +485,9 @@ func (a *app) workspaceTabs() {
 					continue
 				}
 
-				// Multi-pane split workspace: ONE unified Arc-style grouped pill with uniform hairline border.
+				// Multi-pane split workspace: ONE unified sharp-edged grouped pill with hairline border.
 				pill := ui.Row().Key(wsID).Style(
-					s.Height(28), s.NoShrink(true), s.Overflow(s.Clip), s.Radius(pane), s.Align(s.Center), s.BorderWidth(1), s.BorderColor(pal.rule),
+					s.Height(26), s.NoShrink(true), s.Overflow(s.Clip), s.Radius(0), s.Align(s.Center), s.BorderWidth(1), s.BorderColor(pal.rule),
 					s.Width(func() s.Length { return s.Px(itemLay().w) }),
 					s.Background(func() s.Color {
 						return pal.recessed.Mix(pal.raised, a.wsFocusProgress(wsIdx))
@@ -487,61 +495,75 @@ func (a *app) workspaceTabs() {
 					animAttr,
 				)
 				pill.Children(func() {
+					askInk := s.RGB(255, 255, 255)
+					if ui.Current().Theme().Dark {
+						askInk = pal.bg
+					}
 					for pi, pane := range panes {
 						panePtr := pane
 						paneIdx := pi
 						paneFocused := wsActive && a.active == panePtr
 						lbl := snap.labels[pi]
-						title, tip, asking, dirty, drawPip := lbl.title, lbl.tip, lbl.asking, lbl.dirty, lbl.drawPip
+						title, tip, asking, live, dirty, peerColor, drawFileIcon := lbl.title, lbl.tip, lbl.asking, lbl.live, lbl.dirty, lbl.peerColor, lbl.drawFileIcon
 						pLay := func() tabPaneLayout {
 							it := itemLay()
 							if paneIdx < len(it.panes) {
 								return it.panes[paneIdx]
 							}
-							return tabPaneLayout{w: 72, padL: 6, padR: 4, innerGap: 4, label: title}
+							return tabPaneLayout{w: 72, padL: 5, padR: 4, innerGap: 4, label: title}
 						}
 						sub := ui.Row().Key(fmt.Sprintf("%s-%d", wsID, pi)).Style(
-							s.Height(26), s.NoShrink(true), s.Overflow(s.Clip), s.Align(s.Center),
+							s.Height(24), s.NoShrink(true), s.Overflow(s.Clip), s.Align(s.Center),
+							s.BorderWidth(1),
 							s.Width(func() s.Length { return s.Px(pLay().w) }),
 							s.PaddingStart(func() float32 { return pLay().padL }),
 							s.PaddingEnd(func() float32 { return pLay().padR }),
 							s.Gap(func() float32 { return pLay().innerGap }),
+							s.BorderColor(func() s.Color {
+								if !paneFocused && !asking && live {
+									return peerColor
+								}
+								return s.Transparent
+							}),
 						)
-						if paneFocused {
+						switch {
+						case paneFocused:
 							focused = sub
 							sub.Style(s.Background(pal.fg))
-						} else {
+						case asking:
+							sub.Style(s.Background(rupture))
+						default:
 							hover(sub, pal.hover)
 						}
 						sub.Children(func() {
-							drawPip()
+							if drawFileIcon != nil {
+								drawFileIcon()
+							}
 							ui.Text(func() string { return pLay().label }).Style(
 								s.Grow(1), s.Basis(0), s.MinWidth(0), s.FontSize(small), s.SingleLine(true), s.Ellipsis("…"),
 								s.FontWeight(func() s.Weight {
-									if paneFocused || (!wsActive && a.wsFocusProgress(wsIdx) >= 0.45 && pi == 0) {
+									if paneFocused || asking || (!wsActive && a.wsFocusProgress(wsIdx) >= 0.45 && pi == 0) {
 										return s.Weight(strong)
 									}
 									return s.Weight(400)
 								}),
 								s.TextColor(func() s.Color {
-									if paneFocused {
+									switch {
+									case paneFocused:
 										return pal.bg
-									}
-									if !wsActive && pi == 0 {
+									case asking:
+										return askInk
+									case live:
+										return pal.fg
+									case !wsActive && pi == 0:
 										return pal.mute.Mix(pal.fg, a.wsFocusProgress(wsIdx))
+									default:
+										return pal.mute
 									}
-									return pal.mute
 								}),
 							)
 							if dirty {
 								ui.Text("•").Style(s.FontSize(small), s.FontWeight(s.Weight(strong)), s.TextColor(rupture))
-							}
-							if asking && lay.badgeMode != "dot" {
-								askText := "asks"
-								if lay.badgeMode == "compact" {
-									askText = "!"
-								}
-								ui.Text(askText).Style(s.FontSize(11), s.TextColor(map[bool]s.Color{true: pal.bg, false: pal.amber}[paneFocused]))
 							}
 							if paneFocused {
 								if closeX("Close pane  " + keys("W")) {
