@@ -7,10 +7,15 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+type tabMatch struct{ id string }
+
+var tabGlide = ui.Animation{Duration: 165 * time.Millisecond, Ease: ui.EaseOut}
 
 // topBar is the window's ONE single Arc-style Top Bar: ORB (Home), top-level workspace tabs
 // (single chips or unified grouped split pills), +, and on the right ONLY Overview Grid + Menu.
@@ -234,10 +239,88 @@ func (a *app) workspaceTabs() {
 			return s.ScrollX
 		}))
 		var row, selected, focused ui.Element
+		wss := slices.Clone(a.workspaces)
+		// Estimate strip width on mount before viewport measures so the first frame packs cleanly.
+		estW := max(float32(220), ui.Current().Size().Get().Width-180)
+		stripW := func() float32 {
+			if w := viewport.Get().Width; w > 0 {
+				return w
+			}
+			return estW
+		}
+		type wsSnap struct {
+			ws     *workspace
+			wsID   string
+			wsIdx  int
+			active bool
+			panes  []*tile
+			labels []struct {
+				title, tip string
+				asking     bool
+				unread     int
+				dirty      bool
+				isFile     bool
+				drawPip    func()
+			}
+		}
+		snaps := make([]wsSnap, 0, len(wss))
+		inputs := make([]tabLayoutInput, 0, len(wss))
+		for i, ws := range wss {
+			if ws == nil || ws.root == nil {
+				continue
+			}
+			panes := ws.root.tiles(nil)
+			if len(panes) == 0 {
+				continue
+			}
+			wsActive := !a.home && a.activeWS == i
+			snap := wsSnap{ws: ws, wsID: ws.id, wsIdx: i, active: wsActive, panes: panes}
+			if len(panes) <= 1 {
+				pane := panes[0]
+				title, tip, asking, unread, dirty, drawPip := paneLabel(pane, wsActive, false)
+				if pane.tab != "" {
+					tip = strings.Join(nonEmpty(tip, splitHint), "\n")
+				}
+				isFile := isFileTab(pane.tab)
+				snap.labels = append(snap.labels, struct {
+					title, tip string
+					asking     bool
+					unread     int
+					dirty      bool
+					isFile     bool
+					drawPip    func()
+				}{title, tip, asking, unread, dirty, isFile, drawPip})
+				inputs = append(inputs, tabLayoutInput{
+					title: title, active: wsActive, asking: asking, unread: unread, dirty: dirty, isFile: isFile,
+				})
+			} else {
+				pInputs := make([]tabPaneInput, len(panes))
+				for pi, panePtr := range panes {
+					paneFocused := wsActive && a.active == panePtr
+					title, tip, asking, unread, dirty, drawPip := paneLabel(panePtr, paneFocused, true)
+					tip = strings.Join(nonEmpty(tip, keys("⇧U")+" detach"), "\n")
+					isFile := isFileTab(panePtr.tab)
+					snap.labels = append(snap.labels, struct {
+						title, tip string
+						asking     bool
+						unread     int
+						dirty      bool
+						isFile     bool
+						drawPip    func()
+					}{title, tip, asking, unread, dirty, isFile, drawPip})
+					pInputs[pi] = tabPaneInput{title: title, active: paneFocused, asking: asking, dirty: dirty, isFile: isFile}
+				}
+				inputs = append(inputs, tabLayoutInput{active: wsActive, panes: pInputs})
+			}
+			snaps = append(snaps, snap)
+		}
+		layout := ui.NewMemo(func() int { return int(stripW()) })
+		layoutFor := func() tabLayoutResult {
+			return computeTabLayout(inputs, float32(layout.Get()))
+		}
+		initial := computeTabLayout(inputs, stripW())
 		tabsStrip.Children(func() {
-			// ScrollX is unbounded. Basis leaves the row's content minimum
-			// intact when the viewport can no longer fit all the controls.
-			row = ui.Row().Style(s.Gap(3), s.Basis(func() s.Length {
+			row = ui.Row().Style(s.Gap(func() float32 { return layoutFor().gap }), s.Basis(func() s.Length {
 				w := viewport.Get().Width
 				if w == 0 && !overflowing {
 					return s.Fill
@@ -246,36 +329,46 @@ func (a *app) workspaceTabs() {
 			}))
 		})
 		row.Children(func() {
-			// Snapshot a.workspaces so mutating actions (× close, unsplit, ⌥Click split) fired via
-			// press() mid-render cannot zero the tail of the slice being iterated by range.
-			wss := slices.Clone(a.workspaces)
-			for i, ws := range wss {
-				if ws == nil || ws.root == nil {
-					continue
+			for idx, snap := range snaps {
+				wsPtr := snap.ws
+				wsIdx := snap.wsIdx
+				wsID := snap.wsID
+				panes := snap.panes
+				wsActive := snap.active
+				tabIdx := idx
+				lay := initial.items[tabIdx]
+				itemLay := func() tabLayoutItem {
+					res := layoutFor()
+					if tabIdx < len(res.items) {
+						return res.items[tabIdx]
+					}
+					return lay
 				}
-				wsPtr := ws
-				wsIdx := i
-				wsID := ws.id
-				panes := ws.root.tiles(nil)
-				if len(panes) == 0 {
-					continue
+				animAttr := s.Of()
+				if a.wsDragOverID == "" {
+					animAttr = ui.Animate(&ui.Transition{Match: tabMatch{wsID}, Animation: tabGlide, Position: true, Width: true, Colors: true})
 				}
-				wsActive := !a.home && a.activeWS == wsIdx
 
 				if len(panes) <= 1 {
 					pane := panes[0]
-					title, tip, asking, unread, dirty, drawPip := paneLabel(pane, wsActive, false)
-					if pane.tab != "" {
-						tip = strings.Join(nonEmpty(tip, splitHint), "\n")
-					}
+					lbl := snap.labels[0]
+					tip, asking, unread, dirty, drawPip := lbl.tip, lbl.asking, lbl.unread, lbl.dirty, lbl.drawPip
 					e := ui.Row().Key(wsID).Style(
-						s.Height(28), s.MaxWidth(248), s.Padding(0, 4, 0, 7), s.Gap(4), s.Radius(soft), s.Align(s.Center),
+						s.Height(28), s.NoShrink(true), s.Overflow(s.Clip), s.Radius(soft), s.Align(s.Center),
+						s.Width(func() s.Length { return s.Px(itemLay().w) }),
+						s.PaddingStart(func() float32 { return itemLay().padL }),
+						s.PaddingEnd(func() float32 { return itemLay().padR }),
+						s.Gap(func() float32 { return itemLay().innerGap }),
 						s.Background(func() s.Color {
 							if wsActive {
 								return pal.fg
 							}
+							if asking {
+								return pal.amber.Alpha(0.12)
+							}
 							return pal.hover.Alpha(a.wsFocusProgress(wsIdx))
 						}),
+						animAttr,
 					)
 					if !wsActive {
 						hover(e, pal.hover)
@@ -283,12 +376,9 @@ func (a *app) workspaceTabs() {
 					e.Children(func() {
 						drawPip()
 						if !a.renameField(pane.tab) {
-							minTitle := 24
-							if wsActive {
-								minTitle = max(minTitle, min(56, len(title)*7))
-							}
-							ui.Text(title).Style(
-								s.MinWidth(float32(minTitle)), s.MaxWidth(204), s.FontSize(small), s.SingleLine(true),
+							ui.Text(func() string { return itemLay().label }).Style(
+								s.Grow(1), s.Basis(0), s.MinWidth(0),
+								s.FontSize(small), s.SingleLine(true), s.Ellipsis("…"),
 								s.FontWeight(func() s.Weight {
 									if wsActive || unread > 0 || a.wsFocusProgress(wsIdx) >= 0.45 {
 										return s.Weight(strong)
@@ -299,6 +389,9 @@ func (a *app) workspaceTabs() {
 									if wsActive {
 										return pal.bg
 									}
+									if asking {
+										return pal.amber
+									}
 									return pal.mute.Mix(pal.fg, a.wsFocusProgress(wsIdx))
 								}),
 							)
@@ -307,10 +400,18 @@ func (a *app) workspaceTabs() {
 							ui.Text("•").Style(s.FontSize(small), s.FontWeight(s.Weight(strong)), s.TextColor(rupture))
 						}
 						switch {
-						case asking:
-							ui.Text("asks").Style(s.FontSize(11), s.TextColor(map[bool]s.Color{true: pal.bg, false: pal.amber}[wsActive]))
-						case unread > 0 && !wsActive:
-							ui.Text("("+map[bool]string{true: "99+", false: strconv.Itoa(unread)}[unread > 99]+")").Style(s.TextColor(pal.meta), s.FontSize(labelSize+1), s.FontWeight(s.Weight(strong)))
+						case asking && lay.badgeMode != "dot":
+							askText := "asks"
+							if lay.badgeMode == "compact" {
+								askText = "!"
+							}
+							ui.Text(askText).Style(s.FontSize(11), s.TextColor(map[bool]s.Color{true: pal.bg, false: pal.amber}[wsActive]))
+						case unread > 0 && !wsActive && lay.badgeMode != "dot":
+							badge := "(" + map[bool]string{true: "99+", false: strconv.Itoa(unread)}[unread > 99] + ")"
+							if lay.badgeMode == "compact" {
+								badge = map[bool]string{true: "99", false: strconv.Itoa(unread)}[unread > 99]
+							}
+							ui.Text(badge).Style(s.TextColor(pal.meta), s.FontSize(labelSize+1), s.FontWeight(s.Weight(strong)))
 						}
 						if wsActive {
 							if closeX("Close  " + keys("W")) {
@@ -318,8 +419,6 @@ func (a *app) workspaceTabs() {
 									a.closeWorkspacePane(curIdx, pane)
 								}
 							}
-						} else {
-							ui.Box().Style(s.Width(18), s.Height(18), s.NoShrink(true))
 						}
 					}).Tooltip(tip)
 					a.wsTabEls[wsID] = e
@@ -380,18 +479,34 @@ func (a *app) workspaceTabs() {
 
 				// Multi-pane split workspace: ONE unified Arc-style grouped pill with uniform hairline border.
 				pill := ui.Row().Key(wsID).Style(
-					s.Height(28), s.Radius(pane), s.Align(s.Center), s.BorderWidth(1), s.BorderColor(pal.rule),
+					s.Height(28), s.NoShrink(true), s.Overflow(s.Clip), s.Radius(pane), s.Align(s.Center), s.BorderWidth(1), s.BorderColor(pal.rule),
+					s.Width(func() s.Length { return s.Px(itemLay().w) }),
 					s.Background(func() s.Color {
 						return pal.recessed.Mix(pal.raised, a.wsFocusProgress(wsIdx))
 					}),
+					animAttr,
 				)
 				pill.Children(func() {
 					for pi, pane := range panes {
 						panePtr := pane
+						paneIdx := pi
 						paneFocused := wsActive && a.active == panePtr
-						title, tip, asking, _, dirty, drawPip := paneLabel(panePtr, paneFocused, true)
-						tip = strings.Join(nonEmpty(tip, keys("⇧U")+" detach"), "\n")
-						sub := ui.Row().Key(fmt.Sprintf("%s-%d", wsID, pi)).Style(s.Height(26), s.Padding(0, 4, 0, 7), s.Gap(4), s.Align(s.Center))
+						lbl := snap.labels[pi]
+						title, tip, asking, dirty, drawPip := lbl.title, lbl.tip, lbl.asking, lbl.dirty, lbl.drawPip
+						pLay := func() tabPaneLayout {
+							it := itemLay()
+							if paneIdx < len(it.panes) {
+								return it.panes[paneIdx]
+							}
+							return tabPaneLayout{w: 72, padL: 6, padR: 4, innerGap: 4, label: title}
+						}
+						sub := ui.Row().Key(fmt.Sprintf("%s-%d", wsID, pi)).Style(
+							s.Height(26), s.NoShrink(true), s.Overflow(s.Clip), s.Align(s.Center),
+							s.Width(func() s.Length { return s.Px(pLay().w) }),
+							s.PaddingStart(func() float32 { return pLay().padL }),
+							s.PaddingEnd(func() float32 { return pLay().padR }),
+							s.Gap(func() float32 { return pLay().innerGap }),
+						)
 						if paneFocused {
 							focused = sub
 							sub.Style(s.Background(pal.fg))
@@ -400,8 +515,8 @@ func (a *app) workspaceTabs() {
 						}
 						sub.Children(func() {
 							drawPip()
-							ui.Text(title).Style(
-								s.MaxWidth(110), s.MinWidth(24), s.FontSize(small), s.SingleLine(true),
+							ui.Text(func() string { return pLay().label }).Style(
+								s.Grow(1), s.Basis(0), s.MinWidth(0), s.FontSize(small), s.SingleLine(true), s.Ellipsis("…"),
 								s.FontWeight(func() s.Weight {
 									if paneFocused || (!wsActive && a.wsFocusProgress(wsIdx) >= 0.45 && pi == 0) {
 										return s.Weight(strong)
@@ -421,8 +536,12 @@ func (a *app) workspaceTabs() {
 							if dirty {
 								ui.Text("•").Style(s.FontSize(small), s.FontWeight(s.Weight(strong)), s.TextColor(rupture))
 							}
-							if asking {
-								ui.Text("asks").Style(s.FontSize(11), s.TextColor(map[bool]s.Color{true: pal.bg, false: pal.amber}[paneFocused]))
+							if asking && lay.badgeMode != "dot" {
+								askText := "asks"
+								if lay.badgeMode == "compact" {
+									askText = "!"
+								}
+								ui.Text(askText).Style(s.FontSize(11), s.TextColor(map[bool]s.Color{true: pal.bg, false: pal.amber}[paneFocused]))
 							}
 							if paneFocused {
 								if closeX("Close pane  " + keys("W")) {

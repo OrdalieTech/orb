@@ -578,7 +578,10 @@ func where(n int, live, asks bool, here style.Color) ui.Element {
 }
 
 func wordmark(ink style.Color) {
-	ui.Text("ORB").Style(style.FontSize(15), style.FontWeight(style.Bold), style.TextColor(ink))
+	ui.Text("ORB").Style(
+		style.FontSize(16), style.FontWeight(style.Bold), style.TextColor(ink),
+		style.NoWrap(true), style.Origin(0.5, 0.5), style.ScaleX(0.92), style.ScaleY(1.48),
+	)
 }
 
 // Status colors the disclosure, never replaces it: failed and running calls open too.

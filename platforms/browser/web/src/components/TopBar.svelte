@@ -2,7 +2,7 @@
   import { orb } from "../lib/store.svelte.js";
   import { isFileTabId, parseFileTabId } from "../lib/tiles.js";
   import { fileIconName, named, word } from "../lib/utils.js";
-  import { splitTabMinimums } from "../lib/tabDensity.js";
+  import { computeTabLayout } from "../lib/tabDensity.js";
   import Icon from "./Icon.svelte";
 
   let tabs = $derived(orb.state.tabs || []);
@@ -10,7 +10,9 @@
   let waiting = $derived(tabs.filter(t => t.ask).length);
   let running = $derived(tabs.filter(t => !t.ask && (t.busy || t.streaming)).length);
   let overviewLabel = $derived(`Overview grid · ${workspaces.length} tabs · ${running} running · ${waiting} need input`);
+  let topbar = $state(null);
   let strip = $state(null);
+  let stripAvail = $state(0);
 
   // Horizontal overflow state for subtle edge fade masks and quiet count pill.
   let canScrollLeft = $state(false);
@@ -20,6 +22,17 @@
   // Drag-and-drop state for tactile insertion bars and split-pane detach.
   let dragInfo = $state(null); // { tabId, wsId, leafId, fromSplit }
   let dropTarget = $state(null); // { wsId, side: "before" | "after" } | { kind: "detach" }
+
+  function measureAvailable() {
+    if (!topbar) return;
+    // Account for topbar horizontal padding (16px), flex gaps (12px), and strip inner padding (4px) + rounding buffer.
+    let used = 36;
+    for (const child of topbar.children) {
+      if (child !== strip) used += child.offsetWidth;
+    }
+    const next = Math.max(120, topbar.clientWidth - used);
+    if (Math.abs(next - stripAvail) > 1) stripAvail = next;
+  }
 
   function updateScrollEdges() {
     if (!strip) return;
@@ -38,6 +51,7 @@
     void tabOrder;
     const active = !orb.overview && !orb.mitosisMap && orb.activeWorkspaceId;
     function fitSelection() {
+      measureAvailable();
       updateScrollEdges();
       if (!active || strip.scrollWidth <= strip.clientWidth) return;
       const pane = strip.querySelector('[aria-selected="true"]');
@@ -49,6 +63,7 @@
     fitSelection();
     if (typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(fitSelection);
+    if (topbar) ro.observe(topbar);
     ro.observe(strip);
     for (const tab of strip.children) ro.observe(tab);
     return () => ro.disconnect();
@@ -208,9 +223,39 @@
     clearDrag();
     orb.detachWorkspacePane(info.wsId, info.leafId);
   }
+  let wsEntries = $derived(workspaces.map((ws, i) => {
+    const wsActive = !orb.overview && !orb.mitosisMap && ws.id === orb.activeWorkspaceId;
+    if (!ws.isSplit) {
+      const leaf = ws.leaves[0];
+      const meta = leafMeta(leaf?.tab, i, false);
+      return { ws, wsActive, leaf, meta, split: false };
+    }
+    const panes = ws.leaves.map(leaf => ({
+      leaf,
+      meta: leafMeta(leaf.tab, i, true),
+      active: wsActive && ws.activeTileId === leaf.id,
+    }));
+    return { ws, wsActive, panes, split: true };
+  }));
+
+  let tabLayout = $derived.by(() => {
+    const mobile = stripAvail > 0 && stripAvail < 500;
+    const descriptors = wsEntries.map(entry =>
+      entry.split
+        ? {
+            active: entry.wsActive,
+            panes: entry.panes.map(p => ({ ...p.meta, active: p.active })),
+          }
+        : {
+            ...entry.meta,
+            active: entry.wsActive,
+          },
+    );
+    return computeTabLayout(descriptors, stripAvail, mobile);
+  });
 </script>
 
-<nav class="topbar" aria-label="Conversations">
+<nav class="topbar" bind:this={topbar} aria-label="Conversations">
   <button
     type="button"
     class="orb-mark"
@@ -229,25 +274,36 @@
     aria-label="Open tabs"
     class:fade-left={canScrollLeft}
     class:fade-right={canScrollRight}
+    class:no-anim={!!dragInfo}
+    style:gap={`${tabLayout.gap}px`}
     bind:this={strip}
     onscroll={updateScrollEdges}
     onwheel={onStripWheel}
     ondragover={onStripDragOver}
     ondrop={onStripDrop}
   >
-    {#each workspaces as ws, i (ws.id)}
-      {@const wsActive = !orb.overview && !orb.mitosisMap && ws.id === orb.activeWorkspaceId}
+    {#each wsEntries as entry, i (entry.ws.id)}
+      {@const ws = entry.ws}
+      {@const wsActive = entry.wsActive}
+      {@const lay = tabLayout.items[i]}
       {@const dropBefore = dropTarget?.wsId === ws.id && dropTarget?.side === "before"}
       {@const dropAfter = dropTarget?.wsId === ws.id && dropTarget?.side === "after"}
-      {#if !ws.isSplit}
-        {@const leaf = ws.leaves[0]}
-        {@const meta = leafMeta(leaf?.tab, i, false)}
+      {#if !entry.split}
+        {@const leaf = entry.leaf}
+        {@const meta = entry.meta}
         <div
           class="tab-chip"
           class:on={wsActive}
+          class:pip-only={lay?.mode === "pip"}
+          class:mono={lay?.mode === "mono"}
+          class:ask-chip={meta.ask && !wsActive}
           class:dragging={dragInfo?.wsId === ws.id && !dragInfo?.fromSplit}
           class:drop-before={dropBefore}
           class:drop-after={dropAfter}
+          style:width={lay ? `${lay.w}px` : undefined}
+          style:padding-left={lay ? `${lay.padL}px` : undefined}
+          style:padding-right={lay ? `${lay.padR}px` : undefined}
+          style:gap={lay ? `${lay.innerGap}px` : undefined}
           role="tab"
           tabindex="0"
           aria-selected={wsActive}
@@ -271,26 +327,27 @@
           {:else}
             <i class="led" class:live={meta.busy} class:asks={meta.ask} style="--hue: {meta.hue}"></i>
           {/if}
-          <span class="tab-label">{meta.title}</span>
+          {#if lay?.mode !== "pip"}
+            <span class="tab-label">{lay ? lay.label : meta.title}</span>
+          {/if}
           {#if meta.dirty}<span class="tab-dirty">•</span>{/if}
-          {#if meta.ask}
-            <small class="tab-asks">asks</small>
-          {:else if meta.unread > 0}
-            <small class="tab-unread">({meta.unread > 99 ? "99+" : meta.unread})</small>
+          {#if meta.ask && lay?.badgeMode !== "dot"}
+            <small class="tab-asks">{lay?.badgeMode === "compact" ? "!" : "asks"}</small>
+          {:else if meta.unread > 0 && !wsActive && lay?.badgeMode !== "dot"}
+            <small class="tab-unread">{lay?.badgeMode === "compact" ? (meta.unread > 99 ? "99" : meta.unread) : `(${meta.unread > 99 ? "99+" : meta.unread})`}</small>
           {/if}
           <button
             type="button"
             class="tab-x"
+            class:overlay-x={!wsActive}
             aria-label="Close {meta.title}"
             onclick={e => { e.stopPropagation(); orb.closeWorkspacePane(ws.id, leaf?.id); }}
           >×</button>
         </div>
       {:else}
-        {@const panes = ws.leaves.map(leaf => leafMeta(leaf.tab, i, true))}
-        {@const minimums = splitTabMinimums(panes, wsActive)}
         <div
           class="tab-group"
-          style:min-width={minimums.group + "px"}
+          style:width={lay ? `${lay.w}px` : undefined}
           class:on={wsActive}
           class:drop-before={dropBefore}
           class:drop-after={dropAfter}
@@ -299,12 +356,17 @@
           ondragover={e => onWorkspaceDragOver(e, ws.id)}
           ondrop={e => onWorkspaceDrop(e, ws.id)}
         >
-          {#each ws.leaves as leaf, index (leaf.id)}
-            {@const meta = panes[index]}
-            {@const paneActive = wsActive && ws.activeTileId === leaf.id}
+          {#each entry.panes as p, index (p.leaf.id)}
+            {@const leaf = p.leaf}
+            {@const meta = p.meta}
+            {@const paneActive = p.active}
+            {@const pLay = lay?.panes?.[index]}
             <div
               class="sub-tab"
-              style:min-width={minimums.panes[index] + "px"}
+              style:width={pLay ? `${pLay.w}px` : undefined}
+              style:padding-left={pLay ? `${pLay.padL}px` : undefined}
+              style:padding-right={pLay ? `${pLay.padR}px` : undefined}
+              style:gap={pLay ? `${pLay.innerGap}px` : undefined}
               class:active={paneActive}
               class:dragging={dragInfo?.wsId === ws.id && dragInfo?.leafId === leaf.id}
               role="tab"
@@ -324,14 +386,15 @@
               {:else}
                 <i class="led" class:live={meta.busy} class:asks={meta.ask} style="--hue: {meta.hue}"></i>
               {/if}
-              <span class="tab-label">{meta.title}</span>
+              <span class="tab-label">{pLay ? pLay.label : meta.title}</span>
               {#if meta.dirty}<span>•</span>{/if}
-              {#if meta.ask}
-                <small class="tab-asks">asks</small>
+              {#if meta.ask && lay?.badgeMode !== "dot"}
+                <small class="tab-asks">{lay?.badgeMode === "compact" ? "!" : "asks"}</small>
               {/if}
               <button
                 type="button"
                 class="tab-x"
+                class:overlay-x={!paneActive}
                 aria-label="Close {meta.title}"
                 onclick={e => { e.stopPropagation(); orb.closeWorkspacePane(ws.id, leaf.id); }}
               >×</button>
@@ -420,8 +483,9 @@
   .orb-mark {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     height: 28px;
-    padding: 0 10px;
+    padding: 0 8px;
     border: 0;
     border-radius: var(--radius-sm);
     background: transparent;
@@ -430,9 +494,12 @@
     transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
   }
   .orb-mark b {
-    font-size: 15px;
-    line-height: 18px;
-    letter-spacing: -0.04em;
+    display: inline-block;
+    font-size: 16px;
+    font-weight: 700;
+    line-height: 1;
+    letter-spacing: 0.02em;
+    transform: scale(0.92, 1.48);
     color: var(--mute);
   }
   .orb-mark.on { background: var(--fg); }
@@ -469,10 +536,9 @@
     position: relative;
     display: flex;
     align-items: center;
+    flex-shrink: 0;
     gap: 4px;
     height: 28px;
-    min-width: 68px;
-    max-width: 248px;
     padding: 0 4px 0 7px;
     border: 0;
     border-radius: var(--radius-sm);
@@ -482,15 +548,26 @@
     font-weight: 500;
     cursor: pointer;
     user-select: none;
-    transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease);
+    overflow: hidden;
+    transition:
+      width 165ms cubic-bezier(0.22, 1, 0.36, 1),
+      padding 165ms cubic-bezier(0.22, 1, 0.36, 1),
+      gap 165ms cubic-bezier(0.22, 1, 0.36, 1),
+      background-color 140ms var(--ease),
+      color 140ms var(--ease),
+      opacity var(--t-fast) var(--ease);
   }
-  .tab-chip:has(small) { min-width: 100px; }
-  .tab-chip:has(.tab-dirty) { min-width: 84px; }
+  .tab-chip.pip-only { justify-content: center; }
+  .tab-chip.mono { justify-content: center; font-size: 11px; font-weight: 600; letter-spacing: -0.02em; }
+  .tab-chip.ask-chip { background: color-mix(in srgb, var(--amber) 12%, transparent); color: var(--amber); }
   .tab-chip.on {
     color: var(--bg);
     font-weight: 600;
     background: var(--fg);
   }
+  .tab-strip.no-anim .tab-chip,
+  .tab-strip.no-anim .tab-group,
+  .tab-strip.no-anim .sub-tab { transition: none; }
   .tab-chip.on .led, .tab-group.on .sub-tab.active .led { background: currentColor; }
   .tab-chip.on .tab-asks, .tab-group.on .sub-tab.active .tab-asks { color: inherit; }
   .tab-chip.dragging,
@@ -531,28 +608,40 @@
     position: relative;
     display: inline-flex;
     align-items: center;
+    flex-shrink: 0;
     height: 28px;
     border: 1px solid var(--rule);
     border-radius: 7px;
     background: var(--recessed);
-    transition: background-color var(--t-fast) var(--ease);
+    overflow: hidden;
+    transition:
+      width 165ms cubic-bezier(0.22, 1, 0.36, 1),
+      background-color 140ms var(--ease);
   }
   .tab-group.on {
     background: var(--raised);
   }
   .sub-tab {
+    position: relative;
     display: flex;
     align-items: center;
+    flex-shrink: 0;
     gap: 4px;
     height: 100%;
-    max-width: 164px;
     padding: 0 4px 0 7px;
     color: var(--mute);
     font-size: 12px;
     font-weight: 500;
     cursor: pointer;
     user-select: none;
-    transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease);
+    overflow: hidden;
+    transition:
+      width 165ms cubic-bezier(0.22, 1, 0.36, 1),
+      padding 165ms cubic-bezier(0.22, 1, 0.36, 1),
+      gap 165ms cubic-bezier(0.22, 1, 0.36, 1),
+      background-color 140ms var(--ease),
+      color 140ms var(--ease),
+      opacity var(--t-fast) var(--ease);
   }
   .sub-tab:first-child {
     border-top-left-radius: 6px;
@@ -592,8 +681,8 @@
   .tab-x {
     display: grid;
     place-items: center;
-    width: 20px;
-    height: 20px;
+    width: 18px;
+    height: 18px;
     flex-shrink: 0;
     border: 0;
     border-radius: var(--radius-sm);
@@ -605,6 +694,16 @@
     opacity: 0;
     transition: opacity var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
   }
+  .tab-x.overlay-x {
+    position: absolute;
+    right: 2px;
+    top: 50%;
+    transform: translateY(-50%);
+    pointer-events: none;
+    background: var(--hover);
+  }
+  .tab-chip.pip-only .tab-x.overlay-x,
+  .tab-chip.mono .tab-x.overlay-x { display: none; }
   .tab-chip.on .tab-x,
   .tab-group.on .sub-tab.active .tab-x { opacity: 0.65; }
   .tab-unsplit {
@@ -693,19 +792,19 @@
       color: var(--fg);
     }
     .tab-chip:hover .tab-x,
-    .sub-tab:hover .tab-x { opacity: 1; }
+    .sub-tab:hover .tab-x { opacity: 1; pointer-events: auto; }
     .tab-x:hover { opacity: 1; background: rgba(128, 128, 128, 0.25); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .tab-chip, .tab-group, .sub-tab { transition: none; }
   }
   @media (max-width: 720px) {
     .topbar { height: 46px; padding-inline: 4px; gap: 2px; }
-    .tab-chip { min-width: 54px; max-width: 186px; height: 36px; }
-    .tab-chip.on { min-width: 80px; }
-    .tab-chip.on:has(small) { min-width: 112px; }
-    .tab-chip.on:has(.tab-dirty) { min-width: 94px; }
-    .tab-chip .tab-x { width: 30px; height: 34px; }
-    .orb-mark { height: 36px; padding-inline: 7px; }
-    .bar-btn, .bar-btn.plus { min-width: 36px; height: 36px; }
-    .sub-tab { max-width: 112px; }
+    .tab-chip { height: 34px; }
+    .tab-chip .tab-x { width: 24px; height: 28px; }
+    .orb-mark { height: 34px; padding-inline: 6px; }
+    .orb-mark b { letter-spacing: -0.03em; transform: scale(0.84, 1.38); }
+    .bar-btn, .bar-btn.plus { min-width: 34px; height: 34px; }
     .tab-chip:not(.on) .tab-x { display: none; }
   }
 </style>

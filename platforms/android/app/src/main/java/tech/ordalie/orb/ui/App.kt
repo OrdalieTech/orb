@@ -527,7 +527,15 @@ private fun Deck(c: Ctx) = HorizontalPager(c.nav.pager, Modifier.fillMaxSize().b
 private fun TopBar(c: Ctx, overview: Boolean, menu: () -> Unit, toggle: () -> Unit) = Column(Modifier.statusBarsPadding()) {
     val pager = c.nav.pager
     Row(Modifier.fillMaxWidth().height(46.dp).padding(start = 10.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.press { if (overview) toggle(); c.nav.home() }.padding(horizontal = 6.dp, vertical = 8.dp)) { T("ORB", size = 16.sp, weight = Strong, color = if (pager.currentPage == 0 && !overview) p.fg else p.meta) }
+        Box(Modifier.press { if (overview) toggle(); c.nav.home() }.padding(horizontal = 6.dp, vertical = 8.dp)) {
+            T(
+                "ORB",
+                Modifier.graphicsLayer(scaleX = 0.84f, scaleY = 1.38f),
+                size = 16.sp,
+                weight = Strong,
+                color = if (pager.currentPage == 0 && !overview) p.fg else p.meta,
+            )
+        }
         // A tab held then dragged along the bar takes another place, its neighbours making room as it
         // passes them; held and let go, it opens its menu.
         val ids = c.rt.view.state.tabs.map { it.id }
@@ -551,53 +559,63 @@ private fun TopBar(c: Ctx, overview: Boolean, menu: () -> Unit, toggle: () -> Un
                 }
         }
         val ground = p.bg
+        val orderedTabs = order.mapNotNull { id -> c.rt.view.state.tabs.firstOrNull { it.id == id } }
+        val activeIdx = orderedTabs.indexOfFirst { it.id == current }
         // Tabs cut by the strip's end fade into it, rather than leaving a stray letter by the icons.
-        LazyRow(Modifier.weight(1f).fillMaxHeight().drawWithContent {
-            drawContent()
-            val fade = 28.dp.toPx()
-            if (strip.canScrollForward) drawRect(Brush.horizontalGradient(listOf(Color.Transparent, ground), startX = size.width - fade, endX = size.width))
-            if (strip.canScrollBackward) drawRect(Brush.horizontalGradient(listOf(ground, Color.Transparent), startX = 0f, endX = fade))
-        }, state = strip, contentPadding = PaddingValues(start = 10.dp, end = 12.dp)) {
-            items(order, key = { it }) { id ->
-                val t = c.rt.view.state.tabs.firstOrNull { it.id == id } ?: return@items
-                val page = ids.indexOf(id) + 1
-                val drag = Modifier.animateItem(
-                    fadeInSpec = tween(160),
-                    fadeOutSpec = tween(140),
-                    placementSpec = if (dragged == id) null else spring(stiffness = Spring.StiffnessMediumLow),
-                )
-                    .onSizeChanged { widths[id] = it.width }.zIndex(if (dragged == id) 1f else 0f)
-                    .graphicsLayer { translationX = if (dragged == id) dx else 0f }
-                // Inside the tab's tap, which would otherwise take the touch before a hold is seen.
-                val hold = Modifier.pointerInput(id) {
-                    var net = 0f // how far the finger went, whatever the swaps: a hold that stays put opens the menu
-                    detectDragGesturesAfterLongPress(
-                        onDragStart = { dragged = id; dx = 0f; net = 0f; haptic.performHapticFeedback(HapticFeedbackType.LongPress) },
-                        onDrag = { change, d ->
-                            change.consume()
-                            dx += d.x
-                            net += d.x
-                            val at = order.indexOf(id)
-                            val next = order.getOrNull(at + 1)?.let { it to (widths[it] ?: 0) }
-                            val prev = order.getOrNull(at - 1)?.let { it to (widths[it] ?: 0) }
-                            if (next != null && dx > next.second / 2f) {
-                                order = order.toMutableList().apply { removeAt(at); add(at + 1, id) }
-                                dx -= next.second
-                            } else if (prev != null && dx < -prev.second / 2f) {
-                                order = order.toMutableList().apply { removeAt(at); add(at - 1, id) }
-                                dx += prev.second
-                            }
-                        },
-                        // Read live, never captured: this gesture outlives compositions, and the order with them.
-                        onDragCancel = { order = c.rt.view.state.tabs.map { it.id }; dragged = null; dx = 0f },
-                        onDragEnd = {
-                            if (abs(net) < viewConfiguration.touchSlop) c.tabMenu(t) else c.v.send("move", "tab" to id, "to" to order.indexOf(id))
-                            dragged = null
-                            dx = 0f
-                        },
+        BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
+            val stripDp = maxWidth.value.coerceAtLeast(180f)
+            val layouts = remember(orderedTabs, activeIdx, stripDp) {
+                computeMobileTabLayout(orderedTabs, activeIdx, stripDp)
+            }
+            LazyRow(Modifier.fillMaxSize().drawWithContent {
+                drawContent()
+                val fade = 28.dp.toPx()
+                if (strip.canScrollForward) drawRect(Brush.horizontalGradient(listOf(Color.Transparent, ground), startX = size.width - fade, endX = size.width))
+                if (strip.canScrollBackward) drawRect(Brush.horizontalGradient(listOf(ground, Color.Transparent), startX = 0f, endX = fade))
+            }, state = strip, horizontalArrangement = Arrangement.spacedBy(layouts.gapDp.dp), contentPadding = PaddingValues(start = 6.dp, end = 8.dp)) {
+                items(order, key = { it }) { id ->
+                    val t = c.rt.view.state.tabs.firstOrNull { it.id == id } ?: return@items
+                    val page = ids.indexOf(id) + 1
+                    val layIdx = orderedTabs.indexOfFirst { it.id == id }
+                    val lay = layouts.items.getOrNull(layIdx)
+                    val drag = Modifier.animateItem(
+                        fadeInSpec = tween(160),
+                        fadeOutSpec = tween(140),
+                        placementSpec = if (dragged == id) null else spring(stiffness = Spring.StiffnessMediumLow),
                     )
+                        .onSizeChanged { widths[id] = it.width }.zIndex(if (dragged == id) 1f else 0f)
+                        .graphicsLayer { translationX = if (dragged == id) dx else 0f }
+                    // Inside the tab's tap, which would otherwise take the touch before a hold is seen.
+                    val hold = Modifier.pointerInput(id) {
+                        var net = 0f // how far the finger went, whatever the swaps: a hold that stays put opens the menu
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { dragged = id; dx = 0f; net = 0f; haptic.performHapticFeedback(HapticFeedbackType.LongPress) },
+                            onDrag = { change, d ->
+                                change.consume()
+                                dx += d.x
+                                net += d.x
+                                val at = order.indexOf(id)
+                                val next = order.getOrNull(at + 1)?.let { it to (widths[it] ?: 0) }
+                                val prev = order.getOrNull(at - 1)?.let { it to (widths[it] ?: 0) }
+                                if (next != null && dx > next.second / 2f) {
+                                    order = order.toMutableList().apply { removeAt(at); add(at + 1, id) }
+                                    dx -= next.second
+                                } else if (prev != null && dx < -prev.second / 2f) {
+                                    order = order.toMutableList().apply { removeAt(at); add(at - 1, id) }
+                                    dx += prev.second
+                                }
+                            },
+                            // Read live, never captured: this gesture outlives compositions, and the order with them.
+                            onDragCancel = { order = c.rt.view.state.tabs.map { it.id }; dragged = null; dx = 0f },
+                            onDragEnd = {
+                                if (abs(net) < viewConfiguration.touchSlop) c.tabMenu(t) else c.v.send("move", "tab" to id, "to" to order.indexOf(id))
+                                dragged = null
+                                dx = 0f
+                            },
+                        )
+                    }
+                    TabMark(t, c.v.word(t), c.v.hue(t.peer), pager.currentPage == page, lay, drag, hold, { c.close(t) }) { c.nav.show(id) }
                 }
-                TabMark(t, c.v.word(t), c.v.hue(t.peer), pager.currentPage == page, drag, hold, { c.close(t) }) { c.nav.show(id) }
             }
         }
         GridMark(overview, ids.size, toggle)
@@ -625,21 +643,153 @@ internal fun nextTabAfterClose(tabIds: List<String>, closedIndex: Int): String? 
 internal fun clampReopenIndex(savedIndex: Int, currentTabCount: Int): Int =
     savedIndex.coerceIn(0, currentTabCount.coerceAtLeast(0))
 
+private val TAB_STOP_WORDS = setOf(
+    "fix", "add", "update", "implement", "investigate", "refactor", "debug",
+    "audit", "check", "test", "review", "optimize", "verify", "draft",
+    "polish", "migrate", "benchmark", "the", "a", "an",
+)
+
+internal data class MobileTabItemLayout(
+    val widthDp: Float,
+    val padStartDp: Float,
+    val padEndDp: Float,
+    val label: String,
+    val pipOnly: Boolean,
+    val compactBadge: Boolean,
+)
+
+internal data class MobileTabStripLayout(val gapDp: Float, val items: List<MobileTabItemLayout>)
+
+private fun firstTabWord(title: String): String {
+    val words = title.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    if (words.size >= 2 && words[0].lowercase() in TAB_STOP_WORDS) return words[1].lowercase()
+    return words.firstOrNull()?.lowercase().orEmpty()
+}
+
+internal fun smartMobileTabLabel(title: String, allTitles: List<String>, tight: Boolean): String {
+    val clean = title.trim()
+    if (!tight || clean.length <= 8) return clean
+    var words = clean.split(Regex("\\s+")).filter { it.isNotEmpty() }
+    if (words.size >= 3 && words[0].lowercase() in TAB_STOP_WORDS) words = words.drop(1)
+    if (words.size >= 2 && allTitles.size > 1) {
+        val lead = words[0].lowercase()
+        if (allTitles.count { firstTabWord(it) == lead } >= 2) words = words.drop(1)
+    }
+    return words.joinToString(" ").ifEmpty { clean }
+}
+
+internal fun computeMobileTabLayout(tabs: List<Tab>, activeIdx: Int, stripDp: Float): MobileTabStripLayout {
+    if (tabs.isEmpty()) return MobileTabStripLayout(3f, emptyList())
+    val n = tabs.size
+    val perTab = stripDp / n
+    val crowded = perTab < 68f
+    val veryCrowded = perTab < 48f
+    val gap = if (!crowded) 4f else if (!veryCrowded) 2f else 1f
+    val avail = (stripDp - 14f - gap * (n - 1).coerceAtLeast(0)).coerceAtLeast(0f)
+    val allTitles = tabs.map { it.name }
+    val charW = 7.4f
+
+    val mins = FloatArray(n)
+    val maxs = FloatArray(n)
+    val weights = FloatArray(n)
+    val meta = Array(n) { i ->
+        val t = tabs[i]
+        val d = if (activeIdx >= 0) abs(i - activeIdx) else 99
+        val isAct = d == 0
+        val isAsk = t.ask != null
+        val isNear = d == 1 || isAsk
+        when {
+            isAct -> {
+                val ps = if (crowded) 7f else 9f
+                val pe = 4f
+                val lbl = smartMobileTabLabel(t.name, allTitles, true)
+                val nat = ps + pe + 7f + 6f + 32f + lbl.length * charW
+                val fl = minOf(nat, minOf(152f, maxOf(96f, stripDp * 0.56f))).coerceAtLeast(68f)
+                val cp = maxOf(fl, minOf(nat, 196f))
+                mins[i] = fl; maxs[i] = cp; weights[i] = 2.4f
+                MobileTabItemLayout(fl, ps, pe, lbl, pipOnly = false, compactBadge = veryCrowded)
+            }
+            else -> {
+                val ps = if (veryCrowded) 5f else if (crowded) 6f else 8f
+                val pe = if (veryCrowded) 5f else if (crowded) 6f else 8f
+                val lbl = smartMobileTabLabel(t.name, allTitles, crowded)
+                val badgeW = if (t.unread > 0) (if (veryCrowded) 14f else 18f) else 0f
+                val nat = ps + pe + 7f + 5f + badgeW + lbl.length * charW
+                val fl = minOf(nat, (if (isNear) 84f else 68f) + badgeW).coerceAtLeast(36f)
+                val cp = maxOf(fl, minOf(nat, (if (isNear) 118f else 132f) + badgeW))
+                mins[i] = fl; maxs[i] = cp; weights[i] = if (isNear) 1.4f else 1.0f
+                MobileTabItemLayout(fl, ps, pe, lbl, pipOnly = false, compactBadge = veryCrowded)
+            }
+        }
+    }
+
+    val widths = mins.copyOf()
+    var rem = avail - widths.sum()
+    val caps = FloatArray(n) { (maxs[it] - widths[it]).coerceAtLeast(0f) }
+    var alive = (0 until n).filter { caps[it] > 0.1f }
+    while (rem > 0.5f && alive.isNotEmpty()) {
+        val tw = alive.sumOf { weights[it].toDouble() }.toFloat()
+        var spent = 0f
+        val next = mutableListOf<Int>()
+        for (i in alive) {
+            val add = minOf(caps[i], rem * (weights[i] / tw))
+            widths[i] += add; caps[i] -= add; spent += add
+            if (caps[i] > 0.1f) next.add(i)
+        }
+        if (spent <= 0.05f) break
+        rem -= spent; alive = next
+    }
+    return MobileTabStripLayout(gap, meta.mapIndexed { i, it -> it.copy(widthDp = widths[i]) })
+}
+
 @Composable
-private fun TabMark(s: Tab, word: String, hue: Int, on: Boolean, modifier: Modifier, hold: Modifier, close: () -> Unit, open: () -> Unit) {
-    Column(modifier.fillMaxHeight().width(IntrinsicSize.Max).padding(vertical = 3.dp).background(if (on) p.fg else Color.Transparent, Soft).press(onClick = open).then(hold).padding(start = 10.dp, end = if (on) 4.dp else 10.dp)) {
-        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+private fun TabMark(s: Tab, word: String, hue: Int, on: Boolean, layout: MobileTabItemLayout?, modifier: Modifier, hold: Modifier, close: () -> Unit, open: () -> Unit) {
+    val tabEase = tween<Dp>(durationMillis = 165, easing = FastOutSlowInEasing)
+    val targetWidth = (layout?.widthDp ?: if (on) 140f else 92f).dp
+    val animWidth by animateDpAsState(targetWidth, tabEase, label = "tabWidth")
+    val animStart by animateDpAsState((layout?.padStartDp ?: 8f).dp, tabEase, label = "tabPadStart")
+    val animEnd by animateDpAsState((layout?.padEndDp ?: if (on) 4f else 8f).dp, tabEase, label = "tabPadEnd")
+    val bg by animateColorAsState(
+        when {
+            on -> p.fg
+            s.ask != null -> p.amber.copy(alpha = 0.12f)
+            else -> Color.Transparent
+        },
+        tween(140),
+        label = "tabBg",
+    )
+    val pipOnly = layout?.pipOnly == true && !on
+    val labelText = layout?.label ?: s.name
+    Column(
+        modifier.fillMaxHeight().width(animWidth).padding(vertical = 4.dp)
+            .background(bg, Soft).clip(Soft).press(onClick = open).then(hold)
+            .padding(start = animStart, end = animEnd),
+    ) {
+        Row(
+            Modifier.weight(1f).fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = if (pipOnly) Arrangement.Center else Arrangement.Start,
+        ) {
             Where(if (on) 0 else hue, s.busy, s.ask != null, if (on) p.bg else p.mute)
-            Spacer(Modifier.width(7.dp))
-            T(s.name, Modifier.widthIn(max = 150.dp), size = 14.sp, weight = if (on || s.unread > 0) Strong else Regular, color = if (on) p.bg else if (s.online) p.mute else p.meta, lines = 1)
-            // Answers that came while it was out of sight, until it shows.
-            if (s.unread > 0) T("${s.unread}", Modifier.padding(start = 6.dp), size = Size.Label, weight = Strong, color = if (on) p.bg else p.fg)
-            // A run stopped short says so until the next one (on screen, its page does); working and asking show in its square.
-            else if (word == "stopped" && !on) T(word, Modifier.padding(start = 6.dp), size = Size.Label, color = p.meta)
-            // The tab on screen closes from its own ×; any tab from its menu, held down.
+            if (!pipOnly) {
+                Spacer(Modifier.width(5.dp))
+                T(
+                    labelText,
+                    Modifier.weight(1f),
+                    size = 13.5.sp,
+                    weight = if (on || s.unread > 0) Strong else Regular,
+                    color = if (on) p.bg else if (s.ask != null) p.amber else if (s.online) p.mute else p.meta,
+                    lines = 1,
+                )
+                if (s.unread > 0 && layout?.compactBadge != true) {
+                    T("${s.unread}", Modifier.padding(start = 4.dp), size = Size.Label, weight = Strong, color = if (on) p.bg else p.fg)
+                } else if (word == "stopped" && !on && layout?.compactBadge != true) {
+                    T(word, Modifier.padding(start = 4.dp), size = Size.Label, color = p.meta)
+                }
+            }
             if (on) Box(
-                Modifier.padding(start = 4.dp)
-                    .sizeIn(minWidth = 32.dp, minHeight = 40.dp)
+                Modifier.padding(start = 2.dp)
+                    .sizeIn(minWidth = 28.dp, minHeight = 36.dp)
                     .press(onClick = close)
                     .semantics { contentDescription = "close" },
                 contentAlignment = Alignment.Center,

@@ -27,7 +27,7 @@ func TestWorkspaceTabDensity(t *testing.T) {
 	checkVisible := func(i int) {
 		t.Helper()
 		el := chip(i)
-		if w := el.Bounds().W; w < 67 || el.Shown().W < w-1 {
+		if w := el.Bounds().W; w < 29 || el.Shown().W < w-1 {
 			t.Fatalf("tab %d has bounds %+v, visible portion %+v", i, el.Bounds(), el.Shown())
 		}
 	}
@@ -38,17 +38,26 @@ func TestWorkspaceTabDensity(t *testing.T) {
 		checkVisible(i)
 	}
 	dense := chip(1).Bounds().W
-	if short := chip(0).Bounds().W; short >= dense || dense > 112 {
-		t.Fatalf("short title took %v, long title took %v", short, dense)
+	activeW := chip(count - 1).Bounds().W
+	if short := chip(0).Bounds().W; short >= dense || activeW <= dense {
+		t.Fatalf("short title took %v, inactive long took %v, active took %v", short, dense, activeW)
 	}
 
 	tt.Resize(760, 820)
 	frames(tt, o)
 	if scroll.MaxX() <= 0 || scroll.X() <= 0 {
-		t.Fatalf("expected scroll to last tab after resize, got %v of %v", scroll.X(), scroll.MaxX())
+		t.Fatalf("expected horizontal scroll with readable word floor at 760, got %v of %v", scroll.X(), scroll.MaxX())
 	}
 	checkVisible(count - 1)
-	a.reorderWorkspace(count-1, 0)
+	// Focusing a different tab expands the newly focused tab and shrinks the previously focused one.
+	prevActiveW := chip(count - 1).Bounds().W
+	a.selectWorkspace(2, false)
+	a.bump()
+	frames(tt, o)
+	if chip(2).Bounds().W <= prevActiveW*0.7 || chip(count-1).Bounds().W >= prevActiveW {
+		t.Fatalf("focus switch did not reallocate active hero width: old=%v->%v new=%v", prevActiveW, chip(count-1).Bounds().W, chip(2).Bounds().W)
+	}
+	a.reorderWorkspace(2, 0)
 	a.bump()
 	frames(tt, o)
 	checkVisible(0)
@@ -72,14 +81,47 @@ func TestWorkspaceTabDensity(t *testing.T) {
 	group := chip(0).Bounds().W
 	tt.Resize(1040, 820)
 	frames(tt, o)
-	if w := chip(0).Bounds().W; w >= group || w < 140 || scroll.MaxX() > 1 {
-		t.Fatalf("split resized from %v to %v, overflow %v", group, w, scroll.MaxX())
+	if w := chip(0).Bounds().W; w >= group || w < 140 {
+		t.Fatalf("split resized from %v to %v", group, w)
 	}
+	checkVisible(0)
 	if err := tt.Click("×"); err != nil {
 		t.Fatal(err)
 	}
 	frames(tt, o)
 	if !a.workspaces[0].root.leaf() || len(a.workspaces) != count-2 {
 		t.Fatal("close should remove only the focused pane from the split")
+	}
+}
+
+func TestRuleDTabLayoutMath(t *testing.T) {
+	titles := []string{
+		"Fix Mitosis sync reconnection backoff",
+		"Fix Mitosis protocol compression",
+		"Fix Mitosis peer catalog refresh",
+		"CLI",
+	}
+	if got := smartTabLabel(titles[0], titles, true); got != "sync reconnection backoff" {
+		t.Fatalf("smartTabLabel = %q", got)
+	}
+	if got := smartTabLabel("CLI", titles, true); got != "CLI" {
+		t.Fatalf("short label trimmed = %q", got)
+	}
+	inputs := make([]tabLayoutInput, 24)
+	for i := range inputs {
+		title := fmt.Sprintf("Fix Mitosis task %d description", i)
+		if i == 0 {
+			title = "CLI"
+		} else if i == 7 {
+			title = "iOS"
+		}
+		inputs[i] = tabLayoutInput{title: title, active: i == 5, asking: i == 6, unread: map[bool]int{true: 2}[i == 3]}
+	}
+	res := computeTabLayout(inputs, 1100)
+	if res.items[5].w < 160 || res.items[4].w < 96 || res.items[20].w < 76 || res.items[20].mode != "smart" {
+		t.Fatalf("unexpected readable-floor layout: active=%+v near=%+v far=%+v", res.items[5], res.items[4], res.items[20])
+	}
+	if res.items[0].label != "CLI" || res.items[0].w >= res.items[20].w {
+		t.Fatalf("short title should keep natural width: %+v vs %+v", res.items[0], res.items[20])
 	}
 }
