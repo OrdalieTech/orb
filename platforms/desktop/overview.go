@@ -368,27 +368,12 @@ func (a *app) overviewCard(t Tab, idx int, cardH float32) {
 	peerColor := hue(o.hue(t.Peer), pal.fg)
 
 	bg := pal.raised
-	border := style.Transparent
-	switch state {
-	case "Needs you":
-		border = rupture
-	case "Running":
-		border = peerColor
-	case "Done":
-		if t.Unread > 0 {
-			border = pal.active
-		}
-	default:
-		if active {
-			border = pal.rule
-		}
-	}
 	if active && state == "Idle" {
 		bg = pal.recessed
 	}
 	card := ui.Column().Key("ov:"+t.ID).Style(
 		style.Height(cardH), style.Padding(12, 14, 10, 14), style.Gap(6),
-		style.BorderWidth(1), style.BorderColor(border), style.Background(bg), style.Overflow(style.Clip),
+		style.Background(bg), style.Overflow(style.Clip),
 	)
 	if t.Asleep {
 		card.Style(ui.LiveOpacity(0.62))

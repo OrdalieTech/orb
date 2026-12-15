@@ -317,18 +317,15 @@
     gap: 5px;
     height: 204px;
     padding: 12px 14px 10px;
-    border: 1px solid transparent;
+    border: 0;
     border-radius: 0;
     background: var(--raised);
     overflow: hidden;
     cursor: pointer;
     content-visibility: auto;
     contain-intrinsic-size: 280px 204px;
-    transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease);
+    transition: background-color var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease);
   }
-  .ov-card.asks { border-color: var(--rupture); }
-  .ov-card.busy { border-color: var(--tab-hue, var(--fg)); }
-  .ov-card.done-unread { border-color: var(--active); }
   .ov-card.asks pre { color: var(--rupture); font-weight: 600; }
   .ov-card.dragging { opacity: 0.72; }
   .ov-card.drop-over { background: var(--hover); }
