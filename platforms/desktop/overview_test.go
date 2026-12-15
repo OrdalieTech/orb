@@ -59,6 +59,34 @@ func TestHandleInputReceivesRealMyGoPinchOverChildren(t *testing.T) {
 	}
 }
 
+func TestOverviewTurnDetectsDoneFailuresAndKeyInfo(t *testing.T) {
+	doneTab := Tab{
+		ID: "done1", Title: "Billing refactor", Peer: self, Where: "lab-3", CWD: "/home/ordalie/orb-main",
+		Model: "anthropic/claude-opus-4-6", Cost: 0.42, Tokens: 42100, Context: 0.64, Unread: 2, Loaded: true,
+	}
+	rows := []Row{
+		{Kind: "you", Text: "Refactor indexes"},
+		{Kind: "run", What: "2 reads · 1 edit · 1 command", Failed: 1},
+		{Kind: "md", Block: &Block{Type: "p", Spans: []Span{{Text: "Indexes updated and verified."}}}},
+	}
+	info := overviewTurn(doneTab, rows)
+	if !info.finished || info.failed != 1 || info.work != "2 reads · 1 edit · 1 command" || info.answer != "Indexes updated and verified." {
+		t.Fatalf("overviewTurn = %+v", info)
+	}
+	if got := overviewStateWithRows(doneTab, rows); got != "Done" {
+		t.Fatalf("overviewStateWithRows = %q, want Done", got)
+	}
+	if got := overviewFolder(doneTab.CWD); got != "orb-main" {
+		t.Fatalf("overviewFolder = %q", got)
+	}
+	if got := shortOverviewModel(doneTab.Model); got != "claude-opus-4-6" {
+		t.Fatalf("shortOverviewModel = %q", got)
+	}
+	if got := overviewStateWithRows(Tab{ID: "blank", Loaded: true}, nil); got != "Idle" {
+		t.Fatalf("blank tab state = %q, want Idle", got)
+	}
+}
+
 func TestOverviewTailFormatsRows(t *testing.T) {
 	rows := []Row{
 		{Kind: "you", Text: "check the build\nsecond line"},
