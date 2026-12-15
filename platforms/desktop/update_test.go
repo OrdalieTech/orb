@@ -75,24 +75,26 @@ func TestShouldRemindUpdateSnooze(t *testing.T) {
 	}
 }
 
-func TestRunUpdateReadsTextReply(t *testing.T) {
-	o := testOrb(State{Self: "self", Up: true}, Home{Machines: []Machine{{ID: "self", Self: true, Version: "0.34.7"}}}, nil)
-	a := testApp(t, o)
-	a.upd.latest = "0.34.8"
-	fakeView(t, o, func(in map[string]any) (any, error) {
-		if in["do"] != "update" {
-			t.Errorf("unexpected intent: %v", in["do"])
-		}
-		return "already current", nil
-	})
-	a.runUpdate()
-	for deadline := time.Now().Add(time.Second); a.upd.updating && time.Now().Before(deadline); {
-		if !drain(o) {
-			time.Sleep(time.Millisecond)
-		}
-	}
-	if a.upd.updating || a.upd.err != "" || a.upd.status != "already current" {
-		t.Fatalf("update result = updating %t, error %q, status %q", a.upd.updating, a.upd.err, a.upd.status)
+func TestRunUpdateShowsReplyWithoutDownload(t *testing.T) {
+	for _, reply := range []string{"already current", "a development build; update it by hand", "download failed"} {
+		t.Run(reply, func(t *testing.T) {
+			o := testOrb(State{Self: self, Up: true}, Home{Machines: []Machine{{ID: self, Self: true, Version: "0.34.7"}}}, nil)
+			a := testApp(t, o)
+			a.upd.latest = "0.34.8"
+			fakeView(t, o, func(in map[string]any) (any, error) {
+				if in["do"] == "update" {
+					return reply, nil
+				}
+				return nil, nil
+			})
+			tt := ui.NewTester(a.view, 1080, 760)
+			frames(tt, o)
+			a.runUpdate()
+			until(t, tt, o, "update complete", func() bool { return !a.upd.updating })
+			if a.upd.needsDownload || a.upd.err != "" || a.upd.status != reply || a.notice != reply {
+				t.Fatalf("download=%t error=%q status=%q notice=%q", a.upd.needsDownload, a.upd.err, a.upd.status, a.notice)
+			}
+		})
 	}
 }
 

@@ -4,8 +4,8 @@ Orb's own release history (independent 0.x semver; upstream parity target record
 shown by `/changelog`.
 
 ## [Unreleased]
-- Desktop "Update now" stops and shows the reply when Orb is already current instead of falling through to a desktop download.
 
+- Desktop shows a notification and skips the download when the CLI is already up to date, is a development build, or fails to update.
 - Desktop and Web model pickers list Antigravity models when the plugin is enabled and `agy` is installed.
 
 - iOS Markdown tables now compute deterministic finite column widths instead of letting SwiftUI `Grid` inside a horizontal `ScrollView` collapse multi-line rows to 1 line and overlap neighboring rows.
