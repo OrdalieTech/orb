@@ -143,13 +143,13 @@ function surfaceTokens(style, lightCanvas) {
       ? {
           bg: "#ECEAE3",
           bgCss: "background-image: linear-gradient(to right, rgba(27,27,24,0.065) 1px, transparent 1px), linear-gradient(to bottom, rgba(27,27,24,0.065) 1px, transparent 1px); background-size: 44px 44px;",
-          fg: "#1B1B18", meta: "#6F6E69", accent: "#1B1B18", rule: "rgba(27,27,24,0.16)", border: null,
+          fg: "#1B1B18", meta: "#6F6E69", accent: "#1B1B18", border: null,
           shadow: "drop-shadow(0 36px 56px rgba(0,0,0,0.22))",
         }
       : {
           bg: "#0D0E0D",
           bgCss: "background-image: linear-gradient(to right, rgba(236,234,227,0.055) 1px, transparent 1px), linear-gradient(to bottom, rgba(236,234,227,0.055) 1px, transparent 1px); background-size: 44px 44px;",
-          fg: "#ECEAE3", meta: "#878580", accent: "#ECEAE3", rule: "rgba(236,234,227,0.15)", border: null,
+          fg: "#ECEAE3", meta: "#878580", accent: "#ECEAE3", border: null,
           shadow: "drop-shadow(0 40px 64px rgba(0,0,0,0.82))",
         };
   }
@@ -158,13 +158,13 @@ function surfaceTokens(style, lightCanvas) {
       ? {
           bg: "#ECEAE3",
           bgCss: "background-image: radial-gradient(rgba(27,27,24,0.16) 1.5px, transparent 1.5px); background-size: 28px 28px;",
-          fg: "#1B1B18", meta: "#6F6E69", accent: "#D14D41", rule: "rgba(27,27,24,0.15)", border: null,
+          fg: "#1B1B18", meta: "#6F6E69", accent: "#D14D41", border: null,
           shadow: "drop-shadow(0 38px 60px rgba(0,0,0,0.22))",
         }
       : {
           bg: "#161716",
           bgCss: "background-image: radial-gradient(rgba(236,234,227,0.14) 1.5px, transparent 1.5px); background-size: 28px 28px;",
-          fg: "#ECEAE3", meta: "#878580", accent: "#D14D41", rule: "rgba(236,234,227,0.14)", border: null,
+          fg: "#ECEAE3", meta: "#878580", accent: "#D14D41", border: null,
           shadow: "drop-shadow(0 44px 72px rgba(0,0,0,0.85))",
         };
   }
@@ -172,12 +172,12 @@ function surfaceTokens(style, lightCanvas) {
   return lightCanvas
     ? {
         bg: "#FFFFFF", bgCss: "",
-        fg: "#111211", meta: "#767676", accent: "#111211", rule: null, border: "#DCDCDC",
+        fg: "#111211", meta: "#767676", accent: "#111211", border: "#DCDCDC",
         shadow: "drop-shadow(0 28px 44px rgba(0,0,0,0.14))",
       }
     : {
         bg: "#0D0E0D", bgCss: "",
-        fg: "#ECEAE3", meta: "#878580", accent: "#ECEAE3", rule: null, border: "#2B2B28",
+        fg: "#ECEAE3", meta: "#878580", accent: "#ECEAE3", border: "#2B2B28",
         shadow: "drop-shadow(0 40px 64px rgba(0,0,0,0.84))",
       };
 }
@@ -199,7 +199,7 @@ function buildHTML({ imgB64, bezelB64, bezel, appDark, scene, isMobileWeb }) {
   const innerPadX = tok.border ? 64 : 24;
   const innerPadTop = tok.border ? 60 : 42;
   const innerPadBot = isBleed ? 0 : (tok.border ? 52 : 24);
-  const metaH = bezel.metaPx + (tok.rule ? 26 : 6);
+  const metaH = bezel.metaPx + 6;
   const titleLines = bezel.portrait ? 2.6 : 1.5;
   const copyH = Math.ceil(metaH + bezel.gap + bezel.titlePx * 1.15 * titleLines);
 
@@ -298,7 +298,6 @@ function buildHTML({ imgB64, bezelB64, bezel, appDark, scene, isMobileWeb }) {
   .meta-row {
     display: flex; justify-content: space-between; align-items: center;
     font-size: ${bezel.metaPx}px; font-weight: 400; color: ${tok.meta};
-    ${tok.rule ? `padding-bottom: 22px; border-bottom: 2px solid ${tok.rule};` : ""}
     flex: 0 0 auto;
   }
   h1 {
