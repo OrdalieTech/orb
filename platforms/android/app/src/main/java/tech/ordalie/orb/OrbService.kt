@@ -1,10 +1,12 @@
 package tech.ordalie.orb
 
+import android.Manifest
 import android.app.*
 import android.content.*
 import android.content.pm.ServiceInfo
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.*
+import tech.ordalie.orb.ui.hasRequestedPermission
 
 /** Keeps the core and its Mitosis alive while the screen is off; the notification is the lock-screen slot. */
 class OrbService : Service() {
@@ -17,10 +19,13 @@ class OrbService : Service() {
             NotificationChannel(CHANNEL, "Orb", NotificationManager.IMPORTANCE_LOW),
             NotificationChannel(ALERTS, "Conversations", NotificationManager.IMPORTANCE_HIGH),
         ))
-        startForeground(1, note("starting"), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        watch?.cancel()
-        watch = rt.scope.launch {
-            snapshotFlow { rt.view.state.summary }.collect { getSystemService(NotificationManager::class.java).notify(1, note(it)) }
+        val useFgs = hasRequestedPermission(this, Manifest.permission.FOREGROUND_SERVICE_SPECIAL_USE)
+        if (useFgs) {
+            startForeground(1, note("starting"), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            watch?.cancel()
+            watch = rt.scope.launch {
+                snapshotFlow { rt.view.state.summary }.collect { getSystemService(NotificationManager::class.java).notify(1, note(it)) }
+            }
         }
         rt.onAlert = ::alert
         return START_STICKY
@@ -51,7 +56,8 @@ class OrbService : Service() {
      */
     class Boot : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED)
+            if ((intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) &&
+                hasRequestedPermission(context, Manifest.permission.FOREGROUND_SERVICE_SPECIAL_USE))
                 context.startForegroundService(Intent(context, OrbService::class.java))
         }
     }

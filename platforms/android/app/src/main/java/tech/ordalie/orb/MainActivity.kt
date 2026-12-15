@@ -28,7 +28,11 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         // Asked only while missing: a request starts the system's permission screen over this one, granted or not.
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
-        startForegroundService(Intent(this, OrbService::class.java))
+        if (hasRequestedPermission(this, Manifest.permission.FOREGROUND_SERVICE_SPECIAL_USE)) {
+            startForegroundService(Intent(this, OrbService::class.java))
+        } else {
+            startService(Intent(this, OrbService::class.java))
+        }
         receive(intent)
         val corner = if (Build.VERSION.SDK_INT >= 31) windowManager.currentWindowMetrics.windowInsets.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT)?.radius ?: 0 else 0
         setContent { OrbTheme(corner) { App(runtime, cites, { pick.launch(arrayOf("*/*")) }, shared) { shortcut = it } } }
