@@ -4,6 +4,7 @@ Orb's own release history (independent 0.x semver; upstream parity target record
 shown by `/changelog`.
 
 ## [Unreleased]
+- Desktop "Update now" stops and shows the reply when Orb is already current instead of falling through to a desktop download.
 
 - Desktop and Web model pickers list Antigravity models when the plugin is enabled and `agy` is installed.
 

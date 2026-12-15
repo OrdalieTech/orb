@@ -344,6 +344,11 @@ func (a *app) runUpdate() {
 			a.say("Update failed: " + err.Error())
 			return
 		}
+		if !strings.HasPrefix(status, "updated to ") {
+			a.upd.updating = false
+			a.upd.status = status
+			return
+		}
 		asset, hasAsset := pickDesktopAsset(a.upd.assets, runtime.GOOS, runtime.GOARCH)
 		exe, exeErr := os.Executable()
 		if hasAsset && exeErr == nil && runtime.GOOS == "darwin" {
