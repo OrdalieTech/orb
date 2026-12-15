@@ -44,6 +44,8 @@ test("computeTabLayout keeps every tab readable and scrolls cleanly when crowded
   assert.equal(layout.items[20].mode, "smart");
   assert.equal(layout.items[0].label, "CLI");
   assert.ok(layout.items[0].w < layout.items[20].w, "short tab should not waste space");
+  const spacious = computeTabLayout(tabs.slice(0, 4), 1100, false);
+  assert.ok(spacious.gap > layout.gap && spacious.items[0].padL > layout.items[0].padL, "spacious bars should relax padding and gap");
 });
 
 test("computeTabLayout keeps readable word labels on mobile and scrolls smoothly", () => {

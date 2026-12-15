@@ -124,4 +124,9 @@ func TestRuleDTabLayoutMath(t *testing.T) {
 	if res.items[0].label != "CLI" || res.items[0].w >= res.items[20].w {
 		t.Fatalf("short title should keep natural width: %+v vs %+v", res.items[0], res.items[20])
 	}
+	spacious := computeTabLayout(inputs[:4], 1100)
+	if spacious.gap <= res.gap || spacious.items[0].padL <= res.items[0].padL {
+		t.Fatalf("padding and gap should relax when spacious: spacious=(gap %v, pad %v) crowded=(gap %v, pad %v)",
+			spacious.gap, spacious.items[0].padL, res.gap, res.items[0].padL)
+	}
 }

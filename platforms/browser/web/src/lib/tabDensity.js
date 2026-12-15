@@ -76,9 +76,10 @@ export function computeTabLayout(workspaces, stripWidth, mobile = false) {
   if (n === 0) return { gap: 2, crowded: false, veryCrowded: false, items: [] };
   const width = stripWidth > 0 ? stripWidth : (mobile ? 260 : 960);
   const perTab = width / n;
+  const spacious = perTab >= (mobile ? 128 : 160);
   const crowded = perTab < (mobile ? 82 : 108);
   const veryCrowded = perTab < (mobile ? 60 : 82);
-  const gap = veryCrowded ? 1 : 2;
+  const gap = veryCrowded ? 1 : (crowded ? 2 : (spacious ? (mobile ? 4 : 5) : 3));
   const avail = Math.max(0, width - gap * Math.max(0, n - 1));
   const activeIdx = workspaces.findIndex(w => w.active);
   const allTitles = workspaces.map(w => w.title || "");
@@ -128,8 +129,8 @@ export function computeTabLayout(workspaces, stripWidth, mobile = false) {
     const unrW = !isAct && !isAsk && ws.unread > 0 ? (badgeMode === "text" ? 18 : 12) + ig : 0;
 
     if (isAct) {
-      const pl = crowded ? 6 : 7;
-      const pr = 4;
+      const pl = spacious ? 10 : (crowded ? 6 : 8);
+      const pr = spacious ? 6 : (crowded ? 4 : 5);
       const label = mobile ? smartTabLabel(title, allTitles, true) : title;
       const ch = pl + pr + 2 + icoW + 18 + ig + dirtyW + 2;
       const nat = ch + label.length * CHAR_W;
@@ -141,7 +142,7 @@ export function computeTabLayout(workspaces, stripWidth, mobile = false) {
       weights.push(2.4);
       specs.push({ mode: "full", padL: pl, padR: pr, innerGap: ig, label, badgeMode });
     } else {
-      const pl = veryCrowded ? 4 : (crowded ? 5 : 6);
+      const pl = spacious ? 9 : (veryCrowded ? 4 : (crowded ? 5 : 7));
       const pr = pl;
       const label = smartTabLabel(title, allTitles, crowded);
       const ch = pl + pr + 2 + icoW + unrW + dirtyW + 2;

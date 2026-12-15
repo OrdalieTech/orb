@@ -682,9 +682,15 @@ internal fun computeMobileTabLayout(tabs: List<Tab>, activeIdx: Int, stripDp: Fl
     if (tabs.isEmpty()) return MobileTabStripLayout(3f, emptyList())
     val n = tabs.size
     val perTab = stripDp / n
+    val spacious = perTab >= 128f
     val crowded = perTab < 82f
     val veryCrowded = perTab < 60f
-    val gap = if (veryCrowded) 1f else 2f
+    val gap = when {
+        veryCrowded -> 1f
+        crowded -> 2f
+        spacious -> 4f
+        else -> 3f
+    }
     val avail = (stripDp - 12f - gap * (n - 1).coerceAtLeast(0)).coerceAtLeast(0f)
     val allTitles = tabs.map { it.name }
     val charW = 7.2f
@@ -700,8 +706,8 @@ internal fun computeMobileTabLayout(tabs: List<Tab>, activeIdx: Int, stripDp: Fl
         val isNear = d == 1 || isAsk
         when {
             isAct -> {
-                val ps = if (crowded) 6f else 8f
-                val pe = 4f
+                val ps = if (spacious) 10f else if (crowded) 6f else 8f
+                val pe = if (spacious) 6f else 4f
                 val lbl = smartMobileTabLabel(t.name, allTitles, true)
                 val nat = ps + pe + 2f + 30f + lbl.length * charW
                 val fl = minOf(nat, minOf(148f, maxOf(92f, stripDp * 0.54f))).coerceAtLeast(62f)
@@ -710,7 +716,7 @@ internal fun computeMobileTabLayout(tabs: List<Tab>, activeIdx: Int, stripDp: Fl
                 MobileTabItemLayout(fl, ps, pe, lbl, pipOnly = false, compactBadge = veryCrowded)
             }
             else -> {
-                val ps = if (veryCrowded) 4f else if (crowded) 5f else 6f
+                val ps = if (spacious) 9f else if (veryCrowded) 4f else if (crowded) 5f else 7f
                 val pe = ps
                 val lbl = smartMobileTabLabel(t.name, allTitles, crowded)
                 val badgeW = if (t.unread > 0 && !isAsk) (if (veryCrowded) 14f else 18f) else 0f

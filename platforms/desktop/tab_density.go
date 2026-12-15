@@ -154,11 +154,17 @@ func computeTabLayout(tabs []tabLayoutInput, stripWidth float32) tabLayoutResult
 	}
 	narrow := width < 500
 	perTab := width / float32(n)
+	spacious := perTab >= map[bool]float32{true: 128, false: 160}[narrow]
 	crowded := perTab < map[bool]float32{true: 82, false: 108}[narrow]
 	veryCrowded := perTab < map[bool]float32{true: 60, false: 82}[narrow]
-	gap := float32(2)
-	if veryCrowded {
+	gap := float32(3)
+	switch {
+	case veryCrowded:
 		gap = 1
+	case crowded:
+		gap = 2
+	case spacious:
+		gap = map[bool]float32{true: 4, false: 5}[narrow]
 	}
 	avail := max(0, width-gap*float32(max(0, n-1)))
 	activeIdx := -1
@@ -267,8 +273,10 @@ func computeTabLayout(tabs []tabLayoutInput, stripWidth float32) tabLayoutResult
 		}
 
 		if isAct {
-			pl, pr := float32(7), float32(4)
-			if crowded {
+			pl, pr := float32(8), float32(5)
+			if spacious {
+				pl, pr = 10, 6
+			} else if crowded {
 				pl, pr = 6, 4
 			}
 			lbl := t.title
@@ -287,8 +295,10 @@ func computeTabLayout(tabs []tabLayoutInput, stripWidth float32) tabLayoutResult
 			mins[i], wants[i], weights[i] = fl, cp, 2.4
 			items[i] = tabLayoutItem{padL: pl, padR: pr, innerGap: ig, label: lbl, mode: "full", badgeMode: badgeMode}
 		} else {
-			pl, pr := float32(6), float32(6)
-			if veryCrowded {
+			pl, pr := float32(7), float32(7)
+			if spacious {
+				pl, pr = 9, 9
+			} else if veryCrowded {
 				pl, pr = 4, 4
 			} else if crowded {
 				pl, pr = 5, 5
