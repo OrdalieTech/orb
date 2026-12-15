@@ -539,9 +539,14 @@
     flex-shrink: 0;
     height: 100%;
     background: transparent;
+    border-right: 1px solid var(--rule-soft);
     user-select: none;
     transition: width 165ms cubic-bezier(0.22, 1, 0.36, 1);
     z-index: 6;
+  }
+  .sidebar.right {
+    border-right: 0;
+    border-left: 1px solid var(--rule-soft);
   }
   .sidebar.resizing { transition: none; }
   .sb-resize {

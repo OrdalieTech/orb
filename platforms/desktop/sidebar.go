@@ -123,6 +123,11 @@ func (a *app) sidebar() {
 		s.Width(w), s.Height(s.Fill), s.NoShrink(true), s.Background(pal.bg), s.Overflow(s.Clip),
 		ui.Animate(&ui.Transition{Match: tabMatch{"nav-sidebar"}, Animation: ui.Animation{Duration: 165 * time.Millisecond, Ease: ui.EaseOut}, Width: true}),
 	)
+	if rightEdge {
+		col.Style(s.BorderWidth(0, 0, 0, 1), s.BorderColor(pal.rule.Alpha(0.6)))
+	} else {
+		col.Style(s.BorderWidth(0, 1, 0, 0), s.BorderColor(pal.rule.Alpha(0.6)))
+	}
 
 	col.Children(func() {
 		machines := make([]Machine, 0, len(o.home.Machines))
@@ -557,6 +562,11 @@ func (a *app) sidebarRail(topPad float32, rightEdge bool) {
 		s.Width(collapsedSidebarWidth), s.Height(s.Fill), s.NoShrink(true),
 		s.Background(pal.bg), s.Align(s.Center), s.Padding(topPad, 4, 10, 4), s.Gap(4),
 	)
+	if rightEdge {
+		rail.Style(s.BorderWidth(0, 0, 0, 1), s.BorderColor(pal.rule.Alpha(0.6)))
+	} else {
+		rail.Style(s.BorderWidth(0, 1, 0, 0), s.BorderColor(pal.rule.Alpha(0.6)))
+	}
 	rail.Children(func() {
 		homeColor := pal.meta
 		if a.home {
