@@ -935,6 +935,32 @@ type errorReader struct{}
 
 func (errorReader) Read([]byte) (int, error) { return 0, errors.New("stdin was read") }
 
+func TestRunCLIModelsListsEnabledAntigravity(t *testing.T) {
+	agentDir := t.TempDir()
+	t.Setenv("ORB_AGENT_DIR", agentDir)
+	t.Setenv("HOME", t.TempDir())
+	t.Chdir(t.TempDir())
+	binDir := t.TempDir()
+	agy := "agy"
+	if runtime.GOOS == "windows" {
+		agy += ".exe"
+	}
+	if err := os.WriteFile(filepath.Join(binDir, agy), []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if err := os.WriteFile(filepath.Join(agentDir, "settings.json"), []byte(`{"plugins":{"antigravity":true}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout bytes.Buffer
+	if code := runCLI(context.Background(), []string{"models", "--json"}, cliStreams{Stdin: strings.NewReader(""), Stdout: &stdout, Stderr: io.Discard}); code != 0 {
+		t.Fatalf("models --json: code %d, %s", code, stdout.String())
+	}
+	if !strings.Contains(stdout.String(), `"model":"antigravity/gemini-4-neon"`) {
+		t.Fatalf("enabled Antigravity model missing from models --json: %s", stdout.String())
+	}
+}
+
 func TestRunCLIModelsListsAndSetsTheDefault(t *testing.T) {
 	agentDir := t.TempDir()
 	t.Setenv("ORB_AGENT_DIR", agentDir)
