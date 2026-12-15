@@ -461,6 +461,14 @@ func (a *app) launcherActions(add func(launcherItem, ...string)) {
 	}
 	action("Cycle reasoning level", "⇧Tab", "thinking effort", icOptions, a.cycleReasoning)
 	action("Toggle tool outputs", ui.ShortcutText(ui.Ctrl, ui.KeyO), "expand collapse", icTerminal, a.toggleToolOutputs)
+	action("Toggle sidebar", keys("B"), "navigation left right rail ⇧↑↓", icSplitH, a.toggleSidebar)
+	action("Switch navigation bar", "", "topbar sidebar", icOptions, func() {
+		if a.isSidebar() {
+			a.setNavMode("topbar")
+		} else {
+			a.setNavMode("sidebar")
+		}
+	})
 	action("Toggle workspace carousel", keys("\\"), "barillet peek margins center focus", icSplitH, func() {
 		a.carouselOff = !a.carouselOff
 	})

@@ -743,7 +743,6 @@
           <div class="row">
             <div class="row-main">
               <strong>theme</strong>
-              <p class="meta">Light (warm aluminum) · Dark (matte black)</p>
             </div>
             <div class="seg">
               {#each ["auto", "light", "dark"] as mode}
@@ -755,6 +754,69 @@
               {/each}
             </div>
           </div>
+
+          <div class="row">
+            <div class="row-main">
+              <strong>navigation</strong>
+            </div>
+            <div class="seg">
+              {#each [["topbar", "top bar"], ["sidebar", "sidebar"]] as [mode, lbl]}
+                <button
+                  type="button"
+                  class:on={orb.navMode === mode}
+                  onclick={() => orb.setNavMode(mode)}
+                >{lbl}</button>
+              {/each}
+            </div>
+          </div>
+
+          {#if orb.navMode === "sidebar"}
+            <div class="row">
+              <div class="row-main">
+                <strong>sidebar side</strong>
+              </div>
+              <div class="seg">
+                {#each ["left", "right"] as side}
+                  <button
+                    type="button"
+                    class:on={orb.sidebarSide === side}
+                    onclick={() => orb.setSidebarSide(side)}
+                  >{side}</button>
+                {/each}
+              </div>
+            </div>
+
+            <div class="row">
+              <div class="row-main">
+                <strong>sidebar width</strong>
+                <p class="meta">{orb.sidebarWidth}px</p>
+              </div>
+              <div class="seg">
+                {#each [[210, "compact"], [252, "normal"], [310, "wide"]] as [px, lbl]}
+                  <button
+                    type="button"
+                    class:on={Math.abs(orb.sidebarWidth - px) <= 12}
+                    onclick={() => orb.setSidebarWidth(px, true)}
+                  >{lbl}</button>
+                {/each}
+              </div>
+            </div>
+
+            <div class="row">
+              <div class="row-main">
+                <strong>recent threads</strong>
+              </div>
+              <div class="seg">
+                {#each [[true, "show"], [false, "hide"]] as [val, lbl]}
+                  <button
+                    type="button"
+                    class:on={orb.sidebarRecent === val}
+                    onclick={() => orb.setSidebarRecent(val)}
+                  >{lbl}</button>
+                {/each}
+              </div>
+            </div>
+          {/if}
         </div>
 
         <div class="sec">

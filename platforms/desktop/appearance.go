@@ -40,6 +40,18 @@ func (a *app) restoreAppearance(c *ui.Context) {
 	if a.splitOpacity.Peek() == 0 && prefs.UnfocusedDim != nil {
 		a.splitOpacity.Set(min(max(*prefs.UnfocusedDim, 0.50), 1))
 	}
+	if a.navMode == "" && (prefs.NavMode == "sidebar" || prefs.NavMode == "topbar") {
+		a.navMode = prefs.NavMode
+	}
+	if a.sidebarSide == "" && (prefs.SidebarSide == "left" || prefs.SidebarSide == "right") {
+		a.sidebarSide = prefs.SidebarSide
+	}
+	if a.sidebarWidth == 0 && prefs.SidebarWidth >= 190 {
+		a.sidebarWidth = min(prefs.SidebarWidth, 360)
+	}
+	if prefs.SidebarRecent != nil {
+		a.sidebarHideRecent = !*prefs.SidebarRecent
+	}
 }
 
 func (a *app) inactiveOpacity() float64 {
@@ -125,6 +137,42 @@ func (a *app) appearanceScreen() {
 		dim := ui.NewSignal(slices.Index(opacities, cmp.Or(a.splitOpacity.Peek(), defaultSplitOpacity)))
 		appearanceChoices("Dim inactive panes", []string{"Off", "Subtle", "Strong"}, dim, func(i int) {
 			a.setSplitOpacity(opacities[i])
+		})
+
+		navModes := []string{"topbar", "sidebar"}
+		navIdx := ui.NewSignal(slices.Index(navModes, cmp.Or(a.navMode, "topbar")))
+		heading("Navigation", func() string { return "" })
+		appearanceChoices("Navigation", []string{"Top bar", "Sidebar"}, navIdx, func(i int) {
+			a.setNavMode(navModes[i])
+		})
+
+		ui.Show(func() bool { return navIdx.Get() == 1 }, func() {
+			sides := []string{"left", "right"}
+			sideIdx := ui.NewSignal(slices.Index(sides, cmp.Or(a.sidebarSide, "left")))
+			heading("Sidebar side", func() string { return "" })
+			appearanceChoices("Sidebar side", []string{"Left", "Right"}, sideIdx, func(i int) {
+				a.setSidebarSide(sides[i])
+			})
+
+			widths := []int{210, defaultSidebarWidth, 310}
+			curW := int(a.sidebarEffectiveWidth())
+			wSel := 1
+			if curW <= 225 {
+				wSel = 0
+			} else if curW >= 285 {
+				wSel = 2
+			}
+			widthIdx := ui.NewSignal(wSel)
+			heading("Sidebar width", func() string { return fmt.Sprintf("%dpx", widths[widthIdx.Get()]) })
+			appearanceChoices("Sidebar width", []string{"Compact", "Normal", "Wide"}, widthIdx, func(i int) {
+				a.setSidebarWidth(widths[i])
+			})
+
+			recIdx := ui.NewSignal(map[bool]int{true: 0, false: 1}[a.showSidebarRecent()])
+			heading("Recent threads", func() string { return "" })
+			appearanceChoices("Recent threads", []string{"Show", "Hide"}, recIdx, func(i int) {
+				a.setSidebarRecent(i == 0)
+			})
 		})
 	})
 }

@@ -12,6 +12,10 @@ type ClientPrefs struct {
 	HiddenPeers    []string `json:"hidden_peers,omitempty"`    // peer IDs hidden on Home
 	DismissedVer   string   `json:"dismissed_ver,omitempty"`   // snoozed release version
 	DismissedUntil int64    `json:"dismissed_until,omitempty"` // unix seconds snooze expiry
+	NavMode        string   `json:"nav_mode,omitempty"`        // "" | "topbar" | "sidebar"
+	SidebarSide    string   `json:"sidebar_side,omitempty"`    // "" | "left" | "right"
+	SidebarWidth   int      `json:"sidebar_width,omitempty"`   // 190..360 (0 = default 252)
+	SidebarRecent  *bool    `json:"sidebar_recent,omitempty"`  // nil = default true
 }
 
 // DefaultUnfocusedDim is the default opacity applied to unfocused panes inside a split
@@ -41,6 +45,19 @@ func (p ClientPrefs) Normalize() ClientPrefs {
 		}
 		p.HiddenPeers = dedup
 	}
+	switch p.NavMode {
+	case "", "topbar", "sidebar":
+	default:
+		p.NavMode = "topbar"
+	}
+	switch p.SidebarSide {
+	case "", "left", "right":
+	default:
+		p.SidebarSide = "left"
+	}
+	if p.SidebarWidth != 0 {
+		p.SidebarWidth = min(max(p.SidebarWidth, 190), 360)
+	}
 	return p
 }
 
@@ -69,6 +86,19 @@ func (p ClientPrefs) Merge(patch ClientPrefsPatch) ClientPrefs {
 	if patch.DismissedUntil != nil {
 		p.DismissedUntil = *patch.DismissedUntil
 	}
+	if patch.NavMode != nil {
+		p.NavMode = *patch.NavMode
+	}
+	if patch.SidebarSide != nil {
+		p.SidebarSide = *patch.SidebarSide
+	}
+	if patch.SidebarWidth != nil {
+		p.SidebarWidth = *patch.SidebarWidth
+	}
+	if patch.SidebarRecent != nil {
+		v := *patch.SidebarRecent
+		p.SidebarRecent = &v
+	}
 	return p.Normalize()
 }
 
@@ -81,4 +111,8 @@ type ClientPrefsPatch struct {
 	HiddenPeers    *[]string `json:"hidden_peers,omitempty"`
 	DismissedVer   *string   `json:"dismissed_ver,omitempty"`
 	DismissedUntil *int64    `json:"dismissed_until,omitempty"`
+	NavMode        *string   `json:"nav_mode,omitempty"`
+	SidebarSide    *string   `json:"sidebar_side,omitempty"`
+	SidebarWidth   *int      `json:"sidebar_width,omitempty"`
+	SidebarRecent  *bool     `json:"sidebar_recent,omitempty"`
 }

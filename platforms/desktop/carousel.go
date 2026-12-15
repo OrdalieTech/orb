@@ -106,7 +106,7 @@ func (a *app) wsFocusProgress(i int) float32 {
 // workspaces (indices 1..N) genuinely mounted side-by-side on the native horizontal rail,
 // matching mobile and web behavior.
 func (a *app) carouselActive(winW float32) bool {
-	if winW < carouselMinWidth || a.carouselOff || a.overview {
+	if winW < carouselMinWidth || a.carouselOff || a.overview || a.isSidebar() {
 		return false
 	}
 	return len(a.workspaces) >= 1

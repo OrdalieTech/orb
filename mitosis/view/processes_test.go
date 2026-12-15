@@ -93,13 +93,22 @@ func TestClientPrefsMergeAndNormalize(t *testing.T) {
 	scale := 3.0
 	theme := "dark"
 	peers := []string{"p1", "p2", "p1"}
+	nav := "sidebar"
+	side := "right"
+	sw := 999
+	recent := false
 	got := (ClientPrefs{}).Merge(ClientPrefsPatch{
-		Theme:        &theme,
-		FontScale:    &scale,
-		UnfocusedDim: &dim,
-		HiddenPeers:  &peers,
+		Theme:         &theme,
+		FontScale:     &scale,
+		UnfocusedDim:  &dim,
+		HiddenPeers:   &peers,
+		NavMode:       &nav,
+		SidebarSide:   &side,
+		SidebarWidth:  &sw,
+		SidebarRecent: &recent,
 	})
-	if got.Theme != "dark" || got.FontScale != 1.6 || *got.UnfocusedDim != 0.50 || len(got.HiddenPeers) != 2 {
+	if got.Theme != "dark" || got.FontScale != 1.6 || *got.UnfocusedDim != 0.50 || len(got.HiddenPeers) != 2 ||
+		got.NavMode != "sidebar" || got.SidebarSide != "right" || got.SidebarWidth != 360 || got.SidebarRecent == nil || *got.SidebarRecent {
 		t.Fatalf("normalized prefs = %+v", got)
 	}
 }

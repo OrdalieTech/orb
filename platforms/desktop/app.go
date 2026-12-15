@@ -51,68 +51,75 @@ type pendingAttachment struct {
 // app is everything the window shows that the view does not say: where it is, each conversation's
 // draft, the sheets open.
 type app struct {
-	o                *Orb
-	stack            []screen
-	tab              string                         // the conversation shown, "" for Home
-	allOpen          bool                           // Home shows every open conversation, not the first few
-	target           [2]string                      // the machine and folder Home's next message starts in; none, this computer
-	instant          bool                           // a key acted: the frame shows what it did at once, nothing a key does animates
-	closed           []string                       // the threads of the tabs closed, newest last, which ⌘⇧T reopens
-	scale            float32                        // the window's zoom (⌘= ⌘- ⌘0), 0 for 1
-	appearanceLoaded bool                           // the first state supplied the window's preferences
-	themeMode        string                         // auto, light or dark
-	splitOpacity     *ui.Signal[float64]            // shared by retained split panes
-	entering         style.Attr                     // how the tile being built shows what it switched to
-	rev              *ui.Signal[int]                // bumped when state changes to re-run dynamic view
-	sigs             map[string]*ui.Signal[string]  // cached text-input signals keyed by id
-	drafts           map[string]string              // each conversation's draft, "" for Home's
-	attachments      map[string][]pendingAttachment // per-tab pending attachments, "" for Home
-	attachSeq        int                            // monotonic id for pendingAttachment
-	focus            int                            // asked to focus the prompt box, each time it grows
-	typed            string                         // printable text typed while unfocused, forwarded into the active prompt box
-	lastSel          string                         // latest non-empty text selection in a turn or file editor
-	lastSelTab       string                         // tab/pane ID that owns lastSel
-	selSeen          bool                           // true if any selectable element had a selection this frame
-	picker           *picker
-	rename           *renaming
-	root             *tile                 // the active workspace's tile tree (or Home leaf when a.home)
-	active           *tile                 // the tile the keys act on; a.tab is its conversation
-	workspaces       []*workspace          // Arc-style top-level tabs, each owning its own split tree
-	activeWS         int                   // index into workspaces
-	home             bool                  // true when showing Home (ORB) instead of a workspace
-	wsSeq            int                   // monotonic id generator for workspaces
-	wsDragOverID     string                // workspace id hovered during workspace-tab drag ("" when none)
-	wsDragAfter      bool                  // true when drop-insertion bar shows on right edge of wsDragOverID
-	wsTabEls         map[string]ui.Element // workspace tab elements for ScrollIntoView
-	wsLastScrolledID string                // last active workspace id scrolled into view
-	building         *tile                 // the tile being built
-	corner           bool                  // it reaches the window's top right, where the window's controls are
-	left             bool                  // or its top left, where the traffic lights are
-	narrow           bool                  // it is too narrow for its bar's details
-	tight            bool                  // and for its gauges: a column among four or five
-	barHover         bool                  // the pointer is on its bar, which shows its controls
-	tools            bool                  // they are drawn: left of its readings, which then stay put
-	dragging         bool                  // something is dragged: the tiles show where it would drop
-	dragNow          bool                  // a source said so in this frame
-	linger           int                   // frames the tiles keep taking a drop after the drag, which arrives after release
-	morph            time.Time             // until when the tiles glide to new places
-	zoomed           *tile                 // the tile shown alone, nil for the layout
-	savedTiles       []byte                // the layout as last saved
-	tileClock        *ui.Context
-	cancelTileSave   func()
-	model            string            // the conversation whose model sheet shows, next for a machine's default
-	defaultOf        string            // that machine
-	fresh            *Tab              // what a new conversation starts on: this computer's models and default, nil until read
-	reading          map[string]*Tab   // in-flight default lookup per machine
-	viewing          [2]string         // an image shown whole: its reference and conversation
-	viewRefs         []string          // all image references in the conversation for gallery navigation
-	viewIndex        int               // current index in viewRefs
-	notice           string            // one line that fades: copied, or why something failed
-	noticeSeq        int               // guards toast expiry timers against stomping newer notices
-	noticeTTL        time.Duration     // optional override for toast auto-dismissal (0 = default 3s/4.5s)
-	undo             func()            // what takes back what it says, while it shows
-	shells           map[string]*shell // each conversation's terminal, while it lives
-	defaults         map[string]*Tab   // what a new conversation on each machine starts on, as it last said
+	o                 *Orb
+	stack             []screen
+	tab               string                         // the conversation shown, "" for Home
+	allOpen           bool                           // Home shows every open conversation, not the first few
+	target            [2]string                      // the machine and folder Home's next message starts in; none, this computer
+	instant           bool                           // a key acted: the frame shows what it did at once, nothing a key does animates
+	closed            []string                       // the threads of the tabs closed, newest last, which ⌘⇧T reopens
+	scale             float32                        // the window's zoom (⌘= ⌘- ⌘0), 0 for 1
+	appearanceLoaded  bool                           // the first state supplied the window's preferences
+	themeMode         string                         // auto, light or dark
+	splitOpacity      *ui.Signal[float64]            // shared by retained split panes
+	navMode           string                         // "" | "topbar" | "sidebar"
+	sidebarSide       string                         // "" | "left" | "right"
+	sidebarWidth      int                            // 190..360 (0 = defaultSidebarWidth)
+	sidebarHideRecent bool                           // true hides the Recent section in sidebar
+	sidebarCollapsed  bool                           // collapsed to 42px vertical channel rail
+	sidebarQuery      string                         // live filter input inside sidebar
+	sidebarPeer       string                         // optional device filter inside sidebar
+	entering          style.Attr                     // how the tile being built shows what it switched to
+	rev               *ui.Signal[int]                // bumped when state changes to re-run dynamic view
+	sigs              map[string]*ui.Signal[string]  // cached text-input signals keyed by id
+	drafts            map[string]string              // each conversation's draft, "" for Home's
+	attachments       map[string][]pendingAttachment // per-tab pending attachments, "" for Home
+	attachSeq         int                            // monotonic id for pendingAttachment
+	focus             int                            // asked to focus the prompt box, each time it grows
+	typed             string                         // printable text typed while unfocused, forwarded into the active prompt box
+	lastSel           string                         // latest non-empty text selection in a turn or file editor
+	lastSelTab        string                         // tab/pane ID that owns lastSel
+	selSeen           bool                           // true if any selectable element had a selection this frame
+	picker            *picker
+	rename            *renaming
+	root              *tile                 // the active workspace's tile tree (or Home leaf when a.home)
+	active            *tile                 // the tile the keys act on; a.tab is its conversation
+	workspaces        []*workspace          // Arc-style top-level tabs, each owning its own split tree
+	activeWS          int                   // index into workspaces
+	home              bool                  // true when showing Home (ORB) instead of a workspace
+	wsSeq             int                   // monotonic id generator for workspaces
+	wsDragOverID      string                // workspace id hovered during workspace-tab drag ("" when none)
+	wsDragAfter       bool                  // true when drop-insertion bar shows on right edge of wsDragOverID
+	wsTabEls          map[string]ui.Element // workspace tab elements for ScrollIntoView
+	wsLastScrolledID  string                // last active workspace id scrolled into view
+	building          *tile                 // the tile being built
+	corner            bool                  // it reaches the window's top right, where the window's controls are
+	left              bool                  // or its top left, where the traffic lights are
+	narrow            bool                  // it is too narrow for its bar's details
+	tight             bool                  // and for its gauges: a column among four or five
+	barHover          bool                  // the pointer is on its bar, which shows its controls
+	tools             bool                  // they are drawn: left of its readings, which then stay put
+	dragging          bool                  // something is dragged: the tiles show where it would drop
+	dragNow           bool                  // a source said so in this frame
+	linger            int                   // frames the tiles keep taking a drop after the drag, which arrives after release
+	morph             time.Time             // until when the tiles glide to new places
+	zoomed            *tile                 // the tile shown alone, nil for the layout
+	savedTiles        []byte                // the layout as last saved
+	tileClock         *ui.Context
+	cancelTileSave    func()
+	model             string            // the conversation whose model sheet shows, next for a machine's default
+	defaultOf         string            // that machine
+	fresh             *Tab              // what a new conversation starts on: this computer's models and default, nil until read
+	reading           map[string]*Tab   // in-flight default lookup per machine
+	viewing           [2]string         // an image shown whole: its reference and conversation
+	viewRefs          []string          // all image references in the conversation for gallery navigation
+	viewIndex         int               // current index in viewRefs
+	notice            string            // one line that fades: copied, or why something failed
+	noticeSeq         int               // guards toast expiry timers against stomping newer notices
+	noticeTTL         time.Duration     // optional override for toast auto-dismissal (0 = default 3s/4.5s)
+	undo              func()            // what takes back what it says, while it shows
+	shells            map[string]*shell // each conversation's terminal, while it lives
+	defaults          map[string]*Tab   // what a new conversation on each machine starts on, as it last said
 
 	expanded        map[string]bool          // the actions open, by tab and key
 	activityToggled map[string]int           // per-tab disclosure revision of the live activity bar
@@ -468,50 +475,86 @@ func (a *app) view() {
 			}
 		})
 
+		type navShellKey struct {
+			sidebar bool
+			right   bool
+		}
+		renderStage := func() {
+			// Main Stage: in carousel mode, stageKey excludes rev & activeWS so the native
+			// ScrollSnap row stays permanently mounted for smooth 120Hz Metal scrolling & springs!
+			ui.DynamicOn(func() stageKey {
+				stageW := c.Size().Get().Width - a.sidebarRenderedWidth()
+				return a.currentStageKey(stageW, c.Theme().Dark)
+			}, func(k stageKey) {
+				stageW := c.Size().Get().Width - a.sidebarRenderedWidth()
+				if wide := stageW >= carouselMinWidth; wide != a.wide {
+					a.wide = wide
+					a.syncShownTabs()
+				}
+				switch k.mode {
+				case "overview":
+					defer beginClickScope(c, "overview")()
+					a.carouselScroll = nil
+					a.carouselCards = nil
+					a.overviewScreen()
+				case "carousel":
+					a.renderNativeCarousel(float32(k.winW))
+				default:
+					defer beginClickScope(c, "plain")()
+					a.carouselScroll = nil
+					a.carouselCards = nil
+					top := a.onScreen()
+					if top != a.zoomed {
+						a.zoomed = nil
+					}
+					ui.Column().Style(style.Grow(1), style.Basis(0), style.Width(style.Fill)).Children(func() {
+						a.layout(top, true, true)
+					})
+					a.building = nil
+					a.saveTiles()
+				}
+			})
+		}
+
 		type barKey struct {
 			rev  int
 			dark bool
 		}
-		ui.DynamicOn(func() barKey {
-			return barKey{a.bothRev(), c.Theme().Dark}
-		}, func(barKey) {
-			defer beginClickScope(c, "topBar")()
-			if !a.overview {
-				a.topBar()
-			}
-		})
-
-		// Main Stage: in carousel mode, stageKey excludes rev & activeWS so the native
-		// ScrollSnap row stays permanently mounted for smooth 120Hz Metal scrolling & springs!
-		ui.DynamicOn(func() stageKey {
-			return a.currentStageKey(c.Size().Get().Width, c.Theme().Dark)
-		}, func(k stageKey) {
-			if wide := c.Size().Get().Width >= carouselMinWidth; wide != a.wide {
-				a.wide = wide
-				a.syncShownTabs()
-			}
-			switch k.mode {
-			case "overview":
-				defer beginClickScope(c, "overview")()
-				a.carouselScroll = nil
-				a.carouselCards = nil
-				a.overviewScreen()
-			case "carousel":
-				a.renderNativeCarousel(float32(k.winW))
-			default:
-				defer beginClickScope(c, "plain")()
-				a.carouselScroll = nil
-				a.carouselCards = nil
-				top := a.onScreen()
-				if top != a.zoomed {
-					a.zoomed = nil
-				}
-				ui.Column().Style(style.Grow(1), style.Basis(0), style.Width(style.Fill)).Children(func() {
-					a.layout(top, true, true)
+		ui.DynamicOn(func() navShellKey {
+			_ = a.bothRev()
+			return navShellKey{sidebar: a.isSidebar(), right: a.sidebarSide == "right"}
+		}, func(shell navShellKey) {
+			if !shell.sidebar {
+				ui.DynamicOn(func() barKey {
+					return barKey{a.bothRev(), c.Theme().Dark}
+				}, func(barKey) {
+					defer beginClickScope(c, "topBar")()
+					if !a.overview {
+						a.topBar()
+					}
 				})
-				a.building = nil
-				a.saveTiles()
+				renderStage()
+				return
 			}
+			renderSidebar := func() {
+				ui.DynamicOn(func() barKey {
+					return barKey{a.bothRev(), c.Theme().Dark}
+				}, func(barKey) {
+					defer beginClickScope(c, "topBar")()
+					if !a.overview {
+						a.sidebar()
+					}
+				})
+			}
+			ui.Row().Key("sidebar-shell").Style(style.Grow(1), style.Basis(0), style.Width(style.Fill), style.Height(style.Fill), style.MinWidth(0)).Children(func() {
+				if !shell.right {
+					renderSidebar()
+				}
+				ui.Column().Key("sidebar-stage").Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Height(style.Fill)).Children(renderStage)
+				if shell.right {
+					renderSidebar()
+				}
+			})
 		})
 
 		// Persistent overlays: each modal/popover mounts its DialogBase ONCE while open so typing,
@@ -1207,12 +1250,21 @@ func (a *app) shortcuts() {
 		// TUI parity: Shift+Tab cycles reasoning level; Ctrl+O expands/collapses tool outputs.
 		on(ui.Shift, ui.KeyTab, a.cycleReasoning)
 		on(ui.Ctrl, ui.KeyO, a.toggleToolOutputs)
-		// Shift+Left / Shift+Right switch tabs smoothly (keeping carousel slide animations enabled).
+		// Shift+Left/Right (and Shift+Up/Down in sidebar mode) switch tabs smoothly.
 		if (a.active == nil || !a.active.boxAt.FocusWithin()) && !a.overview && a.rename == nil && a.picker == nil && a.model == "" && len(a.stack) == 0 {
 			ui.Shortcut(ui.Shift, ui.KeyLeft, func() { a.move(-1); a.bump() })
 			ui.Shortcut(ui.Shift, ui.KeyRight, func() { a.move(1); a.bump() })
+			if a.isSidebar() {
+				ui.Shortcut(ui.Shift, ui.KeyUp, func() { a.move(-1); a.bump() })
+				ui.Shortcut(ui.Shift, ui.KeyDown, func() { a.move(1); a.bump() })
+			}
+		}
+		if a.isSidebar() && !a.overview && a.rename == nil && a.picker == nil && a.model == "" && len(a.stack) == 0 {
+			ui.Shortcut(cmd|ui.Shift, ui.KeyUp, func() { a.move(-1); a.bump() })
+			ui.Shortcut(cmd|ui.Shift, ui.KeyDown, func() { a.move(1); a.bump() })
 		}
 	}
+	on(cmd, ui.KeyB, a.toggleSidebar)
 	on(cmd, ui.KeyG, func() {
 		if len(o.state.Tabs) > 0 || a.overview {
 			a.overview = !a.overview

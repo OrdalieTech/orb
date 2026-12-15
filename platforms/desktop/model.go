@@ -79,6 +79,10 @@ type ClientPrefs struct {
 	HiddenPeers    []string `json:"hidden_peers,omitempty"`
 	DismissedVer   string   `json:"dismissed_ver,omitempty"`
 	DismissedUntil int64    `json:"dismissed_until,omitempty"`
+	NavMode        string   `json:"nav_mode,omitempty"`
+	SidebarSide    string   `json:"sidebar_side,omitempty"`
+	SidebarWidth   int      `json:"sidebar_width,omitempty"`
+	SidebarRecent  *bool    `json:"sidebar_recent,omitempty"`
 }
 
 type Usage struct {

@@ -334,15 +334,21 @@
       }
     }
 
-    // Shift+Left / Shift+Right: switch tabs when prompt is empty (select text normally when non-empty)
+    // Shift+Left/Right (and Shift+Up/Down in sidebar mode): switch tabs when prompt is empty
     if (
       e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey &&
-      (e.key === "ArrowLeft" || e.key === "ArrowRight") &&
       draft === ""
     ) {
-      e.preventDefault();
-      orb.stepTab(e.key === "ArrowRight" ? 1 : -1);
-      return;
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        e.preventDefault();
+        orb.stepTab(e.key === "ArrowRight" ? 1 : -1);
+        return;
+      }
+      if (orb.navMode === "sidebar" && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+        e.preventDefault();
+        orb.stepWorkspace(e.key === "ArrowDown" ? 1 : -1);
+        return;
+      }
     }
 
     // Edit last user message on ArrowUp in an empty PromptBox (or fall back to history recall)

@@ -11,6 +11,7 @@
   } from "./lib/utils.js";
   import PairScreen from "./components/PairScreen.svelte";
   import TopBar from "./components/TopBar.svelte";
+  import Sidebar from "./components/Sidebar.svelte";
   import Overview from "./components/Overview.svelte";
   import MitosisMap from "./components/MitosisMap.svelte";
   import TileTree from "./components/TileTree.svelte";
@@ -250,14 +251,27 @@
       return;
     }
 
-    // Shift+Left / Shift+Right: switch tabs when not typing in an input or selecting text
+    // Shift+Left / Shift+Right (or Shift+Up / Shift+Down in sidebar mode): switch tabs
     if (
-      (e.key === "ArrowLeft" || e.key === "ArrowRight") &&
       e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey &&
       !isEditable(e.target) && !hasTextSelection(e.target)
     ) {
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        e.preventDefault();
+        orb.stepTab(e.key === "ArrowRight" ? 1 : -1);
+        return;
+      }
+      if (orb.navMode === "sidebar" && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+        e.preventDefault();
+        orb.stepWorkspace(e.key === "ArrowDown" ? 1 : -1);
+        return;
+      }
+    }
+
+    // Cmd/Ctrl+Shift+Up / Down: switch sidebar workspaces from anywhere (even while typing)
+    if (mod && e.shiftKey && orb.navMode === "sidebar" && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
       e.preventDefault();
-      orb.stepTab(e.key === "ArrowRight" ? 1 : -1);
+      orb.stepWorkspace(e.key === "ArrowDown" ? 1 : -1);
       return;
     }
 
@@ -277,6 +291,11 @@
 
     // Desktop-aligned Cmd/Ctrl split & tile shortcuts
     if (mod) {
+      if (!e.shiftKey && (key === "b" || code === "KeyB")) {
+        e.preventDefault();
+        orb.toggleSidebar();
+        return;
+      }
       if (key === "d" || code === "KeyD") {
         e.preventDefault();
         orb.splitActiveTile(e.shiftKey ? "bottom" : "right");
@@ -757,8 +776,16 @@
 {:else if orb.screen === "invite" || orb.screen === "approve" || orb.screen === "elsewhere"}
   <PairScreen />
 {:else}
-  <div class="app-shell">
-    <TopBar />
+  <div
+    class="app-shell"
+    class:sidebar-layout={orb.navMode === "sidebar"}
+    class:sidebar-right={orb.navMode === "sidebar" && orb.sidebarSide === "right"}
+  >
+    {#if orb.navMode === "sidebar"}
+      <Sidebar />
+    {:else}
+      <TopBar />
+    {/if}
 
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
@@ -789,7 +816,7 @@
           <MitosisMap />
         {:else if orb.overview}
           <Overview />
-        {:else if orb.carouselEnabled && orb.workspaces.length >= 1}
+        {:else if orb.carouselEnabled && orb.navMode !== "sidebar" && orb.workspaces.length >= 1}
           <WorkspaceCarousel node={displayTree} />
         {:else}
           <div class="panes">
@@ -882,6 +909,12 @@
     display: flex;
     flex-direction: column;
     animation: backdrop-in var(--t-fast) var(--ease);
+  }
+  .app-shell.sidebar-layout {
+    flex-direction: row;
+  }
+  .app-shell.sidebar-layout.sidebar-right {
+    flex-direction: row-reverse;
   }
   .workspace {
     position: relative;

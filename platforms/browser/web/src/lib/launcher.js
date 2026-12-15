@@ -75,6 +75,7 @@ function actions(orb) {
     { icon: "reload", label: "Check for updates", detail: orb.latestRelease ? `latest ${orb.latestRelease}` : "release check", run: () => orb.checkForUpdates(true) },
     { icon: "shared", label: "Pair / Spread Mitosis", detail: "SSH spread, invite link, code, or join", run: () => (orb.spreadModalOpen = true) },
     { icon: "keyboard", label: "Keyboard shortcuts", detail: "full reference", kbd: "?", run: () => (orb.shortcutsOpen = true) },
+    { icon: "options", label: `Navigation: ${orb.navMode === "sidebar" ? "Sidebar" : "Top bar"}`, detail: "switch between top bar and sidebar (⇧↑↓)", kbd: "⌘B", run: () => orb.setNavMode(orb.navMode === "sidebar" ? "topbar" : "sidebar") },
     { icon: "options", label: `Theme: ${orb.theme}`, detail: "cycle auto → light → dark", run: () => orb.applyTheme({ auto: "light", light: "dark", dark: "auto" }[orb.theme] || "auto") },
   ];
 }

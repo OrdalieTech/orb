@@ -411,6 +411,14 @@ func (a *app) promptBox(t *Tab) {
 					}
 					a.bump()
 					return true
+				case a.isSidebar() && k.Mods == ui.Shift && (k.Key == ui.KeyUp || k.Key == ui.KeyDown) && curText == "":
+					if k.Key == ui.KeyUp {
+						a.move(-1)
+					} else {
+						a.move(1)
+					}
+					a.bump()
+					return true
 				case k.Key == ui.KeyEnter && k.Mods == 0:
 					if origin != nil && origin.starting != "" {
 						return true

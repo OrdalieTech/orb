@@ -153,8 +153,7 @@
       <section class="standalone-empty" aria-label="Local browser workspace">
         <img class="field" src={field} alt="" width="480" height="180" />
         {#if defaults && !hasModels}
-          <strong class="empty-title">Running in this tab</strong>
-          <p class="empty-sub">Local to your browser. Add an API key to chat, or pair a device via Mitosis.</p>
+          <strong class="empty-title">Local in this tab</strong>
           <div class="onboard-actions">
             {#each LOCAL_QUICK_PROVIDERS as qp (qp.id)}
               <button
@@ -187,18 +186,16 @@
             {#if keyError}
               <p class="key-note alarm" role="alert">{keyError}</p>
             {:else}
-              <p class="key-note">Stored locally in this browser. Sent only to {pickedProvider.label}.</p>
+              <p class="key-note">Stored in this browser.</p>
             {/if}
           {:else}
             <p class="empty-pair">
-              Have Orb on another machine?
               <button type="button" class="inline-link" onclick={() => (orb.spreadModalOpen = true)}>Pair a device ›</button>
             </p>
           {/if}
         {:else if hasModels}
-          <strong class="empty-title">Ready in this tab</strong>
-          <p class="empty-sub">
-            Running locally in your browser.
+          <strong class="empty-title">Ready</strong>
+          <p class="empty-pair">
             <button type="button" class="inline-link" onclick={() => (orb.spreadModalOpen = true)}>Pair a device ›</button>
           </p>
         {/if}
@@ -407,11 +404,10 @@
   .onboard-card { max-width: 580px; margin: 26px auto 12px; padding: 20px 22px; }
   .empty-scroll { display: flex; flex-direction: column; justify-content: center; }
   .standalone-empty { width: 100%; max-width: 560px; margin: auto; padding: 12px 4px 20px; }
-  .empty-title { display: block; font-size: 20px; font-weight: 650; }
-  .empty-sub { margin: 6px 0 16px; color: var(--mute); font-size: var(--small); line-height: 1.5; }
-  .empty-pair { margin: 14px 0 0; color: var(--meta); font-size: 12px; }
-  .inline-link { color: var(--fg); font-weight: 600; margin-left: 6px; padding: 2px 4px; }
-  .inline-link:hover { background: var(--hover); }
+  .empty-title { display: block; font-size: 20px; font-weight: 650; margin-bottom: 14px; }
+  .empty-pair { margin: 12px 0 0; font-size: 12px; }
+  .inline-link { color: var(--mute); font-weight: 600; padding: 2px 0; }
+  .inline-link:hover { color: var(--fg); }
   .inline-key { display: flex; gap: 6px; margin-top: 12px; }
   .inline-key input {
     flex: 1;

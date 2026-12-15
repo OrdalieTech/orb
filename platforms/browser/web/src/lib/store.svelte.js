@@ -185,6 +185,12 @@ function createOrbStore() {
   let dismissedLaunch = $state("");
   const initialTheme = localStorage.getItem("orb.tab.theme") || "auto";
   let theme = $state(initialTheme); // auto | light | dark
+  let navMode = $state(localStorage.getItem("orb.tab.navMode") === "sidebar" ? "sidebar" : "topbar");
+  let sidebarSide = $state(localStorage.getItem("orb.tab.sidebarSide") === "right" ? "right" : "left");
+  let sidebarWidth = $state(Math.max(190, Math.min(360, Number(localStorage.getItem("orb.tab.sidebarWidth")) || 252)));
+  let sidebarRecent = $state(localStorage.getItem("orb.tab.sidebarRecent") !== "0");
+  let sidebarCollapsed = $state(false);
+  let navPrefsSeeded = false;
 
   // Settings navigation
   let settingsPage = $state({ name: "general", peer: "", vendor: "" });
@@ -319,6 +325,55 @@ function createOrbStore() {
   }
   applyTheme(initialTheme);
 
+  function saveNavPref(patch) {
+    if (tab) send({ do: "prefs.set", prefs: patch });
+  }
+
+  function setNavMode(next) {
+    const mode = next === "sidebar" ? "sidebar" : "topbar";
+    navMode = mode;
+    if (mode === "sidebar") sidebarCollapsed = false;
+    try { localStorage.setItem("orb.tab.navMode", mode); } catch {}
+    saveNavPref({ nav_mode: mode });
+    syncVisibleTabs();
+  }
+
+  function setSidebarSide(next) {
+    const side = next === "right" ? "right" : "left";
+    sidebarSide = side;
+    try { localStorage.setItem("orb.tab.sidebarSide", side); } catch {}
+    saveNavPref({ sidebar_side: side });
+  }
+
+  function setSidebarWidth(px, persist = true) {
+    const clamped = Math.max(190, Math.min(360, Math.round(Number(px) || 252)));
+    sidebarWidth = clamped;
+    if (persist) {
+      try { localStorage.setItem("orb.tab.sidebarWidth", String(clamped)); } catch {}
+      saveNavPref({ sidebar_width: clamped });
+    }
+  }
+
+  function setSidebarRecent(on) {
+    const val = !!on;
+    sidebarRecent = val;
+    try { localStorage.setItem("orb.tab.sidebarRecent", val ? "1" : "0"); } catch {}
+    saveNavPref({ sidebar_recent: val });
+  }
+
+  function toggleSidebarCollapse() {
+    sidebarCollapsed = !sidebarCollapsed;
+  }
+
+  function toggleSidebar() {
+    if (navMode !== "sidebar") {
+      setNavMode("sidebar");
+      showToast("sidebar view · ⇧↑↓ to switch");
+    } else {
+      sidebarCollapsed = !sidebarCollapsed;
+    }
+  }
+
   function showError(msg) {
     error = msg || "";
   }
@@ -383,6 +438,21 @@ function createOrbStore() {
   function applyState(m) {
     const next = { ...m, tabs: m.tabs || [] };
     state = next;
+    if (!navPrefsSeeded && next.prefs) {
+      navPrefsSeeded = true;
+      if (!localStorage.getItem("orb.tab.navMode") && (next.prefs.nav_mode === "sidebar" || next.prefs.nav_mode === "topbar")) {
+        navMode = next.prefs.nav_mode;
+      }
+      if (!localStorage.getItem("orb.tab.sidebarSide") && (next.prefs.sidebar_side === "left" || next.prefs.sidebar_side === "right")) {
+        sidebarSide = next.prefs.sidebar_side;
+      }
+      if (!localStorage.getItem("orb.tab.sidebarWidth") && next.prefs.sidebar_width >= 190) {
+        sidebarWidth = Math.min(360, next.prefs.sidebar_width);
+      }
+      if (!localStorage.getItem("orb.tab.sidebarRecent") && typeof next.prefs.sidebar_recent === "boolean") {
+        sidebarRecent = next.prefs.sidebar_recent;
+      }
+    }
 
     // Prune rows for closed tabs
     const tabIds = new Set(next.tabs.map(t => t.id));
@@ -543,7 +613,7 @@ function createOrbStore() {
       overview,
       mitosisMap,
       currentTree: displayTree(),
-      carouselEnabled,
+      carouselEnabled: carouselEnabled && navMode !== "sidebar",
       activeWorkspaceId,
       workspaces,
       viewportWidth: window.innerWidth,
@@ -1361,6 +1431,10 @@ function createOrbStore() {
       if (themeParam === "dark" || themeParam === "light" || themeParam === "auto") {
         applyTheme(themeParam);
       }
+      const navParam = params.get("nav");
+      if (navParam === "sidebar" || navParam === "topbar") {
+        navMode = navParam;
+      }
       const rowCount = parseInt(params.get("rows") || "2000", 10) || 2000;
       const tabCount = parseInt(params.get("tabs") || "0", 10) || 0;
       const demo = params.get("demo") || "";
@@ -1768,6 +1842,11 @@ function createOrbStore() {
     get dismissedLaunch() { return dismissedLaunch; },
     set dismissedLaunch(v) { dismissedLaunch = v; },
     get theme() { return theme; },
+    get navMode() { return navMode; },
+    get sidebarSide() { return sidebarSide; },
+    get sidebarWidth() { return sidebarWidth; },
+    get sidebarRecent() { return sidebarRecent; },
+    get sidebarCollapsed() { return sidebarCollapsed; },
     get isBench() { return isBench; },
     get settingsPage() { return settingsPage; },
     get latestRelease() { return latestRelease || state.latest || ""; },
@@ -1845,6 +1924,12 @@ function createOrbStore() {
 
     init,
     applyTheme,
+    setNavMode,
+    setSidebarSide,
+    setSidebarWidth,
+    setSidebarRecent,
+    toggleSidebarCollapse,
+    toggleSidebar,
     showError,
     showToast,
     dismissToast,
