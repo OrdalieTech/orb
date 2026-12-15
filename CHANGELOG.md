@@ -6,6 +6,8 @@ shown by `/changelog`.
 ## [Unreleased]
 - Desktop "Update now" stops and shows the reply when Orb is already current instead of falling through to a desktop download.
 
+- Desktop and Web model pickers list Antigravity models when the plugin is enabled and `agy` is installed.
+
 ## [0.34.9] - 2026-12-14
 
 Web opens directly into the local browser workspace at `orb.ordalie.com` without requiring Mitosis pairing first, with inline API key setup stored locally in the browser and optional Mitosis pairing from the workspace.
