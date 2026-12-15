@@ -37,7 +37,17 @@ func (f *fakeArchiveHost) call(_ context.Context, method string, params, result 
 		rparams, _ := p["params"].(map[string]any)
 		switch rmethod {
 		case "agent.describe":
-			return json.Unmarshal([]byte(`{"items":[]}`), result)
+			f.mu.Lock()
+			items := []mitosis.Conversation{}
+			if peer == "p0" {
+				for _, id := range []string{"s1", "s3", "s-unstored-local"} {
+					if !f.archived[id] {
+						items = append(items, mitosis.Conversation{SessionID: id, CWD: "/Users/demo", State: "idle"})
+					}
+				}
+			}
+			f.mu.Unlock()
+			return json.Unmarshal(mitosis.JSON(map[string]any{"items": items}), result)
 		case "mitosis.ping":
 			return json.Unmarshal([]byte(`{"name":"peer"}`), result)
 		case "host.sessions":
@@ -109,11 +119,13 @@ func TestArchiveAndUnarchiveIntents(t *testing.T) {
 		},
 	})
 
-	// Wait until initial threads from both p0 and p1 are loaded in Home.
+	// Wait until initial threads from both p0 and p1 are loaded in Home and archived open s3 is filtered out.
 	c.until(t, "initial threads loaded", func() bool {
 		return slices.ContainsFunc(c.home, func(e Entry) bool { return e.Key == "t:p0|s1" }) &&
 			slices.ContainsFunc(c.home, func(e Entry) bool { return e.Key == "t:p0|s2" }) &&
-			slices.ContainsFunc(c.home, func(e Entry) bool { return e.Key == "t:p1|s-remote-active" })
+			slices.ContainsFunc(c.home, func(e Entry) bool { return e.Key == "t:p1|s-remote-active" }) &&
+			slices.ContainsFunc(c.home, func(e Entry) bool { return e.Key == "i:s-unstored-local" }) &&
+			!slices.ContainsFunc(c.home, func(e Entry) bool { return e.Key == "i:s3" })
 	})
 
 	// 1. Archive s1 via key.
@@ -122,6 +134,9 @@ func TestArchiveAndUnarchiveIntents(t *testing.T) {
 		_, replied := c.replies["a1"]
 		return replied && !slices.ContainsFunc(c.home, func(e Entry) bool { return e.Key == "t:p0|s1" })
 	})
+	if i := slices.IndexFunc(c.home, func(e Entry) bool { return e.Key == "i:s1" || e.Key == "i:s3" }); i >= 0 {
+		t.Fatalf("archived session %q reappeared as %q in Home", c.home[i].Key, c.home[i].Title)
+	}
 
 	// 2. Archive s2 via {machine, session_id, archived: true}.
 	app.Do(mitosis.JSON(map[string]any{"id": "a2", "do": "archive", "machine": "p0", "session_id": "s2", "archived": true}))

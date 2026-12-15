@@ -563,6 +563,27 @@ func (r *Sessions) MatchSessions(ctx context.Context, f SessionFilter) ([]Catalo
 	return r.matchSessions(ctx, r.db, f)
 }
 
+// ArchivedIDs returns the subset of ids that are archived in this namespace, ordered by id.
+// Uses PRIMARY KEY(namespace, id) so archive size never scales the lookup.
+func (r *Sessions) ArchivedIDs(ctx context.Context, ids []string) ([]string, error) {
+	args := make([]any, 0, len(ids)+1)
+	args = append(args, r.namespace)
+	for _, id := range ids {
+		if id != "" {
+			args = append(args, id)
+		}
+	}
+	if len(args) == 1 {
+		return nil, nil
+	}
+	placeholders := strings.Repeat("?,", len(args)-2) + "?"
+	query := "SELECT id FROM sessions WHERE namespace=? AND id IN (" + placeholders + ") AND archived=1 ORDER BY id"
+	return queryRows(ctx, r.db, query, func(rows *sql.Rows) (string, error) {
+		var id string
+		return id, rows.Scan(&id)
+	}, args...)
+}
+
 // ArchiveMatching archives or unarchives all sessions matching the filter in a single transaction.
 func (r *Sessions) ArchiveMatching(ctx context.Context, f SessionFilter, archived bool) ([]CatalogEntry, error) {
 	tx, err := r.db.begin(ctx)

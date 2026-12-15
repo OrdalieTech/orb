@@ -193,6 +193,7 @@ func (a *App) slow(in intent) func() (any, error) {
 			if m := a.machine(peer); m != nil {
 				if archived {
 					m.threads = slices.DeleteFunc(m.threads, func(th thread) bool { return th.id == sessionID })
+					m.instances = slices.DeleteFunc(m.instances, func(i instance) bool { return i.session == sessionID })
 				}
 				m.threadsDigest = ""
 				if !archived || m.loading {
@@ -201,6 +202,7 @@ func (a *App) slow(in intent) func() (any, error) {
 				a.flush()
 			}
 			a.mu.Unlock()
+			a.wakeMachines()
 			return map[string]any{"machine": peer, "session_id": sessionID, "archived": archived}, nil
 		})
 	case "threads.archived":

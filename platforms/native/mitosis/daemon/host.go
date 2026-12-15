@@ -143,6 +143,17 @@ func (s *Service) host(ctx context.Context, p mitosis.Principal, method string, 
 			}
 			return nil, err
 		}
+		if archived {
+			s.mu.Lock()
+			for _, l := range s.launched {
+				if l.session == id {
+					if l.stale.Store(true); !l.turn.Load() && l.input != nil {
+						_ = l.input.Close()
+					}
+				}
+			}
+			s.mu.Unlock()
+		}
 		return mitosis.JSON(map[string]any{"id": id, "archived": archived}), nil
 	case "host.read":
 		// A thread's last messages, as an Orb serving it would open with: a conversation shown
@@ -1096,6 +1107,11 @@ func (s *Service) launchedInstance(ctx context.Context, p mitosis.Principal, ali
 			}
 			s.mu.Unlock()
 			if session := s.Mitosis.Held(ctx)[i.ID]; session != "" {
+				s.mu.Lock()
+				if l := s.launched[alias]; l != nil {
+					l.session = session
+				}
+				s.mu.Unlock()
 				return mitosis.JSON(map[string]string{"session_id": session}), nil
 			}
 		}

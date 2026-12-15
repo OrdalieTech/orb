@@ -93,6 +93,7 @@ type Mitosis struct {
 	boot           string
 	changes        chan struct{}
 	host           Host
+	hidden         func(ctx context.Context, ids []string) map[string]bool
 	name           string
 	classes        map[string]Class
 	synced         string                // digest of what Sync last published, so an unchanged round publishes nothing
@@ -116,6 +117,13 @@ type Host func(ctx context.Context, p Principal, method string, params json.RawM
 func (b *Mitosis) SetHost(h Host) {
 	b.mu.Lock()
 	b.host = h
+	b.mu.Unlock()
+}
+
+// SetHidden lets the host hide sessions (e.g. archived threads) from agent.describe.
+func (b *Mitosis) SetHidden(fn func(ctx context.Context, ids []string) map[string]bool) {
+	b.mu.Lock()
+	b.hidden = fn
 	b.mu.Unlock()
 }
 

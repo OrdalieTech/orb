@@ -395,6 +395,18 @@ func (b *Mitosis) Handle(ctx context.Context, peer, method string, params json.R
 		items := []Conversation{}
 		if b.permits(principal, "agent.list") {
 			items = b.conversations(ctx)
+			b.mu.Lock()
+			hidden := b.hidden
+			b.mu.Unlock()
+			if len(items) > 0 && hidden != nil {
+				ids := make([]string, len(items))
+				for i, c := range items {
+					ids[i] = c.SessionID
+				}
+				if skip := hidden(ctx, ids); len(skip) > 0 {
+					items = slices.DeleteFunc(items, func(c Conversation) bool { return skip[c.SessionID] })
+				}
+			}
 		}
 		r, err := page(items, p.Cursor, protocol.PageLimit(ctx))
 		return JSON(struct {
