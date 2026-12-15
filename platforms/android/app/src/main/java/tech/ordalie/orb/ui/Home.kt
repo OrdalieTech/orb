@@ -350,8 +350,10 @@ private fun Notice(c: Ctx) {
     val prefs = remember { c.context.getSharedPreferences("orb", android.content.Context.MODE_PRIVATE) }
     var skippedVer by remember { mutableStateOf(prefs.getString("skip_ver", "") ?: "") }
     var snoozeUntil by remember { mutableStateOf(prefs.getLong("skip_until", 0L)) }
+    val canSelfUpdate = remember { hasRequestedPermission(c.context, android.Manifest.permission.REQUEST_INSTALL_PACKAGES) }
+    val canRequestAllFiles = remember { hasRequestedPermission(c.context, android.Manifest.permission.MANAGE_EXTERNAL_STORAGE) }
     val latest = rt.effectiveLatest
-    val next = latest.takeIf { Release.shouldRemind(it, rt.version, skippedVer, snoozeUntil, System.currentTimeMillis()) }
+    val next = if (canSelfUpdate) latest.takeIf { Release.shouldRemind(it, rt.version, skippedVer, snoozeUntil, System.currentTimeMillis()) } else null
     val failed = linux.state.contains("failed") || updating.startsWith("could")
     val (text, act) = when {
         linux.state.isNotEmpty() -> linux.state to { if (failed) rt.setupLinux() }
@@ -362,7 +364,7 @@ private fun Notice(c: Ctx) {
                 rt.scope.launch { updating = runCatching { Release.install(app, next) { snapshotFlow { rt.visible }.first { it } } }.fold({ "" }, { "could not update · " + it.message }) }
             }
         }
-        linux.ready && !linux.storage && android.os.Build.VERSION.SDK_INT >= 30 -> "Let Orb use the phone's files · allow" to {
+        canRequestAllFiles && linux.ready && !linux.storage && android.os.Build.VERSION.SDK_INT >= 30 -> "Let Orb use the phone's files · allow" to {
             c.context.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, android.net.Uri.parse("package:" + c.context.packageName)))
         }
         else -> return

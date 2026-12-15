@@ -4,6 +4,7 @@ plugins {
 }
 
 val orbVersion: String = (findProperty("orbVersion") as String?) ?: "0.0.0-dev"
+val orbVersionCodeOverride: Int? = (findProperty("orbVersionCode") as String?)?.toIntOrNull()
 
 android {
     namespace = "tech.ordalie.orb"
@@ -14,7 +15,7 @@ android {
         targetSdk = 36
         // The app is Orb: it carries the release version it was built for (-PorbVersion=0.13.0).
         versionName = orbVersion
-        versionCode = orbVersion.substringBefore('-').split('.').mapNotNull { it.toIntOrNull() }.let { (it + listOf(0, 0, 0)).take(3) }
+        versionCode = orbVersionCodeOverride ?: orbVersion.substringBefore('-').split('.').mapNotNull { it.toIntOrNull() }.let { (it + listOf(0, 0, 0)).take(3) }
             .fold(0) { code, part -> code * 1000 + part }.coerceAtLeast(1)
         ndk { abiFilters += "arm64-v8a" }
     }
@@ -32,6 +33,12 @@ android {
         isMinifyEnabled = true
         isShrinkResources = true
         proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+    }
+    // Google Play bundle: strips REQUEST_INSTALL_PACKAGES and MANAGE_EXTERNAL_STORAGE via
+    // src/playRelease/AndroidManifest.xml while leaving direct GitHub APK releases unchanged.
+    buildTypes.create("playRelease") {
+        initWith(buildTypes.getByName("release"))
+        matchingFallbacks += listOf("release")
     }
     buildFeatures { compose = true }
     testOptions { unitTests.isIncludeAndroidResources = true }

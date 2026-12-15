@@ -31,7 +31,7 @@ go install github.com/OrdalieTech/orb/cmd/orb@latest
   </tr>
 </table>
 
-- **Web (local Wasm workspace):** [orb.ordalie.com](https://orb.ordalie.com) — runs locally in your browser tab with optional peer-to-peer Mitosis pairing.
+- **Web (local Wasm workspace):** [orb.ordalie.com](https://orb.ordalie.com). Runs locally in your browser tab with optional peer-to-peer Mitosis pairing.
 - **iOS & iPadOS (including iPhone Duo):** [App Store (**Orb Agent**)](https://apps.apple.com/app/id6846796082) · [TestFlight beta](https://testflight.apple.com/join/ejd8upJr). Runs a full local Orb with embedded Alpine Linux and pairs peer-to-peer with your other machines.
 - **Android:** signed `orb_<version>_android_arm64.apk` attached to every [GitHub Release](https://github.com/OrdalieTech/orb/releases).
 - **Desktop (macOS, Linux, Windows):** native UI in [`platforms/desktop`](platforms/desktop/README.md).
