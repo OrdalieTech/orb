@@ -5,10 +5,17 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
-- Desktop shows a notification and skips the download when the CLI is already up to date, is a development build, or fails to update.
-- Desktop and Web model pickers list Antigravity models when the plugin is enabled and `agy` is installed.
+## [0.35.0] - 2026-12-15
 
-- iOS Markdown tables now compute deterministic finite column widths instead of letting SwiftUI `Grid` inside a horizontal `ScrollView` collapse multi-line rows to 1 line and overlap neighboring rows.
+Conversations on Desktop and Web now render Markdown images and local PNG, JPEG, WebP, GIF, and SVG paths inline, add a collapsible Media and Files assets tray above the composer with one-click side-by-side splits, and step through all conversation visuals in a unified fullscreen gallery.
+
+Desktop and Web add an optional configurable Sidebar navigation view (`⌘B` or Settings -> Appearance) with left or right docking, width presets, drag resize on Web, a collapsible 42px channel rail, live filter and device scope, optional recent threads, and `Shift+Up`/`Shift+Down` vertical workspace switching.
+
+Overview grid on Desktop and Web keeps cards on a borderless raised ground, separates finished sessions (`Done` filter and `✓ done` status with unread counts), and displays failed tool counts, live steps, folder, model, cost, tokens, and context usage.
+
+Desktop, Web, and Android adopt a pure-polarity adaptive tab bar (flat text when idle, sharp 1px machine-colored outline when running, solid ink fill when active, solid vermilion when asking, zero prefix squares on chat tabs) with progressive spacing, smart prefix trimming, a readable word floor with horizontal scroll, 165ms width transitions, and a stretched uppercase `ORB` wordmark.
+
+Desktop and Web model pickers list Antigravity models when the plugin is enabled and `agy` is installed. Desktop shows a notification and skips the download when the CLI is already up to date, is a development build, or fails to update. iOS Markdown tables compute finite column widths so multi-line rows never overlap, and Android `playRelease` bundles drop specialUse foreground service and boot receiver permissions while preserving direct APK builds.
 
 ## [0.34.9] - 2026-12-14
 
