@@ -5,6 +5,8 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+## [0.35.1] - 2026-12-18
+
 Buzz automatic replies stay at the first level of a thread instead of nesting under the incoming message; native agents are explicitly instructed to leave ordinary reply publication to the transport.
 
 Buzz agents can narrow a watched channel to some authors' messages (`channel_authors`, `BUZZ_CHANNEL_AUTHORS`) while still hearing anyone's mentions there, and now hear mentions in message edits, reminders and workflow approval requests; an edit is answered in its original message's thread, and only when its author wrote that message in the same channel.
