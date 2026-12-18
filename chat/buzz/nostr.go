@@ -199,6 +199,14 @@ type event struct {
 	Sig       string     `json:"sig"`
 }
 
+// valid reports that e's id and signature are its author's.
+func valid(e event) bool {
+	id := sha256.Sum256([]byte(e.serialize()))
+	public, _ := hex.DecodeString(e.PubKey)
+	signature, _ := hex.DecodeString(e.Sig)
+	return e.ID == hex.EncodeToString(id[:]) && verify(public, id[:], signature)
+}
+
 // tag returns the value of the event's first tag named name, or "".
 func (e event) tag(name string) string {
 	for _, tag := range e.Tags {

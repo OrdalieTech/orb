@@ -51,6 +51,7 @@ platforms:
     respond_to: allowlist
     allow: [f59bcde6, 97303c06]
     channels: [4de8c05e]
+    channel_authors: {4de8c05e: [cc6a2d86d05b6dbd242fe386d83618ac2013f92203e671cef4698eef454bc414]}
   telegram:
     allow: [7311893094]
 `), image)
@@ -88,6 +89,7 @@ platforms:
 	}
 	for name, value := range map[string]string{
 		"BUZZ_NAME": "Sales", "BUZZ_ABOUT": "Answers the sales team", "BUZZ_RESPOND_TO": "allowlist", "BUZZ_CHANNELS": "4de8c05e",
+		"BUZZ_CHANNEL_AUTHORS":     `{"4de8c05e":["cc6a2d86d05b6dbd242fe386d83618ac2013f92203e671cef4698eef454bc414"]}`,
 		"ORB_CHAT_ALLOWED_SENDERS": "f59bcde6,97303c06,7311893094",
 	} {
 		if plan.env[name] != value {

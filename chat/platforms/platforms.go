@@ -7,6 +7,7 @@ package platforms
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -58,16 +59,26 @@ type Platform struct {
 // All is the catalog.
 var All = []Platform{
 	{
-		Name: "buzz", Env: []string{"BUZZ_PRIVATE_KEY", "BUZZ_RELAY_URL", "BUZZ_AUTH_TAG", "BUZZ_RESPOND_TO", "BUZZ_CHANNELS", "BUZZ_NAME", "BUZZ_ABOUT", "BUZZ_AVATAR"},
-		About: "the agent's Nostr key, its relay and its owner's NIP-OA tag; BUZZ_RESPOND_TO is owner-only (default), allowlist or anyone",
+		Name: "buzz", Env: []string{"BUZZ_PRIVATE_KEY", "BUZZ_RELAY_URL", "BUZZ_AUTH_TAG", "BUZZ_RESPOND_TO", "BUZZ_CHANNELS", "BUZZ_CHANNEL_AUTHORS", "BUZZ_NAME", "BUZZ_ABOUT", "BUZZ_AVATAR"},
+		About: "the agent's Nostr key, its relay and its owner's NIP-OA tag; BUZZ_RESPOND_TO is owner-only (default), allowlist or anyone; " +
+			`BUZZ_CHANNEL_AUTHORS ({"<channel>":["<pubkey>"]}) narrows BUZZ_CHANNELS channels to those authors' messages, besides mentions`,
 		Open: func(env Env, logger *slog.Logger) (chat.Adapter, chat.Inbound, error) {
 			cursor := ""
 			if dir := env.Get(DataDir); dir != "" {
 				cursor = filepath.Join(dir, "buzz.cursor")
 			}
+			var authors map[string][]string
+			if text := strings.TrimSpace(env.Get("BUZZ_CHANNEL_AUTHORS")); text != "" {
+				if err := json.Unmarshal([]byte(text), &authors); err != nil {
+					return nil, chat.Inbound{}, fmt.Errorf("BUZZ_CHANNEL_AUTHORS: %w", err)
+				}
+				if authors == nil {
+					return nil, chat.Inbound{}, errors.New("BUZZ_CHANNEL_AUTHORS must be a JSON object")
+				}
+			}
 			adapter, err := buzz.New(buzz.Options{
 				Key: env.Get("BUZZ_PRIVATE_KEY"), Relay: env.Get("BUZZ_RELAY_URL"), AuthTag: env.Get("BUZZ_AUTH_TAG"),
-				RespondTo: env.Get("BUZZ_RESPOND_TO"), Channels: list(env.Get("BUZZ_CHANNELS")),
+				RespondTo: env.Get("BUZZ_RESPOND_TO"), Channels: list(env.Get("BUZZ_CHANNELS")), ChannelAuthors: authors,
 				// The shared allowlist's pubkeys: other platforms' ids are not 64 characters.
 				Allow:   slices.DeleteFunc(list(env.Get(AllowedSenders)), func(id string) bool { return len(id) != 64 }),
 				Profile: chat.Identity{Name: env.Get("BUZZ_NAME"), About: env.Get("BUZZ_ABOUT"), Avatar: env.Get("BUZZ_AVATAR")},
@@ -237,8 +248,8 @@ func list(text string) []string {
 }
 
 // configureBuzz maps the agent's identity and its buzz section (respond_to,
-// channels) onto the environment the buzz row reads; its allow is the shared
-// allowlist.
+// channels, channel_authors) onto the environment the buzz row reads; its
+// allow is the shared allowlist.
 func configureBuzz(agent chat.Identity, section map[string]any) (map[string]string, error) {
 	env := map[string]string{}
 	for name, value := range map[string]string{"BUZZ_NAME": agent.Name, "BUZZ_ABOUT": agent.About, "BUZZ_AVATAR": agent.Avatar} {
@@ -262,8 +273,13 @@ func configureBuzz(agent chat.Identity, section map[string]any) (map[string]stri
 				env["BUZZ_CHANNELS"] = strings.Join(items, ",")
 				continue
 			}
+		case map[string]any:
+			if data, err := json.Marshal(value); key == "channel_authors" && err == nil {
+				env["BUZZ_CHANNEL_AUTHORS"] = string(data)
+				continue
+			}
 		}
-		return nil, fmt.Errorf("buzz: settings are respond_to (owner-only, allowlist or anyone), allow and channels (lists), got %s: %v", key, value)
+		return nil, fmt.Errorf("buzz: settings are respond_to (owner-only, allowlist or anyone), allow and channels (lists), and channel_authors (channels to pubkeys), got %s: %v", key, value)
 	}
 	return env, nil
 }

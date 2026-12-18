@@ -269,20 +269,30 @@ the platform allows them (Slack and Discord); Teams, Messenger, and Google Chat 
 `buzz.New(buzz.Options{...})` requires `Key` (the agent's Nostr secret, hex or `nsec`) and
 `Relay`; `AuthTag` is the owner's NIP-OA tag, which names the owner and admits the agent on the
 owner's behalf. `Account()` is the agent's pubkey. Ingress is `Poll(ctx, publish)`: one
-WebSocket, NIP-42 authentication (the tag in AUTH), subscriptions to kinds 9, 45001 and 45003
-that `p`-tag the agent in the channels its rosters list, per batch of 128, and in each channel it is
-added to while connected (the relay fans a channel's events out only to subscriptions naming it;
-direct messages and Solo chats come in, as Buzz clients tag their participants), and another to
-every message of `Channels`. Reconnects back off up to a minute
+WebSocket, NIP-42 authentication (the tag in AUTH), subscriptions to kinds 9, 45001 and 45003,
+and to edits (40003, which Buzz tags only with the people it newly mentions), reminders (40007)
+and workflow approval requests (46010), that `p`-tag the agent in the channels its rosters list
+or `Channels` names, per batch of 128, and in each channel it is added to while connected (the
+relay fans a channel's events out only to subscriptions naming it; direct messages and Solo chats
+come in, as Buzz clients tag their participants), and another to every message (9, 45001, 45003)
+of `Channels`. `ChannelAuthors` (`BUZZ_CHANNEL_AUTHORS`, a JSON object of channels to pubkeys;
+`channel_authors` in an agent file) narrows a channel of `Channels` to its listed authors'
+messages, in a subscription of its own and checked again on receipt, while mentions there still
+come in from anyone; a channel it names that `Channels` does not, an empty list or a malformed
+pubkey stops the agent at start. `Authorize` still applies after it. Reconnects back off up to a minute
 and resume from `Cursor`, a file kept past each stored batch and each live event; the agent's own
 events never trigger. `ChatID` is the channel, `ThreadID` the NIP-10 root (a top-level message is
-its own, a direct message has none, so it is one conversation). `Text` is `Name: content`,
+its own, a direct message has none, so it is one conversation). An edit is answered in its
+original's thread, the original fetched from the relay and required to be the editor's signed
+stream message (9 or 40002) in the same channel; any other edit, or one whose original the relay
+cannot return, is dropped. `Text` is `Name: content`,
 preceded by the thread's earlier messages the agent never got and followed by
-`[buzz: channel …, event …, from …]`; `imeta` media become attachments, downloaded from the
+`[buzz: channel …, event …, from …]` (for an edit, the original's id marked `(edited)`); `imeta`
+media become attachments, downloaded from the
 relay's `/media/` with a Blossom authorization. Everything else goes through the relay's HTTP API
 under NIP-98 with the tag in `x-auth-tag`. Delivery is final-only: typing (kind 20002, on the
-WebSocket) refreshed every 3s, then kind 9 replies in the answered event's thread, chunked at
-16,000 runes, carrying the owner's tag; an empty reply posts nothing, and so does one in a
+WebSocket) refreshed every 3s, then kind 9 replies to the thread root (never nested under the
+incoming reply; flat in Solo chats and DMs), chunked at 16,000 runes, carrying the owner's tag; an empty reply posts nothing, and so does one in a
 conversation where the agent already posted with `buzz_publish` during the turn (a model that
 answers with the tool would otherwise say it twice). Presence (kind 20001) shows the agent online,
 renewed with the pings, and offline when it stops. `Authorize` is the sender
@@ -291,6 +301,16 @@ gate for `Inbound.Authorize`: `RespondTo` `owner-only` (default), `allowlist` (t
 signs its owner's attestation (`--auth`, `--owner-key`, or `--attest` on the owner's machine),
 publishes the owner's record and the agent's profile, and returns the settings `orb chat` saves in
 `<data dir>/buzz.env` and reads back under the environment.
+
+Buzz implements `FileSender`, so `send_file` uploads a workspace file directly to the relay's
+Blossom `/upload` endpoint, signed as the agent, and posts its `imeta` attachment in the current
+conversation (at the thread root). Files up to 100 MiB are spooled to a private temporary file
+for hashing without holding the upload in memory; descriptor hash, size and relay URL are
+checked before publishing. No CLI process or tool-visible key is involved.
+
+Run only one Buzz ingress per identity: a native `orb chat buzz` process must not also receive
+that identity's events through a `buzz-acp` sidecar. Ordinary answers go through the final reply,
+not a second CLI or `buzz_publish` message.
 
 ### Slack (`chat/slack`)
 

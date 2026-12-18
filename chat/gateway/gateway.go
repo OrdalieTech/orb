@@ -92,6 +92,8 @@ type Options struct {
 	Fronts    []func(context.Context) error
 	Authorize func(chat.Message) error
 	Provider  []chat.LocalProviderOption
+	// TurnTimeout bounds a model turn; zero selects the processor's default.
+	TurnTimeout time.Duration
 	// Spool, when set, holds the queue instead of DataDir/spool.jsonl.
 	Spool chat.Spool
 	Log   io.Writer
@@ -105,7 +107,7 @@ func Run(ctx context.Context, options Options) error {
 	if err != nil {
 		return err
 	}
-	processor, err := chat.New(chat.Options{Sessions: provider, Adapters: options.Adapters, Authorize: options.Authorize, Logger: options.Logger})
+	processor, err := chat.New(chat.Options{Sessions: provider, Adapters: options.Adapters, Authorize: options.Authorize, TurnTimeout: options.TurnTimeout, Logger: options.Logger})
 	if err != nil {
 		return err
 	}

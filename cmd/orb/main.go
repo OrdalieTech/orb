@@ -1068,7 +1068,11 @@ func runLocalChat(
 	logger *slog.Logger,
 	streams cliStreams,
 ) int {
-	options := gateway.Options{DataDir: dataDir, Adapters: adapters, Ingresses: ingresses, Fronts: fronts, Authorize: authorize, Provider: providerOptions, Log: streams.Stderr, Logger: logger}
+	turnTimeout, err := chatTurnTimeout(os.Getenv("ORB_CHAT_TURN_TIMEOUT"))
+	if err != nil {
+		return reportCLIError(streams.Stderr, err)
+	}
+	options := gateway.Options{DataDir: dataDir, Adapters: adapters, Ingresses: ingresses, Fronts: fronts, Authorize: authorize, Provider: providerOptions, TurnTimeout: turnTimeout, Log: streams.Stderr, Logger: logger}
 	if state := stateFromContext(ctx); state != nil {
 		settings, err := state.Settings(dataDir, state.AgentDir)
 		if err != nil {
@@ -1123,6 +1127,7 @@ Common environment:
   ORB_CHAT_DATA_DIR        Session and spool directory (default ~/.orb/agent/chat/<platform>)
   ORB_ACP_SOCKET           Also serves the agent over ACP on this Unix socket, for
                            turns started from outside (orb chat connect <socket>)
+  ORB_CHAT_TURN_TIMEOUT    Longest a chat turn may run before "turn aborted" (default 10m)
   ORB_CHAT_LISTEN          Webhook listen address (default 127.0.0.1:8080)
   ORB_CHAT_PATH            Webhook path with a single webhook platform (default
                            /<platform>; several share one server, each at /<platform>)

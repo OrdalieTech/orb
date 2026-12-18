@@ -94,7 +94,9 @@ descriptor on it, so the agent reads and refreshes it while its tools cannot ope
 
 On Buzz the agent hears the messages that mention it in its channels (added later included), its direct messages
 and every message of its `channels`, each thread one conversation (a direct message is one), and
-answers in the thread. Mentioned mid-thread, it first gets what was said there since it last spoke.
+answers at the thread root. An optional `channel_authors` map restricts unsolicited messages of
+watched channels to specified pubkeys without restricting mentions there. `send_file` uploads
+attachments directly through native Blossom authorization, without exposing credentials to tools. Mentioned mid-thread, it first gets what was said there since it last spoke.
 What arrived while it was down reaches it when it is back. Two tools, `buzz_query` and
 `buzz_publish`, read any event and publish any as the agent (messages elsewhere, reactions, edits,
 canvases), in its chats and in turns started from outside alike.

@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -56,6 +57,10 @@ type Options struct {
 	// Channels are the channels whose every message is addressed to the agent,
 	// besides the messages anywhere that mention it.
 	Channels []string
+	// ChannelAuthors narrows some of Channels to the messages of the pubkeys
+	// it lists there, as a support inbox its relay posts in; mentions there
+	// still reach the agent from anyone.
+	ChannelAuthors map[string][]string
 	// Profile is merged into the agent's kind:0 at start.
 	Profile chat.Identity
 	// Cursor is a file keeping when the subscription last heard from the
@@ -75,6 +80,7 @@ type Adapter struct {
 	respondTo string
 	allow     []string
 	channels  []string
+	authors   map[string][]string
 	profile   chat.Identity
 	cursor    string
 	// last is what the cursor holds, kept for reconnects without a file.
@@ -107,6 +113,10 @@ var (
 	// kinds are what a message to the agent is: a stream message, a forum
 	// post or a forum comment.
 	kinds = []int{9, 45001, 45003}
+	// mentionKinds add what mentions the agent besides, as buzz-acp heard
+	// them: an edit (Buzz tags only the people it newly mentions), a reminder
+	// and a workflow's approval request.
+	mentionKinds = append(slices.Clip(kinds), 40003, 40007, 46010)
 )
 
 const (
@@ -162,6 +172,21 @@ func New(options Options) (*Adapter, error) {
 				return nil, fmt.Errorf("buzz: %q is not a pubkey of 64 hex characters", pubkey)
 			}
 			a.allow = append(a.allow, pubkey)
+		}
+	}
+	a.authors = map[string][]string{}
+	for channel, authors := range options.ChannelAuthors {
+		if !slices.Contains(a.channels, channel) {
+			return nil, fmt.Errorf("buzz: channel_authors: %s is not one of channels", channel)
+		}
+		if len(authors) == 0 {
+			return nil, fmt.Errorf("buzz: channel_authors: %s lists no author", channel)
+		}
+		for _, pubkey := range authors {
+			if pubkey = strings.ToLower(strings.TrimSpace(pubkey)); !isHex32(pubkey) {
+				return nil, fmt.Errorf("buzz: %q is not a pubkey of 64 hex characters", pubkey)
+			}
+			a.authors[channel] = append(a.authors[channel], pubkey)
 		}
 	}
 	switch a.respondTo {
@@ -296,37 +321,41 @@ func (a *Adapter) listen(ctx context.Context, publish func(chat.Message) error, 
 		*profiled = a.publishProfile(ctx) == nil
 	}
 	// The relay fans a channel's events out only to subscriptions naming the
-	// channel: one per batch of the channels the agent is in, and one per
-	// channel it is added to (kind 44100) while connected.
+	// channel: one per batch of the channels the agent is in or watches, one
+	// per channel it is added to (kind 44100) while connected, and one per
+	// channel narrowed to some authors.
 	resume := a.resume()
 	pending := map[string]bool{}
-	subscribe := func(prefix string, channels []string, mentions bool, since int64) error {
+	subscribe := func(prefix string, channels []string, filter map[string]any, since int64) error {
 		for at := 0; at < len(channels); at += 128 {
-			filter := map[string]any{"kinds": kinds, "#h": channels[at:min(at+128, len(channels))], "since": since - skew}
-			if mentions {
-				filter["#p"] = []string{a.key.public}
-			}
+			batch := maps.Clone(filter)
+			batch["#h"], batch["since"] = channels[at:min(at+128, len(channels))], since-skew
 			id := fmt.Sprintf("%s-%d", prefix, at)
 			pending[id] = true
-			if err := send("REQ", id, filter); err != nil {
+			if err := send("REQ", id, batch); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
+	mentions := map[string]any{"kinds": mentionKinds, "#p": []string{a.key.public}}
 	rosters, err := a.query(ctx, map[string]any{"kinds": []int{39002}, "#p": []string{a.key.public}})
 	if err != nil {
 		return true, fmt.Errorf("listing the agent's channels: %w", err)
 	}
-	var member []string
+	member := slices.Clone(a.channels)
 	for _, roster := range rosters {
 		if channel := roster.tag("d"); channel != "" && !slices.Contains(member, channel) {
 			member = append(member, channel)
 		}
 	}
+	open := slices.DeleteFunc(slices.Clone(a.channels), func(channel string) bool { return a.authors[channel] != nil })
 	pending["joined"] = true
-	err = errors.Join(subscribe("mentions", member, true, resume), subscribe("channels", a.channels, false, resume),
+	err = errors.Join(subscribe("mentions", member, mentions, resume), subscribe("channels", open, map[string]any{"kinds": kinds}, resume),
 		send("REQ", "joined", map[string]any{"kinds": []int{44100}, "#p": []string{a.key.public}, "since": resume - skew}), presence(ctx, "online"))
+	for channel, authors := range a.authors {
+		err = errors.Join(err, subscribe("authors-"+channel, []string{channel}, map[string]any{"kinds": kinds, "authors": authors}, resume))
+	}
 	if err != nil {
 		return true, err
 	}
@@ -367,7 +396,7 @@ func (a *Adapter) listen(ctx context.Context, publish func(chat.Message) error, 
 			at := min(e.CreatedAt, time.Now().Unix())
 			if e.Kind == 44100 {
 				if channel := e.tag("h"); channel != "" {
-					err = subscribe("mentions-"+channel, []string{channel}, true, at)
+					err = subscribe("mentions-"+channel, []string{channel}, mentions, at)
 				}
 			} else {
 				err = a.receive(ctx, e, publish)
@@ -446,7 +475,8 @@ func (a *Adapter) save(seconds int64) {
 }
 
 // receive publishes an event addressed to the agent as a message, unless it
-// is the agent's own or was already published.
+// is the agent's own or was already published. An edit is no message of its
+// own on Buzz: it is answered in the thread of the message it changes.
 func (a *Adapter) receive(ctx context.Context, e event, publish func(chat.Message) error) error {
 	channel := e.tag("h")
 	a.mu.Lock()
@@ -456,12 +486,30 @@ func (a *Adapter) receive(ctx context.Context, e event, publish func(chat.Messag
 	}
 	a.seen[e.ID] = true
 	a.mu.Unlock()
-	if seen || e.PubKey == a.key.public || channel == "" {
+	if seen || channel == "" {
 		return nil
 	}
-	root, _ := thread(e)
+	if e.PubKey == a.key.public {
+		// The model can still reach Buzz through an inherited CLI/helper. Track
+		// that post so the automatic final does not publish the same answer too.
+		a.saying(e)
+		return nil
+	}
+	if !a.addressed(e) {
+		return nil
+	}
+	anchor, ref := e, e.ID
+	if e.Kind == 40003 {
+		original, err := a.original(ctx, e, channel)
+		if err != nil {
+			a.logger.Warn("buzz: edit not answered", "event", e.ID, "error", err)
+			return nil
+		}
+		anchor, ref = original, original.ID+" (edited)"
+	}
+	root, _ := thread(anchor)
 	if root == "" && !a.conversational(ctx, channel) {
-		root = e.ID
+		root = anchor.ID
 	}
 	m := chat.Message{
 		EventID: e.ID, Platform: "buzz", Account: a.key.public, ChatID: channel, ThreadID: root,
@@ -473,7 +521,7 @@ func (a *Adapter) receive(ctx context.Context, e event, publish func(chat.Messag
 			text.WriteString("Earlier in the thread:\n" + strings.Join(earlier, "\n") + "\n\n")
 		}
 	}
-	fmt.Fprintf(&text, "%s: %s\n\n[buzz: channel %s, event %s, from %s]", m.SenderName, e.Content, channel, e.ID, e.PubKey)
+	fmt.Fprintf(&text, "%s: %s\n\n[buzz: channel %s, event %s, from %s]", m.SenderName, e.Content, channel, ref, e.PubKey)
 	m.Text = text.String()
 	for _, tag := range e.Tags {
 		if len(tag) == 0 || tag[0] != "imeta" {
@@ -502,6 +550,10 @@ func (a *Adapter) receive(ctx context.Context, e event, publish func(chat.Messag
 // channel and the thread root, the event's own id for a top-level message in a
 // channel of threads.
 func (a *Adapter) saying(e event) {
+	// An attachment may be followed by the turn's final explanation.
+	if slices.ContainsFunc(e.Tags, func(tag []string) bool { return len(tag) > 0 && tag[0] == "imeta" }) {
+		return
+	}
 	root, _ := thread(e)
 	if root == "" && !a.conversational(context.Background(), e.tag("h")) {
 		root = e.ID
@@ -558,11 +610,29 @@ func (a *Adapter) unseen(ctx context.Context, e event, channel, root string) []s
 	return lines[max(0, len(lines)-12):]
 }
 
-// addressed reports that the subscriptions deliver e.
+// addressed reports that the subscriptions deliver e: it mentions the agent,
+// or is in a watched channel and by one of its authors, if it names any.
 func (a *Adapter) addressed(e event) bool {
-	return slices.Contains(a.channels, e.tag("h")) || slices.ContainsFunc(e.Tags, func(tag []string) bool {
-		return len(tag) > 1 && tag[0] == "p" && tag[1] == a.key.public
-	})
+	authors, narrowed := a.authors[e.tag("h")]
+	return slices.Contains(a.channels, e.tag("h")) && (!narrowed || slices.Contains(authors, e.PubKey)) ||
+		slices.ContainsFunc(e.Tags, func(tag []string) bool { return len(tag) > 1 && tag[0] == "p" && tag[1] == a.key.public })
+}
+
+// original is the message edit e changes, its first e tag: the same author's
+// stream message in the same channel, as signed, or an error.
+func (a *Adapter) original(ctx context.Context, e event, channel string) (event, error) {
+	at := slices.IndexFunc(e.Tags, func(tag []string) bool { return len(tag) > 1 && tag[0] == "e" && isHex32(tag[1]) })
+	if at < 0 {
+		return event{}, errors.New("buzz: the edit names no message")
+	}
+	target := e.Tags[at][1]
+	events, err := a.query(ctx, map[string]any{"ids": []string{target}, "kinds": []int{9, 40002}, "#h": []string{channel}, "limit": 1})
+	for _, original := range events {
+		if original.ID == target && original.PubKey == e.PubKey && original.tag("h") == channel && (original.Kind == 9 || original.Kind == 40002) && valid(original) {
+			return original, nil
+		}
+	}
+	return event{}, cmp.Or(err, fmt.Errorf("buzz: %s is not its editor's message in the channel", target))
 }
 
 // conversational reports that channel is one conversation at its top level,
@@ -747,18 +817,14 @@ func (a *Adapter) Download(ctx context.Context, ref chat.AttachmentRef) (io.Read
 	return response.Body, cmp.Or(ref.MIME, response.Header.Get("Content-Type")), nil
 }
 
-// NewDelivery implements [chat.Adapter]: the reply goes in the thread of the
-// event it answers, replyTo, and a conversation's top level stays there.
-func (a *Adapter) NewDelivery(key chat.ConversationKey, replyTo string, _ string) chat.Delivery {
+// NewDelivery implements [chat.Adapter]: automatic replies stay at the thread
+// root rather than nesting under the last message; Solo chats stay flat.
+func (a *Adapter) NewDelivery(key chat.ConversationKey, _ string, _ string) chat.Delivery {
 	a.mu.Lock()
 	d := &delivery{adapter: a, tags: [][]string{{"h", key.ChatID}}, place: key.ChatID + "/" + key.ThreadID, started: a.posts}
 	a.mu.Unlock()
-	switch key.ThreadID {
-	case "":
-	case replyTo:
-		d.tags = append(d.tags, []string{"e", replyTo, "", "reply"})
-	default:
-		d.tags = append(d.tags, []string{"e", key.ThreadID, "", "root"}, []string{"e", replyTo, "", "reply"})
+	if key.ThreadID != "" {
+		d.tags = append(d.tags, []string{"e", key.ThreadID, "", "reply"})
 	}
 	return d
 }
@@ -812,7 +878,7 @@ func (d *delivery) Finalize(ctx context.Context, text string) (chat.Receipt, err
 	last := d.adapter.said[d.place]
 	d.adapter.mu.Unlock()
 	reply := strings.TrimSpace(text)
-	if last.rank > d.started && (len(reply) <= len(last.text) || last.text != "" && strings.Contains(reply, last.text)) {
+	if last.rank > d.started && (len(last.text) > 80 || len(reply) <= len(last.text) || last.text != "" && strings.Contains(reply, last.text)) {
 		return chat.Receipt{At: time.Now().UTC()}, nil
 	}
 	for _, chunk := range runechunk.Split(text, maxChunk)[len(d.sent):] {
@@ -836,7 +902,7 @@ func (d *delivery) Notify(ctx context.Context, text string) error {
 // an event, so reading any and publishing any as the agent covers it all.
 func (a *Adapter) Extension(api extensions.API) error {
 	guidelines := []string{
-		"On Buzz you are " + a.key.public + "; every message, reaction, canvas and channel is a Nostr event. Your reply to the message you answer is posted for you, where it belongs: use buzz_publish for anything else.",
+		"On Buzz you are " + a.key.public + "; every message, reaction, canvas and channel is a Nostr event. Your final answer is posted automatically once, at the thread root (flat in Solo chats and DMs). Never also send that answer with a tool or CLI, and do not post a second 'I posted it' summary. Use buzz_query to read and buzz_publish only for other destinations, reactions, edits and canvases.",
 		`buzz_query filters: a channel's messages {"kinds":[9],"#h":[channel],"limit":50}; a thread {"kinds":[9],"#e":[root]} and {"ids":[root]}; a search {"kinds":[9],"search":"words"}; your channels {"kinds":[39002],"#p":[you]} (the d tag is the channel), their names {"kinds":[39000],"#d":[channels]}; profiles {"kinds":[0],"authors":[pubkeys]}; a canvas {"kinds":[40100],"#h":[channel]}.`,
 		`buzz_publish events: a message is kind 9 with ["h",channel], in a thread also ["e",root,"","reply"], or ["e",root,"","root"] and ["e",parent,"","reply"] under a reply; mention with @Name in the content and ["p",pubkey]; a reaction is kind 7, the emoji as content, with ["e",event]; an edit of your message is kind 40003 with ["h",channel] and ["e",event]; a canvas is kind 40100 with ["h",channel], the whole document as content.`,
 	}

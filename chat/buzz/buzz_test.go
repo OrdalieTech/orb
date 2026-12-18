@@ -93,14 +93,6 @@ func (r *relay) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 	}
 }
 
-// valid reports that e's id and signature are its author's.
-func valid(e event) bool {
-	id := sha256.Sum256([]byte(e.serialize()))
-	public, _ := hex.DecodeString(e.PubKey)
-	signature, _ := hex.DecodeString(e.Sig)
-	return e.ID == hex.EncodeToString(id[:]) && verify(public, id[:], signature)
-}
-
 // matches is the part of NIP-01 filtering the adapter's queries use.
 func matches(filter map[string]any, e event) bool {
 	for name, value := range filter {
@@ -209,8 +201,89 @@ func signed(k key, kind int, tags [][]string, content string, at int64) event {
 	e := k.event(kind, tags, content)
 	e.CreatedAt = at
 	id := sha256.Sum256([]byte(e.serialize()))
-	e.ID = hex.EncodeToString(id[:])
+	e.ID, e.Sig = hex.EncodeToString(id[:]), hex.EncodeToString(k.sign(id[:], make([]byte, 32)))
 	return e
+}
+
+// poll runs the adapter's Poll until the test ends, handing out what it
+// publishes.
+func poll(t *testing.T, adapter *Adapter) <-chan chat.Message {
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	messages := make(chan chat.Message, 8)
+	go func() { _ = adapter.Poll(ctx, func(m chat.Message) error { messages <- m; return nil }) }()
+	return messages
+}
+
+func next(t *testing.T, messages <-chan chat.Message) chat.Message {
+	t.Helper()
+	select {
+	case m := <-messages:
+		return m
+	case <-time.After(5 * time.Second):
+		t.Fatal("no message")
+		return chat.Message{}
+	}
+}
+
+func none(t *testing.T, messages <-chan chat.Message) {
+	t.Helper()
+	select {
+	case extra := <-messages:
+		t.Fatalf("unexpected message %+v", extra)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+// Mentioned by an edit, a reminder or a workflow's approval request, the agent
+// hears it as buzz-acp did. An edit is answered in its original's thread,
+// never under the edited reply or the edit itself, and only when the original
+// is its author's signed message in the same channel.
+func TestMentionsByEditsRemindersAndApprovals(t *testing.T) {
+	alice, _ := parseKey("C90FDAA22168C234C4C6628B80DC1CD129024E088A67CC74020BBEA63B14E5C9")
+	mallory, _ := parseKey(strings.Repeat("0", 63) + "7")
+	now := time.Now().Unix()
+	mention := []string{"p", agentKey.public}
+	root := signed(alice, 9, [][]string{{"h", channel}}, "The release is on Friday.", now-40)
+	reply := signed(alice, 9, [][]string{{"h", channel}, {"e", root.ID, "", "reply"}}, "Ask the agent.", now-30)
+	elsewhere := signed(alice, 9, [][]string{{"h", "other-channel"}}, "Elsewhere.", now-30)
+	forged := signed(alice, 9, [][]string{{"h", channel}}, "Signed.", now-30)
+	forged.Content = "Not what was signed."
+	reminder := signed(alice, 40007, [][]string{{"h", channel}, {"e", root.ID}, mention}, "Reminder: check the release.", now-20)
+	r := newRelay(t, root, reply, elsewhere, forged, reminder,
+		signed(alice, 0, nil, `{"display_name":"Alice"}`, now-100),
+		signed(alice, 39000, [][]string{{"d", channel}, {"t", "stream"}}, "", now-100),
+		signed(alice, 39002, [][]string{{"d", channel}, {"p", agentKey.public}}, "", now-100))
+	messages := poll(t, r.adapter(t, Options{}))
+
+	if m := next(t, messages); m.EventID != reminder.ID || m.ThreadID != reminder.ID || !strings.HasPrefix(m.Text, "Alice: Reminder: check the release.") {
+		t.Fatalf("reminder %+v", m)
+	}
+	approval := signed(alice, 46010, [][]string{{"h", channel}, mention}, "Approve the deploy?", now)
+	r.live <- approval
+	if m := next(t, messages); m.EventID != approval.ID || m.ThreadID != approval.ID {
+		t.Fatalf("approval request %+v", m)
+	}
+	edit := func(by key, target string) event {
+		return signed(by, 40003, [][]string{{"h", channel}, {"e", target}, mention}, "Ask @Agent.", now)
+	}
+	// Another author's edit, an unknown original, one in another channel and
+	// one whose signature fails are never published.
+	for _, refused := range []event{edit(mallory, reply.ID), edit(alice, strings.Repeat("9", 64)), edit(alice, elsewhere.ID), edit(alice, forged.ID)} {
+		r.live <- refused
+	}
+	ofReply := edit(alice, reply.ID)
+	r.live <- ofReply
+	m := next(t, messages)
+	if m.EventID != ofReply.ID || m.ChatID != channel || m.ThreadID != root.ID || !strings.HasSuffix(m.Text, "Alice: Ask @Agent.\n\n[buzz: channel "+channel+", event "+reply.ID+" (edited), from "+alice.public+"]") {
+		t.Fatalf("edit of a reply %+v", m)
+	}
+	ofRoot := edit(alice, root.ID)
+	r.live <- ofRoot
+	if m := next(t, messages); m.EventID != ofRoot.ID || m.ThreadID != root.ID {
+		t.Fatalf("edit of a top-level message %+v", m)
+	}
+	none(t, messages)
 }
 
 // A mention mid-thread reaches the agent as a message of the thread, with
@@ -325,8 +398,7 @@ func TestPollPublishesMentionsWithTheirThread(t *testing.T) {
 	waitFor(t, func() bool { return subscriptions() > before })
 }
 
-// Replies go in the thread of the event they answer, signed by the agent
-// with its owner's tag; a conversation's top level stays there.
+// Automatic replies stay at the thread's first level; Solo chats stay flat.
 func TestDeliveryRepliesInTheThread(t *testing.T) {
 	r := newRelay(t)
 	adapter := r.adapter(t, Options{})
@@ -336,7 +408,7 @@ func TestDeliveryRepliesInTheThread(t *testing.T) {
 		replyTo string
 		want    [][]string
 	}{
-		{chat.ConversationKey{ChatID: channel, ThreadID: root}, parent, [][]string{{"h", channel}, {"e", root, "", "root"}, {"e", parent, "", "reply"}}},
+		{chat.ConversationKey{ChatID: channel, ThreadID: root}, parent, [][]string{{"h", channel}, {"e", root, "", "reply"}}},
 		{chat.ConversationKey{ChatID: channel, ThreadID: root}, root, [][]string{{"h", channel}, {"e", root, "", "reply"}}},
 		{chat.ConversationKey{ChatID: channel}, parent, [][]string{{"h", channel}}},
 	} {
@@ -366,6 +438,22 @@ func TestDeliveryRepliesInTheThread(t *testing.T) {
 	if receipt, err := during.Finalize(context.Background(), "I posted it."); err != nil || len(receipt.MessageIDs) != 0 {
 		t.Fatalf("a reply after its own post: %v (%v)", receipt, err)
 	}
+
+	// A legacy CLI/helper post arrives back over the relay rather than through
+	// buzz_publish. A substantive post must suppress even a differently worded
+	// automatic final, such as a French receipt followed by an English answer.
+	external := adapter.NewDelivery(chat.ConversationKey{ChatID: channel, ThreadID: root}, parent, "")
+	if err := adapter.receive(context.Background(), event{
+		ID: strings.Repeat("6", 64), PubKey: agentKey.public, Kind: 9,
+		Tags:    [][]string{{"h", channel}, {"e", root, "", "root"}, {"e", parent, "", "reply"}},
+		Content: "C'est le reçu complet publié par l'ancien helper Buzz, avec les détails de la réponse et la suite proposée.",
+	}, func(chat.Message) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if receipt, err := external.Finalize(context.Background(), "This is the same complete answer, rewritten in English."); err != nil || len(receipt.MessageIDs) != 0 {
+		t.Fatalf("a reply after an external substantive post: %v (%v)", receipt, err)
+	}
+
 	if receipt, err := adapter.NewDelivery(chat.ConversationKey{ChatID: channel, ThreadID: root}, parent, "").Finalize(context.Background(), "Next turn."); err != nil || len(receipt.MessageIDs) != 1 {
 		t.Fatalf("the next turn's reply: %v (%v)", receipt, err)
 	}
@@ -386,6 +474,77 @@ func TestDeliveryRepliesInTheThread(t *testing.T) {
 	r.mu.Unlock()
 	if after != before+2 {
 		t.Fatalf("published %d events, want 1", after-before)
+	}
+}
+
+// A watched channel may take its unsolicited messages from some authors only,
+// as a support inbox its relay posts in: anyone's mentions there still reach
+// the agent, and a watched channel without authors still hears everyone.
+func TestChannelAuthorsRestrictUnsolicitedMessages(t *testing.T) {
+	alice, _ := parseKey("C90FDAA22168C234C4C6628B80DC1CD129024E088A67CC74020BBEA63B14E5C9")
+	poster, _ := parseKey(strings.Repeat("0", 63) + "9")
+	inbox, open := "add348c4-f985-40b0-a410-ce6eb23e2b54", "8d1e2f3a-4b5c-4d6e-8f70-81a2b3c4d5e6"
+	now := time.Now().Unix()
+	unsolicited := signed(alice, 9, [][]string{{"h", inbox}}, "Can anyone help?", now-20)
+	ticket := signed(poster, 9, [][]string{{"h", inbox}}, "New ticket from the website.", now-10)
+	r := newRelay(t, unsolicited, ticket,
+		signed(alice, 0, nil, `{"display_name":"Alice"}`, now-100),
+		signed(alice, 39000, [][]string{{"d", inbox}, {"t", "stream"}}, "", now-100),
+		signed(alice, 39000, [][]string{{"d", open}, {"t", "stream"}}, "", now-100))
+	messages := poll(t, r.adapter(t, Options{Channels: []string{inbox, open}, ChannelAuthors: map[string][]string{inbox: {poster.public}}}))
+
+	// The fake relay ignores authors, as a relay might: the agent checks them.
+	if m := next(t, messages); m.EventID != ticket.ID || m.ThreadID != ticket.ID {
+		t.Fatalf("message from the inbox's author %+v", m)
+	}
+	r.live <- signed(alice, 9, [][]string{{"h", inbox}}, "Anyone?", now)
+	mention := signed(alice, 9, [][]string{{"h", inbox}, {"e", unsolicited.ID, "", "reply"}, {"p", agentKey.public}}, "@Agent please.", now)
+	r.live <- mention
+	if m := next(t, messages); m.EventID != mention.ID || m.ThreadID != unsolicited.ID || !strings.HasPrefix(m.Text, "Earlier in the thread:\nAlice: Can anyone help?\n\nAlice: @Agent please.") {
+		t.Fatalf("mention in the inbox %+v", m)
+	}
+	anyone := signed(alice, 9, [][]string{{"h", open}}, "Hello.", now)
+	r.live <- anyone
+	if m := next(t, messages); m.EventID != anyone.ID {
+		t.Fatalf("message in a channel without authors %+v", m)
+	}
+	none(t, messages)
+	// On a relay that applies authors, mentions in the inbox come from a
+	// subscription of their own, whether or not the agent's rosters list it.
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var mentions, restricted, everyone bool
+	for _, filter := range r.filters {
+		channels := fmt.Sprint(filter["#h"])
+		switch {
+		case filter["#p"] != nil:
+			mentions = mentions || strings.Contains(channels, inbox)
+		case strings.Contains(channels, inbox):
+			restricted = fmt.Sprint(filter["authors"]) == "["+poster.public+"]" && !strings.Contains(channels, open)
+		case strings.Contains(channels, open):
+			everyone = filter["authors"] == nil
+		}
+	}
+	if !mentions || !restricted || !everyone {
+		t.Fatalf("subscriptions %v", r.filters)
+	}
+}
+
+// Channel authors that would not restrict anything are refused.
+func TestNewRefusesMalformedChannelAuthors(t *testing.T) {
+	poster := strings.Repeat("a", 64)
+	for want, authors := range map[string]map[string][]string{
+		"elsewhere is not one of channels": {"inbox": {poster}, "elsewhere": {poster}},
+		"inbox lists no author":            {"inbox": {}},
+		`"nobody" is not a pubkey`:         {"inbox": {"nobody"}},
+	} {
+		_, err := New(Options{Key: strings.Repeat("0", 63) + "3", Relay: "wss://relay.example", RespondTo: "anyone", Channels: []string{"inbox"}, ChannelAuthors: authors})
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%v: error %v, want %q", authors, err, want)
+		}
+	}
+	if _, err := New(Options{Key: strings.Repeat("0", 63) + "3", Relay: "wss://relay.example", RespondTo: "anyone", Channels: []string{"inbox"}, ChannelAuthors: map[string][]string{"inbox": {poster}}}); err != nil {
+		t.Fatal(err)
 	}
 }
 

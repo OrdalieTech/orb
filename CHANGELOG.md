@@ -5,6 +5,14 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+Buzz automatic replies stay at the first level of a thread instead of nesting under the incoming message; native agents are explicitly instructed to leave ordinary reply publication to the transport.
+
+Buzz agents can narrow a watched channel to some authors' messages (`channel_authors`, `BUZZ_CHANNEL_AUTHORS`) while still hearing anyone's mentions there, and now hear mentions in message edits, reminders and workflow approval requests; an edit is answered in its original message's thread, and only when its author wrote that message in the same channel.
+
+Buzz conversations can send files directly through the native `send_file` tool: uploads use the agent's Blossom authorization and signed attachment messages, without a CLI bridge or exposing its key to shell tools.
+
+Chat gateways accept `ORB_CHAT_TURN_TIMEOUT` as a positive duration, so long-running agent tasks need not stop at the default ten minutes; embedded gateways receive that limit from their host.
+
 ## [0.35.0] - 2026-12-15
 
 Conversations on Desktop and Web now render Markdown images and local PNG, JPEG, WebP, GIF, and SVG paths inline, add a collapsible Media and Files assets tray above the composer with one-click side-by-side splits, and step through all conversation visuals in a unified fullscreen gallery.
