@@ -112,6 +112,11 @@ func TestHomeListsConversationsByLatestActivity(t *testing.T) {
 	if _, home = a.machinesState(); home[0].Key != "i:fresh" || home[1].Key != "t:peer:abc|work" || home[1].Modified != 8100 {
 		t.Fatalf("after a step: %s, %s (modified %d), want i:fresh then the run that stepped, dated 8100", home[0].Key, home[1].Key, home[1].Modified)
 	}
+	// A conversation finished after both runs began still sits under them: working rows lead.
+	me.threads = append(me.threads, thread{id: "later", title: "Later", cwd: "/home/u/api", modified: 9000})
+	if _, home = a.machinesState(); home[0].Key != "i:fresh" || home[1].Key != "t:peer:abc|work" || home[2].Key != "t:me|later" {
+		t.Fatalf("working rows do not lead: %s, %s, %s", home[0].Key, home[1].Key, home[2].Key)
+	}
 }
 
 // The machines' conversations are dated only by what the view saw happen between two reads: a

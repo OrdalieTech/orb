@@ -552,7 +552,17 @@ func (a *App) machinesState() ([]Machine, []Entry) {
 			home = append(home, e)
 		}
 	}
-	slices.SortStableFunc(home, func(x, y Entry) int { return cmp.Compare(y.placed(), x.placed()) })
+	slices.SortStableFunc(home, func(x, y Entry) int {
+		// Working rows lead, newest run first: they are active now, and their steps never make
+		// them trade places. The rest follow by latest activity.
+		if xw, yw := x.Since > 0, y.Since > 0; xw != yw {
+			if xw {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Compare(y.placed(), x.placed())
+	})
 	return machines, home
 }
 
