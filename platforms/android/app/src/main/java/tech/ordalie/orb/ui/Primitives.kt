@@ -28,166 +28,108 @@ import androidx.compose.ui.graphics.drawscope.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import tech.ordalie.orb.R
-import kotlin.math.PI
-import kotlin.math.roundToInt
-import kotlin.math.sin
 import kotlinx.coroutines.*
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
-/** A hairline separates regions — turns, table rows, the prompt — never words. */
+/** Regions are told apart by fills and the 2dp gap between them, never by a line: this is that gap. */
 @Composable
-fun Rule(modifier: Modifier = Modifier, color: Color = p.rule) = Box(modifier.fillMaxWidth().height(1.dp).background(color))
+fun Rule(modifier: Modifier = Modifier) = Spacer(modifier.fillMaxWidth().height(Gap))
 
 enum class ChipKind { Inverted, Outline, Quiet }
 
+/** A small filled choice: the chosen one sunk and semibold, the others recessed. */
 @Composable
-fun Chip(label: String, kind: ChipKind = ChipKind.Outline, modifier: Modifier = Modifier, caps: Boolean = false) {
-    val (bg, fg, edge) = when (kind) {
-        ChipKind.Inverted -> Triple(p.fg, p.bg, p.fg)
-        ChipKind.Outline -> Triple(Color.Transparent, p.fg, p.rule)
-        ChipKind.Quiet -> Triple(Color.Transparent, p.mute, p.rule)
+fun Chip(label: String, kind: ChipKind = ChipKind.Outline, modifier: Modifier = Modifier) {
+    val (fill, ink) = when (kind) {
+        ChipKind.Inverted -> p.sunk to p.fg
+        ChipKind.Outline -> p.recessed to p.mute
+        ChipKind.Quiet -> Color.Transparent to p.meta
     }
-    Box(modifier.clip(Soft).background(bg).border(1.dp, edge, Soft).padding(horizontal = 8.dp, vertical = 2.dp)) {
-        if (caps) T(label, label = true, color = fg) else T(label, size = 12.sp, color = fg, weight = Medium)
+    Box(modifier.clip(Pane).background(fill).padding(horizontal = 10.dp, vertical = 5.dp)) {
+        T(label, size = Size.Secondary, color = ink, weight = if (kind == ChipKind.Inverted) Strong else Regular, lines = 1)
     }
 }
 
-/** Taps give way under the finger and confirm with a tick. */
+/** Presses give way to 0.97 for 100 ms and confirm with a tick. */
 @Composable
 fun Modifier.press(enabled: Boolean = true, onLong: (() -> Unit)? = null, onClick: () -> Unit): Modifier {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val haptic = LocalHapticFeedback.current
-    val s by animateFloatAsState(if (pressed) 0.97f else 1f, spring(stiffness = 900f), label = "press")
-    return this.scale(s).alpha(if (pressed) 0.75f else 1f).combinedClickable(
+    val s by animateFloatAsState(if (pressed) 0.97f else 1f, motion(100), label = "press")
+    return this.graphicsLayer { scaleX = s; scaleY = s }.combinedClickable(
         source, indication = null, enabled = enabled,
         onLongClick = onLong?.let { { haptic.performHapticFeedback(HapticFeedbackType.LongPress); it() } },
     ) { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onClick() }
 }
 
+/** A filled button, radius 6: the main one sunk with semibold ink, the others recessed. */
 @Composable
-fun Btn(label: String, inverted: Boolean = false, modifier: Modifier = Modifier, color: Color = p.fg, on: Color = p.bg, shape: Shape = Soft, onClick: () -> Unit) =
-    Box(modifier.press(onClick = onClick).clip(shape).background(if (inverted) color else Color.Transparent).border(1.dp, color, shape).padding(horizontal = 14.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
-        T(label, size = 13.sp, weight = Strong, color = if (inverted) on else color)
+fun Btn(label: String, inverted: Boolean = false, modifier: Modifier = Modifier, color: Color = Color.Unspecified, on: Color = Color.Unspecified, shape: Shape = Pane, onClick: () -> Unit) =
+    Box(modifier.press(onClick = onClick).clip(shape).background(if (on != Color.Unspecified) on else if (inverted) p.sunk else p.recessed).padding(horizontal = 14.dp, vertical = 9.dp), contentAlignment = Alignment.Center) {
+        T(label, size = Size.Ui, weight = if (inverted) Strong else Medium, color = if (color != Color.Unspecified) color else if (inverted) p.fg else p.mute, lines = 1)
     }
 
-/** The one text field: a round outline that firms up once it holds something. */
+/** The one text field: a recessed fill, radius 6. */
 @Composable
 fun Field(value: String, hint: String, modifier: Modifier = Modifier, secret: Boolean = false, set: (String) -> Unit) =
-    Box(modifier.clip(Soft).border(1.dp, if (value.isEmpty()) p.rule else p.fg, Soft).padding(horizontal = 12.dp, vertical = 9.dp)) {
-        BasicTextField(value, set, Modifier.fillMaxWidth(), textStyle = type(15.sp, p.fg), cursorBrush = SolidColor(p.fg), singleLine = true,
+    Box(modifier.clip(Pane).background(p.recessed).padding(horizontal = 12.dp, vertical = 11.dp)) {
+        BasicTextField(value, set, Modifier.fillMaxWidth(), textStyle = mono(Size.Ui, p.fg), cursorBrush = SolidColor(p.amber), singleLine = true,
             visualTransformation = if (secret) PasswordVisualTransformation('·') else VisualTransformation.None,
             keyboardOptions = KeyboardOptions(keyboardType = if (secret) KeyboardType.Password else KeyboardType.Uri))
-        if (value.isEmpty()) T(hint, size = 15.sp, color = p.meta, lines = 1)
+        if (value.isEmpty()) T(hint, size = Size.Ui, color = p.faint, lines = 1)
     }
 
-/** A machined sheet rising from the bottom over a dimmed screen; a tap outside closes it. */
+/**
+ * A sheet: it floats, so it sits one fill step up with no shadow, its top corners radius 6. It
+ * rises over 260 ms on the drawer curve over a dimmed screen and leaves in 120 ms; a tap outside
+ * closes it. Opened often, it shows at once.
+ */
 @Composable
-fun AnimatedVisibilityScope.Sheet(dismiss: () -> Unit, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) =
-    Box(Modifier.fillMaxSize().background(Color(0x66000000)).press(onClick = dismiss), contentAlignment = Alignment.BottomCenter) {
-        val shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp)
+fun AnimatedVisibilityScope.Sheet(dismiss: () -> Unit, modifier: Modifier = Modifier, key: String = "sheet", content: @Composable ColumnScope.() -> Unit) =
+    Box(Modifier.fillMaxSize().background(Color(0x73000000)).press(onClick = dismiss), contentAlignment = Alignment.BottomCenter) {
+        val fast = instant(key)
+        val shape = RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp)
         Column(
-            Modifier.animateEnterExit(enter = slideInVertically(spring(dampingRatio = 0.86f, stiffness = 420f)) { it }, exit = slideOutVertically(tween(220)) { it })
-                .fillMaxWidth().then(modifier).clip(shape).background(p.bg).border(1.dp, p.rule, shape)
-                .navigationBarsPadding().imePadding().press {},
+            Modifier.animateEnterExit(
+                enter = if (fast) EnterTransition.None else slideInVertically(tween(260, easing = Motion.Drawer)) { it },
+                exit = if (fast) ExitTransition.None else slideOutVertically(tween(120, easing = Motion.In)) { it },
+            )
+                .fillMaxWidth().then(modifier).clip(shape).background(p.float)
+                .navigationBarsPadding().imePadding().press {}.padding(top = 6.dp),
         ) {
-            Box(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp), contentAlignment = Alignment.Center) {
-                Box(Modifier.size(32.dp, 3.dp).clip(RoundedCornerShape(2.dp)).background(p.rule))
-            }
+            Box(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp), contentAlignment = Alignment.Center) { Box(Modifier.size(32.dp, 4.dp).clip(Soft).background(p.track)) }
             content()
         }
     }
 
+/** A small filled square or dot: a chosen row's mark. Still: nothing pulses. */
 @Composable
-fun Dot(color: Color = Ink.Rupture, size: Dp = 8.dp, pulse: Boolean = false, square: Boolean = false) {
-    val alpha = if (pulse) {
-        val transition = rememberInfiniteTransition(label = "dot")
-        transition.animateFloat(
-            initialValue = 1f,
-            targetValue = 0.25f,
-            animationSpec = infiniteRepeatable(tween(700, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-            label = "dotAlpha",
-        ).value
-    } else 1f
-    Box(Modifier.size(size).graphicsLayer { this.alpha = alpha }.background(color, if (square) RoundedCornerShape(0) else CircleShape))
-}
+fun Dot(color: Color = p.fg, size: Dp = 6.dp, square: Boolean = false, @Suppress("UNUSED_PARAMETER") pulse: Boolean = false) =
+    Box(Modifier.size(size).background(color, if (square) RoundedCornerShape(0) else CircleShape))
 
-/** Signature 4-bar harmonic telemetry loader (NERV MAGI / OP-1 LCD meter aesthetic), strictly monochrome. */
+/** A device as the older screens name it: its diamond, this phone's in [phone]. */
 @Composable
-fun TelemetryLoader(color: Color = p.fg, modifier: Modifier = Modifier, size: Dp = 14.dp) {
-    val transition = rememberInfiniteTransition(label = "telemetryLoader")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2.0 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(tween(1150, easing = LinearEasing), RepeatMode.Restart),
-        label = "telemetryPhase",
-    )
-    Canvas(modifier.size(size)) {
-        val bars = 4
-        val gap = this.size.width * 0.12f
-        val barW = (this.size.width - gap * (bars - 1)) / bars
-        val maxH = this.size.height
-        val minH = maxH * 0.26f
-        val corner = androidx.compose.ui.geometry.CornerRadius(barW * 0.35f, barW * 0.35f)
-        for (i in 0 until bars) {
-            val wave = ((sin(phase - i * 0.85f) + 1f) * 0.5f).coerceIn(0f, 1f)
-            val h = minH + (maxH - minH) * wave
-            val x = i * (barW + gap)
-            val y = maxH - h
-            drawRoundRect(
-                color = color.copy(alpha = 0.32f + 0.68f * wave),
-                topLeft = Offset(x, y),
-                size = androidx.compose.ui.geometry.Size(barW, h),
-                cornerRadius = corner,
-            )
-        }
+fun Where(hue: Int, @Suppress("UNUSED_PARAMETER") live: Boolean = false, @Suppress("UNUSED_PARAMETER") asks: Boolean = false, phone: Color = p.fg, size: Dp = 8.dp) =
+    Diamond(hue(hue, phone), size)
+
+/** Something loading: three small squares lit in turn, still under reduced motion. */
+@Composable
+fun TelemetryLoader(color: Color = p.meta, modifier: Modifier = Modifier, size: Dp = 14.dp) {
+    val reduced = LocalReducedMotion.current
+    var at by remember { mutableIntStateOf(0) }
+    if (!reduced) LaunchedEffect(Unit) { while (true) { delay(360); at = (at + 1) % 3 } }
+    Row(modifier.height(size), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(size / 6)) {
+        repeat(3) { i -> Box(Modifier.size(size / 4).background(if (reduced || i == at) color else color.copy(alpha = 0.3f))) }
     }
 }
 
-/** Compact 2x2 micro-matrix stepping clockwise in soft opacity phases for live machine indicators. */
+/** The caret where Orb writes, steady under reduced motion. */
 @Composable
-fun MatrixPulse(color: Color, modifier: Modifier = Modifier, size: Dp = 8.dp) {
-    val transition = rememberInfiniteTransition(label = "matrixPulse")
-    val step by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 4f,
-        animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing), RepeatMode.Restart),
-        label = "matrixStep",
-    )
-    Canvas(modifier.size(size)) {
-        val gap = this.size.width * 0.14f
-        val cell = (this.size.width - gap) / 2f
-        val coords = listOf(
-            Offset(0f, 0f),
-            Offset(cell + gap, 0f),
-            Offset(cell + gap, cell + gap),
-            Offset(0f, cell + gap),
-        )
-        coords.forEachIndexed { idx, pos ->
-            val d = ((step - idx) % 4f + 4f) % 4f
-            val alpha = when {
-                d < 1f -> 1f - 0.35f * d
-                d < 2f -> 0.65f - 0.35f * (d - 1f)
-                else -> 0.28f
-            }
-            drawRect(color.copy(alpha = alpha), topLeft = pos, size = androidx.compose.ui.geometry.Size(cell, cell))
-        }
-    }
-}
-
-/** A quiet inline indicator for when an agent is working before text streams or tool rows appear. */
-@Composable
-fun WorkingCue(text: String = "working…", modifier: Modifier = Modifier) =
-    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        TelemetryLoader(color = p.fg, size = 12.dp)
-        T(text, size = 13.sp, color = p.mute, lines = 1)
-    }
-
-@Composable
-fun Caret(color: Color = p.fg, width: Dp = 8.dp, height: Dp = 16.dp) {
-    val on = blink(530)
+fun Caret(color: Color = p.amber, width: Dp = 2.dp, height: Dp = 18.dp) {
+    val on = if (LocalReducedMotion.current) remember { mutableStateOf(true) } else blink(530)
     Box(Modifier.width(width).height(height).graphicsLayer { alpha = if (on.value) 1f else 0f }.background(color))
 }
 
@@ -201,61 +143,81 @@ private fun blink(ms: Long): State<Boolean> {
 
 /** The maker's mark, small and faint where the app waits on you, as the TUI's empty chat shows it. */
 @Composable
-fun Ordalie(size: Dp = 26.dp, color: Color = p.rule) = Image(painterResource(R.drawable.ic_ordalie), null, Modifier.size(size), colorFilter = ColorFilter.tint(color))
+fun Ordalie(size: Dp = 26.dp, color: Color = p.track) = Image(painterResource(R.drawable.ic_ordalie), null, Modifier.size(size), colorFilter = ColorFilter.tint(color))
 
-/** Three hairlines: the menu. */
+/** An icon button: 40dp to touch, the glyph in meta. */
 @Composable
-fun MenuMark(onClick: () -> Unit) = Box(Modifier.press(onClick = onClick).semantics { contentDescription = "menu" }.padding(10.dp)) {
-    val ink = p.fg
-    Canvas(Modifier.size(16.dp, 11.dp)) {
-        listOf(0f, 0.5f, 1f).forEach { f -> drawLine(ink, Offset(0f, size.height * f), Offset(size.width, size.height * f), 1.7.dp.toPx(), StrokeCap.Round) }
+fun IconButton(description: String, modifier: Modifier = Modifier, onClick: () -> Unit, glyph: @Composable () -> Unit) =
+    Box(modifier.size(40.dp).press(onClick = onClick).semantics { contentDescription = description }, contentAlignment = Alignment.Center) { glyph() }
+
+/** Three dots: the menu. */
+@Composable
+fun MenuMark(description: String = "menu", ink: Color = p.meta, onClick: () -> Unit) = IconButton(description, onClick = onClick) {
+    Canvas(Modifier.size(16.dp, 4.dp)) {
+        listOf(0.1f, 0.5f, 0.9f).forEach { f -> drawCircle(ink, 1.6.dp.toPx(), Offset(size.width * f, size.height / 2)) }
     }
 }
 
-/**
- * One line per action — a tool call, a thought, a group of them: a mark, the verb, what it acted
- * on, what came of it. Live actions get the dot; ones that open show › or ⌄. Every action aligns.
- */
+/** The grid button's glyph: four outlined squares. */
 @Composable
-fun ActionLine(verb: String, target: String, result: String, live: Boolean = false, failed: Boolean = false, open: Boolean? = null) = Column(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.width(16.dp), contentAlignment = Alignment.CenterStart) {
-            if (live) TelemetryLoader(color = p.fg, size = 11.dp)
-            else if (open != null) ChevronIcon(if (open) IconDir.Down else IconDir.Right, p.meta, size = 12.dp)
-        }
-        T(verb, Modifier.width(72.dp), size = 14.sp, weight = Medium, color = if (live) p.fg else p.mute, lines = 1)
-        T(target, Modifier.weight(1f), size = 14.sp, color = if (live) p.fg else p.mute, lines = 1)
-        if (!failed) { Spacer(Modifier.width(8.dp)); T(result, Modifier.fillMaxWidth(0.3f), size = 13.sp, color = p.meta, lines = 1) }
+fun OverviewGlyph(ink: Color, size: Dp = 15.dp) = Canvas(Modifier.size(size)) {
+    val s = this.size.width * 5f / 16f
+    val stroke = 1.3.dp.toPx()
+    listOf(Offset(2f, 2f), Offset(9f, 2f), Offset(2f, 9f), Offset(9f, 9f)).forEach { o ->
+        val at = Offset(o.x / 16f * this.size.width, o.y / 16f * this.size.height)
+        drawRect(ink, at, androidx.compose.ui.geometry.Size(s, s), style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
     }
-    // Why it failed gets a line of its own, readable without opening it.
-    if (failed && result.isNotEmpty()) T(result, Modifier.padding(start = 88.dp), size = 13.sp, color = Ink.Rupture, lines = 2)
 }
 
-
-/** A labelled region of a screen: a rule, its name, its state at right. */
+/** A plain section name over what follows, with its state at right. */
 @Composable
 fun Slot(name: String, state: String = "", modifier: Modifier = Modifier, body: @Composable () -> Unit) = Column(modifier) {
-    Rule()
-    Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 8.dp)) { T(name, Modifier.weight(1f), label = true, color = p.mute); T(state, size = Size.Label, color = p.meta) }
+    Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 8.dp)) {
+        T(name, Modifier.weight(1f), size = Size.Secondary, weight = Medium, color = p.meta)
+        T(state, size = Size.Caption, color = p.faint)
+    }
     body()
 }
 
-/** The bar of every screen below Home and its conversations: back, the name, what it shows, an action at right. */
+/** The bar of every screen below Home: back, the name, what it shows, an action at right. */
 @Composable
-fun Header(title: String, sub: String = "", back: () -> Unit, hue: Int? = null, right: @Composable RowScope.() -> Unit = {}) =
-    Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Box(Modifier.press(onClick = back).semantics { contentDescription = "back" }.padding(horizontal = 10.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
-            BackIcon(p.fg, size = 20.dp)
-        }
+fun Header(title: String, sub: String = "", back: () -> Unit, hue: Int? = null, right: @Composable RowScope.() -> Unit = {}) = HeaderBar(title, sub, back, hue?.let { tech.ordalie.orb.ui.hue(it) }, right)
+
+@Composable
+private fun HeaderBar(title: String, sub: String, back: () -> Unit, ink: Color?, right: @Composable RowScope.() -> Unit) =
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 4.dp, end = 8.dp, top = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        IconButton("back", onClick = back) { BackIcon(p.fg, size = 18.dp) }
         Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                if (hue != null) Where(hue)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (ink != null) Diamond(ink)
                 T(title, size = Size.Title, weight = Strong, lines = 1)
             }
-            if (sub.isNotEmpty()) T(sub, size = 13.sp, color = p.meta, lines = 1)
+            if (sub.isNotEmpty()) T(sub, size = Size.Secondary, color = p.meta, lines = 1)
         }
         right()
     }
+
+/**
+ * A list row of the screens below Home, as Home's rows with nothing in front: a title with its age
+ * at right (`now` in red ink when it needs you, amber while it works), its detail under it; with
+ * [unread] answers, its title semibold and its age in `fg`.
+ */
+@Composable
+fun SessionRow(
+    title: String, meta: String, age: String, live: Boolean, asks: Boolean, current: Boolean = false, modifier: Modifier = Modifier, unread: Int = 0,
+    @Suppress("UNUSED_PARAMETER") hue: Int = 0, rename: (() -> Unit)? = null, open: () -> Unit,
+) = Column(
+    modifier.fillMaxWidth().clip(Pane).background(if (current) p.sunk else Color.Transparent).press(onLong = rename, onClick = open).padding(horizontal = 10.dp, vertical = 9.dp),
+    verticalArrangement = Arrangement.spacedBy(2.dp),
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        val news = unread > 0 && !current
+        T(title, Modifier.weight(1f), size = Size.Item, weight = if (asks || current || news) Strong else Regular, lines = 1)
+        val when_ = if (asks) "now" else age
+        if (when_.isNotEmpty()) T(when_, Modifier.padding(start = 10.dp), size = Size.Caption, color = when { asks -> p.ruptureInk; live -> p.amber; news -> p.fg; else -> p.faint }, lines = 1)
+    }
+    if (meta.isNotEmpty()) T(meta, size = Size.Secondary, color = p.meta, lines = 1)
+}
 
 /** Decoded pictures by reference and size, within an eighth of the heap, backed by a bounded 32 MB disk cache. */
 private val pictures = object : LruCache<String, ImageBitmap>((java.lang.Runtime.getRuntime().maxMemory() / 8).toInt()) {
@@ -373,15 +335,10 @@ fun Picture(ref: String, px: Int, load: suspend (Int) -> String?, modifier: Modi
     }
     val img = image
     if (img != null) {
-        val alpha by animateFloatAsState(1f, tween(180), label = "pictureAlpha")
+        val alpha by animateFloatAsState(1f, motion(180), label = "pictureAlpha")
         Image(img, null, modifier.graphicsLayer { this.alpha = alpha }, contentScale = ContentScale.Fit)
     } else if (showLoading) {
-        Box(
-            modifier.size(96.dp).clip(Soft).background(p.recessed).border(1.dp, p.rule.copy(alpha = 0.55f), Soft),
-            contentAlignment = Alignment.Center,
-        ) {
-            TelemetryLoader(color = p.meta, size = 16.dp)
-        }
+        Box(modifier.size(96.dp).clip(Pane).background(p.recessed))
     } else {
         Box(modifier.size(96.dp))
     }
@@ -392,19 +349,3 @@ fun Context.copy(text: String, what: String = "copied") {
     Toast.makeText(this, what, Toast.LENGTH_SHORT).show()
 }
 fun Context.paste(): String = getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
-
-// The NERV look, after Evangelion's interfaces, as on the desktop: spent where it says something
-// true (a gauge, a vote), never on every row.
-
-/** A reading in ten segments, as Evangelion shows a synchronisation rate and a TE synth shows level. */
-@Composable
-fun Gauge(value: Double, alarm: Double) = Row(
-    Modifier.clip(RoundedCornerShape(3.dp)).background(p.raised).border(1.dp, p.rule.copy(alpha = 0.55f), RoundedCornerShape(3.dp)).padding(horizontal = 4.dp, vertical = 3.dp),
-    horizontalArrangement = Arrangement.spacedBy(2.dp),
-) {
-    val lit = (value * 10).roundToInt()
-    repeat(10) { i ->
-        val ink by animateColorAsState(when { i >= lit -> p.rule.copy(alpha = 0.45f); value > alarm -> Ink.Rupture; else -> p.fg }, tween(120, i * 15), label = "segment")
-        Box(Modifier.size(3.dp, 9.dp).clip(RoundedCornerShape(1.dp)).background(ink))
-    }
-}

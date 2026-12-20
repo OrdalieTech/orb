@@ -29,8 +29,8 @@ import org.robolectric.shadows.ShadowLooper
 import tech.ordalie.orb.OrbApp
 
 /**
- * The overview shows every open conversation as a live card: its title, its state (red while it
- * asks), and the end of its transcript as it streams. The real screen and view client, fed by a
+ * The overview shows every open conversation as a roster row starting with its title: its state in
+ * words (the question in red ink, `now`), and the end of its transcript as it streams. The real screen and view client, fed by a
  * stand-in for `orb app`; set ORB_OVERVIEW_PNG to keep a picture of it.
  */
 @RunWith(AndroidJUnit4::class)
@@ -64,7 +64,7 @@ class OverviewTest {
             "c" to listOf("Draft the 0.21 notes", "Tiles on the desktop, the model chosen on Home, slimmer cards."),
         )) say(JSONObject().put("t", "rows").put("tab", id).put("at", 0).put("rows", JSONArray()
             .put(JSONObject().put("k", "0").put("kind", "you").put("text", lines[0]))
-            .put(JSONObject().put("k", "1").put("kind", "run").put("what", "read mitosis/attach.go"))
+            .put(JSONObject().put("k", "1").put("kind", "run").put("say", JSONArray().put(JSONObject().put("t", "Read ")).put(JSONObject().put("t", "attach.go").put("c", true))))
             .put(JSONObject().put("k", "2").put("kind", "md").put("block", md(lines[1])))))
         val until = System.currentTimeMillis() + 10_000
         while (rt.view.state.tabs.size != 4 || rt.view.rows["c"].isNullOrEmpty()) {
@@ -84,7 +84,10 @@ class OverviewTest {
         }
         compose.waitForIdle()
         compose.onNodeWithText("Fix flaky e2e").assertIsDisplayed()
-        compose.onNodeWithText("asks").assertIsDisplayed()
+        // It needs you in words, never a stamp in front: the question under its title, `now` for its time.
+        compose.onNodeWithText("run tests?").assertIsDisplayed()
+        compose.onNodeWithText("now").assertIsDisplayed()
+        compose.onAllNodesWithContentDescription("needs you").assertCountEquals(0)
         compose.onNodeWithText("Tiles on the desktop", substring = true).assertIsDisplayed()
         System.getenv("ORB_OVERVIEW_PNG")?.let { path ->
             File(path).outputStream().use { out -> compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, out) }

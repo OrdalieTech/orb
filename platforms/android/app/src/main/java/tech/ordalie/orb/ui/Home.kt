@@ -1,342 +1,322 @@
 package tech.ordalie.orb.ui
 
+import androidx.compose.animation.*
 import androidx.compose.foundation.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.*
+import java.util.Calendar
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import tech.ordalie.orb.core.*
 
+/**
+ * Home: search and new at the top, then every conversation on every machine in one list ordered
+ * by latest activity (never grouped by device), split by when it last moved; this phone and its
+ * devices with the grid button, then the route and the composer start a new one.
+ */
 @Composable
 fun ColumnScope.Home(c: Ctx) {
     val v = c.v
-    var device by rememberSaveable { mutableStateOf("") }
-    var folder by rememberSaveable { mutableStateOf("") }
-    LaunchedEffect(c.nav.target) {
-        val target = c.nav.target
-        if (target != null) {
-            if (device != target.first) device = target.first
-            if (folder != target.second) folder = target.second
-        }
-    }
-    val selectedMachine = v.machine(device)
-    val anyBusy = v.home.machines.any { m -> m.running.any { it.busy } } || v.state.tabs.any { it.busy }
-    val needs = v.state.summary.startsWith("needs")
-    // Every thread on every machine in one list, newest first: where it lives is a detail of the row.
-    // A machine's card narrows the list to it (and its folders open from here). New conversations
-    // start from the prompt box, which also chooses where.
-    val shown = v.home.entries.filter { e -> (device.isEmpty() || e.machine == device) && (folder.isEmpty() || e.cwd == folder) }
-    val browsable = v.machine(device)?.takeIf { !it.self && it.launch }
-    // Newer threads arriving from other machines land above; a reader at the top stays at the top.
-    val list = rememberLazyListState()
-    var browsed by remember { mutableStateOf(false) } // the reader scrolled down on purpose
+    var filter by rememberSaveable { mutableStateOf("") }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    val hasAnyModel = (c.fresh?.models?.isNotEmpty() == true) || v.state.tabs.any { it.models.isNotEmpty() }
     var onboardDismissed by rememberSaveable { mutableStateOf(false) }
-    val targetPeerId = device.ifEmpty { c.nav.target?.first?.ifEmpty { null } ?: v.state.self }
-    val targetModels = v.defaults[targetPeerId]
-    val hasAnyModel = (targetModels?.models?.isNotEmpty() == true) || v.state.tabs.any { it.models.isNotEmpty() }
-    val hasPairedPeer = v.home.machines.any { !it.self && it.connected }
-    val showOnboarding = !onboardDismissed && v.state.up && targetModels != null && !hasAnyModel
-    LaunchedEffect(list) { snapshotFlow { list.isScrollInProgress }.collect { if (!it) browsed = list.firstVisibleItemIndex > 0 } }
-    LaunchedEffect(shown.firstOrNull()?.key) { if (!browsed) list.scrollToItem(0) }
-    LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list) {
-        item(key = "notice") { Notice(c) }
-        item(key = "magi") {
-            Magi(c, device) { id ->
-                if (device == id) {
-                    device = ""
-                    folder = ""
-                    c.aim(v.state.self)
-                } else {
-                    device = id
-                    val m = v.machine(id)
-                    val keepFolder = folder.takeIf { it.isNotEmpty() && m?.folders?.any { f -> f.cwd == it } == true }.orEmpty()
-                    folder = keepFolder
-                    if (m == null || m.self) c.aim(v.state.self, keepFolder)
-                    else if (m.connected || m.launch) c.aim(m.id, keepFolder)
-                    else c.aim(v.state.self)
-                }
-            }
-        }
-        if (selectedMachine != null && (selectedMachine.folders.isNotEmpty() || (!selectedMachine.self && selectedMachine.launch))) {
-            item(key = "folder-chips") {
-                val targetId = if (selectedMachine.self || selectedMachine.connected || selectedMachine.launch) selectedMachine.id else v.state.self
-                FlowRow(
-                    Modifier.fillMaxWidth().padding(horizontal = Margin, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    FolderChip("all", selected = folder.isEmpty()) {
-                        folder = ""
-                        c.aim(targetId)
-                    }
-                    selectedMachine.folders.take(8).forEach { f ->
-                        val label = f.cwd.substringAfterLast('/').ifEmpty { "/" }
-                        FolderChip(label, selected = folder == f.cwd) {
-                            val next = if (folder == f.cwd) "" else f.cwd
-                            folder = next
-                            c.aim(targetId, next)
-                        }
-                    }
-                    if (!selectedMachine.self && selectedMachine.launch) {
-                        FolderChip("browse", selected = false, trailingChevron = true) { c.nav.go(Screen.Device(selectedMachine.id)) }
-                    }
-                }
-            }
-        }
-        // Only show summary when something explicitly needs the user's attention.
-        if (needs) item(key = "summary") {
-            Row(Modifier.padding(horizontal = Margin + 2.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (anyBusy) Dot(color = p.amber, size = 6.dp, pulse = true)
-                T(v.state.summary, size = 13.sp, weight = Medium, color = p.amber, lines = 1)
-            }
-        }
-        item(key = "launching") { Box(Modifier.padding(horizontal = Margin)) { Launching(c) } }
-        if (showOnboarding) item(key = "onboarding") {
-            HomeOnboardingCard(
-                hasPaired = hasPairedPeer,
-                onConnect = { c.nav.go(Screen.Providers(targetPeerId)) },
-                onPair = { c.nav.go(Screen.Mitosis) },
-                onDismiss = { onboardDismissed = true },
-            )
-        }
-        browsable?.let { m ->
-            item(key = "folders") {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = Margin).press { c.nav.go(Screen.Device(m.id)) }.padding(vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    FolderIcon(p.mute, size = 15.dp)
-                    T("Folders on ${m.name}", Modifier.weight(1f), weight = Medium)
-                    ChevronIcon(IconDir.Right, p.mute, size = 15.dp)
-                }
-            }
-        }
-        items(shown, key = { it.key }) { e ->
-            val m = v.machine(e.machine)
-            // An open one says its state as its tab does, its age once at rest; a re-sort slides it into place.
-            val state = v.tab(e.tab)?.let(v::word).orEmpty().ifEmpty { if (e.live) "working" else if (e.unstored) "open" else ago(e.modified) }
-            SessionRow(named(e.title), m?.name.takeIf { device.isEmpty() }.orEmpty(), state,
-                e.live, e.asks, e.open, Modifier.padding(horizontal = Margin).animateItem(), hue = v.hue(e.machine), rename = { c.threadMenu(e) }) { c.open(e.key) }
-        }
-        // Until the view sends Home (its Mitosis starting), a loader rather than an empty list.
-        if (v.home.machines.isEmpty()) item(key = "loading") {
-            Row(Modifier.padding(horizontal = Margin, vertical = 22.dp), verticalAlignment = Alignment.CenterVertically) { TelemetryLoader(p.mute, size = 14.dp); Spacer(Modifier.width(10.dp)); T("reading conversations…", color = p.mute) }
-        } else if (v.home.machines.size < 2) item(key = "pair") {
-            Row(Modifier.fillMaxWidth().padding(horizontal = Margin).press { c.nav.go(Screen.Mitosis) }.padding(vertical = 22.dp), verticalAlignment = Alignment.CenterVertically) {
-                T("No paired devices", Modifier.weight(1f), color = p.mute)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    T("Pair", weight = Medium)
-                    ChevronIcon(IconDir.Right, p.fg, size = 13.dp)
-                }
-            }
-        }
-        item { Spacer(Modifier.height(12.dp)) }
+    val showOnboarding = !onboardDismissed && v.state.up && c.fresh != null && !hasAnyModel
+    Column(Modifier.weight(1f).fillMaxWidth().background(p.side).statusBarsPadding()) {
+        HomeBar(c, searching) { searching = !searching; if (!searching) filter = "" }
+        if (searching) Filter(filter, Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) { filter = it }
+        Notice(c)
+        Box(Modifier.padding(horizontal = Margin)) { Launching(c) }
+        if (showOnboarding) Onboarding(v.home.machines.any { !it.self && it.connected },
+            onConnect = { c.nav.go(Screen.Providers(c.nav.target?.first?.ifEmpty { null } ?: v.state.self)) }, onPair = { c.nav.go(Screen.Mitosis) }) { onboardDismissed = true }
+        Activity(c, filter, searching, Modifier.weight(1f))
     }
-    PromptBox(null, c, c.palette(null), placeholder = "Message…") { c.send(null, it) }
-}
-
-@Composable
-private fun HomeOnboardingCard(
-    hasPaired: Boolean,
-    onConnect: () -> Unit,
-    onPair: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    Column(
-        Modifier.fillMaxWidth().padding(horizontal = Margin, vertical = 14.dp)
-            .clip(Pane).background(p.raised).border(1.dp, p.rule, Pane)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Dot(color = p.fg, size = 6.dp)
-            T("Welcome to Orb", Modifier.weight(1f), size = 16.sp, weight = Strong)
-            Box(Modifier.clip(Soft).press(onClick = onDismiss).padding(horizontal = 6.dp, vertical = 2.dp)) {
-                T("×", size = 15.sp, color = p.meta)
-            }
-        }
-        T(
-            if (hasPaired) "Choose a provider to send your first message." else "Choose a provider to send your first message. You can pair another device later.",
-            size = 13.sp,
-            color = p.mute,
-        )
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Box(Modifier.clip(Soft).background(p.fg).press(onClick = onConnect).padding(horizontal = 12.dp, vertical = 7.dp)) {
-                T("Connect a provider", size = 13.sp, weight = Medium, color = p.bg, lines = 1)
-            }
-            Box(Modifier.clip(Soft).background(p.bg).border(1.dp, p.rule, Soft).press(onClick = onPair).padding(horizontal = 12.dp, vertical = 7.dp)) {
-                T("Pair a device ›", size = 13.sp, color = p.mute, lines = 1)
-            }
-        }
+    Column(Modifier.fillMaxWidth().background(p.side)) {
+        Footer(c)
+        HomeRoute(c, Modifier.padding(start = 20.dp, end = 20.dp, bottom = 12.dp))
+        PromptBox(null, c, c.palette(null), ground = p.side) { c.send(null, it) }
     }
 }
 
+/** The wordmark, then two square buttons: search and new conversation. */
 @Composable
-private fun FolderChip(label: String, selected: Boolean, trailingChevron: Boolean = false, onClick: () -> Unit) =
-    Row(
-        Modifier.clip(Pane).background(if (selected) p.fg else p.raised)
-            .border(1.dp, if (selected) Color.Transparent else p.rule, Pane).press(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
-    ) {
-        val ink = if (selected) p.bg else p.mute
-        T(label, size = 12.sp, weight = if (selected) Strong else Medium, color = ink, lines = 1)
-        if (trailingChevron) ChevronIcon(IconDir.Right, ink, size = 11.dp)
+fun HomeBar(c: Ctx, searching: Boolean = false, search: () -> Unit = {}) =
+    Row(Modifier.fillMaxWidth().height(60.dp).padding(start = 18.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Wordmark()
+        Spacer(Modifier.weight(1f))
+        Square(if (searching) "close search" else "search", onClick = search) { if (searching) CloseIcon(p.mute, size = 12.dp) else SearchIcon(p.mute, size = 15.dp) }
+        Square("new conversation", onClick = { c.nav.go(Screen.New) }) { PlusIcon(p.mute, size = 14.dp) }
     }
+
+/** A square icon button, radius 4, one fill step up from the side. */
+@Composable
+fun Square(description: String, modifier: Modifier = Modifier, onClick: () -> Unit, glyph: @Composable () -> Unit) =
+    Box(modifier.size(38.dp).press(onClick = onClick).clip(Pane).background(p.float).semantics { contentDescription = description }, contentAlignment = Alignment.Center) { glyph() }
+
+/** ORB, condensed and tall. */
+@Composable
+fun Wordmark(ink: Color = p.fg) = T(
+    "ORB",
+    Modifier.graphicsLayer { scaleX = 0.92f; scaleY = 1.4f; transformOrigin = TransformOrigin(0f, 0.5f) },
+    size = 18.sp, weight = FontWeight.Bold, color = ink, lines = 1, mono = true,
+)
+
+/** Search: narrows the list by title, preview, device or folder. */
+@Composable
+fun Filter(value: String, modifier: Modifier = Modifier, hint: String = "Search conversations", focused: (Boolean) -> Unit = {}, set: (String) -> Unit) {
+    val focus = remember { FocusRequester() }
+    DisposableEffect(Unit) { onDispose { focused(false) } }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    Row(modifier.fillMaxWidth().height(40.dp).clip(Pane).background(p.recessed).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        SearchIcon(p.faint, size = 14.dp)
+        Spacer(Modifier.width(10.dp))
+        Box(Modifier.weight(1f)) {
+            BasicTextField(value, set, Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { focused(it.isFocused) }.semantics { contentDescription = "filter" }, textStyle = type(Size.Ui, p.fg), cursorBrush = SolidColor(p.amber), singleLine = true)
+            if (value.isEmpty()) T(hint, size = Size.Ui, color = p.faint, lines = 1)
+        }
+        if (value.isNotEmpty()) Box(Modifier.press { set("") }.semantics { contentDescription = "clear filter" }.padding(6.dp)) { CloseIcon(p.meta, size = 11.dp) }
+    }
+}
+
+/** The plan windows Home shows: those of the conversation that read them last. */
+fun homeUsage(v: View): Pair<Tab, Usage>? = v.state.tabs.mapNotNull { t -> t.usage?.takeIf { it.windows.isNotEmpty() }?.let { t to it } }.maxByOrNull { it.second.at }
+
+/** The used share of the shortest window, the one nearest to running out first. */
+fun headline(u: Usage): Window? = orbitOrder(u.windows).firstOrNull()
+
+/** When a row last moved, as the list splits them. */
+fun group(modified: Long, state: String, now: Long): String {
+    if (modified <= 0) return if (state == "working" || state == "asking") "Today" else "Earlier"
+    val day = Calendar.getInstance().apply { timeInMillis = now; set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
+    return when { modified >= day -> "Today"; modified >= day - 86_400_000L -> "Yesterday"; else -> "Earlier" }
+}
 
 /**
- * Every machine of the Mitosis put to the vote, as NERV's MAGI put each decision to their three
- * computers: this phone first, up and on a current Orb, then each paired one, connected. Each says
- * 承認 (approved) or, in red, 否決 (refused), and how many Orbs run there. A card narrows the list
- * to its machine, and back.
+ * The conversations, in the order the view sends them, held still under touch: while a finger is
+ * down, the list scrolls or a search is open, and a moment after ([HeldOrder]); a search narrows
+ * the held order, never reorders it.
  */
 @Composable
-private fun Magi(c: Ctx, device: String, pick: (String) -> Unit) {
+private fun Activity(c: Ctx, filter: String, searching: Boolean, modifier: Modifier) {
     val v = c.v
-    val prefs = remember { c.context.getSharedPreferences("orb", android.content.Context.MODE_PRIVATE) }
-    var hidden by remember { mutableStateOf(prefs.getStringSet("hidden_peers", emptySet())?.toSet() ?: emptySet()) }
-    var showHidden by remember { mutableStateOf(false) }
-    fun setHidden(next: Set<String>) {
-        hidden = next
-        prefs.edit().putStringSet("hidden_peers", next).apply()
-        if (next.isEmpty()) showHidden = false
-    }
-    val allMachines = v.home.machines.sortedByDescending { it.self }.ifEmpty { listOf(Machine(v.state.self, "", true, false, "", false, 0, emptyList(), emptyList())) }
-    val hiddenCount = allMachines.count { it.id in hidden }
-    val visibleMachines = if (showHidden) allMachines else allMachines.filter { it.id !in hidden }.ifEmpty { allMachines }
-    // A development build is the newest there is, whatever its number.
-    val current = c.rt.effectiveLatest.isEmpty() || !Release.newer(c.rt.effectiveLatest, c.rt.version) || c.rt.version.endsWith("-dev")
-    val cards: List<Machine?> = visibleMachines + null
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(start = Margin, end = Margin, top = 8.dp, bottom = 4.dp)) {
-        val cols = if (maxWidth >= 520.dp) 3 else 2
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            cards.chunked(cols).forEach { row ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    row.forEach { m ->
-                        if (m == null) {
-                            Row(
-                                Modifier.weight(1f).clip(Pane)
-                                    .background(p.fg.copy(alpha = 0.02f))
-                                    .border(1.dp, p.rule, Pane)
-                                    .press {
-                                        c.pick(Picker("pair device", listOf("scan QR code", "invite a computer")) { opt ->
-                                            if (opt == "scan QR code") c.context.scan(failed = { c.nav.go(Screen.Join()) }) { c.nav.go(Screen.Join(it)) } else c.nav.go(Screen.Invite)
-                                        })
-                                    }
-                                    .padding(horizontal = 9.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
-                                PlusIcon(p.mute, size = 11.dp)
-                                T("pair", size = 13.sp, weight = Medium, color = p.mute, lines = 1)
-                            }
-                            return@forEach
-                        }
-                        val isHidden = m.id in hidden
-                        val up = if (m.self) v.state.up else m.connected
-                        val yes = up && (!m.self || current)
-                        val on = device == m.id
-                        val working = m.running.count { it.busy }
-                        Row(
-                            Modifier.weight(1f).clip(Pane)
-                                .background(if (on) p.recessed else p.raised)
-                                .border(1.dp, p.rule, Pane)
-                                .press(onLong = {
-                                    val opts = buildList {
-                                        if (!m.self && m.launch) add("browse folders")
-                                        add("change color")
-                                        add("providers & accounts")
-                                        add("plugins")
-                                        if (!m.self) add("rename")
-                                        add(if (isHidden) "unhide peer" else "hide peer")
-                                        if (!m.self) add("forget · revoke access")
-                                    }
-                                    c.pick(Picker(if (m.self) "this phone" else m.name, opts) { opt ->
-                                        when (opt) {
-                                            "browse folders" -> c.nav.go(Screen.Device(m.id))
-                                            "change color" -> {
-                                                val currentLabel = if (m.hue in 1..HueNames.size) HueNames[m.hue - 1] else "auto"
-                                                c.pick(
-                                                    Picker(
-                                                        title = "color · ${if (m.self) "this phone" else m.name}",
-                                                        options = listOf("auto") + HueNames,
-                                                        selected = currentLabel,
-                                                        hues = listOf(0) + (1..HueNames.size).toList(),
-                                                    ) { chosen ->
-                                                        val nextHue = if (chosen == "auto") 0 else HueNames.indexOf(chosen) + 1
-                                                        v.setHue(m.id, nextHue)
-                                                    },
-                                                )
-                                            }
-                                            "providers & accounts" -> c.nav.go(Screen.Providers(m.id))
-                                            "plugins" -> c.nav.go(Screen.Plugins(m.id))
-                                            "rename" -> c.rename(Rename(m.name) { name -> c.v.send("rename", "machine" to m.id, "name" to name) })
-                                            "hide peer" -> {
-                                                setHidden(hidden + m.id)
-                                                if (device == m.id) pick(m.id)
-                                            }
-                                            "unhide peer" -> setHidden(hidden - m.id)
-                                            "forget · revoke access" -> c.v.send("forget", "machine" to m.id)
-                                        }
-                                    })
-                                }) { pick(m.id) }
-                                .padding(horizontal = 9.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Where(v.hue(m.id), live = working > 0, size = 6.dp)
-                            T(
-                                if (m.self) "this phone" else m.name,
-                                Modifier.weight(1f),
-                                size = 13.sp,
-                                weight = Strong,
-                                color = if (on) p.fg else if (isHidden) p.meta else p.fg.copy(alpha = 0.88f),
-                                lines = 1,
-                            )
-                            if (!up) {
-                                T(if (m.self) "starting…" else "offline", size = 10.sp, weight = Medium, color = Ink.Rupture, lines = 1)
-                            } else if (!yes) {
-                                T("update", size = 10.sp, weight = Medium, color = Ink.Rupture, lines = 1)
-                            } else if (working > 0) {
-                                T("$working live", size = 10.sp, weight = Medium, color = p.fg, lines = 1)
-                            }
-                        }
-                    }
-                    repeat(cols - row.size) { Spacer(Modifier.weight(1f)) }
+    val q = filter.trim().lowercase()
+    val list = rememberLazyListState()
+    var touching by remember { mutableStateOf(false) }
+    val order = rememberHeldOrder(v.home.entries.map { it.key }, touching || list.isScrollInProgress || searching)
+    val byKey = v.home.entries.associateBy { it.key }
+    val shown = order.mapNotNull(byKey::get).filter { e -> q.isEmpty() || listOf(named(e.title), e.where, e.folder, e.detail).any { it.lowercase().contains(q) } }
+    val now by rememberNow(1000)
+    LazyColumn(
+        modifier.fillMaxWidth().touching { touching = it },
+        state = list,
+        contentPadding = PaddingValues(bottom = 8.dp),
+    ) {
+        var last = ""
+        shown.forEach { e ->
+            val g = group(e.modified, e.state, now)
+            if (g != last) {
+                val top = if (last.isEmpty()) 2.dp else 14.dp
+                last = g
+                item(key = "group:$g:${e.key}") {
+                    T(g, Modifier.animateItem(fadeInSpec = motion(150), placementSpec = motion(180), fadeOutSpec = motion(120)).padding(start = 18.dp, top = top, bottom = 4.dp), size = Size.Caption, color = p.faint, lines = 1)
                 }
             }
-            if (hiddenCount > 0) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    T(
-                        if (showHidden) "$hiddenCount hidden · hide" else "$hiddenCount hidden · show",
-                        Modifier.press { showHidden = !showHidden }.padding(horizontal = 4.dp, vertical = 2.dp),
-                        size = 12.sp,
-                        color = p.meta,
-                    )
-                }
+            item(key = e.key) {
+                ActivityRow(e, now, Modifier.padding(horizontal = 8.dp, vertical = 1.dp).animateItem(fadeInSpec = motion(150), placementSpec = motion(180), fadeOutSpec = motion(120)), onLong = { c.threadMenu(e) }) { c.open(e.key) }
             }
+        }
+        // Until the view sends Home (its Mitosis starting), words rather than an empty list.
+        if (v.home.machines.isEmpty()) item(key = "loading") {
+            T("Reading conversations…", Modifier.padding(horizontal = 18.dp, vertical = 18.dp), color = p.meta)
+        }
+        if (q.isNotEmpty() && shown.isEmpty() && v.home.machines.isNotEmpty()) item(key = "none") {
+            T("Nothing matches $filter", Modifier.padding(horizontal = 18.dp, vertical = 18.dp), color = p.meta)
         }
     }
 }
 
-fun ago(ms: Long): String {
-    val m = (System.currentTimeMillis() - ms) / 60_000L
-    return when { m < 1 -> "now"; m < 60 -> "${m}m"; m < 1440 -> "${m / 60}h"; else -> "${m / 1440}d" }
+/**
+ * Under the list: this phone and how many devices it is paired with (they open devices and
+ * pairing), and the grid button that opens Overview, Usage and Settings.
+ */
+@Composable
+private fun Footer(c: Ctx) {
+    val others = c.v.home.machines.count { !it.self }
+    Row(Modifier.fillMaxWidth().height(52.dp).padding(start = 8.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).clip(Pane).press { c.nav.go(Screen.Mitosis) }.semantics { contentDescription = "devices" }.padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            T("This phone", size = Size.Ui, color = p.mute, lines = 1)
+            if (others == 0) T("Pair a device", size = Size.Secondary, color = p.fg, lines = 1)
+            else T("$others device" + if (others == 1) "" else "s", size = Size.Secondary, color = p.faint, lines = 1, mono = true)
+        }
+        Square("overview, usage and settings", onClick = { c.nav.menu = true }) { OverviewGlyph(p.mute, size = 15.dp) }
+    }
 }
+
+/**
+ * A row's second line, a plain subtitle: the device, then the question in red ink, the step under
+ * way, or the failure in crimson; at rest, who started it when another agent did (`from mac ·
+ * Better-orb`), else the folder.
+ */
+@Composable
+fun subtitle(e: Entry): AnnotatedString {
+    val meta = p.meta; val ask = p.ruptureInk; val fail = failInk()
+    return buildAnnotatedString {
+        withStyle(SpanStyle(color = meta)) { append(e.where.ifEmpty { "This phone" }) }
+        val (said, ink) = when {
+            e.detail.isEmpty() -> "" to meta
+            e.state == "asking" -> e.detail to ask
+            e.state == "working" -> e.detail to meta
+            e.state == "failed" -> "Failed: ${e.detail}" to fail
+            else -> "" to meta
+        }
+        val rest = said.ifEmpty { e.from?.let { "from ${it.who}" } ?: e.folder }
+        if (rest.isNotEmpty()) { withStyle(SpanStyle(color = meta)) { append(" · ") }; withStyle(SpanStyle(color = if (said.isEmpty()) meta else ink)) { append(rest) } }
+    }
+}
+
+/**
+ * A conversation as lists show it, in two lines and with nothing in front: its title and, at
+ * right, its age, its running time in amber while it works, or `now` in red ink when it needs
+ * you; then the plain subtitle. With news (answers that finished out of sight, loaded or not), its
+ * title is semibold and its age in `fg`, as the desktop's sidebar says it; semibold too when it needs you.
+ */
+@Composable
+fun ActivityRow(e: Entry, now: Long, modifier: Modifier = Modifier, selected: Boolean = false, onLong: (() -> Unit)? = null, onClick: () -> Unit) =
+    Column(
+        modifier.fillMaxWidth().clip(Pane).background(if (selected) (if (p.dark) p.recessed else p.sunk) else Color.Transparent).press(onLong = onLong, onClick = onClick)
+            .padding(start = 10.dp, end = 10.dp, top = 9.dp, bottom = 10.dp)
+            .semantics { if (e.unread > 0 && !selected) stateDescription = "${e.unread} new" },
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            val news = e.unread > 0 && !selected
+            T(named(e.title), Modifier.weight(1f), size = Size.Item, weight = if (selected || e.state == "asking" || news) Strong else Regular, lines = 1)
+            Spacer(Modifier.width(10.dp))
+            when {
+                e.state == "working" && e.since > 0 -> BasicText(clock(now - e.since), style = mono(Size.Caption, p.amber, Light))
+                e.state == "asking" -> T("now", size = Size.Caption, color = p.ruptureInk, lines = 1)
+                else -> T(ago(e.modified, now), size = Size.Caption, color = if (news) p.fg else p.faint, lines = 1)
+            }
+        }
+        val line = subtitle(e)
+        Crossfade(line, Modifier.fillMaxWidth(), motion(150), label = "preview") { text ->
+            BasicText(text, style = type(Size.Secondary), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        }
+    }
+
+/** Numerals in the Light face, as running times are set. */
+@Composable
+fun BasicTextLight(text: String, ink: Color, size: TextUnit = Size.Secondary, modifier: Modifier = Modifier) =
+    BasicText(text, modifier, mono(size, ink, Light))
+
+/**
+ * A filled list row: a title, what it says under it, a word at right. Rows stack with the 2dp gap
+ * that shows the pane, which is their only separator.
+ */
+@Composable
+fun Item(
+    title: String, sub: String = "", modifier: Modifier = Modifier, right: String = "", rightInk: Color = p.meta, titleInk: Color = p.fg, fill: Color = p.raised,
+    weight: FontWeight = Regular, mark: (@Composable () -> Unit)? = null, onLong: (() -> Unit)? = null, onClick: (() -> Unit)? = null,
+) = Row(
+    modifier.fillMaxWidth().clip(Pane).background(fill).then(if (onClick != null) Modifier.press(onLong = onLong, onClick = onClick) else Modifier)
+        .padding(horizontal = 14.dp, vertical = if (sub.isEmpty()) 13.dp else 10.dp),
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    if (mark != null) { mark(); Spacer(Modifier.width(12.dp)) }
+    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        T(title, size = Size.Item, weight = weight, color = titleInk, lines = 1)
+        if (sub.isNotEmpty()) T(sub, size = Size.Secondary, color = p.meta, lines = 2)
+    }
+    if (right.isNotEmpty()) { Spacer(Modifier.width(12.dp)); T(right, Modifier.widthIn(max = 200.dp), size = Size.Secondary, color = rightInk, lines = 1, mono = right.firstOrNull { !it.isWhitespace() }?.let { it.isDigit() || right.startsWith("orb ") } == true) }
+}
+
+/** Where Home's next message goes: device, folder, model and reasoning, each a stop to change. */
+@Composable
+fun HomeRoute(c: Ctx, modifier: Modifier = Modifier) {
+    val stops = routeStops(c)
+    Route(stops, routeFocus(c, stops.size), modifier)
+}
+
+/** The stop ⇥ stands on, once a keyboard has used ⇥ in the composer; before that, none. */
+fun routeFocus(c: Ctx, count: Int): Int? = if (c.nav.keyed && count > 0) c.nav.stop.coerceIn(0, count - 1) else null
+
+/** The route's stops for the next conversation, as Home and New show them. */
+@Composable
+fun routeStops(c: Ctx): List<Stop> {
+    val v = c.v
+    val peer = c.nav.target?.first?.ifEmpty { null } ?: v.state.self
+    val m = v.machine(peer)
+    val device = if (m == null || m.self) "This phone" else m.name
+    val cwd = c.nav.target?.second.orEmpty()
+    val folder = cwd.replace('\\', '/').trimEnd('/').substringAfterLast('/').ifEmpty { if (cwd.isEmpty()) "default" else cwd }
+    val on = c.fresh
+    val model = on?.model?.substringAfter('/')?.ifEmpty { null } ?: if (on != null && on.models.isEmpty()) "connect" else "model"
+    // The device's dot: the ink for this phone, a peer's own hue.
+    val dot = if (m == null || m.self) p.fg else hue(v.hue(peer))
+    return buildList {
+        add(Stop("device", device, dot = dot) { c.nav.stop = 0; c.chooseWhere() })
+        add(Stop("folder", folder) { c.nav.stop = 1; c.chooseFolder(peer) })
+        add(Stop("model", model) { c.nav.stop = 2; c.chooseModel(null) })
+        if (on != null && on.levels.isNotEmpty()) {
+            val at = on.levels.indexOf(on.thinking)
+            val needle = if (at < 0) null else if (on.levels.size > 1) at / (on.levels.size - 1f) else 1f
+            add(Stop("reasoning", on.thinking.ifEmpty { "default" }, needle = needle) { c.nav.stop = 3; c.chooseLevel() })
+        }
+    }
+}
+
+/** New conversation (新規): everything centred, the title card, the route, and the composer just below. */
+@Composable
+fun ColumnScope.NewScreen(c: Ctx) {
+    Row(Modifier.fillMaxWidth().padding(start = 4.dp, top = 4.dp)) {
+        IconButton("back", onClick = c.nav::back) { BackIcon(p.fg, size = 18.dp) }
+    }
+    Column(
+        Modifier.weight(1f).fillMaxWidth().padding(bottom = 56.dp),
+        verticalArrangement = Arrangement.spacedBy(28.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        TitleCard("新規", "New conversation", size = 56.sp, wordSize = Size.Title, wordInk = p.meta, wordWeight = Regular)
+        HomeRoute(c, Modifier.padding(horizontal = 20.dp))
+        PromptBox(null, c, c.palette(null), autofocus = true) { c.send(null, it); c.nav.back() }
+    }
+}
+
+@Composable
+private fun Onboarding(hasPaired: Boolean, onConnect: () -> Unit, onPair: () -> Unit, onDismiss: () -> Unit) =
+    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp).clip(Pane).background(p.raised).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            T("Welcome to Orb", Modifier.weight(1f), size = Size.Title, weight = Strong)
+            Box(Modifier.press(onClick = onDismiss).semantics { contentDescription = "close" }.padding(6.dp)) { CloseIcon(p.meta, size = 12.dp) }
+        }
+        T(if (hasPaired) "Choose a provider to send your first message." else "Choose a provider to send your first message. You can pair another device later.", size = Size.Secondary, color = p.mute)
+        Row(horizontalArrangement = Arrangement.spacedBy(Gap)) {
+            Btn("Connect a provider", inverted = true, onClick = onConnect)
+            Btn("Pair a device", onClick = onPair)
+        }
+    }
 
 /** An app update under way: it outlives Home, so swiping to a conversation doesn't cancel the download. */
 private var updating by mutableStateOf("")
@@ -357,56 +337,26 @@ private fun Notice(c: Ctx) {
     val failed = linux.state.contains("failed") || updating.startsWith("could")
     val (text, act) = when {
         linux.state.isNotEmpty() -> linux.state to { if (failed) rt.setupLinux() }
-        next != null -> updating.ifEmpty { "Orb $next is available · tap to update" } to {
+        next != null -> updating.ifEmpty { "Orb $next is available, tap to update" } to {
             if (updating.isEmpty() || updating.startsWith("could")) {
                 updating = "downloading $next…"
                 val app = c.context.applicationContext
                 rt.scope.launch { updating = runCatching { Release.install(app, next) { snapshotFlow { rt.visible }.first { it } } }.fold({ "" }, { "could not update · " + it.message }) }
             }
         }
-        canRequestAllFiles && linux.ready && !linux.storage && android.os.Build.VERSION.SDK_INT >= 30 -> "Let Orb use the phone's files · allow" to {
+        canRequestAllFiles && linux.ready && !linux.storage && android.os.Build.VERSION.SDK_INT >= 30 -> "Let Orb use the phone's files" to {
             c.context.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, android.net.Uri.parse("package:" + c.context.packageName)))
         }
         else -> return
     }
-    Row(Modifier.fillMaxWidth().press(onClick = act).padding(start = Margin, end = Margin, top = 12.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        Dot(if (failed || next != null) Ink.Rupture else p.mute, pulse = !failed && (linux.state.isNotEmpty() || updating.startsWith("downloading"))); Spacer(Modifier.width(10.dp))
-        T(text, Modifier.weight(1f), size = 14.sp, weight = Medium, color = if (failed) Ink.Rupture else p.mute, lines = 2)
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).clip(Pane).background(p.raised).press(onClick = act).padding(horizontal = 14.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+        T(text, Modifier.weight(1f), size = Size.Secondary, weight = Medium, color = if (failed) failInk() else p.mute, lines = 2)
         if (next != null && linux.state.isEmpty()) Box(Modifier.press {
             val until = System.currentTimeMillis() + Release.SNOOZE_MS
             prefs.edit().putString("skip_ver", next).putLong("skip_until", until).apply()
             skippedVer = next; snoozeUntil = until
         }.semantics { contentDescription = "close" }.padding(start = 10.dp, top = 4.dp, bottom = 4.dp), contentAlignment = Alignment.Center) {
-            CloseIcon(p.meta, size = 14.dp)
+            CloseIcon(p.meta, size = 12.dp)
         }
     }
-}
-
-/** One line per session: its title, then where it lives and its condition in words — live, asking,
- *  or how long ago. No rules between rows: the space and the weight of the open one are enough. */
-@Composable
-fun SessionRow(title: String, meta: String, age: String, live: Boolean, asks: Boolean, current: Boolean = false, modifier: Modifier = Modifier, hue: Int = 0, rename: (() -> Unit)? = null, open: () -> Unit) =
-    Row(modifier.fillMaxWidth().press(onLong = rename, onClick = open).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Where(hue, live, asks)
-        T(title, Modifier.weight(1f), size = 15.sp, weight = if (current || live) Strong else Regular, lines = 1)
-        if (asks) {
-            T(listOf(meta, "asks").filter(String::isNotEmpty).joinToString(" · "), size = 13.sp, color = p.amber, lines = 1)
-        } else if (live) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                if (meta.isNotEmpty()) T("$meta ·", size = 13.sp, color = p.meta, lines = 1)
-                Dot(color = p.fg, size = 5.dp, pulse = true)
-                T(age.ifEmpty { "working" }, size = 13.sp, weight = Medium, color = p.fg, lines = 1)
-            }
-        } else {
-            T(listOf(meta, age).filter(String::isNotEmpty).joinToString(" · "), size = 13.sp, color = p.meta, lines = 1)
-        }
-    }
-
-/** Where a session runs, as a square: the ink for this phone, a paired device's own hue, amber while
- *  it asks you something; it steps as a 2x2 micro-matrix while it works. Tabs, rows and the prompt box share it. */
-@Composable
-fun Where(hue: Int, live: Boolean = false, asks: Boolean = false, phone: Color = p.mute, size: Dp = 7.dp) {
-    val color = if (asks) p.amber else hue(hue, phone)
-    if (live && !asks) MatrixPulse(color, size = (size + 1.dp))
-    else Dot(color, size, pulse = false, square = true)
 }

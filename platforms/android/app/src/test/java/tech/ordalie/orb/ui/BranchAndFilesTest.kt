@@ -30,7 +30,7 @@ import tech.ordalie.orb.OrbApp
 import tech.ordalie.orb.core.parseRow
 
 @RunWith(AndroidJUnit4::class)
-@Config(sdk = [35])
+@Config(sdk = [35], qualifiers = "w390dp-h844dp-xxhdpi")
 class BranchAndFilesTest {
     @get:Rule val compose = createEmptyComposeRule()
 
@@ -140,11 +140,11 @@ class BranchAndFilesTest {
         compose.waitForIdle()
 
         // Tap edit -> inline edit box with save & cancel
-        compose.onNodeWithText("edit").performClick()
+        compose.onNodeWithText("Edit").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("save").assertIsDisplayed()
-        compose.onNodeWithText("cancel").assertIsDisplayed()
-        compose.onNodeWithText("save").performClick()
+        compose.onNodeWithText("Save").assertIsDisplayed()
+        compose.onNodeWithText("Cancel").assertIsDisplayed()
+        compose.onNodeWithText("Save").performClick()
         compose.waitForIdle()
 
         // Wait briefly for intents to be written to log
@@ -196,9 +196,10 @@ class BranchAndFilesTest {
             if (runCatching { compose.onNodeWithText("# Hello Orb").assertIsDisplayed() }.isSuccess) break
             Thread.sleep(25)
         }
+        // No save button: the header says how the file stands.
         compose.onNodeWithText("readme.md").assertIsDisplayed()
-        compose.onNodeWithText("Reload").assertIsDisplayed()
-        compose.onNodeWithText("Save").assertIsDisplayed()
+        compose.onNodeWithText("saved").assertIsDisplayed()
+        compose.onAllNodesWithText("Save").assertCountEquals(0)
         compose.onNodeWithText("# Hello Orb").assertIsDisplayed()
 
         scenario.close()

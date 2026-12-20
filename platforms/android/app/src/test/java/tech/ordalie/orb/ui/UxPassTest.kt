@@ -203,7 +203,7 @@ class UxPassTest {
     }
 
     @Test
-    fun homeFolderChipsWrapAcrossRowsWithoutHorizontalScroll() {
+    fun homeRouteFolderStopOffersTheMachinesFolders() {
         setupStubOrb()
         val foldersJson = JSONArray()
         listOf("/work/alpha-service", "/work/beta-platform", "/work/gamma-engine", "/work/delta-studio", "/work/epsilon-core", "/work/zeta-mobile").forEach {
@@ -244,27 +244,27 @@ class UxPassTest {
             Thread.sleep(20)
         }
 
+        // Machine cards gave way to the route: its folder stop offers the machine's folders, and any other.
+        var picked: Picker? = null
         launch {
             val scope = rememberCoroutineScope()
-            val nav = remember { Nav(rt, scope) }
-            val c = remember { Ctx(rt, nav, mutableStateListOf(), {}, app, null, {}, {}, {}) {} }
+            val nav = remember { Nav(rt, scope).also { it.target = "mac" to "" } }
+            val c = remember { Ctx(rt, nav, mutableStateListOf(), {}, app, null, {}, {}, { picked = it }) {} }
             Column(Modifier.fillMaxSize()) {
                 Home(c)
             }
         }
 
-        compose.onNodeWithText("macbook").performClick()
+        compose.onNodeWithText("macbook").assertIsDisplayed()
+        compose.onNodeWithContentDescription("folder default").performClick()
         compose.waitForIdle()
-
-        val allBounds = compose.onNodeWithText("all").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val browseBounds = compose.onNodeWithText("browse").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        compose.onNodeWithText("alpha-service").assertIsDisplayed()
-        compose.onNodeWithText("zeta-mobile").assertIsDisplayed()
-        assertTrue("wrapping FlowRow should place browse below first row", browseBounds.top > allBounds.top)
+        val folders = picked!!
+        assertTrue(folders.title, folders.title.contains("macbook"))
+        listOf("default", "/work/alpha-service", "/work/zeta-mobile", "another folder…").forEach { assertTrue("$it is offered", it in folders.options) }
     }
 
     @Test
-    fun modelSheetShowsCleanHeaderRecessedSearchAndStepTrackWithoutDuplicateInUse() {
+    fun modelSheetFiltersAsYouTypeAndGroupsByProviderWithReasoningKeys() {
         setupStubOrb()
         val tab = Tab(
             id = "t1",
@@ -286,11 +286,15 @@ class UxPassTest {
             }
         }
 
+        // The panel's content: typing filters (no search box), models by provider, the current one ticked, reasoning keys, providers ›.
         compose.onNodeWithText("providers ›").assertIsDisplayed()
-        compose.onNodeWithText("Search…").assertIsDisplayed()
+        compose.onNodeWithText("filter 2 models").assertIsDisplayed()
+        compose.onNodeWithText("claude-sonnet-4").assertIsDisplayed()
         compose.onAllNodesWithText("in use").assertCountEquals(0)
-        compose.onNodeWithText("off").assertIsDisplayed()
-        compose.onNodeWithText("med").assertIsDisplayed()
-        compose.onNodeWithText("max").assertIsDisplayed()
+        listOf("off", "low", "medium", "high", "max").forEach { compose.onNodeWithText(it).assertExists() }
+        compose.onNodeWithContentDescription("filter models").performTextInput("gpt")
+        compose.waitForIdle()
+        compose.onAllNodesWithText("claude-sonnet-4").assertCountEquals(0)
+        compose.onNodeWithText("gpt-5").assertIsDisplayed()
     }
 }

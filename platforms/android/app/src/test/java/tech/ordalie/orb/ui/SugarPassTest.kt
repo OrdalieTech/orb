@@ -46,6 +46,29 @@ class SugarPassTest {
     }
 
     @Test
+    fun numericColumnsMarkColumnsWhoseBodyCellsAllReadAsQuantities() {
+        fun table(vararg rows: List<String>) = rows.map { r -> r.map { t -> if (t.isEmpty()) emptyList() else listOf(Span(t, bold = false, italic = false, code = false, strike = false, href = "")) } }
+        assertEquals(listOf(false, true, true), numericColumns(table(
+            listOf("", "before", "after"),
+            listOf("p99, 64 goroutines", "4.82 ms", "0.19 ms"),
+            listOf("throughput", "2.1M ops/s", "26.4M ops/s"),
+            listOf("allocations per op", "2", "0"),
+        )))
+        assertEquals(listOf(false, true, true, true, true), numericColumns(table(
+            listOf("metric", "share", "speedup", "cost", "delta"),
+            listOf("a", "42%", "12.5x", "\$1,024.50", "-0.5"),
+            listOf("b", "\u2014", "3\u00d7", "\$3", "+18"),
+        )))
+        assertEquals(listOf(false, false, false, false, false), numericColumns(table(
+            listOf("name", "version", "date", "time", "note"),
+            listOf("orb", "v1.2.3", "2025-04-12", "12:40", "4.82 ms then 0.19 ms"),
+            listOf("pi", "1.8", "2025-04-13", "09:10", "fast"),
+        )))
+        assertEquals(listOf(false, false), numericColumns(table(listOf("only", "a header"))))
+        assertEquals(emptyList<Boolean>(), numericColumns(emptyList()))
+    }
+
+    @Test
     fun markdownSpansAttachClickableFileLinks() {
         val clicked = mutableListOf<String>()
         val rendered = spans(
@@ -160,15 +183,6 @@ class SugarPassTest {
             ),
         )
         assertEquals("0.31.2", tech.ordalie.orb.core.Release.newest("0.31.1", "0.31.2"))
-    }
-
-    @Test
-    fun reorderItemsMovesOverviewTilesCleanly() {
-        val ids = listOf("t1", "t2", "t3", "t4")
-        assertEquals(listOf("t2", "t3", "t1", "t4"), reorderItems(ids, 0, 2))
-        assertEquals(listOf("t4", "t1", "t2", "t3"), reorderItems(ids, 3, 0))
-        assertEquals(ids, reorderItems(ids, 1, 1))
-        assertEquals(ids, reorderItems(ids, -1, 2))
     }
 
     @Test

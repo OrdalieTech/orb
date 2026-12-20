@@ -11,7 +11,11 @@ data class Command(val name: String, val hint: String, val now: Boolean = false)
 data class Ask(val id: String, val owner: String, val title: String, val message: String, val choices: List<String>, val free: Boolean)
 /** A plugin's lines beside a conversation (the task list, a status, the last notice); alarm is an error. */
 data class PluginSlot(val key: String, val lines: List<String>, val alarm: Boolean)
-data class Window(val name: String, val left: Double, val resets: Long)
+/** A plan window: percent left, when it resets (0 unknown) and how long it lasts (0 unknown, as "rolling"). */
+data class Window(val name: String, val left: Double, val resets: Long, val span: Long = 0L)
+/** What a conversation streamed over the last ten minutes: characters per second, one sample per ten
+ *  seconds, oldest first, the newest ending at [at] on this device's clock. */
+data class Trace(val at: Long, val cps: List<Int>)
 data class Usage(val plan: String, val at: Long, val windows: List<Window>)
 data class LiveProc(
     val id: String,
@@ -25,9 +29,12 @@ data class LiveProc(
 data class Tab(
     val id: String = "", val title: String = "", val peer: String = "", val where: String = "", val remote: Boolean = false, val cwd: String = "", val busy: Boolean = false,
     val online: Boolean = true, val loaded: Boolean = true, val earlier: Boolean = false, val streaming: Boolean = false, val status: String = "", val model: String = "",
-    val thinking: String = "", val levels: List<String> = emptyList(), val context: Double = 0.0, val tokens: Long = 0L, val contextWindow: Long = 0L, val cost: Double = 0.0, val usage: Usage? = null, val ask: Ask? = null,
+    val thinking: String = "", val levels: List<String> = emptyList(), val context: Double? = null, val tokens: Long = 0L, val contextWindow: Long = 0L, val cost: Double = 0.0, val usage: Usage? = null, val ask: Ask? = null,
     val unread: Int = 0, val commands: List<Command> = emptyList(), val models: List<String> = emptyList(), val slots: List<PluginSlot> = emptyList(),
     val asleep: Boolean = false, val acting: Boolean = false, val processes: List<LiveProc> = emptyList(),
+    /** While a run is under way, when it began (Unix ms, its Orb's clock); 0 when unknown. */
+    val since: Long = 0L,
+    val trace: Trace? = null,
 ) {
     val name: String get() = named(title)
     /** What its page says before anything shows. */
@@ -45,14 +52,32 @@ data class State(
     val joining: String = "", val launching: String = "", val login: Login? = null, val acting: Boolean = false, val summary: String = "starting",
     val latest: String = "", val commands: List<Command> = emptyList(),
 )
-data class Running(val instance: String, val label: String, val busy: Boolean, val open: Boolean)
+/** An Orb running on a machine; `open` with `i:<instance>` shows it, loading it when the view had not. */
+data class Running(val instance: String, val label: String, val busy: Boolean)
 data class Folder(val cwd: String, val threads: Int, val modified: Long, val live: Boolean)
 data class Machine(val id: String, val name: String, val self: Boolean, val connected: Boolean, val version: String, val launch: Boolean, val hue: Int, val running: List<Running>, val folders: List<Folder>)
-data class Entry(val key: String, val title: String, val machine: String, val cwd: String, val modified: Long, val live: Boolean, val asks: Boolean, val open: Boolean, val tab: String, val unstored: Boolean, val deletable: Boolean)
+/**
+ * A Home row: one conversation on some machine, in the one list ordered by latest activity. [state]
+ * is asking, working, failed, done or idle; [since] (working only) when its run began and [detail]
+ * its question, step, error or last answer's first line, each empty when the view does not know.
+ * [tab] is its tab while the view keeps it loaded (empty, unloaded: `open` loads it again); [unread]
+ * the answers that finished out of sight since it last showed, loaded or not; [from] the conversation
+ * that started it when another agent did.
+ */
+data class Entry(
+    val key: String, val title: String, val machine: String, val cwd: String, val modified: Long, val live: Boolean, val asks: Boolean, val tab: String,
+    val unstored: Boolean, val deletable: Boolean,
+    val where: String = "", val hue: Int = 0, val folder: String = "", val state: String = "idle", val since: Long = 0L, val detail: String = "", val unread: Int = 0,
+    val from: Origin? = null,
+)
+/** Who started a conversation: [who] as lists name it (`mac · Better-orb`), [key] the starter's entry key when known. */
+data class Origin(val key: String, val who: String)
 data class Home(val machines: List<Machine> = emptyList(), val entries: List<Entry> = emptyList())
 data class Span(val text: String, val bold: Boolean, val italic: Boolean, val code: Boolean, val strike: Boolean, val href: String)
-data class Block(val type: String, val level: Int, val mark: String, val depth: Int, val spans: List<Span>, val lang: String, val text: String, val blocks: List<Block>, val rows: List<List<List<Span>>>)
-data class Action(val key: String, val verb: String, val target: String, val result: String, val live: Boolean, val failed: Boolean)
+/** A block of what Orb wrote, parsed by the view; an image carries its file path or web address in [src], its alt in [text]. */
+data class Block(val type: String, val level: Int, val mark: String, val depth: Int, val spans: List<Span>, val lang: String, val text: String, val blocks: List<Block>, val rows: List<List<List<Span>>>, val src: String = "")
+/** A step of a run; [ms] how long it ran, or a thought how long its answer took (null when not timed), [started] when a live one began here (0 unknown). */
+data class Action(val key: String, val verb: String, val did: String, val target: String, val result: String, val live: Boolean, val failed: Boolean, val ms: Long? = null, val started: Long = 0L)
 data class ExchangeChild(
     val agent: String,
     val prompt: String = "",
@@ -65,10 +90,17 @@ data class Exchange(
     val text: String, val status: String, val reply: String, val steps: String, val live: Boolean, val failed: Boolean,
     val children: List<ExchangeChild> = emptyList(),
 )
+/**
+ * A line of a conversation. A run is one work group, the steps between two pieces of prose: [say]
+ * the sentence the view words of its finished steps, [passed] and [failed] what its last test run
+ * reported (failed: else the steps that failed), [open] whether a step failed, [ms] its finished
+ * steps' total (0 when one was not timed), [now] the step running.
+ */
 data class Row(
     val key: String, val kind: String, val text: String, val via: String, val alarm: Boolean, val images: List<String>, val block: Block?,
-    val exchange: Exchange?, val live: Boolean, val what: String, val now: String, val failed: Int, val actions: List<Action>,
+    val exchange: Exchange?, val live: Boolean, val say: List<Span>, val now: String, val failed: Int, val actions: List<Action>,
     val entryId: String = "", val branch: Int = 0, val branches: List<String> = emptyList(),
+    val passed: Int = 0, val open: Boolean = false, val ms: Long = 0L,
 )
 data class FsEntry(val name: String, val dir: Boolean, val size: Long, val modTime: Long, val git: String = "")
 data class FsList(val path: String, val parent: String, val entries: List<FsEntry>)
@@ -100,7 +132,8 @@ fun JSONObject.strings(name: String): List<String> = optJSONArray(name)?.let { a
 private fun JSONObject.obj(name: String) = optJSONObject(name)
 
 private fun command(o: JSONObject) = Command(o.optString("name"), o.optString("hint"), o.optBoolean("now"))
-private fun window(o: JSONObject) = Window(o.optString("name"), o.optDouble("left"), o.optLong("resets"))
+private fun window(o: JSONObject) = Window(o.optString("name"), o.optDouble("left"), o.optLong("resets"), o.optLong("span"))
+private fun trace(o: JSONObject) = Trace(o.optLong("at"), o.optJSONArray("cps")?.let { a -> (0 until a.length()).map { a.optInt(it) } }.orEmpty())
 private fun liveProc(o: JSONObject) = LiveProc(
     o.optString("id"),
     o.optString("kind"),
@@ -112,11 +145,11 @@ private fun liveProc(o: JSONObject) = LiveProc(
 private fun tab(o: JSONObject) = Tab(
     o.optString("id"), o.optString("title"), o.optString("peer"), o.optString("where"), o.optBoolean("remote"), o.optString("cwd"), o.optBoolean("busy"), o.optBoolean("online"),
     o.optBoolean("loaded"), o.optBoolean("earlier"), o.optBoolean("streaming"), o.optString("status"), o.optString("model"), o.optString("thinking"), o.strings("levels"),
-    o.optDouble("context", 0.0), o.optLong("tokens"), o.optLong("context_window"), o.optDouble("cost", 0.0), o.obj("usage")?.let { Usage(it.optString("plan"), it.optLong("at"), it.list("windows", ::window)) },
+    o.optDouble("context", Double.NaN).takeUnless { it.isNaN() }, o.optLong("tokens"), o.optLong("context_window"), o.optDouble("cost", 0.0), o.obj("usage")?.let { Usage(it.optString("plan"), it.optLong("at"), it.list("windows", ::window)) },
     o.obj("ask")?.let { Ask(it.optString("id"), it.optString("owner"), it.optString("title"), it.optString("message"), it.strings("choices"), it.optBoolean("free")) },
     o.optInt("unread"), o.list("commands", ::command), o.strings("models"),
     o.list("slots") { PluginSlot(it.optString("key"), it.strings("lines"), it.optBoolean("alarm")) }, o.optBoolean("asleep"), o.optBoolean("acting"),
-    o.list("processes", ::liveProc),
+    o.list("processes", ::liveProc), o.optLong("since"), o.obj("trace")?.let(::trace)?.takeIf { it.cps.isNotEmpty() },
 )
 fun parseTab(o: JSONObject): Tab = tab(o)
 private fun state(o: JSONObject) = State(
@@ -130,12 +163,14 @@ private fun state(o: JSONObject) = State(
 )
 private fun entry(e: JSONObject) = Entry(
     e.optString("key"), e.optString("title"), e.optString("machine"), e.optString("cwd"), e.optLong("modified"), e.optBoolean("live"), e.optBoolean("asks"),
-    e.optBoolean("open"), e.optString("tab"), e.optBoolean("unstored"), e.optBoolean("deletable"),
+    e.optString("tab"), e.optBoolean("unstored"), e.optBoolean("deletable"),
+    e.optString("where"), e.optInt("hue"), e.optString("folder"), e.optString("state").ifEmpty { "idle" }, e.optLong("since"), e.optString("detail"), e.optInt("unread"),
+    e.optJSONObject("from")?.let { Origin(it.optString("key"), it.optString("who")) }?.takeIf { it.who.isNotEmpty() },
 )
 private fun home(o: JSONObject) = Home(
     o.list("machines") { m ->
         Machine(m.optString("id"), m.optString("name"), m.optBoolean("self"), m.optBoolean("connected"), m.optString("version"), m.optBoolean("launch"), m.optInt("hue"),
-            m.list("running") { Running(it.optString("instance"), it.optString("label"), it.optBoolean("busy"), it.optBoolean("open")) },
+            m.list("running") { Running(it.optString("instance"), it.optString("label"), it.optBoolean("busy")) },
             m.list("folders") { Folder(it.optString("cwd"), it.optInt("threads"), it.optLong("modified"), it.optBoolean("live")) })
     },
     o.list("entries", ::entry),
@@ -144,6 +179,7 @@ private fun spans(a: JSONArray?) = a.map { Span(it.optString("t"), it.optBoolean
 private fun block(o: JSONObject): Block = Block(
     o.optString("type"), o.optInt("level"), o.optString("mark"), o.optInt("depth"), spans(o.optJSONArray("spans")), o.optString("lang"), o.optString("text"),
     o.list("blocks", ::block), o.optJSONArray("rows")?.let { rows -> (0 until rows.length()).map { r -> rows.optJSONArray(r)?.let { cells -> (0 until cells.length()).map { spans(cells.optJSONArray(it)) } }.orEmpty() } }.orEmpty(),
+    o.optString("src"),
 )
 private fun exchangeChild(o: JSONObject) = ExchangeChild(
     agent = o.optString("agent"),
@@ -159,9 +195,9 @@ private fun exchange(o: JSONObject) = Exchange(
 )
 private fun row(o: JSONObject) = Row(
     o.optString("k"), o.optString("kind"), o.optString("text"), o.optString("via"), o.optBoolean("alarm"), o.strings("images"), o.obj("block")?.let(::block),
-    o.obj("exchange")?.let(::exchange), o.optBoolean("live"), o.optString("what"), o.optString("now"), o.optInt("failed"),
-    o.list("actions") { Action(it.optString("k"), it.optString("verb"), it.optString("target"), it.optString("result"), it.optBoolean("live"), it.optBoolean("failed")) },
-    o.optString("entry_id"), o.optInt("branch"), o.strings("branches"),
+    o.obj("exchange")?.let(::exchange), o.optBoolean("live"), spans(o.optJSONArray("say")), o.optString("now"), o.optInt("failed"),
+    o.list("actions") { Action(it.optString("k"), it.optString("verb"), it.optString("did"), it.optString("target"), it.optString("result"), it.optBoolean("live"), it.optBoolean("failed"), if (it.has("ms") && !it.isNull("ms")) it.optLong("ms") else null, it.optLong("started")) },
+    o.optString("entry_id"), o.optInt("branch"), o.strings("branches"), o.optInt("passed"), o.optBoolean("open"), o.optLong("ms"),
 )
 fun parseRow(o: JSONObject): Row = row(o)
 fun parseFsList(r: Reply): FsList? = r.obj?.let { o ->
