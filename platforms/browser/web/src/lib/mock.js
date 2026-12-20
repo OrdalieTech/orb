@@ -1217,15 +1217,16 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
     rowMap.clear();
     const acme = "/Users/alex/code/acme-api";
     const nowAt = Math.floor(now / 10000) * 10000;
-    // Deterministic output in characters per second, so renders are stable.
-    const series = (n, seed, mode = "") => {
+    // Deterministic output in characters per second, so renders are stable. "flat" stops the
+    // output from `from` of the way along.
+    const series = (n, seed, mode = "", from = 0.58) => {
       let st = seed * 9301 + 49297, v = 0.45;
       const rnd = () => (st = (st * 9301 + 49297) % 233280) / 233280;
       const out = [];
       for (let i = 0; i < n; i++) {
         v = Math.max(0.08, Math.min(0.95, v + (rnd() - 0.5) * 0.35));
         let y = Math.ceil(v * 340);
-        if (mode === "flat" && i > n * 0.58) y = 0;
+        if (mode === "flat" && i > n * from) y = 0;
         out.push(y);
       }
       return out;
@@ -1275,7 +1276,8 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
       // A chat-gateway bot's conversation: the view serves no bot name or seal, so it reads like
       // any other, by its title, device and folder.
       { ...base, id: "demo-cos", title: "Chief of staff", peer: selfId, where: "this computer", remote: false, cwd: "/home/alex/personal", busy: false,
-        context: 0.12, tokens: 24000, cost: 0.08, model: "anthropic/claude-sonnet-4-6", thinking: "medium" },
+        context: 0.12, tokens: 24000, cost: 0.08, model: "anthropic/claude-sonnet-4-6", thinking: "medium",
+        trace: { at: nowAt, cps: series(60, 9, "flat", 0.93) } },
     );
     const entry = (t, folder, state, modified, detail, extra = {}) => {
       const m = machines.find(x => x.id === t.peer);
@@ -1298,6 +1300,10 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
       { key: `t:${macId}|s-design`, title: "Design token alignment", machine: macId, where: "MacBook Pro", hue: 1, cwd: "/Users/alex/code/orb-main", folder: "orb-main", modified: now - 26 * 3600000, state: "idle", live: false, asks: false, tab: "", deletable: false },
       { key: `t:${boxId}|s-webhook`, title: "Webhook replay worker", machine: boxId, where: "prod-eu-1", hue: 2, cwd: "/srv/worker", folder: "worker", modified: now - 50 * 3600000, state: "idle", live: false, asks: false, tab: "", deletable: false },
       { key: `t:${macId}|s-oauth`, title: "OAuth PKCE rotation", machine: macId, where: "MacBook Pro", hue: 1, cwd: "/Users/alex/code/web-studio", folder: "web-studio", modified: now - 74 * 3600000, state: "idle", live: false, asks: false, tab: "", deletable: false },
+      // Older ones, for the date labels past last week: last 30 days, a month, last year.
+      { key: `t:${boxId}|s-invoice`, title: "Invoice PDF renderer", machine: boxId, where: "prod-eu-1", hue: 2, cwd: "/srv/invoices", folder: "invoices", modified: now - 12 * 86400000, state: "idle", live: false, asks: false, tab: "", deletable: false },
+      { key: `t:${macId}|s-k8s`, title: "Node pool upgrade to 1.31", machine: macId, where: "MacBook Pro", hue: 1, cwd: "/Users/alex/code/infra", folder: "infra", modified: now - 45 * 86400000, state: "idle", live: false, asks: false, tab: "", deletable: false },
+      { key: `t:${selfId}|s-mail`, title: "Onboarding email sequence", machine: selfId, where: "this computer", cwd: "/home/alex/ops", folder: "ops", modified: now - 400 * 86400000, state: "idle", live: false, asks: false, tab: "", deletable: false },
     );
     const p = (k, spans) => ({ k, kind: "md", block: { type: "p", spans } });
     // Run rows as the view words them (say, passed, failed, open, ms) and step results as it
@@ -1339,7 +1345,9 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
     ]);
     rowMap.set("demo-pay", [
       { k: "pay-1", kind: "you", text: "Trace why EU webhook deliveries spiked from 45 ms to 680 ms at 09:10 UTC." },
-      { k: "run:pay-a1", kind: "run", live: true, say: [{ t: "Searched for " }, { t: "MaxIdleConnsPerHost", c: true }], ms: 300, now: "go test -race ./internal/payments", actions: [
+      // Opened, as the iOS demo has it: the running test has outlasted the 0.3 s search by far,
+      // so its segment climbs.
+      { k: "run:pay-a1", kind: "run", live: true, open: true, say: [{ t: "Searched for " }, { t: "MaxIdleConnsPerHost", c: true }], ms: 300, now: "go test -race ./internal/payments", actions: [
         { k: "pay-a1", verb: "grep", did: "searched", target: "MaxIdleConnsPerHost internal/payments", result: "No matches found", ms: 300 },
         { k: "pay-a2", verb: "bash", did: "ran", target: "go test -race ./internal/payments", live: true, started: now - 38000 },
       ] },
@@ -1445,7 +1453,15 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
     emitState();
   }
 
+  // Home in the view's order (mitosis/view machinesState): working rows, those with a run under
+  // way (`since`), lead with the newest run first; the rest follow by latest activity.
+  function viewOrder() {
+    const placed = e => (e.since > 0 ? e.since : e.modified || 0);
+    entries.sort((a, b) => Number(b.since > 0) - Number(a.since > 0) || placed(b) - placed(a));
+  }
+
   function emitHome() {
+    viewOrder();
     balance();
     emit(JSON.stringify({ t: "home", machines, entries }));
   }
@@ -1532,7 +1548,6 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
       if (!list.some(r => r.k === next[0].k)) list.push(...next);
       const e = entries.find(x => x.tab === tabId);
       if (e) Object.assign(e, { state: "working", since: t.since, live: true, modified: at, detail: bot ? "writing" : "go test -race ./internal/gateway" });
-      if (e && !bot) entries.splice(entries.indexOf(e), 1), entries.splice(1, 0, e);
       emitHome();
       emitState();
       emitRows(tabId, 0, list);
@@ -1916,8 +1931,14 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         return;
       }
       if (m.do === "image") {
-        const color = { first: 'red', second: 'green', third: 'blue' }[m.ref];
-        const data = btoa(`<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="${color}"/></svg>`);
+        // A 1600 x 1000 picture with fine detail (a grid labelled at every crossing), so zooming
+        // shows something.
+        const [a, b] = { first: ["#B4532A", "#2B2A28"], second: ["#2F7A5B", "#1C2B26"], third: ["#3A5FA8", "#1E2433"] }[m.ref] || ["#777", "#222"];
+        let grid = "", labels = "";
+        for (let x = 100; x < 1600; x += 100) grid += `M${x} 0V1000`;
+        for (let y = 100; y < 1000; y += 100) grid += `M0 ${y}H1600`;
+        for (let x = 100; x < 1600; x += 100) for (let y = 100; y < 1000; y += 100) labels += `<text x="${x + 6}" y="${y - 6}">${x},${y}</text>`;
+        const data = btoa(`<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000"><defs><linearGradient id="g" x2="1" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs><rect width="1600" height="1000" fill="url(#g)"/><path d="${grid}" stroke="#fff" stroke-opacity="0.22" stroke-width="1.5"/><g font-family="monospace" font-size="11" fill="#fff" fill-opacity="0.7">${labels}</g><text x="80" y="170" font-family="monospace" font-size="96" fill="#fff">${m.ref}</text></svg>`);
         setTimeout(() => reply({ mime_type: 'image/svg+xml', data }), m.px === 2048 ? 100 : 0);
         return;
       }

@@ -112,7 +112,6 @@
   }
 
   let editor = $state(null);
-  let imgZoom = $state(1);
   let seenRev = file.doc.rev;
   const caretKey = () => (file.doc.draft ? id : `${file.machine}|${file.doc.path}`);
   const caret = carets()[untrack(caretKey)] || null;
@@ -227,13 +226,6 @@
       {:else if d.loaded && kind === "text"}
         <span class="status" aria-live="polite">{d.status === "saving" ? "saving" : d.draft ? "draft" : "saved"}</span>
       {/if}
-      {#if kind === "image"}
-        <span class="seg">
-          <button type="button" onclick={() => (imgZoom = Math.max(0.25, +(imgZoom - 0.25).toFixed(2)))} aria-label="Zoom out">−</button>
-          <button type="button" onclick={() => (imgZoom = 1)}>{Math.round(imgZoom * 100)}%</button>
-          <button type="button" onclick={() => (imgZoom = Math.min(4, +(imgZoom + 0.25).toFixed(2)))} aria-label="Zoom in">+</button>
-        </span>
-      {/if}
       <button type="button" class="new press" onclick={() => orb.newFileBeside(id)} title="New file ({modKey("N", true)})">+ new</button>
       <button type="button" class="icon press" onclick={menu} aria-label="File options" title="File options">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3" cy="8" r="1.3" /><circle cx="8" cy="8" r="1.3" /><circle cx="13" cy="8" r="1.3" /></svg>
@@ -274,8 +266,9 @@
     <p class="state alarm">{d.error}</p>
   {:else if kind === "image"}
     <div class="media scroll">
-      <button type="button" class="zoom" onclick={() => (imgZoom = imgZoom === 1 ? 2 : 1)} aria-label="Toggle image zoom">
-        <img src={mediaSrc} alt={name} style="transform: scale({imgZoom});" />
+      <!-- Zooming is the image viewer's, shared with the images in conversations. -->
+      <button type="button" class="zoom" onclick={() => (orb.viewerImage = { srcs: [mediaSrc], labels: [name], index: 0 })} aria-label="Open {name}">
+        <img src={mediaSrc} alt={name} />
       </button>
     </div>
   {:else if kind === "video"}
@@ -408,21 +401,6 @@
   }
   .new:hover, .icon:hover { background: var(--recessed); color: var(--fg); }
   .back { margin-left: -8px; }
-  .seg {
-    display: inline-flex;
-    gap: 2px;
-    padding: 2px;
-    border-radius: var(--r-row);
-    background: var(--recessed);
-  }
-  .seg button {
-    padding: 3px 8px;
-    border: 0;
-    background: transparent;
-    color: var(--mute);
-    font: var(--caption) var(--font-mono);
-    cursor: pointer;
-  }
   .name-line { margin: 0 0 14px; }
   .fname {
     display: block;
@@ -453,8 +431,8 @@
     padding: 24px;
     background: var(--raised);
   }
-  .zoom { padding: 0; border: 0; background: transparent; cursor: zoom-in; }
-  .media img { max-width: 100%; max-height: 100%; border-radius: var(--r-row); transition: transform 120ms var(--ease-out); }
+  .zoom { display: flex; max-width: 100%; max-height: 100%; padding: 0; border: 0; background: transparent; cursor: zoom-in; }
+  .media img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: var(--r-row); }
   .media video { max-width: 100%; max-height: 100%; border-radius: var(--r-row); background: #000; }
   .media audio { width: min(460px, 100%); }
   .pdf { flex: 1; width: 100%; min-height: 0; border: 0; background: var(--raised); }

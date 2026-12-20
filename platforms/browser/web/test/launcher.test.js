@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fileRow, fileScope, fileSearch, launcherShortcut, loadResults, rootItems, shared } from "../src/lib/launcher.js";
+import { fileRow, fileScope, fileSearch, launcherShortcut, loadResults, rootItems, searchConversations, searchItems, shared } from "../src/lib/launcher.js";
 
 const peer = { id: "p", name: "Laptop", connected: true, launch: true };
 const tab = { id: "t", peer: peer.id, title: "Budget", cwd: "/home/me/work" };
@@ -81,4 +81,37 @@ test("changing query or mode cancels pending work and ignores late replies", asy
   pending.resolve("old");
   await new Promise(resolve => loadResults(() => "latest", value => { seen.push(value); resolve(); }));
   assert.deepEqual(seen, ["latest"]);
+});
+
+test("the search panel lists a new conversation and Home under date labels, then ranks matches", () => {
+  const now = new Date(2026, 11, 20, 15, 0).getTime();
+  const entries = [
+    { key: "w", title: "Payments latency spike", where: "prod-eu-1", folder: "payments", state: "working", since: now - 60_000, modified: now - 5 * 86_400_000 },
+    { key: "a", title: "Rate limiter refactor", where: "MacBook Pro", folder: "acme-api", detail: "p99 under 0.5 ms", modified: now - 3_600_000 },
+    { key: "b", title: "Audit SQL migrations", where: "lab-3", folder: "ordalie-back", modified: now - 86_400_000 },
+    { key: "c", title: "Refresh token rotation", where: "MacBook Pro", folder: "web-studio", modified: new Date(2026, 9, 2).getTime() },
+  ];
+  const opened = [];
+  const app = { ...orb, activityEntries: () => entries, recentFiles: [{ machine: "mitosis", path: "notes/rate.md", name: "rate.md" }], focus: id => opened.push(id), bumpFocus() {} };
+  const empty = searchItems(app, "", shared, { now, newKbd: "⌥N" });
+  assert.deepEqual(empty.map(r => r.group || r.entry?.key || r.label), ["New conversation", "Today", "w", "a", "Yesterday", "b", "October", "c"]);
+  assert.equal(empty[0].kbd, "⌥N");
+  empty[0].run();
+  assert.deepEqual(opened, [""]);
+
+  // Title start, then a word start, then inside the title, then folder, device or preview.
+  assert.deepEqual(searchConversations(entries, "r").map(e => e.key), ["a", "c", "b", "w"], "w matches on its device alone");
+  assert.deepEqual(searchConversations(entries, "re").map(e => e.key), ["c", "a"], "a title start beats a word start");
+  assert.deepEqual(searchConversations(entries, "macbook").map(e => e.key), ["a", "c"]);
+  assert.deepEqual(searchConversations(entries, "0.5").map(e => e.key), ["a"]);
+  assert.deepEqual(searchConversations(entries, "").map(e => e.key), ["w", "a", "b", "c"]);
+
+  const typed = searchItems(app, "rate", shared, { now, found: [{ name: "rate_test.go", path: "/srv/rate_test.go" }] });
+  const groups = typed.filter(r => r.group).map(r => r.group);
+  assert.deepEqual(typed.filter(r => r.entry).map(r => r.entry.key), ["a"]);
+  assert.deepEqual(groups, ["Files"], "no command says rate; files follow under their label");
+  assert.deepEqual(typed.slice(typed.findIndex(r => r.group === "Files") + 1).map(r => r.label), ["notes/rate.md", "rate_test.go"]);
+  const split = searchItems(app, "split", shared, { now });
+  assert.equal(split[0].group, "Commands");
+  assert.ok(split.some(r => r.label === "Split right"));
 });

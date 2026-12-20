@@ -184,14 +184,8 @@
     if (entry.tab && orb.getTab(entry.tab)) orb.focus(entry.tab);
     else orb.openEntry(entry.key);
   }
+  // The phone's list; its search button pushes the search panel as a page.
   let entries = $derived(orb.activityEntries());
-  let searching = $state(false);
-  let query = $state("");
-  let shownEntries = $derived.by(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return entries;
-    return entries.filter(e => [e.title, e.where, e.folder, e.detail].some(x => String(x || "").toLowerCase().includes(q)));
-  });
   let usage = $derived(usageOf(orb, null));
   let plan = $derived(planShare(usage));
   let self = $derived((orb.home.machines || []).find(m => m.self) || null);
@@ -297,7 +291,7 @@
       {#if orb.shouldShowUpdatePill}
         <button type="button" class="ibtn upd press" onclick={() => orb.openSettings("mitosis", orb.defaultPeer())}>update <span class="num">{orb.latestRelease}</span></button>
       {/if}
-      <button type="button" class="sq press" class:on={searching} onclick={() => (searching = !searching)} aria-label="Search conversations">
+      <button type="button" class="sq press" class:on={orb.launcherMode === "go"} onclick={() => (orb.launcherMode = "go")} aria-label="Search conversations">
         <svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="7" cy="7" r="5" /><path d="M11 11l3.5 3.5" /></svg>
       </button>
       <button type="button" class="sq press" onclick={() => orb.bumpFocus()} aria-label="New conversation">
@@ -305,14 +299,9 @@
       </button>
     </header>
     <div class="ph-list scroll">
-      {#if searching}
-        <!-- svelte-ignore a11y_autofocus -->
-        <input class="ph-search" type="search" bind:value={query} placeholder="Search conversations" aria-label="Search conversations" autofocus
-          onkeydown={e => { if (e.key === "Escape") { query = ""; searching = false; } }} />
-      {/if}
-      <ActivityList entries={shownEntries} onOpen={openEntry} phone hold={searching} />
-      {#if !shownEntries.length}
-        <p class="none">{query ? "Nothing matches." : orb.home.machines?.length ? "No conversations yet." : "Reading conversations…"}</p>
+      <ActivityList {entries} onOpen={openEntry} phone />
+      {#if !entries.length}
+        <p class="none">{orb.home.machines?.length ? "No conversations yet." : "Reading conversations…"}</p>
       {/if}
     </div>
     <div class="ph-foot">
@@ -562,22 +551,6 @@
     padding: 0 10px 12px;
     -webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 28px), transparent);
     mask-image: linear-gradient(180deg, #000 calc(100% - 28px), transparent);
-  }
-  .ph-search {
-    width: 100%;
-    height: 40px;
-    margin: 0 0 8px;
-    padding: 0 12px;
-    border: 0;
-    border-radius: var(--r-row);
-    outline: none;
-    background: var(--recessed);
-    color: var(--fg);
-    font-size: var(--ui);
-  }
-  /* iOS WebKit zooms the page into any field under 16px when it takes focus. */
-  @supports (-webkit-touch-callout: none) {
-    .ph-search { font-size: 16px; }
   }
   .none { padding: 14px 12px; font-size: var(--secondary); color: var(--faint); }
   .ph-new {

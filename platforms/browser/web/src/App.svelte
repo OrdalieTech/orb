@@ -24,6 +24,7 @@
   import ModelPanel from "./components/ModelPanel.svelte";
   import FolderExplorer from "./components/FolderExplorer.svelte";
   import CommandPalette from "./components/CommandPalette.svelte";
+  import ImageViewer from "./components/ImageViewer.svelte";
   import { launcherShortcut } from "./lib/launcher.js";
   import { isFileTabId } from "./lib/tiles.js";
   import SpreadModal from "./components/SpreadModal.svelte";
@@ -880,6 +881,7 @@
 <ModelPanel />
 <FolderExplorer />
 <CommandPalette />
+<ImageViewer />
 <SpreadModal />
 
 {#if fileDragging}
