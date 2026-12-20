@@ -130,6 +130,15 @@ func TestHostFSLocalListReadWriteConflict(t *testing.T) {
 	if _, err := s.host(ctx, p, "host.fs.delete", mitosis.JSON(map[string]any{"path": notePath})); err == nil {
 		t.Fatal("expected unauthorized for local host.fs.delete")
 	}
+
+	// A new file in folders that do not exist yet makes them.
+	nested := filepath.Join(filepath.Dir(notePath), "plans", "q1", "draft.md")
+	if _, err := s.host(ctx, p, "host.fs.write", mitosis.JSON(map[string]any{"path": nested, "content": "# Q1"})); err != nil {
+		t.Fatalf("host.fs.write into new folders: %v", err)
+	}
+	if got, err := os.ReadFile(nested); err != nil || string(got) != "# Q1" {
+		t.Fatalf("nested file = %q, %v", got, err)
+	}
 }
 
 func TestHostFSSharedScope(t *testing.T) {
