@@ -10,6 +10,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -19,8 +20,8 @@ import (
 	"github.com/OrdalieTech/orb/mitosis/protocol"
 )
 
-// Tab is a conversation an app has open, as it draws its header, strip and prompt box; its
-// conversation comes as rows.
+// Tab is a conversation the view keeps loaded (keep), as an app draws its header, strip and prompt
+// box; its conversation comes as rows.
 type Tab struct {
 	ID            string    `json:"id"`
 	Title         string    `json:"title"`
@@ -29,6 +30,8 @@ type Tab struct {
 	Remote        bool      `json:"remote,omitempty"`
 	CWD           string    `json:"cwd,omitempty"`
 	Busy          bool      `json:"busy,omitempty"`
+	Since         int64     `json:"since,omitempty"`  // while a run is under way, when it began: Unix ms on its Orb's clock, absent when unknown
+	Trace         *Trace    `json:"trace,omitempty"`  // its streamed output over the last ten minutes, absent without any
 	Acting        bool      `json:"acting,omitempty"` // a peer's prompt is running in it, on this machine
 	Online        bool      `json:"online"`
 	Asleep        bool      `json:"asleep,omitempty"` // its Orb ended (or never started since a restart): a message wakes it
@@ -41,7 +44,7 @@ type Tab struct {
 	Thinking      string    `json:"thinking,omitempty"`
 	Levels        []string  `json:"levels,omitempty"`  // reasoning levels the model takes, lowest first
 	Context       float64   `json:"context,omitempty"` // share of the context window in use
-	Tokens        int64     `json:"tokens,omitempty"`  // context tokens (or total tokens) used
+	Tokens        int64     `json:"tokens,omitempty"`  // context tokens in use, or the total spent by an Orb that does not read its context
 	ContextWindow int64     `json:"context_window,omitempty"`
 	Cost          float64   `json:"cost,omitempty"`
 	Usage         *Usage    `json:"usage,omitempty"`
@@ -63,8 +66,25 @@ type Usage struct {
 
 type Window struct {
 	Name   string  `json:"name"`
-	Left   float64 `json:"left"`   // percent
-	Resets int64   `json:"resets"` // milliseconds; 0 when unknown
+	Left   float64 `json:"left"`           // percent
+	Resets int64   `json:"resets"`         // milliseconds; 0 when unknown
+	Span   int64   `json:"span,omitempty"` // its length in milliseconds, when its name says it ("5h", "Opus 7d")
+}
+
+// span is how long a usage window lasts by its name's last word: "5h", "7d", "2h30m0s"; 0 for a
+// name that does not say ("rolling", "month").
+func span(name string) int64 {
+	word := name[strings.LastIndex(name, " ")+1:]
+	if days, ok := strings.CutSuffix(word, "d"); ok {
+		if n, err := strconv.Atoi(days); err == nil && n > 0 {
+			return (time.Duration(n) * 24 * time.Hour).Milliseconds()
+		}
+		return 0
+	}
+	if d, err := time.ParseDuration(word); err == nil && d > 0 {
+		return d.Milliseconds()
+	}
+	return 0
 }
 
 // Ask is a plugin stopping the world until someone answers: an approval, or one question of a
@@ -165,8 +185,11 @@ type tab struct {
 	said                      int  // the answers its Orb counted, as last described
 	wakes                     bool // on screen and among the last seen: it starts its Orb when none runs
 	ended                     bool // a turn ended since the last flush, as the stream said
+	inRun                     bool // the stream showed a run start and not yet its end
 	watched, preview, follows bool
-	seen                      time.Time
+	seen                      time.Time // when it last showed, or open asked for it
+	failed                    bool      // its last run failed out of sight and it has not shown since
+	rested                    [2]string // reloaded, how it stood when unloaded, until its transcript is back
 	asked                     string
 	questions                 []question
 	answers                   []any
@@ -174,6 +197,7 @@ type tab struct {
 	queued, queuedFrom        string    // a message waiting for the Orb (a new or reopened thread) to hold another session
 	nextTry                   time.Time
 	tr                        transcript
+	streamed                  output            // what its answers streamed, per sample period, since it was followed
 	rows                      []json.RawMessage // what the app last received
 	drawn                     []*item           // the items those rows showed
 	wake                      chan struct{}
@@ -186,11 +210,25 @@ const tail = 80
 
 const ended = "asleep · a message wakes it"
 
+// newTab loads a conversation into the working set; one unloaded before gets back what it had.
 func (a *App) newTab(peer, where, session string, running bool) *tab {
 	t := &tab{a: a, Tab: Tab{ID: protocol.NewID(), Peer: peer, Where: where, Online: true}, running: running, session: session, from: -1, stale: true, wake: make(chan struct{}, 1), done: make(chan struct{})}
+	if u, ok := a.unloaded[peer+"|"+session]; ok {
+		t.ID, t.Unread, t.seen = u.id, u.unread, u.seen
+		if !u.newer(a.thread(peer, session)) {
+			t.rested = [2]string{u.state, u.detail}
+		}
+		delete(a.unloaded, peer+"|"+session)
+	}
 	a.tabs = append(a.tabs, t)
 	go t.follow()
 	return t
+}
+
+// underway is whether its Orb, as followed here, runs a turn or asks something, or a message
+// from this side is on its way to it.
+func (t *tab) underway() bool {
+	return t.running && !t.gone && (t.Busy || t.inRun || t.Ask != nil) || t.queued != "" || t.reopening
 }
 
 func (t *tab) wakeUp() {
@@ -218,9 +256,16 @@ func (t *tab) refresh() {
 	t.wakeUp()
 }
 
-// follow follows the Orb until the tab closes; no failure ends it, the next round tries again.
+// follow follows the Orb until the conversation is unloaded; no failure ends it, the next round
+// tries again.
 func (t *tab) follow() {
 	for {
+		// Unloading cancels its poll, which wakes it at once: it ends before asking again.
+		select {
+		case <-t.done:
+			return
+		default:
+		}
 		wait := t.step()
 		select {
 		case <-t.a.ctx.Done():
@@ -345,7 +390,7 @@ func (t *tab) describe() bool {
 	}
 	prevGen, prevRev := t.info.Generation, t.info.Target.Revision
 	if d.Target.Session != t.session {
-		t.cursor, t.from, t.Loaded = "", -1, false
+		t.cursor, t.from, t.Loaded, t.streamed, t.inRun = "", -1, false, output{}, false
 		t.tr.clear()
 	} else if prevGen != "" && d.Generation != "" && d.Generation != prevGen {
 		// The remote Orb restarted on the same session: re-snapshot cleanly so no messages are missed.
@@ -409,11 +454,12 @@ func (t *tab) describe() bool {
 	if d.Stats != nil {
 		t.Cost = d.Stats.Cost
 		t.Tokens = d.Stats.Tokens.Total
-		if d.Stats.ContextUsage != nil {
-			t.Context = d.Stats.ContextUsage.Percent / 100
-			t.ContextWindow = d.Stats.ContextUsage.ContextWindow
-			if d.Stats.ContextUsage.Tokens != nil && *d.Stats.ContextUsage.Tokens > 0 {
-				t.Tokens = *d.Stats.ContextUsage.Tokens
+		// An Orb that reads its context says how full it is, or nothing until its next answer after
+		// a compaction; the total it spent is not that, beside a window.
+		if u := d.Stats.ContextUsage; u != nil {
+			t.Context, t.ContextWindow, t.Tokens = u.Percent/100, u.ContextWindow, 0
+			if u.Tokens != nil && *u.Tokens > 0 {
+				t.Tokens = *u.Tokens
 			}
 		}
 	}
@@ -422,7 +468,7 @@ func (t *tab) describe() bool {
 		t.Usage = &Usage{Plan: u.Plan, At: u.CheckedAt.UnixMilli(), Windows: []Window{}}
 		for _, w := range u.Windows {
 			if w.ResetsAt.IsZero() || w.ResetsAt.After(time.Now()) {
-				t.Usage.Windows = append(t.Usage.Windows, Window{w.Name, w.Remaining, max(0, w.ResetsAt.UnixMilli())})
+				t.Usage.Windows = append(t.Usage.Windows, Window{w.Name, w.Remaining, max(0, w.ResetsAt.UnixMilli()), span(w.Name)})
 			}
 		}
 	}
@@ -564,14 +610,14 @@ func (t *tab) snapshot() bool {
 		return true
 	}
 	t.Sync = ""
-	t.from, t.Earlier = from, from > 0 && (asked < 0 || from <= asked)
+	t.from, t.Earlier, t.inRun = from, from > 0 && (asked < 0 || from <= asked), false
 	t.tr.clear()
 	t.tr.load(messages, from)
 	if partial != nil {
 		t.Busy = true
 		t.tr.apply(json.RawMessage(`{"type":"message_update","message":` + string(partial) + `}`))
 	}
-	t.cursor, t.Loaded, t.catchUp = cursor, true, false
+	t.cursor, t.Loaded, t.catchUp, t.rested = cursor, true, false, [2]string{}
 	return true
 }
 
@@ -596,7 +642,7 @@ func (t *tab) readThread(session string, waking bool) {
 			t.tr.load(r.Messages, r.From)
 			t.from = r.From
 		}
-		t.Loaded = true
+		t.Loaded, t.rested = true, [2]string{}
 		if !waking {
 			t.Status = ended
 		}
@@ -652,7 +698,7 @@ func (t *tab) events(waits bool) bool {
 		return true
 	}
 	t.Sync = ""
-	prevBusy, prevTitle, prevEnded := t.Busy, t.Title, t.ended
+	listed, prevEnded, out := t.listing(), t.ended, t.tr.out
 	if len(r.Events) > 0 && t.Status == "sending…" {
 		t.Status = ""
 	}
@@ -666,8 +712,9 @@ func (t *tab) events(waits bool) bool {
 				}
 			case "agent_start", "turn_start", "message_start", "message_update", "tool_execution_start", "tool_execution_update", "auto_retry_start", "compaction_start":
 				t.Busy = true
+				t.inRun = t.inRun || info.Type == "agent_start"
 			case "agent_end":
-				t.Busy = false
+				t.Busy, t.inRun = false, false
 				t.ended = true
 			}
 		}
@@ -677,10 +724,56 @@ func (t *tab) events(waits bool) bool {
 	if r.State != t.pulse {
 		t.pulse, t.stale = r.State, true
 	}
-	if t.Busy == prevBusy && t.Title == prevTitle && t.ended == prevEnded && a.home != nil {
+	// What streamed counts in the period it arrived in: events carry no time of their own.
+	n := max(t.tr.out-out, 0)
+	t.streamed.add(time.Now(), n)
+	if n > 0 {
+		a.tick()
+	}
+	if t.listing() == listed && t.ended == prevEnded && a.home != nil {
 		homeChanged = false
 	}
 	return true
+}
+
+// listing is what Home shows of the conversation, besides where it is: the rows' order and
+// faces change only when it does.
+type listing struct {
+	title, state, detail string
+	latest, since        int64
+}
+
+func (t *tab) listing() listing {
+	state, detail := t.standing()
+	return listing{t.Title, state, detail, t.tr.latest, t.since()}
+}
+
+// standing is how the conversation stands, as a list shows it: asking with its question, working
+// on a step, or at rest (failed, done or idle) after its last run.
+func (t *tab) standing() (state, detail string) {
+	switch {
+	case t.Ask != nil:
+		return "asking", t.Ask.Title
+	case t.working():
+		return "working", t.tr.step()
+	case t.rested[0] != "":
+		return t.rested[0], t.rested[1]
+	}
+	return t.tr.rest()
+}
+
+// working is whether a run is under way as the transcript drawn with it shows: a describe can say
+// a run ended before the stream brings its answer.
+func (t *tab) working() bool {
+	return t.Busy || t.inRun && t.running && !t.gone
+}
+
+// since is when the run under way began, 0 at rest or when the transcript does not say.
+func (t *tab) since() int64 {
+	if !t.working() || !t.tr.going {
+		return 0
+	}
+	return t.tr.since
 }
 
 // call runs a method on the Orb's session; its error, if any, becomes the tab's status. Not
@@ -735,7 +828,7 @@ func (t *tab) callOnce(method string, args any, retried bool) {
 		// The old session can disappear before session.new returns. Its failed
 		// reopen and backoff say nothing about the runtime holding the new one.
 		t.running, t.gone, t.threadRead, t.nextTry, t.Status = true, false, false, time.Time{}, ""
-		t.session, t.cursor, t.from, t.Loaded, t.stale = r.SessionID, "", -1, false, true
+		t.session, t.cursor, t.from, t.Loaded, t.stale, t.streamed, t.inRun = r.SessionID, "", -1, false, true, output{}, false
 		t.tr.clear()
 		if t.cancelPoll != nil {
 			t.cancelPoll()

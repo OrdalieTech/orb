@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/OrdalieTech/orb/agent/exchange"
 	"github.com/OrdalieTech/orb/mitosis"
 )
 
@@ -186,5 +187,45 @@ func TestArchiveARunningThreadFromHome(t *testing.T) {
 	defer host.mu.Unlock()
 	if len(host.archiveCalls) != 1 || host.archiveCalls[0]["peer"] != "p1" || host.archiveCalls[0]["id"] != "s-live" {
 		t.Fatalf("archive calls = %v, want s-live archived on p1 (reply %s)", host.archiveCalls, c.replies["a1"])
+	}
+}
+
+// A conversation another agent started reads its starter from its first message: Home names the
+// starter (its entry key and who it is) and titles the thread by what was asked, not the envelope.
+func TestStartedConversationNamesItsStarter(t *testing.T) {
+	host := &fakeArchiveHost{
+		archived: map[string]bool{},
+		sessions: []struct {
+			ID       string `json:"session_id"`
+			Name     string `json:"name"`
+			CWD      string `json:"cwd"`
+			First    string `json:"first"`
+			Modified int64  `json:"modified"`
+		}{
+			{ID: "s1", Name: "Better-orb", CWD: "/work/orb", First: "Redesign the apps", Modified: 200},
+			{ID: "s2", CWD: "/work/orb", First: exchange.FormatIncoming("p0", "s1", "Better-orb", "mac", "Check migration 042\nthen report"), Modified: 300},
+		},
+	}
+	c := newClient()
+	New(t.Context(), Options{Call: host.call, Name: "mac", Emit: func(msg any) { c.out <- mitosis.JSON(msg) }})
+
+	c.until(t, "both threads in Home", func() bool {
+		return slices.ContainsFunc(c.home, func(e Entry) bool { return e.Key == "t:p0|s2" }) &&
+			slices.ContainsFunc(c.home, func(e Entry) bool { return e.Key == "t:p0|s1" })
+	})
+	for _, e := range c.home {
+		switch e.Key {
+		case "t:p0|s1":
+			if e.From != nil {
+				t.Fatalf("a conversation a person started has no starter, got %+v", e.From)
+			}
+		case "t:p0|s2":
+			if e.Title != "Check migration 042" {
+				t.Fatalf("title = %q, want the first line of what was asked", e.Title)
+			}
+			if e.From == nil || e.From.Key != "t:p0|s1" || e.From.Who != "mac · Better-orb" {
+				t.Fatalf("from = %+v, want t:p0|s1 and mac · Better-orb", e.From)
+			}
+		}
 	}
 }

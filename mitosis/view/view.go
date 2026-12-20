@@ -30,7 +30,7 @@ type Options struct {
 	Call func(ctx context.Context, method string, params, result any) error
 	// Run runs this machine's orb CLI and returns what it printed.
 	Run func(ctx context.Context, args ...string) (string, error)
-	// Tabs is what SaveTabs last kept, so the tabs come back when the app starts again.
+	// Tabs is what SaveTabs last kept, so the working set comes back when the app starts again.
 	Tabs     []byte
 	SaveTabs func([]byte)
 	// Names is what SaveNames last kept: the names given to machines here, over their own.
@@ -63,7 +63,7 @@ type Options struct {
 type State struct {
 	Self       string       `json:"self"`
 	Up         bool         `json:"up"`
-	Tabs       []Tab        `json:"tabs"`
+	Tabs       []Tab        `json:"tabs"` // the working set the view keeps loaded (keep), in Home's order
 	Claim      *Claim       `json:"claim,omitempty"`
 	Invitation *Invitation  `json:"invitation,omitempty"`
 	Joining    string       `json:"joining,omitempty"`   // claiming · waiting (for the inviter's yes) · paired
@@ -93,7 +93,8 @@ type App struct {
 	self       string
 	up         bool
 	machines   []*machine
-	tabs       []*tab
+	tabs       []*tab              // the working set (keep), in Home's order
+	unloaded   map[string]unloaded // what the conversations unloaded since the app started had, by peer|session
 	visible    bool
 	budget     int
 	claim      *Claim
@@ -110,13 +111,14 @@ type App struct {
 	prefs      ClientPrefs       // flat portable UI preferences
 	saved      []byte            // the tabs last kept
 	asked      map[*tab]bool     // whether each tab had a question pending at the last flush
+	ticking    bool              // the traces' samples move on with time (tick)
 	refreshNow chan struct{}
 }
 
-// New starts the view: it brings back the saved tabs and keeps machines and threads current.
+// New starts the view: it brings back the saved working set and keeps machines and threads current.
 func New(ctx context.Context, o Options) *App {
 	a := &App{o: o, ctx: ctx, budget: 4, asked: map[*tab]bool{}, refreshNow: make(chan struct{}, 1)}
-	var saved []struct{ ID, Peer, Session, Title, Where string }
+	var saved []savedTab
 	_ = json.Unmarshal(o.Tabs, &saved)
 	_ = json.Unmarshal(o.Names, &a.names)
 	_ = json.Unmarshal(o.Hues, &a.hues)
@@ -127,7 +129,10 @@ func New(ctx context.Context, o Options) *App {
 	a.mu.Lock()
 	for _, s := range saved {
 		t := a.newTab(s.Peer, s.Where, s.Session, false)
-		t.ID, t.Title = cmp.Or(s.ID, t.ID), s.Title
+		t.ID, t.Title, t.Unread, t.failed = cmp.Or(s.ID, t.ID), s.Title, max(s.Unread, 0), s.Failed
+		if s.Seen > 0 {
+			t.seen = time.UnixMilli(s.Seen)
+		}
 	}
 	a.mu.Unlock()
 	go a.keepMachines()
@@ -177,7 +182,6 @@ type intent struct {
 	Tabs        []string          `json:"tabs"`
 	Preview     []string          `json:"preview"`
 	Budget      int               `json:"budget"`
-	To          int               `json:"to"`
 	Hue         int               `json:"hue"`
 	Prefs       *ClientPrefsPatch `json:"prefs,omitempty"`
 	Provider    string            `json:"provider"`
@@ -293,7 +297,7 @@ func (a *App) now(in intent) (any, error) {
 		a.visible = in.On != nil && *in.On
 		for _, t := range a.tabs {
 			if a.visible && t.watched {
-				t.Unread = 0
+				t.Unread, t.failed = 0, false
 			}
 			if a.visible && !wasVisible {
 				if t.watched {
@@ -305,6 +309,7 @@ func (a *App) now(in intent) (any, error) {
 		}
 		a.balance()
 		if a.visible && !wasVisible {
+			a.tick()
 			a.wakeMachines()
 			if a.o.Call != nil {
 				go func() {
@@ -321,7 +326,7 @@ func (a *App) now(in intent) (any, error) {
 			shown := slices.Contains(in.Tabs, t.ID)
 			t.preview = !shown && slices.Contains(in.Preview, t.ID)
 			if shown && !t.watched {
-				t.seen, t.Unread = time.Now(), 0
+				t.seen, t.Unread, t.failed = time.Now(), 0, false
 				if !t.follows || !t.running || t.gone || !t.Online {
 					t.refresh()
 				} else {
@@ -347,17 +352,6 @@ func (a *App) now(in intent) (any, error) {
 					x.refresh()
 				}
 			}
-		}
-		return nil, nil
-	case "close":
-		if t != nil {
-			if t.cancelPoll != nil {
-				t.cancelPoll()
-				t.cancelPoll = nil
-			}
-			a.tabs = slices.DeleteFunc(a.tabs, func(x *tab) bool { return x == t })
-			delete(a.asked, t)
-			close(t.done)
 		}
 		return nil, nil
 	case "login.answer":
@@ -398,10 +392,6 @@ func (a *App) now(in intent) (any, error) {
 		t.rename(in.Name)
 	case "earlier":
 		t.earlier()
-	case "move":
-		// A tab dragged to another place among them; the order is kept with them.
-		a.tabs = slices.DeleteFunc(a.tabs, func(x *tab) bool { return x == t })
-		a.tabs = slices.Insert(a.tabs, min(max(in.To, 0), len(a.tabs)), t)
 	case "detail":
 		return t.tr.detail(in.Key), nil
 	default:
@@ -520,6 +510,116 @@ func (a *App) balance() {
 // wait for a message.
 const wakeable = 6
 
+// recent is how many conversations stay loaded besides those shown, under way or failed unseen:
+// the ones seen last. Going back to one draws it at once from what the view holds, while what the
+// view holds and polls stays bounded however long the history grows; it is above the follow
+// budgets apps ask for (4 to 6), so the conversations streamed off screen are among them.
+const recent = 8
+
+// unloaded is what the view keeps of a conversation it unloaded: Home shows its unread answers
+// and how it stood, and loading it again gives it back its tab's id, those answers and when it
+// was seen.
+type unloaded struct {
+	id            string
+	unread        int
+	seen          time.Time
+	state, detail string // done or failed, as it stood at rest; "" otherwise
+	latest        int64  // its last activity as its transcript dated it, on its Orb's clock
+	messages      int    // the messages its machine counted in its thread then
+}
+
+// newer is whether its machine has counted more messages in its thread since: it moved on in a
+// way the view did not see, so how it stood is no longer known.
+func (u unloaded) newer(th *thread) bool {
+	return th != nil && th.messages > u.messages
+}
+
+// keep keeps the working set loaded and unloads the rest. The set is the conversations shown;
+// every one a run is under way or a question waits in, on any machine and wherever it began,
+// which only observe (showing one is what wakes an Orb); one whose last run failed out of sight,
+// until it shows; and the [recent] seen last. It reports whether the set changed. Called with the
+// lock held.
+func (a *App) keep() bool {
+	changed := false
+	live := map[*tab]bool{}
+	for _, m := range a.machines {
+		for _, i := range m.instances {
+			if i.session == "" || !i.busy && !i.asks {
+				continue
+			}
+			t := a.threadTab(m.id, i.session)
+			switch {
+			case t == nil:
+				t, changed = a.load(m, i.session), true
+			case !t.running || t.gone:
+				// Restored, or its Orb ended there: the one that runs it now is followed.
+				t.running, t.gone, t.cursor, t.from, t.stale, t.Busy = true, false, "", -1, true, t.Busy || i.busy
+				if t.Status == ended {
+					t.Status = ""
+				}
+				t.wakeUp()
+			}
+			live[t] = true
+		}
+	}
+	var others []*tab
+	for _, t := range a.tabs {
+		if !t.watched && !t.preview && !live[t] && !t.failed && !t.underway() {
+			others = append(others, t)
+		}
+	}
+	if len(others) > recent {
+		slices.SortStableFunc(others, func(x, y *tab) int { return y.seen.Compare(x.seen) })
+		gone := others[recent:]
+		a.tabs = slices.DeleteFunc(slices.Clone(a.tabs), func(t *tab) bool { return slices.Contains(gone, t) })
+		for _, t := range gone {
+			a.unload(t)
+		}
+		changed = true
+	}
+	if changed {
+		a.balance()
+	}
+	return changed
+}
+
+// unload stops following a conversation that left the working set and frees what it held.
+// Called with the lock held.
+func (a *App) unload(t *tab) {
+	if t.cancelPoll != nil {
+		t.cancelPoll()
+		t.cancelPoll = nil
+	}
+	close(t.done)
+	delete(a.asked, t)
+	u := unloaded{id: t.ID, unread: t.Unread, seen: t.seen, latest: t.tr.latest}
+	if state, detail := t.standing(); state == "done" || state == "failed" {
+		u.state, u.detail = state, detail
+	}
+	if th := a.thread(t.Peer, t.session); th != nil {
+		u.messages = th.messages
+	}
+	if a.unloaded == nil {
+		a.unloaded = map[string]unloaded{}
+	}
+	a.unloaded[t.Peer+"|"+t.session] = u
+	t.tr, t.rows, t.drawn, t.streamed = transcript{}, nil, nil, output{}
+}
+
+// order puts the working set in Home's order, by latest activity; a conversation Home does not
+// list yet (one just started) goes first.
+func (a *App) order(entries []Entry) {
+	at := make(map[string]int, len(a.tabs))
+	for i, e := range entries {
+		if e.Tab != "" {
+			at[e.Tab] = i + 1
+		}
+	}
+	tabs := slices.Clone(a.tabs)
+	slices.SortStableFunc(tabs, func(x, y *tab) int { return cmp.Compare(at[x.ID], at[y.ID]) })
+	a.tabs = tabs
+}
+
 // flush sends the app what changed: its state, the rows of the conversations it follows, and
 // alerts for what happened out of its sight. Called with the lock held.
 func (a *App) flush() {
@@ -527,9 +627,13 @@ func (a *App) flush() {
 }
 
 func (a *App) flushWith(rebuildHome bool) {
-	a.alert() // first: an answer it counts unread goes out with this state
+	a.alert() // first: an answer it counts unread goes out with this state, and before keep unloads
+	if a.keep() {
+		rebuildHome = true
+	}
 	if rebuildHome || a.home == nil {
 		machines, entries := a.machinesState()
+		a.order(entries)
 		if b := mitosis.JSON(map[string]any{"t": "home", "machines": machines, "entries": entries}); !bytes.Equal(b, a.home) {
 			a.home = b
 			a.o.Emit(json.RawMessage(b))
@@ -560,6 +664,7 @@ func (a *App) state() State {
 	}
 	var asking, working *tab
 	busy := 0
+	now := time.Now()
 	for _, t := range a.tabs {
 		if m := a.machine(t.Peer); m != nil {
 			t.Where = a.name(m) // as named here, or as it calls itself once it said so
@@ -568,6 +673,7 @@ func (a *App) state() State {
 		t.Streaming = n > 0 && t.tr.items[n-1].kind == "s" && t.tr.items[n-1].live
 		t.Remote = t.Peer != a.self
 		t.Asleep = t.gone || !t.running
+		t.Since, t.Trace = t.since(), t.streamed.trace(now)
 		you := lastYou(&t.tr)
 		t.Acting = !t.Remote && t.Busy && you != nil && you.via != ""
 		t.Processes = buildTabProcesses(t.activityProcs, &t.tr)
@@ -634,37 +740,56 @@ func (a *App) alert() {
 		if a.visible && t.watched {
 			continue
 		}
-		text := ""
+		if ended {
+			// A run that failed out of sight keeps its conversation loaded until it shows (keep).
+			state, _ := t.standing()
+			t.failed = state == "failed"
+		}
+		text, quiet := "", false
 		switch {
 		case known && asks && !was:
 			text = "Needs you · " + firstLine(t.Ask.Title, 160)
 		case ended:
-			// A notification is plain text: a heading's marks or a bold's stars would show as typed.
-			text = cmp.Or(strings.ReplaceAll(strings.TrimLeft(firstLine(strings.TrimSpace(t.tr.lastText()), 160), "#> "), "**", ""), "Finished")
+			text = cmp.Or(plainLine(t.tr.lastText()), "Finished")
 			t.Unread++
+			// A run only ever loaded because it was under way somewhere (never shown here) ends
+			// with its unread mark alone: a question still notifies, a finish does not, so runs on
+			// other devices never spam this one.
+			quiet = t.seen.IsZero()
 		default:
 			continue
 		}
 		// While the app shows, its own marks say it (the unread count, the interrupt); the
 		// system's notifications are for when it does not.
-		if a.visible {
+		if a.visible || quiet {
 			continue
 		}
 		a.o.Emit(map[string]string{"t": "alert", "tab": t.ID, "title": cmp.Or(t.Title, "Orb") + " · " + t.Where, "text": text})
 	}
 }
 
-// save keeps the tabs to bring back; a conversation that loaded empty is not stored yet, so there
-// would be nothing to reopen.
+// savedTab is a conversation of the working set as SaveTabs keeps it.
+type savedTab struct {
+	ID, Peer, Session, Title, Where string
+	Unread                          int   `json:",omitempty"`
+	Seen                            int64 `json:",omitempty"` // when it last showed, Unix ms
+	Failed                          bool  `json:",omitempty"` // its last run failed and it has not shown since
+}
+
+// save keeps the working set to bring back; a conversation that loaded empty is not stored yet, so
+// there would be nothing to reopen.
 func (a *App) save() {
 	if a.o.SaveTabs == nil {
 		return
 	}
-	type saved struct{ ID, Peer, Session, Title, Where string }
-	kept := []saved{}
+	kept := []savedTab{}
 	for _, t := range a.tabs {
 		if t.session != "" && (!t.Loaded || len(t.tr.items) > 0) {
-			kept = append(kept, saved{t.ID, t.Peer, t.session, t.Title, t.Where})
+			s := savedTab{ID: t.ID, Peer: t.Peer, Session: t.session, Title: t.Title, Where: t.Where, Unread: t.Unread, Failed: t.failed}
+			if !t.seen.IsZero() {
+				s.Seen = t.seen.UnixMilli()
+			}
+			kept = append(kept, s)
 		}
 	}
 	if b := mitosis.JSON(kept); !bytes.Equal(b, a.saved) {

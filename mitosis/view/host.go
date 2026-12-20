@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -241,9 +240,10 @@ func (a *App) slow(in intent) func() (any, error) {
 					for _, it := range page.Items {
 						title := it.Name
 						if title == "" || title == "null" {
-							title = cmp.Or(firstLine(invocation(it.First), 200), path.Base(it.CWD))
+							title = untitled(it.First, it.CWD)
 						}
 						entries = append(entries, Entry{
+							From:     origin(it.First),
 							Key:      "t:" + peer + "|" + it.ID,
 							Title:    title,
 							Machine:  peer,
@@ -839,7 +839,7 @@ func accounts(rows []json.RawMessage) []Account {
 		if u := r.Usage; u != nil {
 			r.Plan = u.Plan
 			for _, w := range u.Windows {
-				r.Windows = append(r.Windows, Window{w.Name, w.Remaining, max(0, w.ResetsAt.UnixMilli())})
+				r.Windows = append(r.Windows, Window{w.Name, w.Remaining, max(0, w.ResetsAt.UnixMilli()), span(w.Name)})
 			}
 		}
 		out = append(out, r.Account)

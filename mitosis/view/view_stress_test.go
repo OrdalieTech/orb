@@ -88,7 +88,8 @@ func TestStressViewTabsPrefsAndVersionCheck(t *testing.T) {
 		},
 	}
 
-	// 1. Populate 45 tabs with decomposed Tab.Processes via widget:activity wire records.
+	// 1. Populate 45 working tabs (so all stay in the working set) with decomposed Tab.Processes via
+	// widget:activity wire records.
 	a.mu.Lock()
 	for i := range numTabs {
 		wire := []activityWireRecord{
@@ -98,10 +99,12 @@ func TestStressViewTabsPrefsAndVersionCheck(t *testing.T) {
 		}
 		b, _ := json.Marshal(wire)
 		tb := &tab{
+			running: true,
 			Tab: Tab{
 				ID:    fmt.Sprintf("tab-%02d", i),
 				Peer:  "self-peer",
 				Title: fmt.Sprintf("Session %d", i),
+				Busy:  true,
 				Slots: []Slot{
 					{Key: "widget:activity", Lines: []string{activitySlotPrefix + string(b)}},
 				},

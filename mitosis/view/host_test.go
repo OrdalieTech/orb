@@ -415,9 +415,9 @@ func TestEveryIntentSurvivesHostileInput(t *testing.T) {
 			`{"do":"steer","tab":"T1","text":"s"}`, `{"do":"abort","tab":"T1"}`, `{"do":"answer","tab":"T1","value":"a","ticked":["a","zz"]}`,
 			`{"do":"answer","tab":"T1","value":"b"}`, `{"do":"answer","tab":"T1","value":"c"}`, `{"do":"answer","tab":"T1"}`,
 			`{"do":"model","tab":"T1","name":"/"}`, `{"do":"thinking","tab":"T1","name":"high"}`, `{"do":"rename","tab":"T1","name":""}`,
-			`{"do":"earlier","tab":"T1"}`, `{"do":"move","tab":"T1","to":-99}`, `{"do":"move","tab":"T2","to":99}`, `{"do":"detail","tab":"T1","key":"x"}`,
+			`{"do":"earlier","tab":"T1"}`, `{"do":"detail","tab":"T1","key":"x"}`,
 			`{"do":"steer","tab":"nope"}`, `{"do":"abort"}`, `{"do":"nonsense"}`, `{"do":""}`, `{"tab":5}`, `{"do":"login.cancel"}`, `{"do":"login.cancel"}`,
-			`{"do":"join.cancel"}`, `{"do":"visible","on":false}`, `{"do":"close","tab":"T2"}`, `{"do":"close","tab":"T2"}`,
+			`{"do":"join.cancel"}`, `{"do":"visible","on":false}`,
 		}
 		for i, in := range intents {
 			time.Sleep(time.Second) // as typed, some answered in between
