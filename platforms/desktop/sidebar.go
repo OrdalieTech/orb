@@ -108,7 +108,7 @@ type sbItem struct {
 	hue                    int
 	modified, since        int64
 	client                 string // "file" or "term" for a client tab
-	group                  string // set on a time label alone: Today, Yesterday, Earlier
+	group                  string // set on a date label alone: Today, Yesterday, Last 7 days, ...
 	first                  bool   // the label heading the list
 	unread                 int
 	trace                  *Trace
@@ -140,12 +140,31 @@ func itemState(e Entry, t *Tab) string {
 }
 
 // sbItems is the sidebar's one flat list, ordered by latest activity as the view sends it, the
-// device named in each row and never grouped by it, under sentence-case time labels. Conversations
-// not listed yet lead; files and terminals open here fall in by when they opened. While the
-// pointer is over the sidebar or its filter has the keys, the order holds.
+// device named in each row and never grouped by it, under sentence-case date labels. While the
+// pointer is over the sidebar, the order holds.
 func (a *app) sbItems() []sbItem {
+	out := a.sbList(!a.showSidebarRecent())
+	out = slices.DeleteFunc(out, func(it sbItem) bool { return a.sidebarPeer != "" && it.machine != a.sidebarPeer })
+	if a.sbHolding() && len(a.sbHeld) > 0 {
+		rank := map[string]int{}
+		for i, k := range a.sbHeld {
+			rank[k] = i + 1
+		}
+		slices.SortStableFunc(out, func(x, y sbItem) int { return cmp.Compare(rank[x.key], rank[y.key]) })
+	} else {
+		a.sbHeld = a.sbHeld[:0]
+		for _, it := range out {
+			a.sbHeld = append(a.sbHeld, it.key)
+		}
+	}
+	return withGroups(out, time.Now())
+}
+
+// sbList is every row the sidebar can list, in the view's order: conversations not listed yet
+// lead, then the view's entries (stored idle ones left out when hideIdle), and files and terminals
+// open here fall in by when they opened.
+func (a *app) sbList(hideIdle bool) []sbItem {
 	o := a.o
-	q := strings.ToLower(strings.TrimSpace(a.sidebarQuery))
 	listed := map[string]bool{}
 	var out []sbItem
 	for _, e := range o.home.Entries {
@@ -173,7 +192,7 @@ func (a *app) sbItems() []sbItem {
 		if it.state == "asking" && t != nil && t.Ask != nil && it.detail == "" {
 			it.detail = askLine(*t.Ask)
 		}
-		if !a.showSidebarRecent() && it.tab == "" && it.state == "idle" {
+		if hideIdle && it.tab == "" && it.state == "idle" {
 			continue
 		}
 		out = append(out, it)
@@ -231,59 +250,58 @@ func (a *app) sbItems() []sbItem {
 			out = slices.Insert(out, at, it)
 		}
 	}
-	out = slices.DeleteFunc(out, func(it sbItem) bool {
-		if a.sidebarPeer != "" && it.machine != a.sidebarPeer {
-			return true
-		}
-		return q != "" && !strings.Contains(strings.ToLower(it.title), q) && !strings.Contains(strings.ToLower(it.where), q) && !strings.Contains(strings.ToLower(it.folder), q)
-	})
-	if a.sbHolding() && len(a.sbHeld) > 0 {
-		rank := map[string]int{}
-		for i, k := range a.sbHeld {
-			rank[k] = i + 1
-		}
-		slices.SortStableFunc(out, func(x, y sbItem) int { return cmp.Compare(rank[x.key], rank[y.key]) })
-	} else {
-		a.sbHeld = a.sbHeld[:0]
-		for _, it := range out {
-			a.sbHeld = append(a.sbHeld, it.key)
-		}
-	}
-	return withGroups(out, time.Now())
+	return out
 }
 
-// dayGroup names when something happened as the sidebar groups it: Today, Yesterday, Earlier.
-func dayGroup(ms int64, now time.Time) string {
+// dateLabel names when a row was last active, as the date labels split the list: Today, Yesterday,
+// Last 7 days, Last 30 days, then the month, with its year when it is not now's; "" when unknown.
+// Days are calendar days in now's location, so a label turns at local midnight.
+func dateLabel(ms int64, now time.Time) string {
 	if ms <= 0 {
 		return ""
 	}
-	at := time.UnixMilli(ms).In(now.Location())
+	loc := now.Location()
+	at := time.UnixMilli(ms).In(loc)
 	y, m, d := now.Date()
-	today := time.Date(y, m, d, 0, 0, 0, 0, now.Location())
+	today := time.Date(y, m, d, 0, 0, 0, 0, loc)
 	switch {
 	case !at.Before(today):
 		return "Today"
 	case !at.Before(today.AddDate(0, 0, -1)):
 		return "Yesterday"
+	case !at.Before(today.AddDate(0, 0, -7)):
+		return "Last 7 days"
+	case !at.Before(today.AddDate(0, 0, -30)):
+		return "Last 30 days"
+	case at.Year() == y:
+		return at.Month().String()
 	}
-	return "Earlier"
+	return fmt.Sprintf("%s %d", at.Month(), at.Year())
 }
 
-// withGroups puts a time label over each run of rows of one day group. A row whose activity is
-// unknown stays in the group above it.
+// rowLabel is the date label a row falls under: a working one always Today, one whose activity is
+// unknown under the label above it (cur), else by its latest activity.
+func rowLabel(it sbItem, cur string, now time.Time) string {
+	if it.state == "working" {
+		return "Today"
+	}
+	return cmp.Or(dateLabel(it.modified, now), cur, "Today")
+}
+
+// withGroups puts a date label over each run of rows under one label. A label that comes again
+// (the order holding under the pointer) keeps a key of its own.
 func withGroups(rows []sbItem, now time.Time) []sbItem {
 	out := make([]sbItem, 0, len(rows)+3)
 	cur := ""
+	seen := map[string]int{}
 	for _, it := range rows {
-		g := dayGroup(it.modified, now)
-		if it.state == "working" || it.state == "asking" {
-			g = "Today"
-		}
-		if g == "" {
-			g = cmp.Or(cur, "Today")
-		}
-		if g != cur {
-			out = append(out, sbItem{key: "group:" + g, group: g, first: len(out) == 0})
+		if g := rowLabel(it, cur, now); g != cur {
+			key := "group:" + g
+			if n := seen[g]; n > 0 {
+				key = fmt.Sprintf("%s#%d", key, n)
+			}
+			seen[g]++
+			out = append(out, sbItem{key: key, group: g, first: len(out) == 0})
 			cur = g
 		}
 		out = append(out, it)
@@ -291,10 +309,8 @@ func withGroups(rows []sbItem, now time.Time) []sbItem {
 	return out
 }
 
-// sbHolding says the sidebar's order holds: the pointer is over it or its filter has the keys.
-func (a *app) sbHolding() bool {
-	return a.sbHover || (a.sbFilter.Valid() && a.sbFilter.FocusWithin())
-}
+// sbHolding says the sidebar's order holds: the pointer is over it.
+func (a *app) sbHolding() bool { return a.sbHover }
 
 // deviceName is a device as rows name it: this computer for this one, else its name.
 func (a *app) deviceName(peer string) string {
@@ -353,13 +369,7 @@ func (a *app) sbRowView(item *ui.Store[sbItem]) {
 	)
 	pal := p()
 	if g := item.Peek().group; g != "" {
-		slot.Children(func() {
-			top := float32(10)
-			if item.Peek().first {
-				top = 6
-			}
-			ui.Text(func() string { return item.Get().group }).Style(s.Padding(top, 8, 4, 8), s.FontSize(secondary), s.TextColor(pal.faint), s.SingleLine(true))
-		})
+		slot.Children(func() { dateHead(func() string { return item.Get().group }, item.Peek().first) })
 		return
 	}
 	active := pal.sunk
@@ -367,6 +377,16 @@ func (a *app) sbRowView(item *ui.Store[sbItem]) {
 		fade := ui.Column().Style(s.Width(s.Fill), s.Enter(s.Opacity(0)), ui.Animate(&ui.Transition{Animation: fadeQuick, Opacity: true}))
 		fade.Children(func() { a.sbRow(item, active) })
 	})
+}
+
+// dateHead is a date label over a run of rows, as the sidebar and the search panel set it: caption
+// size, faint, no line or fill, 14 above each but the first.
+func dateHead[V ui.StringValue](text V, first bool) ui.Element {
+	top := float32(14)
+	if first {
+		top = 6
+	}
+	return ui.Text(text).Style(s.Padding(top, 8, 4, 8), s.FontSize(labelSize), s.TextColor(p().faint), s.SingleLine(true))
 }
 
 // sbRow is a row's pressable body, with its menu and its drag.
@@ -533,8 +553,9 @@ func (a *app) sidebar() {
 		return
 	}
 
+	// The width is bound, not built in: a rebuild mid-drag would drop the edge and its pointer.
 	col := ui.Column().Key("nav-sidebar").Style(
-		s.Width(a.sidebarEffectiveWidth()), s.Height(s.Fill), s.NoShrink(true), s.Background(pal.side), s.Position(s.Relative),
+		s.Width(func() s.Length { _ = a.rev.Get(); return s.Px(a.sidebarEffectiveWidth()) }), s.Height(s.Fill), s.NoShrink(true), s.Background(pal.side), s.Position(s.Relative),
 		s.Padding(0, 10),
 	).OnHover(func(in bool) {
 		if a.sbHover != in {
@@ -560,43 +581,10 @@ func (a *app) sidebar() {
 				)
 			}).Tooltip("New conversation  " + keys("N"))
 			onPress(brand, func() { a.newConversation(); a.bump() })
-			search := sqButton("sb-search", "search", "Filter conversations  ·  "+keys("K")+" goes to any")
-			search.OnClick(func() {
-				a.sbFiltering = !a.sbFiltering
-				if !a.sbFiltering {
-					a.sidebarQuery = ""
-				}
-				a.bump()
-			})
+			sqButton("sb-search", "search", "Search  "+keys("K")).OnClick(func() { a.openPalette(); a.bump() })
 			sqButton("sb-new", "plus", "New conversation  "+keys("N")).OnClick(func() { a.newConversation(); a.bump() })
 		})
 
-		// The filter the search opens: what it holds narrows the list; esc closes it.
-		ui.Show(func() bool { _ = a.rev.Get(); return a.sbFiltering || a.sidebarQuery != "" }, func() {
-			ui.Row().Key("sb-filter").Style(s.Width(s.Fill), s.Height(32), s.Padding(0, 10), s.Gap(10), s.Margin(0, 0, 8, 0), s.Radius(rowR), s.Background(pal.onSide()), s.Align(s.Center), s.NoShrink(true)).Children(func() {
-				icon("search", 13, pal.faint)
-				qSig := a.strSig("sb-filter", &a.sidebarQuery)
-				inp := ui.TextInputBase(qSig).Placeholder("Filter").OnChange(func() {
-					a.sidebarQuery = qSig.Get()
-					a.bump()
-				})
-				inp.Key("sb-filter-in").Ref(&a.sbFilter).Style(
-					s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(24), s.Padding(0),
-					s.FontSize(small), s.TextColor(pal.fg), s.PlaceholderColor(pal.faint), s.CaretColor(pal.amber),
-				)
-				inp.AutoFocus()
-				inp.OnTextKey(func(k ui.TextKey) bool {
-					if k.Key == ui.KeyEscape {
-						a.sidebarQuery, a.sbFiltering = "", false
-						qSig.Set("")
-						a.focus++
-						a.bump()
-						return true
-					}
-					return false
-				})
-			})
-		})
 		ui.Show(func() bool { _ = a.rev.Get(); return a.sidebarPeer != "" }, func() {
 			ui.Row().Key("sb-peer").Style(s.Width(s.Fill), s.Padding(0, 8, 6, 8), s.Gap(8), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 				diamond(hue(a.o.hue(a.sidebarPeer), pal.fg), 8)
@@ -606,9 +594,19 @@ func (a *app) sidebar() {
 			})
 		})
 
-		ui.ScrollView().Key("sb-scroll").TrackScroll(a.scrollFor("nav-sidebar")).Style(
+		// The list fades into the top bar over its first 32 and into the footer over its last 32,
+		// each as more of it lies that way, reaching full strength 32 in.
+		at := a.scrollFor("nav-sidebar")
+		ui.ScrollView().Key("sb-scroll").TrackScroll(at).Style(
 			s.Grow(1), s.Basis(0), s.Width(s.Fill),
-		).Children(func() {
+		).DrawOver(func(pt *ui.Painter, r ui.Rect) {
+			if k := min(at.Y(), 32) / 32; k > 0 {
+				pt.FillGradient(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 32}, ui.LinearGradient{From: pal.side.Alpha(k), To: pal.side.Alpha(0), Angle: 180}, 0)
+			}
+			if k := min(at.MaxY()-at.Y(), 32) / 32; k > 0 {
+				pt.FillGradient(ui.Rect{X: r.X, Y: r.Y + r.H - 32, W: r.W, H: 32}, ui.LinearGradient{From: pal.side.Alpha(0), To: pal.side.Alpha(k), Angle: 180}, 0)
+			}
+		}).Children(func() {
 			ui.Column().Key("sb-list").Style(s.Width(s.Fill), s.Padding(0, 0, 12, 0), s.Gap(1)).Children(func() {
 				ui.ForStore(func() []sbItem { _ = a.bothRev(); return a.sbItems() }, func(it sbItem) string { return it.key }, a.sbRowView)
 			})
@@ -630,7 +628,7 @@ func (a *app) sidebar() {
 		})
 
 		// The edge drags the sidebar's width.
-		edge := ui.Box().Key("sb-edge").Style(s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Width(6), s.Cursor(s.CursorResizeEW))
+		edge := ui.Box().Key("sb-edge").Style(s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Width(6), s.Cursor(s.CursorResizeEW)).Label("Resize the sidebar")
 		if rightEdge {
 			edge.Style(s.Left(-3))
 		} else {

@@ -91,13 +91,33 @@ func (a *app) rosterRows() []rosterRow {
 	return out
 }
 
+// fieldTraces are the listed rows' traces that have samples, as the activity field draws them:
+// rest first, then asking, then working, so the live ones sit on top. None hides the field.
+func fieldTraces(rows []rosterRow) []fieldTrace {
+	var out []fieldTrace
+	for _, r := range rows {
+		if r.trace == nil || len(r.trace.CPS) == 0 {
+			continue
+		}
+		tone := "rest"
+		if r.state == "working" || r.state == "asking" {
+			tone = r.state
+		}
+		out = append(out, fieldTrace{tr: r.trace, tone: tone})
+	}
+	rank := map[string]int{"rest": 0, "asking": 1, "working": 2}
+	slices.SortStableFunc(out, func(x, y fieldTrace) int { return rank[x.tone] - rank[y.tone] })
+	return out
+}
+
 // rosterColumns are the widths of the roster's fixed columns after the title: device, output over
 // the last ten minutes, elapsed, cost and context.
 var rosterColumns = [...]float32{150, 136, 60, 56, 64}
 
 // overviewScreen is the overview (一覧): a roster, one row per conversation, each starting with its
 // title (never a stamp, icon or mark), rows transparent with a raised fill on hover and selection;
-// the header counts what works in amber and what needs you in red ink; keyboard hints under the
+// the header counts what works in amber and what needs you in red ink; between the header and the
+// roster the activity field, while a listed conversation has a trace; keyboard hints under the
 // roster. On its first opening in a session the rows fade and rise 4px over 180 ms, 20 ms apart;
 // later openings are instant.
 func (a *app) overviewScreen() {
@@ -210,6 +230,14 @@ func (a *app) overviewScreen() {
 					})
 				})
 			})
+		})
+		ui.Dynamic(func() {
+			if ts := fieldTraces(rows.Get()); len(ts) > 0 {
+				// 136 high, 32 from the pane's sides (the column's 28 and 4), 16 above the roster.
+				ui.Row().Key("activity-field").Style(s.Width(s.Fill), s.Padding(0, 4, 16, 4), s.NoShrink(true)).Children(func() {
+					activityField(ts, 136)
+				})
+			}
 		})
 		label := func(text string, w float32, right bool) {
 			e := ui.Text(text).Style(s.FontSize(secondary), s.TextColor(pal.faint), s.SingleLine(true))

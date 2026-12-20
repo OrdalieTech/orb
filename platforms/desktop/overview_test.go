@@ -253,6 +253,87 @@ func TestOverviewAttentionTakesPriorityAndResets(t *testing.T) {
 	}
 }
 
+// The activity field heads Overview, 136 high and 16 above the roster, only while a listed
+// conversation has a trace; it draws every trace on one scale, `N c/s` from the highest sample.
+func TestActivityFieldHeadsOverviewWhileATraceIsListed(t *testing.T) {
+	now := time.Now()
+	o := testOrb(State{Self: self, Up: true, Tabs: []Tab{
+		{ID: "w", Title: "Working", Peer: self, Loaded: true, Busy: true},
+		{ID: "q", Title: "Asking", Peer: self, Loaded: true, Ask: &Ask{Title: "confirm"}},
+	}}, Home{Machines: machines(0)}, nil)
+	a := testApp(t, o)
+	a.overview = true
+	tt := ui.NewTesterWith(a.view, 1280, 820, ui.TesterOptions{Now: now, ReduceMotion: true})
+	frames(tt, o)
+	columns := func() float32 {
+		r, ok := tt.Find("output, 10 min")
+		if !ok {
+			t.Fatalf("no roster columns: %q", tt.Texts())
+		}
+		return r.Y
+	}
+	bare := columns()
+	o.state.Tabs[0].Trace = &Trace{At: now.UnixMilli(), CPS: []int{20, 180, 40}}
+	a.bump()
+	frames(tt, o)
+	if got := columns(); got != bare+152 {
+		t.Fatalf("with a trace the roster starts at %v, want %v under the field", got, bare+152)
+	}
+	// Filtered to what needs you, no listed conversation has a trace: the field goes.
+	a.overviewFilter = "Needs you"
+	a.bump()
+	frames(tt, o)
+	if got := columns(); got != bare {
+		t.Fatalf("no listed trace, yet the roster starts at %v, not %v", got, bare)
+	}
+
+	ts := []fieldTrace{{tr: &Trace{At: now.UnixMilli(), CPS: []int{3, 7}}, tone: "rest"}, {tr: &Trace{At: now.UnixMilli(), CPS: []int{20, 180, 40, 180}}, tone: "working"}}
+	if got := fieldScale(ts); got != 180 {
+		t.Fatalf("scale %d c/s, want the highest sample, 180", got)
+	}
+	if got := fieldScale([]fieldTrace{{tr: &Trace{CPS: []int{0, 0}}}}); got != 1 {
+		t.Fatalf("an all-zero field's scale is %d, want 1", got)
+	}
+	ft := ui.NewTesterWith(func() {
+		ui.Row().Style(s.Width(800), s.Height(136), s.Background(light.panel)).Children(func() { activityField(ts, 136) })
+	}, 800, 136, ui.TesterOptions{Now: now, ReduceMotion: true})
+	ft.SetScale(2)
+	ft.Frame()
+	img := ft.Image()
+	at := func(x, y float32) [3]uint32 {
+		r, g, b, _ := img.At(int(x*2), int(y*2)).RGBA()
+		return [3]uint32{r >> 8, g >> 8, b >> 8}
+	}
+	// The plot is 4 in at the sides, 16 down and 26 up from the bottom: x 4 to 796, y 16 to 110.
+	for _, c := range []struct {
+		what string
+		x, y float32
+		want s.Color
+	}{
+		{"a registration cross (1 minute, a quarter of the scale)", 83.2, 39.5, light.track},
+		{"the baseline", 300, 110, light.track},
+		{"a minute's tick, 6 long", 83.2, 115, light.faint},
+		{"a 10 s tick, 3 long", 17.2, 111.5, light.track},
+		{"under a 10 s tick", 17.2, 114.5, light.panel},
+		{"the working trace's dot on its newest sample, the peak", 796, 16, light.amber},
+	} {
+		if got := at(c.x, c.y); !nearInk(got, rgb(c.want)) {
+			t.Errorf("%s at (%v, %v): %v, want %v", c.what, c.x, c.y, got, rgb(c.want))
+		}
+	}
+	inked := 0
+	for x := float32(4); x < 70; x += 0.5 {
+		for y := float32(0); y < 16; y += 0.5 {
+			if nearInk(at(x, y), rgb(light.faint)) {
+				inked++
+			}
+		}
+	}
+	if inked == 0 {
+		t.Fatal("no scale in faint at the top left")
+	}
+}
+
 // The roster lists what needs you, then what works, then the rest; within a state it keeps the
 // order of activity, here the tabs' own.
 func TestOverviewRosterOrdersByState(t *testing.T) {

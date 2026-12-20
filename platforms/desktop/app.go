@@ -63,15 +63,12 @@ type app struct {
 	splitOpacity      *ui.Signal[float64]            // shared by retained split panes
 	navMode           string                         // "" | "topbar" | "sidebar"
 	sidebarSide       string                         // "" | "left" | "right"
-	sidebarWidth      int                            // 190..360 (0 = defaultSidebarWidth)
+	sidebarWidth      int                            // minSidebarWidth..maxSidebarWidth (0 = defaultSidebarWidth)
 	sidebarHideRecent bool                           // true hides the Recent section in sidebar
 	sidebarCollapsed  bool                           // collapsed to 42px vertical channel rail
-	sidebarQuery      string                         // live filter input inside sidebar
 	sidebarPeer       string                         // optional device filter inside sidebar
 	sbHover           bool                           // the pointer is over the sidebar: its order holds
 	sbHeld            []string                       // the sidebar's order as last shown, which holds while sbHolding
-	sbFilter          ui.Element                     // the sidebar's filter field
-	sbFiltering       bool                           // the sidebar's search opened its filter
 	clientSince       map[string]int64               // when each file or terminal tab opened, its place in the sidebar
 	usageOpen         bool                           // the main pane shows Usage (活動限界)
 	usageOpened       time.Time                      // when Usage last opened: its orbits draw in once per opening
@@ -130,6 +127,7 @@ type app struct {
 	viewRefs          []string          // all image references in the conversation for gallery navigation
 	viewLabels        []string          // display labels aligned with viewRefs
 	viewIndex         int               // current index in viewRefs
+	viewZoom          viewerZoom        // how far the image shown whole is zoomed and panned
 	assetsOpen        map[string]bool   // per-tab open state of the in-conversation assets tray
 	assetsFilter      string            // active filter in assets tray: all · media · files
 	notice            string            // one line that fades: copied, or why something failed
@@ -582,16 +580,15 @@ func (a *app) view() {
 				return
 			}
 			// The sidebar keeps its rows mounted across updates (they follow the view by
-			// themselves); it is built again for a theme, a width or the collapsed rail.
+			// themselves); it is built again for a theme or the collapsed rail. Its width is bound.
 			type sideKey struct {
 				dark      bool
 				collapsed bool
-				width     float32
 				rev       int
 			}
 			renderSidebar := func() {
 				ui.DynamicOn(func() sideKey {
-					k := sideKey{dark: c.Theme().Dark, collapsed: a.sidebarCollapsed, width: a.sidebarEffectiveWidth()}
+					k := sideKey{dark: c.Theme().Dark, collapsed: a.sidebarCollapsed}
 					if a.sidebarCollapsed {
 						k.rev = a.bothRev()
 					} else {
@@ -668,7 +665,7 @@ func (a *app) view() {
 			}
 			defer beginClickScope(c, "launcher")()
 			open := true
-			a.modal(&open, 560, func() {
+			a.searchWindow(&open, func() {
 				ui.DynamicOn(func() bool {
 					_ = a.rev.Get()
 					return a.palette
@@ -1905,6 +1902,28 @@ func (a *app) veil() {
 	}
 	a.veils.Set(a.veils.Peek() + 1)
 	ui.OnCleanup(func() { a.veils.Set(a.veils.Peek() - 1) })
+}
+
+// searchWindow is the search panel's window (and the new tab launcher's) over the frosted veil, as
+// Settings: 640 wide, at most 560 high, centred a fifth down the window.
+func (a *app) searchWindow(open *bool, body func(), onClose func()) {
+	size := ui.Current().Size()
+	width := func() float32 { return min(640, size.Get().Width-32) }
+	openSig := watchDialog(open, onClose)
+	ui.DialogBase(openSig, func(backdrop, panel ui.Element) {
+		a.veil()
+		backdrop.Style(style.Background(style.LightDark(style.RGBA(231, 231, 229, 0.35), style.RGBA(0, 0, 0, 0.40))))
+		panel.Style(
+			style.Direction(style.Vertical), style.Position(style.Absolute),
+			style.Top(func() style.Length { return style.Px(size.Get().Height / 5) }),
+			style.Left(func() style.Length { return style.Px((size.Get().Width - width()) / 2) }),
+			style.Width(func() style.Length { return style.Px(width()) }),
+			style.MaxHeight(func() style.Length { return style.Px(min(560, size.Get().Height*4/5-16)) }),
+			style.Radius(composerR), style.Background(style.LightDark(style.Hex("#EDEDEB"), style.Hex("#1C1D1B"))),
+			windowShadow, style.Overflow(style.Clip), sheetMotion(),
+		)
+		body()
+	})
 }
 
 // modal is a centered dialog over the dimmed, blurred window.

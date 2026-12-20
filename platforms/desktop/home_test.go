@@ -74,7 +74,7 @@ func TestHomeTargetAndClear(t *testing.T) {
 }
 
 func TestHomeClickAcrossRefresh(t *testing.T) {
-	for _, label := range []string{"device", "folder", "Alpha thread", "Filter conversations  ·  " + keys("K") + " goes to any", "Overview, usage and settings"} {
+	for _, label := range []string{"device", "folder", "Alpha thread", "Search  " + keys("K"), "Overview, usage and settings"} {
 		t.Run(label, func(t *testing.T) {
 			a, tt := homeTester(t, 980)
 			m := &a.o.home.Machines[1]
@@ -108,7 +108,7 @@ func TestHomeClickAcrossRefresh(t *testing.T) {
 					ok = a.usageOpen
 				}
 			default:
-				ok = a.sbFiltering
+				ok = a.palette
 			}
 			if !ok {
 				t.Fatalf("live update swallowed click on %q", label)

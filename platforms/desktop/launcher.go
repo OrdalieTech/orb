@@ -51,6 +51,8 @@ type launcherItem struct {
 	browse, dir           string
 	pageStep              int
 	open                  func(splitSide string)
+	head                  string  // the search panel's label over this row: a date, Commands or Files
+	row                   *sbItem // a conversation, drawn as the sidebar draws its row
 }
 
 func (a *app) openPalette()  { a.openSearch(true) }
@@ -271,14 +273,8 @@ func (a *app) launcherTopItems() []launcherItem {
 		}
 		return items
 	}
-	tab := func(id string) func(string) {
-		return func(side string) {
-			if side == "" {
-				a.show(id)
-			} else {
-				a.place(a.active, side, id, false)
-			}
-		}
+	if a.palette {
+		return a.searchItems(q)
 	}
 	tabs := make([]*Tab, len(o.state.Tabs))
 	for i := range tabs {
@@ -315,17 +311,165 @@ func (a *app) launcherTopItems() []launcherItem {
 				meta = strings.Join(nonEmpty(meta, t.Where), " · ")
 			}
 			add(launcherItem{id: "tab:" + t.ID, title: cmp.Or(t.Title, "new session"), meta: meta, hue: o.hue(t.Peer),
-				live: t.Busy, asks: t.Ask != nil, open: tab(t.ID)}, meta, t.CWD, "open conversation")
+				live: t.Busy, asks: t.Ask != nil, open: a.openTabOn(t.ID)}, meta, t.CWD, "open conversation")
 		}
 	}
-	if a.palette {
-		n := min(4, len(tabs))
-		conversations(tabs[:n])
-		tabs = tabs[n:]
-		add(launcherItem{title: "New tab", meta: keys("T"), icon: icPlus, open: func(string) { a.openLauncher() }})
-		a.launcherActions(add)
-	}
 
+	a.launcherStarts(add)
+	conversations(tabs)
+	for i, e := range o.home.Entries {
+		if q == "" && i >= 24 {
+			break
+		}
+		// A loaded one is listed above, with its tab.
+		if e.Tab != "" || a.hiddenPeers[e.Machine] {
+			continue
+		}
+		meta := ago(e.Modified)
+		if e.Unread > 0 {
+			meta = fmt.Sprintf("%d unread", e.Unread)
+		}
+		if m := o.machine(e.Machine); m != nil && !m.Self {
+			meta = m.Name + " · " + meta
+		}
+		add(launcherItem{title: e.Title, meta: meta, live: e.Live, asks: e.Asks, hue: o.hue(e.Machine),
+			thread: &e, open: func(side string) {
+				if side == "" {
+					a.open(e.Key)
+				} else {
+					a.dropped(a.active, side, carried{key: e.Key})
+				}
+			}}, e.CWD, meta)
+	}
+	a.launcherBrowsers(add)
+	seen := a.launcherOpenTabs(add, q != "", true)
+	if q == "" {
+		return items
+	}
+	a.launcherRecentFiles(add, seen)
+	slices.SortStableFunc(items, func(x, y launcherItem) int { return cmp.Compare(y.score, x.score) })
+	items = capFiles(items, 3)
+	return items[:min(len(items), 60)]
+}
+
+// openTabOn opens a loaded conversation, or places it beside the active pane on side.
+func (a *app) openTabOn(id string) func(string) {
+	return func(side string) {
+		if side == "" {
+			a.show(id)
+		} else {
+			a.place(a.active, side, id, false)
+		}
+	}
+}
+
+// capFiles keeps the first n file rows of items and drops the rest.
+func capFiles(items []launcherItem, n int) []launcherItem {
+	files := 0
+	return slices.DeleteFunc(items, func(it launcherItem) bool {
+		if it.file {
+			files++
+			return files > n
+		}
+		return false
+	})
+}
+
+// searchItems are the search panel's rows (⌘K). Empty: New conversation, then every conversation
+// in the sidebar's order under its date labels. Typed: the conversations whose title, folder,
+// device or preview hold every word typed, then the commands and the files that do, under Commands
+// and Files; each group with the best title matches first.
+func (a *app) searchItems(q string) []launcherItem {
+	now := time.Now()
+	words := strings.Fields(strings.ToLower(q))
+	holds := func(text ...string) bool {
+		hay := strings.ToLower(strings.Join(text, " "))
+		return !slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(hay, w) })
+	}
+	newConv := launcherItem{id: "new", title: "New conversation", meta: keys("N"), open: func(string) { a.newConversation() }}
+	var convs []launcherItem
+	cur := ""
+	for _, it := range a.sbList(false) {
+		if it.client != "" {
+			continue
+		}
+		row := it
+		li := launcherItem{id: "conv:" + it.key, title: it.title, row: &row, open: func(side string) { a.openRow(row, side) }}
+		if row.tab == "" && row.entry.Key != "" {
+			li.thread = &row.entry
+		}
+		if q == "" {
+			if g := rowLabel(it, cur, now); g != cur {
+				li.head, cur = g, g
+			}
+		} else {
+			if !holds(it.title, it.folder, it.where, it.detail) {
+				continue
+			}
+			li.score, _ = fuzzyTextScore(it.title, q)
+		}
+		convs = append(convs, li)
+	}
+	if q == "" {
+		return append([]launcherItem{newConv}, convs...)
+	}
+	slices.SortStableFunc(convs, func(x, y launcherItem) int { return cmp.Compare(y.score, x.score) })
+
+	var commands, files []launcherItem
+	add := func(it launcherItem, fields ...string) {
+		if !holds(append(fields, it.title)...) {
+			return
+		}
+		it.score, _ = fuzzyTextScore(it.title, q)
+		if it.id == "" {
+			it.id = it.title
+		}
+		if it.file {
+			files = append(files, it)
+		} else {
+			commands = append(commands, it)
+		}
+	}
+	add(newConv, "new session chat")
+	a.launcherActions(add)
+	a.launcherStarts(add)
+	a.launcherBrowsers(add)
+	a.launcherRecentFiles(add, a.launcherOpenTabs(add, true, true))
+	byScore := func(x, y launcherItem) int { return cmp.Compare(y.score, x.score) }
+	slices.SortStableFunc(commands, byScore)
+	slices.SortStableFunc(files, byScore)
+	files = capFiles(files, 3)
+	if len(commands) > 0 {
+		commands[0].head = "Commands"
+	}
+	if len(files) > 0 {
+		files[0].head = "Files"
+	}
+	items := append(append(convs, commands...), files...)
+	return items[:min(len(items), 60)]
+}
+
+// openRow opens a conversation's row as the sidebar does, or places it beside the active pane on
+// side.
+func (a *app) openRow(it sbItem, side string) {
+	a.usageOpen, a.overview = false, false
+	switch {
+	case it.tab != "" && side != "":
+		a.place(a.active, side, it.tab, false)
+	case it.tab != "":
+		a.show(it.tab)
+	case side != "":
+		a.dropped(a.active, side, carried{key: it.key})
+	default:
+		a.open(it.key)
+	}
+	a.instant = true // switching conversations is instant
+}
+
+// launcherStarts are the launcher's ways to start: a conversation in the folder on screen and on
+// each device, a terminal on each device, a new file, and finding files.
+func (a *app) launcherStarts(add func(launcherItem, ...string)) {
+	o := a.o
 	machines := o.home.Machines
 	if len(machines) == 0 {
 		machines = []Machine{{ID: o.state.Self, Self: true}}
@@ -373,30 +517,15 @@ func (a *app) launcherTopItems() []launcherItem {
 	add(launcherItem{id: "newfile:mitosis", title: "New shared file", meta: "Mitosis", icon: icPlus,
 		open: func(side string) { a.newDraft("mitosis", "", "", side) }}, "create note markdown")
 	add(launcherItem{title: "Find files", meta: "@", icon: icSearch, prefix: "@"})
-	conversations(tabs)
-	for i, e := range o.home.Entries {
-		if q == "" && i >= 24 {
-			break
-		}
-		// A loaded one is listed above, with its tab.
-		if e.Tab != "" || a.hiddenPeers[e.Machine] {
-			continue
-		}
-		meta := ago(e.Modified)
-		if e.Unread > 0 {
-			meta = fmt.Sprintf("%d unread", e.Unread)
-		}
-		if m := o.machine(e.Machine); m != nil && !m.Self {
-			meta = m.Name + " · " + meta
-		}
-		add(launcherItem{title: e.Title, meta: meta, live: e.Live, asks: e.Asks, hue: o.hue(e.Machine),
-			thread: &e, open: func(side string) {
-				if side == "" {
-					a.open(e.Key)
-				} else {
-					a.dropped(a.active, side, carried{key: e.Key})
-				}
-			}}, e.CWD, meta)
+}
+
+// launcherBrowsers are the launcher's ways to browse: shared files, and files and folders on each
+// device.
+func (a *app) launcherBrowsers(add func(launcherItem, ...string)) {
+	o := a.o
+	machines := o.home.Machines
+	if len(machines) == 0 {
+		machines = []Machine{{ID: o.state.Self, Self: true}}
 	}
 	add(launcherItem{title: "Browse shared files", meta: "Mitosis", icon: icShared, browse: "mitosis"}, "mitosis sync notes skills")
 	for _, m := range machines {
@@ -409,12 +538,16 @@ func (a *app) launcherTopItems() []launcherItem {
 			add(launcherItem{id: "folder:" + m.ID, title: "Browse folders on " + label, icon: icFolder, open: func(string) { a.explore(m.ID) }}, "directory", m.Name)
 		}
 	}
+}
 
+// launcherOpenTabs adds the files (when files) and terminals (when terms) open here, and returns
+// which it added.
+func (a *app) launcherOpenTabs(add func(launcherItem, ...string), files, terms bool) map[string]bool {
 	seen := map[string]bool{}
 	for _, ws := range a.workspaces {
 		for _, tile := range ws.root.tiles(nil) {
 			for _, id := range tile.tabs {
-				if !isClientTab(id) || seen[id] || q == "" && !isTermTab(id) {
+				if !isClientTab(id) || seen[id] || isTermTab(id) && !terms || !isTermTab(id) && !files {
 					continue
 				}
 				seen[id] = true
@@ -423,13 +556,15 @@ func (a *app) launcherTopItems() []launcherItem {
 				if !isTermTab(id) {
 					icon, kind = fileKindIcon(title, false), "file"
 				}
-				add(launcherItem{id: "tab:" + id, title: title, meta: "open", icon: icon, hue: hue, file: isFileTab(id), open: tab(id)}, tip, "open", kind)
+				add(launcherItem{id: "tab:" + id, title: title, meta: "open", icon: icon, hue: hue, file: isFileTab(id), open: a.openTabOn(id)}, tip, "open", kind)
 			}
 		}
 	}
-	if q == "" {
-		return items
-	}
+	return seen
+}
+
+// launcherRecentFiles adds the files opened lately that are not open (seen).
+func (a *app) launcherRecentFiles(add func(launcherItem, ...string), seen map[string]bool) {
 	for _, rf := range a.recentFiles {
 		if seen[fileTabID(rf.Machine, rf.Path)] {
 			continue
@@ -438,16 +573,6 @@ func (a *app) launcherTopItems() []launcherItem {
 			icon: fileKindIcon(rf.Path, false), open: func(side string) { a.openFile(rf.Machine, rf.Path, side) }},
 			rf.Path, a.machineLabel(rf.Machine), "recent file")
 	}
-	slices.SortStableFunc(items, func(x, y launcherItem) int { return cmp.Compare(y.score, x.score) })
-	files := 0
-	items = slices.DeleteFunc(items, func(it launcherItem) bool {
-		if it.file {
-			files++
-			return files > 3
-		}
-		return false
-	})
-	return items[:min(len(items), 60)]
 }
 
 func (a *app) launcherActions(add func(launcherItem, ...string)) {
@@ -633,7 +758,7 @@ func (a *app) launcherSheet(goTo bool) {
 	hint := "New tab · Conversation, terminal or file…"
 	if goTo {
 		query, pick, key = &a.search, &a.pick, "palette"
-		hint = "Go to · Conversations and actions…"
+		hint = "Search conversations"
 	}
 	scroll := a.scrollFor(key)
 	scroll.ScrollTo(0, 0)
@@ -643,17 +768,26 @@ func (a *app) launcherSheet(goTo bool) {
 	}
 	kb.resetRows()
 	sig := ui.NewSignal(*query)
-	in := fieldInput(sig).Placeholder(func() string {
-		_ = a.overlayRev()
-		if a.showArchived {
-			return "Filter archived threads…"
-		}
-		if l.browsePeer != "" {
-			return "Filter " + a.machineLabel(l.browsePeer) + " · " + cmp.Or(tidy(l.browsePath), "/")
-		}
-		return hint
+	// The field has no box: Orb Sans 15 on the window's fill, esc in Term Curly at its right.
+	var in *ui.TextInputElement
+	ui.Row().Key("launcher-field").Style(s.Width(s.Fill), s.Padding(16, 18, 12, 18), s.Gap(12), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+		in = ui.TextInputBase(sig).Placeholder(func() string {
+			_ = a.overlayRev()
+			if a.showArchived {
+				return "Filter archived threads…"
+			}
+			if l.browsePeer != "" {
+				return "Filter " + a.machineLabel(l.browsePeer) + " · " + cmp.Or(tidy(l.browsePath), "/")
+			}
+			return hint
+		})
+		in.Key("launcher-search").Style(
+			s.Grow(1), s.Basis(0), s.MinWidth(0), s.Padding(0), s.BorderWidth(0), s.Background(s.Transparent),
+			s.Font(sans), s.FontSize(15), s.TextColor(pal.fg), s.PlaceholderColor(pal.faint), s.CaretColor(pal.amber),
+		)
+		esc := ui.Text("esc").Label("Close").Style(s.Font(machine), s.FontSize(labelSize), s.TextColor(pal.faint), s.NoShrink(true))
+		onPress(esc, func() { a.closeLauncher(); a.bump() })
 	})
-	in.Key("launcher-search").Style(s.Margin(10, 10, 4), s.BorderWidth(0))
 	l.input = in.Element
 	in.Focus(ui.FocusOptions{PreventScroll: true})
 
@@ -765,7 +899,7 @@ func (a *app) launcherSheet(goTo bool) {
 	})
 
 	ui.ScrollView().Key(key+"-scroll").KeepFocus().TrackScroll(scroll).OnPointerMove(kb.onPointerMove).
-		Style(s.Width(s.Fill), s.MaxHeight(348), s.Overflow(s.Scroll), s.Shrink(1), s.Padding(0, 6)).Children(func() {
+		Style(s.Width(s.Fill), s.MinHeight(0), s.Overflow(s.Scroll), s.Shrink(1), s.Padding(0, 8, 8, 8)).Children(func() {
 		// Keep the hit targets across unrelated peer updates, but never reuse
 		// callbacks from a previous query or directory with identical labels.
 		type results struct {
@@ -780,7 +914,8 @@ func (a *app) launcherSheet(goTo bool) {
 			return results{rev, a.launcherTopItems()}
 		}, func(x, y results) bool {
 			return x.rev == y.rev && slices.EqualFunc(x.rows, y.rows, func(i, j launcherItem) bool {
-				return i.id == j.id && i.title == j.title && i.meta == j.meta && i.hue == j.hue && i.live == j.live && i.asks == j.asks
+				return i.id == j.id && i.title == j.title && i.meta == j.meta && i.hue == j.hue && i.live == j.live && i.asks == j.asks &&
+					i.head == j.head && (i.row == nil) == (j.row == nil) && (i.row == nil || *i.row == *j.row)
 			})
 		})
 		ui.Dynamic(func() {
@@ -805,7 +940,43 @@ func (a *app) launcherSheet(goTo bool) {
 				ui.Text(msg).Style(s.Padding(10), s.FontSize(small), s.TextColor(pal.meta), s.SingleLine(true))
 			}
 			for i, it := range items {
-				row := ui.Row().Key(fmt.Sprint(i)).Style(s.Width(s.Fill), s.Height(34), s.Padding(0, 10), s.Gap(10), s.Radius(soft), s.Align(s.Center)).Children(func() {
+				if it.head != "" {
+					dateHead(it.head, i == 0)
+				}
+				var row ui.Element
+				switch {
+				case it.row != nil:
+					// A conversation is the sidebar's two lines: title and age, then device, folder or preview.
+					row = ui.Row().Key(fmt.Sprint(i)).Style(s.Width(s.Fill), s.Padding(7, 10, 8, 10), s.Radius(rowR), s.Align(s.Start)).Children(func() {
+						a.sbRowBody(*it.row, false)
+					})
+				case goTo:
+					row = ui.Row().Key(fmt.Sprint(i)).Style(s.Width(s.Fill), s.Height(36), s.Padding(0, 10), s.Gap(12), s.Radius(rowR), s.Align(s.Center)).Children(func() {
+						title := it.title
+						if it.isDir {
+							title += "/"
+						}
+						ui.Text(title).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.FontSize(navSize), s.TextColor(pal.fg), s.SingleLine(true), s.Ellipsis("…"))
+						if it.meta != "" {
+							ui.Text(it.meta).Style(s.MaxWidth(s.Percent(50)), s.Font(machine), s.FontSize(labelSize), s.TextColor(pal.faint), s.SingleLine(true), s.Ellipsis("…"))
+						}
+					})
+				}
+				if row.Valid() {
+					kb.bindRow(i, row, pal.sunk)
+					if it.thread != nil {
+						row.ContextMenu(panelMenu(func(m *ui.Menu) {
+							if it.archived {
+								m.Item("Unarchive").OnClick(func() { a.unarchiveThread(*it.thread) })
+							} else {
+								a.threadMenu(m, *it.thread)
+							}
+						}))
+					}
+					onPress(row, func() { choose(it, clickSplit(row)) })
+					continue
+				}
+				row = ui.Row().Key(fmt.Sprint(i)).Style(s.Width(s.Fill), s.Height(34), s.Padding(0, 10), s.Gap(10), s.Radius(soft), s.Align(s.Center)).Children(func() {
 					// A conversation starts with its title: no mark leads it.
 					if it.icon != nil {
 						feather(it.icon, 14, pal.mute)
@@ -850,6 +1021,9 @@ func (a *app) launcherSheet(goTo bool) {
 	})
 
 	ui.DynamicOn(a.overlayRev, func(int) {
+		if goTo && l.browsePeer == "" && !a.showArchived {
+			return // the search panel has no footer
+		}
 		ui.Row().KeepFocus().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10), s.Padding(6, 14, 10)).Children(func() {
 			if l.browsePeer != "" {
 				back := ui.Text("‹ Back").Style(s.FontSize(small), s.TextColor(pal.fg))
