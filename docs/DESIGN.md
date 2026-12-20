@@ -170,10 +170,16 @@ are 1.25px (scale with density), round caps and joins.
   cut at the end). Focus is keyboard only: after `⇥`, the focused ring fills amber inside an amber
   orbit tilted -20°; touch never highlights a stop. Full measurements:
   `platforms/apple/Sources/Orb/Home.swift` (`RouteBar`).
-- **Usage (活動限界).** Big plan orbits on the left, Thin numerals for each window's used percent
-  with plain sentences beside them ("% of the 5-hour window used", "resets in 3 h 42 min, at
-  22:24"), and the context dial for the current conversation. Opened from the composer's plan
-  orbits or the sidebar's grid button.
+- **Usage (活動限界).** Provider quota only, for every connected account (owner, 2026-12-20,
+  prototype `v24-usage-*`). The account the current conversation runs on comes first: big plan
+  orbits on the left, Thin numerals for each window's used percent with plain sentences beside
+  them ("% of the 5-hour window used", "resets in 3 h 42 min, at 22:24"), and the account under
+  its provider and plan. Every other account follows as a row in one tonal group: provider and
+  plan, the account, then each
+  window as a short bar (track plus used share, amber from 50%, rupture from 90%) with its percent
+  and reset. The summary under the title counts accounts and providers and says when it was read.
+  Context is not here: it belongs to a conversation and stays on the composer's dial. Opened from
+  the composer's plan orbits, the grid button, or Settings.
 - **Question (質問).** The full-screen vermilion takeover: white 質問 kanji with "Question", the
   device and conversation, the question in Orb Sans 26, the detail block in Term Curly, choices as
   rows with square number keys (the suggested one white with red text), and `1–3 answer`, `tab
@@ -220,8 +226,10 @@ another agent started names its starter under its title instead of its folder: `
 - **Nav.** The 設定 Settings title card, then one row per section: a 16px monoline icon (one stroke
   weight, drawn on a 16 grid), the name, and on the right a count or state in Term Curly (red
   ink when it needs you, like an MCP server waiting for sign-in). Sections: General (一般),
-  Providers (接続), Usage (活動限界), Machines (端末), Plugins (拡張), MCP (連携), Mitosis (同期),
-  Shortcuts (鍵盤). The footer gives the version (`Orb 0.35.1, up to date`).
+  Providers (接続), Usage (活動限界), Mitosis (同期), Plugins (拡張), MCP (連携), Shortcuts (鍵盤).
+  Mitosis holds everything about the group of devices: each device with its status, update key
+  and menu (folders, providers, plugins, colour, rename, forget), then sync, pairing (invite, scan
+  or paste) and shared files; there is no separate Machines section (owner, 2026-12-20). The footer gives the version (`Orb 0.35.1, up to date`).
 - **Page.** The section's kanji title card and name, then groups: a lowercase caption in `faint`,
   and rows on a tonal fill (`raised` on light, `recessed` on dark), 2px apart, the group radius 6.
   A row is 48 high: the label in Orb Sans 14, an optional one-line explanation in 12.5 `meta`
