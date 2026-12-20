@@ -179,7 +179,7 @@ class UxPassTest {
     }
 
     @Test
-    fun viewerShowsCounterAndSwipesBetweenImages() {
+    fun viewerSwipesBetweenImagesAndATapOnTheVeilCloses() {
         setupStubOrb()
         var closed = false
         launch {
@@ -189,14 +189,15 @@ class UxPassTest {
             Viewer(ImageGallery("t1", listOf("img-1", "img-2", "img-3"), index = 0), c) { closed = true }
         }
 
-        compose.onNodeWithText("1 / 3").assertIsDisplayed()
-        compose.onNodeWithContentDescription("close").assertIsDisplayed()
+        compose.onNodeWithContentDescription("image 1 of 3").assertIsDisplayed()
 
         compose.onRoot().performTouchInput { swipeLeft() }
         compose.waitForIdle()
-        compose.onNodeWithText("2 / 3").assertIsDisplayed()
+        compose.onNodeWithContentDescription("image 2 of 3").assertIsDisplayed()
 
-        compose.onNodeWithContentDescription("close").performClick()
+        // Nothing loaded, it is all veil: a tap on it closes, once it is no double tap.
+        compose.onRoot().performTouchInput { click(center) }
+        compose.mainClock.advanceTimeBy(400)
         compose.waitForIdle()
         assertTrue(closed)
     }

@@ -362,7 +362,9 @@ fun PinchOverviewHost(
  * The overview (一覧): every conversation the view keeps loaded as a roster row, in the view's order
  * (activity). A row says what it is and, in words and ink, how it stands and what it does now, where
  * it runs, what it streamed over the last ten minutes, how long its run has gone and how full its
- * context is. Held, a row offers its menu; nothing closes or reorders a conversation.
+ * context is. Held, a row offers its menu; nothing closes or reorders a conversation. Between the
+ * header and the roster, while a listed conversation has a trace, the activity field draws them all
+ * on one scale: 136 high with 32 at the sides and 16 below on a wide pane, 118, 16 and 10 on a phone.
  */
 @Composable
 fun Overview(c: Ctx, done: () -> Unit) {
@@ -405,6 +407,13 @@ fun Overview(c: Ctx, done: () -> Unit) {
         androidx.compose.foundation.text.BasicText(counts, Modifier.padding(start = 20.dp, end = Margin, top = 10.dp, bottom = 12.dp), style = type(Size.Secondary, p.meta))
         c.nav.find?.let { f -> Filter(f, Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp), hint = "Filter conversations", focused = { c.nav.promptFocused = it }) { c.nav.find = it } }
         if (all.isEmpty()) T("No conversation yet. Start one from Home and it shows here.", Modifier.padding(horizontal = 20.dp, vertical = 12.dp), size = Size.Secondary, color = p.faint)
+        val traced = fieldTraces(states)
+        if (traced.isNotEmpty()) BoxWithConstraints(Modifier.fillMaxWidth()) {
+            // Wide as the other apps take it: a pane of 760 or more.
+            val wide = maxWidth >= 760.dp
+            val side = if (wide) 32.dp else 16.dp
+            ActivityField(traced, Modifier.padding(start = side, end = side, bottom = if (wide) 16.dp else 10.dp).fillMaxWidth().height(if (wide) 136.dp else 118.dp))
+        }
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth().touching { touching = it },
             state = list,

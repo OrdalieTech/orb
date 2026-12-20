@@ -318,17 +318,24 @@ class ScreensStabilityTest {
         val entries = JSONArray()
         names.forEachIndexed { i, n -> entries.put(entry("t:m$i|1", "thread on $n", "m$i").put("where", n).put("folder", "w")) }
         screen(JSONObject().put("self", "me").put("up", true).put("summary", "2 working · on MacBook"),
-            home(machine("me", "Pixel", self = true), *names.mapIndexed { i, n -> machine("m$i", n, running = if (i == 0) 2 else 0) }.toTypedArray(), entries = entries)) { Home(it) }
+            home(machine("me", "Pixel", self = true), *names.mapIndexed { i, n -> machine("m$i", n, running = if (i == 0) 2 else 0) }.toTypedArray(), entries = entries)) { c ->
+            if (c.nav.stack.last() == Screen.Search) Search(c, c.nav::back, Modifier.fillMaxSize(), page = true) else Home(c)
+        }
         picture("home-many")
         // One list, never grouped by device: each row names its device under its title.
         names.forEach { compose.onNodeWithText("Thread on $it").assertExists(); compose.onNodeWithText("$it · w").assertExists() }
         assertTrue("the prompt box went off screen", shown("Message, or / for commands"))
+        // Search pushes its page, the field focused: empty, a new conversation first, then every one.
         compose.onNodeWithContentDescription("search").performClick()
-        compose.onNodeWithContentDescription("filter").performTextInput("lab-3")
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("search conversations").assertIsFocused()
+        assertTrue(shown("New conversation"))
+        assertTrue(shown("Thread on MacBook"))
+        compose.onNodeWithContentDescription("search conversations").performTextInput("lab-3")
         compose.waitForIdle()
         assertTrue(gone("Thread on MacBook"))
+        assertTrue(gone("New conversation"))
         assertTrue(shown("Thread on lab-3"))
-        assertTrue(shown("Message, or / for commands"))
     }
 
     // A conversation

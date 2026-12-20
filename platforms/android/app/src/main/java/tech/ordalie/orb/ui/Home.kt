@@ -26,32 +26,33 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.*
-import java.util.Calendar
+import java.time.Instant
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
+import java.util.Locale
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import tech.ordalie.orb.core.*
 
 /**
- * Home: search and new at the top, then every conversation on every machine in one list ordered
- * by latest activity (never grouped by device), split by when it last moved; this phone and its
- * devices with the grid button, then the route and the composer start a new one.
+ * Home: search and new at the top, then every conversation on every machine in one list in the
+ * view's order (working ones first, newest run first, then the rest by latest activity; never
+ * grouped by device) under date labels; this phone and its devices with the grid button, then the
+ * route and the composer start a new one. Search pushes its own page.
  */
 @Composable
 fun ColumnScope.Home(c: Ctx) {
     val v = c.v
-    var filter by rememberSaveable { mutableStateOf("") }
-    var searching by rememberSaveable { mutableStateOf(false) }
     val hasAnyModel = (c.fresh?.models?.isNotEmpty() == true) || v.state.tabs.any { it.models.isNotEmpty() }
     var onboardDismissed by rememberSaveable { mutableStateOf(false) }
     val showOnboarding = !onboardDismissed && v.state.up && c.fresh != null && !hasAnyModel
     Column(Modifier.weight(1f).fillMaxWidth().background(p.side).statusBarsPadding()) {
-        HomeBar(c, searching) { searching = !searching; if (!searching) filter = "" }
-        if (searching) Filter(filter, Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) { filter = it }
+        HomeBar(c)
         Notice(c)
         Box(Modifier.padding(horizontal = Margin)) { Launching(c) }
         if (showOnboarding) Onboarding(v.home.machines.any { !it.self && it.connected },
             onConnect = { c.nav.go(Screen.Providers(c.nav.target?.first?.ifEmpty { null } ?: v.state.self)) }, onPair = { c.nav.go(Screen.Mitosis) }) { onboardDismissed = true }
-        Activity(c, filter, searching, Modifier.weight(1f))
+        Activity(c, Modifier.weight(1f))
     }
     Column(Modifier.fillMaxWidth().background(p.side)) {
         Footer(c)
@@ -60,13 +61,13 @@ fun ColumnScope.Home(c: Ctx) {
     }
 }
 
-/** The wordmark, then two square buttons: search and new conversation. */
+/** The wordmark, then two square buttons: search (its page) and new conversation. */
 @Composable
-fun HomeBar(c: Ctx, searching: Boolean = false, search: () -> Unit = {}) =
+fun HomeBar(c: Ctx) =
     Row(Modifier.fillMaxWidth().height(60.dp).padding(start = 18.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Wordmark()
         Spacer(Modifier.weight(1f))
-        Square(if (searching) "close search" else "search", onClick = search) { if (searching) CloseIcon(p.mute, size = 12.dp) else SearchIcon(p.mute, size = 15.dp) }
+        Square("search", onClick = { c.nav.go(Screen.Search) }) { SearchIcon(p.mute, size = 15.dp) }
         Square("new conversation", onClick = { c.nav.go(Screen.New) }) { PlusIcon(p.mute, size = 14.dp) }
     }
 
@@ -83,7 +84,7 @@ fun Wordmark(ink: Color = p.fg) = T(
     size = 18.sp, weight = FontWeight.Bold, color = ink, lines = 1, mono = true,
 )
 
-/** Search: narrows the list by title, preview, device or folder. */
+/** A filter field over a list (the overview's, opened with `/`). */
 @Composable
 fun Filter(value: String, modifier: Modifier = Modifier, hint: String = "Search conversations", focused: (Boolean) -> Unit = {}, set: (String) -> Unit) {
     val focus = remember { FocusRequester() }
@@ -106,53 +107,72 @@ fun homeUsage(v: View): Pair<Tab, Usage>? = v.state.tabs.mapNotNull { t -> t.usa
 /** The used share of the shortest window, the one nearest to running out first. */
 fun headline(u: Usage): Window? = orbitOrder(u.windows).firstOrNull()
 
-/** When a row last moved, as the list splits them. */
-fun group(modified: Long, state: String, now: Long): String {
-    if (modified <= 0) return if (state == "working" || state == "asking") "Today" else "Earlier"
-    val day = Calendar.getInstance().apply { timeInMillis = now; set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
-    return when { modified >= day -> "Today"; modified >= day - 86_400_000L -> "Yesterday"; else -> "Earlier" }
+/**
+ * The date label a row falls under, by its latest activity in local time: `Today` (working rows
+ * always), `Yesterday`, `Last 7 days`, `Last 30 days`, then its month, with the year when it is
+ * not this one. A row that has never moved says `Earlier`.
+ */
+fun group(modified: Long, working: Boolean, now: Long, zone: ZoneId = ZoneId.systemDefault()): String {
+    if (working) return "Today"
+    if (modified <= 0) return "Earlier"
+    val day = Instant.ofEpochMilli(modified).atZone(zone).toLocalDate()
+    val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+    val days = ChronoUnit.DAYS.between(day, today)
+    return when {
+        days <= 0 -> "Today"
+        days == 1L -> "Yesterday"
+        days <= 7 -> "Last 7 days"
+        days <= 30 -> "Last 30 days"
+        else -> day.month.getDisplayName(java.time.format.TextStyle.FULL, Locale.ENGLISH) + if (day.year != today.year) " ${day.year}" else ""
+    }
+}
+
+/** Whether a row counts as working for its place and label: its run under way, as the view orders it. */
+internal val Entry.working get() = state == "working" || since > 0
+
+/**
+ * [list] under its date labels (caption size, `faint`, 14 above each but the first), each row
+ * drawn by [row]. Labels and rows fade in and slide to their places as the order changes.
+ */
+fun LazyListScope.dated(list: List<Entry>, now: Long, row: @Composable LazyItemScope.(Entry) -> Unit) {
+    var last = ""
+    list.forEach { e ->
+        val g = group(e.modified, e.working, now)
+        if (g != last) {
+            val top = if (last.isEmpty()) 2.dp else 14.dp
+            last = g
+            item(key = "group:$g:${e.key}") {
+                T(g, Modifier.animateItem(fadeInSpec = motion(150), placementSpec = motion(180), fadeOutSpec = motion(120)).padding(start = 18.dp, top = top, bottom = 4.dp), size = Size.Caption, color = p.faint, lines = 1)
+            }
+        }
+        item(key = e.key) { row(e) }
+    }
 }
 
 /**
  * The conversations, in the order the view sends them, held still under touch: while a finger is
- * down, the list scrolls or a search is open, and a moment after ([HeldOrder]); a search narrows
- * the held order, never reorders it.
+ * down or the list scrolls, and a moment after ([HeldOrder]).
  */
 @Composable
-private fun Activity(c: Ctx, filter: String, searching: Boolean, modifier: Modifier) {
+private fun Activity(c: Ctx, modifier: Modifier) {
     val v = c.v
-    val q = filter.trim().lowercase()
     val list = rememberLazyListState()
     var touching by remember { mutableStateOf(false) }
-    val order = rememberHeldOrder(v.home.entries.map { it.key }, touching || list.isScrollInProgress || searching)
+    val order = rememberHeldOrder(v.home.entries.map { it.key }, touching || list.isScrollInProgress)
     val byKey = v.home.entries.associateBy { it.key }
-    val shown = order.mapNotNull(byKey::get).filter { e -> q.isEmpty() || listOf(named(e.title), e.where, e.folder, e.detail).any { it.lowercase().contains(q) } }
+    val shown = order.mapNotNull(byKey::get)
     val now by rememberNow(1000)
     LazyColumn(
         modifier.fillMaxWidth().touching { touching = it },
         state = list,
         contentPadding = PaddingValues(bottom = 8.dp),
     ) {
-        var last = ""
-        shown.forEach { e ->
-            val g = group(e.modified, e.state, now)
-            if (g != last) {
-                val top = if (last.isEmpty()) 2.dp else 14.dp
-                last = g
-                item(key = "group:$g:${e.key}") {
-                    T(g, Modifier.animateItem(fadeInSpec = motion(150), placementSpec = motion(180), fadeOutSpec = motion(120)).padding(start = 18.dp, top = top, bottom = 4.dp), size = Size.Caption, color = p.faint, lines = 1)
-                }
-            }
-            item(key = e.key) {
-                ActivityRow(e, now, Modifier.padding(horizontal = 8.dp, vertical = 1.dp).animateItem(fadeInSpec = motion(150), placementSpec = motion(180), fadeOutSpec = motion(120)), onLong = { c.threadMenu(e) }) { c.open(e.key) }
-            }
+        dated(shown, now) { e ->
+            ActivityRow(e, now, Modifier.padding(horizontal = 8.dp, vertical = 1.dp).animateItem(fadeInSpec = motion(150), placementSpec = motion(180), fadeOutSpec = motion(120)), onLong = { c.threadMenu(e) }) { c.open(e.key) }
         }
         // Until the view sends Home (its Mitosis starting), words rather than an empty list.
         if (v.home.machines.isEmpty()) item(key = "loading") {
             T("Reading conversations…", Modifier.padding(horizontal = 18.dp, vertical = 18.dp), color = p.meta)
-        }
-        if (q.isNotEmpty() && shown.isEmpty() && v.home.machines.isNotEmpty()) item(key = "none") {
-            T("Nothing matches $filter", Modifier.padding(horizontal = 18.dp, vertical = 18.dp), color = p.meta)
         }
     }
 }
