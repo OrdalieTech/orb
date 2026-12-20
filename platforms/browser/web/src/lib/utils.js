@@ -105,6 +105,30 @@ export function processIconName(kind, verb = "") {
   return "terminal";
 }
 
+// Rates and abbreviations that only look like relative paths: ops/s, req/s, km/h, ns/op, I/O.
+const UNIT_RE = /^(?:[A-Za-zµ]{1,6}\/(?:[smhd]|ms|us|µs|ns|op|min|sec)|[A-Z]\/[A-Z])$/;
+
+// A table cell that reads as a quantity: digits with an optional sign or currency, separators, a
+// decimal point and a short unit (4.82 ms, 26.4M ops/s, 42%, 12x).
+const NUMERIC_CELL_RE = /^[+\-\u2212±~≈]?[$€£¥]?\d(?:[,_']?\d)*(?:\.\d+)?(?:\s?(?:%|×|[A-Za-zµ°]{1,6}(?:\/[A-Za-z]{1,6})?(?:\s[A-Za-z]{1,6}(?:\/[A-Za-z]{1,6})?)?))?$/;
+
+// numericColumns says which columns of a table (header row first) hold quantities: every body
+// cell that says something reads as one. Those set right-aligned in Term Curly, their header too.
+export function numericColumns(rows) {
+  const list = rows || [];
+  const cols = Math.max(0, ...list.map(r => r?.length || 0));
+  return Array.from({ length: cols }, (_, c) => {
+    let any = false;
+    for (const row of list.slice(1)) {
+      const text = (row?.[c] || []).map(s => s?.t || "").join("").trim();
+      if (!text || /^[-\u2013\u2014]$/.test(text)) continue;
+      if (!NUMERIC_CELL_RE.test(text)) return false;
+      any = true;
+    }
+    return any;
+  });
+}
+
 export function detectFilePath(raw) {
   if (typeof raw !== "string") return null;
   const s = raw.trim();
@@ -126,6 +150,7 @@ export function detectFilePath(raw) {
   // Relative path with slash: platforms/desktop/chat.go, notes/todo.md
   if (clean.includes("/")) {
     if (/^\d+\/\d+(?:\/\d+)?$/.test(clean)) return null; // dates or fractions
+    if (UNIT_RE.test(clean)) return null;
     if (!/[a-zA-Z]/.test(clean)) return null;
     if (clean.startsWith("-") || clean.endsWith("/")) return null;
     return clean;
@@ -206,8 +231,8 @@ export function busyActivity(tab, rows = []) {
       if (r.now) return r.now;
       const actions = r.actions || [];
       for (let j = actions.length - 1; j >= 0; j--) {
-        if (actions[j]?.live && actions[j].verb) {
-          return `${actions[j].verb} · running`;
+        if (actions[j]?.live) {
+          return `${actions[j].did} · running`;
         }
       }
     }
@@ -302,7 +327,7 @@ export function collectTabActivity(tab, rows = []) {
           if (a?.live) {
             processes.push({
               key: a.k || "",
-              verb: a.verb || "tool",
+              verb: a.did,
               target: a.target || "",
               detail: a.result || "",
               kind: "action",
@@ -314,7 +339,7 @@ export function collectTabActivity(tab, rows = []) {
         const a = r.action;
         processes.push({
           key: a.k || r.k || "",
-          verb: a.verb || "tool",
+          verb: a.did,
           target: a.target || "",
           detail: a.result || "",
           kind: "action",
@@ -511,7 +536,7 @@ export function tailPreview(list, maxLines = 10) {
     let s = "";
     if (r.kind === "you") s = `› ${r.text || ""}`;
     else if (r.kind === "md") s = blockPlain(r.block);
-    else if (r.kind === "run") s = `· ${r.now || r.what || ""}`;
+    else if (r.kind === "run") s = `· ${r.now || (r.say || []).map(x => x.t).join("")}`;
     else if (r.kind === "note") s = stripAnsi(r.text || "");
     s = s.trim();
     if (s) parts.push(s);
@@ -700,7 +725,7 @@ export const SHORTCUT_GROUPS = [
       ["Alt + 1–9", "Jump to tab 1–8 or last tab"],
       ["Shift + ← / →", "Previous / next workspace tab"],
       ["Ctrl + G / Alt + G", "Agent overview grid"],
-      ["Alt + W / Alt + ⇧T", "Close pane or tab · reopen closed tab"],
+      ["Alt + W", "Close the focused pane of a split"],
       ["Alt + H / Alt + 0", "Home"],
       ["⌘,", "Settings"],
     ],
@@ -862,100 +887,66 @@ export function createBottomPullController({ deadzone = 28, commit = 128 } = {})
   };
 }
 
-// Pure state machine for 1:1 horizontal touch swipe pager on narrow/mobile screens (< 1160px).
-// Swipes across [Home, ...workspaces] with edge rubber-band and velocity/threshold snap.
-export function createMobilePagerController({
-  snapRatio = 0.28,
-  flickVelocity = 0.45,
-  flickMinDx = 24,
-  lockRatio = 2.2,
-  lockMinDx = 10,
-  rubberBand = 0.22,
-} = {}) {
+// Back by a swipe from the left edge (docs/DESIGN.md, phones): it starts within `edge` px of the
+// edge and only there, the page follows the finger rightward, and it goes back past a third of
+// the width or on a flick. A sideways swipe anywhere else is not this gesture.
+export function createEdgeBack({ edge = 24, share = 1 / 3, flickVelocity = 0.45, flickMinDx = 24, lockMinDx = 8 } = {}) {
   let state = "idle"; // "idle" | "pending" | "locked" | "rejected"
   let startX = 0;
   let startY = 0;
   let lastX = 0;
   let lastAt = 0;
   let width = 390;
-  let canPrev = false;
-  let canNext = false;
   let dx = 0;
   let velocity = 0;
-
-  function reset() {
+  const reset = () => {
     state = "idle";
     dx = 0;
     velocity = 0;
-  }
-
+  };
   return {
-    start({ x, y, width: w = 390, canPrev: prev = false, canNext: next = false, enabled = true, now = 0 }) {
+    start({ x, y, width: w = 390, enabled = true, now = 0 }) {
       reset();
-      if (!enabled) {
+      if (!enabled || x > edge) {
         state = "rejected";
         return;
       }
       state = "pending";
-      startX = x;
+      startX = lastX = x;
       startY = y;
-      lastX = x;
       lastAt = now;
       width = Math.max(1, w);
-      canPrev = !!prev;
-      canNext = !!next;
     },
     move({ x, y, now = 0 }) {
-      if (state === "idle" || state === "rejected") {
-        return { active: false, locked: false, dx: 0, progress: 0 };
-      }
+      if (state === "idle" || state === "rejected") return { locked: false, dx: 0, progress: 0 };
       const rawDx = x - startX;
       const rawDy = y - startY;
       if (state === "pending") {
-        if (Math.abs(rawDy) >= lockMinDx && Math.abs(rawDy) > Math.abs(rawDx) * 1.15) {
+        if (Math.abs(rawDy) >= lockMinDx && Math.abs(rawDy) > Math.abs(rawDx)) {
           state = "rejected";
-          return { active: false, locked: false, dx: 0, progress: 0 };
+          return { locked: false, dx: 0, progress: 0 };
         }
-        if (Math.abs(rawDx) >= lockMinDx && Math.abs(rawDx) > Math.abs(rawDy) * lockRatio) {
-          state = "locked";
-          lastX = x;
-          lastAt = now;
-        } else {
-          return { active: false, locked: false, dx: 0, progress: 0 };
-        }
+        if (rawDx < lockMinDx || rawDx <= Math.abs(rawDy)) return { locked: false, dx: 0, progress: 0 };
+        state = "locked";
       }
       const dt = Math.max(1, now - lastAt);
       velocity = (x - lastX) / dt;
       lastX = x;
       lastAt = now;
-
-      if ((rawDx > 0 && !canPrev) || (rawDx < 0 && !canNext)) {
-        dx = rawDx * rubberBand;
-      } else {
-        dx = Math.max(-width, Math.min(width, rawDx));
-      }
-      const progress = Math.min(1, Math.abs(dx) / width);
-      return { active: true, locked: true, dx, progress };
+      dx = Math.max(0, Math.min(width, rawDx));
+      return { locked: true, dx, progress: dx / width };
     },
     end() {
       if (state !== "locked") {
         reset();
-        return { committed: false, dir: 0 };
+        return { back: false };
       }
-      const dir = dx < 0 ? 1 : dx > 0 ? -1 : 0;
-      const canMove = (dir === 1 && canNext) || (dir === -1 && canPrev);
-      const pastRatio = Math.abs(dx) >= width * snapRatio;
-      const isFlick =
-        Math.abs(velocity) >= flickVelocity &&
-        Math.abs(dx) >= flickMinDx &&
-        ((dir === 1 && velocity < 0) || (dir === -1 && velocity > 0));
-      const committed = !!(canMove && (pastRatio || isFlick));
+      const back = dx >= width * share || (velocity >= flickVelocity && dx >= flickMinDx);
       reset();
-      return { committed, dir: committed ? dir : 0 };
+      return { back };
     },
     cancel() {
       reset();
-      return { committed: false, dir: 0 };
     },
     isLocked() {
       return state === "locked";

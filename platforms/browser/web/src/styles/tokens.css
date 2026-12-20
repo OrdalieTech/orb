@@ -1,142 +1,74 @@
-/* Orb paper and matte black with inks from Steph Ango's Flexoki (https://stephango.com/flexoki).
-   Machine hues stay independent. */
+/* Orb tokens (docs/DESIGN.md). Dark is the default; light is neutral aluminium grey.
+   Two voices: Orb Sans for what people read and write, Iosevka Term Curly for what machines
+   produce. Device hues stay this platform's own table. Flat content, lifted controls: only
+   floating controls (the running pill, the jump to latest key) are round and cast a shadow. */
 
-@font-face {
-  font-family: "Iosevka Term Curly";
-  src: url(../fonts/iosevka_regular.woff2) format("woff2");
-  font-weight: 400;
-  font-display: swap;
-}
-@font-face {
-  font-family: "Iosevka Term Curly";
-  src: url(../fonts/iosevka_medium.woff2) format("woff2");
-  font-weight: 500;
-  font-display: swap;
-}
-@font-face {
-  font-family: "Iosevka Term Curly";
-  src: url(../fonts/iosevka_semibold.woff2) format("woff2");
-  font-weight: 600;
-  font-display: swap;
-}
-@font-face {
-  font-family: "Iosevka Term Curly";
-  src: url(../fonts/iosevka_bold.woff2) format("woff2");
-  font-weight: 700;
-  font-display: swap;
-}
+@font-face { font-family: "Orb Sans"; src: url(../fonts/orb_sans_regular.woff2) format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Orb Sans"; src: url(../fonts/orb_sans_medium.woff2) format("woff2"); font-weight: 500; font-display: swap; }
+@font-face { font-family: "Orb Sans"; src: url(../fonts/orb_sans_semibold.woff2) format("woff2"); font-weight: 600 700; font-display: swap; }
+@font-face { font-family: "Iosevka Term Curly"; src: url(../fonts/iosevka_thin.woff2) format("woff2"); font-weight: 100; font-display: swap; }
+@font-face { font-family: "Iosevka Term Curly"; src: url(../fonts/iosevka_light.woff2) format("woff2"); font-weight: 300; font-display: swap; }
+@font-face { font-family: "Iosevka Term Curly"; src: url(../fonts/iosevka_regular.woff2) format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Iosevka Term Curly"; src: url(../fonts/iosevka_medium.woff2) format("woff2"); font-weight: 500; font-display: swap; }
+@font-face { font-family: "Iosevka Term Curly"; src: url(../fonts/iosevka_semibold.woff2) format("woff2"); font-weight: 600; font-display: swap; }
+@font-face { font-family: "Iosevka Term Curly"; src: url(../fonts/iosevka_bold.woff2) format("woff2"); font-weight: 700; font-display: swap; }
 
 :root {
+  --font-human: "Orb Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "Iosevka Term Curly", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-kanji: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif CJK JP", "Noto Serif CJK", serif;
 
-  --bg: #ECEAE3;
-  --fg: #1C1C19;
-  --mute: #403E3C;
-  --meta: #575653;
-  --rule: #D3CFC6;
-  --rule-focus: #8B8880;
-  --rule-strong: var(--fg);
-  --rule-soft: #E0DDD6;
-  --raised: #F6F5F0;
-  --recessed: #E3E0D8;
-  --hover: #DDD9CF;
-  --active: #126558;
-  --backdrop: rgba(28, 28, 25, 0.44);
-
-  /* Interruptions, pending decisions and links */
-  --rupture: #EC401A;
-  --rupture-soft: rgba(235, 67, 30, 0.10);
-  --amber: #9D4310;
-  --blue: #0044CC;
-  --paper-ink: #FFFFFF;
-
-  /* Hardware peer channel LEDs — 8 refined matte TE encoder-cap hues */
-  --hue0: var(--fg);
-  --hue1: #2563BE;
-  --hue2: #1E7E5B;
-  --hue3: #B27219;
-  --hue4: #6D4BB8;
-  --hue5: #177B8F;
-  --hue6: #AD3A72;
-  --hue7: #BF5A2B;
-  --hue8: #657D1E;
-
-  /* Scale — crisp dense technical readout */
-  --title: 18px;
-  --body: 16px;
-  --small: 13px;
-  --label: 12px;
-  --round: 32px;
-  --margin: 16px;
-  --radius-sm: 2px;
-  --radius-md: 3px;
-
-  /* Safe-area insets for standalone / notched mobile viewports */
-  --sat: env(safe-area-inset-top, 0px);
-  --sab: env(safe-area-inset-bottom, 0px);
-  --sal: env(safe-area-inset-left, 0px);
-  --sar: env(safe-area-inset-right, 0px);
-
-  /* Crisp mechanical transitions — zero bounce, zero float */
-  --ease: cubic-bezier(0.2, 0, 0, 1);
-  --t-fast: 90ms;
-  --t-med: 150ms;
-
-  color-scheme: light dark;
-  font: 400 var(--body)/1.48 var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  color: var(--fg);
-  background: var(--bg);
-  font-synthesis-weight: none;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #111211;
-    --fg: #E5E3DD;
-    --mute: #CECDC3;
-    --meta: #A9A69E;
-    --rule: #403E3C;
-    --rule-focus: #878580;
-    --rule-soft: #282726;
-    --raised: #191A18;
-    --recessed: #282726;
-    --hover: #343331;
-    --active: #5ABDAC;
-    --backdrop: rgba(0, 0, 0, 0.68);
-    --rupture: #FF4E26;
-    --rupture-soft: rgba(255, 78, 38, 0.14);
-    --amber: #F9AE77;
-    --blue: #2968FF;
-    --hue1: #5B9BE6;
-    --hue2: #3DBB86;
-    --hue3: #DDA43B;
-    --hue4: #A78BE8;
-    --hue5: #45BED4;
-    --hue6: #DC6EA3;
-    --hue7: #E48554;
-    --hue8: #A5CA42;
-  }
-}
-
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --bg: #111211;
-  --fg: #E5E3DD;
-  --mute: #CECDC3;
-  --meta: #A9A69E;
-  --rule: #403E3C;
-  --rule-focus: #878580;
-  --rule-soft: #282726;
+  /* Surfaces, dark */
+  --side: #0A0B0A;
+  --panel: #121312;
   --raised: #191A18;
-  --recessed: #282726;
-  --hover: #343331;
-  --active: #5ABDAC;
-  --backdrop: rgba(0, 0, 0, 0.68);
+  --recessed: #1F201D;
+  --sunk: #2A2B27;
+  --track: #34352F;
+  --code-bg: #0B0C0B;
+  /* What floats over content (composer, running pill, menus, sheets): one fill step up. */
+  --float: var(--recessed);
+  --float-hover: var(--sunk);
+  --done: var(--sunk);
+  /* Settings window and the model panel (docs/DESIGN.md): the window, its row groups, its nav,
+     the chosen nav row, controls on a row, and the panel one step above the composer. */
+  --win: #1C1D1B;
+  --group: var(--recessed);
+  --nav-fill: var(--panel);
+  --nav-on: var(--recessed);
+  --ctl: var(--sunk);
+  --pop: var(--sunk);
+  --pop-hi: var(--track);
+  /* The assistant's bubble: one step lighter than the pane in dark, darker in light; inline code
+     in it sits on the next step. */
+  --bubble: var(--raised);
+  --bubble-code: var(--recessed);
+  /* Panels and windows over content: a hairline edge and a two-layer shadow; a window's veil
+     blurs and darkens what is behind it (docs/DESIGN.md, floating surfaces). */
+  --edge: 0 0 0 1px rgba(255, 255, 255, 0.08);
+  --shadow-panel: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 2px 6px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.5);
+  --shadow-win: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 2px 6px rgba(0, 0, 0, 0.4), 0 18px 50px rgba(0, 0, 0, 0.6);
+  --veil: rgba(0, 0, 0, 0.4);
+
+  /* Ink, dark. faint is the floor for text. */
+  --fg: #E8E6E0;
+  --mute: #C9C7BF;
+  --meta: #A5A29A;
+  --faint: #85827B;
+
+  /* State touches, dark */
   --rupture: #FF4E26;
-  --rupture-soft: rgba(255, 78, 38, 0.14);
+  --rupture-ink: #FF4E26;
+  --crimson: #C73D1E;
   --amber: #F9AE77;
-  --blue: #2968FF;
+  --on-amber: #101110;
+  --active: #5ABDAC;
+  --plus: #5CC48F;
+  --minus: #FF7A5C;
+  /* Failure text: crimson where it reads at 4.5:1, the rupture ink on dark panes */
+  --fail-ink: #FF4E26;
+
+  --hue0: var(--fg);
   --hue1: #5B9BE6;
   --hue2: #3DBB86;
   --hue3: #DDA43B;
@@ -145,22 +77,208 @@
   --hue6: #DC6EA3;
   --hue7: #E48554;
   --hue8: #A5CA42;
+
+  /* Syntax, as it was */
+  --syn-kw: #F9AE77;
+  --syn-str: #7FD1A8;
+  --syn-fn: #7FB2F0;
+
+  /* Floating surfaces separate by tone; only floating controls lift, the same in both themes.
+     The composer, menus, sheets and every content surface cast no shadow. */
+  --lift: 0 2px 8px rgba(0, 0, 0, 0.06);
+  --lift-pill: 0 2px 8px rgba(0, 0, 0, 0.08);
+
+  /* Older names, so every screen draws from the same palette. Lines between panes are gone:
+     the old rule colours are transparent and panes separate by tone. */
+  --bg: var(--panel);
+  --hover: var(--recessed);
+  --rule: transparent;
+  --rule-soft: transparent;
+  --rule-focus: var(--faint);
+  --rule-strong: var(--meta);
+  --rupture-soft: color-mix(in srgb, var(--rupture) 14%, transparent);
+  --accent: var(--fg);
+  --line: var(--track);
+  --dim: var(--meta);
+  --chip: var(--recessed);
+  --well: var(--recessed);
+  --ink: var(--fg);
+  --ink2: var(--mute);
+  --ink3: var(--faint);
+  --ok: var(--active);
+  --err: var(--rupture-ink);
+  --blue: var(--hue1);
+  --paper-ink: #FFFFFF;
+  --mono: var(--font-mono);
+  --backdrop: rgba(0, 0, 0, 0.62);
+
+  /* Type, desktop */
+  --caption: 12px;      /* captions, ages, key hints, group labels */
+  --secondary: 12.5px;  /* previews and labels */
+  --ui: 13.5px;         /* UI and step lines */
+  --nav: 14px;          /* sidebar titles and nav */
+  --message: 15px;      /* messages and composer */
+  --prose: 15.5px;      /* agent prose */
+  --titles: 15px;       /* header and pane titles */
+  --reading: var(--prose);
+  --title: var(--titles);
+  --body: var(--ui);
+  --small: var(--secondary);
+  --label: var(--caption);
+
+  /* Shape and space */
+  --r: 2px;             /* stamps and keys */
+  --r-row: 4px;         /* rows, chips, code, buttons, the send button */
+  --r-bubble: 6px;      /* message bubbles and choices */
+  --r-box: 6px;         /* the composer, menus and sheets */
+  --radius-sm: var(--r-row);
+  --radius-md: var(--r-row);
+  --round: 999px;       /* floating controls only: capsules, or circles when square */
+  --margin: 24px;
+  --stroke: 1.25;
+  --col: 740px;
+
+  /* Safe-area insets for standalone and notched viewports */
+  --sat: env(safe-area-inset-top, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+
+  /* Motion: no bounce, no overshoot */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-in: cubic-bezier(0.55, 0, 1, 0.45);
+  --ease: var(--ease-out);
+  --t-fast: 120ms;
+  --t-med: 150ms;
+
+  color-scheme: dark;
+  font: 400 var(--ui)/1.55 var(--font-human);
+  color: var(--fg);
+  background: var(--panel);
+  font-synthesis-weight: none;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 :root[data-theme="light"] {
   color-scheme: light;
+  --side: #DADAD8;
+  --panel: #E7E7E5;
+  --raised: #F3F3F2;
+  --recessed: #DCDCDA;
+  --sunk: #CDCDCA;
+  --track: #C2C2BF;
+  --code-bg: #F3F3F2;
+  --float: var(--raised);
+  --float-hover: var(--recessed);
+  --done: var(--sunk);
+  --win: #EDEDEB;
+  --group: var(--raised);
+  --nav-fill: var(--side);
+  --nav-on: var(--sunk);
+  --ctl: var(--recessed);
+  --pop: var(--raised);
+  --pop-hi: var(--recessed);
+  --bubble: var(--recessed);
+  --bubble-code: var(--sunk);
+  --edge: 0 0 0 1px rgba(0, 0, 0, 0.09);
+  --shadow-panel: 0 0 0 1px rgba(0, 0, 0, 0.09), 0 2px 6px rgba(0, 0, 0, 0.06), 0 8px 24px rgba(0, 0, 0, 0.1);
+  --shadow-win: 0 0 0 1px rgba(0, 0, 0, 0.09), 0 2px 6px rgba(0, 0, 0, 0.06), 0 18px 50px rgba(0, 0, 0, 0.16);
+  --veil: rgba(231, 231, 229, 0.35);
+  --fg: #111111;
+  --mute: #333333;
+  --meta: #4F4F4D;
+  --faint: #686866;
+  --rupture: #EC401A;
+  --rupture-ink: #B8300F;
+  --crimson: #A52D12;
+  --amber: #B5480C;
+  --on-amber: #FFFFFF;
+  --active: #0F6B5C;
+  --plus: #1E7E5B;
+  --minus: #B23A1E;
+  --fail-ink: #A52D12;
+  --hue1: #2563BE;
+  --hue2: #1E7E5B;
+  --hue3: #B27219;
+  --hue4: #6D4BB8;
+  --hue5: #177B8F;
+  --hue6: #AD3A72;
+  --hue7: #BF5A2B;
+  --hue8: #657D1E;
+  --syn-kw: #8E3A1E;
+  --syn-str: #1E6A4E;
+  --syn-fn: #2A55A0;
+  --backdrop: rgba(17, 17, 17, 0.36);
 }
 
-@media (max-width: 600px) {
-  :root {
-    --margin: 12px;
-    --round: 40px;
+@media (prefers-color-scheme: light) {
+  :root[data-theme="auto"] {
+    color-scheme: light;
+    --side: #DADAD8;
+    --panel: #E7E7E5;
+    --raised: #F3F3F2;
+    --recessed: #DCDCDA;
+    --sunk: #CDCDCA;
+    --track: #C2C2BF;
+    --code-bg: #F3F3F2;
+    --float: var(--raised);
+    --float-hover: var(--recessed);
+    --done: var(--sunk);
+    --win: #EDEDEB;
+    --group: var(--raised);
+    --nav-fill: var(--side);
+    --nav-on: var(--sunk);
+    --ctl: var(--recessed);
+    --pop: var(--raised);
+    --pop-hi: var(--recessed);
+    --bubble: var(--recessed);
+    --bubble-code: var(--sunk);
+    --edge: 0 0 0 1px rgba(0, 0, 0, 0.09);
+    --shadow-panel: 0 0 0 1px rgba(0, 0, 0, 0.09), 0 2px 6px rgba(0, 0, 0, 0.06), 0 8px 24px rgba(0, 0, 0, 0.1);
+    --shadow-win: 0 0 0 1px rgba(0, 0, 0, 0.09), 0 2px 6px rgba(0, 0, 0, 0.06), 0 18px 50px rgba(0, 0, 0, 0.16);
+    --veil: rgba(231, 231, 229, 0.35);
+    --fg: #111111;
+    --mute: #333333;
+    --meta: #4F4F4D;
+    --faint: #686866;
+    --rupture: #EC401A;
+    --rupture-ink: #B8300F;
+    --crimson: #A52D12;
+    --amber: #B5480C;
+    --on-amber: #FFFFFF;
+    --active: #0F6B5C;
+    --plus: #1E7E5B;
+    --minus: #B23A1E;
+    --fail-ink: #A52D12;
+    --hue1: #2563BE;
+    --hue2: #1E7E5B;
+    --hue3: #B27219;
+    --hue4: #6D4BB8;
+    --hue5: #177B8F;
+    --hue6: #AD3A72;
+    --hue7: #BF5A2B;
+    --hue8: #657D1E;
+    --syn-kw: #8E3A1E;
+    --syn-str: #1E6A4E;
+    --syn-fn: #2A55A0;
+    --backdrop: rgba(17, 17, 17, 0.36);
   }
 }
 
-*, *::before, *::after {
-  box-sizing: border-box;
+/* Phones read a little smaller and denser: prose 14.5, messages and composer 14; UI 13.5,
+   titles 15 and captions 12 stay as on desktop; step lines are 12.5 (in their components). */
+@media (max-width: 799px) {
+  :root {
+    --message: 14px;
+    --prose: 14.5px;
+    --margin: 16px;
+  }
 }
+
+*, *::before, *::after { box-sizing: border-box; }
 
 html, body, #root {
   height: 100dvh;
@@ -172,9 +290,8 @@ html, body, #root {
   touch-action: manipulation;
   display: flex;
   flex-direction: column;
-  background: var(--bg);
+  background: var(--panel);
   color: var(--fg);
-  transition: background-color var(--t-med) var(--ease), color var(--t-med) var(--ease);
 }
 
 .app-shell {
@@ -185,273 +302,195 @@ html, body, #root {
 }
 
 p { margin: 0; }
-h1, h2, h3, h4 {
-  margin: 0;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  line-height: 1.25;
-}
-button, textarea, input { font: inherit; color: inherit; }
+h1, h2, h3, h4 { margin: 0; font-weight: 600; line-height: 1.3; }
+button, textarea, input, select { font: inherit; color: inherit; }
+button { -webkit-tap-highlight-color: transparent; }
 pre, code, kbd, samp { font-family: var(--font-mono); }
 
-/* Machined mechanical keycap buttons — quiet hairline, microscopic chamfer, zero shadow */
+/* The machine voice and its numerals */
+.mono { font-family: var(--font-mono); }
+.num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.lt { font-family: var(--font-mono); font-weight: 300; font-variant-numeric: tabular-nums; }
+.th { font-family: var(--font-mono); font-weight: 100; font-variant-numeric: tabular-nums; }
+.cap { font-size: var(--caption); color: var(--faint); }
+
+/* Kanji: the platform's serif CJK face, heavy and squeezed to 80% */
+.kanji {
+  font-family: var(--font-kanji);
+  font-weight: 800;
+  font-synthesis-weight: auto;
+}
+
+/* Title card: squeezed kanji with its plain word beside it, baseline aligned */
+.title-card {
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
+  min-width: 0;
+}
+.title-card .kanji {
+  display: inline-block;
+  font-size: 34px;
+  line-height: 0.9;
+  transform: scaleX(0.82);
+  transform-origin: left bottom;
+  margin-right: -0.36em;
+  flex-shrink: 0;
+}
+.title-card h1 {
+  font-size: 16px;
+  font-weight: 600;
+  padding-bottom: 1px;
+}
+
+/* Device diamond: an 8px square rotated 45°, the device hue; this computer is fg */
+.dev {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  background: var(--u, var(--fg));
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+}
+.dev.sm { width: 8px; height: 8px; }
+.dev.lg { width: 10px; height: 10px; }
+
+/* Keys: radius-2 recessed blocks carrying the key glyph in Term Curly */
+.key, kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0;
+  color: var(--meta);
+  background: var(--recessed);
+  border: 0;
+  border-radius: var(--r);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* Buttons: filled, never outlined */
 .btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  cursor: pointer;
-  padding: 5px 11px;
-  font-size: var(--small);
-  font-weight: 700;
-  letter-spacing: 0.01em;
-  border: 1px solid var(--rule-focus);
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--fg);
-  transition:
-    background-color var(--t-fast) var(--ease),
-    color var(--t-fast) var(--ease),
-    border-color var(--t-fast) var(--ease);
-}
-.btn.inverted {
-  color: var(--bg);
-  background: var(--fg);
-  border-color: var(--fg);
-}
-.btn.accent {
-  color: #FFFFFF;
-  background: var(--rupture);
-  border-color: var(--rupture);
-}
-.btn.danger {
-  color: var(--rupture);
-  border-color: var(--rupture);
-  background: transparent;
-}
-.btn.subtle {
-  border-color: var(--rule);
-  color: var(--mute);
-  background: transparent;
-}
-.btn.plain {
-  border: 1px solid transparent;
-  padding: 3px 6px;
-  background: transparent;
+  gap: 8px;
+  min-height: 30px;
+  padding: 0 12px;
+  font-size: var(--ui);
   font-weight: 500;
-  color: var(--mute);
-}
-@media (hover: hover) {
-  .btn:hover:enabled:not(.inverted):not(.danger):not(.subtle):not(.plain) {
-    background: var(--fg);
-    color: var(--bg);
-  }
-  .btn.inverted:hover:enabled {
-    background: var(--mute);
-  }
-  .btn.danger:hover:enabled {
-    background: var(--rupture);
-    color: #FFFFFF;
-  }
-  .btn.subtle:hover:enabled {
-    background: var(--hover);
-    color: var(--fg);
-  }
-  .btn.plain:hover:enabled {
-    background: var(--hover);
-    color: var(--fg);
-  }
-}
-:disabled {
-  opacity: 0.3;
-  cursor: default;
-}
-:focus-visible {
-  outline: 1px solid var(--rupture);
-  outline-offset: 1px;
-}
-
-/* Flat hardware keycap legend */
-kbd {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0 5px;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  line-height: 1.45;
-  color: var(--mute);
+  border: 0;
+  border-radius: var(--r-row);
   background: var(--recessed);
-  border: 1px solid var(--rule);
-  border-radius: var(--radius-sm);
-  white-space: nowrap;
+  color: var(--fg);
+  cursor: pointer;
+}
+.btn.inverted { background: var(--fg); color: var(--panel); }
+.btn.accent { background: var(--rupture); color: #FFFFFF; }
+.btn.danger { background: var(--recessed); color: var(--rupture-ink); }
+.btn.subtle { background: var(--raised); color: var(--mute); }
+.btn.plain { background: transparent; color: var(--mute); padding: 0 8px; }
+@media (hover: hover) {
+  .btn:hover:enabled { background: var(--sunk); color: var(--fg); }
+  .btn.inverted:hover:enabled { background: var(--mute); color: var(--panel); }
+  .btn.accent:hover:enabled { background: var(--rupture); filter: brightness(1.08); color: #FFFFFF; }
+  .btn.danger:hover:enabled { background: var(--crimson); color: #FFFFFF; }
 }
 
-/* Clean console section header — normal case, no uppercase eyebrow slop */
+/* Presses: buttons and rows scale to 0.97 for 100 ms; hover fills fade in 120 ms. */
+.press, .btn, .key-btn {
+  transition: transform 100ms var(--ease-out), background-color var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out);
+}
+.press:active, .btn:active:enabled, .key-btn:active { transform: scale(0.97); }
+
+:disabled { opacity: 0.4; cursor: default; }
+:focus-visible { outline: 1.25px solid var(--fg); outline-offset: 1px; }
+
+/* Section labels: sentence case, never uppercase or numbered */
 .hud-label {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: var(--small);
-  font-weight: 700;
-  letter-spacing: -0.01em;
+  font-size: var(--ui);
+  font-weight: 600;
   color: var(--fg);
-  padding-bottom: 5px;
-  border-bottom: 1px solid var(--rule);
+  padding-bottom: 6px;
 }
-.hud-label .idx {
-  display: none;
-}
-.hud-label .tail {
-  margin-left: auto;
-  font-weight: 400;
-  color: var(--meta);
-}
+.hud-label .idx { display: none; }
+.hud-label .tail { margin-left: auto; font-weight: 400; color: var(--meta); }
 
-.meta {
-  font-size: var(--small);
-  color: var(--meta);
-  overflow-wrap: anywhere;
-}
-.alarm {
-  color: var(--rupture) !important;
-}
+.meta { font-size: var(--secondary); color: var(--meta); overflow-wrap: anywhere; }
+.alarm { color: var(--rupture-ink) !important; }
+.leader { flex: 1; }
 
-.leader {
-  flex: 1;
-  height: 2px;
-  margin-inline: 5px;
-  background: radial-gradient(circle at 1px 1px, var(--meta) .9px, transparent 1px) 0 0 / 6px 2px;
-  opacity: .6;
-}
-
-/* Raw square hardware LED pixel */
+/* A small state light, kept for screens that list devices */
 .led {
   display: inline-block;
-  width: 6px;
-  height: 6px;
+  width: 7px;
+  height: 7px;
   flex-shrink: 0;
-  border-radius: 0;
   background: var(--hue, var(--fg));
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
 }
-.led.round {
-  border-radius: 0;
-}
-.led.live {
-  animation: led-breathe 1.4s ease-in-out infinite;
-}
-.led.asks {
-  animation: none;
-  background: var(--amber);
-}
+.led.round { clip-path: none; border-radius: 50%; }
+.led.asks { background: var(--rupture); }
 
-/* 4-bar staggered harmonic CSS telemetry loader (strictly monochrome) */
-.sig-loader {
-  display: inline-flex;
-  align-items: flex-end;
-  gap: 1.5px;
-  height: 10px;
-  flex-shrink: 0;
-}
+/* Kept for uploads: four quiet bars */
+.sig-loader { display: inline-flex; align-items: flex-end; gap: 2px; height: 10px; flex-shrink: 0; }
 .sig-loader i {
   display: block;
   width: 2px;
   height: 100%;
-  background: var(--fg);
+  background: var(--meta);
   transform-origin: bottom center;
-  transform: scaleY(0.28);
-  animation: sig-bar 1.05s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  transform: scaleY(0.3);
+  animation: sig-bar 1.05s var(--ease-in-out) infinite;
 }
-.sig-loader i:nth-child(1) { animation-delay: 0ms; }
 .sig-loader i:nth-child(2) { animation-delay: 140ms; }
 .sig-loader i:nth-child(3) { animation-delay: 280ms; }
 .sig-loader i:nth-child(4) { animation-delay: 420ms; }
 
-/* Raw 10-segment hardware context gauge */
-.sync-bay {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  height: 24px;
-  padding: 0 8px;
-  background: var(--bg);
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--fg);
-}
-.sync-bars {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-.sync-bars i {
-  width: 3px;
-  height: 11px;
-  background: var(--rule);
-  transition: background-color var(--t-med) var(--ease);
-}
-.sync-bars i.lit {
-  background: var(--fg);
-}
-.sync-bay.alarm {
-  color: var(--rupture);
-}
-.sync-bay.alarm .sync-bars i.lit {
-  background: var(--rupture);
+.scroll { scrollbar-width: thin; scrollbar-color: var(--sunk) transparent; }
+
+/* Rows that fill: a 2px gap of the pane colour separates them */
+.stack { display: flex; flex-direction: column; gap: 2px; }
+
+@keyframes sig-bar { 0%, 100% { transform: scaleY(0.3); } 45% { transform: scaleY(1); } }
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+/* Menus, pickers and sheets: 160 ms from their anchor, scale 0.98 and fade. */
+@keyframes menu-in { from { opacity: 0; transform: scale(0.98); } to { opacity: 1; transform: scale(1); } }
+@keyframes menu-out { from { opacity: 1; transform: scale(1); } to { opacity: 0; transform: scale(0.98); } }
+@keyframes rise-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@keyframes sheet-up { from { transform: translateY(100%); } to { transform: none; } }
+/* Older names some screens still use: each is one of the entrances above. */
+@keyframes view-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes backdrop-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes sheet-in { from { opacity: 0; transform: scale(0.98); } to { opacity: 1; transform: scale(1); } }
+@keyframes drawer-in { from { transform: translateY(16px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes drop-in { from { opacity: 0; transform: scale(0.98); } to { opacity: 1; transform: scale(1); } }
+@keyframes led-breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
+@keyframes led-step { 50% { opacity: 0.18; } }
+
+/* Phone sheets slide up over 260 ms with the drawer curve. */
+@media (max-width: 799px) {
+  .sheet-phone { animation: sheet-up 260ms var(--ease-drawer); }
 }
 
-/* Thin raw scrollbars */
-.scroll {
-  scrollbar-width: thin;
-  scrollbar-color: var(--rule) transparent;
-}
-
-/* Subtle mechanical hardware keyframes */
-@keyframes led-step {
-  50% { opacity: 0.18; }
-}
-@keyframes led-breathe {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.55; }
-}
-@keyframes sig-bar {
-  0%, 100% { transform: scaleY(0.28); opacity: 0.45; }
-  45% { transform: scaleY(1); opacity: 1; }
-}
-@keyframes view-in {
-  from { opacity: 0; transform: translateY(2px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-@keyframes sheet-in {
-  from { opacity: 0; transform: translateY(4px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-@keyframes backdrop-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-@keyframes drawer-in {
-  from { opacity: 0; transform: translateY(8px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-@keyframes drop-in {
-  from { opacity: 0; transform: translateY(2px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
+/* Reduced motion cuts straight to the end state. */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-delay: 0s !important;
-    transition-delay: 0s !important;
-    scroll-behavior: auto !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
+    transition-delay: 0s !important;
     transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
-  .sig-loader i {
-    transform: scaleY(0.75);
-    opacity: 0.85;
-  }
+  .press:active, .btn:active:enabled, .key-btn:active { transform: none; }
 }

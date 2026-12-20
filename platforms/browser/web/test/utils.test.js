@@ -17,6 +17,7 @@ import {
   openGalleryState,
   stepGallery,
   detectFilePath,
+  numericColumns,
   extractInvitationFromURL,
   formatQuote,
   fileIconName,
@@ -86,12 +87,12 @@ test("busyActivity returns active tool verb, live run now, tab status, or workin
         live: true,
         now: "",
         actions: [
-          { verb: "read", live: false },
-          { verb: "bash", live: true },
+          { verb: "read", did: "read", live: false },
+          { verb: "bash", did: "ran", live: true },
         ],
       },
     ]),
-    "bash · running",
+    "ran · running",
   );
 });
 
@@ -100,7 +101,7 @@ test("collectTabActivity returns empty when idle or plain thinking with no child
 
   const idle = collectTabActivity(
     { id: "t1", title: "idle", busy: false, ask: null },
-    [{ k: "r1", kind: "run", live: true, actions: [{ k: "a1", verb: "bash", target: "go test", live: true }] }],
+    [{ k: "r1", kind: "run", live: true, actions: [{ k: "a1", verb: "bash", did: "ran", target: "go test", live: true }] }],
   );
   assert.equal(idle.input, null);
   assert.deepEqual(idle.processes, []);
@@ -108,7 +109,7 @@ test("collectTabActivity returns empty when idle or plain thinking with no child
 
   const thinking = collectTabActivity(
     { id: "t-bg", title: "audit SQL", busy: true, streaming: true, ask: null, status: "analyzing diff…" },
-    [{ k: "r1", kind: "run", live: true, actions: [{ k: "a1", verb: "read", target: "a.go", live: false }] }],
+    [{ k: "r1", kind: "run", live: true, actions: [{ k: "a1", verb: "read", did: "read", target: "a.go", live: false }] }],
   );
   assert.equal(thinking.input, null);
   assert.deepEqual(thinking.processes, []);
@@ -123,8 +124,8 @@ test("collectTabActivity collects live tools, live subagents, and pending input 
       kind: "run",
       live: true,
       actions: [
-        { k: "a1", verb: "read", target: "auth.go", live: false },
-        { k: "a2", verb: "bash", target: "go test -race ./internal/auth/...", live: true },
+        { k: "a1", verb: "read", did: "read", target: "auth.go", live: false },
+        { k: "a2", verb: "bash", did: "ran", target: "go test -race ./internal/auth/...", live: true },
       ],
     },
     {
@@ -138,12 +139,12 @@ test("collectTabActivity collects live tools, live subagents, and pending input 
   const res = collectTabActivity(tab, rows);
   assert.equal(res.input, null);
   assert.equal(res.processes.length, 2);
-  assert.equal(res.processes[0].verb, "bash");
+  assert.equal(res.processes[0].verb, "ran");
   assert.equal(res.processes[0].target, "go test -race ./internal/auth/...");
   assert.equal(res.processes[0].kind, "action");
   assert.equal(res.processes[1].kind, "subagent");
   assert.equal(res.processes[1].verb, "scout");
-  assert.equal(res.summary, "bash: go test -race ./internal/auth/... · scout");
+  assert.equal(res.summary, "ran: go test -race ./internal/auth/... · scout");
 
   const askRes = collectTabActivity(
     { id: "t-ask", title: "release preflight", busy: false, ask: { title: "Approve migration lock check?" } },
@@ -339,6 +340,39 @@ test("detectFilePath recognizes real file paths and excludes URLs and non-paths"
   assert.equal(detectFilePath("hello"), null);
   assert.equal(detectFilePath("2025/04/12"), null);
   assert.equal(detectFilePath(""), null);
+});
+
+test("detectFilePath leaves rates and unit abbreviations alone", () => {
+  for (const unit of ["ops/s", "req/s", "km/h", "I/O", "ns/op", "allocs/op", "B/op", "MB/s", "tok/s", "m/s"]) {
+    assert.equal(detectFilePath(unit), null, unit);
+  }
+  assert.equal(detectFilePath("cmd/orb"), "cmd/orb");
+  assert.equal(detectFilePath("src/lib/utils.js"), "src/lib/utils.js");
+  assert.equal(detectFilePath("internal/ratelimit"), "internal/ratelimit");
+});
+
+test("numericColumns marks the columns whose body cells all read as quantities", () => {
+  const cell = t => (t === null ? [] : [{ t }]);
+  const table = list => list.map(r => r.map(cell));
+  assert.deepEqual(numericColumns(table([
+    [null, "before", "after"],
+    ["p99, 64 goroutines", "4.82 ms", "0.19 ms"],
+    ["throughput", "2.1M ops/s", "26.4M ops/s"],
+    ["allocations per op", "2", "0"],
+  ])), [false, true, true]);
+  assert.deepEqual(numericColumns(table([
+    ["metric", "share", "speedup", "cost", "delta"],
+    ["a", "42%", "12.5x", "$1,024.50", "-0.5"],
+    ["b", "—", "3×", "$3", "+18"],
+  ])), [false, true, true, true, true]);
+  // A column with words, versions, dates or times in it stays text.
+  assert.deepEqual(numericColumns(table([
+    ["name", "version", "date", "time", "note"],
+    ["orb", "v1.2.3", "2025-04-12", "12:40", "4.82 ms then 0.19 ms"],
+    ["pi", "1.8", "2025-04-13", "09:10", "fast"],
+  ])), [false, false, false, false, false]);
+  assert.deepEqual(numericColumns([]), []);
+  assert.deepEqual(numericColumns(table([["only", "a header"]])), [false, false]);
 });
 
 test("formatQuote formats trimmed selection as blockquote with trailing blank line", () => {

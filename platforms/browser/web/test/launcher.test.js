@@ -6,7 +6,7 @@ const peer = { id: "p", name: "Laptop", connected: true, launch: true };
 const tab = { id: "t", peer: peer.id, title: "Budget", cwd: "/home/me/work" };
 const orb = {
   state: { tabs: [tab] },
-  home: { machines: [peer], entries: [{ key: "t", open: true }, { key: "u", title: "Other" }] },
+  home: { machines: [peer], entries: [{ key: "t", tab: "t" }, { key: "u", title: "Other" }] },
   activeTabId: () => tab.id,
   getTab: () => tab,
   getMachine: () => peer,

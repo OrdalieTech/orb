@@ -1,5 +1,6 @@
 <script>
   import { orb } from "../lib/store.svelte.js";
+  import { fadeT } from "../lib/motion.js";
   import { crumbs, handleListKeydown, tidy } from "../lib/utils.js";
 
   let peerId = $derived(orb.explorerPeer);
@@ -97,7 +98,7 @@
 
 {#if peerId && machine}
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-  <div class="backdrop" role="dialog" aria-modal="true" aria-label="Browse folders" tabindex="-1" onclick={e => { if (e.target === e.currentTarget) close(); }} onkeydown={onKeyDown}>
+  <div out:fadeT={{ duration: 120 }} class="backdrop" role="dialog" aria-modal="true" aria-label="Browse folders" tabindex="-1" onclick={e => { if (e.target === e.currentTarget) close(); }} onkeydown={onKeyDown}>
     <div class="panel">
       <div class="exp-head">
         <div class="hud-label">
@@ -191,7 +192,7 @@
     place-items: center;
     padding: var(--margin);
     background: var(--backdrop);
-    animation: backdrop-in 100ms var(--ease);
+    animation: backdrop-in 160ms var(--ease-out);
   }
   .panel {
     width: min(480px, 100%);
@@ -201,8 +202,9 @@
     border: 1px solid var(--rule);
     border-radius: var(--radius-md);
     background: var(--raised);
+    box-shadow: var(--shadow-panel);
     overflow: hidden;
-    animation: sheet-in 120ms var(--ease);
+    animation: sheet-in 160ms var(--ease-out);
   }
   .exp-head {
     display: flex;
@@ -231,7 +233,7 @@
     transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
   }
   .crumb.last { color: var(--fg); font-weight: 700; }
-  @media (hover: hover) { .crumb:hover { background: var(--fg); color: var(--bg); } }
+  @media (hover: hover) { .crumb:hover { background: var(--sunk); color: var(--fg); } }
 
   .exp-input {
     margin: 0 14px 10px;
@@ -242,7 +244,7 @@
     font-size: var(--small);
     transition: border-color var(--t-fast) var(--ease);
   }
-  .exp-input:focus-visible { outline: 0; border-color: var(--rule-focus); }
+  .exp-input:focus-visible { outline: 0; border-color: transparent; }
 
   .exp-list {
     flex: 1;
@@ -265,15 +267,15 @@
     cursor: pointer;
     transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
   }
-  .dir-row.hi { background: var(--fg); color: var(--bg); }
+  .dir-row.hi { background: var(--sunk); color: var(--fg); }
   @media (hover: hover) { .dir-row:hover:not(.hi) { background: var(--hover); } }
   .dir-name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .dir-row small { color: var(--meta); font-size: 11px; flex-shrink: 0; }
+  .dir-row small { color: var(--meta); font-size: var(--caption); flex-shrink: 0; }
   .git-pill {
     padding: 0 5px;
     border: 1px solid var(--rule);
     border-radius: 0;
-    font-size: 11px;
+    font-size: var(--caption);
     font-weight: 700;
     color: var(--amber);
     background: var(--bg);

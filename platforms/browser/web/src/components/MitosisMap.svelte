@@ -117,10 +117,10 @@
           peer: m.id,
           title: named(t.title),
           meta: t.ask ? (t.ask.title || "approval required") : base(t.cwd) || t.model?.split("/").slice(1).join("/") || "",
-          status: t.ask ? "ASKS" : t.busy ? "WORK" : t.asleep ? "SLEEP" : "IDLE",
+          status: t.ask ? "needs you" : t.busy ? "working" : t.asleep ? "asleep" : "idle",
           busy: !!t.busy,
           asks: !!t.ask,
-          open: true,
+          loaded: true,
           live: true,
           asleep: !!t.asleep,
           context: t.context || 0,
@@ -129,7 +129,7 @@
       }
 
       for (const r of m.running || []) {
-        if (r.open || seen.has(r.instance)) continue;
+        if (seen.has(r.instance)) continue;
         seen.add(r.instance);
         const parts = (r.label || "").split(" · ");
         const title = parts.length > 1 ? parts[parts.length - 1] : r.label || "running";
@@ -141,10 +141,10 @@
           peer: m.id,
           title: named(title),
           meta: parts.length > 2 ? parts[1] : "",
-          status: r.busy ? "WORK" : "LIVE",
+          status: r.busy ? "working" : "live",
           busy: !!r.busy,
           asks: false,
-          open: false,
+          loaded: false,
           live: true,
           asleep: false,
           context: 0,
@@ -155,7 +155,7 @@
       if (filter === "all") {
         let addedRecent = 0;
         for (const e of entries) {
-          if (e.machine !== m.id || e.open) continue;
+          if (e.machine !== m.id || e.tab) continue;
           const sessId = e.key.includes("|") ? e.key.split("|")[1] : e.key.slice(2);
           if (seen.has(sessId)) continue;
           if (!e.live && !e.asks && addedRecent >= 2) continue;
@@ -169,10 +169,10 @@
             peer: m.id,
             title: named(e.title),
             meta: base(e.cwd) || "",
-            status: e.asks ? "ASKS" : e.live ? "WORK" : "SLEEP",
+            status: e.asks ? "needs you" : e.live ? "working" : "asleep",
             busy: !!e.live,
             asks: !!e.asks,
-            open: false,
+            loaded: false,
             live: !!e.live,
             asleep: !e.live,
             context: 0,
@@ -181,7 +181,7 @@
         }
       }
 
-      const list = filter === "live" ? out.filter(s => s.live || s.open || s.busy || s.asks) : out;
+      const list = filter === "live" ? out.filter(s => s.live || s.loaded || s.busy || s.asks) : out;
       // Put asks -> busy -> live -> asleep in priority order inside each machine colony.
       list.sort((a, b) => Number(b.asks) - Number(a.asks) || Number(b.busy) - Number(a.busy) || Number(b.live) - Number(a.live));
       return list;
@@ -209,7 +209,7 @@
       id: `m:${selfMachine.id}`,
       code: "00",
       peer: selfMachine.id,
-      name: selfMachine.self ? "THIS TAB" : (selfMachine.name || "LOCAL").toUpperCase(),
+      name: selfMachine.name || (selfMachine.self ? "this tab" : "local"),
       version: selfMachine.version ? selfMachine.version.split("-")[0] : "",
       self: true,
       connected: true,
@@ -242,7 +242,7 @@
         id: `m:${m.id}`,
         code: String(idx + 1).padStart(2, "0"),
         peer: m.id,
-        name: (m.name || m.id.slice(-8)).toUpperCase(),
+        name: m.name || m.id.slice(-8),
         version: m.version ? m.version.split("-")[0] : "",
         self: false,
         connected: !!m.connected,
@@ -507,22 +507,22 @@
 <div class="magi-map">
   <header class="map-bar">
     <div class="bar-left">
-      <span class="bar-code">MAGI // MITOSIS</span>
-      <span class="bar-jp">神経接続網</span>
+      <span class="kanji bar-kanji">接続網</span>
+      <h1 class="bar-title">Mitosis</h1>
       <span class="bar-stat">
-        {graph.connectedCount}/{graph.colonies.length} UNITS · {graph.totalSessions} CELLS{#if graph.totalWorking > 0}{' · '}<b>{graph.totalWorking} ACTIVE</b>{/if}{#if graph.synapses.length > 0}{' · '}{graph.synapses.length} LINKS{/if}
+        {graph.connectedCount} of {graph.colonies.length} devices online · {graph.totalSessions} conversation{graph.totalSessions === 1 ? "" : "s"}{#if graph.totalWorking > 0}{' · '}<b>{graph.totalWorking} working</b>{/if}{#if graph.synapses.length > 0}{' · '}{graph.synapses.length} link{graph.synapses.length === 1 ? "" : "s"}{/if}
       </span>
     </div>
 
     <div class="bar-right">
       {#if graph.totalWorking > 0}
         <button type="button" class="btn plain bar-abort" onclick={stopAllBusy}>
-          HALT ALL ({graph.totalWorking})
+          Stop all {graph.totalWorking}
         </button>
       {/if}
       <div class="bar-seg" role="tablist">
-        <button type="button" class:on={filter === "all"} onclick={() => (filter = "all")}>ALL</button>
-        <button type="button" class:on={filter === "live"} onclick={() => (filter = "live")}>LIVE</button>
+        <button type="button" class:on={filter === "all"} onclick={() => (filter = "all")}>all</button>
+        <button type="button" class:on={filter === "live"} onclick={() => (filter = "live")}>live</button>
       </div>
       <div class="bar-zoom">
         <button type="button" class="btn plain" onclick={() => (zoom = Math.max(0.45, Number((zoom - 0.12).toFixed(2))))}>−</button>
@@ -530,7 +530,7 @@
         <button type="button" class="btn plain" onclick={() => (zoom = Math.min(1.6, Number((zoom + 0.12).toFixed(2))))}>+</button>
       </div>
       <button type="button" class="btn plain" onclick={() => orb.toggleMitosisMap()}>
-        EXIT <kbd>Esc</kbd>
+        close <kbd>esc</kbd>
       </button>
     </div>
   </header>
@@ -559,10 +559,6 @@
           </marker>
         </defs>
 
-        <!-- Quiet structural elliptical axes -->
-        <ellipse cx="0" cy="0" rx="395" ry="275" class="axis-ring" />
-        <line x1="-1800" y1="0" x2="1800" y2="0" class="axis-line" />
-        <line x1="0" y1="-1200" x2="0" y2="1200" class="axis-line" />
 
         <!-- Structural monochrome conduits: Nucleus (00) <-> Machine Colonies -->
         {#each graph.conduits as c (c.id)}
@@ -615,13 +611,12 @@
           onmouseleave={() => (hoveredKey = "")}
         >
           <header class="col-head">
-            <span class="col-code">{col.code}</span>
             <span class="col-name">{col.name}</span>
             <span class="col-right">
               {#if !col.connected}
-                <span class="col-state off">OFF</span>
+                <span class="col-state off">offline</span>
               {:else if col.workingCount > 0}
-                <span class="col-state work">{col.workingCount} ACT</span>
+                <span class="col-state work">{col.workingCount} working</span>
               {:else if col.version}
                 <span class="col-state">{col.version}</span>
               {/if}
@@ -638,7 +633,7 @@
 
           <div class="col-body">
             {#if col.sessions.length === 0}
-              <div class="col-empty">{col.connected ? "STANDBY" : "UNREACHABLE"}</div>
+              <div class="col-empty">{col.connected ? "No conversations" : "Unreachable"}</div>
             {:else}
               {#each col.sessions as s (s.id)}
                 <button
@@ -675,7 +670,7 @@
                     </div>
                   {/if}
                   {#if s.context > 0}
-                    <span class="cell-ctx"><i class:alarm={s.context > 0.8} style="width:{Math.min(100, Math.round(s.context * 100))}%"></i></span>
+                    <span class="cell-ctx" title="context {Math.round(s.context * 100)}%"><i class:warm={s.context >= 0.5} class:alarm={s.context >= 0.7} style="width:{Math.min(100, Math.round(s.context * 100))}%"></i></span>
                   {/if}
                 </button>
               {/each}
@@ -693,39 +688,34 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
-    background: var(--bg);
-    font-family: var(--font-mono);
+    background: var(--panel);
   }
+  .bar-kanji {
+    font-size: 30px;
+    line-height: 0.9;
+    display: inline-block;
+    transform: scaleX(0.82);
+    transform-origin: left bottom;
+    margin-right: -0.3em;
+  }
+  .bar-title { font-size: 16px; font-weight: 600; }
   .map-bar {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: 8px var(--margin);
-    border-bottom: 1px solid var(--fg);
+    padding: 18px 24px 14px;
     flex-shrink: 0;
     flex-wrap: wrap;
   }
   .bar-left {
     display: flex;
-    align-items: baseline;
-    gap: 12px;
+    align-items: flex-end;
+    gap: 14px;
     min-width: 0;
   }
-  .bar-code {
-    font-size: 12px;
-    font-weight: 800;
-    letter-spacing: 0.1em;
-    color: var(--fg);
-  }
-  .bar-jp {
-    font-size: 10.5px;
-    letter-spacing: 0.14em;
-    color: var(--meta);
-  }
   .bar-stat {
-    font-size: 10.5px;
-    letter-spacing: 0.06em;
+    font-size: var(--caption);
     color: var(--meta);
   }
   .bar-stat b {
@@ -740,12 +730,14 @@
   .bar-abort {
     color: var(--rupture);
     font-weight: 700;
-    letter-spacing: 0.06em;
-    font-size: 10.5px;
+    font-size: var(--caption);
   }
   .bar-seg {
     display: inline-flex;
-    border: 1px solid var(--fg);
+    gap: 2px;
+    padding: 2px;
+    border-radius: var(--r-row);
+    background: var(--raised);
   }
   .bar-seg button {
     padding: 2px 9px;
@@ -753,20 +745,20 @@
     background: none;
     color: var(--meta);
     font-family: inherit;
-    font-size: 10.5px;
+    font-size: var(--caption);
     font-weight: 700;
-    letter-spacing: 0.08em;
     cursor: pointer;
   }
+  .bar-seg button { border-radius: var(--r); }
   .bar-seg button.on {
-    background: var(--fg);
-    color: var(--bg);
+    background: var(--sunk);
+    color: var(--fg);
   }
   .bar-zoom {
     display: inline-flex;
     align-items: center;
     gap: 2px;
-    font-size: 10.5px;
+    font-size: var(--caption);
   }
 
   .map-stage {
@@ -776,9 +768,6 @@
     overflow: hidden;
     cursor: grab;
     user-select: none;
-    background-image: radial-gradient(color-mix(in srgb, var(--fg) 13%, transparent) 0.75px, transparent 0.75px);
-    background-size: 28px 28px;
-    background-position: center;
   }
   .map-stage.dragging {
     cursor: grabbing;
@@ -797,18 +786,6 @@
     height: 2400px;
     pointer-events: none;
     overflow: visible;
-  }
-  .axis-ring {
-    fill: none;
-    stroke: var(--rule);
-    stroke-width: 0.75;
-    stroke-dasharray: 2 8;
-    opacity: 0.7;
-  }
-  .axis-line {
-    stroke: var(--rule-soft);
-    stroke-width: 0.75;
-    opacity: 0.55;
   }
   .conduit {
     fill: none;
@@ -849,9 +826,8 @@
     padding: 2px 7px;
     background: var(--rupture);
     color: #fff;
-    font-size: 10px;
+    font-size: var(--caption);
     font-weight: 700;
-    letter-spacing: 0.03em;
     white-space: nowrap;
     pointer-events: none;
     z-index: 6;
@@ -861,9 +837,9 @@
   .colony {
     position: absolute;
     transform: translate(-50%, -50%);
-    background: var(--bg);
-    border: 1px solid var(--fg);
-    border-radius: 0;
+    background: var(--raised);
+    border-radius: var(--r-bubble);
+    overflow: hidden;
     transition: opacity 140ms var(--ease);
   }
   .colony.nucleus {
@@ -871,12 +847,10 @@
   }
   .colony.offline {
     border-style: dashed;
-    border-color: var(--rule-strong);
+    border-color: transparent;
     opacity: 0.55;
   }
-  .colony.asks {
-    border-color: var(--rupture);
-  }
+  .colony.asks .col-name { color: var(--rupture-ink); }
   .colony.dim {
     opacity: 0.26;
   }
@@ -885,28 +859,19 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    height: 36px;
-    padding: 0 9px;
-    background: var(--fg);
-    color: var(--bg);
+    height: 38px;
+    padding: 0 10px 0 12px;
+    background: transparent;
+    color: var(--fg);
   }
   .colony.offline .col-head {
-    background: var(--recessed);
     color: var(--meta);
-    border-bottom: 1px dashed var(--rule-strong);
-  }
-  .col-code {
-    font-size: 10px;
-    font-weight: 800;
-    letter-spacing: 0.08em;
-    opacity: 0.6;
   }
   .col-name {
     flex: 1;
     min-width: 0;
-    font-size: 11px;
+    font-size: var(--caption);
     font-weight: 800;
-    letter-spacing: 0.09em;
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
@@ -918,9 +883,8 @@
     flex-shrink: 0;
   }
   .col-state {
-    font-size: 9.5px;
+    font-size: var(--caption);
     font-weight: 700;
-    letter-spacing: 0.08em;
     opacity: 0.72;
   }
   .col-state.work {
@@ -932,9 +896,10 @@
     display: grid;
     place-items: center;
     padding: 0;
-    border: 1px solid color-mix(in srgb, var(--bg) 40%, transparent);
-    background: none;
-    color: var(--bg);
+    border: 0;
+    border-radius: var(--r);
+    background: var(--recessed);
+    color: var(--fg);
     font-family: inherit;
     font-size: 12px;
     line-height: 1;
@@ -951,8 +916,7 @@
   }
   .col-empty {
     padding: 10px 10px;
-    font-size: 10px;
-    letter-spacing: 0.12em;
+    font-size: var(--caption);
     color: var(--meta);
   }
   .cell-row {
@@ -963,8 +927,7 @@
     width: 100%;
     padding: 8px 10px;
     border: 0;
-    border-top: 1px solid var(--rule);
-    background: var(--bg);
+    background: transparent;
     color: var(--fg);
     text-align: left;
     font-family: inherit;
@@ -977,24 +940,14 @@
   .cell-row:hover {
     background: var(--hover);
   }
-  .cell-row.busy {
-    background: var(--recessed);
-  }
+  .cell-row.busy .cell-status { color: var(--amber); }
   .cell-row.asleep {
     opacity: 0.55;
   }
-  .cell-row.asks {
-    background: var(--rupture);
-    color: #fff;
-  }
-  .cell-row.asks:hover {
-    background: color-mix(in srgb, var(--rupture) 90%, #000);
-  }
+  .cell-row.asks .cell-title { font-weight: 600; }
   .cell-row.asks .cell-meta,
-  .cell-row.asks .cell-status,
-  .cell-row.asks .cell-sub {
-    color: #fff;
-    opacity: 0.92;
+  .cell-row.asks .cell-status {
+    color: var(--rupture-ink);
   }
   .cell-main {
     display: flex;
@@ -1014,9 +967,8 @@
   }
   .cell-status {
     flex-shrink: 0;
-    font-size: 9.5px;
-    font-weight: 700;
-    letter-spacing: 0.08em;
+    font-size: var(--caption);
+    font-weight: 500;
     color: var(--meta);
   }
   .cell-status.work {
@@ -1026,7 +978,7 @@
     color: #fff;
   }
   .cell-meta {
-    font-size: 10px;
+    font-size: var(--caption);
     color: var(--meta);
     overflow: hidden;
     white-space: nowrap;
@@ -1044,7 +996,7 @@
     display: flex;
     justify-content: space-between;
     gap: 6px;
-    font-size: 10px;
+    font-size: var(--caption);
     color: var(--meta);
   }
   .cell-sub.live {
@@ -1054,23 +1006,21 @@
   .cell-sub.failed {
     color: var(--rupture);
   }
+  /* The conversation's context share on a short track, coloured as the dials are. */
   .cell-ctx {
     position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    height: 1.5px;
-    background: transparent;
+    right: 16px;
+    bottom: 8px;
+    width: 64px;
+    height: 1.25px;
+    background: var(--track);
   }
   .cell-ctx i {
     display: block;
     height: 100%;
-    background: color-mix(in srgb, var(--fg) 35%, transparent);
+    background: var(--fg);
   }
-  .cell-ctx i.alarm {
-    background: var(--rupture);
-  }
-  .cell-row.asks .cell-ctx i {
-    background: rgba(255, 255, 255, 0.75);
-  }
+  .cell-ctx i.warm { background: var(--amber); }
+  .cell-ctx i.alarm { background: var(--rupture); }
+
 </style>

@@ -40,6 +40,7 @@ import {
   unsplitWorkspace as unsplitWorkspaceNode,
   visibleTabIds,
 } from "./tiles.js";
+import { dirOf, joinPath } from "./editor.js";
 
 // Code-mode sandboxed iframe + worker (opaque origin, 2-min timeout, nested tool calls).
 function sandboxWorker() {
@@ -173,6 +174,15 @@ function createOrbStore() {
     }
   })();
   let overview = $state(false);
+  let usageOpen = $state(false);
+  // Questions put off with esc ("later"): their takeover stays closed until opened again.
+  let deferredAsks = $state.raw([]);
+  const wideQuery = typeof window !== "undefined" ? window.matchMedia("(min-width: 800px)") : null;
+  let wide = $state(wideQuery ? wideQuery.matches : true);
+  wideQuery?.addEventListener("change", e => {
+    wide = e.matches;
+    syncVisibleTabs();
+  });
   let mitosisMap = $state(typeof location !== "undefined" && new URLSearchParams(location.search).get("swarm") === "1");
   let deviceFilter = $state("");
   let hiddenPeers = $state.raw(
@@ -186,12 +196,11 @@ function createOrbStore() {
     })(),
   );
   let dismissedLaunch = $state("");
-  const initialTheme = localStorage.getItem("orb.tab.theme") || "auto";
+  // Dark is the default; auto follows the system, light is aluminium.
+  const initialTheme = localStorage.getItem("orb.tab.theme") || "dark";
   let theme = $state(initialTheme); // auto | light | dark
-  let navMode = $state(localStorage.getItem("orb.tab.navMode") === "sidebar" ? "sidebar" : "topbar");
   let sidebarSide = $state(localStorage.getItem("orb.tab.sidebarSide") === "right" ? "right" : "left");
-  let sidebarWidth = $state(Math.max(190, Math.min(360, Number(localStorage.getItem("orb.tab.sidebarWidth")) || 252)));
-  let sidebarRecent = $state(localStorage.getItem("orb.tab.sidebarRecent") !== "0");
+  let sidebarWidth = $state(Math.max(200, Math.min(420, Number(localStorage.getItem("orb.tab.sidebarWidth")) || 272)));
   let sidebarCollapsed = $state(false);
   let navPrefsSeeded = false;
 
@@ -251,6 +260,10 @@ function createOrbStore() {
   // Modals & Drawers
   let modelDeckOpen = $state(false);
   let modelDeckTab = $state(null); // null = use active conversation or Home aim
+  // The model panel's anchor (the rect of what opened it) and, from Settings, the machine whose
+  // default it sets when no conversation is in hand.
+  let modelDeckAnchor = null;
+  let modelDeckPeer = $state("");
   let launcherMode = $state("");
   let shortcutsOpen = $state(false);
   let spreadModalOpen = $state(false);
@@ -260,8 +273,8 @@ function createOrbStore() {
   let pickerState = $state(null); // { title, options, field, value, hint, resolve }
   let inlinePaletteOpen = $state(false);
   let editingEntry = $state(null); // { tabId, entryId }
-  // Unsaved buffers live only as long as their open tab, never in localStorage.
-  const fileDrafts = new Map();
+  // Open files, drafts included ({ draft, folder } until a draft is first written). Their text
+  // lives with the file pane (FilePane.svelte), unwritten text in sessionStorage.
   let openFiles = $state.raw(
     (() => {
       try {
@@ -286,7 +299,7 @@ function createOrbStore() {
   let toolsDefaultExpanded = $state(false);
 
   // Toast
-  let toastState = $state(null); // { text, undo }
+  let toastState = $state(null); // { text }
   let toastTimer = null;
 
   // Caches (kept reactive via plain objects replaced shallowly)
@@ -298,7 +311,6 @@ function createOrbStore() {
   const drafts = new Map();
   const promptDropHandlers = new Map();
   let promptHistory = [];
-  let reopenStack = [];
   let focusTick = $state(0);
   let pendingQuote = $state(null);
 
@@ -321,24 +333,14 @@ function createOrbStore() {
   const moves = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("orb-tab") : null;
 
   function applyTheme(next) {
-    theme = next;
-    localStorage.setItem("orb.tab.theme", next);
-    if (next === "auto") document.documentElement.removeAttribute("data-theme");
-    else document.documentElement.setAttribute("data-theme", next);
+    theme = ["auto", "light", "dark"].includes(next) ? next : "dark";
+    localStorage.setItem("orb.tab.theme", theme);
+    document.documentElement.setAttribute("data-theme", theme);
   }
   applyTheme(initialTheme);
 
   function saveNavPref(patch) {
     if (tab) send({ do: "prefs.set", prefs: patch });
-  }
-
-  function setNavMode(next) {
-    const mode = next === "sidebar" ? "sidebar" : "topbar";
-    navMode = mode;
-    if (mode === "sidebar") sidebarCollapsed = false;
-    try { localStorage.setItem("orb.tab.navMode", mode); } catch {}
-    saveNavPref({ nav_mode: mode });
-    syncVisibleTabs();
   }
 
   function setSidebarSide(next) {
@@ -349,7 +351,7 @@ function createOrbStore() {
   }
 
   function setSidebarWidth(px, persist = true) {
-    const clamped = Math.max(190, Math.min(360, Math.round(Number(px) || 252)));
+    const clamped = Math.max(200, Math.min(420, Math.round(Number(px) || 272)));
     sidebarWidth = clamped;
     if (persist) {
       try { localStorage.setItem("orb.tab.sidebarWidth", String(clamped)); } catch {}
@@ -357,36 +359,24 @@ function createOrbStore() {
     }
   }
 
-  function setSidebarRecent(on) {
-    const val = !!on;
-    sidebarRecent = val;
-    try { localStorage.setItem("orb.tab.sidebarRecent", val ? "1" : "0"); } catch {}
-    saveNavPref({ sidebar_recent: val });
-  }
-
   function toggleSidebarCollapse() {
     sidebarCollapsed = !sidebarCollapsed;
   }
 
   function toggleSidebar() {
-    if (navMode !== "sidebar") {
-      setNavMode("sidebar");
-      showToast("sidebar view · ⇧↑↓ to switch");
-    } else {
-      sidebarCollapsed = !sidebarCollapsed;
-    }
+    sidebarCollapsed = !sidebarCollapsed;
   }
 
   function showError(msg) {
     error = msg || "";
   }
 
-  function showToast(text, undo = null) {
+  function showToast(text) {
     clearTimeout(toastTimer);
-    toastState = { text, undo };
+    toastState = { text };
     toastTimer = setTimeout(() => {
       toastState = null;
-    }, undo ? 3200 : 2200);
+    }, 2200);
   }
 
   function dismissToast() {
@@ -493,17 +483,11 @@ function createOrbStore() {
     state = next;
     if (!navPrefsSeeded && next.prefs) {
       navPrefsSeeded = true;
-      if (!localStorage.getItem("orb.tab.navMode") && (next.prefs.nav_mode === "sidebar" || next.prefs.nav_mode === "topbar")) {
-        navMode = next.prefs.nav_mode;
-      }
       if (!localStorage.getItem("orb.tab.sidebarSide") && (next.prefs.sidebar_side === "left" || next.prefs.sidebar_side === "right")) {
         sidebarSide = next.prefs.sidebar_side;
       }
-      if (!localStorage.getItem("orb.tab.sidebarWidth") && next.prefs.sidebar_width >= 190) {
-        sidebarWidth = Math.min(360, next.prefs.sidebar_width);
-      }
-      if (!localStorage.getItem("orb.tab.sidebarRecent") && typeof next.prefs.sidebar_recent === "boolean") {
-        sidebarRecent = next.prefs.sidebar_recent;
+      if (!localStorage.getItem("orb.tab.sidebarWidth") && next.prefs.sidebar_width >= 200) {
+        sidebarWidth = Math.min(420, next.prefs.sidebar_width);
       }
     }
 
@@ -663,10 +647,10 @@ function createOrbStore() {
   function syncVisibleTabs() {
     if (document.hidden) return showSync.sync({});
     showSync.sync({
-      overview,
+      overview: overview || (usageOpen && wide),
       mitosisMap,
       currentTree: displayTree(),
-      carouselEnabled: carouselEnabled && navMode !== "sidebar",
+      carouselEnabled: false,
       activeWorkspaceId,
       workspaces,
       viewportWidth: window.innerWidth,
@@ -725,7 +709,6 @@ function createOrbStore() {
   }
 
   function forgetFile(id) {
-    fileDrafts.delete(id);
     openFiles = openFiles.filter(f => f.id !== id);
     storeOpenFiles();
   }
@@ -735,14 +718,9 @@ function createOrbStore() {
     workspaces = res.workspaces;
     activeWorkspaceId = res.activeWorkspaceId;
     if (zoomedTileId && !findLeaf(currentTree(), zoomedTileId)) zoomedTileId = "";
-    if (res.closedTab) {
-      if (isFileTabId(res.closedTab)) {
-        forgetFile(res.closedTab);
-      } else {
-        const c = getTab(res.closedTab);
-        if (c) closeTab(c, false);
-      }
-    }
+    // A pane closes as layout only: its conversation stops showing and the view decides whether
+    // it stays loaded. A file has no other home, so it closes with its pane.
+    if (res.closedTab && isFileTabId(res.closedTab)) forgetFile(res.closedTab);
     syncVisibleTabs();
     persistLayout();
     updateTitle();
@@ -767,8 +745,8 @@ function createOrbStore() {
 
   function activateWorkspace(res) {
     showError("");
-    if (toastState?.undo) dismissToast();
     overview = false;
+    usageOpen = false;
     mitosisMap = false;
     if (screen === "settings") screen = "app";
     const prevIdx = workspaces.findIndex(w => w.id === activeWorkspaceId);
@@ -785,17 +763,61 @@ function createOrbStore() {
   }
 
   function toggleOverview() {
-    if (toastState?.undo) dismissToast();
     if (screen === "settings") screen = "app";
     mitosisMap = false;
+    usageOpen = false;
     overview = !overview;
     syncVisibleTabs();
   }
 
+  // Usage (活動限界): a page beside the conversation on wide screens, a sheet on phones. It keeps
+  // following the conversation it was opened from.
+  function toggleUsage(on = !usageOpen) {
+    if (screen === "settings") screen = "app";
+    mitosisMap = false;
+    overview = false;
+    usageOpen = !!on;
+    syncVisibleTabs();
+  }
+
+  // The visible Home rows in the order the view gives: latest activity first, every device.
+  function activityEntries() {
+    return (home.entries || []).filter(e => !isPeerHidden(e.machine));
+  }
+
+  // ⇧↑/⇧↓ walk the activity list the sidebar shows.
+  function stepActivity(dir) {
+    const list = activityEntries();
+    if (!list.length) return;
+    const cur = activeTabId();
+    const at = cur ? list.findIndex(e => e.tab === cur) : -1;
+    const next = list[Math.max(0, Math.min(list.length - 1, at < 0 ? (dir > 0 ? 0 : list.length - 1) : at + (dir > 0 ? 1 : -1)))];
+    if (!next || (next.tab && next.tab === cur)) return;
+    if (next.tab && getTab(next.tab)) focus(next.tab);
+    else openEntry(next.key);
+  }
+
+  function deferAsk(tabId, askId) {
+    const key = `${tabId}\0${askId || ""}`;
+    if (!deferredAsks.includes(key)) deferredAsks = [...deferredAsks, key];
+  }
+
+  function isAskDeferred(t) {
+    return !!t?.ask && deferredAsks.includes(`${t.id}\0${t.ask.id || ""}`);
+  }
+
+  // Bring a waiting question back: its conversation in front and the takeover over it.
+  function openAsk(tabId) {
+    const t = getTab(tabId);
+    if (!t) return;
+    deferredAsks = deferredAsks.filter(k => !k.startsWith(`${tabId}\0`));
+    focus(tabId);
+  }
+
   function toggleMitosisMap() {
-    if (toastState?.undo) dismissToast();
     if (screen === "settings") screen = "app";
     overview = false;
+    usageOpen = false;
     mitosisMap = !mitosisMap;
     syncVisibleTabs();
   }
@@ -969,7 +991,7 @@ function createOrbStore() {
     if (!id) return;
     if (split) {
       // /new replaces the session followed by an existing local tab.
-      if (own && (own.open || previousTabs.some(t => t.id === id) ||
+      if (own && (previousTabs.some(t => t.id === id) ||
           !isLeaf(findWorkspaceByTab(workspaces, id)?.workspace.tree))) {
         throw new Error("This tab's Orb is already open. Choose another device for this pane.");
       }
@@ -989,49 +1011,6 @@ function createOrbStore() {
     if (!own) return;
     await waitOnline(id);
     await ask("send", { tab: id, text: `/new ${text}` });
-  }
-
-  function closeTab(c, updateWorkspaces = true) {
-    if (!c) return;
-    const list = state.tabs || [];
-    const at = list.findIndex(x => x.id === c.id);
-    const entry = (home.entries || []).find(e => e.tab === c.id);
-    send({ do: "close", tab: c.id });
-    state = { ...state, tabs: list.filter(x => x.id !== c.id) };
-    if (updateWorkspaces) {
-      const prevIdx = workspaces.findIndex(w => findLeafByTab(w.tree, c.id));
-      workspaces = removeTabFromWorkspaces(workspaces, c.id);
-      if (activeWorkspaceId && !workspaces.some(w => w.id === activeWorkspaceId)) {
-        const fallback = workspaces[prevIdx] || workspaces[prevIdx - 1] || null;
-        activeWorkspaceId = fallback ? fallback.id : "";
-      }
-    }
-    if (zoomedTileId && !findLeaf(currentTree(), zoomedTileId)) zoomedTileId = "";
-    syncVisibleTabs();
-    persistLayout();
-    updateTitle();
-    if (!entry) return;
-    const again = () =>
-      ask("open", { key: entry.key }).then(
-        r => {
-          if (r?.tab) {
-            send({ do: "move", tab: r.tab, to: at });
-            focus(r.tab);
-          }
-        },
-        err => showError(err.message),
-      );
-    reopenStack.push(again);
-    if (reopenStack.length > 20) reopenStack.shift();
-    showToast(`closed ${named(c.title)}`, () => {
-      reopenStack = reopenStack.filter(f => f !== again);
-      again();
-    });
-  }
-
-  function reopenClosed() {
-    const fn = reopenStack.pop();
-    if (fn) fn();
   }
 
   function stepTab(by) {
@@ -1073,7 +1052,7 @@ function createOrbStore() {
         return true;
       }
       if (!trimmed) return false;
-      if (!tab) throw new Error("Orb is still connecting — try again in a moment");
+      if (!tab) throw new Error("Orb is still connecting, try again in a moment");
       showError("");
       pushHistory(trimmed);
       if (typeof Notification !== "undefined" && Notification.permission === "default") {
@@ -1290,7 +1269,16 @@ function createOrbStore() {
     showToast(toolsDefaultExpanded ? "tool outputs expanded" : "tool outputs collapsed");
   }
 
-  function openModelDeck(explicitTab = null) {
+  function openModelDeck(explicitTab = null, { anchor = null, peer = "" } = {}) {
+    const from = anchor || (typeof document !== "undefined" ? document.activeElement : null);
+    modelDeckAnchor = null;
+    if (from && from !== document.body && from.getBoundingClientRect) {
+      // Right-aligned to what opened it, and above the composer it sits in.
+      const r = from.getBoundingClientRect();
+      const box = from.closest?.(".composer")?.getBoundingClientRect();
+      modelDeckAnchor = { left: r.left, right: r.right, top: box ? box.top : r.top, bottom: r.bottom };
+    }
+    modelDeckPeer = peer;
     modelDeckTab = explicitTab;
     modelDeckOpen = true;
   }
@@ -1299,7 +1287,8 @@ function createOrbStore() {
     send({ do: "login", machine, provider, auth });
   }
 
-  function openSettings(name = "general", peer = "", vendor = "") {
+  // name "": the start, which is the nav on phones and General on wide screens.
+  function openSettings(name = "", peer = "", vendor = "") {
     showError("");
     let targetPeer = peer || defaultPeer();
     if (name === "mcp" && !peer && (!targetPeer || targetPeer === state.self)) {
@@ -1345,7 +1334,6 @@ function createOrbStore() {
       { label: "split right" },
       { label: "split down" },
       ...(inSplit ? [{ label: "close tile" }] : []),
-      { label: "close conversation" },
     ]);
     if (what === "rename") renamePrompt(c.title, name => send({ do: "rename", tab: c.id, name }));
     if (what === "refresh conversation") send({ do: "tab.sync", tab: c.id });
@@ -1363,7 +1351,6 @@ function createOrbStore() {
     if (what === "close tile" && found) {
       closeWorkspacePane(found.workspace.id, found.leaf.id);
     }
-    if (what === "close conversation") closeTab(c);
   }
 
   async function archiveEntry(key, archived = true) {
@@ -1371,17 +1358,14 @@ function createOrbStore() {
   }
 
   async function openThreadMenu(e) {
-    const c = getTab(e.tab);
     const what = await pick(named(e.title), [
       { label: "rename" },
-      ...(c ? [{ label: "close conversation" }] : []),
       ...(!e.unstored ? [{ label: "archive" }] : []),
       ...(e.deletable ? [{ label: "delete forever" }] : []),
     ]);
     if (what === "rename") {
       renamePrompt(e.title, name => ask("rename", { key: e.key, name }).catch(err => showError(err.message)));
     }
-    if (what === "close conversation") closeTab(c);
     if (what === "archive") archiveEntry(e.key, true);
     if (
       what === "delete forever" &&
@@ -1484,10 +1468,6 @@ function createOrbStore() {
       if (themeParam === "dark" || themeParam === "light" || themeParam === "auto") {
         applyTheme(themeParam);
       }
-      const navParam = params.get("nav");
-      if (navParam === "sidebar" || navParam === "topbar") {
-        navMode = navParam;
-      }
       const rowCount = parseInt(params.get("rows") || "2000", 10) || 2000;
       const tabCount = parseInt(params.get("tabs") || "0", 10) || 0;
       const demo = params.get("demo") || "";
@@ -1528,6 +1508,13 @@ function createOrbStore() {
         setTimeout(() => focus("tab-heavy"), 30);
       } else if (openParam === "overview") {
         setTimeout(() => { overview = true; }, 40);
+      } else if (openParam && (openParam === "usage" || openParam.startsWith("usage:"))) {
+        setTimeout(() => {
+          const from = openParam.slice(6);
+          if (from) focus(from);
+          usageOpen = true;
+          syncVisibleTabs();
+        }, 40);
       } else if (openParam === "split") {
         setTimeout(() => {
           focus("demo-tab-1");
@@ -1873,7 +1860,7 @@ function createOrbStore() {
     get zoomedTileId() { return zoomedTileId; },
     get isSplit() { return isSplit(); },
     get displayTree() { return displayTree(); },
-    get visibleTabs() { return overview || mitosisMap ? [] : visibleTabIds(displayTree()); },
+    get visibleTabs() { return overview || mitosisMap || (usageOpen && wide) ? [] : visibleTabIds(displayTree()); },
     get shown() { return activeTabId(); },
     get splitTab() {
       const tree = currentTree();
@@ -1886,19 +1873,28 @@ function createOrbStore() {
       const next = !!v;
       if (overview === next) return;
       overview = next;
-      if (overview) mitosisMap = false;
+      if (overview) mitosisMap = usageOpen = false;
       syncVisibleTabs();
     },
+    get usageOpen() { return usageOpen; },
+    get wide() { return wide; },
+    get deferredAsks() { return deferredAsks; },
+    toggleUsage,
+    activityEntries,
+    stepActivity,
+    deferAsk,
+    isAskDeferred,
+    openAsk,
     get mitosisMap() { return mitosisMap; },
     get deviceFilter() { return deviceFilter; },
     set deviceFilter(v) { deviceFilter = v; },
     get dismissedLaunch() { return dismissedLaunch; },
     set dismissedLaunch(v) { dismissedLaunch = v; },
     get theme() { return theme; },
-    get navMode() { return navMode; },
+    // The wide layout is always the sidebar; phones have their own.
+    get navMode() { return "sidebar"; },
     get sidebarSide() { return sidebarSide; },
     get sidebarWidth() { return sidebarWidth; },
-    get sidebarRecent() { return sidebarRecent; },
     get sidebarCollapsed() { return sidebarCollapsed; },
     get isBench() { return isBench; },
     get settingsPage() { return settingsPage; },
@@ -1932,6 +1928,8 @@ function createOrbStore() {
       if (was && !v) maybeRestoreFocus();
     },
     get modelDeckTab() { return modelDeckTab; },
+    get modelDeckAnchor() { return modelDeckAnchor; },
+    get modelDeckPeer() { return modelDeckPeer; },
     get launcherMode() { return launcherMode; },
     set launcherMode(mode) {
       launcherMode = mode;
@@ -1977,10 +1975,8 @@ function createOrbStore() {
 
     init,
     applyTheme,
-    setNavMode,
     setSidebarSide,
     setSidebarWidth,
-    setSidebarRecent,
     toggleSidebarCollapse,
     toggleSidebar,
     showError,
@@ -2017,66 +2013,6 @@ function createOrbStore() {
     openEntry,
     archiveEntry,
     openExchange,
-    closeTab,
-    moveWorkspace(workspaceId, toIndex) {
-      const from = workspaces.findIndex(w => w.id === workspaceId);
-      if (from < 0 || workspaces.length < 2) return;
-      const to = Math.max(0, Math.min(toIndex, workspaces.length - 1));
-      if (from === to) return;
-      const nextWs = workspaces.slice();
-      const [movedWs] = nextWs.splice(from, 1);
-      nextWs.splice(to, 0, movedWs);
-      workspaces = nextWs;
-      persistLayout();
-
-      // Keep backend chat tab order aligned when moving a single chat tab.
-      const leaves = listLeaves(movedWs.tree);
-      if (leaves.length === 1 && leaves[0].tab && !isFileTabId(leaves[0].tab)) {
-        const tabId = leaves[0].tab;
-        const tabs = state.tabs || [];
-        const tabFrom = tabs.findIndex(t => t.id === tabId);
-        if (tabFrom >= 0 && tabs.length > 1) {
-          const chatOrder = [];
-          for (const w of nextWs) {
-            for (const l of listLeaves(w.tree)) {
-              if (l.tab && !isFileTabId(l.tab) && !chatOrder.includes(l.tab)) chatOrder.push(l.tab);
-            }
-          }
-          const tabTo = Math.max(0, Math.min(chatOrder.indexOf(tabId), tabs.length - 1));
-          if (tabTo >= 0 && tabTo !== tabFrom) {
-            const nextTabs = tabs.slice();
-            const [movedTab] = nextTabs.splice(tabFrom, 1);
-            nextTabs.splice(tabTo, 0, movedTab);
-            state = { ...state, tabs: nextTabs };
-            send({ do: "move", tab: tabId, to: tabTo });
-          }
-        }
-      }
-      updateTitle();
-    },
-    moveTab(tabId, toIndex) {
-      const tabs = state.tabs || [];
-      const from = tabs.findIndex(t => t.id === tabId);
-      if (from < 0 || tabs.length < 2) return;
-      const to = Math.max(0, Math.min(toIndex, tabs.length - 1));
-      if (from === to) return;
-      const nextTabs = tabs.slice();
-      const [moved] = nextTabs.splice(from, 1);
-      nextTabs.splice(to, 0, moved);
-      state = { ...state, tabs: nextTabs };
-      send({ do: "move", tab: tabId, to });
-      const wsFrom = workspaces.findIndex(w => findLeafByTab(w.tree, tabId));
-      if (wsFrom >= 0 && workspaces.length > 1) {
-        const nextWs = workspaces.slice();
-        const [movedWs] = nextWs.splice(wsFrom, 1);
-        const wsTo = Math.max(0, Math.min(to, nextWs.length));
-        nextWs.splice(wsTo, 0, movedWs);
-        workspaces = nextWs;
-        persistLayout();
-      }
-      updateTitle();
-    },
-    reopenClosed,
     stepTab,
     getDraft,
     setDraft,
@@ -2149,9 +2085,10 @@ function createOrbStore() {
       return ask("fs.delete", { machine, path });
     },
     openFile(machine, path, splitSide = "") {
-      const id = makeFileTabId(machine, path);
+      const written = openFiles.find(f => f.machine === machine && f.path === path && !f.draft);
+      const id = written?.id || makeFileTabId(machine, path);
       const parsed = parseFileTabId(id);
-      if (!openFiles.some(f => f.id === id)) {
+      if (!written && !openFiles.some(f => f.id === id)) {
         openFiles = [...openFiles, { id, ...parsed, dirty: false }];
         storeOpenFiles();
       }
@@ -2180,15 +2117,26 @@ function createOrbStore() {
       persistLayout();
       updateTitle();
     },
-    fileDrafts,
-    setFileDraft(id, draft) {
+    // A new file opens at once as an empty draft in `folder`; it is written when left.
+    newFile(machine, folder = "", splitSide = "", name = "") {
+      const id = makeFileTabId(machine, joinPath(folder, `+new-${Date.now().toString(36)}`));
+      openFiles = [...openFiles, { id, machine, path: "", folder, name, named: !!name, draft: true, dirty: false }];
+      storeOpenFiles();
+      if (["right", "bottom", "left", "top"].includes(splitSide)) splitActiveTile(splitSide, id);
+      else focus(id);
+      return id;
+    },
+    // ⌘N in a file: a new one beside it.
+    newFileBeside(id) {
+      const f = openFiles.find(x => x.id === id);
+      if (!f) return "";
+      return this.newFile(f.machine, f.draft ? f.folder : dirOf(f.path));
+    },
+    updateFile(id, fields) {
       const file = openFiles.find(f => f.id === id);
-      if (!file) return;
-      if (draft) fileDrafts.set(id, draft);
-      else fileDrafts.delete(id);
-      if (file.dirty !== !!draft) {
-        openFiles = openFiles.map(f => f === file ? { ...file, dirty: !!draft } : f);
-      }
+      if (!file || Object.entries(fields).every(([k, v]) => file[k] === v)) return;
+      openFiles = openFiles.map(f => f === file ? { ...file, ...fields } : f);
+      storeOpenFiles();
     },
     async editMessage(tabId, entryId, text) {
       const res = await ask("edit", { tab: tabId, entry_id: entryId, text });

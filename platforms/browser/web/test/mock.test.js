@@ -15,28 +15,71 @@ function makePeer() {
   return { peer, frames, latestState, latestHome, replyFor };
 }
 
-test("createMockPeer handles tab close + open (reopen), move, and rename", () => {
+test("the mock view never closes or reorders: close and move are unknown, rename still works", () => {
   const { peer, latestState, replyFor } = makePeer();
   peer.app(JSON.stringify({ do: "hello" }));
+  assert.deepEqual(latestState().tabs.map(t => t.id), ["tab-heavy", "tab-live"]);
 
-  const initialTabs = latestState().tabs.map(t => t.id);
-  assert.deepEqual(initialTabs, ["tab-heavy", "tab-live"]);
+  peer.app(JSON.stringify({ do: "move", id: "mv", tab: "tab-live", to: 0 }));
+  assert.equal(replyFor("mv").error, "unknown intent");
+  peer.app(JSON.stringify({ do: "close", id: "cl", tab: "tab-live" }));
+  assert.equal(replyFor("cl").error, "unknown intent");
+  assert.deepEqual(latestState().tabs.map(t => t.id), ["tab-heavy", "tab-live"]);
 
-  // Move tab-live to index 0
-  peer.app(JSON.stringify({ do: "move", tab: "tab-live", to: 0 }));
-  assert.deepEqual(latestState().tabs.map(t => t.id), ["tab-live", "tab-heavy"]);
-
-  // Rename tab-live
   peer.app(JSON.stringify({ do: "rename", tab: "tab-live", name: "Renamed tab" }));
   assert.equal(latestState().tabs.find(t => t.id === "tab-live").title, "Renamed tab");
+});
 
-  // Close tab-live, then reopen it
-  peer.app(JSON.stringify({ do: "close", tab: "tab-live" }));
-  assert.deepEqual(latestState().tabs.map(t => t.id), ["tab-heavy"]);
+test("the mock view keeps a working set and open brings a conversation back as it was", () => {
+  globalThis.window ??= {};
+  const frames = [];
+  const peer = createMockPeer({ emit: raw => frames.push(JSON.parse(raw)), rowCount: 4, tabCount: 20 });
+  const state = () => frames.filter(f => f.t === "state").at(-1);
+  const home = () => frames.filter(f => f.t === "home").at(-1);
+  const reply = id => frames.find(f => f.t === "reply" && f.id === id);
+  peer.app(JSON.stringify({ do: "hello" }));
 
-  peer.app(JSON.stringify({ do: "open", id: "req-reopen", key: "t:tab-live" }));
-  assert.equal(replyFor("req-reopen").result.tab, "tab-live");
-  assert.deepEqual(latestState().tabs.map(t => t.id), ["tab-heavy", "tab-live"]);
+  // Every working conversation, plus the eight seen last, in the order of the history.
+  const loaded = state().tabs;
+  const busy = loaded.filter(t => t.busy).map(t => t.id);
+  assert.deepEqual(busy, ["tab-live", "tab-bench-8", "tab-bench-15"]);
+  assert.equal(loaded.filter(t => !t.busy).length, 8 - 2);
+  const order = home().entries.map(e => e.tab).filter(Boolean);
+  assert.deepEqual(loaded.map(t => t.id), order);
+  assert.ok(!home().entries.some(e => "open" in e));
+  assert.ok(home().machines.every(m => (m.running || []).every(r => !("open" in r))));
+
+  // An unloaded conversation keeps its entry, without a tab, and its unread count.
+  const away = home().entries.find(e => e.key === "t:tab-bench-16");
+  assert.equal(away.tab, "");
+  assert.equal(away.unread, 1);
+  assert.ok(!frames.some(f => f.t === "rows" && f.tab === "tab-bench-16"));
+
+  // open reloads it under the same id, with the same unread count, and sends its rows.
+  peer.app(JSON.stringify({ do: "open", id: "o1", key: "t:tab-bench-16" }));
+  assert.equal(reply("o1").result.tab, "tab-bench-16");
+  assert.equal(state().tabs.find(t => t.id === "tab-bench-16").unread, 1);
+  assert.ok(frames.some(f => f.t === "rows" && f.tab === "tab-bench-16"));
+
+  // Shown, it reads its answers; it stays loaded while shown, then as one of the eight seen last.
+  peer.app(JSON.stringify({ do: "show", tabs: ["tab-bench-16"] }));
+  assert.equal(home().entries.find(e => e.key === "t:tab-bench-16").unread, 0);
+  for (const id of ["tab-bench-13", "tab-bench-12", "tab-bench-11", "tab-bench-10", "tab-bench-9", "tab-bench-7", "tab-bench-6", "tab-bench-5", "tab-bench-4"]) {
+    peer.app(JSON.stringify({ do: "open", key: `t:${id}` }));
+  }
+  assert.ok(state().tabs.some(t => t.id === "tab-bench-16"), "still shown");
+  peer.app(JSON.stringify({ do: "show", tabs: [] }));
+  assert.ok(!state().tabs.some(t => t.id === "tab-bench-16"), "nine seen since: unloaded");
+  assert.ok(state().tabs.some(t => t.id === "tab-live"), "working: always loaded");
+
+  // A running Orb opens by its session, as the pickers do.
+  peer.app(JSON.stringify({ do: "open", id: "o2", key: "i:inst-2" }));
+  const tab = reply("o2").result.tab;
+  assert.ok(state().tabs.some(t => t.id === tab));
+  peer.app(JSON.stringify({ do: "open", id: "o3", key: "i:inst-2" }));
+  assert.equal(reply("o3").result.tab, tab, "the same tab, not a second one");
+  peer.app(JSON.stringify({ do: "open", id: "o4", key: "i:nothing" }));
+  assert.equal(reply("o4").error, "nothing to open there");
 });
 
 test("createMockPeer host.terminal open/write/read echoes text, Enter, Backspace, and Ctrl+C", async () => {
@@ -157,7 +200,7 @@ test("createMockPeer supports demo=running preset with working and idle peers", 
   assert.ok(mac);
   assert.equal(lab.running.filter(r => r.busy).length, 1);
   assert.equal(lab.running.filter(r => !r.busy).length, 1);
-  assert.equal(mac.running.filter(r => r.busy && !r.open).length, 1);
+  assert.equal(mac.running.filter(r => r.busy).length, 1);
   assert.equal(mac.running.filter(r => !r.busy).length, 1);
 
   const runningTab = state.tabs.find(t => t.id === "tab-running");
@@ -169,7 +212,7 @@ test("createMockPeer supports demo=running preset with working and idle peers", 
   assert.ok(askTab?.ask?.title);
   assert.ok(home.entries.some(e => e.live));
   assert.ok(home.entries.some(e => e.asks));
-  assert.ok(home.entries.some(e => !e.live && !e.open));
+  assert.ok(home.entries.some(e => !e.live && !e.tab));
 
   // Focus tab-running to verify live bash action + live subagent + detail reply
   peer.app(JSON.stringify({ do: "focus", tab: "tab-running" }));

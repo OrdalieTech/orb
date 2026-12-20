@@ -1,0 +1,60 @@
+// What a conversation's chrome reads from the view: its model and reasoning, its context, its
+// plan. Shared by the status line, the phone's compact row, the Usage page and the route.
+import { tokens } from "./instrument.js";
+
+export function shortModel(raw) {
+  if (!raw) return "";
+  const i = raw.indexOf("/");
+  return i >= 0 ? raw.slice(i + 1) : raw;
+}
+
+// Reasoning as lit bars: the levels the model takes, "off" left out.
+export function levelBars(levels, thinking) {
+  const shown = (levels || []).filter(l => l !== "off");
+  return { count: shown.length, lit: shown.indexOf(thinking) + 1 };
+}
+
+// The model and reasoning a message would go to: the conversation's, or on New the aim's default.
+export function modelOf(orb, tab) {
+  if (tab) return { model: tab.model || "", thinking: tab.thinking || "", levels: tab.levels || [] };
+  const aim = orb.getAim();
+  const d = aim.machine ? orb.defaultsByPeer[aim.machine.id] : null;
+  return { model: d?.default || "", thinking: d?.thinking || "", levels: d?.levels || [] };
+}
+
+export function contextOf(tab) {
+  if (!tab || !(tab.context >= 0) || tab.context === undefined) return null;
+  const used = tab.tokens > 0 ? tokens(tab.tokens) : "";
+  const of = tab.context_window > 0 ? tokens(tab.context_window) : "";
+  return { value: tab.context, used, of };
+}
+
+// The plan the conversation draws on. Home borrows the latest conversation on the same device
+// that reported one, since a plan belongs to the account, not the conversation.
+export function usageOf(orb, tab) {
+  if (tab?.usage?.windows?.length) return tab.usage;
+  if (tab) return null;
+  const peer = orb.getAim().machine?.id;
+  const t = (orb.state.tabs || []).find(x => x.peer === peer && x.usage?.windows?.length);
+  return t?.usage || null;
+}
+
+export function readAgo(at, now = Date.now()) {
+  if (!at) return "";
+  const m = Math.floor((now - at) / 60000);
+  if (m < 1) return "read now";
+  if (m < 60) return `read ${m} min ago`;
+  const h = Math.floor(m / 60);
+  return h < 24 ? `read ${h} h ago` : `read ${Math.floor(h / 24)} d ago`;
+}
+
+// The share the nav and composer show beside the mini orbits: the 5-hour window when the plan
+// has one, else its shortest window.
+export function planShare(usage, now = Date.now()) {
+  const wins = (usage?.windows || []).filter(w => Number.isFinite(w?.left));
+  if (!wins.length) return null;
+  const five = wins.find(w => w.span === 18_000_000 || /^5\s*h/i.test(w.name || ""));
+  const pick = five || [...wins].sort((a, b) => (a.span || Infinity) - (b.span || Infinity))[0];
+  const used = Math.max(0, Math.min(100, 100 - pick.left));
+  return { pct: Math.round(used), win: pick, now };
+}

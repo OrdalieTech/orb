@@ -79,6 +79,8 @@
     <path d="M3 5 L29 5 29 27 3 27 Z M16 5 L16 27" />
   {:else if name === "split-v"}
     <path d="M3 5 L29 5 29 27 3 27 Z M3 16 L29 16" />
+  {:else if name === "sidebar"}
+    <path d="M3 5 L29 5 29 27 3 27 Z M12 5 L12 27" />
   {:else if name === "reload"}
     <path d="M29 16 C29 22 24 29 16 29 8 29 3 22 3 16 3 10 8 3 16 3 21 3 25 6 27 9 M20 10 L27 9 28 2" />
   {:else if name === "home"}

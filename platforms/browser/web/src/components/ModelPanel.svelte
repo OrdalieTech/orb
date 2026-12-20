@@ -1,0 +1,354 @@
+<script>
+  import { tick, untrack } from "svelte";
+  import { orb } from "../lib/store.svelte.js";
+  import { easeDrawer, easeOut, reduced } from "../lib/motion.js";
+  import { modelGroups, modelName, windowUsed } from "../lib/settings.js";
+
+  // The model selector (docs/DESIGN.md): a small panel anchored to what opened it (the
+  // composer's model chip), a short bottom sheet on phones. Typing filters at once; ↑↓ move,
+  // ⏎ picks, ⇧⏎ makes the row the default, ←→ step the reasoning, esc closes.
+  let query = $state("");
+  let at = $state(0);
+  let input = $state(null);
+  let listEl = $state(null);
+  let anchor = $state(null);
+
+  let aim = $derived.by(() => {
+    void orb.aimVersion;
+    void orb.home;
+    return orb.getAim();
+  });
+  // A conversation in hand, else the machine Settings named, else where a new one would start.
+  let tab = $derived(orb.modelDeckTab || (orb.modelDeckPeer ? null : orb.getTab(orb.activeTabId())));
+  let machine = $derived(tab ? orb.getMachine(tab.peer) : orb.modelDeckPeer ? orb.getMachine(orb.modelDeckPeer) : aim.machine);
+  let peerId = $derived(machine?.id || "");
+  let def = $derived(orb.defaultsByPeer[peerId] || null);
+  let source = $derived(
+    tab || (def ? { model: def.default, models: def.models || [], levels: def.levels || [], thinking: def.thinking } : { models: [], levels: [] }),
+  );
+  let providers = $derived(orb.providersByPeer[peerId] || []);
+  let accounts = $derived(orb.accountsByPeer[peerId] || []);
+  let groups = $derived(modelGroups(source.models, query, source.model, id => providers.find(p => p.id === id)?.name || ""));
+  let flat = $derived(groups.flatMap(g => g.models));
+  let provider = $derived((source.model || "").split("/")[0]);
+  let mine = $derived(accounts.filter(a => a.provider === provider));
+  let account = $derived(mine.find(a => a.active) || mine[0] || null);
+  let levels = $derived(source.levels || []);
+
+  $effect(() => {
+    if (!orb.modelDeckOpen) return;
+    untrack(() => {
+      query = "";
+      anchor = orb.modelDeckAnchor;
+      at = Math.max(0, flat.indexOf(source.model));
+      if (peerId) orb.refreshPeerMeta(peerId);
+      // On phones the keyboard would cover the sheet: a tap on the filter line starts typing.
+      if (orb.wide) requestAnimationFrame(() => input?.focus({ preventScroll: true }));
+    });
+  });
+
+  // Placed over the anchor and right-aligned to it, or under it when it sits high on screen.
+  let place = $derived.by(() => {
+    if (!orb.wide || !anchor) return "";
+    const w = 300;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const left = Math.max(8, Math.min(vw - w - 8, anchor.right - w));
+    if (anchor.top > vh * 0.45) return `left:${left}px; bottom:${Math.round(vh - anchor.top + 8)}px; max-height:${Math.round(anchor.top - 16)}px`;
+    return `left:${left}px; top:${Math.round(anchor.bottom + 6)}px; max-height:${Math.round(vh - anchor.bottom - 16)}px`;
+  });
+
+  function close() {
+    orb.modelDeckOpen = false;
+    orb.bumpFocus();
+  }
+
+  function choose(id) {
+    if (!id) return;
+    if (tab) orb.send({ do: "model", tab: tab.id, name: id });
+    else if (peerId) orb.setDefaultModel(peerId, id, source.thinking || "");
+    close();
+  }
+
+  function makeDefault(id) {
+    if (!peerId || !id) return;
+    orb.setDefaultModel(peerId, id);
+    orb.showToast(`default model · ${modelName(id)}`);
+  }
+
+  function level(l) {
+    if (tab) orb.send({ do: "thinking", tab: tab.id, name: l });
+    else if (peerId && source.model) orb.setDefaultModel(peerId, source.model, l);
+  }
+
+  async function move(i) {
+    if (!flat.length) return;
+    at = (i + flat.length) % flat.length;
+    await tick();
+    listEl?.querySelector(".it.hi")?.scrollIntoView({ block: "nearest" });
+  }
+
+  function onKey(e) {
+    if (e.isComposing) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      move(at + (e.key === "ArrowDown" ? 1 : -1));
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      if (e.shiftKey) makeDefault(flat[at]);
+      else choose(flat[at]);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    } else if (!query && (e.key === "ArrowLeft" || e.key === "ArrowRight") && levels.length > 1) {
+      e.preventDefault();
+      const i = Math.max(0, levels.indexOf(source.thinking));
+      level(levels[(i + (e.key === "ArrowRight" ? 1 : -1) + levels.length) % levels.length]);
+    }
+  }
+
+  async function switchAccount() {
+    if (mine.length < 2) {
+      close();
+      orb.openSettings("providers", peerId);
+      return;
+    }
+    const picked = await orb.pick(`${provider} account`, mine.map(a => ({ label: a.name, detail: a.active ? "in use" : "", value: a.id })));
+    if (picked && picked !== account?.id) orb.switchAccount(peerId, provider, picked);
+  }
+
+  // From its anchor, 160 ms (scale 0.98 and fade); the phone sheet slides up with the drawer curve.
+  function enter() {
+    if (reduced()) return { duration: 0 };
+    if (!orb.wide) return { duration: 260, easing: easeDrawer, css: t => `transform: translateY(${(1 - t) * 100}%)` };
+    return { duration: 160, easing: easeOut, css: t => `opacity: ${t}; transform: scale(${0.98 + 0.02 * t})` };
+  }
+</script>
+
+{#if orb.modelDeckOpen}
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="catch" class:dim={!orb.wide} onpointerdown={e => { if (e.target === e.currentTarget) close(); }}></div>
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <div
+    class="panel"
+    class:sheet={!orb.wide}
+    class:free={orb.wide && !anchor}
+    style={place}
+    role="dialog"
+    aria-label="Model and reasoning"
+    tabindex="-1"
+    onkeydown={onKey}
+    in:enter|global
+  >
+    <label class="filter">
+      <span aria-hidden="true">›</span>
+      <input
+        bind:this={input}
+        bind:value={query}
+        oninput={() => (at = 0)}
+        placeholder="filter {source.models?.length || 0} models"
+        aria-label="Filter models"
+        aria-controls="model-list"
+        aria-activedescendant={flat[at] ? `m-${at}` : undefined}
+        autocomplete="off"
+        autocapitalize="off"
+        spellcheck="false"
+      />
+    </label>
+
+    <div class="list scroll" id="model-list" role="listbox" bind:this={listEl}>
+      {#each groups as g (g.provider)}
+        {@const used = windowUsed(accounts, g.provider)}
+        <div class="gh"><span>{g.provider}</span>{#if used}<span class="u" class:am={used.amber}>{used.name} {used.pct}%</span>{/if}</div>
+        {#each g.models as id (id)}
+          {@const i = flat.indexOf(id)}
+          {@const current = id === source.model}
+          {@const isDefault = id === def?.default}
+          <!-- svelte-ignore a11y_click_events_have_key_events -->
+          <div
+            class="it"
+            class:cur={current}
+            class:hi={i === at}
+            id="m-{i}"
+            role="option"
+            tabindex="-1"
+            aria-selected={current}
+            onpointermove={() => (at = i)}
+            onclick={() => choose(id)}
+          >
+            <span class="nm">{modelName(id)}</span>
+            {#if isDefault}
+              <span class="note">default</span>
+            {:else if peerId}
+              <button type="button" class="note set" title="Make it the default (⇧⏎)" onclick={e => { e.stopPropagation(); makeDefault(id); }}>set default</button>
+            {/if}
+            {#if current}<i class="tick" aria-hidden="true"></i>{/if}
+          </div>
+        {/each}
+      {:else}
+        <p class="empty">{query ? "no model matches" : machine && !def && !tab ? "reading models…" : "no models yet"}</p>
+      {/each}
+    </div>
+
+    {#if levels.length > 1}
+      <div class="lv" role="group" aria-label="Reasoning">
+        <span class="k">reasoning</span>
+        {#each levels as l (l)}
+          <button type="button" class="o" class:on={l === source.thinking} aria-pressed={l === source.thinking} onclick={() => level(l)}>{l}</button>
+        {/each}
+      </div>
+    {/if}
+
+    <div class="pf">
+      {#if account}
+        <button type="button" class="lnk" onclick={switchAccount} title={mine.length > 1 ? "Switch account" : ""}>{account.name}</button>
+      {:else}
+        <span>{machine ? (machine.self ? "this tab" : machine.name) : ""}</span>
+      {/if}
+      {#if peerId}
+        <button type="button" class="lnk" onclick={() => { close(); orb.openSettings("providers", peerId); }}>providers ›</button>
+      {/if}
+    </div>
+  </div>
+{/if}
+
+<style>
+  .catch { position: fixed; inset: 0; z-index: 20; }
+  .catch.dim { background: var(--backdrop); animation: backdrop-in 160ms var(--ease-out); }
+  .panel {
+    position: fixed;
+    z-index: 21;
+    width: 300px;
+    max-height: min(520px, 80dvh);
+    display: flex;
+    flex-direction: column;
+    padding: 6px;
+    border-radius: var(--r-box);
+    background: var(--pop);
+    box-shadow: var(--shadow-panel);
+    color: var(--fg);
+    font-size: 13.5px;
+    transform-origin: bottom right;
+  }
+  .panel.free { left: 50%; bottom: 120px; margin-left: -150px; }
+  .panel.sheet {
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: auto;
+    max-height: 62dvh;
+    padding: 8px 8px calc(10px + var(--sab));
+    border-radius: var(--r-box) var(--r-box) 0 0;
+  }
+  .filter {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 30px;
+    padding: 0 8px;
+    flex-shrink: 0;
+    font: 12.5px var(--font-mono);
+    color: var(--faint);
+  }
+  .filter input {
+    flex: 1;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    outline: none;
+    background: transparent;
+    color: var(--fg);
+    font: inherit;
+    caret-color: var(--fg);
+  }
+  .filter input::placeholder { color: var(--faint); }
+  .list { flex: 1; min-height: 0; overflow-y: auto; }
+  .gh {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    padding: 8px 8px 2px;
+    font-size: 12.5px;
+    color: var(--faint);
+  }
+  .gh .u { font: 12px var(--font-mono); }
+  .gh .u.am { color: var(--amber); }
+  .it {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 28px;
+    padding: 0 8px;
+    border-radius: var(--r-row);
+    font: 13px var(--font-mono);
+    color: var(--mute);
+    cursor: pointer;
+  }
+  .it.cur { color: var(--fg); }
+  .it.hi { background: var(--pop-hi); }
+  .nm { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .note { font: 12px var(--font-human); color: var(--faint); }
+  .set {
+    padding: 0;
+    border: 0;
+    background: none;
+    cursor: pointer;
+    visibility: hidden;
+  }
+  .it:hover .set, .it.hi .set { visibility: visible; }
+  .set:hover { color: var(--fg); }
+  .tick {
+    width: 10px;
+    height: 6px;
+    border-left: 1.25px solid var(--fg);
+    border-bottom: 1.25px solid var(--fg);
+    transform: rotate(-45deg) translateY(-2px);
+    flex-shrink: 0;
+  }
+  .empty { padding: 10px 8px; font-size: 12.5px; color: var(--faint); }
+  .lv {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    margin-top: 6px;
+    padding: 4px 8px;
+    flex-shrink: 0;
+  }
+  .lv .k { flex: 1; font-size: 12.5px; color: var(--faint); }
+  .o {
+    padding: 2px 7px;
+    border: 0;
+    border-radius: var(--r);
+    background: transparent;
+    color: var(--meta);
+    font: 12px var(--font-mono);
+    cursor: pointer;
+  }
+  .o:hover { color: var(--fg); }
+  .o.on { background: var(--fg); color: var(--pop); }
+  .pf {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 6px 8px 2px;
+    flex-shrink: 0;
+    font-size: 12px;
+    color: var(--faint);
+  }
+  .lnk {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--faint);
+    font: inherit;
+    cursor: pointer;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .lnk:hover { color: var(--fg); }
+  .sheet .it { height: 38px; font-size: 14px; }
+  .sheet .o { padding: 5px 10px; }
+</style>

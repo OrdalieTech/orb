@@ -1,11 +1,14 @@
 <script>
+  import { onDestroy } from "svelte";
   import { orb } from "../lib/store.svelte.js";
   import { collectConversationAssets } from "../lib/assets.js";
-  import { collectTabActivity, hasVisibleText, stripAnsi } from "../lib/utils.js";
+  import { clock, money } from "../lib/instrument.js";
+  import { collectTabActivity, hasVisibleText, named, stripAnsi } from "../lib/utils.js";
   import VirtualTranscript from "./VirtualTranscript.svelte";
   import PromptBox from "./PromptBox.svelte";
   import LiveActivityBar from "./LiveActivityBar.svelte";
   import ChatAssets from "./ChatAssets.svelte";
+  import Icon from "./Icon.svelte";
 
   let { tab, tileId = "" } = $props();
 
@@ -13,6 +16,7 @@
   let expandedSlots = $state({});
   let dismissedActing = $state(false);
   let assetsOpen = $state(false);
+  let dockH = $state(0);
 
   $effect(() => {
     if (!tab.acting) dismissedActing = false;
@@ -22,32 +26,59 @@
   let assets = $derived(collectConversationAssets(rows, tab.cwd || ""));
   let visibleSlots = $derived((tab.slots || []).filter(s => hasVisibleText(s.lines)));
   let activity = $derived(collectTabActivity(tab, rows));
-  let hasLiveActivity = $derived(!!activity.input || activity.processes.length > 0);
-  let isFocusedPane = $derived(orb.isSplit && orb.activeTileId === tileId);
+  let hasLiveActivity = $derived(!!activity.input || activity.processes.length > 0 || !!tab.busy);
+  let entry = $derived((orb.home.entries || []).find(e => e.tab === tab.id) || null);
+  let machine = $derived(orb.getMachine(tab.peer));
+  let where = $derived(entry?.where || (machine?.self ? "this tab" : machine?.name || tab.where || ""));
+  let hue = $derived(entry?.hue ?? machine?.hue ?? 0);
+  let folder = $derived(entry?.folder || (tab.cwd || "").split(/[\\/]/).filter(Boolean).pop() || "");
+
+  // Elapsed is the run under way, as the view dates it; at rest there is none to show.
+  let now = $state(Date.now());
+  let timer = null;
+  $effect(() => {
+    clearInterval(timer);
+    if (tab.since) timer = setInterval(() => (now = Date.now()), 1000);
+    return () => clearInterval(timer);
+  });
+  onDestroy(() => clearInterval(timer));
+  let elapsed = $derived(tab.since ? clock(Math.max(0, now - tab.since)) : "");
+  let cost = $derived(money(tab.cost));
 
   $effect(() => {
     if (assetsOpen && assets.total === 0) assetsOpen = false;
   });
 </script>
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div
-  class="chat-pane"
-  class:split-focus={isFocusedPane}
->
+<div class="chat-pane">
+  <header class="head">
+    {#if !orb.wide}
+      <button type="button" class="back press" onclick={() => orb.focus("")} aria-label="All conversations">
+        <Icon name="chevron-left" size={16} />
+      </button>
+    {/if}
+    <div class="name">
+      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+      <h1 title={named(tab.title)} oncontextmenu={e => { e.preventDefault(); orb.openTabMenu(tab); }}>{named(tab.title)}</h1>
+      <span class="where">
+        <span class="dev" style:--u={hue ? `var(--hue${hue})` : undefined}></span>
+        <span class="wtext">{[where, folder].filter(Boolean).join(" · ")}</span>
+      </span>
+    </div>
+    <div class="right">
+      {#if elapsed}<span class="fig"><span class="lt">{elapsed}</span><span class="cap">elapsed</span></span>{/if}
+      {#if cost}<span class="fig"><span class="lt">{cost}</span><span class="cap">cost</span></span>{/if}
+      <button type="button" class="more press" onclick={() => orb.openTabMenu(tab)} aria-label="Conversation options" title="Conversation options">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3" cy="8" r="1.3" /><circle cx="8" cy="8" r="1.3" /><circle cx="13" cy="8" r="1.3" /></svg>
+      </button>
+    </div>
+  </header>
+
   {#if tab.acting && !dismissedActing}
     <div class="acting">
       <p>Another device is controlling this session.</p>
-      <div class="acting-actions">
-        <button type="button" class="btn" onclick={() => orb.send({ do: "abort", tab: tab.id })}>stop</button>
-        <button
-          type="button"
-          class="acting-dismiss"
-          onclick={() => (dismissedActing = true)}
-          title="Hide banner (peer keeps running)"
-          aria-label="Dismiss banner"
-        >×</button>
-      </div>
+      <button type="button" class="btn" onclick={() => orb.send({ do: "abort", tab: tab.id })}>stop</button>
+      <button type="button" class="btn plain" onclick={() => (dismissedActing = true)} aria-label="Hide">hide</button>
     </div>
   {/if}
 
@@ -63,10 +94,13 @@
     {hasLiveActivity}
     status={tab.status || ""}
     sync={tab.sync || ""}
+    dockSpace={dockH}
     onEarlier={() => orb.send({ do: "earlier", tab: tab.id })}
   />
 
-  <div class="composer-dock">
+  <!-- The dock floats over the bottom of the log: the running pill, then the composer. -->
+  <div class="dock" bind:clientHeight={dockH}>
+    <div class="dock-col">
     {#if visibleSlots.length > 0}
       <div class="slots">
         {#each visibleSlots as s (s.key)}
@@ -77,20 +111,16 @@
             class:alarm={s.alarm}
             class:folded={!open}
             onclick={() => (expandedSlots = { ...expandedSlots, [s.key]: !open })}
-          >
-            {stripAnsi(s.lines.join("\n"))}
-          </button>
+          >{stripAnsi(s.lines.join("\n"))}</button>
         {/each}
       </div>
     {/if}
 
-    <div class="composer-activity">
-      <LiveActivityBar {tab} {activity} />
-    </div>
-
     {#if assetsOpen && assets.total > 0}
       <ChatAssets {tab} {assets} onClose={() => (assetsOpen = false)} />
     {/if}
+
+    <LiveActivityBar {tab} {activity} {rows} {entry} />
 
     <PromptBox
       {tab}
@@ -99,6 +129,7 @@
       onToggleAssets={() => (assetsOpen = !assetsOpen)}
       onSent={() => transcriptRef?.scrollToBottom()}
     />
+    </div>
   </div>
 </div>
 
@@ -111,97 +142,126 @@
     flex-direction: column;
     position: relative;
     overflow: hidden;
+    background: var(--panel);
   }
-  .composer-activity {
-    width: 100%;
-    max-width: calc(780px + 2 * var(--margin));
-    margin: 0 auto 4px;
-    padding: 4px var(--margin) 2px;
-    background: var(--bg);
+  .head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    height: 52px;
+    flex-shrink: 0;
+    padding: 0 16px 0 24px;
   }
-  .composer-activity:empty {
-    display: none;
+  .name {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
   }
-  .composer-dock {
-    position: relative;
-    flex: none;
+  h1 {
+    font-size: var(--titles);
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+  }
+  .where {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    color: var(--meta);
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  .wtext { overflow: hidden; text-overflow: ellipsis; }
+  .right {
+    margin-left: auto;
+    display: flex;
+    align-items: baseline;
+    gap: 18px;
+    flex-shrink: 0;
+    color: var(--meta);
+    font-size: var(--secondary);
+  }
+  .fig .lt { font-size: 22px; color: var(--mute); margin-right: 5px; }
+  .fig .cap { color: var(--meta); font-size: var(--secondary); }
+  .more, .back {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    align-self: center;
+    padding: 0;
+    border: 0;
+    border-radius: var(--r-row);
+    background: transparent;
+    color: var(--meta);
+    cursor: pointer;
+  }
+  .more:hover, .back:hover { background: var(--recessed); color: var(--fg); }
+  .back { margin-left: -8px; }
+  .acting {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: min(var(--col), calc(100% - 48px));
+    margin: 0 auto 8px;
+    padding: 6px 6px 6px 14px;
+    border-radius: var(--r-row);
+    background: var(--raised);
+    font-size: var(--secondary);
+    color: var(--mute);
+  }
+  .acting p { flex: 1; }
+  .dock {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    padding: 0 24px 18px;
+    z-index: 3;
+    pointer-events: none;
+  }
+  .dock-col {
     display: flex;
     flex-direction: column;
-    z-index: 3;
-  }
-  .acting {
-    pointer-events: auto;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px 16px;
-    flex-shrink: 0;
-    padding: 10px var(--margin);
-    color: var(--paper-ink);
-    background: var(--blue);
-    animation: drop-in var(--t-med) var(--ease);
-  }
-  .acting p {
-    flex: 1;
-    font-size: var(--small);
-  }
-  .acting-actions {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    flex-shrink: 0;
-  }
-  .acting .btn {
-    color: var(--blue);
-    background: var(--paper-ink);
-    border-color: transparent;
-  }
-  .acting-dismiss {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 26px;
-    height: 26px;
-    padding: 0;
-    border: 1px solid #FFFFFF44;
-    border-radius: var(--radius-sm);
-    background: transparent;
-    color: var(--paper-ink);
-    font-size: 16px;
-    line-height: 1;
-    cursor: pointer;
-    transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
-  }
-  .acting-dismiss:hover {
-    background: #FFFFFF22;
-  }
-  .slots {
+    gap: 10px;
     width: 100%;
-    max-width: 752px;
+    max-width: var(--col);
     margin: 0 auto;
-    padding: 4px var(--margin) 0;
-    flex-shrink: 0;
+    pointer-events: auto;
   }
+  .slots { display: flex; flex-direction: column; gap: 2px; }
   .slot-line {
     display: block;
     width: 100%;
-    padding: 5px 10px;
-    margin: 2px 0;
-    border: 1px solid var(--rule);
-    border-radius: 0;
-    background: var(--recessed);
+    padding: 6px 12px;
+    border: 0;
+    border-radius: var(--r-row);
+    background: var(--float);
     text-align: left;
-    font-size: 11.5px;
+    font: var(--caption)/1.5 var(--font-mono);
     color: var(--mute);
     white-space: pre-wrap;
     cursor: pointer;
-    transition: background-color var(--t-fast) var(--ease);
   }
-  .slot-line:hover { background: var(--hover); }
+  .slot-line:hover { background: var(--float-hover); }
   .slot-line.folded {
     display: -webkit-box;
     -webkit-line-clamp: 3;
     -webkit-box-orient: vertical;
     overflow: hidden;
+  }
+  @media (max-width: 799px) {
+    .head { height: 56px; padding: 0 8px 0 12px; gap: 8px; }
+    .name { flex-direction: column; align-items: flex-start; gap: 0; }
+    h1 { max-width: 100%; }
+    .where { font-size: var(--caption); }
+    .right { gap: 12px; }
+    .fig .lt { font-size: 17px; margin-right: 0; }
+    .fig .cap { display: none; }
+    .dock { padding: 0 10px calc(10px + var(--sab)); }
   }
 </style>
