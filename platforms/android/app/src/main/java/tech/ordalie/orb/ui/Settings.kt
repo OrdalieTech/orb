@@ -44,11 +44,10 @@ fun ColumnScope.SettingsScreen(c: Ctx) {
                 val (count, ink) = when (s) {
                     Section.Providers -> readyProviders(self)?.toString().orEmpty() to p.faint
                     Section.Usage -> homeUsage(v)?.second?.let(::headline)?.let { "${(100 - it.left).roundToInt()}%" }.orEmpty() to p.faint
-                    Section.Machines -> v.home.machines.size.takeIf { it > 0 }?.toString().orEmpty() to p.faint
                     Section.Plugins -> pluginsOn?.toString().orEmpty() to p.faint
                     // Servers waiting for a sign-in, in red ink: they need you.
                     Section.Mcp -> if (waiting > 0) "$waiting" to p.ruptureInk else mcp?.size?.takeIf { it > 0 }?.toString().orEmpty() to p.faint
-                    Section.Mitosis -> (if (v.state.up) "" else "starting") to p.faint
+                    Section.Mitosis -> (if (!v.state.up) "starting" else v.home.machines.size.takeIf { it > 0 }?.let { "$it device" + if (it == 1) "" else "s" }.orEmpty()) to p.faint
                     else -> "" to p.faint
                 }
                 SetRow(s.word, mark = { SectionIcon(s, p.mute) }, onClick = { c.nav.go(screenOf(s, self)) }) {
@@ -100,12 +99,11 @@ private fun install(c: Ctx, latest: String) {
     }
 }
 
-/** A section's page that is no existing screen: General, Usage, Machines, Shortcuts. */
+/** A section's page that is no existing screen: General, Usage, Shortcuts. */
 @Composable
 fun ColumnScope.SettingsSectionScreen(c: Ctx, s: Section) = when (s) {
     Section.General -> GeneralPage(c)
     Section.Usage -> UsagePage(c)
-    Section.Machines -> MachinesPage(c)
     else -> ShortcutsPage(c)
 }
 
@@ -165,41 +163,13 @@ internal fun chooseHue(c: Ctx, machine: String, name: String, current: Int) =
         c.v.setHue(machine, if (chosen == "auto") 0 else HueNames.indexOf(chosen) + 1)
     })
 
-/** Usage (活動限界): the plan's windows as the composer's sheet shows them, on a page. */
+/** Usage (活動限界): every account's plan windows as the composer's sheet shows them, on a page. */
 @Composable
 private fun ColumnScope.UsagePage(c: Ctx) {
     Row(Modifier.fillMaxWidth().padding(start = 4.dp, top = 4.dp)) {
         IconButton("back", onClick = c.nav::back) { BackIcon(p.fg, size = 18.dp) }
     }
-    Box(Modifier.weight(1f).fillMaxWidth()) { UsageContent(homeUsage(c.v)?.second, null) }
-}
-
-/**
- * Machines (端末): this phone (its folders, files and terminal), then every device it is paired
- * with: its state, an update when it is behind, and what it offers (folders, providers, plugins,
- * colour, rename, forget); pairing another one.
- */
-@Composable
-private fun ColumnScope.MachinesPage(c: Ctx) {
-    val v = c.v
-    val self = v.state.self
-    val others = v.home.machines.filter { !it.self }
-    val me = v.machine(self)
-    SettingsPage(c, Section.Machines.kanji, Section.Machines.word, sub = "${others.size + 1} devices · ${others.count { it.connected } + 1} online") {
-        SetGroup("this phone") {
-            SetRow(me?.name?.ifEmpty { null } ?: "This phone", "orb ${c.rt.version}", mark = { Diamond(hue(v.hue(self)), 9.dp) }, onClick = { if (me != null) c.nav.go(Screen.Device(self)) }) {
-                SetValue("online", p.active)
-            }
-            SetRow("Files", "What Orb keeps on it.", onClick = { c.nav.go(Screen.Files(self)) }) { ChevronIcon(IconDir.Right, p.faint, size = 10.dp) }
-            SetRow("Terminal", "Its Linux, where its agent works.", onClick = { c.nav.go(Screen.Terminal()) }) { ChevronIcon(IconDir.Right, p.faint, size = 10.dp) }
-        }
-        SetGroup("paired", note = "Each device is approved by fingerprint on its own screen. Pairs reconnect by themselves; forget revokes one.") {
-            others.forEach { MachineRow(it, c) }
-            SetRow("Pair a device", "Scan the code orb mitosis shows.", onClick = { c.context.scan(failed = { c.nav.go(Screen.Join()) }) { c.nav.go(Screen.Join(it)) } }) {
-                ActionKey("scan") { c.context.scan(failed = { c.nav.go(Screen.Join()) }) { c.nav.go(Screen.Join(it)) } }
-            }
-        }
-    }
+    Box(Modifier.weight(1f).fillMaxWidth()) { UsageContent(c, null) }
 }
 
 /** Shortcuts (鍵盤): what a hardware keyboard does, `ctrl` standing for Ctrl or Meta. */

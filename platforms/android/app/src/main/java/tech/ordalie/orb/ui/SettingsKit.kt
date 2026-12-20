@@ -186,14 +186,13 @@ fun KeyRow(vararg glyphs: String) = Row(horizontalArrangement = Arrangement.spac
 
 /** Settings' sections, each with its kanji, name and monoline icon. */
 enum class Section(val kanji: String, val word: String) {
-    General("一般", "General"), Providers("接続", "Providers"), Usage("活動限界", "Usage"), Machines("端末", "Machines"),
-    Plugins("拡張", "Plugins"), Mcp("連携", "MCP"), Mitosis("同期", "Mitosis"), Shortcuts("鍵盤", "Shortcuts"),
+    General("一般", "General"), Providers("接続", "Providers"), Usage("活動限界", "Usage"), Mitosis("同期", "Mitosis"),
+    Plugins("拡張", "Plugins"), Mcp("連携", "MCP"), Shortcuts("鍵盤", "Shortcuts"),
 }
 
 /** One stroke weight drawn on a 16 grid, as the prototype draws them. */
 private val IconPaths = mapOf(
     Section.General to "M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4",
-    Section.Machines to "M6 13.5h4",
     Section.Mcp to "M6 10l4-4M7 4.5l1.5-1.5a2.5 2.5 0 0 1 3.5 3.5L10.5 8M9 11.5L7.5 13a2.5 2.5 0 0 1-3.5-3.5L5.5 8",
     Section.Shortcuts to "M5 9.5h6",
 )
@@ -212,7 +211,6 @@ fun SectionIcon(section: Section, ink: Color, modifier: Modifier = Modifier) = C
         Section.General -> drawCircle(ink, 2.4f * u, at(8f, 8f), style = line)
         Section.Providers -> { box(2f, 3f, 12f, 4f); box(2f, 9f, 12f, 4f); dot(5f, 5f); dot(5f, 11f) }
         Section.Usage -> { drawOval(ink, at(2f, 4.8f), Box2(12f * u, 6.4f * u), style = line); drawCircle(ink, u, at(12.6f, 9.6f)) }
-        Section.Machines -> box(2f, 3f, 12f, 8f)
         Section.Plugins -> { box(2f, 2f, 5f, 5f); box(9f, 2f, 5f, 5f); box(2f, 9f, 5f, 5f); box(9f, 9f, 5f, 5f, fill = true) }
         Section.Mitosis -> { drawCircle(ink, 3.5f * u, at(5.5f, 8f), style = line); drawCircle(ink, 3.5f * u, at(10.5f, 8f), style = line) }
         Section.Shortcuts -> { box(1.5f, 4f, 13f, 8f); listOf(4f, 6.5f, 9f, 11.5f).forEach { dot(it, 7f) } }
