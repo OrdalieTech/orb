@@ -8,7 +8,8 @@ import kotlinx.coroutines.CoroutineScope
 
 /** Where the Orb core lives on this device and how it is started. Everything else is Orb's own CLI. */
 class Orb(private val context: Context) {
-    val binary: String = File(context.applicationInfo.nativeLibraryDir, "liborb.so").path
+    // Read at each start: the app starts its view beside its first frame, before a test points the lib dir at its stand-in.
+    val binary: String get() = File(context.applicationInfo.nativeLibraryDir, "liborb.so").path
     val home: File = context.filesDir
     val workspace: File = File(home, "workspace").apply { mkdirs() }
     /** The phone's Linux, where the agent's commands run once it is installed. */

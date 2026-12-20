@@ -7,10 +7,8 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroidSize
 import androidx.compose.foundation.gestures.calculateZoom
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -27,8 +25,13 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.*
 import java.util.Locale
@@ -38,20 +41,6 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import tech.ordalie.orb.core.*
-
-/** The scopes a card and its conversation's page share, so that one grows out of the other. */
-@OptIn(ExperimentalSharedTransitionApi::class)
-class Morph(val shared: SharedTransitionScope, val scope: AnimatedVisibilityScope)
-
-val LocalMorph = staticCompositionLocalOf<Morph?> { null }
-
-/** Marks what shows conversation [key] in the overview and on its page: going from one to the other, it grows or shrinks between them. */
-@OptIn(ExperimentalSharedTransitionApi::class)
-@Composable
-fun Modifier.morph(key: String): Modifier {
-    val m = LocalMorph.current ?: return this
-    return with(m.shared) { this@morph.sharedBounds(rememberSharedContentState(key), m.scope, boundsTransform = { _, _ -> spring(dampingRatio = 0.86f, stiffness = 420f) }) }
-}
 
 /**
  * Pure state machine for bottom-overscroll pull-up to Overview Grid View.
@@ -166,7 +155,7 @@ fun PinchOverviewHost(
             scope.launch { pullVisual.snapTo(0f) }
         } else if (hadPull) {
             scope.launch {
-                pullVisual.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 460f))
+                pullVisual.animateTo(0f, tween(180, easing = Motion.Out))
             }
         }
     }
@@ -237,15 +226,13 @@ fun PinchOverviewHost(
     val pullScale = 1f - 0.11f * pullProgress
     val activeScale = if (deckProgress >= pullProgress) pinchActiveScale else pullScale
     val pullLiftPx = with(density) { (26.dp * pullProgress).toPx() }
-    val corner = (20f * shrinkProgress).dp
-    val ruleColor = p.rule
-    val bg = p.bg
-    val recessed = p.recessed
+    val bg = p.panel
+    val side = p.side
 
     Box(
         Modifier
             .fillMaxSize()
-            .background(if (pullProgress > 0.01f) recessed else bg)
+            .background(if (pullProgress > 0.01f) side else bg)
             .nestedScroll(pullConnection)
             .pointerInput(Unit) {
                 awaitEachGesture {
@@ -327,7 +314,7 @@ fun PinchOverviewHost(
                             scope.launch { pinchScale.snapTo(1f) }
                         } else {
                             scope.launch {
-                                pinchScale.animateTo(1f, spring(dampingRatio = 0.76f, stiffness = 460f))
+                                pinchScale.animateTo(1f, tween(180, easing = Motion.Out))
                             }
                         }
                     } else if (!engaged && (pullState.rawPullPx > 0f || pullVisual.value > 0.001f)) {
@@ -347,10 +334,10 @@ fun PinchOverviewHost(
                     .alpha(hintAlpha),
             ) {
                 T(
-                    text = if (pullArmed) "release for grid" else "pull for grid",
-                    size = 11.sp,
+                    text = if (pullArmed) "release for the overview" else "pull for the overview",
+                    size = Size.Caption,
                     weight = if (pullArmed) Medium else Regular,
-                    color = if (pullArmed) p.fg else p.meta,
+                    color = if (pullArmed) p.fg else p.faint,
                     lines = 1,
                 )
             }
@@ -363,277 +350,123 @@ fun PinchOverviewHost(
                     scaleY = activeScale
                     translationY = -pullLiftPx
                     alpha = 1f - 0.16f * overProgress
-                    if (shrinkProgress > 0.01f) {
-                        shape = RoundedCornerShape(corner)
-                        clip = true
-                        shadowElevation = (12f * shrinkProgress)
-                    }
-                }
-                .then(
-                    if (shrinkProgress > 0.01f) {
-                        Modifier.border(1.dp, ruleColor.copy(alpha = shrinkProgress.coerceIn(0f, 1f)), RoundedCornerShape(corner))
-                    } else Modifier,
-                ),
+                    if (shrinkProgress > 0.01f) { shape = Bubble; clip = true }
+                },
         ) {
             content()
         }
     }
 }
 
-/** Pure helper moving the element at [from] to [to] for live Overview tile reordering. */
-internal fun <T> reorderItems(list: List<T>, from: Int, to: Int): List<T> {
-    if (from == to || from !in list.indices || to !in list.indices) return list
-    return list.toMutableList().apply { add(to, removeAt(from)) }
-}
-
 /**
- * Every open conversation at once, strictly in tab order, each a live digital-instrument tile:
- * channel hue stripe, status, recessed LCD output well, and token/context/cost telemetry.
- * Adapts columns and card height to tab count and screen width. Long-press and drag any tile
- * onto another slot to reorder tabs effortlessly on mobile.
+ * The overview (一覧): every conversation the view keeps loaded as a roster row, in the view's order
+ * (activity). A row says what it is and, in words and ink, how it stands and what it does now, where
+ * it runs, what it streamed over the last ten minutes, how long its run has gone and how full its
+ * context is. Held, a row offers its menu; nothing closes or reorders a conversation.
  */
 @Composable
 fun Overview(c: Ctx, done: () -> Unit) {
-    val tabs = c.v.state.tabs
-    val tabMap = remember(tabs) { tabs.associateBy { it.id } }
-    val haptic = LocalHapticFeedback.current
+    // In the pages' order, held still under touch, a scroll or the filter (DESIGN.md, "Sidebar order").
+    val tabs = c.nav.tabs
+    val entries = c.v.home.entries.filter { it.tab.isNotEmpty() }.associateBy { it.tab }
     LaunchedEffect(Unit) { c.nav.fromOverview = false }
-    // It opens on the conversation that was on screen.
-    val grid = rememberLazyGridState(clampTabIndex(tabs.indexOfFirst { it.id == c.nav.open?.id }, tabs.size).coerceAtLeast(0))
-
-    // Optimistic tile order while long-press dragging so displaced tiles slide live under the finger.
-    var orderedIds by remember { mutableStateOf(tabs.map { it.id }) }
-    var draggingId by remember { mutableStateOf<String?>(null) }
-    var dragStartIndex by remember { mutableIntStateOf(-1) }
-    var dragCurrentIndex by remember { mutableIntStateOf(-1) }
-    var dragOffset by remember { mutableStateOf(Offset.Zero) }
-    var dragMoved by remember { mutableStateOf(false) }
-
-    val serverIds = remember(tabs) { tabs.map { it.id } }
-    LaunchedEffect(serverIds, draggingId) {
-        if (draggingId == null) orderedIds = serverIds
+    val list = rememberLazyListState(clampTabIndex(tabs.indexOfFirst { it.id == c.nav.open?.id }, tabs.size).coerceAtLeast(0))
+    var touching by remember { mutableStateOf(false) }
+    val holding = touching || list.isScrollInProgress || c.nav.find != null
+    LaunchedEffect(holding) { c.nav.holdOverview = holding }
+    DisposableEffect(Unit) { onDispose { c.nav.holdOverview = false } }
+    val q = c.nav.find?.trim()?.lowercase().orEmpty()
+    val all = tabs.map { t -> t to stateOf(t, entries[t.id]) }
+    val states = all
+        .filter { (t, _) -> q.isEmpty() || listOf(t.name, t.where, entries[t.id]?.detail.orEmpty()).any { it.lowercase().contains(q) } }
+    // Rows rise in on the first opening of a session only.
+    val reduced = LocalReducedMotion.current
+    val stagger = remember { !reduced && Motion.once.add("overview") }
+    val now by rememberNow(1000)
+    fun open(t: Tab) {
+        c.nav.shown = t.id
+        done()
+        c.nav.fromOverview = true
     }
-    val orderedTabs = remember(orderedIds, tabMap) { orderedIds.mapNotNull { tabMap[it] } }
-
-    BoxWithConstraints(Modifier.fillMaxSize().background(p.bg)) {
-        val wide = maxWidth >= 520.dp
-        val columns = when {
-            wide -> GridCells.Adaptive(196.dp)
-            orderedTabs.size <= 2 -> GridCells.Fixed(1)
-            else -> GridCells.Fixed(2)
+    Column(Modifier.fillMaxSize().background(p.panel).statusBarsPadding()) {
+        Row(Modifier.fillMaxWidth().padding(start = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton("back", onClick = done) { BackIcon(p.fg, size = 18.dp) }
         }
-        val tileHeight = when {
-            wide -> if (orderedTabs.size <= 4) 224.dp else 168.dp
-            orderedTabs.size <= 2 -> ((maxHeight - 36.dp) / orderedTabs.size.coerceAtLeast(1)).coerceIn(210.dp, 340.dp)
-            orderedTabs.size <= 4 -> ((maxHeight - 36.dp) / 2).coerceIn(180.dp, 280.dp)
-            orderedTabs.size <= 6 -> ((maxHeight - 44.dp) / 3).coerceIn(136.dp, 196.dp)
-            else -> 148.dp
+        TitleCard("一覧", "Overview", Modifier.padding(start = 20.dp, end = Margin, top = 2.dp))
+        val working = all.count { it.second == "working" }
+        val asking = all.count { it.second == "asking" }
+        val failed = all.count { it.second == "failed" }
+        val counts = buildAnnotatedString {
+            append("${all.size} conversation" + if (all.size == 1) "" else "s")
+            if (working > 0) { append(" · "); withStyle(SpanStyle(color = p.amber, fontWeight = Strong)) { append("$working working") } }
+            if (asking > 0) { append(" · "); withStyle(SpanStyle(color = p.ruptureInk, fontWeight = Strong)) { append("$asking needs you") } }
+            if (failed > 0) append(" · $failed failed")
         }
-        val compact = tileHeight < 156.dp
-
-        LazyVerticalGrid(
-            columns = columns,
-            modifier = Modifier
-                .fillMaxSize()
-                .pointerInput(orderedTabs.size) {
-                    detectDragGesturesAfterLongPress(
-                        onDragStart = { startPos ->
-                            val hit = grid.layoutInfo.visibleItemsInfo.firstOrNull { item ->
-                                startPos.x >= item.offset.x && startPos.x <= item.offset.x + item.size.width &&
-                                    startPos.y >= item.offset.y && startPos.y <= item.offset.y + item.size.height
-                            } ?: return@detectDragGesturesAfterLongPress
-                            val id = hit.key as? String ?: return@detectDragGesturesAfterLongPress
-                            draggingId = id
-                            dragStartIndex = hit.index
-                            dragCurrentIndex = hit.index
-                            dragOffset = Offset.Zero
-                            dragMoved = false
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        },
-                        onDrag = { change, amount ->
-                            val id = draggingId ?: return@detectDragGesturesAfterLongPress
-                            change.consume()
-                            dragOffset += amount
-                            if (!dragMoved && dragOffset.getDistance() > 14f) dragMoved = true
-                            val curItem = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.key == id }
-                                ?: return@detectDragGesturesAfterLongPress
-                            val centerX = curItem.offset.x + curItem.size.width / 2f + dragOffset.x
-                            val centerY = curItem.offset.y + curItem.size.height / 2f + dragOffset.y
-                            val target = grid.layoutInfo.visibleItemsInfo.firstOrNull { other ->
-                                other.key != id &&
-                                    centerX >= other.offset.x && centerX <= other.offset.x + other.size.width &&
-                                    centerY >= other.offset.y && centerY <= other.offset.y + other.size.height
-                            }
-                            if (target != null && target.index != dragCurrentIndex) {
-                                val next = reorderItems(orderedIds, dragCurrentIndex, target.index)
-                                orderedIds = next
-                                // Compensate offset by slot delta so the lifted tile stays locked under the finger.
-                                dragOffset += Offset(
-                                    (curItem.offset.x - target.offset.x).toFloat(),
-                                    (curItem.offset.y - target.offset.y).toFloat(),
-                                )
-                                dragCurrentIndex = target.index
-                                dragMoved = true
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            }
-                        },
-                        onDragEnd = {
-                            val id = draggingId
-                            val from = dragStartIndex
-                            val to = dragCurrentIndex
-                            val moved = dragMoved
-                            draggingId = null
-                            dragOffset = Offset.Zero
-                            dragStartIndex = -1
-                            dragCurrentIndex = -1
-                            dragMoved = false
-                            if (id != null) {
-                                if (moved && from >= 0 && to >= 0 && from != to) {
-                                    c.v.send("move", "tab" to id, "to" to to)
-                                } else if (!moved) {
-                                    tabMap[id]?.let { c.tabMenu(it) }
-                                }
-                            }
-                        },
-                        onDragCancel = {
-                            draggingId = null
-                            dragOffset = Offset.Zero
-                            dragStartIndex = -1
-                            dragCurrentIndex = -1
-                            dragMoved = false
-                            orderedIds = serverIds
-                        },
-                    )
-                },
-            state = grid,
-            contentPadding = PaddingValues(
-                start = Margin - 4.dp,
-                end = Margin - 4.dp,
-                top = 10.dp,
-                bottom = 14.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
-            ),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+        androidx.compose.foundation.text.BasicText(counts, Modifier.padding(start = 20.dp, end = Margin, top = 10.dp, bottom = 12.dp), style = type(Size.Secondary, p.meta))
+        c.nav.find?.let { f -> Filter(f, Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp), hint = "Filter conversations", focused = { c.nav.promptFocused = it }) { c.nav.find = it } }
+        if (all.isEmpty()) T("No conversation yet. Start one from Home and it shows here.", Modifier.padding(horizontal = 20.dp, vertical = 12.dp), size = Size.Secondary, color = p.faint)
+        LazyColumn(
+            Modifier.weight(1f).fillMaxWidth().touching { touching = it },
+            state = list,
+            contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 14.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()),
+            verticalArrangement = Arrangement.spacedBy(Gap),
         ) {
-            items(orderedTabs, key = { it.id }) { t ->
-                val scope = rememberCoroutineScope()
-                val isDragged = draggingId == t.id
-                val liftMod = if (isDragged) {
-                    Modifier.zIndex(10f).graphicsLayer {
-                        translationX = dragOffset.x
-                        translationY = dragOffset.y
-                        scaleX = 1.03f
-                        scaleY = 1.03f
-                        shadowElevation = 18f
-                    }
-                } else {
-                    Modifier.animateItem()
-                }
-                Card(t, c, tileHeight, compact, active = c.nav.open?.id == t.id, dragging = draggingId != null, modifier = liftMod) {
-                    scope.launch {
-                        val idx = c.v.state.tabs.indexOfFirst { it.id == t.id }.coerceAtLeast(0)
-                        c.nav.pager.scrollToPage(1 + idx)
-                        done()
-                        c.nav.fromOverview = true
-                    }
-                }
+            itemsIndexed(states, key = { _, (t, _) -> t.id }) { i, (t, state) ->
+                val rise = remember { Animatable(if (stagger) 0f else 1f) }
+                LaunchedEffect(Unit) { if (rise.value < 1f) { delay(20L * i); rise.animateTo(1f, tween(180, easing = Motion.Out)) } }
+                val mod = Modifier.animateItem(placementSpec = motion(180)).graphicsLayer { alpha = rise.value; translationY = (1f - rise.value) * 4.dp.toPx() }
+                RosterRow(t, entries[t.id], state, c, now, selected = c.nav.open?.id == t.id || c.nav.pick == t.id, modifier = mod, menu = { c.tabMenu(t) }) { open(t) }
             }
+        }
+        // A keyboard's keys, shown only when one is attached.
+        if (LocalConfiguration.current.keyboard == android.content.res.Configuration.KEYBOARD_QWERTY) Row(
+            Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            Hint("↑↓", "select"); Hint("⏎", "open"); Hint("a", "answer"); Hint("/", "filter")
         }
     }
 }
 
+/** How an open conversation stands: as Home lists it, or from its tab when Home has no row for it. */
+fun stateOf(t: Tab, e: Entry?): String = e?.state ?: when { t.ask != null -> "asking"; t.busy -> "working"; else -> "idle" }
+
+/**
+ * A roster row, starting with its title and nothing in front: the title and its preview (the
+ * question in red ink, the step in Term Curly, the failure in crimson, the result); then the device,
+ * the output trace for the last ten minutes, the elapsed time (amber while working, `now` in red ink
+ * when it needs you) and the context dial. Transparent at rest, raised when selected.
+ */
 @Composable
-private fun Card(t: Tab, c: Ctx, tileHeight: Dp, compact: Boolean, active: Boolean, dragging: Boolean, modifier: Modifier, open: () -> Unit) {
-    val tabHue = c.v.hue(t.peer)
-    // Swiped aside, it closes its conversation, as an app switcher's card does (paused while reordering).
-    val swipe = remember { Animatable(0f) }
-    val scope = rememberCoroutineScope()
-    var width by remember { mutableIntStateOf(1) }
-    val away = if (dragging) Modifier else Modifier.onSizeChanged { width = it.width }
-        .graphicsLayer { translationX = swipe.value; alpha = 1f - 0.7f * (abs(swipe.value) / width).coerceIn(0f, 1f) }
-        .pointerInput(t.id) {
-            detectHorizontalDragGestures(
-                onDragEnd = {
-                    scope.launch {
-                        if (abs(swipe.value) > width * 0.35f) {
-                            swipe.animateTo(if (swipe.value > 0) width * 1.2f else -width * 1.2f, tween(160))
-                            c.close(t)
-                            delay(1500)
-                            swipe.animateTo(0f, spring(0.7f, 600f))
-                        } else {
-                            swipe.animateTo(0f, spring(0.7f, 600f))
-                        }
-                    }
-                },
-                onDragCancel = { scope.launch { swipe.animateTo(0f, spring(0.7f, 600f)) } },
-            ) { change, dx -> change.consume(); scope.launch { swipe.snapTo(swipe.value + dx) } }
-        }
-
-    val cardGround = p.raised
-    Column(
-        modifier.then(away)
-            .morph("tab-${t.id}")
-            .alpha(if (t.asleep) 0.62f else 1f)
-            .height(tileHeight)
-            .clip(Pane)
-            .background(cardGround)
-            .border(if (active) 1.5.dp else 1.dp, if (active) p.fg else p.rule, Pane)
-            .press(onClick = open)
-            .padding(horizontal = if (compact) 8.dp else 10.dp, vertical = if (compact) 6.dp else 8.dp),
+private fun RosterRow(t: Tab, e: Entry?, state: String, c: Ctx, now: Long, selected: Boolean, modifier: Modifier, menu: () -> Unit, open: () -> Unit) {
+    val step = when (state) {
+        "asking" -> e?.detail?.ifEmpty { null } ?: t.ask?.title?.lines()?.firstOrNull().orEmpty()
+        // Before Home's row comes, the last answer the conversation shows.
+        else -> e?.detail ?: c.v.rows[t.id]?.lastOrNull { it.kind == "md" }?.block?.spans?.joinToString("") { it.text }?.lineSequence()?.firstOrNull().orEmpty()
+    }
+    val stepInk = when (state) { "asking" -> p.ruptureInk; "failed" -> failInk(); else -> p.meta }
+    Row(
+        modifier.fillMaxWidth().clip(Pane).background(if (selected) p.raised else Color.Transparent).press(onLong = menu, onClick = open)
+            .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
     ) {
-        // Slim 1-line header: 6dp Where pip + Title + monochrome TelemetryLoader if busy + unread count
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Where(tabHue, live = false, asks = t.ask != null, phone = p.fg, size = 6.dp)
-            T(t.name, Modifier.weight(1f), size = 13.sp, weight = Strong, lines = 1)
-            if (t.busy && t.ask == null) {
-                TelemetryLoader(color = p.active, size = 10.dp)
-            }
-            if (t.unread > 0) {
-                T("${t.unread}", size = 11.sp, weight = Strong, color = p.fg, lines = 1)
-            }
-        }
-
-        // Live transcript directly on the card ground (~80% of the tile), fading softly at the top
-        val lines = tail(c.v.rows[t.id].orEmpty())
-        Box(
-            Modifier.weight(1f).fillMaxWidth().padding(top = 5.dp, bottom = 5.dp)
-                .clipToBounds()
-                .drawWithContent {
-                    drawContent()
-                    drawRect(Brush.verticalGradient(listOf(cardGround, Color.Transparent), endY = size.height * 0.28f))
-                },
-            contentAlignment = Alignment.BottomStart,
-        ) {
-            T(lines.ifEmpty { t.empty }, Modifier.wrapContentHeight(Alignment.Bottom, unbounded = true), size = if (compact) 10.sp else 11.sp, color = p.mute)
-        }
-
-        // Ultra-minimal 1-line footer, shown ONLY when there's an ask, token count, or context gauge
-        if (t.ask != null || t.tokens > 0L || t.context > 0.0) {
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                if (t.ask != null) {
-                    T("asks", Modifier.weight(1f), size = 10.sp, weight = Medium, color = p.amber, lines = 1)
-                } else {
-                    Spacer(Modifier.weight(1f))
-                }
-                val stats = buildList {
-                    if (t.tokens > 0L) add(formatTokens(t.tokens))
-                    if (t.context > 0.0) add("${(t.context * 100).roundToInt()}%")
-                }.joinToString(" · ")
-                if (stats.isNotEmpty()) {
-                    T(stats, size = 10.sp, color = p.meta, lines = 1)
-                }
-                if (t.context > 0.0) {
-                    val rule = p.rule
-                    val fill by animateColorAsState(if (t.context > 0.8) Ink.Rupture else p.mute, tween(240), label = "fill")
-                    val full by animateFloatAsState(t.context.toFloat().coerceIn(0f, 1f), tween(400, easing = FastOutSlowInEasing), label = "context")
-                    Canvas(Modifier.width(24.dp).height(2.dp)) {
-                        drawRect(rule)
-                        drawRect(fill, size = size.copy(width = size.width * full))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            T(t.name, size = Size.Item, weight = if (state == "done") Medium else Strong, color = if (state == "done") p.mute else p.fg, lines = 1)
+            if (step.isNotEmpty()) Crossfade(step, label = "step", animationSpec = motion(150)) { s -> T(s, size = Size.Secondary, color = stepInk, lines = 1, mono = state == "working") }
+            Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Diamond(hue(c.v.hue(t.peer)), 8.dp)
+                Spacer(Modifier.width(7.dp))
+                T(t.where.ifEmpty { "This phone" }, Modifier.weight(1f), size = Size.Secondary, color = p.mute, lines = 1)
+                Spacer(Modifier.width(8.dp))
+                TraceLine(t.trace, state, Modifier.size(76.dp, 18.dp))
+                Box(Modifier.width(54.dp), contentAlignment = Alignment.CenterEnd) {
+                    when {
+                        state == "asking" -> T("now", size = Size.Ui, color = p.ruptureInk, lines = 1)
+                        t.busy && t.since > 0 -> BasicTextLight(clock(now - t.since), if (state == "working") p.amber else p.mute, Size.Ui)
                     }
+                }
+                Spacer(Modifier.width(12.dp))
+                Dial(t.context, 17.dp)
+                Box(Modifier.width(24.dp), contentAlignment = Alignment.CenterEnd) {
+                    t.context?.let { T("${(it * 100).roundToInt()}", size = Size.Secondary, color = p.meta, lines = 1, mono = true) }
                 }
             }
         }
@@ -649,18 +482,3 @@ internal fun formatTokens(tokens: Long): String = when {
     }
     else -> "%.1fM".format(Locale.US, tokens / 1_000_000.0)
 }
-
-/** The last lines a conversation shows, as plain text: what you asked, what it wrote, what it did. */
-private fun tail(rows: List<Row>): String = rows.takeLast(8).mapNotNull { r ->
-    when (r.kind) {
-        "you" -> "› " + r.text
-        "md" -> r.block?.plain()
-        "run" -> "· " + r.now.ifEmpty { r.what }
-        "note" -> r.text
-        else -> null
-    }?.trim()?.takeIf(String::isNotEmpty)
-}.joinToString("\n").lines().takeLast(14).joinToString("\n")
-
-private fun Block.plain(): String =
-    (listOf(text, spans.joinToString("") { it.text }) + blocks.map { it.plain() } + rows.map { r -> r.joinToString("  ") { cell -> cell.joinToString("") { it.text } } })
-        .filter(String::isNotBlank).joinToString("\n")

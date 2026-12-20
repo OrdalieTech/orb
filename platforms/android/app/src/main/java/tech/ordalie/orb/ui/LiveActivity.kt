@@ -4,7 +4,6 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.*
 import tech.ordalie.orb.core.*
@@ -32,9 +31,10 @@ private fun pluralizeProcess(label: String, count: Int): String =
 
 private fun formatActivitySummary(input: LiveInput?, processes: List<LiveProcess>): String {
     val parts = buildList {
+        // A question waiting leads, whatever else runs.
         if (input != null) {
             add("input")
-            if (processes.isEmpty() && input.question.isNotBlank()) add(input.question)
+            if (input.question.isNotBlank()) add(input.question)
         }
         when (processes.size) {
             0 -> Unit
@@ -81,7 +81,7 @@ fun collectTabActivity(t: Tab, rows: List<Row>): TabActivitySnapshot {
                 when {
                     r.kind == "run" && r.live -> {
                         r.actions.filter { it.live && it.verb != "thought" }.forEach { a ->
-                            add(LiveProcess(kind = "tool", verb = a.verb.ifBlank { "tool" }, target = a.target))
+                            add(LiveProcess(kind = "tool", verb = a.did, target = a.target))
                         }
                     }
                     r.kind == "peer" -> r.exchange?.takeIf { it.live }?.let { ex ->
@@ -124,12 +124,6 @@ fun collectTabActivity(t: Tab, rows: List<Row>): TabActivitySnapshot {
     return TabActivitySnapshot(input, processes, formatActivitySummary(input, processes))
 }
 
-private fun Modifier.leftRail(color: Color, indent: Dp, bottom: Dp = 0.dp) =
-    fillMaxWidth()
-        .padding(start = 3.dp, bottom = bottom)
-        .drawBehind { drawRect(color, size = size.copy(width = 1.dp.toPx())) }
-        .padding(start = indent)
-
 @Composable
 private fun ProcessKindIcon(kind: String, verb: String, color: Color) {
     val k = kind.lowercase()
@@ -143,81 +137,52 @@ private fun ProcessKindIcon(kind: String, verb: String, color: Color) {
     }
 }
 
+/** How a background process stands: a mark, still (no pulsing). */
 @Composable
 internal fun ProcessStateBadge(state: String) {
     when (state.lowercase()) {
-        "failed", "error" -> T("!", size = 11.sp, weight = Strong, color = Ink.Rupture, lines = 1)
-        "completed", "done" -> T("✓", size = 11.sp, weight = Strong, color = p.fg, lines = 1)
-        "queued", "waiting", "pending" -> Box(Modifier.padding(top = 4.dp)) { Dot(color = p.meta, size = 5.dp, pulse = false) }
-        else -> Box(Modifier.padding(top = 4.dp)) { Dot(color = p.fg, size = 5.dp, pulse = true) }
+        "failed", "error" -> T("!", size = Size.Caption, weight = Strong, color = failInk(), lines = 1)
+        "completed", "done" -> T("✓", size = Size.Caption, weight = Strong, color = p.meta, lines = 1)
+        "queued", "waiting", "pending" -> Dot(color = p.faint, size = 5.dp)
+        else -> Dot(color = p.amber, size = 5.dp)
     }
 }
 
+/**
+ * What runs beside the conversation besides its step (subagents, scouts, background jobs, a
+ * question waiting), folded to one line that opens to each. The step itself is the dock's.
+ */
 @Composable
 fun LiveActivityBar(t: Tab, rows: List<Row>, modifier: Modifier = Modifier) {
     val snap = collectTabActivity(t, rows)
-    if (snap.isEmpty) return
-
+    if (snap.isEmpty || (snap.input == null && snap.processes.all { it.kind == "tool" })) return
     var open by remember(t.id) { mutableStateOf(false) }
     var inspected by remember(t.id) { mutableStateOf<String?>(null) }
-    val ink = if (snap.input != null) p.amber else p.fg
-    val rule = p.rule
-
-    Column(modifier.fillMaxWidth().animateContentSize()) {
-        Row(Modifier.fillMaxWidth().press { open = !open }.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-            Dot(color = ink, size = 6.dp, pulse = true, square = true)
-            Spacer(Modifier.width(7.dp))
-            T(snap.summary, Modifier.weight(1f), size = 12.5.sp, weight = Medium, color = ink, lines = 1)
+    Column(modifier.fillMaxWidth().animateContentSize(motion(160))) {
+        Row(Modifier.fillMaxWidth().press { open = !open }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            T(snap.summary, Modifier.weight(1f), size = Size.Secondary, color = if (snap.input != null) p.ruptureInk else p.mute, lines = 1)
             Spacer(Modifier.width(6.dp))
-            ChevronIcon(if (open) IconDir.Down else IconDir.Right, p.mute, size = 12.dp)
+            ChevronIcon(if (open) IconDir.Down else IconDir.Right, p.faint, size = 12.dp)
         }
-
-        if (open) {
-            Column(Modifier.leftRail(rule, indent = 10.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                snap.input?.let { item ->
-                    Row(Modifier.fillMaxWidth().padding(vertical = 1.dp), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        T("input", size = 11.5.sp, weight = Strong, color = p.amber, lines = 1)
-                        T(item.question, Modifier.weight(1f), size = 11.5.sp, weight = Medium, color = p.fg, lines = 2)
-                    }
+        if (open) Column(Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            snap.input?.let { item ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    T("input", size = Size.Caption, weight = Strong, color = p.ruptureInk, lines = 1)
+                    T(item.question, Modifier.weight(1f), size = Size.Caption, color = p.fg, lines = 2)
                 }
-
-                snap.processes.forEachIndexed { idx, proc ->
-                    val rowKey = proc.id.ifBlank { "$idx:${proc.kind}:${proc.verb}:${proc.target}" }
-                    val expanded = inspected == rowKey
-                    val stateColor = if (proc.state.equals("failed", ignoreCase = true) || proc.state.equals("error", ignoreCase = true)) Ink.Rupture else p.fg
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .press { inspected = if (expanded) null else rowKey }
-                            .padding(vertical = 1.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Top) {
-                            ProcessStateBadge(proc.state)
-                            Box(Modifier.padding(top = 2.dp)) {
-                                ProcessKindIcon(proc.kind, proc.verb, p.mute)
-                            }
-                            T(proc.verb, size = 11.5.sp, weight = Strong, color = stateColor, lines = 1)
-                            if (proc.target.isNotBlank()) {
-                                T(
-                                    proc.target,
-                                    Modifier.weight(1f),
-                                    size = 11.5.sp,
-                                    color = p.mute,
-                                    lines = if (expanded) Int.MAX_VALUE else 1,
-                                )
-                            }
-                        }
-                        if (expanded && proc.detail.isNotBlank()) {
-                            T(
-                                proc.detail,
-                                Modifier.padding(start = 24.dp),
-                                size = 10.5.sp,
-                                color = p.meta,
-                                lines = Int.MAX_VALUE,
-                            )
-                        }
+            }
+            snap.processes.forEachIndexed { idx, proc ->
+                val rowKey = proc.id.ifBlank { "$idx:${proc.kind}:${proc.verb}:${proc.target}" }
+                val expanded = inspected == rowKey
+                val failed = proc.state.equals("failed", ignoreCase = true) || proc.state.equals("error", ignoreCase = true)
+                Column(Modifier.fillMaxWidth().press { inspected = if (expanded) null else rowKey }, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        ProcessStateBadge(proc.state)
+                        ProcessKindIcon(proc.kind, proc.verb, p.meta)
+                        T(proc.verb, size = Size.Caption, weight = Strong, color = if (failed) failInk() else p.fg, lines = 1)
+                        if (proc.target.isNotBlank()) T(proc.target, Modifier.weight(1f), size = Size.Caption, color = p.mute, lines = if (expanded) Int.MAX_VALUE else 1)
                     }
+                    if (expanded && proc.detail.isNotBlank()) T(proc.detail, Modifier.padding(start = 34.dp), size = Size.Caption, color = p.meta)
                 }
             }
         }

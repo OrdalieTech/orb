@@ -173,10 +173,7 @@ class DesignPassTest {
                 val c = remember { Ctx(rt, nav, mutableStateListOf(), {}, app, null, {}, {}, {}) {} }
                 OrbTheme {
                     Column {
-                        Row {
-                            TelemetryLoader(p.fg)
-                            MatrixPulse(p.fg)
-                        }
+                        TelemetryLoader(p.fg)
                         Overview(c) {}
                     }
                 }
@@ -184,17 +181,15 @@ class DesignPassTest {
         }
         compose.waitForIdle()
 
-        // All 6 tabs fit cleanly on 390x844 phone screen and preserve strict tab order.
+        // All 6 conversations fit on a 390x844 phone as roster rows, in strict tab order, top to bottom.
         val bounds = titles.map { title ->
             val node = compose.onNodeWithText(title)
             node.assertIsDisplayed()
             node.fetchSemanticsNode().boundsInRoot
         }
-        // Row 0: Alpha (left), Beta (right); Row 1: Gamma, Delta; Row 2: Epsilon, Zeta.
-        assertTrue(bounds[0].left < bounds[1].left)
-        assertTrue(bounds[0].top < bounds[2].top)
-        assertTrue(bounds[2].top < bounds[4].top)
-        compose.onNodeWithText("42k", substring = true).assertIsDisplayed()
+        bounds.zipWithNext().forEach { (a, b) -> assertTrue(a.top < b.top) }
+        // The working one's context reads as its dial's percent.
+        compose.onNodeWithContentDescription("context 42%").assertIsDisplayed()
 
         dir.deleteRecursively()
     }

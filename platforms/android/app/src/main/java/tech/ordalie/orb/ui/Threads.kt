@@ -27,8 +27,8 @@ fun Launching(c: Ctx) {
     val starting = text.startsWith("starting")
     AnimatedVisibility(text.isNotEmpty() && text != gone) {
         Row(Modifier.fillMaxWidth().press(enabled = !starting) { gone = text }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Dot(if (starting) p.mute else Ink.Rupture, pulse = starting); Spacer(Modifier.width(10.dp))
-            T(text, Modifier.weight(1f), size = 13.sp, color = if (starting) p.mute else Ink.Rupture, lines = 3)
+            if (starting) TelemetryLoader(p.mute, size = 12.dp) else Dot(p.crimson); Spacer(Modifier.width(10.dp))
+            T(text, Modifier.weight(1f), size = Size.Ui, color = if (starting) p.mute else failInk(), lines = 3)
             if (!starting) Box(Modifier.padding(start = 10.dp), contentAlignment = Alignment.Center) { CloseIcon(p.meta, size = 13.dp) }
         }
     }
@@ -52,11 +52,11 @@ fun ColumnScope.DeviceScreen(c: Ctx, peerId: String) {
             Btn("open", inverted = true) { if (path.isNotBlank()) c.nav.go(Screen.Folder(peer.id, path.trim())) }
         }
         Launching(c)
-        T("folders", Modifier.padding(top = 18.dp, bottom = 4.dp), label = true)
+        T("Folders", Modifier.padding(top = 18.dp, bottom = 4.dp), label = true)
     }
     LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = Margin)) {
         items(folders, key = { it.cwd }) { f ->
-            SessionRow(f.cwd.substringAfterLast('/').ifEmpty { "/" }, "${f.threads}", ago(f.modified), live = f.live, asks = false, hue = c.v.hue(peerId)) {
+            SessionRow(f.cwd.substringAfterLast('/').ifEmpty { "/" }, "${f.threads} conversation" + if (f.threads == 1) "" else "s", ago(f.modified), live = f.live, asks = false, hue = c.v.hue(peerId)) {
                 c.nav.go(Screen.Folder(peer.id, f.cwd))
             }
         }
@@ -100,12 +100,11 @@ fun ColumnScope.FolderScreen(c: Ctx, peerId: String, cwd: String) {
             )
             Box(
                 Modifier.clip(Pane)
-                    .background(if (showArchived) p.raised else Color.Transparent)
-                    .border(1.dp, if (showArchived) p.mute else p.rule, Pane)
+                    .background(if (showArchived) p.sunk else p.recessed)
                     .press { showArchived = !showArchived }
                     .padding(horizontal = 10.dp, vertical = 4.dp),
             ) {
-                T("Archived", size = 12.sp, weight = if (showArchived) Strong else Medium, color = if (showArchived) p.fg else p.mute, lines = 1)
+                T("Archived", size = Size.Caption, weight = if (showArchived) Strong else Medium, color = if (showArchived) p.fg else p.mute, lines = 1)
             }
         }
     }
@@ -134,7 +133,7 @@ fun ColumnScope.FolderScreen(c: Ctx, peerId: String, cwd: String) {
             }
         } else {
             items(threads, key = { it.key }) { e ->
-                SessionRow(named(e.title), if (e.open) "open" else "", ago(e.modified), e.live, e.asks, hue = c.v.hue(peerId), rename = { c.threadMenu(e) }) { c.open(e.key) }
+                SessionRow(named(e.title), "", ago(e.modified), e.live, e.asks, unread = e.unread, hue = c.v.hue(peerId), rename = { c.threadMenu(e) }) { c.open(e.key) }
             }
         }
     }

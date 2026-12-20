@@ -11,7 +11,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.*
@@ -26,11 +25,11 @@ import androidx.compose.ui.unit.*
 import tech.ordalie.orb.MainActivity
 import tech.ordalie.orb.core.*
 
-/** MCP servers configured on a machine, with inline OAuth sign-in, toggle, remove, and add form. */
+/** MCP (連携): the servers configured on a machine, with inline OAuth sign-in, toggle, remove, and add form. */
 @Composable
 fun ColumnScope.McpScreen(c: Ctx, initialPeer: String = "") {
     val context = LocalContext.current
-    val tint = p.bg
+    val tint = p.panel
     var peer by remember(initialPeer) { mutableStateOf(initialPeer.ifEmpty { c.v.state.self }) }
     var servers by remember { mutableStateOf<List<MCPServer>>(emptyList()) }
     var errors by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -95,10 +94,9 @@ fun ColumnScope.McpScreen(c: Ctx, initialPeer: String = "") {
 
     Box(Modifier.weight(1f).fillMaxWidth()) {
         Column(Modifier.fillMaxSize()) {
-            Header(
-                "MCP",
+            SettingsHead(
+                c, Section.Mcp.kanji, Section.Mcp.word,
                 sub = sub,
-                back = c.nav::back,
                 right = {
                     Row(
                         Modifier.press { adding = !adding }.padding(horizontal = 8.dp, vertical = 6.dp),
@@ -108,7 +106,7 @@ fun ColumnScope.McpScreen(c: Ctx, initialPeer: String = "") {
                         if (!adding) PlusIcon(p.fg, size = 13.dp)
                         T(
                             if (adding) "done" else "add",
-                            size = 14.sp,
+                            size = Size.Ui,
                             weight = Medium,
                             color = p.fg,
                         )
@@ -151,14 +149,14 @@ fun ColumnScope.McpScreen(c: Ctx, initialPeer: String = "") {
 
                 if (note.isNotEmpty()) {
                     item(key = "mcp-note") {
-                        T(note, Modifier.padding(horizontal = Margin, vertical = 8.dp), size = 13.sp, color = Ink.Rupture)
+                        T(note, Modifier.padding(horizontal = Margin, vertical = 8.dp), size = Size.Secondary, color = failInk())
                     }
                 }
 
                 if (errors.isNotEmpty()) {
                     item(key = "mcp-errors") {
                         Column(Modifier.padding(horizontal = Margin, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            errors.forEach { e -> T(e, size = 12.sp, color = Ink.Rupture) }
+                            errors.forEach { e -> T(e, size = Size.Secondary, color = failInk()) }
                         }
                     }
                 }
@@ -233,19 +231,18 @@ fun ColumnScope.McpScreen(c: Ctx, initialPeer: String = "") {
                         T(
                             "No MCP servers configured on $device.",
                             Modifier.padding(horizontal = Margin, vertical = 20.dp),
-                            size = 14.sp,
+                            size = Size.Ui,
                             color = p.meta,
                         )
                     }
                 }
 
-                items(servers, key = { it.name }) { s ->
+                if (servers.isNotEmpty()) item(key = "mcp-caption") {
+                    T("servers", Modifier.padding(start = 16.dp, top = 14.dp, bottom = 6.dp), size = Size.Secondary, color = p.faint, lines = 1)
+                }
+                // The servers as one group of rows on its tonal fill, 2dp apart, its ends rounded.
+                itemsIndexed(servers, key = { _, sv -> sv.name }) { i, s ->
                     val needsAuth = s.enabled && s.oauth && !s.signedIn
-                    val dotColor = when {
-                        !s.enabled -> p.rule
-                        needsAuth -> Ink.Rupture
-                        else -> p.fg
-                    }
                     val target = s.target.ifEmpty { s.url.ifEmpty { s.command } }
                     val status = when {
                         !s.enabled -> "disabled"
@@ -264,29 +261,32 @@ fun ColumnScope.McpScreen(c: Ctx, initialPeer: String = "") {
                     }
                     Row(
                         Modifier
+                            .padding(horizontal = 12.dp)
                             .fillMaxWidth()
+                            .clip(groupShape(i, servers.size))
+                            .background(groupFill)
                             .press(
                                 enabled = !busy,
                                 onLong = { menuServer = s },
                                 onClick = { menuServer = s },
                             )
-                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                            .heightIn(min = 48.dp)
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Dot(dotColor, 8.dp)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             T(
                                 s.name,
-                                size = 16.sp,
+                                size = Size.Item,
                                 weight = if (s.enabled) Strong else Regular,
                                 color = if (s.enabled) p.fg else p.mute,
                                 lines = 1,
                             )
                             T(
                                 subtitle,
-                                size = 12.sp,
-                                color = if (needsAuth) Ink.Rupture else p.meta,
+                                size = Size.Caption,
+                                color = if (needsAuth) p.ruptureInk else p.meta,
                                 lines = 1,
                             )
                         }
@@ -299,9 +299,9 @@ fun ColumnScope.McpScreen(c: Ctx, initialPeer: String = "") {
                                         c.v.send("login", "machine" to peer, "provider" to "mcp:${s.name}", "auth" to "oauth")
                                     }
                                     .padding(horizontal = 4.dp, vertical = 4.dp),
-                                size = 13.sp,
+                                size = Size.Secondary,
                                 weight = Medium,
-                                color = Ink.Rupture,
+                                color = p.ruptureInk,
                                 lines = 1,
                             )
                         }
@@ -324,7 +324,7 @@ fun ColumnScope.McpScreen(c: Ctx, initialPeer: String = "") {
                             MoreIcon(p.meta, size = 18.dp)
                         }
                     }
-                    Rule(Modifier.padding(horizontal = 20.dp))
+                    if (i < servers.lastIndex) Spacer(Modifier.height(Gap))
                 }
 
                 item(key = "mcp-footer") {
@@ -347,8 +347,8 @@ fun ColumnScope.McpScreen(c: Ctx, initialPeer: String = "") {
                 val target = s.target.ifEmpty { s.url.ifEmpty { s.command } }
                 Sheet(dismiss = { menuServer = null }) {
                     Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        T(s.name, size = 16.sp, weight = Strong, lines = 1)
-                        if (target.isNotEmpty()) T(target, size = 12.sp, color = p.meta, lines = 1)
+                        T(s.name, size = Size.Title, weight = Strong, lines = 1)
+                        if (target.isNotEmpty()) T(target, size = Size.Caption, color = p.meta, lines = 1)
                     }
                     Rule()
                     if (s.oauth && !s.signedIn) {
@@ -363,7 +363,7 @@ fun ColumnScope.McpScreen(c: Ctx, initialPeer: String = "") {
                                 .padding(horizontal = 20.dp, vertical = 15.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            T("sign in", size = 15.sp, weight = Medium, color = p.fg)
+                            T("sign in", size = Size.Ui, weight = Medium, color = p.fg)
                         }
                         Rule()
                     } else if (s.oauth && s.signedIn) {
@@ -383,7 +383,7 @@ fun ColumnScope.McpScreen(c: Ctx, initialPeer: String = "") {
                                 .padding(horizontal = 20.dp, vertical = 15.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            T("sign out", size = 15.sp, weight = Medium, color = p.fg)
+                            T("sign out", size = Size.Ui, weight = Medium, color = p.fg)
                         }
                         Rule()
                     }
@@ -403,7 +403,7 @@ fun ColumnScope.McpScreen(c: Ctx, initialPeer: String = "") {
                             .padding(horizontal = 20.dp, vertical = 15.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        T("remove", size = 15.sp, weight = Medium, color = Ink.Rupture)
+                        T("remove", size = Size.Ui, weight = Medium, color = failInk())
                     }
                 }
             }
@@ -411,28 +411,9 @@ fun ColumnScope.McpScreen(c: Ctx, initialPeer: String = "") {
     }
 }
 
+/** A server on or off: the settings' square switch. */
 @Composable
-private fun ToggleSwitch(on: Boolean, enabled: Boolean = true, onToggle: () -> Unit) {
-    val track by animateColorAsState(if (on) p.fg else p.rule, tween(180), label = "toggleTrack")
-    val thumbOffset by animateDpAsState(if (on) 16.dp else 0.dp, tween(180), label = "toggleThumb")
-    Box(
-        Modifier
-            .size(width = 38.dp, height = 22.dp)
-            .clip(CircleShape)
-            .background(track)
-            .press(enabled = enabled, onClick = onToggle)
-            .padding(3.dp),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        Box(
-            Modifier
-                .offset(x = thumbOffset)
-                .size(16.dp)
-                .clip(CircleShape)
-                .background(p.bg),
-        )
-    }
-}
+internal fun ToggleSwitch(on: Boolean, enabled: Boolean = true, onToggle: () -> Unit) = SquareSwitch(on, enabled, toggle = onToggle)
 
 @Composable
 private fun McpLoginCard(
@@ -444,22 +425,22 @@ private fun McpLoginCard(
 ) {
     var paste by remember(login.provider, login.url) { mutableStateOf("") }
     Column(
-        Modifier.fillMaxWidth().padding(vertical = 10.dp).clip(Pane).border(1.dp, p.fg, Pane).padding(16.dp),
+        Modifier.fillMaxWidth().padding(vertical = 10.dp).clip(Pane).background(p.raised).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         T("sign in · ${login.provider.removePrefix("mcp:")}", label = true, color = p.meta)
         when (login.state) {
             "starting" -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Dot(p.mute, pulse = true)
-                T(login.detail.ifEmpty { "starting…" }, size = 14.sp, color = p.mute)
+                T(login.detail.ifEmpty { "starting…" }, size = Size.Ui, color = p.mute)
             }
             "browser" -> {
                 LaunchedEffect(login.url) { onOpen(login.url) }
-                T("Continue in the browser", size = 16.sp, weight = Strong)
+                T("Continue in the browser", size = Size.Title, weight = Strong)
                 T(
                     if (remote) "Finish on the page that opened, then paste the code or final redirect URL below."
                     else "Finish on the page that opened. It redirects back to Orb.",
-                    size = 13.sp,
+                    size = Size.Secondary,
                     color = p.mute,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -467,9 +448,9 @@ private fun McpLoginCard(
                     Btn("cancel", onClick = onClose)
                 }
                 login.prompt?.takeIf { it.kind == "manual_code" }?.let { pr ->
-                    T(pr.message, size = 13.sp, color = p.meta)
+                    T(pr.message, size = Size.Secondary, color = p.meta)
                     Row(
-                        Modifier.fillMaxWidth().clip(Soft).border(1.dp, if (paste.isEmpty()) p.rule else p.fg, Soft).padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                        Modifier.fillMaxWidth().clip(Pane).background(p.recessed).padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Box(Modifier.weight(1f)) {
@@ -477,12 +458,12 @@ private fun McpLoginCard(
                                 value = paste,
                                 onValueChange = { paste = it },
                                 modifier = Modifier.fillMaxWidth(),
-                                textStyle = type(14.sp, p.fg),
+                                textStyle = type(Size.Ui, p.fg),
                                 cursorBrush = SolidColor(p.fg),
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                             )
-                            if (paste.isEmpty()) T(pr.placeholder.ifEmpty { "paste code or redirect URL" }, size = 14.sp, color = p.meta, lines = 1)
+                            if (paste.isEmpty()) T(pr.placeholder.ifEmpty { "paste code or redirect URL" }, size = Size.Ui, color = p.meta, lines = 1)
                         }
                         Btn("save", inverted = true) {
                             if (paste.isNotBlank()) {
@@ -494,15 +475,15 @@ private fun McpLoginCard(
                 }
             }
             "done" -> {
-                T("Signed in", size = 16.sp, weight = Strong)
+                T("Signed in", size = Size.Title, weight = Strong)
                 Btn("done", inverted = true, onClick = onClose)
             }
             "failed" -> {
-                T(login.detail.ifEmpty { "sign-in failed" }, size = 14.sp, color = Ink.Rupture)
+                T(login.detail.ifEmpty { "Sign-in failed" }, size = Size.Ui, color = failInk())
                 Btn("close", onClick = onClose)
             }
             else -> {
-                T(login.detail.ifEmpty { login.state }, size = 14.sp, color = p.mute)
+                T(login.detail.ifEmpty { login.state }, size = Size.Ui, color = p.mute)
                 Btn("cancel", onClick = onClose)
             }
         }

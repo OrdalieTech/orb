@@ -2,10 +2,7 @@ package tech.ordalie.orb.ui
 
 import android.content.Context
 import androidx.compose.runtime.snapshots.SnapshotStateList
-import kotlin.math.roundToInt
-import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.first
 import tech.ordalie.orb.Runtime
 import tech.ordalie.orb.core.*
 
@@ -68,20 +65,49 @@ class Ctx(
 
     suspend fun image(tab: String, ref: String, px: Int): String? = v.ask("image", "tab" to tab, "ref" to ref, "px" to px).obj?.optString("data")?.ifEmpty { null }
 
-    /** Where the next message goes: a new conversation on this phone, an Orb running somewhere, or a folder of a machine. */
+    /** A picture file on [machine], read through it as the web app reads one, as base64; null when it is no image the phone decodes. */
+    suspend fun picture(machine: String, path: String): String? =
+        v.fsRead(machine, path).first?.takeIf { it.binary && it.mime.startsWith("image/") && it.mime != "image/svg+xml" }?.content?.ifEmpty { null }
+
+    /** The route's device: this phone or a paired machine that starts Orb, or any Orb running somewhere, to open. */
     fun chooseWhere() {
-        val running = v.home.machines.flatMap { m -> m.running.filterNot { it.open }.map { m.id to it } } // an open conversation already follows those
-        val hosts = v.home.machines.filter { !it.self && it.launch }
-        val labels = listOf("new on this phone") + running.map { it.second.label } + hosts.map { "a folder on ${it.name}…" }
-        val hues = listOf(v.hue(v.state.self)) + running.map { v.hue(it.first) } + hosts.map { v.hue(it.id) }
-        pick(Picker("run on", labels, hues = hues) { choice ->
+        val running = v.home.machines.flatMap { m -> m.running.map { m.id to it } }
+        val hosts = v.home.machines.filter { !it.self && it.launch && it.connected }
+        val labels = listOf("this phone") + hosts.map { it.name } + running.map { "open · " + it.second.label }
+        // Devices carry their diamond; a conversation to open carries nothing in front.
+        val hues: List<Int?> = listOf(v.hue(v.state.self)) + hosts.map { v.hue(it.id) } + running.map { null }
+        val now = nav.target?.first?.let { id -> hosts.firstOrNull { it.id == id }?.name } ?: "this phone"
+        pick(Picker("device", labels, now, hues) { choice ->
             val at = labels.indexOf(choice)
             when {
-                at == 0 -> start(v.state.self)
-                at <= running.size -> open("i:" + running[at - 1].second.instance)
-                else -> nav.go(Screen.Device(hosts[at - 1 - running.size].id))
+                at <= 0 -> aim(v.state.self)
+                at <= hosts.size -> aim(hosts[at - 1].id)
+                else -> open("i:" + running[at - 1 - hosts.size].second.instance)
             }
         })
+    }
+
+    /** The route's folder: the machine's default, one it worked in lately, or another by path. */
+    fun chooseFolder(peer: String) {
+        val m = v.machine(peer)
+        val folders = m?.folders.orEmpty().sortedByDescending { it.modified }.take(12)
+        val labels = listOf("default") + folders.map { tidy(it.cwd) } + listOfNotNull("another folder…".takeIf { m != null })
+        val cwd = nav.target?.second.orEmpty()
+        pick(Picker("folder on " + if (m == null || m.self) "this phone" else m.name, labels, if (cwd.isEmpty()) "default" else tidy(cwd)) { choice ->
+            val at = labels.indexOf(choice)
+            when {
+                at <= 0 -> aim(peer)
+                at <= folders.size -> aim(peer, folders[at - 1].cwd)
+                else -> nav.go(Screen.Device(peer))
+            }
+        })
+    }
+
+    /** The route's reasoning: the level new conversations start at on the machine. */
+    fun chooseLevel() {
+        val on = fresh ?: return
+        if (on.levels.isEmpty()) return
+        pick(Picker("reasoning", on.levels, on.thinking) { level -> rt.scope.launch { v.makeDefault(on.peer, on.model, level) } })
     }
 
     /** The model sheet, for a conversation or (t null) for the next one; with no model to choose,
@@ -91,55 +117,22 @@ class Ctx(
         if (on == null || on.models.isEmpty()) nav.go(Screen.Providers(on?.peer ?: v.state.self)) else deck(on)
     }
 
-    /** A Home row held down: what its tab's menu offers, plus deleting a thread no Orb has open,
-     *  which, unlike closing, removes it for good (and asks first). */
+    /** A Home row held down: rename it, or tidy the history: archive it, or delete a thread no Orb
+     *  runs, for good (asked first). Conversations are never closed: the view keeps what is loaded. */
     fun threadMenu(e: Entry) {
-        val t = v.tab(e.tab)
-        pick(Picker(named(e.title), listOfNotNull("rename", "archive", "close conversation".takeIf { t != null }, "delete forever".takeIf { e.deletable })) {
+        pick(Picker(named(e.title), listOfNotNull("rename", "archive", "delete forever".takeIf { e.deletable })) {
             when (it) {
                 "rename" -> rename(Rename(e.title) { name -> v.send("rename", "key" to e.key, "name" to name) })
                 "archive" -> v.archive(e.key, true)
-                "close conversation" -> t?.let(::close)
                 else -> pick(Picker("delete ${named(e.title)}? it cannot come back", listOf("delete forever", "keep it")) { yes -> if (yes == "delete forever") v.send("delete", "key" to e.key) })
             }
         })
     }
 
-    /** A tab held down: rename its conversation, or stop following it. */
-    fun tabMenu(t: Tab) = pick(Picker(t.name, listOf("rename", "close conversation")) {
-        if (it == "rename") rename(Rename(t.title) { name -> v.send("rename", "tab" to t.id, "name" to name) }) else close(t)
-    })
+    /** A conversation held down: its Home row's menu, or with no row yet, renaming it. */
+    fun tabMenu(t: Tab) = v.home.entries.firstOrNull { it.tab == t.id }?.let(::threadMenu)
+        ?: rename(Rename(t.title) { name -> v.send("rename", "tab" to t.id, "name" to name) })
 
-    /** Stops following a conversation; if it was on screen, its neighbour shows (the next, else the
-     *  previous), Home once none is left. Its thread stays where it runs, so for a few seconds an
-     *  undo opens it again in its place. */
-    fun close(t: Tab) {
-        val tabs = v.state.tabs
-        val at = tabs.indexOfFirst { it.id == t.id }
-        val shown = nav.open?.id == t.id
-        v.send("close", "tab" to t.id)
-        v.home.entries.firstOrNull { it.tab == t.id }?.let { e ->
-            val again: () -> Unit = {
-                rt.scope.launch {
-                    v.ask("open", "key" to e.key).obj?.optString("tab")?.takeIf(String::isNotEmpty)?.let { id ->
-                        val target = clampReopenIndex(at, v.state.tabs.size)
-                        v.send("move", "tab" to id, "to" to target)
-                        nav.show(id)
-                    }
-                }
-            }
-            nav.closed = t.name to again
-            nav.reopen += again
-        }
-        if (!shown) return
-        val nextId = nextTabAfterClose(tabs.map { it.id }, at) ?: return nav.home()
-        rt.scope.launch { snapshotFlow { v.state.tabs.none { it.id == t.id } }.first { it }; nav.show(nextId) }
-    }
-
-    /** A conversation's plan windows: what is left of each and when it resets, from its Orb's last reading. */
-    fun usage(t: Tab) = t.usage?.let { u ->
-        val time = java.text.SimpleDateFormat("EEE HH:mm", java.util.Locale.getDefault())
-        pick(Picker(listOf(t.model.substringBefore('/'), u.plan, "read " + ago(u.at)).filter(String::isNotEmpty).joinToString(" · "),
-            u.windows.map { "${it.name} · ${it.left.roundToInt()}% left" + if (it.resets > 0) " · resets ${time.format(it.resets)}" else "" }) {})
-    }
+    /** Usage (活動限界) for a conversation: its plan windows and its context, in a sheet. */
+    fun usage(t: Tab) { nav.usage = t.id }
 }

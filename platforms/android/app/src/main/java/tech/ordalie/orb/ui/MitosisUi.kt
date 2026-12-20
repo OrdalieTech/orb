@@ -19,6 +19,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.*
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -84,84 +86,74 @@ private fun install(modules: ModuleInstallClient, scanner: GmsBarcodeScanner, sa
         .addOnFailureListener { modules.unregisterListener(listener); failed() }
 }
 
+/**
+ * Mitosis (同期): how this phone joins the others, peer to peer: pairing a computer (scan its code,
+ * paste one, or invite it), the files every device shares, this phone's id; the devices themselves
+ * are under Machines.
+ */
 @Composable
 fun ColumnScope.MitosisScreen(c: Ctx) {
     val v = c.v
     val context = LocalContext.current
-    Header("Mitosis", sub = if (v.state.up) "on · peer to peer" else "starting", back = c.nav::back)
+    val others = v.home.machines.filter { !it.self }
     if (v.state.acting) PatternBlue(stop = { v.state.tabs.filter { it.acting }.forEach { v.send("abort", "tab" to it.id) } })
-    LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = Margin)) {
-        item {
-            // One gesture pairs a computer: it shows a QR code, this phone photographs it, the computer says yes.
-            Column(Modifier.fillMaxWidth().padding(bottom = 18.dp).press { context.scan { c.nav.go(Screen.Join(it)) } }
-                .border(1.dp, p.mute, Pane).padding(16.dp)) {
-                T("Pair a computer", size = Size.Title, weight = Strong)
-                T("On the computer, run", Modifier.padding(top = 10.dp), color = p.mute)
-                Box(Modifier.padding(vertical = 8.dp).border(1.dp, p.rule, Soft).padding(horizontal = 12.dp, vertical = 8.dp)) { T("orb mitosis", weight = Strong) }
-                T("then photograph its QR code. It asks you to approve this phone there.", size = 13.sp, color = p.meta)
-                Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Btn("scan", inverted = true) { context.scan { c.nav.go(Screen.Join(it)) } }
-                    Btn("paste code") { c.nav.go(Screen.Join(context.paste())) }
-                }
+    SettingsPage(c, Section.Mitosis.kanji, Section.Mitosis.word, sub = if (v.state.up) "on · peer to peer · ${v.state.summary}" else "starting") {
+        // One gesture pairs a computer: it shows a QR code, this phone photographs it, the computer says yes.
+        SetGroup("pair a computer", note = "On the computer, run orb mitosis, then photograph its QR code. It asks you to approve this phone there.") {
+            SetRow("Scan its code", onClick = { context.scan { c.nav.go(Screen.Join(it)) } }) { ActionKey("scan") { context.scan { c.nav.go(Screen.Join(it)) } } }
+            SetRow("Paste a code", onClick = { c.nav.go(Screen.Join(context.paste())) }) { ActionKey("paste") { c.nav.go(Screen.Join(context.paste())) } }
+            SetRow("Invite a computer", "Show a code it can join with, or reach it over SSH.", onClick = { c.nav.go(Screen.Invite) }) { ChevronIcon(IconDir.Right, p.faint, size = 10.dp) }
+        }
+        SetGroup("shared") {
+            SetRow("Shared files", "What every paired device sees.", onClick = { c.nav.go(Screen.Files("mitosis")) }) { ChevronIcon(IconDir.Right, p.faint, size = 10.dp) }
+            SetRow("Devices", if (others.isEmpty()) "None paired yet." else "${others.count { it.connected }} of ${others.size} connected.", onClick = { c.nav.go(Screen.SettingsSection(Section.Machines)) }) {
+                SetValue("${others.size}"); ChevronIcon(IconDir.Right, p.faint, size = 10.dp)
             }
         }
-        val devices = v.home.machines.filter { !it.self }
-        item { Slot("devices", if (devices.isEmpty()) "none yet" else "${devices.count { it.connected }} / ${devices.size} connected") {} }
-        items(devices, key = { it.id }) { PeerRow(it, c) }
-        item {
-            Slot("this phone", modifier = Modifier.padding(top = 18.dp)) {
-                T(v.state.self, size = 13.sp, color = p.mute)
-                Row(Modifier.padding(vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { Btn("invite a computer") { c.nav.go(Screen.Invite) } }
-                T("Each device is approved by fingerprint on its own screen. Pairs stay paired and reconnect by themselves; forget revokes one.", Modifier.padding(bottom = 24.dp), size = Size.Label, color = p.meta)
-            }
-        }
+        SetGroup("this phone") { SetRow(v.state.self.ifEmpty { "starting" }, "Its id, as the other devices know it.", mono = true) }
     }
 }
 
+/**
+ * A paired device on Machines: its diamond (in `track` while it is away), its name, sessions and
+ * version, online or not; an update when it is behind. A tap browses its folders (or, for one that
+ * starts no Orb, offers its menu); held, the menu: folders, providers, plugins, colour, rename,
+ * forget.
+ */
 @Composable
-private fun PeerRow(peer: Machine, c: Ctx) = Column(Modifier.animateContentSize()) {
+internal fun MachineRow(peer: Machine, c: Ctx) {
     val scope = rememberCoroutineScope()
     var updating by remember(peer.version) { mutableStateOf("") }
-    Row(
-        Modifier.fillMaxWidth().press { peer.running.firstOrNull()?.let { c.open("i:" + it.instance) } }.padding(vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    val menu = { machineMenu(peer, c) }
+    SetRow(
+        peer.name,
+        updating.ifEmpty { listOfNotNull(if (peer.connected) "${peer.running.size} session" + (if (peer.running.size == 1) "" else "s") else "away", peer.version.ifEmpty { null }?.let { "orb $it" }).joinToString(" · ") },
+        labelInk = if (peer.connected) p.fg else p.meta,
+        mark = { Diamond(if (peer.connected) hue(c.v.hue(peer.id)) else p.track, 9.dp) },
+        onLong = menu,
+        onClick = { if (peer.launch) c.nav.go(Screen.Device(peer.id)) else menu() },
     ) {
-        Where(c.v.hue(peer.id), live = peer.running.any { it.busy }, phone = if (peer.connected) p.fg else p.rule)
-        Column(Modifier.weight(1f)) {
-            T(peer.name, size = 17.sp, weight = if (peer.connected) Strong else Regular, color = if (peer.connected) p.fg else p.meta)
-            T(listOfNotNull(if (peer.connected) "${peer.running.size} session" + (if (peer.running.size == 1) "" else "s") else "disconnected", peer.id.substringAfterLast(":").take(6), peer.version.ifEmpty { null }?.let { "orb $it" }).joinToString(" · "), size = Size.Label, color = p.meta)
-            if (updating.isNotEmpty()) T(updating, size = Size.Label, color = p.mute)
-        }
         // A device behind the latest release updates from here (its Orb swaps itself and restarts Mitosis).
         c.rt.effectiveLatest.takeIf { it.isNotEmpty() && peer.version.isNotEmpty() && peer.connected && Release.newer(it, peer.version) && updating.isEmpty() }?.let { next ->
-            Btn("update") { updating = "updating to $next…"; scope.launch { c.v.ask("update", "machine" to peer.id).let { updating = it.error ?: it.result?.toString().orEmpty() } } }
+            ActionKey("update") { updating = "updating to $next…"; scope.launch { c.v.ask("update", "machine" to peer.id).let { updating = it.error ?: it.result?.toString().orEmpty() } } }
         }
-        // Named here (it may not say its own name), color-pinned, or forgotten.
-        Box(Modifier.press {
-            c.pick(Picker(peer.name, listOf("change color", "rename", "forget · revoke its access")) { opt ->
-                when (opt) {
-                    "change color" -> {
-                        val currentLabel = if (peer.hue in 1..HueNames.size) HueNames[peer.hue - 1] else "auto"
-                        c.pick(
-                            Picker(
-                                title = "color · ${peer.name}",
-                                options = listOf("auto") + HueNames,
-                                selected = currentLabel,
-                                hues = listOf(0) + (1..HueNames.size).toList(),
-                            ) { chosen ->
-                                val nextHue = if (chosen == "auto") 0 else HueNames.indexOf(chosen) + 1
-                                c.v.setHue(peer.id, nextHue)
-                            },
-                        )
-                    }
-                    "rename" -> c.rename(Rename(peer.name) { name -> c.v.send("rename", "machine" to peer.id, "name" to name) })
-                    else -> c.v.send("forget", "machine" to peer.id)
-                }
-            })
-        }.padding(8.dp)) { MoreIcon(p.meta, size = 18.dp) }
+        SetValue(if (peer.connected) "online" else "away", if (peer.connected) p.active else p.faint)
+        Box(Modifier.press(onClick = menu).semantics { contentDescription = "more" }.padding(4.dp)) { MoreIcon(p.meta, size = 16.dp) }
     }
-    Rule()
 }
+
+/** What a paired device offers, named here (it may not say its own name), colour-pinned or forgotten. */
+private fun machineMenu(peer: Machine, c: Ctx) =
+    c.pick(Picker(peer.name, listOfNotNull("browse folders".takeIf { peer.launch }, "providers & accounts", "plugins", "change colour", "rename", "forget · revoke its access")) { opt ->
+        when (opt) {
+            "browse folders" -> c.nav.go(Screen.Device(peer.id))
+            "providers & accounts" -> c.nav.go(Screen.Providers(peer.id))
+            "plugins" -> c.nav.go(Screen.Plugins(peer.id))
+            "change colour" -> chooseHue(c, peer.id, peer.name, peer.hue)
+            "rename" -> c.rename(Rename(peer.name) { name -> c.v.send("rename", "machine" to peer.id, "name" to name) })
+            else -> c.v.send("forget", "machine" to peer.id)
+        }
+    })
 
 private data class SpreadHost(val alias: String, val hostname: String, val user: String, val port: Int)
 private data class SpreadClient(val id: String, val name: String, val found: Boolean)
@@ -248,10 +240,10 @@ fun ColumnScope.InviteScreen(c: Ctx) {
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             T("on the computer, run", Modifier.weight(1f), label = true)
-            T(if (inv == null) "creating" else "%d:%02d · single use".format(left / 60, left % 60), size = Size.Label, color = if (left > 0 || inv == null) p.meta else Ink.Rupture)
+            T(if (inv == null) "creating" else "%d:%02d · single use".format(left / 60, left % 60), size = Size.Label, color = if (left > 0 || inv == null) p.meta else failInk())
         }
-        Box(Modifier.fillMaxWidth().border(1.dp, p.fg, Pane).padding(14.dp)) {
-            T("orb mitosis join " + code.ifEmpty { "…" }, size = 12.sp, color = if (left > 0) p.fg else p.meta)
+        Box(Modifier.fillMaxWidth().clip(Pane).background(p.raised).padding(14.dp)) {
+            T("orb mitosis join " + code.ifEmpty { "…" }, size = Size.Secondary, color = if (left > 0) p.fg else p.meta, mono = true)
         }
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -275,16 +267,16 @@ fun ColumnScope.InviteScreen(c: Ctx) {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.weight(1f).border(1.dp, p.rule, Pane).padding(horizontal = 12.dp, vertical = 10.dp)) {
+            Box(Modifier.weight(1f).clip(Pane).background(p.recessed).padding(horizontal = 12.dp, vertical = 10.dp)) {
                 BasicTextField(
                     value = sshTarget,
                     onValueChange = { sshTarget = it; spreadError = "" },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    textStyle = type(13.sp, p.fg),
+                    textStyle = type(Size.Secondary, p.fg),
                     cursorBrush = SolidColor(p.fg),
                 )
-                if (sshTarget.isEmpty()) T("ssh user@host or host alias", size = 13.sp, color = p.meta, lines = 1)
+                if (sshTarget.isEmpty()) T("ssh user@host or host alias", size = Size.Secondary, color = p.meta, lines = 1)
             }
             Btn(if (spreading) "…" else "spread", inverted = true) { runSpread() }
         }
@@ -297,12 +289,11 @@ fun ColumnScope.InviteScreen(c: Ctx) {
                     val selected = sshTarget.trim() == host.alias
                     Box(
                         Modifier.clip(Pane)
-                            .background(if (selected) p.raised else Color.Transparent)
-                            .border(1.dp, if (selected) p.mute else p.rule, Pane)
+                            .background(if (selected) p.sunk else p.recessed)
                             .press { sshTarget = host.alias; spreadError = "" }
                             .padding(horizontal = 10.dp, vertical = 5.dp),
                     ) {
-                        T(host.alias, size = 12.sp, weight = if (selected) Strong else Medium, color = if (selected) p.fg else p.mute, lines = 1)
+                        T(host.alias, size = Size.Caption, weight = if (selected) Strong else Medium, color = if (selected) p.fg else p.mute, lines = 1)
                     }
                 }
             }
@@ -310,11 +301,11 @@ fun ColumnScope.InviteScreen(c: Ctx) {
         if (spreadStatus.isNotEmpty()) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (spreading) Dot(p.mute, pulse = true)
-                T(spreadStatus, size = 12.sp, color = p.mute)
+                T(spreadStatus, size = Size.Caption, color = p.mute)
             }
         }
         if (spreadError.isNotEmpty()) {
-            T(spreadError, size = 12.sp, color = Ink.Rupture)
+            T(spreadError, size = Size.Secondary, color = failInk())
         }
 
         if (clients.isNotEmpty()) {
@@ -327,7 +318,7 @@ fun ColumnScope.InviteScreen(c: Ctx) {
                 clients.forEach { client ->
                     Box(
                         Modifier.clip(Pane)
-                            .border(1.dp, p.rule, Pane)
+                            .background(p.recessed)
                             .press {
                                 if (code.isNotEmpty()) {
                                     val prompt = "Install Orb if needed (curl -fsSL https://raw.githubusercontent.com/OrdalieTech/orb/main/scripts/install.sh | sh) and join my Mitosis mesh by running: orb mitosis join $code"
@@ -336,7 +327,7 @@ fun ColumnScope.InviteScreen(c: Ctx) {
                             }
                             .padding(horizontal = 10.dp, vertical = 5.dp),
                     ) {
-                        T("hand to ${client.name}", size = 12.sp, weight = Medium, color = p.mute, lines = 1)
+                        T("hand to ${client.name}", size = Size.Caption, weight = Medium, color = p.mute, lines = 1)
                     }
                 }
             }
@@ -379,21 +370,21 @@ fun ColumnScope.JoinScreen(c: Ctx, text: String) {
                 if (!editing && inviter.isNotEmpty()) {
                     // A valid code reads as what it is: an invitation from one machine, for a while.
                     val left = (expires - System.currentTimeMillis() / 1000).coerceAtLeast(0)
-                    Column(Modifier.fillMaxWidth().border(1.dp, p.fg, Pane).padding(16.dp)) {
+                    Column(Modifier.fillMaxWidth().clip(Pane).background(p.raised).padding(16.dp)) {
                         T("invitation from", label = true, color = p.meta)
-                        T(inviter.substringAfterLast(':').take(8), Modifier.padding(vertical = 8.dp), size = 28.sp, weight = Strong)
+                        T(inviter.substringAfterLast(':').take(8), Modifier.padding(vertical = 8.dp), size = 28.sp, weight = Strong, mono = true)
                         T(inviter, size = Size.Label, color = p.meta)
                         Row(Modifier.padding(top = 12.dp)) {
-                            T(if (left > 0) "valid %d:%02d · single use".format(left / 60, left % 60) else "expired", Modifier.weight(1f), size = 13.sp, color = if (left > 0) p.mute else Ink.Rupture)
-                            Box(Modifier.press { editing = true }) { T("edit", size = 13.sp, color = p.meta) }
+                            T(if (left > 0) "valid %d:%02d · single use".format(left / 60, left % 60) else "expired", Modifier.weight(1f), size = Size.Secondary, color = if (left > 0) p.mute else failInk())
+                            Box(Modifier.press { editing = true }) { T("edit", size = Size.Secondary, color = p.meta) }
                         }
                     }
                     T("Pairing lets this device read and drive the phone's conversations. Once it approves the phone, the phone gets its conversations and can start Orb in its folders. Pair only with a device you know.", size = Size.Label, color = p.meta)
                 } else {
                     T("Paste the code from  orb mitosis,  or scan its QR code.", color = p.mute)
-                    Box(Modifier.fillMaxWidth().heightIn(min = 120.dp).border(1.dp, p.fg, Pane).padding(16.dp)) {
-                        BasicTextField(value, { value = it; error = "" }, Modifier.fillMaxWidth(), textStyle = type(12.sp, p.fg), cursorBrush = SolidColor(p.fg))
-                        if (value.isEmpty()) T("orb-mitosis:v1:…", color = p.meta, size = 12.sp)
+                    Box(Modifier.fillMaxWidth().heightIn(min = 120.dp).clip(Pane).background(p.recessed).padding(16.dp)) {
+                        BasicTextField(value, { value = it; error = "" }, Modifier.fillMaxWidth(), textStyle = mono(Size.Secondary, p.fg), cursorBrush = SolidColor(p.amber))
+                        if (value.isEmpty()) T("orb-mitosis:v1:…", color = p.meta, size = Size.Caption)
                     }
                     if (inviter.isNotEmpty()) T("from " + inviter.substringAfterLast(':').take(8), size = Size.Label, color = p.meta)
                 }
@@ -402,14 +393,14 @@ fun ColumnScope.JoinScreen(c: Ctx, text: String) {
                     Btn("scan") { context.scan { value = it } }
                     Btn("paste") { value = context.paste() }
                 }
-                if (error.isNotEmpty()) T(error, color = Ink.Rupture)
+                if (error.isNotEmpty()) T(error, color = failInk())
             } else {
                 T(if (state == "paired") "Paired" else "Approve on the computer", Modifier.padding(top = 12.dp), size = 24.sp, weight = Strong)
                 T(if (state == "paired") "The computer said yes. Its sessions appear on Home." else "On the computer, answer y. It shows this phone as", color = p.mute)
                 if (state != "paired") {
                     // The fingerprint exactly as the terminal prints it, its start large enough to compare at a glance.
-                    T(v.state.self.substringAfterLast(':').take(8), size = 28.sp, weight = Strong)
-                    T(v.state.self, size = 13.sp, color = p.meta)
+                    T(v.state.self.substringAfterLast(':').take(8), size = 28.sp, weight = Strong, mono = true)
+                    T(v.state.self, size = Size.Secondary, color = p.meta, mono = true)
                     Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Dot(p.mute, pulse = true); Spacer(Modifier.width(10.dp)); T(if (state == "claiming") "reaching the computer" else "waiting for the yes", Modifier.weight(1f), color = p.mute)
                         Btn("cancel") { v.send("join.cancel") }

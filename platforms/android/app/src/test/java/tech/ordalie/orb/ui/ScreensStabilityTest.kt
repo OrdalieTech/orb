@@ -161,7 +161,7 @@ class ScreensStabilityTest {
         draw { Interrupt(ask) { answers += it } }
         assertTrue("the choices are on screen", shown("approve once"))
         assertTrue(shown("deny with a reason"))
-        assertTrue(shown("back  ·  dismiss"))
+        assertTrue(shown("later"))
         compose.onNodeWithText("approve once").performClick()
         assertEquals(listOf<String?>("y approve once"), answers)
     }
@@ -299,34 +299,36 @@ class ScreensStabilityTest {
 
     @Test fun homeBeforeTheViewSaysAnything() {
         screen(JSONObject().put("self", "me").put("up", true).put("summary", "starting")) { Home(it) }
-        assertTrue(shown("reading conversations…"))
-        assertTrue(shown("this phone"))
-        assertTrue(shown("pair"))
-        assertTrue(shown("Message…"))
+        assertTrue(shown("Reading conversations…"))
+        assertTrue(compose.onAllNodesWithText("This phone").fetchSemanticsNodes().isNotEmpty())
+        assertTrue(shown("Pair a device"))
+        assertTrue(shown("Message, or / for commands"))
     }
 
     @Test fun homeWithOnlyThisPhoneOffersToPair() {
         screen(JSONObject().put("self", "me").put("up", true).put("summary", "idle"),
             home(machine("me", "Pixel", self = true), entries = JSONArray().put(entry("t:me|1", "", "me")))) { Home(it) }
-        assertTrue(shown("No paired devices"))
+        assertTrue(shown("Pair a device"))
         assertTrue(shown("New session"))
-        compose.onNodeWithText("pair").performClick()
+        compose.onNodeWithText("Pair a device").performClick()
     }
 
-    @Test fun homeWithManyMachinesListsEachAndNarrowsToOne() {
+    @Test fun homeWithManyMachinesListsEveryConversationInOneListAndSearchNarrowsIt() {
         val names = listOf("MacBook", "lab-3", "Fedora", "Chrome", "Firefox", "Safari")
         val entries = JSONArray()
-        names.forEachIndexed { i, n -> entries.put(entry("t:m$i|1", "thread on $n", "m$i")) }
+        names.forEachIndexed { i, n -> entries.put(entry("t:m$i|1", "thread on $n", "m$i").put("where", n).put("folder", "w")) }
         screen(JSONObject().put("self", "me").put("up", true).put("summary", "2 working · on MacBook"),
             home(machine("me", "Pixel", self = true), *names.mapIndexed { i, n -> machine("m$i", n, running = if (i == 0) 2 else 0) }.toTypedArray(), entries = entries)) { Home(it) }
         picture("home-many")
-        names.forEach { assertTrue("$it has no card", compose.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty()) }
-        assertTrue("the prompt box went off screen", shown("Message…"))
-        compose.onNodeWithText("Thread on MacBook").assertExists()
-        compose.onAllNodesWithText("MacBook")[0].performClick()
+        // One list, never grouped by device: each row names its device under its title.
+        names.forEach { compose.onNodeWithText("Thread on $it").assertExists(); compose.onNodeWithText("$it · w").assertExists() }
+        assertTrue("the prompt box went off screen", shown("Message, or / for commands"))
+        compose.onNodeWithContentDescription("search").performClick()
+        compose.onNodeWithContentDescription("filter").performTextInput("lab-3")
         compose.waitForIdle()
-        assertTrue(gone("Thread on lab-3"))
-        assertTrue(shown("Message…"))
+        assertTrue(gone("Thread on MacBook"))
+        assertTrue(shown("Thread on lab-3"))
+        assertTrue(shown("Message, or / for commands"))
     }
 
     // A conversation
@@ -338,28 +340,30 @@ class ScreensStabilityTest {
             .put("usage", JSONObject().put("plan", "max").put("windows", JSONArray().put(JSONObject().put("name", "Sonnet 7d").put("left", 12.0).put("resets", System.currentTimeMillis() + 3_600_000)))))))
         say(JSONObject().put("t", "rows").put("tab", "t").put("at", 0).put("rows", JSONArray()
             .put(JSONObject().put("k", "0").put("kind", "you").put("text", "run the tests"))
-            .put(JSONObject().put("k", "1").put("kind", "run").put("live", true).put("what", "ran 2 commands").put("actions", JSONArray()
-                .put(JSONObject().put("k", "1a").put("verb", "bash").put("target", "make test").put("live", true))
-                .put(JSONObject().put("k", "1b").put("verb", "read").put("target", "go.mod"))))))
+            .put(JSONObject().put("k", "1").put("kind", "run").put("live", true).put("now", "make test")
+                .put("say", JSONArray().put(JSONObject().put("t", "Read ")).put(JSONObject().put("t", "go.mod").put("c", true))).put("actions", JSONArray()
+                .put(JSONObject().put("k", "1a").put("verb", "bash").put("did", "ran").put("target", "make test").put("live", true))
+                .put(JSONObject().put("k", "1b").put("verb", "read").put("did", "read").put("target", "go.mod"))))))
         until("the rows never came") { rt.view.rows["t"]?.size == 2 }
         var tab by mutableStateOf(rt.view.tab("t")!!)
         screen { Chat(it, tab) }
         picture("chat-streaming")
-        assertTrue(shown("bash: make test"))
-        assertTrue(shown("Steer…"))
-        compose.onNodeWithContentDescription("stop").assertIsDisplayed()
-        // Everything the strip says fits a phone, its terminal included.
-        compose.onNodeWithContentDescription("terminal").assertIsDisplayed()
-        assertTrue(shown("42%"))
-        compose.onNodeWithText("bash: make test").performClick()
-        compose.waitForIdle()
+        // The running pill says the step under way; the composer steers and stops.
         assertTrue(shown("make test"))
+        assertTrue(shown("Steer, or / for commands"))
+        compose.onAllNodesWithContentDescription("stop")[0].assertIsDisplayed()
+        // Everything the composer's foot says fits a phone, the menu above included.
+        compose.onNodeWithContentDescription("menu").assertIsDisplayed()
+        assertTrue(shown("42%"))
+        compose.onNodeWithContentDescription("open steps").performClick()
+        compose.waitForIdle()
+        assertTrue(compose.onAllNodesWithText("make test").fetchSemanticsNodes().size >= 2)
 
         // Typed while it works, a message steers it.
         compose.onAllNodes(hasSetTextAction())[0].performTextInput("also run lint")
         compose.waitForIdle()
         assertTrue(shown("queue"))
-        compose.onNodeWithContentDescription("send").performClick()
+        compose.onNodeWithContentDescription("steer").performClick()
         until("the steer never went") { sent("steer").isNotEmpty() }
         assertEquals("also run lint", sent("steer").single().optString("text"))
 

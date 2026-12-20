@@ -6,6 +6,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.viewinterop.AndroidView
@@ -96,11 +97,11 @@ fun ColumnScope.TerminalScreen(c: Ctx, on: Tab?) {
         T(linux.state.ifEmpty { "Linux is not set up yet: it installs by itself when Orb starts." }, Modifier.padding(horizontal = Margin), color = p.mute)
         return
     }
-    val bg = DarkPalette.bg.toArgb()
-    Box(Modifier.weight(1f).fillMaxWidth().background(DarkPalette.bg).padding(horizontal = 6.dp)) {
+    val bg = DarkPalette.code.toArgb()
+    Box(Modifier.weight(1f).fillMaxWidth().background(DarkPalette.code).padding(horizontal = 6.dp)) {
         AndroidView(factory = { context ->
             TerminalColors.COLOR_SCHEME.updateWith(Properties().apply {
-                setProperty("background", hex(bg)); setProperty("foreground", hex(DarkPalette.fg.toArgb())); setProperty("cursor", hex(Ink.Rupture.toArgb()))
+                setProperty("background", hex(bg)); setProperty("foreground", hex(DarkPalette.fg.toArgb())); setProperty("cursor", hex(DarkPalette.amber.toArgb()))
             })
             TerminalView(context, null).apply {
                 setBackgroundColor(bg)
@@ -148,8 +149,8 @@ private fun Keys() {
 
 @Composable
 private fun Key(label: String, on: Boolean = false, press: () -> Unit) =
-    Box(Modifier.background(if (on) DarkPalette.fg else DarkPalette.raised).press(onClick = press).padding(horizontal = 12.dp, vertical = 8.dp)) {
-        T(label, size = 15.sp, color = if (on) DarkPalette.bg else DarkPalette.fg)
+    Box(Modifier.clip(Soft).background(if (on) DarkPalette.sunk else DarkPalette.raised).press(onClick = press).padding(horizontal = 12.dp, vertical = 8.dp)) {
+        T(label, size = 15.sp, color = DarkPalette.fg, weight = if (on) Strong else Regular, mono = true)
     }
 
 @Composable

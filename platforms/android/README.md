@@ -13,9 +13,11 @@ Compose UI ── core/View ── orb app (mitosis/view) ── this phone's Mi
 - `core/View` keeps what the view sends (its state, Home, each followed conversation's rows) and
   sends intents back. Following Orbs, folding their events into rows, markdown, interrupts,
   pairing and sign-in are the view's, in Go, shared with the iOS and desktop apps.
-- `ui/` draws six primitives — session row, turn, tool line, prompt box, slot, interrupt — in
-  Iosevka Term Curly, shared with Desktop via `platforms/desktop/assets`. One bar holds
-  the wordmark (Home), a tab per open session once there are several, and the menu.
+- `ui/` draws `docs/DESIGN.md` in its two voices, Orb Sans for what people read and Term Curly
+  for what machines produce (fonts shared with Desktop via `platforms/desktop/assets`). Home is
+  one list of every conversation by activity, search and new above it, the grid button (overview,
+  usage, settings) below; a conversation is its header, log and dock, a swipe away from Home;
+  the overview, Usage and the question takeover sit above.
 
 The Gradle task `orbCore` cross-compiles `./cmd/orb` (`GOOS=android GOARCH=arm64 CGO_ENABLED=0`)
 into `liborb.so`; the APK installs it extracted because Android executes only files in
