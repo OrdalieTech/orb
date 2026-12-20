@@ -1,0 +1,341 @@
+# Orb design system
+
+Orb should be as calm and easy as the best chat apps, and still feel like an instrument. Prose
+comes first in a comfortable reading column. The machine's work folds into quiet lines you can
+open. Every drawn line carries a real value. And Orb keeps its own identity: kanji stamps and
+title cards, the Iosevka family, and one full-vermilion moment when the agent needs you. It
+draws on ChatGPT's calm, the warmth of friendly chat apps, Evangelion's interfaces and
+instruments (Teenage Engineering's screens, music plugins, terminals that draw). This file is
+the contract for Web, Desktop, Android and iOS; when a platform can't do something exactly,
+match the intent and say so in the commit body.
+
+## Principles
+
+1. **Two voices.** Orb Sans (proportional) for what people read and write: prose, titles,
+   messages, labels, buttons. Iosevka Term Curly (monospace) for what machines produce: code,
+   commands, paths, step lines, numbers, keys.
+2. **Reading first.** One centred column (740 max), prose at 15.5 with generous line height, the
+   work of tools folded into one line per turn. Nothing competes with the answer.
+3. **Every drawn line is a measurement.** Dials, orbits, traces and timelines encode a number the
+   view really has. No decorative lines, grids, stripes, glows, mascots or illustrations.
+4. **Colour is a touch, never a pane.** State colour lives in stamps, short text, keys, traces and
+   dial arcs. The one exception is the question takeover, which is full vermilion on purpose.
+5. **Flat content, lifted controls.** Everything is separated by tone, never by lines: no
+   outlined boxes, no side borders or accent stripes, no seams. What floats over content
+   (composer, running pill, menus, sheets) sits one fill step brighter than what is under it.
+   Only floating controls (the running pill, the Duo rail, round icon buttons, the jump to
+   latest key) also lift, with one soft shadow; content surfaces never cast one.
+6. **Lowercase, plain labels.** No uppercase or letter-spaced micro-labels, no numbered section
+   labels, no text under 12px, prose at most 70 characters wide.
+7. **Frequent actions are instant.** Anything done 100 times a day (switching conversations,
+   typing, sending) has no animation or at most 120 ms.
+
+## Tokens
+
+Two themes. Dark is the default; light is neutral aluminium grey (never beige or warm paper).
+All text is at least 4.5:1 against its surface; `faint` is the floor for text.
+
+| token | dark | light | use |
+|---|---|---|---|
+| `side` | `#0A0B0A` | `#DADAD8` | sidebar |
+| `panel` | `#121312` | `#E7E7E5` | main pane background |
+| `raised` | `#191A18` | `#F3F3F2` | composer, running pill, code, roster hover, assistant bubble (dark) |
+| `recessed` | `#1F201D` | `#DCDCDA` | assistant bubble (light), inline code, keys, chip hover |
+| `sunk` | `#2A2B27` | `#CDCDCA` | user bubble, active and hovered sidebar row, done stamp |
+| `track` | `#34352F` | `#C2C2BF` | the faint full-range line under every drawn value |
+| `fg` | `#E8E6E0` | `#111111` | primary text, needles, dots, send button |
+| `mute` | `#C9C7BF` | `#333333` | secondary text |
+| `meta` | `#A5A29A` | `#4F4F4D` | labels, previews, device names |
+| `faint` | `#85827B` | `#686866` | ages, captions, key hints, group labels |
+| `rupture` | `#FF4E26` | `#EC401A` | needs-you: stamp fill, question takeover |
+| `rupture-ink` | `#FF4E26` | `#B8300F` | red text on panes (question preview, "now") |
+| `crimson` | `#C73D1E` | `#A52D12` | failed stamp, failure text |
+| `amber` | `#F9AE77` | `#B5480C` | working: stamp, running time, live trace |
+| `on-amber` | `#101110` | `#FFFFFF` | text on the amber stamp |
+| `active` | `#5ABDAC` | `#0F6B5C` | approved (承認), timeline end node |
+| `plus` / `minus` | `#5CC48F` / `#FF7A5C` | `#1E7E5B` / `#B23A1E` | diff counts |
+
+Floating surfaces (composer, running pill, menus, sheets) use `raised` in light and `recessed`
+in dark. Floating controls add one soft shadow, `0 2px 8px` black at 6% (8% under the running
+pill), in both themes; the composer stays flat. Panels and windows over content (the model
+panel, menus, pickers, the Settings window) get a hairline edge, `0 0 0 1px` black at 9% in light
+and white at 8% in dark, and a two-layer shadow: panels `0 2px 6px` at 6% plus `0 8px 24px` at
+10% (dark 40% and 50%), windows `0 2px 6px` at 6% plus `0 18px 50px` at 16% (dark 40% and 60%).
+A window's veil blurs what is behind it (10px, saturation 85%) and lightens it in light
+(`#E7E7E5` at 35%) or darkens it in dark (black at 40%), so the window is the clearest thing on
+screen. Prototype `v23-modal-d-*`.
+On iOS, Settings and the model selector are the system's own sheet and popover instead (owner on
+the Duo, 2026-12-20: "closer to native components", "round much more the modals", "blur looks
+like shit"): Settings is a sheet fitted to its list (about 600×540 on wide screens, the full
+sheet folded) with the system's slide, dimming, corner rounding and swipe down; the model
+selector is a 280-wide popover on the composer's chip; its rows sit in grouped cards of radius 12
+and its switches are the system toggle tinted `fg`. No hand-made veil, blur or shadow on iOS.
+
+Device hues keep each platform's existing hue table (a peer keeps its hue everywhere). Syntax
+colours stay as they are. Dial and orbit arcs use `fg` below 50%, `amber` from 50%, `rupture`
+from 70% (context) or 90% (plan windows).
+
+**Type.** Orb Sans Regular, Medium and Semibold for the human voice (`orb_sans_*`: a custom
+Iosevka build with Aile's letterforms, 640 wide, x-height 505, from
+`platforms/desktop/orb-sans.toml`, with tracking of -65 units and word spacing of -50 baked in by
+`fonts.py`, so no app adds letter spacing of its own); Iosevka Term Curly
+Regular to Bold for the machine voice, plus Light 300 for numerals in headers, rows and pills,
+and Thin 100 for the big Usage numerals. All are in `platforms/desktop/assets/font` and
+`platforms/browser/web/src/fonts` (regenerated by `platforms/desktop/fonts.py`). Kanji use the
+platform's serif CJK face (Hiragino Mincho, Yu Mincho, Noto Serif CJK JP) at weight 800,
+squeezed horizontally to 80%; Android bundles only the kanji the apps write (`KANJI` in
+`fonts.py`, which rebuilds `kanji.otf`), so a new title or stamp adds its glyphs there. Desktop sizes: 12 caption, 12.5 previews and labels, 13.5 UI and
+step lines, 14 sidebar titles, 15 messages and composer, 15.5 prose, 15 header and
+pane titles, 22 Light header numerals, 40 and 72 Usage numerals, kanji 34 on pane headers, 56
+on New, 76 on the question. Phones and the Duo's outer screen read a little smaller and denser:
+14.5 prose, 14 messages and composer, 13.5 UI, 12.5 step lines, 15 titles, 12 captions; the
+Duo's inner screen uses 15, 14.5, 14, 13, 15 and 12.5.
+
+**Shape and space.** Radius 2 for stamps and keys, 4 for rows, chips, code, buttons and the send
+button, 6 for message bubbles, choices and the composer. Floating controls are fully round: the
+running pill and the Duo rail are capsules, a floating icon button (the phone's new button, a
+rail item's selection) is a circle. Nothing else is round. 4px grid; rows 7 to 8 vertical padding; 2px between stacked rows. Strokes for drawn data
+are 1.25px (scale with density), round caps and joins.
+
+## Layout
+
+**Desktop and wide Web.** Two columns, no seams: a 272px sidebar (`side`) and the main pane
+(`panel`). No status line: its controls live in the composer.
+
+- **Sidebar.** Only conversations, as minimal as a good chat app. Top: the wordmark, then two
+  square icon buttons, search and new conversation (`⌘N`). No navigation list. Then one list of
+  conversations ordered by latest activity (a working one by when its run began, so steps streaming in never move it; never grouped by device), split by sentence-case
+  time labels (`Today`, `Yesterday`, `Earlier`) in `faint`. Rows carry no prefix of any
+  kind (no icon, stamp, trace, avatar or diamond in front): the owner rejected that pattern.
+  Line one is the title and, right-aligned, the age, or the running time in amber Light
+  numerals while working, or `now` in red ink when it needs you. Line two is a plain subtitle:
+  the device name (and folder when nothing else is said), then ` · ` and the question in red
+  ink, the current step while working, or `Failed: …` in crimson. The title is semibold when it
+  needs you. Active and hovered rows are a `sunk` fill, the active title semibold. Footer: `this computer` and the device count
+  (opening devices and pairing), and one square grid button that opens Overview, Usage and
+  Settings. The width is resizable by dragging the edge; no settings field.
+- **Conversation.** One layout for every conversation, agent run or bot chat alike; it adapts to
+  what happened in it, never to a mode. Header: title, then the device diamond, device and folder;
+  a conversation that belongs to a named bot (a chat-gateway bot such as a Buzz bot) shows the
+  bot's seal (one glyph on a 22px square in its hue, radius 2: the seal kanji the bot defines, else
+  its initial) and name instead, when the view knows them. Right: elapsed and
+  cost in Light numerals with lowercase captions, then a menu. The log is one centred column and
+  puts the assistant's messages first. Messages sit in tinted bubbles (owner, 2026-12-20,
+  prototype `v22-balance-*`): the assistant's words in a left-aligned bubble one step darker than
+  the pane in light (`recessed`) and one step lighter in dark (`raised`), never brighter than the
+  pane in light, radius 6, padding 11×15, at most 620 wide or 86% of the column (92% on phones);
+  inline code inside it sits on the next step (`sunk` in light, `recessed` in dark). Only words
+  go in the bubble: code blocks, tables, images, diagrams and opened step lists sit under it at
+  the column's full width, so nothing wraps inside a narrow bubble. Consecutive bubbles of one
+  answer stack 4px apart. The user's message is a right-aligned bubble one step darker still
+  (`sunk`, 72% max). The machine's work sits between them as quiet work lines, never in a
+  bubble: bubbles change nothing about the work line, its opened step list, the aligned step
+  rows or the run timeline, which keep their place, width and alignment in the column. The dock floats over the bottom of the log: the running pill when the agent
+  works, then the composer (its model chip hidden when a bot's model is fixed). When the
+  assistant offers choices, they sit under its message as `recessed` reply chips.
+- **Work line.** Consecutive steps fold into one quiet line where they happened in the turn, so a
+  turn that alternates prose and tools keeps its order. The line is one readable sentence in
+  `faint` Orb Sans 13 that names what matters, built in the view so every app says the same:
+  `Read 3 files, edited bucket.go, ran tests twice`, `Ran the benchmark`, `Searched the web`. A
+  named file or command sits in Term Curly `meta`. Then the outcome when there is one (`42 passed`
+  in `active`, `1 failed` in crimson), the duration in Light numerals, and a chevron. Collapsed by
+  default; a failed step opens its line by itself so nothing that went wrong hides. Opening shows
+  the step list: a `raised` (light) or `recessed` (dark) block, radius 4, with the labelled run
+  timeline across its top, then one row per step: the verb in Orb Sans `faint` (read, edited, ran,
+  searched, fetched, delegated, thought), the target in Term Curly, the result, the duration.
+  Thinking is a step like any other (`thought 8s`, opening to the text). While the agent works,
+  the line lists what is done and the running pill carries the current step, so nothing repeats.
+- **Running pill.** Centred above the composer, a capsule with one soft shadow: 作業中 stamp, the current step in Term Curly,
+  the live trace, the running time in amber Light numerals, `esc` to stop.
+- **Composer.** A floating box (one fill step up, no shadow), radius 6: the text (`Message, or / for commands`),
+  then a foot: attach, the device and folder chip, then right-aligned the model with its level
+  bars, the context mini dial with percent, the plan mini orbits with percent (opens Usage), and
+  the square send button (stop while running).
+- **Overview (一覧).** A roster, one row per conversation, rows transparent with a `raised` fill
+  on hover and selection. Like the sidebar, a row starts with its title, never with a stamp,
+  icon or mark: the title with the question (red ink), step (Term Curly), failure (crimson) or
+  result underneath; device; output trace for the last 10 minutes; elapsed (amber while working,
+  `now` in red ink when it needs you); cost; context dial and percent. Header: kanji, title, counts with working in amber and needs you in red ink.
+  Keyboard hints under the roster: `↑↓ select`, `⏎ open`, `a answer`, `/ filter` (conversations are never closed; see DECISIONS).
+- **New conversation (新規).** Everything centred: the kanji title, the route, and the composer
+  just below it. The route is device, folder, model and reasoning as stops, each a control: a
+  lowercase caption above (Term Curly 12 `faint`, never numbered), a 14px ring, the value below
+  (Orb Sans 14.5). One ink (`faint`) and one weight for every ring and the line; the line hops
+  from ring to ring in shallow arcs (a quadratic curve peaking 4 to 8 above, 5% of its length) and
+  stops 3 short of each ring. The device ring holds a dot in its hue; reasoning is an encoder whose
+  needle sweeps 270° across the levels. Stops share the width equally when they fit, else take
+  their natural widths, and only then shrink (model, folder, device, reasoning, never below 56,
+  cut at the end). Focus is keyboard only: after `⇥`, the focused ring fills amber inside an amber
+  orbit tilted -20°; touch never highlights a stop. Full measurements:
+  `platforms/apple/Sources/Orb/Home.swift` (`RouteBar`).
+- **Usage (活動限界).** Big plan orbits on the left, Thin numerals for each window's used percent
+  with plain sentences beside them ("% of the 5-hour window used", "resets in 3 h 42 min, at
+  22:24"), and the context dial for the current conversation. Opened from the composer's plan
+  orbits or the sidebar's grid button.
+- **Question (質問).** The full-screen vermilion takeover: white 質問 kanji with "Question", the
+  device and conversation, the question in Orb Sans 26, the detail block in Term Curly, choices as
+  rows with square number keys (the suggested one white with red text), and `1–3 answer`, `tab
+  type a reply`, `esc later` at the bottom right.
+
+**Phones and narrow Web.** One column. Home is the activity list (the same two-line rows, full
+width, search and new at the top, the grid button at the bottom) with the composer at the bottom starting a new conversation and the route
+above it. A conversation is header, log and floating dock; the composer foot keeps the model,
+context dial and plan orbits (tapping them opens a sheet with the Usage content). Overview is the
+roster as two-line rows with no leading stamp: title and preview, then device, trace, elapsed
+and the context dial. The question takeover is the same full-screen vermilion page. A
+conversation is pushed over Home (in from the right, the drawer curve over 280 ms, cut under
+reduced motion) and goes back with the chevron or a swipe from the left edge (start within 24 of
+the edge, the page follows the finger, home past a third of the width or on a flick); pushed
+screens (Files, Settings, Terminal) go back the same way. There is no sideways paging between
+conversations: a sideways swipe mid-screen does nothing (owner, 2026-12-20, "we feel like it's
+gonna bring us to the previous screen but it moves to the tab next to it"). A conversation
+another agent started names its starter under its title instead of its folder: `<device> · from mac · Better-orb` (`entries[].from`), only while the row has nothing more urgent to say.
+
+**iPhone Duo.** The Duo is first-class: every posture gets its own arrangement, resolved by
+`DuoLayout` from the physical geometry, and nothing ever sits in the crease or under a camera cutout.
+
+- Closed, outer screen (466×678 portrait with a 76 pt trailing rail, 678×466 landscape): the phone layout. In landscape the
+  conversation fills the screen with the composer docked; the list stays one swipe away.
+- Open flat, inner screen (875×669 landscape, 669×951 portrait): the wide layout, sidebar (250 to
+  288) beside the main pane, the reading column centred and capped at 740.
+- Book (vertical hinge, half open): the activity list fills the leading page up to the hinge, the
+  conversation fills the trailing page, and the hinge gap is plain `panel`. Overview and Usage
+  open on the trailing page so the list stays in reach.
+- Tabletop (horizontal hinge, half open, like a laptop): the upper page reads (header and log, or
+  the Overview roster, or the Usage orbits); the lower page acts (running pill, route, composer,
+  the window strip of open conversations), where the thumbs and the keyboard are. The question
+  takeover splits the same way: kanji, source, question and detail above the hinge, the choices
+  and keys below it.
+- Posture changes switch arrangement in one 200 ms cross-fade; nothing eases per pixel while the
+  hinge moves.
+
+**Settings (設定).** Structured like a good chat app's settings, in Orb's look (prototype
+`v20-settings-*`):
+
+- **Window.** On wide screens a window over the frosted veil (see the floating surfaces rule), up to 880×620, radius 6, its fill `#EDEDEB` in light and `#1C1D1B` in dark: a nav on the
+  left (`side` fill; `panel` in dark) and the page on the right. `esc` closes it. On phones the
+  nav is the first screen and each section pushes as its own page.
+- **Nav.** The 設定 Settings title card, then one row per section: a 16px monoline icon (one stroke
+  weight, drawn on a 16 grid), the name, and on the right a count or state in Term Curly (red
+  ink when it needs you, like an MCP server waiting for sign-in). Sections: General (一般),
+  Providers (接続), Usage (活動限界), Machines (端末), Plugins (拡張), MCP (連携), Mitosis (同期),
+  Shortcuts (鍵盤). The footer gives the version (`Orb 0.35.1, up to date`).
+- **Page.** The section's kanji title card and name, then groups: a lowercase caption in `faint`,
+  and rows on a tonal fill (`raised` on light, `recessed` on dark), 2px apart, the group radius 6.
+  A row is 48 high: the label in Orb Sans 14, an optional one-line explanation in 12.5 `meta`
+  under it, and the control on the right.
+- **Controls.** Segmented keys for two to four short choices (Term Curly 12.5, the chosen one
+  filled `fg`); a dropdown key for long lists (`recessed`, the value in Term Curly and a chevron);
+  a square switch for on and off (34×18, radius 3, a 12px radius-2 knob; on is `fg`); actions as
+  keys. No outlines, no hairlines between rows.
+- Only settings the apps really have go in: each app maps its existing settings and screens
+  (providers, accounts, machines, pairing, plugins, MCP servers, Mitosis, shortcuts, appearance,
+  default model) into these sections rather than inventing new ones.
+
+**Model selector.** A small panel anchored to the composer's model chip (300 wide; a short
+bottom sheet on phones), one fill step up, flat: typing filters at once (no search box, a
+`filter 11 models` hint); models grouped by provider with the provider's 5-hour window used on
+the right (amber from 50%); a row per model in Term Curly 13, a tick on the current one,
+`default` on the default one (settable from the row); one row of reasoning keys; a footer with
+the account and `providers ›`. Prototype `v19-model-*`.
+
+**Files and the editor.** Writing a file is as quick as writing a note:
+
+- **New** (`+ new`, `⌘N` in Files) opens an empty editor at once, in the folder on screen, with
+  the cursor in the text. No form, no create step. The name sits above the text as a quiet,
+  editable line, suggested live from the first line (`# Rate limiter notes` gives
+  `rate-limiter-notes.md`, an empty draft `untitled.md`, `-2` when the name exists); typing a
+  name with a `/` puts it in that subfolder. The draft is written when you leave it (back, another
+  conversation, the app going to the background, `⌘S`); an empty draft leaves nothing behind.
+- **Saving** is automatic: an open file is written 800 ms after you stop typing and when you
+  leave, guarded by its modification time. No save button, no unsaved-changes dialog. The header
+  says `saved` (faint), `saving` or, in red ink, why it could not (`changed on MacBook Pro:
+  reload, or keep mine`). Undo spans saves.
+- **Markdown** edits in Orb Sans 15 with light live styling: headings at their sizes, code spans
+  in Term Curly, `⏎` continues a list (`- `, `1. `, `- [ ] `) and ends it on an empty item, `⇥`
+  and `⇧⇥` indent list items, a tap on `[ ]` ticks it. **Code** edits in Term Curly 13 with line
+  numbers in `faint`, auto-indent on `⏎` following the file's own indentation, `⇥` inserting it.
+- **Touch keyboards** get one row of keys above the keyboard, styled as keys: `⇥`, `⇧⇥`, `#`,
+  `-`, `` ` ``, `[ ]`, `←`, `→` and `done`. `⌘F` (or the system find) searches the file; each
+  file reopens with the cursor where you left it.
+
+## Components
+
+- **Stamp.** Kanji on a filled radius-2 block, 20px tall: 作業中 `amber` on-amber text, 問
+  `rupture` white, 失敗 `crimson` white, 承認 `active`, 完了 `sunk` with `meta` text (done is
+  quiet), 待機 `sunk`. Stamps live only in the running pill (作業中), the opened step list (承認 on
+  a passing test run, 失敗 on a failed step) and the question takeover; never in front of a
+  conversation in any list (sidebar, phone Home, Overview) and never in a collapsed work line.
+- **Device diamond.** An 8px square rotated 45°, filled with the device hue; this computer uses
+  `fg`. No number inside.
+- **Trace.** A smooth line through the samples (newest on the right) over a `track` baseline;
+  a 2.4px dot on the newest sample while live. Amber while working, `fg` when the conversation
+  waits on you (the line drops flat), `faint` once stopped.
+- **Context dial.** 270° arc open at the bottom. Large: 31 ticks, every fifth longer, ticks up
+  to the value in the arc colour, a needle and centre dot in `fg`. Small (15 to 18px): a thin
+  track arc, the value arc and a needle.
+- **Plan orbits.** One ellipse per usage window (inner 5-hour, outer weekly). Track ellipse, a
+  bright arc from the top clockwise for the share used ending in a dot, a short tick at the top
+  marking the window start with the window name beside it, and a hollow ring where now sits in
+  the window. Mini version (26×14 in the composer) without labels.
+- **Run timeline.** One line, a node per step boundary spaced by duration with a minimum gap,
+  drawn across the top of an opened step list with `verb 0.2s` under each segment. The collapsed
+  work line carries no timeline. The end node is
+  filled `active` when the turn finished; while running the last segment grows in `amber` and
+  ends in an amber dot. It draws at most the last 10 steps: a longer run arrives from the left as
+  a 28px dashed run-in (`meta`, 2 on, 3 off) standing for the earlier steps, so the line stays
+  legible with its labels instead of becoming a chain of dots. The step list below keeps every
+  step: past 8 it shows the last 8 and folds the earlier ones behind `N earlier steps`, one tap
+  away.
+- **Earlier messages.** Loading older messages never moves what is on screen: the control turns
+  into `Loading earlier messages` with the loader and cannot be pressed again, the older messages
+  are inserted above with the scroll anchored to the row that was on screen, and after 10 s with
+  nothing it becomes pressable again.
+- **Route.** Stops on one `track` line: the device as a hue diamond, the rest as hollow 5px
+  circles, value in Orb Sans 14.5 above a lowercase caption.
+- **Keys.** Radius-2 `recessed` blocks with the key glyph in Term Curly (`⌘N`, `/`, `esc`, `⏎`).
+- **Title card.** Kanji (squeezed) with a plain sentence-case word beside it, baseline aligned.
+
+## Motion
+
+Easing: out `cubic-bezier(0.23, 1, 0.32, 1)`, in-out `cubic-bezier(0.77, 0, 0.175, 1)`, drawer
+`cubic-bezier(0.32, 0.72, 0, 1)`. No bounce, no overshoot. Everything respects reduced motion by
+cutting straight to the end state.
+
+- **Presses.** Buttons and rows scale to 0.97 for 100 ms on press; hover fills fade in 120 ms.
+- **Switching conversations, typing, sending.** Instant. The new message appears without a slide.
+- **Sidebar order.** Rows move to their new place with a 180 ms ease-out slide (FLIP), a new row
+  fades in over 150 ms. Never reorder while the pointer is over the sidebar or focus is inside
+  it: hold the order and apply it when the pointer leaves. On touch, hold it while a finger is
+  down, scrolling or searching, and for 1.5 s after the last touch; then apply what changed at
+  most once every 2 s, so a row never moves between seeing it and tapping it. The phone's Home list,
+  Overview and the Duo's tabletop strip share that one held order (a swipe holds it too), and the
+  conversation on screen keeps its place. The view always serves the true order; holding is the
+  app's.
+- **Stamps and previews.** State changes cross-fade in 150 ms (作業中 to 完了, 問 appearing, the
+  preview line changing).
+- **Work line.** Opening and closing the step list animates its height over 180 ms ease-out.
+- **Running pill.** Appears with a 160 ms fade and 6px rise when the agent starts, leaves with a
+  120 ms fade when it stops.
+- **Live trace.** New samples slide in from the right continuously (one sample width per sample
+  period, linear); the newest dot rides the line. Paused off-screen and when the window is hidden.
+- **Dial needle and arcs.** Ease to a new value over 240 ms.
+- **Orbits.** On opening Usage, arcs draw from the window start to their value in 420 ms
+  ease-out, inner first, outer 60 ms later; once per opening.
+- **Run timeline.** A node appears with a 120 ms fade and scale from 0.6; the running segment
+  grows with elapsed time.
+- **Overview.** On first open per session, rows fade and rise 4px over 180 ms, 20 ms apart;
+  later openings are instant.
+- **Menus, pickers and sheets.** 160 ms ease-out from their anchor (scale 0.98 and fade), 120 ms
+  out. Phone sheets slide up over 260 ms with the drawer curve.
+- **Question takeover.** Enters as a vermilion wipe from the top (clip from 100% to 0) over
+  260 ms with the drawer curve, content fading in over the last 120 ms. Choosing flashes the row
+  inverted for 100 ms, then the page wipes away downward over 200 ms ease-in. `esc` leaves the
+  same way without the flash.
+
+## Copy
+
+Plain sentence case, no marketing, no helper paragraphs, no em dashes. Kanji always come with
+their plain word nearby (stamp states are learned once; title cards carry their English word).
+Numbers are tabular. Times are `mm:ss` under an hour, `h:mm:ss` above; ages are `now`, `2m`,
+`1h`, `6h`, `1d`.
