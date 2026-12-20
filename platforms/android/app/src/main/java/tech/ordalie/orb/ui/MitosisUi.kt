@@ -87,35 +87,43 @@ private fun install(modules: ModuleInstallClient, scanner: GmsBarcodeScanner, sa
 }
 
 /**
- * Mitosis (同期): how this phone joins the others, peer to peer: pairing a computer (scan its code,
- * paste one, or invite it), the files every device shares, this phone's id; the devices themselves
- * are under Machines.
+ * Mitosis (同期): everything about the group of devices, peer to peer. Each device with its status,
+ * update key and menu (this phone first), then sync, pairing a computer (scan its code, paste one,
+ * or invite it) and the files every device shares (DESIGN.md, Settings, "Nav").
  */
 @Composable
 fun ColumnScope.MitosisScreen(c: Ctx) {
     val v = c.v
     val context = LocalContext.current
+    val self = v.state.self
+    val me = v.machine(self)
     val others = v.home.machines.filter { !it.self }
     if (v.state.acting) PatternBlue(stop = { v.state.tabs.filter { it.acting }.forEach { v.send("abort", "tab" to it.id) } })
-    SettingsPage(c, Section.Mitosis.kanji, Section.Mitosis.word, sub = if (v.state.up) "on · peer to peer · ${v.state.summary}" else "starting") {
+    SettingsPage(c, Section.Mitosis.kanji, Section.Mitosis.word, sub = if (v.state.up) "${others.size + 1} devices · ${others.count { it.connected } + 1} online · peer to peer" else "starting") {
+        SetGroup(if (others.isEmpty()) "devices" else "devices · ${others.count { it.connected }} of ${others.size} connected") {
+            SetRow(me?.name?.ifEmpty { null } ?: "This phone", "this phone · orb ${c.rt.version}", mark = { Diamond(hue(v.hue(self)), 9.dp) }, onClick = { if (me != null) c.nav.go(Screen.Device(self)) }) {
+                SetValue("online", p.active)
+            }
+            others.forEach { MachineRow(it, c) }
+        }
+        SetGroup("sync", note = "Each device is approved by fingerprint on its own screen. Pairs reconnect by themselves; forget revokes one.") {
+            SetRow("Mitosis", if (v.state.up) "Up, peer to peer." else "Starting.") { SetValue(if (v.state.up) "on" else "starting", if (v.state.up) p.active else p.faint) }
+            SetRow(self.ifEmpty { "starting" }, "This phone's id, as the other devices know it.", mono = true)
+        }
         // One gesture pairs a computer: it shows a QR code, this phone photographs it, the computer says yes.
         SetGroup("pair a computer", note = "On the computer, run orb mitosis, then photograph its QR code. It asks you to approve this phone there.") {
             SetRow("Scan its code", onClick = { context.scan { c.nav.go(Screen.Join(it)) } }) { ActionKey("scan") { context.scan { c.nav.go(Screen.Join(it)) } } }
             SetRow("Paste a code", onClick = { c.nav.go(Screen.Join(context.paste())) }) { ActionKey("paste") { c.nav.go(Screen.Join(context.paste())) } }
             SetRow("Invite a computer", "Show a code it can join with, or reach it over SSH.", onClick = { c.nav.go(Screen.Invite) }) { ChevronIcon(IconDir.Right, p.faint, size = 10.dp) }
         }
-        SetGroup("shared") {
+        SetGroup("shared files") {
             SetRow("Shared files", "What every paired device sees.", onClick = { c.nav.go(Screen.Files("mitosis")) }) { ChevronIcon(IconDir.Right, p.faint, size = 10.dp) }
-            SetRow("Devices", if (others.isEmpty()) "None paired yet." else "${others.count { it.connected }} of ${others.size} connected.", onClick = { c.nav.go(Screen.SettingsSection(Section.Machines)) }) {
-                SetValue("${others.size}"); ChevronIcon(IconDir.Right, p.faint, size = 10.dp)
-            }
         }
-        SetGroup("this phone") { SetRow(v.state.self.ifEmpty { "starting" }, "Its id, as the other devices know it.", mono = true) }
     }
 }
 
 /**
- * A paired device on Machines: its diamond (in `track` while it is away), its name, sessions and
+ * A paired device on Mitosis: its diamond (in `track` while it is away), its name, sessions and
  * version, online or not; an update when it is behind. A tap browses its folders (or, for one that
  * starts no Orb, offers its menu); held, the menu: folders, providers, plugins, colour, rename,
  * forget.

@@ -288,6 +288,9 @@ class ScreenshotsTest {
         until("the counts never came") { compose.onAllNodesWithText("14").fetchSemanticsNodes().isNotEmpty() && compose.onAllNodesWithText("2").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("58%").assertIsDisplayed()
         compose.onNodeWithText("1").assertIsDisplayed()
+        // Machines is part of Mitosis now, its count with it.
+        compose.onNodeWithText("4 devices").assertIsDisplayed()
+        compose.onAllNodesWithText("Machines").assertCountEquals(0)
         Section.entries.forEach { compose.onNodeWithText(it.word).assertIsDisplayed() }
         shoot("settings-nav")
     }
@@ -300,16 +303,15 @@ class ScreenshotsTest {
         shoot("settings-general")
     }
 
-    /** The other pages, kept as pictures to look at: Machines, Mitosis, Plugins, Shortcuts, MCP. */
+    /** The other pages, kept as pictures to look at: Mitosis (every device, then sync, pairing and shared files), Plugins, Shortcuts, MCP. */
     @Test fun settingsPages() {
         settingsWorld()
-        var page by mutableStateOf<@Composable ColumnScope.(Ctx) -> Unit>({ SettingsSectionScreen(it, Section.Machines) })
+        var page by mutableStateOf<@Composable ColumnScope.(Ctx) -> Unit>({ MitosisScreen(it) })
         draw { c -> page(c) }
         compose.onNodeWithText("MacBook Pro").assertIsDisplayed()
-        shoot("settings-machines")
-        page = { MitosisScreen(it) }
-        compose.waitForIdle()
-        compose.onNodeWithText("Scan its code").assertIsDisplayed()
+        compose.onNodeWithText("This phone").assertIsDisplayed()
+        compose.onNodeWithText("Scan its code").assertExists()
+        compose.onNodeWithText("Shared files").assertExists()
         shoot("settings-mitosis")
         page = { PluginsScreen(it, "me") }
         until("the plugins never came") { compose.onAllNodesWithText("memory").fetchSemanticsNodes().isNotEmpty() }
@@ -608,10 +610,28 @@ class ScreenshotsTest {
         shoot("conversation-long")
     }
 
+    /** Every connected account: the conversation's first (its provider's active one, with the tab's own windows), then the others as rows. */
     @Test fun usage() {
         conversation()
+        answer("accounts", JSONArray()
+            .put(account("anthropic", "Anthropic", "a1", "alex@acme.dev", true, "max", window("5h", 58, 18_000_000), window("7d", 23, 604_800_000)))
+            .put(account("anthropic", "Anthropic", "a2", "alex@personal.dev", false, "pro", window("5h", 12, 18_000_000), window("7d", 40, 604_800_000)))
+            .put(account("openai-codex", "OpenAI Codex", "o1", "alex@acme.dev", false, "pro", window("5h", 67, 18_000_000), window("7d", 31, 604_800_000)))
+            .put(account("google", "Google", "g1", "alex@acme.dev", false, "AI Pro", window("24h", 22, 86_400_000))))
         draw { c -> UsageOverChat(c, rt.view.tab("t-rl")!!) }
+        until("the accounts never came") { compose.onAllNodesWithText("Google · AI Pro").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Anthropic · Max").assertIsDisplayed()
+        compose.onNodeWithText("alex@acme.dev · this conversation's provider").assertIsDisplayed()
+        compose.onNodeWithText("4 accounts on 3 providers", substring = true).assertIsDisplayed()
+        // The conversation's own account is not listed again; no context here.
+        compose.onAllNodesWithText("Context belongs", substring = true, useUnmergedTree = true).assertCountEquals(0)
+        compose.onAllNodesWithText("Anthropic · Max", useUnmergedTree = true).assertCountEquals(1)
+        compose.onAllNodesWithText("% context", substring = true).assertCountEquals(0)
         shoot("usage")
+        // The sheet is one pressable node; its rows are found in the unmerged tree.
+        compose.onNodeWithText("Google · AI Pro", useUnmergedTree = true).performScrollTo()
+        compose.onNodeWithText("67%", useUnmergedTree = true).assertIsDisplayed()
+        shoot("usage-accounts")
     }
 
     /** A text file on the Mac, as `fs.read` answers it. */
