@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OrdalieTech/orb/agent/exchange"
 	"github.com/OrdalieTech/orb/mitosis"
 	"github.com/OrdalieTech/orb/mitosis/protocol"
 )
@@ -37,7 +38,6 @@ type Running struct {
 	Instance string `json:"instance"`
 	Label    string `json:"label"`
 	Busy     bool   `json:"busy,omitempty"`
-	Open     bool   `json:"open,omitempty"` // a conversation follows it: a picker leaves it to its tab
 }
 
 // Folder is where some of a machine's threads live, most recently worked in first.
@@ -49,19 +49,59 @@ type Folder struct {
 }
 
 // Entry is a row of Home: a thread, or an Orb whose thread is not stored yet, on some machine.
-// Home lists them newest first, a live one as of now.
+// Home lists them in one list, whatever machine they are on, by what a person sees happen: a
+// working one by when its run began, the others by their latest activity (a message, a question,
+// a finish). Steps streaming into a run never move it, so a list of busy agents holds still.
 type Entry struct {
 	Key       string `json:"key"`
 	Title     string `json:"title"`
 	Machine   string `json:"machine"`
+	Where     string `json:"where"`         // the machine's name
+	Hue       int    `json:"hue,omitempty"` // the machine's, as Machine.Hue
 	CWD       string `json:"cwd,omitempty"`
-	Modified  int64  `json:"modified"`
-	Live      bool   `json:"live,omitempty"`
-	Asks      bool   `json:"asks,omitempty"`
-	Open      bool   `json:"open,omitempty"`     // a tab follows it
-	Tab       string `json:"tab,omitempty"`      // that tab's id
+	Folder    string `json:"folder,omitempty"`   // the last element of CWD
+	Modified  int64  `json:"modified"`           // its latest activity, Unix ms; 0 when none is known
+	State     string `json:"state"`              // asking · working · failed · done · idle (at rest, how its last run ended unknown)
+	Since     int64  `json:"since,omitempty"`    // while working, when its run began, Unix ms; absent when unknown
+	Detail    string `json:"detail,omitempty"`   // its question, its step, its error or its last answer's first line, as the view knows it
+	Live      bool   `json:"live,omitempty"`     // a run is under way, asking or not
+	Asks      bool   `json:"asks,omitempty"`     // a question waits for an answer
+	Unread    int    `json:"unread,omitempty"`   // answers that finished out of sight since it last showed, loaded or not
+	Tab       string `json:"tab,omitempty"`      // its tab's id, while the view keeps it loaded
 	Unstored  bool   `json:"unstored,omitempty"` // its Orb has not stored the thread yet
 	Deletable bool   `json:"deletable,omitempty"`
+	// The conversation that started this one, read from its first message when another agent
+	// sent it; absent for a conversation a person started.
+	From *Origin `json:"from,omitempty"`
+}
+
+// Origin names the conversation that started another: its entry key when the sender gave its
+// conversation, and who it is as the exchange says it ("MacBook Pro · Better-orb").
+type Origin struct {
+	Key string `json:"key,omitempty"`
+	Who string `json:"who"`
+}
+
+// origin reads a thread's first message: an agent's envelope makes it a started conversation.
+func origin(first string) *Origin {
+	ex, ok := exchange.ParseIncoming(first)
+	if !ok {
+		return nil
+	}
+	o := &Origin{Who: ex.Who}
+	if ex.Peer != "" && ex.Session != "" {
+		o.Key = "t:" + ex.Peer + "|" + ex.Session
+	}
+	return o
+}
+
+// untitled names a thread its Orb has not named: the first line of what was asked (an agent's
+// message without its envelope), else its folder.
+func untitled(first, cwd string) string {
+	if ex, ok := exchange.ParseIncoming(first); ok {
+		first = ex.Text
+	}
+	return cmp.Or(firstLine(invocation(first), 200), path.Base(cwd))
 }
 
 type machine struct {
@@ -79,11 +119,16 @@ type machine struct {
 type instance struct {
 	title, cwd, session string
 	busy, asks          bool
+	// Seen from here, Unix ms: when it appeared after its machine was first read, when its state
+	// last changed, and when it last began a run; 0 when not seen happening.
+	seen, at, since int64
 }
 
 type thread struct {
 	id, title, cwd string
 	modified       int64
+	messages       int     // as its machine counts them, every branch and compaction included
+	from           *Origin // the conversation whose agent started it
 }
 
 func (a *App) machine(id string) *machine {
@@ -288,6 +333,7 @@ func (a *App) fetch(m *machine) {
 			m.fetching = false
 			if err == nil {
 				wasUp := m.state == "connected"
+				observe(m.instances, found, m.read, time.Now().UnixMilli())
 				m.instances, m.read, m.retryAt = found, true, time.Time{}
 				if len(found) > 0 || peer != a.self {
 					m.state = "connected"
@@ -319,6 +365,37 @@ func (a *App) fetch(m *machine) {
 		}
 		if cursor = page.Cursor; cursor == "" {
 			break
+		}
+	}
+}
+
+// observe dates what changed in a machine's conversations between two reads, read at now: one
+// that appeared once the machine was read before, a state that changed, a run that began. A
+// first read dates nothing, having seen nothing happen.
+func observe(was, found []instance, read bool, now int64) {
+	for i := range found {
+		f := &found[i]
+		at := slices.IndexFunc(was, func(w instance) bool { return w.session == f.session })
+		if at < 0 {
+			if read {
+				f.seen = now
+				if f.busy || f.asks {
+					f.at, f.since = now, now
+				}
+			}
+			continue
+		}
+		w := was[at]
+		f.seen, f.at, f.since = w.seen, w.at, w.since
+		if f.busy != w.busy || f.asks != w.asks {
+			f.at = now
+		}
+		// A question belongs to the run that asks it.
+		switch active := f.busy || f.asks; {
+		case !active:
+			f.since = 0
+		case !w.busy && !w.asks:
+			f.since = now
 		}
 	}
 }
@@ -356,6 +433,7 @@ func (a *App) loadThreads(m *machine, prevDigest string) {
 				CWD      string
 				First    string
 				Modified int64
+				Messages int
 			}
 		}
 		if err = a.remote(ctx, peer, "host.sessions", params, &page); err != nil {
@@ -377,9 +455,9 @@ func (a *App) loadThreads(m *machine, prevDigest string) {
 		for _, it := range page.Items {
 			title := it.Name
 			if title == "" || title == "null" {
-				title = cmp.Or(firstLine(invocation(it.First), 200), path.Base(it.CWD))
+				title = untitled(it.First, it.CWD)
 			}
-			found = append(found, thread{id: it.ID, title: title, cwd: it.CWD, modified: it.Modified})
+			found = append(found, thread{id: it.ID, title: title, cwd: it.CWD, modified: it.Modified, messages: it.Messages, from: origin(it.First)})
 		}
 		if cursor = page.Cursor; cursor == "" {
 			break
@@ -424,8 +502,6 @@ func (a *App) loadThreads(m *machine, prevDigest string) {
 // machinesState is the machines and Home as the app draws them.
 func (a *App) machinesState() ([]Machine, []Entry) {
 	machines, home := []Machine{}, []Entry{}
-	// To the next minute: still "now" in an app, and Home is not sent again on every flush.
-	now := time.Now().Truncate(time.Minute).Add(time.Minute).UnixMilli()
 	hues := hues(a.machines, a.self, a.hues)
 	for _, m := range a.machines {
 		name := a.name(m)
@@ -442,7 +518,7 @@ func (a *App) machinesState() ([]Machine, []Entry) {
 			for slices.ContainsFunc(out.Running, func(r Running) bool { return r.Label == label }) {
 				label += " ·"
 			}
-			out.Running = append(out.Running, Running{Instance: i.session, Label: label, Busy: i.busy, Open: a.threadTab(m.id, i.session) != nil})
+			out.Running = append(out.Running, Running{Instance: i.session, Label: label, Busy: i.busy})
 		}
 		for _, th := range m.threads {
 			at := slices.IndexFunc(out.Folders, func(f Folder) bool { return f.CWD == th.cwd })
@@ -455,33 +531,67 @@ func (a *App) machinesState() ([]Machine, []Entry) {
 		}
 		slices.SortStableFunc(out.Folders, func(x, y Folder) int { return cmp.Compare(y.Modified, x.Modified) })
 		machines = append(machines, out)
-		for _, th := range m.threads {
+		for k := range m.threads {
+			th := &m.threads[k]
 			at := slices.IndexFunc(m.instances, func(i instance) bool { return i.session == th.id })
-			t := a.threadTab(m.id, th.id)
-			e := Entry{Key: "t:" + m.id + "|" + th.id, Title: th.title, Machine: m.id, CWD: th.cwd, Modified: th.modified, Open: t != nil, Deletable: m.id == a.self && at < 0}
-			e.Live = at >= 0 && m.instances[at].busy
-			e.Asks = at >= 0 && m.instances[at].asks
-			if t != nil {
-				e.Live, e.Asks, e.Open, e.Tab = t.Busy, t.Ask != nil, true, t.ID
+			e := Entry{Key: "t:" + m.id + "|" + th.id, Title: th.title, CWD: th.cwd, Modified: th.modified, Deletable: m.id == a.self && at < 0, From: th.from}
+			var i *instance
+			if at >= 0 {
+				i = &m.instances[at]
 			}
-			if e.Live {
-				e.Modified = now
-			}
+			a.entry(&e, m, name, hues[m.id], th.id, i, th)
 			home = append(home, e)
 		}
-		for _, i := range m.instances {
+		for at, i := range m.instances {
 			if slices.ContainsFunc(m.threads, func(th thread) bool { return th.id == i.session }) {
 				continue
 			}
-			e := Entry{Key: "i:" + i.session, Title: cmp.Or(a.tabTitle(m.id, i.session), i.title, base(i.cwd), "new thread"), Machine: m.id, CWD: i.cwd, Modified: now, Live: i.busy, Asks: i.asks, Unstored: true}
-			if t := a.threadTab(m.id, i.session); t != nil {
-				e.Live, e.Asks, e.Open, e.Tab = t.Busy, t.Ask != nil, true, t.ID
-			}
+			// Not stored yet, it has no message to date it: only appearing, or running, does.
+			e := Entry{Key: "i:" + i.session, Title: cmp.Or(a.tabTitle(m.id, i.session), i.title, base(i.cwd), "new thread"), CWD: i.cwd, Modified: i.seen, Unstored: true}
+			a.entry(&e, m, name, hues[m.id], i.session, &m.instances[at], nil)
 			home = append(home, e)
 		}
 	}
-	slices.SortStableFunc(home, func(x, y Entry) int { return cmp.Compare(y.Modified, x.Modified) })
+	slices.SortStableFunc(home, func(x, y Entry) int { return cmp.Compare(y.placed(), x.placed()) })
 	return machines, home
+}
+
+// placed is when a row last moved in Home: when its run began while it works, else its latest
+// activity.
+func (e Entry) placed() int64 {
+	if e.Since > 0 {
+		return e.Since
+	}
+	return e.Modified
+}
+
+// entry fills in a row of Home from what its machine's Orb runs and, better, from its tab while
+// it is loaded, or what the view kept of it once unloaded: where it is, how it stands, what it
+// left unread and when it was last active. th is its stored thread, nil when not stored yet.
+func (a *App) entry(e *Entry, m *machine, name string, hue int, session string, i *instance, th *thread) {
+	e.Machine, e.Where, e.Hue, e.Folder, e.State = m.id, name, hue, base(e.CWD), "idle"
+	if i != nil {
+		e.Modified, e.Live, e.Asks, e.Since = max(e.Modified, i.at), i.busy, i.asks, i.since
+		switch {
+		case i.asks:
+			e.State = "asking"
+		case i.busy:
+			e.State = "working"
+		}
+	}
+	if t := a.threadTab(m.id, session); t != nil {
+		e.Tab, e.Live, e.Asks, e.Unread = t.ID, t.Busy, t.Ask != nil, t.Unread
+		e.State, e.Detail = t.standing()
+		e.Modified, e.Since = max(e.Modified, t.tr.latest), cmp.Or(t.since(), e.Since)
+	} else if u, ok := a.unloaded[m.id+"|"+session]; ok {
+		e.Unread, e.Modified = u.unread, max(e.Modified, u.latest)
+		if e.State == "idle" && u.state != "" && !u.newer(th) {
+			e.State, e.Detail = u.state, u.detail
+		}
+	}
+	if e.State != "working" {
+		e.Since = 0
+	}
 }
 
 // hues gives each machine a distinct hue from 1..HueCount: user-pinned hues are reserved first so
@@ -513,17 +623,30 @@ func hues(machines []*machine, self string, custom map[string]int) map[string]in
 	return out
 }
 
+// base is a folder's last element, on any machine's paths ("C:\src\orb" is "orb").
 func base(dir string) string {
 	if dir == "" {
 		return ""
 	}
-	return path.Base(dir)
+	return path.Base(strings.ReplaceAll(dir, `\`, "/"))
 }
 
 func (a *App) threadTab(peer, session string) *tab {
 	for _, t := range a.tabs {
 		if t.Peer == peer && t.session == session {
 			return t
+		}
+	}
+	return nil
+}
+
+// thread is a machine's stored thread, nil when the machine does not list it.
+func (a *App) thread(peer, session string) *thread {
+	if m := a.machine(peer); m != nil {
+		for k := range m.threads {
+			if m.threads[k].id == session {
+				return &m.threads[k]
+			}
 		}
 	}
 	return nil
@@ -571,8 +694,8 @@ func (a *App) launchError(err error) error {
 	return err
 }
 
-// open opens a row of Home or a picker ("t:<machine>|<thread>", "i:<thread>" for one an Orb runs)
-// in a tab: the tab that follows it, the Orb that has it open, or one started on it.
+// open loads a row of Home or a picker ("t:<machine>|<thread>", "i:<thread>" for one an Orb runs)
+// as the conversation seen last: its tab if loaded, the Orb that has it open, or one started on it.
 func (a *App) open(key string) (any, error) {
 	kind, rest, _ := strings.Cut(key, ":")
 	a.mu.Lock()
@@ -595,19 +718,10 @@ func (a *App) open(key string) (any, error) {
 	m := a.machine(peer)
 	t := a.threadTab(peer, session)
 	if t == nil && m != nil && running {
-		t = a.newTab(peer, a.name(m), session, true)
-		// Titled from the start, as start does, so it never shows its folder's name meanwhile.
-		for _, i := range m.instances {
-			if i.session == session {
-				t.Title = i.title
-				t.Busy = i.busy
-			}
-		}
-		for _, th := range m.threads {
-			if th.id == session && t.Title == "" {
-				t.Title = th.title
-			}
-		}
+		t = a.load(m, session)
+	}
+	if t != nil {
+		t.seen = time.Now()
 		a.balance()
 		a.flush()
 	}
@@ -619,6 +733,23 @@ func (a *App) open(key string) (any, error) {
 		return nil, errors.New("nothing to open there")
 	}
 	return a.start(peer, "", session, "")
+}
+
+// load loads a conversation an Orb runs on m, titled from the start, as start does, so it never
+// shows its folder's name meanwhile. Called with the lock held.
+func (a *App) load(m *machine, session string) *tab {
+	t := a.newTab(m.id, a.name(m), session, true)
+	for _, i := range m.instances {
+		if i.session == session {
+			t.Title, t.Busy = i.title, i.busy
+		}
+	}
+	for _, th := range m.threads {
+		if th.id == session && t.Title == "" {
+			t.Title = th.title
+		}
+	}
+	return t
 }
 
 // start starts Orb on a machine, in a folder or on a thread, opens it in a tab and sends [text]
@@ -644,6 +775,7 @@ func (a *App) start(peer, cwd, session, text string) (any, error) {
 	}
 	a.launching = ""
 	t := a.newTab(peer, where, session, true)
+	t.seen = time.Now() // the app shows it next: it stays loaded until then
 	// Titled from the start, so it never shows its folder's name while its Orb describes itself.
 	t.Title = firstLine(text, 48)
 	for _, th := range m.threads {

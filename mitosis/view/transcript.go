@@ -9,14 +9,19 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/OrdalieTech/orb/agent/exchange"
 	"github.com/OrdalieTech/orb/agent/session/exporthtml"
 )
 
 // Row is what an app draws of a conversation, one per line of it: what someone said (you), a
-// block of what Orb wrote (md), a run of what it did (run: thoughts and tool calls, folded into
-// one line past a single action), an inter-agent message (peer), or a note.
+// block of what Orb wrote (md), a run of what it did (run: the thoughts and tool calls between two
+// pieces of prose, in place, as one work line), an inter-agent message (peer), or a note.
+//
+// A run's line is worded here so every app says the same: Say, then Passed and Failed, then MS.
+// Live, it says only the steps done; Now is the one under way.
 type Row struct {
 	Key      string            `json:"k"`
 	Kind     string            `json:"kind"`
@@ -27,9 +32,12 @@ type Row struct {
 	Block    *Block            `json:"block,omitempty"`
 	Exchange *exchange.Message `json:"exchange,omitempty"`
 	Live     bool              `json:"live,omitempty"`
-	What     string            `json:"what,omitempty"` // a run in words: "2 thoughts · 3 commands"
-	Now      string            `json:"now,omitempty"`  // what a run is doing now
-	Failed   int               `json:"failed,omitempty"`
+	Say      []Span            `json:"say,omitempty"`    // its finished steps in a sentence: "Read 3 files, edited bucket.go, ran tests twice"
+	Passed   int               `json:"passed,omitempty"` // the tests its last test command reported passing
+	Failed   int               `json:"failed,omitempty"` // the tests that command reported failing; with none reported, the steps that failed
+	Open     bool              `json:"open,omitempty"`   // a step failed: the line opens by itself
+	MS       int64             `json:"ms,omitempty"`     // its timed steps' durations added up; absent when a finished tool call was not timed
+	Now      string            `json:"now,omitempty"`    // what a run is doing now
 	Actions  []Action          `json:"actions,omitempty"`
 	EntryID  string            `json:"entry_id,omitempty"`
 	Branch   int               `json:"branch,omitempty"`
@@ -42,14 +50,21 @@ type branchInfo struct {
 }
 
 // Action is one line of a run: a thought or a tool call, its target and what came of it. What
-// it was given and returned in full comes with "detail".
+// it was given and returned in full comes with "detail". Its timing draws the run timeline: how
+// long it took once done, when it started while a tool call runs.
 type Action struct {
 	Key    string `json:"k"`
 	Verb   string `json:"verb"`
+	Did    string `json:"did"` // the step as its list and timeline say it: read, edited, ran…
 	Target string `json:"target"`
 	Result string `json:"result,omitempty"`
 	Live   bool   `json:"live,omitempty"`
 	Failed bool   `json:"failed,omitempty"`
+	// A tool call's, as its Orb timed it; a thought's, the answer that held it, as its Orb timed
+	// that, when the answer wrote no prose (else the time would count the writing too). Absent
+	// when not timed.
+	MS      *int64 `json:"ms,omitempty"`
+	Started int64  `json:"started,omitempty"` // Unix ms on this device's clock, while live and once seen starting
 }
 
 // item is one thing a conversation holds: what someone said ('y'), an incoming peer message ('p'),
@@ -61,12 +76,18 @@ type item struct {
 	images                             []string
 	live, failed, alarm                bool
 	verb, target, args, result, output string
+	subject                            string // whole, the command a step runs, the file it reads, edits or lists, or the pattern it searches
+	runs                               string // what a command runs: "test", "bench", or "" for anything else
+	tests                              *tests // what a command's output summed up of the tests it ran
 	diff                               string // an edit's, as the TUI draws it: "+12 line", "-12 line"
 	writeLines                         int
 	rawName                            string
 	rawArgs, rawDetails                map[string]any
 	rawResult                          string
 	exchange                           *exchange.Message
+	ms                                 *int64 // how long a tool ran, or an answer took, as its Orb timed it
+	started                            int64  // when a live tool was seen starting, Unix ms here
+	size                               int    // the characters an answer streamed so far
 	blocks                             []Block
 	parsed                             *face // the text and state blocks were parsed for
 	drawn                              face  // what its rows showed when last sent
@@ -77,10 +98,15 @@ type face struct {
 	text, via, thinking, verb, target, result string
 	live, failed, alarm                       bool
 	images                                    int
+	ms, started                               int64
 }
 
 func (it *item) face() face {
-	return face{it.text, it.via, it.thinking, it.verb, it.target, it.result, it.live, it.failed, it.alarm, len(it.images)}
+	ms := int64(-1)
+	if it.ms != nil {
+		ms = *it.ms
+	}
+	return face{it.text, it.via, it.thinking, it.verb, it.target, it.result, it.live, it.failed, it.alarm, len(it.images), ms, it.started}
 }
 
 // transcript folds Orb's agent events, live or replayed from a snapshot, into items. An item's
@@ -98,13 +124,16 @@ type transcript struct {
 	users, userBase     int
 	entryIDs            []string
 	branches            map[string]branchInfo
+	out                 int   // characters answers streamed, counted as they grew
+	latest              int64 // when the last message seen began or, for an answer, ended: Unix ms on its Orb's clock
+	since               int64 // when the message that began the run under way was written, 0 when unknown
+	going               bool  // a run is under way: the next message from someone does not begin one
 }
 
 const outputKept = 8000
 
 var (
 	verbs   = map[string]string{"ask_user_question": "ask", "todo": "tasks", "web_search": "search", "fetch_content": "fetch"}
-	kinds   = map[string]string{"bash": "command", "read": "read", "grep": "search", "find": "search", "glob": "search", "ls": "listing", "edit": "edit", "write": "edit"}
 	tagged  = regexp.MustCompile(`^<([a-z][\w-]*)[ >]`)
 	markup  = regexp.MustCompile(`<[^>]+>`)
 	spaces  = regexp.MustCompile(`\s+`)
@@ -139,7 +168,7 @@ func (t *transcript) waiting(steer bool) {
 
 // shell is a `!command` this side ran: live until the conversation, reloaded, holds its output.
 func (t *transcript) shell(command string) {
-	t.add(&item{kind: "t", verb: "bash", target: firstLine(command, 120), args: command, live: true})
+	t.add(&item{kind: "t", verb: "bash", target: firstLine(command, 120), args: command, subject: command, runs: runs(command), live: true})
 }
 
 type wireEvent struct {
@@ -156,6 +185,7 @@ type wireEvent struct {
 	Attempt       int             `json:"attempt"`
 	MaxAttempts   int             `json:"maxAttempts"`
 	Success       bool            `json:"success"`
+	DurationMS    *int64          `json:"durationMs"`
 }
 
 type wireMessage struct {
@@ -172,18 +202,32 @@ type wireMessage struct {
 	Display      bool            `json:"display"`
 	TokensBefore int             `json:"tokensBefore"`
 	Summary      string          `json:"summary"`
+	Timestamp    int64           `json:"timestamp"`
+	DurationMS   *int64          `json:"durationMs"`
+	Truncated    bool            `json:"truncated"`
 }
 
 // content is a message's or tool result's text, thinking, image references and tool calls, an
-// edit's diff and a subagent's steps.
+// edit's diff and a subagent's steps; cut is a command's output kept only to its tail.
 type content struct {
 	text, thinking, diff, steps string
+	cut                         bool
 	rawDetails                  map[string]any
 	images                      []string
 	calls                       []struct {
 		ID, Name  string
 		Arguments json.RawMessage
 	}
+}
+
+// size is how much of an answer the model wrote: its text, its thinking and its tool calls'
+// arguments as it streamed them.
+func (c content) size() int {
+	n := utf8.RuneCountInString(c.text) + utf8.RuneCountInString(c.thinking)
+	for _, call := range c.calls {
+		n += utf8.RuneCount(call.Arguments)
+	}
+	return n
 }
 
 func parse(raw json.RawMessage) (c content) {
@@ -227,9 +271,12 @@ func (c *content) details(raw json.RawMessage) {
 	if len(raw) == 0 {
 		return
 	}
-	var d struct{ Diff, Steps string }
+	var d struct {
+		Diff, Steps string
+		Truncation  json.RawMessage
+	}
 	_ = json.Unmarshal(raw, &d)
-	c.diff, c.steps = d.Diff, d.Steps
+	c.diff, c.steps, c.cut = d.Diff, d.Steps, len(d.Truncation) > 0 && string(d.Truncation) != "null"
 	var m map[string]any
 	if json.Unmarshal(raw, &m) == nil {
 		c.rawDetails = m
@@ -252,8 +299,16 @@ func (t *transcript) apply(raw json.RawMessage) bool {
 			return false
 		}
 		t.message(m, e.Type == "message_end")
+	case "agent_start":
+		// The message that begins it comes next, and says when.
+		t.going, t.since = false, 0
+		return false
 	case "tool_execution_start":
 		t.tool(e.ToolCallID, e.ToolName, e.Args)
+		// A call is listed as its message ends; a sequential one starts only when its turn comes.
+		if it := t.tools[e.ToolCallID]; it != nil && it.live && it.started == 0 {
+			it.started = time.Now().UnixMilli()
+		}
 	case "tool_execution_update":
 		if it := t.tools[e.ToolCallID]; it != nil {
 			out := result(e.PartialResult).text
@@ -263,6 +318,7 @@ func (t *transcript) apply(raw json.RawMessage) bool {
 	case "tool_execution_end":
 		if it := t.tools[e.ToolCallID]; it != nil {
 			it.finish(result(e.Result), e.IsError)
+			it.ms = cmp.Or(e.DurationMS, it.ms)
 		}
 	case "agent_end":
 		if t.said != nil {
@@ -344,12 +400,21 @@ func (t *transcript) message(m wireMessage, final bool) {
 	if !final && m.Role != "user" && m.Role != "assistant" {
 		return
 	}
+	at := m.Timestamp
+	if m.Role == "assistant" && final && at > 0 && m.DurationMS != nil {
+		at += *m.DurationMS
+	}
+	t.latest = max(t.latest, at)
 	switch m.Role {
 	// Live user messages come as start and end; snapshots and history carry only the end.
 	case "user":
 		if final && t.userOpen {
 			t.userOpen = false
 			return
+		}
+		// What someone says begins a run, unless one is under way (steering it).
+		if !t.going {
+			t.since, t.going = m.Timestamp, true
 		}
 		c := parse(m.Content)
 		text := invocation(c.text)
@@ -386,9 +451,15 @@ func (t *transcript) message(m wireMessage, final bool) {
 		}
 		c := parse(m.Content)
 		s.text, s.thinking = c.text, c.thinking
+		n := c.size()
+		t.out += max(0, n-s.size)
+		s.size = n
 		if !final {
 			return
 		}
+		s.ms = m.DurationMS
+		// An answer calling tools keeps its run going; any other ends it.
+		t.going = t.going && m.StopReason == "toolUse"
 		for _, call := range c.calls {
 			t.tool(call.ID, call.Name, call.Arguments)
 		}
@@ -408,8 +479,8 @@ func (t *transcript) message(m wireMessage, final bool) {
 	case "branchSummary":
 		t.note("branch summary · "+firstLine(m.Summary, 160), false)
 	case "bashExecution":
-		it := t.add(&item{kind: "t", verb: "bash", target: firstLine(m.Command, 120), args: m.Command})
-		it.finish(content{text: m.Output}, m.ExitCode != 0)
+		it := t.add(&item{kind: "t", verb: "bash", target: firstLine(m.Command, 120), args: m.Command, subject: m.Command, runs: runs(m.Command)})
+		it.finish(content{text: m.Output, cut: m.Truncated}, m.ExitCode != 0)
 	case "custom":
 		if m.Display {
 			t.note(clip(parse(m.Content).text, 400), false)
@@ -419,6 +490,7 @@ func (t *transcript) message(m wireMessage, final bool) {
 			c := parse(m.Content)
 			c.details(m.Details)
 			it.finish(c, m.IsError)
+			it.ms = cmp.Or(m.DurationMS, it.ms)
 		}
 	}
 }
@@ -426,6 +498,12 @@ func (t *transcript) message(m wireMessage, final bool) {
 func (it *item) finish(c content, failed bool) {
 	it.result, it.output, it.diff, it.failed, it.live = it.summarize(c, failed), kept(c.text), c.diff, failed, false
 	it.rawResult, it.rawDetails = c.text, c.rawDetails
+	if strings.EqualFold(it.verb, "bash") {
+		// A command whose output sums up tests ran tests, whatever its words say.
+		if it.tests = tally(c.text, !c.cut && !strings.Contains(c.text, "\n\n[Showing ")); it.tests != nil && it.runs == "" {
+			it.runs = "test"
+		}
+	}
 	if c.steps != "" {
 		it.output = kept(c.steps + "\n\n" + c.text)
 	}
@@ -572,6 +650,15 @@ func (t *transcript) tool(id, name string, raw json.RawMessage) {
 	if strings.EqualFold(name, "read") && target != "" {
 		target += readRangeSuffix(args)
 	}
+	subject, keys := "", []string{"command", "path", "file_path", "notebook_path"}
+	if lower := strings.ToLower(name); lower == "grep" || lower == "find" || lower == "glob" {
+		keys = []string{"pattern"}
+	}
+	for _, k := range keys {
+		if s, _ := args[k].(string); subject == "" {
+			subject = strings.TrimSpace(s)
+		}
+	}
 	writeLines := 0
 	if strings.EqualFold(name, "write") {
 		if content, _ := args["content"].(string); content != "" {
@@ -587,7 +674,10 @@ func (t *transcript) tool(id, name string, raw json.RawMessage) {
 			verb = rest
 		}
 	}
-	it := &item{kind: "t", verb: verb, target: firstLine(target, 120), args: clip(formattedArgs, 2000), writeLines: writeLines, live: !t.replaying, rawName: name}
+	it := &item{kind: "t", verb: verb, target: firstLine(target, 120), args: clip(formattedArgs, 2000), subject: subject, writeLines: writeLines, live: !t.replaying, rawName: name}
+	if strings.EqualFold(name, "bash") {
+		it.runs = runs(subject)
+	}
 	if strings.EqualFold(name, "agents") || strings.EqualFold(name, "subagent") {
 		it.rawArgs = args
 	}
@@ -668,26 +758,30 @@ func (it *item) markdown() []Block {
 	return it.blocks
 }
 
-// runRow folds a run of actions into one row, as the TUI folds exploration: what they were,
-// counted by kind, what runs now, and how many failed.
+// runRow folds a run of actions into one row, its work line: its steps, the sentence the done
+// ones make, what its last test command reported, how long it took, what runs now, and whether
+// something failed.
 func runRow(run []*item) Row {
 	// The group and its first action have independent disclosure state.
 	row := Row{Key: "run:" + run[0].key, Kind: "run"}
-	var order []string
-	count := map[string]int{}
+	done := make([]*item, 0, len(run))
+	timed := true
+	var last *tests // what the last test run reported, nil when it summed up nothing
 	for _, it := range run {
-		a := Action{Key: it.key, Verb: it.verb, Target: it.target, Result: it.result, Live: it.live, Failed: it.failed}
-		kind := cmp.Or(kinds[strings.ToLower(it.verb)], it.verb) // Claude Code names its tools Bash, Read…
+		a := Action{Key: it.key, Verb: it.verb, Did: it.did(), Target: it.target, Result: it.result, Live: it.live, Failed: it.failed, MS: it.ms}
+		if it.live {
+			a.Started = it.started
+		}
 		if it.kind == "s" {
 			thought := strings.TrimSpace(it.thinking)
 			title, _, _ := strings.Cut(strings.TrimPrefix(firstLine(thought, 200), "**"), "**")
-			a = Action{Key: it.key + ":t", Verb: "thought", Target: title, Result: fmt.Sprintf("%d tok", len(thought)/4), Live: it.live && strings.TrimSpace(it.text) == ""}
-			kind = "thought"
+			prose := strings.TrimSpace(it.text) != ""
+			a = Action{Key: it.key + ":t", Verb: "thought", Did: "thought", Target: title, Live: it.live && !prose}
+			if !prose {
+				a.MS = it.ms
+			}
 		} else {
 			row.Images = append(row.Images, it.images...)
-		}
-		if count[kind]++; count[kind] == 1 {
-			order = append(order, kind)
 		}
 		row.Live = row.Live || a.Live
 		if a.Failed {
@@ -696,21 +790,27 @@ func runRow(run []*item) Row {
 		if a.Live && it.kind == "t" {
 			row.Now = a.Target
 		}
+		if !a.Live {
+			done = append(done, it)
+			if a.MS != nil {
+				row.MS += *a.MS
+			} else if it.kind == "t" {
+				timed = false
+			}
+			if it.kind == "t" && it.runs == "test" {
+				last = it.tests
+			}
+		}
 		row.Actions = append(row.Actions, a)
 	}
-	what := make([]string, len(order))
-	for i, k := range order {
-		n := count[k]
-		switch {
-		case n == 1:
-			what[i] = "1 " + k
-		case k == "search":
-			what[i] = fmt.Sprintf("%d searches", n)
-		default:
-			what[i] = fmt.Sprintf("%d %ss", n, k)
-		}
+	row.Open = row.Failed > 0
+	if last != nil {
+		row.Passed, row.Failed = last.passed, last.failed
 	}
-	row.What = strings.Join(what, " · ")
+	if !timed {
+		row.MS = 0
+	}
+	row.Say = say(done)
 	return row
 }
 
@@ -739,6 +839,60 @@ func (t *transcript) lastText() string {
 		}
 	}
 	return ""
+}
+
+// step is what the run under way does now: the target of the tool it runs, or whether it thinks
+// or writes; "" when the transcript does not show it.
+func (t *transcript) step() string {
+	for i := len(t.items) - 1; i >= 0; i-- {
+		switch it := t.items[i]; {
+		case it.kind == "y" || it.kind == "p":
+			return ""
+		case it.kind == "t" && it.live:
+			return cmp.Or(it.target, it.verb)
+		case it.kind == "s" && it.live && strings.TrimSpace(it.text) != "":
+			return "writing"
+		case it.kind == "s" && it.live && strings.TrimSpace(it.thinking) != "":
+			return "thinking"
+		}
+	}
+	return ""
+}
+
+// rest is how a conversation at rest stands after its last run: failed on the error it ended
+// with, done with the first line of what Orb answered, or idle when nothing ran since someone
+// last spoke.
+func (t *transcript) rest() (state, detail string) {
+	last := true
+	for i := len(t.items) - 1; i >= 0; i-- {
+		it := t.items[i]
+		switch {
+		case it.kind == "n" && it.live: // a message waiting to be sent
+			continue
+		case it.kind == "n" && it.alarm && last:
+			return "failed", it.text
+		case it.kind == "y" || it.kind == "p":
+			return "idle", ""
+		case it.kind == "s" || it.kind == "t":
+			for _, said := range slices.Backward(t.items[:i+1]) {
+				if said.kind == "y" || said.kind == "p" {
+					break
+				}
+				if said.kind == "s" && strings.TrimSpace(said.text) != "" {
+					return "done", plainLine(said.text)
+				}
+			}
+			return "done", ""
+		}
+		last = false
+	}
+	return "idle", ""
+}
+
+// plainLine is the first line of some markdown as plain text, for a list or a notification,
+// where a heading's marks or a bold's stars would show as typed.
+func plainLine(text string) string {
+	return strings.ReplaceAll(strings.TrimLeft(firstLine(strings.TrimSpace(text), 160), "#> "), "**", "")
 }
 
 // invocation is a message that invoked skills as it was typed, their tokens in place; a stored

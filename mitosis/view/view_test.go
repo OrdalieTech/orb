@@ -1001,7 +1001,8 @@ func TestActionParentSurvivesStreaming(t *testing.T) {
 	tr.add(&item{kind: "s", text: "A reply"})
 	tr.tool("e", "edit", nil)
 	rows, last := tr.rows()
-	if len(rows) != 3 || rows[0].Key != first[0].Key || rows[0].Key == first[0].Actions[0].Key || rows[0].What != "1 read · 1 edit · 1 thought · 1 command" || last[0] != 3 || !rows[0].Live {
+	// Its steps still running say nothing in its sentence: the running pill carries them.
+	if len(rows) != 3 || rows[0].Key != first[0].Key || rows[0].Key == first[0].Actions[0].Key || len(rows[0].Actions) != 4 || sentence(rows[0].Say) != "Thought" || last[0] != 3 || !rows[0].Live {
 		t.Fatalf("live action hierarchy: %+v, last %v", rows, last)
 	}
 	if rows[1].Kind != "md" || len(rows[2].Actions) != 1 || rows[2].Actions[0].Verb != "edit" {
