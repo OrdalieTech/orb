@@ -422,8 +422,9 @@ changes outside the kernel are cherry-picked on merit, never ported by obligatio
   the eight seen last. The rest is unloaded and reloads when opened. Archive and delete tidy the
   history; there is no close, reopen or manual tab order. Updates stay quiet: a run loaded only because
   another device ran it ends with its unread mark, never a notification (a question still notifies),
-  a working conversation keeps the place its run began at instead of rising with every step,
-  and lists hold their order under a finger (owner, 2026-12-20).
+  working conversations lead the list, newest run first, so they are on top while active but
+  never trade places with every step, and lists hold their order under a finger (owner,
+  2026-12-20).
 - **The desktop app is Go, drawn by MyGo, on macOS, Linux and Windows.** `platforms/desktop` renders
   `orb app` with MyGo's native UI (pure Go, the system's libraries reached through purego, no cgo),
   in the apps' shared look (`docs/DESIGN.md`), as a desktop app: a sidebar of conversations
