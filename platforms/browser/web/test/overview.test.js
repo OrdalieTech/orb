@@ -5,14 +5,13 @@ import { overviewFolder, overviewTurn, shortModel } from "../src/lib/overview.js
 test("overviewTurn classifies asking, running, finished with failures, and idle", () => {
   const doneRows = [
     { kind: "you", text: "Fix billing query" },
-    { kind: "run", what: "2 reads · 1 edit · 1 command", failed: 1 },
+    { kind: "run", say: [{ t: "Read 2 files, edited " }, { t: "bill.sql", c: true }, { t: ", ran 1 command" }], failed: 1 },
     { kind: "md", block: { type: "p", spans: [{ t: "Patched index and reran suite." }] } },
   ];
   const done = overviewTurn({ id: "t1", unread: 2, loaded: true }, doneRows);
   assert.equal(done.status, "done");
   assert.equal(done.finished, true);
   assert.equal(done.failed, 1);
-  assert.equal(done.work, "2 reads · 1 edit · 1 command");
   assert.match(done.preview, /Patched index/);
 
   const running = overviewTurn({ id: "t2", busy: true, processes: [{ verb: "bash", target: "go test ./..." }] }, []);

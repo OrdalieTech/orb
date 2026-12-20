@@ -38,14 +38,14 @@ export function generateHeavyRows(count = 2000, prefix = "r") {
         k: `${prefix}-${i}`,
         kind: "run",
         live: false,
-        what: "read 3 files, ran 1 check",
+        say: [{ t: "Read " }, { t: "VirtualTranscript.svelte", c: true }, { t: ", edited " }, { t: "store.svelte.js", c: true }, { t: ", ran tests" }],
         now: "",
-        failed: i % 36 === 1 ? 1 : 0,
+        ...(i % 36 === 1 ? { failed: 1, open: true } : {}),
         actions: [
-          { k: `${prefix}-${i}-t`, verb: "thought", target: "planning virtualizer height cache and prefix sums", result: "142 tokens", live: false, failed: false },
-          { k: `${prefix}-${i}-a1`, verb: "read", target: "platforms/browser/web/src/components/VirtualTranscript.svelte", result: "194 lines", live: false, failed: false },
-          { k: `${prefix}-${i}-a2`, verb: "edit", target: "platforms/browser/web/src/lib/store.svelte.js", result: "+14 -6", live: false, failed: false },
-          { k: `${prefix}-${i}-a3`, verb: "bash", target: "go test ./mitosis/view/...", result: i % 36 === 1 ? "exit 1" : "ok 0.42s", live: false, failed: i % 36 === 1 },
+          { k: `${prefix}-${i}-t`, verb: "thought", did: "thought", target: "planning virtualizer height cache and prefix sums", live: false, failed: false },
+          { k: `${prefix}-${i}-a1`, verb: "read", did: "read", target: "platforms/browser/web/src/components/VirtualTranscript.svelte", result: "194 ln", live: false, failed: false },
+          { k: `${prefix}-${i}-a2`, verb: "edit", did: "edited", target: "platforms/browser/web/src/lib/store.svelte.js", result: "+14 -6", live: false, failed: false },
+          { k: `${prefix}-${i}-a3`, verb: "bash", did: "ran", target: "go test ./mitosis/view/...", result: i % 36 === 1 ? "exit 1" : "ok  	github.com/OrdalieTech/orb/mitosis/view	0.42s", live: false, failed: i % 36 === 1 },
         ],
       });
     } else if (mod === 2) {
@@ -113,6 +113,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
   const onboardMode = demoMode === "onboard";
   const showcaseMode = demoMode === "showcase";
   const standaloneMode = demoMode === "standalone";
+  const instrumentMode = demoMode === "instrument";
   let localKeys = new Map();
   const requestedTabs = tabCount > 0 ? tabCount : (parseInt(search?.get("tabs") || "0", 10) || 0);
   const selfId = "orb:ed25519:TABBENCH00000000000000000000000000000000001";
@@ -136,7 +137,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
       version: "0.27.0",
       launch: false,
       hue: 0,
-      running: [{ instance: "inst-tab", label: "scratch", busy: false, open: false }],
+      running: [{ instance: "inst-tab", label: "scratch", busy: false }],
       folders: [],
     },
     {
@@ -148,8 +149,8 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
       launch: true,
       hue: 1,
       running: [
-        { instance: "inst-1", label: "orb · heavy benchmark", busy: false, open: true },
-        { instance: "inst-2", label: "ordalie-back · deploy", busy: true, open: true },
+        { instance: "inst-1", label: "orb · heavy benchmark", busy: false },
+        { instance: "inst-2", label: "ordalie-back · deploy", busy: true },
       ],
       folders: [
         { cwd: "/Users/baudouin/Documents/GitHub/orb", threads: 24, modified: now - 120000, live: true },
@@ -201,6 +202,81 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         binary: false,
         mime: "text/markdown",
         mod_time: now - 600000,
+      },
+    ],
+    [
+      "~/orb/notes/gateway-rollout.md",
+      {
+        content: [
+          "# Gateway rollout",
+          "",
+          "The token bucket ships behind `RATE_LIMIT_V2`, one region at a time. Each tenant keeps its own bucket in `internal/gateway/bucket.go`, refilled lazily on read.",
+          "",
+          "## Before Friday",
+          "",
+          "- [x] Benchmark with 64 tenants",
+          "- [x] Move the refill into `tryConsume`",
+          "- [ ] Canary on prod-eu-1",
+          "- [ ] Watch p99 for a day",
+          "",
+          "## Numbers",
+          "",
+          "1. p99 latency 4.82 ms before, 0.19 ms after",
+          "2. No allocations on the hot path",
+          "",
+          "```sh",
+          "go test -race ./internal/gateway",
+          "```",
+          "",
+        ].join("\n"),
+        binary: false,
+        mime: "text/markdown",
+        mod_time: now - 3600000,
+      },
+    ],
+    [
+      "~/orb/internal/gateway/bucket.go",
+      {
+        content: [
+          "package gateway",
+          "",
+          "import (",
+          "\t\"sync/atomic\"",
+          "\t\"time\"",
+          ")",
+          "",
+          "// Bucket is a token bucket refilled lazily on read, so an idle tenant costs nothing.",
+          "type Bucket struct {",
+          "\trate  int64 // tokens per second",
+          "\tburst int64",
+          "\tstate atomic.Int64 // tokens<<32 | last refill in ms",
+          "}",
+          "",
+          "func NewBucket(rate, burst int64) *Bucket {",
+          "\tb := &Bucket{rate: rate, burst: burst}",
+          "\tb.state.Store(burst << 32)",
+          "\treturn b",
+          "}",
+          "",
+          "func (b *Bucket) tryConsume(now time.Time) bool {",
+          "\tfor {",
+          "\t\told := b.state.Load()",
+          "\t\ttokens, last := old>>32, old&0xffffffff",
+          "\t\tms := now.UnixMilli() & 0xffffffff",
+          "\t\ttokens = min(b.burst, tokens+(ms-last)*b.rate/1000)",
+          "\t\tif tokens < 1 {",
+          "\t\t\treturn false",
+          "\t\t}",
+          "\t\tif b.state.CompareAndSwap(old, (tokens-1)<<32|ms) {",
+          "\t\t\treturn true",
+          "\t\t}",
+          "\t}",
+          "}",
+          "",
+        ].join("\n"),
+        binary: false,
+        mime: "text/x-go",
+        mod_time: now - 5400000,
       },
     ],
     [
@@ -290,9 +366,17 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
     },
   ];
 
+  // The view's working set (see balance), set up once every mode has filled tabs and entries.
+  let known = null; // every conversation the view has loaded once, by tab id
+  let entryTab = null; // history key -> its tab id, loaded or not
+  let seenAt = null; // tab id -> when it last showed
+  let shownIds = new Set();
+  const parked = []; // [entry key, tab]: conversations the view has unloaded, open brings them back
+  let stallEarlier = false; // bench: the view never answers `earlier`
+  let writeDelay = 0; // bench: fs.write answers this many ms later
   const entries = [
-    { key: "t:tab-heavy", title: tabs[0].title, machine: macId, cwd: tabs[0].cwd, modified: now - 60000, live: false, asks: false, open: true, tab: "tab-heavy", deletable: false },
-    { key: "t:tab-live", title: tabs[1].title, machine: macId, cwd: tabs[1].cwd, modified: now - 30000, live: true, asks: false, open: true, tab: "tab-live", deletable: false },
+    { key: "t:tab-heavy", title: tabs[0].title, machine: macId, cwd: tabs[0].cwd, modified: now - 60000, live: false, asks: false, tab: "tab-heavy", deletable: false },
+    { key: "t:tab-live", title: tabs[1].title, machine: macId, cwd: tabs[1].cwd, modified: now - 30000, live: true, asks: false, tab: "tab-live", deletable: false },
     ...Array.from({ length: 120 }, (_, i) => ({
       key: `s:thread-${i}`,
       title: `Archived session #${i + 1} · ${["refactor", "mitosis", "tui", "wasm", "deploy", "mcp"][i % 6]}`,
@@ -301,7 +385,6 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
       modified: now - (i + 2) * 3600000,
       live: false,
       asks: false,
-      open: false,
       tab: "",
       deletable: true,
     })),
@@ -377,7 +460,6 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         modified: now - (idx + 1) * 15000,
         live: idx % 7 === 0,
         asks: false,
-        open: true,
         tab: id,
         deletable: false,
       });
@@ -423,25 +505,25 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
     machines.push(
       { id: selfId, name: "this tab", self: true, connected: true, version: "0.28.0", launch: false, hue: 0, running: [], folders: [] },
       { id: macId, name: "MacBook Pro", self: false, connected: true, version: "0.28.0", launch: true, hue: 1, running: [
-        { instance: "s-mac-1", label: "orb · Mitosis protocol perf", busy: true, open: true },
-        { instance: "s-mac-2", label: "orb · TUI layout cleanup", busy: true, open: true },
-        { instance: "s-mac-3", label: "longboy · ingest worker", busy: false, open: true },
-        { instance: "s-mac-4", label: "ordalie-front · drawer polish", busy: false, open: false },
+        { instance: "s-mac-1", label: "orb · Mitosis protocol perf", busy: true },
+        { instance: "s-mac-2", label: "orb · TUI layout cleanup", busy: true },
+        { instance: "s-mac-3", label: "longboy · ingest worker", busy: false },
+        { instance: "s-mac-4", label: "ordalie-front · drawer polish", busy: false },
       ], folders: [{ cwd: "/Users/baudouin/Documents/GitHub/orb", threads: 24, modified: now - 30000, live: true }] },
       { id: labId, name: "ordalie-lab-3", self: false, connected: true, version: "0.28.0", launch: true, hue: 2, running: [
-        { instance: "s-lab-1", label: "ordalie-back · staging deploy", busy: true, open: true },
-        { instance: "s-lab-2", label: "ordalie-back · sqlc migration 042", busy: true, open: true },
-        { instance: "s-lab-3", label: "longboy · clickhouse rollup", busy: false, open: true },
-        { instance: "s-lab-4", label: "ops · cert renewal", busy: false, open: false },
+        { instance: "s-lab-1", label: "ordalie-back · staging deploy", busy: true },
+        { instance: "s-lab-2", label: "ordalie-back · sqlc migration 042", busy: true },
+        { instance: "s-lab-3", label: "longboy · clickhouse rollup", busy: false },
+        { instance: "s-lab-4", label: "ops · cert renewal", busy: false },
       ], folders: [{ cwd: "/home/ordalie/ordalie-back", threads: 18, modified: now - 40000, live: true }] },
       { id: fedId, name: "fedora", self: false, connected: true, version: "0.28.0", launch: true, hue: 3, running: [
-        { instance: "s-fed-1", label: "orb · linux e2e matrix", busy: true, open: true },
-        { instance: "s-fed-2", label: "orb · fixtures-check", busy: false, open: true },
-        { instance: "s-fed-3", label: "bench · tailcat throughput", busy: true, open: false },
+        { instance: "s-fed-1", label: "orb · linux e2e matrix", busy: true },
+        { instance: "s-fed-2", label: "orb · fixtures-check", busy: false },
+        { instance: "s-fed-3", label: "bench · tailcat throughput", busy: true },
       ], folders: [{ cwd: "/home/b-arbaretier/orb", threads: 12, modified: now - 90000, live: true }] },
       { id: phnId, name: "OnePlus 15", self: false, connected: true, version: "0.28.0", launch: true, hue: 4, running: [
-        { instance: "s-phn-1", label: "notes · client brief Ledoux", busy: false, open: true },
-        { instance: "s-phn-2", label: "android · APK smoke test", busy: true, open: false },
+        { instance: "s-phn-1", label: "notes · client brief Ledoux", busy: false },
+        { instance: "s-phn-2", label: "android · APK smoke test", busy: true },
       ], folders: [{ cwd: "/data/data/tech.ordalie.orb/files/linux/files/home", threads: 5, modified: now - 180000, live: false }] },
       { id: botId, name: "grok-bot-vm", self: false, connected: false, version: "0.27.0", launch: true, hue: 5, running: [], folders: [{ cwd: "/srv/bot", threads: 4, modified: now - 3600000, live: false }] },
     );
@@ -481,16 +563,15 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         modified: now - 15000,
         live: t.busy,
         asks: !!t.ask,
-        open: true,
         tab: t.id,
         deletable: false,
       });
     }
     // Add a couple of asleep/archived threads on offline & online peers
     entries.push(
-      { key: `t:${botId}|s-bot-1`, title: "Nightly scraper run", machine: botId, cwd: "/srv/bot", modified: now - 7200000, live: false, asks: false, open: false, tab: "", deletable: false },
-      { key: `t:${botId}|s-bot-2`, title: "Digest summary", machine: botId, cwd: "/srv/bot", modified: now - 14400000, live: false, asks: false, open: false, tab: "", deletable: false },
-      { key: `t:${macId}|s-mac-old`, title: "Bench relay throughput", machine: macId, cwd: "/Users/baudouin/Documents/GitHub/orb", modified: now - 3600000, live: false, asks: false, open: false, tab: "", deletable: false },
+      { key: `t:${botId}|s-bot-1`, title: "Nightly scraper run", machine: botId, cwd: "/srv/bot", modified: now - 7200000, live: false, asks: false, tab: "", deletable: false },
+      { key: `t:${botId}|s-bot-2`, title: "Digest summary", machine: botId, cwd: "/srv/bot", modified: now - 14400000, live: false, asks: false, tab: "", deletable: false },
+      { key: `t:${macId}|s-mac-old`, title: "Bench relay throughput", machine: macId, cwd: "/Users/baudouin/Documents/GitHub/orb", modified: now - 3600000, live: false, asks: false, tab: "", deletable: false },
     );
 
     // Populate peer-to-peer exchanges & local subagents so synapses and micro-spores light up!
@@ -546,7 +627,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         launch: true,
         hue: 2,
         running: [
-          { instance: "inst-sub-1", label: "orb · Parallel subagent audit", busy: true, open: true },
+          { instance: "inst-sub-1", label: "orb · Parallel subagent audit", busy: true },
         ],
         folders: [
           { cwd: "/home/ordalie/orb", threads: 18, modified: now - 12000, live: true },
@@ -623,7 +704,6 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
       modified: now - 10000,
       live: true,
       asks: false,
-      open: true,
       tab: "tab-subagents",
       deletable: false,
     });
@@ -641,13 +721,13 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         block: {
           kind: "p",
           spans: [
-            { text: "Dispatching three parallel subagents — a " },
+            { text: "Dispatching three parallel subagents, a " },
             { text: "scout", style: "b" },
             { text: ", a " },
             { text: "worker", style: "b" },
             { text: ", and a " },
             { text: "reviewer", style: "b" },
-            { text: " — to cover discovery, implementation, and verification simultaneously." },
+            { text: ", to cover discovery, implementation, and verification simultaneously." },
           ],
         },
       },
@@ -712,7 +792,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
       { id: selfId, name: "this browser", self: true, connected: true, version: "0.34.8", launch: false, hue: 0, running: [], folders: [] },
       {
         id: macId, name: "MacBook Pro", self: false, connected: true, version: "0.34.8", launch: true, hue: 1,
-        running: [{ instance: "inst-1", label: "acme-api · Rate limiter refactor", busy: false, open: true }],
+        running: [{ instance: "inst-1", label: "acme-api · Rate limiter refactor", busy: false }],
         folders: [
           { cwd, threads: 18, modified: now - 60000, live: true },
           { cwd: "/Users/alex/code/web-studio", threads: 9, modified: now - 3600000, live: false },
@@ -721,7 +801,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
       },
       {
         id: boxId, name: "prod-eu-1", self: false, connected: true, version: "0.34.8", launch: true, hue: 2,
-        running: [{ instance: "inst-2", label: "payments · Payments latency spike", busy: true, open: true }],
+        running: [{ instance: "inst-2", label: "payments · Payments latency spike", busy: true }],
         folders: [
           { cwd: "/srv/payments", threads: 11, modified: now - 20000, live: true },
           { cwd: "/srv/worker", threads: 7, modified: now - 4 * 3600000, live: false },
@@ -776,25 +856,25 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
     );
 
     entries.push(
-      { key: "t:demo-tab-2", title: "Payments latency spike", machine: boxId, cwd: "/srv/payments", modified: now - 15000, live: true, asks: false, open: true, tab: "demo-tab-2", deletable: false },
-      { key: "t:demo-tab-1", title: "Rate limiter refactor", machine: macId, cwd, modified: now - 90000, live: false, asks: false, open: true, tab: "demo-tab-1", deletable: false },
-      { key: "t:demo-tab-3", title: "Alpine log parser", machine: phnId, cwd: "/workspace", modified: now - 8 * 60000, live: false, asks: false, open: true, tab: "demo-tab-3", deletable: false },
-      { key: "t:demo-tab-4", title: "Postgres index migration", machine: macId, cwd, modified: now - 42 * 60000, live: false, asks: false, open: true, tab: "demo-tab-4", deletable: false },
-      { key: "t:demo-tab-5", title: "OAuth PKCE rotation", machine: macId, cwd: "/Users/alex/code/web-studio", modified: now - 2 * 3600000, live: false, asks: false, open: true, tab: "demo-tab-5", deletable: false },
-      { key: "t:demo-tab-6", title: "Webhook replay worker", machine: boxId, cwd: "/srv/worker", modified: now - 4 * 3600000, live: false, asks: false, open: true, tab: "demo-tab-6", deletable: false },
-      { key: "s:show-7", title: "Design token hairline alignment", machine: macId, cwd: "/Users/alex/code/web-studio", modified: now - 6 * 3600000, live: false, asks: false, open: false, tab: "", deletable: true },
-      { key: "s:show-8", title: "Nightly backup retention audit", machine: boxId, cwd: "/srv/payments", modified: now - 9 * 3600000, live: false, asks: false, open: false, tab: "", deletable: true },
-      { key: "s:show-9", title: "Deadline propagation in API gateway", machine: macId, cwd, modified: now - 18 * 3600000, live: false, asks: false, open: false, tab: "", deletable: true },
-      { key: "s:show-10", title: "Quick jq script for CSV reconciliation", machine: phnId, cwd: "/workspace", modified: now - 26 * 3600000, live: false, asks: false, open: false, tab: "", deletable: true },
-      { key: "s:show-11", title: "Terraform state lock recovery", machine: macId, cwd: "/Users/alex/code/infra-k8s", modified: now - 34 * 3600000, live: false, asks: false, open: false, tab: "", deletable: true },
-      { key: "s:show-12", title: "Stripe idempotency key deduplication", machine: boxId, cwd: "/srv/payments", modified: now - 52 * 3600000, live: false, asks: false, open: false, tab: "", deletable: true },
+      { key: "t:demo-tab-2", title: "Payments latency spike", machine: boxId, cwd: "/srv/payments", modified: now - 15000, live: true, asks: false, tab: "demo-tab-2", deletable: false },
+      { key: "t:demo-tab-1", title: "Rate limiter refactor", machine: macId, cwd, modified: now - 90000, live: false, asks: false, tab: "demo-tab-1", deletable: false },
+      { key: "t:demo-tab-3", title: "Alpine log parser", machine: phnId, cwd: "/workspace", modified: now - 8 * 60000, live: false, asks: false, tab: "demo-tab-3", deletable: false },
+      { key: "t:demo-tab-4", title: "Postgres index migration", machine: macId, cwd, modified: now - 42 * 60000, live: false, asks: false, tab: "demo-tab-4", deletable: false },
+      { key: "t:demo-tab-5", title: "OAuth PKCE rotation", machine: macId, cwd: "/Users/alex/code/web-studio", modified: now - 2 * 3600000, live: false, asks: false, tab: "demo-tab-5", deletable: false },
+      { key: "t:demo-tab-6", title: "Webhook replay worker", machine: boxId, cwd: "/srv/worker", modified: now - 4 * 3600000, live: false, asks: false, tab: "demo-tab-6", deletable: false },
+      { key: "s:show-7", title: "Design token hairline alignment", machine: macId, cwd: "/Users/alex/code/web-studio", modified: now - 6 * 3600000, live: false, asks: false, tab: "", deletable: true },
+      { key: "s:show-8", title: "Nightly backup retention audit", machine: boxId, cwd: "/srv/payments", modified: now - 9 * 3600000, live: false, asks: false, tab: "", deletable: true },
+      { key: "s:show-9", title: "Deadline propagation in API gateway", machine: macId, cwd, modified: now - 18 * 3600000, live: false, asks: false, tab: "", deletable: true },
+      { key: "s:show-10", title: "Quick jq script for CSV reconciliation", machine: phnId, cwd: "/workspace", modified: now - 26 * 3600000, live: false, asks: false, tab: "", deletable: true },
+      { key: "s:show-11", title: "Terraform state lock recovery", machine: macId, cwd: "/Users/alex/code/infra-k8s", modified: now - 34 * 3600000, live: false, asks: false, tab: "", deletable: true },
+      { key: "s:show-12", title: "Stripe idempotency key deduplication", machine: boxId, cwd: "/srv/payments", modified: now - 52 * 3600000, live: false, asks: false, tab: "", deletable: true },
     );
 
     rowMap.set("demo-tab-1", [
-      { k: "t1-1", kind: "you", text: "Profile @internal/ratelimit/bucket.go under 64 concurrent tenants — p99 jumped above 4 ms during morning traffic spikes." },
-      { k: "t1-2", kind: "run", what: "2 reads · 1 command", actions: [
-        { k: "a0", verb: "read", target: "internal/ratelimit/bucket.go", result: "148 ln" },
-        { k: "a1", verb: "bash", target: "go test -bench=BenchmarkAllow -cpuprofile=/tmp/cpu.out ./internal/ratelimit", result: "4.82 ms p99" },
+      { k: "t1-1", kind: "you", text: "Profile @internal/ratelimit/bucket.go under 64 concurrent tenants, p99 jumped above 4 ms during morning traffic spikes." },
+      { k: "t1-2", kind: "run", say: [{ t: "Read " }, { t: "bucket.go", c: true }, { t: ", ran the benchmark" }], actions: [
+        { k: "a0", verb: "read", did: "read", target: "internal/ratelimit/bucket.go", result: "148 ln" },
+        { k: "a1", verb: "bash", did: "ran", target: "go test -bench=BenchmarkAllow -cpuprofile=/tmp/cpu.out ./internal/ratelimit", result: "4.82 ms p99" },
       ] },
       { k: "t1-3", kind: "md", block: { type: "p", spans: [{ t: "78% of CPU time sits inside " }, { t: "sync.Mutex.Lock", c: true }, { t: " in " }, { t: "Limiter.Allow()", c: true }, { t: ". Every tenant shares one global map lock, creating a lock convoy once concurrency exceeds 16 goroutines." }] } },
       { k: "t1-4", kind: "you", text: "Replace the global mutex with 64-way sharded buckets and atomic CAS refill. Keep 0 allocs/op on the hot path and verify under -race." },
@@ -805,10 +885,10 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
           { agent: "reviewer", prompt: "Verify atomic CAS wrap-around & monotonic clock safety", step: "approved · 0 issues", state: "done" },
         ],
       } },
-      { k: "t1-6", kind: "run", what: "2 edits · 2 commands", actions: [
-        { k: "a2", verb: "edit", target: "internal/ratelimit/bucket.go", result: "+64 -27" },
-        { k: "a3", verb: "edit", target: "internal/ratelimit/bucket_test.go", result: "+92 -11" },
-        { k: "a4", verb: "bash", target: "go test -race -bench=BenchmarkShardAllow -benchmem ./internal/ratelimit", result: "PASS 0.42s" },
+      { k: "t1-6", kind: "run", say: [{ t: "Edited 2 files, ran the benchmark" }], actions: [
+        { k: "a2", verb: "edit", did: "edited", target: "internal/ratelimit/bucket.go", result: "+64 -27" },
+        { k: "a3", verb: "edit", did: "edited", target: "internal/ratelimit/bucket_test.go", result: "+92 -11" },
+        { k: "a4", verb: "bash", did: "ran", target: "go test -race -bench=BenchmarkShardAllow -benchmem ./internal/ratelimit", result: "PASS 0.42s" },
       ] },
       { k: "t1-7", kind: "md", block: { type: "h", level: 2, spans: [{ t: "Sharded lock-free bucket results" }] } },
       { k: "t1-8", kind: "md", block: { type: "p", spans: [{ t: "Replaced the global mutex with " }, { t: "64", c: true }, { t: " FNV-hashed shards and an atomic CAS token-refill loop in " }, { t: "internal/ratelimit/bucket.go", c: true }, { t: ". Added a randomized burst-refill property test covering monotonic clock skew and 64-goroutine contention." }] } },
@@ -833,14 +913,14 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
           { agent: "reviewer", prompt: "Audit outbound HTTP transport pooling", step: "reading internal/payments/transport.go", state: "running" },
         ],
       } },
-      { k: "t2-3", kind: "run", live: true, what: "2 commands", now: "go test -race ./internal/payments", actions: [
-        { k: "a10", verb: "grep", target: "MaxIdleConnsPerHost internal/payments", result: "0 matches" },
-        { k: "a11", verb: "bash", target: "go test -race ./internal/payments", live: true },
+      { k: "t2-3", kind: "run", live: true, say: [{ t: "Searched for " }, { t: "MaxIdleConnsPerHost", c: true }], now: "go test -race ./internal/payments", actions: [
+        { k: "a10", verb: "grep", did: "searched", target: "MaxIdleConnsPerHost internal/payments", result: "0 matches" },
+        { k: "a11", verb: "bash", did: "ran", target: "go test -race ./internal/payments", live: true },
       ] },
       { k: "t2-4", kind: "md", block: { type: "p", spans: [{ t: "Root cause isolated: " }, { t: "http.DefaultTransport", c: true }, { t: " leaves " }, { t: "MaxIdleConnsPerHost = 2", c: true }, { t: ", forcing fresh TLS 1.3 handshakes during 40-way webhook bursts." }] } },
       { k: "t2-5", kind: "md", block: { type: "code", lang: "go", text: "tr := http.DefaultTransport.(*http.Transport).Clone()\ntr.MaxIdleConns = 128\ntr.MaxIdleConnsPerHost = 64\ntr.IdleConnTimeout = 90 * time.Second\ntr.ForceAttemptHTTP2 = true" } },
       { k: "t2-6", kind: "you", text: "Does HTTP/2 multiplexing stay safe if a single PSP stalls one stream?" },
-      { k: "t2-7", kind: "md", block: { type: "p", spans: [{ t: "Yes — added a " }, { t: "10 s", c: true }, { t: " per-delivery request context timeout plus " }, { t: "ReadIdleTimeout: 30s", c: true }, { t: " health pings so dead sockets recycle automatically. Staging replay dropped p99 from " }, { t: "680 ms → 34 ms", b: true }, { t: "." }] } },
+      { k: "t2-7", kind: "md", block: { type: "p", spans: [{ t: "Yes, added a " }, { t: "10 s", c: true }, { t: " per-delivery request context timeout plus " }, { t: "ReadIdleTimeout: 30s", c: true }, { t: " health pings so dead sockets recycle automatically. Staging replay dropped p99 from " }, { t: "680 ms → 34 ms", b: true }, { t: "." }] } },
     ]);
 
     rowMap.set("demo-tab-3", [
@@ -849,7 +929,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
     ]);
     rowMap.set("demo-tab-4", [
       { k: "t4-1", kind: "you", text: "Add a zero-downtime partial index on invoices(org_id, settled_at DESC) WHERE status = 'paid'." },
-      { k: "t4-2", kind: "md", block: { type: "p", spans: [{ t: "Created migration 0042_invoices_paid_idx.sql with CREATE INDEX CONCURRENTLY — query dropped from 184 ms to 2.4 ms on 4.2M rows." }] } },
+      { k: "t4-2", kind: "md", block: { type: "p", spans: [{ t: "Created migration 0042_invoices_paid_idx.sql with CREATE INDEX CONCURRENTLY, query dropped from 184 ms to 2.4 ms on 4.2M rows." }] } },
     ]);
     rowMap.set("demo-tab-5", [
       { k: "t5-1", kind: "you", text: "Verify OAuth refresh token rotation cancels duplicate concurrent refreshes cleanly." },
@@ -890,8 +970,8 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         launch: true,
         hue: 2,
         running: [
-          { instance: "inst-lab-1", label: "orb · Refactor auth middleware", busy: true, open: true },
-          { instance: "inst-lab-2", label: "orb · Docs cleanup", busy: false, open: true },
+          { instance: "inst-lab-1", label: "orb · Refactor auth middleware", busy: true },
+          { instance: "inst-lab-2", label: "orb · Docs cleanup", busy: false },
         ],
         folders: [
           { cwd: "/home/ordalie/orb", threads: 16, modified: now - 25000, live: true },
@@ -907,8 +987,8 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         launch: true,
         hue: 1,
         running: [
-          { instance: "inst-mac-1", label: "ordalie-back · Schema notes", busy: false, open: true },
-          { instance: "inst-mac-remote", label: "Deploy worker", busy: true, open: false },
+          { instance: "inst-mac-1", label: "ordalie-back · Schema notes", busy: false },
+          { instance: "inst-mac-remote", label: "Deploy worker", busy: true },
         ],
         folders: [
           { cwd: "/Users/baudouin/Documents/GitHub/orb", threads: 14, modified: now - 7200000, live: false },
@@ -1043,13 +1123,13 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
     );
 
     entries.push(
-      { key: "t:tab-running", title: "Refactor auth middleware", machine: labId, cwd: "/home/ordalie/orb", modified: now - 15000, live: true, asks: false, open: true, tab: "tab-running", deletable: false },
-      { key: "t:tab-bg", title: "Audit SQL migrations", machine: labId, cwd: "/home/ordalie/ordalie-back", modified: now - 45000, live: true, asks: false, open: true, tab: "tab-bg", deletable: false },
-      { key: "t:tab-ask", title: "Release preflight", machine: macId, cwd: "/Users/baudouin/Documents/GitHub/orb", modified: now - 25000, live: false, asks: true, open: true, tab: "tab-ask", deletable: false },
-      { key: "t:tab-idle", title: "Schema notes", machine: macId, cwd: "/Users/baudouin/Documents/GitHub/orb", modified: now - 12 * 60000, live: false, asks: false, open: true, tab: "tab-idle", deletable: false },
-      { key: "s:resting-1", title: "Tighten WebSocket reconnect backoff", machine: labId, cwd: "/home/ordalie/orb", modified: now - 12 * 60000, live: false, asks: false, open: false, tab: "", deletable: true },
-      { key: "s:resting-2", title: "Migrate session store to WAL mode", machine: macId, cwd: "/Users/baudouin/Documents/GitHub/orb", modified: now - 2 * 3600000, live: false, asks: false, open: false, tab: "", deletable: true },
-      { key: "s:resting-3", title: "Fix mobile viewport safe-area padding", machine: macId, cwd: "/Users/baudouin/Documents/GitHub/orb", modified: now - 5 * 3600000, live: false, asks: false, open: false, tab: "", deletable: true },
+      { key: "t:tab-running", title: "Refactor auth middleware", machine: labId, cwd: "/home/ordalie/orb", modified: now - 15000, live: true, asks: false, tab: "tab-running", deletable: false },
+      { key: "t:tab-bg", title: "Audit SQL migrations", machine: labId, cwd: "/home/ordalie/ordalie-back", modified: now - 45000, live: true, asks: false, tab: "tab-bg", deletable: false },
+      { key: "t:tab-ask", title: "Release preflight", machine: macId, cwd: "/Users/baudouin/Documents/GitHub/orb", modified: now - 25000, live: false, asks: true, tab: "tab-ask", deletable: false },
+      { key: "t:tab-idle", title: "Schema notes", machine: macId, cwd: "/Users/baudouin/Documents/GitHub/orb", modified: now - 12 * 60000, live: false, asks: false, tab: "tab-idle", deletable: false },
+      { key: "s:resting-1", title: "Tighten WebSocket reconnect backoff", machine: labId, cwd: "/home/ordalie/orb", modified: now - 12 * 60000, live: false, asks: false, tab: "", deletable: true },
+      { key: "s:resting-2", title: "Migrate session store to WAL mode", machine: macId, cwd: "/Users/baudouin/Documents/GitHub/orb", modified: now - 2 * 3600000, live: false, asks: false, tab: "", deletable: true },
+      { key: "s:resting-3", title: "Fix mobile viewport safe-area padding", machine: macId, cwd: "/Users/baudouin/Documents/GitHub/orb", modified: now - 5 * 3600000, live: false, asks: false, tab: "", deletable: true },
     );
 
     rowMap.set("tab-running", [
@@ -1076,13 +1156,13 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         k: "run-3",
         kind: "run",
         live: true,
-        what: "read 2 files, edited 1 file",
-        now: "bash · running",
+        say: [{ t: "Read " }, { t: "middleware.go", c: true }, { t: ", edited " }, { t: "middleware.go", c: true }],
+        now: "go test -race ./internal/auth/...",
         failed: 0,
         actions: [
-          { k: "run-3-a1", verb: "read", target: "internal/auth/middleware.go", result: "184 lines", live: false, failed: false },
-          { k: "run-3-a2", verb: "edit", target: "internal/auth/middleware.go", result: "+28 -19", live: false, failed: false },
-          { k: "run-3-a3", verb: "bash", target: "go test -race ./internal/auth/...", result: "", live: true, failed: false },
+          { k: "run-3-a1", verb: "read", did: "read", target: "internal/auth/middleware.go", result: "184 ln", live: false, failed: false },
+          { k: "run-3-a2", verb: "edit", did: "edited", target: "internal/auth/middleware.go", result: "+28 -19", live: false, failed: false },
+          { k: "run-3-a3", verb: "bash", did: "ran", target: "go test -race ./internal/auth/...", result: "", live: true, failed: false },
         ],
       },
       {
@@ -1112,10 +1192,9 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         k: "bg-2",
         kind: "run",
         live: true,
-        what: "read 1 file",
-        now: "",
+        now: "migrations/042_orders.sql",
         failed: 0,
-        actions: [{ k: "bg-2-a1", verb: "read", target: "migrations/042_orders.sql", result: "", live: true, failed: false }],
+        actions: [{ k: "bg-2-a1", verb: "read", did: "read", target: "migrations/042_orders.sql", result: "", live: true, failed: false }],
       },
     ]);
 
@@ -1127,12 +1206,227 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
     summaryText = "2 working · Refactor auth middleware, Audit SQL migrations";
   }
 
+
+  // The design prototype's six conversations (docs/DESIGN.md), with every field the view serves
+  // for the instruments: state, detail, since, traces, step timings and plan windows.
+  let instrument = null;
+  if (instrumentMode) {
+    machines.length = 0;
+    tabs.length = 0;
+    entries.length = 0;
+    rowMap.clear();
+    const acme = "/Users/alex/code/acme-api";
+    const nowAt = Math.floor(now / 10000) * 10000;
+    // Deterministic output in characters per second, so renders are stable.
+    const series = (n, seed, mode = "") => {
+      let st = seed * 9301 + 49297, v = 0.45;
+      const rnd = () => (st = (st * 9301 + 49297) % 233280) / 233280;
+      const out = [];
+      for (let i = 0; i < n; i++) {
+        v = Math.max(0.08, Math.min(0.95, v + (rnd() - 0.5) * 0.35));
+        let y = Math.ceil(v * 340);
+        if (mode === "flat" && i > n * 0.58) y = 0;
+        out.push(y);
+      }
+      return out;
+    };
+    const nextThursday = (() => {
+      const d = new Date(now);
+      d.setDate(d.getDate() + ((4 - d.getDay() + 7) % 7 || 7));
+      d.setHours(9, 0, 0, 0);
+      return d.getTime();
+    })();
+    const plan = {
+      plan: "Claude Max",
+      at: now - 2 * 60000,
+      windows: [
+        { name: "5h", left: 42, resets: now + 3 * 3600000 + 42 * 60000, span: 18000000 },
+        { name: "7d", left: 77, resets: nextThursday, span: 604800000 },
+      ],
+    };
+    const models = ["anthropic/claude-opus-5-5", "anthropic/claude-sonnet-4-6", "google/gemini-4-neon", "openai-codex/gpt-6.3-astra"];
+    const base = {
+      remote: true, acting: false, online: true, asleep: false, loaded: true, earlier: false, streaming: false, status: "",
+      model: "anthropic/claude-opus-5-5", thinking: "high", levels: ["off", "low", "medium", "high", "max"],
+      context_window: 200000, usage: plan, ask: null, slots: [], unread: 0, commands: [], models,
+    };
+    machines.push(
+      { id: selfId, name: "this computer", self: true, connected: true, version: "0.35.1", launch: true, hue: 0, running: [{ instance: "inst-self", label: "orb-main · CSM", busy: true }], folders: [{ cwd: "/home/alex/orb-main", threads: 12, modified: now - 50000, live: true }, { cwd: "/home/alex/ops", threads: 5, modified: now - 3600000, live: false }] },
+      { id: macId, name: "MacBook Pro", self: false, connected: true, version: "0.35.1", launch: true, hue: 1, running: [], folders: [{ cwd: acme, threads: 18, modified: now - 15000, live: true }, { cwd: "/Users/alex/code/orb-main", threads: 9, modified: now - 6 * 3600000, live: false }] },
+      { id: boxId, name: "prod-eu-1", self: false, connected: true, version: "0.35.1", launch: true, hue: 2, running: [], folders: [{ cwd: "/srv/payments", threads: 11, modified: now - 30000, live: true }] },
+      { id: phnId, name: "iPhone", self: false, connected: true, version: "0.35.1", launch: true, hue: 3, running: [], folders: [{ cwd: "/workspace", threads: 4, modified: now - 2 * 3600000, live: false }] },
+    );
+    tabs.push(
+      { ...base, id: "demo-pg", title: "Postgres index migration", peer: macId, where: "MacBook Pro", cwd: acme, busy: true, since: now - (3 * 60 + 51) * 1000,
+        context: 0.31, tokens: 62000, cost: 0.96, model: "anthropic/claude-sonnet-4-6", thinking: "medium",
+        trace: { at: nowAt, cps: series(40, 11, "flat") },
+        ask: { id: "ask-pg", owner: "questions", title: "Run the migration on staging now?", message: "CREATE INDEX CONCURRENTLY invoices_paid_idx ON invoices (paid_at) WHERE status = 'paid'; about 4.2M rows, no table lock.", choices: ["Run it on staging", "Show me the plan first", "Not now"], free: true } },
+      { ...base, id: "demo-pay", title: "Payments latency spike", peer: boxId, where: "prod-eu-1", cwd: "/srv/payments", busy: true, since: now - (12 * 60 + 40) * 1000,
+        context: 0.61, tokens: 122000, cost: 2.40, model: "google/gemini-4-neon", trace: { at: nowAt, cps: series(60, 3) },
+        processes: [{ id: "p1", kind: "subagent", verb: "reviewer", target: "read transport.go" }] },
+      { ...base, id: "demo-csm", title: "CSM", peer: selfId, where: "this computer", remote: false, cwd: "/home/alex/orb-main", busy: true, since: now - (4 * 60 + 2) * 1000,
+        context: 0.18, tokens: 36000, cost: 0.31, trace: { at: nowAt, cps: series(25, 7) } },
+      { ...base, id: "demo-rl", title: "Rate limiter refactor", peer: macId, where: "MacBook Pro", cwd: acme, busy: false,
+        context: 0.42, tokens: 84000, cost: 1.84 },
+      { ...base, id: "demo-pen", title: "Update Penpot on lab-3", unread: 1, peer: selfId, where: "this computer", remote: false, cwd: "/home/alex/ops", busy: false,
+        context: 0.27, tokens: 54000, cost: 0.58 },
+      { ...base, id: "demo-alp", title: "Alpine log parser", peer: phnId, where: "iPhone", cwd: "/workspace", busy: false,
+        context: 0.18, tokens: 36000, cost: 0.32, model: "openai-codex/gpt-6.3-astra", thinking: "medium", usage: null },
+      // A chat-gateway bot's conversation: the view serves no bot name or seal, so it reads like
+      // any other, by its title, device and folder.
+      { ...base, id: "demo-cos", title: "Chief of staff", peer: selfId, where: "this computer", remote: false, cwd: "/home/alex/personal", busy: false,
+        context: 0.12, tokens: 24000, cost: 0.08, model: "anthropic/claude-sonnet-4-6", thinking: "medium" },
+    );
+    const entry = (t, folder, state, modified, detail, extra = {}) => {
+      const m = machines.find(x => x.id === t.peer);
+      return {
+        key: `t:${t.id}`, title: t.title, machine: t.peer, where: m.name, ...(m.hue ? { hue: m.hue } : {}), cwd: t.cwd, folder,
+        modified, state, ...(state === "working" && t.since ? { since: t.since } : {}), ...(detail ? { detail } : {}),
+        live: !!t.busy, asks: !!t.ask, tab: t.id, deletable: false, ...extra,
+      };
+    };
+    const [pg, pay, csm, rl, pen, alp, cos] = tabs;
+    entries.push(
+      entry(cos, "personal", "done", now - 8000, "Here are the rules you set for yourself."),
+      entry(pg, "acme-api", "asking", now - 15000, "Run the migration on staging now?"),
+      entry(pay, "payments", "working", now - 30000, "go test -race ./internal/payments"),
+      entry(csm, "orb-main", "working", now - 50000, "Reading 4 files in platforms/desktop"),
+      entry(rl, "acme-api", "done", now - 12 * 60000, "p99 4.82 ms → 0.19 ms, 42 tests pass under -race"),
+      // Another agent started this one: its row names the starter at rest.
+      entry(pen, "ops", "done", now - 62 * 60000, "Penpot stopped, OpenPencil Cloud serving design.ordalie.tech", { from: { key: `t:${macId}|s-better-orb`, who: "mac · Better-orb" } }),
+      entry(alp, "workspace", "failed", now - 2 * 3600000, "jq exited 5 on a malformed line at 12,480"),
+      { key: `t:${macId}|s-design`, title: "Design token alignment", machine: macId, where: "MacBook Pro", hue: 1, cwd: "/Users/alex/code/orb-main", folder: "orb-main", modified: now - 26 * 3600000, state: "idle", live: false, asks: false, tab: "", deletable: false },
+      { key: `t:${boxId}|s-webhook`, title: "Webhook replay worker", machine: boxId, where: "prod-eu-1", hue: 2, cwd: "/srv/worker", folder: "worker", modified: now - 50 * 3600000, state: "idle", live: false, asks: false, tab: "", deletable: false },
+      { key: `t:${macId}|s-oauth`, title: "OAuth PKCE rotation", machine: macId, where: "MacBook Pro", hue: 1, cwd: "/Users/alex/code/web-studio", folder: "web-studio", modified: now - 74 * 3600000, state: "idle", live: false, asks: false, tab: "", deletable: false },
+    );
+    const p = (k, spans) => ({ k, kind: "md", block: { type: "p", spans } });
+    // Run rows as the view words them (say, passed, failed, open, ms) and step results as it
+    // sums them up ("148 ln", "+38 -12", "exit 5").
+    rowMap.set("demo-rl", [
+      { k: "rl-1", kind: "you", text: "Make the token bucket lock-free under 64 goroutines and keep p99 under 0.5 ms." },
+      { k: "run:rl-a1", kind: "run", say: [{ t: "Read 3 files, edited " }, { t: "bucket.go", c: true }, { t: ", ran tests twice" }], passed: 42, ms: 11400, actions: [
+        { k: "rl-a1", verb: "read", did: "read", target: "internal/ratelimit/bucket.go", result: "148 ln", ms: 200 },
+        { k: "rl-a2", verb: "read", did: "read", target: "internal/ratelimit/bucket_test.go", result: "212 ln", ms: 150 },
+        { k: "rl-a3", verb: "read", did: "read", target: "internal/ratelimit/clock.go", result: "41 ln", ms: 100 },
+        { k: "rl-a4", verb: "edit", did: "edited", target: "internal/ratelimit/bucket.go", result: "+38 -12", ms: 1400 },
+        { k: "rl-a5", verb: "bash", did: "ran", target: "go test ./internal/ratelimit", result: "ok  	acme/internal/ratelimit	0.412s", ms: 2100 },
+        { k: "rl-a6", verb: "edit", did: "edited", target: "internal/ratelimit/bucket.go", result: "+4 -1", ms: 450 },
+        { k: "rl-a7", verb: "bash", did: "ran", target: "go test -race -v ./internal/ratelimit", result: "86 ln", ms: 7000 },
+      ] },
+      p("rl-3", [{ t: "Packed the token count and the last refill into one atomic word, so " }, { t: "tryConsume", c: true }, { t: " is a single compare-and-swap loop with no mutex. Under 64 goroutines p99 went from 4.82 ms to 0.19 ms, with zero allocations per call." }]),
+      { k: "rl-4", kind: "md", block: { type: "code", lang: "go", text: "func (b *Bucket) tryConsume(now, n int64) bool {\n    for cur := b.state.Load(); ; cur = b.state.Load() {\n        next, ok := refill(cur, now, n, b.cap)\n        if !ok || b.state.CompareAndSwap(cur, next) { return ok }\n    }\n}" } },
+      { k: "run:rl-b1", kind: "run", say: [{ t: "Edited " }, { t: "bucket_bench_test.go", c: true }, { t: ", ran the benchmark" }], ms: 5700, actions: [
+        { k: "rl-b1:t", verb: "thought", did: "thought", target: "Benchmarking against the mutex baseline", ms: 1200 },
+        { k: "rl-b2", verb: "write", did: "edited", target: "internal/ratelimit/bucket_bench_test.go", result: "+64 ln", ms: 400 },
+        { k: "rl-b3", verb: "bash", did: "ran", target: "go test -bench . -benchmem ./internal/ratelimit", result: "9 ln", ms: 4100 },
+      ] },
+      { k: "rl-5", kind: "md", block: { type: "table", rows: [
+        [[], [{ t: "before" }], [{ t: "after" }]],
+        [[{ t: "p99, 64 goroutines" }], [{ t: "4.82 ms" }], [{ t: "0.19 ms" }]],
+        [[{ t: "throughput" }], [{ t: "2.1M ops/s" }], [{ t: "26.4M ops/s" }]],
+        [[{ t: "allocations per op" }], [{ t: "2" }], [{ t: "0" }]],
+      ] } },
+      p("rl-6", [{ t: "Want me to wire the same bucket into the gateway middleware?" }]),
+    ]);
+    rowMap.set("demo-pg", [
+      { k: "pg-1", kind: "you", text: "Add a zero-downtime partial index on invoices(paid_at) WHERE status = 'paid'." },
+      { k: "run:pg-a1", kind: "run", say: [{ t: "Listed " }, { t: "migrations", c: true }, { t: ", edited " }, { t: "0042_invoices_paid_idx.sql", c: true }, { t: ", ran " }, { t: "psql \"$STAGING_URL\" -f explain.sql", c: true }], ms: 2520, actions: [
+        { k: "pg-a1", verb: "ls", did: "listed", target: "migrations", result: "41 ln", ms: 120 },
+        { k: "pg-a2", verb: "write", did: "edited", target: "migrations/0042_invoices_paid_idx.sql", result: "+6 ln", ms: 300 },
+        { k: "pg-a3", verb: "bash", did: "ran", target: "psql \"$STAGING_URL\" -f explain.sql", result: "18 ln", ms: 2100 },
+      ] },
+      p("pg-3", [{ t: "The migration is ready. It needs a yes before it touches staging." }]),
+    ]);
+    rowMap.set("demo-pay", [
+      { k: "pay-1", kind: "you", text: "Trace why EU webhook deliveries spiked from 45 ms to 680 ms at 09:10 UTC." },
+      { k: "run:pay-a1", kind: "run", live: true, say: [{ t: "Searched for " }, { t: "MaxIdleConnsPerHost", c: true }], ms: 300, now: "go test -race ./internal/payments", actions: [
+        { k: "pay-a1", verb: "grep", did: "searched", target: "MaxIdleConnsPerHost internal/payments", result: "No matches found", ms: 300 },
+        { k: "pay-a2", verb: "bash", did: "ran", target: "go test -race ./internal/payments", live: true, started: now - 38000 },
+      ] },
+    ]);
+    rowMap.set("demo-csm", [
+      { k: "csm-1", kind: "you", text: "Read the desktop sidebar and list what differs from DESIGN.md." },
+      { k: "run:csm-a1", kind: "run", live: true, say: [{ t: "Read 2 files" }], ms: 230, now: "platforms/desktop/fonts.py", actions: [
+        { k: "csm-a1", verb: "read", did: "read", target: "platforms/desktop/sidebar.go", result: "612 ln", ms: 140 },
+        { k: "csm-a2", verb: "read", did: "read", target: "platforms/desktop/icons.go", result: "88 ln", ms: 90 },
+        { k: "csm-a3", verb: "read", did: "read", target: "platforms/desktop/fonts.py", live: true, started: now - 4000 },
+      ] },
+    ]);
+    rowMap.set("demo-pen", [
+      { k: "pen-1", kind: "you", text: "Update Penpot on lab-3." },
+      { k: "run:pen-a1", kind: "run", say: [{ t: "Ran 2 commands" }], ms: 4500, actions: [
+        { k: "pen-a1", verb: "bash", did: "ran", target: "docker compose -f penpot.yml down", result: "6 ln", ms: 4200 },
+        { k: "pen-a2", verb: "bash", did: "ran", target: "systemctl status openpencil", result: "12 ln", ms: 300 },
+      ] },
+      p("pen-3", [{ t: "Penpot stopped, OpenPencil Cloud serving design.ordalie.tech." }]),
+    ]);
+    // A failed step opens its work line by itself.
+    rowMap.set("demo-alp", [
+      { k: "alp-1", kind: "you", text: "Parse /workspace/access-sample.jsonl with jq and show the top 4 slowest routes." },
+      { k: "run:alp-a1", kind: "run", say: [{ t: "Ran " }, { t: "jq -s 'sort_by(.ms) | reverse | .[:4]' access-sample.jsonl", c: true }], failed: 1, open: true, ms: 1700, actions: [
+        { k: "alp-a1", verb: "bash", did: "ran", target: "jq -s 'sort_by(.ms) | reverse | .[:4]' access-sample.jsonl", result: "exit 5", failed: true, ms: 1700 },
+      ] },
+      { k: "alp-3", kind: "note", alarm: true, text: "jq exited 5 on a malformed line at 12,480" },
+    ]);
+    rowMap.set("demo-cos", [
+      { k: "cos-1", kind: "you", text: "Remind me of my coding rules before I start the Folio sprint." },
+      { k: "run:cos-a1", kind: "run", say: [{ t: "Read 2 files" }], ms: 800, actions: [
+        { k: "cos-a1", verb: "read", did: "read", target: "notes/coding-rules.md", result: "38 ln", ms: 300 },
+        { k: "cos-a2", verb: "read", did: "read", target: "notes/folio-sprint.md", result: "22 ln", ms: 500 },
+      ] },
+      p("cos-3", [{ t: "Here are the rules you set for yourself." }]),
+      { k: "cos-4", kind: "md", block: { type: "h", level: 3, spans: [{ t: "Coding methodology" }] } },
+      { k: "cos-5", kind: "md", block: { type: "li", mark: "·", spans: [{ t: "Minimal code:", b: true }, { t: " nothing grows without a reason, no complexity for later." }] } },
+      { k: "cos-6", kind: "md", block: { type: "li", mark: "·", spans: [{ t: "Fix at the source:", b: true }, { t: " no workaround unless it's an emergency." }] } },
+      { k: "cos-7", kind: "md", block: { type: "li", mark: "·", spans: [{ t: "One paradigm:", b: true }, { t: " reuse the low-level pieces instead of keeping two in parallel." }] } },
+      { k: "cos-8", kind: "md", block: { type: "li", mark: "·", spans: [{ t: "Strict merges:", b: true }, { t: " no force-push, nothing merges until " }, { t: "make check", c: true }, { t: " and every review comment are green." }] } },
+    ]);
+    summaryText = "1 needs you · Postgres index migration";
+    instrument = { series, tabs: { pg, pay, csm, rl, cos } };
+    // As the view keys them: the markdown blocks of one answer share its key, `<key>.<n>`.
+    for (const id of ["demo-pg", "demo-pay", "demo-csm", "demo-rl", "demo-pen", "demo-alp", "demo-cos"]) {
+      const list = rowMap.get(id);
+      if (!list) continue;
+      let head = "";
+      let n = 0;
+      rowMap.set(id, list.map(r => {
+        if (r.kind !== "md") {
+          head = "";
+          return r;
+        }
+        if (!head) {
+          head = r.k;
+          n = 0;
+        }
+        return { ...r, k: `${head}.${n++}` };
+      }));
+    }
+
+    // A long finished run, unloaded until opened: its timeline draws the last 10 of 36 steps after
+    // a dashed run-in, and it has earlier messages to load.
+    const longVerbs = [["read", "read", "src/auth/refresh.ts", "120 lines", 140], ["edit", "edited", "src/auth/refresh.ts", "+6 -2", 900], ["bash", "ran", "vitest run src/auth", "18 passed", 3100]];
+    const longActions = Array.from({ length: 36 }, (_, i) => {
+      const [verb, did, target, result, ms] = longVerbs[i % 3];
+      return { k: `oa-a${i}`, verb, did, target, result, ms: ms + ((i * 37) % 400) };
+    });
+    parked.push([`t:${macId}|s-oauth`, {
+      ...base, id: "demo-oauth", title: "OAuth PKCE rotation", peer: macId, where: "MacBook Pro", cwd: "/Users/alex/code/web-studio",
+      busy: false, earlier: true, context: 0.38, tokens: 76000, cost: 1.12, model: "anthropic/claude-opus-5-5", thinking: "high",
+    }]);
+    rowMap.set("demo-oauth", [
+      { k: "oa-1", kind: "you", text: "Make sure OAuth refresh token rotation cancels duplicate concurrent refreshes cleanly." },
+      { k: "oa-2", kind: "run", say: [{ t: "Read 12 files, edited " }, { t: "refresh.ts", c: true }, { t: " 12 times, ran tests 12 times" }], passed: 18, ms: longActions.reduce((n, a) => n + a.ms, 0), open: true, actions: longActions },
+      { k: "oa-3", kind: "md", block: { type: "p", spans: [{ t: "Coalesced in-flight refreshes per account: a second refresh waits on the first instead of rotating again, so parallel tabs no longer invalidate each other's token. 18 of 18 tests pass." }] } },
+    ]);
+  }
+
   let streamTimer = null;
   let invitation = null; // { code, expires (seconds) }, as the view's state holds it
   let login = null; // the sign-in the view runs: { machine, provider, state, url, prompt, detail }
   let loginTimer = null;
 
   function emitState() {
+    balance();
     emit(JSON.stringify({
       t: "state",
       self: selfId,
@@ -1152,7 +1446,29 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
   }
 
   function emitHome() {
+    balance();
     emit(JSON.stringify({ t: "home", machines, entries }));
+  }
+
+  // Traces move on at every 10 s boundary, as the view sends a new state while visible.
+  if (instrumentMode && typeof setTimeout !== "undefined") {
+    const tick = () => {
+      const at = Math.floor(Date.now() / 10000) * 10000;
+      let changed = false;
+      for (const t of tabs) {
+        if (!t.trace || t.trace.at >= at) continue;
+        const add = Math.round((at - t.trace.at) / 10000);
+        for (let i = 0; i < add; i++) {
+          const prev = t.trace.cps[t.trace.cps.length - 1] || 120;
+          t.trace.cps.push(t.busy && !t.ask ? Math.max(1, Math.round(prev * (0.75 + ((at / 10000 + i) % 7) / 12))) : 0);
+        }
+        t.trace = { at, cps: t.trace.cps.slice(-60) };
+        changed = true;
+      }
+      if (changed) emitState();
+      setTimeout(tick, 10000 - (Date.now() % 10000) + 20);
+    };
+    setTimeout(tick, 10000 - (Date.now() % 10000) + 20);
   }
 
   function emitRows(tabId, at = 0, list = rowMap.get(tabId) || []) {
@@ -1163,6 +1479,65 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
   const requests = {};
   window.__orbBench = {
     rowCount, requests,
+    // The view stops answering `earlier`, to see the control come back after 10 s.
+    stallEarlier(on = true) {
+      stallEarlier = on;
+    },
+    // What a file holds now, and slow writes, to type while a save is in flight.
+    fileText(machine, path) {
+      return (machine === "mitosis" ? mockSharedFiles : mockPeerFiles).get(path)?.content ?? null;
+    },
+    slowWrites(ms) {
+      writeDelay = ms;
+    },
+    // Another device saves a file: its modification time moves on.
+    touchFile(machine, path, content) {
+      const store = machine === "mitosis" ? mockSharedFiles : mockPeerFiles;
+      const f = store.get(path);
+      if (!f) return false;
+      store.set(path, { ...f, content: content ?? f.content, mod_time: Math.max(Date.now(), f.mod_time + 1) });
+      return true;
+    },
+    patchTab(tabId, fields) {
+      const t = tabs.find(x => x.id === tabId);
+      if (!t) return false;
+      Object.assign(t, fields);
+      emitState();
+      return true;
+    },
+    // The instrument demo's live scenes: Rate limiter refactor goes back to work on the gateway,
+    // Chief of staff writes an answer; their headers, work lines and dock run live.
+    continueRun(tabId = "demo-rl") {
+      const t = tabs.find(x => x.id === tabId);
+      const list = rowMap.get(tabId);
+      if (!t || !list) return false;
+      const at = Date.now();
+      const bot = tabId === "demo-cos";
+      t.busy = true;
+      t.since = at - (bot ? 4000 : 42000);
+      t.trace = { at: Math.floor(at / 10000) * 10000, cps: (instrument?.series || (() => []))(bot ? 30 : 52, bot ? 9 : 5) };
+      const next = bot
+        ? [{ k: "cos-9", kind: "you", text: "What's on my plate today?" }]
+        : [
+          { k: "rl-7", kind: "you", text: "Yes, and benchmark it with 64 tenants." },
+          { k: "run:rl-c1", kind: "run", live: true, say: [{ t: "Read 3 files, edited 2 files" }], ms: 2500, now: "go test -race ./internal/gateway", actions: [
+            { k: "rl-c1", verb: "read", did: "read", target: "internal/gateway/middleware.go", result: "212 ln", ms: 150 },
+            { k: "rl-c2", verb: "read", did: "read", target: "internal/gateway/tenant.go", result: "96 ln", ms: 120 },
+            { k: "rl-c3", verb: "read", did: "read", target: "internal/gateway/bench_test.go", result: "64 ln", ms: 130 },
+            { k: "rl-c4", verb: "edit", did: "edited", target: "internal/gateway/middleware.go", result: "+14 -3", ms: 1100 },
+            { k: "rl-c5", verb: "edit", did: "edited", target: "internal/gateway/bench_test.go", result: "+31 -0", ms: 1000 },
+            { k: "rl-c6", verb: "bash", did: "ran", target: "go test -race ./internal/gateway", live: true, started: at - 38000 },
+          ] },
+        ];
+      if (!list.some(r => r.k === next[0].k)) list.push(...next);
+      const e = entries.find(x => x.tab === tabId);
+      if (e) Object.assign(e, { state: "working", since: t.since, live: true, modified: at, detail: bot ? "writing" : "go test -race ./internal/gateway" });
+      if (e && !bot) entries.splice(entries.indexOf(e), 1), entries.splice(1, 0, e);
+      emitHome();
+      emitState();
+      emitRows(tabId, 0, list);
+      return true;
+    },
     showImages(tabId) {
       const rows = rowMap.get(tabId);
       const row = { k: 'photos', kind: 'you', images: ['first', 'second', 'third'] };
@@ -1222,8 +1597,79 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
     },
   };
 
-  const closedTabs = new Map();
+  // As the view: it keeps loaded the conversations shown, every one working or asking on any
+  // machine, one whose last run failed until it shows, and the eight seen last, in the order of
+  // the history. The rest unload (their entry keeps no tab) and come back with `open`, under the
+  // same tab id and with the same unread count.
+  known = new Map([...tabs, ...parked.map(([, t]) => t)].map(t => [t.id, t]));
+  entryTab = new Map([...entries.filter(e => e.tab).map(e => [e.key, e.tab]), ...parked.map(([key, t]) => [key, t.id])]);
+  seenAt = new Map();
+  entries.forEach((e, i) => {
+    if (e.tab && e.state !== "failed") seenAt.set(e.tab, now - i);
+  });
+
+  function materialize(entry) {
+    const machine = machines.find(x => x.id === entry.machine) || machines[0];
+    const like = known.values().next().value || {};
+    const id = `tab-${entry.key.replace(/[^\w-]+/g, "-")}`;
+    known.set(id, {
+      id, title: entry.title, peer: machine.id, where: machine.name, remote: !machine.self, cwd: entry.cwd || "",
+      busy: !!entry.live, acting: false, online: true, asleep: false, loaded: true, earlier: false, streaming: false,
+      status: "", model: like.model, thinking: like.thinking, levels: like.levels || [], context: 0, tokens: 0, cost: 0,
+      usage: null, ask: null, slots: [], unread: entry.unread || 0, commands: like.commands || [], models: like.models || [],
+    });
+    entryTab.set(entry.key, id);
+    if (!rowMap.has(id)) rowMap.set(id, []);
+    return id;
+  }
+
+  function balance() {
+    if (!known) return;
+    for (const e of entries) if ((e.live || e.asks) && !entryTab.has(e.key)) materialize(e);
+    const live = new Set(entries.filter(e => e.live || e.asks).map(e => entryTab.get(e.key)));
+    const failed = new Set(entries.filter(e => e.state === "failed").map(e => entryTab.get(e.key)));
+    const recent = new Set([...seenAt].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([id]) => id));
+    const keep = t => shownIds.has(t.id) || t.busy || t.ask || live.has(t.id) || recent.has(t.id) || (failed.has(t.id) && !seenAt.has(t.id));
+    const order = new Map(entries.map((e, i) => [entryTab.get(e.key), i]));
+    const at = t => order.get(t.id) ?? Infinity;
+    const loaded = [...known.values()].filter(keep).sort((a, b) => at(a) - at(b));
+    tabs.splice(0, tabs.length, ...loaded);
+    const ids = new Set(loaded.map(t => t.id));
+    for (const e of entries) {
+      const t = known.get(entryTab.get(e.key));
+      e.tab = t && ids.has(t.id) ? t.id : "";
+      if (t) e.unread = shownIds.has(t.id) ? 0 : t.unread || 0;
+    }
+  }
+
+  // open: t:<peer>|<session> (or the mock's t:<tab id>) or i:<session> of a running Orb.
+  function resolve(key) {
+    if (entryTab.has(key)) return entryTab.get(key);
+    const bare = key.replace(/^t:/, "");
+    if (known.has(bare)) return bare;
+    let entry = entries.find(e => e.key === key);
+    if (!entry && key.startsWith("i:")) {
+      const session = key.slice(2);
+      const machine = machines.find(x => (x.running || []).some(r => r.instance === session));
+      const run = machine?.running.find(r => r.instance === session);
+      if (!run) return "";
+      const title = (run.label || "").split(" · ").pop() || "new thread";
+      entry = entries.find(e => e.machine === machine.id && (e.key.endsWith(`|${session}`) || e.title === title));
+      if (!entry) {
+        entry = { key, title, machine: machine.id, where: machine.name, cwd: "", modified: Date.now(), state: run.busy ? "working" : "idle", live: !!run.busy, asks: false, unstored: true };
+        entries.unshift(entry);
+      }
+      if (entryTab.has(entry.key)) return entryTab.get(entry.key);
+    }
+    return entry ? materialize(entry) : "";
+  }
   const archivedEntries = [];
+  const machineDefaults = new Map();
+  const remotePlugins = [
+    { name: "memory", on: true, about: "OptChat summary tree and curated user profile with one unified memory tool", choices: [] },
+    { name: "tasks", on: true, about: "Live task list", choices: [] },
+    { name: "permissions", on: true, about: "Tool approval policy", choices: [{ key: "mode", value: "auto", values: ["enforce", "auto", "log"] }] },
+  ];
   const mockProviders = [
     { id: "anthropic", name: "Anthropic", ready: true, holds: "account", status: "oauth", models: 4, methods: [{ auth: "oauth", label: "Claude Pro / Max", about: "OAuth sign-in", account: true }, { auth: "api_key", label: "API key", about: "console.anthropic.com" }] },
     { id: "openai-codex", name: "OpenAI Codex", ready: true, holds: "account", status: "oauth", models: 3, methods: [{ auth: "oauth", label: "ChatGPT Plus / Pro", about: "OAuth sign-in", account: true }] },
@@ -1306,7 +1752,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
     entries.length = 0;
     machines.length = 0;
     machines.push(
-      { id: selfId, name: "this tab", self: true, connected: true, launch: false, hue: 0, running: [{ instance: "inst-local", label: "this tab", busy: false, open: false }], folders: [] },
+      { id: selfId, name: "this tab", self: true, connected: true, launch: false, hue: 0, running: [{ instance: "inst-local", label: "this tab", busy: false }], folders: [] },
     );
   }
   return {
@@ -1384,48 +1830,40 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
       if (m.do === "hello") {
         emitHome();
         emitState();
-        for (const [id, list] of rowMap) {
-          emitRows(id, 0, list);
+        for (const t of tabs) {
+          if (rowMap.has(t.id)) emitRows(t.id);
         }
+        return;
+      }
+      // The tabs on screen: they stay loaded and their answers count as read.
+      if (m.do === "show") {
+        shownIds = new Set([...(m.tabs || []), ...(m.preview || [])]);
+        for (const id of m.tabs || []) {
+          seenAt.set(id, Date.now());
+          const t = known.get(id);
+          if (t) t.unread = 0;
+        }
+        emitState();
+        emitHome();
         return;
       }
       if (m.do === "open") {
-        let found = tabs.find(t => `t:${t.id}` === m.key);
-        if (!found) {
-          const entry = entries.find(e => e.key === m.key);
-          const id = entry?.tab || m.key.replace(/^t:/, "");
-          found = closedTabs.get(id);
-          if (found) {
-            closedTabs.delete(id);
-            tabs.push(found);
-            if (entry) entry.open = true;
-            emitState();
-            emitHome();
-          }
+        const id = resolve(m.key || "");
+        if (!id) {
+          reply(undefined, "nothing to open there");
+          return;
         }
-        reply({ tab: found ? found.id : tabs[0]?.id || "" });
+        const wasLoaded = tabs.some(t => t.id === id);
+        seenAt.set(id, Date.now());
+        emitState();
+        emitHome();
+        if (!wasLoaded) emitRows(id);
+        reply({ tab: id });
         return;
       }
-      if (m.do === "close") {
-        const idx = tabs.findIndex(t => t.id === m.tab);
-        if (idx >= 0) {
-          const [removed] = tabs.splice(idx, 1);
-          closedTabs.set(removed.id, removed);
-          const entry = entries.find(e => e.tab === removed.id);
-          if (entry) entry.open = false;
-          emitState();
-          emitHome();
-        }
-        return;
-      }
-      if (m.do === "move") {
-        const from = tabs.findIndex(t => t.id === m.tab);
-        const to = Math.max(0, Math.min(tabs.length - 1, Number(m.to) || 0));
-        if (from >= 0 && from !== to) {
-          const [moved] = tabs.splice(from, 1);
-          tabs.splice(to, 0, moved);
-          emitState();
-        }
+      // Conversations are never closed and their order is the view's.
+      if (m.do === "close" || m.do === "move") {
+        reply(undefined, "unknown intent");
         return;
       }
       if (m.do === "rename") {
@@ -1455,7 +1893,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
           const idx = entries.findIndex(matchesEntry);
           if (idx >= 0) {
             const [entry] = entries.splice(idx, 1);
-            archivedEntries.unshift({ ...entry, open: false, live: false });
+            archivedEntries.unshift({ ...entry, tab: "", live: false });
             emitHome();
           }
         } else {
@@ -1517,12 +1955,20 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
           reply({ default: "", thinking: "off", levels: [], models: [] });
           return;
         }
+        const d = machineDefaults.get(m.machine) || {};
         reply({
-          default: "anthropic/claude-sonnet-4-6",
-          thinking: "high",
+          default: d.default || "anthropic/claude-sonnet-4-6",
+          thinking: d.thinking || "high",
           levels: ["off", "low", "medium", "high", "max"],
           models: tabs[0]?.models || [],
         });
+        return;
+      }
+      // A machine's default model and reasoning for new conversations.
+      if (m.do === "default") {
+        const d = machineDefaults.get(m.machine) || {};
+        machineDefaults.set(m.machine, { default: m.name || d.default, thinking: m.level || d.thinking });
+        reply({ ok: true });
         return;
       }
       if (m.do === "providers") {
@@ -1554,11 +2000,20 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         return;
       }
       if (m.do === "plugins") {
-        reply([
-          { name: "memory", on: true, about: "OptChat summary tree and curated user profile with one unified memory tool", choices: [] },
-          { name: "tasks", on: true, about: "Live task list", choices: [] },
-          { name: "permissions", on: true, about: "Tool approval policy", choices: [{ key: "mode", value: "auto", values: ["enforce", "auto", "log"] }] },
-        ]);
+        reply(remotePlugins.map(p => ({ ...p, choices: p.choices.map(c => ({ ...c })) })));
+        return;
+      }
+      // A machine's plugin turned on or off, or one of its choices set.
+      if (m.do === "plugin") {
+        const p = remotePlugins.find(x => x.name === m.name);
+        if (!p) {
+          reply(null, "no such plugin");
+          return;
+        }
+        if (typeof m.on === "boolean") p.on = m.on;
+        const c = m.key && p.choices.find(x => x.key === m.key);
+        if (c && c.values.includes(m.value)) c.value = m.value;
+        reply({ ok: true });
         return;
       }
       if (m.do === "mcp") {
@@ -1638,7 +2093,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
               state: "browser",
               detail: "",
               url: "https://console.mistral.ai/oauth/authorize?client=orb",
-              instructions: "Sign in to Mistral in your browser — Orb will detect completion automatically.",
+              instructions: "Sign in to Mistral in your browser, Orb will detect completion automatically.",
               prompt: null,
             });
             loginTimer = setTimeout(() => {
@@ -1738,11 +2193,14 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         return;
       }
       if (m.do === "earlier") {
-        const extra = generateHeavyRows(120, `earlier-${Date.now()}`);
-        const cur = rowMap.get(m.tab) || [];
-        const next = extra.concat(cur);
-        rowMap.set(m.tab, next);
-        emitRows(m.tab, 0, next);
+        if (stallEarlier) return;
+        // As over a network: the older rows arrive a moment later.
+        setTimeout(() => {
+          const extra = generateHeavyRows(40, `earlier-${Date.now()}`);
+          const next = extra.concat(rowMap.get(m.tab) || []);
+          rowMap.set(m.tab, next);
+          emitRows(m.tab, 0, next);
+        }, 600);
         return;
       }
       if (m.do === "thinking") {
@@ -1944,17 +2402,21 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         return;
       }
       if (m.do === "fs.write") {
-        const isShared = m.machine === "mitosis";
-        const store = isShared ? mockSharedFiles : mockPeerFiles;
-        const existing = store.get(m.path);
-        if (m.mod_time && existing && existing.mod_time !== m.mod_time) {
-          reply({ error: "conflict" });
-          return;
-        }
-        const mod_time = Date.now();
-        const mime = m.path.endsWith(".md") ? "text/markdown" : m.path.endsWith(".go") ? "text/x-go" : "text/plain";
-        store.set(m.path, { content: m.content ?? "", binary: !!m.binary, mime, mod_time });
-        reply({ path: m.path, size: (m.content ?? "").length, mod_time });
+        const write = () => {
+          const isShared = m.machine === "mitosis";
+          const store = isShared ? mockSharedFiles : mockPeerFiles;
+          const existing = store.get(m.path);
+          if (m.mod_time && existing && existing.mod_time !== m.mod_time) {
+            reply({ error: "conflict" });
+            return;
+          }
+          const mod_time = Math.max(Date.now(), (existing?.mod_time || 0) + 1);
+          const mime = m.path.endsWith(".md") ? "text/markdown" : m.path.endsWith(".go") ? "text/x-go" : "text/plain";
+          store.set(m.path, { content: m.content ?? "", binary: !!m.binary, mime, mod_time });
+          reply({ path: m.path, size: (m.content ?? "").length, mod_time });
+        };
+        if (writeDelay > 0) setTimeout(write, writeDelay);
+        else write();
         return;
       }
       if (m.do === "fs.delete") {
@@ -1994,9 +2456,9 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
       if (m.do === "start") {
         // A new conversation on a machine, its first message sent: the view answers with its tab.
         const machine = machines.find(x => x.id === m.machine) || machines[0];
-        const id = `tab-new-${tabs.length + closedTabs.size + 1}`;
+        const id = `tab-new-${known.size + 1}`;
         const text = (m.text || "").trim();
-        tabs.push({
+        known.set(id, {
           ...(tabs.at(-1) || {}),
           id,
           title: text.slice(0, 40),
@@ -2019,7 +2481,9 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
           slots: [],
           commands: [],
         });
-        entries.unshift({ key: `t:${id}`, title: text.slice(0, 40), machine: machine.id, cwd: m.cwd || "", modified: Date.now(), live: !!text, asks: false, open: true, tab: id, deletable: false });
+        entries.unshift({ key: `t:${id}`, title: text.slice(0, 40), machine: machine.id, cwd: m.cwd || "", modified: Date.now(), live: !!text, asks: false, tab: id, deletable: false });
+        entryTab.set(`t:${id}`, id);
+        seenAt.set(id, Date.now());
         rowMap.set(id, text ? [{ k: `${id}-0`, kind: "you", text }] : []);
         emitHome();
         emitState();

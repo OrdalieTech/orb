@@ -8,10 +8,10 @@ test("collectConversationAssets extracts inline markdown images, media files, an
     {
       kind: "run",
       actions: [
-        { verb: "read", target: "platforms/desktop/overview.go:1-40", result: "40 ln" },
-        { verb: "edit", target: "platforms/desktop/overview.go", result: "+24 -11" },
-        { verb: "write", target: "/tmp/out/preview.png", result: "+12 KB" },
-        { verb: "write", target: "/tmp/out/report.pdf", result: "+80 KB" },
+        { verb: "read", did: "read", target: "platforms/desktop/overview.go:1-40", result: "40 ln" },
+        { verb: "edit", did: "edited", target: "platforms/desktop/overview.go", result: "+24 -11" },
+        { verb: "write", did: "edited", target: "/tmp/out/preview.png", result: "+12 KB" },
+        { verb: "write", did: "edited", target: "/tmp/out/report.pdf", result: "+80 KB" },
       ],
     },
     {

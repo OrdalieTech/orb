@@ -150,14 +150,14 @@
     background: transparent;
     color: var(--meta);
     font: inherit;
-    font-size: 11.5px;
+    font-size: var(--caption);
     font-weight: 600;
     cursor: pointer;
   }
-  .assets-tabs button[aria-selected="true"] { background: var(--fg); color: var(--bg); }
+  .assets-tabs button[aria-selected="true"] { background: var(--sunk); color: var(--fg); }
   .assets-solo {
     padding: 3px 4px;
-    font-size: 11.5px;
+    font-size: var(--caption);
     font-weight: 600;
     color: var(--mute);
   }
@@ -214,7 +214,7 @@
     display: block;
   }
   .media-ph {
-    font-size: 11px;
+    font-size: var(--caption);
     font-weight: 600;
     color: var(--meta);
   }
@@ -227,7 +227,7 @@
   .media-lbl {
     flex: 1;
     min-width: 0;
-    font-size: 11px;
+    font-size: var(--caption);
     color: var(--mute);
     white-space: nowrap;
     overflow: hidden;
@@ -238,7 +238,7 @@
     background: transparent;
     color: var(--meta);
     font: inherit;
-    font-size: 10.5px;
+    font-size: var(--caption);
     font-weight: 600;
     padding: 0 3px;
     cursor: pointer;
@@ -266,8 +266,8 @@
   }
   .file-row:hover { background: var(--hover); color: var(--fg); }
   .f-name { font-weight: 600; color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .f-dir { font-size: 11px; color: var(--meta); flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .f-verb { font-size: 10.5px; color: var(--meta); flex-shrink: 0; }
+  .f-dir { font-size: var(--caption); color: var(--meta); flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .f-verb { font-size: var(--caption); color: var(--meta); flex-shrink: 0; }
   .f-verb.wrote, .f-verb.edited { color: var(--active); font-weight: 600; }
-  .f-res { font-size: 10.5px; color: var(--meta); flex-shrink: 0; font-variant-numeric: tabular-nums; }
+  .f-res { font-size: var(--caption); color: var(--meta); flex-shrink: 0; font-variant-numeric: tabular-nums; }
 </style>

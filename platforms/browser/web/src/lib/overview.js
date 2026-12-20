@@ -34,7 +34,7 @@ export function overviewTurn(tab, rows = []) {
     }
   }
   let failed = 0;
-  let work = "";
+  let worked = false;
   let liveStep = "";
   const answerParts = [];
 
@@ -43,7 +43,7 @@ export function overviewTurn(tab, rows = []) {
     if (!r) continue;
     if (r.kind === "run") {
       failed += r.failed || 0;
-      if (r.what) work = r.what;
+      worked = true;
       if (r.live && r.now) liveStep = r.now;
     } else if (r.kind === "md") {
       const txt = blockText(r.block);
@@ -70,7 +70,7 @@ export function overviewTurn(tab, rows = []) {
 
   const answer = answerParts.join("\n").trim();
   const finished = !busy && !tab?.ask && !tab?.asleep && (
-    (tab?.unread || 0) > 0 || answerParts.length > 0 || work !== ""
+    (tab?.unread || 0) > 0 || answerParts.length > 0 || worked
   );
 
   let status = "idle";
@@ -89,5 +89,5 @@ export function overviewTurn(tab, rows = []) {
     preview = tailPreview(rows, 5) || "";
   }
 
-  return { status, finished, failed, work, liveStep, answer, preview };
+  return { status, finished, failed, liveStep, answer, preview };
 }

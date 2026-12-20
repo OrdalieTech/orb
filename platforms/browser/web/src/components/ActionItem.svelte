@@ -1,7 +1,11 @@
 <script>
-  import { untrack } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import { orb } from "../lib/store.svelte.js";
+  import { clock, diffCounts, seconds } from "../lib/instrument.js";
+  import Stamp from "./Stamp.svelte";
 
+  // One step of an opened work line: the verb, the target, what came of it (失敗 when it
+  // failed) and how long it took; its detail unfolds below.
   let { action, tabId, expandedMap, onToggle } = $props();
 
   let open = $derived(!!expandedMap.get(action.k));
@@ -9,6 +13,18 @@
   let loading = $state(false);
   let copied = $state(false);
   let fetched = "";
+
+  let diff = $derived(diffCounts(action.result));
+
+  // A running step shows how long it has run, from when the view saw it start.
+  let now = $state(Date.now());
+  let timer = null;
+  $effect(() => {
+    clearInterval(timer);
+    if (action.live && action.started) timer = setInterval(() => (now = Date.now()), 1000);
+    return () => clearInterval(timer);
+  });
+  onDestroy(() => clearInterval(timer));
 
   function copyDetail() {
     if (!detail) return;
@@ -41,24 +57,29 @@
     });
     return () => { current = false; };
   });
-
-  function toggle() {
-    onToggle(action.k);
-  }
 </script>
 
-<div class="act-wrap">
-  <button class="act-line" class:open type="button" data-no-copy onclick={toggle} aria-expanded={open}>
-    <span class="act-glyph" class:live={action.live} class:failed={action.failed} aria-hidden="true">{open ? "⌄" : "›"}</span>
-    <span class="act-verb" class:live={action.live} class:open>{action.verb}</span>
-    <span class="act-target" class:open title={action.target}>{action.target}</span>
-    {#if action.result}
-      <span class="act-res" class:failed={action.failed}>{action.result}</span>
-    {/if}
+<div class="step">
+  <button class="line" class:open class:live={action.live} class:failed={action.failed} class:thought={action.verb === "thought"} type="button" data-no-copy onclick={() => onToggle(action.k)} aria-expanded={open}>
+    <span class="v">{action.did}</span>
+    <span class="g" title={action.target}>{action.target}</span>
+    <span class="r">
+      {#if action.failed}<Stamp state="failed" />{/if}
+      {#if action.live}
+        {#if !action.started}<span class="run">running</span>{/if}
+      {:else if diff}
+        <span><span class="plus">+{diff.plus}</span> <span class="minus">−{diff.minus}</span></span>
+      {:else if action.result}
+        <span class="res" class:fail={action.failed}>{action.result}</span>
+      {/if}
+    </span>
+    <span class="d">
+      {#if action.live && action.started}<span class="run">{clock(Math.max(0, now - action.started))}</span>{:else if Number.isFinite(action.ms)}{seconds(action.ms)}{/if}
+    </span>
   </button>
 
   {#if open}
-    <div class="act-pane" class:failed={action.failed}>
+    <div class="pane">
       {#if loading && !detail}
         <span class="meta">loading…</span>
       {:else if !detail}
@@ -66,18 +87,14 @@
       {:else}
         <button class="pane-copy" type="button" data-no-copy onclick={copyDetail}>{copied ? "copied" : "copy"}</button>
         {#if action.verb === "thought"}
-          <pre class="pane-pre muted scroll">{detail?.text || ""}</pre>
+          <pre class="pane-pre scroll">{detail?.text || ""}</pre>
         {:else if detail?.diff}
           <pre class="pane-pre diff scroll">{#each detail.diff.trimEnd().split("\n") as line}<span class="diff-line" class:add={line[0] === "+"} class:del={line[0] === "-"}>{line}</span>{/each}</pre>
         {:else}
           {#if detail?.args?.trim()}
-            {#if !detail.args.startsWith("$ ") && action.verb !== "write"}
-              <span class="pane-lbl" data-no-copy>input</span>
-            {/if}
-            <pre class="pane-pre muted scroll">{detail.args}</pre>
-            <div class="pane-rule"></div>
+            <pre class="pane-pre scroll args">{detail.args}</pre>
           {/if}
-          <pre class="pane-pre muted scroll" class:alarm={action.failed}>{detail?.output ?? "…"}</pre>
+          <pre class="pane-pre scroll" class:fail={action.failed}>{detail?.output ?? "…"}</pre>
         {/if}
       {/if}
     </div>
@@ -85,123 +102,99 @@
 </div>
 
 <style>
-  .act-wrap {
-    display: flex;
-    flex-direction: column;
-  }
-  .act-line {
-    display: flex;
+  .step { display: flex; flex-direction: column; min-width: 0; }
+  .line {
+    display: grid;
+    grid-template-columns: 64px minmax(0, 1fr) auto 44px;
+    column-gap: 14px;
     align-items: center;
-    gap: 8px;
     width: 100%;
-    padding: 3px 4px;
-    margin: 0 -4px;
+    min-height: 24px;
+    padding: 1px 0;
     border: 0;
-    border-radius: 0;
+    border-radius: var(--r);
     background: none;
     text-align: left;
     cursor: pointer;
-    font-family: var(--font-mono);
-    font-size: 12.5px;
-    color: var(--meta);
+    font: 400 12.5px/22px var(--font-mono);
     user-select: none;
-    transition: background-color var(--t-fast) var(--ease);
   }
   @media (hover: hover) {
-    .act-line:hover { background: var(--hover); }
+    .line:hover .g { color: var(--fg); }
   }
-  .act-glyph {
-    width: 14px;
-    display: grid;
-    place-items: center;
-    flex-shrink: 0;
+  .v { font-family: var(--font-human); color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .g { color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .thought .g { font-family: var(--font-human); }
+  .line.open .g { color: var(--fg); }
+  .line.live .v { color: var(--amber); }
+  .r {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
     color: var(--meta);
-  }
-  .act-glyph.live { color: var(--active); }
-  .act-glyph.failed { color: var(--rupture); }
-  .act-verb {
-    flex-shrink: 0;
-    min-width: 64px;
-    font-weight: 500;
-    color: var(--mute);
-  }
-  .act-verb.live, .act-verb.open { color: var(--fg); }
-  .act-target {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
     white-space: nowrap;
-    text-overflow: ellipsis;
-    color: var(--meta);
-  }
-  .act-target.open { color: var(--mute); }
-  .act-res {
-    flex-shrink: 1;
-    max-width: 42%;
+    max-width: 260px;
     overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-    font-size: 11.5px;
-    color: var(--meta);
   }
-  .act-res.failed { color: var(--rupture); font-weight: 500; }
-  .act-pane {
+  .d { color: var(--faint); font-weight: 300; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .res { overflow: hidden; text-overflow: ellipsis; }
+  .res.fail { color: var(--fail-ink); }
+  .run { color: var(--amber); }
+  .plus { color: var(--plus); }
+  .minus { color: var(--minus); }
+  .pane {
     position: relative;
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    margin: 4px 0 6px 18px;
-    padding: 9px 12px;
-    border: 0;
-    border-radius: var(--radius-sm);
-    background: var(--recessed);
-    animation: drop-in 90ms var(--ease);
-  }
-  .act-pane.failed {
-    background: color-mix(in srgb, var(--rupture) 6%, var(--recessed));
+    gap: 2px;
+    margin: 4px 0 8px 78px;
+    border-radius: var(--r-row);
+    animation: menu-in 160ms var(--ease-out);
+    transform-origin: top left;
   }
   .pane-copy {
     position: absolute;
     top: 6px;
     right: 8px;
     z-index: 2;
-    cursor: pointer;
-    padding: 1px 6px;
-    font-family: var(--font-mono);
-    font-size: 10.5px;
+    height: 22px;
+    padding: 0 8px;
+    font-size: var(--caption);
     color: var(--meta);
-    background: var(--recessed);
+    background: var(--sunk);
     border: 0;
-    border-radius: var(--radius-sm);
+    border-radius: var(--r);
     opacity: 0;
-    user-select: none;
-    transition: opacity var(--t-fast) var(--ease), color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
+    cursor: pointer;
   }
-  .act-pane:hover .pane-copy,
-  .pane-copy:focus-visible { opacity: 1; }
-  .pane-copy:hover { color: var(--fg); background: var(--hover); }
-  .pane-lbl {
-    font-size: 11px;
-    font-weight: 600;
-    color: var(--meta);
-  }
-  .pane-rule {
-    height: 1px;
-    background: color-mix(in srgb, var(--rule) 65%, transparent);
-  }
+  .pane:hover .pane-copy, .pane-copy:focus-visible { opacity: 1; }
+  .pane-copy:hover { color: var(--fg); }
   .pane-pre {
     margin: 0;
     max-height: 260px;
     overflow: auto;
+    padding: 9px 12px;
+    border-radius: var(--r-row);
+    background: var(--panel);
     font-family: var(--font-mono);
-    font-size: 12px;
-    line-height: 1.5;
+    font-size: var(--caption);
+    line-height: 1.55;
     white-space: pre-wrap;
+    color: var(--mute);
   }
-  .pane-pre.muted { color: var(--mute); }
-  .pane-pre.alarm { color: var(--rupture); }
+  .pane-pre.args { color: var(--meta); }
+  .pane-pre.fail { color: var(--fail-ink); }
   .pane-pre.diff { display: flex; flex-direction: column; gap: 1px; }
-  .diff-line { display: block; padding: 0 6px; border-radius: 2px; color: var(--meta); }
-  .diff-line.add { color: var(--hue5); background: color-mix(in srgb, var(--hue5) 10%, transparent); }
-  .diff-line.del { color: var(--rupture); background: color-mix(in srgb, var(--rupture) 10%, transparent); }
+  .diff-line { display: block; padding: 0 6px; border-radius: var(--r); color: var(--meta); }
+  .diff-line.add { color: var(--plus); }
+  .diff-line.del { color: var(--minus); }
+  @media (max-width: 799px) {
+    .line { grid-template-columns: 58px minmax(0, 1fr) auto; column-gap: 10px; }
+    .r { max-width: 132px; }
+    .d { display: none; }
+    .line.live { grid-template-columns: 58px minmax(0, 1fr) auto auto; }
+    .line.live .d { display: block; }
+    .pane { margin-left: 0; }
+  }
 </style>

@@ -1,28 +1,31 @@
 <script>
+  import { closeHeld } from "./lib/overlay.js";
   import { onDestroy, onMount } from "svelte";
   import { orb } from "./lib/store.svelte.js";
   import {
     createBottomPullController,
-    createMobilePagerController,
+    createEdgeBack,
     createPinchOverviewController,
     extractTransferFiles,
     isExternalFileTransfer,
     stepGallery,
   } from "./lib/utils.js";
   import PairScreen from "./components/PairScreen.svelte";
-  import TopBar from "./components/TopBar.svelte";
+  import Home from "./components/Home.svelte";
+  import { reduced } from "./lib/motion.js";
   import Sidebar from "./components/Sidebar.svelte";
   import Overview from "./components/Overview.svelte";
   import MitosisMap from "./components/MitosisMap.svelte";
   import TileTree from "./components/TileTree.svelte";
-  import WorkspaceCarousel from "./components/WorkspaceCarousel.svelte";
   import TerminalDrawer from "./components/TerminalDrawer.svelte";
   import Settings from "./components/Settings.svelte";
   import Interrupt from "./components/Interrupt.svelte";
-  import ModelDeck from "./components/ModelDeck.svelte";
+  import Usage from "./components/Usage.svelte";
+  import ModelPanel from "./components/ModelPanel.svelte";
   import FolderExplorer from "./components/FolderExplorer.svelte";
   import CommandPalette from "./components/CommandPalette.svelte";
   import { launcherShortcut } from "./lib/launcher.js";
+  import { isFileTabId } from "./lib/tiles.js";
   import SpreadModal from "./components/SpreadModal.svelte";
 
   onMount(() => {
@@ -37,10 +40,11 @@
     if (orb.screen !== "app") return null;
     const visible = orb.visibleTabs;
     const focused = visible.includes(orb.shown) && orb.getTab(orb.shown);
-    if (focused?.ask) return focused;
+    // A question put off with esc stays put off until it is opened again.
+    if (focused?.ask && !orb.isAskDeferred(focused)) return focused;
     for (const id of visible) {
       const t = orb.getTab(id);
-      if (t?.ask) return t;
+      if (t?.ask && !orb.isAskDeferred(t)) return t;
     }
     return null;
   });
@@ -79,6 +83,7 @@
   }
 
   function closeTopOverlay() {
+    if (closeHeld()) return true;
     if (orb.viewerImage) { orb.viewerImage = null; return true; }
     if (orb.pickerState) { orb.pickerState.resolve(null); return true; }
     if (orb.shortcutsOpen) { orb.shortcutsOpen = false; return true; }
@@ -143,6 +148,11 @@
       if (orb.mitosisMap) {
         e.preventDefault();
         orb.toggleMitosisMap();
+        return;
+      }
+      if (orb.usageOpen) {
+        e.preventDefault();
+        orb.toggleUsage(false);
         return;
       }
       if (orb.overview) {
@@ -214,7 +224,7 @@
           orb.screen = "app";
           orb.bumpFocus();
         } else {
-          orb.openSettings("general", orb.defaultPeer());
+          orb.openSettings("", orb.defaultPeer());
         }
         return;
       }
@@ -275,8 +285,8 @@
       return;
     }
 
-    // Shift+Tab: cycle reasoning / thinking level (TUI app.thinking.cycle)
-    if (e.key === "Tab" && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    // Shift+Tab: cycle reasoning / thinking level (TUI app.thinking.cycle); a file editor outdents.
+    if (e.key === "Tab" && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && !e.target?.closest?.(".file-ed")) {
       e.preventDefault();
       orb.cycleReasoning();
       return;
@@ -337,7 +347,8 @@
       }
       if (key === "n") {
         e.preventDefault();
-        orb.focus("");
+        if (isFileTabId(orb.shown)) orb.newFileBeside(orb.shown);
+        else orb.focus("");
         return;
       }
       if (key === "r" && active) {
@@ -364,12 +375,17 @@
 
     // Alt+<key> aliases (safe fallback for browser-reserved Ctrl keys on Linux/Windows)
     if (alt) {
+      if (altMatches(e, "n", "KeyN") && isFileTabId(orb.shown)) {
+        e.preventDefault();
+        orb.newFileBeside(orb.shown);
+        return;
+      }
       if (altMatches(e, "h", "KeyH") || code === "Digit0" || altMatches(e, "n", "KeyN")) {
         e.preventDefault();
         orb.focus("");
         return;
       }
-      if (altMatches(e, "g", "KeyG")) {
+      if (altMatches(e, "g", "KeyG") || altMatches(e, "o", "KeyO")) {
         e.preventDefault();
         orb.toggleOverview();
         return;
@@ -379,23 +395,15 @@
         orb.splitActiveTile(e.shiftKey ? "bottom" : "right");
         return;
       }
+      // Conversations are never closed: Alt+W closes the focused pane of a split, nothing else.
       if (altMatches(e, "w", "KeyW")) {
         e.preventDefault();
-        if (e.shiftKey && orb.isSplit) {
-          orb.closeTile();
-        } else if (active) {
-          orb.closeTab(active);
-        }
+        if (orb.isSplit) orb.closeTile();
         return;
       }
       if (e.shiftKey && (key === "=" || code === "Equal") && orb.isSplit) {
         e.preventDefault();
         orb.equalizeTiles();
-        return;
-      }
-      if (altMatches(e, "t", "KeyT") && e.shiftKey) {
-        e.preventDefault();
-        orb.reopenClosed();
         return;
       }
       if (altMatches(e, "m", "KeyM") && e.shiftKey) {
@@ -500,10 +508,49 @@
   let pullActive = $state(false);
   const bottomPull = createBottomPullController({ deadzone: 28, commit: 128 });
 
-  // Mobile 1:1 horizontal touch swipe pager (< 1160px) across [Home, ...workspaces].
-  let pagerDx = $state(0);
-  let pagerActive = $state(false);
-  const mobilePager = createMobilePagerController();
+  // Phones: a conversation, a file or the terminal is pushed over Home and goes back with its
+  // chevron or a swipe from the left edge; there is no sideways paging between conversations.
+  let backDx = $state(0);
+  let backing = $state(false); // the finger pulls the page
+  let leaving = $state(false); // the page finishes leaving after the finger let go
+  let pushing = $state(false); // the 280 ms push in from the right
+  const edgeBack = createEdgeBack();
+  let pushedOver = $derived(!orb.wide && !orb.isHome && !orb.overview && !orb.mitosisMap);
+  let underHome = $derived(!orb.wide && !termTab && (backing || leaving || pushing));
+
+  // A page arriving over Home comes in from the right, the drawer curve over 280 ms.
+  let wasPushed = false;
+  $effect(() => {
+    const now = pushedOver;
+    if (now && !wasPushed && !reduced()) {
+      pushing = true;
+      setTimeout(() => (pushing = false), 280);
+    }
+    wasPushed = now;
+  });
+
+  function goBack() {
+    if (orb.terminalTab) orb.terminalTab = "";
+    else orb.focus("");
+  }
+
+  // The page leaves the rest of the way, then the screen under it takes over.
+  function finishBack() {
+    if (reduced()) {
+      backing = false;
+      backDx = 0;
+      goBack();
+      return;
+    }
+    backing = false;
+    leaving = true;
+    backDx = window.innerWidth;
+    setTimeout(() => {
+      goBack();
+      leaving = false;
+      backDx = 0;
+    }, 180);
+  }
 
   // 2-finger pinch-to-overview (enter/exit Overview).
   let pinchActive = $state(false);
@@ -563,28 +610,10 @@
     pullActive = false;
     pullProgress = 0;
     pullArmed = false;
-    pagerActive = false;
-    pagerDx = 0;
     pinchActive = false;
     pinchScale = 1;
     pinchRadius = 0;
     pinchProgress = 0;
-  }
-
-  function stepMobilePager(dir) {
-    const workspaces = orb.workspaces || [];
-    const curIdx = orb.isHome
-      ? 0
-      : Math.max(0, workspaces.findIndex(w => w.id === orb.activeWorkspaceId)) + 1;
-    const nextIdx = Math.max(0, Math.min(workspaces.length, curIdx + dir));
-    if (nextIdx === curIdx) return;
-    try { navigator.vibrate?.(6); } catch {}
-    if (nextIdx === 0) {
-      orb.focus("");
-    } else {
-      const ws = workspaces[nextIdx - 1];
-      if (ws) orb.focusWorkspacePane(ws.id);
-    }
   }
 
   function onWorkspaceTouchStart(e) {
@@ -594,12 +623,10 @@
     // 2-finger pinch-to-overview (enter or exit).
     if (e.touches.length === 2) {
       bottomPull.release();
-      mobilePager.cancel();
+      edgeBack.cancel();
       pullActive = false;
       pullProgress = 0;
       pullArmed = false;
-      pagerActive = false;
-      pagerDx = 0;
       if (baseOk && hasTabs) {
         pinchOverview.start({
           dist: touchDistance(e.touches[0], e.touches[1]),
@@ -612,7 +639,7 @@
 
     if (e.touches.length !== 1) {
       bottomPull.release();
-      mobilePager.cancel();
+      edgeBack.cancel();
       pinchOverview.cancel();
       resetTouchVisuals();
       return;
@@ -628,25 +655,13 @@
       enabled: canGrid,
     });
 
-    const isNarrow = window.innerWidth < 1160;
-    const workspaces = orb.workspaces || [];
-    const curIdx = orb.isHome
-      ? 0
-      : Math.max(0, workspaces.findIndex(w => w.id === orb.activeWorkspaceId)) + 1;
-    const canPage =
-      isNarrow &&
-      baseOk &&
-      !orb.overview &&
-      workspaces.length > 0 &&
-      !editable &&
-      !isInsideHorizontalScroller(e.target);
-    mobilePager.start({
+    edgeBack.start({
       x: t.clientX,
       y: t.clientY,
       width: window.innerWidth || 390,
-      canPrev: curIdx > 0,
-      canNext: curIdx < workspaces.length,
-      enabled: canPage,
+      enabled: !orb.wide && orb.screen === "app" && !askingTab && !orb.launcherMode && !orb.modelDeckOpen &&
+        !orb.shortcutsOpen && !orb.spreadModalOpen && !orb.explorerPeer && !orb.overview && !orb.mitosisMap &&
+        (!!orb.terminalTab || !orb.isHome),
       now: e.timeStamp || performance.now(),
     });
   }
@@ -679,26 +694,22 @@
     if (e.touches.length !== 1 || pinchActive) return;
     const t = e.touches[0];
 
-    // Coordinate horizontal swipe pager & vertical bottom-pull: whichever axis locks first owns the gesture.
+    // The edge swipe back and the bottom pull: whichever locks first owns the gesture.
     if (!pullActive) {
-      const pRes = mobilePager.move({
-        x: t.clientX,
-        y: t.clientY,
-        now: e.timeStamp || performance.now(),
-      });
-      if (pRes.locked) {
+      const b = edgeBack.move({ x: t.clientX, y: t.clientY, now: e.timeStamp || performance.now() });
+      if (b.locked) {
         bottomPull.release();
-        pagerActive = true;
-        pagerDx = pRes.dx;
+        backing = true;
+        backDx = b.dx;
         if (e.cancelable) e.preventDefault();
         return;
       }
     }
 
-    if (!pagerActive) {
+    if (!backing) {
       const res = bottomPull.move({ x: t.clientX, y: t.clientY });
       if (res.active) {
-        mobilePager.cancel();
+        edgeBack.cancel();
         pullActive = true;
         pullProgress = res.progress;
         pullArmed = res.armed;
@@ -728,11 +739,16 @@
     }
 
     if ((e?.touches?.length || 0) === 0) {
-      const swipeRes = mobilePager.end();
+      const wasBacking = backing;
+      const swipe = edgeBack.end();
       const pullCommit = bottomPull.release();
       resetTouchVisuals();
-      if (swipeRes.committed && swipeRes.dir !== 0) {
-        stepMobilePager(swipeRes.dir);
+      if (wasBacking) {
+        if (swipe.back) finishBack();
+        else {
+          backing = false;
+          backDx = 0;
+        }
         return;
       }
       if (pullCommit && !orb.overview && (orb.state.tabs?.length || 0) > 0) {
@@ -746,8 +762,8 @@
     if (pinchActive && pinchProgress > 0.01) {
       return `transform: scale(${pinchScale.toFixed(4)}); border-radius: ${pinchRadius.toFixed(1)}px;`;
     }
-    if (pagerActive && pagerDx !== 0) {
-      return `transform: translate3d(${pagerDx.toFixed(1)}px, 0, 0);`;
+    if ((backing || leaving) && backDx !== 0 && !termTab) {
+      return `transform: translate3d(${backDx.toFixed(1)}px, 0, 0);`;
     }
     if (pullProgress > 0.01) {
       return `transform: translate3d(0, ${(-24 * pullProgress).toFixed(1)}px, 0) scale(${(1 - 0.11 * pullProgress).toFixed(4)}); border-radius: ${(20 * pullProgress).toFixed(1)}px;`;
@@ -781,10 +797,8 @@
     class:sidebar-layout={orb.navMode === "sidebar"}
     class:sidebar-right={orb.navMode === "sidebar" && orb.sidebarSide === "right"}
   >
-    {#if orb.navMode === "sidebar"}
+    {#if orb.wide}
       <Sidebar />
-    {:else}
-      <TopBar />
     {/if}
 
     <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -806,9 +820,15 @@
           {pullArmed ? "release for grid" : "pull for grid"}
         </div>
       {/if}
+      {#if underHome}
+        <!-- What the page goes back to, under it while it is pushed in or pulled away. -->
+        <div class="under-home" inert aria-hidden="true"><Home tileId="under-home" /></div>
+      {/if}
       <div
         class="workspace-card"
-        class:pulling={pullActive || pagerActive || pinchActive}
+        class:pulling={pullActive || backing || pinchActive}
+        class:leaving
+        class:push-in={pushing}
         class:shrunk={pullProgress > 0.01 || (pinchActive && !orb.overview && pinchProgress > 0.01)}
         style={workspaceCardStyle}
       >
@@ -816,8 +836,8 @@
           <MitosisMap />
         {:else if orb.overview}
           <Overview />
-        {:else if orb.carouselEnabled && orb.navMode !== "sidebar" && orb.workspaces.length >= 1}
-          <WorkspaceCarousel node={displayTree} />
+        {:else if orb.usageOpen && orb.wide}
+          <Usage />
         {:else}
           <div class="panes">
             <TileTree node={displayTree} />
@@ -827,7 +847,9 @@
         {#if termTab}
           <!-- A drawer opens its terminal on its conversation's machine: another conversation gets its own. -->
           {#key termTab.id}
-            <TerminalDrawer tab={termTab} onClose={() => (orb.terminalTab = "")} />
+            <div class="term-wrap" class:leaving style:transform={backDx && !orb.wide ? `translate3d(${backDx}px, 0, 0)` : undefined}>
+              <TerminalDrawer tab={termTab} onClose={() => (orb.terminalTab = "")} />
+            </div>
           {/key}
         {/if}
       </div>
@@ -852,7 +874,10 @@
     <Interrupt tab={askingTab} ask={askingTab.ask} />
   {/key}
 {/if}
-<ModelDeck />
+{#if orb.usageOpen && !orb.wide && orb.screen === "app"}
+  <Usage sheet />
+{/if}
+<ModelPanel />
 <FolderExplorer />
 <CommandPalette />
 <SpreadModal />
@@ -869,17 +894,6 @@
 {#if orb.toastState}
   <div class="toast" role="status">
     <span class="toast-text">{orb.toastState.text}</span>
-    {#if orb.toastState.undo}
-      <button
-        type="button"
-        class="toast-undo"
-        onclick={() => {
-          const fn = orb.toastState.undo;
-          orb.dismissToast();
-          fn();
-        }}
-      >undo</button>
-    {/if}
     <button
       type="button"
       class="toast-x"
@@ -928,6 +942,7 @@
     background: var(--recessed);
   }
   .workspace-card {
+    position: relative;
     flex: 1;
     min-height: 0;
     display: flex;
@@ -941,9 +956,20 @@
   .workspace-card.pulling {
     transition: none;
   }
+  /* Phones: pushed in from the right over Home, and back the same way. */
+  .under-home {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--panel);
+  }
+  .workspace-card.push-in { animation: push-in 280ms var(--ease-drawer); }
+  .workspace-card.leaving, .term-wrap.leaving { transition: transform 180ms var(--ease-drawer); }
+  .term-wrap { flex-shrink: 0; }
+  @keyframes push-in { from { transform: translate3d(100%, 0, 0); } to { transform: none; } }
   .workspace-card.shrunk {
-    border: 1px solid var(--rule);
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+    border-radius: var(--r-box);
   }
   .pull-grid-hint {
     position: absolute;
@@ -951,7 +977,7 @@
     right: 0;
     bottom: 14px;
     text-align: center;
-    font-size: 11px;
+    font-size: var(--caption);
     color: var(--meta);
     pointer-events: none;
     z-index: 0;
@@ -960,22 +986,28 @@
     color: var(--fg);
     font-weight: 500;
   }
+  /* Switching conversations is instant: no entrance on the panes. */
   .panes {
     flex: 1;
     min-height: 0;
     display: flex;
-    animation: view-in var(--t-med) var(--ease);
   }
   .global-err {
+    position: fixed;
+    left: 50%;
+    bottom: 18px;
+    transform: translateX(-50%);
+    z-index: 30;
+    max-width: min(560px, calc(100vw - 32px));
+    border-radius: var(--r-row);
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-    padding: 8px var(--margin);
-    font-size: var(--small);
-    background: var(--rupture-soft);
-    border-top: 1px solid color-mix(in srgb, var(--rupture) 35%, transparent);
-    animation: drop-in var(--t-fast) var(--ease);
+    padding: 8px 8px 8px 14px;
+    font-size: var(--secondary);
+    background: var(--float);
+    animation: fade-in 160ms var(--ease-out);
   }
   .drop-overlay {
     position: fixed;
@@ -994,13 +1026,11 @@
     align-items: center;
     gap: 10px;
     padding: 12px 18px;
-    border: 1px dashed var(--rule-focus);
-    border-radius: 10px;
-    background: var(--raised);
+    border-radius: var(--r-box);
+    background: var(--float);
     color: var(--fg);
-    font-size: 13px;
+    font-size: var(--ui);
     font-weight: 600;
-    letter-spacing: -0.01em;
   }
   .toast {
     position: fixed;
@@ -1011,14 +1041,13 @@
     align-items: center;
     gap: 8px;
     max-width: min(360px, calc(100vw - 32px));
-    padding: 5px 8px 5px 11px;
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--bg);
-    background: var(--fg);
-    border: 1px solid var(--fg);
-    border-radius: var(--radius-sm);
-    animation: toast-in 110ms var(--ease);
+    padding: 6px 8px 6px 12px;
+    font-size: var(--secondary);
+    font-weight: 500;
+    color: var(--fg);
+    background: var(--float);
+    border-radius: var(--r-row);
+    animation: toast-in 160ms var(--ease-out);
   }
   @keyframes toast-in {
     from { opacity: 0; transform: translateY(4px); }
@@ -1029,29 +1058,17 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .toast-undo {
-    flex-shrink: 0;
-    padding: 1px 7px;
-    border: 1px solid color-mix(in srgb, var(--bg) 45%, transparent);
-    border-radius: var(--radius-sm);
-    background: none;
-    color: var(--bg);
-    font-size: 11px;
-    font-weight: 700;
-    cursor: pointer;
-  }
-  .toast-undo:hover { background: color-mix(in srgb, var(--bg) 16%, transparent); }
   .toast-x {
     flex-shrink: 0;
     padding: 0 3px;
     border: 0;
     background: none;
-    color: color-mix(in srgb, var(--bg) 65%, transparent);
+    color: var(--meta);
     font-size: 14px;
     line-height: 1;
     cursor: pointer;
   }
-  .toast-x:hover { color: var(--bg); }
+  .toast-x:hover { color: var(--fg); }
   @media (max-width: 640px) {
     .toast {
       right: auto;

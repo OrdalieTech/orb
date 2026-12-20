@@ -1,6 +1,7 @@
 <script>
   import { untrack } from "svelte";
   import { orb } from "../lib/store.svelte.js";
+  import { fadeT } from "../lib/motion.js";
   import { invitationCode } from "../lib/utils.js";
   import { qrToSvg } from "../lib/qrSvg.js";
 
@@ -215,7 +216,7 @@
 {#if orb.spreadModalOpen}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="spread-backdrop" onclick={e => { if (e.target === e.currentTarget) close(); }}>
+  <div out:fadeT={{ duration: 120 }} class="spread-backdrop" onclick={e => { if (e.target === e.currentTarget) close(); }}>
     <div class="spread-panel" role="dialog" aria-modal="true" aria-label="Spread and pair Mitosis">
       <div class="spread-head">
         <div class="spread-title-wrap">
@@ -450,7 +451,7 @@
     padding: 16px;
     background: color-mix(in srgb, var(--bg) 72%, transparent);
     backdrop-filter: blur(4px);
-    animation: backdrop-in var(--t-fast) var(--ease);
+    animation: backdrop-in 160ms var(--ease-out);
   }
   .spread-panel {
     width: 100%;
@@ -459,11 +460,10 @@
     display: flex;
     flex-direction: column;
     background: var(--bg);
-    border: 1px solid var(--rule);
-    border-radius: 10px;
-    box-shadow: 0 18px 48px color-mix(in srgb, #000 22%, transparent);
+    border: 0;
+    border-radius: var(--r-box);
     overflow: hidden;
-    animation: drop-in var(--t-fast) var(--ease);
+    animation: drop-in 160ms var(--ease-out);
   }
   .spread-head {
     display: flex;
@@ -483,10 +483,9 @@
     margin: 0;
     font-size: 14px;
     font-weight: 700;
-    letter-spacing: -0.01em;
   }
   .spread-from {
-    font-size: 11.5px;
+    font-size: var(--caption);
     color: var(--meta);
     overflow: hidden;
     white-space: nowrap;
@@ -507,14 +506,14 @@
     border-radius: 4px;
     background: transparent;
     color: var(--meta);
-    font-size: 11.5px;
+    font-size: var(--caption);
     font-weight: 600;
     cursor: pointer;
     transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
   }
   .spread-tab.on {
-    background: var(--fg);
-    color: var(--bg);
+    background: var(--sunk);
+    color: var(--fg);
   }
   .spread-close {
     padding: 2px 6px;
@@ -560,7 +559,7 @@
   }
   .spread-input:focus-visible {
     outline: 0;
-    border-color: var(--rule-focus);
+    border-color: transparent;
   }
   .spread-go {
     flex-shrink: 0;
@@ -580,7 +579,7 @@
     border-radius: var(--radius-sm);
     background: var(--raised);
     color: var(--mute);
-    font-size: 11.5px;
+    font-size: var(--caption);
     font-weight: 500;
     cursor: pointer;
     transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
@@ -592,7 +591,7 @@
   }
   .chip.on {
     background: var(--recessed);
-    border-color: var(--fg);
+    border-color: transparent;
     color: var(--fg);
   }
   .chip.quiet {
@@ -622,7 +621,7 @@
   }
   .copy-btn:hover:not(:disabled) {
     background: var(--hover);
-    border-color: var(--rule-focus);
+    border-color: transparent;
   }
   .copy-btn:disabled {
     opacity: 0.5;
@@ -644,15 +643,14 @@
     border-radius: calc(var(--radius-sm) - 2px);
     background: transparent;
     color: var(--meta);
-    font-size: 11px;
+    font-size: var(--caption);
     font-weight: 600;
     text-transform: none;
-    letter-spacing: 0;
     cursor: pointer;
   }
   .invite-mode-btn.on {
-    background: var(--fg);
-    color: var(--bg);
+    background: var(--sunk);
+    color: var(--fg);
   }
 
   .qr-card {
@@ -693,7 +691,7 @@
   }
   .qr-link {
     font-family: var(--mono);
-    font-size: 11px;
+    font-size: var(--caption);
     color: var(--fg);
     text-decoration: underline;
     text-decoration-color: var(--rule-strong);
@@ -730,7 +728,7 @@
   .cmd-copy-btn {
     flex-shrink: 0;
     padding: 4px 10px;
-    font-size: 11.5px;
+    font-size: var(--caption);
   }
   .spread-ok {
     margin: 0;

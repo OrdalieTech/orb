@@ -50,7 +50,7 @@ export function loadResults(request, publish, delay = 0) {
 function actions(orb) {
   return [
     { icon: "home", label: "Home", keywords: "all devices & threads", kbd: "Alt+H", run: () => orb.focus("") },
-    { icon: "settings", label: "Settings", keywords: "general theme defaults shortcuts", kbd: "⌘,", run: () => orb.openSettings("general", orb.defaultPeer()) },
+    { icon: "settings", label: "Settings", keywords: "general theme defaults shortcuts", kbd: "⌘,", run: () => orb.openSettings("", orb.defaultPeer()) },
     { icon: "options", label: "Model & reasoning", keywords: "switch model or effort", kbd: "Ctrl+M", run: () => orb.openModelDeck() },
     { icon: "grid", label: "Overview", keywords: "grid live cards of open tabs", kbd: "Ctrl+G", run: () => orb.toggleOverview() },
     { icon: "archive", label: "Archived threads", archived: true },
@@ -63,7 +63,7 @@ function actions(orb) {
       ? [
           { icon: "grid", label: orb.zoomedTileId ? "Restore split" : "Zoom tile", detail: "expand active pane to full screen", kbd: "⌘⇧↩", run: () => orb.toggleZoomTile() },
           { icon: "split-h", label: "Even out tiles", detail: "equalize split pane sizes", kbd: "Alt+⇧=", run: () => orb.equalizeTiles() },
-          { icon: "x", label: "Close split tile", detail: "close the active pane", kbd: "Alt+⇧W", run: () => orb.closeTile() },
+          { icon: "x", label: "Close split tile", detail: "close the active pane", kbd: "Alt+W", run: () => orb.closeTile() },
         ]
       : []),
     { icon: "options", label: "Cycle reasoning level", detail: "step thinking effort", kbd: "Shift+Tab", run: () => orb.cycleReasoning() },
@@ -90,6 +90,11 @@ export function rootItems(orb, mode, text, scope) {
   const active = orb.activeTabId();
   const starts = [];
   const find = { icon: "search", label: "Find files", keywords: "recent files", detail: scope.name, kbd: "@", prefix: "@" };
+  const write = {
+    id: "new-file", icon: "plus", label: "New file", keywords: "create write note markdown",
+    detail: scope === shared ? scope.name : `${scope.name} ${tidy(scope.root)}`,
+    run: split => orb.newFile(scope.machine, scope.root, split),
+  };
   const files = [{ icon: "shared", label: "Browse shared files", detail: "Mitosis pack", browse: shared }];
   if (scope !== shared) files.push({ icon: "search", label: "Find shared files", detail: "Mitosis pack", prefix: "@shared:" });
   const terminals = [];
@@ -97,7 +102,7 @@ export function rootItems(orb, mode, text, scope) {
     if (orb.isPeerHidden(m.id)) continue;
     if (m.self || (m.connected && m.launch)) {
       const start = cwd => ({
-        id: "new:" + m.id + cwd, peer: m.id,
+        id: "new:" + m.id + cwd, peer: m.id, hue: m.hue || 0,
         label: cwd ? "New chat in " + tidy(cwd).split("/").at(-1) : "New chat on " + m.name,
         detail: cwd ? m.name : "", keywords: "new conversation " + cwd,
         run(split) {
@@ -141,7 +146,7 @@ export function rootItems(orb, mode, text, scope) {
   }
   for (const entry of orb.home.entries || []) {
     if (conversations.length >= 40) break;
-    if (entry.open || orb.isPeerHidden(entry.machine)) continue;
+    if (entry.tab || orb.isPeerHidden(entry.machine)) continue;
     const row = {
       id: "thread:" + entry.key, peer: entry.machine, live: entry.live, asks: entry.asks,
       label: named(entry.title), entry, keywords: "recent threads " + (entry.cwd || ""),
@@ -151,9 +156,9 @@ export function rootItems(orb, mode, text, scope) {
     if (matches(row, q)) conversations.push(row);
   }
 
-  const options = mode === "new" ? [...starts, ...terminals, find, ...actions(orb), ...files] : [
+  const options = mode === "new" ? [...starts, ...terminals, find, write, ...actions(orb), ...files] : [
     { icon: "plus", label: "New tab", kbd: "Alt+T", nextMode: "new" },
-    ...actions(orb), find, ...terminals, ...files, ...starts,
+    ...actions(orb), find, write, ...terminals, ...files, ...starts,
   ];
   const filtered = options.filter(row => matches(row, q));
   if (mode === "new") return [...filtered, ...conversations.slice(0, q ? 40 : 8)];

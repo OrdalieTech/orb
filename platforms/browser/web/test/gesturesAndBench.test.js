@@ -1,52 +1,49 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  createMobilePagerController,
+  createEdgeBack,
   createPinchOverviewController,
 } from "../src/lib/utils.js";
 import { createMockPeer } from "../src/lib/mock.js";
 
-test("createMobilePagerController locks horizontally, rejects vertical scroll, and rubber-bands at edges", () => {
-  const pager = createMobilePagerController();
-
-  // Vertical scroll rejects pager for the rest of the gesture.
-  pager.start({ x: 200, y: 300, width: 400, canPrev: true, canNext: true, enabled: true, now: 0 });
-  const v = pager.move({ x: 204, y: 270, now: 16 });
-  assert.equal(v.active, false);
-  assert.equal(v.locked, false);
-  const afterReject = pager.move({ x: 60, y: 270, now: 32 });
-  assert.equal(afterReject.active, false);
-  assert.deepEqual(pager.end(), { committed: false, dir: 0 });
-
-  pager.start({ x: 200, y: 300, canNext: true });
-  assert.equal(pager.move({ x: 183, y: 290 }).active, false);
-  assert.equal(pager.move({ x: 180, y: 265 }).active, false);
-  assert.equal(pager.end().committed, false);
-
-  // Horizontal swipe beyond 28% width commits to next (+1).
-  pager.start({ x: 300, y: 300, width: 400, canPrev: true, canNext: true, enabled: true, now: 100 });
-  const m1 = pager.move({ x: 280, y: 302, now: 120 });
-  assert.equal(m1.locked, true);
-  assert.equal(m1.dx, -20);
-  const m2 = pager.move({ x: 170, y: 304, now: 220 }); // dx = -130 (> 112px = 28% of 400)
-  assert.equal(m2.active, true);
-  assert.equal(m2.dx, -130);
-  assert.deepEqual(pager.end(), { committed: true, dir: 1 });
-
-  // Edge rubber-band (0.22x) when canPrev is false does not commit.
-  pager.start({ x: 100, y: 300, width: 400, canPrev: false, canNext: true, enabled: true, now: 300 });
-  const edge = pager.move({ x: 200, y: 302, now: 320 });
-  assert.equal(edge.locked, true);
-  assert.ok(Math.abs(edge.dx - 22) < 0.01);
-  assert.deepEqual(pager.end(), { committed: false, dir: 0 });
+test("back is a swipe from the left edge only: mid-screen sideways swipes do nothing", () => {
+  const back = createEdgeBack();
+  // Mid-screen, however far and fast: not the gesture.
+  back.start({ x: 200, y: 300, width: 390, now: 0 });
+  assert.equal(back.move({ x: 380, y: 300, now: 40 }).locked, false);
+  assert.deepEqual(back.end(), { back: false });
+  // From the edge, the page follows the finger; past a third of the width it goes back.
+  back.start({ x: 12, y: 300, width: 390, now: 0 });
+  assert.equal(back.move({ x: 16, y: 301, now: 16 }).locked, false, "not yet a swipe");
+  const m = back.move({ x: 80, y: 304, now: 200 });
+  assert.equal(m.locked, true);
+  assert.equal(m.dx, 68);
+  back.move({ x: 160, y: 306, now: 700 });
+  assert.deepEqual(back.end(), { back: true }, "past a third of 390");
+  // Short of a third and slow: it settles back.
+  back.start({ x: 4, y: 300, width: 390, now: 0 });
+  back.move({ x: 40, y: 300, now: 300 });
+  back.move({ x: 100, y: 300, now: 900 });
+  assert.deepEqual(back.end(), { back: false });
+  // The page never moves left of where it was.
+  back.start({ x: 20, y: 300, width: 390, now: 0 });
+  back.move({ x: 40, y: 300, now: 20 });
+  assert.equal(back.move({ x: 5, y: 300, now: 60 }).dx, 0);
+  back.cancel();
 });
 
-test("createMobilePagerController commits quick flick (>= 0.45 px/ms & >= 24px) even below 28% width", () => {
-  const pager = createMobilePagerController();
-  pager.start({ x: 200, y: 300, width: 400, canPrev: true, canNext: true, enabled: true, now: 0 });
-  pager.move({ x: 215, y: 300, now: 10 }); // locks
-  pager.move({ x: 245, y: 300, now: 30 }); // +30px in 20ms = 1.5 px/ms, total dx = +45px (< 112px)
-  assert.deepEqual(pager.end(), { committed: true, dir: -1 });
+test("an edge swipe goes back on a flick, and a vertical scroll from the edge is left to the scroll", () => {
+  const back = createEdgeBack();
+  back.start({ x: 10, y: 300, width: 390, now: 0 });
+  back.move({ x: 30, y: 300, now: 20 });
+  back.move({ x: 70, y: 300, now: 40 }); // 2 px/ms, 60 px in
+  assert.deepEqual(back.end(), { back: true });
+  back.start({ x: 10, y: 300, width: 390, now: 0 });
+  assert.equal(back.move({ x: 14, y: 340, now: 20 }).locked, false);
+  assert.equal(back.move({ x: 200, y: 340, now: 60 }).locked, false, "rejected for the rest of the touch");
+  assert.deepEqual(back.end(), { back: false });
+  back.start({ x: 10, y: 300, width: 390, enabled: false });
+  assert.equal(back.move({ x: 200, y: 300 }).locked, false);
 });
 
 test("createPinchOverviewController shrinks workspace on inward pinch, fires 42% detent, and auto-commits at 85%", () => {
@@ -91,7 +88,7 @@ test("createPinchOverviewController shrinks workspace on inward pinch, fires 42%
   assert.deepEqual(pinch.end(), { committed: true, mode: "exit" });
 });
 
-test("createMockPeer seeds 50 tabs x 1000 rows for high-volume benchmark mode", () => {
+test("createMockPeer seeds 50 conversations x 1000 rows; the view keeps its working set loaded", () => {
   globalThis.window ??= {};
   const events = [];
   const peer = createMockPeer({
@@ -102,11 +99,15 @@ test("createMockPeer seeds 50 tabs x 1000 rows for high-volume benchmark mode", 
 
   peer.app(JSON.stringify({ do: "hello", budget: 6 }));
   const stateEv = events.find(e => e.t === "state");
+  const homeEv = events.find(e => e.t === "home");
   assert.ok(stateEv, "expected initial state event");
-  assert.equal(stateEv.tabs.length, 50);
+  assert.equal(homeEv.entries.filter(e => /^t:tab-/.test(e.key)).length, 50);
+  // The eight seen last and every working one: tab-live and every seventh bench tab.
+  assert.equal(stateEv.tabs.length, 8 + 6);
 
-  // Verify first, middle, and last tabs each hydrate 1,000 realistic rows on show.
-  const sampleIds = [stateEv.tabs[0].id, stateEv.tabs[24].id, stateEv.tabs[49].id];
+  // A loaded one, and two the view unloaded, each hydrate 1,000 realistic rows once open.
+  const sampleIds = [stateEv.tabs[0].id, "tab-bench-25", "tab-bench-49"];
+  for (const id of sampleIds.slice(1)) peer.app(JSON.stringify({ do: "open", key: `t:${id}` }));
   peer.app(JSON.stringify({ do: "show", tabs: sampleIds }));
 
   for (const id of sampleIds) {

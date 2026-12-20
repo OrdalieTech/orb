@@ -1,8 +1,10 @@
 <script>
   import { tick, untrack } from "svelte";
   import { orb } from "../lib/store.svelte.js";
+  import { fadeT } from "../lib/motion.js";
   import { handleListKeydown, named, LAUNCHER_SHORTCUTS, SHORTCUT_GROUPS, stepGallery, tidy } from "../lib/utils.js";
   import { fileRow, fileScope, fileSearch, loadResults, rootItems, shared } from "../lib/launcher.js";
+  import { modKey } from "../lib/keys.js";
   import Icon from "./Icon.svelte";
 
   let mode = $derived(orb.launcherMode);
@@ -17,7 +19,7 @@
   let pageSize = $state(48);
   let search = $derived(mode && !folder && !archived ? fileSearch(query, scope) : null);
   let title = $derived(archived ? "Archived threads" : mode === "new" ? "New tab" : "Go to");
-  let placeholder = $derived(folder ? (folder.machine === "mitosis" ? "Filter or create a file…" : "Filter files…")
+  let placeholder = $derived(folder ? "Filter files…"
     : archived ? "Filter archived threads…" : mode === "new" ? "New tab, terminal, or @file…" : "Go to a conversation, action, or @file…");
 
   function reset(text = "", directory = null, archive = false) {
@@ -85,9 +87,8 @@
       const rows = matches.slice(0, pageSize)
         .map(f => fileRow(folder, { ...f, path: join(dir, f.name) }));
       if (matches.length > pageSize) rows.push({ icon: "chevron-down", label: "Show more files", more: true });
-      if (folder.machine === "mitosis" && q && !entries.some(f => f.name.toLowerCase() === q)) {
-        const path = join(dir, query.trim());
-        rows.push({ icon: "plus", label: 'Create "' + path + '"', create: true, machine: "mitosis", path });
+      if (q && !entries.some(f => f.name.toLowerCase() === q)) {
+        rows.push({ id: "new-file", icon: "plus", label: "New file " + query.trim(), draftName: query.trim() });
       }
       return rows;
     }
@@ -105,6 +106,14 @@
   });
   let index = $derived(Math.max(0, items.findIndex(row => rowKey(row) === selected)));
   let current = $derived(items[index]);
+
+  // + new in Files: an empty editor at once, in the folder on screen.
+  function newHere(name = "", split = "") {
+    const dir = results?.path ?? folder.root;
+    orb.launcherMode = "";
+    if (orb.screen === "settings") orb.screen = "app";
+    orb.newFile(folder.machine, dir, split, name);
+  }
 
   function back() {
     if (folder && (results?.parent || (folder.machine === "mitosis" && folder.root))) {
@@ -136,15 +145,11 @@
     if (item.browse) return reset("", item.browse);
     if (archived) return archive(item);
     const split = e.altKey || e.metaKey || e.ctrlKey ? (e.shiftKey ? "bottom" : "right") : "";
+    if (item.draftName) return newHere(item.draftName, split);
     orb.launcherMode = "";
     if (orb.screen === "settings") orb.screen = "app";
     if (item.run) return item.run(split);
-    try {
-      if (item.create) await orb.fsWrite(item.machine, item.path, "");
-      orb.openFile(item.machine, item.path, split);
-    } catch (error) {
-      orb.showError(error.message);
-    }
+    orb.openFile(item.machine, item.path, split);
   }
 
   function selectRow(next) {
@@ -162,6 +167,12 @@
 
   function onPalKey(e) {
     if (e.isComposing || (e.key === "Enter" && e.target instanceof HTMLButtonElement)) return;
+    // ⌥N (⌘N where the browser lets it through) writes a new file here; Ctrl+N stays list navigation.
+    if (folder && (e.key.toLowerCase() === "n" || e.code === "KeyN") && (e.altKey || e.metaKey) && !e.ctrlKey && !e.shiftKey) {
+      e.preventDefault();
+      newHere();
+      return;
+    }
     if (e.key === "Tab" && !e.shiftKey && current?.complete && e.target === input) {
       e.preventDefault();
       if (current.browse) reset("", current.browse);
@@ -376,6 +387,9 @@
         spellcheck="false"
       />
       {#if search}<small>{search.name}</small>{/if}
+      {#if folder}
+        <button type="button" class="new-file press" onclick={() => newHere()} title="New file ({modKey("N", true)})">+ new</button>
+      {/if}
     </div>
     <div id="pal-list" role="grid" tabindex="-1" aria-label="Results" class="sheet-list scroll kb-nav" bind:this={list} onpointermove={onPointerMove}>
       {#each items as item, i (rowKey(item))}
@@ -390,11 +404,13 @@
                 }
               }}
             >
-              {#if item.peer}
-                <i class="led" class:live={item.live} class:asks={item.asks} aria-hidden="true"
-                  style="--hue: var(--hue{orb.getMachine(item.peer)?.hue || 0})"></i>
-              {:else}
+              <!-- A conversation row starts with its title: its slot stays blank so labels align. -->
+              {#if item.icon}
                 <Icon name={item.icon} size={14} />
+              {:else if item.hue !== undefined}
+                <i class="led" aria-hidden="true" style="--hue: var(--hue{item.hue || 0})"></i>
+              {:else}
+                <span class="slot" aria-hidden="true"></span>
               {/if}
               <span class="sr-lbl">{item.label}</span>
               {#if item.detail}<small class="sr-det">{item.detail}</small>{/if}
@@ -421,7 +437,7 @@
 {#if orb.pickerState}
   {@const pk = orb.pickerState}
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-  <div bind:this={pickBackdrop} class="backdrop" role="dialog" aria-modal="true" aria-label={pk.title} tabindex="-1" onclick={e => { if (e.target === e.currentTarget) pk.resolve(null); }} onkeydown={onPickKey}>
+  <div out:fadeT={{ duration: 120 }} bind:this={pickBackdrop} class="backdrop" role="dialog" aria-modal="true" aria-label={pk.title} tabindex="-1" onclick={e => { if (e.target === e.currentTarget) pk.resolve(null); }} onkeydown={onPickKey}>
     <div class="sheet">
       <div class="sheet-head">
         <span class="hud-label"><span class="idx">·</span><span>{pk.title}</span></span>
@@ -476,7 +492,7 @@
 <!-- Keyboard Shortcuts Reference (? / ⌘/) -->
 {#if orb.shortcutsOpen}
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-  <div class="backdrop" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" tabindex="-1" onclick={e => { if (e.target === e.currentTarget) orb.shortcutsOpen = false; }} onkeydown={e => { if (e.key === "Escape") orb.shortcutsOpen = false; }}>
+  <div out:fadeT={{ duration: 120 }} class="backdrop" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" tabindex="-1" onclick={e => { if (e.target === e.currentTarget) orb.shortcutsOpen = false; }} onkeydown={e => { if (e.key === "Escape") orb.shortcutsOpen = false; }}>
     <div class="sheet wide">
       <div class="sheet-head kbd-search-head">
         <Icon name="search" size={14} />
@@ -596,7 +612,7 @@
     place-items: center;
     padding: var(--margin);
     background: var(--backdrop);
-    animation: backdrop-in 100ms var(--ease);
+    animation: backdrop-in 160ms var(--ease-out);
   }
   .sheet {
     width: min(480px, 100%);
@@ -607,7 +623,8 @@
     border: 1px solid var(--rule);
     border-radius: var(--radius-md);
     background: var(--raised);
-    animation: sheet-in 120ms var(--ease);
+    box-shadow: var(--shadow-panel);
+    animation: sheet-in 160ms var(--ease-out);
   }
   .sheet.wide { width: min(600px, 100%); }
   .sheet-head {
@@ -658,6 +675,19 @@
     height: 26px;
   }
   .back { cursor: pointer; font-size: var(--small); }
+  .new-file {
+    flex-shrink: 0;
+    height: 26px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: var(--r-row);
+    background: transparent;
+    color: var(--meta);
+    font-size: var(--ui);
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .new-file:hover { background: var(--recessed); color: var(--fg); }
   .back:hover { color: var(--fg); }
   .back, .search small { max-width: 42%; }
   .back span, .search small {
@@ -673,6 +703,7 @@
   .launcher .sr-lbl { flex-shrink: 1; max-width: none; }
   .launcher .sr-det { flex: 0 1 auto; max-width: 42%; margin-left: auto; }
   .result-main .led { margin: 0 4px; }
+  .result-main .slot { width: 14px; flex-shrink: 0; }
   #pal-list .sheet-row.on { background: color-mix(in srgb, var(--fg) 16%, var(--raised)); color: var(--fg); }
   #pal-list .sheet-row.on .sr-det { color: var(--mute); }
   .result-main :global(svg), .back :global(svg) { flex-shrink: 0; }
@@ -723,7 +754,7 @@
     cursor: pointer;
     transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
   }
-  .sheet-row.on { background: var(--fg); color: var(--bg); }
+  .sheet-row.on { background: var(--sunk); color: var(--fg); }
   .sheet-row.on .sr-det { color: color-mix(in srgb, var(--bg) 72%, transparent); }
   @media (hover: hover) { .sheet-list:not(.kb-nav) .sheet-row:hover:not(.on) { background: var(--hover); } }
   .sr-lbl {
@@ -738,7 +769,7 @@
     flex: 1;
     min-width: 0;
     font-family: var(--font-mono);
-    font-size: 11.5px;
+    font-size: var(--caption);
     color: var(--meta);
     overflow: hidden;
     white-space: nowrap;
@@ -751,7 +782,7 @@
     border-radius: var(--radius-sm);
     background: transparent;
     color: var(--meta);
-    font-size: 11px;
+    font-size: var(--caption);
     font-weight: 500;
     cursor: pointer;
     opacity: 0;
@@ -844,7 +875,7 @@
     place-items: center;
     background: rgba(0, 0, 0, 0.92);
     overflow: auto;
-    animation: backdrop-in 110ms var(--ease);
+    animation: backdrop-in 160ms var(--ease-out);
   }
   .img-bar {
     position: fixed;
@@ -861,7 +892,6 @@
     font-size: 12px;
     color: #fff;
     background: rgba(255, 255, 255, 0.12);
-    border: 1px solid rgba(255, 255, 255, 0.2);
     border-radius: var(--radius-sm);
     user-select: none;
   }
@@ -883,8 +913,8 @@
     height: 56px;
     display: grid;
     place-items: center;
-    border: 1px solid rgba(255, 255, 255, 0.22);
-    border-radius: var(--radius-sm);
+    border: 0;
+    border-radius: var(--r-row);
     background: rgba(0, 0, 0, 0.55);
     color: #fff;
     font-size: 26px;

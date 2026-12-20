@@ -1,6 +1,9 @@
 <script>
-  import { untrack } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { orb } from "../lib/store.svelte.js";
+  import { fadeT, reduced } from "../lib/motion.js";
+  import { planShare, usageOf } from "../lib/conversation.js";
+  import { ICONS, modelName, SECTIONS } from "../lib/settings.js";
   import {
     allowsEmptyLoginAnswer,
     filterAccountsByQuery,
@@ -13,17 +16,17 @@
     SHORTCUT_GROUPS,
     shortPeer,
     tabName,
+    createEdgeBack,
   } from "../lib/utils.js";
 
-  const PAGES = [
-    { id: "general", idx: "01", label: "General" },
-    { id: "providers", idx: "02", label: "Providers" },
-    { id: "plugins", idx: "03", label: "Plugins" },
-    { id: "mcp", idx: "04", label: "MCP" },
-    { id: "mitosis", idx: "05", label: "Mitosis" },
-  ];
-
+  // The Settings window (docs/DESIGN.md, "Settings (設定)"): a nav of sections with their counts
+  // or states, and the chosen section's page. On phones the nav is the first screen and each
+  // section pushes as its own page. Every section maps what the web already had.
   let pageName = $derived(orb.settingsPage.name);
+  let page = $derived(pageName || "general");
+  let section = $derived(SECTIONS.find(s => s.id === page) || SECTIONS[0]);
+  let phone = $derived(!orb.wide);
+  let atNav = $derived(phone && !pageName);
   let peerId = $derived(orb.settingsPage.peer || orb.defaultPeer());
   let vendorId = $derived(orb.settingsPage.vendor || "");
 
@@ -54,10 +57,12 @@
   // Plugins state
   let tabPlugins = $state({});
   let remotePlugins = $state([]);
+  let pluginsPeer = $state("");
   let loadingPlugins = $state(false);
 
   // MCP state
   let mcpServers = $state([]);
+  let mcpPeer = $state("");
   let loadingMcp = $state(false);
   let mcpFormOpen = $state(false);
   let mcpMode = $state("url"); // "url" | "stdio"
@@ -67,7 +72,6 @@
   let mcpToken = $state("");
   let mcpError = $state("");
   let mcpSaving = $state(false);
-  let lastMcpLoginDone = "";
 
   // Mitosis state
   let syncGroup = $state(null);
@@ -77,7 +81,7 @@
   // untrack() prevents reads inside loadProviders/loadPlugins (e.g. providersByPeer,
   // accountsByPeer, defaultsByPeer) from re-triggering this effect in an infinite loop.
   $effect(() => {
-    const p = pageName;
+    const p = page;
     const peer = peerId;
     const vendor = vendorId;
     if (!orb.rawTab) return;
@@ -96,6 +100,18 @@
         loadMitosis();
       }
     });
+  });
+
+  // The nav's counts and states come from what each section reads: read them once on opening.
+  onMount(() => {
+    if (!orb.rawTab) return;
+    const peer = untrack(() => peerId);
+    const remote = (orb.home.machines || []).find(m => !m.self && m.connected);
+    if (untrack(() => page) !== "providers") orb.readMeta(peer, "accounts").catch(() => {});
+    if (untrack(() => page) !== "plugins") loadPlugins(peer);
+    if (untrack(() => page) !== "mcp" && remote) loadMcp(remote.id);
+    if (untrack(() => page) !== "mitosis") loadMitosis();
+    requestAnimationFrame(() => navEl?.querySelector(".ni.on, .ni")?.focus({ preventScroll: true }));
   });
 
   // Auto-copy device code on first appearance, reset stale inputs on state transitions,
@@ -124,7 +140,7 @@
         lastLoginDone = key;
         untrack(() => {
           if (f.provider?.startsWith("mcp:")) {
-            if (pageName === "mcp" && f.machine === peerId) loadMcp(peerId);
+            if (page === "mcp" && f.machine === peerId) loadMcp(peerId);
           } else if (f.machine) {
             orb.invalidateMeta(f.machine);
             orb.ensureDefaults(f.machine, true);
@@ -199,9 +215,13 @@
     try {
       if (!m || m.self) {
         tabPlugins = (await orb.rawTab.plugins()) || {};
+        pluginsPeer = orb.state.self;
       } else {
         const list = (await orb.ask("plugins", { machine: peer })) || [];
-        if (peer === peerId) remotePlugins = list;
+        if (peer === peerId) {
+          remotePlugins = list;
+          pluginsPeer = peer;
+        }
       }
     } catch (err) {
       if (peer === peerId) orb.showError(err.message);
@@ -221,12 +241,13 @@
     try {
       const res = await orb.ask("mcp", { machine: peer });
       // A slower device's answer must not land on the one picked since.
-      if (peer !== peerId) return;
+      if (page === "mcp" && peer !== peerId) return;
       mcpServers = Array.isArray(res) ? res : (res?.servers || []);
+      mcpPeer = peer;
     } catch (err) {
-      if (peer === peerId) orb.showError(err.message);
+      if (page === "mcp" && peer === peerId) orb.showError(err.message);
     } finally {
-      if (peer === peerId) loadingMcp = false;
+      loadingMcp = false;
     }
   }
 
@@ -376,17 +397,6 @@
     }
   }
 
-  async function pairAnother() {
-    const text = (await orb.pick("pair a device", [], { field: true, hint: "paste code from orb mitosis --browser" }))?.trim();
-    if (!text) return;
-    try {
-      await orb.joinInvitation(text, true);
-      await loadMitosis();
-    } catch (err) {
-      orb.showError(err.message);
-    }
-  }
-
   async function syncNow() {
     try {
       syncGroup = await orb.rawTab.admin("sync");
@@ -450,7 +460,7 @@
       const text = await navigator.clipboard?.readText();
       if (text) secretText = text.trim();
     } catch {
-      orb.showToast("clipboard read blocked — press ⌘V / Ctrl+V");
+      orb.showToast("clipboard read blocked, press ⌘V or Ctrl+V");
     }
   }
 
@@ -538,1476 +548,955 @@
     orb.state.login?.machine === peerId && orb.state.login?.provider?.startsWith("mcp:") ? orb.state.login : null,
   );
   let generalDefault = $derived.by(() => {
+    void orb.aimVersion;
     const m = orb.getAim().machine;
     return m ? { machine: m, def: orb.defaultsByPeer[m.id] } : null;
   });
+
+  // The nav: a count or a state per section, in red ink when it needs you.
+  let navEl = $state(null);
+  let pageEl = $state(null);
+  let plan = $derived(planShare(usageOf(orb, orb.getTab(orb.activeTabId()))));
+  let counts = $derived.by(() => {
+    const accts = orb.accountsByPeer[peerId] || [];
+    const provs = orb.providersByPeer[peerId] || [];
+    const on = !pluginsPeer ? "" : pluginsPeer === orb.state.self
+      ? String(Object.values(tabPlugins).filter(Boolean).length)
+      : String(remotePlugins.filter(p => p.on).length);
+    const waiting = mcpServers.filter(s => s.enabled && s.oauth && !s.signed_in).length;
+    const machines = (orb.home.machines || []).filter(m => !orb.isPeerHidden(m.id));
+    return {
+      providers: { text: accts.length ? String(accts.length) : provs.length ? String(provs.filter(p => p.ready).length) : "" },
+      usage: { text: plan ? `${plan.pct}%` : "" },
+      machines: { text: String(machines.length), red: machines.some(m => m.connected && m.outdated) },
+      plugins: { text: on },
+      mcp: waiting ? { text: String(waiting), red: true } : { text: mcpPeer ? String(mcpServers.length) : "" },
+      mitosis: { text: syncGroup?.group_id ? (syncGroup.in_sync ? "in sync" : "syncing") : "" },
+    };
+  });
+  let selfMachine = $derived((orb.home.machines || []).find(m => m.self) || null);
+  let footer = $derived.by(() => {
+    const v = selfMachine?.version || "";
+    if (!v) return "";
+    const latest = orb.latestRelease;
+    if (!latest) return `Orb ${v}`;
+    return newerVersion(latest, v) ? `Orb ${v}, ${latest} available` : `Orb ${v}, up to date`;
+  });
+
+  function close() {
+    orb.screen = "app";
+  }
+
+  // Phones: a section is pushed over the nav (in from the right, 280 ms) and goes back with its
+  // chevron or a swipe from the left edge; at the nav the same swipe leaves Settings.
+  const edgeBack = createEdgeBack();
+  let backDx = $state(0);
+  let backing = $state(false);
+  let leaving = $state(false);
+  let pushing = $state(false);
+  let wasPage = false;
+  $effect(() => {
+    const onPage = phone && !!pageName;
+    if (onPage && !wasPage && !reduced()) {
+      pushing = true;
+      setTimeout(() => (pushing = false), 280);
+    }
+    wasPage = onPage;
+  });
+  let navUnder = $derived(phone && !atNav && (backing || leaving || pushing));
+  const back = () => (atNav ? close() : orb.openSettings(""));
+  function edgeStart(e) {
+    const t = e.touches[0];
+    if (e.touches.length !== 1 || !phone) return edgeBack.cancel();
+    edgeBack.start({ x: t.clientX, y: t.clientY, width: window.innerWidth || 390, now: e.timeStamp });
+  }
+  function edgeMove(e) {
+    const t = e.touches[0];
+    const m = t && edgeBack.move({ x: t.clientX, y: t.clientY, now: e.timeStamp });
+    if (!m?.locked) return;
+    backing = true;
+    backDx = m.dx;
+    if (e.cancelable) e.preventDefault();
+  }
+  function edgeEnd() {
+    const { back: done } = edgeBack.end();
+    if (!backing) return;
+    backing = false;
+    if (!done) {
+      backDx = 0;
+      return;
+    }
+    if (reduced()) {
+      backDx = 0;
+      back();
+      return;
+    }
+    leaving = true;
+    backDx = window.innerWidth;
+    setTimeout(() => {
+      back();
+      leaving = false;
+      backDx = 0;
+    }, 180);
+  }
+
+  function go(id) {
+    if (id === "usage") {
+      orb.toggleUsage(true);
+      return;
+    }
+    providerQuery = "";
+    orb.openSettings(id, (id === "mcp" || id === "providers") && activeMachine?.self ? "" : peerId);
+  }
+
+  // ↑↓ walk the sections (the page follows on wide screens), ⏎ enters the page.
+  function navKey(e, i) {
+    const items = [...navEl.querySelectorAll(".ni")];
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const j = (i + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+      items[j].focus();
+      if (!phone && SECTIONS[j].id !== "usage") go(SECTIONS[j].id);
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      go(SECTIONS[i].id);
+      requestAnimationFrame(() => pageEl?.querySelector("button:not(.close), input, [tabindex='0']")?.focus());
+    }
+  }
+
+  const pickList = list => list.map(d => ({ label: d.self ? "this tab" : d.name, hue: d.hue || 0, value: d.id, on: d.id === peerId }));
+
+  async function pickMachine(list = deviceList) {
+    const picked = await orb.pick("machine", pickList(list));
+    if (picked && picked !== peerId) {
+      providerQuery = "";
+      orb.openSettings(page, picked);
+    }
+  }
+
+  async function pickDevice() {
+    const list = [...orb.launchers(), ...(selfMachine ? [selfMachine] : [])];
+    const current = generalDefault?.machine?.id;
+    const picked = await orb.pick("device", list.map(d => ({ label: d.self ? "this tab" : d.name, hue: d.hue || 0, value: d.id, on: d.id === current })));
+    if (picked) orb.aimAt(picked);
+  }
+
+  const where = m => (m ? (m.self ? "this tab" : m.name) : "");
+  const hueOf = m => (m?.hue ? `var(--hue${m.hue})` : "var(--fg)");
+  const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+  const windowsText = a => (a.windows || []).map(w => `${w.name} ${Math.round(w.left)}% left${w.resets ? `, resets ${resetsAt(w.resets)}` : ""}`).join(" · ");
 </script>
 
-{#snippet loginFlowCard(flow, opts)}
-  <div class="flow-card">
-    {#if opts.badge}
-      <span class="hud-label"><span class="idx">{opts.badge}</span><span>{opts.badgeLabel}</span></span>
-    {/if}
-    {#if flow.state === "starting"}
-      <p class="meta">{flow.detail || "starting…"}</p>
-    {:else if flow.state === "browser"}
-      <h3>Continue in the browser</h3>
-      {#if flow.url}
-        <p class="url-line" title={flow.url}>{flow.url}</p>
-        <div class="actions">
-          <a class="btn inverted" href={flow.url} target="_blank" rel="noopener noreferrer">open the sign-in page</a>
-          <button type="button" class="btn subtle" onclick={() => copyLoginLink(flow.url)}>
-            {copiedLink ? "copied" : "copy link"}
-          </button>
-        </div>
-      {/if}
-      <p class="meta">
-        {flow.instructions || flow.detail || (flow.prompt ? "Finish in the browser, then paste the code or final redirect URL below." : "Waiting for sign-in in the browser…")}
-      </p>
-      {#if flow.prompt && hasLocalCallback(flow.url)}
-        <p class="meta">If the redirect page says localhost can't be reached, copy the full URL from your browser bar and paste it below.</p>
-      {/if}
-      {#if flow.prompt || manualPasteOpen}
-        <div class="ans-row">
-          <input
-            type="text"
-            bind:value={secretText}
-            placeholder={flow.prompt?.placeholder || "paste code or redirect URL"}
-            autocomplete="off"
-            onkeydown={e => { if (e.key === "Enter") sendLoginAnswer(flow); }}
-          />
-          <button type="button" class="btn subtle" onclick={pasteIntoLoginInput}>paste</button>
-          <button type="button" class="btn inverted" disabled={!secretText.trim()} onclick={() => sendLoginAnswer(flow)}>continue</button>
-        </div>
-      {:else}
-        <p class="meta">waiting for confirmation…</p>
-      {/if}
-    {:else if flow.state === "code"}
-      <span class="hud-label"><span class="idx">CODE</span><span>enter this code on the sign-in page</span></span>
-      <button
-        type="button"
-        class="code-big"
-        onclick={() => copyDeviceCode(flow.code)}
-        title="Click to copy code"
-      >{flow.code}</button>
-      <div class="actions">
-        {#if flow.url}
-          <a class="btn inverted" href={flow.url} target="_blank" rel="noopener noreferrer">open sign-in page</a>
-        {/if}
-        <button type="button" class="btn subtle" onclick={() => copyDeviceCode(flow.code)}>
-          {copiedCode ? "code copied" : "copy code"}
-        </button>
-        {#if flow.url}
-          <button type="button" class="btn subtle" onclick={() => copyLoginLink(flow.url)}>
-            {copiedLink ? "link copied" : "copy link"}
-          </button>
-        {/if}
-      </div>
-      {#if flow.detail}<p class="meta">{flow.detail}</p>{/if}
-    {:else if flow.state === "asking"}
-      {#if flow.url && !flow.prompt?.options?.length}
-        <p class="url-line" title={flow.url}>{flow.url}</p>
-        <div class="actions">
-          <a class="btn inverted" href={flow.url} target="_blank" rel="noopener noreferrer">open the sign-in page</a>
-          <button type="button" class="btn subtle" onclick={() => copyLoginLink(flow.url)}>
-            {copiedLink ? "copied" : "copy link"}
-          </button>
-        </div>
-      {/if}
-      <p class="meta">{typeof flow.prompt === "string" ? flow.prompt : (flow.prompt?.message || "")}</p>
-      {#if flow.prompt?.options?.length}
-        <div class="actions">
-          {#each flow.prompt.options as opt, idx}
-            <button
-              type="button"
-              class="btn"
-              class:inverted={idx === 0}
-              onclick={() => orb.send({ do: "login.answer", text: opt.id })}
-            >{opt.label}</button>
-          {/each}
-        </div>
-      {:else}
-        {@const isSec = !!flow.secret || flow.prompt?.kind === "secret"}
-        {@const canEmpty = allowsEmptyLoginAnswer(flow)}
-        <div class="ans-row">
-          <input
-            type={isSec && !secretVisible ? "password" : "text"}
-            bind:value={secretText}
-            placeholder={flow.prompt?.placeholder || (isSec ? "paste it here" : "")}
-            autocomplete="off"
-            onkeydown={e => { if (e.key === "Enter") sendLoginAnswer(flow); }}
-          />
-          <button type="button" class="btn subtle" onclick={pasteIntoLoginInput}>paste</button>
-          {#if isSec}
-            <button type="button" class="btn subtle" onclick={() => (secretVisible = !secretVisible)}>
-              {secretVisible ? "hide" : "show"}
-            </button>
-          {/if}
-          <button
-            type="button"
-            class="btn inverted"
-            disabled={!secretText.trim() && !canEmpty}
-            onclick={() => sendLoginAnswer(flow)}
-          >{canEmpty ? "Continue" : "save"}</button>
-        </div>
-      {/if}
-    {:else if flow.state === "done"}
-      <h3>Signed in</h3>
-      <p class="meta">{opts.doneText}</p>
-      <button type="button" class="btn inverted" onclick={opts.onDone}>done</button>
-    {:else if opts.showFailed && flow.state === "failed"}
-      <p class="meta alarm">{flow.detail || "sign-in failed"}</p>
-      {#if opts.onRetry}
-        <div class="actions">
-          <button type="button" class="btn inverted" onclick={opts.onRetry}>try again</button>
-        </div>
-      {/if}
-    {/if}
+{#snippet seg(options, value, pick, label)}
+  <span class="seg" role="group" aria-label={label}>
+    {#each options as o (o)}
+      <button type="button" class:on={o === value} aria-pressed={o === value} onclick={() => pick(o)}>{o}</button>
+    {/each}
+  </span>
+{/snippet}
 
-    {#if flow.state !== "done"}
-      <button type="button" class="btn subtle" onclick={cancelLoginFlow}>cancel</button>
-    {/if}
+{#snippet sw(on, toggle, label)}
+  <button type="button" class="sw" class:on role="switch" aria-checked={on} aria-label={label} onclick={toggle}><i></i></button>
+{/snippet}
+
+{#snippet drop(value, onclick, hue)}
+  <button type="button" class="sel" {onclick}>
+    {#if hue}<i class="dia" style:--u={hue}></i>{/if}
+    <span>{value}</span>
+    <svg width="9" height="6" viewBox="0 0 9 6" aria-hidden="true"><path d="M1 1l3.5 3.5L8 1" stroke="currentColor" stroke-width="1.25" fill="none" /></svg>
+  </button>
+{/snippet}
+
+{#snippet machineRow(list, caption)}
+  {#if list.length > 1}
+    <div class="grp">
+      <div class="row">
+        <span class="l">Machine{#if caption}<small>{caption}</small>{/if}</span>
+        {@render drop(where(activeMachine) || "pick one", () => pickMachine(list), hueOf(activeMachine))}
+      </div>
+    </div>
+  {/if}
+{/snippet}
+
+{#snippet loginFlowCard(flow, opts)}
+  <div class="grp">
+    <div class="row col">
+      {#if opts.title}<span class="l">{opts.title}</span>{/if}
+      {#if flow.state === "starting"}
+        <small class="ex">{flow.detail || "starting…"}</small>
+      {:else if flow.state === "browser"}
+        <span class="l">Continue in the browser</span>
+        {#if flow.url}
+          <code class="url" title={flow.url}>{flow.url}</code>
+          <div class="acts">
+            <a class="kb primary" href={flow.url} target="_blank" rel="noopener noreferrer">open the sign-in page</a>
+            <button type="button" class="kb" onclick={() => copyLoginLink(flow.url)}>{copiedLink ? "copied" : "copy link"}</button>
+          </div>
+        {/if}
+        <small class="ex">
+          {flow.instructions || flow.detail || (flow.prompt ? "Finish in the browser, then paste the code or final redirect URL below." : "Waiting for sign-in in the browser…")}
+        </small>
+        {#if flow.prompt && hasLocalCallback(flow.url)}
+          <small class="ex">If the redirect page says localhost can't be reached, copy the full URL from your browser bar and paste it below.</small>
+        {/if}
+        {#if flow.prompt || manualPasteOpen}
+          <div class="acts">
+            <input class="field grow" type="text" bind:value={secretText} placeholder={flow.prompt?.placeholder || "paste code or redirect URL"} autocomplete="off"
+              onkeydown={e => { if (e.key === "Enter") sendLoginAnswer(flow); }} />
+            <button type="button" class="kb" onclick={pasteIntoLoginInput}>paste</button>
+            <button type="button" class="kb primary" disabled={!secretText.trim()} onclick={() => sendLoginAnswer(flow)}>continue</button>
+          </div>
+        {:else}
+          <small class="ex">waiting for confirmation…</small>
+        {/if}
+      {:else if flow.state === "code"}
+        <span class="l">Enter this code on the sign-in page</span>
+        <button type="button" class="code-big" onclick={() => copyDeviceCode(flow.code)} title="Copy the code">{flow.code}</button>
+        <div class="acts">
+          {#if flow.url}<a class="kb primary" href={flow.url} target="_blank" rel="noopener noreferrer">open the sign-in page</a>{/if}
+          <button type="button" class="kb" onclick={() => copyDeviceCode(flow.code)}>{copiedCode ? "code copied" : "copy code"}</button>
+          {#if flow.url}<button type="button" class="kb" onclick={() => copyLoginLink(flow.url)}>{copiedLink ? "link copied" : "copy link"}</button>{/if}
+        </div>
+        {#if flow.detail}<small class="ex">{flow.detail}</small>{/if}
+      {:else if flow.state === "asking"}
+        {#if flow.url && !flow.prompt?.options?.length}
+          <code class="url" title={flow.url}>{flow.url}</code>
+          <div class="acts">
+            <a class="kb primary" href={flow.url} target="_blank" rel="noopener noreferrer">open the sign-in page</a>
+            <button type="button" class="kb" onclick={() => copyLoginLink(flow.url)}>{copiedLink ? "copied" : "copy link"}</button>
+          </div>
+        {/if}
+        <small class="ex">{typeof flow.prompt === "string" ? flow.prompt : (flow.prompt?.message || "")}</small>
+        {#if flow.prompt?.options?.length}
+          <div class="acts">
+            {#each flow.prompt.options as opt, idx}
+              <button type="button" class="kb" class:primary={idx === 0} onclick={() => orb.send({ do: "login.answer", text: opt.id })}>{opt.label}</button>
+            {/each}
+          </div>
+        {:else}
+          {@const isSec = !!flow.secret || flow.prompt?.kind === "secret"}
+          {@const canEmpty = allowsEmptyLoginAnswer(flow)}
+          <div class="acts">
+            <input class="field grow" type={isSec && !secretVisible ? "password" : "text"} bind:value={secretText} placeholder={flow.prompt?.placeholder || (isSec ? "paste it here" : "")} autocomplete="off"
+              onkeydown={e => { if (e.key === "Enter") sendLoginAnswer(flow); }} />
+            <button type="button" class="kb" onclick={pasteIntoLoginInput}>paste</button>
+            {#if isSec}<button type="button" class="kb" onclick={() => (secretVisible = !secretVisible)}>{secretVisible ? "hide" : "show"}</button>{/if}
+            <button type="button" class="kb primary" disabled={!secretText.trim() && !canEmpty} onclick={() => sendLoginAnswer(flow)}>{canEmpty ? "continue" : "save"}</button>
+          </div>
+        {/if}
+      {:else if flow.state === "done"}
+        <span class="l">Signed in</span>
+        <small class="ex">{opts.doneText}</small>
+        <div class="acts"><button type="button" class="kb primary" onclick={opts.onDone}>done</button></div>
+      {:else if opts.showFailed && flow.state === "failed"}
+        <small class="ex rd">{flow.detail || "sign-in failed"}</small>
+        {#if opts.onRetry}<div class="acts"><button type="button" class="kb primary" onclick={opts.onRetry}>try again</button></div>{/if}
+      {/if}
+      {#if flow.state !== "done"}
+        <div class="acts"><button type="button" class="kb" onclick={cancelLoginFlow}>cancel</button></div>
+      {/if}
+    </div>
   </div>
 {/snippet}
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<div
-  class="settings-backdrop"
-  role="dialog"
-  aria-modal="true"
-  aria-label="Settings"
-  tabindex="-1"
-  onclick={e => { if (e.target === e.currentTarget) orb.screen = "app"; }}
-  onkeydown={e => { if (e.key === "Escape") orb.screen = "app"; }}
->
-<section class="settings">
-  <nav class="sidebar" aria-label="Settings sections">
-    <div class="side-head">
-      <div class="side-head-row">
-        <h1>Settings</h1>
-        <button type="button" class="close-x" aria-label="Close settings" onclick={() => (orb.screen = "app")}>×</button>
-      </div>
-      <p class="meta">this tab and your devices</p>
-    </div>
-
-    {#each PAGES as p}
-      <button
-        type="button"
-        class="side-item"
-        class:on={pageName === p.id}
-        onclick={() => orb.openSettings(p.id, (p.id === "mcp" || p.id === "providers") && activeMachine?.self ? "" : peerId)}
-      >
-        <span class="side-idx">{p.idx}</span>
-        <span>{p.label}</span>
-      </button>
-    {/each}
-
-    <button
-      type="button"
-      class="side-item back-btn"
-      onclick={() => (orb.screen = "app")}
-    >
-      <span>close</span>
-      <kbd>Esc</kbd>
-    </button>
-  </nav>
-
-  <div class="content scroll">
-    <div class="col">
-      <!-- 01 · GENERAL -->
-      {#if pageName === "general"}
-        <h2>General</h2>
-        <p class="meta">defaults, appearance, machines, and keyboard shortcuts</p>
-
-        <div class="sec">
-          <div class="hud-label"><span class="idx">01</span><span>new conversations</span></div>
-          <div class="row">
-            <div class="row-main">
-              <strong>default model</strong>
-              <p class="meta">
-                {#if generalDefault?.def?.default}
-                  {generalDefault.def.default.split("/").slice(1).join("/")}
-                  {generalDefault.def.thinking ? ` · ${generalDefault.def.thinking}` : ""}
-                  {generalDefault.machine && !generalDefault.machine.self ? ` · ${generalDefault.machine.name}` : ""}
-                {:else}
-                  configure on model deck
-                {/if}
-              </p>
-            </div>
-            <button type="button" class="btn subtle" onclick={() => orb.openModelDeck()}>change ›</button>
-          </div>
-        </div>
-
-        <div class="sec">
-          <div class="hud-label"><span class="idx">02</span><span>appearance</span></div>
-          <div class="row">
-            <div class="row-main">
-              <strong>theme</strong>
-            </div>
-            <div class="seg">
-              {#each ["auto", "light", "dark"] as mode}
-                <button
-                  type="button"
-                  class:on={orb.theme === mode}
-                  onclick={() => orb.applyTheme(mode)}
-                >{mode}</button>
-              {/each}
-            </div>
-          </div>
-
-          <div class="row">
-            <div class="row-main">
-              <strong>navigation</strong>
-            </div>
-            <div class="seg">
-              {#each [["topbar", "top bar"], ["sidebar", "sidebar"]] as [mode, lbl]}
-                <button
-                  type="button"
-                  class:on={orb.navMode === mode}
-                  onclick={() => orb.setNavMode(mode)}
-                >{lbl}</button>
-              {/each}
-            </div>
-          </div>
-
-          {#if orb.navMode === "sidebar"}
-            <div class="row">
-              <div class="row-main">
-                <strong>sidebar side</strong>
-              </div>
-              <div class="seg">
-                {#each ["left", "right"] as side}
-                  <button
-                    type="button"
-                    class:on={orb.sidebarSide === side}
-                    onclick={() => orb.setSidebarSide(side)}
-                  >{side}</button>
-                {/each}
-              </div>
-            </div>
-
-            <div class="row">
-              <div class="row-main">
-                <strong>sidebar width</strong>
-                <p class="meta">{orb.sidebarWidth}px</p>
-              </div>
-              <div class="seg">
-                {#each [[210, "compact"], [252, "normal"], [310, "wide"]] as [px, lbl]}
-                  <button
-                    type="button"
-                    class:on={Math.abs(orb.sidebarWidth - px) <= 12}
-                    onclick={() => orb.setSidebarWidth(px, true)}
-                  >{lbl}</button>
-                {/each}
-              </div>
-            </div>
-
-            <div class="row">
-              <div class="row-main">
-                <strong>recent threads</strong>
-              </div>
-              <div class="seg">
-                {#each [[true, "show"], [false, "hide"]] as [val, lbl]}
-                  <button
-                    type="button"
-                    class:on={orb.sidebarRecent === val}
-                    onclick={() => orb.setSidebarRecent(val)}
-                  >{lbl}</button>
-                {/each}
-              </div>
-            </div>
+<div class="scrim" class:phone class:pulled={atNav && (backing || leaving)} role="presentation" out:fadeT|global={{ duration: 120 }} onclick={e => { if (e.target === e.currentTarget) close(); }}>
+  <div class="win" class:phone role="dialog" aria-modal="true" aria-label="Settings"
+    class:moving={atNav && (backing || leaving)} class:leaving
+    style:transform={atNav && backDx ? `translate3d(${backDx}px, 0, 0)` : undefined}
+    ontouchstart={edgeStart} ontouchmove={edgeMove} ontouchend={edgeEnd} ontouchcancel={edgeEnd}>
+    {#if !phone || atNav || navUnder}
+      <nav class="nav" bind:this={navEl} aria-label="Settings sections">
+        <div class="title-card nh">
+          {#if phone}
+            <button type="button" class="back" onclick={close} aria-label="Close settings">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M10 3 5 8l5 5" /></svg>
+            </button>
           {/if}
+          <span class="kanji">設定</span><h1>Settings</h1>
+        </div>
+        {#each SECTIONS as s, i (s.id)}
+          {@const c = counts[s.id]}
+          <button type="button" class="ni" class:on={!phone && page === s.id} aria-current={!phone && page === s.id ? "page" : undefined}
+            onclick={() => go(s.id)} onkeydown={e => navKey(e, i)}>
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{@html ICONS[s.id]}</svg>
+            <span class="nn">{s.name}</span>
+            {#if c?.text}<span class="c" class:rd={c.red}>{c.text}</span>{/if}
+            {#if phone}<span class="chev" aria-hidden="true">›</span>{/if}
+          </button>
+        {/each}
+        {#if footer}
+          <button type="button" class="nf" onclick={() => go("machines")}>{footer}</button>
+        {/if}
+      </nav>
+    {/if}
+
+    {#if !atNav}
+      <section class="page scroll" class:over={navUnder} class:push-in={pushing} class:leaving bind:this={pageEl} aria-label={section.name}
+        style:transform={backDx ? `translate3d(${backDx}px, 0, 0)` : undefined}>
+        {#if phone}
+          <button type="button" class="back push" onclick={() => orb.openSettings("")} aria-label="Settings">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M10 3 5 8l5 5" /></svg>
+            <span>Settings</span>
+          </button>
+        {:else}
+          <button type="button" class="close key" onclick={close} title="Close (esc)">esc</button>
+        {/if}
+        <div class="title-card pt">
+          <span class="kanji" style:margin-right="{-0.17 * section.kanji.length}em">{section.kanji}</span><h1>{section.name}</h1>
         </div>
 
-        <div class="sec">
-          <div class="hud-label"><span class="idx">03</span><span>machines</span></div>
-          <div class="mini-magi">
-            {#each orb.home.machines || [] as m (m.id)}
-              {@const up = m.self ? orb.state.up : m.connected}
-              <div class="mini-card" class:down={!up || m.outdated}>
-                <span><i class="led" style="--hue: var(--hue{m.hue || 0})"></i> {m.self ? "this tab" : m.name}</span>
-                <b>{up && !m.outdated ? "承認" : "否決"}</b>
-              </div>
-            {/each}
+        {#if page === "general"}
+          {@const def = generalDefault?.def}
+          <div class="gl">appearance</div>
+          <div class="grp">
+            <div class="row"><span class="l">Theme</span>{@render seg(["auto", "light", "dark"], orb.theme, m => orb.applyTheme(m), "Theme")}</div>
+            <div class="row"><span class="l">Sidebar</span>{@render seg(["left", "right"], orb.sidebarSide, s => orb.setSidebarSide(s), "Sidebar")}</div>
           </div>
-        </div>
+          <div class="gl">new conversations</div>
+          <div class="grp">
+            <div class="row">
+              <span class="l">Model</span>
+              {#if generalDefault?.machine}
+                {@render drop(def?.default ? modelName(def.default) : "pick one", e => orb.openModelDeck(null, { anchor: e.currentTarget, peer: generalDefault.machine.id }))}
+              {:else}
+                <small class="v">no device yet</small>
+              {/if}
+            </div>
+            {#if def?.default && (def.levels || []).length > 1}
+              <div class="row"><span class="l">Reasoning</span>{@render seg(def.levels, def.thinking, l => orb.setDefaultModel(generalDefault.machine.id, def.default, l), "Reasoning")}</div>
+            {/if}
+            <div class="row">
+              <span class="l">Device<small>Where a new conversation runs when you don't pick one.</small></span>
+              {@render drop(where(generalDefault?.machine) || "pick one", pickDevice, hueOf(generalDefault?.machine))}
+            </div>
+          </div>
 
-        <div class="sec">
-          <div class="hud-label"><span class="idx">04</span><span>keyboard shortcuts</span></div>
-          {#each SHORTCUT_GROUPS as g}
-            <p class="sub-lbl">{g.title}</p>
-            {#each g.items as [k, desc]}
-              <div class="row compact">
-                <kbd>{k}</kbd>
-                <span class="meta">{desc}</span>
-              </div>
-            {/each}
-          {/each}
-        </div>
-
-      <!-- 02 · PROVIDERS -->
-      {:else if pageName === "providers"}
-        {#if vendorId && activeMachine && !activeMachine.self}
-          <button
-            type="button"
-            class="btn plain back-link"
-            onclick={() => {
+        {:else if page === "providers"}
+          {#if vendorId && activeMachine && !activeMachine.self}
+            <button type="button" class="crumb" onclick={() => {
               if (loginFlow && !["done", "failed"].includes(loginFlow.state)) orb.send({ do: "login.cancel" });
               orb.openSettings("providers", peerId);
-            }}
-          >‹ providers</button>
-          <h2>{activeVendor.name}</h2>
-          <p class="meta">
-            {[
-              activeMachine.name,
-              activeVendor.ready
-                ? `ready through ${activeVendor.holds} · ${activeVendor.models} model${activeVendor.models === 1 ? "" : "s"}`
-                : "not signed in",
-            ].join(" · ")}
-          </p>
-
-          {#if loginFlow && loginFlow.state !== "failed"}
-            {@render loginFlowCard(loginFlow, {
-              doneText: `${activeMachine.name} holds the new credential; its conversations can use the models now.`,
-              onDone: () => {
-                orb.send({ do: "login.cancel" });
-                orb.openSettings("providers", peerId);
-              },
-            })}
-          {:else}
-            {#if loginFlow?.state === "failed"}
-              <p class="meta alarm">{loginFlow.detail || "sign-in failed"}</p>
-            {/if}
-            {#each activeVendor.methods || [] as meth}
-              <div class="method-card">
-                <span class="hud-label"><span class="idx">·</span><span>{meth.account ? "account" : "api key"}</span></span>
-                <strong>{meth.label}</strong>
-                <p class="meta">{meth.about}</p>
-                <button
-                  type="button"
-                  class="btn"
-                  class:inverted={!activeVendor.ready}
-                  onclick={() => startProviderLogin(peerId, vendorId, meth.auth)}
-                >
-                  {meth.account ? (activeVendor.ready ? "sign in again" : "sign in") : (activeVendor.ready ? "replace key" : "add key")}
-                </button>
-              </div>
-            {/each}
-            {#if activeVendor.ready}
-              {#if activeVendor.status === "oauth" || activeVendor.source === "stored"}
-                <div class="actions">
-                  <button
-                    type="button"
-                    class="btn danger"
-                    onclick={() =>
-                      orb.ask("logout", { machine: peerId, provider: vendorId }).then(
-                        () => loadProviders(peerId, ""),
-                        err => orb.showError(err.message),
-                      )}
-                  >
+            }}>‹ providers</button>
+            <div class="gl">{activeVendor.name} on {activeMachine.name}</div>
+            <div class="grp">
+              <div class="row">
+                <span class="l">{activeVendor.name}<small>{activeVendor.ready ? `ready through ${activeVendor.holds} · ${plural(activeVendor.models, "model")}` : "not signed in"}</small></span>
+                {#if activeVendor.ready && (activeVendor.status === "oauth" || activeVendor.source === "stored")}
+                  <button type="button" class="kb rd" onclick={() => orb.ask("logout", { machine: peerId, provider: vendorId }).then(() => loadProviders(peerId, ""), err => orb.showError(err.message))}>
                     {activeVendor.status === "oauth" ? "sign out" : "remove key"}
                   </button>
-                </div>
-              {:else}
-                <p class="meta ext-note">Configured outside the app ({activeVendor.source}); change it there.</p>
-              {/if}
-            {/if}
-          {/if}
-        {:else}
-          <h2>Providers</h2>
-          <div class="chips">
-            {#each deviceList as d (d.id)}
-              <button
-                type="button"
-                class="chip"
-                class:on={d.id === peerId}
-                onclick={() => { providerQuery = ""; orb.openSettings("providers", d.id); }}
-              >
-                <i class="led" style="--hue: var(--hue{d.hue || 0})"></i>
-                <span>{d.self ? "this tab" : d.name}</span>
-              </button>
-            {/each}
-          </div>
-
-          <input
-            class="search-in"
-            type="search"
-            bind:value={providerQuery}
-            placeholder="Anthropic, OpenAI, Groq…"
-            autocomplete="off"
-            spellcheck="false"
-          />
-
-          {#if peerDefault?.default}
-            <div class="row">
-              <div class="row-main">
-                <strong>default model</strong>
-                <p class="meta">{peerDefault.default.split("/").slice(1).join("/")}{peerDefault.thinking ? ` · ${peerDefault.thinking}` : ""}</p>
+                {/if}
               </div>
-              <button type="button" class="btn subtle" onclick={() => orb.openModelDeck()}>change ›</button>
+              {#if activeVendor.ready && !(activeVendor.status === "oauth" || activeVendor.source === "stored")}
+                <div class="row"><small class="ex">Configured outside the app ({activeVendor.source}); change it there.</small></div>
+              {/if}
             </div>
-          {/if}
+            {#if loginFlow && loginFlow.state !== "failed"}
+              <div class="gl">sign in</div>
+              {@render loginFlowCard(loginFlow, {
+                doneText: `${activeMachine.name} holds the new credential; its conversations can use the models now.`,
+                onDone: () => { orb.send({ do: "login.cancel" }); orb.openSettings("providers", peerId); },
+              })}
+            {:else}
+              {#if loginFlow?.state === "failed"}<p class="note rd">{loginFlow.detail || "sign-in failed"}</p>{/if}
+              <div class="gl">ways to connect</div>
+              <div class="grp">
+                {#each activeVendor.methods || [] as meth}
+                  <div class="row">
+                    <span class="l">{meth.label}<small>{[meth.account ? "account" : "api key", meth.about].filter(Boolean).join(" · ")}</small></span>
+                    <button type="button" class="kb" class:primary={!activeVendor.ready} onclick={() => startProviderLogin(peerId, vendorId, meth.auth)}>
+                      {meth.account ? (activeVendor.ready ? "sign in again" : "sign in") : (activeVendor.ready ? "replace key" : "add key")}
+                    </button>
+                  </div>
+                {/each}
+              </div>
+            {/if}
+          {:else}
+            {@render machineRow(deviceList, "")}
+            {#if peerDefault?.default}
+              <div class="gl">default</div>
+              <div class="grp">
+                <div class="row">
+                  <span class="l">Model<small>For new conversations on {where(activeMachine)}.</small></span>
+                  {@render drop(`${modelName(peerDefault.default)}${peerDefault.thinking ? ` · ${peerDefault.thinking}` : ""}`, e => orb.openModelDeck(null, { anchor: e.currentTarget, peer: peerId }))}
+                </div>
+              </div>
+            {/if}
+            <label class="find"><span aria-hidden="true">›</span><input bind:value={providerQuery} placeholder="filter providers" aria-label="Filter providers" autocomplete="off" spellcheck="false" /></label>
 
-          {#if !activeMachine || activeMachine.self}
-            <p class="meta sub-gap">keys stored locally in this browser (or synced via Mitosis)</p>
-            {#if filteredAccounts.length > 0 || loadingAccounts}
-              <div class="sec">
-                <div class="hud-label"><span class="idx">01</span><span>accounts</span></div>
-                {#if filteredAccounts.length > 0}
+            {#if !activeMachine || activeMachine.self}
+              {#if filteredAccounts.length > 0 || loadingAccounts}
+                <div class="gl">accounts</div>
+                <div class="grp">
                   {#each filteredAccounts as a (a.provider + "/" + a.id)}
                     {@const cnt = selfModelCounts.get(a.provider)}
                     <div class="row">
-                      <div class="row-main">
-                        <strong>{a.name}</strong>
-                        <p class="meta">
-                          {[
-                            providerLabel(a),
-                            a.auth === "oauth" ? "account" : "api key",
-                            cnt ? `${cnt} model${cnt === 1 ? "" : "s"}` : "",
-                          ].filter(Boolean).join(" · ")}
-                        </p>
-                      </div>
-                      <div class="actions">
-                        <button
-                          type="button"
-                          class="btn"
-                          class:subtle={!a.active}
-                          class:inverted={a.active}
-                          onclick={() => !a.active && orb.switchAccount(orb.state.self, a.provider, a.id)}
-                        >{a.active ? "in use" : "use ›"}</button>
-                        {#if a.auth === "api_key"}
-                          <button
-                            type="button"
-                            class="btn plain"
-                            onclick={() => removeTabAccount(a.provider, a.id)}
-                          >remove</button>
-                        {/if}
-                      </div>
+                      <span class="l">{a.name}<small>{[providerLabel(a), a.auth === "oauth" ? "account" : "api key", cnt ? plural(cnt, "model") : ""].filter(Boolean).join(" · ")}</small></span>
+                      {#if a.active}<small class="v">in use</small>{:else}<button type="button" class="kb" onclick={() => orb.switchAccount(orb.state.self, a.provider, a.id)}>use</button>{/if}
+                      {#if a.auth === "api_key"}<button type="button" class="kb" onclick={() => removeTabAccount(a.provider, a.id)}>remove</button>{/if}
                     </div>
+                  {:else}
+                    <div class="row"><small class="ex">reading accounts…</small></div>
                   {/each}
-                {:else}
-                  <p class="meta sub-gap">reading accounts…</p>
-                {/if}
-              </div>
-            {/if}
-
-            <div class="sec">
-              <div class="hud-label"><span class="idx">{filteredAccounts.length > 0 ? "02" : "01"}</span><span>api keys</span></div>
-              {#if loadingProviders && filteredProviders.length === 0}
-                <p class="meta sub-gap">loading providers…</p>
-              {:else}
+                </div>
+              {/if}
+              <div class="gl">api keys<span class="aside">kept in this browser, or synced through Mitosis</span></div>
+              <div class="grp">
                 {#each filteredProviders as p (p.id)}
                   {@const editing = localKeyVendor === p.id}
                   <div class="row">
-                    <div class="row-main">
-                      <strong>{p.name}</strong>
-                      <p class="meta">
-                        {p.ready ? `ready · ${p.models} model${p.models === 1 ? "" : "s"}` : `${p.models} model${p.models === 1 ? "" : "s"}`}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      class="btn"
-                      class:inverted={editing}
-                      class:subtle={!editing}
-                      onclick={() => {
-                        localKeyVendor = editing ? "" : p.id;
-                        localKeyValue = "";
-                        localKeyError = "";
-                      }}
-                    >{editing ? "cancel" : p.ready ? "replace key" : "add key ›"}</button>
+                    <span class="l">{p.name}<small>{p.ready ? `ready · ${plural(p.models, "model")}` : plural(p.models, "model")}</small></span>
+                    <button type="button" class="kb" class:primary={editing} onclick={() => { localKeyVendor = editing ? "" : p.id; localKeyValue = ""; localKeyError = ""; }}>
+                      {editing ? "cancel" : p.ready ? "replace key" : "add key"}
+                    </button>
                   </div>
                   {#if editing}
-                    <div class="ans-row">
-                      <input
-                        type="password"
-                        bind:value={localKeyValue}
-                        placeholder={`Paste ${p.name} API key…`}
-                        aria-label={`${p.name} API key`}
-                        autocomplete="off"
-                        spellcheck="false"
-                        disabled={localKeySaving}
-                        onkeydown={e => { if (e.key === "Enter") saveTabKey(p.id); }}
-                      />
-                      <button
-                        type="button"
-                        class="btn inverted"
-                        disabled={localKeySaving || !localKeyValue.trim()}
-                        onclick={() => saveTabKey(p.id)}
-                      >{localKeySaving ? "saving…" : "save"}</button>
-                    </div>
-                    {#if localKeyError}
-                      <p class="meta alarm">{localKeyError}</p>
-                    {/if}
-                  {/if}
-                {/each}
-              {/if}
-            </div>
-          {:else}
-            <p class="meta sub-gap">
-              {activeMachine.name} · {loadingProviders ? "loading…" : `${remoteProviders.filter(p => p.ready).length} ready · ${remoteProviders.length} to choose from`}
-            </p>
-
-            {#if filteredAccounts.length > 0 || loadingAccounts}
-              <div class="sec">
-                <div class="hud-label"><span class="idx">01</span><span>accounts · quota left</span></div>
-                {#if filteredAccounts.length > 0}
-                  {#each filteredAccounts as a (a.provider + "/" + a.id)}
-                    <div class="acct-block">
-                      <div class="row no-border">
-                        <div class="row-main">
-                          <strong>{a.name}</strong>
-                          <p class="meta">{[providerLabel(a), a.plan].filter(Boolean).join(" · ")}</p>
-                        </div>
-                        <button
-                          type="button"
-                          class="btn"
-                          class:subtle={!a.active}
-                          class:inverted={a.active}
-                          onclick={() => !a.active && orb.switchAccount(peerId, a.provider, a.id)}
-                        >{a.active ? "in use" : "use ›"}</button>
-                      </div>
-                      {#each a.windows || [] as w}
-                        <div class="quota" class:alarm={w.left < 15}>
-                          <small>{w.name}</small>
-                          <span class="q-track"><i style="width:{Math.max(0, Math.min(100, w.left))}%"></i></span>
-                          <small class="q-pct">{Math.round(w.left)}%</small>
-                          <small class="q-rst">{resetsAt(w.resets)}</small>
-                        </div>
-                      {/each}
-                    </div>
-                  {/each}
-                {:else}
-                  <p class="meta sub-gap">reading accounts and quotas…</p>
-                {/if}
-              </div>
-            {/if}
-
-            {#each [
-              ["02", "ready", filteredProviders.filter(p => p.ready)],
-              ["03", "your subscription", filteredProviders.filter(p => !p.ready && providerHasAccount(p))],
-              ["04", "api key", filteredProviders.filter(p => !p.ready && !providerHasAccount(p))],
-            ] as [idx, title, list]}
-              {#if list.length > 0}
-                <div class="sec">
-                  <div class="hud-label"><span class="idx">{idx}</span><span>{title}</span></div>
-                  {#each list as p (p.id)}
                     <div class="row">
-                      <div class="row-main">
-                        <strong>{p.name}</strong>
-                        <p class="meta">{p.ready ? p.holds : (p.methods || []).map(x => (x.account ? "account" : "api key")).join(" · ")}</p>
-                      </div>
-                      <button
-                        type="button"
-                        class="btn subtle"
-                        onclick={() => orb.openSettings("providers", peerId, p.id)}
-                      >
-                        {p.ready ? `${p.models} model${p.models === 1 ? "" : "s"} ›` : providerHasAccount(p) ? "sign in ›" : "add key ›"}
-                      </button>
+                      <input class="field grow" type="password" bind:value={localKeyValue} placeholder="paste the {p.name} API key" aria-label="{p.name} API key" autocomplete="off" spellcheck="false" disabled={localKeySaving}
+                        onkeydown={e => { if (e.key === "Enter") saveTabKey(p.id); }} />
+                      <button type="button" class="kb primary" disabled={localKeySaving || !localKeyValue.trim()} onclick={() => saveTabKey(p.id)}>{localKeySaving ? "saving" : "save"}</button>
                     </div>
+                    {#if localKeyError}<div class="row"><small class="ex rd">{localKeyError}</small></div>{/if}
+                  {/if}
+                {:else}
+                  <div class="row"><small class="ex">{loadingProviders ? "reading providers…" : "no provider matches"}</small></div>
+                {/each}
+              </div>
+            {:else}
+              {#if filteredAccounts.length > 0 || loadingAccounts}
+                <div class="gl">accounts</div>
+                <div class="grp">
+                  {#each filteredAccounts as a (a.provider + "/" + a.id)}
+                    <div class="row">
+                      <span class="l">{a.name}<small>{[providerLabel(a), a.plan].filter(Boolean).join(" · ")}{#if a.windows?.length}<br />{windowsText(a)}{/if}</small></span>
+                      {#if a.active}<small class="v">in use</small>{:else}<button type="button" class="kb" onclick={() => orb.switchAccount(peerId, a.provider, a.id)}>use</button>{/if}
+                    </div>
+                  {:else}
+                    <div class="row"><small class="ex">reading accounts and quotas…</small></div>
                   {/each}
                 </div>
               {/if}
-            {/each}
-          {/if}
-        {/if}
-
-      <!-- 03 · PLUGINS -->
-      {:else if pageName === "plugins"}
-        <h2>Plugins</h2>
-        <div class="chips">
-          {#each deviceList as d (d.id)}
-            <button
-              type="button"
-              class="chip"
-              class:on={d.id === peerId}
-              onclick={() => orb.openSettings("plugins", d.id)}
-            >
-              <i class="led" style="--hue: var(--hue{d.hue || 0})"></i>
-              <span>{d.self ? "this tab" : d.name}</span>
-            </button>
-          {/each}
-        </div>
-
-        {#if loadingPlugins}
-          <p class="meta sub-gap">loading plugins…</p>
-        {:else if !activeMachine || activeMachine.self}
-          <p class="meta sub-gap">what this tab's Orb runs, from its next conversation</p>
-          {#each Object.keys(tabPlugins).sort() as name (name)}
-            <div class="row">
-              <div class="row-main">
-                <strong>{name}</strong>
-                <p class="meta">{PLUGIN_ABOUT[name] || ""}</p>
-              </div>
-              <button
-                type="button"
-                class="btn"
-                class:inverted={tabPlugins[name]}
-                class:subtle={!tabPlugins[name]}
-                onclick={() => toggleTabPlugin(name, !tabPlugins[name])}
-              >{tabPlugins[name] ? "on" : "off"}</button>
-            </div>
-          {/each}
-        {:else}
-          <p class="meta sub-gap">
-            {activeMachine.name} · {remotePlugins.filter(x => x.on).length} of {remotePlugins.length} on
-          </p>
-          {#each remotePlugins as pl (pl.name)}
-            <div class="plugin-block">
-              <div class="row no-border">
-                <div class="row-main">
-                  <strong>{pl.name}</strong>
-                  <p class="meta">{pl.about}</p>
-                </div>
-                <button
-                  type="button"
-                  class="btn"
-                  class:inverted={pl.on}
-                  class:subtle={!pl.on}
-                  onclick={() => changeRemotePlugin({ name: pl.name, on: !pl.on })}
-                >{pl.on ? "on" : "off"}</button>
-              </div>
-              {#if pl.on && (pl.choices || []).length > 0}
-                {#each pl.choices as c}
-                  <div class="chips choice-row">
-                    <small class="meta">{c.key}</small>
-                    {#each c.values as v}
-                      <button
-                        type="button"
-                        class="chip"
-                        class:on={v === c.value}
-                        onclick={() => v !== c.value && changeRemotePlugin({ name: pl.name, key: c.key, value: v })}
-                      >{v}</button>
+              {#each [
+                ["ready", filteredProviders.filter(p => p.ready)],
+                ["your subscription", filteredProviders.filter(p => !p.ready && providerHasAccount(p))],
+                ["api key", filteredProviders.filter(p => !p.ready && !providerHasAccount(p))],
+              ] as [title, list]}
+                {#if list.length > 0}
+                  <div class="gl">{title}</div>
+                  <div class="grp">
+                    {#each list as p (p.id)}
+                      <div class="row">
+                        <span class="l">{p.name}<small>{p.ready ? p.holds : (p.methods || []).map(x => (x.account ? "account" : "api key")).join(" · ")}</small></span>
+                        <button type="button" class="kb" onclick={() => orb.openSettings("providers", peerId, p.id)}>
+                          {p.ready ? `${plural(p.models, "model")} ›` : providerHasAccount(p) ? "sign in ›" : "add key ›"}
+                        </button>
+                      </div>
                     {/each}
                   </div>
-                {/each}
-              {/if}
-            </div>
-          {/each}
-          <p class="meta sub-gap">An Orb reads its plugins when it starts: those open here reopen with a change at their next message.</p>
-        {/if}
-
-      <!-- 04 · MCP -->
-      {:else if pageName === "mcp"}
-        <h2>MCP</h2>
-        <div class="chips">
-          {#each deviceList as d (d.id)}
-            <button
-              type="button"
-              class="chip"
-              class:on={d.id === peerId}
-              onclick={() => orb.openSettings("mcp", d.id)}
-            >
-              <i class="led" style="--hue: var(--hue{d.hue || 0})"></i>
-              <span>{d.self ? "this tab" : d.name}</span>
-            </button>
-          {/each}
-        </div>
-
-        {#if !activeMachine || activeMachine.self}
-          <p class="meta sub-gap">Browser tabs don't run local MCP servers. Pick a connected device to manage its MCP servers:</p>
-          {#if deviceList.filter(d => !d.self).length > 0}
-            <div class="chips">
-              {#each deviceList.filter(d => !d.self) as d (d.id)}
-                <button
-                  type="button"
-                  class="chip"
-                  onclick={() => orb.openSettings("mcp", d.id)}
-                >
-                  <i class="led" style="--hue: var(--hue{d.hue || 0})"></i>
-                  <span>manage on {d.name} ›</span>
-                </button>
+                {/if}
               {/each}
-            </div>
-          {:else}
-            <p class="meta sub-gap">No native devices connected yet.</p>
-          {/if}
-        {:else}
-          <p class="meta sub-gap">
-            {activeMachine.name} · {loadingMcp ? "loading…" : `${mcpServers.filter(s => s.enabled).length} of ${mcpServers.length} enabled`}
-          </p>
-
-          {#if mcpLoginFlow}
-            {@render loginFlowCard(mcpLoginFlow, {
-              badge: "OAUTH",
-              badgeLabel: mcpLoginFlow.provider.slice(4),
-              doneText: `${mcpLoginFlow.provider.slice(4)} is ready on ${activeMachine.name}.`,
-              onDone: cancelLoginFlow,
-              onRetry: () => startProviderLogin(peerId, mcpLoginFlow.provider, "oauth"),
-              showFailed: true,
-            })}
+              {#if loadingProviders && !filteredProviders.length}<p class="note">reading providers…</p>{/if}
+            {/if}
           {/if}
 
-          <div class="sec">
-            <div class="hud-label mcp-sec-head">
-              <span class="idx">01</span>
-              <span>servers</span>
-              <span class="mcp-count">· {mcpServers.length}</span>
-              {#if !mcpFormOpen}
-                <button
-                  type="button"
-                  class="mcp-add-trigger"
-                  onclick={() => { mcpFormOpen = true; mcpError = ""; }}
-                >+ add</button>
-              {/if}
-            </div>
-
-            {#if loadingMcp && mcpServers.length === 0}
-              <p class="meta sub-gap">loading MCP servers…</p>
-            {:else if mcpServers.length === 0}
-              <p class="meta sub-gap">no MCP servers configured on {activeMachine.name} yet</p>
-            {:else}
-              {#each mcpServers as s (s.name)}
-                {@const target = s.url || [s.command, ...(s.args || [])].filter(Boolean).join(" ")}
-                {@const displayTarget = s.url ? s.url.replace(/^https?:\/\//, "") : target}
-                {@const needsSignIn = s.enabled && s.oauth && !s.signed_in}
-                <div
-                  role="group"
-                  aria-label={s.name}
-                  class="row mcp-row"
-                  class:disabled={!s.enabled}
-                  oncontextmenu={e => openMcpMenu(s, e)}
-                >
-                  <i class="led mcp-led" style="--hue: {mcpLedHue(s)}"></i>
-                  <div class="row-main">
-                    <strong class="mcp-name">{s.name}</strong>
-                    <p class="meta mcp-meta" title={target}>
-                      {#if displayTarget}
-                        <span class="mcp-target">{displayTarget}</span>
-                        {#if !needsSignIn}
-                          <span class="mcp-sep" aria-hidden="true">·</span>
-                        {/if}
-                      {/if}
-                      {#if !needsSignIn}
-                        <span class="mcp-status">{mcpStatusText(s)}</span>
-                      {/if}
-                    </p>
-                  </div>
-                  <div class="mcp-actions">
-                    {#if needsSignIn}
-                      <button
-                        type="button"
-                        class="mcp-signin"
-                        onclick={() => orb.startLogin(peerId, `mcp:${s.name}`, "oauth")}
-                      >sign in ›</button>
-                    {/if}
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={s.enabled}
-                      aria-label={s.enabled ? `Disable ${s.name}` : `Enable ${s.name}`}
-                      class="switch"
-                      class:on={s.enabled}
-                      onclick={() => toggleMcp(s)}
-                    ><span class="switch-thumb"></span></button>
-                    <button
-                      type="button"
-                      class="mcp-more"
-                      aria-label={`More actions for ${s.name}`}
-                      onclick={e => openMcpMenu(s, e)}
-                    >···</button>
-                  </div>
-                </div>
-              {/each}
-            {/if}
-          </div>
-
-          <div class="sec">
-            {#if mcpFormOpen}
-              <form class="mcp-form" onsubmit={addMcp}>
-                <div class="mcp-form-head">
-                  <span class="hud-label"><span class="idx">+</span><span>add MCP server</span></span>
-                  <div class="seg">
-                    <button
-                      type="button"
-                      class:on={mcpMode === "url"}
-                      onclick={() => { mcpMode = "url"; mcpError = ""; }}
-                    >Remote URL</button>
-                    <button
-                      type="button"
-                      class:on={mcpMode === "stdio"}
-                      onclick={() => { mcpMode = "stdio"; mcpError = ""; }}
-                    >Local command</button>
-                  </div>
-                </div>
-
-                <label class="mcp-field">
-                  <span class="meta">name</span>
-                  <input
-                    type="text"
-                    bind:value={mcpName}
-                    placeholder={mcpMode === "url" ? "notion" : "filesystem"}
-                    autocomplete="off"
-                    spellcheck="false"
-                  />
-                </label>
-
-                {#if mcpMode === "url"}
-                  <label class="mcp-field">
-                    <span class="meta">url</span>
-                    <input
-                      type="url"
-                      bind:value={mcpUrl}
-                      placeholder="https://mcp.notion.com/mcp"
-                      autocomplete="off"
-                      spellcheck="false"
-                    />
-                  </label>
-                  <label class="mcp-field">
-                    <span class="meta">bearer token / API key (optional — leave blank for OAuth)</span>
-                    <input
-                      type="password"
-                      bind:value={mcpToken}
-                      placeholder="optional"
-                      autocomplete="off"
-                    />
-                  </label>
-                {:else}
-                  <label class="mcp-field">
-                    <span class="meta">command</span>
-                    <input
-                      type="text"
-                      bind:value={mcpCommand}
-                      placeholder="npx -y @modelcontextprotocol/server-filesystem /tmp"
-                      autocomplete="off"
-                      spellcheck="false"
-                    />
-                  </label>
-                {/if}
-
-                {#if mcpError}
-                  <p class="meta alarm" role="alert">{mcpError}</p>
-                {/if}
-
-                <div class="actions">
-                  <button type="submit" class="btn inverted" disabled={mcpSaving}>
-                    {mcpSaving ? "adding…" : "add"}
-                  </button>
-                  <button
-                    type="button"
-                    class="btn subtle"
-                    onclick={() => { mcpFormOpen = false; mcpError = ""; }}
-                  >cancel</button>
-                </div>
-              </form>
-            {/if}
-
-            <p class="meta sub-gap">
-              Public https:// servers and their OAuth sign-ins sync automatically across your Mitosis devices.
-            </p>
-          </div>
-        {/if}
-
-      <!-- 05 · MITOSIS -->
-      {:else if pageName === "mitosis"}
-        <h2>Mitosis</h2>
-        <p class="meta">peer-to-peer mesh, device updates, and encrypted sync group</p>
-
-        <div class="sec">
-          <div class="hud-label">
-            <span class="idx">01</span>
-            <span>devices</span>
-            <span class="tail">{(orb.home.machines || []).filter(m => !m.self && m.connected).length} connected</span>
-          </div>
-
-          {#each (orb.home.machines || []).filter(m => !m.self) as m (m.id)}
-            {@const canUpdate = m.connected && (m.outdated || (orb.latestRelease && m.version && newerVersion(orb.latestRelease, m.version)))}
-            <div class="row">
-              <i class="led" class:live={m.running?.some(r => r.busy)} style="--hue: {m.connected ? `var(--hue${m.hue || 1})` : 'var(--rule)'}"></i>
-              <button
-                type="button"
-                class="row-main clickable"
-                onclick={() => {
+        {:else if page === "machines"}
+          <div class="gl">devices<span class="aside">{(orb.home.machines || []).filter(m => !m.self && m.connected).length} connected</span></div>
+          <div class="grp">
+            {#each orb.home.machines || [] as m (m.id)}
+              {@const up = m.self ? orb.state.up : m.connected}
+              {@const canUpdate = !m.self && m.connected && (m.outdated || (orb.latestRelease && m.version && newerVersion(orb.latestRelease, m.version)))}
+              <div class="row">
+                <i class="dia" style:--u={m.connected || m.self ? hueOf(m) : "var(--track)"}></i>
+                <button type="button" class="l lb" disabled={m.self || !(m.running?.length || (m.launch && m.connected))} onclick={() => {
                   if (m.running?.length) orb.openEntry(`i:${m.running[0].instance}`);
                   else if (m.launch && m.connected) orb.explorerPeer = m.id;
-                }}
-              >
-                <strong>{m.name}</strong>
-                <p class="meta">
-                  {[
-                    m.connected ? "connected" : "offline",
-                    m.version && `orb ${m.version}`,
-                    m.launch ? "starts conversations" : m.outdated ? "update needed" : "follows only",
-                  ].filter(Boolean).join(" · ")}
-                </p>
-                {#if updatingPeer[m.id]}
-                  <p class="meta">{updatingPeer[m.id]}</p>
+                }}>
+                  {m.self ? m.name || "this tab" : m.name}
+                  <small>{updatingPeer[m.id] || [m.self ? "this tab" : up ? "connected" : "offline", m.version && `orb ${m.version}`, m.self ? "" : m.launch ? "starts conversations" : m.outdated ? "update needed" : "follows only"].filter(Boolean).join(" · ")}</small>
+                </button>
+                {#if canUpdate && !updatingPeer[m.id]}<button type="button" class="kb primary" onclick={() => updateRemoteDevice(m)}>update</button>{/if}
+                <button type="button" class="kb" onclick={() => orb.openDeviceMenu(m)} aria-label="{m.name} options" title="Colour, providers, plugins, rename, forget">···</button>
+              </div>
+            {/each}
+          </div>
+          <div class="gl">pairing</div>
+          <div class="grp">
+            <div class="row">
+              <span class="l">Pair a device<small>An invite link, a code, or SSH.</small></span>
+              <button type="button" class="kb primary" onclick={() => (orb.spreadModalOpen = true)}>pair</button>
+            </div>
+          </div>
+
+        {:else if page === "plugins"}
+          {@render machineRow(deviceList, "")}
+          {#if loadingPlugins && !pluginsPeer}
+            <p class="note">reading plugins…</p>
+          {:else if !activeMachine || activeMachine.self}
+            <div class="gl">plugins<span class="aside">what this tab's Orb runs, from its next conversation</span></div>
+            <div class="grp">
+              {#each Object.keys(tabPlugins).sort() as name (name)}
+                <div class="row">
+                  <span class="l">{name}{#if PLUGIN_ABOUT[name]}<small>{PLUGIN_ABOUT[name]}</small>{/if}</span>
+                  {@render sw(!!tabPlugins[name], () => toggleTabPlugin(name, !tabPlugins[name]), name)}
+                </div>
+              {/each}
+            </div>
+          {:else}
+            <div class="gl">plugins<span class="aside">{remotePlugins.filter(x => x.on).length} of {remotePlugins.length} on</span></div>
+            <div class="grp">
+              {#each remotePlugins as pl (pl.name)}
+                <div class="row">
+                  <span class="l">{pl.name}{#if pl.about}<small>{pl.about}</small>{/if}</span>
+                  {@render sw(!!pl.on, () => changeRemotePlugin({ name: pl.name, on: !pl.on }), pl.name)}
+                </div>
+                {#if pl.on}
+                  {#each pl.choices || [] as c}
+                    <div class="row sub">
+                      <span class="l">{c.key}</span>
+                      {@render seg(c.values, c.value, v => v !== c.value && changeRemotePlugin({ name: pl.name, key: c.key, value: v }), c.key)}
+                    </div>
+                  {/each}
                 {/if}
-              </button>
-              <div class="row-btns">
-                {#if canUpdate && !updatingPeer[m.id]}
-                  <button type="button" class="btn inverted" onclick={() => updateRemoteDevice(m)}>update</button>
-                {/if}
-                <button
-                  type="button"
-                  class="btn subtle"
-                  onclick={() => orb.renamePrompt(m.name, name => orb.send({ do: "rename", machine: m.id, name }))}
-                >rename</button>
-                <button type="button" class="btn danger" onclick={() => forgetDevice(m)}>forget</button>
+              {/each}
+            </div>
+            <p class="note">An Orb reads its plugins when it starts: those open here reopen with a change at their next message.</p>
+          {/if}
+
+        {:else if page === "mcp"}
+          {#if !activeMachine || activeMachine.self}
+            <p class="note">Browser tabs don't run MCP servers. Pick a connected device to manage its servers.</p>
+            {#if deviceList.filter(d => !d.self).length > 0}
+              <div class="grp">
+                {#each deviceList.filter(d => !d.self) as d (d.id)}
+                  <div class="row">
+                    <i class="dia" style:--u={hueOf(d)}></i>
+                    <span class="l">{d.name}</span>
+                    <button type="button" class="kb" onclick={() => orb.openSettings("mcp", d.id)}>manage ›</button>
+                  </div>
+                {/each}
+              </div>
+            {:else}
+              <p class="note">No device is connected yet.</p>
+            {/if}
+          {:else}
+            {@render machineRow(deviceList.filter(d => !d.self), "")}
+            {#if mcpLoginFlow}
+              <div class="gl">sign in to {mcpLoginFlow.provider.slice(4)}</div>
+              {@render loginFlowCard(mcpLoginFlow, {
+                doneText: `${mcpLoginFlow.provider.slice(4)} is ready on ${activeMachine.name}.`,
+                onDone: cancelLoginFlow,
+                onRetry: () => startProviderLogin(peerId, mcpLoginFlow.provider, "oauth"),
+                showFailed: true,
+              })}
+            {/if}
+            <div class="gl">servers<span class="aside">{loadingMcp && mcpPeer !== peerId ? "reading…" : `${mcpServers.filter(s => s.enabled).length} of ${mcpServers.length} on`}</span></div>
+            <div class="grp">
+              {#each mcpPeer === peerId ? mcpServers : [] as s (s.name)}
+                {@const target = s.url ? s.url.replace(/^https?:\/\//, "") : [s.command, ...(s.args || [])].filter(Boolean).join(" ")}
+                {@const needsSignIn = s.enabled && s.oauth && !s.signed_in}
+                <div class="row" role="group" aria-label={s.name} oncontextmenu={e => openMcpMenu(s, e)}>
+                  <span class="l">{s.name}<small class="mono" title={target}>{target ? `${target} · ` : ""}<span class:rd={needsSignIn}>{mcpStatusText(s)}</span></small></span>
+                  {#if needsSignIn}<button type="button" class="kb rd" onclick={() => orb.startLogin(peerId, `mcp:${s.name}`, "oauth")}>sign in</button>{/if}
+                  {@render sw(!!s.enabled, () => toggleMcp(s), s.enabled ? `Turn ${s.name} off` : `Turn ${s.name} on`)}
+                  <button type="button" class="kb" aria-label="More for {s.name}" onclick={e => openMcpMenu(s, e)}>···</button>
+                </div>
+              {:else}
+                <div class="row"><small class="ex">{loadingMcp ? "reading MCP servers…" : `No MCP server on ${activeMachine.name} yet.`}</small></div>
+              {/each}
+            </div>
+            <div class="gl">add a server</div>
+            <div class="grp">
+              {#if !mcpFormOpen}
+                <div class="row">
+                  <span class="l">New MCP server<small>A remote URL or a local command.</small></span>
+                  <button type="button" class="kb primary" onclick={() => { mcpFormOpen = true; mcpError = ""; }}>add</button>
+                </div>
+              {:else}
+                <form class="form" onsubmit={addMcp}>
+                  <div class="row"><span class="l">Kind</span>{@render seg(["remote URL", "local command"], mcpMode === "url" ? "remote URL" : "local command", v => { mcpMode = v === "remote URL" ? "url" : "stdio"; mcpError = ""; }, "Kind")}</div>
+                  <div class="row"><span class="l">Name</span><input class="field" type="text" bind:value={mcpName} placeholder={mcpMode === "url" ? "notion" : "filesystem"} autocomplete="off" spellcheck="false" /></div>
+                  {#if mcpMode === "url"}
+                    <div class="row"><span class="l">URL</span><input class="field" type="url" bind:value={mcpUrl} placeholder="https://mcp.notion.com/mcp" autocomplete="off" spellcheck="false" /></div>
+                    <div class="row"><span class="l">Token<small>Optional; leave it empty for OAuth.</small></span><input class="field" type="password" bind:value={mcpToken} placeholder="bearer token or API key" autocomplete="off" /></div>
+                  {:else}
+                    <div class="row"><span class="l">Command</span><input class="field" type="text" bind:value={mcpCommand} placeholder="npx -y @modelcontextprotocol/server-filesystem /tmp" autocomplete="off" spellcheck="false" /></div>
+                  {/if}
+                  {#if mcpError}<div class="row"><small class="ex rd" role="alert">{mcpError}</small></div>{/if}
+                  <div class="row end">
+                    <button type="button" class="kb" onclick={() => { mcpFormOpen = false; mcpError = ""; }}>cancel</button>
+                    <button type="submit" class="kb primary" disabled={mcpSaving}>{mcpSaving ? "adding" : "add"}</button>
+                  </div>
+                </form>
+              {/if}
+            </div>
+            <p class="note">Public https:// servers and their OAuth sign-ins sync across your Mitosis devices.</p>
+          {/if}
+
+        {:else if page === "mitosis"}
+          {#if syncGroup?.group_id}
+            {@const members = syncGroup.members || []}
+            {@const owners = new Set(syncGroup.owners || [])}
+            {@const names = syncGroup.names || {}}
+            <div class="gl">sync group<span class="aside">{syncGroup.in_sync ? "in sync" : "syncing"} · {plural(members.length, "device")}</span></div>
+            <div class="grp">
+              {#each members as id (id)}
+                {@const m = orb.getMachine(id)}
+                {@const display = id === orb.me ? (names[id] || tabName()) : (m?.name || names[id] || shortPeer(id))}
+                {@const tags = [id === orb.me && "this tab", owners.has(id) && "owner", m && !m.self && (m.connected ? "connected" : "offline")].filter(Boolean)}
+                <div class="row"><span class="l">{display}<small>{tags.join(" · ") || "sync member"}</small></span></div>
+              {/each}
+              <div class="row">
+                <span class="l">Sync now<small>Reconcile with the other devices at once.</small></span>
+                <button type="button" class="kb" onclick={syncNow}>sync</button>
               </div>
             </div>
           {:else}
-            <p class="meta sub-gap">no devices paired yet</p>
+            <p class="note">This tab is not in a sync group yet: pair a device to start one.</p>
+          {/if}
+          <div class="gl">this tab</div>
+          <div class="grp">
+            <div class="row">
+              <span class="l">{shortPeer(orb.me)}<small class="mono">{orb.me}</small></span>
+              <button type="button" class="kb" onclick={() => navigator.clipboard?.writeText(orb.me).then(() => orb.showToast("peer id copied"))}>copy</button>
+            </div>
+            <div class="row">
+              <span class="l">Mitosis map<small>Devices and their conversations, drawn as they connect.</small></span>
+              <button type="button" class="kb" onclick={() => orb.toggleMitosisMap()}>open</button>
+            </div>
+            <div class="row">
+              <span class="l">Pair a device<small>Each device is approved by fingerprint on its own screen.</small></span>
+              <button type="button" class="kb" onclick={() => (orb.spreadModalOpen = true)}>pair</button>
+            </div>
+            <div class="row">
+              <span class="l">Forget this tab<small>Leaves the sync group and wipes local storage here.</small></span>
+              <button type="button" class="kb rd" onclick={() => orb.forgetTab()}>forget</button>
+            </div>
+          </div>
+
+        {:else if page === "shortcuts"}
+          {#each SHORTCUT_GROUPS as g}
+            <div class="gl">{g.title.toLowerCase()}</div>
+            <div class="grp">
+              {#each g.items as [k, desc]}
+                <div class="row short"><span class="l">{desc}</span><kbd>{k}</kbd></div>
+              {/each}
+            </div>
           {/each}
-
-          <div class="actions">
-            <button type="button" class="btn inverted" onclick={() => (orb.spreadModalOpen = true)}>
-              {(orb.home.machines || []).some(m => !m.self) ? "+ pair another device" : "+ pair a device"}
-            </button>
-          </div>
-        </div>
-
-        {#if syncGroup?.group_id}
-          {@const members = syncGroup.members || []}
-          {@const owners = new Set(syncGroup.owners || [])}
-          {@const names = syncGroup.names || {}}
-          <div class="sec">
-            <div class="hud-label">
-              <span class="idx">02</span>
-              <span>sync group · {syncGroup.in_sync ? "in sync" : "syncing"}</span>
-              <span class="tail">{members.length} device{members.length === 1 ? "" : "s"}</span>
-            </div>
-            {#each members as id (id)}
-              {@const m = orb.getMachine(id)}
-              {@const display = id === orb.me ? (names[id] || tabName()) : (m?.name || names[id] || shortPeer(id))}
-              {@const tags = [id === orb.me && "this tab", owners.has(id) && "owner", m && !m.self && (m.connected ? "connected" : "offline")].filter(Boolean)}
-              <div class="row">
-                <div class="row-main">
-                  <strong>{display}</strong>
-                  <p class="meta">{tags.join(" · ") || "sync member"}</p>
-                </div>
-              </div>
-            {/each}
-            <div class="actions">
-              <button type="button" class="btn subtle" onclick={syncNow}>sync now</button>
-            </div>
-          </div>
         {/if}
 
-        <div class="sec">
-          <div class="hud-label"><span class="idx">{syncGroup?.group_id ? "03" : "02"}</span><span>this tab</span></div>
-          <div class="row">
-            <div class="row-main">
-              <strong>{shortPeer(orb.me)}</strong>
-              <p class="meta">{orb.me}</p>
-            </div>
-            <button
-              type="button"
-              class="btn subtle"
-              onclick={() => navigator.clipboard?.writeText(orb.me).then(() => orb.showToast("peer id copied"))}
-            >copy</button>
-          </div>
-          <p class="meta sub-gap">
-            Each device is approved by fingerprint on its own screen. Forgetting this tab leaves the sync group and wipes local storage here.
-          </p>
-          <div class="actions">
-            <button type="button" class="btn danger" onclick={() => orb.forgetTab()}>forget this tab</button>
-          </div>
-        </div>
-      {/if}
-
-      {#if orb.error}
-        <p class="meta alarm err-gap" role="alert">{orb.error}</p>
-      {/if}
-    </div>
+        {#if orb.error}
+          <p class="note rd" role="alert">{orb.error}</p>
+        {/if}
+      </section>
+    {/if}
   </div>
-</section>
 </div>
 
 <style>
-  .settings-backdrop {
+  .scrim {
     position: fixed;
     inset: 0;
     z-index: 16;
     display: grid;
     place-items: center;
     padding: 20px;
-    background: var(--backdrop);
-    animation: backdrop-in var(--t-fast) var(--ease);
+    /* The veil: what is behind blurs and steps back, so the window is the clearest thing on screen. */
+    background: var(--veil);
+    -webkit-backdrop-filter: blur(10px) saturate(0.85);
+    backdrop-filter: blur(10px) saturate(0.85);
+    animation: backdrop-in 160ms var(--ease-out);
   }
-  .settings {
-    display: flex;
-    width: min(900px, calc(100vw - 32px));
-    height: min(660px, calc(100dvh - 48px));
-    min-height: 0;
-    border-radius: 12px;
-    border: 1px solid var(--rule);
-    background: var(--bg);
-    overflow: hidden;
-    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.28);
-    animation: drop-in 130ms var(--ease);
-  }
-  .side-head-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-  }
-  .close-x {
-    border: 0;
-    background: none;
-    color: var(--meta);
-    font-size: 18px;
-    line-height: 1;
-    padding: 2px 6px;
-    border-radius: var(--radius-sm);
-    cursor: pointer;
-    transition: color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
-  }
-  .close-x:hover {
+  .win {
+    display: grid;
+    grid-template-columns: 220px minmax(0, 1fr);
+    width: min(880px, 100%);
+    height: min(620px, calc(100dvh - 40px));
+    border-radius: var(--r-box);
+    background: var(--win);
+    box-shadow: var(--shadow-win);
     color: var(--fg);
-    background: var(--hover);
+    overflow: hidden;
+    animation: menu-in 160ms var(--ease-out);
   }
-  .sidebar {
+
+  /* Nav */
+  .nav {
     display: flex;
     flex-direction: column;
-    gap: 0;
-    width: 220px;
-    flex-shrink: 0;
-    padding: 0;
-    background: var(--bg);
+    gap: 2px;
+    min-height: 0;
+    padding: 14px 10px;
+    background: var(--nav-fill);
+    overflow-y: auto;
   }
-  .side-head { padding: 14px 14px 12px; border-bottom: 1px solid var(--rule); }
-  .side-head h1 { font-size: var(--title); margin-bottom: 2px; }
-  .side-item {
+  .nh { padding: 2px 8px 12px; gap: 10px; align-items: baseline; }
+  .nh .kanji { font-size: 22px; margin-right: -0.36em; }
+  .nh h1 { font-size: var(--nav); font-weight: 500; }
+  .ni {
     display: flex;
     align-items: center;
     gap: 10px;
-    padding: 10px 14px;
+    height: 34px;
+    padding: 0 8px;
     border: 0;
-    border-bottom: 1px solid var(--rule-soft);
-    border-radius: 0;
-    background: none;
+    border-radius: var(--r-row);
+    background: transparent;
+    color: var(--mute);
+    font-size: var(--ui);
     text-align: left;
-    font-size: var(--small);
-    font-weight: 600;
-    color: var(--mute);
     cursor: pointer;
-    transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
   }
-  .side-idx {
-    display: none;
-  }
-  .side-item.on {
-    color: var(--bg);
-    font-weight: 700;
-    background: var(--fg);
-  }
-  .side-item.on .side-idx { color: var(--rupture); }
-  .back-btn {
+  .ni svg { flex: none; }
+  .ni:hover { color: var(--fg); }
+  .ni.on { background: var(--nav-on); color: var(--fg); }
+  /* Selection follows focus here, so focus shows as the row's fill rather than an outline. */
+  .ni:focus-visible { outline: none; background: var(--nav-on); color: var(--fg); }
+  .nn { flex: 1; min-width: 0; }
+  .c { font: 12px var(--font-mono); color: var(--faint); }
+  .c.rd, .rd { color: var(--rupture-ink); }
+  .chev { color: var(--faint); }
+  .nf {
     margin-top: auto;
-    border-top: 1px solid var(--rule);
-    border-bottom: 0;
-    justify-content: space-between;
+    padding: 8px;
+    border: 0;
+    background: none;
+    color: var(--faint);
+    font: 12px var(--font-mono);
+    text-align: left;
+    cursor: pointer;
   }
-  @media (hover: hover) {
-    .side-item:hover:not(.on) { background: var(--hover); color: var(--fg); }
-  }
+  .nf:hover { color: var(--fg); }
 
-  .content {
-    flex: 1;
-    min-width: 0;
+  /* Page */
+  .page {
+    position: relative;
+    min-height: 0;
+    padding: 26px 34px 34px;
     overflow-y: auto;
-    padding: 24px 36px 48px;
   }
-  .col {
-    max-width: 660px;
-    animation: view-in var(--t-fast) var(--ease);
+  .close { position: absolute; top: 18px; right: 18px; cursor: pointer; border: 0; }
+  .pt { margin-bottom: 18px; gap: 14px; }
+  .pt h1 { font-size: 17px; font-weight: 500; }
+  .gl {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    margin: 16px 0 6px 2px;
+    font-size: var(--secondary);
+    color: var(--faint);
   }
-  h2 { font-size: 21px; margin-bottom: 4px; letter-spacing: -0.03em; }
-  h3 { font-size: 15px; }
-
-  .sec { margin-top: 26px; }
-  .sub-lbl {
-    margin: 14px 0 4px;
-    font-size: 12px;
-    font-weight: 700;
-    color: var(--mute);
+  .gl .aside { margin-left: auto; font-size: var(--caption); }
+  .grp {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    border-radius: var(--r-box);
+    overflow: hidden;
   }
-  .sub-gap { margin-top: 8px; }
-  .err-gap { margin-top: 14px; }
-  .ext-note { margin-top: 12px; }
-  .back-link { margin-bottom: 10px; padding-left: 0; }
-
   .row {
     display: flex;
     align-items: center;
-    gap: 14px;
-    padding: 12px 0;
-    border-bottom: 1px solid var(--rule-soft);
+    gap: 12px;
+    min-height: 48px;
+    padding: 8px 14px;
+    background: var(--group);
   }
-  .row.no-border { border-bottom: 0; }
-  .row.compact { padding: 7px 0; justify-content: space-between; }
-  .row-main { flex: 1; min-width: 0; }
-  .row-main strong { font-weight: 550; }
-  .row-main.clickable {
-    border: 0;
-    background: none;
-    padding: 0;
-    text-align: left;
-    cursor: pointer;
-  }
-  .row-btns { display: flex; gap: 6px; flex-shrink: 0; }
-
-  /* Machined TE segmented switch */
-  .seg {
-    display: inline-flex;
-    border: 1px solid var(--rule);
-    border-radius: var(--radius-sm);
-    overflow: hidden;
-  }
-  .seg button {
-    padding: 4px 11px;
-    border: 0;
-    background: var(--raised);
-    font-size: 11.5px;
-    font-weight: 700;
-    color: var(--mute);
-    cursor: pointer;
-    transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
-  }
-  .seg button.on {
-    background: var(--fg);
-    color: var(--bg);
-  }
-
-  .mini-magi {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0;
-    margin-top: 8px;
-    border: 1px solid var(--rule);
-    width: fit-content;
-  }
-  .mini-card {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 6px 11px;
-    border: 0;
-    background: var(--raised);
-    font-size: 12px;
-  }
-  .mini-card span { display: flex; align-items: center; gap: 7px; font-weight: 600; }
-  .mini-card b { font-size: 10px; font-weight: 700; color: var(--amber); }
-  .mini-card.down b { color: var(--rupture); }
-
-  .chips {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px;
-    margin: 14px 0 10px;
-  }
-  .chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 4px 10px;
-    border: 1px solid var(--rule);
-    border-radius: var(--radius-sm);
-    background: var(--raised);
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--mute);
-    cursor: pointer;
-    transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
-  }
-  .chip:hover:not(.on) { border-color: var(--rule-focus); color: var(--fg); }
-  .chip.on {
-    color: var(--bg);
-    background: var(--fg);
-    border-color: var(--fg);
-  }
-  .choice-row { margin: -2px 0 10px; }
-
-  .url-line {
-    width: 100%;
-    max-width: 100%;
-    padding: 6px 8px;
-    border: 1px solid var(--rule);
-    border-radius: var(--radius-sm);
-    background: var(--bg);
-    color: var(--mute);
-    font-size: 11px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    user-select: all;
-  }
-  .search-in {
-    width: 100%;
-    padding: 7px 10px;
-    margin: 4px 0 10px;
-    border: 1px solid var(--rule);
-    border-radius: var(--radius-sm);
-    background: var(--raised);
-    font-size: var(--small);
-    transition: border-color var(--t-fast) var(--ease);
-  }
-  .search-in:focus-visible { outline: 0; border-color: var(--rule-focus); }
-
-  .acct-block, .plugin-block {
-    padding-bottom: 8px;
-    border-bottom: 1px solid var(--rule);
-  }
-  .quota {
-    display: grid;
-    grid-template-columns: 78px 1fr 42px 88px;
-    align-items: center;
-    gap: 10px;
-    padding: 4px 0 4px 12px;
-    font-size: 11.5px;
-    color: var(--mute);
-  }
-  .q-track {
-    height: 6px;
-    background: var(--recessed);
-    border: 1px solid var(--rule);
-    overflow: hidden;
-  }
-  .q-track i {
-    display: block;
-    height: 100%;
-    background: var(--fg);
-    transition: width 180ms var(--ease);
-  }
-  .quota.alarm .q-track i { background: var(--rupture); }
-  .quota.alarm .q-pct { color: var(--rupture); font-weight: 700; }
-
-  .method-card, .flow-card {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 10px;
-    margin-top: 14px;
-    padding: 16px;
-    border: 1px solid var(--rule);
-    border-radius: var(--radius-md);
-    background: var(--raised);
-  }
-  .code-big {
-    padding: 4px 0;
-    border: 0;
-    background: none;
-    font-family: var(--font-mono);
-    font-size: 32px;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    cursor: pointer;
-  }
-  .ans-row {
-    display: flex;
-    gap: 8px;
-    width: 100%;
-  }
-  .ans-row input {
+  .row.col { flex-direction: column; align-items: stretch; gap: 8px; padding: 12px 14px; }
+  .row.sub { min-height: 40px; padding-left: 28px; }
+  .row.short { min-height: 40px; }
+  .row.end { justify-content: flex-end; }
+  .l {
     flex: 1;
     min-width: 0;
-    padding: 8px 10px;
-    border: 1px solid var(--rule);
-    border-radius: 0;
-    background: var(--bg);
-    font-size: 13px;
-  }
-  .ans-row input:focus-visible { outline: 0; border-color: var(--fg); background: var(--raised); }
-
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin-top: 16px;
-  }
-
-  .mcp-sec-head {
-    align-items: center;
-  }
-  .mcp-count {
-    color: var(--mute);
-    font-weight: 500;
-  }
-  .mcp-add-trigger {
-    margin-left: auto;
-    border: 0;
-    background: none;
-    padding: 2px 6px;
-    border-radius: var(--radius-sm);
-    font-size: 12px;
-    font-weight: 600;
-    letter-spacing: 0;
-    text-transform: none;
-    color: var(--mute);
-    cursor: pointer;
-    transition: color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
-  }
-  @media (hover: hover) {
-    .mcp-add-trigger:hover {
-      color: var(--fg);
-      background: var(--hover);
-    }
-  }
-  .mcp-row {
-    flex-wrap: nowrap;
-    gap: 12px;
-  }
-  .mcp-led {
-    width: 7px;
-    height: 7px;
-    flex-shrink: 0;
-  }
-  .mcp-name {
-    display: block;
+    color: var(--fg);
     font-size: 14px;
-    font-weight: 550;
-    line-height: 1.3;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
   }
-  .mcp-row.disabled .mcp-name {
-    color: var(--mute);
+  .l small, .ex {
+    display: block;
+    margin-top: 1px;
+    font-size: var(--secondary);
+    line-height: 1.35;
+    color: var(--meta);
   }
-  .mcp-meta {
-    display: flex;
-    align-items: baseline;
-    gap: 5px;
-    margin-top: 2px;
-    min-width: 0;
-    white-space: nowrap;
-  }
-  .mcp-target {
-    font-family: var(--font-mono);
-    font-size: 11.5px;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .mcp-sep {
-    flex-shrink: 0;
-    opacity: 0.6;
-  }
-  .mcp-status {
-    flex-shrink: 0;
-  }
-  .mcp-actions {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-shrink: 0;
-  }
-  .mcp-signin {
+  .mono { font-family: var(--font-mono); font-size: var(--caption); }
+  .lb {
+    padding: 0;
     border: 0;
     background: none;
-    padding: 3px 6px;
-    border-radius: var(--radius-sm);
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--rupture);
-    white-space: nowrap;
+    text-align: left;
+    font: inherit;
     cursor: pointer;
-    transition: background-color var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease);
   }
-  @media (hover: hover) {
-    .mcp-signin:hover {
-      background: var(--hover);
-    }
+  .lb:disabled { opacity: 1; cursor: default; }
+  .v { font: var(--secondary) var(--font-mono); color: var(--faint); white-space: nowrap; }
+  .note { margin: 12px 2px 0; font-size: var(--secondary); color: var(--meta); }
+  .crumb {
+    margin: -6px 0 4px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--meta);
+    font-size: var(--secondary);
+    cursor: pointer;
   }
-  .switch {
-    position: relative;
+  .crumb:hover { color: var(--fg); }
+
+  /* Controls: segmented keys, dropdown keys, square switches, keys. No outlines, no hairlines. */
+  .seg { display: inline-flex; flex-shrink: 0; gap: 2px; padding: 2px; border-radius: var(--r-row); background: var(--ctl); }
+  .seg button {
+    padding: 3px 10px;
+    border: 0;
+    border-radius: var(--r);
+    background: transparent;
+    color: var(--meta);
+    font: 12.5px var(--font-mono);
+    cursor: pointer;
+  }
+  .seg button:hover { color: var(--fg); }
+  .seg button.on { background: var(--fg); color: var(--group); }
+  .sel {
     display: inline-flex;
     align-items: center;
-    width: 34px;
-    height: 19px;
-    padding: 3px;
+    gap: 8px;
+    max-width: 60%;
+    height: 28px;
+    padding: 0 9px;
     border: 0;
-    border-radius: 999px;
-    background: var(--rule);
+    border-radius: var(--r-row);
+    background: var(--ctl);
+    color: var(--mute);
+    font: 12.5px var(--font-mono);
     cursor: pointer;
     flex-shrink: 0;
-    transition: background-color 150ms var(--ease);
   }
-  .switch.on {
-    background: var(--fg);
+  .sel span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .sel:hover { color: var(--fg); }
+  .sel svg { flex: none; opacity: 0.8; }
+  .dia { width: 7px; height: 7px; flex: none; transform: rotate(45deg); background: var(--u, var(--fg)); }
+  .sw {
+    position: relative;
+    width: 34px;
+    height: 18px;
+    flex-shrink: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 3px;
+    background: var(--ctl);
+    cursor: pointer;
   }
-  .switch:focus-visible {
-    outline: 2px solid var(--rule-focus);
-    outline-offset: 2px;
+  .sw i {
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 12px;
+    height: 12px;
+    border-radius: var(--r);
+    background: var(--meta);
+    transition: left 120ms var(--ease-out);
   }
-  .switch-thumb {
-    width: 13px;
-    height: 13px;
-    border-radius: 50%;
-    background: var(--bg);
-    transform: translateX(0);
-    transition: transform 150ms var(--ease);
-    pointer-events: none;
+  .sw.on { background: var(--fg); }
+  .sw.on i { left: 19px; background: var(--group); }
+  .kb {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    min-width: 28px;
+    height: 28px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--r-row);
+    background: var(--ctl);
+    color: var(--mute);
+    font: 12.5px var(--font-mono);
+    text-decoration: none;
+    white-space: nowrap;
+    cursor: pointer;
   }
-  .switch.on .switch-thumb {
-    transform: translateX(15px);
+  .kb:hover:enabled, a.kb:hover { color: var(--fg); }
+  .kb.primary { background: var(--fg); color: var(--group); }
+  .kb.rd { color: var(--rupture-ink); }
+  .field {
+    width: min(320px, 55%);
+    height: 30px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--r-row);
+    outline: none;
+    background: var(--ctl);
+    color: var(--fg);
+    font: 12.5px var(--font-mono);
   }
-  .mcp-more {
+  .field.grow { flex: 1; width: auto; min-width: 0; }
+  .field:focus-visible { outline: 1.25px solid var(--faint); }
+  .find {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 30px;
+    margin: 14px 2px -6px;
+    color: var(--faint);
+    font: 12.5px var(--font-mono);
+  }
+  .find input { flex: 1; min-width: 0; padding: 0; border: 0; outline: none; background: transparent; color: var(--fg); font: inherit; }
+  .find input::placeholder { color: var(--faint); }
+  .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .url { font: var(--caption) var(--font-mono); color: var(--meta); overflow-wrap: anywhere; }
+  .code-big {
+    align-self: flex-start;
+    padding: 6px 14px;
+    border: 0;
+    border-radius: var(--r-row);
+    background: var(--ctl);
+    color: var(--fg);
+    font: 600 22px var(--font-mono);
+    letter-spacing: 0.08em;
+    cursor: pointer;
+  }
+  .form { display: contents; }
+  kbd { flex-shrink: 0; }
+
+  /* Phones: the nav is the first screen; a section pushes as its own page. */
+  .scrim.phone { padding: 0; background: var(--panel); -webkit-backdrop-filter: none; backdrop-filter: none; animation: none; }
+  .scrim.phone.pulled { background: transparent; }
+  .win.phone { position: relative; }
+  .phone .page.over { position: absolute; inset: 0; background: var(--win); }
+  .phone .page.push-in { animation: push-in 280ms var(--ease-drawer); }
+  .phone .page.leaving, .win.phone.leaving { transition: transform 180ms var(--ease-drawer); }
+  @keyframes push-in { from { transform: translate3d(100%, 0, 0); } to { transform: none; } }
+  .win.phone {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100dvh;
+    border-radius: 0;
+    box-shadow: none;
+    padding-top: var(--sat);
+    animation: none;
+  }
+  .phone .nav { flex: 1; padding: 8px 12px calc(12px + var(--sab)); }
+  .phone .nh { align-items: center; padding: 6px 2px 14px; }
+  .phone .ni { height: 48px; font-size: var(--nav); }
+  .phone .page { flex: 1; padding: 8px 16px calc(28px + var(--sab)); }
+  .back {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 36px;
+    padding: 0 6px 0 0;
     border: 0;
     background: none;
-    padding: 2px 6px;
-    border-radius: var(--radius-sm);
-    font-size: 14px;
-    line-height: 1;
-    letter-spacing: 0.08em;
-    color: var(--mute);
+    color: var(--meta);
+    font-size: var(--ui);
     cursor: pointer;
-    transition: color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
   }
-  @media (hover: hover) {
-    .mcp-more:hover {
-      color: var(--fg);
-      background: var(--hover);
-    }
-  }
-  .mcp-form {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding: 14px;
-    border: 1px solid var(--rule);
-    border-radius: var(--radius-md);
-    background: var(--raised);
-  }
-  .mcp-form-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-  }
-  .mcp-field {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-  .mcp-field input {
-    width: 100%;
-    padding: 7px 10px;
-    border: 1px solid var(--rule);
-    border-radius: var(--radius-sm);
-    background: var(--bg);
-    font-size: var(--small);
-    transition: border-color var(--t-fast) var(--ease);
-  }
-  .mcp-field input:focus-visible { outline: 0; border-color: var(--rule-focus); }
-
-  @media (max-width: 680px) {
-    .settings { flex-direction: column; }
-    .sidebar {
-      flex-direction: row;
-      width: auto;
-      padding: 8px;
-      overflow-x: auto;
-      scrollbar-width: none;
-    }
-    .side-head, .side-idx, .back-btn kbd { display: none; }
-    .side-item { flex-shrink: 0; }
-    .back-btn { order: -1; margin-top: 0; }
-    .content { padding: 16px var(--margin) 32px; }
+  .back.push { margin-bottom: 6px; }
+  .phone .row { padding: 8px 12px; }
+  .phone .field { width: 50%; }
+  @media (max-width: 799px) {
+    .seg button { padding: 4px 8px; }
   }
 </style>

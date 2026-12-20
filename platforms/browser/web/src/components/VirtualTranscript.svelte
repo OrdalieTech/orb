@@ -20,6 +20,7 @@
   import { orb } from "../lib/store.svelte.js";
   import { selectionToMarkdown } from "../lib/markdownCopy.js";
   import TranscriptRow from "./TranscriptRow.svelte";
+  import { bubbleRuns, bubbleSpace } from "../lib/bubbles.js";
 
   let {
     tabId,
@@ -32,6 +33,7 @@
     hasLiveActivity = false,
     status = "",
     sync = "",
+    dockSpace = 0, // the floating dock's height: the log scrolls under it
     onEarlier = () => {},
   } = $props();
 
@@ -42,6 +44,11 @@
   let viewportHeight = $state(700);
   let scrollTop = $state(0);
   let pinned = $state(true);
+  // The end of the log is out of view: only then is there a latest to jump to.
+  let behind = $state(false);
+  function measureBehind() {
+    behind = !!scroller && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > 24;
+  }
 
   // Height cache keyed by row.k, persisted while this component stays mounted for the tab.
   const heightCache = new Map();
@@ -59,13 +66,11 @@
     if (orb.shown !== tabId) return;
     const expand = orb.toolsDefaultExpanded;
     expandedMap.clear();
-    if (expand) {
-      for (const r of rows) {
-        if (r.kind === "run") {
-          expandedMap.set(r.k, true);
-          for (const a of r.actions || []) expandedMap.set(a.k, true);
-        }
-      }
+    for (const r of rows) {
+      if (r.kind !== "run") continue;
+      // Collapsing closes the work lines a failure opened too.
+      expandedMap.set(r.k, expand);
+      if (expand) for (const a of r.actions || []) expandedMap.set(a.k, true);
     }
   });
 
@@ -77,7 +82,9 @@
       return 48 + lines * 22 + (row.images?.length ? 116 : 0);
     }
     if (row.kind === "run") {
-      return 30 + (row.images?.length ? 116 : 0);
+      // A failed group opens by itself: its step list is drawn too.
+      const list = row.open ? 40 + 22 * Math.min(8, row.actions?.length || 0) : 0;
+      return 30 + list + (row.images?.length ? 116 : 0);
     }
     if (row.kind === "peer") {
       const len = row.exchange?.text?.length || row.text?.length || 0;
@@ -145,6 +152,14 @@
   });
 
   let visibleRows = $derived(rows.slice(visibleRange.start, visibleRange.end));
+  // Space above each row: paragraphs of one answer sit closer than the turn's other blocks; inside
+  // a bubble the space is the bubble's own (inner), and two bubbles in a row stack 4px apart.
+  let runs = $derived(bubbleRuns(rows));
+  function spaceAt(i) {
+    const base = i === 0 ? 0 : rows[i]?.kind === "md" && rows[i - 1]?.kind === "md" ? 14 : 18;
+    return bubbleSpace(rows, runs, i, base);
+  }
+  const gapAt = i => spaceAt(i).gap;
 
   // Shared ResizeObserver for all currently mounted rows + viewport container.
   let rowObserver = null;
@@ -160,6 +175,84 @@
   let prevLen = 0;
   let lastScrollTop = 0;
 
+  // Earlier messages never move what is on screen. Pressing records the row on screen and its
+  // offset from the top; the older rows are inserted above and, through every re-measurement
+  // that follows, the scroll keeps that row at that offset until the person scrolls. The control
+  // waits (`Loading earlier messages`) until they arrive, or 10 s.
+  let loadingEarlier = $state(false);
+  let earlierTimer = 0;
+  let anchor = null; // { key, offset }, until the person scrolls
+  // Room under the last row when the rows on screen did not fill it: without it the scroll could
+  // not keep the anchor where it was. It shrinks to what shows as the person scrolls.
+  let slack = $state(0);
+
+  // A row's content starts below the space above it, which changes when rows arrive before it
+  // (the first row has none): the anchor is the content, where the eye is.
+  const contentTop = el => el.getBoundingClientRect().top + (+el.dataset.gap || 0);
+
+  function rowOnScreen() {
+    const top = scroller.getBoundingClientRect().top;
+    for (const el of scroller.querySelectorAll(".virt-row")) {
+      if (el.getBoundingClientRect().bottom > top + 1) return { key: el.dataset.k, offset: contentTop(el) - top };
+    }
+    return null;
+  }
+
+  function setTop(v) {
+    scroller.scrollTop = v;
+    scrollTop = lastScrollTop = scroller.scrollTop;
+  }
+
+  function holdAnchor(depth = 0) {
+    if (!anchor || !scroller) return;
+    // Rows drawn but not yet reported by the observer: take their heights now, or a row that
+    // leaves the drawn range before it is measured would come back at its estimate and move the
+    // anchor each time the range shifts.
+    let measured = false;
+    for (const el of scroller.querySelectorAll(".virt-row")) {
+      const h = el.getBoundingClientRect().height;
+      const prev = heightCache.get(el.dataset.k);
+      if (h > 0 && (prev === undefined || Math.abs(prev - h) > 0.5)) {
+        heightCache.set(el.dataset.k, h);
+        measured = true;
+      }
+    }
+    if (measured) measureVersion++;
+    const box = scroller.getBoundingClientRect().top;
+    const el = scroller.querySelector(`.virt-row[data-k="${CSS.escape(anchor.key)}"]`);
+    let want;
+    if (el) want = scroller.scrollTop + contentTop(el) - box - anchor.offset;
+    else {
+      // Not drawn at the new offsets yet: place it by the layout, then by its measured place.
+      const i = rows.findIndex(r => r.k === anchor.key);
+      const list = scroller.querySelector(".virt-list");
+      if (i < 0 || !list) {
+        anchor = null;
+        return;
+      }
+      want = list.getBoundingClientRect().top - box + scroller.scrollTop + layout.offsets[i] + gapAt(i) - anchor.offset;
+    }
+    const short = want - (scroller.scrollHeight - scroller.clientHeight);
+    if (short > 0.5) slack += Math.ceil(short);
+    if (Math.abs(want - scroller.scrollTop) > 0.5) setTop(want);
+    if ((!el || short > 0.5) && depth < 3) tick().then(() => holdAnchor(depth + 1));
+  }
+
+  // The person scrolls: the anchor has done its job.
+  function letGo() {
+    anchor = null;
+  }
+
+  function loadEarlier() {
+    if (loadingEarlier || !scroller) return;
+    anchor = rowOnScreen();
+    pinned = false;
+    loadingEarlier = true;
+    clearTimeout(earlierTimer);
+    earlierTimer = setTimeout(() => (loadingEarlier = false), 10_000);
+    onEarlier();
+  }
+
   function scheduleMeasureFlush() {
     if (pendingMeasureRaf) return;
     pendingMeasureRaf = requestAnimationFrame(() => {
@@ -172,10 +265,12 @@
         pendingHeightChanges = false;
         measureVersion++;
       }
-      if (pinned && scroller) {
+      if (anchor) tick().then(() => holdAnchor());
+      else if (pinned && scroller) {
         scroller.scrollTop = scroller.scrollHeight;
         scrollTop = scroller.scrollTop;
       }
+      measureBehind();
     });
   }
 
@@ -220,6 +315,7 @@
     }
     rowObserver?.disconnect();
     vpObserver?.disconnect();
+    clearTimeout(earlierTimer);
     if (pendingMeasureRaf) cancelAnimationFrame(pendingMeasureRaf);
   });
 
@@ -251,6 +347,10 @@
       prevTabId = currentTab;
       prevFirstKey = firstKey;
       prevLen = len;
+      anchor = null;
+      slack = 0;
+      loadingEarlier = false;
+      clearTimeout(earlierTimer);
       const saved = tabScrollMemory.get(currentTab);
       pinned = saved ? saved.pinned : true;
       heightCache.clear();
@@ -270,8 +370,21 @@
       return;
     }
 
-    // Detect prepended rows (`earlier messages`)
-    if (prevFirstKey && firstKey && firstKey !== prevFirstKey && len > prevLen && !pinned) {
+    // Earlier messages arrived: the control can be pressed again, the row on screen stays put.
+    const prepended = !!prevFirstKey && !!firstKey && firstKey !== prevFirstKey && len > prevLen;
+    if (prepended) {
+      loadingEarlier = false;
+      clearTimeout(earlierTimer);
+    }
+    if (anchor) {
+      prevFirstKey = firstKey;
+      prevLen = len;
+      tick().then(() => holdAnchor());
+      return;
+    }
+
+    // Rows prepended some other way: keep the place by their estimated height.
+    if (prepended && !pinned) {
       const shiftIndex = rows.findIndex(r => r.k === prevFirstKey);
       if (shiftIndex > 0) {
         let addedHeight = 0;
@@ -303,34 +416,70 @@
     }
   });
 
+  // The dock grows and shrinks (the running pill comes and goes): stay on the end when pinned.
+  $effect(() => {
+    void dockSpace;
+    if (!pinned) return;
+    tick().then(() => {
+      if (scroller && pinned) {
+        scroller.scrollTop = scroller.scrollHeight;
+        scrollTop = scroller.scrollTop;
+      }
+    });
+  });
+
+  // The control going away when nothing earlier is left moves the rows up: hold them too.
+  $effect(() => {
+    void earlier;
+    if (anchor) tick().then(() => holdAnchor());
+  });
+
   function onScroll() {
     if (!scroller) return;
     const top = scroller.scrollTop;
     scrollTop = top;
+    if (anchor) {
+      // Our own scroll, or the browser clamping it as heights change: hold the row again.
+      lastScrollTop = top;
+      holdAnchor();
+      measureBehind();
+      return;
+    }
+    if (slack > 0) {
+      const showing = top + scroller.clientHeight - (scroller.scrollHeight - slack);
+      slack = Math.max(0, Math.ceil(showing));
+    }
     const distFromBottom = scroller.scrollHeight - top - scroller.clientHeight;
     if (top > lastScrollTop && distFromBottom < 10) {
       pinned = true;
+      slack = 0;
     } else if (top < lastScrollTop && distFromBottom > 24) {
       pinned = false;
     }
     lastScrollTop = top;
+    measureBehind();
     if (tabId) saveTabScroll(tabId, top, pinned);
   }
 
   function onWheel(e) {
+    letGo();
     if (e.deltaY < 0) pinned = false;
   }
 
   function onTouchMove() {
+    letGo();
     pinned = false;
   }
 
   function onKeyDown(e) {
+    if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(e.key)) letGo();
     if (["ArrowUp", "PageUp", "Home"].includes(e.key)) pinned = false;
     if (e.key === "End") scrollToBottom();
   }
 
   export function scrollToBottom() {
+    letGo();
+    slack = 0;
     pinned = true;
     if (scroller) {
       scroller.scrollTop = scroller.scrollHeight;
@@ -338,8 +487,9 @@
     }
   }
 
-  function handleToggle(key, singletonParent) {
-    const open = !expandedMap.get(key);
+  // was: whether it shows open now, for a line that opens by itself (a failed work line).
+  function handleToggle(key, singletonParent, was) {
+    const open = !(was ?? expandedMap.get(key));
     // A detail already open when a second action arrives stays visible.
     if (singletonParent) expandedMap.set(singletonParent, open);
     if (open) pinned = false;
@@ -379,6 +529,7 @@
     bind:this={scroller}
     onscroll={onScroll}
     onwheel={onWheel}
+    onpointerdown={e => { if (e.target === scroller) letGo(); }}
     ontouchmove={onTouchMove}
     onkeydown={onKeyDown}
     oncopy={handleCopy}
@@ -386,8 +537,13 @@
   >
     <div class="chat-col">
       {#if earlier}
-        <button class="earlier-btn btn subtle" type="button" onclick={() => { pinned = false; onEarlier(); }}>
-          ↑ earlier messages
+        <button class="earlier-btn" class:press={!loadingEarlier} class:loading={loadingEarlier} type="button"
+          aria-disabled={loadingEarlier} aria-busy={loadingEarlier} onclick={loadEarlier}>
+          {#if loadingEarlier}
+            <span class="sig-loader" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Loading earlier messages
+          {:else}
+            Earlier messages
+          {/if}
         </button>
       {/if}
 
@@ -397,39 +553,33 @@
             <p class="status-banner" class:alarm={statusAlarm} role="alert">{status || sync}</p>
             <button type="button" class="btn subtle" onclick={() => orb.send({ do: "tab.sync", tab: tabId })}>Refresh conversation</button>
           {:else if !loaded && !statusWorking}
-            <i class="led round live"></i>
             <span>loading…</span>
           {:else if statusWorking}
-            <i class="led round live"></i>
             <span>{status}</span>
           {:else if busy}
-            <i class="led round live"></i>
             <span class="empty-working">{status || "working…"}</span>
           {:else if asleep}
-            <span>asleep · a message wakes it</span>
+            <span>asleep, a message wakes it</span>
           {:else}
-            <span class="empty-mark"></span>
             <span>ready</span>
           {/if}
         </div>
       {:else}
         <div class="virt-list" style="padding-top:{visibleRange.padTop}px;padding-bottom:{visibleRange.padBottom}px;">
-          {#each visibleRows as row (row.k)}
-            <div class="virt-row" use:observeRow={row.k}>
-              <TranscriptRow {row} {tabId} {expandedMap} onToggle={handleToggle} />
+          {#each visibleRows as row, i (row.k)}
+            {@const space = spaceAt(visibleRange.start + i)}
+            <div class="virt-row" data-k={row.k} data-gap={space.gap} use:observeRow={row.k}>
+              <TranscriptRow {row} {tabId} {expandedMap} onToggle={handleToggle} gap={space.gap} bubble={runs[visibleRange.start + i]} inner={space.inner} />
             </div>
           {/each}
         </div>
       {/if}
 
-      <div class="tail-space">
+      <div class="tail-space" style:padding-bottom="{dockSpace + 14 + slack}px">
         {#if streaming}
           <span class="caret" aria-hidden="true"></span>
         {:else if showingTailWorking && (!hasLiveActivity || status === 'reconnecting')}
-          <div class="working-line">
-            <i class="led round live"></i>
-            <span>{status || "working…"}</span>
-          </div>
+          <div class="working-line">{status || "working…"}</div>
         {/if}
         {#if sync && rows.length > 0}
           <p class="status-line">{sync}</p>
@@ -441,9 +591,9 @@
     </div>
   </div>
 
-  {#if !pinned && rows.length > 0}
-    <button class="jump-live btn" type="button" onclick={scrollToBottom} title="Jump to bottom (End)">
-      ↓ live
+  {#if !pinned && behind && rows.length > 0}
+    <button class="jump-live press" type="button" style:bottom="{dockSpace + 10}px" onclick={scrollToBottom} title="Jump to the end (End)">
+      <span class="key">end</span>latest
     </button>
   {/if}
 </div>
@@ -463,97 +613,101 @@
     overflow-anchor: none;
     overflow-wrap: anywhere;
     contain: layout style;
-    padding: 10px var(--margin) 0;
+    padding: 0 24px;
+    -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 48px);
+    mask-image: linear-gradient(180deg, transparent 0, #000 48px);
   }
   .transcript:focus-visible { outline: 0; }
   .chat-col {
-    max-width: 780px;
-    margin-inline: auto;
+    width: 100%;
+    max-width: var(--col);
+    margin: 0 auto;
+    padding-top: 28px;
   }
   .earlier-btn {
-    display: flex;
-    margin: 0 auto 14px;
-    font-size: 11.5px;
-    padding: 4px 12px;
-    border-radius: var(--radius-sm);
+    display: inline-flex;
+    margin: 0 0 14px;
+    padding: 0 12px;
+    height: 30px;
+    align-items: center;
+    border: 0;
+    border-radius: var(--r-row);
+    background: var(--raised);
+    color: var(--meta);
+    font-size: var(--caption);
+    cursor: pointer;
   }
+  .earlier-btn:hover:not(.loading) { color: var(--fg); background: var(--recessed); }
+  .earlier-btn { gap: 8px; }
+  .earlier-btn.loading { cursor: default; }
   .empty-state {
     display: flex;
     flex-direction: column;
-    align-items: center;
-    justify-content: center;
+    align-items: flex-start;
     gap: 12px;
     padding: 64px 0;
-    font-size: var(--small);
-    font-weight: 600;
-    color: var(--meta);
-    animation: view-in var(--t-med) var(--ease);
-  }
-  .empty-mark {
-    width: 24px;
-    height: 24px;
-    background: var(--rule);
-    mask: url(ordalie.svg) center / contain no-repeat;
+    font-size: var(--secondary);
+    color: var(--faint);
   }
   .virt-row {
     contain: layout style;
   }
   .tail-space {
-    padding: 8px 0 12px;
+    padding-top: 8px;
   }
   .caret {
     display: block;
     width: 8px;
-    height: 16px;
-    border-radius: 0;
-    background: var(--rupture);
+    height: 17px;
+    background: var(--amber);
     animation: led-step 0.9s steps(1) infinite;
   }
-  .empty-working {
-    color: var(--fg);
-    font-weight: 500;
-  }
+  .empty-working { color: var(--amber); }
   .working-line {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
     padding-top: 6px;
-    font-size: 12px;
-    font-weight: 500;
-    color: var(--fg);
+    font-size: var(--caption);
+    color: var(--amber);
   }
   .status-line {
-    font-size: 12px;
+    font-size: var(--caption);
     color: var(--meta);
     padding-top: 6px;
     white-space: pre-wrap;
   }
-  .status-line.alarm {
-    color: var(--rupture);
-    font-weight: 600;
-  }
+  .status-line.alarm { color: var(--rupture-ink); }
   .status-banner {
     max-width: 540px;
     padding: 10px 14px;
-    border: 1px solid color-mix(in srgb, var(--rupture) 40%, transparent);
-    border-radius: var(--radius-sm);
-    background: var(--rupture-soft);
-    font-size: var(--small);
-    font-weight: 500;
+    border-radius: var(--r-row);
+    background: var(--raised);
+    color: var(--rupture-ink);
+    font-size: var(--secondary);
     line-height: 1.5;
     text-align: left;
     white-space: pre-wrap;
   }
   .jump-live {
     position: absolute;
-    right: 20px;
-    bottom: 12px;
-    padding: 4px 10px;
-    border-radius: var(--radius-sm);
-    font-size: 12px;
-    background: var(--fg);
-    color: var(--bg);
-    animation: drop-in var(--t-fast) var(--ease);
+    right: 24px;
+    bottom: 10px;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 30px;
+    padding: 0 12px 0 7px;
+    border: 0;
+    border-radius: var(--round);
+    background: var(--float);
+    box-shadow: var(--lift);
+    color: var(--fg);
+    font-size: var(--caption);
+    cursor: pointer;
     z-index: 2;
+    animation: menu-in 160ms var(--ease-out);
+  }
+  .jump-live .key { background: var(--float-hover); }
+  @media (max-width: 799px) {
+    .transcript { padding: 0 16px; }
+    .chat-col { padding-top: 16px; }
   }
 </style>

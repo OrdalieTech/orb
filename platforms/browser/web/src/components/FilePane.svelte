@@ -1,361 +1,449 @@
-<script>
-  import { untrack } from "svelte";
+<script module>
   import { orb } from "../lib/store.svelte.js";
-  import { parseFileTabId } from "../lib/tiles.js";
+  import { createFileDoc } from "../lib/autosave.js";
+  import { detectIndent, dirOf, fileMode } from "../lib/editor.js";
+  import { listLeaves, parseFileTabId } from "../lib/tiles.js";
+
+  // An open file outlives its pane: switching away and back, or a split moving the pane, finds
+  // the same text, the same pending save and the same conflict.
+  const files = new Map();
+
+  function sessionKeep(id) {
+    const key = `orb.file.unwritten:${id}`;
+    return {
+      get() {
+        try {
+          return JSON.parse(sessionStorage.getItem(key) || "null");
+        } catch {
+          return null;
+        }
+      },
+      set(value) {
+        try {
+          sessionStorage.setItem(key, JSON.stringify(value));
+        } catch {}
+      },
+      clear() {
+        try {
+          sessionStorage.removeItem(key);
+        } catch {}
+      },
+    };
+  }
+
+  function fileFor(id) {
+    if (files.has(id)) return files.get(id);
+    // A draft tab restored without its entry still opens as an (empty) draft.
+    const parsed = parseFileTabId(id) || {};
+    const entry = orb.openFiles.find(f => f.id === id)
+      || (/\/?\+new-[a-z0-9]+$/.test(parsed.path || "") ? { ...parsed, draft: true, folder: dirOf(parsed.path) } : parsed);
+    const machine = entry.machine || "mitosis";
+    const file = createFileDoc({
+      fs: {
+        list: dir => orb.fsList(machine, dir),
+        read: path => orb.fsRead(machine, path),
+        write: (path, content, modTime) => orb.fsWrite(machine, path, content, { modTime }),
+      },
+      path: entry.draft ? "" : entry.path,
+      folder: entry.folder || "",
+      draft: !!entry.draft,
+      name: entry.draft && entry.named ? entry.name : "",
+      keep: sessionKeep(id),
+      onWrite: doc => orb.updateFile(id, { path: doc.path, name: doc.name, draft: false, named: false }),
+    });
+    file.machine = machine;
+    files.set(id, file);
+    return file;
+  }
+
+  // The app going to the background writes every open file and draft.
+  if (typeof document !== "undefined") {
+    const flushAll = () => files.forEach(f => f.flush());
+    document.addEventListener("visibilitychange", () => document.hidden && flushAll());
+    window.addEventListener("pagehide", flushAll);
+  }
+
+  // Each file reopens with the caret where it was left.
+  const CARETS = "orb.file.carets";
+  function carets() {
+    try {
+      return JSON.parse(localStorage.getItem(CARETS) || "{}");
+    } catch {
+      return {};
+    }
+  }
+  function rememberCaret(key, value) {
+    const all = carets();
+    delete all[key];
+    all[key] = value;
+    const keys = Object.keys(all);
+    for (const k of keys.slice(0, Math.max(0, keys.length - 60))) delete all[k];
+    try {
+      localStorage.setItem(CARETS, JSON.stringify(all));
+    } catch {}
+  }
+</script>
+
+<script>
+  import { onDestroy, untrack } from "svelte";
+  import { modKey } from "../lib/keys.js";
   import { tidy } from "../lib/utils.js";
+  import Editor from "./Editor.svelte";
   import Icon from "./Icon.svelte";
 
   let { fileId } = $props();
 
-  let parsed = $derived(parseFileTabId(fileId));
+  // The pane is keyed by its file, so the file is fixed for this instance (the prop already
+  // names the next tab while this pane is being destroyed).
+  const id = untrack(() => fileId);
+  const file = fileFor(id);
+  const startedDraft = file.doc.draft;
+  let d = $state.raw({ ...file.doc });
+  // The file's own indentation, read once from the text it opened with.
+  const indentOf = doc => detectIndent(doc.content, doc.name || doc.path);
+  let unit = $state(file.doc.loaded ? indentOf(file.doc) : "  ");
+  const unsubscribe = file.subscribe(doc => {
+    if (doc.loaded && !d.loaded) unit = indentOf(doc);
+    d = { ...doc };
+  });
+  if (!file.doc.loaded && !file.loading) {
+    file.loading = true;
+    file.load().finally(() => (file.loading = false));
+  }
 
-  let loading = $state(true);
-  let saving = $state(false);
-  let error = $state("");
-  let conflict = $state(false);
-  let content = $state("");
-  let savedContent = $state("");
-  let modTime = $state(0);
-  let binary = $state(false);
-  let mime = $state("text/plain");
-  let size = $state(0);
+  let editor = $state(null);
   let imgZoom = $state(1);
+  let seenRev = file.doc.rev;
+  const caretKey = () => (file.doc.draft ? id : `${file.machine}|${file.doc.path}`);
+  const caret = carets()[untrack(caretKey)] || null;
 
-  let dirty = $derived(!binary && content !== savedContent);
-  let isImage = $derived(mime.startsWith("image/"));
-  let isVideo = $derived(mime.startsWith("video/"));
-  let isAudio = $derived(mime.startsWith("audio/"));
-  let isPdf = $derived(mime === "application/pdf");
-  let isSvg = $derived(mime === "image/svg+xml");
+  let machine = $derived(file.machine === "mitosis" ? null : orb.getMachine(file.machine));
+  let device = $derived(file.machine === "mitosis" ? "shared files" : machine?.self ? "this computer" : machine?.name || "");
+  let dir = $derived(d.draft ? d.folder : dirOf(d.path));
+  let folder = $derived(tidy(dir || "").split("/").filter(Boolean).pop() || (dir ? tidy(dir) : ""));
+  let name = $derived(d.name || d.path.split("/").pop() || "file");
+  let mode = $derived(fileMode(d.draft && !d.named ? "draft.md" : name));
+
+  let isImage = $derived(d.mime.startsWith("image/"));
+  let isSvg = $derived(d.mime === "image/svg+xml");
   let kind = $derived(
-    isImage && (binary || isSvg)
-      ? "image"
-      : isVideo && binary
-        ? "video"
-        : binary || isAudio || isPdf
-          ? "raw"
+    isImage && (d.binary || isSvg) ? "image"
+      : d.mime.startsWith("video/") && d.binary ? "video"
+        : d.binary || d.mime.startsWith("audio/") || d.mime === "application/pdf" ? "raw"
           : "text",
   );
-  let showHeader = $derived(dirty || conflict || !!error || kind !== "text");
   let mediaSrc = $derived(
-    binary
-      ? `data:${mime};base64,${content}`
-      : isSvg
-        ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(content)}`
-        : "",
+    d.binary ? `data:${d.mime};base64,${file.doc.content}`
+      : isSvg && kind === "image" ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(file.doc.content)}` : "",
   );
+  let failed = $derived(d.failed);
 
-  function downloadFile() {
-    if (!parsed) return;
+  // The sidebar shows a draft's live name, and marks what is not on disk: a draft with text,
+  // or a file that could not be written.
+  $effect(() => {
+    const fields = {
+      dirty: (d.draft && !!d.content.trim()) || d.status === "conflict" || d.status === "error",
+      ...(d.draft ? { name: d.name, named: d.named } : {}),
+    };
+    untrack(() => orb.updateFile(id, fields));
+  });
+
+  // Reload replaced the text from disk: the editor takes it as one undoable change.
+  $effect(() => {
+    if (d.rev !== seenRev) {
+      seenRev = d.rev;
+      untrack(() => editor?.replace(file.doc.content));
+    }
+  });
+
+  function onKeydown(e) {
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "s") {
+      e.preventDefault();
+      file.flush();
+    }
+  }
+
+  function download() {
     const a = document.createElement("a");
-    if (binary) {
-      a.href = `data:${mime || "application/octet-stream"};base64,${content}`;
-    } else {
-      const blob = new Blob([content], { type: mime || "text/plain;charset=utf-8" });
-      a.href = URL.createObjectURL(blob);
+    if (d.binary) a.href = `data:${d.mime || "application/octet-stream"};base64,${file.doc.content}`;
+    else {
+      a.href = URL.createObjectURL(new Blob([file.doc.content], { type: d.mime || "text/plain;charset=utf-8" }));
       setTimeout(() => URL.revokeObjectURL(a.href), 10000);
     }
-    a.download = parsed.name || "file";
+    a.download = name;
     a.click();
   }
 
-  $effect(() => {
-    if (loading) return;
-    const draft = dirty ? { content, savedContent, modTime, mime, size, conflict } : null;
-    untrack(() => orb.setFileDraft(fileId, draft));
+  async function menu() {
+    const options = [{ label: "new file", detail: `in ${folder || device}`, value: "new" }];
+    if (!d.draft) options.push({ label: "download", value: "download" });
+    if (mediaSrc) options.push({ label: "open in a new tab", value: "open" });
+    options.push({ label: "close", value: "close" });
+    const picked = await orb.pick(d.draft ? "New file" : name, options);
+    if (picked === "new") orb.newFileBeside(id);
+    else if (picked === "download") download();
+    else if (picked === "open") window.open(mediaSrc, "_blank", "noreferrer");
+    else if (picked === "close") orb.closeFileTab(id);
+  }
+
+  // Leaving writes the file; an empty draft leaves nothing behind once it is off screen.
+  onDestroy(() => {
+    unsubscribe();
+    if (editor && kind === "text") rememberCaret(caretKey(), editor.caretState());
+    file.flush().then(result => {
+      if (listLeaves(orb.displayTree).some(l => l.tab === id)) return;
+      if (result === "empty") {
+        files.delete(id);
+        orb.closeFileTab(id);
+      } else if (file.doc.status === "saved") files.delete(id);
+    });
   });
-
-  $effect(() => {
-    const p = parsed;
-    if (!p) return;
-    const draft = orb.fileDrafts.get(fileId);
-    if (draft) {
-      ({ content, savedContent, modTime, mime, size, conflict } = draft);
-      loading = false;
-    } else loadFile(p.machine, p.path);
-  });
-
-  async function loadFile(machine, path) {
-    loading = true;
-    error = "";
-    conflict = false;
-    try {
-      const res = await orb.fsRead(machine, path);
-      if (res?.error) {
-        error = res.error === "not_found" ? "File not found" : res.error;
-        loading = false;
-        return;
-      }
-      content = res.content ?? "";
-      savedContent = content;
-      modTime = res.mod_time || 0;
-      binary = !!res.binary;
-      mime = res.mime || "text/plain";
-      size = res.size || 0;
-      imgZoom = 1;
-    } catch (err) {
-      error = err?.message || "Failed to load file";
-    } finally {
-      loading = false;
-    }
-  }
-
-  async function saveFile(force = false) {
-    if (!parsed || binary || saving) return;
-    saving = true;
-    error = "";
-    conflict = false;
-    try {
-      const written = content;
-      const res = await orb.fsWrite(parsed.machine, parsed.path, written, {
-        binary: false,
-        modTime: force ? 0 : modTime,
-      });
-      if (res?.error === "conflict") {
-        conflict = true;
-        saving = false;
-        return;
-      }
-      if (res?.error) {
-        error = res.error;
-        saving = false;
-        return;
-      }
-      savedContent = written;
-      modTime = res.mod_time || Date.now();
-      size = res.size ?? written.length;
-      orb.showToast(`Saved ${parsed.name}`);
-    } catch (err) {
-      if (err?.message?.includes("conflict")) {
-        conflict = true;
-      } else {
-        error = err?.message || "Save failed";
-      }
-    } finally {
-      saving = false;
-    }
-  }
-
-  function onKeydown(e) {
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
-      e.preventDefault();
-      if (dirty || conflict) saveFile(false);
-    }
-  }
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <section class="file-pane" onkeydown={onKeydown}>
-  {#if showHeader}
-    <header class="file-head">
-      <div class="file-head-left">
-        <span class="file-path">{tidy(parsed?.path || parsed?.name || "file")}</span>
-        {#if dirty}
-          <span class="dirty-dot" title="Unsaved changes">•</span>
-        {/if}
-      </div>
-
-      <div class="file-head-actions">
-        {#if dirty && !binary}
-          <button type="button" class="btn-save" disabled={saving} onclick={() => saveFile(false)}>
-            {saving ? "Saving…" : "Save ⌘S"}
-          </button>
-        {/if}
-        {#if kind === "image"}
-          <div class="seg">
-            <button type="button" onclick={() => (imgZoom = Math.max(0.25, +(imgZoom - 0.25).toFixed(2)))}>−</button>
-            <button type="button" onclick={() => (imgZoom = 1)}>{Math.round(imgZoom * 100)}%</button>
-            <button type="button" onclick={() => (imgZoom = Math.min(4, +(imgZoom + 0.25).toFixed(2)))}>+</button>
-          </div>
-        {/if}
-        {#if !loading && !error}
-          {#if mediaSrc}
-            <a class="btn-icon" href={mediaSrc} target="_blank" rel="noreferrer" title="Open in new tab" aria-label="Open in new tab">
-              <Icon name="external" size={13} />
-            </a>
-          {/if}
-          <button type="button" class="btn-icon" onclick={downloadFile} title="Download file" aria-label="Download file">
-            <Icon name="download" size={13} />
-          </button>
-        {/if}
-      </div>
-    </header>
-  {/if}
-
-  {#if conflict}
-    <div class="conflict-bar" role="alert">
-      <span>File changed on disk since you opened it.</span>
-      <div class="conflict-actions">
-        <button type="button" class="btn-subtle" onclick={() => parsed && loadFile(parsed.machine, parsed.path)}>Reload</button>
-        <button type="button" class="btn-save" onclick={() => saveFile(true)}>Overwrite</button>
-      </div>
+  <header class="head">
+    {#if !orb.wide}
+      <button type="button" class="icon press back" onclick={() => orb.focus("")} aria-label="Back">
+        <Icon name="chevron-left" size={16} />
+      </button>
+    {/if}
+    <div class="name">
+      <h1 title={d.draft ? "" : tidy(d.path)}>{d.draft ? "New file" : name}</h1>
+      <span class="where">
+        <span class="dev" style:--u={machine?.hue ? `var(--hue${machine.hue})` : undefined}></span>
+        <span class="wtext">{[device, folder].filter(Boolean).join(" · ")}</span>
+      </span>
     </div>
-  {/if}
-
-  {#if error}
-    <div class="file-state error">{error}</div>
-  {:else if loading}
-    <div class="file-state">Loading…</div>
-  {:else if isImage && (binary || isSvg)}
-    <div class="media-stage scroll">
-      <button type="button" class="img-zoom-btn" onclick={() => (imgZoom = imgZoom === 1 ? 2 : 1)} aria-label="Toggle image zoom">
-        <img
-          src={mediaSrc}
-          alt={parsed?.name || "image"}
-          style="transform: scale({imgZoom}); transform-origin: center center;"
-        />
+    <div class="right">
+      {#if d.status === "conflict"}
+        <span class="status alarm" role="alert">
+          changed on {machine?.name || "another device"}:
+          <button type="button" class="ink" onclick={() => file.reload()}>reload</button>, or
+          <button type="button" class="ink" onclick={() => file.keepMine()}>keep mine</button>
+        </span>
+      {:else if d.status === "error" && !failed}
+        <span class="status alarm" role="alert">{d.error}</span>
+      {:else if d.loaded && kind === "text"}
+        <span class="status" aria-live="polite">{d.status === "saving" ? "saving" : d.draft ? "draft" : "saved"}</span>
+      {/if}
+      {#if kind === "image"}
+        <span class="seg">
+          <button type="button" onclick={() => (imgZoom = Math.max(0.25, +(imgZoom - 0.25).toFixed(2)))} aria-label="Zoom out">−</button>
+          <button type="button" onclick={() => (imgZoom = 1)}>{Math.round(imgZoom * 100)}%</button>
+          <button type="button" onclick={() => (imgZoom = Math.min(4, +(imgZoom + 0.25).toFixed(2)))} aria-label="Zoom in">+</button>
+        </span>
+      {/if}
+      <button type="button" class="new press" onclick={() => orb.newFileBeside(id)} title="New file ({modKey("N", true)})">+ new</button>
+      <button type="button" class="icon press" onclick={menu} aria-label="File options" title="File options">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3" cy="8" r="1.3" /><circle cx="8" cy="8" r="1.3" /><circle cx="13" cy="8" r="1.3" /></svg>
       </button>
     </div>
-  {:else if isVideo && binary}
-    <div class="media-stage">
+  </header>
+
+  {#snippet nameLine()}
+    {#if startedDraft}
+      <div class="name-line">
+        {#if d.draft}
+          <input
+            class="fname"
+            value={d.named ? d.name : ""}
+            placeholder={d.name}
+            oninput={e => file.rename(e.currentTarget.value)}
+            onkeydown={e => {
+              if (e.key === "Enter" || e.key === "ArrowDown") {
+                e.preventDefault();
+                editor?.focus();
+              }
+            }}
+            aria-label="File name"
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+          />
+        {:else}
+          <span class="fname">{name}</span>
+        {/if}
+      </div>
+    {/if}
+  {/snippet}
+
+  {#if !d.loaded}
+    <p class="state">Loading…</p>
+  {:else if failed}
+    <p class="state alarm">{d.error}</p>
+  {:else if kind === "image"}
+    <div class="media scroll">
+      <button type="button" class="zoom" onclick={() => (imgZoom = imgZoom === 1 ? 2 : 1)} aria-label="Toggle image zoom">
+        <img src={mediaSrc} alt={name} style="transform: scale({imgZoom});" />
+      </button>
+    </div>
+  {:else if kind === "video"}
+    <div class="media">
       <!-- svelte-ignore a11y_media_has_caption -->
       <video controls playsinline src={mediaSrc}></video>
     </div>
-  {:else if isAudio && binary}
-    <div class="media-stage">
-      <audio controls src={mediaSrc}></audio>
-    </div>
-  {:else if isPdf && binary}
-    <iframe class="pdf-frame" src={mediaSrc} title={parsed?.name || "PDF"}></iframe>
-  {:else if binary}
-    <div class="file-state binary-state">
-      <span>Binary file · {mime} · {size} bytes</span>
-      <button type="button" class="btn-download" onclick={downloadFile}>
-        <Icon name="download" size={13} />
-        <span>Download</span>
-      </button>
+  {:else if kind === "raw" && d.mime === "application/pdf" && d.binary}
+    <iframe class="pdf" src={mediaSrc} title={name}></iframe>
+  {:else if kind === "raw" && d.mime.startsWith("audio/") && d.binary}
+    <div class="media"><audio controls src={mediaSrc}></audio></div>
+  {:else if kind === "raw"}
+    <div class="state binary">
+      <span>Binary file · {d.mime} · {d.size} bytes</span>
+      <button type="button" class="btn" onclick={download}><Icon name="download" size={13} /><span>Download</span></button>
     </div>
   {:else}
-    <textarea
-      class="code-editor scroll"
-      bind:value={content}
-      spellcheck="false"
-      aria-label={parsed?.name || "File editor"}
-    ></textarea>
+    {#key mode}
+      <Editor
+        bind:this={editor}
+        text={file.doc.content}
+        {mode}
+        {unit}
+        caret={d.draft ? null : caret}
+        autofocus={d.draft || (orb.wide && !matchMedia("(pointer: coarse)").matches)}
+        placeholder={d.draft ? "Start writing" : ""}
+        label={name}
+        head={nameLine}
+        onchange={text => file.edit(text)}
+      />
+    {/key}
   {/if}
 </section>
 
 <style>
   .file-pane {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
     display: flex;
     flex-direction: column;
     height: 100%;
-    min-height: 0;
-    background: var(--bg);
-    color: var(--ink);
+    background: var(--panel);
+    color: var(--fg);
   }
-  .file-head {
+  .head {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    height: 32px;
-    padding: 0 14px;
-    border-bottom: 1px solid var(--hair);
-    background: var(--well);
+    gap: 12px;
+    height: 52px;
     flex-shrink: 0;
+    padding: 0 16px 0 24px;
   }
-  .file-head-left {
+  .name {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 12px;
     min-width: 0;
   }
-  .dirty-dot {
-    color: var(--accent);
-    font-size: 13px;
-    line-height: 1;
-    flex-shrink: 0;
-  }
-  .file-path {
-    font-family: var(--mono);
-    font-size: 11.5px;
-    color: var(--ink2);
+  h1 {
+    min-width: 0;
+    font-size: var(--titles);
+    font-weight: 600;
+    white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .where {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    color: var(--meta);
+    font-size: 13px;
     white-space: nowrap;
   }
-  .file-head-actions {
+  .wtext { overflow: hidden; text-overflow: ellipsis; }
+  .right {
+    margin-left: auto;
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 14px;
     flex-shrink: 0;
+    min-width: 0;
   }
+  .status {
+    font-size: var(--secondary);
+    color: var(--faint);
+    white-space: nowrap;
+  }
+  .status.alarm {
+    color: var(--rupture-ink);
+    white-space: normal;
+    text-align: right;
+  }
+  .ink {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    font-weight: 600;
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
+    cursor: pointer;
+  }
+  .new {
+    height: 30px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--r-row);
+    background: transparent;
+    color: var(--meta);
+    font-size: var(--ui);
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .icon {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--r-row);
+    background: transparent;
+    color: var(--meta);
+    cursor: pointer;
+  }
+  .new:hover, .icon:hover { background: var(--recessed); color: var(--fg); }
+  .back { margin-left: -8px; }
   .seg {
     display: inline-flex;
-    border: 1px solid var(--line);
-    border-radius: 4px;
-    overflow: hidden;
+    gap: 2px;
+    padding: 2px;
+    border-radius: var(--r-row);
+    background: var(--recessed);
   }
   .seg button {
-    font-family: var(--mono);
-    font-size: 10px;
     padding: 3px 8px;
+    border: 0;
     background: transparent;
-    color: var(--ink2);
-    border: 0;
+    color: var(--mute);
+    font: var(--caption) var(--font-mono);
     cursor: pointer;
   }
-  .btn-subtle,
-  .btn-save {
-    font-family: var(--mono);
-    font-size: 10px;
-    padding: 3px 8px;
-    border-radius: 4px;
-    border: 1px solid var(--line);
-    background: var(--bg);
-    color: var(--ink2);
-    cursor: pointer;
-  }
-  .btn-save {
-    border-color: var(--accent);
-    color: var(--accent);
-    font-weight: 600;
-  }
-  .btn-save:hover {
-    background: var(--accent);
-    color: #fff;
-  }
-  .conflict-bar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding: 8px 14px;
-    background: color-mix(in srgb, var(--accent) 12%, var(--well));
-    border-bottom: 1px solid var(--accent);
-    font-family: var(--mono);
-    font-size: 11px;
-  }
-  .conflict-actions {
-    display: flex;
-    gap: 6px;
-  }
-  .file-state {
-    padding: 24px;
-    font-family: var(--mono);
-    font-size: 12px;
-    color: var(--ink3);
-  }
-  .file-state.error {
-    color: var(--err, #d93829);
-  }
-  .code-editor {
-    flex: 1;
+  .name-line { margin: 0 0 14px; }
+  .fname {
+    display: block;
     width: 100%;
-    min-height: 0;
+    padding: 0;
     border: 0;
-    outline: 0;
-    resize: none;
-    padding: 16px 20px;
-    background: var(--bg);
-    color: var(--ink);
-    font-family: var(--font-mono);
-    font-size: 14px;
-    line-height: 1.5;
-    tab-size: 2;
+    outline: none;
+    background: transparent;
+    color: var(--meta);
+    font: 400 13px/1.6 var(--font-mono);
   }
-  .media-stage {
+  .fname::placeholder { color: var(--faint); opacity: 1; }
+  .fname:focus { color: var(--fg); }
+  .fname:focus::placeholder { color: var(--meta); }
+  .state {
+    padding: 28px 24px;
+    font-size: var(--secondary);
+    color: var(--faint);
+  }
+  .state.binary { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; color: var(--meta); }
+  .media {
     flex: 1;
     min-height: 0;
     overflow: auto;
@@ -363,74 +451,20 @@
     align-items: center;
     justify-content: center;
     padding: 24px;
-    background: var(--well);
+    background: var(--raised);
   }
-  .img-zoom-btn {
-    border: 0;
-    padding: 0;
-    background: transparent;
-    cursor: zoom-in;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .media-stage img {
-    max-width: 100%;
-    max-height: 100%;
-    border-radius: 4px;
-    cursor: zoom-in;
-    transition: transform 0.12s ease;
-  }
-  .media-stage video {
-    max-width: 100%;
-    max-height: 100%;
-    border-radius: 6px;
-    background: #000;
-  }
-  .media-stage audio {
-    width: min(460px, 100%);
-  }
-  .pdf-frame {
-    flex: 1;
-    width: 100%;
-    min-height: 0;
-    border: 0;
-    background: var(--well);
-  }
-  .binary-state {
-    flex-direction: column;
-    gap: 12px;
-  }
-  .btn-icon {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 24px;
-    height: 24px;
-    border: 0;
-    border-radius: 5px;
-    background: transparent;
-    color: var(--mute);
-    cursor: pointer;
-    text-decoration: none;
-  }
-  .btn-icon:hover {
-    background: var(--hover);
-    color: var(--fg);
-  }
-  .btn-download {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 6px 12px;
-    border: 0;
-    border-radius: 6px;
-    background: var(--chip);
-    color: var(--fg);
-    font-size: 12.5px;
-    cursor: pointer;
-  }
-  .btn-download:hover {
-    background: var(--hover);
+  .zoom { padding: 0; border: 0; background: transparent; cursor: zoom-in; }
+  .media img { max-width: 100%; max-height: 100%; border-radius: var(--r-row); transition: transform 120ms var(--ease-out); }
+  .media video { max-width: 100%; max-height: 100%; border-radius: var(--r-row); background: #000; }
+  .media audio { width: min(460px, 100%); }
+  .pdf { flex: 1; width: 100%; min-height: 0; border: 0; background: var(--raised); }
+  @media (max-width: 799px) {
+    .head { height: auto; min-height: 56px; padding: 8px 8px 8px 12px; gap: 8px; flex-wrap: wrap; }
+    .name { flex-direction: column; align-items: flex-start; gap: 0; flex: 1; }
+    h1 { max-width: 100%; }
+    .where { font-size: var(--caption); }
+    .right { gap: 6px; }
+    .status.alarm { order: 9; flex-basis: 100%; text-align: left; }
+    .right:has(.alarm) { flex-wrap: wrap; flex-basis: 100%; justify-content: flex-end; }
   }
 </style>

@@ -3,10 +3,13 @@
   import { extractMentionedMedia } from "../lib/assets.js";
   import { stripAnsi, tokenizeText } from "../lib/utils.js";
   import MarkdownBlocks from "./MarkdownBlocks.svelte";
-  import ActionItem from "./ActionItem.svelte";
   import AgentSignal from "./AgentSignal.svelte";
+  import WorkLine from "./WorkLine.svelte";
 
-  let { row, tabId, expandedMap, onToggle } = $props();
+  // gap: the space above this row in the reading column.
+  // bubble: this text row's place in the bubble its message's words share (lib/bubbles.js);
+  // inner: the space above it inside that bubble.
+  let { row, tabId, expandedMap, onToggle, gap = 18, bubble = "", inner = 0 } = $props();
 
   let noteExpanded = $state(false);
   let expandedChildren = $state({});
@@ -144,6 +147,7 @@
   {/if}
 {/snippet}
 
+<div class="rec" class:you={row.kind === "you"} style:padding-top="{gap}px">
 {#if row.kind === "you"}
   <div class="row-you">
     {#if row.via}
@@ -212,7 +216,13 @@
 {:else if row.kind === "md"}
   <div class="row-said">
     {#if row.block}
-      <MarkdownBlocks blocks={[row.block]} onOpenFile={openDetectedFile} {tabId} />
+      {#if bubble}
+        <div class="bubble {bubble}" style:padding-top={bubble === "middle" || bubble === "last" ? `${inner}px` : undefined}>
+          <MarkdownBlocks blocks={[row.block]} onOpenFile={openDetectedFile} {tabId} />
+        </div>
+      {:else}
+        <MarkdownBlocks blocks={[row.block]} onOpenFile={openDetectedFile} {tabId} />
+      {/if}
       {@const readyMedia = mentionedMedia.filter(m => m.kind !== "image" || thumbs[m.ref])}
       {#if readyMedia.length > 0}
         <div class="row-media-strip">
@@ -263,30 +273,8 @@
     {clean}
   </button>
 {:else if row.kind === "run"}
-  {@const actions = row.actions || []}
-  <div class="row-said">
-    {#if actions.length === 1}
-      <ActionItem action={actions[0]} {tabId} {expandedMap} onToggle={key => onToggle(key, row.k)} />
-    {:else if actions.length > 1}
-      {@const groupOpen = !!expandedMap.get(row.k)}
-      <div class="run-group">
-        <button class="run-head" type="button" data-no-copy onclick={() => onToggle(row.k)} aria-expanded={groupOpen}>
-          <span class="run-glyph" aria-hidden="true">{groupOpen ? "⌄" : "›"}</span>
-          <b class:live={row.live} class:open={groupOpen}>{row.live ? "working" : "worked"}</b>
-          <span class="run-what">{[row.what, !groupOpen && row.now].filter(Boolean).join(" · ")}</span>
-          {#if row.failed > 0}
-            <em class="failed">{row.failed} failed</em>
-          {/if}
-        </button>
-        {#if groupOpen}
-          <div class="run-body">
-            {#each actions as a (a.k)}
-              <ActionItem action={a} {tabId} {expandedMap} {onToggle} />
-            {/each}
-          </div>
-        {/if}
-      </div>
-    {/if}
+  <div class="row-run">
+    <WorkLine {row} {tabId} {expandedMap} {onToggle} />
     {@render pictures()}
   </div>
 {:else if row.kind === "peer" && row.exchange}
@@ -400,41 +388,69 @@
     {/if}
   </div>
 {/if}
+</div>
 
 <style>
+  /* One centred reading column: the user's words in a bubble on the right, Orb's prose under
+     its work line. */
+  .rec {
+    min-width: 0;
+    font-size: var(--prose);
+    line-height: 1.7;
+  }
   .row-you {
     display: flex;
     flex-direction: column;
-    align-items: flex-start;
+    align-items: flex-end;
     gap: 4px;
-    padding: 18px 0 12px 0;
     min-width: 0;
     max-width: 100%;
   }
   .via {
-    font-size: 11.5px;
-    font-weight: 700;
-    color: var(--mute);
+    font-size: var(--caption);
+    color: var(--meta);
   }
   .you-bubble {
     margin: 0;
-    width: 100%;
-    max-width: 100%;
+    max-width: 72%;
     min-width: 0;
-    padding: 9px 13px;
+    padding: 10px 15px;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     word-break: break-word;
-    border-radius: var(--radius-md);
-    background: var(--recessed);
-    line-height: 1.5;
+    border-radius: var(--r-bubble);
+    background: var(--sunk);
+    font-size: var(--message);
+    line-height: 1.55;
+  }
+  /* The assistant's words: a tinted bubble on the left, drawn a block at a time; code, tables,
+     images and diagrams sit under it at the column's full width. */
+  .bubble {
+    width: fit-content;
+    max-width: min(620px, 86%);
+    padding: 11px 15px;
+    border-radius: var(--r-bubble);
+    background: var(--bubble);
+  }
+  .bubble.first, .bubble.middle, .bubble.last { width: min(620px, 86%); }
+  .bubble.first { padding-bottom: 0; border-radius: var(--r-bubble) var(--r-bubble) 0 0; }
+  .bubble.middle { padding-bottom: 0; border-radius: 0; }
+  .bubble.last { border-radius: 0 0 var(--r-bubble) var(--r-bubble); }
+  /* Rows end on fractional pixels: a band of the bubble's own fill closes the seam between pieces. */
+  .bubble.middle, .bubble.last { box-shadow: 0 -1px 0 0 var(--bubble); }
+  .bubble :global(.md-p), .bubble :global(.md-h3), .bubble :global(.md-h4), .bubble :global(.md-li), .bubble :global(.md-quote) { margin: 0; }
+  .bubble :global(.md-code), .bubble :global(.md-quote) { background: var(--bubble-code); }
+  @media (max-width: 799px) {
+    .you-bubble { max-width: 86%; }
+    .bubble { max-width: 92%; }
+    .bubble.first, .bubble.middle, .bubble.last { width: 92%; }
   }
   .tok-skill {
     padding: 0 5px;
-    border-radius: 0;
-    font-weight: 700;
-    color: var(--bg);
-    background: var(--fg);
+    border-radius: var(--r);
+    font-weight: 600;
+    color: var(--fg);
+    background: var(--sunk);
   }
   .tok-file {
     font-family: var(--font-mono);
@@ -461,11 +477,12 @@
   }
   .md-link:hover { text-decoration-color: var(--rupture); }
   .row-said {
-    padding: 4px 0;
     min-width: 0;
     max-width: 100%;
     overflow-wrap: anywhere;
   }
+  .row-said :global(p) { max-width: 70ch; }
+  .row-run { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
   .row-media-strip {
     display: flex;
     flex-wrap: wrap;
@@ -483,7 +500,7 @@
     width: 100%;
     height: 128px;
     padding: 0;
-    border: 1px solid var(--rule-soft);
+    border: 0;
     background: var(--raised);
     overflow: hidden;
     display: grid;
@@ -497,7 +514,7 @@
     display: block;
   }
   .row-media-kind {
-    font-size: 11px;
+    font-size: var(--caption);
     font-weight: 600;
     color: var(--meta);
   }
@@ -510,7 +527,7 @@
   .row-media-name {
     flex: 1;
     min-width: 0;
-    font-size: 11px;
+    font-size: var(--caption);
     color: var(--meta);
     white-space: nowrap;
     overflow: hidden;
@@ -522,42 +539,42 @@
     background: transparent;
     color: var(--meta);
     font: inherit;
-    font-size: 10.5px;
+    font-size: var(--caption);
     font-weight: 600;
     cursor: pointer;
     flex-shrink: 0;
   }
   .row-media-split:hover { color: var(--fg); }
   .row-peer {
-    margin: 6px 0;
-    padding: 10px 12px;
+    padding: 10px 14px;
+    border-radius: var(--r-row);
     background: var(--raised);
     display: flex;
     flex-direction: column;
     gap: 5px;
     container-type: inline-size;
+    font-size: var(--ui);
+    line-height: 1.55;
   }
   .peer-children {
     display: flex;
     flex-direction: column;
+    gap: 2px;
     margin-top: 2px;
   }
   .peer-child-wrap {
     display: flex;
     flex-direction: column;
   }
-  .peer-child-wrap + .peer-child-wrap::before {
-    content: '';
-    height: 1px;
-    background: repeating-linear-gradient(90deg, var(--rule) 0 4px, transparent 4px 8px);
-  }
+
   .peer-child {
     display: flex;
     align-items: center;
     gap: 12px;
     width: 100%;
     min-width: 0;
-    padding: 10px 0;
+    padding: 8px 10px;
+    background: var(--recessed) !important;
     border: 0;
     border-radius: var(--radius-sm);
     background: transparent;
@@ -565,9 +582,9 @@
     cursor: pointer;
     transition: background-color var(--t-fast) var(--ease);
   }
-  .peer-child:hover { background: var(--hover); }
+  .peer-child:hover { background: var(--sunk) !important; }
   .peer-child.is-done { opacity: 0.78; }
-  .peer-child.is-failed { color: var(--rupture); }
+  .peer-child.is-failed { color: var(--fail-ink); }
   .peer-child-role {
     flex: none;
     width: 11ch;
@@ -595,7 +612,7 @@
   }
   .peer-child-chev {
     flex-shrink: 0;
-    font-size: 11px;
+    font-size: var(--caption);
     color: var(--meta);
     transition: transform var(--t-fast) var(--ease);
   }
@@ -610,7 +627,7 @@
     gap: 4px;
   }
   .peer-child-detail-prompt {
-    font-size: 11.5px;
+    font-size: var(--caption);
     line-height: 1.4;
     color: var(--fg);
     white-space: pre-wrap;
@@ -619,17 +636,17 @@
   .peer-child-detail-step {
     margin: 0;
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: var(--caption);
     line-height: 1.4;
     color: var(--meta);
     white-space: pre-wrap;
     word-break: break-word;
   }
   .peer-child-detail-state {
-    font-size: 11px;
+    font-size: var(--caption);
     color: var(--meta);
   }
-  .row-peer.is-failed .peer-who { color: var(--rupture); }
+  .row-peer.is-failed .peer-who { color: var(--fail-ink); }
   .peer-head {
     display: flex;
     align-items: center;
@@ -670,17 +687,11 @@
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    font-size: 11px;
+    font-size: var(--caption);
     color: var(--meta);
   }
-  .peer-status.live {
-    color: var(--active);
-    font-weight: 600;
-  }
-  .peer-status.failed {
-    color: var(--rupture);
-    font-weight: 600;
-  }
+  .peer-status.live { color: var(--amber); }
+  .peer-status.failed { color: var(--fail-ink); }
   .peer-body {
     margin: 0;
     font-size: var(--body);
@@ -726,7 +737,7 @@
     margin: 0 0 6px;
     padding: 0;
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: var(--caption);
     color: var(--meta);
     white-space: pre-wrap;
   }
@@ -738,76 +749,24 @@
   .row-note {
     display: block;
     width: 100%;
-    padding: 5px 0;
+    padding: 0;
     border: 0;
     background: none;
     text-align: left;
     cursor: pointer;
     font-family: var(--font-mono);
-    font-size: 12.5px;
+    font-size: 13px;
     color: var(--meta);
     white-space: pre-wrap;
     transition: color var(--t-fast) var(--ease);
   }
   .row-note:hover { color: var(--mute); }
+  .row-note.alarm { color: var(--fail-ink) !important; }
   .row-note.folded {
     display: -webkit-box;
     -webkit-line-clamp: 3;
     -webkit-box-orient: vertical;
     overflow: hidden;
-  }
-  .run-head {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    width: 100%;
-    padding: 4px 6px;
-    margin: 0 -6px;
-    border: 0;
-    border-radius: 0;
-    background: none;
-    text-align: left;
-    cursor: pointer;
-    font-family: var(--font-mono);
-    font-size: 12.5px;
-    color: var(--mute);
-    user-select: none;
-    transition: background-color var(--t-fast) var(--ease);
-  }
-  @media (hover: hover) {
-    .run-head:hover { background: var(--hover); }
-  }
-  .run-glyph {
-    width: 14px;
-    display: grid;
-    place-items: center;
-    flex-shrink: 0;
-    color: var(--meta);
-  }
-  .run-head b {
-    flex-shrink: 0;
-    min-width: 64px;
-    font-weight: 500;
-    color: var(--mute);
-  }
-  .run-head b.live, .run-head b.open { color: var(--fg); }
-  .run-what {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-    color: var(--meta);
-  }
-  .run-head em.failed {
-    flex-shrink: 0;
-    font-style: normal;
-    font-size: 11.5px;
-    font-weight: 500;
-    color: var(--rupture);
-  }
-  .run-body {
-    padding-left: 16px;
   }
   .pictures {
     display: flex;
@@ -817,8 +776,8 @@
   }
   .pic-btn {
     padding: 0;
-    border: 1px solid var(--fg);
-    border-radius: 0;
+    border: 0;
+    border-radius: var(--r);
     overflow: hidden;
     background: var(--raised);
     cursor: zoom-in;
@@ -832,16 +791,15 @@
   .pic-ph {
     width: 96px;
     height: 112px;
-    border-radius: 0;
+    border-radius: var(--r);
     background: var(--recessed);
-    border: 1px solid var(--rule);
     flex-shrink: 0;
   }
   .you-bubble.editable {
     cursor: pointer;
   }
   .you-bubble.editable:hover {
-    outline: 1px solid var(--line, var(--rule));
+    background: var(--sunk);
   }
   .tok-file-btn {
     background: none;
@@ -856,11 +814,10 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
-    width: min(540px, 100%);
-    background: var(--well, var(--recessed));
-    border: 1px solid var(--accent);
-    border-radius: 6px;
-    padding: 8px 10px;
+    width: min(100%, 560px);
+    background: var(--recessed);
+    border-radius: var(--r-bubble);
+    padding: 9px 14px;
   }
   .you-edit-input {
     width: 100%;
@@ -869,9 +826,9 @@
     resize: vertical;
     background: transparent;
     color: var(--ink, var(--fg));
-    font-family: var(--mono);
-    font-size: 12.5px;
-    line-height: 1.5;
+    font-family: var(--font-human);
+    font-size: var(--message);
+    line-height: 1.6;
   }
   .you-edit-actions {
     display: flex;
@@ -880,41 +837,37 @@
     gap: 8px;
   }
   .you-edit-hint {
-    font-family: var(--mono);
-    font-size: 10px;
-    color: var(--ink3, var(--meta));
+    font-size: var(--caption);
+    color: var(--faint);
   }
   .you-edit-btns {
     display: flex;
     gap: 6px;
   }
   .edit-btn {
-    font-family: var(--mono);
-    font-size: 10px;
-    padding: 3px 8px;
-    border: 1px solid var(--line, var(--rule));
-    border-radius: 4px;
-    background: var(--bg);
-    color: var(--ink2, var(--fg));
+    font-size: var(--caption);
+    height: 26px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--r);
+    background: var(--sunk);
+    color: var(--fg);
     cursor: pointer;
   }
   .edit-btn.primary {
-    border-color: var(--accent);
-    background: var(--accent);
-    color: #fff;
+    background: var(--fg);
+    color: var(--panel);
   }
   .branch-pill {
     display: inline-flex;
     align-items: center;
     gap: 4px;
     margin-top: 4px;
-    padding: 1px 6px;
-    border: 1px solid var(--line, var(--rule));
-    border-radius: 999px;
-    background: var(--well, var(--recessed));
-    font-family: var(--mono);
-    font-size: 10px;
-    color: var(--ink2, var(--meta));
+    padding: 0 4px;
+    border-radius: var(--r);
+    background: var(--raised);
+    font-size: var(--caption);
+    color: var(--meta);
   }
   .branch-btn {
     border: 0;
@@ -925,9 +878,7 @@
     font-size: 12px;
     line-height: 1;
   }
-  .branch-btn:hover {
-    color: var(--accent);
-  }
+  .branch-btn:hover { color: var(--fg); }
   .branch-count {
     min-width: 28px;
     text-align: center;

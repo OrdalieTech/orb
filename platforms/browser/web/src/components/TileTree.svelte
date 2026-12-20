@@ -126,11 +126,11 @@
     {:else}
       {#if orb.isSplit}
         <div class="home-tile-strip">
-          <span class="home-tile-title">new session</span>
+          <span class="home-tile-title">New conversation</span>
           <span class="spacer"></span>
           <button type="button" class="tile-btn" onclick={() => orb.splitActiveTile("right", "", node.id)} title="Split right (⌘/Alt+D)">▯|▯</button>
           <button type="button" class="tile-btn" onclick={() => orb.splitActiveTile("bottom", "", node.id)} title="Split down (⌘/Alt+⇧D)">▭/▭</button>
-          <button type="button" class="tile-btn" onclick={() => orb.closeTile(node.id)} title="Close tile (⌘/Alt+⇧W)">×</button>
+          <button type="button" class="tile-btn" onclick={() => orb.closeTile(node.id)} title="Close pane (Alt+W)">×</button>
         </div>
       {/if}
       <Home tileId={node.id} />
@@ -164,11 +164,12 @@
     display: flex;
     flex-direction: column;
   }
+  /* Split panes separate by a 2px gap of the sidebar's tone, never a line. */
   .split-gutter {
     position: relative;
     flex-shrink: 0;
-    width: 1px;
-    background: var(--rule);
+    width: 2px;
+    background: var(--side);
     cursor: col-resize;
     z-index: 2;
     transition: background-color var(--t-fast) var(--ease);
@@ -180,7 +181,7 @@
   }
   .split-gutter.vertical {
     width: auto;
-    height: 1px;
+    height: 2px;
     cursor: row-resize;
   }
   .split-gutter.vertical::before {
@@ -188,7 +189,7 @@
   }
   .split-gutter:hover,
   .split-gutter.dragging {
-    background: var(--fg);
+    background: var(--sunk);
   }
   .tile-leaf {
     position: relative;
@@ -216,9 +217,7 @@
     z-index: 4;
     transition: background-color var(--t-fast) var(--ease);
   }
-  .tile-leaf.split-leaf.focused::before {
-    background: var(--fg);
-  }
+
   .home-tile-strip {
     display: flex;
     align-items: center;
@@ -226,10 +225,9 @@
     height: 30px;
     flex-shrink: 0;
     padding: 0 10px;
-    border-bottom: 1px solid var(--rule);
-    background: var(--bg);
-    font-family: var(--font-mono);
-    font-size: 11.5px;
+    background: var(--raised);
+    font-family: var(--font-human);
+    font-size: var(--caption);
     color: var(--meta);
     user-select: none;
   }
@@ -245,7 +243,7 @@
     cursor: pointer;
     padding: 1px 5px;
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: var(--caption);
     border-radius: var(--radius-sm);
     transition: color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
   }
@@ -259,10 +257,10 @@
     pointer-events: none;
     display: grid;
     place-items: center;
-    background: color-mix(in srgb, var(--fg) 8%, transparent);
-    border: 1px solid var(--fg);
+    border-radius: var(--r-bubble);
+    background: color-mix(in srgb, var(--fg) 10%, transparent);
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: var(--caption);
     font-weight: 600;
     color: var(--fg);
   }

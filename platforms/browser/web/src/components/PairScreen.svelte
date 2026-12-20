@@ -165,13 +165,11 @@
   .brand-name {
     font-size: 13px;
     font-weight: 700;
-    letter-spacing: -0.01em;
     color: var(--fg);
   }
   h1 {
     margin: 2px 0 6px;
     font-size: 20px;
-    letter-spacing: -0.025em;
   }
   .sub { color: var(--mute); font-size: var(--small); line-height: 1.5; }
   .crumb {
@@ -185,7 +183,7 @@
     border: 1px solid var(--rule);
     border-radius: var(--radius-sm);
     background: var(--bg);
-    font-size: 11.5px;
+    font-size: var(--caption);
     color: var(--meta);
   }
   .crumb li { display: inline-flex; align-items: center; gap: 5px; }
@@ -223,7 +221,7 @@
     background: var(--bg);
     transition: border-color var(--t-fast) var(--ease);
   }
-  .code-in:focus-visible { outline: 0; border-color: var(--rule-focus); }
+  .code-in:focus-visible { outline: 0; border-color: transparent; }
   .preview {
     margin-bottom: 14px;
     padding: 11px 13px;
@@ -237,7 +235,6 @@
     margin: 5px 0 2px;
     font-family: var(--font-mono);
     font-size: 22px;
-    letter-spacing: 0.04em;
   }
   .fp-box {
     margin: 14px 0 4px;
@@ -252,13 +249,12 @@
     margin: 0 0 4px;
     font-family: var(--font-mono);
     font-size: 28px;
-    letter-spacing: 0.08em;
     color: var(--fg);
   }
   .fp-id {
     margin: 0;
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: var(--caption);
     word-break: break-all;
   }
   .wait-row {

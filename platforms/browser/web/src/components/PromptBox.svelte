@@ -1,8 +1,11 @@
 <script>
   import { onDestroy, untrack } from "svelte";
   import { orb } from "../lib/store.svelte.js";
-  import { ago, base, extractTransferFiles, formatTokens, HOME_COMMANDS, isExternalFileTransfer, tidy, tightestWindow, usageLabel } from "../lib/utils.js";
+  import { extractTransferFiles, HOME_COMMANDS, isExternalFileTransfer } from "../lib/utils.js";
   import Icon from "./Icon.svelte";
+  import Dial from "./Dial.svelte";
+  import Orbits from "./Orbits.svelte";
+  import { contextOf, levelBars, planShare, shortModel, usageOf } from "../lib/conversation.js";
 
   let {
     tab = null, // null = Home prompt
@@ -11,6 +14,8 @@
     assetsOpen = false,
     onToggleAssets = null,
     onSent = () => {},
+    onTab = null, // New: ⇥ walks the route's stops
+    onEmptyEnter = null, // New: ⏎ on an empty line opens the current stop
   } = $props();
 
   let textarea = $state(null);
@@ -165,21 +170,7 @@
     }
   });
 
-  let fresh = $derived(!tab && aim.machine ? orb.defaultsByPeer[aim.machine.id] : null);
-  let modelInfo = $derived(
-    tab || (fresh ? { model: fresh.default, levels: fresh.levels, thinking: fresh.thinking } : null),
-  );
-  let modelLabel = $derived.by(() => {
-    const raw = modelInfo?.model;
-    if (raw) return raw.split("/").slice(1).join("/") || raw;
-    if (tab?.loaded && !tab.asleep && !tab.models?.length) return "add API key";
-    if (!tab && aim.machine?.self && fresh && !fresh.models?.length) return "add API key";
-    return "model";
-  });
-  let shownLevels = $derived((modelInfo?.levels || []).filter(l => l !== "off"));
-  let litCount = $derived(shownLevels.indexOf(modelInfo?.thinking) + 1);
   let targetPeer = $derived(tab ? tab.peer : aim.machine?.id || orb.state.self);
-  let targetHue = $derived(orb.getMachine(targetPeer)?.hue || 0);
   let previousPeer;
   $effect(() => {
     if (!tab && previousPeer && previousPeer !== targetPeer && attachments.length) {
@@ -188,16 +179,9 @@
     }
     previousPeer = targetPeer;
   });
-  let aimLabel = $derived.by(() => {
-    if (tab) return tab.remote ? tab.where : "this tab";
-    if (!aim.machine) return "no device";
-    const name = aim.machine.self ? "this tab" : aim.machine.name;
-    return `${name}${aim.cwd ? ` · ${base(aim.cwd)}` : ""}`;
-  });
   let homePlaceholder = $derived.by(() => {
     if (unavailable) return `${aim.machine.name} is unavailable`;
-    if (aim.cwd) return `Work in ${base(aim.cwd)}…`;
-    return "New conversation…";
+    return "Message, or / for commands";
   });
 
   // Compute slash / @ palette choices
@@ -347,9 +331,9 @@
         orb.stepTab(e.key === "ArrowRight" ? 1 : -1);
         return;
       }
-      if (orb.navMode === "sidebar" && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+      if (e.key === "ArrowUp" || e.key === "ArrowDown") {
         e.preventDefault();
-        orb.stepWorkspace(e.key === "ArrowDown" ? 1 : -1);
+        orb.stepActivity(e.key === "ArrowDown" ? 1 : -1);
         return;
       }
     }
@@ -401,76 +385,16 @@
       submit(tab?.busy ? "queue" : "send");
       return;
     }
+    if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && onTab) {
+      e.preventDefault();
+      onTab(1);
+      return;
+    }
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
-      submit("send");
+      if (!draft.trim() && !attachments.some(a => a.path) && onEmptyEnter) onEmptyEnter();
+      else submit("send");
     }
-  }
-
-  async function chooseWhere() {
-    const self = orb.getMachine(orb.state.self);
-    const now = aim;
-    const options = [];
-    for (const m of orb.launchers()) {
-      const at = now.machine?.id === m.id && tidy(now.cwd);
-      const hue = orb.getMachine(m.id)?.hue ?? 0;
-      options.push({
-        label: m.name,
-        detail: "home folder",
-        hue,
-        on: at === "" || at === "~",
-        value: () => orb.aimAt(m.id),
-      });
-      for (const f of (m.folders || []).filter(f => tidy(f.cwd) !== "~").slice(0, 5)) {
-        options.push({
-          label: tidy(f.cwd),
-          detail: `${m.name} · ${f.threads} thread${f.threads === 1 ? "" : "s"}`,
-          hue,
-          on: at === tidy(f.cwd),
-          value: () => orb.aimAt(m.id, f.cwd),
-        });
-      }
-      options.push({
-        label: `browse folders on ${m.name} ›`,
-        detail: "interactive explorer",
-        hue,
-        value: () => {
-          orb.explorerPeer = m.id;
-        },
-      });
-    }
-    for (const m of orb.home.machines || []) {
-      const hue = orb.getMachine(m.id)?.hue ?? 0;
-      for (const r of m.running || []) {
-        if (!r.open && !m.self) {
-          options.push({
-            label: r.label,
-            detail: r.busy ? "working · open it" : "running · open it",
-            hue,
-            value: () => orb.openEntry(`i:${r.instance}`),
-          });
-        }
-      }
-    }
-    if (self) {
-      options.push({
-        label: "this tab",
-        detail: "its own Orb · sandboxed js + workspace",
-        hue: self.hue ?? 0,
-        on: now.machine?.self,
-        value: () => orb.aimAt(orb.state.self),
-      });
-    }
-    const picked = await orb.pick("run on", options);
-    picked?.();
-  }
-
-  function isExternalFileDrag(e) {
-    const types = e.dataTransfer?.types;
-    if (!types) return false;
-    const arr = Array.from(types);
-    if (arr.includes("text/orb-tab")) return false;
-    return arr.includes("Files");
   }
 
   function normalizeFile(file) {
@@ -561,37 +485,23 @@
   let hasReadyAttachments = $derived(attachments.some(a => a.path && !a.uploading && !a.error));
   let canSend = $derived(hasText || hasReadyAttachments);
 
-  let contextPct = $derived(tab && tab.context > 0 ? Math.round(tab.context * 100) : 0);
-  let contextTooltip = $derived.by(() => {
-    if (!tab || !(tab.context > 0)) return "";
-    const used = tab.tokens ? formatTokens(tab.tokens) : "";
-    const limit = tab.contextWindow ? formatTokens(tab.contextWindow) : "";
-    if (used && limit) return `Context window: ${contextPct}% (${used} / ${limit} tokens)`;
-    if (used) return `Context window: ${contextPct}% (${used} tokens)`;
-    return `Context window: ${contextPct}% used`;
-  });
-  let tightWin = $derived.by(() => {
-    const w = tightestWindow(tab?.usage);
-    return w && w.left <= 35 ? w : null;
-  });
+  // The instruments in the foot: where it runs, the model and its reasoning, the context in use
+  // and the plan's windows.
+  let whereMachine = $derived(tab ? orb.getMachine(tab.peer) : null);
+  let whereEntry = $derived(tab ? (orb.home.entries || []).find(e => e.tab === tab.id) : null);
+  let whereName = $derived(whereEntry?.where || (whereMachine?.self ? whereMachine.name || "this tab" : whereMachine?.name || tab?.where || ""));
+  let whereHue = $derived(whereEntry?.hue ?? whereMachine?.hue ?? 0);
+  let whereFolder = $derived(whereEntry?.folder || (tab?.cwd || "").split(/[\\/]/).filter(Boolean).pop() || "");
+  let modelName = $derived(tab ? shortModel(tab.model) : "");
+  let bars = $derived(tab ? levelBars(tab.levels, tab.thinking) : { count: 0, lit: 0 });
+  let ctx = $derived(contextOf(tab));
+  let usage = $derived(usageOf(orb, tab));
+  let plan = $derived(planShare(usage));
 
-  function showPlan() {
-    const u = tab?.usage;
-    if (!u?.windows?.length) return;
-    orb.pick(
-      [tab.model?.split("/")[0], u.plan, `read ${ago(u.at)}`].filter(Boolean).join(" · "),
-      u.windows.map(w => ({
-        label: `${w.name} · ${Math.round(w.left)}% left`,
-        detail: w.resets
-          ? `resets ${new Date(w.resets).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })}`
-          : "",
-      })),
-    );
-  }
 </script>
 
 <form
-  class="prompt-deck"
+  class="composer"
   class:dragging
   data-prompt-key={tabKey}
   onsubmit={e => { e.preventDefault(); submit("send"); }}
@@ -628,113 +538,33 @@
           {#if att.uploading}
             <span class="sig-loader" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
           {/if}
-          <button
-            type="button"
-            class="attach-x"
-            aria-label="Remove {att.name}"
-            onclick={() => removeAttachment(att.id)}
-          >×</button>
+          <button type="button" class="attach-x" aria-label="Remove {att.name}" onclick={() => removeAttachment(att.id)}>
+            <Icon name="x" size={10} />
+          </button>
         </div>
       {/each}
     </div>
   {/if}
 
-  <div class="input-row">
-    <div class="input-stack">
-      <div class="prompt-mirror" bind:this={mirrorEl} aria-hidden="true">{@html highlightDraft(draft)}</div>
-      <textarea
-        bind:this={textarea}
-        class="prompt-input scroll"
-        rows="2"
-        maxlength="16384"
-        bind:value={draft}
-        oninput={e => { onInput(e); syncScroll(); }}
-        onscroll={syncScroll}
-        onkeyup={onKeyUp}
-        onkeydown={onKeyDown}
-        onpaste={onPaste}
-        placeholder={tab ? (busy ? "Steer…" : "Message…") : homePlaceholder}
-        aria-label="Message"
-      ></textarea>
-    </div>
+  <div class="field">
+    <div class="prompt-mirror" bind:this={mirrorEl} aria-hidden="true">{@html highlightDraft(draft)}</div>
+    <textarea
+      bind:this={textarea}
+      class="prompt-input scroll"
+      rows="1"
+      maxlength="16384"
+      bind:value={draft}
+      oninput={e => { onInput(e); syncScroll(); }}
+      onscroll={syncScroll}
+      onkeyup={onKeyUp}
+      onkeydown={onKeyDown}
+      onpaste={onPaste}
+      placeholder={tab ? (busy ? "Steer, or / for commands" : "Message, or / for commands") : homePlaceholder}
+      aria-label="Message"
+    ></textarea>
   </div>
 
-  <div class="deck-bar">
-    <button
-      type="button"
-      class="deck-chip aim"
-      disabled={!!tab}
-      onclick={chooseWhere}
-      aria-label={aimLabel}
-      title={tab ? [aimLabel, tidy(tab.cwd)].filter(Boolean).join(" · ") : "Where new sessions run"}
-    >
-      <i class="led" style="--hue: var(--hue{targetHue})"></i>
-      <span>{aimLabel}{!tab ? " ▾" : ""}</span>
-    </button>
-
-    <button
-      type="button"
-      class="deck-chip model"
-      onclick={() => {
-        if (modelLabel === "add API key") orb.openSettings("providers", targetPeer);
-        else orb.openModelDeck(tab);
-      }}
-      title={`${modelLabel} · Model and reasoning (Ctrl+M · Shift+Tab cycles reasoning)`}
-    >
-      <span class="model-name">{#if modelLabel.startsWith("claude-")}<span class="vendor">claude-</span>{modelLabel.slice(7)}{:else}{modelLabel}{/if}</span>
-      {#if shownLevels.length > 0}
-        <span class="meter" aria-hidden="true">
-          {#each shownLevels as _, i}
-            <i class:lit={i < litCount}></i>
-          {/each}
-        </span>
-      {/if}
-    </button>
-
-    {#if contextPct > 0}
-      <span class="deck-ctx" class:alarm={contextPct >= 80} title={contextTooltip}>{contextPct}%</span>
-    {/if}
-
-    {#if tightWin}
-      <button
-        type="button"
-        class="deck-quota"
-        class:alarm={tightWin.left < 15}
-        onclick={showPlan}
-        title={`${usageLabel(tab.usage)} · click for all windows`}
-      >
-        {Math.round(tightWin.left)}%
-      </button>
-    {/if}
-
-    {#if tab && assetsCount > 0 && onToggleAssets}
-      <button
-        type="button"
-        class="deck-assets"
-        class:on={assetsOpen}
-        onclick={onToggleAssets}
-        title="Conversation media & files"
-        aria-pressed={assetsOpen}
-        aria-label={`Assets (${assetsCount})`}
-      >
-        <Icon name="image" size={13} />
-        <span>{assetsCount}</span>
-      </button>
-    {/if}
-
-    {#if tab && tab.remote}
-      <button
-        type="button"
-        class="deck-icon"
-        class:on={orb.terminalTab === tab.id}
-        onclick={() => orb.toggleTerminal(tab.id)}
-        title="Terminal (Alt+J)"
-        aria-label="Terminal"
-      >
-        <Icon name="terminal" size={14} />
-      </button>
-    {/if}
-
+  <div class="foot">
     <input
       bind:this={fileInput}
       type="file"
@@ -742,120 +572,94 @@
       hidden
       onchange={e => { handleFiles(e.currentTarget.files); e.currentTarget.value = ""; }}
     />
-
-    <button
-      type="button"
-      class="deck-icon"
-      onclick={() => fileInput?.click()}
-      disabled={uploading || unavailable}
-      title="Attach file or drop anywhere in box"
-      aria-label="Attach file"
-    >
-      {#if uploading}…{:else}<Icon name="paperclip" size={14} />{/if}
+    <button type="button" class="ico press" onclick={() => fileInput?.click()} disabled={uploading || unavailable} title="Attach files, or drop them here" aria-label="Attach">
+      {#if uploading}<span class="sig-loader" aria-hidden="true"><i></i><i></i><i></i><i></i></span>{:else}<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>{/if}
     </button>
-
-    {#if busy && canSend}
-      <button type="button" class="deck-queue" onclick={() => submit("queue")} title="Queue for after this turn (Alt+Enter)">
-        queue
+    {#if onTab}
+      <span class="hint"><span class="key">⇥</span>next stop</span>
+    {:else if tab}
+      <button type="button" class="chip where press" onclick={() => (tab.remote ? (orb.explorerPeer = tab.peer) : orb.openDeviceMenu(orb.getMachine(tab.peer)))} title={[whereName, tab.cwd].filter(Boolean).join(" · ")}>
+        <span class="dev" style:--u={whereHue ? `var(--hue${whereHue})` : undefined}></span>
+        <span class="ctext">{[whereName, whereFolder].filter(Boolean).join(" · ")}</span>
       </button>
+      {#if assetsCount > 0 && onToggleAssets}
+        <button type="button" class="ico press" class:on={assetsOpen} onclick={onToggleAssets} title="Media and files in this conversation" aria-pressed={assetsOpen} aria-label={`Assets (${assetsCount})`}>
+          <Icon name="image" size={14} /><span class="num">{assetsCount}</span>
+        </button>
+      {/if}
+      {#if tab.remote}
+        <button type="button" class="ico press" class:on={orb.terminalTab === tab.id} onclick={() => orb.toggleTerminal(tab.id)} title="Terminal (Alt+J)" aria-label="Terminal">
+          <Icon name="terminal" size={14} />
+        </button>
+      {/if}
     {/if}
 
-    <button
-      type="submit"
-      class="te-action"
-      class:stop={busy && !canSend}
-      disabled={unavailable || (!canSend && !busy)}
-      aria-label={busy && !canSend ? "Stop" : busy ? "Steer" : "Send"}
-      title={busy && !canSend ? "Stop (Esc)" : busy ? "Steer (Enter)" : "Send (Enter · Shift+Enter newline)"}
-    ></button>
+    <div class="right">
+      {#if tab}
+        <button type="button" class="chip model press" onclick={e => orb.openModelDeck(tab, { anchor: e.currentTarget })} title="Model and reasoning">
+          <span class="mname">{modelName || "model"}</span>
+          {#if bars.count > 0}
+            <span class="lvl" aria-label="reasoning {tab.thinking || ''}">
+              {#each Array(bars.count) as _, i}<i class:on={i < bars.lit} style:height="{4 + i * (bars.count > 1 ? 9 / (bars.count - 1) : 0)}px"></i>{/each}
+            </span>
+          {/if}
+        </button>
+        <button type="button" class="chip ctx press" onclick={() => orb.toggleUsage(true)} title={ctx ? `Context ${Math.round(ctx.value * 100)}%${ctx.used && ctx.of ? `, ${ctx.used} of ${ctx.of} tokens` : ""}` : "Context"}>
+          <Dial value={ctx ? ctx.value : null} size={15} />
+          {#if ctx}<span class="num">{Math.round(ctx.value * 100)}%</span>{/if}
+        </button>
+      {/if}
+      {#if plan}
+        <button type="button" class="chip plan press" onclick={() => orb.toggleUsage(true)} title="Usage">
+          <Orbits windows={usage.windows} w={26} h={14} />
+          <span class="num">{plan.pct}%</span>
+        </button>
+      {/if}
+      {#if busy && canSend}
+        <button type="button" class="chip press" onclick={() => submit("queue")} title="Queue for after this turn (Alt+Enter)">queue</button>
+      {/if}
+      <button
+        type="submit"
+        class="send press"
+        class:off={!busy && !canSend}
+        disabled={unavailable || (!canSend && !busy)}
+        aria-label={busy && !canSend ? "Stop" : busy ? "Steer" : "Send"}
+        title={busy && !canSend ? "Stop (esc)" : busy ? "Steer (Enter)" : "Send (Enter, Shift+Enter for a new line)"}
+      >
+        {#if busy && !canSend}
+          <svg width="11" height="11" viewBox="0 0 10 10" aria-hidden="true"><rect width="10" height="10" rx="1.5" fill="currentColor" /></svg>
+        {:else}
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" /></svg>
+        {/if}
+      </button>
+    </div>
   </div>
 </form>
 
 <style>
-  .prompt-deck {
+  .composer {
     position: relative;
     flex-shrink: 0;
-    width: calc(100% - 2 * var(--margin));
-    max-width: 780px;
-    margin: 6px auto max(14px, env(safe-area-inset-bottom));
-    padding: 0;
-    border: 1px solid var(--rule);
-    border-radius: 5px;
-    background: var(--raised);
+    width: 100%;
+    margin: 0;
+    padding: 14px 12px 10px 16px;
+    border-radius: var(--r-box);
+    background: var(--float);
     container-type: inline-size;
   }
-  .attach-strip {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    padding: 10px 14px 0;
-  }
-  .attach-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    max-width: 220px;
-    padding: 3px 6px 3px 5px;
-    border: 1px solid var(--rule);
-    border-radius: 6px;
-    background: var(--recessed);
-    font-size: 11.5px;
-    color: var(--fg);
-  }
-  .attach-chip.err {
-    border-color: var(--rupture);
-    color: var(--rupture);
-  }
-  .attach-thumb {
-    width: 28px;
-    height: 28px;
-    border-radius: 4px;
-    object-fit: cover;
-    flex-shrink: 0;
-  }
-  .attach-name {
-    min-width: 0;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-  .attach-x {
-    flex-shrink: 0;
-    padding: 0 3px;
-    border: 0;
-    border-radius: var(--radius-sm);
-    background: none;
-    color: var(--meta);
-    font-size: 14px;
-    line-height: 1;
-    cursor: pointer;
-  }
-  .attach-x:hover {
-    background: var(--hover);
-    color: var(--fg);
-  }
-  .input-row {
-    display: flex;
-    align-items: flex-start;
-    padding: 12px 15px 4px;
-    gap: 8px;
-  }
-  .input-stack {
-    position: relative;
-    flex: 1;
-    min-width: 0;
-  }
+  .composer.dragging { background: var(--float-hover); }
+  .field { position: relative; min-width: 0; }
   .prompt-mirror,
   .prompt-input {
     display: block;
     width: 100%;
-    min-height: 2.3em;
+    min-height: 1.6em;
     max-height: min(14lh, 30dvh);
-    padding: 0 0 2px;
+    padding: 0;
     border: 0;
-    font-family: inherit;
-    font-size: var(--body);
-    line-height: 1.5;
+    font-family: var(--font-human);
+    font-size: var(--message);
+    line-height: 1.6;
     letter-spacing: inherit;
     white-space: pre-wrap;
     word-break: break-word;
@@ -870,14 +674,14 @@
     overflow: hidden;
     color: var(--fg);
   }
-  .prompt-mirror :global(.hl-b) { color: var(--fg); text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 2px; }
+  .prompt-mirror :global(.hl-b) { color: var(--fg); font-weight: 600; }
   .prompt-mirror :global(.hl-i) { font-style: italic; color: var(--fg); }
-  .prompt-mirror :global(.hl-s) { text-decoration: line-through; color: var(--dim); }
-  .prompt-mirror :global(.hl-code) { color: var(--accent, var(--fg)); background: var(--chip); border-radius: 3px; }
-  .prompt-mirror :global(.hl-h) { color: var(--fg); text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
-  .prompt-mirror :global(.hl-q) { color: var(--dim); }
+  .prompt-mirror :global(.hl-s) { text-decoration: line-through; color: var(--meta); }
+  .prompt-mirror :global(.hl-code) { color: var(--fg); background: var(--recessed); border-radius: var(--r); }
+  .prompt-mirror :global(.hl-h) { color: var(--fg); font-weight: 600; }
+  .prompt-mirror :global(.hl-q) { color: var(--meta); }
   .prompt-mirror :global(.hl-cmd),
-  .prompt-mirror :global(.hl-tok) { color: var(--accent, var(--fg)); }
+  .prompt-mirror :global(.hl-tok) { color: var(--amber); }
   .prompt-input {
     position: relative;
     z-index: 1;
@@ -886,277 +690,188 @@
     background: transparent;
     color: transparent;
     -webkit-text-fill-color: transparent;
-    caret-color: var(--fg);
+    caret-color: var(--amber);
   }
   .prompt-input::placeholder {
-    color: var(--meta);
-    -webkit-text-fill-color: var(--meta);
+    color: var(--faint);
+    -webkit-text-fill-color: var(--faint);
   }
   .prompt-input:focus-visible { outline: 0; }
-  @media (max-width: 600px) {
-    .prompt-mirror,
-    .prompt-input { font-size: 16px; }
-  }
-
-  .deck-bar {
+  .foot {
     display: flex;
     align-items: center;
     gap: 4px;
-    padding: 4px 10px 8px;
+    margin: 10px 0 0 -6px;
+    min-width: 0;
   }
-  .deck-chip {
+  .right {
+    margin-left: auto;
     display: flex;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+  }
+  .hint {
+    display: inline-flex;
     align-items: center;
     gap: 7px;
-    min-width: 0;
-    height: 26px;
-    padding: 0 8px;
-    border: 1px solid transparent;
-    border-radius: var(--radius-sm);
-    background: none;
-    cursor: pointer;
-    font-size: 12px;
-    transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
-  }
-  .deck-chip.aim {
-    flex: 0 1 auto;
-    font-weight: 700;
-    color: var(--fg);
-  }
-  .deck-chip.aim:disabled { opacity: 1; cursor: default; }
-  .deck-chip.aim span {
-    overflow: hidden;
+    margin-left: 4px;
+    font-size: var(--secondary);
+    color: var(--faint);
     white-space: nowrap;
-    text-overflow: ellipsis;
   }
-  .deck-chip.model {
-    flex: 1 1 auto;
-    justify-content: flex-start;
-    font-size: 12px;
-    color: var(--mute);
-  }
-  .model-name {
-    min-width: 0;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-  .deck-ctx {
-    flex-shrink: 0;
-    font-size: 11px;
-    font-weight: 500;
-    color: var(--meta);
-    padding: 0 4px;
-    font-variant-numeric: tabular-nums;
-  }
-  .deck-ctx.alarm {
-    color: var(--rupture);
-    font-weight: 600;
-  }
-  .deck-quota {
-    flex-shrink: 0;
-    height: 22px;
-    padding: 0 6px;
-    border: 0;
-    border-radius: var(--radius-sm);
-    background: var(--recessed);
-    font-size: 11px;
-    font-weight: 500;
-    color: var(--meta);
-    font-variant-numeric: tabular-nums;
-    cursor: pointer;
-    transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
-  }
-  .deck-quota.alarm {
-    color: var(--rupture);
-  }
-  .deck-quota:hover {
-    background: var(--hover);
-    color: var(--fg);
-  }
-  .deck-icon.on {
-    color: var(--fg);
-    background: var(--recessed);
-  }
-  .deck-assets {
+  .hint .key { background: var(--float-hover); }
+  .ico {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-    height: 26px;
+    justify-content: center;
+    gap: 5px;
+    height: 30px;
+    min-width: 30px;
     padding: 0 6px;
     border: 0;
-    border-radius: var(--radius-sm);
+    border-radius: var(--r-row);
     background: transparent;
     color: var(--meta);
-    font: inherit;
-    font-size: 11px;
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
+    font-size: var(--caption);
     cursor: pointer;
-    flex-shrink: 0;
   }
-  .deck-assets:hover, .deck-assets.on { background: var(--recessed); color: var(--fg); }
-  @media (max-width: 380px) {
-    .deck-assets span { display: none; }
-    .deck-assets { padding: 0 4px; }
-  }
-  .meter {
+  .ico:hover:enabled, .ico.on { color: var(--fg); background: var(--float-hover); }
+  .chip {
     display: inline-flex;
-    align-items: flex-end;
-    gap: 2px;
-    flex-shrink: 0;
-  }
-  .meter i {
-    width: 3px;
-    background: var(--rule);
-    transition: background-color var(--t-med) var(--ease);
-  }
-  .meter i:nth-child(1) { height: 4px; }
-  .meter i:nth-child(2) { height: 6px; }
-  .meter i:nth-child(3) { height: 8px; }
-  .meter i:nth-child(4) { height: 10px; }
-  .meter i:nth-child(5) { height: 12px; }
-  .meter i:nth-child(6) { height: 14px; }
-  .meter i.lit { background: var(--fg); }
-
-  .deck-icon {
-    display: grid;
-    place-items: center;
-    width: 26px;
-    height: 26px;
-    flex-shrink: 0;
+    align-items: center;
+    gap: 8px;
+    height: 30px;
+    min-width: 0;
+    padding: 0 9px;
     border: 0;
-    border-radius: var(--radius-sm);
+    border-radius: var(--r-row);
     background: transparent;
     color: var(--mute);
     font-size: 13px;
-    font-weight: 600;
+    white-space: nowrap;
     cursor: pointer;
-    transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
   }
-  .deck-queue {
-    padding: 4px 9px;
-    border: 0;
-    border-radius: var(--radius-sm);
-    background: var(--recessed);
-    color: var(--fg);
-    font-size: 11.5px;
-    font-weight: 600;
-    cursor: pointer;
-    transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
-  }
-  @media (hover: hover) {
-    .deck-chip:hover:enabled {
-      background: var(--hover);
-      color: var(--fg);
-    }
-    .deck-icon:hover:enabled,
-    .deck-queue:hover {
-      background: var(--hover);
-      color: var(--fg);
-    }
-  }
-
-  /* The ONE circular element in the entire console: iconic TE Orange hardware record/send key */
-  .te-action {
+  .chip:hover { background: var(--float-hover); color: var(--fg); }
+  .chip .num { font-size: 12.5px; }
+  .chip.ctx, .chip.plan { color: var(--meta); }
+  .where { flex-shrink: 1; }
+  .ctext, .mname { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .mname { max-width: 220px; }
+  .lvl { display: inline-flex; align-items: flex-end; gap: 2px; height: 13px; }
+  .lvl i { display: block; width: 3px; background: var(--track); }
+  .lvl i.on { background: var(--fg); }
+  .send {
     display: grid;
     place-items: center;
-    width: var(--round);
-    height: var(--round);
     flex-shrink: 0;
-    margin-left: 4px;
+    width: 34px;
+    height: 34px;
+    margin-left: 6px;
     padding: 0;
     border: 0;
-    border-radius: 50%;
-    cursor: pointer;
-    color: #FFFFFF;
-    background: var(--rupture);
-    transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
-  }
-  .te-action:hover:enabled {
+    border-radius: var(--r-row);
     background: var(--fg);
-    color: var(--bg);
+    color: var(--panel);
+    cursor: pointer;
   }
-  .te-action:disabled {
-    opacity: 1;
-    background: var(--recessed);
+  .send:disabled, .send.off { opacity: 0.3; }
+
+  .attach-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px;
+    margin: -4px 0 10px -4px;
+  }
+  .attach-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    max-width: 240px;
+    height: 32px;
+    padding: 0 4px 0 6px;
+    border-radius: var(--r-row);
+    background: var(--float-hover);
+    font-size: var(--caption);
+    color: var(--fg);
+  }
+  .attach-chip.err { color: var(--rupture-ink); }
+  .attach-thumb { width: 24px; height: 24px; border-radius: var(--r); object-fit: cover; flex-shrink: 0; }
+  .attach-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .attach-x {
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    flex-shrink: 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--r);
+    background: none;
     color: var(--meta);
-    border: 1px solid var(--rule);
-    cursor: default;
+    cursor: pointer;
   }
-  .te-action.stop {
-    background: var(--rupture);
-    color: #FFFFFF;
-  }
-  .te-action::before {
-    content: "";
-    width: 52%;
-    height: 52%;
-    background: currentColor;
-    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 13.5V3.5M2.75 8.25 8 3l5.25 5.25' fill='none' stroke='black' stroke-width='3' stroke-miterlimit='8'/%3E%3C/svg%3E") center / contain no-repeat;
-  }
-  .te-action.stop::before {
-    width: 34%;
-    height: 34%;
-    border-radius: 0;
-    mask: none;
-  }
+  .attach-x:hover { background: var(--sunk); color: var(--fg); }
 
   .palette {
     position: absolute;
-    left: -1px;
-    right: -1px;
-    bottom: calc(100% + 4px);
-    max-height: 260px;
+    left: 0;
+    right: 0;
+    bottom: calc(100% + 6px);
+    max-height: 280px;
     overflow-y: auto;
     display: flex;
     flex-direction: column;
-    padding: 0;
-    border: 1px solid var(--rule);
-    border-radius: var(--radius-md);
-    background: var(--raised);
+    gap: 2px;
+    padding: 4px;
+    border-radius: var(--r-box);
+    background: var(--float);
+    box-shadow: var(--shadow-panel);
     z-index: 6;
-    animation: drop-in 90ms var(--ease);
+    transform-origin: bottom left;
+    animation: menu-in 160ms var(--ease-out);
   }
   .pal-row {
     display: flex;
     align-items: baseline;
-    gap: 12px;
-    padding: 6px 10px;
+    gap: 14px;
+    min-height: 32px;
+    padding: 6px 12px;
     border: 0;
-    border-bottom: 1px solid var(--rule-soft);
-    background: none;
+    border-radius: var(--r-row);
+    background: transparent;
     text-align: left;
     cursor: pointer;
-    font-size: var(--small);
-    transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+    font-size: var(--ui);
   }
-  .pal-row:last-child { border-bottom: 0; }
-  .pal-row b { font-weight: 700; flex-shrink: 0; }
+  .pal-row b { font: 500 13px var(--font-mono); flex-shrink: 0; color: var(--fg); }
   .pal-row span { color: var(--meta); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .pal-row.on { background: var(--fg); color: var(--bg); }
-
-  /* A narrow split needs the same space for model names as a phone. */
-  @container (max-width: 520px) {
-    .deck-bar { gap: 2px; padding: 0 7px 6px; }
-    .deck-chip { padding-inline: 4px; gap: 5px; height: 38px; border: 0; }
-    .deck-chip.aim { max-width: 40%; }
-    .deck-ctx, .deck-quota, .deck-queue { padding-inline: 4px; }
-    .deck-icon { width: 36px; height: 40px; }
-    .deck-queue { min-height: 36px; flex: none; }
-  }
-  /* An existing tab's device is fixed. Keep the picker labelled on Home. */
-  @container (max-width: 420px) {
-    .deck-chip.aim:disabled { flex: none; }
-    .deck-chip.aim:disabled span { display: none; }
-    .deck-bar:has(.deck-queue, .deck-quota) :is(.meter, .vendor) { display: none; }
-  }
-  @container (max-width: 310px) {
-    .vendor, .meter, .deck-bar:has(.deck-queue, .deck-quota) .deck-ctx:not(.alarm) { display: none; }
-    .deck-icon { width: 32px; }
-  }
-  .pal-row.on span { color: color-mix(in srgb, var(--bg) 72%, transparent); }
+  .pal-row.on { background: var(--float-hover); }
   @media (hover: hover) {
-    .pal-row:hover:not(.on) { background: var(--hover); }
+    .pal-row:hover:not(.on) { background: var(--float-hover); }
+  }
+  @container (max-width: 560px) {
+    .where { display: none; }
+    .hint { display: none; }
+    .mname { max-width: 110px; }
+    .chip { padding: 0 6px; gap: 6px; }
+  }
+  @container (max-width: 420px) {
+    .foot { gap: 0; }
+    .ico { min-width: 28px; padding: 0 4px; }
+    .ico .num { display: none; }
+    .chip { padding: 0 4px; gap: 4px; }
+    .chip .num { font-size: 12px; }
+    .mname { max-width: 64px; }
+    .send { margin-left: 4px; }
+  }
+  @media (max-width: 799px) {
+    .composer { padding: 12px 10px 8px 14px; }
+  }
+  /* iOS WebKit zooms the page into any field under 16px when it takes focus. */
+  @supports (-webkit-touch-callout: none) {
+    @media (max-width: 799px) {
+      .prompt-mirror, .prompt-input { font-size: 16px; }
+    }
   }
 </style>

@@ -152,7 +152,6 @@
   .term-sub {
     font-weight: 400;
     text-transform: none;
-    letter-spacing: 0;
     color: var(--meta);
   }
   .term-err {
