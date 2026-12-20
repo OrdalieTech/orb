@@ -57,7 +57,6 @@ type app struct {
 	allOpen           bool                           // Home shows every open conversation, not the first few
 	target            [2]string                      // the machine and folder Home's next message starts in; none, this computer
 	instant           bool                           // a key acted: the frame shows what it did at once, nothing a key does animates
-	closed            []string                       // the threads of the tabs closed, newest last, which ⌘⇧T reopens
 	scale             float32                        // the window's zoom (⌘= ⌘- ⌘0), 0 for 1
 	appearanceLoaded  bool                           // the first state supplied the window's preferences
 	themeMode         string                         // auto, light or dark
@@ -69,8 +68,26 @@ type app struct {
 	sidebarCollapsed  bool                           // collapsed to 42px vertical channel rail
 	sidebarQuery      string                         // live filter input inside sidebar
 	sidebarPeer       string                         // optional device filter inside sidebar
+	sbHover           bool                           // the pointer is over the sidebar: its order holds
+	sbHeld            []string                       // the sidebar's order as last shown, which holds while sbHolding
+	sbFilter          ui.Element                     // the sidebar's filter field
+	sbFiltering       bool                           // the sidebar's search opened its filter
+	clientSince       map[string]int64               // when each file or terminal tab opened, its place in the sidebar
+	usageOpen         bool                           // the main pane shows Usage (活動限界)
+	usageOpened       time.Time                      // when Usage last opened: its orbits draw in once per opening
+	usageInstant      bool                           // Usage was opened often: it shows at once
+	overviewSeen      bool                           // the roster opened once this session: later openings are instant
+	overviewSel       int                            // the roster's selected row
+	overviewQuery     string                         // what / typed to filter the roster
+	overviewFiltering bool                           // the roster's filter has the keys
+	later             map[string]string              // a tab's question put off with esc, by its ask's ID
+	routeStop         int                            // the new conversation's route stop ⇥ is on
+	routeKeyed        bool                           // ⇥ has moved through the route, so its stop shows as focused
+	routeWhere        ui.Element                     // the route's device stop, which its picker opens from
+	routeModel        ui.Element                     // and its model stop
 	entering          style.Attr                     // how the tile being built shows what it switched to
 	rev               *ui.Signal[int]                // bumped when state changes to re-run dynamic view
+	veils             *ui.Signal[int]                // windows open over the app (Settings, a centred dialog); the app blurs under them
 	sigs              map[string]*ui.Signal[string]  // cached text-input signals keyed by id
 	drafts            map[string]string              // each conversation's draft, "" for Home's
 	attachments       map[string][]pendingAttachment // per-tab pending attachments, "" for Home
@@ -88,8 +105,6 @@ type app struct {
 	activeWS          int                   // index into workspaces
 	home              bool                  // true when showing Home (ORB) instead of a workspace
 	wsSeq             int                   // monotonic id generator for workspaces
-	wsDragOverID      string                // workspace id hovered during workspace-tab drag ("" when none)
-	wsDragAfter       bool                  // true when drop-insertion bar shows on right edge of wsDragOverID
 	wsTabEls          map[string]ui.Element // workspace tab elements for ScrollIntoView
 	wsLastScrolledID  string                // last active workspace id scrolled into view
 	building          *tile                 // the tile being built
@@ -156,7 +171,6 @@ type app struct {
 	dirOf            string                     // on that machine
 	dirErr           string                     // why it could not list it
 	exploring        string                     // the machine the explorer shows, "" closed
-	gone             map[string]bool            // tabs closed here, until the view says so too
 	palette          bool                       // Go to (⌘K) shows
 	search           string                     // what it looks for
 	pick             int                        // the line ↩ chooses
@@ -187,6 +201,7 @@ type app struct {
 	carouselRoot     *tile                      // workspace root currently being rendered inside a carousel card
 	chatScrolls      map[string]*ui.ScrollState // persistent per-tab transcript ScrollState (survives focus/workspace switches)
 	keepPromptFocus  bool                       // preserves prompt focus across reactive a.rev rebuilds
+	themeRefocus     bool                       // Settings' Theme key takes the focus back once the window redraws in the new theme
 	promptEl         ui.Element                 // active conversation's TextArea element for post-rebuild focus restoration
 	pinchScale       float32                    // live cumulative trackpad pinch scale (1.0 at rest)
 	pinchAt          time.Time                  // timestamp of last trackpad InputZoom event
@@ -197,6 +212,10 @@ type app struct {
 	terms       map[string]*termPaneState
 	termSeq     int
 	recentFiles []recentFile
+	draftSeq    int                     // numbers the drafts' tabs
+	earlier     map[string]*earlierLoad // earlier messages asked for, by tab
+	earlierRev  *ui.Signal[int]         // what the earlier messages controls follow
+	carets      map[string]int          // where each file closed had its caret, which it reopens at
 
 	// Go to and New tab share one dialog and one file browser.
 	launcher         launcherState
@@ -407,6 +426,9 @@ func (a *app) view() {
 	if a.dataRev == nil {
 		a.dataRev = ui.NewSignal(0)
 	}
+	if a.veils == nil {
+		a.veils = ui.NewSignal(0)
+	}
 	if a.o != nil && a.o.onUpdate == nil {
 		a.o.onUpdate = a.bumpData
 	}
@@ -433,6 +455,13 @@ func (a *app) view() {
 		style.Height(style.Fill),
 		style.Background(rootBg),
 		style.LineHeight(1.45),
+		// Under a window's veil the app blurs, so the window is the clearest thing on screen.
+		style.Blur(func() float32 {
+			if a.veils.Get() > 0 {
+				return 10
+			}
+			return 0
+		}),
 	).OnPinch(func(ev ui.Pinch) {
 		a.onPinch(ev.Scale)
 	}).ObserveInput(func(ev ui.InputEvent) {
@@ -469,6 +498,13 @@ func (a *app) view() {
 		}
 	})
 
+	// Leaving a file or draft (another conversation or pane, Home) writes what was typed in it.
+	ui.Watch(func() string { _ = a.bothRev(); return a.fileAtHand() }, func(now, before string) {
+		if before != "" && before != now {
+			a.leaveFile(before)
+		}
+	})
+
 	root.Children(func() {
 		// Global shortcuts + per-rev state housekeeping.
 		ui.DynamicOn(a.bothRev, func(int) {
@@ -501,6 +537,11 @@ func (a *app) view() {
 					a.carouselScroll = nil
 					a.carouselCards = nil
 					a.overviewScreen()
+				case "usage":
+					defer beginClickScope(c, "usage")()
+					a.carouselScroll = nil
+					a.carouselCards = nil
+					a.usageScreen()
 				case "carousel":
 					a.renderNativeCarousel(float32(k.winW))
 				default:
@@ -540,21 +581,33 @@ func (a *app) view() {
 				renderStage()
 				return
 			}
+			// The sidebar keeps its rows mounted across updates (they follow the view by
+			// themselves); it is built again for a theme, a width or the collapsed rail.
+			type sideKey struct {
+				dark      bool
+				collapsed bool
+				width     float32
+				rev       int
+			}
 			renderSidebar := func() {
-				ui.DynamicOn(func() barKey {
-					return barKey{a.bothRev(), c.Theme().Dark}
-				}, func(barKey) {
-					defer beginClickScope(c, "topBar")()
-					if !a.overview {
-						a.sidebar()
+				ui.DynamicOn(func() sideKey {
+					k := sideKey{dark: c.Theme().Dark, collapsed: a.sidebarCollapsed, width: a.sidebarEffectiveWidth()}
+					if a.sidebarCollapsed {
+						k.rev = a.bothRev()
+					} else {
+						_ = a.rev.Get()
 					}
+					return k
+				}, func(sideKey) {
+					defer beginClickScope(c, "topBar")()
+					a.sidebar()
 				})
 			}
 			ui.Row().Key("sidebar-shell").Style(style.Grow(1), style.Basis(0), style.Width(style.Fill), style.Height(style.Fill), style.MinWidth(0)).Children(func() {
 				if !shell.right {
 					renderSidebar()
 				}
-				ui.Column().Key("sidebar-stage").Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Height(style.Fill)).Children(renderStage)
+				ui.Column().Key("sidebar-stage").Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Height(style.Fill), style.Background(style.LightDark(light.panel, dark.panel))).Children(renderStage)
 				if shell.right {
 					renderSidebar()
 				}
@@ -615,7 +668,7 @@ func (a *app) view() {
 			}
 			defer beginClickScope(c, "launcher")()
 			open := true
-			modal(&open, 560, func() {
+			a.modal(&open, 560, func() {
 				ui.DynamicOn(func() bool {
 					_ = a.rev.Get()
 					return a.palette
@@ -694,7 +747,12 @@ func (a *app) view() {
 				a.pairRequest(Claim{Claimant: q.claimant})
 				return
 			}
-			a.interrupt(q.ask, q.where, func(v *string, ticked []string) { o.send("answer", "tab", q.tab, "value", v, "ticked", ticked) })
+			a.interruptFor(q.ask, q.where, q.title, func(v *string, ticked []string) { o.send("answer", "tab", q.tab, "value", v, "ticked", ticked) }, func() {
+				if a.later == nil {
+					a.later = map[string]string{}
+				}
+				a.later[q.tab] = q.ask.ID
+			})
 		})
 		ui.Show(func() bool { _ = a.rev.Get(); return a.viewing[0] != "" }, a.viewer)
 		ui.DynamicOn(a.rev.Get, func(int) {
@@ -784,97 +842,40 @@ func (a *app) syncShownTabs() {
 	a.o.show(shown, active)
 }
 
-// titleBar is the top of a tile: it drags the window, leaves the window's controls their room in
-// the corner, and holds the tile's own controls while the pointer is on it.
-func (a *app) titleBar(body func()) {
-	c := ui.Current()
-	tb := c.TitleBar().Get()
-	left, right := float32(8), float32(margin)
-	if a.left && tb.Left > 0 {
-		// Measured against drawn lights: 23 from the green one to ORB, 19 from ORB to the first tab.
-		left = tb.Left + 16
-	}
-	if a.corner {
-		right = tb.Right + 12
-	}
-	// Not clickable: a click target does not drag the window. Its title focuses the tile.
-	bar := ui.Row().Style(style.Width(style.Fill), style.Height(max(tb.Height, 48)), style.Padding(0, right, 0, left), style.Gap(8), style.BorderColor(p().rule.Alpha(0.65)), style.Overflow(style.Clip), style.BorderWidth(0, 0, 1, 0)).DragWindow()
-	hovered := a.barHover
-	bar.OnHover(func(in bool) { a.barHover = in; a.bump() })
-	bar.Children(func() {
-		a.tools, a.barHover = false, hovered
-		if x := a.building; x != nil && !x.shell {
-			a.tabChips(x)
-		}
-		body()
-		a.tileTools()
-		if a.corner {
-			if len(a.o.state.Tabs) > 0 {
-				a.overviewButton()
-			}
-			a.menuMark()
-		}
-	})
-	a.tileMenu(bar)
-}
-
-// close stops following a conversation or client tab: its pane un-splits cleanly (or its
-// workspace closes if it was the last pane); its terminal closes.
+// close closes a file or terminal tab: the panes showing it go, and what it held. Conversations
+// are never closed (DECISIONS.md): a pane showing one goes with unsplit, and the view keeps it.
 func (a *app) close(id string) {
-	removeAll := func() {
-		// Remove from non-active workspaces first.
-		for i := len(a.workspaces) - 1; i >= 0; i-- {
-			if !a.home && i == a.activeWS {
-				continue
-			}
-			ws := a.workspaces[i]
-			for _, t := range ws.root.tiles(nil) {
-				if t.tab == id {
-					a.removeFromWorkspace(i, t)
-					if i >= len(a.workspaces) || a.workspaces[i] != ws {
-						break
-					}
-				}
-			}
-		}
-		// Remove from active workspace / root.
-		if a.root != nil {
-			for _, t := range a.root.tiles(nil) {
-				if t.tab == id {
-					a.unsplit(t)
-					if a.root == nil {
-						break
-					}
-				}
-			}
-		}
-		if a.active != nil {
-			a.tab = a.active.tab
-		}
-	}
-	if isClientTab(id) {
-		removeAll()
-		a.forget(id)
+	if !isClientTab(id) {
 		return
 	}
-	if a.gone == nil {
-		a.gone = map[string]bool{}
-	}
-	a.gone[id] = true
-	// A closed conversation can come back for a moment: its thread reopens where New session would show.
-	if a.o != nil {
-		for _, e := range a.o.home.Entries {
-			if e.Tab == id {
-				a.closed = append(a.closed[max(0, len(a.closed)-19):], e.Key)
-				a.offer("closed “"+cmp.Or(e.Title, "new session")+"”", func() { a.newSession(); a.open(e.Key) })
+	for i := len(a.workspaces) - 1; i >= 0; i-- {
+		if !a.home && i == a.activeWS {
+			continue
+		}
+		ws := a.workspaces[i]
+		for _, t := range ws.root.tiles(nil) {
+			if t.tab == id {
+				a.removeFromWorkspace(i, t)
+				if i >= len(a.workspaces) || a.workspaces[i] != ws {
+					break
+				}
 			}
 		}
 	}
-	removeAll()
-	a.forget(id)
-	if a.o != nil {
-		a.o.send("close", "tab", id)
+	if a.root != nil {
+		for _, t := range a.root.tiles(nil) {
+			if t.tab == id {
+				a.unsplit(t)
+				if a.root == nil {
+					break
+				}
+			}
+		}
 	}
+	if a.active != nil {
+		a.tab = a.active.tab
+	}
+	a.forget(id)
 }
 
 // forget drops what the app keeps for conversation id, its terminal included.
@@ -885,6 +886,14 @@ func (a *app) forget(id string) {
 	if st := a.files[id]; st != nil {
 		if st.video != nil {
 			st.video.Close()
+		}
+		// Closing a file leaves it: what was typed is written, and it reopens where its caret was.
+		a.saveFilePane(id, false)
+		if st.ed != nil && st.draft == nil {
+			if a.carets == nil {
+				a.carets = map[string]int{}
+			}
+			a.carets[id] = st.ed.Cursor()
 		}
 		delete(a.files, id)
 	}
@@ -916,6 +925,11 @@ func (a *app) threadMenu(m *ui.Menu, e Entry) {
 		a.renameThread(e)
 		a.bump()
 	})
+	a.tidyItems(m, e)
+}
+
+// tidyItems tidy the history: archive, and delete for good. Nothing closes a conversation.
+func (a *app) tidyItems(m *ui.Menu, e Entry) {
 	m.Item("Archive").OnClick(func() {
 		a.o.send("archive", "key", e.Key, "archived", true)
 		a.bump()
@@ -1060,7 +1074,14 @@ func (a *app) chooseWhere() {
 			hues = append(hues, o.hue(m.ID))
 		}
 	}
-	a.picker = &picker{title: "start on", options: options, hues: hues, at: &a.active.whereAt, pick: func(s string) {
+	var at *ui.Element
+	if a.active != nil {
+		at = &a.active.whereAt
+	}
+	if a.home && a.routeWhere.Valid() {
+		at = &a.routeWhere
+	}
+	a.picker = &picker{title: "start on", options: options, hues: hues, at: at, pick: func(s string) {
 		if at := slices.Index(options, s); at == 0 {
 			a.aimHome("", "")
 		} else {
@@ -1080,8 +1101,20 @@ func (a *app) chooseModel(t *Tab, keyed bool) {
 	a.query, a.modelProvider, a.modelPick = "", "", 0
 	a.modelScroll = ui.NewScrollState()
 	a.modelAnchor = ui.Rect{}
-	if a.active != nil && a.active.modelAt.Valid() {
-		if b := a.active.modelAt.Bounds(); b.W > 0 || b.H > 0 {
+	anchor := ui.Element{}
+	if a.active != nil {
+		anchor = a.active.modelAt
+	}
+	if a.home && a.routeModel.Valid() {
+		anchor = a.routeModel
+	}
+	if anchor.Valid() {
+		if b := anchor.Bounds(); b.W > 0 || b.H > 0 {
+			// Out of the composer's chip, the panel stands on the composer rather than over it.
+			if box := a.active.boxAt; !a.home && box.Valid() && box.Bounds().H > 0 && box.Bounds().Y < b.Y {
+				b.H += b.Y - box.Bounds().Y
+				b.Y = box.Bounds().Y
+			}
 			a.modelAnchor = b
 		}
 	}
@@ -1096,19 +1129,36 @@ func (a *app) chooseModel(t *Tab, keyed bool) {
 	a.bump()
 }
 
-// closeTab closes a screen, else ONLY the active pane (un-splitting cleanly; closing the last
-// pane closes the workspace).
+// chooseModelAt opens the model panel for t out of el, a key on a screen.
+func (a *app) chooseModelAt(t *Tab, el ui.Element) {
+	a.chooseModel(t, false)
+	if el.Valid() {
+		if b := el.Bounds(); b.W > 0 || b.H > 0 {
+			a.modelAnchor = b
+		}
+	}
+}
+
+// closeTab (⌘W) closes a screen, else the focused pane when there are several, as a layout
+// action: the conversation it showed stays, as the view keeps it. A lone pane stays, unless it
+// shows a file or terminal tab, which closes, or a terminal in its conversation's place.
 func (a *app) closeTab() {
 	switch x := a.active; {
 	case len(a.stack) > 0:
 		a.back()
 	case x == nil:
 		return
-	case x.shell:
-		a.unsplit(x)
-	case x.tab != "":
+	case !a.root.leaf() || x.shell:
+		a.closePane()
+	case isClientTab(x.tab):
 		a.close(x.tab)
-	case !a.root.leaf() || (!a.home && a.activeWS >= 0 && a.activeWS < len(a.workspaces)):
+	}
+}
+
+// closePane (⇧⌘W) closes the focused pane when there are several; a terminal shown in its
+// conversation's place gives the conversation back.
+func (a *app) closePane() {
+	if x := a.active; x != nil && a.root != nil && (!a.root.leaf() || x.shell) {
 		a.unsplit(x)
 	}
 }
@@ -1162,13 +1212,8 @@ func (a *app) menu() *mygo.Menu {
 		{Label: "File", Submenu: []*mygo.MenuItem{
 			{Label: "New Tab…", Accelerator: "Cmd+T", Click: dispatch(a.openLauncher)},
 			{Label: "New Session", Accelerator: "Cmd+N", Click: do(a.newSession)},
-			{Label: "Close Tab", Accelerator: "Cmd+W", Click: do(a.closeTab)},
-			{Label: "Close Tile", Accelerator: "Shift+Cmd+W", Click: do(func() {
-				if a.active != nil {
-					a.unsplit(a.active)
-				}
-			})},
-			{Label: "Reopen Closed Tab", Accelerator: "Shift+Cmd+T", Click: do(a.reopen)},
+			{Label: "Close Pane", Accelerator: "Cmd+W", Click: do(a.closeTab)},
+			{Label: "Close Tile", Accelerator: "Shift+Cmd+W", Click: do(a.closePane)},
 		}},
 		{Role: mygo.RoleEditMenu},
 		{Label: "View", Submenu: []*mygo.MenuItem{
@@ -1269,6 +1314,10 @@ func (a *app) shortcuts() {
 		}
 	}
 	on(cmd, ui.KeyB, a.toggleSidebar)
+	if runtime.GOOS == "darwin" {
+		// ⌘O, as the nav says; off macOS Ctrl+O expands tool outputs, as in the TUI.
+		on(cmd, ui.KeyO, a.toggleOverview)
+	}
 	on(cmd, ui.KeyG, func() {
 		if len(o.state.Tabs) > 0 || a.overview {
 			a.overview = !a.overview
@@ -1277,14 +1326,18 @@ func (a *app) shortcuts() {
 	})
 	on(cmd, ui.KeyBackslash, func() { a.carouselOff = !a.carouselOff })
 	on(ui.Alt, ui.KeyBackslash, func() { a.carouselOff = !a.carouselOff })
-	on(cmd, ui.KeyN, a.newSession)
+	// ⌘N in Files is a new file in the folder on screen; elsewhere a new conversation.
+	on(cmd, ui.KeyN, func() {
+		if !a.newDraftHere() {
+			a.newSession()
+		}
+	})
 	on(cmd, ui.KeyK, a.openPalette)
 	on(cmd, ui.KeyP, a.openPalette)
 	on(cmd|ui.Shift, ui.KeyP, a.openPalette)
 	on(cmd, ui.KeyT, a.openLauncher)
-	on(cmd|ui.Shift, ui.KeyT, a.reopen)
 	on(cmd, ui.KeyW, a.closeTab)
-	on(cmd|ui.Shift, ui.KeyW, func() { a.unsplit(a.active) })
+	on(cmd|ui.Shift, ui.KeyW, a.closePane)
 	on(cmd, ui.KeyD, func() { a.split(a.active, "right", &tile{}) })
 	on(cmd|ui.Shift, ui.KeyD, func() { a.split(a.active, "bottom", &tile{}) })
 	on(cmd, ui.KeyBracketLeft, func() { a.cycle(-1) })
@@ -1368,14 +1421,7 @@ func (a *app) toggleToolOutputs() {
 	rows := a.o.rows[a.tab]
 	anyOpen := false
 	for _, r := range rows {
-		if r.Kind != "run" {
-			continue
-		}
-		key := r.Key
-		if len(r.Actions) == 1 {
-			key = r.Actions[0].Key
-		}
-		if a.expanded[a.tab+"\x00"+key] {
+		if r.Kind == "run" && a.workOpen(a.tab, r) {
 			anyOpen = true
 			break
 		}
@@ -1385,23 +1431,9 @@ func (a *app) toggleToolOutputs() {
 		if r.Kind != "run" {
 			continue
 		}
-		if len(r.Actions) > 1 {
-			a.expanded[a.tab+"\x00"+r.Key] = expand
-		}
+		a.expanded[a.tab+"\x00"+r.Key] = expand
 		for _, x := range r.Actions {
 			a.expanded[a.tab+"\x00"+x.Key] = expand
-		}
-	}
-}
-
-// reopen opens again the thread of the tab closed last (⌘⇧T), and before it the one before.
-func (a *app) reopen() {
-	for len(a.closed) > 0 {
-		key := a.closed[len(a.closed)-1]
-		a.closed = a.closed[:len(a.closed)-1]
-		if slices.ContainsFunc(a.o.home.Entries, func(e Entry) bool { return e.Key == key }) {
-			a.open(key)
-			return
 		}
 	}
 }
@@ -1438,15 +1470,15 @@ func (a *app) move(by int) {
 
 // keys names a shortcut as the platform writes it.
 func keys(k string) string {
-	if runtime.GOOS == "darwin" {
+	if macKeys {
 		return "⌘" + k
 	}
 	return "Ctrl+" + strings.ReplaceAll(k, "⇧", "Shift+")
 }
 
 type interruption struct {
-	tab, where, claimant string
-	ask                  Ask
+	tab, where, title, claimant string
+	ask                         Ask
 }
 
 func (a *app) pendingInterrupt() *interruption {
@@ -1456,12 +1488,13 @@ func (a *app) pendingInterrupt() *interruption {
 		active := o.shown[:o.activeCount]
 		var asking *Tab
 		for _, id := range active {
-			if t := o.tab(id); t != nil && t.Ask != nil && (asking == nil || id == a.tab) {
+			if t := o.tab(id); t != nil && t.Ask != nil && a.later[t.ID] != t.Ask.ID && (asking == nil || id == a.tab) {
 				asking = t
 			}
 		}
 		if asking != nil {
-			return &interruption{tab: asking.ID, where: asking.Where, ask: *asking.Ask}
+			where, _ := a.convWhere(asking)
+			return &interruption{tab: asking.ID, where: where, title: asking.Title, ask: *asking.Ask}
 		}
 	}
 	if cl := o.state.Claim; cl != nil && cl.Claimant != a.answered {
@@ -1854,19 +1887,28 @@ func popoverRect(b ui.Rect, open *bool, width float32, keyed bool, body func(), 
 			pos,
 			style.Width(min(width, max(sz.Width-16, 1))),
 			style.MaxHeight(max(room-16, 160)),
-			style.Radius(pane),
-			style.Background(pal.bg),
-			style.BorderWidth(1),
-			style.BorderColor(pal.rule),
+			style.Radius(bubbleR),
+			style.Background(pal.float()),
+			panelShadow,
 			style.Overflow(style.Clip),
+			sheetMotion(),
 		)
 		_ = keyed
 		body()
 	})
 }
 
-// modal is a centered dialog over the dimmed window.
-func modal(open *bool, width float32, body func(), onClose ...func()) {
+// veil counts a window open over the app while the dialog it is called in shows.
+func (a *app) veil() {
+	if a.veils == nil {
+		return
+	}
+	a.veils.Set(a.veils.Peek() + 1)
+	ui.OnCleanup(func() { a.veils.Set(a.veils.Peek() - 1) })
+}
+
+// modal is a centered dialog over the dimmed, blurred window.
+func (a *app) modal(open *bool, width float32, body func(), onClose ...func()) {
 	pal := p()
 	var closeFn func()
 	if len(onClose) > 0 {
@@ -1874,11 +1916,12 @@ func modal(open *bool, width float32, body func(), onClose ...func()) {
 	}
 	openSig := watchDialog(open, closeFn)
 	ui.DialogBase(openSig, func(backdrop, panel ui.Element) {
-		backdrop.Style(style.Background(style.RGBA(0, 0, 0, 0.32)))
+		a.veil()
+		backdrop.Style(style.Background(style.LightDark(style.RGBA(0, 0, 0, 0.18), style.RGBA(0, 0, 0, 0.45))))
 		panel.Style(
 			style.Direction(style.Vertical),
-			style.Width(width), style.MaxWidth(style.Percent(96)), style.MaxHeight(style.Percent(80)), style.Radius(pane),
-			style.Background(pal.bg), style.BorderWidth(1), style.BorderColor(pal.rule), style.Overflow(style.Clip),
+			style.Width(width), style.MaxWidth(style.Percent(96)), style.MaxHeight(style.Percent(80)), style.Radius(composerR),
+			style.Background(pal.float()), panelShadow, style.Overflow(style.Clip), sheetMotion(),
 		)
 		body()
 	})
@@ -1888,7 +1931,7 @@ func modal(open *bool, width float32, body func(), onClose ...func()) {
 // the one chosen.
 func menuRow(text, note string, chosen bool) ui.Element {
 	pal := p()
-	return hover(ui.Row().Style(style.Width(style.Fill), style.Padding(8, 12), style.Radius(8), style.Gap(10)), pal.hover).Children(func() {
+	return hover(ui.Row().Style(style.Width(style.Fill), style.Padding(8, 12), style.Radius(rowR), style.Gap(10)), pal.onFloat()).Children(func() {
 		w := 400
 		if chosen {
 			w = strong
@@ -1981,7 +2024,7 @@ func (a *app) pickerSheet() {
 	if pk.at != nil {
 		a.popover(pk.at, &open, 340, a.keyed, list, closePicker)
 	} else {
-		modal(&open, 420, list, closePicker)
+		a.modal(&open, 420, list, closePicker)
 	}
 	if !open {
 		a.picker = nil
@@ -1992,7 +2035,7 @@ func (a *app) pickerSheet() {
 func (a *app) renameSheet() {
 	r, pal := a.rename, p()
 	open := true
-	modal(&open, 460, func() {
+	a.modal(&open, 460, func() {
 		label("rename").Style(style.Padding(18, margin, 0))
 		ui.Row().Style(style.Padding(10, 12, 16, margin), style.Gap(8)).Children(func() {
 			done := func() {
@@ -2005,7 +2048,7 @@ func (a *app) renameSheet() {
 			rSig := a.strSig("rename-sheet", &r.name)
 			ui.TextInputBase(rSig).OnChange(func() { r.name = rSig.Get() }).OnSubmit(func() {
 				done()
-			}).Style(style.Grow(1), style.FontSize(17), style.FontWeight(style.Weight(medium)), style.LetterSpacing(-0.3)).AutoFocus()
+			}).Style(style.Grow(1), style.FontSize(17), style.FontWeight(style.Weight(medium))).AutoFocus()
 
 			if btn("save", true, pal.fg, pal.bg) {
 				done()
@@ -2027,8 +2070,7 @@ func (a *app) toast() {
 				return
 			}
 			ui.Row().Key("toast").Style(
-				style.Padding(8, 12, 8, 14), style.Radius(10), style.Background(pal.fg),
-				style.Shadow(style.BoxShadow{X: 0, Y: 8, Blur: 24, Spread: 0, Color: style.RGBA(0, 0, 0, 0.18)}), style.Gap(12), style.Align(style.Center),
+				style.Padding(8, 12, 8, 14), style.Radius(rowR), style.Background(pal.fg), style.Gap(12), style.Align(style.Center),
 				style.Enter(style.Y(16)), style.Exit(style.Y(16)),
 				ui.Animate(&ui.Transition{Animation: passing, Pose: true, Opacity: true}),
 			).
@@ -2048,75 +2090,6 @@ func (a *app) toast() {
 }
 
 // screen draws a screen of the stack: a page of Settings, one opened from it, a folder.
-func (a *app) screen(top screen) {
-	switch top.kind {
-	case "general":
-		a.generalScreen()
-	case "appearance":
-		a.appearanceScreen()
-	case "mitosis":
-		a.mitosisScreen()
-	case "invite":
-		a.inviteScreen()
-	case "join":
-		a.joinScreen(top.arg)
-	case "providers":
-		a.providersScreen(top.peer)
-	case "vendor":
-		a.vendorScreen(top.arg, top.peer)
-	case "plugins":
-		a.pluginsScreen(top.peer)
-	case "mcp":
-		a.mcpScreen(top.peer)
-	}
-}
-
-// settingsModal floats Settings (and any pushed sub-screen) in a centered dialog over the workspace.
-func (a *app) settingsModal() {
-	c := ui.Current()
-	size := c.Size()
-	w := func() style.Length {
-		width := size.Get().Width
-		return style.Px(min(width-min(48, width*0.06), 900))
-	}
-	h := func() style.Length {
-		height := size.Get().Height
-		return style.Px(min(height-min(64, height*0.08), 660))
-	}
-	open := watchDialog(nil, func() {
-		a.stack = nil
-		a.fresh = nil
-		reread()
-		a.bump()
-	})
-	ui.DialogBase(open, func(backdrop, panel ui.Element) {
-		ui.Shortcut(cmd, ui.KeyEqual, func() { a.zoomBy(1) })
-		ui.Shortcut(cmd|ui.Shift, ui.KeyEqual, func() { a.zoomBy(1) })
-		ui.Shortcut(cmd, ui.KeyMinus, func() { a.zoomBy(-1) })
-		ui.Shortcut(cmd, ui.Key0, a.resetZoom)
-		backdrop.Style(
-			style.Background(style.LightDark(style.RGBA(0, 0, 0, 0.30), style.RGBA(0, 0, 0, 0.52))),
-		)
-		panel.Style(
-			style.Direction(style.Vertical),
-			style.Width(w), style.Height(h), style.Radius(14), style.Background(style.Palette.Background),
-			style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Overflow(style.Clip),
-			style.Shadow(style.BoxShadow{X: 0, Y: 20, Blur: 56, Color: style.LightDark(style.RGBA(0, 0, 0, 0.22), style.RGBA(0, 0, 0, 0.45))}),
-		)
-		ui.DynamicOn(func() settingsContentSig { return a.settingsContentKey(c) }, func(key settingsContentSig) {
-			defer beginClickScope(c, "settings")()
-			top := a.top()
-			activePageScroll = a.scrollFor("settings:" + top.kind + ":" + top.peer + ":" + top.arg)
-			defer func() { activePageScroll = nil }()
-			if a.settingsOpen() {
-				a.settingsPage(key.compact)
-			} else if top.kind != "" {
-				ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(8, 16, 12)).Children(func() { a.screen(top) })
-			}
-		})
-	})
-}
-
 // settingsContentSig tracks ONLY state relevant to Settings screens (explicit user bumps, OAuth
 // login transitions, Mitosis peer/invite/join changes, updates) so background chat streaming
 // ticks NEVER rebuild Settings forms or steal focus while typing API keys / MCP URLs / codes!
@@ -2193,24 +2166,4 @@ func (a *app) settingsContentKey(c *ui.Context) settingsContentSig {
 		updBusy:   a.upd.updating || a.upd.checking,
 		latest:    a.latestKnownVersion(),
 	}
-}
-
-// settingsOpen reports whether the floating Settings modal shows its tabbed layout.
-func (a *app) settingsOpen() bool {
-	return len(a.stack) > 0 && slices.ContainsFunc(settingsKinds, func(s struct{ kind, name string }) bool { return s.kind == a.stack[0].kind })
-}
-
-func (a *app) settingsPage(compact bool) {
-	layout := ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Stretch))
-	if compact {
-		layout.Style(style.Direction(style.Vertical))
-	}
-	layout.Children(func() {
-		a.settingsMenu(compact)
-		content := ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.MinHeight(0), style.Padding(8, 16, 12))
-		if compact {
-			content.Style(style.Padding(6, 0, 4))
-		}
-		content.Children(func() { a.screen(a.top()) })
-	})
 }

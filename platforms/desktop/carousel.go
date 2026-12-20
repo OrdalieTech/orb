@@ -161,7 +161,10 @@ type stageKey struct {
 func (a *app) currentStageKey(winW float32, darkMode bool) stageKey {
 	_ = a.bothRev()
 	if a.overview {
-		return stageKey{mode: "overview", dark: darkMode, rev: a.bothRev()}
+		return stageKey{mode: "overview", dark: darkMode}
+	}
+	if a.usageOpen {
+		return stageKey{mode: "usage", dark: darkMode, rev: a.bothRev()}
 	}
 	if a.carouselActive(winW) {
 		parts := make([]string, len(a.workspaces))

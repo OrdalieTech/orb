@@ -110,9 +110,9 @@ func TestModelPopoverNeverJumpsScrollsAndClicksUnderBackgroundUpdates(t *testing
 	if !tt.HasText("claude-model-02") {
 		t.Fatalf("model sheet did not render models; texts=%q", tt.Texts())
 	}
-	r0, ok := tt.Find("Search models")
+	r0, ok := tt.Find("Filter models")
 	if !ok {
-		t.Fatalf("Search models input not found")
+		t.Fatalf("Filter models input not found")
 	}
 
 	// 1. Bombard with 10 background Mitosis updates + mouse hovers across rows:
@@ -123,7 +123,7 @@ func TestModelPopoverNeverJumpsScrollsAndClicksUnderBackgroundUpdates(t *testing
 		tt.Frame()
 		_ = tt.Hover(fmt.Sprintf("claude-model-%02d", (i%4)+2))
 		tt.Frame()
-		rNow, ok := tt.Find("Search models")
+		rNow, ok := tt.Find("Filter models")
 		if !ok {
 			t.Fatalf("model sheet disappeared on background tick %d", i)
 		}
@@ -172,7 +172,7 @@ func TestModelPopoverNeverJumpsScrollsAndClicksUnderBackgroundUpdates(t *testing
 	if a.model == "" {
 		t.Fatalf("clicking reasoning level unexpectedly closed model popover")
 	}
-	if rAfter, ok := tt.Find("Search models"); !ok || math.Abs(float64(rAfter.X-r0.X)) > 0.5 || math.Abs(float64(rAfter.Y-r0.Y)) > 0.5 {
+	if rAfter, ok := tt.Find("Filter models"); !ok || math.Abs(float64(rAfter.X-r0.X)) > 0.5 || math.Abs(float64(rAfter.Y-r0.Y)) > 0.5 {
 		t.Fatalf("popover moved after clicking reasoning: initial=%+v after=%+v", r0, rAfter)
 	}
 
@@ -250,8 +250,9 @@ func TestCarouselHardFlickMovesStrictlyOneWorkspace(t *testing.T) {
 	}
 	o := testOrb(State{Self: self, Up: true, Tabs: tabs}, Home{Machines: machines(0)}, rows)
 	a := testApp(t, o)
+	a.activeWS = -1 // testApp's lone empty tile is no workspace's: activating one must not overwrite it
 	for i := range tabs {
-		a.workspaces = append(a.workspaces, &workspace{id: fmt.Sprintf("w%d", i), root: &tile{tab: tabs[i].ID}})
+		a.workspaces = append(a.workspaces, &workspace{id: fmt.Sprintf("w%d", i), root: &tile{tab: tabs[i].ID, tabs: []string{tabs[i].ID}}})
 	}
 	a.activateWorkspace(0)
 	tt := ui.NewTester(a.view, 1440, 900)
@@ -529,28 +530,30 @@ func TestHomeAndOverviewScrollSurviveLiveStreaming(t *testing.T) {
 	}
 	o := testOrb(State{Self: self, Up: true, Tabs: tabs}, Home{Machines: machines(0), Entries: entries}, rows)
 	a := testApp(t, o)
+	a.navMode = "sidebar"
 	a.home = true
 	tt := ui.NewTester(a.view, 1100, 700)
 	tt.Frame()
 	tt.Frame()
 
-	// 1. Scroll Home and verify 10 background bumpData() ticks never reset scroll to 0!
+	// 1. Scroll the sidebar's conversations and verify 10 background bumpData() ticks never reset
+	// its scroll to 0.
 	if !tt.HasText("Home Thread 02") {
-		t.Fatalf("Home Thread 02 not rendered on Home")
+		t.Fatalf("Home Thread 02 not listed in the sidebar")
 	}
 	for range 6 {
-		tt.Scroll(ui.Point{X: 550, Y: 300}, 0, 140)
+		tt.Scroll(ui.Point{X: 130, Y: 500}, 0, 140)
 	}
-	homeY := a.scrollFor("home").Y()
+	homeY := a.scrollFor("nav-sidebar").Y()
 	if homeY <= 15 {
-		t.Fatalf("Home failed to scroll: Y=%.2f maxY=%.2f", homeY, a.scrollFor("home").MaxY())
+		t.Fatalf("sidebar failed to scroll: Y=%.2f maxY=%.2f", homeY, a.scrollFor("nav-sidebar").MaxY())
 	}
 	for range 10 {
 		a.bumpData()
 		tt.Frame()
 	}
-	if afterY := a.scrollFor("home").Y(); afterY < homeY-1 {
-		t.Fatalf("Home scroll reset after bumpData: before=%.2f after=%.2f", homeY, afterY)
+	if afterY := a.scrollFor("nav-sidebar").Y(); afterY < homeY-1 {
+		t.Fatalf("sidebar scroll reset after bumpData: before=%.2f after=%.2f", homeY, afterY)
 	}
 
 	// 2. Open Overview Grid (⌘G), scroll down, verify scroll survives 10 bumpData() ticks, then click card!
@@ -560,12 +563,12 @@ func TestHomeAndOverviewScrollSurviveLiveStreaming(t *testing.T) {
 	if !a.overview {
 		t.Fatalf("⌘G did not open Overview")
 	}
-	cRect, ok := tt.Find("Agent 01")
-	if !ok {
-		t.Fatalf("Agent 01 card not found in Overview")
+	if _, ok := tt.Find("Agent 01"); !ok {
+		t.Fatalf("Agent 01 row not found in Overview")
 	}
 	for range 6 {
-		tt.Wheel(ui.Point{X: cRect.X + 40, Y: cRect.Y + 20}, 0, 140, true, 0)
+		// Over the roster, right of the sidebar, which lists the same conversations.
+		tt.Wheel(ui.Point{X: 700, Y: 350}, 0, 140, true, 0)
 		tt.Frame()
 	}
 	ovY := a.scrollFor("overview").Y()

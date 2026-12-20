@@ -18,8 +18,8 @@ func TestPeerActivityLabel(t *testing.T) {
 		{
 			name: "idle open only",
 			running: []Running{
-				{Instance: "a", Open: true, Busy: false},
-				{Instance: "b", Open: true, Busy: false},
+				{Instance: "a", Busy: false},
+				{Instance: "b", Busy: false},
 			},
 			wantText:    "2 open",
 			wantWorking: 0,
@@ -27,7 +27,7 @@ func TestPeerActivityLabel(t *testing.T) {
 		{
 			name: "one working",
 			running: []Running{
-				{Instance: "a", Open: true, Busy: true},
+				{Instance: "a", Busy: true},
 			},
 			wantText:    "1 working",
 			wantWorking: 1,
@@ -35,9 +35,9 @@ func TestPeerActivityLabel(t *testing.T) {
 		{
 			name: "two working and one open",
 			running: []Running{
-				{Instance: "a", Open: true, Busy: true},
-				{Instance: "b", Open: true, Busy: false},
-				{Instance: "c", Open: true, Busy: true},
+				{Instance: "a", Busy: true},
+				{Instance: "b", Busy: false},
+				{Instance: "c", Busy: true},
 			},
 			wantText:    "2 working · 1 open",
 			wantWorking: 2,
@@ -64,7 +64,7 @@ func TestTabBusyLabel(t *testing.T) {
 		{
 			name: "idle tab",
 			tab:  Tab{Busy: false, Status: "thinking"},
-			rows: []Row{{Kind: "run", Live: true, Actions: []Action{{Verb: "bash", Live: true}}}},
+			rows: []Row{{Kind: "run", Live: true, Actions: []Action{{Verb: "bash", Did: "ran", Live: true}}}},
 			want: "",
 		},
 		{
@@ -81,18 +81,18 @@ func TestTabBusyLabel(t *testing.T) {
 					Kind: "run",
 					Live: true,
 					Actions: []Action{
-						{Verb: "read", Live: false},
-						{Verb: "bash", Live: true},
+						{Verb: "read", Did: "read", Live: false},
+						{Verb: "bash", Did: "ran", Live: true},
 					},
 				},
 			},
-			want: "bash · running",
+			want: "ran · running",
 		},
 		{
 			name: "busy with live run row now text",
 			tab:  Tab{Busy: true},
 			rows: []Row{
-				{Kind: "run", Live: true, Now: "editing theme.go", What: "3 edits"},
+				{Kind: "run", Live: true, Now: "editing theme.go", Say: spoken("3 edits")},
 			},
 			want: "editing theme.go",
 		},
@@ -100,7 +100,7 @@ func TestTabBusyLabel(t *testing.T) {
 			name: "busy with live run row what text",
 			tab:  Tab{Busy: true},
 			rows: []Row{
-				{Kind: "run", Live: true, What: "reading files"},
+				{Kind: "run", Live: true, Say: spoken("reading files")},
 			},
 			want: "reading files",
 		},
@@ -128,7 +128,7 @@ func TestCollectTabActivity(t *testing.T) {
 		}
 		tab := &Tab{ID: "t1", Title: "idle", Busy: false}
 		rows := []Row{
-			{Kind: "run", Live: true, Actions: []Action{{Key: "a1", Verb: "bash", Target: "go test", Live: true}}},
+			{Kind: "run", Live: true, Actions: []Action{{Key: "a1", Verb: "bash", Did: "ran", Target: "go test", Live: true}}},
 		}
 		snap := collectTabActivity(tab, rows)
 		if !snap.empty() {
@@ -142,7 +142,7 @@ func TestCollectTabActivity(t *testing.T) {
 	t.Run("busy main thread with no live tools/subagents/input is empty", func(t *testing.T) {
 		tab := &Tab{ID: "t-think", Title: "planning", Busy: true, Streaming: true, Status: "thinking…"}
 		rows := []Row{
-			{Kind: "run", Live: true, Now: "thinking…", Actions: []Action{{Key: "a1", Verb: "read", Target: "main.go", Live: false}}},
+			{Kind: "run", Live: true, Now: "thinking…", Actions: []Action{{Key: "a1", Verb: "read", Did: "read", Target: "main.go", Live: false}}},
 		}
 		snap := collectTabActivity(tab, rows)
 		if !snap.empty() {
@@ -160,8 +160,8 @@ func TestCollectTabActivity(t *testing.T) {
 				Kind: "run",
 				Live: true,
 				Actions: []Action{
-					{Key: "a1", Verb: "read", Target: "main.go", Live: false},
-					{Key: "a2", Verb: "bash", Target: "go test ./...", Live: true},
+					{Key: "a1", Verb: "read", Did: "read", Target: "main.go", Live: false},
+					{Key: "a2", Verb: "bash", Did: "ran", Target: "go test ./...", Live: true},
 				},
 			},
 			{
@@ -188,14 +188,14 @@ func TestCollectTabActivity(t *testing.T) {
 		if len(snap.Processes) != 2 {
 			t.Fatalf("len(Processes) = %d, want 2", len(snap.Processes))
 		}
-		if snap.Processes[0].Verb != "bash" || snap.Processes[0].Target != "go test ./..." || snap.Processes[0].Kind != "action" {
+		if snap.Processes[0].Verb != "ran" || snap.Processes[0].Target != "go test ./..." || snap.Processes[0].Kind != "action" {
 			t.Fatalf("unexpected first process: %+v", snap.Processes[0])
 		}
 		if snap.Processes[1].Verb != "scout" || snap.Processes[1].Target != "inspecting activity_bar.go" || snap.Processes[1].Detail != "reading model.go" || snap.Processes[1].Kind != "subagent" {
 			t.Fatalf("unexpected subagent process: %+v", snap.Processes[1])
 		}
 
-		wantSummary := "bash · scout"
+		wantSummary := "ran · scout"
 		if got := tabActivitySummary(snap); got != wantSummary {
 			t.Fatalf("tabActivitySummary() = %q, want %q", got, wantSummary)
 		}

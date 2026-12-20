@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -89,7 +90,9 @@ func until(t *testing.T, tt *ui.Tester, o *Orb, what string, ok func() bool) {
 	}
 }
 
-// testApp is the app as main makes it, over o, its layout a lone tile and its files in a temporary folder.
+// testApp is the app as main makes it, over o, its layout a lone tile and its files in a temporary
+// folder. Its navigation is the top bar the layout and tab tests drive; the sidebar, the default
+// layout, has tests of its own.
 func testApp(t *testing.T, o *Orb) *app {
 	t.Helper()
 	mygo.App.SetPath(mygo.PathUserData, t.TempDir())
@@ -102,6 +105,7 @@ func testApp(t *testing.T, o *Orb) *app {
 	a.root = &tile{}
 	a.active = a.root
 	a.o = o
+	a.navMode = "topbar"
 	return a
 }
 
@@ -123,7 +127,7 @@ func machines(n int) []Machine {
 	ms := []Machine{{ID: self, Name: "lab", Self: true, Connected: true, Launch: true, Version: "0.30.0", Folders: []Folder{{CWD: "/home/me/orb", Threads: 3}}}}
 	for i := range n {
 		ms = append(ms, Machine{ID: fmt.Sprintf("orb:PEER%03d", i), Name: fmt.Sprintf("peer %d", i), Connected: i%2 == 0, Launch: i%3 == 0, Version: "0.29.0", Hue: i + 1,
-			Running: []Running{{Instance: fmt.Sprintf("in%d", i), Busy: i%2 == 0, Open: true}}})
+			Running: []Running{{Instance: fmt.Sprintf("in%d", i), Busy: i%2 == 0}}})
 	}
 	return ms
 }
@@ -140,7 +144,7 @@ func TestScreensRenderAdversarialState(t *testing.T) {
 	}
 	transcript := []Row{
 		{Key: "1", Kind: "you", Text: "hello @file.go #tag /skill:x"},
-		{Key: "2", Kind: "run", Live: true, What: "2 reads", Actions: []Action{{Key: "a", Verb: "read", Live: true}, {Key: "b", Verb: "bash", Target: long, Failed: true}}},
+		{Key: "2", Kind: "run", Live: true, Say: spoken("2 reads"), Actions: []Action{{Key: "a", Verb: "read", Did: "read", Live: true}, {Key: "b", Verb: "bash", Did: "ran", Target: long, Failed: true}}},
 		{Key: "3", Kind: "md", Block: &Block{Type: "table", Rows: [][][]Span{{{{Text: "a"}}, {{Text: "b"}}}, {{{Text: long}}}, {}}}},
 		{Key: "4", Kind: "md", Block: &Block{Type: "quote", Blocks: []Block{{Type: "code", Text: "x\ty"}, {Type: "li", Mark: "·"}}}},
 		{Key: "5", Kind: "peer", Exchange: &Exchange{Scope: "subagent", Who: "scout", Live: true, Steps: "a\nb"}},
@@ -360,9 +364,9 @@ func TestExplorerShowsOnlyItsMachinesFolders(t *testing.T) {
 		Name string `json:"name"`
 		Git  bool   `json:"git"`
 	}{{Name: "only-on-lab"}}}
-	a.aimHome(peer, "") // Home narrowed to the peer: its folders' "browse ›"
+	a.aimHome(peer, "") // the new conversation's route on the peer: its folder stop explores it
 	tt := ui.NewTester(a.view, 1080, 760)
-	if err := tt.Click("browse ›"); err != nil {
+	if err := tt.Click("folder"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -439,7 +443,9 @@ func TestModelSheetReadsAccountsAsItOpens(t *testing.T) {
 	a.chooseModel(o.tab("x"), true)
 	a.bump()
 	until(t, tt, o, "read the accounts again", func() bool { return len(a.accounts) == 2 })
-	if !tt.HasText("second") {
+	tt.Frame()
+	// The footer says the account in use; with a second one there, it opens a menu of both.
+	if !tt.HasText("first") || !tt.HasText("Account") {
 		t.Fatalf("the sheet shows %q", tt.Texts())
 	}
 }
@@ -530,7 +536,7 @@ func TestImageGalleryViewerAndNavigation(t *testing.T) {
 	if a.viewing[0] != "" || tt.HasText("2 / 3") {
 		t.Fatal("Escape left the gallery open")
 	}
-	if err := tt.Focus("Message…"); err != nil {
+	if err := tt.Focus("Message, or / for commands"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Type("abcd")
@@ -661,7 +667,7 @@ func TestModelSelectorNoDuplicateInUse(t *testing.T) {
 	tt := ui.NewTester(a.view, 1080, 760)
 	tt.Frame()
 	texts := tt.Texts()
-	if !tt.HasText("providers ›") || !tt.HasText("in use") || !tt.HasText("med") {
+	if !tt.HasText("providers ›") || !tt.HasText("anthropic") || !tt.HasText("openai") || !tt.HasText("reasoning") || !tt.HasText("medium") {
 		t.Fatalf("model sheet missing expected UI elements, got %q", texts)
 	}
 	// claude-sonnet-4 appears in the prompt bar + sheet header + once in the list (not twice in the list).
@@ -757,8 +763,8 @@ func TestPromptBoxKeepsFocusWhenToolsAndStatusUpdate(t *testing.T) {
 	focusBefore := a.focus
 	o.state.Tabs[0].Status = "running tool…"
 	o.rows["x"] = append(o.rows["x"], Row{
-		Key: "r2", Kind: "run", Live: true, What: "running bash",
-		Actions: []Action{{Key: "a1", Verb: "bash", Target: "go test ./...", Live: true}},
+		Key: "r2", Kind: "run", Live: true, Say: spoken("running bash"),
+		Actions: []Action{{Key: "a1", Verb: "bash", Did: "ran", Target: "go test ./...", Live: true}},
 	})
 	tt.Frame()
 	tt.Type(" world")
@@ -794,28 +800,64 @@ func TestShortcutsSheetOpensAndFilters(t *testing.T) {
 	a.shortcutsQuery = "AZERTY"
 	a.bump()
 	tt.Frame()
-	if !tt.HasText("Jump to tab 1–8 or last tab (⌘' for 4 on AZERTY)") || tt.HasText("Save open file") {
+	if !tt.HasText("Jump to tab 1–8 or last tab (⌘' for 4 on AZERTY)") || tt.HasText("Write the open file now") {
 		t.Fatalf("shortcuts filter failed: %q", tt.Texts())
 	}
 }
 
-func TestMoveTabReordersTabsAndWorkspaces(t *testing.T) {
-	o := testOrb(State{
-		Self: self, Up: true,
-		Tabs: []Tab{
-			{ID: "t1", Title: "One", Peer: self, Loaded: true},
-			{ID: "t2", Title: "Two", Peer: self, Loaded: true},
-			{ID: "t3", Title: "Three", Peer: self, Loaded: true},
-		},
-	}, Home{Machines: machines(0)}, nil)
-	a := testApp(t, o)
-	a.syncTabs()
-	a.moveTab("t1", 2)
-	if o.state.Tabs[0].ID != "t2" || o.state.Tabs[1].ID != "t3" || o.state.Tabs[2].ID != "t1" {
-		t.Fatalf("tabs order = %v, want [t2 t3 t1]", []string{o.state.Tabs[0].ID, o.state.Tabs[1].ID, o.state.Tabs[2].ID})
+// Conversations are never opened, closed or moved by the app: one started on another device
+// shows up as the view loads it, in the view's order, with the unread count it keeps; ⌘W leaves
+// a lone conversation pane where it is.
+func TestConversationsFollowTheViewWithoutOpenCloseOrMove(t *testing.T) {
+	tab := func(id, title string) Tab { return Tab{ID: id, Title: title, Peer: self, Loaded: true} }
+	entry := func(key, title, tab string, unread int) Entry {
+		return Entry{Key: key, Title: title, Machine: self, State: "done", Modified: time.Now().UnixMilli(), Tab: tab, Unread: unread}
 	}
-	if len(a.workspaces) != 3 || a.workspaces[2].root.tiles(nil)[0].tab != "t1" {
-		t.Fatalf("workspaces did not follow tab reorder: %+v", a.workspaces)
+	o := testOrb(State{Self: self, Up: true, Tabs: []Tab{tab("t1", "One"), tab("t2", "Two")}},
+		Home{Machines: machines(1), Entries: []Entry{entry("k1", "One", "t1", 0), entry("k2", "Two", "t2", 0), entry("k3", "Three, unloaded", "", 2)}}, nil)
+	sent := wireCapture(t, o, func(map[string]any) (any, error) { return nil, nil })
+	a := testApp(t, o)
+	a.navMode = "sidebar"
+	tt := ui.NewTester(a.view, 1280, 820)
+	a.show("t1")
+	frames(tt, o)
+
+	peer := "orb:PEER000"
+	o.state.Tabs = append([]Tab{{ID: "far", Title: "Started on the phone", Peer: peer, Remote: true, Where: "peer 0", Busy: true, Loaded: true}}, o.state.Tabs...)
+	o.home.Entries = append([]Entry{{Key: "kfar", Title: "Started on the phone", Machine: peer, State: "working", Live: true, Tab: "far"}}, o.home.Entries...)
+	a.bumpData()
+	frames(tt, o)
+	if i, x := a.workspaceOf("far"); x == nil || i != 0 {
+		t.Fatalf("a conversation started elsewhere is not first among the workspaces: %d", i)
+	}
+	if !tt.HasText("Started on the phone") {
+		t.Fatalf("the sidebar does not list it: %q", tt.Texts())
+	}
+	items := a.sbItems()
+	if i := slices.IndexFunc(items, func(it sbItem) bool { return it.key == "k3" }); i < 0 || items[i].unread != 2 {
+		t.Fatal("an unloaded history row lost its unread count")
+	}
+
+	tt.Key(cmd, ui.KeyW)
+	frames(tt, o)
+	if _, x := a.workspaceOf("t1"); x == nil || a.tab != "t1" {
+		t.Fatalf("⌘W closed a lone conversation pane: shown %q", a.tab)
+	}
+	a.place(a.active, "right", "t2", false)
+	a.bump()
+	frames(tt, o)
+	tt.Key(cmd, ui.KeyW)
+	frames(tt, o)
+	if !a.root.leaf() {
+		t.Fatal("⌘W left a split of two panes")
+	}
+	frames(tt, o)
+	if _, x := a.workspaceOf("t2"); x == nil {
+		t.Fatal("closing its pane let go of a conversation the view keeps")
+	}
+	time.Sleep(20 * time.Millisecond)
+	if sent(func(m map[string]any) bool { return m["do"] == "open" || m["do"] == "close" || m["do"] == "move" }) {
+		t.Fatal("the app sent open, close or move for conversations the view keeps")
 	}
 }
 
@@ -872,8 +914,9 @@ func TestConversationPromptFooterContextAndTerminal(t *testing.T) {
 	if !tt.HasText("84%") {
 		t.Fatalf("expected context percentage in prompt footer, got texts=%q", tt.Texts())
 	}
-	if !tt.HasText("5h 25%") {
-		t.Fatalf("expected tightest plan quota in prompt footer, got texts=%q", tt.Texts())
+	// The plan's orbits show the shortest window's used share: 75% of the 5-hour window.
+	if !tt.HasText("75%") {
+		t.Fatalf("expected the plan's used share in prompt footer, got texts=%q", tt.Texts())
 	}
 }
 

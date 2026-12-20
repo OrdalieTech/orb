@@ -57,7 +57,8 @@ func (a *app) reloadMCP(peer string) {
 	}, "mcp", "machine", peer)
 }
 
-// mcpScreen is Settings → MCP: configured MCP servers on a machine, OAuth sign-in, and adding new ones.
+// mcpScreen is MCP (連携) on a machine: its servers, each a switch with its state (red ink when
+// it waits for a sign-in), the sign-in under way, and adding one.
 func (a *app) mcpScreen(peer string) {
 	peer = cmp.Or(peer, a.o.state.Self)
 	pal, pg := p(), a.mcpPage(peer)
@@ -87,55 +88,22 @@ func (a *app) mcpScreen(peer string) {
 			ready++
 		}
 	}
-	sub := a.machineName(peer) + " · reading…"
-	if !pg.loading {
-		// A machine that could not say (gone, refusing, too old) is not one with none.
-		if len(pg.servers) == 0 && pg.note != "" {
-			sub = a.machineName(peer)
-		} else if len(pg.servers) == 0 {
-			sub = a.machineName(peer) + " · no servers"
-		} else {
-			sub = fmt.Sprintf("%s · %d of %d ready", a.machineName(peer), ready, len(pg.servers))
-		}
+	caption := "servers on " + a.machineName(peer)
+	if !pg.loading && len(pg.servers) > 0 {
+		caption += fmt.Sprintf(" · %d of %d ready", ready, len(pg.servers))
 	}
 
-	page(func() {
-		header("MCP", sub, a.up(), func() {
-			addText := "+ add"
-			if pg.adding {
-				addText = "cancel"
-			}
-			if link(addText, "") {
-				pg.adding = !pg.adding
-				pg.note = ""
-			}
+	settingsPage("連携", "MCP", func() {
+		a.machineKeys(peer, a.pickPeer)
+		onPress(actionKey(map[bool]string{true: "cancel", false: "+ add"}[pg.adding]), func() {
+			pg.adding = !pg.adding
+			pg.note = ""
+			a.bump()
 		})
-		// Device selector chips when multiple machines are available.
-		if len(a.o.home.Machines) > 1 {
-			ui.Row().Style(style.Width(style.Fill), style.Gap(6), style.Wrap(true), style.Padding(0, margin, 8)).Children(func() {
-				for _, m := range a.o.home.Machines {
-					if !m.Self && !m.Connected {
-						continue
-					}
-					kind := outline
-					if m.ID == peer {
-						kind = inverted
-					}
-					m := m
-					onPress(chip(m.Name, kind), func() {
-						if m.ID != peer && len(a.stack) > 0 {
-							a.stack[len(a.stack)-1].peer = m.ID
-							a.bump()
-						}
-					})
-				}
-			})
-		}
 	}, func() {
 		if pg.adding {
 			a.mcpAddForm(peer, pg)
 		}
-
 		if flow != nil {
 			serverName := strings.TrimPrefix(flow.Provider, "mcp:")
 			retry := func() {
@@ -144,63 +112,42 @@ func (a *app) mcpScreen(peer string) {
 				a.o.send("login", "machine", peer, "provider", flow.Provider, "auth", "oauth")
 				a.bump()
 			}
-			ui.Column().Style(style.Width(style.Fill), style.Padding(14, 16), style.Radius(pane), style.BorderWidth(1), style.BorderColor(pal.rule), style.Gap(8), style.Margin(6, 0, 12)).Children(func() {
-				label("sign in · " + serverName).Style(style.TextColor(pal.meta))
-				a.loginFlow(flow, &pg.loginVP, peer != a.o.state.Self, retry)
+			setGroup("sign in · "+serverName, func() {
+				ui.Column().Style(style.Width(style.Fill), style.Padding(12, 14), style.Background(groupFill())).Children(func() {
+					a.loginFlow(flow, &pg.loginVP, peer != a.o.state.Self, retry)
+				})
 			})
 		}
-
 		if pg.note != "" {
-			ui.Text(pg.note).Style(style.FontSize(small), style.TextColor(rupture), style.Padding(6, 0, 6, 0))
+			ui.Text(pg.note).Style(style.FontSize(small), style.TextColor(pal.ruptureInk), style.Padding(6, 2))
 		}
 		for i, e := range pg.errors {
-			ui.Text(e).Key(fmt.Sprintf("err:%d", i)).Style(style.FontSize(small), style.TextColor(rupture), style.Padding(2, 0, 2, 0))
+			ui.Text(e).Key(fmt.Sprintf("err:%d", i)).Style(style.FontSize(small), style.TextColor(pal.ruptureInk), style.Padding(2, 2))
 		}
-
-		if !pg.loading && len(pg.servers) == 0 && !pg.adding && pg.note == "" {
+		switch {
+		case pg.loading && len(pg.servers) == 0:
+			ui.Text("Reading the servers of "+a.machineName(peer)+"…").Style(style.FontSize(small), style.TextColor(pal.faint), style.Padding(6, 2))
+		case len(pg.servers) == 0 && !pg.adding && pg.note == "":
 			empty("No MCP servers configured on " + a.machineName(peer))
+		case len(pg.servers) > 0:
+			setGroup(caption, func() {
+				for _, s := range pg.servers {
+					a.mcpServerRow(peer, pg, s)
+				}
+			})
 		}
-
-		for _, s := range pg.servers {
-			a.mcpServerRow(peer, pg, s)
-		}
-
-		ui.Text("Public https:// servers and OAuth sign-ins sync automatically across Mitosis.").Style(style.FontSize(labelSize+1), style.TextColor(pal.meta), style.Padding(20, 4, 0))
+		ui.Text("Public https:// servers and OAuth sign-ins sync automatically across Mitosis.").Style(style.FontSize(secondary), style.TextColor(pal.faint), style.Padding(14, 2, 0))
 	})
 }
 
-// mcpToggle is a sleek 34×19 DIP pill switch with a 13×13 DIP circular thumb.
-func mcpToggle(on bool) ui.Element {
-	pal := p()
-	track := pal.rule
-	if on {
-		track = pal.fg
-	}
-	e := ui.Box().Style(style.Width(34), style.Height(19), style.Radius(9.5), style.NoShrink(true))
-	thumbInk := pal.bg
-	return e.Draw(func(pt *ui.Painter, r ui.Rect) {
-		pt.Fill(r, track, 9.5)
-		x := r.X + 3
-		if on {
-			x = r.X + r.W - 3 - 13
-		}
-		pt.Fill(ui.Rect{X: x, Y: r.Y + (r.H-13)/2, W: 13, H: 13}, thumbInk, 6.5)
-	})
-}
+// mcpToggle is a server's switch: the square switch of Settings.
+func mcpToggle(on bool) ui.Element { return squareSwitch("Enabled", on) }
 
+// mcpServerRow is a server: its name, where it is and its state (red ink when it waits for a
+// sign-in), sign in when it does, its switch, and sign out or remove in its menu.
 func (a *app) mcpServerRow(peer string, pg *mcpPage, s MCPServer) {
 	pal := p()
-	lit := s.Enabled && (!s.OAuth || s.SignedIn)
 	needsSignIn := s.Enabled && s.OAuth && !s.SignedIn
-
-	dotInk := pal.rule
-	switch {
-	case lit:
-		dotInk = pal.fg
-	case needsSignIn:
-		dotInk = rupture
-	}
-
 	status := ""
 	switch {
 	case !s.Enabled:
@@ -218,17 +165,16 @@ func (a *app) mcpServerRow(peer string, pg *mcpPage, s MCPServer) {
 	default:
 		status = cmp.Or(s.Transport, "enabled")
 	}
-
 	target := cmp.Or(s.Target, s.URL, s.Command)
-
+	signIn := func() {
+		pg.note = ""
+		pg.loginVP = vendorPage{}
+		a.o.send("login", "machine", peer, "provider", "mcp:"+s.Name, "auth", "oauth")
+		a.bump()
+	}
 	fillMenu := func(m *ui.Menu) {
 		if s.OAuth && !s.SignedIn {
-			m.Item("Sign in").OnClick(func() {
-				pg.note = ""
-				pg.loginVP = vendorPage{}
-				a.o.send("login", "machine", peer, "provider", "mcp:"+s.Name, "auth", "oauth")
-				a.bump()
-			})
+			m.Item("Sign in").OnClick(signIn)
 		} else if s.OAuth && s.SignedIn {
 			m.Item("Sign out").OnClick(func() {
 				pg.note = ""
@@ -252,73 +198,35 @@ func (a *app) mcpServerRow(peer string, pg *mcpPage, s MCPServer) {
 			a.bump()
 		})
 	}
-
-	ui.Column().Style(style.Width(style.Fill)).Children(func() {
-		row := ui.Row().Style(style.Width(style.Fill), style.Padding(11, 0, 11, 0), style.Gap(12), style.Align(style.Center)).Children(func() {
-			dot(dotInk, 8, false, false)
-			ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(2)).Children(func() {
-				w := 400
-				ink := pal.mute
-				if s.Enabled {
-					w = strong
-					ink = pal.fg
-				}
-				ui.Text(s.Name).Style(style.FontSize(15), style.FontWeight(style.Weight(w)), style.TextColor(ink), style.SingleLine(true))
-				if needsSignIn {
-					ui.Row().Style(style.Gap(0), style.Align(style.Center)).Children(func() {
-						if target != "" {
-							ui.Text(target+" · ").Style(style.FontSize(12), style.TextColor(pal.meta), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
-						}
-						ui.Text("needs sign-in").Style(style.FontSize(12), style.TextColor(rupture), style.SingleLine(true), style.NoShrink(true))
-					})
-				} else {
-					sub := status
-					if target != "" && status != "" {
-						sub = target + " · " + status
-					} else if target != "" {
-						sub = target
-					}
-					if sub != "" {
-						ui.Text(sub).Style(style.FontSize(12), style.TextColor(pal.meta), style.SingleLine(true))
-					}
-				}
+	explain := target
+	if !needsSignIn {
+		explain = strings.Join(nonEmpty(target, status), " · ")
+	}
+	row := setRow(s.Name, explain, func() {
+		if needsSignIn {
+			e := hover(ui.Row().Key("signin").Role(ui.RoleButton).Style(style.Height(26), style.Padding(0, 8), style.Radius(rowR), style.Align(style.Center)), keyFill()).Children(func() {
+				ui.Text("sign in ›").Style(style.Font(machine), style.FontSize(secondary), style.TextColor(pal.ruptureInk), style.SingleLine(true))
 			})
-			ui.Row().Style(style.Gap(10), style.Align(style.Center), style.NoShrink(true)).Children(func() {
-				if needsSignIn {
-					signIn := hover(ui.Row().Key("signin").Style(style.Height(26), style.Padding(0, 8), style.Radius(soft), style.Align(style.Center)), pal.hover).Children(func() {
-						ui.Text("sign in ›").Style(style.FontSize(12), style.FontWeight(style.Weight(medium)), style.TextColor(rupture), style.SingleLine(true))
-					})
-					onPress(signIn, func() {
-						pg.note = ""
-						pg.loginVP = vendorPage{}
-						a.o.send("login", "machine", peer, "provider", "mcp:"+s.Name, "auth", "oauth")
-						a.bump()
-					})
+			onPress(e, signIn)
+		}
+		onPress(mcpToggle(s.Enabled), func() {
+			pg.note = ""
+			then(a.o, func(_ struct{}, err error) {
+				if err != nil {
+					pg.note = err.Error()
 				}
-				onPress(mcpToggle(s.Enabled), func() {
-					pg.note = ""
-					then(a.o, func(_ struct{}, err error) {
-						if err != nil {
-							pg.note = err.Error()
-						}
-						a.reloadMCP(peer)
-					}, "mcp.toggle", "machine", peer, "name", s.Name, "on", !s.Enabled)
-					a.bump()
-				})
-				more := hover(ui.Row().Key("more").Style(style.Width(26), style.Height(26), style.Radius(soft), style.Justify(style.Center), style.Align(style.Center)), pal.hover).Style(style.Cursor(style.CursorPointer)).Children(func() {
-					ui.Text("···").Style(style.FontSize(13), style.FontWeight(style.Weight(medium)), style.TextColor(pal.mute), style.SingleLine(true))
-				})
-				more.Menu(fillMenu)
-			})
+				a.reloadMCP(peer)
+			}, "mcp.toggle", "machine", peer, "name", s.Name, "on", !s.Enabled)
+			a.bump()
 		})
-		row.ContextMenu(fillMenu)
-		rule(pal.rule)
-	})
+		actionKey("···").Label("More").Menu(panelMenu(fillMenu))
+	}).Key("mcp:" + s.Name)
+	row.ContextMenu(panelMenu(fillMenu))
 }
 
 func (a *app) mcpAddForm(peer string, pg *mcpPage) {
 	pal := p()
-	ui.Column().Style(style.Width(style.Fill), style.Padding(14, 16), style.Radius(pane), style.BorderWidth(1), style.BorderColor(pal.rule), style.Gap(10), style.Margin(4, 0, 8)).Children(func() {
+	ui.Column().Style(style.Width(style.Fill), style.Padding(14, 16), style.Radius(pane), style.Gap(10), style.Margin(4, 0, 8)).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(8)).Children(func() {
 			label("add mcp server").Style(style.Grow(1), style.TextColor(pal.meta))
 			if press(chip("Remote URL", map[bool]int{true: inverted, false: outline}[!pg.local])) {
@@ -334,7 +242,7 @@ func (a *app) mcpAddForm(peer string, pg *mcpPage) {
 			field(&pg.url, "https://mcp.example.com/mcp", false).OnSubmit(func() {
 				submit = true
 			})
-			field(&pg.token, "Bearer token (optional — leave empty for OAuth)", true).OnSubmit(func() {
+			field(&pg.token, "Bearer token, optional (empty for OAuth)", true).OnSubmit(func() {
 				submit = true
 			})
 		} else {

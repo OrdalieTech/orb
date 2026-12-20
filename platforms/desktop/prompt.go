@@ -1,13 +1,10 @@
 package main
 
 import (
-	"cmp"
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -172,8 +169,17 @@ func (a *app) promptBox(t *Tab) {
 	short := tilePtr != nil && tilePtr.height > 0 && tilePtr.height < 360
 	// Key both the outer wrapper and box by conversation id so conditional siblings above
 	// (liveActivityBar, status/slots) never shift this node's positional index and drop focus.
-	ui.Column().Key("prompt-wrap:"+id).Style(s.Width(s.Fill), s.Padding(0, margin, 0, margin)).Children(func() {
-		box := ui.Column().Key("prompt-box:"+id).Style(s.Width(s.Fill), s.MaxWidth(column+2*overhang), s.Radius(5), s.Background(pal.raised), s.BorderWidth(1), s.BorderColor(pal.rule), s.Margin(0, s.AutoMargin, map[bool]float32{true: 8, false: 16}[short]))
+	// The composer: a raised box with lift, radius 12, the message on top and its foot below: attach,
+	// where it runs, then the model, the context dial, the plan orbits and send at right.
+	wrapW, bottom := float32(logWidth+2*logPad), float32(18)
+	if t == nil {
+		wrapW, bottom = 700+2*logPad, 0
+	}
+	if short {
+		bottom = 8
+	}
+	ui.Column().Key("prompt-wrap:"+id).Style(s.Width(s.Fill), s.MaxWidth(wrapW), s.Margin(0, s.AutoMargin), s.Padding(0, logPad, bottom, logPad)).Children(func() {
+		box := ui.Column().Key("prompt-box:"+id).Style(s.Width(s.Fill), s.Radius(composerR), s.Background(pal.float()), s.Padding(14, 12, 10, 16))
 
 		if tilePtr != nil {
 			box.Ref(&tilePtr.boxAt) // what the explorer floats out of
@@ -291,14 +297,14 @@ func (a *app) promptBox(t *Tab) {
 				choiceKB.resetRows()
 				choiceKB.clamp(len(choices))
 				if len(choices) > 0 {
-					ui.ScrollView().Key("prompt-choices").TrackScroll(choiceScroll).OnPointerMove(choiceKB.onPointerMove).Style(s.Width(s.Fill), s.MaxHeight(220), s.Overflow(s.Scroll), s.BorderColor(pal.rule.Alpha(0.6)), s.BorderWidth(0, 0, 1, 0), s.Padding(6, 6, 2)).Children(func() {
+					ui.ScrollView().Key("prompt-choices").TrackScroll(choiceScroll).OnPointerMove(choiceKB.onPointerMove).Style(s.Width(s.Fill), s.MaxHeight(220), s.Overflow(s.Scroll), s.Margin(-6, -4, 8, -8)).Children(func() {
 						for ci, ch := range choices {
 							ci, ch := ci, ch
-							row := ui.Row().Key(ch.name).Style(s.Width(s.Fill), s.Padding(6, 10), s.Gap(12), s.Radius(8)).Children(func() {
-								ui.Text(ch.name).Style(s.FontWeight(s.Weight(strong)), s.SingleLine(true))
-								ui.Text(ch.hint).Style(s.Grow(1), s.Basis(0), s.FontSize(small), s.TextColor(pal.meta), s.SingleLine(true))
+							row := ui.Row().Key(ch.name).Style(s.Width(s.Fill), s.Padding(6, 10), s.Gap(12), s.Radius(rowR)).Children(func() {
+								ui.Text(ch.name).Style(s.Font(machine), s.FontSize(13), s.FontWeight(s.Weight(medium)), s.SingleLine(true))
+								ui.Text(ch.hint).Style(s.Grow(1), s.Basis(0), s.FontSize(secondary), s.TextColor(pal.meta), s.SingleLine(true))
 							})
-							choiceKB.bindRow(ci, row, pal.bg)
+							choiceKB.bindRow(ci, row, pal.onFloat())
 							onPress(row, func() {
 								ch.pick()
 								a.bump()
@@ -307,19 +313,19 @@ func (a *app) promptBox(t *Tab) {
 					})
 				}
 				if atts := a.attachments[id]; len(atts) > 0 {
-					ui.Row().Key("prompt-attachments").Style(s.Width(s.Fill), s.Wrap(true), s.Gap(6), s.Align(s.Center), s.Padding(10, inset, 0)).Children(func() {
+					ui.Row().Key("prompt-attachments").Style(s.Width(s.Fill), s.Wrap(true), s.Gap(6), s.Align(s.Center), s.Padding(0, 0, 10, 0)).Children(func() {
 						for _, att := range atts {
 							att := att
-							chip := ui.Row().Key("att:"+att.id).Style(s.Padding(3, 6, 3, 4), s.Gap(6), s.Radius(7), s.Background(pal.recessed), s.BorderWidth(1), s.BorderColor(pal.rule), s.Align(s.Center))
+							chip := ui.Row().Key("att:"+att.id).Style(s.Padding(3, 6, 3, 4), s.Gap(6), s.Radius(rowR), s.Background(pal.onFloat()), s.Align(s.Center))
 							chip.Children(func() {
 								if att.thumb != nil {
 									ui.Image(att.thumb).Style(s.Width(24), s.Height(24), s.Radius(4))
 								}
-								ui.Text(att.name).Style(s.MaxWidth(150), s.FontSize(11.5), s.FontWeight(s.Weight(medium)), s.TextColor(pal.fg), s.SingleLine(true))
+								ui.Text(att.name).Style(s.Font(machine), s.MaxWidth(150), s.FontSize(12), s.TextColor(pal.fg), s.SingleLine(true))
 								if att.uploading {
-									ui.Text("…").Style(s.FontSize(11), s.TextColor(pal.meta), s.SingleLine(true))
+									ui.Text("…").Style(s.FontSize(12), s.TextColor(pal.meta), s.SingleLine(true))
 								}
-								rm := hover(ui.Row().Key("rm").Style(s.Width(16), s.Height(16), s.Radius(4), s.Justify(s.Center), s.Align(s.Center)), pal.hover)
+								rm := hover(ui.Row().Key("rm").Style(s.Width(16), s.Height(16), s.Radius(soft), s.Justify(s.Center), s.Align(s.Center)), pal.sunk)
 								rm.Children(func() {
 									ui.Text("×").Style(s.FontSize(12), s.FontWeight(s.Weight(medium)), s.TextColor(pal.meta), s.SingleLine(true))
 								})
@@ -335,17 +341,16 @@ func (a *app) promptBox(t *Tab) {
 			hint := func() string {
 				_ = a.bothRev()
 				if t == nil {
-					return a.homePlaceholder()
+					return "Start a conversation, or / for commands"
 				}
 				if current := o.tab(id); current != nil && current.Busy {
-					return "Steer…"
+					return "Steer, or / for commands"
 				}
-				return "Message…"
+				return "Message, or / for commands"
 			}
-			pad := s.Padding(11, inset, 4)
+			pad := s.Padding(0)
 			maxLines := 12
 			if short {
-				pad = s.Padding(8, inset, 2)
 				maxLines = 4
 			}
 			in := ui.TextAreaBase(draftSig).Lines(1, maxLines).Placeholder(hint).OnChange(func() {
@@ -355,7 +360,7 @@ func (a *app) promptBox(t *Tab) {
 				choiceKB.set(0)
 				choiceDismissed = ""
 			})
-			in.Key("prompt"+id).Style(s.Width(s.Fill), pad, s.FontSize(size), s.LineHeight(1.5), s.PlaceholderColor(pal.meta))
+			in.Key("prompt"+id).Style(s.Width(s.Fill), s.MinHeight(24), pad, s.FontSize(size), s.LineHeight(1.5), s.TextColor(pal.fg), s.PlaceholderColor(pal.faint), s.CaretColor(pal.amber))
 			in.TextRanges(func() []ui.TextRange {
 				return promptTextRanges(draftSig.Get(), *pal)
 			})
@@ -392,6 +397,16 @@ func (a *app) promptBox(t *Tab) {
 					activeChoices[clampIndex(choicePick, len(activeChoices))].pick()
 					k.SetText(draftSig.Peek())
 					a.bump()
+					return true
+				case t == nil && k.Key == ui.KeyTab && k.Mods == 0:
+					// ⇥ moves between the stops of the route, which shows from then on which it is on.
+					n := a.routeLen()
+					a.routeKeyed = true
+					a.routeStop = (min(a.routeStop, n-1) + 1) % n
+					a.bump()
+					return true
+				case t == nil && a.routeKeyed && k.Key == ui.KeyEnter && k.Mods == 0 && strings.TrimSpace(curText) == "" && len(a.attachments[""]) == 0:
+					a.openStop(min(a.routeStop, a.routeLen()-1))
 					return true
 				case k.Key == ui.KeyUp && k.Mods == 0 && curText == "" && curTab != nil:
 					rows := o.rows[curTab.ID]
@@ -531,169 +546,9 @@ func (a *app) promptBox(t *Tab) {
 				if id != "" {
 					curTab = o.tab(id)
 				}
-				curBusy := curTab != nil && curTab.Busy
-				curPal := p()
-				ui.Row().Style(s.Width(s.Fill), s.Padding(0, 10, 10, inset-9), s.Gap(2)).Children(func() {
-					peer, name, full := cmp.Or(a.target[0], o.state.Self), device, "Where it runs"
-					if curTab != nil {
-						peer = curTab.Peer
-					}
-					if m := o.machine(peer); curTab == nil && m != nil && !m.Self {
-						name = m.Name
-					}
-					if curTab == nil && a.target[1] != "" {
-						name, full = strings.Join(nonEmpty(path.Base(a.target[1]), map[bool]string{true: name}[name != device]), " · "), tidy(a.target[1])
-					}
-					wh := control(func() {
-						where(o.hue(peer), false, false, curPal.fg)
-						if curTab != nil && curTab.Remote {
-							name = curTab.Where
-						}
-						if !a.narrow {
-							ui.Text(name).Style(s.FontSize(small), s.FontWeight(s.Weight(medium)), s.TextColor(curPal.mute), s.SingleLine(true), s.MaxWidth(150))
-						}
-						if curTab == nil {
-							caretDown()
-						}
-					})
-					if tilePtr != nil {
-						wh.Ref(&tilePtr.whereAt)
-					}
-					if curTab == nil {
-						onPress(wh.Tooltip(full), func() {
-							a.activate(tilePtr)
-							a.chooseWhere()
-							a.bump()
-						})
-					} else {
-						wh.Tooltip(cmp.Or(tidy(curTab.CWD), curTab.Where))
-					}
-					model := control(func() {
-						name, on := "model", curTab
-						if on == nil {
-							on = a.nextOn(peer)
-						}
-						if on != nil {
-							_, mid, _ := strings.Cut(on.Model, "/")
-							name = cmp.Or(mid, on.Model, name)
-							if on.Model == "" && len(on.Models) == 0 && on.Loaded {
-								name = "connect a provider"
-							}
-						}
-						ui.Text(name).Style(s.FontSize(small), s.FontWeight(s.Weight(medium)), s.TextColor(curPal.mute), s.SingleLine(true), s.Shrink(1))
-						if on != nil && len(on.Levels) > 1 {
-							now := -1
-							for i, l := range on.Levels {
-								if l == on.Thinking {
-									now = i
-								}
-							}
-							ui.Row().Style(s.Gap(2), s.Align(s.End), s.MarginStart(2)).Children(func() {
-								for i, l := range on.Levels {
-									ink := curPal.rule
-									if i <= now && l != "off" {
-										ink = curPal.mute
-									}
-									ui.Box().Key(l).Style(s.Width(2), s.Height(float32(4+2*i)), s.Radius(1), s.Background(ink))
-								}
-							})
-						}
-						caretDown()
-					}).Style(s.Shrink(1))
-					if tilePtr != nil {
-						model.Ref(&tilePtr.modelAt)
-					}
-					if press(model.Tooltip("Model and reasoning  " + map[bool]string{true: "⌃M", false: "Ctrl+M"}[runtime.GOOS == "darwin"])) {
-						a.activate(tilePtr)
-						a.chooseModel(curTab, false)
-					}
-					ui.Spacer()
-					if curTab != nil && curTab.Context > 0 {
-						ink := curPal.meta
-						if curTab.Context >= 0.80 {
-							ink = rupture
-						}
-						tip := "Context window in use · click for details"
-						if curTab.Tokens > 0 && curTab.ContextWindow > 0 {
-							tip = fmt.Sprintf("%s / %s tokens", formatTokens(curTab.Tokens), formatTokens(curTab.ContextWindow))
-							if curTab.Cost > 0 {
-								tip += fmt.Sprintf(" · $%.2f", curTab.Cost)
-							}
-						}
-						ctxRow := ui.Row().Style(s.Padding(2, 4), s.Radius(soft), s.NoShrink(true), s.Align(s.Center)).Children(func() {
-							ui.Textf("%.0f%%", curTab.Context*100).Style(s.FontSize(11), s.TextColor(ink), s.SingleLine(true))
-						})
-						if press(ctxRow.Tooltip(tip)) {
-							a.contextInfo(curTab)
-						}
-					}
-					if curTab != nil && curTab.Usage != nil && len(curTab.Usage.Windows) > 0 {
-						w := slices.MinFunc(curTab.Usage.Windows, func(x, y Window) int { return cmp.Compare(x.Left, y.Left) })
-						ink := curPal.meta
-						if w.Left < 15 {
-							ink = rupture
-						} else if w.Left <= 35 {
-							ink = curPal.mute
-						}
-						left := fmt.Sprintf("%s %.0f%%", w.Name, w.Left)
-						limit := ui.Row().Style(s.Padding(2, 4), s.Radius(soft), s.NoShrink(true), s.Align(s.Center)).Children(func() {
-							ui.Text(left).Style(s.FontSize(11), s.TextColor(ink), s.SingleLine(true))
-						})
-						if press(limit.Tooltip("Plan window remaining · click for details")) {
-							a.usage(curTab)
-						}
-					}
-					if curTab != nil {
-						assets := collectConversationAssets(o.rows[curTab.ID], curTab.CWD)
-						if n := assets.total(); n > 0 {
-							ab := ui.Row().Key("assets-btn").Style(s.Padding(2, 6), s.Radius(soft), s.NoShrink(true), s.Align(s.Center), s.Gap(4)).Children(func() {
-								feather(icImage, 12.5, curPal.mute)
-								ui.Textf("%d", n).Style(s.FontSize(11), s.FontWeight(s.Weight(medium)), s.TextColor(curPal.meta), s.SingleLine(true))
-							}).Tooltip("Conversation media & files")
-							if a.assetsOpen[curTab.ID] {
-								ab.Style(s.Background(curPal.raised))
-							}
-							if press(ab) {
-								a.toggleAssets(curTab.ID)
-							}
-						}
-					}
-					if curTab != nil {
-						term := ui.Row().Style(s.Padding(2, 6), s.Radius(soft), s.NoShrink(true), s.Align(s.Center)).Children(func() {
-							feather(icTerminal, 13, curPal.mute)
-						}).Tooltip("Terminal · " + keys("J"))
-						if a.hasTerminal(curTab.ID) {
-							term.Style(s.Background(curPal.raised))
-						}
-						if press(term) {
-							a.terminalOf(curTab.ID)
-						}
-					}
-					empty := strings.TrimSpace(draftSig.Peek()) == "" && len(a.readyAttachments(id)) == 0
-					switch {
-					case curBusy && empty:
-						if press(round("■", signalInk(rupture), curPal.bg).Tooltip("Stop  " + keys("."))) {
-							o.send("abort", "tab", id)
-						}
-					case curBusy:
-						if press(control(func() {
-							ui.Text("queue").Style(s.FontSize(small), s.FontWeight(s.Weight(medium)), s.TextColor(curPal.mute))
-						}).Tooltip("Send after this turn")) {
-							send(take())
-						}
-						if press(round("↑", curPal.fg, curPal.bg).Tooltip("Steer this turn  ⏎")) {
-							if text := take(); text != "" {
-								o.send("steer", "tab", id, "text", text)
-							}
-						}
-					default:
-						ink := curPal.fg
-						if empty {
-							ink = curPal.rule
-						}
-						if e := round("↑", ink, curPal.bg).Tooltip("Send  ⏎ · new line  ⇧⏎"); !empty && press(e) {
-							send(take())
-						}
+				a.composerFoot(curTab, id, tilePtr, strings.TrimSpace(draftSig.Peek()) == "" && len(a.readyAttachments(id)) == 0, func() { send(take()) }, func() {
+					if text := take(); text != "" {
+						o.send("steer", "tab", id, "text", text)
 					}
 				})
 			})
@@ -727,7 +582,7 @@ func control(body func()) ui.Element {
 
 // round is the prompt box's one action: a filled circle with its painted mark.
 func round(mark string, fill, ink s.Color) ui.Element {
-	return ui.Row().Style(s.Width(30), s.Height(30), s.Radius(15), s.Background(fill), s.Justify(s.Center), s.Align(s.Center)).Children(func() {
+	return ui.Row().Style(s.Width(30), s.Height(30), s.Radius(rowR), s.Background(fill), s.Justify(s.Center), s.Align(s.Center)).Children(func() {
 		ui.Box().Style(s.Width(16), s.Height(16)).Draw(func(pt *ui.Painter, r ui.Rect) {
 			cx, cy := r.X+r.W/2, r.Y+r.H/2
 			switch mark {
@@ -977,8 +832,6 @@ func (a *app) dropOverlay(pane ui.Element) {
 				s.Padding(8, 16),
 				s.Radius(8),
 				s.Background(pal.raised),
-				s.BorderWidth(1),
-				s.BorderColor(pal.rule),
 				s.Gap(8),
 				s.Align(s.Center),
 			).Children(func() {

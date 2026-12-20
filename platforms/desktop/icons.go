@@ -46,6 +46,7 @@ var (
 	icOptions   = mustGlyph(`<path d="M28 6 L4 6 M28 16 L4 16 M28 26 L4 26 M24 3 L24 9 M8 13 L8 19 M20 23 L20 29"/>`)
 	icSplitH    = mustGlyph(`<path d="M3 5 L29 5 29 27 3 27 Z M16 5 L16 27"/>`)
 	icSplitV    = mustGlyph(`<path d="M3 5 L29 5 29 27 3 27 Z M3 16 L29 16"/>`)
+	icSidebar   = mustGlyph(`<path d="M3 5 L29 5 29 27 3 27 Z M12 5 L12 27"/>`)
 	icReload    = mustGlyph(`<path d="M29 16 C29 22 24 29 16 29 8 29 3 22 3 16 3 10 8 3 16 3 21 3 25 6 27 9 M20 10 L27 9 28 2"/>`)
 	icHome      = mustGlyph(`<path d="M12 20 L12 30 4 30 4 12 16 2 28 12 28 30 20 30 20 20 Z"/>`)
 	icKeyboard  = mustGlyph(`<path d="M2 7 L30 7 30 25 2 25 Z M7 12 L9 12 M13 12 L15 12 M19 12 L21 12 M24 12 L26 12 M7 17 L9 17 M13 17 L15 17 M19 17 L21 17 M10 21 L22 21"/>`)

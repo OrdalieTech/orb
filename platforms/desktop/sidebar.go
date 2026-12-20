@@ -3,8 +3,8 @@ package main
 import (
 	"cmp"
 	"fmt"
+	"path"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -13,21 +13,24 @@ import (
 )
 
 const (
-	defaultSidebarWidth   = 252
+	defaultSidebarWidth   = 272
 	collapsedSidebarWidth = 42
+	minSidebarWidth       = 200
+	maxSidebarWidth       = 420
 )
 
-func (a *app) isSidebar() bool { return a.navMode == "sidebar" }
+// isSidebar: the desktop layout is the sidebar beside the main pane; the top bar stays a choice.
+func (a *app) isSidebar() bool { return a.navMode != "topbar" }
 
 func (a *app) sidebarEffectiveWidth() float32 {
-	if a.sidebarWidth >= 190 && a.sidebarWidth <= 360 {
+	if a.sidebarWidth >= minSidebarWidth && a.sidebarWidth <= maxSidebarWidth {
 		return float32(a.sidebarWidth)
 	}
 	return defaultSidebarWidth
 }
 
 func (a *app) sidebarRenderedWidth() float32 {
-	if !a.isSidebar() || a.overview {
+	if !a.isSidebar() {
 		return 0
 	}
 	if a.sidebarCollapsed {
@@ -37,10 +40,10 @@ func (a *app) sidebarRenderedWidth() float32 {
 }
 
 func (a *app) setNavMode(mode string) {
-	if mode != "sidebar" {
-		mode = "topbar"
+	if mode != "topbar" {
+		mode = "sidebar"
 	}
-	if cmp.Or(a.navMode, "topbar") == mode {
+	if cmp.Or(a.navMode, "sidebar") == mode {
 		return
 	}
 	a.navMode = mode
@@ -64,7 +67,7 @@ func (a *app) setSidebarSide(side string) {
 }
 
 func (a *app) setSidebarWidth(w int) {
-	w = min(max(w, 190), 360)
+	w = min(max(w, minSidebarWidth), maxSidebarWidth)
 	if int(a.sidebarEffectiveWidth()) == w && a.sidebarWidth != 0 {
 		return
 	}
@@ -94,563 +97,763 @@ func (a *app) toggleSidebar() {
 	a.bump()
 }
 
-// sidebar floats open tabs directly on the same ground as the conversation:
-// zero background slab, zero divider lines, zero rectangular selection boxes.
+// sbItem is a row of the sidebar: a conversation as the view lists it (stored or running), a file
+// or terminal open here, or the time label over a group of them. Comparable, so a row is rebuilt
+// only when what it shows changed.
+type sbItem struct {
+	key, tab, title        string
+	machine, where, folder string
+	state                  string // asking · working · failed · done · idle
+	detail                 string // the question, the step, the error or the last result
+	hue                    int
+	modified, since        int64
+	client                 string // "file" or "term" for a client tab
+	group                  string // set on a time label alone: Today, Yesterday, Earlier
+	first                  bool   // the label heading the list
+	unread                 int
+	trace                  *Trace
+	entry                  Entry
+}
+
+// onSide is the fill a control takes on the sidebar: recessed on dark, sunk on aluminium, where
+// recessed would vanish into the side.
+func (pl *palette) onSide() s.Color {
+	if pl == &dark {
+		return pl.recessed
+	}
+	return pl.sunk
+}
+
+// itemState is a row's state: the view's, else what the tab says, else at rest.
+func itemState(e Entry, t *Tab) string {
+	switch {
+	case t != nil && t.Ask != nil:
+		return "asking"
+	case e.State != "":
+		return e.State
+	case e.Asks:
+		return "asking"
+	case e.Live:
+		return "working"
+	}
+	return "idle"
+}
+
+// sbItems is the sidebar's one flat list, ordered by latest activity as the view sends it, the
+// device named in each row and never grouped by it, under sentence-case time labels. Conversations
+// not listed yet lead; files and terminals open here fall in by when they opened. While the
+// pointer is over the sidebar or its filter has the keys, the order holds.
+func (a *app) sbItems() []sbItem {
+	o := a.o
+	q := strings.ToLower(strings.TrimSpace(a.sidebarQuery))
+	listed := map[string]bool{}
+	var out []sbItem
+	for _, e := range o.home.Entries {
+		if a.hiddenPeers[e.Machine] {
+			continue
+		}
+		t := o.tab(e.Tab)
+		if e.Tab != "" {
+			listed[e.Tab] = true
+		}
+		it := sbItem{
+			key: e.Key, tab: e.Tab, title: cmp.Or(e.Title, "new session"), machine: e.Machine,
+			where: cmp.Or(e.Where, a.deviceName(e.Machine)), folder: cmp.Or(e.Folder, folderOf(e.CWD)),
+			hue: e.Hue, modified: e.Modified, since: e.Since, detail: e.Detail, unread: e.Unread, entry: e,
+		}
+		if t == nil {
+			it.tab = ""
+		} else {
+			it.trace, it.unread = t.Trace, t.Unread
+			if it.since == 0 {
+				it.since = t.Since
+			}
+		}
+		it.state = itemState(e, t)
+		if it.state == "asking" && t != nil && t.Ask != nil && it.detail == "" {
+			it.detail = askLine(*t.Ask)
+		}
+		if !a.showSidebarRecent() && it.tab == "" && it.state == "idle" {
+			continue
+		}
+		out = append(out, it)
+	}
+	var lead []sbItem
+	for _, t := range o.state.Tabs {
+		if listed[t.ID] {
+			continue
+		}
+		it := sbItem{
+			key: "tab:" + t.ID, tab: t.ID, title: cmp.Or(t.Title, "new session"), machine: cmp.Or(t.Peer, o.state.Self),
+			folder: folderOf(t.CWD), hue: o.hue(t.Peer), since: t.Since, trace: t.Trace, unread: t.Unread,
+			state: itemState(Entry{Live: t.Busy}, &t),
+		}
+		if t.Ask != nil {
+			it.detail = askLine(*t.Ask)
+		}
+		it.where = a.deviceName(it.machine)
+		if t.Remote && t.Where != "" {
+			it.where = t.Where
+		}
+		lead = append(lead, it)
+	}
+	out = append(lead, out...)
+	if a.clientSince == nil {
+		a.clientSince = map[string]int64{}
+	}
+	for _, ws := range a.workspaces {
+		if ws == nil || ws.root == nil {
+			continue
+		}
+		for _, pane := range ws.root.tiles(nil) {
+			id := pane.tab
+			if !isClientTab(id) || slices.ContainsFunc(out, func(x sbItem) bool { return x.key == id }) {
+				continue
+			}
+			since, ok := a.clientSince[id]
+			if !ok {
+				since = time.Now().UnixMilli()
+				a.clientSince[id] = since
+			}
+			title, _, h, _ := a.clientTabMeta(id)
+			it := sbItem{key: id, tab: id, title: title, hue: max(h, 0), modified: since, state: "idle", client: "term"}
+			if machine, p, ok := parseFileTab(id); ok {
+				it.client, it.machine, it.folder = "file", machine, folderOf(path.Dir(p))
+			} else if st := a.terms[id]; st != nil {
+				it.machine, it.folder = st.peer, folderOf(st.cwd)
+			}
+			it.machine = cmp.Or(it.machine, o.state.Self)
+			it.where = a.deviceName(it.machine)
+			at := slices.IndexFunc(out, func(x sbItem) bool { return x.modified > 0 && x.modified < since })
+			if at < 0 {
+				at = len(out)
+			}
+			out = slices.Insert(out, at, it)
+		}
+	}
+	out = slices.DeleteFunc(out, func(it sbItem) bool {
+		if a.sidebarPeer != "" && it.machine != a.sidebarPeer {
+			return true
+		}
+		return q != "" && !strings.Contains(strings.ToLower(it.title), q) && !strings.Contains(strings.ToLower(it.where), q) && !strings.Contains(strings.ToLower(it.folder), q)
+	})
+	if a.sbHolding() && len(a.sbHeld) > 0 {
+		rank := map[string]int{}
+		for i, k := range a.sbHeld {
+			rank[k] = i + 1
+		}
+		slices.SortStableFunc(out, func(x, y sbItem) int { return cmp.Compare(rank[x.key], rank[y.key]) })
+	} else {
+		a.sbHeld = a.sbHeld[:0]
+		for _, it := range out {
+			a.sbHeld = append(a.sbHeld, it.key)
+		}
+	}
+	return withGroups(out, time.Now())
+}
+
+// dayGroup names when something happened as the sidebar groups it: Today, Yesterday, Earlier.
+func dayGroup(ms int64, now time.Time) string {
+	if ms <= 0 {
+		return ""
+	}
+	at := time.UnixMilli(ms).In(now.Location())
+	y, m, d := now.Date()
+	today := time.Date(y, m, d, 0, 0, 0, 0, now.Location())
+	switch {
+	case !at.Before(today):
+		return "Today"
+	case !at.Before(today.AddDate(0, 0, -1)):
+		return "Yesterday"
+	}
+	return "Earlier"
+}
+
+// withGroups puts a time label over each run of rows of one day group. A row whose activity is
+// unknown stays in the group above it.
+func withGroups(rows []sbItem, now time.Time) []sbItem {
+	out := make([]sbItem, 0, len(rows)+3)
+	cur := ""
+	for _, it := range rows {
+		g := dayGroup(it.modified, now)
+		if it.state == "working" || it.state == "asking" {
+			g = "Today"
+		}
+		if g == "" {
+			g = cmp.Or(cur, "Today")
+		}
+		if g != cur {
+			out = append(out, sbItem{key: "group:" + g, group: g, first: len(out) == 0})
+			cur = g
+		}
+		out = append(out, it)
+	}
+	return out
+}
+
+// sbHolding says the sidebar's order holds: the pointer is over it or its filter has the keys.
+func (a *app) sbHolding() bool {
+	return a.sbHover || (a.sbFilter.Valid() && a.sbFilter.FocusWithin())
+}
+
+// deviceName is a device as rows name it: this computer for this one, else its name.
+func (a *app) deviceName(peer string) string {
+	if peer == "" || peer == a.o.state.Self {
+		return device
+	}
+	if m := a.o.machine(peer); m != nil {
+		return m.Name
+	}
+	return ""
+}
+
+// folderOf is the last element of a folder, Windows paths included.
+func folderOf(cwd string) string {
+	cwd = strings.TrimRight(strings.ReplaceAll(cwd, `\`, "/"), "/")
+	if cwd == "" {
+		return ""
+	}
+	return path.Base(cwd)
+}
+
+// askLine is a question in one line, as previews quote it.
+func askLine(q Ask) string {
+	first, _, _ := strings.Cut(strings.TrimSpace(cmp.Or(q.Title, q.Message)), "\n")
+	return first
+}
+
+// sbActive says whether a row is the conversation the main pane shows.
+func (a *app) sbActive(it sbItem) bool {
+	return it.tab != "" && !a.home && !a.overview && !a.usageOpen && a.tab == it.tab
+}
+
+// liveClock is a running time since a moment in Light numerals, painted so it ticks each second
+// without a rebuild.
+func liveClock(since int64, size float32, ink s.Color) ui.Element {
+	text := clock(time.Since(time.UnixMilli(since)))
+	w := float32(len(text)+1) * size / 2
+	return ui.Box().Style(s.Width(w), s.Height(size*1.3), s.NoShrink(true)).Draw(func(pt *ui.Painter, r ui.Rect) {
+		now := pt.Now()
+		l := pt.ShapeText(clock(now.Sub(time.UnixMilli(since))), s.Of(s.FontSize(size), s.FontWeight(s.Light), s.Font(machine)), 0)
+		pt.Text(l, r.X+r.W-l.Width, r.Y+(r.H-l.Height)/2, ink)
+		elapsed := now.Sub(time.UnixMilli(since))
+		pt.RepaintAfter(time.Second - elapsed%time.Second)
+	})
+}
+
+// sbRowView draws one row on two lines with nothing in front: the title and the age or running
+// time; then the device and a one-line preview. The row shown and the hovered one take a fill;
+// the shown one's title is semibold.
+func (a *app) sbRowView(item *ui.Store[sbItem]) {
+	key := item.Peek().key
+	// Rows glide to a new place in 180 ms and fade in over 150 ms when new.
+	slot := ui.Column().Key("sb:"+key).Style(
+		s.Width(s.Fill),
+		ui.Animate(&ui.Transition{Animation: rowSlide, Position: true}),
+	)
+	pal := p()
+	if g := item.Peek().group; g != "" {
+		slot.Children(func() {
+			top := float32(10)
+			if item.Peek().first {
+				top = 6
+			}
+			ui.Text(func() string { return item.Get().group }).Style(s.Padding(top, 8, 4, 8), s.FontSize(secondary), s.TextColor(pal.faint), s.SingleLine(true))
+		})
+		return
+	}
+	active := pal.sunk
+	slot.Children(func() {
+		fade := ui.Column().Style(s.Width(s.Fill), s.Enter(s.Opacity(0)), ui.Animate(&ui.Transition{Animation: fadeQuick, Opacity: true}))
+		fade.Children(func() { a.sbRow(item, active) })
+	})
+}
+
+// sbRow is a row's pressable body, with its menu and its drag.
+func (a *app) sbRow(item *ui.Store[sbItem], active s.Color) {
+	pal := p()
+	{
+		row := ui.Row().Group().Style(
+			s.Width(s.Fill), s.Padding(7, 10, 8, 10), s.Radius(rowR), s.Align(s.Start),
+			s.Dynamic(func() s.Attr {
+				_ = a.rev.Get()
+				if a.sbActive(item.Get()) {
+					return s.Of(s.Background(active), s.Hover(s.Background(active)))
+				}
+				return s.Of(s.Background(s.Transparent), s.Hover(s.Background(pal.sunk)))
+			}),
+			s.Cursor(s.CursorPointer), s.Pressed(s.Scale(0.97)),
+			ui.Animate(&ui.Transition{Animation: hovering, Colors: true, Pose: true}),
+		)
+		type look struct {
+			it     sbItem
+			active bool
+		}
+		row.Children(func() {
+			ui.DynamicOn(func() look {
+				_ = a.rev.Get()
+				it := item.Get()
+				return look{it, a.sbActive(it)}
+			}, func(l look) { a.sbRowBody(l.it, l.active) })
+		})
+		row.Tooltip(func() string {
+			it := item.Get()
+			return strings.Join(nonEmpty(it.where, tidy(cmp.Or(it.entry.CWD, it.folder))), " · ")
+		})
+		onPress(row, func() {
+			it := item.Peek()
+			sp := clickSplit(row)
+			a.usageOpen, a.overview = false, false
+			switch {
+			case it.tab != "" && sp != "":
+				a.place(a.active, sp, it.tab, false)
+			case it.tab != "":
+				a.show(it.tab)
+			case sp != "":
+				a.dropped(a.active, sp, carried{key: it.key})
+			default:
+				a.open(it.key)
+			}
+			a.instant = true // switching conversations is instant
+			a.bump()
+		})
+		if it := item.Peek(); it.tab != "" {
+			a.carry(row, carried{tab: it.tab})
+		} else {
+			a.carry(row, carried{key: it.key})
+		}
+		row.ContextMenu(panelMenu(func(m *ui.Menu) {
+			it := item.Peek()
+			t := a.o.tab(it.tab)
+			switch {
+			case t != nil:
+				a.refreshItem(m, t.ID)
+				m.Item("Rename…").OnClick(func() { a.renameTab(*t); a.bump() })
+				m.Item("Terminal").Shortcut(cmd, ui.KeyJ).OnClick(func() { a.terminalOf(t.ID); a.bump() })
+				if e := it.entry; e.Key != "" {
+					m.Separator()
+					a.tidyItems(m, e)
+				}
+			case it.client != "":
+				m.Item("Close").Shortcut(cmd, ui.KeyW).OnClick(func() { a.close(it.tab); a.bump() })
+			default:
+				a.threadMenu(m, it.entry)
+			}
+		}))
+	}
+}
+
+// sbRowBody is a row's two lines, with no prefix of any kind: the title and, at right, the age,
+// the running time in amber Light numerals while it works, or now in red ink when it needs
+// you; then a plain subtitle: the device (and folder when nothing else is said), then the
+// question in red ink, the current step, or the failure in crimson.
+func (a *app) sbRowBody(it sbItem, active bool) {
+	pal := p()
+	now := time.Now()
+	ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(3)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
+			// Answers that finished out of sight (the view's count, loaded or not) set the title in
+			// semibold and the age in fg, as a question does.
+			weight := s.Weight(400)
+			if active || it.state == "asking" || it.unread > 0 {
+				weight = s.Weight(strong)
+			}
+			ui.Text(it.title).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.FontSize(navSize), s.FontWeight(weight), s.TextColor(pal.fg), s.SingleLine(true), s.Ellipsis("…"))
+			switch {
+			case it.state == "asking":
+				ui.Text("now").Style(s.FontSize(labelSize), s.TextColor(pal.ruptureInk), s.SingleLine(true), s.NoShrink(true))
+			case it.state == "working" && it.since > 0:
+				liveClock(it.since, labelSize, pal.amber)
+			default:
+				if ago := age(it.modified, now); ago != "" {
+					ink := pal.faint
+					if it.unread > 0 && !active {
+						ink = pal.fg
+					}
+					ui.Text(ago).Style(s.FontSize(labelSize), s.TextColor(ink), s.SingleLine(true), s.NoShrink(true))
+				}
+			}
+		})
+		ui.Row().Style(s.Width(s.Fill), s.Gap(0), s.Align(s.Center)).Children(func() {
+			lead := it.where
+			switch it.client {
+			case "file":
+				lead = strings.Join(nonEmpty("file", it.where), " · ")
+			case "term":
+				lead = strings.Join(nonEmpty("terminal", it.where), " · ")
+			}
+			said, ink := "", pal.meta
+			switch {
+			case it.client != "":
+			case it.state == "asking" && it.detail != "":
+				said, ink = it.detail, pal.ruptureInk
+			case it.state == "working" && it.detail != "":
+				said = it.detail
+			case it.state == "failed":
+				said, ink = "Failed", pal.failInk()
+				if it.detail != "" {
+					said = "Failed: " + it.detail
+				}
+			}
+			if said == "" {
+				// Nothing else is said: the folder follows the device, or who started it in its
+				// place, when another agent did.
+				then := it.folder
+				if f := it.entry.From; f != nil && f.Who != "" {
+					then = "from " + f.Who
+				}
+				ui.Text(strings.Join(nonEmpty(lead, then), " · ")).Style(s.Shrink(1), s.MinWidth(0), s.FontSize(secondary), s.TextColor(pal.meta), s.SingleLine(true), s.Ellipsis("…"))
+				return
+			}
+			if lead != "" {
+				ui.Text(lead).Style(s.Shrink(0), s.FontSize(secondary), s.TextColor(pal.meta), s.SingleLine(true), s.MaxWidth(130), s.Ellipsis("…"))
+				ui.Text("·").Style(s.Shrink(0), s.Padding(0, 5), s.FontSize(secondary), s.TextColor(pal.meta), s.SingleLine(true))
+			}
+			ui.Text(said).Key(it.state+"\x00"+said).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.FontSize(secondary), s.TextColor(ink), s.SingleLine(true), s.Ellipsis("…"), crossFade())
+		})
+	})
+}
+
+// sidebar is the column of conversations: the wordmark with search and new conversation, one
+// flat list ordered by activity, and this computer at its foot beside the grid button (overview,
+// usage, settings). Its width follows its edge, dragged; no line separates it from the pane, only
+// its tone.
 func (a *app) sidebar() {
 	c := ui.Current()
-	o, pal := a.o, p()
+	pal := p()
 	tb := c.TitleBar().Get()
-	topPad := float32(14)
-	if tb.Height > 0 && a.sidebarSide != "right" && tb.Left > 0 {
-		topPad = max(tb.Height, 36)
-	}
 	rightEdge := a.sidebarSide == "right"
 
 	if a.sidebarCollapsed {
+		topPad := float32(10)
+		if tb.Height > 0 && !rightEdge && tb.Left > 0 {
+			topPad = max(tb.Height, 36)
+		}
 		a.sidebarRail(topPad, rightEdge)
 		return
 	}
 
-	w := a.sidebarEffectiveWidth()
-	closeBtn := func(tip string) bool {
-		btn := ui.Row().Style(s.Width(18), s.Height(18), s.Justify(s.Center), s.Align(s.Center), s.NoShrink(true)).Children(func() {
-			ui.Text("×").Style(s.FontSize(13), s.TextColor(pal.meta))
-		}).Tooltip(tip)
-		return press(btn)
-	}
-
 	col := ui.Column().Key("nav-sidebar").Style(
-		s.Width(w), s.Height(s.Fill), s.NoShrink(true), s.Background(pal.bg), s.Overflow(s.Clip),
-		ui.Animate(&ui.Transition{Match: tabMatch{"nav-sidebar"}, Animation: ui.Animation{Duration: 165 * time.Millisecond, Ease: ui.EaseOut}, Width: true}),
-	)
-	if rightEdge {
-		col.Style(s.BorderWidth(0, 0, 0, 1), s.BorderColor(pal.rule.Alpha(0.6)))
-	} else {
-		col.Style(s.BorderWidth(0, 1, 0, 0), s.BorderColor(pal.rule.Alpha(0.6)))
-	}
+		s.Width(a.sidebarEffectiveWidth()), s.Height(s.Fill), s.NoShrink(true), s.Background(pal.side), s.Position(s.Relative),
+		s.Padding(0, 10),
+	).OnHover(func(in bool) {
+		if a.sbHover != in {
+			a.sbHover = in
+			if !in {
+				a.bump() // what changed while it held shows in its place now
+			}
+		}
+	})
 
 	col.Children(func() {
-		machines := make([]Machine, 0, len(o.home.Machines))
-		for _, m := range o.home.Machines {
-			if !a.hiddenPeers[m.ID] {
-				machines = append(machines, m)
-			}
+		headH, padL := float32(60), float32(8)
+		if !rightEdge && tb.Left > 0 {
+			headH, padL = max(tb.Height, 60), tb.Left+6
 		}
-		var filterMachine *Machine
-		if a.sidebarPeer != "" {
-			for i := range machines {
-				if machines[i].ID == a.sidebarPeer {
-					filterMachine = &machines[i]
-					break
-				}
-			}
-		}
-
-		// Minimal header: stretched ORB (Home) + action icons.
-		hdr := ui.Row().Key("sb-head").Style(
-			s.Width(s.Fill), s.Padding(topPad, 10, 10, 16), s.Gap(4), s.Align(s.Center),
-		).DragWindow()
-		hdr.Children(func() {
-			brandColor := pal.mute
-			if a.home {
-				brandColor = pal.fg
-			}
-			brand := ui.Row().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(30), s.Align(s.Center)).Children(func() {
+		ui.Row().Key("sb-head").Style(
+			s.Width(s.Fill), s.Height(headH), s.Padding(0, 2, 0, padL), s.Gap(6), s.Align(s.Center), s.NoShrink(true),
+		).DragWindow().Children(func() {
+			brand := ui.Row().Key("sb-brand").Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(32), s.Align(s.Center)).Children(func() {
 				ui.Text("ORB").Style(
-					s.FontSize(20), s.FontWeight(s.Bold), s.TextColor(brandColor),
-					s.NoWrap(true), s.LetterSpacing(-0.4), s.Origin(0, 0.5), s.ScaleX(0.88), s.ScaleY(1.48),
+					s.Font(machine), s.FontSize(18), s.FontWeight(s.Bold), s.TextColor(pal.fg),
+					s.NoWrap(true), s.LetterSpacing(-0.36), s.Origin(0, 0.5), s.ScaleX(0.92), s.ScaleY(1.4),
 				)
-			}).Tooltip("Home  " + keys("N"))
-			if press(brand) {
-				a.show("")
-			}
-
-			icoBtn := func(key, text, tip string) bool {
-				b := ui.Row().Key(key).Style(s.Width(26), s.Height(26), s.Justify(s.Center), s.Align(s.Center), s.NoShrink(true)).Children(func() {
-					ui.Text(text).Style(s.FontSize(15), s.TextColor(pal.meta))
-				}).Tooltip(tip)
-				return press(b)
-			}
-			if icoBtn("sb-plus", "+", "New tab  "+keys("T")) {
-				a.openLauncher()
-			}
-			if len(o.state.Tabs) > 0 {
-				a.overviewButton()
-			}
-			collapseGlyph := "‹"
-			if rightEdge {
-				collapseGlyph = "›"
-			}
-			if icoBtn("sb-collapse", collapseGlyph, "Collapse sidebar  "+keys("B")) {
-				a.sidebarCollapsed = true
-			}
-			a.menuMark()
-		})
-
-		sbScroll := a.scrollFor("nav-sidebar")
-		q := strings.ToLower(strings.TrimSpace(a.sidebarQuery))
-		wss := slices.Clone(a.workspaces)
-		var selectedEl ui.Element
-
-		ui.ScrollView().Key("sb-scroll").TrackScroll(sbScroll).Style(
-			s.Grow(1), s.Basis(0), s.Width(s.Fill),
-		).Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(4, 10, 12, 10), s.Gap(3)).Children(func() {
-				for i, ws := range wss {
-					if ws == nil || ws.root == nil {
-						continue
-					}
-					panes := ws.root.tiles(nil)
-					if len(panes) == 0 {
-						continue
-					}
-					wsPtr := ws
-					wsIdx := i
-					wsID := ws.id
-					wsActive := !a.home && a.activeWS == wsIdx
-
-					matches := false
-					for _, pane := range panes {
-						t := o.tab(pane.tab)
-						peer := o.state.Self
-						title := "new session"
-						where := ""
-						if t != nil {
-							peer = cmp.Or(t.Peer, o.state.Self)
-							title = cmp.Or(t.Title, "new session")
-							if t.Remote {
-								where = t.Where
-							}
-						} else if isClientTab(pane.tab) {
-							title, _, _, _ = a.clientTabMeta(pane.tab)
-						}
-						if a.sidebarPeer != "" && peer != a.sidebarPeer {
-							continue
-						}
-						if q == "" || strings.Contains(strings.ToLower(title), q) || strings.Contains(strings.ToLower(where), q) {
-							matches = true
-							break
-						}
-					}
-					if !matches {
-						continue
-					}
-
-					if len(panes) <= 1 {
-						pane := panes[0]
-						t := o.tab(pane.tab)
-						title := "new session"
-						where, detail := "", ""
-						asking, live := false, false
-						unread := 0
-						peerColor := pal.meta
-						if t != nil {
-							title = cmp.Or(t.Title, "new session")
-							asking = t.Ask != nil
-							live = t.Busy || strings.TrimSpace(t.Status) != ""
-							unread = t.Unread
-							if t.Remote {
-								where = t.Where
-								peerColor = hue(o.hue(t.Peer), pal.meta)
-							} else if live {
-								peerColor = pal.active
-							}
-							if asking && t.Ask != nil {
-								detail = cmp.Or(strings.TrimSpace(t.Ask.Title), strings.TrimSpace(t.Ask.Message), "needs input")
-							} else if live {
-								detail = cmp.Or(strings.TrimSpace(t.Status), "working")
-							}
-						} else if isClientTab(pane.tab) {
-							var h int
-							title, where, h, _ = a.clientTabMeta(pane.tab)
-							peerColor = hue(h, pal.meta)
-						}
-
-						padL := float32(4)
-						if wsActive {
-							padL = 8
-						}
-						row := ui.Row().Key("sb-ws-"+wsID).Style(
-							s.Width(s.Fill), s.Padding(5, 4, 5, padL), s.Gap(6), s.Align(s.Start),
-							ui.Animate(&ui.Transition{Match: tabMatch{"sb-" + wsID}, Animation: tabGlide, Position: true}),
-						)
-						if wsActive {
-							selectedEl = row
-						}
-						gutterGlyph := ""
-						gutterColor := s.Transparent
-						switch {
-						case wsActive:
-							gutterGlyph = "→"
-							gutterColor = pal.fg
-						case asking:
-							gutterGlyph = "!"
-							gutterColor = rupture
-						}
-						titleColor := pal.meta
-						titleSize := float32(13)
-						titleWeight := s.Weight(medium)
-						titleTrack := float32(-0.25)
-						switch {
-						case wsActive:
-							titleColor = pal.fg
-							titleSize = 14
-							titleWeight = s.Bold
-							titleTrack = -0.45
-						case asking:
-							titleColor = rupture
-							titleWeight = s.Bold
-							titleTrack = -0.35
-						case live:
-							titleColor = pal.fg
-							titleWeight = s.Weight(strong)
-						}
-
-						row.Children(func() {
-							ui.Text(gutterGlyph).Style(
-								s.Width(12), s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(gutterColor), s.NoShrink(true),
-							)
-							ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(1)).Children(func() {
-								ui.Text(title).Style(
-									s.FontSize(titleSize), s.LetterSpacing(titleTrack), s.SingleLine(true), s.Ellipsis("…"),
-									s.FontWeight(titleWeight), s.TextColor(titleColor),
-								)
-								if where != "" || detail != "" {
-									ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
-										if where != "" {
-											wc := peerColor
-											if asking {
-												wc = rupture
-											}
-											ui.Text(where).Style(s.FontSize(10.5), s.FontWeight(s.Weight(medium)), s.LetterSpacing(0.3), s.TextColor(wc), s.SingleLine(true), s.Ellipsis("…"))
-										}
-										if where != "" && detail != "" {
-											ui.Text("·").Style(s.FontSize(10.5), s.TextColor(pal.meta))
-										}
-										if detail != "" {
-											dc := pal.meta
-											dw := s.Weight(400)
-											if asking {
-												dc = rupture
-											} else if live {
-												dc = peerColor
-												dw = s.Bold
-											}
-											ui.Text(detail).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.FontSize(10.5), s.FontWeight(dw), s.LetterSpacing(0.35), s.TextColor(dc), s.SingleLine(true), s.Ellipsis("…"))
-										}
-									})
-								}
-							})
-							if unread > 0 && !wsActive && !asking {
-								ui.Text(map[bool]string{true: "99+", false: strconv.Itoa(unread)}[unread > 99]).Style(
-									s.FontSize(12), s.FontWeight(s.Bold), s.LetterSpacing(-0.4), s.TextColor(pal.fg),
-								)
-							}
-							if wsActive {
-								if closeBtn("Close  " + keys("W")) {
-									if curIdx := slices.Index(a.workspaces, wsPtr); curIdx >= 0 {
-										a.closeWorkspacePane(curIdx, pane)
-									}
-								}
-							}
-						})
-						row.ContextMenu(func(m *ui.Menu) {
-							if t != nil {
-								a.refreshItem(m, t.ID)
-								m.Item("Rename…").OnClick(func() { a.renameTab(*t); a.bump() })
-							}
-							if wsIdx > 0 {
-								m.Item("Move up").OnClick(func() { a.reorderWorkspace(wsIdx, wsIdx-1); a.bump() })
-							}
-							if wsIdx+1 < len(a.workspaces) {
-								m.Item("Move down").OnClick(func() { a.reorderWorkspace(wsIdx, wsIdx+1); a.bump() })
-							}
-							m.Item("Close").Shortcut(cmd, ui.KeyW).OnClick(func() { a.closeWorkspacePane(wsIdx, pane); a.bump() })
-						})
-						if press(row) {
-							if sp := clickSplit(row); sp != "" && pane.tab != "" {
-								a.place(a.active, sp, pane.tab, false)
-							} else {
-								a.selectWorkspace(wsIdx, true)
-							}
-						}
-						continue
-					}
-
-					// Split workspace — lightly indented stack, zero box.
-					ui.Column().Key("sb-split-"+wsID).Style(s.Width(s.Fill), s.Padding(3, 0, 3, 6), s.Gap(1)).Children(func() {
-						for pi, pane := range panes {
-							panePtr := pane
-							paneFocused := wsActive && a.active == panePtr
-							t := o.tab(panePtr.tab)
-							title := "new session"
-							asking := false
-							if t != nil {
-								title = cmp.Or(t.Title, "new session")
-								asking = t.Ask != nil
-							} else if isClientTab(panePtr.tab) {
-								title, _, _, _ = a.clientTabMeta(panePtr.tab)
-							}
-							padL := float32(4)
-							glyph := "·"
-							ink := pal.meta
-							wgt := s.Weight(medium)
-							if paneFocused {
-								padL, glyph, ink, wgt = 8, "→", pal.fg, s.Bold
-							} else if asking {
-								glyph, ink, wgt = "!", rupture, s.Bold
-							}
-							sub := ui.Row().Key(fmt.Sprintf("sb-sub-%s-%d", wsID, pi)).Style(
-								s.Width(s.Fill), s.Padding(3, 4, 3, padL), s.Gap(5), s.Align(s.Center),
-							)
-							if paneFocused {
-								selectedEl = sub
-							}
-							sub.Children(func() {
-								ui.Text(glyph).Style(s.Width(12), s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(ink), s.NoShrink(true))
-								ui.Text(title).Style(
-									s.Grow(1), s.Basis(0), s.MinWidth(0), s.FontSize(12.5), s.LetterSpacing(-0.25),
-									s.SingleLine(true), s.Ellipsis("…"), s.FontWeight(wgt), s.TextColor(ink),
-								)
-								if paneFocused {
-									if closeBtn("Close pane  " + keys("W")) {
-										if curIdx := slices.Index(a.workspaces, wsPtr); curIdx >= 0 {
-											a.closeWorkspacePane(curIdx, panePtr)
-										}
-									}
-								}
-							})
-							if press(sub) {
-								a.selectWorkspace(wsIdx, true)
-								a.activate(panePtr)
-							}
-						}
-						if wsActive {
-							sep := ui.Row().Key("sb-unsplit-" + wsID).Style(s.Padding(2, 0, 2, 20)).Children(func() {
-								ui.Text("unsplit").Style(s.FontSize(10.5), s.TextColor(pal.meta))
-							})
-							if press(sep) {
-								if curIdx := slices.Index(a.workspaces, wsPtr); curIdx >= 0 {
-									a.unsplitWorkspace(curIdx)
-								}
-							}
-						}
-					})
+			}).Tooltip("New conversation  " + keys("N"))
+			onPress(brand, func() { a.newConversation(); a.bump() })
+			search := sqButton("sb-search", "search", "Filter conversations  ·  "+keys("K")+" goes to any")
+			search.OnClick(func() {
+				a.sbFiltering = !a.sbFiltering
+				if !a.sbFiltering {
+					a.sidebarQuery = ""
 				}
-
-				// Recent threads separated purely by vertical whitespace (no section label).
-				if a.showSidebarRecent() {
-					openTabs := map[string]bool{}
-					for _, t := range o.state.Tabs {
-						openTabs[t.ID] = true
-					}
-					var recent []Entry
-					for _, e := range o.home.Entries {
-						if e.Open || (e.Tab != "" && openTabs[e.Tab]) || e.Unstored || a.hiddenPeers[e.Machine] {
-							continue
-						}
-						if a.sidebarPeer != "" && e.Machine != a.sidebarPeer {
-							continue
-						}
-						title := cmp.Or(e.Title, "new session")
-						if q != "" && !strings.Contains(strings.ToLower(title), q) && !strings.Contains(strings.ToLower(a.machineName(e.Machine)), q) {
-							continue
-						}
-						recent = append(recent, e)
-						if len(recent) >= 30 {
-							break
-						}
-					}
-					if len(recent) > 0 {
-						ui.Column().Style(s.Width(s.Fill), s.Margin(18, 0, 0, 0), s.Padding(0, 4, 0, 18), s.Gap(2)).Children(func() {
-							for _, entry := range recent {
-								e := entry
-								title := cmp.Or(e.Title, "new session")
-								where := ""
-								if e.Machine != o.state.Self {
-									where = a.machineName(e.Machine)
-								}
-								when := ago(e.Modified)
-								if e.Live {
-									when = "working"
-								}
-								sub := strings.Join(nonEmpty(where, when), " · ")
-								recRow := ui.Column().Key("sb-rec-"+e.Key).Style(
-									s.Width(s.Fill), s.Padding(4, 4), s.Gap(1),
-								).Children(func() {
-									ui.Text(title).Style(s.FontSize(12), s.FontWeight(s.Weight(medium)), s.LetterSpacing(-0.2), s.TextColor(pal.meta), s.SingleLine(true), s.Ellipsis("…"))
-									ui.Text(sub).Style(s.FontSize(10.5), s.LetterSpacing(0.3), s.TextColor(pal.meta.Alpha(0.75)), s.SingleLine(true), s.Ellipsis("…"))
-								})
-								if press(recRow) {
-									a.open(e.Key)
-								}
-							}
-						})
-					}
-				}
-			})
-		})
-
-		if selectedEl.Valid() {
-			activeKey := "home"
-			if !a.home && a.activeWS >= 0 && a.activeWS < len(a.workspaces) {
-				activeKey = a.workspaces[a.activeWS].id
-			}
-			if a.wsLastScrolledID != activeKey {
-				a.wsLastScrolledID = activeKey
-				selectedEl.ScrollIntoView(ui.ScrollIntoViewOptions{})
-			}
-		}
-
-		// Quiet inline filter at bottom — zero box, zero border.
-		ui.Row().Key("sb-foot").Style(
-			s.Width(s.Fill), s.Padding(8, 12, 12, 24), s.Gap(6), s.Align(s.Center),
-		).Children(func() {
-			qSig := a.strSig("sb-filter", &a.sidebarQuery)
-			inp := ui.TextInputBase(qSig).Placeholder("Filter…").OnChange(func() {
-				a.sidebarQuery = qSig.Get()
 				a.bump()
 			})
-			inp.Key("sb-filter-in").Style(
-				s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(24), s.Padding(0, 2),
-				s.FontSize(12), s.TextColor(pal.fg),
-			)
-			inp.OnTextKey(func(k ui.TextKey) bool {
-				if k.Key == ui.KeyEscape {
-					if a.sidebarQuery != "" {
-						a.sidebarQuery = ""
-						qSig.Set("")
-						a.bump()
-					}
-					return true
-				}
-				return false
-			})
+			sqButton("sb-new", "plus", "New conversation  "+keys("N")).OnClick(func() { a.newConversation(); a.bump() })
+		})
 
-			if len(machines) > 1 {
-				lbl := "all"
-				ink := pal.meta
-				if filterMachine != nil {
-					lbl = filterMachine.Name
-					if filterMachine.Self {
-						lbl = "local"
+		// The filter the search opens: what it holds narrows the list; esc closes it.
+		ui.Show(func() bool { _ = a.rev.Get(); return a.sbFiltering || a.sidebarQuery != "" }, func() {
+			ui.Row().Key("sb-filter").Style(s.Width(s.Fill), s.Height(32), s.Padding(0, 10), s.Gap(10), s.Margin(0, 0, 8, 0), s.Radius(rowR), s.Background(pal.onSide()), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+				icon("search", 13, pal.faint)
+				qSig := a.strSig("sb-filter", &a.sidebarQuery)
+				inp := ui.TextInputBase(qSig).Placeholder("Filter").OnChange(func() {
+					a.sidebarQuery = qSig.Get()
+					a.bump()
+				})
+				inp.Key("sb-filter-in").Ref(&a.sbFilter).Style(
+					s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(24), s.Padding(0),
+					s.FontSize(small), s.TextColor(pal.fg), s.PlaceholderColor(pal.faint), s.CaretColor(pal.amber),
+				)
+				inp.AutoFocus()
+				inp.OnTextKey(func(k ui.TextKey) bool {
+					if k.Key == ui.KeyEscape {
+						a.sidebarQuery, a.sbFiltering = "", false
+						qSig.Set("")
+						a.focus++
+						a.bump()
+						return true
 					}
-					ink = hue(o.hue(filterMachine.ID), pal.fg)
+					return false
+				})
+			})
+		})
+		ui.Show(func() bool { _ = a.rev.Get(); return a.sidebarPeer != "" }, func() {
+			ui.Row().Key("sb-peer").Style(s.Width(s.Fill), s.Padding(0, 8, 6, 8), s.Gap(8), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+				diamond(hue(a.o.hue(a.sidebarPeer), pal.fg), 8)
+				ui.Text(func() string { _ = a.rev.Get(); return "only " + a.deviceName(a.sidebarPeer) }).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.FontSize(secondary), s.TextColor(pal.meta), s.SingleLine(true))
+				all := ui.Text("show all").Style(s.FontSize(secondary), s.TextColor(pal.mute), s.SingleLine(true))
+				onPress(all, func() { a.sidebarPeer = ""; a.bump() })
+			})
+		})
+
+		ui.ScrollView().Key("sb-scroll").TrackScroll(a.scrollFor("nav-sidebar")).Style(
+			s.Grow(1), s.Basis(0), s.Width(s.Fill),
+		).Children(func() {
+			ui.Column().Key("sb-list").Style(s.Width(s.Fill), s.Padding(0, 0, 12, 0), s.Gap(1)).Children(func() {
+				ui.ForStore(func() []sbItem { _ = a.bothRev(); return a.sbItems() }, func(it sbItem) string { return it.key }, a.sbRowView)
+			})
+		})
+
+		ui.Show(func() bool { _ = a.bothRev(); return a.shouldRemindUpdate() || a.upd.updating || a.upd.needsDownload }, func() {
+			ui.Row().Key("sb-update").Style(s.Width(s.Fill), s.Padding(4, 0, 2, 6)).Children(func() {
+				ui.DynamicOn(a.bothRev, func(int) {
+					defer beginClickScope(c, "sb-update")()
+					a.topBarUpdatePill()
+				})
+			})
+		})
+
+		// The foot: this computer and the device count, opening devices, pairing and settings.
+		ui.DynamicOn(a.bothRev, func(int) {
+			defer beginClickScope(c, "sb-foot")()
+			a.sidebarFoot()
+		})
+
+		// The edge drags the sidebar's width.
+		edge := ui.Box().Key("sb-edge").Style(s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Width(6), s.Cursor(s.CursorResizeEW))
+		if rightEdge {
+			edge.Style(s.Left(-3))
+		} else {
+			edge.Style(s.Right(-3))
+		}
+		var fromX, fromW float32
+		edge.OnPointer(func(ev ui.PointerEvent) {
+			switch ev.Kind {
+			case ui.PointerPress:
+				fromX, fromW = ev.Window.X, a.sidebarEffectiveWidth()
+			case ui.PointerMove:
+				if fromW == 0 {
+					return
 				}
-				peerBtn := ui.Row().Key("sb-peer-filter").Style(
-					s.Height(24), s.MaxWidth(78), s.Padding(0, 4), s.Align(s.Center), s.NoShrink(true),
-				).Children(func() {
-					ui.Text(lbl).Style(s.FontSize(11), s.FontWeight(s.Weight(strong)), s.TextColor(ink), s.SingleLine(true), s.Ellipsis("…"))
-				}).Tooltip("Filter by device")
-				if press(peerBtn) {
-					ids := make([]string, 0, len(machines)+1)
-					ids = append(ids, "")
-					for _, m := range machines {
-						ids = append(ids, m.ID)
-					}
-					cur := slices.Index(ids, a.sidebarPeer)
-					a.sidebarPeer = ids[(cur+1)%len(ids)]
+				dx := ev.Window.X - fromX
+				if rightEdge {
+					dx = -dx
+				}
+				if w := int(min(max(fromW+dx, minSidebarWidth), maxSidebarWidth)); w != a.sidebarWidth {
+					a.sidebarWidth = w
+					a.bump()
+				}
+			case ui.PointerRelease, ui.PointerCancel:
+				if fromW != 0 {
+					fromW = 0
+					w := a.sidebarWidth
+					a.sidebarWidth = 0
+					a.setSidebarWidth(w)
 				}
 			}
 		})
 	})
 }
 
+// sidebarFoot is this computer and how many devices it reaches, opening devices and pairing,
+// and the square grid button opening Overview, Usage and Settings.
+func (a *app) sidebarFoot() {
+	o, pal := a.o, p()
+	n := 0
+	for _, m := range o.home.Machines {
+		if !m.Self && !a.hiddenPeers[m.ID] {
+			n++
+		}
+	}
+	ui.Row().Key("sb-foot").Style(
+		s.Width(s.Fill), s.Height(56), s.Padding(0, 8, 0, 0), s.Gap(8), s.Align(s.Center), s.NoShrink(true),
+	).Children(func() {
+		devices := ui.Row().Key("sb-devices").Label("Devices").Style(
+			s.Height(32), s.Padding(0, 8), s.Gap(8), s.Radius(rowR), s.Align(s.Center), s.Shrink(1), s.MinWidth(0),
+			s.Cursor(s.CursorPointer), s.Hover(s.Background(pal.sunk)), ui.Animate(&ui.Transition{Animation: hovering, Colors: true}),
+		).Children(func() {
+			ui.Text(device).Style(s.Shrink(1), s.MinWidth(0), s.FontSize(small), s.TextColor(pal.mute), s.SingleLine(true), s.Ellipsis("…"))
+			count := "no devices"
+			switch n {
+			case 0:
+			case 1:
+				count = "1 device"
+			default:
+				count = fmt.Sprintf("%d devices", n)
+			}
+			ui.Text(count).Style(s.Font(machine), s.FontSize(small), s.TextColor(pal.faint), s.SingleLine(true), s.NoShrink(true))
+		}).Tooltip(cmp.Or(o.state.Summary, "Devices"))
+		devices.Menu(panelMenu(func(m *ui.Menu) { a.deviceMenu(m) }))
+		ui.Spacer()
+		sqButton("sb-grid", "grid", "Overview, usage and settings").Menu(panelMenu(func(m *ui.Menu) { a.gridMenu(m) }))
+	})
+}
+
+// gridMenu is what the sidebar's grid button opens: Overview, Usage and Settings.
+func (a *app) gridMenu(m *ui.Menu) {
+	ov := m.Item("Overview").OnClick(func() {
+		if !a.overview {
+			a.toggleOverview()
+		}
+		a.bump()
+	})
+	if macKeys {
+		ov.Shortcut(cmd, ui.KeyO)
+	} else {
+		ov.Shortcut(cmd, ui.KeyG)
+	}
+	m.Item("Usage").OnClick(func() { a.openUsage(); a.bump() })
+	m.Separator()
+	m.Item("Settings").Shortcut(cmd, ui.KeyComma).OnClick(func() {
+		a.settings()
+		a.bump()
+	})
+}
+
+// deviceMenu is what this computer at the sidebar's foot opens: devices and pairing, then this
+// computer's providers, plugins and MCP.
+func (a *app) deviceMenu(m *ui.Menu) {
+	o := a.o
+	peer := o.state.Self
+	if t := o.tab(a.tab); t != nil && !a.home {
+		peer = t.Peer
+	}
+	m.Item("Devices").OnClick(func() {
+		reread()
+		a.stack = []screen{{kind: "mitosis", peer: o.state.Self}}
+		a.bump()
+	})
+	m.Item("Pair a device…").OnClick(a.pairDevice)
+	if len(o.home.Machines) > 0 {
+		m.Separator()
+		for _, d := range o.home.Machines {
+			name := cmp.Or(d.Name, fingerprint(d.ID, 6))
+			if d.Self {
+				name = device
+			}
+			if a.hiddenPeers[d.ID] {
+				name += " · hidden"
+			}
+			m.Submenu(name, func(sub *ui.Menu) {
+				sub.Item("Only its conversations").Checked(a.sidebarPeer == d.ID).OnClick(func() {
+					if a.sidebarPeer == d.ID {
+						a.sidebarPeer = ""
+					} else {
+						a.sidebarPeer = d.ID
+					}
+					a.bump()
+				})
+				sub.Separator()
+				a.peerMenu(sub, d)
+			})
+		}
+	}
+	m.Separator()
+	m.Item("Providers · " + a.machineName(peer)).OnClick(func() {
+		reread()
+		a.stack = []screen{{kind: "providers", peer: peer}}
+		a.bump()
+	})
+	m.Item("Plugins · " + a.machineName(peer)).OnClick(func() {
+		reread()
+		a.stack = []screen{{kind: "plugins", peer: peer}}
+		a.bump()
+	})
+	m.Item("MCP · " + a.machineName(peer)).OnClick(func() {
+		reread()
+		a.stack = []screen{{kind: "mcp", peer: peer}}
+		a.bump()
+	})
+	m.Item("A folder on " + a.machineName(peer) + "…").OnClick(func() {
+		a.explore(peer)
+		a.bump()
+	})
+}
+
+// newConversation shows the start of a new conversation (新規) in the main pane.
+func (a *app) newConversation() {
+	a.overview, a.usageOpen = false, false
+	a.show("")
+}
+
+// overviewKey is the overview's shortcut as menus and hints show it: ⌘O on macOS; elsewhere Ctrl+O
+// expands tool outputs, as in the TUI, so it keeps Ctrl+G.
+func overviewKey() string {
+	if macKeys {
+		return keys("O")
+	}
+	return keys("G")
+}
+
+// toggleOverview opens the roster, or leaves it for what showed before.
+func (a *app) toggleOverview() {
+	a.overview = !a.overview
+	a.usageOpen = false
+	a.pinchScale = 1
+}
+
+// sidebarRail is the collapsed sidebar: the wordmark, expand and new, then each conversation open
+// as the first letter of its title in its state's ink, with the grid menu and the devices menu at
+// its foot.
 func (a *app) sidebarRail(topPad float32, rightEdge bool) {
 	o, pal := a.o, p()
 	rail := ui.Column().Key("nav-sidebar-rail").Style(
 		s.Width(collapsedSidebarWidth), s.Height(s.Fill), s.NoShrink(true),
-		s.Background(pal.bg), s.Align(s.Center), s.Padding(topPad, 4, 10, 4), s.Gap(4),
+		s.Background(pal.side), s.Align(s.Center), s.Padding(topPad, 0, 10, 0), s.Gap(2),
 	)
-	if rightEdge {
-		rail.Style(s.BorderWidth(0, 0, 0, 1), s.BorderColor(pal.rule.Alpha(0.6)))
-	} else {
-		rail.Style(s.BorderWidth(0, 1, 0, 0), s.BorderColor(pal.rule.Alpha(0.6)))
-	}
 	rail.Children(func() {
-		homeColor := pal.meta
-		if a.home {
-			homeColor = pal.fg
-		}
-		homeBtn := ui.Row().Key("rail-orb").Style(s.Width(34), s.Height(26), s.Justify(s.Center), s.Align(s.Center)).Children(func() {
+		homeBtn := ui.Row().Key("rail-orb").Style(s.Width(34), s.Height(28), s.Justify(s.Center), s.Align(s.Center)).Children(func() {
 			ui.Text("ORB").Style(
-				s.FontSize(13), s.FontWeight(s.Bold), s.NoWrap(true),
-				s.Origin(0.5, 0.5), s.ScaleX(0.84), s.ScaleY(1.38),
-				s.TextColor(homeColor),
+				s.Font(machine), s.FontSize(13), s.FontWeight(s.Bold), s.NoWrap(true),
+				s.Origin(0.5, 0.5), s.ScaleX(0.84), s.ScaleY(1.38), s.TextColor(pal.fg),
 			)
-		}).Tooltip("Home  " + keys("N"))
+		}).Tooltip("New conversation  " + keys("N"))
 		if press(homeBtn) {
-			a.show("")
+			a.newConversation()
 		}
-
-		expGlyph := "›"
-		if rightEdge {
-			expGlyph = "‹"
-		}
-		expBtn := ui.Row().Key("rail-expand").Style(s.Width(28), s.Height(26), s.Justify(s.Center), s.Align(s.Center)).Children(func() {
-			ui.Text(expGlyph).Style(s.FontSize(16), s.TextColor(pal.meta))
-		}).Tooltip("Expand sidebar  " + keys("B"))
-		if press(expBtn) {
+		if sbIcon("rail-expand", icSidebar, 15, "Expand  "+keys("B")) {
 			a.sidebarCollapsed = false
 		}
-
-		plusBtn := ui.Row().Key("rail-plus").Style(s.Width(28), s.Height(26), s.Justify(s.Center), s.Align(s.Center)).Children(func() {
-			ui.Text("+").Style(s.FontSize(16), s.TextColor(pal.meta))
-		}).Tooltip("New tab  " + keys("T"))
-		if press(plusBtn) {
-			a.openLauncher()
-		}
-
-		ui.ScrollView().Key("rail-tabs").Style(s.Grow(1), s.Basis(0), s.Width(s.Fill)).Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(4), s.Padding(6, 0)).Children(func() {
-				for i, ws := range slices.Clone(a.workspaces) {
-					if ws == nil || ws.root == nil {
-						continue
-					}
-					wsIdx := i
-					wsActive := !a.home && a.activeWS == wsIdx
-					asking, live := false, false
-					peerColor := pal.fg
-					tip := "New session"
-					for _, pane := range ws.root.tiles(nil) {
-						if t := o.tab(pane.tab); t != nil {
-							if tip == "New session" && t.Title != "" {
-								tip = t.Title
-							}
-							asking = asking || t.Ask != nil
-							live = live || t.Busy || strings.TrimSpace(t.Status) != ""
-							peerColor = hue(o.hue(t.Peer), pal.fg)
-						}
-					}
-					ink := pal.meta.Alpha(0.6)
-					sz := float32(12)
-					wgt := s.Weight(strong)
-					switch {
-					case wsActive:
-						ink, sz, wgt = pal.fg, 13.5, s.Bold
-					case asking:
-						ink, wgt = rupture, s.Bold
-					case live:
-						ink, wgt = peerColor, s.Bold
-					}
-					slot := ui.Row().Key("rail-slot-"+ws.id).Style(
-						s.Width(30), s.Height(24), s.Justify(s.Center), s.Align(s.Center),
-					).Children(func() {
-						ui.Text(fmt.Sprintf("%02d", i+1)).Style(
-							s.FontSize(sz), s.FontWeight(wgt), s.LetterSpacing(-0.4),
-							s.Origin(0.5, 0.5), s.ScaleX(0.88), s.ScaleY(1.22), s.TextColor(ink),
-						)
-					}).Tooltip(tip)
-					if press(slot) {
-						a.selectWorkspace(wsIdx, true)
-					}
-				}
-			})
-		})
-
-		if len(o.state.Tabs) > 0 {
-			a.overviewButton()
-		}
-		a.menuMark()
+		// Collapsed, the rail keeps only controls: a conversation is never drawn as a mark.
+		ui.Column().Style(s.Grow(1), s.Basis(0))
+		ui.Row().Style(s.Width(28), s.Height(28), s.Radius(rowR), s.Justify(s.Center), s.Align(s.Center), s.Cursor(s.CursorPointer)).Children(func() {
+			icon("grid", 14, pal.meta)
+		}).Tooltip("Overview, usage and settings").Menu(panelMenu(func(m *ui.Menu) { a.gridMenu(m) }))
+		foot := ui.Row().Style(s.Width(28), s.Height(28), s.Justify(s.Center), s.Align(s.Center)).Children(func() {
+			diamond(hue(o.hue(o.state.Self), pal.fg), 9)
+		}).Tooltip(device)
+		foot.Menu(panelMenu(func(m *ui.Menu) { a.deviceMenu(m) }))
 	})
+}
+
+// sbIcon is a quiet 28px control holding one glyph.
+func sbIcon(key string, icon *ui.SVG, size float32, tip string) bool {
+	pal := p()
+	b := hover(ui.Row().Key(key).Style(s.Width(28), s.Height(28), s.Radius(rowR), s.Justify(s.Center), s.Align(s.Center), s.NoShrink(true)), pal.onSide()).Children(func() {
+		feather(icon, size, pal.mute)
+	}).Tooltip(tip)
+	return press(b)
+}
+
+// iconButton is a quiet 30px square holding a drawn glyph, with a fill under the pointer.
+func iconButton(key, kind, tip string) ui.Element {
+	pal := p()
+	e := ui.Row().Key(key).Style(
+		s.Width(30), s.Height(30), s.Radius(rowR), s.Justify(s.Center), s.Align(s.Center), s.NoShrink(true),
+		s.Hover(s.Background(pal.onFloat())), ui.Animate(&ui.Transition{Animation: hovering, Colors: true, Pose: true}),
+	).Children(func() { icon(kind, 15, pal.meta) })
+	if tip != "" {
+		e.Tooltip(tip)
+	}
+	return e
 }

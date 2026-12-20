@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -66,7 +67,7 @@ func TestOverviewTurnDetectsDoneFailuresAndKeyInfo(t *testing.T) {
 	}
 	rows := []Row{
 		{Kind: "you", Text: "Refactor indexes"},
-		{Kind: "run", What: "2 reads · 1 edit · 1 command", Failed: 1},
+		{Kind: "run", Say: spoken("2 reads · 1 edit · 1 command"), Failed: 1},
 		{Kind: "md", Block: &Block{Type: "p", Spans: []Span{{Text: "Indexes updated and verified."}}}},
 	}
 	info := overviewTurn(doneTab, rows)
@@ -90,33 +91,59 @@ func TestOverviewTurnDetectsDoneFailuresAndKeyInfo(t *testing.T) {
 func TestOverviewTailFormatsRows(t *testing.T) {
 	rows := []Row{
 		{Kind: "you", Text: "check the build\nsecond line"},
-		{Kind: "run", What: "2 reads · 1 command"},
+		{Kind: "run", Say: spoken("2 reads · 1 command")},
 		{Kind: "md", Block: &Block{Type: "p", Spans: []Span{{Text: "All "}, {Text: "green", Bold: true}}}},
 	}
 	got := overviewTail(rows)
-	want := "› check the build\nworked · 2 reads · 1 command\nAll **green**"
+	want := "› check the build\n2 reads · 1 command\nAll **green**"
 	if got != want {
 		t.Fatalf("overviewTail = %q, want %q", got, want)
 	}
 }
 
-func TestReorderTabWithinAndAcrossTiles(t *testing.T) {
-	left := &tile{tabs: []string{"a", "b", "c"}, tab: "a"}
-	right := &tile{tabs: []string{"d"}, tab: "d"}
-	root := &tile{a: left, b: right, share: 50}
-	a := &app{root: root, active: left}
+// The view orders the conversations (activity); the Overview and the workspaces follow it, and
+// nothing in the roster closes one.
+func TestOverviewAndWorkspacesFollowTheView(t *testing.T) {
+	tab := func(id string) Tab { return Tab{ID: id, Title: "conversation " + id, Peer: self, Loaded: true} }
+	o := testOrb(State{Self: self, Up: true, Tabs: []Tab{tab("a"), tab("b"), tab("c")}}, Home{Machines: machines(0)}, nil)
+	a := testApp(t, o)
+	tt := ui.NewTester(a.view, 1280, 820)
+	a.syncTabs()
+	a.show("b")
+	frames(tt, o)
+	order := func() (ids []string) {
+		for _, ws := range a.workspaces {
+			ids = append(ids, ws.root.tab)
+		}
+		return ids
+	}
+	if got := order(); !slices.Equal(got, []string{"a", "b", "c"}) {
+		t.Fatalf("workspaces = %v", got)
+	}
+	o.state.Tabs = []Tab{tab("c"), tab("a"), tab("b")}
+	a.bump()
+	frames(tt, o)
+	if got := order(); !slices.Equal(got, []string{"c", "a", "b"}) || a.tab != "b" {
+		t.Fatalf("after the view reordered: workspaces %v, shown %q", got, a.tab)
+	}
+	var roster []string
+	for _, r := range a.rosterRows() {
+		roster = append(roster, r.tab)
+	}
+	if !slices.Equal(roster, []string{"c", "a", "b"}) {
+		t.Fatalf("overview = %v, want the view's order", roster)
+	}
 
-	a.reorderTab(left, "a", 2)
-	if got := left.tabs; len(got) != 3 || got[0] != "b" || got[1] != "c" || got[2] != "a" || left.tab != "a" {
-		t.Fatalf("reorder within tile = %v (active %q)", got, left.tab)
+	a.overview = true
+	a.bump()
+	frames(tt, o)
+	if tt.HasText("close") {
+		t.Fatalf("the overview offers to close a conversation: %q", tt.Texts())
 	}
-	a.reorderTab(left, "c", 0)
-	if got := left.tabs; len(got) != 3 || got[0] != "c" || got[1] != "b" || got[2] != "a" {
-		t.Fatalf("reorder to front = %v", got)
-	}
-	a.reorderTab(left, "d", 1)
-	if got := left.tabs; len(got) != 4 || got[0] != "c" || got[1] != "d" || got[2] != "b" || got[3] != "a" {
-		t.Fatalf("reorder across tiles = %v", got)
+	tt.Key(0, ui.KeyX)
+	frames(tt, o)
+	if len(a.workspaces) != 3 || len(o.state.Tabs) != 3 {
+		t.Fatalf("x closed a conversation: %d workspaces", len(a.workspaces))
 	}
 }
 
@@ -226,40 +253,30 @@ func TestOverviewAttentionTakesPriorityAndResets(t *testing.T) {
 	}
 }
 
-func TestOverviewPreservesStrictTabOrder(t *testing.T) {
-	// Tabs deliberately ordered: asleep first, idle second, busy third, asking last.
-	// Overview must NOT re-sort them by status.
-	o := &Orb{
-		state: State{
-			Self: "m1",
-			Up:   true,
-			Tabs: []Tab{
-				{ID: "t1", Title: "Alpha-Asleep", Asleep: true, Tokens: 850, Context: 0.12, Cost: 0.02},
-				{ID: "t2", Title: "Beta-Idle", Tokens: 14200, Context: 0.25, Cost: 0.14},
-				{ID: "t3", Title: "Gamma-Busy", Busy: true, Tokens: 42100, Context: 0.50, Cost: 0.31},
-				{ID: "t4", Title: "Delta-Asking", Ask: &Ask{Title: "confirm"}},
-			},
-		},
-		rows: map[string][]Row{},
+// The roster lists what needs you, then what works, then the rest; within a state it keeps the
+// order of activity, here the tabs' own.
+func TestOverviewRosterOrdersByState(t *testing.T) {
+	o := testOrb(State{Self: "m1", Up: true, Tabs: []Tab{
+		{ID: "t1", Title: "Alpha-Asleep", Asleep: true, Tokens: 850, Context: 0.12, Cost: 0.02},
+		{ID: "t2", Title: "Beta-Idle", Tokens: 14200, Context: 0.25, Cost: 0.14},
+		{ID: "t3", Title: "Gamma-Busy", Busy: true, Tokens: 42100, Context: 0.50, Cost: 0.31},
+		{ID: "t4", Title: "Delta-Asking", Ask: &Ask{Title: "confirm"}},
+	}}, Home{}, nil)
+	a := testApp(t, o)
+	a.overview = true
+	tt := ui.NewTester(a.view, 1200, 800)
+	frames(tt, o)
+	var ys []float32
+	for _, title := range []string{"Delta-Asking", "Gamma-Busy", "Alpha-Asleep", "Beta-Idle"} {
+		r, ok := tt.Find(title)
+		if !ok {
+			t.Fatalf("missing %s: %q", title, tt.Texts())
+		}
+		ys = append(ys, r.Y)
 	}
-	a := &app{o: o, tab: "t2", overview: true}
-	tt := ui.NewTester(func() {
-		a.overviewScreen()
-	}, 1200, 800)
-	tt.Frame()
-
-	alpha, okA := tt.Find("Alpha-Asleep")
-	beta, okB := tt.Find("Beta-Idle")
-	gamma, okG := tt.Find("Gamma-Busy")
-	delta, okD := tt.Find("Delta-Asking")
-	if !okA || !okB || !okG || !okD {
-		t.Fatalf("expected all 4 overview cards to render: %v %v %v %v", okA, okB, okG, okD)
-	}
-	// In a 3-column grid: Alpha(col0,row0), Beta(col1,row0), Gamma(col2,row0), Delta(col0,row1).
-	if !(alpha.X < beta.X && beta.X < gamma.X) {
-		t.Fatalf("row 0 cards out of tab order: alpha.X=%v beta.X=%v gamma.X=%v", alpha.X, beta.X, gamma.X)
-	}
-	if !(delta.Y > alpha.Y) {
-		t.Fatalf("expected Delta-Asking on row 1 below Alpha-Asleep: delta.Y=%v alpha.Y=%v", delta.Y, alpha.Y)
+	for i := 1; i < len(ys); i++ {
+		if ys[i] <= ys[i-1] {
+			t.Fatalf("roster out of order: %v", ys)
+		}
 	}
 }

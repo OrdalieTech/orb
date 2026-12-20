@@ -52,7 +52,7 @@ func makeAdversarialApp(t *testing.T, numWS int) *app {
 		})
 		rows[id] = []Row{
 			{Key: id + "-u0", Kind: "you", Text: fmt.Sprintf("Prompt for workspace %02d", i)},
-			{Key: id + "-r0", Kind: "run", What: "2 reads"},
+			{Key: id + "-r0", Kind: "run", Say: spoken("2 reads")},
 			{Key: id + "-m0", Kind: "md", Block: &Block{Type: "p", Spans: []Span{{Text: fmt.Sprintf("Response for workspace %02d is ready.", i)}}}},
 		}
 	}
@@ -172,20 +172,26 @@ func TestAdversarialCarouselResizeSplitCloseChaos(t *testing.T) {
 		assertCarouselInvariants(t, a, fmt.Sprintf("unsplit-idx-%d", idx))
 	}
 
-	// 4. Reorder / move workspaces left & right while carousel is active, and toggle carouselOff mid-glide!
+	// 4. The view reorders its conversations by activity while the carousel is active: the
+	// workspaces follow, the one shown stays shown, and carouselOff toggles mid-glide.
 	a.selectWorkspace(2, false)
 	a.bump()
 	tt.Advance(30 * time.Millisecond)
+	shown := a.workspaces[a.activeWS]
 
-	a.reorderWorkspace(2, 0)
+	tabs := a.o.state.Tabs
+	a.o.state.Tabs = append([]Tab{tabs[len(tabs)-1]}, tabs[:len(tabs)-1]...)
 	a.bump()
 	frames(tt, a.o)
-	assertCarouselInvariants(t, a, "reorder-2-to-0")
+	assertCarouselInvariants(t, a, "view-order-last-to-first")
+	if a.workspaces[a.activeWS] != shown {
+		t.Fatal("the view's order moved the workspace shown away")
+	}
 
-	a.reorderWorkspace(0, len(a.workspaces)-1)
+	a.o.state.Tabs = tabs
 	a.bump()
 	frames(tt, a.o)
-	assertCarouselInvariants(t, a, "reorder-0-to-last")
+	assertCarouselInvariants(t, a, "view-order-back")
 
 	// Start glide and toggle carouselOff mid-glide via shortcut
 	a.selectWorkspace(1, false)
@@ -204,30 +210,27 @@ func TestAdversarialCarouselResizeSplitCloseChaos(t *testing.T) {
 		t.Fatal("expected Cmd+\\ to toggle carouselOff=false")
 	}
 
-	// 5. Close active workspace mid-glide, close index 0, close last index, close ALL down to 0 (Home!).
+	// 5. Closing is a layout action only: a lone conversation pane stays, mid-glide or not. The
+	// view unloading conversations is what takes their workspaces, one at a time down to Home.
 	a.selectWorkspace(len(a.workspaces)-1, false)
 	a.bump()
 	tt.Advance(25 * time.Millisecond)
+	before := len(a.workspaces)
 	a.closeWorkspacePane(a.activeWS, a.workspaces[a.activeWS].active)
 	a.bump()
 	frames(tt, a.o)
 	assertCarouselInvariants(t, a, "close-active-mid-glide")
-
-	if len(a.workspaces) > 0 {
-		a.closeWorkspacePane(0, a.workspaces[0].active)
+	if len(a.workspaces) != before {
+		t.Fatalf("closing a lone conversation pane took its workspace: %d of %d", len(a.workspaces), before)
+	}
+	for len(a.o.state.Tabs) > 0 {
+		a.o.state.Tabs = a.o.state.Tabs[1:]
 		a.bump()
 		frames(tt, a.o)
-		assertCarouselInvariants(t, a, "close-index-0")
+		assertCarouselInvariants(t, a, fmt.Sprintf("unloaded-to-%d", len(a.o.state.Tabs)))
 	}
-	for len(a.workspaces) > 0 {
-		last := len(a.workspaces) - 1
-		a.closeWorkspacePane(last, a.workspaces[last].active)
-		a.bump()
-		frames(tt, a.o)
-		assertCarouselInvariants(t, a, fmt.Sprintf("drain-to-%d", len(a.workspaces)))
-	}
-	if !a.home {
-		t.Fatal("expected Home screen when all workspaces are closed")
+	if len(a.workspaces) != 0 || !a.home {
+		t.Fatalf("expected Home once the view keeps nothing loaded, %d workspaces", len(a.workspaces))
 	}
 
 	// 6. Recreate / open back up to 12 workspaces from 0!

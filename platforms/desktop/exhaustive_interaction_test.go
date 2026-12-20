@@ -185,12 +185,12 @@ func TestKeyboardFirstArrowsBeatStationaryMouseAcrossAllLists(t *testing.T) {
 		t.Fatalf("model-04 not found")
 	}
 	// Move mouse from far away onto model-04 (>= 2px move) -> unlocks pointer & moves selection!
-	// model-14 is now at index 0 ("in use"), so model-04 sits at index 4.
+	// The panel lists the models in their provider's order, so model-04 sits at index 3.
 	tt.MoveTo(ui.Point{X: r3.X + 10, Y: r3.Y + r3.H/2})
 	tt.MoveTo(ui.Point{X: r3.X + 35, Y: r3.Y + r3.H/2})
 	tt.Frame()
-	if a.modelPick != 4 {
-		t.Fatalf("real mouse move did not unlock hover selection in Model sheet: got modelPick=%d, want 4", a.modelPick)
+	if a.modelPick != 3 {
+		t.Fatalf("real mouse move did not unlock hover selection in Model sheet: got modelPick=%d, want 3", a.modelPick)
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
@@ -284,7 +284,7 @@ func TestKeyboardFirstArrowsBeatStationaryMouseAcrossAllLists(t *testing.T) {
 	}
 
 	// --- F. Prompt `/` Slash Completions: park mouse on /alpha, Down x2 + Enter -> runs /gamma ---
-	if err := tt.Focus("Message…"); err != nil {
+	if err := tt.Focus("Message, or / for commands"); err != nil {
 		t.Fatalf("focus prompt: %v", err)
 	}
 	tt.Type("/")
@@ -340,7 +340,7 @@ func TestSettingsProvidersLiveSearchAndVendorFlow(t *testing.T) {
 	until(t, tt, o, "providers loaded", func() bool { return tt.HasText("Mistral") && tt.HasText("Groq") })
 
 	// Type "mis" into the Providers search field under live bumpData() -> Groq MUST disappear, Mistral MUST stay!
-	if err := tt.Focus("Anthropic, OpenAI, Groq…"); err != nil {
+	if err := tt.Focus("filter providers"); err != nil {
 		t.Fatalf("focus Providers search: %v", err)
 	}
 	tt.Type("mi")
@@ -492,9 +492,9 @@ func TestChatTranscriptToolExpandBranchEditAndInterrupt(t *testing.T) {
 	tab := Tab{ID: "t-chat", Title: "Chat Actions", Peer: self, Loaded: true}
 	rows := []Row{
 		{Key: "u1", Kind: "you", Text: "first prompt", EntryID: "e1", Branch: 1, Branches: []string{"e1", "e2"}},
-		{Key: "run1", Kind: "run", What: "ran 2 tools", Actions: []Action{
-			{Key: "a1", Verb: "bash", Target: "go test ./...", Result: "ok"},
-			{Key: "a2", Verb: "read", Target: "app.go", Result: "ok"},
+		{Key: "run1", Kind: "run", Say: spoken("ran 2 tools"), Actions: []Action{
+			{Key: "a1", Verb: "bash", Did: "ran", Target: "go test ./...", Result: "ok"},
+			{Key: "a2", Verb: "read", Did: "read", Target: "app.go", Result: "ok"},
 		}},
 		{Key: "m1", Kind: "md", Text: "All tests passed."},
 	}
@@ -526,7 +526,7 @@ func TestChatTranscriptToolExpandBranchEditAndInterrupt(t *testing.T) {
 	}
 
 	// 2. Press Up arrow on empty prompt -> starts inline edit of last user message, type under bumpData(), Enter submits!
-	if err := tt.Focus("Message…"); err != nil {
+	if err := tt.Focus("Message, or / for commands"); err != nil {
 		t.Fatalf("focus prompt: %v", err)
 	}
 	tt.Key(0, ui.KeyUp)
@@ -583,8 +583,9 @@ func TestTopBarSwitchCloseAndCarouselVerticalLock(t *testing.T) {
 	}
 	o := testOrb(State{Self: self, Up: true, Tabs: tabs}, Home{Machines: machines(0)}, rows)
 	a := testApp(t, o)
+	a.activeWS = -1 // testApp's lone empty tile is no workspace's: activating one must not overwrite it
 	for i := range tabs {
-		a.workspaces = append(a.workspaces, &workspace{id: fmt.Sprintf("w%d", i), root: &tile{tab: tabs[i].ID}})
+		a.workspaces = append(a.workspaces, &workspace{id: fmt.Sprintf("w%d", i), root: &tile{tab: tabs[i].ID, tabs: []string{tabs[i].ID}}})
 	}
 	a.activateWorkspace(0)
 	tt := ui.NewTester(a.view, 1440, 900)
@@ -661,10 +662,8 @@ func TestFilePaneEditSaveAndScrollUnderStreaming(t *testing.T) {
 		t.Fatalf("FilePane scroll reset on bumpData: before=%.2f after=%.2f", fy, afterY)
 	}
 
-	// Edit content and save via ⌘S -> sends fs.write!
-	st := a.files[fid]
-	st.content += "# appended\n"
-	a.bump()
+	// Type into the editor, which has the keys, and save via ⌘S -> sends fs.write!
+	tt.Type("# appended\n")
 	tt.Frame()
 	tt.Key(cmd, ui.KeyS)
 	tt.Frame()

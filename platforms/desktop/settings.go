@@ -3,8 +3,6 @@ package main
 import (
 	"cmp"
 	"fmt"
-	"math"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -91,6 +89,8 @@ func (a *app) machineName(peer string) string {
 	return "that device"
 }
 
+// providersScreen is Providers (接続) on a machine: what new conversations there start on, its
+// accounts with what their plans have used, the providers ready, and the rest to sign in to.
 func (a *app) providersScreen(peer string) {
 	pal, pg := p(), a.providerPage(peer)
 	if !pg.loaded {
@@ -109,55 +109,46 @@ func (a *app) providersScreen(peer string) {
 		}
 		return q == ""
 	}
-	ready := 0
-	for _, pr := range pg.providers {
-		if pr.Ready {
-			ready++
-		}
-	}
-	sub := a.machineName(peer) + " · reading Orb's providers…"
-	if pg.note != "" && len(pg.providers) == 0 {
-		sub = a.machineName(peer)
-	} else if len(pg.providers) > 0 {
-		sub = fmt.Sprintf("%s · %d ready · %d to choose from", a.machineName(peer), ready, len(pg.providers))
-	}
-	page(func() {
-		header("Providers", sub, a.up(), nil)
-		in := field(&pg.query, "Anthropic, OpenAI, Groq…", false)
-		in.Style(style.Margin(0, margin, 4)).OnChange(func() {
+	settingsPage("接続", "Providers", func() { a.machineKeys(peer, a.pickPeer) }, func() {
+		in := field(&pg.query, "filter providers", false)
+		in.Style(style.Width(style.Fill), style.Margin(0, 0, 4), style.Font(machine), style.FontSize(secondary), style.Background(keyFill())).OnChange(func() {
 			if activePageScroll != nil {
 				activePageScroll.ScrollTo(0, 0)
 			}
 			queryRev.Set(queryRev.Peek() + 1)
 		})
-	}, func() {
 		ui.DynamicOn(queryRev.Get, func(int) {
 			q := strings.ToLower(strings.TrimSpace(pg.query))
+			if pg.note != "" {
+				ui.Text(pg.note).Style(style.FontSize(small), style.TextColor(pal.ruptureInk), style.Padding(6, 2))
+			}
+			if len(pg.providers) == 0 && pg.note == "" {
+				ui.Text("Reading the providers of "+a.machineName(peer)+"…").Style(style.FontSize(small), style.TextColor(pal.faint), style.Padding(6, 2))
+			}
+			if d := a.defaults[peer]; d != nil && len(d.Models) > 0 && q == "" {
+				setGroup("new conversations on "+a.machineName(peer), func() {
+					setRow("Model", "", func() {
+						key := dropKey(strings.Trim(modelName(d.Model)+" · "+d.Thinking, " ·"), nil).Label("Default model")
+						onPress(key, func() { a.chooseModelAt(d, key) })
+					})
+				})
+			}
 			var accounts []Account
 			for _, ac := range pg.accounts {
 				if has(ac.Name, ac.ProviderName) {
 					accounts = append(accounts, ac)
 				}
 			}
-			if pg.note != "" {
-				ui.Text(pg.note).Style(style.FontSize(small), style.TextColor(rupture), style.Padding(6, 0, 6, 0))
-			}
-			if d := a.defaults[peer]; d != nil && len(d.Models) > 0 {
-				_, model, ok := strings.Cut(d.Model, "/")
-				if !ok {
-					model = d.Model
-				}
-				if press(settingsLine("default model", strings.Trim(model+" · "+d.Thinking, " ·"), "change ›", true)) {
-					a.chooseModel(d, false)
-				}
-			}
 			if len(accounts) > 0 {
-				label("accounts · quota left").Style(style.Padding(22, 0, 4), style.TextColor(pal.meta))
-				for _, ac := range accounts {
-					a.accountRow(peer, ac)
-				}
+				setGroup("accounts", func() {
+					for _, ac := range accounts {
+						a.accountRow(peer, ac)
+					}
+				})
 			}
-			// The ready ones a line each; the rest, many and alike, in a grid of names to sign in to.
+			account := func(pr Provider) bool {
+				return slices.ContainsFunc(pr.Methods, func(m Method) bool { return m.Account })
+			}
 			group := func(name string, keep func(Provider) bool) {
 				var in []Provider
 				for _, pr := range pg.providers {
@@ -165,38 +156,13 @@ func (a *app) providersScreen(peer string) {
 						in = append(in, pr)
 					}
 				}
-				if len(in) == 0 {
-					return
+				if len(in) > 0 {
+					setGroup(name, func() {
+						for _, pr := range in {
+							a.providerRow(peer, pr)
+						}
+					})
 				}
-				label(name).Style(style.Padding(22, 0, 4), style.TextColor(pal.meta))
-				if in[0].Ready {
-					for _, pr := range in {
-						a.providerRow(peer, pr)
-					}
-					return
-				}
-				ui.Box().Style(style.Width(style.Fill), style.Columns(style.Repeat(map[bool]int{true: 2, false: 3}[a.narrow], style.Fr(1))), style.Gap(6)).Children(func() {
-					for _, pr := range in {
-						pr := pr
-						cell := ui.Row().Key(pr.ID).Style(style.Padding(8, 10), style.Gap(8), style.Radius(soft), style.BorderWidth(1), style.BorderColor(pal.rule), style.Align(style.Center)).Children(func() {
-							ui.Text(pr.Name).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.FontSize(small), style.FontWeight(style.Weight(medium)), style.SingleLine(true))
-							ui.Text("›").Style(style.TextColor(pal.meta))
-						})
-						hover(cell, pal.hover)
-						onPress(cell, func() {
-							a.push(screen{kind: "vendor", peer: peer, arg: pr.ID})
-							a.bump()
-						})
-					}
-				})
-			}
-			account := func(pr Provider) bool {
-				for _, m := range pr.Methods {
-					if m.Account {
-						return true
-					}
-				}
-				return false
 			}
 			group("ready", func(pr Provider) bool { return pr.Ready })
 			group("sign in with your subscription", func(pr Provider) bool { return !pr.Ready && account(pr) })
@@ -208,36 +174,9 @@ func (a *app) providersScreen(peer string) {
 	})
 }
 
-// settingsLine is a row of the lists: a dot lit when it is on, its name and what it is, its state at right.
-func settingsLine(name, sub, state string, on bool) ui.Element {
-	pal := p()
-	e := ui.Column().Style(style.Width(style.Fill)).Children(func() {
-		ui.Row().Style(style.Width(style.Fill), style.Padding(10, 0, 10, 0), style.Gap(12), style.Align(style.Center)).Children(func() {
-			ink := pal.rule
-			if on {
-				ink = pal.fg
-			}
-			dot(ink, 8, false, false)
-			ui.Column().Style(style.Grow(1), style.Basis(0)).Children(func() {
-				w := 400
-				if on {
-					w = strong
-				}
-				ui.Text(name).Style(style.FontSize(15), style.FontWeight(style.Weight(w)), style.SingleLine(true))
-				ui.Text(sub).Style(style.FontSize(12), style.TextColor(pal.meta), style.SingleLine(true))
-			})
-			ink = pal.mute
-			if on {
-				ink = pal.fg
-			}
-			ui.Text(state).Style(style.FontWeight(style.Weight(medium)), style.TextColor(ink))
-		})
-		rule(pal.rule)
-	})
-	return e
-}
-
+// providerRow is a provider: ready with what it holds and its models, or a sign-in a click away.
 func (a *app) providerRow(peer string, pr Provider) {
+	pal := p()
 	var ways []string
 	account := false
 	for _, m := range pr.Methods {
@@ -251,56 +190,59 @@ func (a *app) providerRow(peer string, pr Provider) {
 	sub, state := strings.Join(ways, " · "), "add key ›"
 	switch {
 	case pr.Ready:
-		sub, state = pr.Holds, fmt.Sprintf("%d model%s", pr.Models, map[bool]string{true: "", false: "s"}[pr.Models == 1])
+		sub, state = pr.Holds, fmt.Sprintf("%d model%s ›", pr.Models, map[bool]string{true: "", false: "s"}[pr.Models == 1])
 	case account:
 		state = "sign in ›"
 	}
-	if press(settingsLine(pr.Name, sub, state, pr.Ready)) {
+	row := setRow(pr.Name, sub, func() {
+		ui.Text(state).Style(style.Font(machine), style.FontSize(secondary), style.TextColor(map[bool]style.Color{true: pal.mute, false: pal.meta}[pr.Ready]), style.SingleLine(true))
+	}).Key("provider:" + pr.ID)
+	hover(row, rowHover())
+	onPress(row, func() {
 		a.push(screen{kind: "vendor", peer: peer, arg: pr.ID})
-	}
+		a.bump()
+	})
 }
 
-// accountRow is an account: a click makes it the one its provider uses; each plan-limit window below as a bar.
+// rowHover is the fill a row of a group takes under the pointer.
+func rowHover() style.Color {
+	return style.LightDark(light.raised.Mix(light.fg, 0.04), dark.recessed.Mix(dark.fg, 0.05))
+}
+
+// accountRow is an account: its provider and plan, each plan window's share used (amber from
+// half), and in use, or a click making it the one its provider uses.
 func (a *app) accountRow(peer string, ac Account) {
 	pal, pg := p(), a.providerPage(peer)
 	key := ac.Provider + "/" + ac.ID
 	busy := pg.switching == key
-	e := ui.Column().Style(style.Width(style.Fill)).Children(func() {
-		ui.Column().Style(style.Width(style.Fill), style.Padding(10, 0, 10, 0), style.Gap(8)).Children(func() {
-			ui.Row().Style(style.Width(style.Fill), style.Gap(12), style.Align(style.Center)).Children(func() {
-				ink, w := pal.rule, 400
-				if ac.Active {
-					ink, w = pal.fg, strong
-				}
-				dot(ink, 8, false, false)
-				ui.Column().Style(style.Grow(1), style.Basis(0)).Children(func() {
-					ui.Text(ac.Name).Style(style.FontSize(15), style.FontWeight(style.Weight(w)), style.SingleLine(true))
-					provider, _, _ := strings.Cut(ac.ProviderName, " (")
-					plan := ac.Plan
-					if plan != "" {
-						plan = strings.ToUpper(plan[:1]) + plan[1:]
-					}
-					ui.Text(strings.Trim(provider+" · "+plan, " ·")).Style(style.FontSize(small), style.TextColor(pal.meta), style.SingleLine(true))
-				})
-				state, ink := "use ›", pal.mute
-				switch {
-				case busy:
-					state = "switching…"
-				case ac.Active:
-					state, ink = "in use", pal.fg
-				}
-				ui.Text(state).Style(style.FontWeight(style.Weight(medium)), style.TextColor(ink))
-			})
-			for _, w := range ac.Windows {
-				quota(w)
+	provider, _, _ := strings.Cut(ac.ProviderName, " (")
+	plan := ac.Plan
+	if plan != "" {
+		plan = strings.ToUpper(plan[:1]) + plan[1:]
+	}
+	row := setRow(ac.Name, strings.Trim(cmp.Or(provider, ac.Provider)+" · "+plan, " ·"), func() {
+		for _, w := range ac.Windows {
+			used := windowUsed(w)
+			ink := pal.meta
+			if used >= 50 {
+				ink = pal.amber
 			}
-		})
-		rule(pal.rule)
-	})
+			ui.Text(fmt.Sprintf("%s %.0f%%", w.Name, used)).Style(style.Font(machine), style.FontSize(12), style.TextColor(ink), style.SingleLine(true)).Tooltip(resetsAt(w.Resets))
+		}
+		switch {
+		case busy:
+			ui.Text("switching…").Style(style.Font(machine), style.FontSize(secondary), style.TextColor(pal.meta))
+		case ac.Active:
+			ui.Text("in use").Style(style.Font(machine), style.FontSize(secondary), style.TextColor(pal.fg))
+		default:
+			actionKey("use")
+		}
+	}).Key("acc:" + key)
 	if ac.Active || busy {
 		return
 	}
-	onPress(e, func() {
+	hover(row, rowHover())
+	onPress(row, func() {
 		pg.switching, pg.note = key, ""
 		then(a.o, func(_ struct{}, err error) {
 			if err != nil {
@@ -310,23 +252,6 @@ func (a *app) accountRow(peer string, ac Account) {
 			a.reloadAccounts(peer)
 		}, "account", "machine", peer, "provider", ac.Provider, "account", ac.ID)
 		a.bump()
-	})
-}
-
-// quota is one plan-limit window: the share left as a bar, in the rupture red once it runs low, and its reset.
-func quota(w Window) {
-	pal := p()
-	ink := pal.fg
-	if w.Left < 15 {
-		ink = rupture
-	}
-	ui.Row().Style(style.Width(style.Fill), style.PaddingStart(20), style.Gap(10), style.Align(style.Center)).Children(func() {
-		ui.Text(w.Name).Style(style.Width(84), style.FontSize(small), style.TextColor(pal.meta), style.SingleLine(true))
-		ui.Box().Style(style.Grow(1), style.Basis(0), style.Height(6), style.Radius(2), style.Background(pal.recessed), style.BorderWidth(1), style.BorderColor(pal.rule.Alpha(0.55)), style.Overflow(style.Clip)).Children(func() {
-			ui.Box().Style(style.Height(style.Fill), style.Width(style.Percent(float32(math.Max(0, math.Min(100, w.Left))))), style.Background(ink))
-		})
-		ui.Textf("%d%%", int(math.Round(w.Left))).Style(style.Width(44), style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(ink))
-		ui.Text(resetsAt(w.Resets)).Style(style.Width(84), style.FontSize(12), style.TextColor(pal.meta), style.SingleLine(true))
 	})
 }
 
@@ -434,15 +359,13 @@ func (a *app) vendorScreen(id, peer string) {
 // loginBtn is an interactive button for the sign-in flow, with an optional leading icon.
 func loginBtn(text string, icon *ui.SVG, primary bool, fn func()) ui.Element {
 	pal := p()
-	fg, bg, edge := pal.fg, style.Transparent, pal.fg
+	fg, bg := pal.fg, pal.recessed
 	if primary {
 		fg, bg = pal.bg, pal.fg
 	}
 	e := ui.Row().Style(
 		style.Padding(7, 14),
 		style.Radius(soft),
-		style.BorderWidth(1),
-		style.BorderColor(edge),
 		style.Background(bg),
 		style.Align(style.Center),
 		style.Justify(style.Center),
@@ -468,7 +391,7 @@ func methodCard(m Method, ready bool, onSelect func()) ui.Element {
 	case ready:
 		action = "Replace key"
 	}
-	e := ui.Column().Style(style.Width(style.Fill), style.Padding(18), style.Radius(pane), style.BorderWidth(1), style.BorderColor(pal.rule)).Children(func() {
+	e := ui.Column().Style(style.Width(style.Fill), style.Padding(18), style.Radius(pane)).Children(func() {
 		label(kind).Style(style.TextColor(pal.meta))
 		ui.Text(m.Label).Style(style.FontSize(15), style.FontWeight(style.Weight(strong)), style.Margin(6, 0, 0))
 		ui.Text(m.About).Style(style.TextColor(pal.meta), style.Margin(2, 0, 0))
@@ -518,8 +441,6 @@ func (a *app) loginURLCard(rawURL string) {
 		style.Padding(12, 14),
 		style.Radius(pane),
 		style.Background(pal.recessed),
-		style.BorderWidth(1),
-		style.BorderColor(pal.rule),
 	).Children(func() {
 		label("sign-in link").Style(style.TextColor(pal.meta))
 		ui.Text(rawURL).Style(style.FontSize(small), style.TextColor(pal.fg)).Selectable()
@@ -651,10 +572,8 @@ func (a *app) loginFlow(f *Login, vp *vendorPage, remote bool, retry func()) {
 				style.Padding(12, 14),
 				style.Radius(pane),
 				style.Background(pal.recessed),
-				style.BorderWidth(1),
-				style.BorderColor(rupture),
 			).Children(func() {
-				ui.Text(cmp.Or(f.Detail, "Sign-in failed")).Style(style.TextColor(rupture))
+				ui.Text(cmp.Or(f.Detail, "Sign-in failed")).Style(style.TextColor(p().ruptureInk))
 				ui.Row().Style(style.Gap(8)).Children(func() {
 					if retry != nil {
 						loginBtn("Try again", nil, true, retry)
@@ -706,8 +625,6 @@ func (a *app) loginAnswer(vp *vendorPage, pr *Prompt, flowAllowEmpty, remote boo
 			style.PlaceholderColor(pal.meta),
 			style.Padding(8, 12),
 			style.Radius(soft),
-			style.BorderWidth(1),
-			style.BorderColor(pal.rule),
 			style.FontSize(body),
 		)
 		ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Wrap(true)).Children(func() {
@@ -761,8 +678,8 @@ func (a *app) reloadPlugins(peer string, pg *pluginPage) {
 	}, "plugins", "machine", peer)
 }
 
-// pluginsScreen is Orb's bundled plugins on a machine, and their choices. Each one only ever
-// renders into a slot or raises an interrupt.
+// pluginsScreen is Plugins (拡張): Orb's bundled plugins on a machine, each a switch, and the
+// choices of those on. Each one only ever renders into a slot or raises an interrupt.
 func (a *app) pluginsScreen(peer string) {
 	pal := p()
 	pg := pluginPages[peer]
@@ -789,270 +706,38 @@ func (a *app) pluginsScreen(peer string) {
 			on++
 		}
 	}
-	sub := a.machineName(peer) + " · reading"
-	if pg.note != "" && len(pg.list) == 0 {
-		sub = a.machineName(peer) // it could not say: the note says why
-	} else if len(pg.list) > 0 {
-		sub = fmt.Sprintf("%s · %d of %d on", a.machineName(peer), on, len(pg.list))
-	}
-	page(func() { header("Plugins", sub, a.up(), nil) }, func() {
-		for _, pl := range pg.list {
-			ui.Column().Key(pl.Name).Style(style.Width(style.Fill)).Children(func() {
-				row := ui.Row().Style(style.Width(style.Fill), style.Padding(11, 4), style.Gap(14), style.Align(style.Center)).Children(func() {
-					box := ui.Box().Style(style.Width(18), style.Height(18), style.Radius(4), style.BorderWidth(1.5), style.BorderColor(pal.fg))
-					if pl.On { // a check, which an x would contradict
-						box.Style(style.Background(pal.fg)).Draw(func(p *ui.Painter, r ui.Rect) {
-							p.StrokePolyline([][2]float32{{r.X + 4.5, r.Y + 9.5}, {r.X + 7.5, r.Y + 12.5}, {r.X + 13.5, r.Y + 5.5}}, 1.8, pal.bg)
-						})
+	settingsPage("拡張", "Plugins", func() { a.machineKeys(peer, a.pickPeer) }, func() {
+		if len(pg.list) == 0 && pg.note == "" {
+			ui.Text("Reading the plugins of "+a.machineName(peer)+"…").Style(style.FontSize(small), style.TextColor(pal.faint), style.Padding(6, 2))
+		}
+		if len(pg.list) > 0 {
+			setGroup(fmt.Sprintf("plugins on %s · %d of %d on", a.machineName(peer), on, len(pg.list)), func() {
+				for _, pl := range pg.list {
+					setRow(pl.Name, pl.About, func() {
+						onPress(squareSwitch(pl.Name, pl.On), func() { change("name", pl.Name, "on", !pl.On) })
+					}).Key("plugin:" + pl.Name)
+					if !pl.On {
+						continue
 					}
-					ui.Column().Style(style.Grow(1), style.Basis(0)).Children(func() {
-						ink, w := pal.mute, 400
-						if pl.On {
-							ink, w = pal.fg, strong
-						}
-						ui.Text(pl.Name).Style(style.FontSize(15), style.FontWeight(style.Weight(w)), style.TextColor(ink))
-						ui.Text(pl.About).Style(style.FontSize(small), style.TextColor(pal.meta))
-					})
-				})
-				hover(row, pal.hover)
-				if press(row) {
-					change("name", pl.Name, "on", !pl.On)
-				}
-				if pl.On {
 					for _, ch := range pl.Choices {
-						ui.Row().Key(ch.Key).Style(style.Padding(0, 4, 14, 40), style.Gap(8)).Children(func() {
-							ui.Text(ch.Key).Style(style.FontSize(small), style.TextColor(pal.meta))
-							for _, v := range ch.Values {
-								kind := outline
-								if v == ch.Value {
-									kind = inverted
-								}
-								if press(chip(v, kind)) && v != ch.Value {
+						if len(ch.Values) == 0 {
+							continue
+						}
+						setRow(pl.Name+" · "+ch.Key, "", func() {
+							segKeys(pl.Name+" "+ch.Key, ch.Values, ui.NewSignal(max(slices.Index(ch.Values, ch.Value), 0)), func(i int) {
+								if v := ch.Values[i]; v != ch.Value {
 									change("name", pl.Name, "key", ch.Key, "value", v)
 								}
-							}
-						})
+							})
+						}).Key("choice:" + pl.Name + ":" + ch.Key)
 					}
 				}
-				rule(pal.rule)
 			})
 		}
-		note, ink := "An Orb reads its plugins when it starts: those open here reopen with a change at their next message.", pal.meta
+		note, ink := "An Orb reads its plugins when it starts: those open here reopen with a change at their next message.", pal.faint
 		if pg.note != "" {
-			note, ink = pg.note, rupture
+			note, ink = pg.note, pal.ruptureInk
 		}
-		ui.Text(note).Style(style.FontSize(labelSize+1), style.TextColor(ink), style.Padding(20, 4, 0))
-	})
-}
-
-// settingsKinds are the tabs of Settings (⌘,), in order.
-var settingsKinds = []struct{ kind, name string }{
-	{"general", "General"}, {"appearance", "Appearance"}, {"providers", "Providers"},
-	{"plugins", "Plugins"}, {"mcp", "MCP"}, {"mitosis", "Mitosis"},
-}
-
-// settings toggles the floating Settings modal on its first tab.
-func (a *app) settings() {
-	reread()
-	if a.settingsOpen() {
-		a.stack = nil
-		a.fresh = nil
-		return
-	}
-	a.stack = []screen{{kind: "general", peer: a.o.state.Self}}
-}
-
-func (a *app) settingsMenu(compact bool) {
-	c := ui.Current()
-	root := a.stack[0]
-	peer := cmp.Or(root.peer, a.o.state.Self)
-	button := func() ui.Element {
-		return ui.ButtonBase().Style(style.Padding(6, 8), style.Radius(soft), style.Cursor(style.CursorPointer),
-			style.Hover(style.Background(style.LightDark(light.hover, dark.hover))))
-	}
-	done := func() {
-		button().Label("Close settings").OnClick(func() {
-			a.stack = nil
-			a.fresh = nil
-			reread()
-			a.bump()
-		}).Children(func() {
-			ui.Text("close").Style(style.Grow(1))
-			ui.Text("esc").Style(style.MarginStart(8), style.TextColor(style.Palette.TextMuted))
-		})
-	}
-	pages := func() {
-		for _, s := range settingsKinds {
-			on := root.kind == s.kind
-			e := button().Key(s.kind).Label(s.name)
-			if compact {
-				e.Style(style.Padding(5, 1))
-			} else {
-				e.Style(style.Justify(style.Start), style.Width(style.Fill))
-			}
-			if on {
-				e.Current(ui.CurrentPage).Style(style.Background(style.LightDark(light.recessed, dark.recessed)), style.FontWeight(style.Weight(strong)))
-			}
-			e.Children(func() { ui.Text(s.name).Style(style.SingleLine(true)) })
-			e.OnClick(func() {
-				if on && len(a.stack) == 1 {
-					return
-				}
-				reread()
-				a.stack = []screen{{kind: s.kind, peer: peer}}
-				a.bump()
-			})
-		}
-	}
-	menu := ui.Column().Style(style.Background(style.Palette.Surface), style.Gap(2), style.NoShrink(true))
-	if compact {
-		menu.Style(style.Width(style.Fill), style.Padding(4, 6, 6))
-	} else {
-		menu.Style(style.Width(200), style.Padding(16, 10, 12))
-	}
-	menu.Children(func() {
-		if !compact {
-			ui.Text("Settings").Style(style.FontSize(title), style.FontWeight(style.Weight(strong)), style.Padding(0, 8, 2))
-		}
-		ui.Row().Style(style.Width(style.Fill), style.Padding(0, 8), style.Gap(6), style.Align(style.Center)).Children(func() {
-			ui.DynamicOn(func() bool { return c.Theme().Dark }, func(bool) {
-				where(a.o.hue(peer), false, false, p().fg)
-			})
-			ui.Text(a.machineName(peer)).Style(style.Grow(1), style.MinWidth(0), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
-			if compact {
-				done()
-			}
-		})
-		if compact {
-			ui.Box().Style(style.Width(style.Fill), style.Columns(style.Repeat(3, style.Fr(1))), style.Gap(2)).Children(pages)
-			return
-		}
-		ui.Box().Style(style.Height(12))
-		pages()
-		ui.Spacer()
-		done()
-	})
-}
-
-// up is a page's way back: the page it was opened from, none for a page of Settings' menu.
-func (a *app) up() func() {
-	if len(a.stack) > 1 {
-		return a.back
-	}
-	return nil
-}
-
-// generalScreen is Settings' first tab: what new conversations start on, how the machines stand,
-// and the keys.
-func (a *app) generalScreen() {
-	pal := p()
-	page(func() { header("General", "new conversations, machines, keys", nil, nil) }, func() {
-		hudLabel(1, "new conversations", "").Style(style.Padding(14, 0, 2))
-		d := a.starts()
-		if d == nil {
-			d = &Tab{} // read as it shows
-		}
-		{
-			_, model, ok := strings.Cut(d.Model, "/")
-			if !ok {
-				model = d.Model
-			}
-			row := ui.Row().Key("default").Style(style.Width(style.Fill), style.Padding(10, 0, 10, 0), style.Gap(12), style.Align(style.Center)).Children(func() {
-				ui.Column().Style(style.Grow(1), style.Basis(0)).Children(func() {
-					ui.Text("default model").Style(style.FontSize(15), style.FontWeight(style.Weight(strong)), style.SingleLine(true))
-					ui.Text(cmp.Or(strings.Trim(model+" · "+d.Thinking, " ·"), map[bool]string{true: "none yet", false: "reading…"}[d.Loaded])).Style(style.FontSize(small), style.TextColor(pal.meta), style.SingleLine(true))
-				})
-				ui.Text("change ›").Style(style.FontWeight(style.Weight(medium)))
-			})
-			if press(row) {
-				a.chooseModel(a.nextOn(a.o.state.Self), false)
-			}
-		}
-		hudLabel(2, "machines", "").Style(style.Padding(18, 0, 4))
-		a.magi()
-
-		a.ensurePrefs()
-		hudLabel(3, "updates", "").Style(style.Padding(18, 0, 4))
-		curVer := cmp.Or(a.currentOrbVersion(), "—")
-		latVer := a.latestKnownVersion()
-		behind := a.updateAvailable()
-		statusText := a.upd.status
-		if statusText == "" {
-			if behind {
-				statusText = "Orb " + latVer + " is available"
-			} else if curVer != "—" {
-				statusText = "Up to date"
-			}
-		}
-		ui.Column().Key("updates").Style(style.Width(style.Fill), style.Gap(8), style.Padding(4, 0, 4, 0)).Children(func() {
-			ui.Row().Style(style.Width(style.Fill), style.Gap(10), style.Align(style.Center)).Children(func() {
-				ui.Column().Style(style.Grow(1), style.Basis(0)).Children(func() {
-					ui.Text("Orb "+curVer).Style(style.FontSize(15), style.FontWeight(style.Weight(strong)), style.SingleLine(true))
-					if a.upd.err != "" {
-						ui.Text(a.upd.err).Style(style.FontSize(small), style.TextColor(rupture), style.SingleLine(true))
-					} else if statusText != "" {
-						ui.Text(statusText).Style(style.FontSize(small), style.TextColor(pal.meta), style.SingleLine(true))
-					}
-				})
-				chkLbl := "Check for updates"
-				if a.upd.checking {
-					chkLbl = "Checking…"
-				}
-				if btn(chkLbl, false, pal.fg, pal.bg) && !a.upd.checking {
-					a.checkForUpdates()
-				}
-				if behind {
-					updLbl := "Update now"
-					if a.upd.updating {
-						updLbl = "Updating…"
-					}
-					if btn(updLbl, true, pal.fg, pal.bg) && !a.upd.updating {
-						a.runUpdate()
-					}
-				}
-			})
-			ui.Row().Key("auto-update").Style(style.Width(style.Fill), style.Padding(4, 0, 4, 0), style.Gap(10), style.Align(style.Center)).Children(func() {
-				ui.Column().Style(style.Grow(1), style.Basis(0)).Children(func() {
-					ui.Text("Auto-update on startup").Style(style.FontSize(small), style.FontWeight(style.Weight(medium)))
-					ui.Text("Automatically update the local Orb CLI when idle").Style(style.FontSize(12), style.TextColor(pal.meta))
-				})
-				on := a.upd.prefs.AutoUpdate
-				toggleLbl := "Off"
-				if on {
-					toggleLbl = "On"
-				}
-				tBtn := hover(ui.Row().Key("auto-toggle").Style(style.Padding(3, 10), style.Radius(99), style.BorderWidth(1), style.BorderColor(pal.rule)), pal.hover)
-				if on {
-					tBtn.Style(style.Background(pal.fg), style.BorderWidth(1), style.BorderColor(pal.fg))
-				}
-				tBtn.Children(func() {
-					ink := pal.mute
-					if on {
-						ink = pal.bg
-					}
-					ui.Text(toggleLbl).Style(style.FontSize(12), style.FontWeight(style.Weight(medium)), style.TextColor(ink))
-				})
-				if press(tBtn) {
-					a.setAutoUpdate(!on)
-				}
-			})
-		})
-
-		hudLabel(4, "keys", "").Style(style.Padding(18, 0, 4))
-		for _, k := range [][2]string{
-			{keys("K") + " · " + keys("P"), "go to a conversation, a thread"}, {keys("G") + " · pinch", "overview · live agent grid"}, {keys("T") + " · " + keys("N"), "new tab"}, {keys("W"), "close the tab (it runs on)"},
-			{keys("⇧T"), "reopen the tab closed last"}, {keys("⇧W"), "close the tile"}, {keys("D") + " · " + keys("⇧D"), "split right · down"},
-			{keys("[") + " · " + keys("]"), "previous · next tile"}, {keys("⇧[") + " · " + keys("⇧]") + " · ⇧← · ⇧→", "previous · next tab"},
-			{map[bool]string{true: "⌃Tab · ⌃⇧Tab", false: "Ctrl+Tab · Ctrl+Shift+Tab"}[runtime.GOOS == "darwin"], "next · previous tab"},
-			{keys("1") + "…" + keys("8") + " · " + keys("9"), "a tile's tabs · its last"}, {keys("⇧↩"), "zoom the tile"},
-			{keys("=") + " · " + keys("-") + " · " + keys("0"), "zoom in · out · actual size"}, {map[bool]string{true: "⌃M", false: "Ctrl+M"}[runtime.GOOS == "darwin"], "model and reasoning"},
-			{"⇧Tab", "cycle reasoning"}, {map[bool]string{true: "⌃O", false: "Ctrl+O"}[runtime.GOOS == "darwin"], "expand · collapse tool outputs"},
-			{keys("J"), "the conversation's terminal"}, {keys("R"), "rename the active tab"}, {keys("."), "stop the turn"}, {keys(","), "settings"},
-		} {
-			ui.Row().Key(k[1]).Style(style.Width(style.Fill), style.Padding(3, 0, 3, 0), style.Gap(12), style.Align(style.Center)).Children(func() {
-				ui.Row().Style(style.Width(map[bool]float32{true: 132, false: 180}[runtime.GOOS == "darwin"])).Children(func() { keycap(k[0]) })
-				ui.Text(k[1]).Style(style.FontSize(small), style.TextColor(pal.mute))
-			})
-		}
+		ui.Text(note).Style(style.FontSize(secondary), style.TextColor(ink), style.Padding(14, 2, 0))
 	})
 }

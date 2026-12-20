@@ -83,16 +83,16 @@ func (a *app) terminal(t *Tab, x *tile) {
 		a.shells[t.ID] = s
 	}
 	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(pal.bg)).Children(func() {
-		ui.Row().Style(style.Width(style.Fill), style.Height(26), style.Padding(0, margin), style.Gap(8), style.Align(style.Center), style.BorderColor(pal.rule.Alpha(0.45)), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Height(26), style.Padding(0, margin), style.Gap(8), style.Align(style.Center)).Children(func() {
 			at := device
 			if t.Remote {
 				at = t.Where
 			}
 			a.carry(label("terminal").Style(style.TextColor(pal.meta)), carried{tile: x})
-			ui.Text(at+" · "+cmp.Or(tidy(t.CWD), "~")).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.FontSize(11), style.TextColor(pal.meta), style.SingleLine(true))
+			ui.Text(at+" · "+cmp.Or(tidy(t.CWD), "~")).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.FontSize(12), style.TextColor(pal.meta), style.SingleLine(true))
 		})
 		if s.term == nil {
-			ui.Text(s.err).Style(style.FontSize(small), style.TextColor(rupture), style.Padding(8, margin))
+			ui.Text(s.err).Style(style.FontSize(small), style.TextColor(p().ruptureInk), style.Padding(8, margin))
 			return
 		}
 		terminal.View(s.term).Key(t.ID).Style(style.Grow(1), style.Basis(0), style.Width(style.Fill)).AutoFocus()

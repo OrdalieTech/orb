@@ -427,13 +427,13 @@ func (a *app) mentionedMediaStrip(items []mediaAsset, t *Tab, onFile func(path, 
 				hasThumb := false
 				if m.Kind == "image" && m.Ref != "" {
 					if el, _, _, ok := a.imageEl(m.Ref, 384); ok {
-						thumb = el.Fit(ui.Cover).Style(style.Width(210), style.Height(128), style.BorderWidth(1), style.BorderColor(pal.rule.Alpha(0.6)))
+						thumb = el.Fit(ui.Cover).Style(style.Width(210), style.Height(128))
 						hasThumb = true
 					}
 				}
 				if !hasThumb {
-					thumb = ui.Row().Style(style.Width(210), style.Height(128), style.Background(pal.raised), style.BorderWidth(1), style.BorderColor(pal.rule.Alpha(0.6)), style.Justify(style.Center), style.Align(style.Center)).Children(func() {
-						ui.Text(m.Kind).Style(style.FontSize(11), style.FontWeight(style.Weight(medium)), style.TextColor(pal.meta))
+					thumb = ui.Row().Style(style.Width(210), style.Height(128), style.Background(pal.raised), style.Justify(style.Center), style.Align(style.Center)).Children(func() {
+						ui.Text(m.Kind).Style(style.FontSize(12), style.FontWeight(style.Weight(medium)), style.TextColor(pal.meta))
 					})
 				}
 				onPress(thumb.Tooltip(m.Path), func() {
@@ -445,10 +445,10 @@ func (a *app) mentionedMediaStrip(items []mediaAsset, t *Tab, onFile func(path, 
 					}
 				})
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(6)).Children(func() {
-					ui.Text(m.Label).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.FontSize(11), style.TextColor(pal.meta), style.SingleLine(true), style.Ellipsis("…"))
+					ui.Text(m.Label).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.FontSize(12), style.TextColor(pal.meta), style.SingleLine(true), style.Ellipsis("…"))
 					if onFile != nil {
 						sp := hover(ui.Row().Style(style.Padding(1, 3), style.NoShrink(true)), pal.hover).Children(func() {
-							ui.Text("split").Style(style.FontSize(10.5), style.FontWeight(style.Weight(medium)), style.TextColor(pal.meta))
+							ui.Text("split").Style(style.FontSize(12), style.FontWeight(style.Weight(medium)), style.TextColor(pal.meta))
 						})
 						if press(sp.Tooltip("Open side by side")) {
 							onFile(m.Path, "right")
@@ -488,7 +488,7 @@ func (a *app) chatAssets(t *Tab, assets conversationAssets) {
 						bg, fg = pal.fg, pal.bg
 					}
 					btn := hover(ui.Row().Key("af:"+id).Style(style.Padding(3, 8), style.Background(bg), style.Align(style.Center), style.Gap(4)), pal.hover).Children(func() {
-						ui.Text(fmt.Sprintf("%s %d", title, count)).Style(style.FontSize(11.5), style.FontWeight(style.Weight(medium)), style.TextColor(fg), style.SingleLine(true))
+						ui.Text(fmt.Sprintf("%s %d", title, count)).Style(style.FontSize(12), style.FontWeight(style.Weight(medium)), style.TextColor(fg), style.SingleLine(true))
 					})
 					if press(btn) {
 						a.assetsFilter = id
@@ -500,9 +500,9 @@ func (a *app) chatAssets(t *Tab, assets conversationAssets) {
 					tabBtn("media", "Media", len(assets.Media))
 					tabBtn("files", "Files", len(assets.Files))
 				} else if len(assets.Media) > 0 {
-					ui.Text(fmt.Sprintf("Media %d", len(assets.Media))).Style(style.Padding(3, 4), style.FontSize(11.5), style.FontWeight(style.Weight(medium)), style.TextColor(pal.mute), style.SingleLine(true))
+					ui.Text(fmt.Sprintf("Media %d", len(assets.Media))).Style(style.Padding(3, 4), style.FontSize(12), style.FontWeight(style.Weight(medium)), style.TextColor(pal.mute), style.SingleLine(true))
 				} else {
-					ui.Text(fmt.Sprintf("Files %d", len(assets.Files))).Style(style.Padding(3, 4), style.FontSize(11.5), style.FontWeight(style.Weight(medium)), style.TextColor(pal.mute), style.SingleLine(true))
+					ui.Text(fmt.Sprintf("Files %d", len(assets.Files))).Style(style.Padding(3, 4), style.FontSize(12), style.FontWeight(style.Weight(medium)), style.TextColor(pal.mute), style.SingleLine(true))
 				}
 				ui.Spacer()
 				cls := hover(ui.Row().Key("af:close").Style(style.Width(22), style.Height(22), style.Justify(style.Center), style.Align(style.Center)), pal.hover).Children(func() {
@@ -527,15 +527,15 @@ func (a *app) chatAssets(t *Tab, assets conversationAssets) {
 										if item.Kind == "image" && item.Ref != "" {
 											a.ensurePicture(item.Ref, t.ID, 384)
 											if el, _, _, ok := a.imageEl(item.Ref, 384); ok {
-												box = el.Fit(ui.Cover).Style(style.Width(148), style.Height(92), style.BorderWidth(1), style.BorderColor(pal.rule.Alpha(0.6)))
+												box = el.Fit(ui.Cover).Style(style.Width(148), style.Height(92))
 											} else {
-												box = ui.Row().Style(style.Width(148), style.Height(92), style.Background(pal.bg), style.BorderWidth(1), style.BorderColor(pal.rule.Alpha(0.6)), style.Justify(style.Center), style.Align(style.Center)).Children(func() {
-													ui.Text("image").Style(style.FontSize(11), style.TextColor(pal.meta))
+												box = ui.Row().Style(style.Width(148), style.Height(92), style.Background(pal.bg), style.Justify(style.Center), style.Align(style.Center)).Children(func() {
+													ui.Text("image").Style(style.FontSize(12), style.TextColor(pal.meta))
 												})
 											}
 										} else {
-											box = ui.Row().Style(style.Width(148), style.Height(92), style.Background(pal.bg), style.BorderWidth(1), style.BorderColor(pal.rule.Alpha(0.6)), style.Justify(style.Center), style.Align(style.Center)).Children(func() {
-												ui.Text(item.Kind).Style(style.FontSize(11), style.FontWeight(style.Weight(medium)), style.TextColor(pal.meta))
+											box = ui.Row().Style(style.Width(148), style.Height(92), style.Background(pal.bg), style.Justify(style.Center), style.Align(style.Center)).Children(func() {
+												ui.Text(item.Kind).Style(style.FontSize(12), style.FontWeight(style.Weight(medium)), style.TextColor(pal.meta))
 											})
 										}
 										if press(box.Tooltip(cmp.Or(item.Path, item.Label))) {
@@ -547,10 +547,10 @@ func (a *app) chatAssets(t *Tab, assets conversationAssets) {
 											}
 										}
 										ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(4)).Children(func() {
-											ui.Text(item.Label).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.FontSize(11), style.TextColor(pal.mute), style.SingleLine(true), style.Ellipsis("…"))
+											ui.Text(item.Label).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.FontSize(12), style.TextColor(pal.mute), style.SingleLine(true), style.Ellipsis("…"))
 											if item.Path != "" {
 												sp := hover(ui.Row().Key("ams:"+item.Key).Style(style.Padding(1, 3), style.NoShrink(true)), pal.hover).Children(func() {
-													ui.Text("split").Style(style.FontSize(10.5), style.FontWeight(style.Weight(medium)), style.TextColor(pal.meta))
+													ui.Text("split").Style(style.FontSize(12), style.FontWeight(style.Weight(medium)), style.TextColor(pal.meta))
 												})
 												if press(sp.Tooltip("Open side by side")) {
 													a.openFile(t.Peer, item.Path, "right")
@@ -575,7 +575,7 @@ func (a *app) chatAssets(t *Tab, assets conversationAssets) {
 									feather(ic, 12, pal.meta)
 									ui.Text(f.Name).Style(style.FontSize(12), style.FontWeight(style.Weight(medium)), style.TextColor(pal.fg), style.SingleLine(true))
 									if f.Dir != "" {
-										ui.Text(f.Dir).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.FontSize(11), style.TextColor(pal.meta), style.SingleLine(true), style.Ellipsis("…"))
+										ui.Text(f.Dir).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.FontSize(12), style.TextColor(pal.meta), style.SingleLine(true), style.Ellipsis("…"))
 									} else {
 										ui.Spacer()
 									}
@@ -583,9 +583,9 @@ func (a *app) chatAssets(t *Tab, assets conversationAssets) {
 									if f.Verb == "wrote" || f.Verb == "edited" {
 										verbInk = pal.active
 									}
-									ui.Text(f.Verb).Style(style.FontSize(10.5), style.FontWeight(style.Weight(medium)), style.TextColor(verbInk), style.SingleLine(true), style.NoShrink(true))
+									ui.Text(f.Verb).Style(style.FontSize(12), style.FontWeight(style.Weight(medium)), style.TextColor(verbInk), style.SingleLine(true), style.NoShrink(true))
 									if f.Result != "" {
-										ui.Text(f.Result).Style(style.FontSize(10.5), style.TextColor(pal.meta), style.SingleLine(true), style.NoShrink(true))
+										ui.Text(f.Result).Style(style.FontSize(12), style.TextColor(pal.meta), style.SingleLine(true), style.NoShrink(true))
 									}
 								})
 								if press(row.Tooltip(f.FullPath)) {

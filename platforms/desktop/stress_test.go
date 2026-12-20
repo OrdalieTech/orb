@@ -42,7 +42,7 @@ func buildStressFixture(t *testing.T, numWorkspaces, rowsPerChat int) *app {
 				rr = append(rr, Row{
 					Key:  fmt.Sprintf("%s-r-%d", id, i),
 					Kind: "run",
-					What: fmt.Sprintf("read file_%d.go", i),
+					Say:  spoken(fmt.Sprintf("read file_%d.go", i)),
 				})
 			default:
 				rr = append(rr, Row{
@@ -339,27 +339,25 @@ func TestChatTranscriptPressAndSplitFilePress(t *testing.T) {
 	h.Frame()
 	h.Frame()
 
-	// Click "earlier messages" inside the chat transcript DynamicOn.
-	beforeChatRev := a.chatClickRev["t-chat"]
-	h.Click("earlier messages")
+	// Click "earlier messages" inside the chat transcript: it turns into loading, in place.
+	if err := h.Click("earlier messages"); err != nil {
+		t.Fatal(err)
+	}
 	h.Frame()
 	h.Frame()
-	if a.chatClickRev["t-chat"] <= beforeChatRev {
-		t.Fatalf("expected clicking 'earlier messages' inside chat transcript to increment chatClickRev, got %d -> %d", beforeChatRev, a.chatClickRev["t-chat"])
+	if !h.HasText("Loading earlier messages") {
+		t.Fatalf("clicking 'earlier messages' inside the chat transcript did nothing: %q", h.Texts())
 	}
 
-	// Click "Reload" in the right-hand file pane of the same carousel card (after chat restored click scope).
-	if !h.HasText("Reload") {
-		t.Fatalf("expected 'Reload' button to be rendered in split file pane")
+	// Click "reload" in the conflicted right-hand file pane of the same carousel card (after the
+	// chat restored its click scope): the file is read again (this Orb answers nothing).
+	if !h.HasText("changed on this computer:") || !h.HasText("reload") {
+		t.Fatalf("expected the split file pane to say its conflict, got %q", h.Texts())
 	}
-	beforeCardRev := a.cardClickRev[ws0.id]
-	h.Click("Reload")
-	h.Frame()
-	h.Frame()
-	t.Logf("after Reload click: cardClickRev=%v err=%q loading=%v", a.cardClickRev, a.files[fid].err, a.files[fid].loading)
-	if a.cardClickRev[ws0.id] <= beforeCardRev {
-		t.Fatalf("expected clicking Reload on split file pane to increment cardClickRev[%s], got %d -> %d", ws0.id, beforeCardRev, a.cardClickRev[ws0.id])
+	if err := h.Click("reload"); err != nil {
+		t.Fatal(err)
 	}
+	until(t, h, a.o, "the reload asked", func() bool { return strings.Contains(a.files[fid].saveErr, "could not reload") })
 }
 
 func TestCarouselRapidMultiFlickAndThemeSwitch(t *testing.T) {

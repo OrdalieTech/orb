@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"image"
 	"image/png"
 	"os"
@@ -50,12 +49,12 @@ func carouselTestFixture(t *testing.T) *app {
 	rows := map[string][]Row{
 		"ws-left": {
 			{Key: "l1", Kind: "you", Text: "verify peer discovery over LAN and Tailscale"},
-			{Key: "l2", Kind: "run", What: "3 reads · 1 test"},
+			{Key: "l2", Kind: "run", Say: spoken("3 reads · 1 test")},
 			{Key: "l3", Kind: "md", Block: &Block{Type: "p", Spans: []Span{{Text: "Peer handshakes converged in 42ms with zero dropped frames."}}}},
 		},
 		"ws-center": {
 			{Key: "c1", Kind: "you", Text: "Design the horizontal workspace carousel so single-pane sessions sit centered with live peeking neighbors."},
-			{Key: "c2", Kind: "run", What: "4 reads · 2 edits"},
+			{Key: "c2", Kind: "run", Say: spoken("4 reads · 2 edits")},
 			{Key: "c3", Kind: "md", Block: &Block{Type: "p", Spans: []Span{
 				{Text: "Centered stage is active at "},
 				{Text: "780–840px", Bold: true},
@@ -64,7 +63,7 @@ func carouselTestFixture(t *testing.T) *app {
 		},
 		"ws-right": {
 			{Key: "r1", Kind: "you", Text: "run npm test and verify the production bundle"},
-			{Key: "r2", Kind: "run", What: "2 commands"},
+			{Key: "r2", Kind: "run", Say: spoken("2 commands")},
 			{Key: "r3", Kind: "md", Block: &Block{Type: "p", Spans: []Span{{Text: "All 142 vitest checks passed and Vite build emitted clean chunks."}}}},
 		},
 	}
@@ -133,12 +132,10 @@ func TestCarouselVerticalIntent(t *testing.T) {
 func TestCarouselHomeScrollAndFreshFlick(t *testing.T) {
 	a := carouselTestFixture(t)
 	a.home = true
-	for i := range 40 {
-		a.o.home.Entries = append(a.o.home.Entries, Entry{Key: fmt.Sprint(i), Title: "Thread", Machine: self})
-	}
-	tt := ui.NewTester(a.view, 1440, 800)
+	// A window too short for the new conversation's route and composer: Home scrolls.
+	tt := ui.NewTester(a.view, 1440, 360)
 	frames(tt, a.o)
-	center := ui.Point{X: 720, Y: 400}
+	center := ui.Point{X: 720, Y: 200}
 	tt.Wheel(center, 3, 35, true, 0)
 	tt.Wheel(center, 21, 1, true, 0)
 	if y := a.scrollFor("home").Y(); y != 36 || !a.home || a.carouselScroll.X() != 0 {
@@ -377,7 +374,7 @@ func TestCarouselWideNarrowSplitToggleAndClick(t *testing.T) {
 	if a.drafts["ws-left"] != "Keep this real draft visible" {
 		t.Fatalf("expected side workspace draft to stay preserved, got %q", a.drafts["ws-left"])
 	}
-	if !tt.HasText("notes.md") || !tt.HasText("Save") {
+	if !tt.HasText("notes.md") || !tt.HasText("Mitosis shared") {
 		t.Fatalf("expected split file tile to render inside carousel workspace, got texts: %v", tt.Texts())
 	}
 	if dir := os.Getenv("ORB_CAROUSEL_SHOT_DIR"); dir != "" {

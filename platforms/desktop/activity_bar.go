@@ -68,7 +68,7 @@ func collectTabActivity(tab *Tab, rows []Row) tabActivitySnapshot {
 					if act.Live {
 						snap.Processes = append(snap.Processes, liveProcess{
 							Key:    act.Key,
-							Verb:   cmp.Or(strings.TrimSpace(act.Verb), "tool"),
+							Verb:   act.Did,
 							Target: strings.TrimSpace(act.Target),
 							Detail: strings.TrimSpace(act.Result),
 							Kind:   "action",
@@ -220,7 +220,7 @@ func (a *app) liveActivityBar(t *Tab, s tabActivitySnapshot) {
 			return
 		}
 
-		ui.ScrollView().Style(style.Width(style.Fill), style.MaxHeight(260), style.Padding(4, 0, 6, 4), fold).Children(func() {
+		ui.ScrollView().Style(style.Width(style.Fill), style.MaxHeight(260), style.Padding(4, 0, 6, 4), foldIn()).Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Gap(10)).Children(func() {
 				ui.Column().Style(style.Grow(1), style.Basis(0), style.Gap(4)).Children(func() {
 					if s.Input != nil {
@@ -253,16 +253,16 @@ func (a *app) liveActivityBar(t *Tab, s tabActivitySnapshot) {
 						}
 
 						ui.Column().Key(pKey).Style(style.Width(style.Fill), style.Gap(2)).Children(func() {
-							pCard := ui.Row().Style(style.Width(style.Fill), style.Padding(4, 8), style.Radius(soft), style.Background(pal.recessed), style.BorderWidth(1), style.BorderColor(pal.rule.Alpha(0.45)), style.Gap(6), style.Align(style.Center)).Children(func() {
+							pCard := ui.Row().Style(style.Width(style.Fill), style.Padding(4, 8), style.Radius(soft), style.Background(pal.recessed), style.Gap(6), style.Align(style.Center)).Children(func() {
 								if pr.Kind == "subagent" {
 									agentCue(st, pal)
 								} else {
 									processStatusCue(st, pal)
 									feather(processKindIcon(pr.Kind, pr.Verb), 12, roleInk)
 								}
-								ui.Text(pr.Verb).Style(style.FontSize(11.5), style.FontWeight(style.Weight(medium)), style.TextColor(roleInk), style.SingleLine(true))
+								ui.Text(pr.Verb).Style(style.FontSize(12), style.FontWeight(style.Weight(medium)), style.TextColor(roleInk), style.SingleLine(true))
 								if pr.Target != "" {
-									ui.Text(pr.Target).Style(style.Grow(1), style.Basis(0), style.FontSize(11.5), style.TextColor(targetInk), style.SingleLine(true), style.Ellipsis("…"))
+									ui.Text(pr.Target).Style(style.Grow(1), style.Basis(0), style.FontSize(12), style.TextColor(targetInk), style.SingleLine(true), style.Ellipsis("…"))
 								} else {
 									ui.Box().Style(style.Grow(1))
 								}
@@ -271,7 +271,7 @@ func (a *app) liveActivityBar(t *Tab, s tabActivitySnapshot) {
 									if pOpen {
 										pChev = "⌄"
 									}
-									ui.Text(pChev).Style(style.FontSize(11), style.TextColor(pal.meta), style.SingleLine(true))
+									ui.Text(pChev).Style(style.FontSize(12), style.TextColor(pal.meta), style.SingleLine(true))
 								}
 							})
 							if canInspect {
@@ -285,28 +285,28 @@ func (a *app) liveActivityBar(t *Tab, s tabActivitySnapshot) {
 								})
 							}
 							if pOpen && canInspect {
-								ui.Column().Style(style.Width(style.Fill), style.Margin(2, 0, 2, 10), style.Padding(6, 8), style.Radius(soft), style.Background(pal.recessed), style.Gap(4), fold).Children(func() {
+								ui.Column().Style(style.Width(style.Fill), style.Margin(2, 0, 2, 10), style.Padding(6, 8), style.Radius(soft), style.Background(pal.recessed), style.Gap(4), foldIn()).Children(func() {
 									if pr.Kind == "action" && pr.Key != "" {
 										detail := a.actionDetail(t.ID, pr.Key, !done && !failed)
 										ui.Dynamic(func() {
 											d := detail.Get()
 											if d == nil {
-												ui.Text("…").Style(style.FontSize(11), style.TextColor(pal.meta))
+												ui.Text("…").Style(style.FontSize(12), style.TextColor(pal.meta))
 											} else {
 												if args := strings.TrimSpace(d["args"]); args != "" {
-													ui.Text(args).Style(style.FontSize(11), style.TextColor(pal.mute))
+													ui.Text(args).Style(style.FontSize(12), style.TextColor(pal.mute))
 												}
 												if out := strings.TrimSpace(cmp.Or(d["output"], d["text"])); out != "" {
-													ui.Text(out).Style(style.FontSize(11), style.TextColor(pal.fg))
+													ui.Text(out).Style(style.FontSize(12), style.TextColor(pal.fg))
 												}
 											}
 										})
 									} else {
 										if pr.Target != "" {
-											ui.Text(pr.Target).Style(style.FontSize(11.5), style.TextColor(pal.fg))
+											ui.Text(pr.Target).Style(style.FontSize(12), style.TextColor(pal.fg))
 										}
 										if pr.Detail != "" {
-											ui.Text(pr.Detail).Style(style.FontSize(11), style.TextColor(pal.mute))
+											ui.Text(pr.Detail).Style(style.FontSize(12), style.TextColor(pal.mute))
 										}
 									}
 								})
@@ -331,9 +331,9 @@ func agentCue(state string, pal *palette) {
 func processStatusCue(state string, pal *palette) {
 	switch strings.ToLower(strings.TrimSpace(state)) {
 	case "completed", "done":
-		ui.Text("✓").Style(style.FontSize(11), style.FontWeight(700), style.TextColor(pal.mute), style.SingleLine(true))
+		ui.Text("✓").Style(style.FontSize(12), style.FontWeight(700), style.TextColor(pal.mute), style.SingleLine(true))
 	case "failed", "error":
-		ui.Text("!").Style(style.FontSize(11), style.FontWeight(700), style.TextColor(rupture), style.SingleLine(true))
+		ui.Text("!").Style(style.FontSize(12), style.FontWeight(700), style.TextColor(p().ruptureInk), style.SingleLine(true))
 	case "queued", "waiting", "pending":
 		dot(pal.meta, 5, false, false)
 	default:

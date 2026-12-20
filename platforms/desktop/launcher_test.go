@@ -22,7 +22,7 @@ func searchTester(t *testing.T) (*app, *ui.Tester) {
 
 func TestSearchSwitchKeepsDraftAndRestoresCaret(t *testing.T) {
 	a, tt := searchTester(t)
-	if err := tt.Focus("Message…"); err != nil {
+	if err := tt.Focus("Message, or / for commands"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Type("abcd")
