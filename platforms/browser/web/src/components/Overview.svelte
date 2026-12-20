@@ -1,11 +1,12 @@
 <script>
   import { onDestroy, onMount, tick } from "svelte";
   import { orb } from "../lib/store.svelte.js";
-  import { clock, entryState, money, STATE_RANK, traceTone } from "../lib/instrument.js";
+  import { clock, entryState, fieldTraces, money, STATE_RANK, traceTone } from "../lib/instrument.js";
   import { flip } from "svelte/animate";
   import { easeOut, firstThisSession, reduced } from "../lib/motion.js";
   import { createOrderHold, touchFirst } from "../lib/orderHold.js";
   import { named } from "../lib/utils.js";
+  import ActivityField from "./ActivityField.svelte";
   import Dial from "./Dial.svelte";
   import Trace from "./Trace.svelte";
 
@@ -68,6 +69,10 @@
     return held.keys.map(id => byId.get(id)).filter(Boolean);
   });
   const moveMs = () => (reduced() ? 0 : 180);
+
+  // The activity field heads the roster while at least one listed conversation has a trace.
+  let traced = $derived(fieldTraces(shown));
+  let fieldW = $state(0);
 
   let working = $derived(rows.filter(r => r.state === "working").length);
   let asking = $derived(rows.filter(r => r.state === "asking").length);
@@ -155,6 +160,12 @@
       <input bind:this={filterEl} class="filter" type="search" bind:value={query} placeholder="filter" aria-label="Filter conversations" spellcheck="false" />
     {/if}
   </div>
+
+  {#if traced.length}
+    <div class="field" bind:clientWidth={fieldW}>
+      <ActivityField traces={traced} w={fieldW} h={orb.wide ? 136 : 118} />
+    </div>
+  {/if}
 
   <div class="roster scroll" bind:this={listEl} role="listbox" aria-label="Conversations" tabindex="-1"
     onpointerenter={e => { if (e.pointerType === "mouse") hovering = true; }}
@@ -245,6 +256,8 @@
     color: var(--meta);
     cursor: pointer;
   }
+  /* Inset 32 from the pane's sides (its own 28 plus 4) and 16 above the roster. */
+  .field { flex-shrink: 0; min-width: 0; margin: 0 4px 16px; }
   .filter {
     margin-left: auto;
     width: 220px;
@@ -336,6 +349,8 @@
     .ov-head .kanji { font-size: 30px; }
     .counts { flex-basis: 100%; font-size: var(--secondary); }
     .filter { margin-left: 0; width: 100%; }
+    /* 16 from the sides (the pane's 10 plus 6), 10 above the roster. */
+    .field { margin: 0 6px 10px; }
     .roster { padding-bottom: calc(12px + var(--sab)); }
     .rr {
       grid-template-areas:

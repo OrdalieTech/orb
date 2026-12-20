@@ -82,11 +82,6 @@
   .faint .line { stroke: var(--faint); }
   .faint .dot { fill: var(--faint); }
   .ride.moving {
-    animation: ride 20s linear forwards;
-  }
-  /* Two sample periods: a late sample keeps the line moving until the next state arrives. */
-  @keyframes ride {
-    from { transform: translateX(0); }
-    to { transform: translateX(calc(var(--step) * -2)); }
+    animation: trace-ride 20s linear forwards;
   }
 </style>

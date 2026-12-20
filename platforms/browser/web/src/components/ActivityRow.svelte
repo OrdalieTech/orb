@@ -4,10 +4,11 @@
   import { named } from "../lib/utils.js";
   import { orb } from "../lib/store.svelte.js";
 
-  // entry: a row of Home. active: it is the conversation on screen.
+  // entry: a row of Home. active: it is the conversation on screen. picked: the search panel's
+  // pick, a sunk fill alone. focusable: false where a list's own field keeps the focus.
   // Rows carry no prefix of any kind: line one is the title and its age (the running time while
   // working, "now" when it needs you), line two names the device, then what is going on.
-  let { entry, active = false, onOpen, phone = false } = $props();
+  let { entry, active = false, picked = false, focusable = true, onOpen, phone = false } = $props();
 
   let tab = $derived(entry.tab ? orb.getTab(entry.tab) : null);
   let state = $derived(entryState(entry, tab));
@@ -39,9 +40,11 @@
   type="button"
   class="row press {state}"
   class:on={active}
+  class:picked
   class:phone
   class:strong={unread}
   role="tab"
+  tabindex={focusable ? undefined : -1}
   aria-selected={active}
   data-key={entry.key}
   title={[named(entry.title), where, folder].filter(Boolean).join(" · ")}
@@ -78,7 +81,7 @@
   @media (hover: hover) {
     .row:hover { background: var(--sunk); }
   }
-  .row.on { background: var(--sunk); }
+  .row.on, .row.picked { background: var(--sunk); }
   .row:focus-visible { outline: 1.25px solid var(--fg); outline-offset: -1px; }
   .t {
     min-width: 0;

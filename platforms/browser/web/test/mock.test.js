@@ -18,13 +18,14 @@ function makePeer() {
 test("the mock view never closes or reorders: close and move are unknown, rename still works", () => {
   const { peer, latestState, replyFor } = makePeer();
   peer.app(JSON.stringify({ do: "hello" }));
-  assert.deepEqual(latestState().tabs.map(t => t.id), ["tab-heavy", "tab-live"]);
+  // The view's order: the latest activity first.
+  assert.deepEqual(latestState().tabs.map(t => t.id), ["tab-live", "tab-heavy"]);
 
-  peer.app(JSON.stringify({ do: "move", id: "mv", tab: "tab-live", to: 0 }));
+  peer.app(JSON.stringify({ do: "move", id: "mv", tab: "tab-heavy", to: 0 }));
   assert.equal(replyFor("mv").error, "unknown intent");
   peer.app(JSON.stringify({ do: "close", id: "cl", tab: "tab-live" }));
   assert.equal(replyFor("cl").error, "unknown intent");
-  assert.deepEqual(latestState().tabs.map(t => t.id), ["tab-heavy", "tab-live"]);
+  assert.deepEqual(latestState().tabs.map(t => t.id), ["tab-live", "tab-heavy"]);
 
   peer.app(JSON.stringify({ do: "rename", tab: "tab-live", name: "Renamed tab" }));
   assert.equal(latestState().tabs.find(t => t.id === "tab-live").title, "Renamed tab");

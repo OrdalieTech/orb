@@ -1,8 +1,6 @@
 <script>
-  import { tick } from "svelte";
   import { orb } from "../lib/store.svelte.js";
   import { parseFileTabId } from "../lib/tiles.js";
-  import { named } from "../lib/utils.js";
   import { modKey } from "../lib/keys.js";
   import { planShare, usageOf } from "../lib/conversation.js";
   import { touchFirst } from "../lib/orderHold.js";
@@ -10,24 +8,35 @@
   import GridMenu from "./GridMenu.svelte";
   import Icon from "./Icon.svelte";
 
-  let search = $state("");
-  let searching = $state(false);
-  let filterEl = $state(null);
   let resizing = $state(false);
   let pointerIn = $state(false);
   let focusIn = $state(false);
   let sideEl = $state(null);
   const touch = touchFirst();
 
-  // One flat list, ordered by the view by latest activity, each row naming its device.
-  let entries = $derived.by(() => {
-    const q = search.trim().toLowerCase();
-    const list = orb.activityEntries();
-    if (!q) return list;
-    return list.filter(e =>
-      [named(e.title), e.where, e.folder, e.detail].some(x => String(x || "").toLowerCase().includes(q)),
-    );
+  // The list fades into the top bar and the footer over 32 each, only while more of it lies that
+  // way: measured as it scrolls and whenever it or its content changes size.
+  let regEl = $state(null);
+  let regIn = $state(null);
+  let fadeTop = $state(false);
+  let fadeBottom = $state(false);
+  function measureFade() {
+    if (!regEl) return;
+    fadeTop = regEl.scrollTop > 0.5;
+    fadeBottom = regEl.scrollTop + regEl.clientHeight < regEl.scrollHeight - 0.5;
+  }
+  $effect(() => {
+    if (!regEl || !regIn || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measureFade);
+    ro.observe(regEl);
+    ro.observe(regIn);
+    return () => ro.disconnect();
   });
+
+  // One flat list in the view's order (working ones first, newest run first, then the rest by
+  // latest activity), each row naming its device. Searching is the search panel's (⌘K).
+  let entries = $derived(orb.activityEntries());
+  let searching = $derived(orb.launcherMode === "go");
 
   // Open files are not conversations: they sit above the list while they are open.
   let files = $derived(
@@ -79,15 +88,8 @@
     window.addEventListener("pointercancel", onUp);
   }
 
-  async function openSearch() {
-    searching = true;
-    await tick();
-    filterEl?.focus();
-  }
-
-  function closeSearch() {
-    search = "";
-    searching = false;
+  function openSearch() {
+    orb.launcherMode = "go";
   }
 
   // "/" searches from anywhere outside a text field.
@@ -119,7 +121,7 @@
   <!-- Only conversations: the wordmark, search and new, then the one list. -->
   <header class="top">
     <button type="button" class="wordmark" onclick={() => orb.focus("")} aria-label="Orb, new conversation"><b>ORB</b></button>
-    <button type="button" class="sq press" class:on={searching} onclick={() => (searching ? closeSearch() : openSearch())} aria-label="Search conversations" title="Search (/)">
+    <button type="button" class="sq press" class:on={searching} onclick={openSearch} aria-label="Search conversations" title="Search ({modKey("K")})">
       <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="7" cy="7" r="5" /><path d="M11 11l3.5 3.5" /></svg>
     </button>
     <button type="button" class="sq press" class:on={orb.isHome && !orb.overview && !orb.usageOpen && !orb.mitosisMap} onclick={() => orb.focus("")} aria-label="New conversation" title="New conversation ({modKey("N", true)})">
@@ -127,32 +129,8 @@
     </button>
   </header>
 
-  {#if searching}
-    <label class="search">
-      <input
-        bind:this={filterEl}
-        type="search"
-        bind:value={search}
-        placeholder="Search conversations"
-        aria-label="Search conversations"
-        spellcheck="false"
-        onblur={() => { if (!search) searching = false; }}
-        onkeydown={e => {
-          if (e.key === "Escape") {
-            e.stopPropagation();
-            closeSearch();
-            e.currentTarget.blur();
-          } else if (e.key === "Enter" && entries[0]) {
-            open(e, entries[0]);
-            e.currentTarget.blur();
-          }
-        }}
-      />
-    </label>
-  {/if}
-
-
-  <div class="reg scroll">
+  <div class="reg scroll" bind:this={regEl} onscroll={measureFade} style:--fade-top={fadeTop ? "32px" : "0px"} style:--fade-bottom={fadeBottom ? "32px" : "0px"}>
+    <div bind:this={regIn}>
     {#if files.length}
       <div class="files">
         {#each files as f (f.id)}
@@ -171,10 +149,11 @@
       </div>
     {/if}
     <!-- A tapped row keeps focus on touch, so there only a search holds the order from here. -->
-    <ActivityList {entries} onOpen={open} hold={pointerIn || (focusIn && !touch) || searching} />
+    <ActivityList {entries} onOpen={open} hold={pointerIn || (focusIn && !touch)} />
     {#if !entries.length}
-      <p class="none">{search ? "Nothing matches." : orb.home.machines?.length ? "No conversations yet." : "Reading conversations…"}</p>
+      <p class="none">{orb.home.machines?.length ? "No conversations yet." : "Reading conversations…"}</p>
     {/if}
+    </div>
   </div>
 
   <footer class="foot">
@@ -246,28 +225,14 @@
   }
   .sq:hover { color: var(--fg); }
   .sq.on { background: var(--sunk); color: var(--fg); }
-  .search { display: flex; margin: 0 0 8px; }
-  .search input {
-    flex: 1;
-    min-width: 0;
-    height: 32px;
-    padding: 0 10px;
-    border: 0;
-    border-radius: var(--r-row);
-    outline: none;
-    background: var(--recessed);
-    color: var(--fg);
-    font-size: var(--nav);
-    animation: menu-in 160ms var(--ease-out);
-  }
-  .search input::placeholder { color: var(--faint); }
-  .search input::-webkit-search-cancel-button { display: none; }
   .reg {
     flex: 1;
     min-height: 0;
     overflow-y: auto;
     margin: 0 -4px;
     padding: 0 4px 8px;
+    -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent 100%);
+    mask-image: linear-gradient(180deg, transparent 0, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent 100%);
   }
   .files { display: flex; flex-direction: column; gap: 2px; margin-bottom: 10px; }
   .file {

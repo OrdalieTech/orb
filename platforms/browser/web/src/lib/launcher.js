@@ -1,3 +1,4 @@
+import { withDateLabels } from "./instrument.js";
 import { fileIconName, named, tidy } from "./utils.js";
 
 export function launcherShortcut(e, navigating) {
@@ -163,6 +164,69 @@ export function rootItems(orb, mode, text, scope) {
   const filtered = options.filter(row => matches(row, q));
   if (mode === "new") return [...filtered, ...conversations.slice(0, q ? 40 : 8)];
   return [...conversations.slice(0, 4), ...filtered, ...conversations.slice(4)];
+}
+
+const words = s => String(s || "").toLowerCase().split(/[^\p{L}\p{N}]+/u);
+
+// The search panel's conversations for `text`, best matches first: titles that start with it,
+// then titles with a word that does, then titles holding it, then rows whose folder, device or
+// preview line holds it. Ties keep Home's order; no text keeps them all.
+export function searchConversations(entries, text) {
+  const q = text.trim().toLowerCase();
+  const list = entries || [];
+  if (!q) return list.slice();
+  const ranked = [];
+  list.forEach((e, i) => {
+    const title = named(e.title).toLowerCase();
+    let rank = -1;
+    if (title.startsWith(q)) rank = 0;
+    else if (words(title).some(w => w && w.startsWith(q))) rank = 1;
+    else if (title.includes(q)) rank = 2;
+    else if ([e.folder, e.cwd, e.where, e.detail].some(x => String(x || "").toLowerCase().includes(q))) rank = 3;
+    if (rank >= 0) ranked.push([rank, i, e]);
+  });
+  return ranked.sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(r => r[2]);
+}
+
+function openEntry(orb, entry, split) {
+  if (entry.tab && orb.getTab(entry.tab)) return split ? orb.splitActiveTile(split, entry.tab) : orb.focus(entry.tab);
+  orb.openEntry(entry.key, split);
+}
+
+// The search panel (⌘K). Empty, it offers a new conversation and then every conversation under
+// Home's date labels in Home's order; typing narrows the conversations (best first), then lists
+// the commands and files that match under `Commands` and `Files` labels. A label is an item
+// with `group`; `found` are the file matches the panel looked up for the text.
+export function searchItems(orb, text, scope, { found = [], now = Date.now(), newKbd = "" } = {}) {
+  const q = text.trim().toLowerCase();
+  const entries = orb.activityEntries();
+  const conversation = e => ({ id: "conv:" + e.key, entry: e, run: split => openEntry(orb, e, split) });
+  if (!q) {
+    const fresh = {
+      id: "new", label: "New conversation", kbd: newKbd,
+      run(split) {
+        if (split) orb.splitActiveTile(split);
+        else orb.focus("");
+        orb.bumpFocus?.();
+      },
+    };
+    return [fresh, ...withDateLabels(entries, now).map(x => (x.label && !x.key ? { id: "g:" + x.label, group: x.label } : conversation(x)))];
+  }
+  const out = searchConversations(entries, text).map(conversation);
+  const others = rootItems(orb, "go", "", scope).filter(row => !row.nextMode && !row.id?.startsWith("open:") && !row.id?.startsWith("thread:"));
+  const commands = others.filter(row => matches(row, q));
+  if (commands.length) out.push({ id: "g:Commands", group: "Commands" }, ...commands);
+  const seen = new Set();
+  const files = [];
+  for (const f of orb.recentFiles || []) {
+    if (orb.isPeerHidden(f.machine) || !String(f.name || f.path).toLowerCase().includes(q)) continue;
+    const name = f.machine === "mitosis" ? shared.name : orb.getMachine(f.machine)?.name || f.machine;
+    files.push(fileRow({ machine: f.machine, name }, { ...f, rel: tidy(f.path) }));
+  }
+  for (const f of found || []) files.push(fileRow(scope, f));
+  const unique = files.filter(r => !seen.has(r.id) && seen.add(r.id));
+  if (unique.length) out.push({ id: "g:Files", group: "Files" }, ...unique.slice(0, 12));
+  return out;
 }
 
 export function fileRow(scope, file) {

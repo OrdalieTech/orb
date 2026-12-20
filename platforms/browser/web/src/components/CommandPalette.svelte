@@ -2,9 +2,10 @@
   import { tick, untrack } from "svelte";
   import { orb } from "../lib/store.svelte.js";
   import { fadeT } from "../lib/motion.js";
-  import { handleListKeydown, named, LAUNCHER_SHORTCUTS, SHORTCUT_GROUPS, stepGallery, tidy } from "../lib/utils.js";
-  import { fileRow, fileScope, fileSearch, loadResults, rootItems, shared } from "../lib/launcher.js";
+  import { handleListKeydown, named, LAUNCHER_SHORTCUTS, SHORTCUT_GROUPS, tidy } from "../lib/utils.js";
+  import { fileRow, fileScope, fileSearch, loadResults, rootItems, searchItems, shared } from "../lib/launcher.js";
   import { modKey } from "../lib/keys.js";
+  import ActivityRow from "./ActivityRow.svelte";
   import Icon from "./Icon.svelte";
 
   let mode = $derived(orb.launcherMode);
@@ -18,9 +19,13 @@
   let results = $state.raw(null);
   let pageSize = $state(48);
   let search = $derived(mode && !folder && !archived ? fileSearch(query, scope) : null);
-  let title = $derived(archived ? "Archived threads" : mode === "new" ? "New tab" : "Go to");
+  // ⌘K and the sidebar's search button open "go": the search panel (docs/DESIGN.md, Search).
+  // It is a window over the frosted veil, and on phones a page pushed over Home.
+  let find = $derived(mode === "go");
+  let searching = $derived(find && !folder && !archived && !search);
+  let title = $derived(archived ? "Archived threads" : mode === "new" ? "New tab" : "Search");
   let placeholder = $derived(folder ? "Filter files…"
-    : archived ? "Filter archived threads…" : mode === "new" ? "New tab, terminal, or @file…" : "Go to a conversation, action, or @file…");
+    : archived ? "Filter archived threads…" : mode === "new" ? "New tab, terminal, or @file…" : "Search conversations");
 
   function reset(text = "", directory = null, archive = false) {
     query = text;
@@ -67,12 +72,21 @@
     if (target?.query.length >= 2) {
       return loadResults(() => orb.fsFind(target.machine, target.root, target.query, 10), publish, 180);
     }
+    // The search panel looks up files matching what is typed, under its Files label.
+    const text = query.trim();
+    if (searching && text.length >= 2) {
+      const where = scope;
+      return loadResults(() => orb.fsFind(where.machine, where.root, text, 10), publish, 180);
+    }
   });
 
   const rowKey = item => item.id || item.label;
   const join = (dir, name) => dir ? dir.replace(/\/+$/, "") + "/" + name : name;
   let items = $derived.by(() => {
-    if (!mode || results?.error) return [];
+    if (!mode) return [];
+    // A file lookup that failed leaves the search panel's conversations and commands.
+    if (searching) return searchItems(orb, query, scope, { found: results?.matches, newKbd: modKey("N", true) });
+    if (results?.error) return [];
     const q = query.trim().toLowerCase();
     if (archived) {
       return (results?.entries || []).map(entry => ({
@@ -105,7 +119,10 @@
     }
     return rootItems(orb, mode, query, scope);
   });
-  let index = $derived(Math.max(0, items.findIndex(row => rowKey(row) === selected)));
+  // Labels (`group`) split the search panel's list; the keys and the pointer pick rows only.
+  let picks = $derived(items.flatMap((row, i) => (row.group ? [] : [i])));
+  let pick = $derived(Math.max(0, picks.indexOf(items.findIndex(row => rowKey(row) === selected))));
+  let index = $derived(picks[pick] ?? -1);
   let current = $derived(items[index]);
 
   // + new in Files: an empty editor at once, in the folder on screen.
@@ -191,17 +208,18 @@
       back();
       return;
     }
-    if (items.length && (e.key === "PageDown" || e.key === "PageUp")) {
+    if (picks.length && (e.key === "PageDown" || e.key === "PageUp")) {
       e.preventDefault();
-      const step = Math.max(1, Math.floor(list.clientHeight / list.querySelector('.sheet-row').offsetHeight) - 1);
-      selectRow(Math.max(0, Math.min(items.length - 1, index + (e.key === "PageDown" ? step : -step))));
+      const row = list.querySelector("[data-index]");
+      const step = Math.max(1, Math.floor(list.clientHeight / (row?.offsetHeight || 36)) - 1);
+      selectRow(picks[Math.max(0, Math.min(picks.length - 1, pick + (e.key === "PageDown" ? step : -step)))]);
       return;
     }
     handleListKeydown(e, {
-      count: items.length, index,
+      count: picks.length, index: pick,
       onClose: () => (orb.launcherMode = ""),
-      onIndex: selectRow,
-      onSelect: (i, event) => activate(items[i], event),
+      onIndex: p => selectRow(picks[p]),
+      onSelect: (p, event) => activate(items[picks[p]], event),
     });
   }
 
@@ -254,15 +272,6 @@
       requestAnimationFrame(() => shortcutsInput?.focus());
     }
   });
-  function imageDialog(node) {
-    const origin = document.activeElement;
-    node.showModal();
-    return { destroy() {
-      node.close();
-      if (document.activeElement === document.body && origin?.isConnected) origin.focus({ preventScroll: true });
-    } };
-  }
-
   let pickShown = $derived.by(() => {
     const pk = orb.pickerState;
     if (!pk || pk.field) return [];
@@ -277,61 +286,6 @@
       pickAt = Math.max(0, (pk.options || []).findIndex(o => o.on));
       requestAnimationFrame(() => (pickInput || pickBackdrop)?.focus());
     }
-  });
-
-  // Zoomable Swipeable Image Gallery Viewer
-  let imgZoom = $state(1);
-  let viewerSrc = $state("");
-  let touchStartX = 0;
-  let touchStartY = 0;
-
-  function stepViewer(delta) {
-    const next = stepGallery(orb.viewerImage, delta);
-    if (next !== orb.viewerImage) orb.viewerImage = next;
-  }
-
-  function onImgTouchStart(e) {
-    if (imgZoom > 1 || e.touches.length !== 1) return;
-    touchStartX = e.touches[0].clientX;
-    touchStartY = e.touches[0].clientY;
-  }
-
-  function onImgTouchEnd(e) {
-    if (imgZoom > 1 || !touchStartX || e.changedTouches.length !== 1) return;
-    const dx = e.changedTouches[0].clientX - touchStartX;
-    const dy = e.changedTouches[0].clientY - touchStartY;
-    touchStartX = 0;
-    touchStartY = 0;
-    if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.2) {
-      stepViewer(dx < 0 ? 1 : -1);
-    }
-  }
-
-  $effect(() => {
-    const v = orb.viewerImage;
-    if (!v || !v.refs?.length) {
-      viewerSrc = "";
-      return;
-    }
-    imgZoom = 1;
-    const ref = v.refs[v.index];
-    if (!ref) {
-      viewerSrc = "";
-      return;
-    }
-    viewerSrc = orb.getCachedImage(ref, 2048) || "";
-    let stale = false;
-    orb
-      .getImage(v.tabId, ref, 2048)
-      .then(url => {
-        if (!stale && url) viewerSrc = url;
-      })
-      .catch(() => {});
-    if (v.index > 0) orb.getImage(v.tabId, v.refs[v.index - 1], 2048).catch(() => {});
-    if (v.index + 1 < v.refs.length) orb.getImage(v.tabId, v.refs[v.index + 1], 2048).catch(() => {});
-    return () => {
-      stale = true;
-    };
   });
 
   function onPickKey(e) {
@@ -350,13 +304,14 @@
     }
   }
 
-  // (Image viewer state & effects are defined above)
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <dialog
   bind:this={dialog}
   class="backdrop launcher"
+  class:find
+  class:page={find && !orb.wide}
   aria-label={title}
   oncancel={e => { e.preventDefault(); orb.launcherMode = ""; }}
   onclick={e => { if (e.target === dialog) orb.launcherMode = ""; }}
@@ -369,7 +324,11 @@
           <Icon name="chevron-left" />
           <span>{folder ? folder.name + " " + tidy(results?.path ?? folder.root) : title}</span>
         </button>
-      {:else}
+      {:else if find && !orb.wide}
+        <button type="button" class="pop press" onclick={() => (orb.launcherMode = "")} aria-label="Back">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M10 3 5 8l5 5" /></svg>
+        </button>
+      {:else if !find}
         <Icon name={mode === "new" ? "plus" : "search"} />
       {/if}
       <input
@@ -391,10 +350,21 @@
       {#if folder}
         <button type="button" class="new-file press" onclick={() => newHere()} title="New file ({modKey("N", true)})">+ new</button>
       {/if}
+      {#if find && orb.wide && !folder}<span class="esc" aria-hidden="true">esc</span>{/if}
     </div>
-    <div id="pal-list" role="grid" tabindex="-1" aria-label="Results" class="sheet-list scroll kb-nav" bind:this={list} onpointermove={onPointerMove}>
+    <div id="pal-list" role="grid" tabindex="-1" aria-label="Results" class="sheet-list scroll kb-nav" bind:this={list} onpointermove={onPointerMove}
+      oncontextmenu={e => { if (e.target.closest?.(".conv")) orb.launcherMode = ""; }}>
+      <!-- A conversation's menu opens over the page, so the panel leaves for it. -->
       {#each items as item, i (rowKey(item))}
-        <div class="sheet-row" class:on={i === index} id={"pal-" + i} role="row" data-index={i} aria-selected={i === index}>
+        {#if item.group}
+          <div class="group" role="presentation">{item.group}</div>
+        {:else if searching && item.entry}
+          <!-- The sidebar's two-line row. -->
+          <div class="conv" id={"pal-" + i} role="row" data-index={i} aria-selected={i === index}>
+            <ActivityRow entry={item.entry} picked={i === index} focusable={false} phone={!orb.wide} onOpen={e => activate(item, e)} />
+          </div>
+        {:else}
+        <div class="sheet-row" class:on={i === index} class:bare={searching && !item.icon} id={"pal-" + i} role="row" data-index={i} aria-selected={i === index}>
           <div role="gridcell" class="result">
             <button type="button" class="result-main" tabindex="-1" onclick={e => activate(item, e)}
               oncontextmenu={e => {
@@ -410,7 +380,7 @@
                 <Icon name={item.icon} size={14} />
               {:else if item.hue !== undefined}
                 <i class="led" aria-hidden="true" style="--hue: var(--hue{item.hue || 0})"></i>
-              {:else}
+              {:else if !searching}
                 <span class="slot" aria-hidden="true"></span>
               {/if}
               <span class="sr-lbl">{item.label}</span>
@@ -426,6 +396,7 @@
             </div>
           {/if}
         </div>
+        {/if}
       {:else}
         <p class="meta pad" role="status">{results?.error || (search && search.query.length < 2 ? "Type at least two characters to find files"
           : (folder || archived || search) && !results ? "Loading…" : "No matches")}</p>
@@ -527,80 +498,6 @@
   </div>
 {/if}
 
-<!-- Zoomable Image Gallery Viewer -->
-{#if orb.viewerImage}
-  {@const viewerCount = orb.viewerImage.refs?.length || 0}
-  {@const viewerIndex = orb.viewerImage.index || 0}
-  {@const viewerRef = orb.viewerImage.refs?.[viewerIndex] || ""}
-  {@const viewerLabel = orb.viewerImage.labels?.[viewerIndex] || ""}
-  {@const viewerFilePath = viewerRef.startsWith("file:") ? viewerRef.slice(5) : ""}
-  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-  <dialog
-    use:imageDialog
-    class="img-backdrop"
-    aria-label="Image viewer"
-    oncancel={() => (orb.viewerImage = null)}
-    onclick={e => { if (e.target === e.currentTarget) orb.viewerImage = null; }}
-    onkeydown={e => {
-      if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
-      if (e.key === "+" || e.key === "=") imgZoom = Math.min(4, imgZoom + 0.5);
-      else if (e.key === "-") imgZoom = Math.max(0.5, imgZoom - 0.5);
-      else if (e.key === "0") imgZoom = 1;
-    }}
-    onwheel={e => { e.preventDefault(); imgZoom = Math.max(0.5, Math.min(4, imgZoom + (e.deltaY < 0 ? 0.2 : -0.2))); }}
-    ontouchstart={onImgTouchStart}
-    ontouchend={onImgTouchEnd}
-  >
-    <div class="img-bar">
-      {#if viewerLabel}
-        <span class="img-label" title={viewerFilePath || viewerLabel}>{viewerLabel}</span>
-      {/if}
-      {#if viewerCount > 1}
-        <span class="img-count" aria-live="polite">{viewerIndex + 1} / {viewerCount}</span>
-      {/if}
-      {#if viewerFilePath}
-        <button
-          type="button"
-          class="btn"
-          onclick={() => {
-            const peer = orb.getTab(orb.viewerImage.tabId)?.peer || "mitosis";
-            orb.viewerImage = null;
-            orb.openFile(peer, viewerFilePath, "right");
-          }}
-        >split</button>
-      {/if}
-      <button type="button" class="btn" onclick={() => (imgZoom = Math.max(0.5, imgZoom - 0.5))}>−</button>
-      <button type="button" class="btn" onclick={() => (imgZoom = 1)}>{Math.round(imgZoom * 100)}%</button>
-      <button type="button" class="btn" onclick={() => (imgZoom = Math.min(4, imgZoom + 0.5))}>+</button>
-      <button type="button" class="btn inverted" onclick={() => (orb.viewerImage = null)}>close</button>
-    </div>
-    {#if viewerCount > 1}
-      <button
-        type="button"
-        class="img-nav prev"
-        aria-label="Previous image"
-        disabled={viewerIndex <= 0}
-        onclick={() => stepViewer(-1)}
-      >‹</button>
-      <button
-        type="button"
-        class="img-nav next"
-        aria-label="Next image"
-        disabled={viewerIndex >= viewerCount - 1}
-        onclick={() => stepViewer(1)}
-      >›</button>
-    {/if}
-    {#if viewerSrc}
-      <img
-        src={viewerSrc}
-        alt=""
-        style="transform: scale({imgZoom});"
-        ondblclick={() => (imgZoom = imgZoom > 1 ? 1 : 2)}
-      />
-    {/if}
-  </dialog>
-{/if}
-
 <style>
   .backdrop {
     position: fixed;
@@ -653,6 +550,77 @@
     padding: 6px;
     animation: none;
   }
+  /* The search panel: a window over the frosted veil, as Settings, 640 wide and at most 560 high,
+     a fifth down the window. */
+  .launcher.find {
+    padding-top: 20dvh;
+    background: var(--veil);
+    -webkit-backdrop-filter: blur(10px) saturate(0.85);
+    backdrop-filter: blur(10px) saturate(0.85);
+    animation: backdrop-in 160ms var(--ease-out);
+  }
+  .launcher.find .sheet {
+    width: min(640px, 100%);
+    max-height: min(560px, calc(80dvh - var(--margin)));
+    padding: 0 8px 8px;
+    border: 0;
+    border-radius: var(--r-box);
+    background: var(--win);
+    box-shadow: var(--shadow-win);
+    animation: menu-in 160ms var(--ease-out);
+  }
+  /* The field has no box: Orb Sans 15, `esc` at the right. */
+  .find .search { gap: 12px; margin: 0; padding: 14px 10px 10px; }
+  .find .search input { height: 28px; font: 400 15px var(--font-human); }
+  .find .search input::placeholder { color: var(--faint); }
+  .find .esc { flex-shrink: 0; font: 400 12px var(--font-mono); color: var(--faint); }
+  /* Date labels, then Commands and Files: caption size, faint, 14 above each but the first. */
+  .find .group { padding: 14px 10px 4px; font-size: var(--caption); color: var(--faint); }
+  .find .group:first-child { padding-top: 4px; }
+  .find .conv + .conv, .find .conv + .sheet-row, .find .sheet-row + .conv { margin-top: 2px; }
+  .find .conv :global(.row:hover:not(.picked)) { background: transparent; }
+  .find #pal-list .sheet-row { height: 36px; border-radius: var(--r-row); }
+  .find #pal-list .sheet-row.on { background: var(--sunk); }
+  .find #pal-list .sheet-row.on .sr-det { color: var(--meta); }
+  .find .sheet-row.bare .result-main { padding-left: 10px; }
+  .find .sr-lbl { font-size: var(--nav); font-weight: 400; }
+  /* Phones: the same list pushed as a page over Home, in from the right on the drawer curve. */
+  .launcher.find.page {
+    grid-template-rows: minmax(0, 1fr);
+    padding: 0;
+    background: var(--panel);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    animation: none;
+  }
+  .launcher.find.page .sheet {
+    width: 100%;
+    height: 100%;
+    max-height: none;
+    padding: var(--sat) 6px 0;
+    border-radius: 0;
+    box-shadow: none;
+    background: var(--panel);
+    animation: push-in 280ms var(--ease-drawer);
+  }
+  .find.page .search { padding: 8px 10px 10px 0; gap: 4px; }
+  .pop {
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    width: 36px;
+    height: 40px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--fg);
+    cursor: pointer;
+  }
+  /* iOS WebKit zooms the page into any field under 16px when it takes focus. */
+  @supports (-webkit-touch-callout: none) {
+    .find.page .search input { font-size: 16px; }
+  }
+  @keyframes push-in { from { transform: translateX(100%); } to { transform: none; } }
   .search, .back {
     display: flex;
     align-items: center;
@@ -861,77 +829,4 @@
   .kbd-row kbd { flex-shrink: 0; }
   .kbd-row:last-child { border-bottom: 0; }
 
-  .img-backdrop {
-    margin: 0;
-    padding: 0;
-    border: 0;
-    width: 100%;
-    height: 100%;
-    max-width: none;
-    max-height: none;
-    position: fixed;
-    inset: 0;
-    z-index: 50;
-    display: grid;
-    place-items: center;
-    background: rgba(0, 0, 0, 0.92);
-    overflow: auto;
-    animation: backdrop-in 160ms var(--ease-out);
-  }
-  .img-bar {
-    position: fixed;
-    top: 16px;
-    right: 16px;
-    z-index: 2;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-  .img-count {
-    padding: 4px 9px;
-    font-family: var(--font-mono);
-    font-size: 12px;
-    color: #fff;
-    background: rgba(255, 255, 255, 0.12);
-    border-radius: var(--radius-sm);
-    user-select: none;
-  }
-  .img-label {
-    max-width: 240px;
-    font-family: var(--font-mono);
-    font-size: 12px;
-    color: rgba(255, 255, 255, 0.85);
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-  .img-nav {
-    position: fixed;
-    top: 50%;
-    transform: translateY(-50%);
-    z-index: 2;
-    width: 40px;
-    height: 56px;
-    display: grid;
-    place-items: center;
-    border: 0;
-    border-radius: var(--r-row);
-    background: rgba(0, 0, 0, 0.55);
-    color: #fff;
-    font-size: 26px;
-    line-height: 1;
-    cursor: pointer;
-    transition: background-color var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease);
-  }
-  .img-nav.prev { left: 16px; }
-  .img-nav.next { right: 16px; }
-  .img-nav:hover:not(:disabled) { background: rgba(255, 255, 255, 0.18); }
-  .img-nav:disabled { opacity: 0.28; cursor: default; }
-  .img-backdrop img {
-    max-width: 92vw;
-    max-height: 88dvh;
-    border: 1px solid var(--rule);
-    transition: transform 120ms var(--ease);
-    cursor: zoom-in;
-  }
 </style>

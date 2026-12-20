@@ -1,7 +1,7 @@
 <script>
   import { flip } from "svelte/animate";
   import { orb } from "../lib/store.svelte.js";
-  import { dayGroup } from "../lib/instrument.js";
+  import { entryLabel } from "../lib/instrument.js";
   import { easeOut, fadeT, reduced } from "../lib/motion.js";
   import { createOrderHold, touchFirst } from "../lib/orderHold.js";
   import ActivityRow from "./ActivityRow.svelte";
@@ -62,16 +62,17 @@
     return shown.keys.map(k => byKey.get(k)).filter(Boolean);
   });
 
-  // Sentence-case time labels split the one list. They are items of the same list so rows can
+  // Sentence-case date labels split the one list (Today, Yesterday, Last 7 days, Last 30 days,
+  // then months; working rows always under Today). They are items of the same list so rows can
   // slide across them, and they hold with the order.
   let items = $derived.by(() => {
     const out = [];
     const seen = new Map();
     let last = "";
-    if (!shown.held) groupsShown = new Map(ordered.map(e => [e.key, dayGroup(e.modified, now)]));
+    if (!shown.held) groupsShown = new Map(ordered.map(e => [e.key, entryLabel(e, now)]));
     for (const e of ordered) {
-      const g = (shown.held && groupsShown.get(e.key)) || dayGroup(e.modified, now);
-      if (g !== last) {
+      const g = (shown.held && groupsShown.get(e.key)) || entryLabel(e, now);
+      if (g && g !== last) {
         const n = seen.get(g) || 0;
         seen.set(g, n + 1);
         out.push({ key: n ? `g:${g}:${n}` : `g:${g}`, label: g });
@@ -122,9 +123,10 @@
     outline: none;
   }
   .slot { min-width: 0; }
+  /* Caption size, faint, no line or fill; 14 above each label but the first. */
   .group {
-    padding: 12px 8px 4px;
-    font-size: var(--secondary);
+    padding: 14px 8px 4px;
+    font-size: var(--caption);
     color: var(--faint);
   }
   .slot.label:first-child .group { padding-top: 4px; }

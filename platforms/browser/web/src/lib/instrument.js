@@ -85,6 +85,22 @@ export function diffCounts(result) {
 
 const P = (x, y) => `${x.toFixed(2)} ${y.toFixed(2)}`;
 
+// Samples as points, the newest at `right` and each older one `step` further left; `max` reaches
+// `span` above `bottom`.
+function samplePoints(list, right, step, bottom, span, max) {
+  return list.map((v, i) => [right - (list.length - 1 - i) * step, bottom - (Math.max(0, v) / max) * span]);
+}
+
+// One smooth line through the points: a cubic per gap, both control points at mid x.
+export function smoothPath(pts) {
+  let d = `M${P(...pts[0])}`;
+  for (let i = 1; i < pts.length; i++) {
+    const [x0, y0] = pts[i - 1], [x1, y1] = pts[i], mx = (x0 + x1) / 2;
+    d += ` C${P(mx, y0)} ${P(mx, y1)} ${P(x1, y1)}`;
+  }
+  return d;
+}
+
 // Trace: the samples as one smooth line, newest on the right. The line is drawn with the newest
 // sample on the right edge; the caller slides it left by `drift` sample widths as time passes.
 export function tracePath(cps, w, h, slots = TRACE_SLOTS) {
@@ -93,17 +109,55 @@ export function tracePath(cps, w, h, slots = TRACE_SLOTS) {
   const step = (w - 4) / Math.max(1, slots - 1);
   const max = Math.max(1, ...list);
   const top = 2, bottom = h - 2.5;
-  const pts = list.map((v, i) => {
-    const x = w - 2 - (list.length - 1 - i) * step;
-    const y = bottom - (Math.max(0, v) / max) * (bottom - top);
-    return [x, y];
-  });
-  let d = `M${P(...pts[0])}`;
-  for (let i = 1; i < pts.length; i++) {
-    const [x0, y0] = pts[i - 1], [x1, y1] = pts[i], mx = (x0 + x1) / 2;
-    d += ` C${P(mx, y0)} ${P(mx, y1)} ${P(x1, y1)}`;
+  const pts = samplePoints(list, w - 2, step, bottom, bottom - top, max);
+  return { d: smoothPath(pts), last: pts[pts.length - 1], first: pts[0], step, base: h - 1 };
+}
+
+// The traces Overview's activity field draws: every listed row whose conversation has samples,
+// in its row's tone. None means no field.
+export function fieldTraces(rows) {
+  return (rows || [])
+    .filter(r => r?.t?.trace?.cps?.length)
+    .map(r => ({ key: r.t.id, trace: r.t.trace, tone: traceTone(r.state) }));
+}
+
+// Overview's activity field, w × h: a 16 band on top for the scale, the plot inset 4 at the
+// sides and 26 above the bottom for the ruler. Registration crosses mark each minute (11
+// columns) and each quarter of the scale (5 rows); the ruler ticks every 10 s, longer each
+// minute, with numerals every other minute. All traces share one scale, the highest sample of
+// any, and step plot width / 59 with the newest on the right edge; quiet ones come first so the
+// live ones draw on top.
+export function activityField(traces, w, h, slots = TRACE_SLOTS) {
+  const top = 16, ruler = 26;
+  const plot = { x: 4, y: top, w: Math.max(0, w - 8), h: Math.max(0, h - top - ruler) };
+  const right = plot.x + plot.w, bottom = plot.y + plot.h;
+  const lists = (traces || []).map(t => ({ ...t, cps: Array.isArray(t?.trace?.cps) ? t.trace.cps.slice(-slots) : [] }));
+  const peak = Math.max(1, ...lists.flatMap(t => t.cps));
+  const crosses = [];
+  for (let c = 0; c <= 10; c++) {
+    for (let r = 0; r <= 4; r++) crosses.push([plot.x + (plot.w * c) / 10, plot.y + (plot.h * r) / 4]);
   }
-  return { d, last: pts[pts.length - 1], first: pts[0], step, base: h - 1 };
+  const ticks = [];
+  for (let t = 0; t <= 60; t++) {
+    const minute = t % 6 === 0;
+    ticks.push({
+      x: plot.x + (plot.w * t) / 60,
+      len: minute ? 6 : 3,
+      minute,
+      label: t % 12 ? "" : t === 60 ? "now" : `-${10 - t / 6}`,
+      anchor: t === 0 ? "start" : t === 60 ? "end" : "middle",
+    });
+  }
+  const step = plot.w / Math.max(1, slots - 1);
+  const rank = { faint: 0, fg: 1, amber: 2 };
+  const lines = lists
+    .filter(t => t.cps.length)
+    .sort((a, b) => (rank[a.tone] ?? 0) - (rank[b.tone] ?? 0))
+    .map(t => {
+      const pts = samplePoints(t.cps, right, step, bottom, plot.h, peak);
+      return { key: t.key, at: t.trace.at || 0, tone: t.tone, d: smoothPath(pts), last: pts[pts.length - 1], width: t.tone === "faint" ? 1 : 1.4, dot: t.tone === "amber" };
+    });
+  return { plot, bottom, right, peak, scale: `${Math.round(peak)} c/s`, crosses, ticks, step, lines };
 }
 
 // How many sample widths the line has moved since its newest sample ended.
@@ -260,6 +314,26 @@ export function timelineView(steps, room, { cap = 10, lead = 28 } = {}) {
   return { ...lay, steps: shown, cut, lead: shift, xs: lay.xs.map(x => x + shift), end: lay.end + shift };
 }
 
+// How high the running step's segment has climbed, from the steps drawn: nothing until it has
+// taken twice the median of the finished ones, then up to 8 px by eight times. A run with nothing
+// finished yet has no median to outlast.
+export function timelineRise(steps) {
+  const live = [...(steps || [])].reverse().find(s => s.live);
+  if (!live) return 0;
+  const done = steps.filter(s => !s.live).map(s => s.ms).sort((a, b) => a - b);
+  if (!done.length) return 0;
+  const median = Math.max(done[Math.floor(done.length / 2)], 1);
+  const ratio = live.ms / median;
+  return ratio <= 2 ? 0 : Math.min(1, (ratio - 2) / 6) * 8;
+}
+
+// A timeline segment: straight, or for a step that has climbed `rise`, a quadratic from (x0, y)
+// to (x1, y - rise) with its control point flat at 0.35 of the way back from the end.
+export function timelineSegment(x0, x1, y, rise = 0) {
+  if (!(rise > 0)) return `M${P(x0, y)} L${P(x1, y)}`;
+  return `M${P(x0, y)} Q${P(x1 - 0.35 * (x1 - x0), y)} ${P(x1, y - rise)}`;
+}
+
 // Which rows open a turn in the two-column log: "you" for what someone said, "orb" for the first
 // thing Orb did after it.
 export function turnLeads(rows) {
@@ -294,13 +368,42 @@ export function rowSaid(state, detail) {
   return "";
 }
 
-// The sidebar's time labels, by the local calendar day of the latest activity.
-export function dayGroup(at, now = Date.now()) {
-  if (!at) return "Earlier";
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+// The date label a row of the list falls under, by the local calendar day of its latest
+// activity: Today, Yesterday, Last 7 days, Last 30 days, then its month ("November", with the
+// year when it is not this one). A working row is always Today. No date, no label.
+export function dateLabel(at, now = Date.now(), working = false) {
+  if (working) return "Today";
+  if (!at) return "";
   const day = d => {
     const x = new Date(d);
     return new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   };
   const diff = Math.round((day(now) - day(at)) / 86_400_000);
-  return diff <= 0 ? "Today" : diff === 1 ? "Yesterday" : "Earlier";
+  if (diff <= 0) return "Today";
+  if (diff === 1) return "Yesterday";
+  if (diff <= 7) return "Last 7 days";
+  if (diff <= 30) return "Last 30 days";
+  const d = new Date(at);
+  const month = MONTHS[d.getMonth()];
+  return d.getFullYear() === new Date(now).getFullYear() ? month : `${month} ${d.getFullYear()}`;
+}
+
+// A row of Home's date label: working rows lead the list and always fall under Today.
+export function entryLabel(entry, now = Date.now()) {
+  return dateLabel(entry?.modified, now, entryState(entry) === "working");
+}
+
+// Home's rows in their order with a label item ({ label }) ahead of each run of one date label.
+export function withDateLabels(entries, now = Date.now()) {
+  const out = [];
+  let last = "";
+  for (const e of entries || []) {
+    const label = entryLabel(e, now);
+    if (label && label !== last) out.push({ label });
+    if (label) last = label;
+    out.push(e);
+  }
+  return out;
 }

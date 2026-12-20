@@ -468,6 +468,9 @@ pre, code, kbd, samp { font-family: var(--font-mono); }
 @keyframes menu-out { from { opacity: 1; transform: scale(1); } to { opacity: 0; transform: scale(0.98); } }
 @keyframes rise-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 @keyframes sheet-up { from { transform: translateY(100%); } to { transform: none; } }
+/* A live trace slides one sample width (--step) per 10 s sample period, linear, over 20 s: a late
+   sample keeps the line moving until the next state arrives. */
+@keyframes trace-ride { from { transform: translateX(0); } to { transform: translateX(calc(var(--step) * -2)); } }
 /* Older names some screens still use: each is one of the entrances above. */
 @keyframes view-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes backdrop-in { from { opacity: 0; } to { opacity: 1; } }

@@ -97,8 +97,8 @@
     background: var(--float);
   }
   .head { display: flex; align-items: flex-start; gap: 14px; margin-bottom: 6px; min-width: 0; }
-  /* 承認 centres on the timeline's line, drawn 6px from its top. */
-  .head :global(.stamp-slot) { margin-top: -4px; }
+  /* 承認 (20 tall) centres on the timeline's line, drawn 11px from its top. */
+  .head :global(.stamp-slot) { margin-top: 1px; }
   .more {
     align-self: flex-start;
     height: 22px;
