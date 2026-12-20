@@ -431,6 +431,8 @@
     padding: 11px 15px;
     border-radius: var(--r-bubble);
     background: var(--bubble);
+    /* The one tracking the apps add: the assistant's prose reads a little tighter (DESIGN, Type). */
+    letter-spacing: -0.017em;
   }
   .bubble.first, .bubble.middle, .bubble.last { width: min(620px, 86%); }
   .bubble.first { padding-bottom: 0; border-radius: var(--r-bubble) var(--r-bubble) 0 0; }
@@ -440,6 +442,7 @@
   .bubble.middle, .bubble.last { box-shadow: 0 -1px 0 0 var(--bubble); }
   .bubble :global(.md-p), .bubble :global(.md-h3), .bubble :global(.md-h4), .bubble :global(.md-li), .bubble :global(.md-quote) { margin: 0; }
   .bubble :global(.md-code), .bubble :global(.md-quote) { background: var(--bubble-code); }
+  .bubble :global(.md-code) { letter-spacing: 0; }
   @media (max-width: 799px) {
     .you-bubble { max-width: 86%; }
     .bubble { max-width: 92%; }

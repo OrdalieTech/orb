@@ -94,6 +94,8 @@ fun spans(
             fontStyle = if (s.italic) FontStyle.Italic else null,
             fontFamily = if (s.code) Mono else null,
             fontSize = if (s.code) 0.86.em else TextUnit.Unspecified,
+            // Inline code keeps Term Curly's own spacing, inside prose set tighter ([Tight]).
+            letterSpacing = if (s.code) 0.sp else TextUnit.Unspecified,
             color = if (s.code) code else Color.Unspecified,
             textDecoration = when {
                 s.strike -> TextDecoration.LineThrough
@@ -162,16 +164,19 @@ fun Prose(text: AnnotatedString, modifier: Modifier = Modifier, style: TextStyle
 /** How a conversation's markdown reaches its images' files: [ref] names one in the picture cache, [read] fetches it as base64, both by the src the block gives. */
 class Figures(val ref: (src: String) -> String, val read: suspend (src: String) -> String?)
 
+/** How much tighter the assistant's prose reads than Orb Sans as built (DESIGN.md, "Type"); its inline code stays at 0. */
+val Tight = (-0.017).em
+
 /** One block of what Orb wrote, parsed by the view: a paragraph, heading, list item, quote, code, drawing, table, image or rule. */
 @Composable
 fun Markdown(b: Block, size: Float = SIZE, ink: Color = p.fg, onFile: ((String) -> Unit)? = null, figures: Figures? = null) {
     val ctx = LocalContext.current
     val openLink: (String) -> Unit = remember(ctx) { { url -> openExternalLink(ctx, url) } }
-    val body = type(size.sp, ink).copy(lineHeight = 1.65.em)
+    val body = type(size.sp, ink).copy(lineHeight = 1.65.em, letterSpacing = Tight)
     val indent = Modifier.padding(start = (b.depth * 18).dp)
     when (b.type) {
         "p" -> Prose(spans(b.spans, p.fg, p.recessed, openLink, onFile), indent, body)
-        "h" -> BasicText(spans(b.spans, p.fg, p.recessed, openLink, onFile), indent.padding(top = 4.dp), type(if (b.level <= 2) (size + 1.5f).sp else size.sp, ink, Strong))
+        "h" -> BasicText(spans(b.spans, p.fg, p.recessed, openLink, onFile), indent.padding(top = 4.dp), type(if (b.level <= 2) (size + 1.5f).sp else size.sp, ink, Strong).copy(letterSpacing = Tight))
         "li" -> Row(indent) {
             DisableSelection { T(b.mark, Modifier.width(if (b.mark == "·") (size + 1).dp else (size * 1.8f).dp), size = size.sp, color = p.faint) }
             Prose(spans(b.spans, p.fg, p.recessed, openLink, onFile), Modifier.weight(1f), body)
