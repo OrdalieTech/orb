@@ -17,6 +17,7 @@ import (
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 )
 
 const (
@@ -77,24 +78,34 @@ func splitForMods(mods ui.Modifiers) string {
 
 // filePaneState caches the open buffer and media state for a file tab.
 type filePaneState struct {
+	mounted      bool // its editor was mounted: the next mount takes a State of its own
 	machine      string
-	path         string
+	path         string // a draft's folder, until it is written
 	name         string
 	size         int64
-	content      string
-	savedContent string
-	modTime      int64
+	content      string // the text read, which the editor starts from
+	savedContent string // the text the file holds, as last read or written
+	modTime      int64  // its modification time then, which a write expects to find
 	binary       bool
 	mime         string
 	loading      bool
 	saving       bool
-	conflict     bool
+	conflict     bool // it changed elsewhere since: reload, or keep mine
 	err          string
+	saveErr      string // why the last write failed
 	bitmap       *ui.Bitmap
 	video        *ui.VideoPlayer
 	rawBytes     []byte
 	tempPath     string
 	zoom         float32
+
+	ed    *editor.State   // the text, its caret, undo and find; nil for media
+	prose bool            // edited as Markdown
+	draft *fileDraft      // a new file not written yet
+	seen  uint64          // the buffer's version autosave last followed
+	wait  func()          // cancels the write waiting for typing to stop
+	again bool            // typed on while a write was under way
+	rev   *ui.Signal[int] // what the header says changed
 }
 
 // termPaneState holds the target machine and working directory of a standalone terminal tab.
@@ -250,6 +261,13 @@ func (a *app) loadFilePane(id string) {
 		st.mime = r.MIME
 		st.content, st.savedContent = r.Content, r.Content
 		st.bitmap, st.rawBytes, st.tempPath = r.bitmap, r.raw, ""
+		if !st.binary {
+			// The file reopens with the caret where it was left.
+			st.ed = a.textEditor(st, r.Content)
+			if at, ok := a.carets[id]; ok {
+				st.ed.Select(at, at)
+			}
+		}
 		if st.video != nil {
 			st.video.Close()
 			st.video = nil
@@ -263,37 +281,6 @@ func (a *app) loadFilePane(id string) {
 			st.video.SetLoop(true)
 		}
 	}, "fs.read", "machine", st.machine, "path", st.path)
-}
-
-func (a *app) saveFilePane(id string, force bool) {
-	st := a.files[id]
-	if st == nil || st.binary || st.saving {
-		return
-	}
-	st.saving = true
-	st.err = ""
-	st.conflict = false
-	expectedMod := st.modTime
-	if force {
-		expectedMod = 0
-	}
-	content := st.content
-	then(a.o, func(r FSWrite, err error) {
-		st.saving = false
-		if err != nil {
-			if strings.Contains(strings.ToLower(err.Error()), "conflict") {
-				st.conflict = true
-				return
-			}
-			st.err = err.Error()
-			a.say("Save failed: " + err.Error())
-			return
-		}
-		st.savedContent = content
-		st.modTime = r.ModTime
-		st.size = r.Size
-		a.say("Saved " + st.name)
-	}, "fs.write", "machine", st.machine, "path", st.path, "content", content, "binary", false, "mod_time", expectedMod)
 }
 
 func isImageExt(ext string) bool {
@@ -323,8 +310,12 @@ func (a *app) clientTabMeta(id string) (title, tip string, hue int, dirty bool) 
 		} else {
 			hue = a.o.hue(machine)
 		}
-		if st := a.files[id]; st != nil && !st.binary && st.content != st.savedContent {
-			dirty = true
+		st := a.files[id]
+		if st != nil && st.draft != nil {
+			name, p = a.draftName(st), path.Join(st.draft.folder, a.draftName(st))
+		}
+		if st != nil && !st.binary {
+			dirty = st.pending()
 		}
 		return name, name + "\n" + whereName + " · " + tidy(p), hue, dirty
 	}
@@ -358,77 +349,32 @@ func (a *app) filePane(id string, x *tile) {
 		a.loadFilePane(id)
 		st = a.files[id]
 	}
+	if m, fp, ok := parseFileTab(id); ok && st.draft == nil {
+		st.machine, st.path = cmp.Or(st.machine, m), cmp.Or(st.path, fp)
+	}
 	pal := p()
 	ext := strings.ToLower(path.Ext(st.name))
-	edSig := a.strSig("editor:"+id, &st.content)
+	if st.ed == nil && !st.binary && !st.loading && st.err == "" && st.bitmap == nil && st.video == nil {
+		st.ed = a.textEditor(st, st.content)
+	}
 
 	if x == a.active {
-		ui.Shortcut(cmd, ui.KeyS, func() {
-			if !st.binary {
-				a.saveFilePane(id, false)
-			}
-		})
+		ui.Shortcut(cmd, ui.KeyS, func() { a.saveFilePane(id, false) })
 	}
 
 	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(pal.bg)).Children(func() {
-		// Reactive header bar: dirty/saving/conflict changes update only this bar without
-		// tearing down the TextArea editor below or jumping the user's cursor.
-		ui.DynamicOn(func() string {
-			_ = a.bothRev()
-			cur := edSig.Get()
-			dirty := !st.binary && (cur != st.savedContent || st.content != st.savedContent)
-			return fmt.Sprintf("%v:%v:%v:%v:%v:%v:%d", dirty, st.saving, st.conflict, st.binary, st.bitmap != nil, st.video != nil, len(st.err))
-		}, func(string) {
-			dirty := !st.binary && (edSig.Peek() != st.savedContent || st.content != st.savedContent)
-			showBar := dirty || st.conflict || st.binary || st.bitmap != nil || st.video != nil || st.err != ""
-			if showBar {
-				ui.Row().Style(style.Width(style.Fill), style.Height(30), style.Padding(0, margin), style.Gap(8), style.Align(style.Center), style.BorderColor(pal.rule.Alpha(0.55)), style.BorderWidth(0, 0, 1, 0)).Children(func() {
-					ui.Text(tidy(st.path)).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.FontSize(12), style.TextColor(pal.meta), style.SingleLine(true)).Tooltip(st.path)
-					if dirty {
-						ui.Text("•").Style(style.FontSize(small), style.FontWeight(style.Weight(strong)), style.TextColor(rupture))
-						saveLbl := "Save " + keys("S")
-						if st.saving {
-							saveLbl = "Saving…"
-						}
-						btn := hover(ui.Row().Key("save").Style(style.Padding(2, 9), style.Radius(6), style.Background(pal.fg)), pal.fg.Alpha(0.85)).Children(func() {
-							ui.Text(saveLbl).Style(style.FontSize(12), style.FontWeight(style.Weight(medium)), style.TextColor(pal.bg))
-						})
-						if press(btn) && !st.saving {
-							a.saveFilePane(id, false)
-						}
-					}
-				})
-			}
-
-			// Conflict banner when modified externally.
-			if st.conflict {
-				ui.Row().Style(style.Width(style.Fill), style.Padding(8, margin), style.Gap(10), style.Align(style.Center), style.Background(rupture.Alpha(0.08)), style.BorderColor(rupture.Alpha(0.3)), style.BorderWidth(0, 0, 1, 0)).Children(func() {
-					ui.Text("File changed on disk since you opened it.").Style(style.Grow(1), style.FontSize(12), style.TextColor(rupture))
-					rBtn := hover(ui.Row().Key("conflict-reload").Style(style.Padding(3, 9), style.Radius(6), style.BorderWidth(1), style.BorderColor(pal.rule)), pal.hover).Children(func() {
-						ui.Text("Reload").Style(style.FontSize(12), style.TextColor(pal.fg))
-					})
-					if press(rBtn) {
-						a.loadFilePane(id)
-					}
-					oBtn := hover(ui.Row().Key("conflict-overwrite").Style(style.Padding(3, 9), style.Radius(6), style.Background(rupture)), rupture.Alpha(0.85)).Children(func() {
-						ui.Text("Overwrite").Style(style.FontSize(12), style.FontWeight(style.Weight(medium)), style.TextColor(style.RGB(255, 255, 255)))
-					})
-					if press(oBtn) {
-						a.saveFilePane(id, true)
-					}
-				})
-			}
-		})
-
-		// Body
+		a.fileHeader(id, st)
 		switch {
-		case st.loading && st.content == "" && st.bitmap == nil && st.video == nil:
+		case st.loading && st.ed == nil && st.bitmap == nil && st.video == nil:
 			ui.Column().Style(style.Grow(1), style.Width(style.Fill), style.Justify(style.Center), style.Align(style.Center)).Children(func() {
 				ui.Text("Loading "+st.name+"…").Style(style.FontSize(small), style.TextColor(pal.meta))
 			})
 		case st.err != "":
-			ui.Column().Style(style.Grow(1), style.Width(style.Fill), style.Padding(20, margin), style.Gap(10)).Children(func() {
-				ui.Text(st.err).Style(style.FontSize(small), style.TextColor(rupture))
+			ui.Column().Style(style.Grow(1), style.Width(style.Fill), style.Padding(20, logPad), style.Gap(10), style.Align(style.Start)).Children(func() {
+				ui.Text(st.err).Style(style.FontSize(small), style.TextColor(pal.ruptureInk))
+				if link("Try again", "") {
+					a.loadFilePane(id)
+				}
 			})
 		case st.video != nil:
 			ui.Column().Style(style.Grow(1), style.Width(style.Fill), style.Justify(style.Center), style.Align(style.Center), style.Padding(16)).Children(func() {
@@ -443,7 +389,7 @@ func (a *app) filePane(id string, x *tile) {
 				feather(fileKindIcon(st.name, false), 32, pal.meta)
 				ui.Text(st.name).Style(style.FontSize(15), style.FontWeight(style.Weight(strong)), style.TextColor(pal.fg))
 				ui.Textf("%s · %s", cmp.Or(st.mime, "application/octet-stream"), formatBytes(st.size)).Style(style.FontSize(12), style.TextColor(pal.meta))
-				openBtn := hover(ui.Row().Key("open-ext:"+id).Style(style.Padding(6, 12), style.Gap(6), style.Radius(8), style.Background(pal.raised), style.BorderWidth(1), style.BorderColor(pal.rule), style.Align(style.Center)), pal.hover).Children(func() {
+				openBtn := hover(ui.Row().Key("open-ext:"+id).Style(style.Padding(6, 12), style.Gap(6), style.Radius(8), style.Background(pal.raised), style.Align(style.Center)), pal.hover).Children(func() {
 					feather(icExternal, 13, pal.fg)
 					ui.Text("Open externally").Style(style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(pal.fg))
 				})
@@ -452,16 +398,7 @@ func (a *app) filePane(id string, x *tile) {
 				}
 			})
 		default:
-			ui.ScrollView().Key("code-scroll:"+id).TrackScroll(a.scrollFor("file:"+id)).Style(style.Grow(1), style.Basis(0), style.Width(style.Fill)).Children(func() {
-				ed := ui.TextAreaBase(edSig).OnChange(func() {
-					st.content = edSig.Peek()
-				})
-				ed.Key("editor:"+id).
-					Style(style.Width(style.Fill), style.FontSize(body), style.TextColor(pal.fg), style.LineHeight(1.5), style.Padding(14, margin, 40))
-				ed.TextRanges(func() []ui.TextRange {
-					return highlightCode(edSig.Get(), ext, *pal)
-				})
-			})
+			a.textBody(id, st, x)
 		}
 	})
 }
@@ -540,7 +477,7 @@ func (a *app) imagePaneBody(id string, st *filePaneState) {
 				}
 			})
 		})
-		ui.Row().Style(style.Width(style.Fill), style.Padding(6, margin), style.Gap(6), style.Justify(style.Center), style.Align(style.Center), style.BorderColor(pal.rule.Alpha(0.5)), style.BorderWidth(1, 0, 0, 0)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Padding(6, margin), style.Gap(6), style.Justify(style.Center), style.Align(style.Center)).Children(func() {
 			for _, z := range []struct {
 				label string
 				fn    func()
@@ -549,7 +486,7 @@ func (a *app) imagePaneBody(id string, st *filePaneState) {
 				{"100%", func() { st.zoom = 1 }},
 				{"+", func() { st.zoom = min(st.zoom*1.25, 4) }},
 			} {
-				b := hover(ui.Row().Key("z:"+z.label).Style(style.Padding(2, 8), style.Radius(5), style.BorderWidth(1), style.BorderColor(pal.rule)), pal.hover).Children(func() {
+				b := hover(ui.Row().Key("z:"+z.label).Style(style.Padding(2, 8), style.Radius(5)), pal.hover).Children(func() {
 					ui.Text(z.label).Style(style.FontSize(12), style.TextColor(pal.fg))
 				})
 				if press(b) {
@@ -564,7 +501,7 @@ func (a *app) imagePaneBody(id string, st *filePaneState) {
 func (a *app) videoPaneBody(st *filePaneState) {
 	pal := p()
 	ui.Column().Style(style.Grow(1), style.Width(style.Fill), style.Justify(style.Center), style.Align(style.Center), style.Padding(24)).Children(func() {
-		ui.Column().Style(style.Width(360), style.Padding(20), style.Gap(10), style.Radius(12), style.Background(pal.recessed), style.BorderWidth(1), style.BorderColor(pal.rule), style.Align(style.Center)).Children(func() {
+		ui.Column().Style(style.Width(360), style.Padding(20), style.Gap(10), style.Radius(12), style.Background(pal.recessed), style.Align(style.Center)).Children(func() {
 			ui.Text("▶").Style(style.FontSize(22), style.TextColor(pal.fg))
 			ui.Text(st.name).Style(style.FontSize(15), style.FontWeight(style.Weight(strong)), style.TextColor(pal.fg), style.SingleLine(true))
 			ui.Textf("%s · %s", cmp.Or(st.mime, "video"), formatBytes(st.size)).Style(style.FontSize(12), style.TextColor(pal.meta))
@@ -606,7 +543,7 @@ func (a *app) termPane(id string, x *tile) {
 	}
 	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(pal.bg)).Children(func() {
 		if s.term == nil {
-			ui.Text(s.err).Style(style.FontSize(small), style.TextColor(rupture), style.Padding(8, margin))
+			ui.Text(s.err).Style(style.FontSize(small), style.TextColor(p().ruptureInk), style.Padding(8, margin))
 			return
 		}
 		terminal.View(s.term).Key(id).Style(style.Grow(1), style.Basis(0), style.Width(style.Fill)).AutoFocus()

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -83,77 +84,6 @@ func (a *app) syncWorkspace() {
 	}
 }
 
-// moveTab reorders conversation tab id to index to in Mitosis view and keeps Desktop's
-// Arc-style workspace tab bar in the exact same order.
-func (a *app) moveTab(id string, to int) {
-	if id == "" || len(a.o.state.Tabs) < 2 {
-		return
-	}
-	from := -1
-	for i, t := range a.o.state.Tabs {
-		if t.ID == id {
-			from = i
-			break
-		}
-	}
-	if from < 0 {
-		return
-	}
-	to = min(max(to, 0), len(a.o.state.Tabs)-1)
-	if from == to {
-		return
-	}
-	// Optimistic local tab order update + send canonical "move" intent to Mitosis view.
-	moved := a.o.state.Tabs[from]
-	tabs := append([]Tab(nil), a.o.state.Tabs[:from]...)
-	tabs = append(tabs, a.o.state.Tabs[from+1:]...)
-	tabs = append(tabs[:to], append([]Tab{moved}, tabs[to:]...)...)
-	a.o.state.Tabs = tabs
-	a.o.send("move", "tab", id, "to", to)
-
-	// Keep the workspace hosting id aligned with the new tab order.
-	wsHasTab := func(ws *workspace, tabID string) bool {
-		if ws == nil || ws.root == nil {
-			return false
-		}
-		for _, leaf := range ws.root.tiles(nil) {
-			if leaf.tab == tabID {
-				return true
-			}
-		}
-		return false
-	}
-	wsFrom := -1
-	for i, ws := range a.workspaces {
-		if wsHasTab(ws, id) {
-			wsFrom = i
-			break
-		}
-	}
-	if wsFrom >= 0 && len(a.workspaces) > 1 {
-		a.syncWorkspace()
-		activePtr := (*workspace)(nil)
-		if !a.home && a.activeWS >= 0 && a.activeWS < len(a.workspaces) {
-			activePtr = a.workspaces[a.activeWS]
-		}
-		ws := a.workspaces[wsFrom]
-		wss := append([]*workspace(nil), a.workspaces[:wsFrom]...)
-		wss = append(wss, a.workspaces[wsFrom+1:]...)
-		wsTo := min(max(to, 0), len(wss))
-		wss = append(wss[:wsTo], append([]*workspace{ws}, wss[wsTo:]...)...)
-		a.workspaces = wss
-		if activePtr != nil {
-			for i, w := range a.workspaces {
-				if w == activePtr {
-					a.activeWS = i
-					break
-				}
-			}
-		}
-		a.saveTiles()
-	}
-}
-
 // scrollActiveTabIntoView scrolls the active workspace tab into view in the horizontal Top Bar strip.
 func (a *app) scrollActiveTabIntoView() {
 	if a.home || a.activeWS < 0 || a.activeWS >= len(a.workspaces) {
@@ -207,6 +137,9 @@ func (a *app) selectWorkspace(i int, focusPrompt bool) {
 // activateHome switches app state to Home (ORB) without triggering a carousel scroll.
 func (a *app) activateHome(focusPrompt bool) {
 	a.syncWorkspace()
+	if !a.home {
+		a.routeKeyed = false // the route shows a focused stop again only after ⇥
+	}
 	a.home = true
 	if a.homeTile == nil {
 		a.homeTile = &tile{}
@@ -246,54 +179,18 @@ func (a *app) workspaceOf(tab string) (int, *tile) {
 	return -1, nil
 }
 
-// reorderWorkspace moves workspace from index `from` to index `to`, keeping activeWS aligned.
-func (a *app) reorderWorkspace(from, to int) {
-	a.wsDragOverID = ""
-	a.wsDragAfter = false
-	if from < 0 || from >= len(a.workspaces) || to < 0 || to >= len(a.workspaces) || from == to {
-		return
-	}
-	var activePtr *workspace
-	if !a.home && a.activeWS >= 0 && a.activeWS < len(a.workspaces) {
-		activePtr = a.workspaces[a.activeWS]
-	}
-	ws := a.workspaces[from]
-	a.workspaces = slices.Delete(a.workspaces, from, from+1)
-	if to > len(a.workspaces) {
-		to = len(a.workspaces)
-	}
-	a.workspaces = slices.Insert(a.workspaces, to, ws)
-	if activePtr != nil {
-		if idx := slices.Index(a.workspaces, activePtr); idx >= 0 {
-			a.activeWS = idx
-		}
-	}
-	a.scrollActiveTabIntoView()
-	if a.o != nil && len(a.o.state.Tabs) > 1 {
-		ordered := a.orderedTabs()
-		if len(ordered) == len(a.o.state.Tabs) {
-			a.o.state.Tabs = ordered
-			for _, pane := range ws.root.tiles(nil) {
-				if !pane.shell && pane.tab != "" && !isClientTab(pane.tab) {
-					if idx := slices.IndexFunc(ordered, func(t Tab) bool { return t.ID == pane.tab }); idx >= 0 {
-						a.o.send("move", "tab", pane.tab, "to", idx)
-					}
-					break
-				}
-			}
-		}
-	}
-	a.saveTiles()
-}
-
-// closeWorkspacePane closes a single pane inside workspace i (un-splitting cleanly; closing the
-// last pane removes the workspace).
+// closeWorkspacePane closes a pane of workspace i as a layout action, when it has several: the
+// conversation it showed stays, as the view keeps it. A file or terminal tab closes; a lone
+// conversation pane stays.
 func (a *app) closeWorkspacePane(i int, target *tile) {
 	if i < 0 || i >= len(a.workspaces) || target == nil {
 		return
 	}
-	if !target.shell && target.tab != "" {
+	if !target.shell && isClientTab(target.tab) {
 		a.close(target.tab)
+		return
+	}
+	if !canClosePane(a.workspaces[i], target) {
 		return
 	}
 	wasHome := a.home
@@ -677,22 +574,70 @@ func (a *app) syncTabs() {
 		}
 	}
 
-	for id := range a.gone {
-		if !listed[id] {
-			delete(a.gone, id) // the view closed it too
-		}
-	}
 	// The view can announce a new conversation one frame before replying to start.
 	for _, t := range a.o.state.Tabs {
-		if !starting[t.Peer] && !held[t.ID] && !a.gone[t.ID] {
+		if !starting[t.Peer] && !held[t.ID] {
 			leaf := &tile{tab: t.ID, tabs: []string{t.ID}}
 			a.workspaces = append(a.workspaces, a.newWorkspace(leaf))
 			held[t.ID] = true
 		}
 	}
+	a.followViewOrder()
 	if a.active != nil {
 		a.tab = a.active.tab
 	}
+}
+
+// canClosePane says a pane of ws closes as a layout action: one of several, or a terminal shown
+// in its conversation's place. A lone conversation pane never closes: conversations are never
+// closed.
+func canClosePane(ws *workspace, x *tile) bool {
+	return x != nil && (x.shell || isClientTab(x.tab) || ws != nil && ws.root != nil && !ws.root.leaf())
+}
+
+// followViewOrder keeps the workspaces in the view's order of their conversations, its activity:
+// no app orders them by hand. One without a conversation (files, terminals, a new one starting)
+// keeps its place after the workspace before it.
+func (a *app) followViewOrder() {
+	rank := make(map[string]int, len(a.o.state.Tabs))
+	for i, t := range a.o.state.Tabs {
+		rank[t.ID] = i
+	}
+	keys := make(map[*workspace]float64, len(a.workspaces))
+	prev := -1.0
+	for _, ws := range a.workspaces {
+		key, found := 0.0, false
+		for _, x := range ws.root.tiles(nil) {
+			if r, ok := rank[x.tab]; ok && (!found || float64(r) < key) {
+				key, found = float64(r), true
+			}
+		}
+		if !found {
+			key = prev + 1e-6
+		}
+		keys[ws], prev = key, key
+	}
+	byView := func(x, y *workspace) int { return cmp.Compare(keys[x], keys[y]) }
+	if slices.IsSortedFunc(a.workspaces, byView) {
+		return
+	}
+	var active *workspace
+	if !a.home && a.activeWS >= 0 && a.activeWS < len(a.workspaces) {
+		active = a.workspaces[a.activeWS]
+	}
+	slices.SortStableFunc(a.workspaces, byView)
+	if active != nil {
+		a.activeWS = slices.Index(a.workspaces, active)
+		if a.carouselScroll != nil && a.tileClock != nil {
+			// The rail keeps the workspace shown in the middle where it now sits.
+			a.tileClock.After(0, func() {
+				if !a.home && a.activeWS >= 0 {
+					a.syncCarouselScroll(a.activeWS+1, true)
+				}
+			})
+		}
+	}
+	a.saveTiles()
 }
 
 // unsplit closes x: a terminal shown in its conversation's place gives it back, any other tile goes.
@@ -1051,18 +996,9 @@ func (a *app) layout(x *tile, corner, left bool) {
 		// Split panes outlive Settings, including those in the centered carousel card.
 		e.Style(style.Opacity(a.inactiveOpacity))
 	}
-	// What it switched to comes in under its bar, which stays: from the side of the tab it leaves
-	// (Home left of every tab), a fade alone for a terminal in place. Only once it showed
-	// something, and never for a key.
+	// Switching conversations is done a hundred times a day: what it switched to shows at once.
 	a.entering = style.Of()
 	if x.showing != [2]any{x.tab, x.shell} || x.since.IsZero() {
-		slide := float32(0)
-		if was, _ := x.showing[0].(string); was != x.tab {
-			slide = map[bool]float32{true: 6, false: -6}[slices.Index(x.tabs, x.tab) > slices.Index(x.tabs, was)]
-		}
-		if !x.since.IsZero() {
-			a.entering = style.Of(style.Enter(style.X(slide)), ui.Animate(&ui.Transition{Animation: switching, Pose: true}))
-		}
 		x.showing, x.since = [2]any{x.tab, x.shell}, time.Now()
 	}
 	e.Children(func() {
@@ -1207,18 +1143,18 @@ func (a *app) tileTools() {
 			pt.Fill(ui.Rect{X: r.X + r.W/2 - 0.6, Y: r.Y, W: 1.2, H: r.H}, ink, 0)
 		})
 	})
-	btn.Tooltip("Split & layout  " + keys("D")).Menu(func(m *ui.Menu) {
+	btn.Tooltip("Split & layout  " + keys("D")).Menu(panelMenu(func(m *ui.Menu) {
 		a.activate(x)
 		a.appendTileLayoutItems(m, x, many)
 		if len(a.o.state.Tabs) > 0 {
 			m.Separator()
-			m.Item("Overview grid").Shortcut(cmd, ui.KeyG).OnClick(func() {
+			m.Item("Overview").Shortcut(cmd, ui.KeyG).OnClick(func() {
 				a.overview = !a.overview
 				a.pinchScale = 1
 				a.bump()
 			})
 		}
-	})
+	}))
 }
 
 // tileMenu is the rest on its bar's menu: its conversation's terminal, the layout, closing the
@@ -1229,7 +1165,7 @@ func (a *app) tileMenu(bar ui.Element) {
 		return
 	}
 	many := !a.root.leaf()
-	bar.ContextMenu(func(m *ui.Menu) {
+	bar.ContextMenu(panelMenu(func(m *ui.Menu) {
 		a.activate(x) // the menu acts on its tile, which the keys then follow
 		a.appendTileLayoutItems(m, x, many)
 		if x.tab != "" && !x.shell {
@@ -1244,13 +1180,8 @@ func (a *app) tileMenu(bar ui.Element) {
 				a.renameTab(*t)
 				a.bump()
 			})
-			m.Separator()
-			m.Item("Close conversation").OnClick(func() {
-				a.close(x.tab)
-				a.bump()
-			})
 		}
-	})
+	}))
 }
 
 // carry makes e drag v, and says so to the tiles, which then show where it would drop.
@@ -1276,13 +1207,14 @@ type kept struct {
 func keepTile(x, active *tile) *kept {
 	if x.leaf() {
 		var savedTabs []string
+		// Terminals and drafts end with the app: a draft is written as its file when the app quits.
 		for _, id := range x.tabs {
-			if !isTermTab(id) {
+			if !isTermTab(id) && !isDraftTab(id) {
 				savedTabs = append(savedTabs, id)
 			}
 		}
 		savedTab := x.tab
-		if isTermTab(savedTab) {
+		if isTermTab(savedTab) || isDraftTab(savedTab) {
 			savedTab = ""
 			if len(savedTabs) > 0 {
 				savedTab = savedTabs[0]

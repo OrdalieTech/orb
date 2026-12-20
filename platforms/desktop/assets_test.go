@@ -46,9 +46,9 @@ func TestChatAssetsDrawerAndInlineImage(t *testing.T) {
 		{
 			Key: "r2", Kind: "run",
 			Actions: []Action{
-				{Key: "a1", Verb: "edit", Target: "platforms/desktop/overview.go", Result: "+38 -12"},
-				{Key: "a2", Verb: "write", Target: "/tmp/out/overview-dark.png", Result: "+24 KB"},
-				{Key: "a3", Verb: "write", Target: "/tmp/out/spec.pdf", Result: "+120 KB"},
+				{Key: "a1", Verb: "edit", Did: "edited", Target: "platforms/desktop/overview.go", Result: "+38 -12"},
+				{Key: "a2", Verb: "write", Did: "edited", Target: "/tmp/out/overview-dark.png", Result: "+24 KB"},
+				{Key: "a3", Verb: "write", Did: "edited", Target: "/tmp/out/spec.pdf", Result: "+120 KB"},
 			},
 		},
 		{
@@ -131,10 +131,10 @@ func TestCollectConversationAssetsAndGallery(t *testing.T) {
 		{
 			Kind: "run",
 			Actions: []Action{
-				{Verb: "read", Target: "platforms/desktop/overview.go:1-40", Result: "40 ln"},
-				{Verb: "edit", Target: "platforms/desktop/overview.go", Result: "+24 -11"},
-				{Verb: "write", Target: "/tmp/out/preview.png", Result: "+12 KB"},
-				{Verb: "write", Target: "/tmp/out/report.pdf", Result: "+80 KB"},
+				{Verb: "read", Did: "read", Target: "platforms/desktop/overview.go:1-40", Result: "40 ln"},
+				{Verb: "edit", Did: "edited", Target: "platforms/desktop/overview.go", Result: "+24 -11"},
+				{Verb: "write", Did: "edited", Target: "/tmp/out/preview.png", Result: "+12 KB"},
+				{Verb: "write", Did: "edited", Target: "/tmp/out/report.pdf", Result: "+80 KB"},
 			},
 		},
 		{

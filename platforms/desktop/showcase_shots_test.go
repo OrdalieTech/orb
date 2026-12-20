@@ -83,12 +83,12 @@ func TestDesktopShowcaseScreenshots(t *testing.T) {
 			{ID: pixelID, Name: "Pixel 9", Connected: true, Hue: 3, Version: "0.34.8"},
 		},
 		Entries: []Entry{
-			{Key: "t:2", Title: "Payments latency spike", Machine: srvID, CWD: "/srv/payments", Modified: now - 15_000, Live: true, Open: true, Tab: "demo-2"},
-			{Key: "t:1", Title: "Rate limiter refactor", Machine: macID, CWD: cwd, Modified: now - 90_000, Open: true, Tab: "demo-1"},
-			{Key: "t:3", Title: "Alpine log parser", Machine: phoneID, CWD: "/workspace", Modified: now - 8*60_000, Open: true, Tab: "demo-3"},
-			{Key: "t:4", Title: "Postgres index migration", Machine: macID, CWD: cwd, Modified: now - 42*60_000, Open: true, Tab: "demo-4"},
-			{Key: "t:5", Title: "OAuth PKCE rotation", Machine: macID, CWD: "/Users/alex/code/web-studio", Modified: now - 2*3600_000, Open: true, Tab: "demo-5"},
-			{Key: "t:6", Title: "Webhook replay worker", Machine: srvID, CWD: "/srv/worker", Modified: now - 4*3600_000, Open: true, Tab: "demo-6"},
+			{Key: "t:2", Title: "Payments latency spike", Machine: srvID, CWD: "/srv/payments", Modified: now - 15_000, Live: true, Tab: "demo-2"},
+			{Key: "t:1", Title: "Rate limiter refactor", Machine: macID, CWD: cwd, Modified: now - 90_000, Tab: "demo-1"},
+			{Key: "t:3", Title: "Alpine log parser", Machine: phoneID, CWD: "/workspace", Modified: now - 8*60_000, Tab: "demo-3"},
+			{Key: "t:4", Title: "Postgres index migration", Machine: macID, CWD: cwd, Modified: now - 42*60_000, Tab: "demo-4"},
+			{Key: "t:5", Title: "OAuth PKCE rotation", Machine: macID, CWD: "/Users/alex/code/web-studio", Modified: now - 2*3600_000, Tab: "demo-5"},
+			{Key: "t:6", Title: "Webhook replay worker", Machine: srvID, CWD: "/srv/worker", Modified: now - 4*3600_000, Tab: "demo-6"},
 			{Key: "s:7", Title: "Design token hairline alignment", Machine: macID, CWD: "/Users/alex/code/web-studio", Modified: now - 6*3600_000},
 			{Key: "s:8", Title: "Nightly backup retention audit", Machine: srvID, CWD: "/srv/payments", Modified: now - 9*3600_000},
 			{Key: "s:9", Title: "Deadline propagation in API gateway", Machine: macID, CWD: cwd, Modified: now - 18*3600_000},
@@ -108,10 +108,10 @@ func TestDesktopShowcaseScreenshots(t *testing.T) {
 					{Agent: "reviewer", Prompt: "Verify atomic CAS wrap-around & monotonic clock safety", Step: "approved · 0 issues", State: "completed"},
 				},
 			}},
-			{Key: "r1", Kind: "run", What: "2 edits · 2 commands", Actions: []Action{
-				{Key: "a1", Verb: "edit", Target: "internal/ratelimit/bucket.go", Result: "+64 -27"},
-				{Key: "a2", Verb: "edit", Target: "internal/ratelimit/bucket_test.go", Result: "+92 -11"},
-				{Key: "a3", Verb: "bash", Target: "go test -race -bench=BenchmarkShardAllow -benchmem ./internal/ratelimit", Result: "PASS 0.42s"},
+			{Key: "r1", Kind: "run", Say: spoken("2 edits · 2 commands"), Actions: []Action{
+				{Key: "a1", Verb: "edit", Did: "edited", Target: "internal/ratelimit/bucket.go", Result: "+64 -27"},
+				{Key: "a2", Verb: "edit", Did: "edited", Target: "internal/ratelimit/bucket_test.go", Result: "+92 -11"},
+				{Key: "a3", Verb: "bash", Did: "ran", Target: "go test -race -bench=BenchmarkShardAllow -benchmem ./internal/ratelimit", Result: "PASS 0.42s"},
 			}},
 			{Key: "m1", Kind: "md", Block: &Block{Type: "h", Level: 2, Spans: []Span{{Text: "Sharded lock-free bucket results"}}}},
 			{Key: "m2", Kind: "md", Block: &Block{Type: "p", Spans: []Span{

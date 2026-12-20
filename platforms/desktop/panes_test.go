@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -134,7 +135,7 @@ func TestLauncherKeyboardNavigationAndSharedCreate(t *testing.T) {
 		t.Fatalf("pick wrap up = %d, want %d", a.launcher.pick, len(items)-1)
 	}
 
-	// Mitosis shared file browser offers creating a new shared file when typing a new path.
+	// A file browser offers a new file of a name nothing there has: a draft of that name.
 	a.launcher.browsePeer = "mitosis"
 	a.launcher.browseList = FSList{
 		Path:    "",
@@ -142,8 +143,12 @@ func TestLauncherKeyboardNavigationAndSharedCreate(t *testing.T) {
 	}
 	a.launcher.query = "notes/todo.md"
 	browseItems := a.launcherBrowseItems()
-	if len(browseItems) == 0 || !strings.Contains(browseItems[0].title, "Create shared file: notes/todo.md") {
-		t.Fatalf("expected create shared file item, got %+v", browseItems)
+	if len(browseItems) == 0 || browseItems[0].title != "New file notes/todo.md" {
+		t.Fatalf("expected a new file item, got %+v", browseItems)
+	}
+	a.launcher.query = "readme.md"
+	if items := a.launcherBrowseItems(); slices.ContainsFunc(items, func(it launcherItem) bool { return strings.HasPrefix(it.title, "New file") }) {
+		t.Fatalf("offered a new file over one there: %+v", items)
 	}
 }
 
@@ -250,12 +255,16 @@ func TestTopBarGroupedSubTabsAndCleanFilePane(t *testing.T) {
 		t.Fatalf("unexpected Preview/Edit/Reload/MITOSIS clutter in FilePane header: %q", tt.Texts())
 	}
 
-	// Dirty text file shows compact bar with Save button.
-	a.files[fID].content = "# Todo\n- ship it now\n"
-	a.bump()
+	// A file read says saved; typing says saving, with no save button: it writes itself.
+	if !tt.HasText("saved") {
+		t.Fatalf("expected a clean file to say saved, got texts=%q", tt.Texts())
+	}
+	a.files[fID].ed.Insert("now ")
+	a.files[fID].ed.Refresh()
 	tt.Frame()
-	if !tt.HasText("notes/todo.md") || !tt.HasText("Save "+keys("S")) {
-		t.Fatalf("expected dirty text file to show header bar with Save, got texts=%q", tt.Texts())
+	tt.Frame()
+	if !tt.HasText("saving") || tt.HasText("Save") {
+		t.Fatalf("expected typing to say saving and offer no save button, got texts=%q", tt.Texts())
 	}
 }
 

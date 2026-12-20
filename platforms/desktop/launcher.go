@@ -301,14 +301,18 @@ func (a *app) launcherTopItems() []launcherItem {
 	}
 	conversations := func(tabs []*Tab) {
 		for _, t := range tabs {
-			meta := "open"
-			if t.Ask != nil {
+			// Its state, when it has one: conversations are never open or closed.
+			meta := ""
+			switch {
+			case t.Ask != nil:
 				meta = "needs you"
-			} else if t.Unread > 0 {
+			case t.Unread > 0:
 				meta = fmt.Sprintf("%d unread", t.Unread)
+			case t.Busy:
+				meta = "working"
 			}
 			if t.Remote {
-				meta += " · " + t.Where
+				meta = strings.Join(nonEmpty(meta, t.Where), " · ")
 			}
 			add(launcherItem{id: "tab:" + t.ID, title: cmp.Or(t.Title, "new session"), meta: meta, hue: o.hue(t.Peer),
 				live: t.Busy, asks: t.Ask != nil, open: tab(t.ID)}, meta, t.CWD, "open conversation")
@@ -360,16 +364,28 @@ func (a *app) launcherTopItems() []launcherItem {
 			}}, "shell", m.Name)
 		}
 	}
+	if peer, root := a.launcherActiveTarget(); root != "" && !a.hiddenPeers[peer] {
+		if m := o.machine(peer); m != nil && (m.Self || m.Connected) {
+			add(launcherItem{id: "newfile:" + peer + root, title: "New file in " + cmp.Or(folderOf(root), root), meta: a.machineLabel(peer), icon: icPlus,
+				open: func(side string) { a.newDraft(peer, root, "", side) }}, "create note markdown", root)
+		}
+	}
+	add(launcherItem{id: "newfile:mitosis", title: "New shared file", meta: "Mitosis", icon: icPlus,
+		open: func(side string) { a.newDraft("mitosis", "", "", side) }}, "create note markdown")
 	add(launcherItem{title: "Find files", meta: "@", icon: icSearch, prefix: "@"})
 	conversations(tabs)
 	for i, e := range o.home.Entries {
 		if q == "" && i >= 24 {
 			break
 		}
-		if e.Open || a.hiddenPeers[e.Machine] {
+		// A loaded one is listed above, with its tab.
+		if e.Tab != "" || a.hiddenPeers[e.Machine] {
 			continue
 		}
 		meta := ago(e.Modified)
+		if e.Unread > 0 {
+			meta = fmt.Sprintf("%d unread", e.Unread)
+		}
 		if m := o.machine(e.Machine); m != nil && !m.Self {
 			meta = m.Name + " · " + meta
 		}
@@ -445,7 +461,7 @@ func (a *app) launcherActions(add func(launcherItem, ...string)) {
 		a.chooseModel(o.tab(a.tab), true)
 	})
 	if len(o.state.Tabs) > 0 || a.overview {
-		action("Overview", keys("G"), "grid all agents tabs pinch", icGrid, func() {
+		action("Overview", overviewKey(), "roster all conversations pinch", icGrid, func() {
 			a.overview, a.pinchScale = !a.overview, 1
 		})
 	}
@@ -578,16 +594,10 @@ func (a *app) directoryItems(peer, q string, browsing bool) []launcherItem {
 	if q != "" {
 		slices.SortStableFunc(items, func(x, y launcherItem) int { return cmp.Compare(y.score, x.score) })
 	}
-	if peer == "mitosis" && q != "" && !exists && !strings.HasSuffix(q, "/") {
-		target := strings.TrimPrefix(path.Join(dir, q), "/")
-		items = append(items, launcherItem{title: "Create shared file: " + target, icon: icPlus, open: func(side string) {
-			then(a.o, func(_ FSWrite, err error) {
-				if err != nil {
-					a.say("Create failed: " + err.Error())
-					return
-				}
-				a.openFile("mitosis", target, side)
-			}, "fs.write", "machine", "mitosis", "path", target, "content", "", "binary", false)
+	if q != "" && !exists && !strings.HasSuffix(q, "/") {
+		// A name nothing has opens a draft of that name: it is written once left.
+		items = append(items, launcherItem{title: "New file " + q, icon: icPlus, open: func(side string) {
+			a.newDraft(peer, dir, q, side)
 		}})
 	}
 	const pageSize = 32
@@ -736,6 +746,10 @@ func (a *app) launcherSheet(goTo bool) {
 			} else {
 				browse("", "")
 			}
+		case k.Mods == cmd && k.Key == ui.KeyN && l.browsePeer != "":
+			a.closeLauncher()
+			a.newDraft(l.browsePeer, l.browsePath, "", "")
+			a.bump()
 		case k.Mods == cmd && k.Key == ui.KeyComma:
 			a.closeLauncher()
 			a.settings()
@@ -792,10 +806,9 @@ func (a *app) launcherSheet(goTo bool) {
 			}
 			for i, it := range items {
 				row := ui.Row().Key(fmt.Sprint(i)).Style(s.Width(s.Fill), s.Height(34), s.Padding(0, 10), s.Gap(10), s.Radius(soft), s.Align(s.Center)).Children(func() {
+					// A conversation starts with its title: no mark leads it.
 					if it.icon != nil {
 						feather(it.icon, 14, pal.mute)
-					} else {
-						where(it.hue, it.live, it.asks, pal.fg).Style(s.Margin(0, 3.5))
 					}
 					title, ink := it.title, pal.fg
 					if it.isDir {
@@ -806,18 +819,27 @@ func (a *app) launcherSheet(goTo bool) {
 					}
 					ui.Text(title).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.FontSize(small), s.TextColor(ink), s.SingleLine(true))
 					if it.meta != "" {
-						ui.Text(it.meta).Style(s.MaxWidth(s.Percent(42)), s.FontSize(labelSize+1), s.TextColor(pal.meta), s.SingleLine(true))
+						// An open conversation's state is its words: needs you in red ink, working in amber.
+						metaInk := pal.meta
+						switch {
+						case it.thread != nil:
+						case it.asks:
+							metaInk = pal.ruptureInk
+						case it.live:
+							metaInk = pal.amber
+						}
+						ui.Text(it.meta).Style(s.MaxWidth(s.Percent(42)), s.FontSize(labelSize+1), s.TextColor(metaInk), s.SingleLine(true))
 					}
 				})
 				kb.bindRow(i, row, pal.fg.Alpha(0.16))
 				if it.thread != nil {
-					row.ContextMenu(func(m *ui.Menu) {
+					row.ContextMenu(panelMenu(func(m *ui.Menu) {
 						if it.archived {
 							m.Item("Unarchive").OnClick(func() { a.unarchiveThread(*it.thread) })
 						} else {
 							a.threadMenu(m, *it.thread)
 						}
-					})
+					}))
 				}
 				onPress(row, func() { choose(it, clickSplit(row)) })
 			}
@@ -833,6 +855,13 @@ func (a *app) launcherSheet(goTo bool) {
 				back := ui.Text("‹ Back").Style(s.FontSize(small), s.TextColor(pal.fg))
 				onPress(back, func() { browse("", "") })
 				ui.Text(a.machineLabel(l.browsePeer)+" · "+cmp.Or(tidy(l.browsePath), "/")).Style(s.Grow(1), s.Basis(0), s.FontSize(labelSize+1), s.TextColor(pal.meta), s.SingleLine(true))
+				// + new opens an empty editor in the folder on screen, the caret in its text.
+				onPress(linkElement("+ new", keys("N")).Key("files-new"), func() {
+					peer, dir := l.browsePeer, l.browsePath
+					a.closeLauncher()
+					a.newDraft(peer, dir, "", "")
+					a.bump()
+				})
 				return
 			}
 			if a.showArchived {

@@ -1,7 +1,9 @@
 package main
 
 import (
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -15,6 +17,7 @@ func homeTester(t *testing.T, width int) (*app, *ui.Tester) {
 		{Key: "two", Machine: ms[1].ID, CWD: "/work/beta", Title: "Beta thread"},
 	}}, nil)
 	a := testApp(t, o)
+	a.navMode = "sidebar"
 	a.home = true
 	a.onboardDismissed = true
 	tt := ui.NewTester(a.view, float32(width), 850)
@@ -22,6 +25,8 @@ func homeTester(t *testing.T, width int) (*app, *ui.Tester) {
 	return a, tt
 }
 
+// The new conversation's route: the device stop chooses where it starts, the folder stop opens
+// the explorer, and the route names what it chose.
 func TestHomeTargetAndClear(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -30,47 +35,50 @@ func TestHomeTargetAndClear(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			a, tt := homeTester(t, tc.width)
 			peer := a.o.home.Machines[1].ID
-			click := func(label, machine, cwd string) {
-				t.Helper()
-				if err := tt.Click(label); err != nil {
-					t.Fatal(err)
-				}
-				tt.Frame()
-				if a.target != [2]string{machine, cwd} {
-					t.Fatalf("clicked %q: target %q, want %q %q", label, a.target, machine, cwd)
-				}
+			if err := tt.Click("device"); err != nil {
+				t.Fatal(err)
 			}
-			click("peer 0", peer, "")
-			click("alpha", peer, "/work/alpha")
-			if !tt.HasExactText("Alpha thread") || tt.HasExactText("Beta thread") {
-				t.Fatalf("filtered threads: %q", tt.Texts())
+			tt.Frame()
+			if a.picker == nil || a.picker.title != "start on" {
+				t.Fatalf("device stop opened %+v", a.picker)
 			}
-			click("alpha", peer, "")
-			click("beta", peer, "/work/beta")
-			click("all", peer, "")
-			click("peer 0", "", "")
-			if !tt.HasExactText("Open conversation") {
-				t.Fatal("clearing the peer did not restore local threads")
+			a.picker.pick("a folder on peer 0  ›")
+			a.picker = nil
+			tt.Frame()
+			if a.exploring != peer {
+				t.Fatalf("choosing a device's folder explored %q", a.exploring)
+			}
+			a.exploring = ""
+			a.aimHome(peer, "/work/alpha")
+			a.bump()
+			frames(tt, a.o)
+			if !tt.HasExactText("peer 0") || !tt.HasExactText("alpha") {
+				t.Fatalf("route does not name the target: %q", tt.Texts())
+			}
+			if err := tt.Click("folder"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Frame()
+			if a.exploring != peer {
+				t.Fatalf("folder stop explored %q", a.exploring)
+			}
+			a.exploring = ""
+			a.aimHome("", "")
+			a.bump()
+			frames(tt, a.o)
+			if !tt.HasExactText("this computer") || tt.HasExactText("alpha") {
+				t.Fatalf("clearing the target left %q", tt.Texts())
 			}
 		})
 	}
 }
 
 func TestHomeClickAcrossRefresh(t *testing.T) {
-	for _, label := range []string{"peer 0", "alpha", "+ pair device", "Open conversation", "settings", "all threads"} {
+	for _, label := range []string{"device", "folder", "Alpha thread", "Filter conversations  ·  " + keys("K") + " goes to any", "Overview, usage and settings"} {
 		t.Run(label, func(t *testing.T) {
 			a, tt := homeTester(t, 980)
 			m := &a.o.home.Machines[1]
-			if label == "alpha" {
-				a.start(m.ID, "")
-				a.bump()
-				frames(tt, a.o)
-			}
 			r, ok := tt.Find(label)
-			if label == "Open conversation" {
-				// The top bar also shows the title. Hit the Home row via its status.
-				r, ok = tt.Find("live")
-			}
 			if !ok {
 				t.Fatalf("missing %q: %q", label, tt.Texts())
 			}
@@ -83,18 +91,24 @@ func TestHomeClickAcrossRefresh(t *testing.T) {
 			tt.Release(r.Center())
 			tt.Frame()
 			switch label {
-			case "peer 0":
-				ok = a.target[0] == m.ID && !tt.HasExactText("orb")
-			case "alpha":
-				ok = a.target == [2]string{m.ID, "/work/alpha"}
-			case "+ pair device":
-				ok = a.picker != nil && a.picker.title == "pair device"
-			case "Open conversation":
-				ok = a.tab == "live" && !a.home
-			case "settings":
-				ok = a.settingsOpen()
-			case "all threads":
-				ok = a.palette
+			case "device":
+				ok = a.picker != nil && a.picker.title == "start on"
+			case "folder":
+				ok = a.exploring == a.o.state.Self
+			case "Alpha thread":
+				ok = !a.home || a.opening != ""
+			case "Overview, usage and settings":
+				// The grid button's menu, chosen from after the refresh.
+				ok = slices.Contains(tt.Menu(), "Overview")
+				if ok {
+					if err := tt.ChooseMenuItem("Usage"); err != nil {
+						t.Fatal(err)
+					}
+					tt.Frame()
+					ok = a.usageOpen
+				}
+			default:
+				ok = a.sbFiltering
 			}
 			if !ok {
 				t.Fatalf("live update swallowed click on %q", label)
@@ -103,37 +117,36 @@ func TestHomeClickAcrossRefresh(t *testing.T) {
 	}
 }
 
+// The keys of a new conversation: ⇥ moves between the route's stops, ⏎ on an empty composer
+// opens the stop it is on; the sidebar says what waits on you.
 func TestHomeKeyboardAndScope(t *testing.T) {
 	a, tt := homeTester(t, 980)
 	a.o.state.Tabs = append(a.o.state.Tabs, Tab{ID: "waiting", Title: "Release", Peer: self, Ask: &Ask{Title: "Run the checks?"}}, Tab{ID: "update", Title: "Review changes", Peer: self, Unread: 2})
 	a.o.onUpdate()
 	tt.Frame()
-	if !tt.HasText("Run the checks?") || !tt.HasText("2 unread") {
-		t.Fatalf("missing context: %q", tt.Texts())
+	if !tt.HasText("Run the checks?") {
+		t.Fatalf("missing the question waiting: %q", tt.Texts())
 	}
-	if err := tt.Focus("peer 0"); err != nil {
+	if err := tt.Focus("Start a conversation, or / for commands"); err != nil {
 		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyTab)
+	tt.Frame()
+	if a.routeStop != 1 {
+		t.Fatalf("⇥ moved to stop %d", a.routeStop)
 	}
 	tt.Key(0, ui.KeyEnter)
-	if err := tt.Focus("alpha"); err != nil {
+	tt.Frame()
+	if a.exploring != a.o.state.Self {
+		t.Fatalf("⏎ on the folder stop explored %q", a.exploring)
+	}
+	a.exploring = ""
+	a.bump()
+	tt.Advance(300 * time.Millisecond) // a new row of the sidebar fades in
+	if err := tt.Click("Review changes"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Key(0, ui.KeyRight)
-	tt.Key(0, ui.KeyEnter)
-	if a.target[1] != "/work/beta" {
-		t.Fatalf("keyboard folder target: %q", a.target)
-	}
-	if err := tt.Click("‹ All devices"); err != nil {
-		t.Fatal(err)
-	}
-	if a.target != [2]string{} {
-		t.Fatalf("scope not cleared %q", a.target)
-	}
-	if err := tt.Focus("Run the checks?"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Key(0, ui.KeyDown)
-	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
 	if a.tab != "update" {
 		t.Fatalf("selected %q, want the unread conversation", a.tab)
 	}
@@ -142,13 +155,15 @@ func TestHomeKeyboardAndScope(t *testing.T) {
 func TestHomeSendUsesSelectedFolder(t *testing.T) {
 	a, tt := homeTester(t, 980)
 	sent := wireCapture(t, a.o, nil)
-	for _, label := range []string{"peer 0", "alpha"} {
-		if err := tt.Click(label); err != nil {
-			t.Fatal(err)
-		}
-		tt.Frame()
+	if err := tt.Click("device"); err != nil {
+		t.Fatal(err)
 	}
+	tt.Frame()
+	a.picker.pick("a folder on peer 0  ›")
+	a.picker, a.exploring = nil, ""
 	peer := a.o.home.Machines[1].ID
+	a.aimHome(peer, "/work/alpha")
+	tt.Frame()
 	if a.promptMachine(nil) != peer {
 		t.Fatal("paste and send target different machines")
 	}
@@ -181,30 +196,31 @@ func TestHomeAttachmentsStayOnTheirMachine(t *testing.T) {
 	}
 }
 
+// A device's menu, from the sidebar's foot: hiding it takes its conversations out of the
+// sidebar until it is shown again.
 func TestHomeHideAndRestorePeer(t *testing.T) {
 	a, tt := homeTester(t, 980)
 	peer := a.o.home.Machines[1].ID
-	menu := func(action string) {
+	menu := func(path ...string) {
 		t.Helper()
-		if err := tt.RightClick("peer 0"); err != nil {
+		if err := tt.Click("Devices"); err != nil {
 			t.Fatal(err)
 		}
-		if err := tt.ChooseMenuItem(action); err != nil {
+		if err := tt.ChooseMenuItem(path...); err != nil {
 			t.Fatal(err)
 		}
 		tt.Frame()
 	}
-	menu("Target for new sessions")
-	menu("Hide peer")
-	if !a.hiddenPeers[peer] || a.target != [2]string{} || tt.HasExactText("peer 0") {
-		t.Fatal("hidden peer still visible or targeted")
+	menu("peer 0", "Target for new sessions")
+	if a.target[0] != peer {
+		t.Fatal("the device menu did not target it")
 	}
-	if err := tt.Click("1 hidden · show"); err != nil {
-		t.Fatal(err)
+	menu("peer 0", "Hide peer")
+	if !a.hiddenPeers[peer] || a.target != [2]string{} || tt.HasExactText("Alpha thread") {
+		t.Fatal("hidden peer still listed or targeted")
 	}
-	tt.Frame()
-	menu("Unhide peer")
-	if a.hiddenPeers[peer] || !tt.HasExactText("peer 0") {
+	menu("peer 0 · hidden", "Unhide peer")
+	if a.hiddenPeers[peer] || !tt.HasExactText("Alpha thread") {
 		t.Fatal("peer was not restored")
 	}
 }

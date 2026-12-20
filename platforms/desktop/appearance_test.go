@@ -11,21 +11,21 @@ func TestAppearanceKeyboardAndPreferencePatches(t *testing.T) {
 	o := testOrb(State{Self: self, Up: true, Prefs: ClientPrefs{HiddenPeers: []string{"hidden"}}}, Home{}, nil)
 	read := captureOrbMessages(t, o)
 	a := testApp(t, o)
-	a.stack = []screen{{kind: "appearance", peer: self}}
+	a.stack = []screen{{kind: "general", peer: self}}
 	tt := ui.NewTester(a.view, 1080, 760)
-	if err := tt.Focus("System"); err != nil {
+	if err := tt.Focus("auto"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Key(0, ui.KeyRight)
 	tt.SetDark(true)
-	if a.tileClock.Theme().Dark || !tt.Focused("Light") {
+	if a.tileClock.Theme().Dark || !tt.Focused("light") {
 		t.Fatal("Light did not stay selected and focused")
 	}
 	tt.Key(0, ui.KeyRight)
 	a.bumpData()
 	tt.Frame()
 	tt.SetDark(false)
-	if !a.tileClock.Theme().Dark || !tt.Focused("Dark") {
+	if !a.tileClock.Theme().Dark || !tt.Focused("dark") {
 		t.Fatal("background update reset Dark or stole keyboard focus")
 	}
 	tt.Key(0, ui.KeyHome)
@@ -47,10 +47,10 @@ func TestAppearanceKeyboardAndPreferencePatches(t *testing.T) {
 	if a.tileClock.Zoom() != 1 {
 		t.Fatal("actual size shortcut did not work inside Settings")
 	}
-	if err := tt.Click("Strong"); err != nil {
+	if err := tt.Click("strong"); err != nil {
 		t.Fatal(err)
 	}
-	if a.inactiveOpacity() != 0.65 || !tt.HasText("35%") {
+	if a.inactiveOpacity() != 0.65 {
 		t.Fatal("inactive pane dimming did not change")
 	}
 	var got []map[string]any
@@ -86,11 +86,7 @@ func TestAppearanceRestoresAtStartupAndFitsNarrowSettings(t *testing.T) {
 	a.settings()
 	a.bump()
 	tt.Frame()
-	if err := tt.Focus("Appearance"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Key(0, ui.KeyEnter)
-	for _, name := range []string{"APPEARANCE", "System", "Light", "Dark", "125%", "Actual size", "Off", "Subtle", "Strong"} {
+	for _, name := range []string{"Theme", "auto", "light", "dark", "125%", "actual size", "subtle", "strong"} {
 		r, ok := tt.Find(name)
 		if !ok || r.W <= 0 || r.H <= 0 || r.X < 0 || r.X+r.W > 440 || r.Y < 0 || r.Y+r.H > 860 {
 			t.Fatalf("%q outside narrow window: %+v", name, r)
@@ -129,5 +125,27 @@ func TestAppearanceRepaintsMountedSplit(t *testing.T) {
 		if dimmed := ink(); !pane.Valid() || dimmed <= full {
 			t.Fatalf("width %g: retained=%v, darkest red %d -> %d", width, pane.Valid(), full, dimmed)
 		}
+	}
+}
+
+func TestAppBlursOnlyUnderAWindow(t *testing.T) {
+	o := testOrb(State{Self: self, Up: true}, Home{}, nil)
+	a := testApp(t, o)
+	tt := ui.NewTester(a.view, 1080, 760)
+	tt.Frame()
+	if a.veils.Peek() != 0 {
+		t.Fatalf("the app is veiled with nothing open: %d", a.veils.Peek())
+	}
+	a.settings()
+	a.bump()
+	tt.Frame()
+	if a.veils.Peek() != 1 {
+		t.Fatalf("Settings shows, veils = %d", a.veils.Peek())
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	tt.Frame()
+	if a.settingsOpen() || a.veils.Peek() != 0 {
+		t.Fatalf("Settings closed, still open %v or veiled %d", a.settingsOpen(), a.veils.Peek())
 	}
 }

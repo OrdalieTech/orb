@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -105,9 +106,94 @@ func TestSidebarRestoresFromPrefs(t *testing.T) {
 		Prefs: ClientPrefs{NavMode: "sidebar", SidebarSide: "right", SidebarWidth: 210, SidebarRecent: &hide},
 	}, Home{}, nil)
 	a := testApp(t, o)
+	a.navMode = "" // as main makes it: the prefs say what it is
 	tt := ui.NewTester(a.view, 1080, 760)
 	frames(tt, o)
 	if !a.isSidebar() || a.sidebarSide != "right" || a.sidebarWidth != 210 || a.showSidebarRecent() {
 		t.Fatalf("failed to restore sidebar prefs: mode=%q side=%q w=%d recent=%v", a.navMode, a.sidebarSide, a.sidebarWidth, a.showSidebarRecent())
+	}
+}
+
+// The sidebar has no nav: search and new conversation sit beside the wordmark, and the grid
+// button at its foot opens Overview, Usage and Settings.
+func TestSidebarSquaresAndGridMenu(t *testing.T) {
+	o := testOrb(State{Self: self, Up: true, Tabs: []Tab{{ID: "t1", Peer: self, Title: "Billing index tuning", Loaded: true}}}, Home{Machines: machines(1)}, nil)
+	a := testApp(t, o)
+	a.navMode = "sidebar"
+	a.onboardDismissed = true
+	a.syncTabs()
+	a.selectWorkspace(0, false)
+	tt := ui.NewTester(a.view, 1280, 820)
+	frames(tt, o)
+	grid := func(item string) {
+		t.Helper()
+		if err := tt.Click("Overview, usage and settings"); err != nil {
+			t.Fatal(err)
+		}
+		if got := tt.Menu(); len(got) != 4 || got[0] != "Overview" || got[1] != "Usage" || got[3] != "Settings" {
+			t.Fatalf("grid menu = %q", got)
+		}
+		if err := tt.ChooseMenuItem(item); err != nil {
+			t.Fatal(err)
+		}
+		frames(tt, o)
+	}
+	grid("Overview")
+	if !a.overview {
+		t.Fatal("the grid menu did not open the overview")
+	}
+	grid("Settings")
+	if !a.settingsOpen() {
+		t.Fatal("the grid menu did not open Settings")
+	}
+	a.stack = nil
+	a.overview = false
+	a.bump()
+	frames(tt, o)
+	tt.Advance(400 * time.Millisecond) // Settings leaves before what was under it takes clicks
+	tt.Frame()
+	if err := tt.Click("New conversation  " + keys("N")); err != nil {
+		t.Fatal(err)
+	}
+	frames(tt, o)
+	if !a.home {
+		t.Fatal("the new square did not start a conversation")
+	}
+	if err := tt.Click("Filter conversations  ·  " + keys("K") + " goes to any"); err != nil {
+		t.Fatal(err)
+	}
+	frames(tt, o)
+	if !a.sbFiltering {
+		t.Fatal("the search square did not open the filter")
+	}
+}
+
+func TestSidebarRowSaysWhichAgentStartedIt(t *testing.T) {
+	var e Entry
+	raw := `{"key":"t:pen","title":"Update Penpot","machine":"` + self + `","where":"this computer","folder":"ops","modified":1,"from":{"key":"t:cos","who":"mac · Better-orb"}}`
+	if err := json.Unmarshal([]byte(raw), &e); err != nil || e.From == nil || e.From.Who != "mac · Better-orb" || e.From.Key != "t:cos" {
+		t.Fatalf("from decodes as %+v (%v)", e.From, err)
+	}
+	o := testOrb(State{Self: self, Up: true, Tabs: []Tab{{ID: "pen", Peer: self, Title: "Update Penpot", Loaded: true}}}, Home{Machines: machines(1), Entries: []Entry{e}}, nil)
+	o.home.Entries[0].Tab = "pen"
+	a := testApp(t, o)
+	a.navMode = "sidebar"
+	a.onboardDismissed = true
+	tt := ui.NewTester(a.view, 1280, 820)
+	frames(tt, o)
+	if !tt.HasText("this computer · from mac · Better-orb") || tt.HasText("Better-orb · ops") {
+		t.Fatalf("the row's subtitle: %q", tt.Texts())
+	}
+	a.showHome(true)
+	frames(tt, o)
+	if a.tab == "pen" {
+		t.Fatal("the conversation shows before its row is clicked")
+	}
+	if err := tt.Click("Update Penpot"); err != nil {
+		t.Fatal(err)
+	}
+	frames(tt, o)
+	if a.tab != "pen" {
+		t.Fatalf("clicking the row shows %q", a.tab)
 	}
 }

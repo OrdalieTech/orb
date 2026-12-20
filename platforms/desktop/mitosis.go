@@ -69,104 +69,77 @@ func newer(a, b string) bool {
 	return false
 }
 
+// mitosisScreen is Mitosis (同期): pairing a device with a code, either way, and how this
+// computer stands in the mesh. The devices paired are in Machines.
 func (a *app) mitosisScreen() {
 	o, pal := a.o, p()
-	sub := "starting"
-	if o.state.Up {
-		sub = "on · peer to peer"
-	}
-	page(func() { header("Mitosis", sub, a.up(), nil) }, func() {
+	settingsPage("同期", "Mitosis", nil, func() {
 		// One code pairs two devices: the other shows it, this one takes it, the other says yes.
-		ui.Column().Style(style.Width(style.Fill), style.Padding(16), style.Radius(pane), style.BorderWidth(1), style.BorderColor(pal.rule), style.Gap(8)).Children(func() {
-			ui.Text("Pair a device").Style(style.FontSize(title), style.FontWeight(style.Weight(strong)))
-			ui.Text("On the other computer, run").Style(style.TextColor(pal.mute))
-			ui.Row().Style(style.Padding(7, 12), style.Radius(soft), style.BorderWidth(1), style.BorderColor(pal.rule)).Children(func() {
-				ui.Text("orb mitosis").Style(style.FontWeight(style.Weight(strong))).Selectable()
-			})
-			ui.Text("then paste the code it shows. It asks you to approve this computer there; or invite it from here.").Style(style.FontSize(small), style.TextColor(pal.meta))
-			ui.Row().Style(style.Gap(8), style.Padding(6, 0, 6, 0)).Children(func() {
-				if btn("paste code", true, pal.fg, pal.bg) {
+		setGroup("pair a device", func() {
+			setRow("Take a code", "On the other computer run orb mitosis, then paste the code it shows. It asks you to approve this computer there.", func() {
+				onPress(actionKey("paste code"), func() {
 					a.push(screen{kind: "join", arg: strings.TrimSpace(mygo.Clipboard.ReadText())})
-				}
-				if btn("invite a device", false, pal.fg, pal.bg) {
-					a.push(screen{kind: "invite"})
-				}
+					a.bump()
+				})
+			})
+			setRow("Give a code", "This computer shows a code for the other device to take, or spreads Orb to it over SSH.", func() {
+				onPress(actionKey("invite a device"), func() { a.push(screen{kind: "invite"}); a.bump() })
 			})
 		})
-		var peers []Machine
-		connected := 0
+		var peers, connected int
 		for _, m := range o.home.Machines {
 			if !m.Self {
-				peers = append(peers, m)
+				peers++
 				if m.Connected {
 					connected++
 				}
 			}
 		}
-		state := "none yet"
-		if len(peers) > 0 {
-			state = fmt.Sprintf("%d / %d connected", connected, len(peers))
-		}
-		section("devices", state, func() {
-			for _, m := range peers {
-				a.peerRow(m)
+		setGroup("this computer", func() {
+			state := "starting"
+			if o.state.Up {
+				state = "up, peer to peer"
 			}
-		})
-		ui.Box().Style(style.Height(6))
-		section(device, "", func() {
-			ui.Text(o.state.Self).Style(style.FontSize(small), style.TextColor(pal.mute)).Selectable()
-			ui.Text("Each device is approved by fingerprint on its own screen. Pairs stay paired and reconnect by themselves; forget revokes one.").
-				Style(style.FontSize(labelSize+1), style.TextColor(pal.meta), style.Padding(12, 0, 12, 0))
+			if peers > 0 {
+				state += fmt.Sprintf(" · %d of %d devices connected", connected, peers)
+			}
+			setRow("Mitosis", state, func() {
+				onPress(actionKey("machines ›"), func() { a.openSection("machines") })
+			})
+			setRow("Fingerprint", "Each device is approved by fingerprint on its own screen. Pairs stay paired and reconnect by themselves; forget revokes one.", func() {
+				ui.Text(fingerprint(o.state.Self, 6)).Style(style.Font(machine), style.FontSize(secondary), style.TextColor(pal.mute)).Tooltip(o.state.Self).Selectable()
+			})
 		})
 	})
 }
 
+// peerRow is a paired device in Machines: its name, whether it is connected, what it runs and its
+// Orb; an update when it is behind, and rename or forget in its menu. A click opens what it runs.
 func (a *app) peerRow(m Machine) {
 	o, pal := a.o, p()
-	busy := false
-	for _, r := range m.Running {
-		busy = busy || r.Busy
-	}
-	row := ui.Row().Style(style.Width(style.Fill), style.Padding(12, 0, 12, 0), style.Gap(12))
-	row.Children(func() {
-		// Its own hue, as its threads have it; dim while it is away.
-		ink := hue(o.hue(m.ID), pal.fg)
-		if !m.Connected {
-			ink = pal.rule
+	parts := []string{"disconnected"}
+	if m.Connected {
+		parts[0] = strconv.Itoa(len(m.Running)) + " session"
+		if len(m.Running) != 1 {
+			parts[0] += "s"
 		}
-		dot(ink, 8, busy, false)
-		ui.Column().Style(style.Grow(1), style.Basis(0)).Children(func() {
-			name := ui.Text(m.Name).Style(style.FontSize(16), style.SingleLine(true))
-			if m.Connected {
-				name.Style(style.FontWeight(style.Weight(strong)))
-			} else {
-				name.Style(style.TextColor(pal.meta))
-			}
-			parts := []string{"disconnected"}
-			if m.Connected {
-				parts[0] = strconv.Itoa(len(m.Running)) + " session"
-				if len(m.Running) != 1 {
-					parts[0] += "s"
-				}
-			}
-			parts = append(parts, fingerprint(m.ID, 6))
-			if m.Version != "" {
-				parts = append(parts, "orb "+m.Version)
-			}
-			ui.Text(strings.Join(parts, " · ")).Style(style.FontSize(labelSize+1), style.TextColor(pal.meta), style.SingleLine(true))
-			next := o.state.Latest
-			if u := pairing.updating[m.ID]; u != "" {
-				if next != "" && m.Version != "" && !newer(next, m.Version) && strings.Contains(strings.ToLower(u), "restarting") {
-					delete(pairing.updating, m.ID)
-				} else {
-					ui.Text(u).Style(style.FontSize(labelSize+1), style.TextColor(pal.mute))
-				}
-			}
-		})
+	}
+	if m.Version != "" {
+		parts = append(parts, "orb "+m.Version)
+	}
+	parts = append(parts, fingerprint(m.ID, 6))
+	next := o.state.Latest
+	if u := pairing.updating[m.ID]; u != "" {
+		if next != "" && m.Version != "" && !newer(next, m.Version) && strings.Contains(strings.ToLower(u), "restarting") {
+			delete(pairing.updating, m.ID)
+		} else {
+			parts = append(parts, u)
+		}
+	}
+	row := setRow(m.Name, strings.Join(parts, " · "), func() {
 		// A device behind the latest release updates from here (its Orb swaps itself and restarts Mitosis).
-		next := o.state.Latest
 		if next != "" && m.Version != "" && m.Connected && newer(next, m.Version) && pairing.updating[m.ID] == "" {
-			if btn("update", false, pal.fg, pal.bg) {
+			onPress(actionKey("update"), func() {
 				if pairing.updating == nil {
 					pairing.updating = map[string]string{}
 				}
@@ -177,31 +150,34 @@ func (a *app) peerRow(m Machine) {
 					}
 					pairing.updating[m.ID] = r
 				}, "update", "machine", m.ID)
-			}
+				a.bump()
+			})
 		}
 		// Named here (it may not say its own name), or forgotten.
-		if press(ui.Row().Style(style.Padding(4, 8)).Children(func() {
-			ui.Text("⋯").Style(style.FontSize(20), style.TextColor(pal.meta))
-		}).Tooltip("Rename or forget")) {
-			a.picker = &picker{title: m.Name, options: []string{"rename", "forget · revoke its access"}, pick: func(s string) {
-				if s == "rename" {
-					a.rename = &renaming{name: m.Name, apply: func(name string) { o.send("rename", "machine", m.ID, "name", name) }}
-					return
-				}
-				o.send("forget", "machine", m.ID)
-			}}
+		actionKey("···").Label("Rename or forget").Menu(panelMenu(func(menu *ui.Menu) {
+			menu.Item("Rename…").OnClick(func() {
+				a.rename = &renaming{name: m.Name, apply: func(name string) { o.send("rename", "machine", m.ID, "name", name) }}
+				a.bump()
+			})
+			menu.Item("Forget, revoking its access").OnClick(func() { o.send("forget", "machine", m.ID) })
+		}))
+		ink := hue(o.hue(m.ID), pal.fg)
+		if !m.Connected {
+			ink = pal.track
 		}
-	})
-	row.Style(style.Hover(style.Background(pal.raised)))
-	if press(row) {
+		diamond(ink, 8)
+	}).Key("peer:" + m.ID)
+	hover(row, rowHover())
+	onPress(row, func() {
 		switch {
 		case len(m.Running) > 0:
+			a.stack, a.fresh = nil, nil
 			a.open("i:" + m.Running[0].Instance)
 		case m.Launch:
 			a.explore(m.ID)
 		}
-	}
-	rule(pal.rule)
+		a.bump()
+	})
 }
 
 func (a *app) inviteScreen() {
@@ -284,7 +260,7 @@ func (a *app) inviteScreen() {
 			}
 			msg := strings.TrimSpace(res.Output)
 			if msg == "" {
-				msg = "spread to " + target + " — approve fingerprint when it connects"
+				msg = "spread to " + target + ": approve its fingerprint when it connects"
 			}
 			pairing.sshStatus = msg
 			pairing.sshErr = ""
@@ -336,7 +312,7 @@ func (a *app) inviteScreen() {
 				})
 			}
 			if pairing.sshErr != "" {
-				ui.Text(pairing.sshErr).Style(style.FontSize(12), style.TextColor(rupture), style.MaxLines(4), style.Padding(6, 0, 2))
+				ui.Text(pairing.sshErr).Style(style.FontSize(12), style.TextColor(p().ruptureInk), style.MaxLines(4), style.Padding(6, 0, 2))
 			}
 			if len(pairing.spread.SSHHosts) > 0 {
 				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(6), style.Padding(8, 0, 2)).Children(func() {
@@ -355,7 +331,7 @@ func (a *app) inviteScreen() {
 							tip = h.Alias
 						}
 						active := pairing.sshTarget == h.Alias
-						chip := ui.Row().Key("ssh:"+h.Alias).Style(style.Padding(4, 10), style.Radius(soft), style.BorderWidth(1), style.BorderColor(map[bool]style.Color{true: pal.fg, false: pal.rule}[active]), style.Align(style.Center))
+						chip := ui.Row().Key("ssh:"+h.Alias).Style(style.Padding(4, 10), style.Radius(soft), style.Align(style.Center))
 						if active {
 							chip.Style(style.Background(pal.recessed))
 						} else {
@@ -386,8 +362,8 @@ func (a *app) inviteScreen() {
 			if valid {
 				ink = pal.fg
 			}
-			ui.Column().Style(style.Width(style.Fill), style.Padding(12), style.Radius(pane), style.BorderWidth(1), style.BorderColor(pal.rule), style.Gap(8)).Children(func() {
-				ui.Text(installAndJoin).Style(style.FontSize(11.5), style.TextColor(ink)).Selectable()
+			ui.Column().Style(style.Width(style.Fill), style.Padding(12), style.Radius(pane), style.Gap(8)).Children(func() {
+				ui.Text(installAndJoin).Style(style.FontSize(12), style.TextColor(ink)).Selectable()
 				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(8)).Children(func() {
 					if code != "" && valid && btn("copy install + join", true, pal.fg, pal.bg) {
 						mygo.Clipboard.WriteText(installAndJoin)
@@ -418,7 +394,7 @@ func (a *app) inviteScreen() {
 						if name == "" {
 							name = cl.ID
 						}
-						chip := hover(ui.Row().Key("client:"+cl.ID).Style(style.Padding(4, 10), style.Radius(soft), style.BorderWidth(1), style.BorderColor(pal.rule), style.Align(style.Center)), pal.hover)
+						chip := hover(ui.Row().Key("client:"+cl.ID).Style(style.Padding(4, 10), style.Radius(soft), style.Align(style.Center)), pal.hover)
 						chip.Children(func() {
 							ui.Text("hand to "+name).Style(style.FontSize(12), style.FontWeight(style.Weight(medium)), style.TextColor(pal.fg), style.SingleLine(true))
 						})
@@ -437,7 +413,7 @@ func (a *app) inviteScreen() {
 		// 3. QR code & waiting status
 		section("qr code", left, func() {
 			// 2-option segmented toggle: Browser | App
-			ui.Row().Style(style.Padding(2), style.Radius(soft), style.Background(pal.recessed), style.BorderWidth(1), style.BorderColor(pal.rule), style.Gap(2), style.Margin(0, 0, 10, 0)).Children(func() {
+			ui.Row().Style(style.Padding(2), style.Radius(soft), style.Background(pal.recessed), style.Gap(2), style.Margin(0, 0, 10, 0)).Children(func() {
 				seg := func(label string, active bool, onClick func()) {
 					bg := style.Transparent
 					fg := pal.mute
@@ -556,7 +532,7 @@ func (a *app) joinScreen(code string) {
 		if state == "" {
 			if !pairing.editing && pairing.inviter != "" {
 				// A valid code reads as what it is: an invitation from one device, for a while.
-				ui.Column().Style(style.Width(style.Fill), style.Padding(16), style.Radius(pane), style.BorderWidth(1), style.BorderColor(pal.rule)).Children(func() {
+				ui.Column().Style(style.Width(style.Fill), style.Padding(16), style.Radius(pane)).Children(func() {
 					label("invitation from")
 					ui.Text(fingerprint(pairing.inviter, 8)).Style(style.FontSize(28), style.FontWeight(style.Weight(strong)), style.Padding(8, 0, 8, 0))
 					ui.Text(pairing.inviter).Style(style.FontSize(labelSize+1), style.TextColor(pal.meta)).Selectable()
@@ -564,7 +540,7 @@ func (a *app) joinScreen(code string) {
 						left, valid := countdown(pairing.expires)
 						t := ui.Text("valid "+left+" · single use").Style(style.Grow(1), style.FontSize(small), style.TextColor(pal.mute))
 						if !valid {
-							t.Style(style.TextColor(rupture))
+							t.Style(style.TextColor(p().ruptureInk))
 						}
 						if press(ui.Text("edit").Style(style.FontSize(small), style.TextColor(pal.meta))) {
 							pairing.editing = true
@@ -575,7 +551,7 @@ func (a *app) joinScreen(code string) {
 					Style(style.FontSize(labelSize+1), style.TextColor(pal.meta))
 			} else {
 				ui.Text("Paste the code from  orb mitosis.").Style(style.TextColor(pal.mute))
-				ui.TextAreaBase(a.strSig("pairing-code", &pairing.code)).Placeholder("orb-mitosis:v1:…").Style(style.PlaceholderColor(pal.meta), style.FontSize(12), style.Width(style.Fill), style.MinHeight(120), style.Padding(16), style.Radius(pane), style.BorderWidth(1), style.BorderColor(pal.fg)).AutoFocus()
+				ui.TextAreaBase(a.strSig("pairing-code", &pairing.code)).Placeholder("orb-mitosis:v1:…").Style(style.PlaceholderColor(pal.meta), style.FontSize(12), style.Width(style.Fill), style.MinHeight(120), style.Padding(16), style.Radius(pane)).AutoFocus()
 				if pairing.inviter != "" {
 					ui.Text("from "+fingerprint(pairing.inviter, 8)).Style(style.FontSize(labelSize+1), style.TextColor(pal.meta))
 				}
@@ -589,7 +565,7 @@ func (a *app) joinScreen(code string) {
 				}
 			})
 			if pairing.err != "" {
-				ui.Text(pairing.err).Style(style.TextColor(rupture))
+				ui.Text(pairing.err).Style(style.TextColor(p().ruptureInk))
 			}
 			return
 		}

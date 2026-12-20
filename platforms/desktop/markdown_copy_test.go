@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -37,6 +38,46 @@ func TestTableToMarkdown(t *testing.T) {
 	want := "| Name | Flags |\n| --- | --- |\n| `read` | a \\| b |"
 	if got != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestNumericColumns(t *testing.T) {
+	table := func(rows ...[]string) [][][]Span {
+		out := make([][][]Span, len(rows))
+		for r, row := range rows {
+			for _, text := range row {
+				out[r] = append(out[r], []Span{{Text: text}})
+			}
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		name string
+		rows [][][]Span
+		want []bool
+	}{
+		{"benchmark", table(
+			[]string{"", "before", "after"},
+			[]string{"p99, 64 goroutines", "4.82 ms", "0.19 ms"},
+			[]string{"throughput", "2.1M ops/s", "26.4M ops/s"},
+			[]string{"allocations per op", "2", "0"},
+		), []bool{false, true, true}},
+		{"signs, units and a placeholder", table(
+			[]string{"metric", "share", "speedup", "cost", "delta"},
+			[]string{"a", "42%", "12.5x", "$1,024.50", "-0.5"},
+			[]string{"b", "\u2014", "3\u00d7", "$3", "+18"},
+		), []bool{false, true, true, true, true}},
+		{"words, versions, dates and times", table(
+			[]string{"name", "version", "date", "time", "note"},
+			[]string{"orb", "v1.2.3", "2025-04-12", "12:40", "4.82 ms then 0.19 ms"},
+			[]string{"pi", "1.8", "2025-04-13", "09:10", "fast"},
+		), []bool{false, false, false, false, false}},
+		{"header only", table([]string{"only", "a header"}), []bool{false, false}},
+		{"empty", nil, []bool{}},
+	} {
+		if got := numericColumns(tc.rows); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
 

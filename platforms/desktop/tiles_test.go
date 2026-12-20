@@ -122,9 +122,9 @@ func TestArcWorkspaceSplitsAreIsolated(t *testing.T) {
 		t.Fatalf("expected 2 workspaces still open, got %d", len(a.workspaces))
 	}
 
-	// Closing the last pane of workspace 0 removes workspace 0 and switches to workspace 1 (t2).
+	// Its last pane, a conversation, stays: conversations are never closed.
 	a.closeWorkspacePane(0, a.active)
-	if len(a.workspaces) != 1 || a.tab != "t2" {
-		t.Fatalf("after closing last pane of ws0: len=%d tab=%q, want 1 and t2", len(a.workspaces), a.tab)
+	if len(a.workspaces) != 2 || a.tab != "t1" {
+		t.Fatalf("after closing the lone conversation pane of ws0: len=%d tab=%q, want 2 and t1", len(a.workspaces), a.tab)
 	}
 }

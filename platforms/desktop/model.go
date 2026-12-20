@@ -45,6 +45,8 @@ type Tab struct {
 	ContextWindow int64     `json:"context_window"`
 	Cost          float64   `json:"cost"`
 	Usage         *Usage    `json:"usage"`
+	Since         int64     `json:"since"` // while a run is under way, when it began (Unix ms, Orb clock)
+	Trace         *Trace    `json:"trace"` // streamed output over the last ten minutes
 	Ask           *Ask      `json:"ask"`
 	Slots         []Slot    `json:"slots"`
 	Processes     []Process `json:"processes"`
@@ -95,6 +97,14 @@ type Window struct {
 	Name   string  `json:"name"`
 	Left   float64 `json:"left"`
 	Resets int64   `json:"resets"`
+	Span   int64   `json:"span"` // its length in ms, when its name says it
+}
+
+// Trace is what a conversation streamed: characters a second, one sample per ten seconds, oldest
+// first; At ends the newest sample.
+type Trace struct {
+	At  int64 `json:"at"`
+	CPS []int `json:"cps"`
 }
 
 type Ask struct {
@@ -180,7 +190,6 @@ type Running struct {
 	Instance string `json:"instance"`
 	Label    string `json:"label"`
 	Busy     bool   `json:"busy"`
-	Open     bool   `json:"open"`
 }
 
 // Dirs is a folder of a machine and the folders in it, as host.dirs lists them.
@@ -201,17 +210,31 @@ type Folder struct {
 }
 
 type Entry struct {
-	Key       string `json:"key"`
-	Title     string `json:"title"`
-	Machine   string `json:"machine"`
-	CWD       string `json:"cwd"`
-	Modified  int64  `json:"modified"`
-	Live      bool   `json:"live"`
-	Asks      bool   `json:"asks"`
-	Open      bool   `json:"open"`
-	Tab       string `json:"tab"`
-	Unstored  bool   `json:"unstored"`
-	Deletable bool   `json:"deletable"`
+	Key       string  `json:"key"`
+	Title     string  `json:"title"`
+	Machine   string  `json:"machine"`
+	Where     string  `json:"where"`
+	Hue       int     `json:"hue"`
+	CWD       string  `json:"cwd"`
+	Folder    string  `json:"folder"`
+	Modified  int64   `json:"modified"` // latest activity; 0 when none is known
+	State     string  `json:"state"`    // asking · working · failed · done · idle
+	Since     int64   `json:"since"`    // while working, when the run began
+	Detail    string  `json:"detail"`   // the question, the step, the error or the last answer's first line
+	Live      bool    `json:"live"`
+	Asks      bool    `json:"asks"`
+	Unread    int     `json:"unread"` // answers that finished out of sight since it last showed, loaded or not
+	Tab       string  `json:"tab"`    // its tab, while the view keeps it loaded
+	Unstored  bool    `json:"unstored"`
+	Deletable bool    `json:"deletable"`
+	From      *Origin `json:"from,omitempty"` // the agent that started it, when another did
+}
+
+// Origin is the conversation that started another: who ("mac · Better-orb") and, when the view
+// knows it, that conversation's entry key.
+type Origin struct {
+	Key string `json:"key,omitempty"`
+	Who string `json:"who"`
 }
 
 type Child struct {
@@ -248,9 +271,12 @@ type Row struct {
 	Block    *Block    `json:"block"`
 	Exchange *Exchange `json:"exchange"`
 	Live     bool      `json:"live"`
-	What     string    `json:"what"`
+	Say      []Span    `json:"say"`    // a run's finished steps as the view words them: Orb Sans, code spans in Term Curly
+	Passed   int       `json:"passed"` // tests the run's last test command reported passing
+	Failed   int       `json:"failed"` // tests that command reported failing; with none reported, the steps that failed
+	Open     bool      `json:"open"`   // a step failed: the step list opens by itself
+	MS       int64     `json:"ms"`     // the finished steps' durations added up; 0 when one was not timed
 	Now      string    `json:"now"`
-	Failed   int       `json:"failed"`
 	Actions  []Action  `json:"actions"`
 	EntryID  string    `json:"entry_id,omitempty"`
 	Branch   int       `json:"branch,omitempty"`
@@ -306,12 +332,15 @@ type FSFindMatch struct {
 }
 
 type Action struct {
-	Key    string `json:"k"`
-	Verb   string `json:"verb"`
-	Target string `json:"target"`
-	Result string `json:"result"`
-	Live   bool   `json:"live"`
-	Failed bool   `json:"failed"`
+	Key     string `json:"k"`
+	Verb    string `json:"verb"`
+	Did     string `json:"did"` // the step as its list and timeline say it: read, edited, ran…
+	Target  string `json:"target"`
+	Result  string `json:"result"`
+	Live    bool   `json:"live"`
+	Failed  bool   `json:"failed"`
+	MS      *int64 `json:"ms"`      // how long it ran, as its Orb timed it; a thought's, only when its answer wrote no prose
+	Started int64  `json:"started"` // while live, when it started on this device's clock
 }
 
 type Block struct {

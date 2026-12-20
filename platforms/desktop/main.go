@@ -7,6 +7,7 @@ import (
 	"log"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -58,8 +59,9 @@ func main() {
 			TrafficLightPosition: &mygo.Point{X: 18, Y: 17},
 			Content:              ui.View(a.view),
 		})
-		win.OnClosed(a.flushTiles)
-		mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { a.flushTiles() })
+		// Quitting writes the drafts and the typing not written yet, waiting a moment for it.
+		win.OnClosed(func() { a.flushFiles(3 * time.Second); a.flushTiles() })
+		mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { a.flushFiles(3 * time.Second); a.flushTiles() })
 		a.o.open(win)
 		a.startUpdatePolling()
 		// The view follows what shows at full pace, and the rest at the pace of a window out of sight.
@@ -67,7 +69,10 @@ func main() {
 			a.o.setVisible(true)
 			a.checkForUpdatesIfStale()
 		})
-		win.OnBlur(func() { a.o.setVisible(false) })
+		win.OnBlur(func() {
+			a.o.setVisible(false)
+			a.leaveFiles() // the app going to the background leaves its files written
+		})
 		win.OnMinimize(a.o.suspend)
 		win.OnHide(a.o.suspend)
 		a.o.setVisible(true)

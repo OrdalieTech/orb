@@ -12,24 +12,8 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// homeScreen starts a session: the prompt box pinned cleanly at the bottom (exact same position
-// and width as in a conversation — zero vertical jump when starting a session), with the Mitosis
-// peers, contextual folder scope, and unified threads list scrolling calmly above it.
-func (a *app) homeScreen() {
-	pane := ui.Column().Key("in:home").Style(style.Grow(1), style.Basis(0), style.Width(style.Fill), a.entering)
-	pane.Children(func() {
-		list := ui.ScrollView().Key("in:home:scroll").TrackScroll(a.scrollFor("home"))
-		if a.building != nil {
-			a.building.listAt = list
-		}
-		list.Style(style.Grow(1), style.Basis(0), style.Width(style.Fill)).Children(func() {
-			ui.Column().Style(style.Width(style.Fill), style.MaxWidth(column), style.Margin(0, style.AutoMargin), style.Padding(20, margin, 24)).Children(a.homeBody)
-		})
-		a.promptBox(nil)
-		a.dropOverlay(pane)
-	})
-	a.handleDroppedFiles(pane, nil)
-}
+// homeScreen starts a conversation: 新規, its route and the composer, centred.
+func (a *app) homeScreen() { a.newScreen() }
 
 // homePlaceholder reflects where Home's next session will start: folder, remote peer, or default.
 func (a *app) homePlaceholder() string {
@@ -80,7 +64,7 @@ func (a *app) homeBody() {
 		return a.shouldRemindUpdate() || a.upd.updating || a.upd.needsDownload
 	}, func() {
 		ui.Row().Key("update-pill").Style(style.Width(style.Fill), style.Justify(style.Center), style.Padding(0, 0, 8)).Children(func() {
-			pill := ui.Row().Style(style.Padding(4, 10), style.Gap(8), style.Radius(99), style.Background(pal.recessed), style.BorderWidth(1), style.BorderColor(pal.rule), style.Align(style.Center))
+			pill := ui.Row().Style(style.Padding(4, 10), style.Gap(8), style.Radius(rowR), style.Background(pal.recessed), style.Align(style.Center))
 			pill.Children(func() {
 				dot(pal.fg, 5, false, false)
 				ui.Text(func() string { _ = a.bothRev(); return "Orb " + a.latestKnownVersion() }).Style(style.FontSize(12), style.FontWeight(style.Weight(medium)), style.TextColor(pal.fg))
@@ -94,8 +78,8 @@ func (a *app) homeBody() {
 					}
 					return "Update"
 				}
-				updBtn := hover(ui.Row().Key("upd-go").Style(style.Padding(1, 7), style.Radius(99), style.Background(pal.fg)), pal.fg.Alpha(0.85)).Children(func() {
-					ui.Text(updLbl).Style(style.FontSize(11), style.FontWeight(style.Weight(medium)), style.TextColor(pal.bg))
+				updBtn := hover(ui.Row().Key("upd-go").Style(style.Padding(1, 7), style.Radius(soft), style.Background(pal.fg)), pal.fg.Alpha(0.85)).Children(func() {
+					ui.Text(updLbl).Style(style.FontSize(12), style.FontWeight(style.Weight(medium)), style.TextColor(pal.bg))
 				})
 				onPress(updBtn, func() {
 					if a.upd.updating {
@@ -109,7 +93,7 @@ func (a *app) homeBody() {
 					}
 					a.bump()
 				})
-				dis := hover(ui.Row().Key("upd-dismiss").Style(style.Width(18), style.Height(18), style.Radius(99), style.Justify(style.Center), style.Align(style.Center)), pal.hover).Children(func() {
+				dis := hover(ui.Row().Key("upd-dismiss").Style(style.Width(18), style.Height(18), style.Radius(soft), style.Justify(style.Center), style.Align(style.Center)), pal.hover).Children(func() {
 					ui.Text("×").Style(style.FontSize(13), style.TextColor(pal.meta))
 				})
 				onPress(dis.Tooltip("Remind me tomorrow"), func() {
@@ -148,7 +132,7 @@ func (a *app) homeBody() {
 				if id != "" {
 					a.carry(row, carried{tab: id})
 				}
-				row.ContextMenu(func(m *ui.Menu) {
+				row.ContextMenu(panelMenu(func(m *ui.Menu) {
 					e := item.Peek().Entry
 					if id == "" {
 						a.threadMenu(m, e)
@@ -158,11 +142,7 @@ func (a *app) homeBody() {
 						a.rename = &renaming{name: e.Title, row: id, apply: func(name string) { o.send("rename", "tab", id, "name", name) }}
 						a.bump()
 					})
-					m.Item("Close").OnClick(func() {
-						a.close(id)
-						a.bump()
-					})
-				})
+				}))
 				onPress(row, func() {
 					sp := clickSplit(row)
 					switch {
@@ -222,13 +202,17 @@ func (a *app) homeThreads() []homeThread {
 	}
 	limit := len(rows) + 12
 	for _, e := range o.home.Entries {
-		if e.Open || a.hiddenPeers[e.Machine] && !a.showHiddenPeers || !matches(e.Machine, e.CWD) {
+		// A loaded one is listed above, with its tab.
+		if e.Tab != "" || a.hiddenPeers[e.Machine] && !a.showHiddenPeers || !matches(e.Machine, e.CWD) {
 			continue
 		}
 		r := homeThread{Entry: e, state: ago(e.Modified), hue: o.hue(e.Machine), rank: 5}
-		if e.Asks {
+		switch {
+		case e.Asks:
 			r.rank = 0
-		} else if e.Live {
+		case e.Unread > 0:
+			r.rank, r.state = 1, fmt.Sprintf("%d unread", e.Unread)
+		case e.Live:
 			r.rank = 2
 		}
 		if m := o.machine(e.Machine); m != nil && !m.Self && a.target[0] == "" {
@@ -247,7 +231,6 @@ func sessionRow(r homeThread) {
 	pal := p()
 	live, asks, current := r.Live, r.Asks, r.Tab != ""
 	title, meta, age := r.Title, r.meta, r.state
-	where(r.hue, live, asks, pal.mute)
 	w := 400
 	if current || live {
 		w = strong
@@ -473,7 +456,7 @@ func (a *app) explorer() {
 				kb.resetRows()
 				kb.clamp(len(shown))
 				if a.dirErr != "" {
-					ui.Text(a.dirErr).Style(style.FontSize(12), style.TextColor(rupture), style.Padding(6, 4))
+					ui.Text(a.dirErr).Style(style.FontSize(12), style.TextColor(p().ruptureInk), style.Padding(6, 4))
 				}
 				if d.Parent != "" && q == "" {
 					onPress(dirRow("..", false), func() {
@@ -554,7 +537,7 @@ func (a *app) explorer() {
 	}
 	closeExplore := func() { a.exploring = "" }
 	if len(a.stack) > 0 || a.active == nil {
-		modal(&open, 440, body, closeExplore)
+		a.modal(&open, 440, body, closeExplore)
 	} else {
 		a.popover(&a.active.boxAt, &open, 440, true, body, closeExplore)
 	}
@@ -832,7 +815,7 @@ func (a *app) homeScopeBar() {
 								a.peerMenu(menu, *m)
 							}
 						}
-						card.ContextMenu(options)
+						card.ContextMenu(panelMenu(options))
 						card.Children(func() {
 							ui.DynamicOn(item.Get, func(v homePeer) {
 								meta := pal.meta
@@ -854,10 +837,10 @@ func (a *app) homeScopeBar() {
 								where(v.hue, v.up && v.working, !v.up && id != o.state.Self, pal.fg)
 								ui.Text(v.name).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.FontSize(13), style.FontWeight(style.Weight(strong)), style.TextColor(pal.fg), style.SingleLine(true))
 								if status != "" {
-									ui.Text(status).Style(style.FontSize(11), style.MaxWidth(style.Percent(38)), style.TextColor(meta), style.SingleLine(true))
+									ui.Text(status).Style(style.FontSize(12), style.MaxWidth(style.Percent(38)), style.TextColor(meta), style.SingleLine(true))
 								}
 							})
-							hover(ui.Row().Style(style.Width(25), style.Height(30), style.Align(style.Center), style.Justify(style.Center), style.Radius(soft)), pal.hover).Children(func() { ui.Text("⋯").Style(style.TextColor(pal.mute)) }).Tooltip("Device options").Menu(options)
+							hover(ui.Row().Style(style.Width(25), style.Height(30), style.Align(style.Center), style.Justify(style.Center), style.Radius(soft)), pal.hover).Children(func() { ui.Text("⋯").Style(style.TextColor(pal.mute)) }).Tooltip("Device options").Menu(panelMenu(options))
 						})
 						onPress(card.Tooltip("Click to filter or clear · right-click for options"), func() {
 							if a.target[0] == id {
@@ -893,7 +876,7 @@ func (a *app) homeScopeBar() {
 					}
 					link := hover(ui.Row().Key("peers:hidden-toggle").Style(style.Padding(2, 6), style.Radius(4)), pal.hover)
 					link.Children(func() {
-						ui.Text(toggleText).Style(style.FontSize(11), style.TextColor(pal.meta), style.SingleLine(true))
+						ui.Text(toggleText).Style(style.FontSize(12), style.TextColor(pal.meta), style.SingleLine(true))
 					})
 					onPress(link, func() {
 						a.showHiddenPeers = !a.showHiddenPeers
@@ -988,7 +971,7 @@ func (a *app) homeOnboarding() {
 						{"google", "Google"},
 					} {
 						qp := qp
-						chip := hover(ui.Row().Key("ob-"+qp.id).Style(style.Padding(6, 10), style.Radius(soft), style.Background(pal.bg), style.BorderWidth(1), style.BorderColor(pal.rule)), pal.hover).Children(func() {
+						chip := hover(ui.Row().Key("ob-"+qp.id).Style(style.Padding(6, 10), style.Radius(soft), style.Background(pal.bg)), pal.hover).Children(func() {
 							ui.Text(qp.name).Style(style.FontSize(small), style.TextColor(pal.fg), style.SingleLine(true))
 						})
 						onPress(chip, func() {
@@ -1070,7 +1053,7 @@ func (a *app) homeFolders() {
 					}
 					ui.Text(name).Style(style.FontSize(12), style.TextColor(ink), style.SingleLine(true))
 					ui.Show(func() bool { return item.Get().Threads > 0 }, func() {
-						ui.Text(func() string { return fmt.Sprint(item.Get().Threads) }).Style(style.FontSize(11), style.TextColor(ink))
+						ui.Text(func() string { return fmt.Sprint(item.Get().Threads) }).Style(style.FontSize(12), style.TextColor(ink))
 					})
 				})
 				onPress(pill, func() {
@@ -1085,7 +1068,7 @@ func (a *app) homeFolders() {
 			if s.browse {
 				browse := hover(ui.Row().Key("dir:browse").Style(style.Padding(3, 8), style.Radius(6)), pal.hover)
 				browse.Children(func() {
-					ui.Text("browse ›").Style(style.FontSize(11.5), style.TextColor(pal.meta), style.SingleLine(true))
+					ui.Text("browse ›").Style(style.FontSize(12), style.TextColor(pal.meta), style.SingleLine(true))
 				})
 				onPress(browse, func() {
 					a.exploring = s.peer

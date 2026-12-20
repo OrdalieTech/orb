@@ -3,10 +3,15 @@
 The desktop app for macOS, Linux and Windows draws `orb app` (`mitosis/view`): the conversations
 open on this computer's Mitosis, the CLI's own, and on its paired machines. It holds no logic of
 its own; the view, shared with the Android and iOS apps, does. It is Go, drawn by
-[MyGo](https://github.com/egoist/mygo)'s native UI (no webview, no cgo), in the Android app's look:
-tiles, as a tiling window manager cuts the window, each with its tabs as a browser has them: the
-conversations open in it, Home (a new session and the latest threads) when it shows none, and the
-terminals where conversations run. ⌘K goes to any conversation or thread; ⌘, opens Settings.
+[MyGo](https://github.com/egoist/mygo)'s native UI (no webview, no cgo), in the apps' shared look
+(`docs/DESIGN.md`): a sidebar of every conversation ordered by activity (search and new
+conversation at its top, a grid button at its foot for Overview, Usage and Settings) beside the main pane, which
+shows a conversation (one centred reading column, each run of steps folded in place into a quiet
+line the view words, opening to its timeline and steps, the running pill and the composer at its
+foot), the new conversation's route, the overview's roster (⌘O on
+macOS, Ctrl+G elsewhere), Usage, and the full-vermilion question when the agent needs you. ⌘K goes
+to any conversation or thread; ⌘, opens Settings. The top bar of tabs remains a choice in
+Settings, Appearance.
 
 Tiles work with the keys and the pointer alike (⌘ is Ctrl off macOS):
 
@@ -39,6 +44,6 @@ Go and, off macOS, `rsvg-convert` (librsvg) for the icon:
 ```
 
 Each app carries the orb it runs (`resources/<os>-<arch>/bin/orb`, built from this checkout),
-Iosevka Term Curly (embedded in the binary), and libghostty-vt. On macOS `mygo build` signs the app
+Iosevka Term Curly and Orb Sans (embedded in the binary), and libghostty-vt. On macOS `mygo build` signs the app
 (ad hoc unless `macos.signingIdentity` is set in `mygo.json`) and makes a disk image; on Linux an
 archive, a Debian package and a PKGBUILD; on Windows the executable, and an installer with NSIS.

@@ -19,8 +19,9 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// size is conversation text, in DIPs; column is how wide it reads: some 80 characters of it.
-const size, column = 16, 720
+// size is what people write (messages, the composer), in DIPs; prose is Orb's answers. column is
+// how wide the reading column is.
+const size, column = 15, logWidth
 
 // A retained list needs stable keys, not a copy of the whole transcript. Only
 // mounted turns take a snapshot of their rows for selection and context menus.
@@ -64,8 +65,9 @@ func turns(rows []Row, earlier, neighbor bool) []turnSpan {
 // ansi is a terminal's colour and cursor codes, which a plugin's lines may carry: text drops them.
 var ansi = regexp.MustCompile("\x1b\\[[0-9;?]*[ -/]*[@-~]|\\[[0-9;]+m")
 
+// reading is the reading column, centred in the pane: 740 wide at most, inside its side padding.
 func reading() ui.Element {
-	return ui.Column().Style(style.Width(style.Fill), style.MaxWidth(column), style.Margin(0, style.AutoMargin))
+	return ui.Column().Style(style.Width(style.Fill), style.MaxWidth(column+2*logPad), style.Margin(0, style.AutoMargin), style.Padding(0, logPad))
 }
 
 func (a *app) chat(t *Tab) {
@@ -104,7 +106,7 @@ func (a *app) tabTranscriptKey(tabID string, neighbor bool) string {
 	}
 	if len(rows) > 0 {
 		last := rows[len(rows)-1]
-		fmt.Fprintf(&sb, ":%s:%d:%s:%s:%v:%d:%d", last.Key, len(last.Text), last.What, last.Now, last.Live, last.Failed, len(last.Actions))
+		fmt.Fprintf(&sb, ":%s:%d:%s:%s:%v:%d:%d:%d:%v:%d", last.Key, len(last.Text), said(last.Say), last.Now, last.Live, last.Passed, last.Failed, last.MS, last.Open, len(last.Actions))
 		if last.Block != nil {
 			fmt.Fprintf(&sb, ":%s:%d:%d:%d:%d", last.Block.Type, len(last.Block.Text), len(last.Block.Spans), len(last.Block.Blocks), len(last.Block.Rows))
 		}
@@ -128,6 +130,22 @@ func (a *app) conversation(t *Tab) {
 
 	pane := ui.Column().Key("in:"+tabID).Style(style.Position(style.Relative), style.Grow(1), style.Basis(0), style.Width(style.Fill), a.entering)
 	pane.Children(func() {
+		ui.DynamicOn(func() string {
+			_ = a.bothRev()
+			cur := o.tab(tabID)
+			if cur == nil {
+				return ""
+			}
+			return fmt.Sprintf("%s|%s|%s|%v|%d|%.2f|%v|%v", cur.Title, cur.Where, cur.CWD, cur.Busy, cur.Since, cur.Cost, a.corner, c.Theme().Dark)
+		}, func(string) {
+			if cur := o.tab(tabID); cur != nil {
+				defer beginClickScope(c, "head:"+tabID)()
+				prevBuilding := a.building
+				a.building = tilePtr
+				a.convHeader(cur)
+				a.building = prevBuilding
+			}
+		})
 		// A live turn can grow or lose its activity bar between press and
 		// release. Commit the latest projection once the pointer lets go.
 		pressed := ui.NewSignal(false)
@@ -203,12 +221,7 @@ func (a *app) conversation(t *Tab) {
 				defer beginClickScope(c, "chat:"+cur.ID)()
 				switch {
 				case span.from < 0:
-					e := reading().Style(style.Padding(12, 0, 12, 0), style.Align(style.Center)).Children(func() {
-						ui.Text("earlier messages").Style(style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(pal.meta))
-					})
-					if press(e) {
-						o.send("earlier", "tab", cur.ID)
-					}
+					a.earlierControl(cur.ID, list, isNeighbor)
 				case span.from < span.to:
 					if live := o.rows[tabID]; span.to <= len(live) && live[span.from].Key == span.key {
 						first := row.Index() == 0 || cur.Earlier && row.Index() == 1
@@ -223,27 +236,27 @@ func (a *app) conversation(t *Tab) {
 						rows := o.rows[tabID]
 						lastLive := len(rows) > 0 && rows[len(rows)-1].Live
 						hasLiveAct := !activity.Get().empty()
-						reading().Style(style.Height(44), style.Padding(6, margin, 0)).Children(func() {
-							switch {
-							case cur.Streaming && !hasLiveAct:
-								ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
-									caret()
-									telemetryLoader(pal.active, 16, 11)
-									if s := strings.TrimSpace(cur.Status); s != "" {
-										ui.Text(s).Style(style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(pal.mute))
-									}
-								})
-							case cur.Busy && !cur.Streaming && !lastLive && !hasLiveAct:
-								ui.Row().Style(style.Gap(9), style.Padding(5, 11), style.Radius(8), style.Background(pal.recessed), style.BorderWidth(1), style.BorderColor(pal.rule), style.Align(style.Center)).Children(func() {
-									telemetryLoader(pal.active, 18, 12)
-									ui.Text(cmp.Or(strings.TrimSpace(cur.Status), "working…")).Style(style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(pal.fg))
-								})
-							}
-						})
+						// The caret shows while text streams; otherwise the row takes no room.
+						if cur.Streaming && !hasLiveAct && !lastLive {
+							reading().Style(style.Height(18), style.Padding(0, logPad, 0, logPad)).Children(caret)
+						} else {
+							ui.Box().Style(style.Height(8))
+						}
 					})
 				}
 			})
-			list.FollowEnd().FollowAnimation(moving)
+			// Older messages come in above the turn that was on screen, which stays where it was.
+			list.HoldRow(func() (int, float32, bool) {
+				ld := a.earlier[tabID]
+				cur := o.tab(tabID)
+				if ld == nil || ld.key == "" || cur == nil {
+					return 0, 0, false
+				}
+				i := slices.IndexFunc(turns(o.rows[tabID], cur.Earlier, isNeighbor), func(sp turnSpan) bool { return sp.key == ld.key })
+				return i, 0, i >= 0
+			})
+			// Sending and streaming follow the end at once or nearly: a new message never slides in.
+			list.FollowEnd().FollowAnimation(ui.Animation{Duration: 120 * time.Millisecond, Ease: easeOut})
 			if !isNeighbor {
 				if chatScroll.MaxY()-chatScroll.Y() > 28 {
 					list.HoldPlace()
@@ -253,7 +266,12 @@ func (a *app) conversation(t *Tab) {
 					tilePtr.listAt = list.Element
 				}
 			}
-			list.Key("list:"+key).Style(style.Grow(1), style.Basis(0), style.Width(style.Fill), style.Justify(style.End), style.Margin(0, 0, 6, 0))
+			list.Key("list:"+key).Style(style.Grow(1), style.Basis(0), style.Width(style.Fill), style.Justify(style.End))
+			// The log fades into the header over its first 48px, as the column scrolls under it.
+			fadeInk := pal.panel
+			list.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+				pt.FillGradient(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 48}, ui.LinearGradient{From: fadeInk, To: fadeInk.Alpha(0), Angle: 180}, 0)
+			})
 		})
 		ui.DynamicOn(transcript.Get, func(string) {
 			cur := o.tab(tabID)
@@ -267,17 +285,10 @@ func (a *app) conversation(t *Tab) {
 			case !cur.Loaded:
 				a.pending()
 			case cur.Busy:
-				ui.Row().Style(style.Gap(10), style.Padding(7, 14), style.Radius(8), style.Background(pal.recessed), style.BorderWidth(1), style.BorderColor(pal.rule), style.Align(style.Center), style.Attach(style.AnchorCenter, style.AnchorCenter)).Children(func() {
-					telemetryLoader(pal.active, 20, 14)
-					ui.Text(cmp.Or(strings.TrimSpace(cur.Status), "working…")).Style(style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(pal.fg))
-				})
 			case cur.Asleep:
-				label("asleep · a message wakes it").Style(style.TextColor(pal.meta), style.Attach(style.AnchorCenter, style.AnchorCenter))
+				ui.Text("asleep, a message wakes it").Style(style.FontSize(labelSize), style.TextColor(pal.faint), style.Attach(style.AnchorCenter, style.AnchorCenter))
 			default:
-				ui.Column().Style(style.Align(style.Center), style.Gap(10), style.Attach(style.AnchorCenter, style.AnchorCenter)).Children(func() {
-					ui.Icon(ordalie).Style(style.Width(26), style.Height(26), style.TextColor(pal.rule))
-					label("ready").Style(style.TextColor(pal.meta))
-				})
+				ui.Text("ready").Style(style.FontSize(labelSize), style.TextColor(pal.faint), style.Attach(style.AnchorCenter, style.AnchorCenter))
 			}
 			var visibleSlots []Slot
 			for _, s := range cur.Slots {
@@ -286,23 +297,23 @@ func (a *app) conversation(t *Tab) {
 				}
 			}
 			if cur.Status != "" || cur.Sync != "" || len(visibleSlots) > 0 {
-				reading().Style(style.Padding(0, 0, 6), style.Gap(2)).Children(func() {
+				reading().Style(style.Padding(0, logPad, 6, logPad), style.Gap(2)).Children(func() {
 					if cur.Sync != "" {
-						label(cur.Sync).Style(style.Padding(2, margin+6), style.TextColor(pal.meta))
+						ui.Text(cur.Sync).Style(style.Padding(2, 0), style.FontSize(labelSize), style.TextColor(pal.meta))
 					}
-					if cur.Status != "" {
-						ui.Text(cur.Status).Style(style.Padding(2, margin+6), style.FontSize(small), style.TextColor(pal.meta))
+					if cur.Status != "" && !cur.Busy {
+						ui.Text(cur.Status).Style(style.Padding(2, 0), style.FontSize(labelSize), style.TextColor(pal.meta))
 					}
 					for _, s := range visibleSlots {
 						ink := pal.meta
 						if s.Alarm {
-							ink = rupture
+							ink = pal.ruptureInk
 						}
-						a.folded(strings.Join(s.Lines, "\n"), ink).Style(style.Padding(0, margin+6, 0, margin+6))
+						a.folded(strings.Join(s.Lines, "\n"), ink)
 					}
 				})
 			}
-			a.liveActivityBar(cur, *activity.Get())
+			reading().Style(style.Padding(0, logPad, 10, logPad)).Children(func() { a.runningPill(cur, *activity.Get()) })
 		})
 		ui.DynamicOn(func() string {
 			_ = a.bothRev()
@@ -375,16 +386,21 @@ func (a *app) usage(t *Tab) {
 	a.picker = &picker{title: strings.Join(slices.DeleteFunc([]string{provider, u.Plan, "read " + ago(u.At)}, func(s string) bool { return s == "" }), " · "), options: lines, pick: func(string) {}}
 }
 
-// patternBlue says another Orb is driving this computer. Blue fills space here and nowhere else.
+// patternBlue says another Orb is driving this computer: a raised line over the log, its device
+// marked in blue, with stop and dismiss.
 func patternBlue(stop, dismiss func()) {
-	ui.Row().Style(style.Width(style.Fill), style.Background(blue), style.Padding(8, margin), style.Gap(8), style.Align(style.Center)).Children(func() {
-		ui.Text("Another device is controlling this session.").Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.FontSize(small), style.TextColor(texte))
-		if btn("stop", true, texte, blue) {
-			stop()
-		}
-		if btn("dismiss", false, texte, blue) {
-			dismiss()
-		}
+	pal := p()
+	reading().Style(style.Padding(8, logPad, 0, logPad)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Background(pal.raised), style.Radius(rowR), style.Padding(8, 8, 8, 14), style.Gap(10), style.Align(style.Center)).Children(func() {
+			diamond(hue(1, pal.fg), 8)
+			ui.Text("Another device is controlling this conversation.").Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.FontSize(small), style.TextColor(pal.fg))
+			if btn("stop", true, pal.fg, pal.panel) {
+				stop()
+			}
+			if btn("dismiss", false, pal.mute, pal.panel) {
+				dismiss()
+			}
+		})
 	})
 }
 
@@ -401,17 +417,10 @@ func caret() {
 	})
 }
 
-// pending shows a clear, immediate loading pill while a conversation's transcript is loading.
+// pending says a conversation's transcript is on its way, in the middle of its pane.
 func (a *app) pending() {
 	pal := p()
-	ui.Row().Style(
-		style.Gap(10), style.Padding(8, 14), style.Radius(8),
-		style.Background(pal.recessed), style.BorderWidth(1), style.BorderColor(pal.rule),
-		style.Align(style.Center), style.Attach(style.AnchorCenter, style.AnchorCenter),
-	).Children(func() {
-		telemetryLoader(pal.active, 20, 14)
-		ui.Text("Loading conversation…").Style(style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(pal.fg))
-	})
+	ui.Text("Loading conversation…").Style(style.FontSize(secondary), style.TextColor(pal.faint), style.Attach(style.AnchorCenter, style.AnchorCenter))
 }
 
 // copyButton draws a quiet "copy" trigger (unselectable so drag-selection skips it)
@@ -420,12 +429,10 @@ func copyButton(text string) {
 	c := ui.Current()
 	pal := p()
 	copied := ui.NewSignal(false)
-	btn := ui.Row().Style(style.Gap(4), style.Align(style.Center)).Unselectable().Children(func() {
+	btn := ui.Row().Style(style.Height(22), style.Padding(0, 6), style.Radius(soft), style.Align(style.Center), style.Hover(style.Background(pal.recessed))).Unselectable().Children(func() {
 		ui.Show(copied.Get, func() {
-			feather(icCheck, 12, pal.fg)
 			ui.Text("copied").Style(style.FontSize(labelSize), style.TextColor(pal.fg))
 		}, func() {
-			feather(icCopy, 12, pal.meta)
 			ui.Text("copy").Style(style.FontSize(labelSize), style.TextColor(pal.meta))
 		})
 	})
@@ -473,16 +480,41 @@ func (a *app) rotateBranch(tabID, siblingID string) {
 // turn: what the person said sits at right on a soft ground (a peer's says it came by Mitosis); Orb
 // just speaks, full width, its actions inline.
 func (a *app) turn(rows []Row, first bool, t *Tab, list *transcriptList) {
-	pal := p()
 	if len(rows) == 1 && rows[0].Kind == "you" {
 		you := rows[0]
-		top := float32(28)
+		top := float32(18)
 		if first {
 			top = 12
 		}
 		editing := you.EntryID != "" && a.editingTab == t.ID && a.editingEntry == you.EntryID
-		youEl := reading().Style(style.Padding(top, margin, 16, margin), style.Gap(6), style.Align(style.End)).Selectable()
-		youEl.ContextMenu(func(m *ui.Menu) {
+		var youEl ui.Element
+		reading().Style(style.Padding(top, logPad, 0, logPad)).Children(func() {
+			youEl = ui.Column().Style(style.Width(style.Fill), style.Gap(6), style.Align(style.End)).Selectable()
+			a.youBody(youEl, you, editing, t)
+		})
+		if sel := youEl.SelectedTexts(); len(sel) > 0 {
+			var parts []string
+			for _, s := range sel {
+				if sub := sliceRunes(s.Text, s.Start, s.End); sub != "" {
+					parts = append(parts, sub)
+				}
+			}
+			if joined := strings.TrimSpace(strings.Join(parts, "\n")); joined != "" {
+				a.lastSel = joined
+				a.lastSelTab = t.ID
+				a.selSeen = true
+			}
+		}
+		return
+	}
+	a.orbTurn(rows, t, list)
+}
+
+// youBody is what the person said: a recessed block, editable in place, its branches beside it.
+func (a *app) youBody(youEl ui.Element, you Row, editing bool, t *Tab) {
+	pal := p()
+	{
+		youEl.ContextMenu(panelMenu(func(m *ui.Menu) {
 			if you.EntryID != "" {
 				m.Item("Edit message").OnClick(func() {
 					a.startEditMessage(t.ID, you.EntryID, you.Text)
@@ -494,13 +526,13 @@ func (a *app) turn(rows []Row, first bool, t *Tab, list *transcriptList) {
 					mygo.Clipboard.WriteText(you.Text)
 				})
 			}
-		}).Children(func() {
+		})).Children(func() {
 			if you.Via != "" {
-				ui.Text("from a peer").Style(style.FontSize(labelSize), style.TextColor(blue)).Unselectable()
+				ui.Text("from a peer").Style(style.FontSize(labelSize), style.TextColor(pal.faint)).Unselectable()
 			}
 			a.pictures(you.Images, t)
 			if editing {
-				ui.Column().Key("edit:"+you.EntryID).Style(style.Width(style.Fill), style.MaxWidth(560), style.Padding(8, 10), style.Gap(6), style.Radius(8), style.Background(pal.recessed), style.BorderWidth(1), style.BorderColor(pal.fg.Alpha(0.45))).Unselectable().Children(func() {
+				ui.Column().Key("edit:"+you.EntryID).Style(style.Width(style.Fill), style.MaxWidth(560), style.Padding(10, 12), style.Gap(8), style.Radius(bubbleR), style.Background(pal.recessed)).Unselectable().Children(func() {
 					editSig := a.strSig("edit-in:"+you.EntryID, &a.editingText)
 					ed := ui.TextAreaBase(editSig).Lines(1, 8).OnChange(func() { a.editingText = editSig.Get() })
 					ed.Key("edit-in:"+you.EntryID).Style(style.Width(style.Fill), style.FontSize(size), style.TextColor(pal.fg))
@@ -527,8 +559,8 @@ func (a *app) turn(rows []Row, first bool, t *Tab, list *transcriptList) {
 						return false
 					})
 					ui.Row().Style(style.Width(style.Fill), style.Gap(6), style.Justify(style.End), style.Align(style.Center)).Children(func() {
-						ui.Text("↩ send · ⇧↩ newline · esc cancel").Style(style.Grow(1), style.FontSize(11), style.TextColor(pal.meta))
-						cancelBtn := hover(ui.Row().Key("edit-cancel").Style(style.Padding(3, 8), style.Radius(6), style.BorderWidth(1), style.BorderColor(pal.rule)), pal.hover).Children(func() {
+						ui.Text("⏎ send · ⇧⏎ new line · esc cancel").Style(style.Grow(1), style.FontSize(labelSize), style.TextColor(pal.faint))
+						cancelBtn := hover(ui.Row().Key("edit-cancel").Style(style.Padding(3, 8), style.Radius(rowR), style.Background(pal.raised)), pal.sunk).Children(func() {
 							ui.Text("Cancel").Style(style.FontSize(12), style.TextColor(pal.mute))
 						})
 						if press(cancelBtn) {
@@ -547,7 +579,7 @@ func (a *app) turn(rows []Row, first bool, t *Tab, list *transcriptList) {
 					if full := resolveFilePath(t.CWD, p); full != "" {
 						a.openFile(t.Peer, full, splitSide)
 					}
-				}).Style(style.Width(style.Fill), style.Padding(9, 13), style.Radius(pane), style.Background(pal.recessed), style.FontSize(size))
+				}).Style(style.MaxWidth(style.Percent(72)), style.Padding(10, 15), style.Radius(bubbleR), style.Background(pal.sunk), style.FontSize(size), style.LineHeight(1.55), style.TextColor(pal.fg))
 				if you.EntryID != "" {
 					bubble.OnPointer(func(ev ui.PointerEvent) {
 						if ev.Kind == ui.PointerPress && ev.Clicks >= 2 {
@@ -566,14 +598,14 @@ func (a *app) turn(rows []Row, first bool, t *Tab, list *transcriptList) {
 				prevIdx := (cur - 1 + len(you.Branches)) % len(you.Branches)
 				nextIdx := (cur + 1) % len(you.Branches)
 				ui.Row().Key("br:"+you.EntryID).Style(style.Gap(4), style.Align(style.Center)).Unselectable().Children(func() {
-					prevBtn := hover(ui.Row().Key("br-prev").Style(style.Padding(1, 6), style.Radius(4)), pal.hover).Children(func() {
+					prevBtn := hover(ui.Row().Key("br-prev").Style(style.Padding(1, 6), style.Radius(soft)), pal.recessed).Children(func() {
 						ui.Text("‹").Style(style.FontSize(12), style.TextColor(pal.meta))
 					})
 					if press(prevBtn) {
 						a.rotateBranch(t.ID, you.Branches[prevIdx])
 					}
-					ui.Textf("%d / %d", cur+1, len(you.Branches)).Style(style.FontSize(11), style.TextColor(pal.meta))
-					nextBtn := hover(ui.Row().Key("br-next").Style(style.Padding(1, 6), style.Radius(4)), pal.hover).Children(func() {
+					ui.Textf("%d / %d", cur+1, len(you.Branches)).Style(style.Font(machine), style.FontSize(12), style.TextColor(pal.meta))
+					nextBtn := hover(ui.Row().Key("br-next").Style(style.Padding(1, 6), style.Radius(soft)), pal.recessed).Children(func() {
 						ui.Text("›").Style(style.FontSize(12), style.TextColor(pal.meta))
 					})
 					if press(nextBtn) {
@@ -582,66 +614,22 @@ func (a *app) turn(rows []Row, first bool, t *Tab, list *transcriptList) {
 				})
 			}
 		})
-		if sel := youEl.SelectedTexts(); len(sel) > 0 {
-			var parts []string
-			for _, s := range sel {
-				if sub := sliceRunes(s.Text, s.Start, s.End); sub != "" {
-					parts = append(parts, sub)
-				}
-			}
-			if joined := strings.TrimSpace(strings.Join(parts, "\n")); joined != "" {
-				a.lastSel = joined
-				a.lastSelTab = t.ID
-				a.selSeen = true
-			}
-		}
-		return
 	}
+}
+
+// orbTurn is Orb's turn in its order: prose, code and tables, each run of steps folded into its
+// work line where it happened.
+func (a *app) orbTurn(rows []Row, t *Tab, list *transcriptList) {
 	rec := newCopyRecorder()
 	onFile := func(p, splitSide string) {
 		if full := resolveFilePath(t.CWD, p); full != "" {
 			a.openFile(t.Peer, full, splitSide)
 		}
 	}
-	turnEl := reading().Style(style.Padding(4, margin, 8), style.Gap(8)).Selectable()
-	turnEl.CopyData(rec.copyData).ContextMenu(func(m *ui.Menu) {
-		if md := turnToMarkdown(rows); md != "" {
-			m.Item("Copy message as Markdown").OnClick(func() {
-				mygo.Clipboard.WriteText(md)
-			})
-		}
-	}).Children(func() {
-		for _, r := range rows {
-			switch r.Kind {
-			case "md":
-				if r.Block != nil {
-					a.markdown(*r.Block, size, pal.fg, rec, 0, t, onFile)
-					if mentioned := extractMentionedMedia(*r.Block, t.CWD); len(mentioned) > 0 {
-						a.mentionedMediaStrip(mentioned, t, onFile)
-					}
-				}
-			case "run":
-				ui.Column().Key(r.Key).Style(style.Width(style.Fill)).Unselectable().Children(func() {
-					if len(r.Actions) == 1 {
-						a.action(r.Actions[0], t, list)
-					} else {
-						a.worked(r, t, list)
-					}
-					// What the tools showed the model stays in view, even while their run is folded.
-					a.pictures(r.Images, t)
-				})
-			case "peer":
-				if r.Exchange != nil {
-					a.peerExchange(r, t, list)
-				}
-			case "note":
-				ink := pal.meta
-				if r.Alarm {
-					ink = rupture
-				}
-				a.folded(r.Text, ink)
-			}
-		}
+	var turnEl ui.Element
+	reading().Style(style.Padding(18, logPad, 4, logPad)).Children(func() {
+		turnEl = ui.Column().Style(style.Width(style.Fill), style.Gap(14)).Selectable()
+		a.orbRows(turnEl, rows, t, list, rec, onFile)
 	})
 	if sel := turnEl.SelectedTexts(); len(sel) > 0 {
 		if formatted := strings.TrimSpace(rec.format(sel)); formatted != "" {
@@ -650,6 +638,97 @@ func (a *app) turn(rows []Row, first bool, t *Tab, list *transcriptList) {
 			a.selSeen = true
 		}
 	}
+}
+
+func (a *app) orbRows(turnEl ui.Element, rows []Row, t *Tab, list *transcriptList, rec *copyRecorder, onFile func(string, string)) {
+	pal := p()
+	turnEl.CopyData(rec.copyData).ContextMenu(panelMenu(func(m *ui.Menu) {
+		if md := turnToMarkdown(rows); md != "" {
+			m.Item("Copy message as Markdown").OnClick(func() {
+				mygo.Clipboard.WriteText(md)
+			})
+		}
+	})).Children(func() {
+		for i := 0; i < len(rows); i++ {
+			r := rows[i]
+			if bubbled(r) {
+				// A run of the answer's words shares its bubble; a block that names pictures ends
+				// it, so they show under it.
+				j := i
+				var media []mediaAsset
+				for j < len(rows) && bubbled(rows[j]) && len(media) == 0 {
+					media = extractMentionedMedia(*rows[j].Block, t.CWD)
+					j++
+				}
+				a.answerBubbles(rows[i:j], t, rec, onFile)
+				a.mentionedMediaStrip(media, t, onFile)
+				i = j - 1
+				continue
+			}
+			switch r.Kind {
+			case "md":
+				if r.Block != nil {
+					a.markdown(*r.Block, prose, pal.fg, rec, 0, t, onFile)
+					if mentioned := extractMentionedMedia(*r.Block, t.CWD); len(mentioned) > 0 {
+						a.mentionedMediaStrip(mentioned, t, onFile)
+					}
+				}
+			case "run":
+				a.workLine(r, t, list)
+			case "peer":
+				if r.Exchange != nil {
+					a.peerExchange(r, t, list)
+				}
+			case "note":
+				ink := pal.meta
+				if r.Alarm {
+					ink = pal.ruptureInk
+				}
+				a.folded(r.Text, ink)
+			}
+		}
+	})
+}
+
+// bubbled says a row is the answer's words, which sit in its bubble; code, tables, images and
+// drawings break out under it at the column's full width.
+func bubbled(r Row) bool {
+	if r.Kind != "md" || r.Block == nil {
+		return false
+	}
+	switch r.Block.Type {
+	case "p", "h", "li", "quote", "rule":
+		return true
+	}
+	return false
+}
+
+// answerBubbles is a run of the answer's words: a bubble per message, 4px apart, one step off the
+// pane (recessed in light, raised in dark), at most 620 wide or 86% of the column.
+func (a *app) answerBubbles(rows []Row, t *Tab, rec *copyRecorder, onFile func(string, string)) {
+	pal := p()
+	fill := pal.recessed
+	if pal == &dark {
+		fill = pal.raised
+	}
+	message := func(r Row) string { return r.Key[:max(strings.LastIndexByte(r.Key, '.'), 0)] }
+	ui.Column().Style(style.Width(style.Fill), style.Gap(4), style.Align(style.Start)).Children(func() {
+		for len(rows) > 0 {
+			n := 1
+			for n < len(rows) && message(rows[n]) == message(rows[0]) {
+				n++
+			}
+			words := rows[:n]
+			rows = rows[n:]
+			ui.Column().Style(style.MaxWidth(style.Percent(86)), style.Align(style.Start)).Children(func() {
+				ui.Column().Style(style.MaxWidth(620), style.Padding(11, 15), style.Gap(10), style.Radius(bubbleR), style.Background(fill)).Children(func() {
+					for _, r := range words {
+						a.markdown(*r.Block, prose, pal.fg, rec, 0, t, onFile)
+					}
+				})
+			})
+		}
+	})
 }
 
 func (a *app) peerExchange(r Row, t *Tab, list *transcriptList) {
@@ -707,7 +786,7 @@ func (a *app) peerExchange(r Row, t *Tab, list *transcriptList) {
 				} else if ex.Live {
 					ink = pal.active
 				}
-				ui.Text(ex.Status).Style(style.FontSize(11), style.TextColor(ink))
+				ui.Text(ex.Status).Style(style.FontSize(12), style.TextColor(ink))
 			}
 		})
 		if len(ex.Children) > 0 {
@@ -756,7 +835,7 @@ func (a *app) peerExchange(r Row, t *Tab, list *transcriptList) {
 									if chOpen {
 										chev = "⌄"
 									}
-									ui.Text(chev).Style(style.FontSize(11), style.TextColor(pal.meta), style.SingleLine(true))
+									ui.Text(chev).Style(style.FontSize(12), style.TextColor(pal.meta), style.SingleLine(true))
 								}
 							})
 							if canExpand {
@@ -766,12 +845,12 @@ func (a *app) peerExchange(r Row, t *Tab, list *transcriptList) {
 								})
 							}
 							if chOpen && canExpand {
-								ui.Column().Style(style.Width(style.Fill), style.Margin(0, 0, 2, 10), style.Padding(6, 8), style.Radius(soft), style.Background(pal.bg.Alpha(0.25)), style.Gap(4), fold).Children(func() {
+								ui.Column().Style(style.Width(style.Fill), style.Margin(0, 0, 2, 10), style.Padding(6, 8), style.Radius(soft), style.Background(pal.bg.Alpha(0.25)), style.Gap(4), foldIn()).Children(func() {
 									if ptxt != "" {
-										ui.Text(ptxt).Style(style.FontSize(11.5), style.TextColor(promptInk))
+										ui.Text(ptxt).Style(style.FontSize(12), style.TextColor(promptInk))
 									}
 									if step != "" {
-										ui.Text(step).Style(style.FontSize(11), style.TextColor(pal.meta))
+										ui.Text(step).Style(style.FontSize(12), style.TextColor(pal.meta))
 									}
 								})
 							}
@@ -804,9 +883,9 @@ func (a *app) peerExchange(r Row, t *Tab, list *transcriptList) {
 				})
 				list.toggle(toggle, func() { a.expanded[rowKey] = !open; a.bump() })
 				if open {
-					ui.Column().Style(style.Width(style.Fill), style.Padding(8, 10), style.Radius(pane), style.Background(pal.recessed), style.Gap(4), fold).Children(func() {
+					ui.Column().Style(style.Width(style.Fill), style.Padding(8, 10), style.Radius(pane), style.Background(pal.recessed), style.Gap(4), foldIn()).Children(func() {
 						if ex.Steps != "" {
-							ui.Text(ex.Steps).Style(style.FontSize(11), style.TextColor(pal.meta))
+							ui.Text(ex.Steps).Style(style.FontSize(12), style.TextColor(pal.meta))
 						}
 						if ex.Reply != "" {
 							ui.Text(ex.Reply).Style(style.FontSize(12), style.TextColor(pal.fg))
@@ -827,8 +906,122 @@ func firstNonEmptyLine(s string) string {
 	return ""
 }
 
-// fold opens and closes what a line holds: its height and its ink together, in 200 ms.
-var fold = style.Of(style.Enter(style.Opacity(0)), style.Exit(style.Opacity(0)), ui.Animate(&ui.Transition{Animation: opening, Opacity: true, Height: true}))
+// foldIn is how a step list or a tray opens and closes: it grows in from no height and collapses
+// out, moving what is under it, over 180 ms easing out, and follows its content's height the same
+// way; at once under Reduce Motion.
+func foldIn() style.Attr {
+	if stillNow() {
+		return style.Of()
+	}
+	return style.Of(style.Enter(style.Opacity(0), style.Collapse(true)), style.Exit(style.Opacity(0), style.Collapse(true)),
+		ui.Animate(&ui.Transition{Animation: folding, Opacity: true, Height: true}))
+}
+
+// earlierLoad is a press of earlier messages being answered: when it was pressed, how many rows the
+// transcript had, and the turn on screen then, which the list holds where it was as older ones
+// come in above it.
+type earlierLoad struct {
+	rows    int
+	key     string
+	arrived bool
+	cancel  func()
+}
+
+// earlierGiveUp is how long earlier messages waits for older ones before it can be pressed again.
+const earlierGiveUp = 10 * time.Second
+
+// earlierControl is the control over the oldest message loaded. Pressing it never moves what is on
+// screen: it turns into "Loading earlier messages" with the loader and cannot be pressed again,
+// the older messages come in above the turn that was on screen, and after 10 s with nothing it
+// can be pressed again.
+func (a *app) earlierControl(tabID string, list *transcriptList, neighbor bool) {
+	if a.earlierRev == nil {
+		a.earlierRev = ui.NewSignal(0)
+	}
+	ui.DynamicOn(func() bool {
+		_ = a.earlierRev.Get()
+		_ = a.o.rowRevision(tabID).Get()
+		return a.earlierLoading(tabID)
+	}, func(loading bool) {
+		pal := p()
+		e := reading().Style(style.Padding(12, logPad, 12, logPad), style.Align(style.Center))
+		if loading {
+			e.Children(func() {
+				ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+					telemetryLoader(pal.faint, 12, 9)
+					ui.Text("Loading earlier messages").Style(style.FontSize(secondary), style.TextColor(pal.faint))
+				})
+			})
+			return
+		}
+		e.Children(func() {
+			ui.Text("earlier messages").Style(style.FontSize(secondary), style.TextColor(pal.faint))
+		})
+		if !neighbor {
+			onPress(e, func() { a.loadEarlier(tabID, list) })
+		}
+	})
+}
+
+// earlierLoading says older messages were asked for and have not come; when they came, the hold
+// on the turn that was on screen ends once they are laid out.
+func (a *app) earlierLoading(tabID string) bool {
+	ld := a.earlier[tabID]
+	if ld == nil || ld.arrived {
+		return false
+	}
+	if len(a.o.rows[tabID]) == ld.rows {
+		return true
+	}
+	ld.arrived = true
+	ld.cancel()
+	ld.cancel = a.after(time.Second, func() { a.endEarlier(tabID, ld) })
+	return false
+}
+
+// loadEarlier asks the view for older messages, holding the first turn on screen where it is.
+func (a *app) loadEarlier(tabID string, list *transcriptList) {
+	if a.earlierLoading(tabID) {
+		return
+	}
+	if a.earlier == nil {
+		a.earlier = map[string]*earlierLoad{}
+	}
+	ld := &earlierLoad{rows: len(a.o.rows[tabID])}
+	if cur := a.o.tab(tabID); cur != nil && list != nil && list.ListElement != nil && list.Valid() {
+		// The turn held is the first in view past the oldest one loaded, which sits closer to the
+		// top while it is the first and moves its own text down once older ones come above it.
+		tt := turns(a.o.rows[tabID], cur.Earlier, false)
+		first, last := list.Visible()
+		for i := max(first, 0); i < min(last, len(tt)); i++ {
+			if tt[i].from >= 0 && tt[i].from < tt[i].to {
+				ld.key = tt[i].key
+				if tt[i].from > 0 {
+					break
+				}
+			}
+		}
+		if first == 0 {
+			// At the very top the list keeps its top, not a turn: half a DIP down, the turn holds.
+			list.ScrollBy(0.5)
+		}
+	}
+	ld.cancel = a.after(earlierGiveUp, func() { a.endEarlier(tabID, ld) })
+	a.earlier[tabID] = ld
+	a.o.send("earlier", "tab", tabID)
+	a.earlierRev.Set(a.earlierRev.Peek() + 1)
+}
+
+// endEarlier ends a load: nothing came in 10 s, or what came is laid out.
+func (a *app) endEarlier(tabID string, ld *earlierLoad) {
+	if a.earlier[tabID] != ld {
+		return
+	}
+	delete(a.earlier, tabID)
+	if a.earlierRev != nil {
+		a.earlierRev.Set(a.earlierRev.Peek() + 1)
+	}
+}
 
 type transcriptList struct {
 	*ui.ListElement[turnSpan, string]
@@ -860,50 +1053,15 @@ func (a *app) disclosure(key string, render func(bool)) {
 	ui.DynamicOn(func() bool { a.rev.Get(); return a.expanded[key] }, render)
 }
 
-// worked folds a run of actions into one line, as the TUI folds exploration, naming what runs now;
-// it opens to the actions.
-func (a *app) worked(r Row, t *Tab, list *transcriptList) {
-	rowKey := t.ID + "\x00" + r.Key
-	// A single open action stays visible as the second action joins it.
-	if _, chosen := a.expanded[rowKey]; !chosen && len(r.Actions) > 0 && a.expanded[t.ID+"\x00"+r.Actions[0].Key] {
-		a.expanded[rowKey] = true
-	}
-	ui.Column().Style(style.Width(style.Fill)).Children(func() {
-		a.disclosure(rowKey, func(open bool) {
-			verb, result, now := "worked", "", ""
-			if r.Live {
-				verb = "working"
-			}
-			if r.Failed > 0 {
-				result = fmt.Sprintf("%d failed", r.Failed)
-			}
-			if !open && r.Now != "" {
-				now = " · " + r.Now
-			}
-			line := actionLine(verb, r.What+now, result, r.Live, r.Failed > 0, open)
-			list.toggle(line, func() {
-				a.expanded[rowKey] = !open
-				a.bump()
-			})
-			if open {
-				ui.Column().Style(style.Width(style.Fill), style.PaddingStart(16)).Children(func() {
-					for _, x := range r.Actions {
-						a.action(x, t, list)
-					}
-				})
-			}
-		})
-	})
-}
-
-// action is a thought or a tool call: one line that opens into a quiet, height-capped scrollable
-// tray holding its full text, diff, or command and output.
+// action is a thought or a tool call: one row of the step list that opens into a height-capped
+// scrollable tray holding its full text, diff, or command and output.
 func (a *app) action(x Action, t *Tab, list *transcriptList) {
+	pal := p()
 	key := t.ID + "\x00" + x.Key
 	ui.Column().Style(style.Width(style.Fill)).Children(func() {
 		a.disclosure(key, func(open bool) {
-			line := actionLine(x.Verb, x.Target, x.Result, x.Live, x.Failed, open)
-			list.toggle(line, func() {
+			line := stepRow(x, open)
+			list.toggle(hover(line, pal.onFloat()), func() {
 				defer a.bump()
 				if sp := clickSplit(line); sp != "" && (x.Verb == "read" || x.Verb == "edit" || x.Verb == "write") && x.Target != "" {
 					if full := resolveFilePath(t.CWD, x.Target); full != "" {
@@ -951,12 +1109,13 @@ func (a *app) actionDetail(tab, id string, live bool) *actionDetail {
 	return d
 }
 
+// actionOutput is what a step was given and returned, in a well one fill step down from the step
+// list: a thought's text in Orb Sans, an edit's diff, or a command and its output in Term Curly.
+// Colour stays in the text: added and removed lines in their diff colours, a failure's output in
+// crimson.
 func (a *app) actionOutput(x Action, d map[string]string) {
 	pal := p()
-	bg := pal.recessed
-	if x.Failed {
-		bg = pal.recessed.Mix(rupture, 0.05)
-	}
+	mono := style.Font(machine)
 	copyPayload := d["output"]
 	switch {
 	case x.Verb == "thought":
@@ -966,55 +1125,48 @@ func (a *app) actionOutput(x Action, d map[string]string) {
 	case d["args"] != "" && d["output"] != "":
 		copyPayload = d["args"] + "\n" + d["output"]
 	}
-	ui.Column().Style(style.AlignSelf(style.Stretch), style.Margin(4, 0, 4, 16), style.Radius(pane), style.Background(bg), style.Overflow(style.Clip)).ContextMenu(func(m *ui.Menu) {
+	ui.Column().Style(style.AlignSelf(style.Stretch), style.Margin(2, 0, 6, 0), style.Radius(pane), style.Background(pal.panel), style.Overflow(style.Clip)).ContextMenu(panelMenu(func(m *ui.Menu) {
 		if strings.TrimSpace(copyPayload) != "" {
 			m.Item("Copy output").OnClick(func() {
 				mygo.Clipboard.WriteText(copyPayload)
 			})
 		}
-	}).Children(func() {
+	})).Children(func() {
 		ui.ScrollView().Style(style.Width(style.Fill), style.MaxHeight(260), style.Padding(10, 12)).Selectable().Children(func() {
-			ui.Column().Style(style.Width(style.Fill), style.Gap(6)).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
 				if x.Verb == "thought" {
-					ui.Text(cmp.Or(d["text"], "…")).Style(style.FontSize(size-2), style.TextColor(pal.mute))
+					ui.Text(cmp.Or(d["text"], "…")).Style(style.FontSize(13.5), style.LineHeight(1.55), style.TextColor(pal.mute))
 					return
 				}
-				// An edit shows what it changed: muted ink over a soft tint per added/removed line.
 				if diff := strings.TrimRight(d["diff"], "\n"); diff != "" {
 					ui.Column().Style(style.Width(style.Fill), style.Gap(1)).Children(func() {
 						for i, l := range strings.Split(diff, "\n") {
 							ink := pal.meta
-							row := ui.Row().Key(strconv.Itoa(i)).Style(style.Width(style.Fill), style.Padding(1, 6), style.Radius(soft))
 							switch {
 							case strings.HasPrefix(l, "+"):
-								ink = hue(5, pal.mute)
-								row.Style(style.Background(ink.Alpha(0.10)))
+								ink = pal.plus
 							case strings.HasPrefix(l, "-"):
-								ink = rupture
-								row.Style(style.Background(rupture.Alpha(0.10)))
+								ink = pal.minus
 							}
-							row.Children(func() {
-								ui.Text(l).Style(style.FontSize(12), style.TextColor(ink))
-							})
+							ui.Text(l).Key(strconv.Itoa(i)).Style(mono, style.FontSize(labelSize), style.TextColor(ink))
 						}
 					})
 					return
 				}
 				if args := d["args"]; args != "" {
 					if !strings.HasPrefix(args, "$ ") && x.Verb != "write" {
-						label("input").Style(style.TextColor(pal.meta)).Unselectable()
+						label("input").Style(style.TextColor(pal.faint)).Unselectable()
 					}
-					ui.Text(args).Style(style.MaxWidth(style.Percent(100)), style.FontSize(12), style.TextColor(pal.mute))
-					ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Margin(2, 0), style.Background(pal.rule.Alpha(0.6)))
+					ui.Text(args).Style(mono, style.MaxWidth(style.Percent(100)), style.FontSize(labelSize), style.TextColor(pal.fg))
 				}
 				out, ink := d["output"], pal.mute
 				if d == nil {
 					out = "…"
 				}
 				if x.Failed {
-					ink = rupture
+					ink = pal.failInk()
 				}
-				ui.Text(out).Style(style.MaxWidth(style.Percent(100)), style.FontSize(12), style.TextColor(ink))
+				ui.Text(out).Style(mono, style.MaxWidth(style.Percent(100)), style.FontSize(labelSize), style.TextColor(ink))
 			})
 		})
 	})
@@ -1115,7 +1267,6 @@ func (a *app) pictures(refs []string, t *Tab) {
 	if len(refs) == 0 {
 		return
 	}
-	pal := p()
 	const thumbH float32 = 112
 	ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Width(style.Fill)).Children(func() {
 		ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
@@ -1132,8 +1283,6 @@ func (a *app) pictures(refs []string, t *Tab) {
 					style.Width(w),
 					style.Height(thumbH),
 					style.Radius(soft),
-					style.BorderWidth(1),
-					style.BorderColor(pal.rule.Alpha(0.6)),
 					style.Overflow(style.Clip),
 				)
 				onPress(pic, func() {
@@ -1449,17 +1598,24 @@ func detectFilePath(raw string) (filePath string, line int, ok bool) {
 // quote, code, drawing, table, image or rule.
 func (a *app) markdown(b Block, size float32, ink style.Color, rec *copyRecorder, quoteDepth int, t *Tab, onFile func(path, splitSide string)) {
 	pal := p()
+	// Words sit in the answer's bubble, so their inline code takes the next step: sunk in light,
+	// recessed in dark.
+	codeOn := pal.sunk
+	if pal == &dark {
+		codeOn = pal.recessed
+	}
 	indent := float32(b.Depth * 18)
 	switch b.Type {
 	case "p":
-		e := spans(b.Spans, onFile).Style(style.MaxWidth(style.Percent(100)), style.MarginStart(indent), style.FontSize(size), style.TextColor(ink))
+		// Prose reads at most 70 characters wide.
+		e := spans(b.Spans, onFile, codeOn).Style(style.MaxWidth(proseWidth(size)), style.MarginStart(indent), style.FontSize(size), style.LineHeight(1.7), style.TextColor(ink))
 		rec.record(e, mdPart{kind: "p", depth: b.Depth, quoteDepth: quoteDepth, spans: b.Spans})
 	case "h":
 		s := size + 1
 		if b.Level <= 2 {
 			s = size + 3
 		}
-		e := spans(b.Spans, onFile).Style(style.MaxWidth(style.Percent(100)), style.Margin(6, 0, 0, indent), style.FontSize(s), style.FontWeight(style.Weight(strong)), style.LetterSpacing(-0.02*s), style.LineHeight(1.25), style.TextColor(ink))
+		e := spans(b.Spans, onFile, codeOn).Style(style.MaxWidth(style.Percent(100)), style.Margin(6, 0, 0, indent), style.FontSize(s), style.FontWeight(style.Weight(strong)), style.LineHeight(1.25), style.TextColor(ink))
 		rec.record(e, mdPart{kind: "h", level: b.Level, depth: b.Depth, quoteDepth: quoteDepth, spans: b.Spans})
 	case "li":
 		ui.Row().Style(style.Width(style.Fill), style.PaddingStart(indent), style.Align(style.Start)).Children(func() {
@@ -1468,7 +1624,7 @@ func (a *app) markdown(b Block, size float32, ink style.Color, rec *copyRecorder
 				w = size + 1
 			}
 			ui.Text(b.Mark).Style(style.Width(w), style.FontSize(size), style.FontWeight(style.Weight(medium)), style.TextColor(pal.meta)).Unselectable()
-			e := spans(b.Spans, onFile).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.FontSize(size), style.TextColor(ink))
+			e := spans(b.Spans, onFile, codeOn).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.MaxWidth(proseWidth(size)), style.FontSize(size), style.LineHeight(1.7), style.TextColor(ink))
 			rec.record(e, mdPart{kind: "li", mark: b.Mark, depth: b.Depth, quoteDepth: quoteDepth, spans: b.Spans})
 		})
 	case "quote":
@@ -1501,9 +1657,9 @@ func (a *app) markdown(b Block, size float32, ink style.Color, rec *copyRecorder
 						h = 360
 					}
 				}
-				box = el.Fit(ui.Contain).Style(style.Width(w), style.Height(h), style.BorderWidth(1), style.BorderColor(pal.rule.Alpha(0.6)))
+				box = el.Fit(ui.Contain).Style(style.Width(w), style.Height(h))
 			} else {
-				box = ui.Row().Style(style.Padding(12, 16), style.Background(pal.raised), style.BorderWidth(1), style.BorderColor(pal.rule.Alpha(0.6))).Children(func() {
+				box = ui.Row().Style(style.Padding(12, 16), style.Background(pal.raised)).Children(func() {
 					ui.Text(caption).Style(style.FontSize(small), style.TextColor(pal.meta))
 				})
 			}
@@ -1515,10 +1671,10 @@ func (a *app) markdown(b Block, size float32, ink style.Color, rec *copyRecorder
 				}
 			})
 			ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
-				ui.Text(caption).Style(style.FontSize(11.5), style.TextColor(pal.meta), style.SingleLine(true))
+				ui.Text(caption).Style(style.FontSize(12), style.TextColor(pal.meta), style.SingleLine(true))
 				if !isWebAssetURL(resolved) && onFile != nil {
 					sp := hover(ui.Row().Style(style.Padding(1, 4)), pal.hover).Children(func() {
-						ui.Text("split").Style(style.FontSize(11), style.FontWeight(style.Weight(medium)), style.TextColor(pal.meta))
+						ui.Text("split").Style(style.FontSize(12), style.FontWeight(style.Weight(medium)), style.TextColor(pal.meta))
 					})
 					if press(sp.Tooltip("Open side by side")) {
 						onFile(resolved, "right")
@@ -1527,10 +1683,14 @@ func (a *app) markdown(b Block, size float32, ink style.Color, rec *copyRecorder
 			})
 		})
 	case "code", "art":
-		ui.Column().Style(style.Width(style.Fill), style.MarginStart(indent), style.Padding(10, 12), style.Radius(pane), style.Background(pal.recessed)).Children(func() {
-			ui.Row().Style(style.Width(style.Fill), style.Margin(0, 0, 6)).Unselectable().Children(func() {
+		codeFill := pal.raised
+		if pal == &dark {
+			codeFill = pal.side
+		}
+		ui.Column().Style(style.Width(style.Fill), style.MarginStart(indent), style.Padding(0, 14, 13, 14), style.Radius(rowR), style.Background(codeFill)).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Height(32), style.Margin(0, -4, 0, 0), style.Align(style.Center)).Unselectable().Children(func() {
 				if b.Lang != "" {
-					label(b.Lang).Style(style.TextColor(pal.meta))
+					ui.Text(b.Lang).Style(style.Font(machine), style.FontSize(labelSize), style.TextColor(pal.meta), style.SingleLine(true))
 				}
 				ui.Spacer()
 				copyButton(b.Text)
@@ -1543,7 +1703,7 @@ func (a *app) markdown(b Block, size float32, ink style.Color, rec *copyRecorder
 				})
 			} else {
 				// Tabs draw as nothing in a text: code keeps its indentation as spaces.
-				e := ui.Text(strings.ReplaceAll(b.Text, "\t", "    ")).Style(style.MaxWidth(style.Percent(100)), style.FontSize(size-2), style.LineHeight(1.5), style.TextColor(pal.fg))
+				e := codeText(strings.ReplaceAll(b.Text, "\t", "    "), b.Lang).Style(style.Font(machine), style.MaxWidth(style.Percent(100)), style.FontSize(13), style.LineHeight(1.6), style.TextColor(pal.fg))
 				rec.record(e, mdPart{kind: "code", lang: b.Lang, quoteDepth: quoteDepth, text: b.Text})
 			}
 		})
@@ -1555,7 +1715,66 @@ func (a *app) markdown(b Block, size float32, ink style.Color, rec *copyRecorder
 }
 
 // spans is styled runs as text: bold, italic, code on a raised ground, struck, links that open.
-func spans(ss []Span, onFile func(path, splitSide string)) ui.Element {
+// codeText is a code block's text with the file pane's syntax look: keywords semibold, strings
+// and numbers in mute, comments in meta. A language it does not know, or a long block, stays plain.
+func codeText(src, lang string) ui.Element {
+	var ranges []ui.TextRange
+	if len(src) <= 20_000 {
+		ranges = highlightCode(src, langExt(lang), *p())
+	}
+	if len(ranges) == 0 {
+		return ui.Text(src)
+	}
+	runes := []rune(src)
+	return ui.RichText(func() {
+		at := 0
+		for _, r := range ranges {
+			if r.Start < at || r.End > len(runes) || r.End <= r.Start {
+				continue
+			}
+			if r.Start > at {
+				ui.Text(string(runes[at:r.Start]))
+			}
+			e := ui.Text(string(runes[r.Start:r.End]))
+			if r.Color.A > 0 {
+				e.Style(style.TextColor(r.Color))
+			}
+			if r.Weight > 0 {
+				e.Style(style.FontWeight(r.Weight))
+			}
+			at = r.End
+		}
+		if at < len(runes) {
+			ui.Text(string(runes[at:]))
+		}
+	})
+}
+
+// langExt is the file extension the highlighter knows a fenced block's language by.
+func langExt(lang string) string {
+	switch l := strings.ToLower(strings.TrimSpace(lang)); l {
+	case "golang":
+		return ".go"
+	case "typescript":
+		return ".ts"
+	case "javascript", "node":
+		return ".js"
+	case "python", "python3":
+		return ".py"
+	case "rust":
+		return ".rs"
+	case "bash", "shell", "zsh", "console", "shellscript":
+		return ".sh"
+	case "kotlin":
+		return ".kt"
+	case "postgres", "postgresql", "psql":
+		return ".sql"
+	default:
+		return "." + l
+	}
+}
+
+func spans(ss []Span, onFile func(path, splitSide string), codeOn style.Color) ui.Element {
 	pal := p()
 	return ui.RichText(func() {
 		for _, s := range ss {
@@ -1575,7 +1794,7 @@ func spans(ss []Span, onFile func(path, splitSide string)) ui.Element {
 				e.Style(style.Strikethrough(true))
 			}
 			if s.Code {
-				e.Style(style.FontSize(size-2), style.TextColor(pal.mute), style.TextBackground(pal.recessed))
+				e.Style(style.Font(machine), style.FontSize(13.5), style.TextColor(pal.fg), style.TextBackground(codeOn))
 				if onFile != nil && s.Href == "" {
 					if fp, _, ok := detectFilePath(s.Text); ok {
 						e.Style(style.Cursor(style.CursorPointer)).Tooltip("Open · ⌥Click split right")
@@ -1589,32 +1808,123 @@ func spans(ss []Span, onFile func(path, splitSide string)) ui.Element {
 	})
 }
 
-// table is as wide as its cells (each column up to 28 characters, wrapping beyond); a wide one
-// scrolls sideways, and fades at the side more of it is.
-func table(rows [][][]Span, size, indent float32, rec *copyRecorder, quoteDepth int, onFile func(path, splitSide string)) {
-	pal := p()
+// numericCell matches a table cell that reads as a quantity: digits with an optional sign or
+// currency, separators, a decimal point and a short unit (4.82 ms, 26.4M ops/s, 42%, 12x).
+var numericCell = regexp.MustCompile(`^[+\-\x{2212}±~≈]?[$€£¥]?\d(?:[,_']?\d)*(?:\.\d+)?(?:\s?(?:%|×|[A-Za-zµ°]{1,6}(?:/[A-Za-z]{1,6})?(?:\s[A-Za-z]{1,6}(?:/[A-Za-z]{1,6})?)?))?$`)
+
+// numericColumns says which columns of a table (header row first) hold quantities: every body
+// cell that says something reads as one. Those set right-aligned in Term Curly, their header too.
+func numericColumns(rows [][][]Span) []bool {
 	cols := 0
 	for _, r := range rows {
 		cols = max(cols, len(r))
 	}
-	widths := make([]float32, cols)
-	for i := range widths {
-		n := 3
-		for _, r := range rows {
-			if i < len(r) {
-				l := 0
-				for _, s := range r[i] {
-					l += len([]rune(s.Text))
+	num := make([]bool, cols)
+	for c := range num {
+	cells:
+		for _, row := range rows[min(1, len(rows)):] {
+			if c >= len(row) {
+				continue
+			}
+			var b strings.Builder
+			for _, s := range row[c] {
+				b.WriteString(s.Text)
+			}
+			switch t := strings.TrimSpace(b.String()); t {
+			case "", "-", "\u2013", "\u2014":
+			default:
+				if num[c] = numericCell.MatchString(t); !num[c] {
+					break cells
 				}
-				n = max(n, min(l, 28))
 			}
 		}
-		widths[i] = float32(n)*size/2 + 16
+	}
+	return num
+}
+
+// table sets a table flat on the pane, as the prototype draws it: no fills or rules, a faint
+// header, the first column in fg and the rest in mute, and columns of quantities right-aligned in
+// Term Curly with their header. Each column is as wide as its cells (text up to 28 characters,
+// wrapping beyond). A table that fits in 560 spreads to the room it has up to that, its columns
+// sharing it as a browser's do; a wider one scrolls sideways, and fades at the side more of it is.
+// MyGo lays what scrolls out at an unbounded width, so only the one that fits can spread.
+func table(rows [][][]Span, size, indent float32, rec *copyRecorder, quoteDepth int, onFile func(path, splitSide string)) {
+	pal := p()
+	num := numericColumns(rows)
+	cols := len(num)
+	widths := make([]float32, cols)
+	var total float32
+	for i := range widths {
+		// Orb Sans sets some 0.62 em a character, Term Curly 0.5 and a little room; 12 of padding
+		// follows each cell.
+		w := float32(3 * body * 0.62)
+		for r, row := range rows {
+			if i >= len(row) {
+				continue
+			}
+			l := 0
+			for _, s := range row[i] {
+				l += len([]rune(s.Text))
+			}
+			switch {
+			case r == 0:
+				w = max(w, float32(min(l, 28))*secondary*0.62)
+			case num[i]:
+				w = max(w, float32(l)*13*0.52)
+			default:
+				w = max(w, float32(min(l, 28))*body*0.62)
+			}
+		}
+		widths[i] = w + 12
+		total += widths[i]
 	}
 	tableID := 0
 	if rec != nil {
 		rec.nextTable++
 		tableID = rec.nextTable
+	}
+	spread := total <= 560
+	cells := func() {
+		for r, row := range rows {
+			ui.Row().Style(style.Align(style.Baseline)).Children(func() {
+				for i := range cols {
+					var cell []Span
+					if i < len(row) {
+						cell = row[i]
+					}
+					ce := spans(cell, onFile, p().recessed).Style(style.Width(widths[i]))
+					if spread {
+						ce.Style(style.Grow(widths[i]))
+					}
+					switch {
+					case r == 0:
+						ce.Style(style.Padding(0, 12, 2, 0), style.FontSize(secondary), style.FontWeight(style.Weight(medium)), style.TextColor(pal.faint))
+					case i == 0:
+						ce.Style(style.Padding(6, 12, 6, 0), style.FontSize(body), style.TextColor(pal.fg))
+					default:
+						ce.Style(style.Padding(6, 12, 6, 0), style.FontSize(body), style.TextColor(pal.mute))
+					}
+					if num[i] {
+						ce.Style(style.TextAlign(style.End))
+						if r > 0 {
+							ce.Style(style.Font(machine), style.FontSize(13), style.NoWrap(true))
+						}
+					}
+					rec.record(ce, mdPart{kind: "cell", tableID: tableID, row: r, col: i, quoteDepth: quoteDepth, spans: cell})
+				}
+			})
+		}
+	}
+	copyMenu := func(m *ui.Menu) {
+		if md := tableToMarkdown(rows); md != "" {
+			m.Item("Copy table as Markdown").OnClick(func() {
+				mygo.Clipboard.WriteText(md)
+			})
+		}
+	}
+	if spread {
+		ui.Column().Style(style.Width(style.Fill), style.MaxWidth(560), style.MarginStart(indent), style.Gap(2)).ContextMenu(panelMenu(copyMenu)).Children(cells)
+		return
 	}
 	sc := ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Width(style.Fill), style.MarginStart(indent))
 	at := ui.NewScrollState()
@@ -1630,13 +1940,7 @@ func table(rows [][][]Span, size, indent float32, rec *copyRecorder, quoteDepth 
 		}
 		at.ScrollTo(at.X()+dx, 0)
 		return true
-	}).ContextMenu(func(m *ui.Menu) {
-		if md := tableToMarkdown(rows); md != "" {
-			m.Item("Copy table as Markdown").OnClick(func() {
-				mygo.Clipboard.WriteText(md)
-			})
-		}
-	}).DrawOver(func(pt *ui.Painter, r ui.Rect) {
+	}).ContextMenu(panelMenu(copyMenu)).DrawOver(func(pt *ui.Painter, r ui.Rect) {
 		if at.X() < at.MaxX()-1 {
 			x := r.X + r.W - 32
 			pt.FillPathGradient((&ui.Path{}).MoveTo(x, r.Y).LineTo(r.X+r.W, r.Y).LineTo(r.X+r.W, r.Y+r.H).LineTo(x, r.Y+r.H).Close(),
@@ -1644,794 +1948,11 @@ func table(rows [][][]Span, size, indent float32, rec *copyRecorder, quoteDepth 
 		}
 	})
 	sc.Children(func() {
-		ui.Column().Dividers(style.Rule{Width: 1, Color: pal.rule.Alpha(0.55)}).Children(func() {
-			for r, row := range rows {
-				e := ui.Row().Style(style.Align(style.Stretch))
-				e.Children(func() {
-					for i := range cols {
-						var cell []Span
-						if i < len(row) {
-							cell = row[i]
-						}
-						w, ink := 400, pal.fg
-						if r == 0 {
-							w, ink = strong, pal.mute
-						}
-						ce := spans(cell, onFile).Style(style.Width(widths[i]), style.Padding(6, 8), style.FontSize(size), style.FontWeight(style.Weight(w)), style.TextColor(ink))
-						rec.record(ce, mdPart{kind: "cell", tableID: tableID, row: r, col: i, quoteDepth: quoteDepth, spans: cell})
-					}
-				})
-			}
-		})
+		ui.Column().Style(style.Gap(2)).Children(cells)
 	})
 }
 
 // The full red field is reserved for an interruption. Keep the choices reachable
 // even when a tool supplies pages of arguments.
-func (a *app) interrupt(ask Ask, source string, answer func(*string, []string)) {
-	c := ui.Current()
-	ink, paper := charcoal, style.Hex("#FF5028")
-	caption := "Question"
-	switch ask.Owner {
-	case "permissions":
-		caption = "Approval"
-	case "mitosis":
-		caption = "Pairing"
-	}
-	// Keep input on the mounted question, not its ID: a series shares one ID.
-	armed := c.Now().Add(800 * time.Millisecond)
-	draft := ui.NewSignal("")
-	var checked []*ui.Signal[bool]
-	if ask.Multi {
-		for range ask.Choices {
-			checked = append(checked, ui.NewSignal(false))
-		}
-	}
-	open := watchDialog(nil, func() {
-		answer(nil, nil)
-		a.bump()
-	})
-	ui.DialogBase(open, func(backdrop, panel ui.Element) {
-		bar := c.TitleBar().Get().Height
-		size := c.Size().Get()
-		width, height := min(size.Width, 880), size.Height-bar
-		pad := min(width*0.04, 36)
-		backdrop.Style(style.Background(paper))
-		panel.Style(style.Direction(style.Vertical), style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Background(paper), style.Padding(bar, 0, 0), ui.Animate(&ui.Transition{Animation: opening, Opacity: true}))
-		var field *ui.TextInputElement
-		ui.ScrollView().Key("request:"+ask.ID).Style(style.Width(width), style.Grow(1), style.Basis(0), style.MinHeight(0)).Children(func() {
-			em := min(width*0.35, height*0.24, 200)
-			if height < 580 {
-				em = height * 0.13
-			}
-			ui.Row().Style(style.Width(width-2*pad), style.Height(em), style.Margin(pad, pad, pad*1.4, pad), style.Align(style.Center)).Children(func() {
-				// Scale only the width so the tall lettering renders at native resolution.
-				target := min(width*0.68, em*3.1)
-				ui.Box().Style(style.Width(target+pad), style.Height(em)).Children(func() {
-					ui.Text(strings.ToUpper(caption)).Style(style.FontSize(em), style.FixedLineHeight(em), style.FontWeight(style.Bold), style.TextColor(ink), style.NoWrap(true), style.Width(6*em), style.Origin(0, 0), style.ScaleX(target/(float32(len(caption))*em*0.5)))
-				})
-				ui.Image(intervention).Style(style.Grow(1), style.Basis(0), style.Height(em*0.9), style.Margin(0.1*em, 0, 0))
-			})
-			first, rest, _ := strings.Cut(ask.Title, "\n")
-			ui.Text(cmp.Or(first, caption)).Style(style.Width(style.Fill), style.Padding(0, pad), style.FontSize(max(20, min(width*0.05, height*0.045, 36))), style.FontWeight(style.Weight(strong)), style.LineHeight(1.15), style.TextColor(ink))
-			if detail := strings.TrimSpace(strings.Join([]string{rest, ask.Message}, "\n")); detail != "" {
-				ui.Text(detail).Style(style.Width(style.Fill), style.Padding(12, pad), style.FontSize(16), style.TextColor(ink)).Selectable()
-			}
-		})
-		ui.ScrollView().Key("answers:"+ask.ID).Style(style.Width(width), style.MaxHeight(height*0.46)).Children(func() {
-			for i, choice := range ask.Choices {
-				// Orb's own prompts lead with their key ("y approve once"); others get one.
-				key, text := "", choice
-				if len(choice) > 2 && choice[1] == ' ' && choice[0] >= 'a' && choice[0] <= 'z' {
-					key, text = choice[:1], choice[2:]
-				} else {
-					key = map[string]string{"allow": "y", "deny": "n"}[choice]
-					if key == "" && i < 9 {
-						key = fmt.Sprint(i + 1)
-					}
-				}
-				fg, bg := ink, paper.Mix(ink, 0.06)
-				if i == 0 && caption == "Question" && !ask.Multi {
-					fg, bg = paper, ink
-				}
-				row := hover(ui.Row().Key(i).Style(style.Width(style.Fill), style.Padding(14, pad), style.Align(style.Center), style.Background(bg)), bg.Mix(fg, 0.12)).Children(func() {
-					if ask.Multi {
-						ui.Text(func() string {
-							if checked[i].Get() {
-								return "✓"
-							}
-							return key
-						}).Style(style.Width(36), style.TextColor(fg))
-					} else if ask.Owner != "mitosis" && key != "" {
-						ui.Text(key).Style(style.Width(36), style.FontWeight(style.Weight(strong)), style.TextColor(fg))
-					}
-					ui.Text(text).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.FontSize(16), style.FontWeight(style.Weight(strong)), style.TextColor(fg))
-				})
-				pick := func() {
-					if ask.Multi {
-						checked[i].Set(!checked[i].Peek())
-						return
-					}
-					answer(&choice, nil)
-				}
-				onPress(row, pick)
-				if ask.Owner != "mitosis" {
-					bindHotkey(panel, key, func() {
-						if !c.Now().Before(armed) && (field == nil || !field.Focused()) {
-							pick()
-						}
-					})
-				}
-			}
-		})
-		if ask.Free {
-			ui.Row().Style(style.Width(width), style.Padding(12, pad), style.Gap(10), style.Align(style.Center)).Children(func() {
-				submit := func() {
-					val := strings.TrimSpace(draft.Peek())
-					var ticked []string
-					for i, check := range checked {
-						if check.Peek() {
-							ticked = append(ticked, ask.Choices[i])
-						}
-					}
-					if val != "" || len(ticked) > 0 {
-						answer(&val, ticked)
-					}
-				}
-				hint := "Type an answer"
-				if ask.Multi {
-					hint = "Optional note"
-				}
-				field = ui.TextInputBase(draft).Placeholder(hint).OnSubmit(submit)
-				field.Style(style.Grow(1), style.MinWidth(0), style.Padding(12), style.Background(ink.Alpha(0.11)), style.TextColor(ink), style.PlaceholderColor(ink.Alpha(0.8)))
-				if len(ask.Choices) == 0 {
-					field.AutoFocus()
-				}
-				onPress(ui.Text("Send").Style(style.Padding(12, 18), style.Background(ink), style.TextColor(paper), style.FontWeight(style.Weight(strong))), submit)
-			})
-		}
-		ui.Row().Style(style.Width(width), style.Padding(0, pad, 12), style.Gap(12), style.Align(style.Center)).Children(func() {
-			ui.Text(cmp.Or(source, ask.Owner)).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.SingleLine(true), style.TextColor(ink))
-			onPress(ui.Text("Esc  Dismiss").Style(style.Padding(14, 0), style.TextColor(ink), style.FontWeight(style.Weight(strong))), func() { open.Set(false) })
-		})
-	})
-}
-
-// bindHotkey binds the key of a choice while the panel shows: a letter or a digit.
-func bindHotkey(panel ui.Element, key string, fn func()) {
-	if len(key) != 1 {
-		return
-	}
-	switch k := key[0]; {
-	case k >= 'a' && k <= 'z':
-		panel.OverlayShortcut(0, ui.KeyA+ui.Key(k-'a'), fn)
-	case k >= '1' && k <= '9':
-		panel.OverlayShortcut(0, ui.Key1+ui.Key(k-'1'), fn)
-	}
-}
-
 // reasoning says each level in words.
 var reasoning = map[string]string{"off": "no thinking", "minimal": "barely", "low": "light", "medium": "balanced", "high": "thorough", "xhigh": "very thorough", "max": "as long as it takes"}
-
-// modelSheet renders the persistent model & reasoning sheet inside a DialogBase that mounts
-// ONCE per open session (never torn down on background Mitosis updates, mouse hover, typing,
-// or reasoning clicks). The anchor rect is frozen at open time, ScrollView holds a persistent
-// ScrollState, and model rows never trigger a.bump() on hover so scrolling and clicking are
-// 100% reliable even while agents stream live.
-func (a *app) modelSheet() {
-	o, pal := a.o, p()
-	if a.modelScroll == nil {
-		a.modelScroll = ui.NewScrollState()
-	}
-	if a.modelFilterRev == nil {
-		a.modelFilterRev = ui.NewSignal(0)
-	}
-	if a.modelPickSig == nil {
-		a.modelPickSig = ui.NewSignal(a.modelPick)
-	} else {
-		a.modelPickSig.Set(a.modelPick)
-	}
-	bumpFilter := func() {
-		a.modelFilterRev.Set(a.modelFilterRev.Peek() + 1)
-	}
-	currentTab := func() *Tab {
-		if a.model == next {
-			return a.defaults[a.defaultOf]
-		}
-		return o.tab(a.model)
-	}
-	t0 := currentTab()
-	if t0 == nil {
-		return
-	}
-	if a.accountsOf != t0.Peer {
-		a.accountsOf, a.accounts = t0.Peer, nil
-		peer := t0.Peer
-		then(o, func(list []Account, err error) {
-			if a.accountsOf == peer {
-				a.accounts = list
-				bumpFilter()
-			}
-		}, "accounts", "machine", peer)
-	}
-	if a.providersOf != t0.Peer {
-		a.providersOf, a.providers = t0.Peer, nil
-		peer := t0.Peer
-		then(o, func(list []Provider, err error) {
-			if a.providersOf == peer {
-				a.providers = list
-				bumpFilter()
-			}
-		}, "providers", "machine", peer)
-	}
-
-	computeVisible := func(t *Tab) (visible, used, models, modelProviders []string) {
-		if t == nil {
-			return nil, nil, nil, nil
-		}
-		for _, id := range t.Models {
-			if prov, _, ok := strings.Cut(id, "/"); ok && prov != "" && !slices.Contains(modelProviders, prov) {
-				modelProviders = append(modelProviders, prov)
-			}
-		}
-		if a.modelProvider != "" && !slices.Contains(modelProviders, a.modelProvider) {
-			a.modelProvider = ""
-		}
-		models = t.Models
-		if a.modelProvider != "" {
-			prefix := a.modelProvider + "/"
-			models = make([]string, 0, len(t.Models))
-			for _, id := range t.Models {
-				if strings.HasPrefix(id, prefix) {
-					models = append(models, id)
-				}
-			}
-		}
-		q := strings.TrimSpace(a.query)
-		if q != "" {
-			visible = fuzzyFilterModels(models, q)
-			return visible, nil, models, modelProviders
-		}
-		def := a.defaults[t.Peer]
-		use := func(id string) {
-			if slices.Contains(models, id) && !slices.Contains(used, id) {
-				used = append(used, id)
-			}
-		}
-		if def != nil {
-			use(def.Model)
-		}
-		for _, x := range o.state.Tabs {
-			if x.Peer == t.Peer {
-				use(x.Model)
-			}
-		}
-		visible = append(visible, used...)
-		for _, id := range models {
-			if !slices.Contains(used, id) {
-				visible = append(visible, id)
-			}
-		}
-		return visible, used, models, modelProviders
-	}
-
-	pickModel := func(t *Tab, id string) {
-		if t == nil {
-			return
-		}
-		if t.ID == "" {
-			a.makeDefault(t.Peer, id, "")
-		} else {
-			t.Model = id
-			o.send("model", "tab", t.ID, "name", id)
-		}
-		a.model, a.query, a.modelProvider = "", "", ""
-		a.restorePromptFocus()
-		a.bump()
-	}
-
-	shiftReasoning := func(delta int) {
-		t := currentTab()
-		if t == nil || len(t.Levels) < 2 {
-			return
-		}
-		curIdx := slices.Index(t.Levels, t.Thinking)
-		if curIdx < 0 {
-			curIdx = 0
-		}
-		nextLvl := t.Levels[(curIdx+delta+len(t.Levels))%len(t.Levels)]
-		t.Thinking = nextLvl
-		if t.ID == "" {
-			a.makeDefault(t.Peer, "", nextLvl)
-		} else {
-			o.send("thinking", "tab", t.ID, "name", nextLvl)
-		}
-		bumpFilter()
-	}
-
-	kb := newKBList(&a.modelPick, true)
-	a.modelPickSig = kb.pickSig
-	movePick := func(delta int) {
-		t := currentTab()
-		vis, _, _, _ := computeVisible(t)
-		kb.move(delta, len(vis))
-	}
-
-	open := true
-	body := func() {
-		// Keyboard navigation operates cleanly via signals without tearing down the sheet.
-		ui.Shortcut(0, ui.KeyDown, func() { movePick(1) })
-		ui.Shortcut(0, ui.KeyUp, func() { movePick(-1) })
-		ui.Shortcut(ui.Ctrl, ui.KeyN, func() { movePick(1) })
-		ui.Shortcut(ui.Ctrl, ui.KeyP, func() { movePick(-1) })
-		ui.Shortcut(0, ui.KeyEnter, func() {
-			t := currentTab()
-			vis, _, _, _ := computeVisible(t)
-			if len(vis) > 0 {
-				pickModel(t, vis[clampIndex(a.modelPick, len(vis))])
-			}
-		})
-		ui.Shortcut(ui.Shift, ui.KeyTab, func() { shiftReasoning(1) })
-		ui.Shortcut(0, ui.KeyLeft, func() {
-			if strings.TrimSpace(a.query) == "" {
-				shiftReasoning(-1)
-			}
-		})
-		ui.Shortcut(0, ui.KeyRight, func() {
-			if strings.TrimSpace(a.query) == "" {
-				shiftReasoning(1)
-			}
-		})
-		ui.Shortcut(0, ui.KeyEscape, func() {
-			a.model, a.query, a.modelProvider = "", "", ""
-			a.restorePromptFocus()
-			a.bump()
-		})
-
-		// 1. Header: current model + make default + providers ›
-		type headerKey struct {
-			model, thinking, defModel, where string
-			home                             bool
-		}
-		ui.DynamicOn(func() headerKey {
-			_ = a.bothRev()
-			_ = a.modelFilterRev.Get()
-			t := currentTab()
-			if t == nil {
-				return headerKey{}
-			}
-			var defModel string
-			if d := a.defaults[t.Peer]; d != nil {
-				defModel = d.Model
-			}
-			return headerKey{model: t.Model, thinking: t.Thinking, defModel: defModel, where: t.Where, home: t.ID == ""}
-		}, func(headerKey) {
-			t := currentTab()
-			if t == nil {
-				return
-			}
-			home, def := t.ID == "", a.defaults[t.Peer]
-			provider, name, _ := strings.Cut(t.Model, "/")
-			ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center), style.Padding(12, 14, 0)).Children(func() {
-				dot(pal.fg, 6, false, false)
-				ui.Text(cmp.Or(name, "no model")).Style(style.FontSize(14), style.FontWeight(style.Weight(strong)), style.SingleLine(true), style.Shrink(1))
-				if sub := strings.Join(nonEmpty(provider, map[bool]string{true: t.Where}[home]), " · "); sub != "" {
-					ui.Text(sub).Style(style.FontSize(11.5), style.TextColor(pal.meta), style.SingleLine(true), style.Shrink(1))
-				}
-				ui.Spacer()
-				if !home && def != nil && t.Model != "" && t.Model != def.Model {
-					b := ui.Row().Style(style.Padding(5, 10), style.Radius(soft), style.Align(style.Center), style.BorderWidth(1), style.BorderColor(pal.rule), style.Cursor(style.CursorPointer))
-					hover(b, pal.hover)
-					b.Children(func() {
-						ui.Text("make default").Style(style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(pal.fg), style.SingleLine(true))
-					})
-					onPress(b, func() {
-						a.makeDefault(t.Peer, t.Model, t.Thinking)
-						bumpFilter()
-					})
-				}
-				provBtn := control(func() {
-					ui.Text("providers ›").Style(style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(pal.mute))
-				}).Tooltip("Connect and edit providers  " + keys(","))
-				onPress(provBtn, func() {
-					a.model, a.query, a.modelProvider = "", "", ""
-					a.push(screen{kind: "providers", peer: t.Peer})
-					a.bump()
-				})
-			})
-		})
-
-		// 2. Persistent Search Input (never unmounts while typing or streaming!)
-		in := field(&a.query, "Search models", false)
-		in.Style(style.Margin(10, 12, 6)).AutoFocus()
-		in.OnChange(func() {
-			kb.lockPointer()
-			kb.set(0)
-			a.modelScroll.ScrollTo(0, 0)
-			bumpFilter()
-		})
-		in.OnSubmit(func() {
-			t := currentTab()
-			vis, _, _, _ := computeVisible(t)
-			if len(vis) > 0 {
-				pickModel(t, vis[clampIndex(a.modelPick, len(vis))])
-			}
-		})
-
-		// 3. Provider Filter Chips (rebuild only when provider filter, models, or accounts change)
-		type chipKey struct {
-			selected  string
-			nModels   int
-			nAccounts int
-		}
-		ui.DynamicOn(func() chipKey {
-			_ = a.bothRev()
-			_ = a.modelFilterRev.Get()
-			t := currentTab()
-			nModels := 0
-			if t != nil {
-				nModels = len(t.Models)
-			}
-			return chipKey{selected: a.modelProvider, nModels: nModels, nAccounts: len(a.accounts)}
-		}, func(chipKey) {
-			t := currentTab()
-			_, _, _, modelProviders := computeVisible(t)
-			if len(modelProviders) <= 1 {
-				return
-			}
-			ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Width(style.Fill), style.Padding(0, 12, 6)).Children(func() {
-				ui.Row().Style(style.Gap(4), style.Align(style.Center)).Children(func() {
-					allOn := a.modelProvider == ""
-					allChip := ui.Row().Key("mp:all").Style(style.Padding(3, 8), style.Radius(6))
-					if allOn {
-						allChip.Style(style.Background(pal.recessed))
-					} else {
-						hover(allChip, pal.hover)
-					}
-					allChip.Children(func() {
-						ui.Text("all").Style(style.FontSize(11.5), style.FontWeight(style.Weight(map[bool]int{true: medium, false: 400}[allOn])), style.TextColor(map[bool]style.Color{true: pal.fg, false: pal.meta}[allOn]), style.SingleLine(true))
-					})
-					onPress(allChip, func() {
-						a.modelProvider = ""
-						a.modelPick = 0
-						a.modelPickSig.Set(0)
-						a.modelScroll.ScrollTo(0, 0)
-						bumpFilter()
-					})
-					for _, prov := range modelProviders {
-						prov := prov
-						on := a.modelProvider == prov
-						var sub string
-						var low bool
-						for _, acc := range a.accounts {
-							if acc.Provider == prov && acc.Active {
-								if len(acc.Windows) > 0 {
-									win := slices.MinFunc(acc.Windows, func(p, q Window) int { return int(p.Left - q.Left) })
-									sub = fmt.Sprintf("%d%%", int(math.Round(win.Left)))
-									low = win.Left < 15
-								} else if acc.Name != "" {
-									sub = acc.Name
-								}
-								break
-							}
-						}
-						chip := ui.Row().Key("mp:"+prov).Style(style.Padding(3, 8), style.Gap(5), style.Radius(6), style.Align(style.Center))
-						if on {
-							chip.Style(style.Background(pal.recessed))
-						} else {
-							hover(chip, pal.hover)
-						}
-						chip.Children(func() {
-							ui.Text(prov).Style(style.FontSize(11.5), style.FontWeight(style.Weight(map[bool]int{true: medium, false: 400}[on])), style.TextColor(map[bool]style.Color{true: pal.fg, false: pal.mute}[on]), style.SingleLine(true))
-							if sub != "" {
-								ui.Text(sub).Style(style.FontSize(10.5), style.TextColor(map[bool]style.Color{true: rupture, false: pal.meta}[low]), style.SingleLine(true))
-							}
-						})
-						onPress(chip, func() {
-							if on {
-								a.modelProvider = ""
-							} else {
-								a.modelProvider = prov
-							}
-							a.modelPick = 0
-							a.modelPickSig.Set(0)
-							a.modelScroll.ScrollTo(0, 0)
-							bumpFilter()
-						})
-					}
-				})
-			})
-		})
-
-		// 4. Persistent Scrollable Model List (TrackScroll preserves Y across all updates;
-		// NEVER rebuilds on hover, NEVER rebuilds on unrelated background streaming;
-		// kbList locks out stationary mouse hover during keyboard arrow navigation & auto-scrolls!)
-		ui.ScrollView().
-			Key("model-sheet-scroll").
-			TrackScroll(a.modelScroll).
-			OnPointerMove(kb.onPointerMove).
-			Style(style.Width(style.Fill), style.MaxHeight(300), style.Overflow(style.Scroll), style.Shrink(1), style.Padding(0, 4, 4)).
-			Children(func() {
-				type listKey struct {
-					query     string
-					provider  string
-					curModel  string
-					defModel  string
-					nModels   int
-					loaded    bool
-					filterRev int
-				}
-				ui.DynamicOn(func() listKey {
-					_ = a.bothRev()
-					frev := a.modelFilterRev.Get()
-					t := currentTab()
-					if t == nil {
-						return listKey{}
-					}
-					var defModel string
-					if d := a.defaults[t.Peer]; d != nil {
-						defModel = d.Model
-					}
-					return listKey{
-						query:     strings.TrimSpace(a.query),
-						provider:  a.modelProvider,
-						curModel:  t.Model,
-						defModel:  defModel,
-						nModels:   len(t.Models),
-						loaded:    t.Loaded,
-						filterRev: frev,
-					}
-				}, func(k listKey) {
-					t := currentTab()
-					if t == nil {
-						return
-					}
-					def := a.defaults[t.Peer]
-					visible, used, models, _ := computeVisible(t)
-					kb.resetRows()
-					kb.clamp(len(visible))
-
-					modelRow := func(idx int, key, short, prov, id string) {
-						isDef := def != nil && id == def.Model
-						chosen := id == t.Model
-						row := ui.Row().Key(key).Style(
-							style.Width(style.Fill),
-							style.Padding(8, 12),
-							style.Radius(8),
-							style.Gap(10),
-							style.Align(style.Center),
-						)
-						kb.bindRow(idx, row, pal.raised)
-						row.Children(func() {
-							w := 400
-							if chosen {
-								w = strong
-							}
-							ui.Text(short).Style(style.Grow(1), style.Basis(0), style.FontWeight(style.Weight(w)), style.SingleLine(true)).Tooltip(short)
-							note := strings.Join(nonEmpty(prov, map[bool]string{true: "default"}[isDef]), " · ")
-							if note != "" {
-								label(note).Style(style.TextColor(pal.meta))
-							}
-							if chosen {
-								dot(pal.fg, 6, false, false)
-							}
-						})
-						onPress(row, func() {
-							pickModel(currentTab(), id)
-						})
-					}
-
-					if k.query != "" {
-						for idx, id := range visible {
-							prov, short, hasSlash := strings.Cut(id, "/")
-							if !hasSlash {
-								short, prov = id, ""
-							}
-							modelRow(idx, "q:"+id, short, prov, id)
-						}
-						if len(visible) == 0 && len(models) > 0 {
-							label("no matching models").Style(style.TextColor(pal.meta), style.Padding(10, 12))
-						}
-					} else {
-						var last string
-						idx := 0
-						for _, id := range used {
-							if last != "in use" {
-								last = "in use"
-								label("in use").Style(style.TextColor(pal.meta), style.Padding(10, 12, 2))
-							}
-							prov, short, hasSlash := strings.Cut(id, "/")
-							if !hasSlash {
-								short, prov = id, ""
-							}
-							modelRow(idx, "in use:"+id, short, prov, id)
-							idx++
-						}
-						for _, id := range models {
-							if slices.Contains(used, id) {
-								continue
-							}
-							group, short, hasSlash := strings.Cut(id, "/")
-							if !hasSlash {
-								group, short = "models", id
-							}
-							if group != last {
-								last = group
-								label(group).Style(style.TextColor(pal.meta), style.Padding(10, 12, 2))
-							}
-							modelRow(idx, group+":"+id, short, "", id)
-							idx++
-						}
-					}
-					if len(t.Models) == 0 {
-						label(map[bool]string{true: "no model: connect a provider", false: "reading models…"}[t.Loaded]).Style(style.TextColor(pal.meta), style.Padding(10, 12))
-					}
-				})
-			})
-
-		// 5. Accounts on this provider
-		type acctKey struct {
-			provider  string
-			nAccounts int
-			filterRev int
-		}
-		ui.DynamicOn(func() acctKey {
-			_ = a.bothRev()
-			frev := a.modelFilterRev.Get()
-			t := currentTab()
-			var prov string
-			if t != nil {
-				prov, _, _ = strings.Cut(t.Model, "/")
-			}
-			return acctKey{provider: cmp.Or(a.modelProvider, prov), nAccounts: len(a.accounts), filterRev: frev}
-		}, func(k acctKey) {
-			if t := currentTab(); t != nil {
-				a.accountsOn(t, k.provider)
-			}
-		})
-
-		// 6. Reasoning segmented bar (isolated reactive scope: instant click, zero dialog teardown!)
-		type reasoningKey struct {
-			thinking  string
-			levels    string
-			filterRev int
-		}
-		ui.DynamicOn(func() reasoningKey {
-			_ = a.bothRev()
-			frev := a.modelFilterRev.Get()
-			t := currentTab()
-			if t == nil {
-				return reasoningKey{}
-			}
-			return reasoningKey{thinking: t.Thinking, levels: strings.Join(t.Levels, ","), filterRev: frev}
-		}, func(reasoningKey) {
-			t := currentTab()
-			if t == nil || len(t.Levels) == 0 {
-				return
-			}
-			home := t.ID == ""
-			rule(pal.rule)
-			ui.Column().Style(style.Width(style.Fill), style.Padding(10, 16, 14)).Children(func() {
-				ui.Row().Style(style.Width(style.Fill)).Children(func() {
-					label("reasoning").Style(style.Grow(1), style.TextColor(pal.meta))
-					ui.Text(cmp.Or(reasoning[t.Thinking], t.Thinking)).Style(style.FontSize(small), style.TextColor(pal.mute))
-				})
-				ui.Row().Style(style.Width(style.Fill), style.Padding(3), style.Gap(3), style.Radius(8), style.Background(pal.recessed), style.BorderWidth(1), style.BorderColor(pal.rule), style.Margin(8, 0, 0)).Children(func() {
-					for _, l := range t.Levels {
-						l := l
-						on := l == t.Thinking
-						bg := map[bool]style.Color{true: pal.fg, false: style.Transparent}[on]
-						ink := map[bool]style.Color{true: pal.bg, false: pal.fg}[on]
-						seg := ui.Row().Key(l).Style(style.Grow(1), style.Basis(0), style.Padding(7, 0, 7, 0), style.Radius(6), style.Justify(style.Center), style.Align(style.Center), style.Background(bg), ui.Animate(&ui.Transition{Animation: pressing, Colors: true}))
-						seg.Children(func() {
-							ui.Text(strings.NewReplacer("minimal", "min", "medium", "med").Replace(l)).Style(style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(ink), style.SingleLine(true))
-						})
-						onPress(seg, func() {
-							cur := currentTab()
-							if cur == nil {
-								return
-							}
-							cur.Thinking = l
-							if home {
-								a.makeDefault(cur.Peer, cur.Model, l)
-							} else {
-								o.send("thinking", "tab", cur.ID, "name", l)
-							}
-							bumpFilter()
-						})
-					}
-				})
-			})
-		})
-	}
-	closeModel := func() {
-		a.model, a.query, a.modelProvider = "", "", ""
-		a.restorePromptFocus()
-	}
-	// Over a screen (Providers) no prompt box shows to open out of: the sheet is a dialog there.
-	if len(a.stack) > 0 {
-		modal(&open, 420, body, closeModel)
-	} else {
-		anchor := a.modelAnchor
-		if anchor.W == 0 && anchor.H == 0 && a.active != nil && a.active.modelAt.Valid() {
-			anchor = a.active.modelAt.Bounds()
-			if anchor.W > 0 || anchor.H > 0 {
-				a.modelAnchor = anchor
-			}
-		}
-		popoverRect(anchor, &open, 400, a.keyed, body, closeModel)
-	}
-	if !open {
-		a.model, a.query, a.modelProvider = "", "", ""
-		a.restorePromptFocus()
-	}
-}
-
-// accountsOn lists the accounts the model's provider has on the machine the session runs on, as
-// that machine lists them: the one in use marked, the others a click away with what their plans
-// have left.
-func (a *app) accountsOn(t *Tab, provider string) {
-	pal := p()
-	var mine []Account
-	for _, x := range a.accounts {
-		if x.Provider == provider {
-			mine = append(mine, x)
-		}
-	}
-	if len(mine) == 0 {
-		return
-	}
-	rule(pal.rule)
-	ui.Column().Style(style.Width(style.Fill), style.Padding(10, 16, 6)).Children(func() {
-		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
-			label(strings.Join(nonEmpty("account", provider, t.Where), " · ")).Style(style.Grow(1), style.TextColor(pal.meta))
-			if press(control(func() {
-				ui.Text("+ sign in").Style(style.FontSize(11), style.FontWeight(style.Weight(medium)), style.TextColor(pal.mute))
-			}).Tooltip("Sign in or manage accounts")) {
-				a.model, a.query, a.modelProvider = "", "", ""
-				a.push(screen{kind: "providers", peer: t.Peer})
-			}
-		})
-		for _, x := range mine {
-			x := x
-			row := ui.Row().Key("acc:"+x.Provider+":"+x.ID).Style(style.Width(style.Fill), style.Padding(6, 4), style.Gap(8), style.Radius(6), style.Align(style.Center))
-			if !x.Active {
-				hover(row, pal.hover)
-			}
-			row.Children(func() {
-				ink, w := pal.rule, 400
-				if x.Active {
-					ink, w = pal.fg, strong
-				}
-				dot(ink, 8, false, false)
-				ui.Text(x.Name).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.FontSize(13.5), style.FontWeight(style.Weight(w)), style.SingleLine(true))
-				if x.Plan != "" {
-					ui.Text(x.Plan).Style(style.FontSize(11), style.TextColor(pal.meta), style.SingleLine(true))
-				}
-				if len(x.Windows) > 0 {
-					win := slices.MinFunc(x.Windows, func(p, q Window) int { return int(p.Left - q.Left) })
-					qInk := pal.meta
-					if win.Left < 15 {
-						qInk = rupture
-					}
-					quota := fmt.Sprintf("%d%% left", int(math.Round(win.Left)))
-					if win.Resets > 0 {
-						quota += " · " + resetsAt(win.Resets)
-					}
-					ui.Text(quota).Style(style.FontSize(11.5), style.TextColor(qInk), style.SingleLine(true))
-				}
-			})
-			if !x.Active && press(row) {
-				peer := t.Peer
-				then(a.o, func(_ struct{}, err error) {
-					if err != nil {
-						a.say(err.Error())
-					}
-					a.accountsOf = "" // read them again in place
-					delete(a.reading, peer)
-					a.readDefault(peer)
-				}, "account", "machine", peer, "provider", x.Provider, "account", x.ID)
-			}
-		}
-	})
-}

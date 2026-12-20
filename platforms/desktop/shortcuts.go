@@ -32,11 +32,10 @@ func desktopShortcuts() []shortcutGroup {
 				{[]string{mod, "T"}, "New tab (conversation, terminal or file)"},
 				{[]string{mod, "K / P"}, "Go to a conversation or action"},
 				{[]string{"↑ / ↓ or Ctrl+P / N"}, "Move through results in Go to or New tab"},
-				{[]string{mod, "W"}, "Close active pane or tab"},
-				{[]string{mod, "⇧", "T"}, "Reopen last closed tab"},
+				{[]string{mod, "W"}, "Close the focused pane, when there are several"},
 				{[]string{mod, "1–9"}, "Jump to tab 1–8 or last tab (⌘' for 4 on AZERTY)"},
 				{[]string{"⇧", "← / →"}, "Previous / next workspace tab"},
-				{[]string{mod, "G"}, "Agent overview grid"},
+				{[]string{mod, "G"}, "Overview of every conversation"},
 				{[]string{mod, ","}, "Settings"},
 			},
 		},
@@ -49,7 +48,10 @@ func desktopShortcuts() []shortcutGroup {
 				{[]string{mod, "⇧", "↩"}, "Zoom / restore active split pane"},
 				{[]string{opt, "Click"}, "Open file, link, or thread in right split"},
 				{[]string{opt, "⇧", "Click"}, "Open file, link, or thread in bottom split"},
-				{[]string{mod, "S"}, "Save open file"},
+				{[]string{mod, "N"}, "New file beside the open one (it is written once you leave it)"},
+				{[]string{mod, "S"}, "Write the open file now (it also saves itself as you type)"},
+				{[]string{mod, "F"}, "Find in the open file"},
+				{[]string{"Tab / ⇧", "Tab"}, "Indent or outdent a list item in Markdown"},
 				{[]string{"@"}, "Search the current folder in Go to or New tab"},
 				{[]string{"@shared:"}, "Search shared files in Go to or New tab"},
 				{[]string{"Tab"}, "Complete a path in either search or @file in the prompt"},
@@ -140,7 +142,7 @@ func (a *app) shortcutsSheet() {
 	scroll.ScrollTo(0, 0)
 	ui.DialogBase(open, func(backdrop, panel ui.Element) {
 		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.42)))
-		panel.Style(s.Direction(s.Vertical), s.MaxWidth(680), s.Width(s.Fill), s.Margin(0, 24), s.Radius(12), s.Background(pal.bg), s.BorderWidth(1), s.BorderColor(pal.rule), s.Overflow(s.Clip))
+		panel.Style(s.Direction(s.Vertical), s.MaxWidth(680), s.Width(s.Fill), s.Margin(0, 24), s.Radius(12), s.Background(pal.bg), s.Overflow(s.Clip))
 		ui.Shortcut(0, ui.KeyEscape, func() { open.Set(false) })
 
 		ui.Column().Style(s.Width(s.Fill), s.Gap(12), s.Padding(14, 16, 16)).Children(func() {
@@ -160,10 +162,10 @@ func (a *app) shortcutsSheet() {
 					a.shortcutsFocused = true
 					in.AutoFocus()
 				}
-				hover(ui.Row().Key("shortcuts-close").Style(s.Padding(2, 7), s.Radius(5), s.Background(pal.recessed), s.BorderWidth(1), s.BorderColor(pal.rule)), pal.hover).OnClick(func() {
+				hover(ui.Row().Key("shortcuts-close").Style(s.Padding(2, 7), s.Radius(5), s.Background(pal.recessed)), pal.hover).OnClick(func() {
 					open.Set(false)
 				}).Children(func() {
-					ui.Text("Esc").Style(s.FontSize(11), s.TextColor(pal.meta), s.SingleLine(true))
+					ui.Text("Esc").Style(s.FontSize(12), s.TextColor(pal.meta), s.SingleLine(true))
 				})
 			})
 			ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(pal.rule.Alpha(0.7)))
@@ -204,8 +206,8 @@ func (a *app) shortcutsSheet() {
 										ui.Text(it.desc).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.FontSize(12), s.TextColor(pal.mute), s.MaxLines(2))
 										ui.Row().Style(s.Gap(3), s.Align(s.Center)).Children(func() {
 											for ki, k := range it.keys {
-												ui.Row().Key(it.desc+"-"+k+string(rune('0'+ki))).Style(s.Padding(2, 6), s.Radius(4), s.Background(pal.recessed), s.BorderWidth(1), s.BorderColor(pal.rule), s.Align(s.Center)).Children(func() {
-													ui.Text(k).Style(s.FontSize(11), s.FontWeight(s.Weight(medium)), s.TextColor(pal.fg), s.SingleLine(true))
+												ui.Row().Key(it.desc+"-"+k+string(rune('0'+ki))).Style(s.Padding(2, 6), s.Radius(4), s.Background(pal.recessed), s.Align(s.Center)).Children(func() {
+													ui.Text(k).Style(s.FontSize(12), s.FontWeight(s.Weight(medium)), s.TextColor(pal.fg), s.SingleLine(true))
 												})
 											}
 										})

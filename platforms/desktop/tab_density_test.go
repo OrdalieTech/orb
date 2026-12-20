@@ -57,16 +57,24 @@ func TestWorkspaceTabDensity(t *testing.T) {
 	if chip(2).Bounds().W <= prevActiveW*0.7 || chip(count-1).Bounds().W >= prevActiveW {
 		t.Fatalf("focus switch did not reallocate active hero width: old=%v->%v new=%v", prevActiveW, chip(count-1).Bounds().W, chip(2).Bounds().W)
 	}
-	a.reorderWorkspace(2, 0)
+	// The view puts the conversation shown first (activity): its tab leads the strip, visible.
+	o.state.Tabs = append([]Tab{tabs[2]}, append(append([]Tab(nil), tabs[:2]...), tabs[3:]...)...)
 	a.bump()
 	frames(tt, o)
-	checkVisible(0)
-	if err := tt.Click("×"); err != nil {
-		t.Fatal(err)
+	if a.workspaces[0].root.tab != "tab-2" || a.activeWS != 0 {
+		t.Fatalf("the strip did not follow the view: first %q, active %d", a.workspaces[0].root.tab, a.activeWS)
 	}
+	checkVisible(0)
+	// A lone conversation has no close: conversations are never closed. The view letting one go
+	// (tab-11, seen least) is what takes a tab away.
+	if _, ok := tt.Find("×"); ok {
+		t.Fatal("a lone conversation's tab offers to close it")
+	}
+	o.state.Tabs = o.state.Tabs[:count-1]
+	a.bump()
 	frames(tt, o)
 	if len(a.workspaces) != count-1 {
-		t.Fatalf("close in crowded strip left %d workspaces", len(a.workspaces))
+		t.Fatalf("the view unloaded one: %d workspaces", len(a.workspaces))
 	}
 
 	tt.Resize(1760, 820)
@@ -74,23 +82,30 @@ func TestWorkspaceTabDensity(t *testing.T) {
 	if wide := chip(2).Bounds().W; wide <= dense || wide > 248 || scroll.MaxX() > 1 {
 		t.Fatalf("after widening, tab grew from %v to %v, overflow %v", dense, wide, scroll.MaxX())
 	}
-	a.selectWorkspace(0, false)
-	a.place(a.active, "right", a.workspaces[1].root.tab, false)
+	// Split the short "A" (tab-0) with tab-1 beside it.
+	at, _ := a.workspaceOf("tab-0")
+	a.selectWorkspace(at, false)
+	a.place(a.active, "right", "tab-1", false)
 	a.bump()
 	frames(tt, o)
-	group := chip(0).Bounds().W
+	split := a.workspaces[a.activeWS]
+	pill := func() ui.Element { return a.wsTabEls[split.id] }
+	group := pill().Bounds().W
 	tt.Resize(1040, 820)
 	frames(tt, o)
-	if w := chip(0).Bounds().W; w >= group || w < 140 {
+	if w := pill().Bounds().W; w >= group || w < 140 {
 		t.Fatalf("split resized from %v to %v", group, w)
 	}
-	checkVisible(0)
+	if el := pill(); el.Shown().W < el.Bounds().W-1 {
+		t.Fatalf("the split's tab is cut: %+v of %+v", el.Shown(), el.Bounds())
+	}
 	if err := tt.Click("×"); err != nil {
 		t.Fatal(err)
 	}
 	frames(tt, o)
-	if !a.workspaces[0].root.leaf() || len(a.workspaces) != count-2 {
-		t.Fatal("close should remove only the focused pane from the split")
+	// Only the focused pane goes; its conversation, which the view keeps, has its own tab again.
+	if !split.root.leaf() || len(a.workspaces) != count-1 {
+		t.Fatalf("closing a pane of the split: split %v, %d workspaces", !split.root.leaf(), len(a.workspaces))
 	}
 }
 

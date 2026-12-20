@@ -35,40 +35,44 @@ var (
 )
 
 var (
-	texte    = style.Hex("#FFFFFF")
-	rupture  = style.Hex("#F54B24")
+	texte = style.Hex("#FFFFFF")
+	// rupture is the needs-you fill (stamp, question takeover); text on panes takes pal.ruptureInk.
+	rupture  = style.LightDark(style.Hex("#EC401A"), style.Hex("#FF4E26"))
 	blue     = style.Hex("#0044CC")
 	charcoal = style.Hex("#161614")
 )
 
-// Orb paper and matte black with inks from Steph Ango's Flexoki (https://stephango.com/flexoki).
-type palette struct{ bg, fg, mute, meta, rule, raised, hover, recessed, amber, active style.Color }
+// palette holds the tokens of docs/DESIGN.md for one theme. bg, rule and hover are the names the
+// older screens use for panel, track and recessed.
+type palette struct {
+	side, panel, raised, recessed, sunk, track  style.Color
+	fg, mute, meta, faint                       style.Color
+	ruptureInk, crimson, amber, onAmber, active style.Color
+	plus, minus                                 style.Color
+	bg, rule, hover                             style.Color
+}
+
+func makePalette(pl palette) palette {
+	pl.bg, pl.rule, pl.hover = pl.panel, pl.track, pl.recessed
+	return pl
+}
 
 var (
-	light = palette{
-		bg:       style.Hex("#ECEAE3"),
-		fg:       style.Hex("#1C1C19"),
-		mute:     style.Hex("#403E3C"),
-		meta:     style.Hex("#575653"),
-		amber:    style.Hex("#9D4310"),
-		active:   style.Hex("#126558"),
-		rule:     style.Hex("#D3CFC6"),
-		raised:   style.Hex("#F6F5F0"),
-		hover:    style.Hex("#DDD9CF"),
-		recessed: style.Hex("#E3E0D8"),
-	}
-	dark = palette{
-		bg:       style.Hex("#111211"),
-		fg:       style.Hex("#E5E3DD"),
-		mute:     style.Hex("#CECDC3"),
-		meta:     style.Hex("#A9A69E"),
-		amber:    style.Hex("#F9AE77"),
-		active:   style.Hex("#5ABDAC"),
-		rule:     style.Hex("#403E3C"),
-		raised:   style.Hex("#191A18"),
-		hover:    style.Hex("#343331"),
-		recessed: style.Hex("#282726"),
-	}
+	// Light is neutral aluminium grey, never beige or warm paper.
+	light = makePalette(palette{
+		side: style.Hex("#DADAD8"), panel: style.Hex("#E7E7E5"), raised: style.Hex("#F3F3F2"),
+		recessed: style.Hex("#DCDCDA"), sunk: style.Hex("#CDCDCA"), track: style.Hex("#C2C2BF"),
+		fg: style.Hex("#111111"), mute: style.Hex("#333333"), meta: style.Hex("#4F4F4D"), faint: style.Hex("#686866"),
+		ruptureInk: style.Hex("#B8300F"), crimson: style.Hex("#A52D12"), amber: style.Hex("#B5480C"),
+		onAmber: style.Hex("#FFFFFF"), active: style.Hex("#0F6B5C"), plus: style.Hex("#1E7E5B"), minus: style.Hex("#B23A1E"),
+	})
+	dark = makePalette(palette{
+		side: style.Hex("#0A0B0A"), panel: style.Hex("#121312"), raised: style.Hex("#191A18"),
+		recessed: style.Hex("#1F201D"), sunk: style.Hex("#2A2B27"), track: style.Hex("#34352F"),
+		fg: style.Hex("#E8E6E0"), mute: style.Hex("#C9C7BF"), meta: style.Hex("#A5A29A"), faint: style.Hex("#85827B"),
+		ruptureInk: style.Hex("#FF4E26"), crimson: style.Hex("#C73D1E"), amber: style.Hex("#F9AE77"),
+		onAmber: style.Hex("#101110"), active: style.Hex("#5ABDAC"), plus: style.Hex("#5CC48F"), minus: style.Hex("#FF7A5C"),
+	})
 	// A peer's hue (1 to 8, as the view assigns them; 0 = auto / ink): eight distinct
 	// matte Teenage Engineering encoder-cap tones apart from signal vermilion, light then dark.
 	hues = [][2]string{
@@ -84,23 +88,89 @@ var (
 	hueNames = []string{"cobalt", "emerald", "amber", "violet", "cyan", "magenta", "tangerine", "lime"}
 )
 
-// Even sizes give Curly's half-em cells whole pixels at both 1x and 2x.
+// Desktop sizes of docs/DESIGN.md: 12 caption, 12.5 previews and labels, 13.5 UI and step lines,
+// 14 sidebar titles and nav, 15 messages, composer and titles, 15.5 prose.
 const (
-	title, body, small, labelSize = 18, 14, 14, 12
+	title, body, small, labelSize = 15, 13.5, 13.5, 12
+	secondary, navSize, prose     = 12.5, 14, 15.5
 	medium, strong                = 500, 600
-	soft, pane                    = 2, 3 // machined teenage engineering aluminum chamfer
 	margin                        = 16
-	mono                          = "Iosevka Term Curly"
+	// Radius 2 for stamps and keys, 4 for rows, chips, code, buttons and the send button, 6 for
+	// bubbles, choices and the composer. Floating controls are fully round: the running pill is a
+	// capsule, its radius half its height. Nothing else is round.
+	soft, pane, rowR, bubbleR, composerR = 2, 4, 4, 6, 6
+	pillH                                = 34
+	// Two voices: Orb Sans for what people read and write, Term Curly for what machines produce.
+	sans, mono = "Orb Sans", "Iosevka Term Curly"
+	human      = sans + ", " + mono + ", sans-serif"
+	machine    = mono + ", monospace"
 )
+
+// float is the fill of what floats over content (composer, running pill, menus, sheets): one
+// step brighter than what is under it, raised in light and recessed in dark. The composer, menus
+// and sheets stay flat; only floating controls add a shadow.
+func (pl *palette) float() style.Color {
+	if pl == &dark {
+		return pl.recessed
+	}
+	return pl.raised
+}
+
+// pillShadow is the one soft shadow the running pill lifts with, the same in both themes: 0 2px
+// 8px, black at 8%. Content surfaces never cast one.
+var pillShadow = style.Shadow(style.BoxShadow{Y: 2, Blur: 8, Color: style.RGBA(0, 0, 0, 0.08)})
+
+// A panel or window over content (the model panel, menus, pickers, the Settings window) has a
+// hairline edge, 1px black at 9% in light and white at 8% in dark, drawn as a shadow so it follows
+// the radius, and two shadows under it: panels 0 2px 6px and 0 8px 24px, windows 0 2px 6px and
+// 0 18px 50px.
+var (
+	hairline     = style.BoxShadow{Spread: 1, Color: style.LightDark(style.RGBA(0, 0, 0, 0.09), style.RGBA(255, 255, 255, 0.08))}
+	near         = style.BoxShadow{Y: 2, Blur: 6, Color: style.LightDark(style.RGBA(0, 0, 0, 0.06), style.RGBA(0, 0, 0, 0.40))}
+	panelShadow  = style.Shadow(hairline, near, style.BoxShadow{Y: 8, Blur: 24, Color: style.LightDark(style.RGBA(0, 0, 0, 0.10), style.RGBA(0, 0, 0, 0.50))})
+	windowShadow = style.Shadow(hairline, near, style.BoxShadow{Y: 18, Blur: 50, Color: style.LightDark(style.RGBA(0, 0, 0, 0.16), style.RGBA(0, 0, 0, 0.60))})
+)
+
+// panelMenu gives a menu drawn in the window the panel's edge and shadows, in place of MyGo's
+// border; the system's menus take no style.
+func panelMenu(fill func(*ui.Menu)) func(*ui.Menu) {
+	return func(m *ui.Menu) {
+		m.Style(style.BorderWidth(0), panelShadow)
+		fill(m)
+	}
+}
+
+// onFloat is a fill one step further up, for what sits on a floating surface: a hovered row, a
+// key, a field.
+func (pl *palette) onFloat() style.Color {
+	if pl == &dark {
+		return pl.sunk
+	}
+	return pl.recessed
+}
+
+// failInk is failure set as text: crimson on aluminium; on dark panes crimson reads under 4.5:1,
+// so the red ink takes its place there. The 失敗 stamp keeps its crimson fill.
+func (pl *palette) failInk() style.Color {
+	if pl == &dark {
+		return pl.ruptureInk
+	}
+	return pl.crimson
+}
+
+// code sets text in the machine voice.
+func code() style.Attr { return style.Font(machine) }
 
 // Motion, in Emil Kowalski's terms: strong curves rather than the built-in ones, and UI under 300 ms.
 // Entering and pressing ease out; what moves on screen eases in and out. Nothing a key does animates.
 var (
-	easeOut = ui.CubicBezier(0.23, 1, 0.32, 1)
+	easeOut   = ui.CubicBezier(0.23, 1, 0.32, 1)
+	easeInOut = ui.CubicBezier(0.77, 0, 0.175, 1)
+	drawer    = ui.CubicBezier(0.32, 0.72, 0, 1)
 
-	pressing = ui.Animation{Duration: 120 * time.Millisecond, Ease: easeOut}                            // a press gives way
+	pressing = ui.Animation{Duration: 100 * time.Millisecond, Ease: easeOut}                            // a press gives way
 	hovering = ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.CubicBezier(0.25, 0.1, 0.25, 1)} // a colour, eased both ways
-	opening  = ui.Animation{Duration: 200 * time.Millisecond, Ease: easeOut}                            // popovers, folds
+	opening  = ui.Animation{Duration: 160 * time.Millisecond, Ease: easeOut}                            // menus, pickers, folds
 	// A tab's content coming in under its bar, by pointer only: quick and short.
 	switching = ui.Animation{Duration: 180 * time.Millisecond, Ease: easeOut}
 	// A passing note rises and sinks, softer than the rest.
@@ -132,18 +202,29 @@ func hue(n int, here style.Color) style.Color {
 	return style.Hex(h[0])
 }
 
-//go:embed assets/font/*.ttf
+//go:embed assets/font/iosevka_thin.ttf assets/font/iosevka_light.ttf assets/font/iosevka_regular.ttf
+//go:embed assets/font/iosevka_medium.ttf assets/font/iosevka_semibold.ttf assets/font/iosevka_bold.ttf
+//go:embed assets/font/orb_sans_*.ttf
 var fonts embed.FS
 
 // Register before MyGo measures any view, including in a standalone binary and the tester.
 func init() {
-	for _, weight := range []string{"regular", "medium", "semibold", "bold"} {
+	for _, weight := range []string{"thin", "light", "regular", "medium", "semibold", "bold"} {
 		data, err := fonts.ReadFile("assets/font/iosevka_" + weight + ".ttf")
 		if err != nil {
 			panic(err)
 		}
 		if err := ui.RegisterFont(data, mono); err != nil {
 			log.Printf("register %s %s: %v", mono, weight, err)
+		}
+	}
+	for _, weight := range []string{"regular", "medium", "semibold"} {
+		data, err := fonts.ReadFile("assets/font/orb_sans_" + weight + ".ttf")
+		if err != nil {
+			panic(err)
+		}
+		if err := ui.RegisterFont(data, sans); err != nil {
+			log.Printf("register %s %s: %v", sans, weight, err)
 		}
 	}
 }
@@ -160,7 +241,7 @@ func makeTheme(isDark bool) *ui.Theme {
 		pal = &light
 	}
 	base.Dark = isDark
-	base.Font, base.FontSize, base.Radius = mono+", monospace", body, soft
+	base.Font, base.FontSize, base.Radius = human, body, rowR
 	base.Background, base.Text, base.TextMuted, base.Border = pal.bg, pal.fg, pal.meta, pal.rule
 	base.Surface, base.SurfaceHover, base.SurfacePressed = pal.raised, pal.raised.Mix(pal.fg, 0.04), pal.raised.Mix(pal.fg, 0.08)
 	base.Accent, base.AccentHover, base.AccentPressed, base.AccentText = pal.fg, pal.fg, pal.mute, pal.bg
@@ -184,17 +265,16 @@ func applyTheme(c *ui.Context, mode string) {
 	}
 }
 
-// label is small caps in medium weight, tracked out as small text wants; everything else is
-// sentence case.
+// label is a plain lowercase label: 12.5, meta, never tracked out or set in capitals.
 func label(s string) ui.Element {
-	return ui.Text(s).Style(style.FontSize(labelSize+1), style.FontWeight(style.Weight(medium)), style.TextColor(p().meta), style.SingleLine(true))
+	return ui.Text(s).Style(style.FontSize(secondary), style.TextColor(p().meta), style.SingleLine(true))
 }
 
 // onPress makes e give way under the pointer the moment it goes down (scaled to 0.98), and runs fn on click.
 func onPress(e ui.Element, fn func()) ui.Element {
 	return e.Style(
 		style.Cursor(style.CursorPointer),
-		style.Pressed(style.Scale(0.98)),
+		style.Pressed(style.Scale(0.97)),
 		ui.Animate(&ui.Transition{Animation: pressing, Pose: true}),
 	).OnClick(fn)
 }
@@ -256,7 +336,7 @@ func triggerClickBump(c *ui.Context) {
 func pressAt(e ui.Element, skip int) bool {
 	e.Style(
 		style.Cursor(style.CursorPointer),
-		style.Pressed(style.Scale(0.98)),
+		style.Pressed(style.Scale(0.97)),
 		ui.Animate(&ui.Transition{Animation: pressing, Pose: true}),
 	)
 	c := ui.Current()
@@ -313,58 +393,65 @@ func link(text, key string) bool {
 
 func linkElement(text, key string) ui.Element {
 	pal := p()
-	return hover(ui.Row().Style(style.Height(24), style.Padding(0, 8), style.Margin(0, -8), style.Gap(8), style.Radius(soft), style.Align(style.Center)), pal.hover).Children(func() {
-		ui.Text(text).Style(style.FontSize(12), style.FontWeight(style.Weight(medium)), style.TextColor(pal.mute))
+	return hover(ui.Row().Style(style.Height(26), style.Padding(0, 8), style.Margin(0, -8), style.Gap(8), style.Radius(rowR), style.Align(style.Center)), pal.recessed).Children(func() {
+		ui.Text(text).Style(style.FontSize(secondary), style.TextColor(pal.mute))
 		if key != "" {
 			keycap(key)
 		}
 	})
 }
 
-// keycap renders a shortcut legend like a miniature hardware keycap.
+// keycap is a key's glyph on its recessed block, as the hints by an action show it.
 func keycap(key string) ui.Element {
 	pal := p()
-	return ui.Row().Style(style.Padding(1, 5), style.Radius(3), style.Background(pal.raised), style.BorderWidth(1), style.BorderColor(pal.rule.Alpha(0.85))).Children(func() {
-		ui.Text(key).Style(style.FontSize(10), style.FontWeight(style.Weight(medium)), style.TextColor(pal.meta), style.SingleLine(true))
-	})
+	return keyCap(key, pal.onFloat(), pal.meta)
 }
 
 // empty says a list has nothing to show, and why, where its rows would be.
 func empty(text string) ui.Element {
-	return ui.Text(text).Style(style.FontSize(12), style.TextColor(p().meta), style.Padding(10, 0, 10, 0))
+	return ui.Text(text).Style(style.FontSize(secondary), style.TextColor(p().faint), style.Padding(10, 0, 10, 0))
 }
 
-// rule is a hairline separating regions (turns, rows of a table, the prompt), never words.
-func rule(color style.Color) ui.Element {
-	return ui.Box().Style(style.Height(1), style.Width(style.Fill), style.Background(color))
+// rule once drew a hairline between regions; panes are separated by tone and space now, so it
+// leaves a 2px gap.
+func rule(style.Color) ui.Element {
+	return ui.Box().Style(style.Height(2), style.Width(style.Fill))
 }
 
-// btn is the one button: an outline that fills when it matters; it reports a click.
+// btn is the one button: a fill, the strong one inverted; it reports a click.
 func btn(text string, inverted bool, color, on style.Color) bool {
-	e := ui.Row().Style(style.Padding(7, 14), style.Radius(soft), style.BorderWidth(1), style.BorderColor(color), style.Justify(style.Center))
+	pal := p()
+	e := ui.Row().Style(style.Height(32), style.Padding(0, 14), style.Radius(rowR), style.Justify(style.Center), style.Align(style.Center))
 	fg := color
 	if inverted {
 		e.Style(style.Background(color))
 		fg = on
+	} else {
+		fill := pal.onFloat()
+		if color == texte {
+			fill = texte.Alpha(0.16)
+		}
+		e.Style(style.Background(fill))
+		hover(e, fill.Mix(pal.fg, 0.06))
 	}
 	e.Children(func() {
-		ui.Text(text).Style(style.FontSize(small), style.FontWeight(style.Weight(strong)), style.TextColor(fg), style.SingleLine(true))
+		ui.Text(text).Style(style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(fg), style.SingleLine(true))
 	})
 	return pressAt(e, 2)
 }
 
-// chip is a small mark: inverted, outlined or quiet.
+// chip is a small mark on a fill: inverted, plain or quiet.
 func chip(text string, kind int) ui.Element {
 	pal := p()
-	bg, fg, edge := style.Transparent, pal.fg, pal.fg
+	bg, fg := pal.onFloat(), pal.fg
 	switch kind {
 	case inverted:
-		bg, fg = pal.fg, pal.bg
+		bg, fg = pal.fg, pal.panel
 	case quiet:
-		fg, edge = pal.mute, pal.rule
+		fg = pal.meta
 	}
-	return ui.Row().Style(style.Padding(2, 8), style.Radius(soft), style.Background(bg), style.BorderWidth(1), style.BorderColor(edge)).Children(func() {
-		ui.Text(text).Style(style.FontSize(12), style.FontWeight(style.Weight(medium)), style.TextColor(fg), style.SingleLine(true))
+	return ui.Row().Style(style.Height(22), style.Padding(0, 8), style.Radius(soft), style.Background(bg), style.Align(style.Center)).Children(func() {
+		ui.Text(text).Style(style.FontSize(labelSize), style.TextColor(fg), style.SingleLine(true))
 	})
 }
 
@@ -386,12 +473,8 @@ func field(value *string, hint string, secret bool) *ui.TextInputElement {
 
 func fieldInput(sig *ui.Signal[string]) *ui.TextInputElement {
 	pal := p()
-	edge := pal.rule
-	if sig.Peek() != "" {
-		edge = pal.fg
-	}
 	in := ui.TextInputBase(sig)
-	in.Style(style.PlaceholderColor(pal.meta), style.Padding(6, 10), style.Radius(soft), style.BorderWidth(1), style.BorderColor(edge), style.FontSize(body))
+	in.Style(style.PlaceholderColor(pal.faint), style.Padding(7, 10), style.Radius(rowR), style.Background(pal.onFloat()), style.FontSize(body), style.CaretColor(pal.amber))
 	return in
 }
 
@@ -420,7 +503,7 @@ func peerActivityLabel(running []Running) (text string, working int) {
 	}
 }
 
-// tabBusyLabel returns a concise active step label for a busy conversation (e.g., "bash · running"
+// tabBusyLabel returns a concise active step label for a busy conversation (e.g., "ran · running"
 // or "working"), or "" when the conversation is idle.
 func tabBusyLabel(t Tab, rows []Row) string {
 	if !t.Busy {
@@ -433,17 +516,17 @@ func tabBusyLabel(t Tab, rows []Row) string {
 		}
 		if r.Kind == "run" {
 			for j := len(r.Actions) - 1; j >= 0; j-- {
-				if r.Actions[j].Live && r.Actions[j].Verb != "" {
-					return r.Actions[j].Verb + " · running"
+				if r.Actions[j].Live {
+					return r.Actions[j].Did + " · running"
 				}
 			}
-			if len(r.Actions) == 1 && r.Actions[0].Verb != "" {
-				return r.Actions[0].Verb + " · running"
+			if len(r.Actions) == 1 {
+				return r.Actions[0].Did + " · running"
 			}
 			if s := strings.TrimSpace(r.Now); s != "" {
 				return s
 			}
-			if s := strings.TrimSpace(r.What); s != "" {
+			if s := strings.TrimSpace(said(r.Say)); s != "" {
 				return s
 			}
 		}
@@ -563,18 +646,17 @@ func signalInk(c style.Color) style.Color {
 	return c
 }
 
-// where is where a session runs, as a square: the ink for this computer, a paired device's own hue,
-// steady amber when input is needed, pulsing while it works.
+// where is where a session runs, as its device diamond: the ink for this computer, a paired
+// device's own hue, amber when input is needed.
 func where(n int, live, asks bool, here style.Color) ui.Element {
 	color := hue(n, here)
 	if asks {
 		color = p().amber
-		live = false
 	}
 	if monoRender {
 		color = p().mute
 	}
-	return dot(color, 7, live, true)
+	return diamond(color, 8)
 }
 
 func wordmark(ink style.Color) {
@@ -582,50 +664,6 @@ func wordmark(ink style.Color) {
 		style.FontSize(16), style.FontWeight(style.Bold), style.TextColor(ink),
 		style.NoWrap(true), style.Origin(0.5, 0.5), style.ScaleX(0.92), style.ScaleY(1.48),
 	)
-}
-
-// Status colors the disclosure, never replaces it: failed and running calls open too.
-func actionLine(verb, target, result string, live, failed, open bool) ui.Element {
-	pal := p()
-	verbInk, targetInk := pal.mute, pal.meta
-	if live || open {
-		verbInk, targetInk = pal.fg, pal.mute
-	}
-	return ui.Row().Style(style.Width(style.Fill), style.Padding(3, 0, 3, 0), style.Align(style.Center)).Children(func() {
-		ui.Row().Style(style.Width(16), style.Align(style.Center)).Children(func() {
-			ink := pal.meta
-			if failed {
-				ink = rupture
-			} else if live {
-				ink = pal.active
-			}
-			ui.Box().Style(style.Width(10), style.Height(10)).Draw(func(pt *ui.Painter, r ui.Rect) {
-				cx, cy := r.X+r.W/2, r.Y+r.H/2
-				if open {
-					pt.StrokePolyline([][2]float32{
-						{cx - 3.2, cy - 1.5},
-						{cx, cy + 1.8},
-						{cx + 3.2, cy - 1.5},
-					}, 1.5, ink)
-				} else {
-					pt.StrokePolyline([][2]float32{
-						{cx - 1.5, cy - 3.2},
-						{cx + 1.8, cy},
-						{cx - 1.5, cy + 3.2},
-					}, 1.5, ink)
-				}
-			})
-		})
-		ui.Text(verb).Style(style.MinWidth(68), style.MarginEnd(8), style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(verbInk), style.SingleLine(true))
-		ui.Text(target).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.FontSize(12), style.TextColor(targetInk), style.SingleLine(true)).Tooltip(target)
-		if result != "" {
-			r := pal.meta
-			if failed {
-				r = rupture
-			}
-			ui.Text(result).Style(style.MaxWidth(style.Percent(30)), style.MarginStart(8), style.FontSize(11), style.TextColor(r), style.SingleLine(true))
-		}
-	})
 }
 
 // header is the bar of every screen below Home and its conversations: back, the name, what it
@@ -642,7 +680,7 @@ func header(name, sub string, back func(), right func()) {
 		ui.Column().Style(style.Grow(1), style.Basis(0)).Children(func() {
 			ui.Text(name).Style(style.FontSize(title), style.FontWeight(style.Weight(strong)), style.SingleLine(true))
 			if sub != "" {
-				ui.Text(sub).Style(style.FontSize(small), style.TextColor(pal.meta), style.SingleLine(true))
+				ui.Text(sub).Style(style.FontSize(secondary), style.TextColor(pal.meta), style.SingleLine(true))
 			}
 		})
 		if right != nil {
@@ -667,14 +705,14 @@ func page(top func(), body func()) {
 	})
 }
 
-// section is a labelled region of a screen: a rule, its name, its state at right.
+// section is a named region of a screen: its name, its state at right, then what it holds; space
+// separates sections, never a line.
 func section(name, state string, body func()) {
 	pal := p()
-	ui.Column().Style(style.Width(style.Fill)).Children(func() {
-		rule(pal.rule)
-		ui.Row().Style(style.Width(style.Fill), style.Padding(12, 0, 8, 0)).Children(func() {
-			label(name).Style(style.Grow(1))
-			ui.Text(state).Style(style.FontSize(labelSize), style.TextColor(pal.meta))
+	ui.Column().Style(style.Width(style.Fill), style.Margin(10, 0, 0, 0)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Padding(8, 0, 6, 0)).Children(func() {
+			ui.Text(name).Style(style.Grow(1), style.FontSize(small), style.FontWeight(style.Weight(strong)), style.TextColor(pal.fg), style.SingleLine(true))
+			ui.Text(state).Style(style.FontSize(secondary), style.TextColor(pal.faint))
 		})
 		body()
 	})

@@ -15,10 +15,10 @@ func TestActionTogglesWhileReadingHistory(t *testing.T) {
 			var rows []Row
 			for i := range 80 {
 				n := fmt.Sprint(i)
-				rows = append(rows, Row{Key: "q" + n, Kind: "you", Text: "Change " + n}, Row{Key: "run:" + n, Kind: "run", What: "Group " + n, Failed: 1, Actions: []Action{
-					{Key: n, Verb: "bash", Target: "test " + n, Failed: true, Result: "exit 1"},
-					{Key: "e" + n, Verb: "edit", Target: "file" + n + ".go", Result: "+12 -4"},
-					{Key: "r" + n, Verb: "read", Target: "result" + n + ".go"},
+				rows = append(rows, Row{Key: "q" + n, Kind: "you", Text: "Change " + n}, Row{Key: "run:" + n, Kind: "run", Say: spoken("Group " + n), Failed: 1, Actions: []Action{
+					{Key: n, Verb: "bash", Did: "ran", Target: "test " + n, Failed: true, Result: "exit 1"},
+					{Key: "e" + n, Verb: "edit", Did: "edited", Target: "file" + n + ".go", Result: "+12 -4"},
+					{Key: "r" + n, Verb: "read", Did: "read", Target: "result" + n + ".go"},
 				}})
 			}
 			o := testOrb(State{Self: self, Up: true, Tabs: []Tab{tab}}, Home{}, map[string][]Row{tab.ID: rows})
@@ -57,7 +57,11 @@ func TestActionTogglesWhileReadingHistory(t *testing.T) {
 				if !ok {
 					t.Fatalf("lost %s: %q", label, tt.Texts())
 				}
-				point := ui.Point{X: r.X - 85, Y: r.Center().Y}
+				// A step is pressed on its verb, left of its target (whose tooltip would show).
+				point := ui.Point{X: r.X - 30, Y: r.Center().Y}
+				if label == group {
+					point = r.Center()
+				}
 				tt.Press(point, 0)
 				if stream {
 					o.rows[tab.ID] = append(o.rows[tab.ID], Row{Kind: "note", Key: fmt.Sprint(len(o.rows[tab.ID])), Text: "continued"})
@@ -77,9 +81,10 @@ func TestActionTogglesWhileReadingHistory(t *testing.T) {
 					t.Fatalf("%s did not open", group)
 				}
 				head, _ := tt.Find(group)
+				first, _ := tt.Find("test " + n)
 				for _, label := range []string{"test " + n, edit, "result" + n + ".go"} {
 					child, ok := tt.Find(label)
-					if !ok || child.X != head.X+16 {
+					if !ok || child.X != first.X || child.X <= head.X {
 						t.Fatalf("inconsistent indent %s: %v vs %v", label, child, head)
 					}
 				}
@@ -100,7 +105,11 @@ func TestActionTogglesWhileReadingHistory(t *testing.T) {
 
 func TestActionDuringSameTurnPatch(t *testing.T) {
 	tab := Tab{ID: "work", Peer: self, Title: "Changes", Loaded: true, Busy: true}
-	r := Row{Key: "run:one", Kind: "run", What: "1 command", Live: true, Actions: []Action{{Key: "one", Verb: "bash", Target: "go test", Live: true}}}
+	// While the command runs, the work line says what is done: the read.
+	r := Row{Key: "run:one", Kind: "run", Say: spoken("Read main.go"), Live: true, Actions: []Action{
+		{Key: "zero", Verb: "read", Did: "read", Target: "main.go", Result: "12 ln"},
+		{Key: "one", Verb: "bash", Did: "ran", Target: "go test", Live: true},
+	}}
 	o := testOrb(State{Self: self, Up: true, Tabs: []Tab{tab}}, Home{}, map[string][]Row{tab.ID: {r}})
 	started := make(chan struct{}, 2)
 	reply := make(chan string)
@@ -122,7 +131,7 @@ func TestActionDuringSameTurnPatch(t *testing.T) {
 		if !ok {
 			t.Fatalf("missing %s: %v", label, tt.Texts())
 		}
-		pt := ui.Point{X: b.X - 85, Y: b.Center().Y}
+		pt := b.Center()
 		tt.Press(pt, 0)
 		return pt
 	}
@@ -135,9 +144,13 @@ func TestActionDuringSameTurnPatch(t *testing.T) {
 		drain(o)
 		tt.Frame()
 	}
-	pt := press("go test")
-	r.Actions = append(r.Actions, Action{Key: "two", Verb: "write", Target: "output.go"})
-	r.What = "1 command · 1 edit"
+	// The work line opens to its steps; the command's step is pressed on its verb, as the
+	// running pill shows the command too.
+	tt.Release(press(said(r.Say)))
+	frames(tt, o)
+	pt := press("ran")
+	r.Actions = append(r.Actions, Action{Key: "two", Verb: "write", Did: "edited", Target: "output.go"})
+	r.Say = spoken("Read main.go, edited output.go")
 	patch()
 	tt.Release(pt)
 	frames(tt, o)
@@ -145,10 +158,11 @@ func TestActionDuringSameTurnPatch(t *testing.T) {
 	if !tt.HasExactText("output.go") {
 		t.Fatal("second action hid the open command")
 	}
-	pt = press("go test")
-	r.Actions[0].Live = false
+	pt = press("ran")
+	r.Actions[1].Live = false
 	r.Live = false
-	r.Actions[0].Result = "ok"
+	r.Actions[1].Result = "ok"
+	r.Say = spoken("Read main.go, ran go test, edited output.go")
 	patch()
 	tt.Release(pt)
 	frames(tt, o)
@@ -160,17 +174,17 @@ func TestActionDuringSameTurnPatch(t *testing.T) {
 	if tt.HasExactText("partial") {
 		t.Fatal("late reply reopened command")
 	}
-	tt.Release(press("go test"))
+	tt.Release(press("ran"))
 	frames(tt, o)
 	until(t, tt, o, "completed detail request", func() bool { return len(started) == 2 })
 	reply <- "finished"
 	until(t, tt, o, "finished output", func() bool { return tt.HasExactText("finished") })
-	tt.Release(press(r.What))
+	tt.Release(press(said(r.Say)))
 	frames(tt, o)
 	if tt.HasExactText("go test") {
 		t.Fatal("parent did not close")
 	}
-	tt.Release(press(r.What))
+	tt.Release(press(said(r.Say)))
 	frames(tt, o)
 	if !tt.HasExactText("finished") {
 		t.Fatal("parent forgot an open child")
@@ -179,9 +193,10 @@ func TestActionDuringSameTurnPatch(t *testing.T) {
 
 func TestActionTogglesStayIndependent(t *testing.T) {
 	tab := Tab{ID: "work", Title: "Actions", Peer: self, Loaded: true}
-	rows := []Row{{Key: "run:read", Kind: "run", What: "1 read · 1 command", Actions: []Action{
-		{Key: "read", Verb: "read", Target: "file.go"}, {Key: "cmd", Verb: "bash", Target: "go test", Live: true},
-	}}, {Key: "run:next", Kind: "run", Actions: []Action{{Key: "next", Verb: "read", Target: "other.go"}}}}
+	// Two turns, each with its work line.
+	rows := []Row{{Key: "run:read", Kind: "run", Say: spoken("Read file.go"), Actions: []Action{
+		{Key: "read", Verb: "read", Did: "read", Target: "file.go"}, {Key: "cmd", Verb: "bash", Did: "ran", Target: "go test", Live: true},
+	}}, {Key: "you", Kind: "you", Text: "and the other one"}, {Key: "run:next", Kind: "run", Say: spoken("Read other.go"), Actions: []Action{{Key: "next", Verb: "read", Did: "read", Target: "other.go"}}}}
 	o := testOrb(State{Self: self, Up: true, Tabs: []Tab{tab}}, Home{}, map[string][]Row{tab.ID: rows})
 	fakeView(t, o, func(in map[string]any) (any, error) {
 		if in["do"] == "detail" {
@@ -200,8 +215,9 @@ func TestActionTogglesStayIndependent(t *testing.T) {
 		}
 		frames(tt, o)
 	}
-	group := rows[0].What
+	group := said(rows[0].Say)
 	click(group)
+	click(said(rows[2].Say))
 	if !tt.HasExactText("file.go") || tt.HasExactText("…") {
 		t.Fatalf("group opened a child: %q", tt.Texts())
 	}
@@ -228,3 +244,6 @@ func TestActionTogglesStayIndependent(t *testing.T) {
 		t.Fatal("could not reopen group")
 	}
 }
+
+// spoken is a work line's sentence of plain words, as the view sends one naming nothing.
+func spoken(text string) []Span { return []Span{{Text: text}} }

@@ -10,7 +10,10 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func TestTabsStress_SixtyWorkspacesScrollReorderCloseReopen(t *testing.T) {
+// Sixty conversations the view keeps loaded: the strip scrolls and tracks the one shown, follows
+// the view's order as activity reorders it, and loses and regains tabs as the view unloads and
+// loads them. Nothing here closes, reopens or moves a conversation.
+func TestTabsStress_SixtyWorkspacesFollowTheView(t *testing.T) {
 	const total = 60
 	tabs := make([]Tab, total)
 	entries := make([]Entry, total)
@@ -28,7 +31,6 @@ func TestTabsStress_SixtyWorkspacesScrollReorderCloseReopen(t *testing.T) {
 			Key:   "key-" + id,
 			Tab:   id,
 			Title: tabs[i].Title,
-			Open:  true,
 		}
 		rows[id] = []Row{{Key: "r1", Kind: "user", Text: "hello " + id}}
 	}
@@ -74,49 +76,39 @@ func TestTabsStress_SixtyWorkspacesScrollReorderCloseReopen(t *testing.T) {
 		}
 	}
 
-	// Reorder across extremes while tracking activeWS accurately.
-	firstID := a.workspaces[0].id
-	lastID := a.workspaces[total-1].id
+	// The view reverses its order (activity): the strip follows, the one shown stays shown.
 	a.selectWorkspace(0, false)
-	a.reorderWorkspace(0, total-1)
-	if a.workspaces[total-1].id != firstID || a.activeWS != total-1 {
-		t.Fatalf("reorder 0->%d failed: last=%s activeWS=%d", total-1, a.workspaces[total-1].id, a.activeWS)
+	shown := a.workspaces[0]
+	reversed := slices.Clone(tabs)
+	slices.Reverse(reversed)
+	o.state.Tabs = reversed
+	a.bump()
+	frames(tt, a.o)
+	if a.workspaces[0].root.tab != "tab-59" || a.workspaces[total-1] != shown || a.activeWS != total-1 {
+		t.Fatalf("the strip did not follow the view: first %q, active %d", a.workspaces[0].root.tab, a.activeWS)
 	}
-	a.reorderWorkspace(total-1, 0)
-	if a.workspaces[0].id != firstID || a.activeWS != 0 {
-		t.Fatalf("reorder %d->0 failed: first=%s activeWS=%d", total-1, a.workspaces[0].id, a.activeWS)
-	}
-	a.reorderWorkspace(total-1, 5)
-	if a.workspaces[5].id != lastID || a.activeWS != 0 {
-		t.Fatalf("reorder %d->5 failed: at5=%s activeWS=%d", total-1, a.workspaces[5].id, a.activeWS)
+
+	// The view unloads thirty (tab-00 to tab-29, last in its order): their tabs go, their history
+	// rows stay.
+	o.state.Tabs = reversed[:30]
+	for i := range entries[:30] {
+		entries[i].Tab = ""
 	}
 	a.bump()
 	frames(tt, a.o)
-
-	// Close 30 tabs and verify 30 remain cleanly.
-	closedIDs := make([]string, 0, 30)
-	for range 30 {
-		ws := a.workspaces[0]
-		pane := ws.root.tiles(nil)[0]
-		closedIDs = append(closedIDs, pane.tab)
-		a.closeWorkspacePane(0, pane)
-	}
 	if len(a.workspaces) != 30 {
-		t.Fatalf("expected 30 workspaces after closing 30, got %d", len(a.workspaces))
+		t.Fatalf("expected 30 workspaces once the view unloaded 30, got %d", len(a.workspaces))
 	}
-	a.bump()
-	frames(tt, a.o)
 
-	// Reopen 10 of the closed tabs and verify workspace count grows cleanly to 40.
-	for _, id := range closedIDs[:10] {
-		delete(a.gone, id)
-		a.show(id)
-	}
-	if len(a.workspaces) != 40 {
-		t.Fatalf("expected 40 workspaces after reopening 10, got %d", len(a.workspaces))
-	}
+	// Opening one asks the view; its tab shows once the view loads it again, first by activity.
+	a.open("key-tab-05")
+	o.state.Tabs = append([]Tab{tabs[5]}, o.state.Tabs...)
+	entries[5].Tab = "tab-05"
 	a.bump()
 	frames(tt, a.o)
+	if len(a.workspaces) != 31 || a.workspaces[0].root.tab != "tab-05" {
+		t.Fatalf("a conversation loaded again: %d workspaces, first %q", len(a.workspaces), a.workspaces[0].root.tab)
+	}
 }
 
 func TestTabsStress_SplitsDetachUnsplitResplit(t *testing.T) {
@@ -201,8 +193,11 @@ func TestTabsStress_SplitsDetachUnsplitResplit(t *testing.T) {
 	a.bump()
 	frames(tt, a.o)
 
-	// Re-split into a 3-way split on ws 0, then unsplitWorkspace on active ws 0.
+	// Re-split into a 3-way split on ws 0, then unsplitWorkspace on active ws 0. It lays out once
+	// shown, so the split measures its real width.
 	a.selectWorkspace(0, false)
+	a.bump()
+	frames(tt, a.o)
 	a.place(a.active, "right", "t2", false)
 	a.place(a.active, "bottom", "t3", false)
 	if got := len(a.workspaces[0].root.tiles(nil)); got != 3 {
@@ -376,7 +371,7 @@ func TestOnlyForegroundQuestionsInterruptOnStateUpdates(t *testing.T) {
 		}
 		o.heard([]byte(fmt.Sprintf(`{"t":"state","self":%q,"up":true,"tabs":[{"id":"a","title":"First","peer":%q,"ask":%s},{"id":"b","title":"Next","peer":%q,"ask":{"id":"other","title":"Other request","choices":["neighbor choice"]}}]}`, self, self, ask, self)))
 		frames(tt, o)
-		if tt.HasText("neighbor choice") || tt.HasExactText("QUESTION") != (title != "") || title != "" && !tt.HasExactText(title) {
+		if tt.HasText("neighbor choice") || tt.HasExactText("質問") != (title != "") || title != "" && !tt.HasExactText(title) {
 			t.Fatalf("foreground %q, got %v", title, tt.Texts())
 		}
 	}
@@ -515,28 +510,32 @@ func TestCarouselNeighborsRenderLiveStreamingProgression(t *testing.T) {
 	}
 }
 
-func TestOverviewGridFollowsWorkspaceTabOrder(t *testing.T) {
+func TestOverviewGridFollowsTheViewOrder(t *testing.T) {
 	st := State{
 		Up:   true,
 		Self: "self",
 		Tabs: []Tab{
+			{ID: "t2", Title: "Third", Peer: "self", Online: true, Loaded: true},
 			{ID: "t0", Title: "First", Peer: "self", Online: true, Loaded: true},
 			{ID: "t1", Title: "Second", Peer: "self", Online: true, Loaded: true},
-			{ID: "t2", Title: "Third", Peer: "self", Online: true, Loaded: true},
 		},
 	}
 	o := testOrb(st, Home{}, map[string][]Row{})
 	a := testApp(t, o)
 	a.syncTabs()
-	a.reorderWorkspace(2, 0)
 
 	ordered := a.orderedTabs()
 	if len(ordered) != 3 || ordered[0].ID != "t2" || ordered[1].ID != "t0" || ordered[2].ID != "t1" {
 		t.Fatalf("expected overview order [t2 t0 t1], got [%s %s %s]", ordered[0].ID, ordered[1].ID, ordered[2].ID)
 	}
+	if a.workspaces[0].root.tab != "t2" || a.workspaces[2].root.tab != "t1" {
+		t.Fatal("the workspaces do not follow the view's order")
+	}
 }
 
-func TestClosingNonLastTabViaTopBarXNeverPanics(t *testing.T) {
+// A conversation's tab has no close; a pane of a split has one, which closes only the pane, its
+// conversation getting its own tab again as the view keeps it.
+func TestTopBarClosesPanesNeverConversations(t *testing.T) {
 	st := State{
 		Up:   true,
 		Self: "self",
@@ -548,23 +547,32 @@ func TestClosingNonLastTabViaTopBarXNeverPanics(t *testing.T) {
 	}
 	o := testOrb(st, Home{}, map[string][]Row{})
 	a := testApp(t, o)
+	a.onboardDismissed = true // its card's × is no tab's
 	a.syncTabs()
 	a.selectWorkspace(0, false)
 
 	tt := ui.NewTester(a.view, 1280, 820)
 	frames(tt, a.o)
-
-	// Clicking × on every tab from first to last must never panic when slices.Delete mutates a.workspaces.
-	for wantLeft := 2; wantLeft >= 0; wantLeft-- {
-		if err := tt.Click("×"); err != nil {
-			t.Fatalf("click × (wantLeft=%d): %v", wantLeft, err)
-		}
-		frames(tt, a.o)
-		if len(a.workspaces) != wantLeft {
-			t.Fatalf("expected %d remaining workspaces after closing active tab, got %d", wantLeft, len(a.workspaces))
-		}
+	if _, ok := tt.Find("×"); ok {
+		t.Fatalf("a conversation's tab offers to close it: %q", tt.Texts())
 	}
-	if !a.home {
-		t.Fatal("expected Home after closing all workspaces")
+	tt.Key(cmd, ui.KeyW)
+	frames(tt, a.o)
+	if len(a.workspaces) != 3 || a.home {
+		t.Fatalf("⌘W on a lone conversation: %d workspaces, home %v", len(a.workspaces), a.home)
+	}
+
+	a.place(a.active, "right", "t1", false)
+	a.bump()
+	frames(tt, a.o)
+	if len(a.workspaces) != 2 {
+		t.Fatalf("placing t1 beside t0 left %d workspaces", len(a.workspaces))
+	}
+	if err := tt.Click("×"); err != nil {
+		t.Fatalf("no close on a pane of the split: %v", err)
+	}
+	frames(tt, a.o)
+	if len(a.workspaces) != 3 || !a.workspaces[0].root.leaf() {
+		t.Fatalf("closing a pane: %d workspaces", len(a.workspaces))
 	}
 }
