@@ -4,22 +4,26 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// Machined prompt box matching Android's Teenage Engineering aesthetic:
-/// - Draggable top resize handle
-/// - Cited file chips (`@file ×`) + Photos / Files attachment pickers
-/// - Slash command palette & `@` file/skill completion
-/// - `Where` selector (local iPhone, running Orbs, or any folder on a paired machine)
-/// - Model + reasoning bar meter opening `ModelDeckSheet`
-/// - Animated Send / Queue / Steer / Stop controls
+/// The composer: a floating box one fill step up, no shadow, radius 6. The message in the human
+/// voice, then a foot: attach, the device and folder chip (or `⇥ next stop` on New), then the model
+/// with its level bars, the context mini dial with its percent, the plan mini orbits with the
+/// 5-hour percent (both open Usage), and the square send button, which stops the run. Keeps every
+/// feature of the old prompt: cited files and attachments (Photos, Files, pasted images), the slash
+/// command palette, `@` completion, history recall, queue and steer while a run goes, and the drag
+/// to grow the editor.
 struct PromptBox: View {
     @Environment(Orb.self) private var orb
     @Environment(Nav.self) private var nav
     @Environment(\.duo) private var duo
     let tab: Tab?
-    var placeholder: String = "Message…"
+    var placeholder: String = "Message, or / for commands"
     var targetOverride: (machine: String, cwd: String)? = nil
     var compact: Bool = false
     let onSend: (String) -> Void
+    /// ⇥ with nothing to complete moves the route's current stop.
+    var nextStop: (() -> Void)? = nil
+    /// Kept for callers; the composer always floats on its own.
+    var joined: Bool = false
 
     @State private var cursor = 0
     @State private var pendingCursor: Int? = nil
@@ -40,14 +44,17 @@ struct PromptBox: View {
         (nav.tab ?? "") == draftKey && nav.route == nil && !nav.overview
     }
 
+    /// Phones and phone-narrow panes: the foot drops the device chip and tightens its chips.
+    private var phone: Bool { duo.mode.isCompact || duo.isNarrowStage }
+
     private var editorBounds: (minHeight: CGFloat, maxHeight: CGFloat, maxExtra: CGFloat) {
-        let baseMin: CGFloat = compact ? 32 : 38
+        let baseMin: CGFloat = compact ? 30 : 34
         // Keep maxHeight stable across keyboard up/down so long drafts never resize upward while
         // the keyboard glides down.
         let naturalMax: CGFloat = {
             if duo.mode.isTabletop { return 84 }
             if compact { return 96 }
-            return duo.mode.showsSidebar ? 140 : 124
+            return duo.mode.showsSidebar ? 160 : 124
         }()
         let maxExtra: CGFloat = (compact || duo.mode.isTabletop) ? 72 : 160
         let clampedExtra = min(extraHeight, maxExtra)
@@ -69,11 +76,6 @@ struct PromptBox: View {
         if let ov = targetOverride { return ov }
         if let t = nav.target { return t }
         return (orb.state.here, "")
-    }
-
-    private var activeModelTab: Tab? {
-        if let tab { return tab }
-        return orb.defaults[activeTarget.machine] ?? orb.defaults[orb.state.here]
     }
 
     private var commands: [Command] {
@@ -143,14 +145,9 @@ struct PromptBox: View {
         let bounds = editorBounds
 
         VStack(alignment: .leading, spacing: 0) {
-            // Subtle top drag handle to expand draft height (1:1 global-space direct manipulation).
+            // Drag the top edge to grow the editor (no drawn handle: the edge is the control).
             Color.clear
-                .frame(height: 18)
-                .overlay {
-                    RoundedRectangle(cornerRadius: 2)
-                        .fill(extraHeight > 0 ? Ink.fg : Ink.rule.opacity(0.55))
-                        .frame(width: 36, height: 3)
-                }
+                .frame(height: 8)
                 .contentShape(Rectangle())
                 .accessibilityLabel("Resize message input")
                 .accessibilityAction(named: extraHeight > 0 ? "Collapse input" : "Expand input") {
@@ -170,49 +167,50 @@ struct PromptBox: View {
                         .onEnded { _ in dragStart = nil }
                 )
 
-            // Attached/cited file chips
+            // Attached and cited files
             if !cites.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
+                    HStack(spacing: Metric.gap) {
                         ForEach(cites, id: \.self) { cite in
                             Button {
                                 nav.cites[draftKey]?.removeAll { $0 == cite }
                             } label: {
-                                HStack(spacing: 5) {
-                                    Text("@ \(base(cite))").font(.mono(Size.label, .medium)).foregroundStyle(Ink.fg)
+                                HStack(spacing: 6) {
+                                    Text("@ \(base(cite))").font(.mono(12.5)).foregroundStyle(Ink.mute)
                                     CloseIcon(color: Ink.meta, size: 9)
                                 }
-                                .padding(.horizontal, 8).padding(.vertical, 3)
-                                .overlay(RoundedRectangle(cornerRadius: Metric.softRadius).stroke(Ink.rule, lineWidth: 1))
+                                .padding(.horizontal, 8)
+                                .frame(minHeight: 26)
+                                .background(Ink.sunk, in: RoundedRectangle(cornerRadius: Metric.row))
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.press)
                         }
                     }
-                    .padding(.horizontal, 12).padding(.bottom, 4)
+                    .padding(.bottom, 6)
                 }
             }
 
             if !attachError.isEmpty {
                 Text(attachError)
-                    .font(.mono(Size.label))
-                    .foregroundStyle(Ink.rupture)
-                    .padding(.horizontal, 14).padding(.bottom, 4)
+                    .font(.sans(12.5))
+                    .foregroundStyle(Ink.failInk)
+                    .padding(.bottom, 6)
             }
 
-            // Slash command / @ completion palette
+            // Slash command and @ completion palette
             if !choices.isEmpty {
                 ScrollViewReader { scroll in
                     ScrollView {
-                        VStack(spacing: 0) {
+                        VStack(spacing: 1) {
                             ForEach(choices.indices, id: \.self) { i in
                                 Button { choices[i].pick() } label: {
                                     HStack(spacing: 10) {
-                                        Text(choices[i].label).font(.mono(Size.body, .semibold)).foregroundStyle(Ink.fg).lineLimit(1)
-                                        Text(choices[i].hint).font(.mono(Size.small)).foregroundStyle(Ink.meta).lineLimit(1)
+                                        Text(choices[i].label).font(.mono(duo.stepSize, .semibold)).foregroundStyle(Ink.fg).lineLimit(1)
+                                        Text(choices[i].hint).font(.sans(13)).foregroundStyle(Ink.meta).lineLimit(1)
                                         Spacer(minLength: 0)
                                     }
-                                    .padding(.horizontal, 14).padding(.vertical, 7)
-                                    .background(i == picked ? Ink.fg.opacity(0.08) : .clear)
+                                    .padding(.horizontal, 10).padding(.vertical, 7)
+                                    .background(i == picked ? Ink.sunk : .clear, in: RoundedRectangle(cornerRadius: Metric.row))
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
@@ -223,11 +221,10 @@ struct PromptBox: View {
                     .frame(maxHeight: duo.keyboardVisible ? 120 : 180)
                     .onChange(of: picked) { scroll.scrollTo(picked) }
                 }
-                Rule()
+                .padding(.leading, -6)
+                .padding(.bottom, 6)
             }
 
-            // Strictly bounded native scrolling editor with conditional top/bottom fade-out mask so
-            // long drafts never overflow or visually clash with the handle or bottom toolbar.
             Editor(
                 text: draft,
                 cursor: $cursor,
@@ -259,6 +256,8 @@ struct PromptBox: View {
                     submit()
                 case .tab where !choices.isEmpty, .enter where !choices.isEmpty:
                     choices[min(picked, choices.count - 1)].pick()
+                case .tab where nextStop != nil:
+                    nextStop?()
                 case .enter:
                     submit()
                 case .escape where !choices.isEmpty:
@@ -275,34 +274,23 @@ struct PromptBox: View {
             .clipped()
             .overlay(alignment: .topLeading) {
                 if draft.wrappedValue.isEmpty {
-                    Text(busy ? "Steer or queue…" : placeholder)
-                        .font(.mono(duo.bodySize))
-                        .foregroundStyle(Ink.meta)
+                    Text(busy ? "Steer, or queue a message" : placeholder)
+                        .font(.sans(duo.bodySize))
+                        .foregroundStyle(Ink.faint)
+                        .lineLimit(1)
                         .padding(.top, 6)
                         .allowsHitTesting(false)
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 4)
 
-            // Bottom control bar: Where · Model + Reasoning · Attach · Send/Steer/Stop
-            HStack(spacing: 8) {
-                whereControl.layoutPriority(0)
-                modelControl.layoutPriority(1)
-                Spacer(minLength: 4)
-                attachControl.layoutPriority(2)
-                actionControl(busy: busy, hasInput: hasInput).layoutPriority(2)
-            }
-            .padding(.leading, 16)
-            .padding(.trailing, 8)
-            .padding(.bottom, 6)
+            foot(busy: busy, hasInput: hasInput)
+                .padding(.top, 6)
+                .padding(.leading, -6)
         }
-        .surface(Metric.promptRadius)
-        .padding(.horizontal, duo.mode.showsSidebar ? (duo.size.width >= 760 ? 20 : 12) : 12)
-        // On Duo (trailing hardware rail / unfolded sidebar), align bottom edge cleanly at 14pt
-        // with the floating + rail button; on standard iPhones, respect the full Home Indicator
-        // safe area (~34pt) when the keyboard is closed so display corners never clip PromptBox.
-        .padding(.bottom, (duo.mode.showsSidebar || duo.hasTrailingHardwareRail) ? 14 : (duo.keyboardVisible ? 10 : max(32, duo.safeAreaInsets.bottom)))
+        .padding(.leading, 16)
+        .padding(.trailing, 12)
+        .padding(.bottom, 10)
+        .floating(Metric.composer)
         .onChange(of: choices.count) { picked = 0 }
         .task(id: atToken) {
             guard let at = atToken, let tab else { found = []; return }
@@ -330,119 +318,141 @@ struct PromptBox: View {
         }
     }
 
-    /// Machine & folder selector (interactive on Home, fixed badge inside an open chat).
-    @ViewBuilder private var whereControl: some View {
-        let target = activeTarget
-        let label = whereLabel(target)
-        let hue = orb.hueIndex(target.machine)
-        if tab == nil && targetOverride == nil {
-            Menu {
-                Button("new on \(device)") {
-                    nav.target = nil
-                    Task { await orb.readDefault(peer: orb.state.here) }
-                }
-                let running = orb.home.machines.flatMap { m in m.running.filter { !$0.open }.map { (m, $0) } }
-                if !running.isEmpty {
-                    Section("Running") {
-                        ForEach(running, id: \.1.instance) { _, r in
-                            Button(r.label) {
-                                Task {
-                                    if let out = try? await orb.ask("open", ["key": "i:" + r.instance], as: Outcome.self), !out.tab.isEmpty {
-                                        nav.selectTab(out.tab)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                let hosts = orb.home.machines.filter { !$0.here && $0.launch }
-                ForEach(hosts) { m in
-                    Menu("on \(m.name)") {
-                        Button("default folder") {
-                            nav.target = (m.id, "")
-                            Task { await orb.readDefault(peer: m.id) }
-                        }
-                        ForEach(m.folders.prefix(10), id: \.cwd) { f in
-                            Button(base(f.cwd).isEmpty ? f.cwd : base(f.cwd)) {
-                                nav.target = (m.id, f.cwd)
-                                Task { await orb.readDefault(peer: m.id) }
-                            }
-                        }
-                        Button("browse folders…") { nav.openRoute(.device(peer: m.id)) }
-                    }
-                }
-            } label: {
-                HStack(spacing: 6) {
-                    WherePip(hue: hue, fallback: Ink.fg, size: 7)
-                    Text(label).font(.mono(Size.small, .semibold)).foregroundStyle(Ink.fg).lineLimit(1)
-                    ChevronIcon(dir: .down, color: Ink.fg, size: 10)
-                }
-                .padding(.vertical, 6)
-                .contentShape(Rectangle())
+    // MARK: Foot
+
+    private func foot(busy: Bool, hasInput: Bool) -> some View {
+        let orbits = Orbit.windows(orb.usageTab(tab?.id ?? nav.tab)?.usage)
+        return HStack(spacing: 2) {
+            attachControl
+            if let tab, !phone {
+                deviceChip(tab)
+            } else if nextStop != nil && !phone {
+                KeyHint(glyph: "⇥", label: "next stop")
+                    .padding(.leading, 4)
             }
-        } else {
-            HStack(spacing: 6) {
-                WherePip(hue: hue, fallback: Ink.mute, size: 7)
-                Text(label).font(.mono(Size.small, .semibold)).foregroundStyle(tab?.remote == true ? Ink.hue(hue) : Ink.mute).lineLimit(1)
+            Spacer(minLength: 4)
+            if let t = tab, !t.shortModel.isEmpty {
+                modelChip(t)
             }
-            .padding(.vertical, 6)
+            if let t = tab {
+                chip(label: t.context > 0 ? percent(t.context) : "", accessibility: "Context, open usage") {
+                    ContextDial(value: t.context > 0 ? t.context : nil, size: 15)
+                }
+            }
+            if let inner = orbits.first {
+                chip(label: percent(inner.used), accessibility: "Plan limits, open usage") {
+                    PlanOrbits(orbits: orbits, width: 26, height: 14)
+                }
+            }
+            if busy && hasInput, let tab {
+                Button {
+                    if let text = take() {
+                        haptic(.light)
+                        orb.send("steer", ["tab": tab.id, "text": text])
+                    }
+                } label: {
+                    Text("Steer")
+                        .font(.sans(13, .medium))
+                        .foregroundStyle(Ink.fg)
+                        .padding(.horizontal, 10)
+                        .frame(height: 30)
+                        .background(Ink.sunk, in: RoundedRectangle(cornerRadius: Metric.row))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.press)
+                .accessibilityLabel("Steer")
+            }
+            sendButton(busy: busy, hasInput: hasInput)
+                .padding(.leading, 6)
         }
     }
 
-    private func whereLabel(_ target: (machine: String, cwd: String)) -> String {
-        if let tab {
-            return tab.remote ? tab.where : device
-        }
-        let m = orb.machine(target.machine)
-        let peerName = (m == nil || m!.here) ? device : m!.name
-        let folderName = base(target.cwd)
-        if !folderName.isEmpty {
-            let p = peerName.count > 9 ? String(peerName.prefix(8)) + "…" : peerName
-            let f = folderName.count > 10 ? String(folderName.prefix(9)) + "…" : folderName
-            return "\(p) · \(f)"
-        }
-        return peerName.count > 14 ? String(peerName.prefix(13)) + "…" : peerName
-    }
-
-    private var modelControl: some View {
-        let on = activeModelTab
-        let name: String = {
-            if let m = on?.shortModel, !m.isEmpty { return m }
-            if on?.loaded == true && on?.asleep == false && (on?.models.isEmpty ?? true) { return "connect provider" }
-            return "model"
-        }()
-        let levels = on?.levels ?? []
-        let at = levels.firstIndex(of: on?.thinking ?? "") ?? -1
+    private func deviceChip(_ t: Tab) -> some View {
+        let entry = orb.entry(tab: t.id)
+        let whereName = entry?.where.isEmpty == false ? entry!.where : (t.remote ? t.where : device)
+        let folder = entry?.folder.isEmpty == false ? entry!.folder : base(t.cwd)
         return Button {
-            haptic(.light)
-            if let on, !on.models.isEmpty {
-                nav.modelDeck = on
-            } else {
-                nav.openRoute(.providers(peer: activeTarget.machine))
-            }
+            nav.openRoute(.files(peer: t.peer.isEmpty ? orb.state.here : t.peer, path: t.cwd))
         } label: {
-            HStack(spacing: 5) {
-                Text(name)
-                    .font(.mono(Size.small, .medium))
+            HStack(spacing: 8) {
+                Diamond(color: Ink.hue(entry?.hue ?? orb.hueIndex(t.peer)), size: 8)
+                Text(dotted(whereName, folder))
+                    .font(.sans(13))
+                    .foregroundStyle(Ink.mute)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 9)
+            .frame(height: 30)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.press)
+        .accessibilityLabel("Files in \(dotted(whereName, folder))")
+    }
+
+    private func modelChip(_ t: Tab) -> some View {
+        Button {
+            if !t.models.isEmpty { nav.openModel(t, from: .composer) } else { nav.openSetting(.providers(peer: activeTarget.machine)) }
+        } label: {
+            HStack(spacing: 8) {
+                Text(t.shortModel)
+                    .font(.mono(13))
                     .foregroundStyle(Ink.mute)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                ChevronIcon(dir: .down, color: Ink.mute, size: 10)
-                if !levels.isEmpty {
-                    HStack(alignment: .bottom, spacing: 2) {
-                        ForEach(levels.indices, id: \.self) { i in
-                            Rectangle()
-                                .fill(i <= at && levels[i] != "off" ? Ink.fg : Ink.rule)
-                                .frame(width: 2.5, height: CGFloat(4 + 2 * i))
-                        }
-                    }
-                    .padding(.leading, 2)
+                if !t.levels.isEmpty {
+                    LevelBars(levels: t.levels, current: t.thinking)
                 }
             }
-            .padding(.vertical, 6)
+            .padding(.horizontal, 9)
+            .frame(height: 30)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.press)
+        .modelPopover(.composer)
+        .accessibilityLabel("Model, \(t.shortModel), \(t.thinking)")
+    }
+
+    private func chip<Mark: View>(label: String, accessibility: String, @ViewBuilder mark: () -> Mark) -> some View {
+        Button { nav.showUsage() } label: {
+            HStack(spacing: 7) {
+                mark()
+                if !label.isEmpty {
+                    Text(label).font(.mono(12.5)).foregroundStyle(Ink.meta)
+                }
+            }
+            .padding(.horizontal, phone ? 6 : 9)
+            .frame(height: 30)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.press)
+        .accessibilityLabel(accessibility)
+    }
+
+    @ViewBuilder private func sendButton(busy: Bool, hasInput: Bool) -> some View {
+        if busy && !hasInput, let tab {
+            Button {
+                haptic(.light)
+                orb.send("abort", ["tab": tab.id])
+            } label: {
+                StopIcon(color: Ink.panel, size: 12)
+                    .frame(width: 34, height: 34)
+                    .background(Ink.fg, in: RoundedRectangle(cornerRadius: Metric.row))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.press)
+            .accessibilityLabel("Stop")
+        } else {
+            Button { submit() } label: {
+                ArrowIcon(dir: .up, color: Ink.panel, size: 14)
+                    .frame(width: 34, height: 34)
+                    .background(Ink.fg, in: RoundedRectangle(cornerRadius: Metric.row))
+                    .opacity(hasInput ? 1 : 0.3)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.press)
+            .disabled(!hasInput)
+            .accessibilityLabel(busy ? "Queue" : "Send")
+        }
     }
 
     private var attachControl: some View {
@@ -460,66 +470,15 @@ struct PromptBox: View {
         } label: {
             Group {
                 if uploading {
-                    TelemetryLoader(color: Ink.mute, width: 14, height: 11)
+                    Text("…").font(.mono(12)).foregroundStyle(Ink.faint)
                 } else {
-                    AttachIcon(color: Ink.mute, size: 17)
+                    PlusIcon(color: Ink.meta, size: 15)
                 }
             }
-            .frame(width: 44, height: 44)
+            .frame(width: 30, height: 30)
             .contentShape(Rectangle())
         }
         .accessibilityLabel("Attach")
-    }
-
-    @ViewBuilder private func actionControl(busy: Bool, hasInput: Bool) -> some View {
-        if busy && !hasInput {
-            Button {
-                haptic(.medium)
-                if let tab { orb.send("abort", ["tab": tab.id]) }
-            } label: {
-                StopIcon(color: Ink.bg, size: 12)
-                    .frame(width: 34, height: 34)
-                    .background(Ink.rupture, in: Circle())
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Stop")
-        } else if busy {
-            HStack(spacing: 4) {
-                Button("queue") { submit() }
-                    .font(.mono(Size.small, .medium))
-                    .foregroundStyle(Ink.mute)
-                    .padding(.horizontal, 8).padding(.vertical, 10)
-                    .contentShape(Rectangle())
-                    .buttonStyle(.plain)
-                Button {
-                    if let text = take(), let tab {
-                        haptic(.light)
-                        orb.send("steer", ["tab": tab.id, "text": text])
-                    }
-                } label: {
-                    SendIcon(color: Ink.bg, size: 16)
-                        .frame(width: 34, height: 34)
-                        .background(Ink.fg, in: Circle())
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Steer")
-            }
-        } else {
-            Button { submit() } label: {
-                SendIcon(color: Ink.bg, size: 17)
-                    .frame(width: 36, height: 36)
-                    .background(hasInput ? Ink.fg : Ink.rule, in: Circle())
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .disabled(!hasInput)
-            .buttonStyle(.plain)
-            .accessibilityLabel("Send")
-        }
     }
 
     private func take() -> String? {
@@ -606,139 +565,330 @@ struct PromptBox: View {
     }
 }
 
-/// Full-screen Vermilion Rupture interrupt overlay for approvals, pairing fingerprint checks, and
-/// agent questions (single choice, multi-select checkboxes, and free-text answer).
+/// The one full-colour moment: a question (or an approval, or a pairing check) takes the whole
+/// screen in vermilion. White kanji title card, the device and conversation, the question in Orb Sans
+/// 26, its detail in Term Curly, the choices as rows with square number keys (the suggested one
+/// white with red text), and `1–n answer`, `tab type a reply`, `esc later`. It enters as a wipe
+/// from the top in 260 ms on the drawer curve, content fading in over the last 120 ms; choosing
+/// flashes the row inverted for 100 ms, then the page wipes away downward in 200 ms ease-in.
+/// `later` leaves the same way without the flash. Reduced motion cuts straight to the end state.
+/// On iPhone Duo it splits at the tabletop hinge and keeps to the trailing page in book posture.
 struct Interrupt: View {
     let ask: Ask
+    var source: String = ""
+    var hue: Int = 0
+    var later: (() -> Void)? = nil
     let answer: (_ value: String?, _ ticked: [String]) -> Void
+    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.horizontalSizeClass) private var hClass
+    @Environment(\.duo) private var duo
     @State private var text = ""
     @State private var ticked: Set<String> = []
+    @State private var typing = false
+    @State private var flashed: Int? = nil
+    @State private var enter: CGFloat = 0
+    @State private var exit: CGFloat = 0
+    @State private var shown: Double = 0
+    @State private var leaving = false
+    @FocusState private var replyFocused: Bool
 
-    private var word: String {
+    private var card: (kanji: String, word: String) {
         switch ask.owner {
-        case "permissions": return "Approval"
-        case "mitosis": return "Pairing"
-        default: return "Question"
+        case "permissions": return ("承認", "Approval")
+        case "mitosis": return ("接続", "Pairing")
+        default: return ("質問", "Question")
         }
     }
 
-    private let shade = Ink.black.opacity(0.12)
+    private var suggests: Bool { !ask.multi && ask.owner != "permissions" && ask.owner != "mitosis" }
 
     var body: some View {
         let all = (ask.title + "\n" + ask.message).trimmingCharacters(in: .whitespacesAndNewlines)
         let headline = String(all.prefix { $0 != "\n" })
         let detail = String(all.drop { $0 != "\n" }).trimmingCharacters(in: .whitespacesAndNewlines)
+        let phone = hClass == .compact || duo.isNarrowStage
 
-        GeometryReader { g in
-            VStack(alignment: .leading, spacing: 0) {
-                Text(word)
-                    .font(.mono(min(44, g.size.height * 0.08), .bold))
-                    .foregroundStyle(Ink.black)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 14)
-
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text(headline).font(.mono(Size.body + 5, .bold))
-                        if !detail.isEmpty {
-                            Text(detail).font(.mono(Size.small + 1))
+        // The vermilion fills the screen; the content keeps to the safe area, clear of status rails
+        // and camera cutouts.
+        ZStack(alignment: .top) {
+            Ink.rupture.ignoresSafeArea(.container)
+            Group {
+                if case .tabletopSplit(let top, let gap) = duo.mode {
+                    // Tabletop: what is asked reads above the hinge, the choices and keys sit below it.
+                    VStack(spacing: 0) {
+                        ScrollView {
+                            asked(headline: headline, detail: detail, phone: phone)
+                                .frame(maxWidth: 620, alignment: .leading)
+                                .padding(.horizontal, phone ? 20 : 28)
+                                .padding(.top, phone ? 36 : 40)
+                                .padding(.bottom, 24)
+                                .frame(maxWidth: .infinity)
                         }
+                        .scrollBounceBehavior(.basedOnSize)
+                        .frame(height: max(120, top))
+                        Color.clear.frame(height: gap)
+                        // The choices rest on the keys, under the thumbs.
+                        ScrollView {
+                            answers
+                                .frame(maxWidth: 620, alignment: .leading)
+                                .padding(.horizontal, phone ? 20 : 28)
+                                .padding(.top, 16)
+                                .padding(.bottom, 12)
+                                .frame(maxWidth: .infinity)
+                        }
+                        .defaultScrollAnchor(.bottom)
+                        .scrollBounceBehavior(.basedOnSize)
+                        keys(phone: phone)
+                            .padding(.horizontal, phone ? 16 : 28)
+                            .padding(.bottom, phone ? 10 : 22)
                     }
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(16)
-                }
-
-                ScrollView {
-                    VStack(spacing: 8) {
-                        ForEach(ask.choices.indices, id: \.self) { i in
-                            choiceRow(i)
-                        }
-                        if ask.multi {
-                            Button {
-                                haptic(.medium)
-                                answer(text.isEmpty ? nil : text, Array(ticked))
-                                text = ""
-                                ticked = []
-                            } label: {
-                                Text("Confirm (\(ticked.count))")
-                                    .font(.mono(Size.body + 1, .bold))
-                                    .foregroundStyle(Ink.rupture)
-                                    .frame(maxWidth: .infinity, minHeight: 52)
-                                    .background(Ink.black, in: RoundedRectangle(cornerRadius: Metric.softRadius))
+                } else {
+                    VStack(spacing: 0) {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 22) {
+                                asked(headline: headline, detail: detail, phone: phone)
+                                answers
                             }
-                            .buttonStyle(.plain)
+                            .frame(maxWidth: 620, alignment: .leading)
+                            .padding(.horizontal, phone ? 20 : 28)
+                            .padding(.top, phone ? 36 : 64)
+                            .padding(.bottom, 24)
+                            .frame(maxWidth: .infinity)
                         }
-                        if ask.free {
-                            TextField("", text: $text, prompt: Text("Type an answer").foregroundStyle(Ink.black.opacity(0.6)))
-                                .textFieldStyle(.plain)
-                                .font(.mono(Size.body + 1))
-                                .submitLabel(.send)
-                                .padding(.horizontal, 16)
-                                .frame(minHeight: 52)
-                                .background(shade, in: RoundedRectangle(cornerRadius: Metric.softRadius))
-                                .onSubmit {
-                                    guard !text.isEmpty else { return }
-                                    haptic(.medium)
-                                    answer(text, Array(ticked))
-                                    text = ""
-                                }
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                }
-                .frame(maxHeight: g.size.height * 0.5)
-                .fixedSize(horizontal: false, vertical: true)
+                        .scrollBounceBehavior(.basedOnSize)
 
-                HStack {
-                    Text(ask.owner).lineLimit(1)
-                    Spacer()
-                    Button {
-                        haptic(.light)
-                        answer(nil, [])
-                    } label: {
-                        Text("Dismiss").frame(minHeight: 44).contentShape(Rectangle())
+                        keys(phone: phone)
+                            .padding(.horizontal, phone ? 16 : 28)
+                            .padding(.bottom, phone ? 10 : 22)
                     }
-                    .keyboardShortcut(.cancelAction)
                 }
-                .font(.mono(Size.small, .semibold))
-                .padding(.horizontal, 16)
             }
-            .foregroundStyle(Ink.black)
-            .tint(Ink.black)
-            .buttonStyle(.plain)
-            .frame(maxWidth: 720)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Ink.rupture.ignoresSafeArea())
+            .opacity(shown)
+        }
+        // Book: the takeover covers the conversation's page, so nothing sits in the crease and the
+        // list stays in reach on the leading page.
+        .padding(.leading, bookLeading)
+        .mask {
+            GeometryReader { g in
+                Rectangle()
+                    .frame(height: g.size.height * max(enter - exit, 0))
+                    .offset(y: g.size.height * exit)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            }
+            .ignoresSafeArea(.container)
+        }
+        .allowsHitTesting(!leaving)
+        .onAppear {
+            if still {
+                enter = 1
+                shown = 1
+            } else {
+                withAnimation(Motion.drawer(0.26)) { enter = 1 }
+                withAnimation(Motion.out(0.12).delay(0.14)) { shown = 1 }
+            }
+        }
+        .onChange(of: typing) { _, on in replyFocused = on }
+    }
+
+    private var bookLeading: CGFloat {
+        if case .bookSplit(let leading, let gap) = duo.mode { return leading + gap }
+        return 0
+    }
+
+    /// The title card, the device and conversation, the question and its detail.
+    private func asked(headline: String, detail: String, phone: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 22) {
+            TitleCard(
+                kanji: card.kanji,
+                word: card.word,
+                size: phone ? 60 : 76,
+                wordSize: 17,
+                wordColor: .white.opacity(0.9),
+                wordWeight: .regular,
+                kanjiColor: .white
+            )
+            // Clear a camera cutout in the top-leading corner, as the headers do.
+            .padding(.leading, max(0, duo.topLeadingOcclusionInset + 8 - (phone ? 20 : 28)))
+            if !source.isEmpty {
+                HStack(spacing: 9) {
+                    Diamond(color: .white, size: 8)
+                    Text(source).font(.sans(14)).foregroundStyle(.white.opacity(0.88)).lineLimit(1)
+                }
+            }
+            Text(headline)
+                .font(.sans(phone ? 22 : 26, .semibold))
+                .foregroundStyle(.white)
+                .lineSpacing(4)
+                .fixedSize(horizontal: false, vertical: true)
+            if !detail.isEmpty {
+                Text(detail)
+                    .font(.mono(13.5))
+                    .foregroundStyle(.white)
+                    .lineSpacing(5)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .background(Color.black.opacity(0.18), in: RoundedRectangle(cornerRadius: Metric.row))
+                    .textSelection(.enabled)
+            }
         }
     }
 
-    private func choiceRow(_ i: Int) -> some View {
+    /// The choices, the confirm row of a multiple choice, and the typed reply.
+    private var answers: some View {
+        VStack(spacing: 4) {
+            ForEach(ask.choices.indices, id: \.self) { i in
+                choiceRow(i)
+            }
+            if ask.multi {
+                Button {
+                    haptic(.medium)
+                    let value: String? = text.isEmpty ? nil : text
+                    let picks = Array(ticked)
+                    leave(flash: nil) { answer(value, picks) }
+                } label: {
+                    Text("Confirm \(ticked.count)")
+                        .font(.sans(16, .semibold))
+                        .foregroundStyle(Ink.rupture)
+                        .frame(maxWidth: .infinity, minHeight: 52)
+                        .background(.white, in: RoundedRectangle(cornerRadius: Metric.bubble))
+                }
+                .buttonStyle(.press)
+            }
+            if ask.free && (typing || ask.choices.isEmpty) {
+                TextField("", text: $text, prompt: Text("Type a reply").foregroundStyle(.white.opacity(0.7)))
+                    .textFieldStyle(.plain)
+                    .font(.sans(16))
+                    .foregroundStyle(.white)
+                    .tint(.white)
+                    .submitLabel(.send)
+                    .focused($replyFocused)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 52)
+                    .background(Color.black.opacity(0.18), in: RoundedRectangle(cornerRadius: Metric.bubble))
+                    .onSubmit {
+                        guard !text.isEmpty else { return }
+                        haptic(.medium)
+                        let value = text
+                        let picks = Array(ticked)
+                        leave(flash: nil) { answer(value, picks) }
+                    }
+            }
+        }
+    }
+
+    private func keys(phone: Bool) -> some View {
+        HStack(spacing: 18) {
+            Spacer(minLength: 0)
+            if !ask.choices.isEmpty && !ask.multi && !phone {
+                HStack(spacing: 7) {
+                    whiteKey("1")
+                    if ask.choices.count > 1 {
+                        Text("–").font(.mono(12)).foregroundStyle(.white.opacity(0.85))
+                        whiteKey("\(min(ask.choices.count, 9))")
+                    }
+                    Text("answer").font(.sans(12.5)).foregroundStyle(.white.opacity(0.85))
+                }
+            }
+            if ask.free && !ask.choices.isEmpty {
+                Button {
+                    typing.toggle()
+                } label: {
+                    HStack(spacing: 7) {
+                        whiteKey("tab")
+                        Text("type a reply").font(.sans(12.5)).foregroundStyle(.white.opacity(0.85))
+                    }
+                    .frame(minHeight: 40)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.press)
+                .keyboardShortcut(.tab, modifiers: [])
+            }
+            Button {
+                haptic(.light)
+                leave(flash: nil) {
+                    if let later { later() } else { answer(nil, []) }
+                }
+            } label: {
+                HStack(spacing: 7) {
+                    whiteKey("esc")
+                    Text(later == nil ? "dismiss" : "later").font(.sans(12.5)).foregroundStyle(.white.opacity(0.85))
+                }
+                .frame(minHeight: 40)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.press)
+            .keyboardShortcut(.cancelAction)
+        }
+    }
+
+    private func whiteKey(_ glyph: String) -> some View {
+        KeyCap(glyph: glyph, fill: Color.black.opacity(0.2), ink: .white)
+    }
+
+    @ViewBuilder private func choiceRow(_ i: Int) -> some View {
         let label = ask.choices[i]
-        let isDefault = i == 0 && !ask.multi && (ask.owner != "permissions" && ask.owner != "mitosis")
+        let suggested = i == 0 && suggests
         let isPicked = ticked.contains(label)
-        return Button {
+        let flash = flashed == i
+        let light = suggested != flash
+        let row = Button {
             haptic(.light)
             if ask.multi {
                 if isPicked { ticked.remove(label) } else { ticked.insert(label) }
             } else {
-                answer(label, [])
+                leave(flash: i) { answer(label, []) }
             }
         } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: 14) {
                 if ask.multi {
                     Rectangle()
-                        .fill(isPicked ? Ink.black : .clear)
-                        .overlay(Rectangle().stroke(Ink.black, lineWidth: 1.5))
+                        .fill(isPicked ? Color.white : Color.black.opacity(0.2))
                         .frame(width: 16, height: 16)
+                } else {
+                    KeyCap(
+                        glyph: "\(i + 1)",
+                        fill: light ? Ink.rupture : Color.black.opacity(0.2),
+                        ink: .white
+                    )
                 }
-                Text(label).font(.mono(Size.body + 1, isDefault || isPicked ? .bold : .semibold))
+                Text(label)
+                    .font(.sans(16, suggested || isPicked ? .semibold : .regular))
+                    .foregroundStyle(light ? Ink.rupture : .white)
+                    .lineLimit(2)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 14)
             .frame(maxWidth: .infinity, minHeight: 52)
-            .foregroundStyle(isDefault ? Ink.rupture : Ink.black)
-            .background(isDefault ? Ink.black : shade, in: RoundedRectangle(cornerRadius: Metric.softRadius))
+            .background(light ? Color.white : Color.white.opacity(flash ? 0.0 : 0.13), in: RoundedRectangle(cornerRadius: Metric.bubble))
+            .background(flash ? Color.black.opacity(0.35) : .clear, in: RoundedRectangle(cornerRadius: Metric.bubble))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.press)
+        if i < 9 && !typing && !ask.multi {
+            row.keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: [])
+        } else {
+            row
+        }
+    }
+
+    /// Flashes the chosen row, wipes the page away downward, then acts.
+    private func leave(flash index: Int?, then act: @escaping () -> Void) {
+        guard !leaving else { return }
+        leaving = true
+        replyFocused = false
+        if still {
+            act()
+            return
+        }
+        Task { @MainActor in
+            if let index {
+                flashed = index
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            withAnimation(Motion.easeIn(0.2)) { exit = 1 }
+            try? await Task.sleep(for: .milliseconds(200))
+            act()
         }
     }
 }
@@ -768,9 +918,9 @@ struct Editor: UIViewRepresentable {
         v.onKey = { context.coordinator.parent.key($0) }
         v.onPasteImages = { context.coordinator.parent.onPasteImages($0) }
         v.delegate = context.coordinator
-        v.font = .mono(fontSize)
+        v.font = .sans(fontSize)
         v.textColor = UIColor(Ink.fg)
-        v.tintColor = UIColor(Ink.fg)
+        v.tintColor = UIColor(Ink.amber)
         v.backgroundColor = .clear
         v.text = text
         return host
@@ -780,7 +930,7 @@ struct Editor: UIViewRepresentable {
         context.coordinator.parent = self
         let v = host.textView
         if v.font?.pointSize != fontSize {
-            v.font = .mono(fontSize)
+            v.font = .sans(fontSize)
             host.invalidateIntrinsicContentSize()
             host.setNeedsLayout()
         }
@@ -884,7 +1034,7 @@ final class PromptEditorHostView: UIView {
     func naturalTextHeight(forWidth width: CGFloat) -> CGFloat {
         let inset = textView.textContainerInset
         let textW = max(width - inset.left - inset.right, 1)
-        let font = textView.font ?? .mono(Size.body)
+        let font = textView.font ?? .sans(Size.body)
         let oneLine = ceil(font.lineHeight + inset.top + inset.bottom)
         let str = textView.text ?? ""
         if str.isEmpty { return oneLine }

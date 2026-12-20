@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import SwiftUI
 
 /// High-level physical posture & layout mode for iPhone, iPad, and every phase of iPhone Duo.
@@ -92,10 +93,18 @@ public struct DuoGeometry: Equatable, Sendable {
         self.hasVerticalBarEdge = hasVerticalBarEdge
     }
 
-    /// Adaptive typography tuned for Iosevka Term Curly's tall cap-height.
-    public var bodySize: CGFloat { mode.isCompact ? 13.5 : 14.5 }
-    public var smallSize: CGFloat { mode.isCompact ? 12.0 : 12.5 }
-    public var labelSize: CGFloat { mode.isCompact ? 11.0 : 11.5 }
+    /// Type sizes balanced for Orb Sans's wider quasi-proportional advance (about 1.15x SF Pro):
+    /// compact phones stay crisp and proportional on 390pt screens; wide layouts breathe cleanly.
+    public var bodySize: CGFloat { mode.isCompact ? 14 : 14.5 }
+    /// Answers in the reading column.
+    public var proseSize: CGFloat { mode.isCompact ? 14.5 : 15 }
+    /// UI text, step lines and sidebar titles.
+    public var uiSize: CGFloat { mode.isCompact ? 13.5 : 14 }
+    public var stepSize: CGFloat { mode.isCompact ? 12.5 : 13 }
+    public var titleSize: CGFloat { 15 }
+    /// Previews and labels under titles.
+    public var smallSize: CGFloat { mode.isCompact ? 12 : 12.5 }
+    public var labelSize: CGFloat { 12 }
     public var stageWidth: CGFloat {
         switch mode {
         case .expandedSplit(let s): return max(0, size.width - s)
@@ -103,7 +112,13 @@ public struct DuoGeometry: Equatable, Sendable {
         default: return size.width
         }
     }
-    public var stageHPad: CGFloat { stageWidth >= 500 ? 22 : 16 }
+    public var stageHPad: CGFloat { stageWidth >= 500 ? 28 : 16 }
+    /// True on the unfolded iPhone Duo inner screen (wide split with a trailing hardware rail and
+    /// large rounded physical corners that need generous corner clearance).
+    public var isUnfoldedDuo: Bool { hasTrailingHardwareRail && !mode.isCompact }
+    /// The main pane is too narrow for the wide header and composer foot (a phone, book's trailing
+    /// page, the inner screen's pane beside the sidebar): it takes the phone's chrome so nothing cramps.
+    public var isNarrowStage: Bool { stageWidth < 600 }
 
     /// True when iPhone Duo provides a dedicated vertical status/toolbar rail on the trailing edge.
     public var hasTrailingHardwareRail: Bool {
@@ -151,9 +166,9 @@ public struct DuoGeometry: Equatable, Sendable {
         let wideEnough = (size.width >= 600 && size.height >= 520)
             || (!horizontalCompact && size.width >= 540 && size.height >= 500)
         if wideEnough || (hingeState == .fullyOpen && size.width >= 520) || (hasInnerFold && size.width >= 520) {
-            // Apple Mail Duo proportion (~1/3 sidebar + ~2/3 chat stage), clamped cleanly.
+            // About a third of the width for the sidebar, 250 to 288 (docs/DESIGN.md).
             let preferred = size.width / 3.0
-            let sidebar = min(max(preferred, 250), min(336, max(250, size.width - 340)))
+            let sidebar = min(max(preferred, 250), min(288, max(250, size.width - 340)))
             return .expandedSplit(sidebarWidth: sidebar)
         }
 
@@ -198,5 +213,21 @@ public func tableColumnWidths(
         }
     }
     return widths
+}
+
+/// A table cell that reads as a quantity: digits with an optional sign or currency, separators, a
+/// decimal point and a short unit (4.82 ms, 26.4M ops/s, 42%, 12x).
+private let numericCellPattern = #"^[+\-\x{2212}±~≈]?[$€£¥]?[0-9](?:[,_']?[0-9])*(?:\.[0-9]+)?(?:[ \t]?(?:%|×|[A-Za-zµ°]{1,6}(?:/[A-Za-z]{1,6})?(?:[ \t][A-Za-z]{1,6}(?:/[A-Za-z]{1,6})?)?))?$"#
+
+/// Which columns of a table (header row first) hold quantities: every body cell that says something
+/// reads as one. Those set right-aligned in Term Curly, their header too.
+public func numericColumns(_ rows: [[[Span]]]) -> [Bool] {
+    let colCount = rows.map(\.count).max() ?? 0
+    return (0..<colCount).map { c in
+        let said = rows.dropFirst()
+            .map { c < $0.count ? $0[c].map(\.t).joined().trimmingCharacters(in: .whitespaces) : "" }
+            .filter { !["", "-", "\u{2013}", "\u{2014}"].contains($0) }
+        return !said.isEmpty && said.allSatisfy { $0.range(of: numericCellPattern, options: .regularExpression) != nil }
+    }
 }
 

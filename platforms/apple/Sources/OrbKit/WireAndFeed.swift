@@ -160,7 +160,7 @@ public enum Message: Sendable {
             case "md":
                 raw = r.block?.plainText ?? ""
             case "run":
-                let label = r.now.isEmpty ? r.what : r.now
+                let label = r.now.isEmpty ? r.sayText : r.now
                 raw = label.isEmpty ? "" : "· " + label
             case "peer":
                 if let ex = r.exchange {
@@ -194,8 +194,8 @@ public enum Message: Sendable {
                 return "› " + String(r.text.prefix(238))
             } else if r.kind == "run", !r.now.isEmpty {
                 return String(r.now.prefix(240))
-            } else if r.kind == "run", !r.what.isEmpty {
-                return String(r.what.prefix(240))
+            } else if r.kind == "run", !r.say.isEmpty {
+                return String(r.sayText.prefix(240))
             }
         }
         return ""

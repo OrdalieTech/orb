@@ -28,21 +28,20 @@ struct ProvidersScreenView: View {
         let q = query.trimmingCharacters(in: .whitespaces)
         let shown = providers.filter { q.isEmpty || $0.name.localizedCaseInsensitiveContains(q) || $0.id.localizedCaseInsensitiveContains(q) }
         let shownAccts = accounts.filter { q.isEmpty || $0.name.localizedCaseInsensitiveContains(q) || $0.provider_name.localizedCaseInsensitiveContains(q) }
-        let def = orb.defaults[targetPeer].flatMap { $0.models.isEmpty ? nil : $0 }
 
         VStack(spacing: 0) {
             ScreenHeader(
                 title: "Providers",
                 sub: dotted(machineName, providers.isEmpty ? "reading providers…" : "\(providers.filter(\.ready).count) ready · \(providers.count) available"),
                 hue: orb.hueIndex(targetPeer),
-                back: { nav.popRoute() }
+                back: { nav.popSetting() }
             )
 
             // Search field
             HStack(spacing: 8) {
                 SearchIcon(color: Ink.meta, size: 14)
                 TextField("Anthropic, OpenAI, Gemini…", text: $query)
-                    .font(.mono(Size.body))
+                    .font(.sans(Size.body))
                     .textFieldStyle(.plain)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
@@ -51,43 +50,32 @@ struct ProvidersScreenView: View {
                         .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 12).padding(.vertical, 9)
-            .overlay(RoundedRectangle(cornerRadius: Metric.softRadius).stroke(query.isEmpty ? Ink.rule : Ink.fg, lineWidth: 1))
+            .padding(.horizontal, 14).frame(minHeight: 44)
+            .background(Ink.settingsRow, in: RoundedRectangle(cornerRadius: Metric.group, style: .continuous))
             .padding(.horizontal, Metric.margin)
-            .padding(.vertical, 10)
+            .padding(.bottom, 14)
 
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    if let def {
-                        lineRow(
-                            title: "Default model",
-                            sub: dotted(def.shortModel, def.thinking),
-                            state: "change ›",
-                            active: true
-                        ) { nav.modelDeck = def }
-                    }
-
+                LazyVStack(alignment: .leading, spacing: 22) {
                     if !shownAccts.isEmpty {
-                        Caps("accounts · quota left")
-                            .padding(.horizontal, Metric.margin)
-                            .padding(.top, 18).padding(.bottom, 6)
-                        if !note.isEmpty {
-                            Text(note).font(.mono(Size.small)).foregroundStyle(Ink.rupture)
-                                .padding(.horizontal, Metric.margin).padding(.bottom, 6)
+                        SettingsGroup("accounts · quota left") {
+                            ForEach(Array(shownAccts.enumerated()), id: \.offset) { _, a in
+                                accountRow(a)
+                            }
                         }
-                        ForEach(Array(shownAccts.enumerated()), id: \.offset) { _, a in
-                            accountRow(a)
+                        if !note.isEmpty {
+                            Text(note).font(.mono(Size.small)).foregroundStyle(Ink.failInk)
                         }
                     }
 
                     providerSection("ready", rows: shown.filter(\.ready))
                     providerSection("your subscription", rows: shown.filter { !$0.ready && $0.methods.contains(where: \.account) })
                     providerSection("api key", rows: shown.filter { !$0.ready && !$0.methods.contains(where: \.account) })
-                    Spacer(minLength: 24)
                 }
+                .padding(.horizontal, Metric.margin)
+                .padding(.bottom, 24)
             }
         }
-        .background(Ink.bg)
         .task(id: targetPeer) { await load() }
         .onChange(of: orb.state.login?.state) { _, st in
             if st == "done" { Task { await load() } }
@@ -96,50 +84,43 @@ struct ProvidersScreenView: View {
 
     @ViewBuilder private func providerSection(_ title: String, rows: [Provider]) -> some View {
         if !rows.isEmpty {
-            Caps(title)
-                .padding(.horizontal, Metric.margin)
-                .padding(.top, 18).padding(.bottom, 4)
-            ForEach(rows) { pr in
-                let sub = pr.ready ? pr.holds : pr.methods.map { $0.account ? "account" : "api key" }.joined(separator: " · ")
-                let state = pr.ready ? "\(pr.models) model\(pr.models == 1 ? "" : "s")" : (pr.methods.contains(where: \.account) ? "sign in ›" : "add key ›")
-                lineRow(title: pr.name, sub: sub, state: state, active: pr.ready) {
-                    nav.openRoute(.vendor(id: pr.id, peer: targetPeer))
+            SettingsGroup(title) {
+                ForEach(rows) { pr in
+                    let sub = pr.ready ? pr.holds : pr.methods.map { $0.account ? "account" : "api key" }.joined(separator: " · ")
+                    let state = pr.ready ? "\(pr.models) model\(pr.models == 1 ? "" : "s")" : (pr.methods.contains(where: \.account) ? "sign in ›" : "add key ›")
+                    lineRow(title: pr.name, sub: sub, state: state, active: pr.ready) {
+                        nav.openSetting(.vendor(id: pr.id, peer: targetPeer))
+                    }
                 }
             }
         }
     }
 
     private func lineRow(title: String, sub: String, state: String, active: Bool, action: @escaping () -> Void) -> some View {
-        VStack(spacing: 0) {
-            Button {
-                haptic(.light)
-                action()
-            } label: {
-                HStack(spacing: 12) {
-                    Dot(color: active ? Ink.fg : Ink.rule, size: 8)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(title).font(.mono(16, active ? .semibold : .regular)).foregroundStyle(Ink.fg).lineLimit(1)
-                        if !sub.isEmpty {
-                            Text(sub).font(.mono(Size.small)).foregroundStyle(Ink.meta).lineLimit(1)
-                        }
+        Button {
+            haptic(.light)
+            action()
+        } label: {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.sans(14)).foregroundStyle(active ? Ink.fg : Ink.mute).lineLimit(1)
+                    if !sub.isEmpty {
+                        Text(sub).font(.sans(12.5)).foregroundStyle(Ink.meta).lineLimit(1)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    Text(state).font(.mono(Size.small, .medium)).foregroundStyle(active ? Ink.fg : Ink.mute).lineLimit(1)
                 }
-                .padding(.horizontal, Metric.margin)
-                .padding(.vertical, 13)
-                .contentShape(Rectangle())
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Text(state).font(.mono(12.5)).foregroundStyle(active ? Ink.fg : Ink.meta).lineLimit(1)
             }
-            .buttonStyle(.plain)
-            Rule().padding(.horizontal, Metric.margin)
+            .settingsRow()
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.press)
     }
 
     private func accountRow(_ a: Account) -> some View {
         let key = "\(a.provider)/\(a.id)"
         let busy = switching == key
-        return VStack(spacing: 0) {
-            Button {
+        return Button {
                 guard !busy else { return }
                 haptic(.light)
                 switching = key
@@ -151,51 +132,47 @@ struct ProvidersScreenView: View {
                     await load()
                     switching = nil
                 }
-            } label: {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 12) {
-                        Dot(color: a.active ? Ink.fg : Ink.rule, size: 8)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(a.name).font(.mono(16, a.active ? .semibold : .regular)).foregroundStyle(Ink.fg).lineLimit(1)
-                            Text(dotted(String(a.provider_name.prefix { $0 != "(" }).trimmingCharacters(in: .whitespaces), a.plan.capitalized))
-                                .font(.mono(Size.small)).foregroundStyle(Ink.meta).lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        Text(busy ? "switching…" : (a.active ? "in use" : "use ›"))
-                            .font(.mono(Size.small, .medium))
-                            .foregroundStyle(a.active ? Ink.fg : Ink.mute)
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(a.name).font(.sans(14)).foregroundStyle(a.active ? Ink.fg : Ink.mute).lineLimit(1)
+                        Text(dotted(String(a.provider_name.prefix { $0 != "(" }).trimmingCharacters(in: .whitespaces), a.plan.capitalized))
+                            .font(.sans(12.5)).foregroundStyle(Ink.meta).lineLimit(1)
                     }
-                    ForEach(a.windows, id: \.self) { QuotaRow(w: $0).padding(.leading, 20) }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Text(busy ? "switching…" : (a.active ? "in use" : "use ›"))
+                        .font(.mono(12.5))
+                        .foregroundStyle(a.active ? Ink.fg : Ink.meta)
                 }
-                .padding(.horizontal, Metric.margin)
-                .padding(.vertical, 13)
-                .contentShape(Rectangle())
+                ForEach(a.windows, id: \.self) { QuotaRow(w: $0) }
             }
-            .buttonStyle(.plain)
-            Rule().padding(.horizontal, Metric.margin)
+            .settingsRow()
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.press)
     }
 
     private func load() async {
         let p = targetPeer
         async let provs = try? orb.ask("providers", ["machine": p], as: [Provider].self)
         async let accts = try? orb.ask("accounts", ["machine": p], as: [Account].self)
-        await orb.readDefault(peer: p)
         if let res = await provs { providers = res }
         if let res = await accts { accounts = res }
     }
 }
 
-/// One plan quota window bar + remaining % + reset clock.
+/// One plan window: the share left as a bar over its track (coloured by the share used, as the
+/// orbits are), the percent left and the reset clock.
 struct QuotaRow: View {
     let w: Window
     var body: some View {
-        let tint = w.left < 15 ? Ink.rupture : (w.left < 40 ? Ink.amber : Ink.fg)
+        let tint = Ink.plan(min(max((100 - w.left) / 100, 0), 1))
         HStack(spacing: 10) {
             Text(w.name).foregroundStyle(Ink.meta).frame(width: 66, alignment: .leading).lineLimit(1)
             GeometryReader { g in
                 ZStack(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 2).fill(Ink.rule)
+                    RoundedRectangle(cornerRadius: 2).fill(Ink.track)
                     RoundedRectangle(cornerRadius: 2).fill(tint).frame(width: g.size.width * CGFloat(min(max(w.left, 0), 100) / 100))
                 }
             }
@@ -234,7 +211,7 @@ struct VendorScreenView: View {
                 sub: pr.methods.map(\.about).filter { !$0.isEmpty }.joined(separator: " · "),
                 back: {
                     if let l = flow, !["done", "failed"].contains(l.state) { orb.send("login.cancel") }
-                    nav.popRoute()
+                    nav.popSetting()
                 }
             )
 
@@ -256,7 +233,7 @@ struct VendorScreenView: View {
                         if let f = flow, f.state == "failed" {
                             Text(f.detail.isEmpty ? "Sign-in failed" : f.detail)
                                 .font(.mono(Size.small))
-                                .foregroundStyle(Ink.rupture)
+                                .foregroundStyle(Ink.failInk)
                         }
                         ForEach(pr.methods, id: \.self) { m in
                             VStack(alignment: .leading, spacing: 6) {
@@ -276,7 +253,7 @@ struct VendorScreenView: View {
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(16)
-                            .overlay(RoundedRectangle(cornerRadius: Metric.paneRadius).stroke(Ink.fg, lineWidth: 1))
+                            .background(Ink.settingsRow, in: RoundedRectangle(cornerRadius: Metric.group, style: .continuous))
                         }
 
                         if pr.ready {
@@ -292,7 +269,7 @@ struct VendorScreenView: View {
                                 }
                             } else {
                                 Text("Configured outside Orb (\(pr.source)); change it there.")
-                                    .font(.mono(Size.small)).foregroundStyle(Ink.meta)
+                                    .font(.sans(Size.small)).foregroundStyle(Ink.meta)
                             }
                         }
                     }
@@ -301,10 +278,10 @@ struct VendorScreenView: View {
                         Text(note).font(.mono(Size.small)).foregroundStyle(Ink.mute)
                     }
                 }
-                .padding(Metric.margin)
+                .padding(.horizontal, Metric.margin)
+                .padding(.bottom, 24)
             }
         }
-        .background(Ink.bg)
         .task(id: "\(targetPeer)|\(id)") { await reload() }
         .onChange(of: flow?.state) { _, st in
             if st == "done" {
@@ -344,7 +321,7 @@ struct LoginFlowCard: View {
                     Text(login.detail.isEmpty ? "starting…" : login.detail).font(.mono(Size.body)).foregroundStyle(Ink.mute)
                 }
             case "browser":
-                Text("Continue in the browser").font(.mono(Size.title - 2, .semibold))
+                Text("Continue in the browser").font(.sans(Size.title - 2, .semibold))
                 Text(remote
                     ? "Finish on the page that opened, then paste the code or final redirect URL here."
                     : "Finish on the page that opened; it redirects straight back to Orb on this iPhone.")
@@ -360,7 +337,7 @@ struct LoginFlowCard: View {
                         promptInput(p)
                     } else {
                         Button("Signing in from another device? Paste code or URL") { showManual = true }
-                            .font(.mono(Size.label)).foregroundStyle(Ink.meta).buttonStyle(.plain)
+                            .font(.sans(Size.label)).foregroundStyle(Ink.meta).buttonStyle(.plain)
                     }
                 }
             case "code":
@@ -373,7 +350,7 @@ struct LoginFlowCard: View {
                 }
                 .buttonStyle(.plain)
                 Text("Copied to clipboard. Page: \(login.url.replacingOccurrences(of: "https://", with: ""))")
-                    .font(.mono(Size.small)).foregroundStyle(Ink.mute)
+                    .font(.sans(Size.small)).foregroundStyle(Ink.mute)
                 HStack(spacing: 8) {
                     OrbButton(label: "open page", inverted: true) {
                         if let u = URL(string: login.url) { onOpenURL(u) }
@@ -393,7 +370,7 @@ struct LoginFlowCard: View {
                 }
                 OrbButton(label: "cancel", action: onCancel)
             case "done":
-                Text("Signed in").font(.mono(Size.title - 2, .semibold))
+                Text("Signed in").font(.sans(Size.title - 2, .semibold))
                 Text(remote
                     ? "That device holds the new credential; its sessions can use the models now."
                     : "This iPhone holds the new credential and synced it to your group.")
@@ -435,7 +412,7 @@ struct LoginFlowCard: View {
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
                 .padding(.horizontal, 10).padding(.vertical, 8)
-                .overlay(RoundedRectangle(cornerRadius: Metric.softRadius).stroke(Ink.rule, lineWidth: 1))
+                .background(Ink.recessed, in: RoundedRectangle(cornerRadius: Metric.row))
                 .onSubmit { sendAnswer() }
                 OrbButton(label: "save", inverted: true) { sendAnswer() }
             }
@@ -461,8 +438,8 @@ private struct SafariSheet: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: SFSafariViewController, context: Context) {}
 }
 
-/// Mitosis screen: Pair a computer (QR / paste / orb-mitosis link), Devices list (update/color/rename/forget),
-/// Invite a device (QR + ShareLink + SSH spread), and this iPhone's peer identity.
+/// Mitosis (同期): pair a computer (QR, paste or an orb-mitosis link), invite a device (QR, share,
+/// SSH spread) and this device's peer identity. The paired devices themselves are under Machines.
 struct MitosisScreenView: View {
     @Environment(Orb.self) private var orb
     @Environment(Nav.self) private var nav
@@ -471,8 +448,6 @@ struct MitosisScreenView: View {
     @State private var scanning = false
     @State private var joinError = ""
     @State private var showInvite = false
-    @State private var updating: [String: String] = [:]
-    @State private var forgetting: Machine? = nil
     @State private var spreadInfo: SpreadInfoReply? = nil
     @State private var sshTarget = ""
     @State private var spreading = false
@@ -484,22 +459,22 @@ struct MitosisScreenView: View {
         VStack(spacing: 0) {
             ScreenHeader(
                 title: "Mitosis",
-                sub: orb.state.up ? "on · peer to peer" : "starting…",
-                back: { nav.popRoute() }
+                sub: orb.state.up ? dotted("on · peer to peer", peers.isEmpty ? "" : "\(peers.filter(\.connected).count) of \(peers.count) connected") : "starting…",
+                back: { nav.popSetting() }
             )
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     // Pair a computer card
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("Pair a device").font(.mono(Size.title - 2, .semibold))
-                        Text("On another computer, run").font(.mono(Size.small)).foregroundStyle(Ink.mute)
+                        Text("Pair a device").font(.sans(Size.title - 2, .semibold))
+                        Text("On another computer, run").font(.sans(Size.small)).foregroundStyle(Ink.mute)
                         Text("orb mitosis")
                             .font(.mono(Size.body, .semibold))
                             .padding(.horizontal, 12).padding(.vertical, 8)
-                            .overlay(RoundedRectangle(cornerRadius: Metric.softRadius).stroke(Ink.rule, lineWidth: 1))
+                            .background(Ink.recessed, in: RoundedRectangle(cornerRadius: Metric.row))
                         Text("Then scan its QR code or paste the code below.")
-                            .font(.mono(Size.label)).foregroundStyle(Ink.meta)
+                            .font(.sans(Size.label)).foregroundStyle(Ink.meta)
 
                         switch orb.state.joining {
                         case "":
@@ -521,16 +496,16 @@ struct MitosisScreenView: View {
                                 .autocorrectionDisabled()
                                 .textInputAutocapitalization(.never)
                                 .padding(10)
-                                .overlay(RoundedRectangle(cornerRadius: Metric.softRadius).stroke(code.isEmpty ? Ink.rule : Ink.fg, lineWidth: 1))
+                                .background(Ink.recessed, in: RoundedRectangle(cornerRadius: Metric.row))
                             if !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                                 OrbButton(label: "pair", inverted: true) { startPair() }
                             }
                             if !joinError.isEmpty {
-                                Text(joinError).font(.mono(Size.label)).foregroundStyle(Ink.rupture)
+                                Text(joinError).font(.mono(Size.label)).foregroundStyle(Ink.failInk)
                             }
                         case "paired":
                             Text("Paired! Its conversations now appear in Orb.")
-                                .font(.mono(Size.body, .medium)).foregroundStyle(Ink.active)
+                                .font(.sans(Size.body, .medium)).foregroundStyle(Ink.active)
                             OrbButton(label: "done", inverted: true) {
                                 code = ""
                                 orb.send("join.cancel")
@@ -548,27 +523,10 @@ struct MitosisScreenView: View {
                     }
                     .padding(16)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .overlay(RoundedRectangle(cornerRadius: Metric.paneRadius).stroke(Ink.mute, lineWidth: 1))
-
-                    // Connected devices
-                    VStack(alignment: .leading, spacing: 0) {
-                        Rule()
-                        HStack {
-                            Caps("devices")
-                            Spacer()
-                            Text(peers.isEmpty ? "none yet" : "\(peers.filter(\.connected).count) / \(peers.count) connected")
-                                .font(.mono(Size.label)).foregroundStyle(Ink.meta)
-                        }
-                        .padding(.top, 12).padding(.bottom, 6)
-
-                        ForEach(peers) { m in
-                            peerRow(m)
-                        }
-                    }
+                    .background(Ink.settingsRow, in: RoundedRectangle(cornerRadius: Metric.group, style: .continuous))
 
                     // Invite a device (full standalone peer!)
                     VStack(alignment: .leading, spacing: 10) {
-                        Rule()
                         HStack {
                             Caps(device)
                             Spacer()
@@ -577,7 +535,7 @@ struct MitosisScreenView: View {
                                 if showInvite && orb.state.invitation == nil { orb.send("invite") }
                             }
                         }
-                        .padding(.top, 10)
+                        .padding(.top, 4)
 
                         if showInvite {
                             inviteCard
@@ -588,14 +546,14 @@ struct MitosisScreenView: View {
                             .foregroundStyle(Ink.mute)
                             .textSelection(.enabled)
                         Text("Each device is approved by fingerprint on its own screen. Pairs reconnect automatically; forget revokes one.")
-                            .font(.mono(Size.label))
+                            .font(.sans(Size.label))
                             .foregroundStyle(Ink.meta)
                     }
                 }
-                .padding(Metric.margin)
+                .padding(.horizontal, Metric.margin)
+                .padding(.bottom, 24)
             }
         }
-        .background(Ink.bg)
         #if os(iOS) && !targetEnvironment(macCatalyst)
         .sheet(isPresented: $scanning) {
             QRScannerView { scanned in
@@ -614,77 +572,6 @@ struct MitosisScreenView: View {
         }
         .task {
             spreadInfo = try? await orb.ask("spread.info", as: SpreadInfoReply.self)
-        }
-        .confirmationDialog(
-            "Forget \(forgetting?.name ?? "this device")?",
-            isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }),
-            presenting: forgetting
-        ) { m in
-            Button("Forget \(m.name)", role: .destructive) {
-                orb.send("forget", ["machine": m.id])
-                forgetting = nil
-            }
-            Button("Cancel", role: .cancel) { forgetting = nil }
-        } message: { _ in
-            Text("It loses access to \(device); pairing again requires a new code.")
-        }
-    }
-
-    private func peerRow(_ m: Machine) -> some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                WherePip(hue: m.hue, live: m.running.contains(where: \.busy), fallback: m.connected ? Ink.fg : Ink.rule, size: 8)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(m.name).font(.mono(16, m.connected ? .semibold : .regular)).foregroundStyle(m.connected ? Ink.fg : Ink.meta).lineLimit(1)
-                    let shortID = String(m.id.split(separator: ":").last?.prefix(6) ?? "")
-                    let sub = dotted(
-                        m.connected ? "\(m.running.count) session\(m.running.count == 1 ? "" : "s")" : "disconnected",
-                        shortID,
-                        m.version.isEmpty ? "" : "orb " + m.version
-                    )
-                    Text(sub).font(.mono(Size.label)).foregroundStyle(Ink.meta).lineLimit(1)
-                    if let note = updating[m.id], !note.isEmpty {
-                        Text(note).font(.mono(Size.label)).foregroundStyle(Ink.mute)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                if m.connected && orb.state.behind(m.version) && updating[m.id] == nil {
-                    OrbButton(label: "update") {
-                        updating[m.id] = "updating to \(orb.state.latest)…"
-                        Task {
-                            do { updating[m.id] = try await orb.ask("update", ["machine": m.id], as: String.self) }
-                            catch { updating[m.id] = error.localizedDescription }
-                        }
-                    }
-                }
-
-                Menu {
-                    if m.launch { Button("Browse folders") { nav.openRoute(.device(peer: m.id)) } }
-                    Button("Files") { nav.openRoute(.files(peer: m.id, path: "")) }
-                    Button("Terminal") { nav.openRoute(.terminal(peer: m.id, cwd: "", label: m.name)) }
-                    Button("Providers") { nav.openRoute(.providers(peer: m.id)) }
-                    Button("Plugins") { nav.openRoute(.plugins(peer: m.id)) }
-                    Menu("Color") {
-                        Button("Auto") { orb.send("hue", ["machine": m.id, "hue": 0]) }
-                        Divider()
-                        ForEach(Array(Ink.hueNames.enumerated()), id: \.offset) { idx, cname in
-                            Button(cname) { orb.send("hue", ["machine": m.id, "hue": idx + 1]) }
-                        }
-                    }
-                    Button("Rename…") {
-                        nav.renaming = RenamePrompt(title: m.name) { newName in
-                            orb.send("rename", ["machine": m.id, "name": newName])
-                        }
-                    }
-                    Divider()
-                    Button("Forget device…", role: .destructive) { forgetting = m }
-                } label: {
-                    MoreIcon(color: Ink.meta, size: 17).frame(width: 34, height: 34).contentShape(Rectangle())
-                }
-            }
-            .padding(.vertical, 12)
-            Rule()
         }
     }
 
@@ -714,13 +601,13 @@ struct MitosisScreenView: View {
                             OrbButton(label: "copy", inverted: true) { copy(cmd) }
                             ShareLink(item: cmd) {
                                 Text("share")
-                                    .font(.mono(Size.small, .semibold))
+                                    .font(.sans(Size.small, .semibold))
                                     .padding(.horizontal, 12).padding(.vertical, 7)
-                                    .overlay(RoundedRectangle(cornerRadius: Metric.softRadius).stroke(Ink.fg, lineWidth: 1))
+                                    .background(Ink.sunk, in: RoundedRectangle(cornerRadius: Metric.row))
                             }
                         }
                         Text("Approve by fingerprint here once the other device runs it.")
-                            .font(.mono(11.5)).foregroundStyle(Ink.meta)
+                            .font(.sans(12)).foregroundStyle(Ink.meta)
                     }
                 }
                 if let info = spreadInfo, !info.ssh_hosts.isEmpty {
@@ -745,7 +632,7 @@ struct MitosisScreenView: View {
                             .autocorrectionDisabled()
                             .textInputAutocapitalization(.never)
                             .padding(8)
-                            .overlay(RoundedRectangle(cornerRadius: Metric.softRadius).stroke(Ink.rule, lineWidth: 1))
+                            .background(Ink.recessed, in: RoundedRectangle(cornerRadius: Metric.row))
                         OrbButton(label: spreading ? "spreading…" : "spread", inverted: true) {
                             guard !spreading, !sshTarget.trimmingCharacters(in: .whitespaces).isEmpty else { return }
                             spreading = true
@@ -767,12 +654,12 @@ struct MitosisScreenView: View {
             } else {
                 HStack(spacing: 8) {
                     TelemetryLoader(color: Ink.mute, width: 14, height: 11)
-                    Text("creating invitation…").font(.mono(Size.small)).foregroundStyle(Ink.mute)
+                    Text("creating invitation…").font(.sans(Size.small)).foregroundStyle(Ink.mute)
                 }
             }
         }
         .padding(14)
-        .surface(Metric.paneRadius)
+        .background(Ink.settingsRow, in: RoundedRectangle(cornerRadius: Metric.group, style: .continuous))
     }
 
     private func startPair() {
@@ -847,78 +734,48 @@ struct PluginsScreenView: View {
                 title: "Plugins",
                 sub: dotted(machineName, list.isEmpty ? "reading…" : "\(list.filter(\.on).count) of \(list.count) on"),
                 hue: orb.hueIndex(targetPeer),
-                back: { nav.popRoute() }
+                back: { nav.popSetting() }
             )
 
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(list) { pl in
-                        VStack(alignment: .leading, spacing: 0) {
-                            Button {
-                                haptic(.light)
-                                mutate(["name": pl.name, "on": !pl.on])
-                            } label: {
-                                HStack(spacing: 14) {
-                                    ZStack {
-                                        Rectangle()
-                                            .fill(pl.on ? Ink.fg : .clear)
-                                            .overlay(Rectangle().stroke(Ink.fg, lineWidth: 1.5))
-                                            .frame(width: 20, height: 20)
-                                        if pl.on {
-                                            Text("×").font(.mono(13, .bold)).foregroundStyle(Ink.bg)
-                                        }
-                                    }
+                LazyVStack(alignment: .leading, spacing: 22) {
+                    SettingsGroup {
+                        ForEach(list) { pl in
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(spacing: 12) {
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text(pl.name).font(.mono(16, pl.on ? .semibold : .regular)).foregroundStyle(pl.on ? Ink.fg : Ink.mute)
-                                        Text(pl.about).font(.mono(Size.small)).foregroundStyle(Ink.meta)
+                                        Text(pl.name).font(.mono(13.5)).foregroundStyle(pl.on ? Ink.fg : Ink.mute).lineLimit(1)
+                                        Text(pl.about).font(.sans(12.5)).foregroundStyle(Ink.meta).lineLimit(3)
                                     }
                                     .frame(maxWidth: .infinity, alignment: .leading)
+                                    SettingSwitch(on: pl.on, label: pl.name) { mutate(["name": pl.name, "on": !pl.on]) }
                                 }
-                                .padding(.horizontal, Metric.margin)
-                                .padding(.vertical, 14)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-
-                            if pl.on && !pl.choices.isEmpty {
-                                ForEach(pl.choices, id: \.key) { ch in
-                                    HStack(spacing: 8) {
-                                        Text(ch.key).font(.mono(Size.small)).foregroundStyle(Ink.meta)
-                                        ScrollView(.horizontal, showsIndicators: false) {
-                                            HStack(spacing: 6) {
-                                                ForEach(ch.values, id: \.self) { val in
-                                                    Button {
-                                                        haptic(.light)
-                                                        if val != ch.value {
-                                                            mutate(["name": pl.name, "key": ch.key, "value": val])
-                                                        }
-                                                    } label: {
-                                                        OrbChip(label: val, kind: val == ch.value ? .inverted : .outline)
-                                                    }
-                                                    .buttonStyle(.plain)
-                                                }
+                                if pl.on {
+                                    ForEach(pl.choices, id: \.key) { ch in
+                                        HStack(spacing: 10) {
+                                            Text(ch.key).font(.sans(12.5)).foregroundStyle(Ink.meta).lineLimit(1)
+                                            Spacer(minLength: 8)
+                                            SegmentedKeys(options: ch.values, selected: ch.value) { val in
+                                                mutate(["name": pl.name, "key": ch.key, "value": val])
                                             }
                                         }
                                     }
-                                    .padding(.leading, 50)
-                                    .padding(.trailing, Metric.margin)
-                                    .padding(.bottom, 12)
                                 }
                             }
-                            Rule().padding(.horizontal, Metric.margin)
+                            .settingsRow()
                         }
                     }
 
                     Text(note.isEmpty
                         ? "An Orb reads its plugins when it starts: open conversations reopen with changes on their next message."
                         : note)
-                        .font(.mono(Size.label))
-                        .foregroundStyle(note.isEmpty ? Ink.meta : Ink.rupture)
-                        .padding(Metric.margin)
+                        .font(.sans(12.5))
+                        .foregroundStyle(note.isEmpty ? Ink.faint : Ink.failInk)
                 }
+                .padding(.horizontal, Metric.margin)
+                .padding(.bottom, 24)
             }
         }
-        .background(Ink.bg)
         .task(id: targetPeer) { await load() }
     }
 
@@ -982,33 +839,32 @@ struct MCPScreenView: View {
                 hue: orb.hueIndex(targetPeer),
                 back: {
                     if let l = login, !["done", "failed"].contains(l.state) { orb.send("login.cancel") }
-                    nav.popRoute()
+                    nav.popSetting()
                 }
             ) {
-                OrbButton(label: adding ? "done" : "+ add", inverted: adding) { adding.toggle() }
+                Button { adding.toggle() } label: {
+                    DropdownKey(value: adding ? "done" : "+ add", chevron: false)
+                }
+                .buttonStyle(.press)
             }
 
             if machines.count > 1 {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(machines) { m in
-                            let sel = m.id == targetPeer
-                            Button {
-                                peer = m.id
-                                note = ""
-                            } label: {
-                                OrbChip(label: m.here ? "this iPhone" : m.name, kind: sel ? .inverted : .outline)
-                            }
-                            .buttonStyle(.plain)
-                        }
+                SegmentedKeys(
+                    options: machines.map { $0.here ? device : $0.name },
+                    selected: machines.first { $0.id == targetPeer }.map { $0.here ? device : $0.name } ?? ""
+                ) { name in
+                    if let m = machines.first(where: { ($0.here ? device : $0.name) == name }) {
+                        peer = m.id
+                        note = ""
                     }
-                    .padding(.horizontal, Metric.margin)
-                    .padding(.vertical, 8)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, Metric.margin)
+                .padding(.bottom, 10)
             }
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 14) {
                     if let l = login {
                         LoginFlowCard(
                             login: l,
@@ -1021,10 +877,10 @@ struct MCPScreenView: View {
                     }
 
                     if !note.isEmpty {
-                        Text(note).font(.mono(Size.small)).foregroundStyle(Ink.rupture).padding(.horizontal, Metric.margin)
+                        Text(note).font(.mono(Size.small)).foregroundStyle(Ink.failInk).padding(.horizontal, Metric.margin)
                     }
                     ForEach(errors, id: \.self) { e in
-                        Text(e).font(.mono(Size.label)).foregroundStyle(Ink.rupture).padding(.horizontal, Metric.margin)
+                        Text(e).font(.mono(Size.label)).foregroundStyle(Ink.failInk).padding(.horizontal, Metric.margin)
                     }
 
                     if adding {
@@ -1033,18 +889,20 @@ struct MCPScreenView: View {
 
                     if servers.isEmpty && !loading {
                         Text("No MCP servers configured yet.")
-                            .font(.mono(Size.small)).foregroundStyle(Ink.meta)
+                            .font(.sans(Size.small)).foregroundStyle(Ink.meta)
                             .padding(.horizontal, Metric.margin).padding(.vertical, 24)
-                    } else {
-                        ForEach(servers) { s in
-                            serverRow(s)
+                    } else if !servers.isEmpty {
+                        SettingsGroup {
+                            ForEach(servers) { s in
+                                serverRow(s)
+                            }
                         }
+                        .padding(.horizontal, Metric.margin)
                     }
                 }
-                .padding(.vertical, 8)
+                .padding(.bottom, 24)
             }
         }
-        .background(Ink.bg)
         .task(id: targetPeer) { await load() }
         .onChange(of: login?.state) { _, st in
             if st == "done" {
@@ -1076,7 +934,7 @@ struct MCPScreenView: View {
             }
         }
         .padding(14)
-        .surface(Metric.paneRadius)
+        .background(Ink.settingsRow, in: RoundedRectangle(cornerRadius: Metric.group, style: .continuous))
     }
 
     private func field(_ hint: String, text: Binding<String>, secret: Bool = false) -> some View {
@@ -1088,26 +946,24 @@ struct MCPScreenView: View {
         .autocorrectionDisabled()
         .textInputAutocapitalization(.never)
         .padding(.horizontal, 10).padding(.vertical, 8)
-        .overlay(RoundedRectangle(cornerRadius: Metric.softRadius).stroke(Ink.rule, lineWidth: 1))
+        .background(Ink.settingsKey, in: RoundedRectangle(cornerRadius: Metric.row))
     }
 
     private func serverRow(_ s: MCPServer) -> some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
-                        Text(s.name).font(.mono(16, s.enabled ? .semibold : .regular)).foregroundStyle(s.enabled ? Ink.fg : Ink.mute).lineLimit(1)
-                        if s.synced { Text("synced").font(.mono(10.5)).foregroundStyle(Ink.active) }
+                        Text(s.name).font(.mono(13.5)).foregroundStyle(s.enabled ? Ink.fg : Ink.mute).lineLimit(1)
+                        if s.synced { Text("synced").font(.sans(12)).foregroundStyle(Ink.active) }
                     }
                     let target = s.transport == "http" ? (s.url.isEmpty ? s.target : s.url) : (s.command.isEmpty ? s.target : s.command)
                     Text(dotted(s.transport, target, s.oauth ? (s.signed_in ? "signed in" : "needs sign-in") : ""))
-                        .font(.mono(Size.label)).foregroundStyle(s.oauth && !s.signed_in ? Ink.amber : Ink.meta).lineLimit(1)
+                        .font(.mono(Size.label)).foregroundStyle(s.oauth && !s.signed_in ? Ink.ruptureInk : Ink.meta).lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                Toggle("", isOn: Binding(get: { s.enabled }, set: { on in toggleServer(s, on: on) }))
-                    .labelsHidden()
-                    .tint(Ink.fg)
+                SettingSwitch(on: s.enabled, label: s.name) { toggleServer(s, on: !s.enabled) }
 
                 Menu {
                     if s.oauth {
@@ -1130,12 +986,10 @@ struct MCPScreenView: View {
                         }
                     }
                 } label: {
-                    MoreIcon(color: Ink.meta, size: 17).frame(width: 30, height: 34).contentShape(Rectangle())
+                    MoreIcon(color: Ink.meta, size: 16).frame(width: 30, height: 40).contentShape(Rectangle())
                 }
             }
-            .padding(.horizontal, Metric.margin)
-            .padding(.vertical, 12)
-            Rule().padding(.horizontal, Metric.margin)
+            .settingsRow()
         }
     }
 
@@ -1216,11 +1070,13 @@ struct DeviceScreenView: View {
                 title: m?.name ?? "Device",
                 sub: dotted("\(folders.count) folder\(folders.count == 1 ? "" : "s") · \(threadsTotal) threads", m?.version.isEmpty == false ? "orb \(m!.version)" : ""),
                 hue: orb.hueIndex(peer),
-                back: { nav.popRoute() }
+                back: { nav.popSetting() }
             ) {
                 HStack(spacing: 6) {
-                    OrbButton(label: "files") { nav.openRoute(.files(peer: peer, path: "")) }
-                    OrbButton(label: "terminal") { nav.openRoute(.terminal(peer: peer, cwd: "", label: m?.name ?? "device")) }
+                    Button { nav.openRoute(.files(peer: peer, path: "")) } label: { DropdownKey(value: "files", chevron: false) }
+                        .buttonStyle(.press)
+                    Button { nav.openRoute(.terminal(peer: peer, cwd: "", label: m?.name ?? "device")) } label: { DropdownKey(value: "terminal", chevron: false) }
+                        .buttonStyle(.press)
                 }
             }
 
@@ -1231,60 +1087,61 @@ struct DeviceScreenView: View {
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                     .padding(.horizontal, 10).padding(.vertical, 8)
-                    .overlay(RoundedRectangle(cornerRadius: Metric.softRadius).stroke(Ink.rule, lineWidth: 1))
-                OrbButton(label: "open", inverted: true) {
+                    .background(Ink.settingsKey, in: RoundedRectangle(cornerRadius: Metric.row))
+                Button {
                     let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !trimmed.isEmpty { nav.openRoute(.folder(peer: peer, cwd: trimmed)) }
-                }
+                    if !trimmed.isEmpty { nav.openSetting(.folder(peer: peer, cwd: trimmed)) }
+                } label: { DropdownKey(value: "open", chevron: false) }
+                .buttonStyle(.press)
             }
+            .padding(.leading, 14)
+            .padding(.trailing, 6)
+            .background(Ink.settingsRow, in: RoundedRectangle(cornerRadius: Metric.group, style: .continuous))
             .padding(.horizontal, Metric.margin)
-            .padding(.vertical, 10)
+            .padding(.bottom, 14)
 
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    Caps("folders")
-                        .padding(.horizontal, Metric.margin)
-                        .padding(.top, 6).padding(.bottom, 4)
-                    ForEach(folders, id: \.cwd) { f in
-                        HStack(spacing: 0) {
-                            Button {
-                                selectionHaptic()
-                                nav.openRoute(.folder(peer: peer, cwd: f.cwd))
-                            } label: {
-                                HStack(spacing: 10) {
-                                    WherePip(hue: orb.hueIndex(peer), live: f.live, size: 7)
-                                    Text(base(f.cwd).isEmpty ? "/" : base(f.cwd))
-                                        .font(.mono(Size.body, f.live ? .semibold : .regular))
-                                        .foregroundStyle(Ink.fg)
-                                        .lineLimit(1)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                    Text(dotted("\(f.threads)", f.modified.ago))
-                                        .font(.mono(Size.small)).foregroundStyle(Ink.meta)
-                                }
-                                .padding(.leading, Metric.margin)
-                                .padding(.trailing, 8)
-                                .padding(.vertical, 12)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-
-                            Button {
-                                selectionHaptic()
-                                nav.openRoute(.files(peer: peer, path: f.cwd))
-                            } label: {
-                                FolderIcon(color: Ink.mute, size: 16)
-                                    .frame(width: 44, height: 44)
+                    SettingsGroup("folders") {
+                        ForEach(folders, id: \.cwd) { f in
+                            HStack(spacing: 10) {
+                                Button {
+                                    selectionHaptic()
+                                    nav.openSetting(.folder(peer: peer, cwd: f.cwd))
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        WherePip(hue: orb.hueIndex(peer), live: f.live, size: 7)
+                                        Text(base(f.cwd).isEmpty ? "/" : base(f.cwd))
+                                            .font(.mono(13.5))
+                                            .foregroundStyle(Ink.fg)
+                                            .lineLimit(1)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                        Text(dotted("\(f.threads)", f.modified.ago))
+                                            .font(.mono(12)).foregroundStyle(Ink.meta)
+                                    }
                                     .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.press)
+
+                                Button {
+                                    selectionHaptic()
+                                    nav.openRoute(.files(peer: peer, path: f.cwd))
+                                } label: {
+                                    FolderIcon(color: Ink.meta, size: 15)
+                                        .frame(width: 36, height: 40)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.press)
+                                .accessibilityLabel("Browse files in \(base(f.cwd))")
                             }
-                            .buttonStyle(.plain)
-                            .padding(.trailing, 8)
-                            .accessibilityLabel("Browse files in \(base(f.cwd))")
+                            .settingsRow()
                         }
                     }
                 }
+                .padding(.horizontal, Metric.margin)
+                .padding(.bottom, 24)
             }
         }
-        .background(Ink.bg)
     }
 }
 
@@ -1309,28 +1166,24 @@ struct FolderScreenView: View {
                 title: folderName,
                 sub: dotted(m?.name ?? "", tidyPath(cwd)),
                 hue: orb.hueIndex(peer),
-                back: { nav.popRoute() }
+                back: { nav.popSetting() }
             ) {
-                OrbButton(label: "files") { nav.openRoute(.files(peer: peer, path: cwd)) }
+                Button { nav.openRoute(.files(peer: peer, path: cwd)) } label: { DropdownKey(value: "files", chevron: false) }
+                    .buttonStyle(.press)
             }
 
             HStack {
                 Caps(showArchived
-                    ? (loadingArchived ? "loading archived…" : (archived.isEmpty ? "no archived threads" : "archived"))
-                    : (threads.isEmpty ? "no threads here yet" : "threads"))
+                    ? (loadingArchived ? "loading archived…" : (archived.isEmpty ? "no archived threads" : ""))
+                    : (threads.isEmpty ? "no threads here yet" : ""), color: Ink.faint)
                 Spacer()
-                Button {
-                    showArchived.toggle()
-                } label: {
-                    OrbChip(label: "Archived", kind: showArchived ? .inverted : .outline)
-                }
-                .buttonStyle(.plain)
+                SegmentedKeys(options: ["threads", "archived"], selected: showArchived ? "archived" : "threads") { showArchived = $0 == "archived" }
             }
             .padding(.horizontal, Metric.margin)
-            .padding(.vertical, 10)
+            .padding(.bottom, 10)
 
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
+                LazyVStack(alignment: .leading, spacing: Metric.gap) {
                     if showArchived {
                         ForEach(archived) { e in
                             Button {
@@ -1341,13 +1194,13 @@ struct FolderScreenView: View {
                                 }
                             } label: {
                                 HStack(spacing: 10) {
-                                    WherePip(hue: orb.hueIndex(peer), size: 7)
-                                    Text(namedTitle(e.title)).font(.mono(Size.body)).foregroundStyle(Ink.fg).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                                    Text(dotted("unarchive", e.modified.ago)).font(.mono(Size.small)).foregroundStyle(Ink.meta)
+                                    Text(namedTitle(e.title)).font(.sans(14)).foregroundStyle(Ink.fg).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                                    Text(dotted("unarchive", e.modified.ago)).font(.mono(12)).foregroundStyle(Ink.meta)
                                 }
-                                .padding(.horizontal, Metric.margin).padding(.vertical, 11).contentShape(Rectangle())
+                                .settingsRow()
+                                .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.press)
                         }
                     } else {
                         ForEach(threads) { e in
@@ -1359,16 +1212,18 @@ struct FolderScreenView: View {
                                 }
                             } label: {
                                 HStack(spacing: 10) {
-                                    WherePip(hue: orb.hueIndex(peer), live: e.live, asks: e.asks, size: 7)
-                                    Text(namedTitle(e.title)).font(.mono(Size.body, e.open || e.live ? .semibold : .regular)).foregroundStyle(Ink.fg).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                                    Text(dotted(e.open ? "open" : "", e.modified.ago)).font(.mono(Size.small)).foregroundStyle(e.asks ? Ink.amber : Ink.meta)
+                                    Text(namedTitle(e.title)).font(.sans(14, e.live ? .medium : .regular)).foregroundStyle(Ink.fg).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                                    Text(e.asks ? "now" : e.modified.ago).font(.mono(12)).foregroundStyle(e.asks ? Ink.ruptureInk : Ink.meta)
                                 }
-                                .padding(.horizontal, Metric.margin).padding(.vertical, 11).contentShape(Rectangle())
+                                .settingsRow()
+                                .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.press)
                         }
                     }
                 }
+                .clipShape(RoundedRectangle(cornerRadius: Metric.group, style: .continuous))
+                .padding(.horizontal, Metric.margin)
             }
 
             PromptBox(
@@ -1387,8 +1242,12 @@ struct FolderScreenView: View {
                     }
                 }
             }
+            .frame(maxWidth: Metric.column)
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+            .padding(.bottom, 14)
+            .frame(maxWidth: .infinity)
         }
-        .background(Ink.bg)
         .task(id: showArchived) {
             guard showArchived else { return }
             loadingArchived = true

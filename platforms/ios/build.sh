@@ -63,7 +63,7 @@ swift build -c release --package-path "$repo/platforms/apple" --product Orb --sc
 	-Xlinker "$out/liborb.a" $ish_ldflags \
 	-Xlinker -framework -Xlinker CoreFoundation -Xlinker -framework -Xlinker Security -Xlinker -lresolv
 cp "$out/swift/release/Orb" "$app/Orb"
-cp "$res"/font/iosevka_*.ttf "$res/raw/iosevka_license.txt" "$here/PrivacyInfo.xcprivacy" "$app/"
+cp "$res"/font/iosevka_*.ttf "$res"/font/orb_sans_*.ttf "$res/raw/iosevka_license.txt" "$here/PrivacyInfo.xcprivacy" "$app/"
 if [ -f "$out/ish/alpine-rootfs.tar.gz" ]; then
 	cp "$out/ish/alpine-rootfs.tar.gz" "$app/alpine-rootfs.tar.gz"
 fi

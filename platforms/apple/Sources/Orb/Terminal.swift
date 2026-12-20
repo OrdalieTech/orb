@@ -587,6 +587,7 @@ struct TerminalScreenView: View {
                         focusTick += 1
                     }
                 }
+                .fixedSize()
             }
 
             if isLocal && !orb.linuxStatus.isEmpty {
@@ -641,7 +642,7 @@ struct TerminalScreenView: View {
                 .gesture(
                     MagnifyGesture().onEnded { val in
                         if val.magnification > 1.12 { fontSize = min(fontSize + 1.5, 22) }
-                        else if val.magnification < 0.88 { fontSize = max(fontSize - 1.5, 9.5) }
+                        else if val.magnification < 0.88 { fontSize = max(fontSize - 1.5, 12) }
                     }
                 )
                 .onAppear {
@@ -765,7 +766,7 @@ private final class TerminalContainerUIView: UIView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        backgroundColor = UIColor(rgb: 0x111211)
+        backgroundColor = UIColor(Ink.termBg)
 
         // Zero-frame UIKeyInput responder (summons real iOS keyboard cleanly!)
         keyResponder.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
@@ -775,7 +776,7 @@ private final class TerminalContainerUIView: UIView {
 
         // Read-only scrollable output canvas (still allows long-press text selection to copy!)
         outputView.translatesAutoresizingMaskIntoConstraints = false
-        outputView.backgroundColor = UIColor(rgb: 0x111211)
+        outputView.backgroundColor = UIColor(Ink.termBg)
         outputView.isEditable = false
         outputView.isSelectable = true
         outputView.alwaysBounceVertical = true

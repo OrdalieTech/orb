@@ -1,74 +1,105 @@
 import OrbKit
 import SwiftUI
 
-/// Full conversation view matching Android Chat.kt + native iPhone Duo Tabletop posture split:
-/// - Info strip (where · state, context gauge %, `活動限界` plan quota popover, cost, Files, Terminal)
-/// - PatternBlue peer-acting banner
-/// - Transcript with user message editing + branch switching (`< 1 / 2 >`), stacked parallel
-///   subagents (`Exchange.children` 1-line click-to-expand rows), selectable Markdown prose,
-///   copyable code blocks, horizontally scrollable tables, progressive thumbnails + full-screen
-///   swipeable pinch-to-zoom Image Gallery, expandable tool inspector
-/// - PluginSlots, LiveActivityBar, PromptBox
-/// - Tabletop split: transcript & strip on angled upper screen, window switcher + LiveActivity +
-///   PromptBox on flat bottom deck cleanly clearing the physical hinge crease.
+/// A conversation: the header (title, device diamond, device and folder; elapsed and cost in Light
+/// numerals, then the menu), the log as one centred reading column, and the dock floating over the
+/// bottom of the log: the running pill while the agent works, then the composer. The user's
+/// messages are right-aligned bubbles; an agent turn puts its prose, code and tables first, with
+/// each group of steps folded into one quiet work line in place that opens into the step list.
+/// Keeps every feature of the old screen:
+/// editing and branching messages, subagent exchanges, plugin slots, pictures and the gallery,
+/// earlier messages, the peer-acting banner, the pull to the roster, and the tabletop split (the
+/// log, Overview or Usage above the hinge; the window strip, running pill and composer below it).
+/// Lays its content out in a share of the width it is offered, at most `cap`, against its leading
+/// or trailing edge: a bubble's measure follows the column it sits in.
+private struct Share: Layout {
+    let fraction: CGFloat
+    var cap: CGFloat = .infinity
+    var trailing = false
+
+    private func inner(_ width: CGFloat) -> CGFloat { min(cap, width * fraction) }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        guard let width = proposal.width, width.isFinite else {
+            return child.sizeThatFits(ProposedViewSize(width: cap.isFinite ? cap : nil, height: proposal.height))
+        }
+        let size = child.sizeThatFits(ProposedViewSize(width: inner(width), height: proposal.height))
+        return CGSize(width: width, height: size.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let child = subviews.first else { return }
+        let offer = ProposedViewSize(width: inner(bounds.width), height: bounds.height)
+        let width = child.sizeThatFits(offer).width
+        child.place(at: CGPoint(x: trailing ? bounds.maxX - width : bounds.minX, y: bounds.minY), anchor: .topLeading, proposal: offer)
+    }
+}
+
 struct Conversation: View {
     @Environment(Orb.self) private var orb
     @Environment(Nav.self) private var nav
     @Environment(\.duo) private var duo
+    @Environment(\.accessibilityReduceMotion) private var still
     let t: Tab
 
     @State private var follow = true
     @State private var userScrolling = false
     @State private var scrollToBottomTick = 0
-    @State private var kept: String? = nil
+    /// Earlier messages were asked for and have not arrived yet.
+    @State private var loadingEarlier = false
     @State private var dismissedActing = false
-    @State private var showUsagePopover = false
     @State private var pullState = BottomPullOverviewState(deadzone: 20, commit: 72)
     @State private var dragging = false
     @State private var pullHintAlpha: CGFloat = 0
     @State private var pullArmed = false
+    @State private var deleting = false
 
     private var peer: String { t.peer.isEmpty ? orb.state.here : t.peer }
+    private var phone: Bool { duo.mode.isCompact }
 
     var body: some View {
         let feed = orb.feed(t.id)
-        let activity = collectTabActivity(tab: t, rows: feed.rows)
         Group {
             if case .tabletopSplit(let topH, let gap) = duo.mode {
-                tabletopBody(topHeight: topH, hingeGap: gap, feed: feed, activity: activity)
+                tabletopBody(topHeight: topH, hingeGap: gap, feed: feed)
             } else {
-                standardBody(feed: feed, activity: activity)
+                standardBody(feed: feed)
             }
         }
-        .background(Ink.bg)
+        .background(Ink.panel)
         .onChange(of: t.acting) { _, acting in if !acting { dismissedActing = false } }
-    }
-
-    private func standardBody(feed: Feed, activity: TabActivitySnapshot) -> some View {
-        VStack(spacing: 0) {
-            infoStrip(hasLive: !activity.isEmpty)
-            if t.acting && !dismissedActing {
-                PatternBlue(stop: { orb.send("abort", ["tab": t.id]) }, dismiss: { dismissedActing = true })
+        .confirmationDialog("Delete \(t.displayName)?", isPresented: $deleting) {
+            Button("Delete forever", role: .destructive) {
+                if let key = entry?.key { orb.send("delete", ["key": key]) }
+                nav.showHome()
             }
-            ZStack(alignment: .bottomTrailing) {
-                transcript(feed: feed, hasLive: !activity.isEmpty)
-                jumpToBottomButton
-            }
-            footerChrome(compact: duo.mode == .compactLandscape, activity: activity)
+            Button("Keep it", role: .cancel) {}
+        } message: {
+            Text("This conversation cannot be recovered.")
         }
     }
 
-    private func tabletopBody(topHeight: CGFloat, hingeGap: CGFloat, feed: Feed, activity: TabActivitySnapshot) -> some View {
+    private func standardBody(feed: Feed) -> some View {
         VStack(spacing: 0) {
-            // Upper angled display: info strip + live streaming transcript
+            header
+            actingBanner
+            transcript(feed: feed, docked: true)
+        }
+    }
+
+    private func tabletopBody(topHeight: CGFloat, hingeGap: CGFloat, feed: Feed) -> some View {
+        VStack(spacing: 0) {
+            // Upper angled display reads: header and the log, or the Overview roster, or Usage.
             VStack(spacing: 0) {
-                infoStrip(hasLive: !activity.isEmpty)
-                if t.acting && !dismissedActing {
-                    PatternBlue(stop: { orb.send("abort", ["tab": t.id]) }, dismiss: { dismissedActing = true })
-                }
-                ZStack(alignment: .bottomTrailing) {
-                    transcript(feed: feed, hasLive: !activity.isEmpty)
-                    jumpToBottomButton
+                if nav.usage {
+                    UsageView()
+                } else if nav.overview {
+                    OverviewView()
+                } else {
+                    header
+                    actingBanner
+                    transcript(feed: feed, docked: false)
                 }
             }
             .frame(height: max(120, topHeight))
@@ -76,234 +107,403 @@ struct Conversation: View {
             // Physical crease clearance
             Color.clear.frame(height: hingeGap)
 
-            // Lower flat control deck: window switcher + status + LiveActivity + PromptBox
+            // Lower flat deck: window switcher, then the dock.
             VStack(spacing: 0) {
                 TabletopWindowStrip()
-                Rule()
                 Spacer(minLength: 0)
-                footerChrome(compact: true, activity: activity)
+                dock(feed: feed)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Ink.bg)
+            .background(Ink.panel)
         }
     }
 
-    @ViewBuilder private var jumpToBottomButton: some View {
-        if !follow {
+    @ViewBuilder private var actingBanner: some View {
+        if t.acting && !dismissedActing {
+            PatternBlue(stop: { orb.send("abort", ["tab": t.id]) }, dismiss: { dismissedActing = true })
+                .frame(maxWidth: Metric.column)
+                .padding(.horizontal, duo.stageHPad)
+                .padding(.bottom, 6)
+        }
+    }
+
+    // MARK: Header
+
+    private var entry: Entry? { orb.entry(tab: t.id) }
+
+    private var whereName: String {
+        if let e = entry, !e.where.isEmpty { return e.where }
+        return t.remote ? t.where : device
+    }
+
+    private var folder: String {
+        if let e = entry, !e.folder.isEmpty { return e.folder }
+        return base(t.cwd)
+    }
+
+    private var hueColor: Color { Ink.hue(entry?.hue ?? orb.hueIndex(t.peer)) }
+
+    /// When the running turn began, from the tab or its Home row; 0 when unknown.
+    private var since: Int64 {
+        if t.since > 0 { return t.since }
+        return entry?.since ?? 0
+    }
+
+    private var stateWord: String {
+        if !t.online { return "offline" }
+        if t.asleep { return "asleep" }
+        return ""
+    }
+
+    private var header: some View {
+        Group {
+            if phone || duo.isNarrowStage {
+                phoneHeader
+            } else {
+                wideHeader
+            }
+        }
+        .background(Ink.panel.ignoresSafeArea(edges: .top))
+        .zIndex(2)
+    }
+
+    @ViewBuilder private var showSidebar: some View {
+        if duo.mode.showsSidebar && nav.sidebarCollapsed {
             Button {
-                selectionHaptic()
-                follow = true
-                scrollToBottomTick += 1
+                nav.sidebarCollapsed = false
             } label: {
-                ArrowIcon(dir: .down, color: Ink.fg, size: 15)
-                    .frame(width: 38, height: 38)
-                    .glassSurface(in: Circle())
-                    .frame(width: 44, height: 44)
+                SidebarIcon(active: false, color: Ink.meta, size: 16)
+                    .frame(width: 32, height: 32)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Jump to bottom")
-            .padding(.trailing, duo.mode.showsSidebar ? 18 : 10)
-            .padding(.bottom, 10)
-            .transition(.opacity.combined(with: .scale(scale: 0.85)))
-            .animation(.easeOut(duration: 0.15), value: follow)
+            .buttonStyle(.press)
+            .accessibilityLabel("Show sidebar")
         }
     }
 
-    private func footerChrome(compact: Bool, activity: TabActivitySnapshot) -> some View {
-        VStack(spacing: 0) {
-            // Only show persistent error/ended notices above PromptBox; transient loading/sync
-            // states stay in infoStrip so the transcript ScrollView never jumps while loading.
-            if !t.status.isEmpty && !t.status.hasPrefix("opening") && !t.status.hasPrefix("checking") && !t.status.hasPrefix("catching") {
-                HStack(spacing: 8) {
-                    if !t.online { Dot(color: Ink.meta, size: 6) }
-                    Text(t.status)
-                        .font(.mono(Size.small))
+    private var wideHeader: some View {
+        HStack(spacing: 12) {
+            showSidebar
+            Text(t.displayName)
+                .font(.sans(15, .semibold))
+                .foregroundStyle(Ink.fg)
+                .lineLimit(1)
+                .layoutPriority(1)
+            HStack(spacing: 7) {
+                Diamond(color: hueColor, size: 8)
+                Text(dotted(whereName, folder, stateWord))
+                    .font(.sans(13))
+                    .foregroundStyle(Ink.meta)
+                    .lineLimit(1)
+                starterLink(size: 13)
+            }
+            Spacer(minLength: 12)
+            HStack(spacing: 18) {
+                if t.busy && since > 0 {
+                    TimelineView(.periodic(from: .now, by: 1)) { tl in
+                        measure(clock(Int64(tl.date.timeIntervalSince1970 * 1000) - since), caption: "elapsed")
+                    }
+                }
+                if t.cost >= 0.005 {
+                    measure(dollars(t.cost), caption: "cost")
+                }
+            }
+            conversationMenu
+        }
+        .frame(height: 52)
+        .padding(.leading, 28)
+        .padding(.trailing, max(16, duo.topTrailingOcclusionInset + 8))
+        .padding(.top, duo.isUnfoldedDuo ? 18 : (duo.safeAreaInsets.top > 20 ? 0 : 6))
+    }
+
+    /// Phones, and panes too narrow for the wide header (book's trailing page, the inner screen's pane
+    /// beside the sidebar): the title over the device line. Beside the list there is no Home to go
+    /// back to, and the menu is the conversation menu.
+    private var phoneHeader: some View {
+        HStack(spacing: 6) {
+            if phone {
+                Button {
+                    nav.showHome()
+                } label: {
+                    ChevronIcon(dir: .left, color: Ink.fg, size: 18)
+                        .frame(width: 40, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.press)
+                .accessibilityLabel("Home")
+            } else {
+                showSidebar
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(t.displayName)
+                    .font(.sans(14.5, .semibold))
+                    .foregroundStyle(Ink.fg)
+                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    Diamond(color: hueColor, size: 8)
+                    Text(dotted(whereName, folder, stateWord))
+                        .font(.sans(12))
+                        .foregroundStyle(Ink.meta)
+                        .lineLimit(1)
+                    starterLink(size: 12)
+                }
+            }
+            Spacer(minLength: 8)
+            if t.busy && since > 0 {
+                TimelineView(.periodic(from: .now, by: 1)) { tl in
+                    Text(clock(Int64(tl.date.timeIntervalSince1970 * 1000) - since))
+                        .font(.numerals(15))
                         .foregroundStyle(Ink.mute)
-                        .lineLimit(2)
-                    Spacer(minLength: 0)
+                        .fixedSize()
                 }
-                .padding(.horizontal, Metric.margin)
-                .padding(.vertical, 4)
+            } else if t.cost >= 0.005 {
+                Text(dollars(t.cost))
+                    .font(.numerals(15))
+                    .foregroundStyle(Ink.mute)
+                    .fixedSize()
             }
-            ForEach(t.slots, id: \.key) { slot in
-                Folded(text: slot.lines.joined(separator: "\n"), color: slot.alarm ? Ink.rupture : Ink.meta)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, Metric.margin)
-                    .padding(.vertical, 2)
+            conversationMenu
+        }
+        .padding(.leading, phone ? max(6, duo.topLeadingOcclusionInset) : max(duo.stageHPad, duo.topLeadingOcclusionInset + 8))
+        .padding(.trailing, max(phone ? 8 : 12, duo.topTrailingOcclusionInset))
+        .padding(.top, duo.isUnfoldedDuo ? 18 : (phone || duo.safeAreaInsets.top > 20 ? 0 : 6))
+        .padding(.bottom, 4)
+        .frame(minHeight: 52)
+    }
+
+    /// `↳ Better-orb` after the device line when another agent started this conversation; it opens
+    /// the starter.
+    @ViewBuilder private func starterLink(size: CGFloat) -> some View {
+        if let from = entry?.from {
+            Button { nav.openKey(from.key, orb: orb) } label: {
+                (Text(verbatim: "↳ ").foregroundStyle(Ink.faint) + Text(verbatim: orb.starter(from)).foregroundStyle(Ink.meta))
+                    .font(.sans(size))
+                    .lineLimit(1)
+                    .contentShape(Rectangle())
             }
-            LiveActivityBar(snapshot: activity)
-                .padding(.horizontal, Metric.margin)
-            PromptBox(tab: t, placeholder: "Message…", compact: compact) { text in
-                follow = true
-                let feed = orb.feed(t.id)
-                if !text.hasPrefix("/") && !text.hasPrefix("!") {
-                    feed.markPendingSend(text)
+            .buttonStyle(.press)
+            .disabled(from.key.isEmpty)
+            .accessibilityLabel("Started by \(orb.starter(from))")
+        }
+    }
+
+    private func measure(_ value: String, caption: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Text(value).font(.numerals(15)).foregroundStyle(Ink.mute).fixedSize()
+            Text(caption).font(.sans(12.5)).foregroundStyle(Ink.meta).fixedSize()
+        }
+    }
+
+    private var conversationMenu: some View {
+        Menu {
+            Section {
+                Button("Rename…") {
+                    nav.renaming = RenamePrompt(title: t.title) { newName in
+                        orb.send("rename", ["tab": t.id, "name": newName])
+                    }
                 }
-                scrollToBottomTick += 1
-                Task {
-                    do {
-                        let out = try await orb.ask("send", ["tab": t.id, "text": text], as: Outcome.self)
-                        nav.apply(out, orb: orb)
-                    } catch {
-                        feed.clearPendingSend(matching: text)
-                        if nav.drafts[t.id, default: ""].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            nav.drafts[t.id] = text
-                        }
+                Button("Files") { nav.openRoute(.files(peer: peer, path: t.cwd)) }
+                Button("Terminal") { nav.openRoute(.terminal(peer: peer, cwd: t.cwd, label: whereName)) }
+                Button("Model and reasoning") {
+                    if !t.models.isEmpty { nav.openModel(t, from: .composer) } else { nav.openSetting(.providers(peer: peer)) }
+                }
+            }
+            if let e = entry {
+                Section {
+                    Button("Archive") {
+                        Task { _ = try? await orb.ask("archive", ["key": e.key, "archived": true]) }
+                        nav.showHome()
+                    }
+                    if e.deletable {
+                        Button("Delete forever…", role: .destructive) { deleting = true }
                     }
                 }
             }
+            Section {
+                Button("Overview") { nav.showOverview() }
+                Button("Usage") { nav.showUsage() }
+                Button("Settings…") { nav.settings = [] }
+                if duo.mode.showsSidebar {
+                    Button(nav.sidebarCollapsed ? "Show sidebar" : "Hide sidebar") { nav.sidebarCollapsed.toggle() }
+                }
+            }
+        } label: {
+            MoreIcon(color: Ink.meta, size: phone ? 17 : 16)
+                .frame(width: phone ? 40 : 32, height: phone ? 44 : 32)
+                .contentShape(Rectangle())
         }
-        .frame(maxWidth: 820)
+        .accessibilityLabel("Conversation menu")
+    }
+
+    // MARK: Dock
+
+    /// Full dock for tabletop's lower deck: floating controls stacked directly over the composer.
+    private func dock(feed: Feed) -> some View {
+        VStack(spacing: 10) {
+            floatingControls(feed: feed)
+            promptBox(feed: feed)
+        }
+        .frame(maxWidth: Metric.column)
+        .padding(.horizontal, phone ? 10 : duo.stageHPad)
+        .padding(.top, 10)
+        .padding(.bottom, dockBottom)
         .frame(maxWidth: .infinity)
     }
 
-    private func infoStrip(hasLive: Bool) -> some View {
-        let showBusy = t.busy && !hasLive
-        let word = orb.word(t)
-        let label = word.isEmpty ? (showBusy ? "working" : "") : word
-        let whereAndState = dotted(t.remote ? t.where : device, label)
-        let isWide = duo.mode.showsSidebar || duo.mode.isTabletop
-        let hPad: CGFloat = duo.stageHPad
-        let topPad: CGFloat = duo.mode.showsSidebar ? (duo.safeAreaInsets.top > 20 ? 10 : 18) : 6
+    /// Only the input field reserves bottom inset so the scroll zone reaches right down to its top edge.
+    private func composerBar(feed: Feed) -> some View {
+        promptBox(feed: feed)
+            .frame(maxWidth: Metric.column)
+            .padding(.horizontal, phone ? 10 : duo.stageHPad)
+            .padding(.top, 6)
+            .padding(.bottom, dockBottom)
+            .frame(maxWidth: .infinity)
+            .background(Ink.panel.ignoresSafeArea(edges: .bottom))
+    }
 
-        return VStack(spacing: 0) {
-            HStack(alignment: .center, spacing: 12) {
-                if duo.mode.showsSidebar && nav.sidebarCollapsed {
+    /// Jump-to-end arrow, live running pill and notices float lightly over the bottom of the scroll zone.
+    private func floatingControls(feed: Feed) -> some View {
+        let activity = collectTabActivity(tab: t, rows: feed.rows)
+        let kind = orb.kind(t)
+        let running = t.busy && t.ask == nil && kind != .asking
+        return VStack(spacing: 8) {
+            if !follow {
+                HStack {
+                    Spacer()
                     Button {
-                        haptic(.light)
-                        withAnimation(.easeInOut(duration: 0.2)) { nav.sidebarCollapsed = false }
+                        selectionHaptic()
+                        follow = true
+                        scrollToBottomTick += 1
                     } label: {
-                        SidebarIcon(active: false, color: Ink.fg, size: 17)
-                            .frame(width: 40, height: 40)
-                            .glassSurface(in: Circle())
+                        ArrowIcon(dir: .down, color: Ink.fg, size: 14)
+                            .frame(width: 34, height: 34)
+                            .glassSurface(in: RoundedRectangle(cornerRadius: Metric.row))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
-                }
-
-                VStack(alignment: .leading, spacing: 2) {
-                    if isWide {
-                        Text(t.displayName)
-                            .font(.mono(16.5, .semibold))
-                            .foregroundStyle(Ink.fg)
-                            .lineLimit(1)
-                    }
-                    HStack(spacing: 8) {
-                        if showBusy || t.ask != nil {
-                            Dot(color: t.ask != nil ? Ink.amber : Ink.fg, size: 6, pulse: true)
-                        }
-                        Text(whereAndState)
-                            .font(.mono(Size.label + 0.5, showBusy ? .medium : .regular))
-                            .foregroundStyle(showBusy ? Ink.fg : Ink.meta)
-                            .lineLimit(1)
-                        if t.context >= 0.01 {
-                            HStack(spacing: 5) {
-                                ContextGauge(fraction: t.context, width: 36)
-                                Text("\(Int((t.context * 100).rounded()))%")
-                                    .font(.mono(Size.label))
-                                    .foregroundStyle(t.context > 0.8 ? Ink.rupture : Ink.meta)
-                            }
-                        }
-                        if t.cost >= 0.005 {
-                            Text(String(format: "$%.2f", t.cost))
-                                .font(.mono(Size.label))
-                                .foregroundStyle(Ink.meta)
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                if let u = t.usage, let w = u.windows.min(by: { $0.left < $1.left }) {
-                    let ink = w.left < 15 ? Ink.rupture : Ink.meta
-                    Button { showUsagePopover.toggle() } label: {
-                        HStack(spacing: 4) {
-                            Text("活動限界").font(.mono(11)).foregroundStyle(ink)
-                            Text("\(w.name) \(Int(w.left.rounded()))%").font(.mono(Size.label)).foregroundStyle(ink).lineLimit(1)
-                        }
-                        .padding(.horizontal, 8).padding(.vertical, 4)
-                    }
-                    .buttonStyle(.plain)
-                    .popover(isPresented: $showUsagePopover) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Caps(dotted(t.providerID, u.plan, "read " + u.at.ago))
-                            ForEach(u.windows, id: \.self) { QuotaRow(w: $0) }
-                        }
-                        .padding(14)
-                        .frame(minWidth: 280)
-                        .font(.mono())
-                        .background(Ink.bg)
-                        .presentationCompactAdaptation(.popover)
-                    }
-                }
-
-                // Keep header layout constant across keyboard up/down on Duo (no button reflow).
-                if !duo.hasTrailingHardwareRail {
-                    HStack(spacing: 0) {
-                        Button {
-                            nav.openRoute(.files(peer: peer, path: t.cwd))
-                        } label: {
-                            FolderIcon(color: Ink.fg, size: 16)
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Files")
-
-                        Button {
-                            nav.openRoute(.terminal(peer: peer, cwd: t.cwd, label: t.remote ? t.where : device))
-                        } label: {
-                            TerminalIcon(color: Ink.fg, size: 17)
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Terminal")
-                    }
-                    .layoutPriority(1)
+                    .buttonStyle(.press)
+                    .accessibilityLabel("Jump to the end")
                 }
             }
-            .frame(minHeight: 44)
-            .padding(.leading, hPad)
-            .padding(.trailing, max(hPad, duo.topTrailingOcclusionInset + 10))
-            .padding(.top, topPad)
-            .padding(.bottom, isWide ? 10 : 6)
-            if isWide {
-                Rule(color: Ink.rule.opacity(0.45))
-                    .padding(.horizontal, hPad)
+            // Persistent notices only; transient loading states never move the log.
+            if !t.status.isEmpty && !t.status.hasPrefix("opening") && !t.status.hasPrefix("checking") && !t.status.hasPrefix("catching") {
+                Text(t.status)
+                    .font(.sans(12.5))
+                    .foregroundStyle(Ink.meta)
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            ForEach(t.slots, id: \.key) { slot in
+                Folded(text: slot.lines.joined(separator: "\n"), color: slot.alarm ? Ink.failInk : Ink.meta)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if let ask = t.ask, nav.deferred.contains(ask.id) {
+                DeferredQuestion(
+                    ask: ask,
+                    reopen: { _ = nav.deferred.remove(ask.id) },
+                    dismiss: {
+                        _ = nav.deferred.remove(ask.id)
+                        orb.send("answer", ["tab": t.id, "value": NSNull()])
+                    }
+                )
+            }
+            if running {
+                RunningPill(
+                    tab: t,
+                    step: runningStep(feed: feed, activity: activity),
+                    since: since,
+                    processes: activity.processes
+                ) {
+                    orb.send("abort", ["tab": t.id])
+                }
+                .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
+                .transition(pillTransition)
             }
         }
-        .background(Ink.bg)
-        .zIndex(2)
     }
+
+    private func promptBox(feed: Feed) -> some View {
+        PromptBox(tab: t, compact: duo.mode == .compactLandscape) { text in
+            follow = true
+            let feed = orb.feed(t.id)
+            if !text.hasPrefix("/") && !text.hasPrefix("!") {
+                feed.markPendingSend(text)
+            }
+            scrollToBottomTick += 1
+            Task {
+                do {
+                    let out = try await orb.ask("send", ["tab": t.id, "text": text], as: Outcome.self)
+                    nav.apply(out, orb: orb)
+                } catch {
+                    feed.clearPendingSend(matching: text)
+                    if nav.drafts[t.id, default: ""].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        nav.drafts[t.id] = text
+                    }
+                }
+            }
+        }
+    }
+
+    /// The running pill rises 6px and fades in over 160 ms, and fades out over 120 ms.
+    private var pillTransition: AnyTransition {
+        if still { return .identity }
+        return .asymmetric(
+            insertion: AnyTransition.opacity.combined(with: AnyTransition.offset(x: 0, y: 6)).animation(Motion.out(0.16)),
+            removal: AnyTransition.opacity.animation(Motion.out(0.12))
+        )
+    }
+
+    private var dockBottom: CGFloat {
+        if duo.isUnfoldedDuo { return 22 }
+        if duo.mode.showsSidebar || duo.hasTrailingHardwareRail { return 16 }
+        if duo.keyboardVisible { return 8 }
+        return max(12, duo.safeAreaInsets.bottom)
+    }
+
+    /// The running step: the live group's `now`, else the Home row's detail, else a live process.
+    private func runningStep(feed: Feed, activity: TabActivitySnapshot) -> String {
+        if let r = feed.rows.last(where: { $0.kind == "run" && $0.live }), !r.now.isEmpty { return r.now }
+        if let d = entry?.detail, !d.isEmpty { return d }
+        if let p = activity.processes.first { return p.target.isEmpty ? p.verb : p.target }
+        return t.streaming ? "writing" : "thinking"
+    }
+
+    // MARK: Log
 
     private struct ScrollSnapshot: Equatable {
         let nearBottom: Bool
         let overscroll: CGFloat
     }
 
-    private func transcript(feed: Feed, hasLive: Bool) -> some View {
+    private func transcript(feed: Feed, docked: Bool) -> some View {
         let rows = feed.rows
         let grouped = groupTurns(rows)
         let lastRowLive = rows.last?.live == true
 
         return ScrollViewReader { proxy in
             ScrollView {
-                // Use eager VStack (bounded by Go's tail=80 window, with Equatable TurnView + cached
-                // Prose.Coordinator) so UIScrollView.contentSize is exact from frame 1 and jumping
-                // to the bottom never lands in LazyVStack unmeasured blank void.
-                VStack(alignment: .leading, spacing: 0) {
+                // Eager VStack (bounded by Go's tail=80 window, with Equatable TurnView + cached
+                // Prose.Coordinator) so the content size is exact from the first frame and jumping
+                // to the bottom never lands in an unmeasured void.
+                VStack(alignment: .leading, spacing: 18) {
                     if t.earlier {
                         Button {
-                            kept = grouped.first?.first?.k
+                            loadingEarlier = true
                             orb.send("earlier", ["tab": t.id])
                         } label: {
-                            Text("earlier messages")
-                                .font(.mono(Size.small, .medium))
-                                .foregroundStyle(Ink.meta)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 12)
+                            HStack(spacing: 8) {
+                                if loadingEarlier {
+                                    TelemetryLoader(color: Ink.meta, width: 14, height: 10)
+                                }
+                                Text(loadingEarlier ? "Loading earlier messages" : "Earlier messages")
+                                    .font(.sans(13, .medium))
+                                    .foregroundStyle(Ink.meta)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.press)
+                        .disabled(loadingEarlier)
                     }
                     ForEach(Array(grouped.enumerated()), id: \.element.first!.k) { idx, run in
                         TurnView(
@@ -316,77 +516,92 @@ struct Conversation: View {
                         .equatable()
                         .id(run.first!.k)
                     }
-                    // Optimistic bubble while a remote/asleep session wakes so the user's message is visible immediately.
+                    // Optimistic bubble while a remote or asleep session wakes, so the message is
+                    // visible at once.
                     if let pending = feed.pendingSend, !pending.isEmpty {
-                        VStack(alignment: .trailing, spacing: 4) {
+                        VStack(alignment: .trailing, spacing: 6) {
                             Text(pending)
-                                .font(.mono(duo.bodySize))
-                                .lineSpacing(3.5)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 9)
-                                .background(Ink.recessed, in: RoundedRectangle(cornerRadius: Metric.paneRadius, style: .continuous))
-                            HStack(spacing: 5) {
-                                Dot(color: Ink.meta, size: 5, pulse: true)
-                                Text(t.status.isEmpty ? "sending…" : t.status)
-                                    .font(.mono(duo.labelSize))
-                                    .foregroundStyle(Ink.meta)
-                            }
+                                .font(.sans(duo.bodySize))
+                                .lineSpacing(4)
+                                .padding(.horizontal, 15)
+                                .padding(.vertical, 10)
+                                .background(Ink.sunk, in: RoundedRectangle(cornerRadius: Metric.bubble, style: .continuous))
+                            Text(t.status.isEmpty ? "Sending…" : t.status)
+                                .font(.sans(12.5))
+                                .foregroundStyle(Ink.meta)
                         }
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                        .padding(.leading, duo.mode.showsSidebar ? (duo.size.width >= 760 ? 72 : 44) : 36)
-                        .padding(.trailing, duo.stageHPad)
-                        .padding(.top, 16)
-                        .padding(.bottom, 8)
+                        .layout(Share(fraction: phone ? 0.86 : 0.72, trailing: true))
                         .id("__pending__")
                     }
-                    Group {
-                        if t.streaming {
-                            Rectangle().fill(Ink.rupture).frame(width: 8, height: 16)
-                        } else if t.busy && !lastRowLive && !hasLive && !grouped.isEmpty {
-                            WorkingCue(text: t.status.isEmpty ? "working…" : t.status)
-                        } else {
-                            Color.clear
-                        }
+                    if t.busy && !lastRowLive && !grouped.isEmpty && feed.pendingSend == nil {
+                        WorkingCue(text: t.status.isEmpty ? "Working…" : t.status)
                     }
-                    .frame(height: 24, alignment: .leading)
-                    .padding(.leading, duo.stageHPad)
-                    .padding(.top, 6)
-                    .padding(.bottom, 14)
 
                     Color.clear
-                        .frame(height: 1)
+                        .frame(height: docked && t.busy && t.ask == nil && orb.kind(t) != .asking ? 54 : 6)
                         .id("__bottom__")
                 }
-                .frame(maxWidth: 820)
+                .frame(maxWidth: Metric.column, alignment: .leading)
+                .padding(.horizontal, duo.stageHPad)
+                .padding(.top, 28)
+                .padding(.bottom, 8)
                 .frame(maxWidth: .infinity)
                 .textSelection(.enabled)
             }
-            .defaultScrollAnchor(.bottom, for: .initialOffset)
+            .defaultScrollAnchor(Orb.demoScene == .table ? .top : .bottom, for: .initialOffset)
+            // While earlier messages load, growth above keeps what is on screen where it is: the
+            // scroll holds its distance from the bottom instead of its offset from the top.
+            .defaultScrollAnchor(loadingEarlier ? .bottom : .top, for: .sizeChanges)
             .scrollBounceBehavior(.always)
             .scrollDismissesKeyboard(.interactively)
-            .clipped()
+            .mask {
+                VStack(spacing: 0) {
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0),
+                            .init(color: .clear, location: 0.16),
+                            .init(color: .black, location: 1),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 48)
+                    Color.black
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if docked {
+                    floatingControls(feed: feed)
+                        .frame(maxWidth: Metric.column)
+                        .padding(.horizontal, phone ? 10 : duo.stageHPad)
+                        .padding(.bottom, 8)
+                }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if docked { composerBar(feed: feed) }
+            }
             .overlay {
                 if grouped.isEmpty && feed.pendingSend == nil {
                     VStack(spacing: 10) {
-                        if t.busy && !hasLive {
-                            WorkingCue(text: t.status.isEmpty ? "working…" : t.status)
-                        } else if !t.busy {
-                            if !t.loaded { TelemetryLoader(color: Ink.mute, width: 16, height: 12) }
-                            else if !t.asleep { OrdalieMark(size: 26, color: Ink.rule) }
-                            Caps(t.emptyLabel)
+                        if t.busy {
+                            WorkingCue(text: t.status.isEmpty ? "Working…" : t.status)
+                        } else if !t.loaded {
+                            TelemetryLoader(color: Ink.mute, width: 16, height: 12)
+                        } else {
+                            Caps(namedTitle(t.emptyLabel), color: Ink.faint)
                         }
                     }
+                    .allowsHitTesting(false)
                 }
             }
             .overlay(alignment: .bottom) {
                 if pullHintAlpha > 0.02 {
-                    Text(pullArmed ? "release for grid" : "pull for grid")
-                        .font(.mono(11.5, pullArmed ? .medium : .regular))
+                    Text(pullArmed ? "Release for the overview" : "Pull for the overview")
+                        .font(.sans(12.5, pullArmed ? .medium : .regular))
                         .foregroundStyle(pullArmed ? Ink.fg : Ink.meta)
                         .padding(.horizontal, 12)
-                        .padding(.vertical, 5)
-                        .background(Ink.raised.opacity(0.92), in: Capsule())
-                        .overlay(Capsule().stroke(pullArmed ? Ink.fg.opacity(0.5) : Ink.rule, lineWidth: 1))
+                        .padding(.vertical, 6)
+                        .glassSurface(in: RoundedRectangle(cornerRadius: Metric.row))
                         .padding(.bottom, 10)
                         .opacity(pullHintAlpha)
                         .allowsHitTesting(false)
@@ -418,9 +633,8 @@ struct Conversation: View {
             }
             .onChange(of: scrollToBottomTick) { _, _ in
                 userScrolling = false
-                withAnimation(.easeOut(duration: 0.22)) {
-                    proxy.scrollTo("__bottom__", anchor: .bottom)
-                }
+                // Sending is instant: the new message appears without a slide.
+                proxy.scrollTo("__bottom__", anchor: .bottom)
             }
             .onChange(of: duo.keyboardVisible) { _, open in
                 if open {
@@ -436,10 +650,16 @@ struct Conversation: View {
                 }
             }
             .onChange(of: grouped.first?.first?.k) { _, _ in
-                if let k = kept {
-                    proxy.scrollTo(k, anchor: .top)
-                    kept = nil
+                // The earlier rows are in; release the bottom anchor once they are laid out.
+                if loadingEarlier {
+                    DispatchQueue.main.async { loadingEarlier = false }
                 }
+            }
+            .task(id: loadingEarlier) {
+                // A request that never answers does not leave the button spinning.
+                guard loadingEarlier else { return }
+                do { try await Task.sleep(for: .seconds(10)) } catch { return }
+                loadingEarlier = false
             }
             .onScrollGeometryChange(for: ScrollSnapshot.self) { g in
                 let maxY = max(g.contentSize.height - g.containerSize.height + g.contentInsets.bottom, -g.contentInsets.top)
@@ -448,8 +668,8 @@ struct Conversation: View {
                 let overscroll = max(0, g.contentOffset.y - maxY)
                 return ScrollSnapshot(nearBottom: nearBottom, overscroll: overscroll)
             } action: { _, snap in
-                // Disarm follow immediately the moment a user drag moves upward away from bottom
-                // so incoming stream chunks never yank the viewport back down mid-drag.
+                // Disarm follow the moment a drag moves away from the bottom, so incoming stream
+                // chunks never yank the viewport back down mid-drag.
                 if dragging && !snap.nearBottom && follow {
                     follow = false
                 }
@@ -499,14 +719,12 @@ struct Conversation: View {
         pullHintAlpha = 0
         if shouldOpenGrid && duo.mode.isCompact && !duo.keyboardVisible && !orb.state.tabs.isEmpty {
             haptic(.medium)
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-                nav.overview = true
-            }
+            nav.showOverview()
         }
     }
 
     private func snapToBottom(_ proxy: ScrollViewProxy) {
-        guard !userScrolling else { return }
+        guard !userScrolling, Orb.demoScene != .table else { return }
         proxy.scrollTo("__bottom__", anchor: .bottom)
         DispatchQueue.main.async {
             if follow && !userScrolling { proxy.scrollTo("__bottom__", anchor: .bottom) }
@@ -529,8 +747,118 @@ struct Conversation: View {
     }
 }
 
-/// One speaker turn: user message (with inline Edit + Branch switcher) or assistant run.
-/// Equatable so streaming tokens only re-render the single active turn, never earlier turns.
+/// The running pill, centred above the composer: 作業中, the current step in Term Curly, the live
+/// trace, the running time in amber Light numerals and `esc` to stop. Tapping it lists what runs.
+private struct RunningPill: View {
+    @Environment(\.duo) private var duo
+    @Environment(\.accessibilityReduceMotion) private var still
+    let tab: Tab
+    let step: String
+    let since: Int64
+    let processes: [LiveProcess]
+    let stop: () -> Void
+    @State private var open = false
+
+    var body: some View {
+        let phone = duo.mode.isCompact || duo.isNarrowStage
+        VStack(spacing: 8) {
+            if open && !processes.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(processes) { p in
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(p.verb).font(.sans(13, .medium)).foregroundStyle(Ink.fg).lineLimit(1)
+                            if !p.target.isEmpty {
+                                Text(p.target).font(.mono(12.5)).foregroundStyle(Ink.mute).lineLimit(2)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .frame(maxWidth: 520, alignment: .leading)
+                .floating(Metric.row)
+                .transition(.opacity)
+            }
+            HStack(spacing: phone ? 8 : 11) {
+                Button {
+                    withAnimation(still ? nil : Motion.out(0.16)) { open.toggle() }
+                } label: {
+                    HStack(spacing: phone ? 8 : 11) {
+                        Stamp(kind: .working)
+                        Text(step)
+                            .font(.mono(12.5))
+                            .foregroundStyle(Ink.mute)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        if tab.trace != nil {
+                            TraceLine(trace: tab.trace, tone: .working, width: phone ? 56 : 120, height: 18)
+                        }
+                        if since > 0 {
+                            TimelineView(.periodic(from: .now, by: 1)) { tl in
+                                Text(clock(Int64(tl.date.timeIntervalSince1970 * 1000) - since))
+                                    .font(.numerals(13.5))
+                                    .foregroundStyle(Ink.amber)
+                                    .fixedSize()
+                            }
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.press)
+                .accessibilityLabel("Working, \(step)")
+                .accessibilityHint(processes.isEmpty ? "" : "Shows what runs")
+                Button(action: stop) {
+                    KeyCap(glyph: "esc", fill: Ink.sunk)
+                        .frame(minWidth: 28, minHeight: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.press)
+                .accessibilityLabel("Stop")
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 34)
+            .floating(Metric.row)
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// A question put off with `esc later`: one floating line in red ink that opens the takeover again.
+private struct DeferredQuestion: View {
+    let ask: Ask
+    let reopen: () -> Void
+    let dismiss: () -> Void
+
+    var body: some View {
+        let q = ask.title.isEmpty ? ask.message : ask.title
+        Button(action: reopen) {
+            HStack(spacing: 10) {
+                Stamp(kind: .asking)
+                Text(q.isEmpty ? "A question waits" : q)
+                    .font(.sans(13.5))
+                    .foregroundStyle(Ink.ruptureInk)
+                    .lineLimit(1)
+                Text("answer")
+                    .font(.sans(13, .semibold))
+                    .foregroundStyle(Ink.fg)
+            }
+            .padding(.leading, 8)
+            .padding(.trailing, 14)
+            .frame(height: 34)
+            .floating(Metric.row)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.press)
+        .contextMenu {
+            Button("Answer") { reopen() }
+            Button("Dismiss the question", role: .destructive) { dismiss() }
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// One speaker turn: the user's message (with edit and branch switcher) or the agent's turn.
+/// Equatable so streaming only re-renders the active turn, never earlier ones.
 private struct TurnView: View, Equatable {
     @Environment(Orb.self) private var orb
     @Environment(Nav.self) private var nav
@@ -560,24 +888,24 @@ private struct TurnView: View, Equatable {
 
     private func userTurn(_ you: Row) -> some View {
         VStack(alignment: .trailing, spacing: 6) {
-            if !you.via.isEmpty { Caps("from a peer", color: Ink.blue) }
+            if !you.via.isEmpty { Caps("From a peer", color: Ink.blue) }
             PicturesRow(refs: you.images, tab: tabID)
 
             if editing {
                 VStack(alignment: .leading, spacing: 8) {
                     TextField("Edit message", text: $editDraft, axis: .vertical)
-                        .font(.mono(Size.body))
+                        .font(.sans(duo.bodySize))
                         .textFieldStyle(.plain)
                         .lineLimit(1...8)
                     if !editError.isEmpty {
-                        Text(editError).font(.mono(Size.label)).foregroundStyle(Ink.rupture)
+                        Text(editError).font(.sans(12.5)).foregroundStyle(Ink.failInk)
                     }
                     HStack {
                         Spacer()
-                        OrbButton(label: "cancel") {
+                        OrbButton(label: "Cancel") {
                             if !saving { editing = false; editError = "" }
                         }
-                        OrbButton(label: saving ? "saving…" : "save", inverted: true) {
+                        OrbButton(label: saving ? "Saving…" : "Save", inverted: true) {
                             let trimmed = editDraft.trimmingCharacters(in: .whitespacesAndNewlines)
                             guard !saving, !trimmed.isEmpty else { return }
                             saving = true
@@ -593,14 +921,14 @@ private struct TurnView: View, Equatable {
                     }
                 }
                 .padding(12)
-                .surface(Metric.paneRadius)
+                .background(Ink.recessed, in: RoundedRectangle(cornerRadius: Metric.bubble, style: .continuous))
             } else if !you.text.isEmpty {
                 Text(styledUserTokens(you.text))
-                    .font(.mono(duo.bodySize))
-                    .lineSpacing(3.5)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-                    .background(Ink.recessed, in: RoundedRectangle(cornerRadius: Metric.paneRadius, style: .continuous))
+                    .font(.sans(duo.bodySize))
+                    .lineSpacing(4)
+                    .padding(.horizontal, 15)
+                    .padding(.vertical, 10)
+                    .background(Ink.sunk, in: RoundedRectangle(cornerRadius: Metric.bubble, style: .continuous))
                     .environment(\.openURL, OpenURLAction { url in
                         if url.scheme == "orb-file", let raw = url.host(percentEncoded: false) ?? url.path.removingPercentEncoding {
                             let path = url.query?.removingPercentEncoding ?? raw
@@ -612,20 +940,20 @@ private struct TurnView: View, Equatable {
                     .contextMenu {
                         Button("Copy") { copy(you.text) }
                         if !you.entry_id.isEmpty {
-                            Button("Edit & branch") {
+                            Button("Edit and branch") {
                                 editDraft = you.text
                                 editError = ""
                                 editing = true
                             }
                         }
-                        Button("Copy into composer") {
+                        Button("Copy into the composer") {
                             nav.drafts[tabID] = you.text
                             nav.requestFocus(for: tabID)
                         }
                     }
             }
 
-            // Branch switcher & inline edit action
+            // Branch switcher and inline edit
             if !editing && (you.branches.count > 1 || !you.entry_id.isEmpty) {
                 HStack(spacing: 10) {
                     if you.branches.count > 1 {
@@ -639,23 +967,23 @@ private struct TurnView: View, Equatable {
                                 let prevID = you.branches[(idx - 1 + total) % total]
                                 orb.send("branch", ["tab": tabID, "entry_id": prevID])
                             } label: {
-                                ChevronIcon(dir: .left, color: Ink.fg, size: 11).frame(width: 20, height: 20)
+                                ChevronIcon(dir: .left, color: Ink.fg, size: 11).frame(width: 22, height: 22)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.press)
                             Text("\(current) / \(total)")
-                                .font(.mono(Size.label, .medium))
+                                .font(.mono(12, .medium))
                                 .foregroundStyle(Ink.fg)
                             Button {
                                 haptic(.light)
                                 let nextID = you.branches[(idx + 1) % total]
                                 orb.send("branch", ["tab": tabID, "entry_id": nextID])
                             } label: {
-                                ChevronIcon(dir: .right, color: Ink.fg, size: 11).frame(width: 20, height: 20)
+                                ChevronIcon(dir: .right, color: Ink.fg, size: 11).frame(width: 22, height: 22)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.press)
                         }
                         .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(Ink.recessed, in: RoundedRectangle(cornerRadius: Metric.softRadius))
+                        .background(Ink.recessed, in: RoundedRectangle(cornerRadius: Metric.row))
                     }
                     if !you.entry_id.isEmpty {
                         Button {
@@ -663,54 +991,46 @@ private struct TurnView: View, Equatable {
                             editError = ""
                             editing = true
                         } label: {
-                            EditIcon(color: Ink.meta, size: 12)
-                                .frame(width: 24, height: 22)
+                            EditIcon(color: Ink.faint, size: 12)
+                                .frame(width: 26, height: 22)
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.press)
                         .accessibilityLabel("Edit message")
                     }
                 }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .trailing)
-        .padding(.leading, duo.mode.showsSidebar ? (duo.size.width >= 760 ? 72 : 44) : 36)
-        .padding(.trailing, duo.stageHPad)
-        .padding(.top, first ? 14 : 22)
-        .padding(.bottom, 12)
+        .layout(Share(fraction: duo.mode.isCompact ? 0.86 : 0.72, trailing: true))
+        .padding(.top, first ? 0 : 6)
     }
 
+    /// The assistant's words sit in tinted bubbles on the left, one per message, at most 620 or 86%
+    /// of the column (92% on phones) and never wider than about 70 characters; code, tables,
+    /// images, rules, work lines and exchanges sit between them at the column's width. Two bubbles
+    /// in a row stack 4 apart.
     private var assistantTurn: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ForEach(pieces, id: \.first!.k) { piece in
-                if piece.count > 1 || piece[0].block.map(Prose.holds) == true {
-                    Prose(blocks: piece.compactMap(\.block), fontSize: duo.bodySize)
-                        .equatable()
-                } else if let r = piece.first {
-                    switch r.kind {
-                    case "md":
-                        if let b = r.block { MarkdownBlock(b: b) }
-                    case "run":
-                        if r.actions.count == 1 {
-                            ActionView(a: r.actions[0], tab: tabID)
-                        } else {
-                            WorkedView(r: r, tab: tabID)
-                        }
-                    case "peer":
-                        if let ex = r.exchange { PeerExchangeView(ex: ex) }
-                    case "note":
-                        Folded(text: r.text, color: r.alarm ? Ink.rupture : Ink.meta)
-                    default:
-                        EmptyView()
-                    }
-                    if r.kind == "run" && !r.images.isEmpty {
-                        PicturesRow(refs: r.images, tab: tabID)
+        let pieces = pieces
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(pieces.enumerated()), id: \.element.first!.k) { i, piece in
+                let bubble = Self.words(piece[0])
+                let gap: CGFloat = i == 0 ? 0 : (bubble && Self.words(pieces[i - 1][0]) ? 4 : 14)
+                Group {
+                    if bubble {
+                        Prose(blocks: piece.compactMap(\.block), fontSize: duo.proseSize)
+                            .equatable()
+                            .padding(.vertical, 11)
+                            .padding(.horizontal, 15)
+                            .background(Ink.bubble, in: RoundedRectangle(cornerRadius: Metric.bubble, style: .continuous))
+                            .layout(Share(fraction: duo.mode.isCompact ? 0.92 : 0.86, cap: min(620, duo.proseSize * 36 + 30)))
+                    } else if let r = piece.first {
+                        other(r)
                     }
                 }
+                .padding(.top, gap)
             }
         }
-        .padding(.horizontal, duo.stageHPad)
-        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .contextMenu {
             Button("Copy answer") {
                 let text = plainAnswer
@@ -719,18 +1039,49 @@ private struct TurnView: View, Equatable {
         }
     }
 
+    @ViewBuilder private func other(_ r: Row) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            switch r.kind {
+            case "md":
+                if let b = r.block { MarkdownBlock(b: b, peer: tabPeer.isEmpty ? orb.state.here : tabPeer, cwd: tabCWD) }
+            case "run":
+                // Nothing finished yet: the running pill carries the group alone.
+                if r.hasWorkLine || r.open {
+                    WorkLine(r: r, tab: tabID)
+                }
+            case "peer":
+                if let ex = r.exchange { PeerExchangeView(ex: ex) }
+            case "note":
+                Folded(text: r.text, color: r.alarm ? Ink.failInk : Ink.meta)
+            default:
+                EmptyView()
+            }
+            if r.kind == "run" && !r.images.isEmpty {
+                PicturesRow(refs: r.images, tab: tabID)
+            }
+        }
+    }
+
     private var plainAnswer: String {
         rows.compactMap(\.block).map(\.plainText).filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
 
+    /// Rows in pieces: the words of one message together (the view keys a message's blocks
+    /// `<message>.<n>`), every other row alone.
     private var pieces: [[Row]] {
         rows.reduce(into: []) { out, r in
-            if let b = r.block, Prose.holds(b), let last = out.last?.last?.block, Prose.holds(last) {
+            if let last = out.last?.last, Self.words(last), Self.words(r), Self.message(last) == Self.message(r) {
                 out[out.count - 1].append(r)
             } else {
                 out.append([r])
             }
         }
+    }
+
+    private static func words(_ r: Row) -> Bool { r.kind == "md" && r.block.map(Prose.holds) == true }
+
+    private static func message(_ r: Row) -> Substring {
+        r.k.lastIndex(of: ".").map { r.k[..<$0] } ?? r.k[...]
     }
 
     private func openCitedFile(_ raw: String) {
@@ -748,6 +1099,7 @@ private struct TurnView: View, Equatable {
 
     private func styledUserTokens(_ text: String) -> AttributedString {
         var out = AttributedString(text)
+        let size = duo.bodySize
         for m in text.matches(of: /(?:^|[\s("'<\[\{])(\/skill:[\w.-]+|@"[^"]+"|@\S+|#[\w-]+|https?:\/\/[^\s<>"]+)/) {
             let token = m.output.1
             if token.hasPrefix("http://") || token.hasPrefix("https://") {
@@ -768,202 +1120,216 @@ private struct TurnView: View, Equatable {
                     out[range].link = url
                 }
                 out[range].underlineStyle = .single
-                out[range].font = .mono(Size.body, .medium)
+                out[range].font = .mono(size - 1.5, .regular)
             } else if token.hasPrefix("/") {
                 guard let range = Range(token.startIndex..<token.endIndex, in: out) else { continue }
-                out[range].foregroundColor = Ink.bg
-                out[range].backgroundColor = Ink.fg
+                out[range].font = .mono(size - 1.5, .medium)
+                out[range].backgroundColor = Ink.sunk
             } else {
                 guard let range = Range(token.startIndex..<token.endIndex, in: out) else { continue }
                 out[range].foregroundColor = Ink.meta
-                out[range].font = .mono(Size.body, .medium)
+                out[range].font = .sans(size, .medium)
             }
         }
         return out
     }
 }
 
-/// Stacked parallel subagents & Mitosis peer exchanges: compact 1-line click-to-expand rows
-/// showing live prompt & step per child agent, matching Android/Web/Desktop v0.34.7.
-private struct PeerExchangeView: View {
-    let ex: Exchange
-    @State private var open = false
-    @State private var expandedChildren: Set<Int> = []
+/// One work group, a quiet line where it happened between prose: the sentence the view wrote of
+/// the steps done (`Read 3 files, edited bucket.go, ran tests twice`) in `faint`, a named file or
+/// command in Term Curly `meta`, then once done the outcome (`42 passed` in active, `1 failed` in
+/// crimson ink) and the total in Light numerals, and a chevron. Nothing in front of it, no box. It
+/// stays one line: a sentence too long for it is cut short, never the outcome or the time. While the
+/// run goes it says only what is done: the running pill carries the current step. Opening it shows
+/// the step list, its height easing over 180 ms; a group where a step failed opens by itself until
+/// someone closes it.
+private struct WorkLine: View {
+    @Environment(\.duo) private var duo
+    @Environment(\.accessibilityReduceMotion) private var still
+    let r: Row
+    let tab: String
+    /// The person's own choice; nil follows the view's `open`.
+    @State private var chosen: Bool? = nil
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.16)) { open.toggle() }
-            } label: {
-                HStack(spacing: 6) {
-                    if ex.live {
-                        TelemetryLoader(color: Ink.fg, width: 12, height: 10)
-                    } else {
-                        ChevronIcon(dir: open ? .down : .right, color: Ink.meta, size: 11)
+        let open = r.stepsOpen(chosen: chosen)
+        let size: CGFloat = duo.mode.isCompact || duo.isNarrowStage ? 12.5 : 13
+        let ink = r.live ? Ink.meta : Ink.faint
+        VStack(alignment: .leading, spacing: 8) {
+            if r.hasWorkLine || open {
+                Button {
+                    withAnimation(still ? nil : Motion.out(0.18)) { chosen = !open }
+                } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        if !r.say.isEmpty {
+                            Text(sentence(size: size, ink: ink))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                        if !r.live {
+                            if r.passed > 0 {
+                                Text("\(r.passed) passed").font(.sans(size)).foregroundStyle(Ink.active).fixedSize()
+                            }
+                            if r.failed > 0 {
+                                Text("\(r.failed) failed").font(.sans(size)).foregroundStyle(Ink.failInk).fixedSize()
+                            }
+                            if let ms = r.ms, ms > 0 {
+                                Text(seconds(ms)).font(.numerals(size - 0.5)).foregroundStyle(ink).fixedSize()
+                            }
+                        }
+                        ChevronIcon(dir: .right, color: Ink.faint, size: 10)
+                            .rotationEffect(.degrees(open ? 90 : 0))
+                            .alignmentGuide(.firstTextBaseline) { d in d[.bottom] - 1 }
                     }
-                    ArrowIcon(dir: ex.dir == "in" ? .left : .right, color: ex.failed ? Ink.rupture : Ink.blue, size: 11)
-                    Text(ex.who.isEmpty ? "subagent" : ex.who)
-                        .font(.mono(Size.small, .semibold))
-                        .foregroundStyle(ex.live ? Ink.fg : Ink.mute)
-                        .lineLimit(1)
-                    if !ex.children.isEmpty {
-                        Text("×\(ex.children.count)")
-                            .font(.mono(Size.label, .medium))
-                            .foregroundStyle(Ink.meta)
-                    } else if !ex.text.isEmpty {
-                        Text(ex.text)
-                            .font(.mono(Size.small))
-                            .foregroundStyle(Ink.meta)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 0)
-                    if !ex.status.isEmpty {
-                        Text(ex.status)
-                            .font(.mono(Size.label))
-                            .foregroundStyle(ex.failed ? Ink.rupture : Ink.meta)
-                            .lineLimit(1)
-                    }
+                    .padding(.vertical, 3)
+                    .frame(minHeight: 26)
+                    .contentShape(Rectangle())
                 }
-                .padding(.vertical, 3)
-                .contentShape(Rectangle())
+                .buttonStyle(.press)
+                .accessibilityLabel(spoken)
+                .accessibilityHint(open ? "Hides the steps" : "Shows the steps")
             }
-            .buttonStyle(.plain)
+            if open {
+                WorkSteps(r: r, tab: tab)
+                    .transition(.opacity)
+            }
+        }
+        .animation(still ? nil : Motion.out(0.18), value: r.open)
+    }
 
-            // Stacked 1-line rows for parallel subagents (always visible compactly; tap expands prompt/step)
-            if !ex.children.isEmpty {
-                VStack(alignment: .leading, spacing: 3) {
-                    ForEach(Array(ex.children.enumerated()), id: \.offset) { idx, child in
-                        let isChildOpen = expandedChildren.contains(idx) || open
-                        let running = child.state == "running" || (ex.live && child.state.isEmpty)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Button {
-                                if expandedChildren.contains(idx) { expandedChildren.remove(idx) }
-                                else { expandedChildren.insert(idx) }
-                            } label: {
-                                HStack(spacing: 6) {
-                                    if running {
-                                        Dot(color: Ink.fg, size: 5, pulse: true)
-                                    } else {
-                                        Dot(color: child.error ? Ink.rupture : Ink.active, size: 5)
-                                    }
-                                    Text(child.agent.isEmpty ? "agent" : child.agent)
-                                        .font(.mono(Size.label, .semibold))
-                                        .foregroundStyle(running ? Ink.fg : Ink.mute)
-                                        .lineLimit(1)
-                                    let preview = !child.step.isEmpty ? child.step : child.prompt
-                                    if !preview.isEmpty {
-                                        Text(preview)
-                                            .font(.mono(Size.label))
-                                            .foregroundStyle(Ink.meta)
-                                            .lineLimit(1)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                    } else {
-                                        Spacer(minLength: 0)
-                                    }
-                                    if !child.state.isEmpty {
-                                        Text(child.state)
-                                            .font(.mono(11))
-                                            .foregroundStyle(child.error ? Ink.rupture : Ink.meta)
-                                    }
-                                }
-                                .padding(.vertical, 2)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
+    /// The view's sentence: plain words in the line's ink, named things in Term Curly `meta`.
+    private func sentence(size: CGFloat, ink: Color) -> AttributedString {
+        r.say.reduce(into: AttributedString()) { out, s in
+            var run = AttributedString(s.t)
+            run.font = s.c ? Font.mono(size - 0.5) : Font.sans(size)
+            run.foregroundColor = s.c ? Ink.meta : ink
+            out += run
+        }
+    }
 
-                            if isChildOpen {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    if !child.prompt.isEmpty {
-                                        Text(child.prompt).font(.mono(12)).foregroundStyle(Ink.mute)
-                                    }
-                                    if !child.step.isEmpty {
-                                        Text(child.step).font(.mono(12)).foregroundStyle(child.error ? Ink.rupture : Ink.fg)
-                                    }
-                                }
-                                .padding(8)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .surface(Metric.softRadius)
-                            }
+    private var spoken: String {
+        var parts = [r.sayText]
+        if !r.live {
+            if r.passed > 0 { parts.append("\(r.passed) passed") }
+            if r.failed > 0 { parts.append("\(r.failed) failed") }
+            if let ms = r.ms, ms > 0 { parts.append(seconds(ms)) }
+        }
+        return parts.filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+}
+
+/// The opened step list: a flat block one fill step up (`raised` in light, `recessed` in dark),
+/// radius 4, with the labelled run timeline across its top and 承認 beside it when the last test run
+/// passed, then a row per step. A long run shows its last steps; the rest unfold on demand.
+private struct WorkSteps: View {
+    @Environment(\.duo) private var duo
+    let r: Row
+    let tab: String
+    @State private var all = false
+
+    private static let shown = 8
+
+    var body: some View {
+        let tight = duo.mode.isCompact || duo.isNarrowStage
+        let hidden = all ? 0 : max(0, r.actions.count - Self.shown)
+        let timed = r.actions.contains { $0.ms != nil || ($0.live && $0.started > 0) }
+        VStack(alignment: .leading, spacing: 2) {
+            if timed || r.approved {
+                // 承認 follows the timeline's end node, in the room the timeline leaves it.
+                GeometryReader { geo in
+                    HStack(alignment: .top, spacing: 14) {
+                        if timed {
+                            RunTimeline(actions: r.actions, live: r.live, room: geo.size.width - (r.approved ? 48 : 0))
+                        }
+                        if r.approved {
+                            Stamp(kind: .approved)
                         }
                     }
                 }
-                .padding(.leading, 16)
-            } else if open {
-                VStack(alignment: .leading, spacing: 6) {
-                    if !ex.text.isEmpty {
-                        Caps("prompt")
-                        Text(ex.text).font(.mono(Size.small)).foregroundStyle(Ink.mute)
-                    }
-                    if !ex.steps.isEmpty {
-                        Caps("steps")
-                        Text(ex.steps).font(.mono(Size.small)).foregroundStyle(Ink.meta)
-                    }
-                    if !ex.reply.isEmpty {
-                        Caps("reply")
-                        Text(ex.reply).font(.mono(Size.small)).foregroundStyle(ex.failed ? Ink.rupture : Ink.fg)
-                    }
+                .frame(height: timed ? RunTimeline.height : 20)
+                .padding(.bottom, 6)
+            }
+            if hidden > 0 {
+                Button { all = true } label: {
+                    Text("\(hidden) earlier steps")
+                        .font(.sans(12.5))
+                        .foregroundStyle(Ink.faint)
+                        .frame(minHeight: 24)
+                        .contentShape(Rectangle())
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(10)
-                .surface(Metric.paneRadius)
-                .padding(.leading, 16)
+                .buttonStyle(.press)
+            }
+            ForEach(r.actions.suffix(r.actions.count - hidden)) { a in
+                StepRow(a: a, tab: tab, tight: tight)
             }
         }
+        .padding(.horizontal, tight ? 12 : 14)
+        .padding(.top, tight ? 10 : 12)
+        .padding(.bottom, tight ? 8 : 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .floating(Metric.row)
     }
 }
 
-private struct WorkedView: View {
-    let r: Row, tab: String
-    @State private var open = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button { open.toggle() } label: {
-                ActionLine(
-                    verb: r.live ? "working" : "worked",
-                    target: dotted(r.what, open ? "" : r.now),
-                    result: r.failed > 0 ? "\(r.failed) failed" : "",
-                    live: r.live, failed: r.failed > 0, open: open
-                )
-            }
-            .buttonStyle(.plain)
-            if open {
-                ForEach(r.actions) { ActionView(a: $0, tab: tab).padding(.leading, 14) }
-            }
-        }
-    }
-}
-
-private struct ActionView: View {
+/// One step of an opened work line: the verb in Orb Sans `faint` (amber while it runs), the target
+/// in Term Curly, what came of it (diff counts in their colours, 失敗 and the error in crimson ink),
+/// and how long it took. Tapping it fetches and shows what it was given and returned.
+private struct StepRow: View {
     @Environment(Orb.self) private var orb
-    let a: Action, tab: String
+    let a: Action
+    let tab: String
+    let tight: Bool
     @State private var open = false
     @State private var detail: [String: String] = [:]
 
     var body: some View {
+        let size: CGFloat = tight ? 12 : 12.5
+        let thought = a.verb == "thought"
         VStack(alignment: .leading, spacing: 0) {
             Button { open.toggle() } label: {
-                ActionLine(verb: a.verb, target: a.target, result: a.result, live: a.live, failed: a.failed, open: open)
+                HStack(alignment: .firstTextBaseline, spacing: tight ? 10 : 14) {
+                    Text(a.did)
+                        .font(.sans(size))
+                        .foregroundStyle(a.live ? Ink.amber : Ink.faint)
+                        .lineLimit(1)
+                        .frame(width: tight ? 58 : 64, alignment: .leading)
+                    Text(a.target)
+                        .font(thought ? .sans(size) : .mono(size))
+                        .foregroundStyle(open ? Ink.fg : Ink.mute)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    result(size: size)
+                    if !tight || a.live {
+                        duration(size: size)
+                            .frame(minWidth: 44, alignment: .trailing)
+                    }
+                }
+                .frame(minHeight: 24)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(dotted(a.did, a.target, a.failed ? "failed" : a.result))
             if open {
                 VStack(alignment: .leading, spacing: 8) {
-                    if a.verb == "thought" {
-                        Text(detail["text"] ?? "…").font(.mono(Size.small)).foregroundStyle(Ink.mute)
+                    if thought {
+                        Text(detail["text"] ?? "…").font(.sans(13.5)).foregroundStyle(Ink.mute)
                     } else {
                         if let args = detail["args"], !args.isEmpty {
                             Caps("input")
-                            Text(args).font(.mono(Size.small)).foregroundStyle(Ink.mute)
+                            Text(args).font(.mono(12.5)).foregroundStyle(Ink.meta)
                         }
                         Caps("output")
-                        Text(detail["output"] ?? "…").font(.mono(Size.small)).foregroundStyle(a.failed ? Ink.rupture : Ink.fg)
+                        Text(detail["output"] ?? "…").font(.mono(12.5)).foregroundStyle(a.failed ? Ink.failInk : Ink.mute)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(12)
-                .surface(Metric.paneRadius)
-                .padding(.leading, 14)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(Ink.panel, in: RoundedRectangle(cornerRadius: Metric.row))
+                .padding(.leading, tight ? 0 : 78)
                 .padding(.top, 4)
+                .padding(.bottom, 8)
                 .task(id: "\(open)|\(a.live)|\(a.result)") {
                     if a.live && !detail.isEmpty {
                         do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
@@ -977,37 +1343,206 @@ private struct ActionView: View {
             }
         }
     }
+
+    @ViewBuilder private func result(size: CGFloat) -> some View {
+        if a.live {
+            EmptyView()
+        } else if a.failed {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Stamp(kind: .failed)
+                if !a.result.isEmpty {
+                    Text(a.result)
+                        .font(.mono(size))
+                        .foregroundStyle(Ink.failInk)
+                        .lineLimit(1)
+                }
+            }
+            .frame(maxWidth: tight ? 150 : 260, alignment: .trailing)
+            .fixedSize(horizontal: a.result.count < 16, vertical: false)
+        } else if let diff = Diff(a.result) {
+            HStack(spacing: 8) {
+                if let plus = diff.plus { Text("+\(plus)").font(.mono(size)).foregroundStyle(Ink.plus) }
+                if let minus = diff.minus { Text("−\(minus)").font(.mono(size)).foregroundStyle(Ink.minus) }
+            }
+            .fixedSize()
+        } else if !a.result.isEmpty {
+            Text(a.result)
+                .font(.mono(size))
+                .foregroundStyle(Ink.meta)
+                .lineLimit(1)
+                .frame(maxWidth: tight ? 120 : 260, alignment: .trailing)
+                .fixedSize(horizontal: a.result.count < 16, vertical: false)
+        }
+    }
+
+    @ViewBuilder private func duration(size: CGFloat) -> some View {
+        if a.live {
+            if a.started > 0 {
+                TimelineView(.periodic(from: .now, by: 1)) { tl in
+                    Text(clock(Int64(tl.date.timeIntervalSince1970 * 1000) - a.started))
+                        .font(.numerals(size))
+                        .foregroundStyle(Ink.amber)
+                        .fixedSize()
+                }
+            }
+        } else if let ms = a.ms {
+            Text(seconds(ms))
+                .font(.numerals(size))
+                .foregroundStyle(Ink.faint)
+                .fixedSize()
+        }
+    }
 }
 
-private struct ActionLine: View {
-    let verb: String, target: String, result: String
-    let live: Bool, failed: Bool, open: Bool
+/// Diff counts a step reports as its result: "+38 -12", "+41", "-6".
+private struct Diff {
+    let plus: Int?
+    let minus: Int?
+
+    init?(_ result: String) {
+        let words = result.split(separator: " ").map(String.init)
+        guard !words.isEmpty, words.count <= 2 else { return nil }
+        var p: Int? = nil, m: Int? = nil
+        for w in words {
+            if w.hasPrefix("+"), let n = Int(w.dropFirst()) { p = n }
+            else if w.hasPrefix("-") || w.hasPrefix("−"), let n = Int(w.dropFirst()) { m = n }
+            else { return nil }
+        }
+        plus = p
+        minus = m
+    }
+}
+
+/// Parallel subagents and Mitosis peer exchanges: one line each, opening to their prompt and step.
+private struct PeerExchangeView: View {
+    @Environment(Orb.self) private var orb
+    @Environment(Nav.self) private var nav
+    @Environment(\.duo) private var duo
+    @Environment(\.accessibilityReduceMotion) private var still
+    let ex: Exchange
+    @State private var open = false
+    @State private var expandedChildren: Set<Int> = []
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 8) {
-                Group {
-                    if live { TelemetryLoader(color: Ink.fg, width: 13, height: 10) }
-                    else { ChevronIcon(dir: open ? .down : .right, color: Ink.meta, size: 12) }
-                }
-                .frame(width: 14, alignment: .leading)
-                Text(verb).font(.mono(Size.small, .semibold)).lineLimit(1)
-                if !target.isEmpty {
-                    Text(target).font(.mono(Size.small)).frame(maxWidth: .infinity, alignment: .leading).lineLimit(1)
-                } else {
+        let size = duo.stepSize
+        VStack(alignment: .leading, spacing: 4) {
+            Button {
+                withAnimation(still ? nil : Motion.out(0.18)) { open.toggle() }
+            } label: {
+                HStack(spacing: 10) {
+                    ChevronIcon(dir: open ? .down : .right, color: Ink.faint, size: 10)
+                    ArrowIcon(dir: ex.dir == "in" ? .left : .right, color: ex.failed ? Ink.failInk : Ink.meta, size: 11)
+                    Text(ex.who.isEmpty ? "Subagent" : ex.who)
+                        .font(.sans(size, .medium))
+                        .foregroundStyle(ex.live ? Ink.fg : Ink.mute)
+                        .lineLimit(1)
+                    if ex.children.isEmpty && !ex.text.isEmpty {
+                        Text(ex.text)
+                            .font(.sans(size))
+                            .foregroundStyle(Ink.meta)
+                            .lineLimit(1)
+                    }
                     Spacer(minLength: 0)
+                    if !ex.status.isEmpty {
+                        Text(ex.status)
+                            .font(.sans(12.5))
+                            .foregroundStyle(ex.failed ? Ink.failInk : Ink.meta)
+                            .lineLimit(1)
+                    }
                 }
-                if !failed && !result.isEmpty {
-                    Text(result).font(.mono(Size.label)).foregroundStyle(Ink.meta).padding(.leading, 8).lineLimit(1)
+                .padding(.vertical, 2)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.press)
+            .overlay(alignment: .trailing) {
+                // Another conversation is on the other end: go to it.
+                if ex.scope == "peer", !ex.peer.isEmpty, !ex.session.isEmpty {
+                    Button { nav.openKey("t:\(ex.peer)|\(ex.session)", orb: orb) } label: {
+                        HStack(spacing: 4) {
+                            Text(ex.dir == "in" ? "starter" : "open").font(.sans(12.5)).foregroundStyle(Ink.meta)
+                            ChevronIcon(dir: .right, color: Ink.meta, size: 9)
+                        }
+                        .padding(.leading, 12)
+                        .frame(minHeight: 28)
+                        .background(Ink.panel)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.press)
+                    .accessibilityLabel(ex.dir == "in" ? "Open the conversation that started this one" : "Open that conversation")
                 }
             }
-            .foregroundStyle(live ? Ink.fg : Ink.mute)
-            if failed && !result.isEmpty {
-                Text(result).font(.mono(Size.small)).foregroundStyle(Ink.rupture).lineLimit(2).padding(.leading, 22)
+
+            if !ex.children.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(ex.children.enumerated()), id: \.offset) { idx, child in
+                        let isChildOpen = expandedChildren.contains(idx) || open
+                        let running = child.state == "running" || (ex.live && child.state.isEmpty)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Button {
+                                if expandedChildren.contains(idx) { expandedChildren.remove(idx) }
+                                else { expandedChildren.insert(idx) }
+                            } label: {
+                                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                    Text(child.agent.isEmpty ? "agent" : child.agent)
+                                        .font(.mono(size - 0.5))
+                                        .foregroundStyle(running ? Ink.amber : Ink.faint)
+                                        .frame(width: 70, alignment: .leading)
+                                        .lineLimit(1)
+                                    let preview = !child.step.isEmpty ? child.step : child.prompt
+                                    Text(preview)
+                                        .font(.mono(size - 0.5))
+                                        .foregroundStyle(child.error ? Ink.failInk : Ink.mute)
+                                        .lineLimit(1)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    if !child.state.isEmpty {
+                                        Text(child.state)
+                                            .font(.sans(12.5))
+                                            .foregroundStyle(child.error ? Ink.failInk : (running ? Ink.amber : Ink.meta))
+                                    }
+                                }
+                                .frame(minHeight: 24)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+
+                            if isChildOpen {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    if !child.prompt.isEmpty {
+                                        Text(child.prompt).font(.sans(13)).foregroundStyle(Ink.mute)
+                                    }
+                                    if !child.step.isEmpty {
+                                        Text(child.step).font(.mono(12.5)).foregroundStyle(child.error ? Ink.failInk : Ink.fg)
+                                    }
+                                }
+                                .padding(10)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .surface(Metric.row)
+                            }
+                        }
+                    }
+                }
+                .padding(.leading, 22)
+            } else if open {
+                VStack(alignment: .leading, spacing: 6) {
+                    if !ex.text.isEmpty {
+                        Caps("prompt")
+                        Text(ex.text).font(.sans(13.5)).foregroundStyle(Ink.mute)
+                    }
+                    if !ex.steps.isEmpty {
+                        Caps("steps")
+                        Text(ex.steps).font(.mono(12.5)).foregroundStyle(Ink.meta)
+                    }
+                    if !ex.reply.isEmpty {
+                        Caps("reply")
+                        Text(ex.reply).font(.sans(13.5)).foregroundStyle(ex.failed ? Ink.failInk : Ink.fg)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12)
+                .surface(Metric.row)
+                .padding(.leading, 22)
             }
         }
-        .padding(.vertical, 3)
-        .contentShape(Rectangle())
     }
 }
 
@@ -1015,113 +1550,232 @@ private struct Folded: View {
     let text: String, color: Color
     @State private var open = false
     var body: some View {
-        Text(text).font(.mono(Size.small)).foregroundStyle(color).lineLimit(open ? nil : 3)
+        Text(text).font(.mono(13)).foregroundStyle(color).lineLimit(open ? nil : 3)
             .onTapGesture { open.toggle() }
     }
 }
 
 struct MarkdownBlock: View {
     let b: Block
+    let peer: String
+    let cwd: String
     var body: some View {
         Group {
             if b.type == "table" { TableBlock(rows: b.rows) }
+            else if b.type == "image" && !b.src.isEmpty { FigureBlock(b: b, peer: peer, cwd: cwd) }
+            else if b.type == "rule" {
+                Text(String(repeating: "─", count: 14)).font(.mono(12)).foregroundStyle(Ink.track).accessibilityHidden(true)
+            }
             else { CodeBlock(b: b) }
         }
         .padding(.leading, CGFloat(b.depth) * 16)
     }
 }
 
-func renderSpans(_ spans: [Span], fontSize: CGFloat = Size.body) -> AttributedString {
+/// An image the answer shows with Markdown: the picture at its own proportions, no wider than the
+/// column nor taller than 460, radius 6, its alt text beneath in `meta`. A file is read from the
+/// conversation's device with `fs.read`, as the web app does; a web address loads directly. Tapping
+/// a file opens it.
+private struct FigureBlock: View {
+    @Environment(Orb.self) private var orb
+    @Environment(Nav.self) private var nav
+    let b: Block
+    let peer: String
+    let cwd: String
+    @State private var image: UIImage? = nil
+    @State private var failed = false
+    /// Why the file could not be shown, as the read reported it.
+    @State private var reason = ""
+
+    private var path: String {
+        let raw = b.src.trimmingCharacters(in: .whitespaces)
+        if raw.hasPrefix("http://") || raw.hasPrefix("https://") || raw.hasPrefix("/") || raw.hasPrefix("~") || cwd.isEmpty {
+            return raw
+        }
+        let rel = raw.hasPrefix("./") ? String(raw.dropFirst(2)) : raw
+        return cwd.hasSuffix("/") ? cwd + rel : cwd + "/" + rel
+    }
+    private var web: URL? {
+        path.hasPrefix("http://") || path.hasPrefix("https://") ? URL(string: path) : nil
+    }
+    private var caption: String { b.text.isEmpty ? base(path) : b.text }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Group {
+                if let web {
+                    AsyncImage(url: web) { phase in
+                        if let img = phase.image { img.resizable().scaledToFit() } else { placeholder(phase.error != nil) }
+                    }
+                } else if let image {
+                    Button {
+                        nav.openRoute(.file(peer: peer, path: path))
+                    } label: {
+                        Image(uiImage: image).resizable().scaledToFit()
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(caption)
+                    .accessibilityHint("Opens the image")
+                } else {
+                    placeholder(failed)
+                }
+            }
+            .frame(maxHeight: 460, alignment: .leading)
+            .clipShape(RoundedRectangle(cornerRadius: Metric.row))
+            Text(caption)
+                .font(.sans(12.5))
+                .foregroundStyle(Ink.meta)
+                .lineLimit(2)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .task(id: "\(peer)|\(path)") {
+            guard web == nil else { return }
+            let key = "file|\(peer)|\(path)" as NSString
+            if let cached = thumbImageCache.object(forKey: key) {
+                image = cached
+                return
+            }
+            failed = false
+            reason = ""
+            let f: FsFile
+            do {
+                f = try await orb.ask("fs.read", ["machine": peer, "path": path], as: FsFile.self)
+            } catch {
+                if !Task.isCancelled { reason = error.localizedDescription; failed = true }
+                return
+            }
+            guard !Task.isCancelled else { return }
+            guard f.binary, f.mime.hasPrefix("image/"), let ui = await decodeImageOffMain(f.content), !Task.isCancelled else {
+                if !Task.isCancelled { reason = f.mime.isEmpty ? "not an image" : f.mime; failed = true }
+                return
+            }
+            thumbImageCache.setObject(ui, forKey: key, cost: Int(ui.size.width * ui.size.height * ui.scale * ui.scale * 4))
+            image = ui
+        }
+    }
+
+    private func placeholder(_ failed: Bool) -> some View {
+        ZStack {
+            Ink.recessed
+            if failed {
+                VStack(spacing: 4) {
+                    Text("Image unavailable").font(.sans(12.5)).foregroundStyle(Ink.meta)
+                    if !reason.isEmpty {
+                        Text(reason).font(.mono(12)).foregroundStyle(Ink.faint).lineLimit(2).multilineTextAlignment(.center)
+                    }
+                }
+                .padding(.horizontal, 16)
+            } else {
+                TelemetryLoader(color: Ink.meta, width: 14, height: 10)
+            }
+        }
+        .frame(maxWidth: 420)
+        .frame(height: 180)
+    }
+}
+
+/// Styled runs as text in Orb Sans at `weight`, or in Term Curly with `machine`; each run carries its
+/// own font, so a view's `.font` does not reach them.
+func renderSpans(_ spans: [Span], fontSize: CGFloat = Size.body, weight: Font.Weight = .regular, machine: Bool = false) -> AttributedString {
     spans.reduce(into: AttributedString()) { out, s in
         var a = AttributedString(s.t)
-        if s.b { a.font = .mono(fontSize, .semibold) }
-        if s.i { a.font = (a.font ?? .mono(fontSize)).italic() }
-        if s.c { a.foregroundColor = Ink.mute; a.backgroundColor = Ink.raised }
+        let w: Font.Weight = s.b ? .semibold : weight
+        a.font = machine ? Font.mono(fontSize, w) : Font.sans(fontSize, w)
+        if s.i { a.font = (a.font ?? .sans(fontSize)).italic() }
+        if s.c { a.font = .mono(fontSize - 1, .regular); a.backgroundColor = Ink.recessed }
         if s.s { a.strikethroughStyle = .single }
         if !s.h.isEmpty, let url = URL(string: s.h) { a.link = url; a.underlineStyle = .single }
         out += a
     }
 }
 
+/// Code on `raised`, radius 6: the language and `copy ⌘C` above, the code in Term Curly.
 private struct CodeBlock: View {
+    @Environment(\.duo) private var duo
     let b: Block
     @State private var copied = false
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Caps(b.lang.isEmpty ? "code" : b.lang)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Text(b.lang.isEmpty ? "code" : b.lang).font(.mono(12)).foregroundStyle(Ink.meta)
                 Spacer()
-                Button(copied ? "copied" : "copy") {
+                Button {
                     copy(b.text)
                     haptic(.light)
                     copied = true
                     Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
+                } label: {
+                    HStack(spacing: 8) {
+                        Text(copied ? "copied" : "copy").font(.sans(12.5)).foregroundStyle(copied ? Ink.fg : Ink.meta)
+                        if !duo.mode.isCompact { KeyCap(glyph: "⌘C") }
+                    }
+                    .frame(minHeight: 32)
+                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .font(.mono(Size.label, .medium))
-                .foregroundStyle(copied ? Ink.fg : Ink.meta)
+                .buttonStyle(.press)
             }
+            .padding(.leading, 14)
+            .padding(.trailing, 10)
             ScrollView(.horizontal, showsIndicators: false) {
-                Text(b.text).font(.mono(Size.small)).lineSpacing(b.type == "art" ? 0 : 2).fixedSize()
+                Text(b.text)
+                    .font(.mono(duo.mode.isCompact ? 12 : 12.5))
+                    .lineSpacing(b.type == "art" ? 0 : 4)
+                    .foregroundStyle(Ink.fg)
+                    .fixedSize()
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 13)
             }
         }
-        .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .surface(Metric.paneRadius)
+        .surface(Metric.row)
     }
 }
 
+/// A table flat on the pane, as the prototype draws it: no fills or rules, a faint header, the first
+/// column in `fg` and the rest in `mute`, columns of quantities right-aligned in Term Curly with their
+/// header. Each column is as wide as its cells; a table narrower than the room it has, up to 560,
+/// spreads to it, its columns sharing it as a browser's do; a wide one scrolls sideways.
 private struct TableBlock: View {
     @Environment(\.duo) private var duo
     let rows: [[[Span]]]
+    @State private var room: CGFloat = 0
 
     var body: some View {
-        let cellFontSize = max(12.5, duo.bodySize - 1)
+        let headSize = duo.smallSize, cellSize = duo.stepSize, figureSize = duo.stepSize - 0.5
+        let numeric = numericColumns(rows)
         let maxColW: CGFloat = duo.mode.showsSidebar ? 300 : 240
-        let colWidths = tableColumnWidths(rows: rows, fontSize: cellFontSize, minWidth: 68, maxWidth: maxColW, horizontalPadding: 20)
-        if !colWidths.isEmpty {
-            let totalWidth = colWidths.reduce(0, +)
-            ScrollView(.horizontal, showsIndicators: true) {
-                VStack(alignment: .leading, spacing: 0) {
+        let natural = tableColumnWidths(rows: rows, fontSize: cellSize, minWidth: 32, maxWidth: maxColW, horizontalPadding: 12)
+        if !natural.isEmpty {
+            let total = natural.reduce(0, +)
+            let fill = min(room, 560)
+            let spread = total < fill ? fill / total : 1
+            ScrollView(.horizontal, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: Metric.gap) {
                     ForEach(rows.indices, id: \.self) { r in
-                        if r > 0 { Rule() }
-                        HStack(alignment: .top, spacing: 0) {
-                            ForEach(colWidths.indices, id: \.self) { c in
+                        HStack(alignment: .firstTextBaseline, spacing: 0) {
+                            ForEach(natural.indices, id: \.self) { c in
                                 let cellSpans: [Span] = c < rows[r].count ? rows[r][c] : []
-                                Text(renderSpans(cellSpans, fontSize: cellFontSize))
-                                    .font(.mono(cellFontSize, r == 0 ? .semibold : .regular))
-                                    .foregroundStyle(Ink.fg)
+                                let figures = numeric[c] && r > 0
+                                Text(r == 0 ? renderSpans(cellSpans, fontSize: headSize, weight: .medium)
+                                     : renderSpans(cellSpans, fontSize: figures ? figureSize : cellSize, machine: figures))
+                                    .foregroundStyle(r == 0 ? Ink.faint : c == 0 ? Ink.fg : Ink.mute)
                                     .lineSpacing(3)
-                                    .multilineTextAlignment(.leading)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 7)
-                                    .frame(width: colWidths[c], alignment: .topLeading)
+                                    .lineLimit(figures ? 1 : nil)
+                                    .multilineTextAlignment(numeric[c] ? .trailing : .leading)
+                                    .fixedSize(horizontal: figures, vertical: true)
+                                    .frame(maxWidth: .infinity, alignment: numeric[c] ? .trailing : .leading)
+                                    .padding(.trailing, 12)
+                                    .padding(.top, r == 0 ? 0 : 6)
+                                    .padding(.bottom, r == 0 ? 2 : 6)
+                                    .frame(width: natural[c] * spread, alignment: .leading)
                             }
                         }
-                        .background(r == 0 ? Ink.raised : .clear)
                     }
                 }
-                .overlay {
-                    HStack(spacing: 0) {
-                        ForEach(colWidths.indices, id: \.self) { c in
-                            Color.clear
-                                .frame(width: colWidths[c])
-                                .overlay(alignment: .leading) {
-                                    if c > 0 {
-                                        Rectangle()
-                                            .fill(Ink.rule.opacity(0.35))
-                                            .frame(width: 0.5)
-                                    }
-                                }
-                        }
-                    }
-                    .allowsHitTesting(false)
-                }
-                .frame(width: totalWidth, alignment: .leading)
-                .clipShape(RoundedRectangle(cornerRadius: Metric.softRadius))
-                .overlay(RoundedRectangle(cornerRadius: Metric.softRadius).stroke(Ink.rule.opacity(0.6)))
+                .frame(width: total * spread, alignment: .leading)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { room = $0 }
         }
     }
 }
@@ -1181,7 +1835,7 @@ private struct PictureThumb: View {
                 } else if failed {
                     ZStack {
                         Ink.recessed
-                        Text("image").font(.mono(Size.label)).foregroundStyle(Ink.meta)
+                        Text("Image").font(.sans(12.5)).foregroundStyle(Ink.meta)
                     }
                 } else {
                     ZStack {
@@ -1191,8 +1845,7 @@ private struct PictureThumb: View {
                 }
             }
             .frame(width: 120, height: 120)
-            .clipShape(RoundedRectangle(cornerRadius: Metric.paneRadius))
-            .overlay(RoundedRectangle(cornerRadius: Metric.paneRadius).stroke(Ink.rule, lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: Metric.bubble))
         }
         .buttonStyle(.plain)
         .task(id: "\(tab)|\(ref)") {
@@ -1267,16 +1920,16 @@ struct ImageGalleryViewer: View {
             HStack {
                 if gallery.refs.count > 1 {
                     Text("\(page + 1) / \(gallery.refs.count)")
-                        .font(.mono(Size.small, .medium))
+                        .font(.mono(13, .medium))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 12).padding(.vertical, 6)
-                        .background(.black.opacity(0.6), in: Capsule())
+                        .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: Metric.row))
                 }
                 Spacer()
                 Button(action: close) {
                     CloseIcon(color: .white, size: 15)
                         .frame(width: 44, height: 44)
-                        .background(.black.opacity(0.6), in: Circle())
+                        .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: Metric.row))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -1303,4 +1956,9 @@ struct ImageGalleryViewer: View {
             images[ref] = ui
         }
     }
+}
+
+private extension View {
+    /// Wraps the view in a layout that takes one subview.
+    func layout<L: Layout>(_ l: L) -> some View { l { self } }
 }

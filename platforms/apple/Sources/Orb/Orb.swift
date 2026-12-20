@@ -31,6 +31,7 @@ struct Failure: LocalizedError { let errorDescription: String? }
     @ObservationIgnored private var feeds: [String: Feed] = [:]
     @ObservationIgnored private var tabByID: [String: Tab] = [:]
     @ObservationIgnored private var machineByID: [String: Machine] = [:]
+    @ObservationIgnored private var entryByTab: [String: Entry] = [:]
     @ObservationIgnored private var loadingDefaults: Set<String> = []
     @ObservationIgnored private let store = FeedStore()
     @ObservationIgnored private let writeQueue = DispatchQueue(label: "tech.ordalie.orb.pipe-write", qos: .userInitiated)
@@ -46,12 +47,13 @@ struct Failure: LocalizedError { let errorDescription: String? }
     init() {
         signal(SIGPIPE, SIG_IGN)
         if Self.demoScene != nil {
-            let bundle = DemoBundle.make()
+            let bundle = DemoBundle.make(selfName: device)
             demoBundle = bundle
             state = bundle.state
             home = bundle.home
             tabByID = Dictionary(uniqueKeysWithValues: bundle.state.tabs.map { ($0.id, $0) })
             machineByID = Dictionary(uniqueKeysWithValues: bundle.home.machines.map { ($0.id, $0) })
+            entryByTab = Self.index(bundle.home.entries)
             for (tabID, rows) in bundle.rowsByTab {
                 let f = Feed()
                 f.applyPatch(at: 0, new: rows, preserveOnTransientEmpty: false)
@@ -190,6 +192,7 @@ struct Failure: LocalizedError { let errorDescription: String? }
             if h != home {
                 home = h
                 machineByID = Dictionary(uniqueKeysWithValues: h.machines.map { ($0.id, $0) })
+                entryByTab = Self.index(h.entries)
             }
         case .rows(let tabID, let at, let new):
             let f = feed(tabID)
@@ -295,6 +298,7 @@ struct Failure: LocalizedError { let errorDescription: String? }
 
     func tab(_ id: String?) -> Tab? {
         guard let id, !id.isEmpty else { return nil }
+        _ = state // observe the state, which tabByID mirrors
         return tabByID[id]
     }
 
@@ -310,6 +314,25 @@ struct Failure: LocalizedError { let errorDescription: String? }
             }
         }
         return created
+    }
+
+    /// The Home row a tab follows: its state, detail, device name and folder.
+    func entry(tab id: String) -> Entry? {
+        _ = home // observe Home, which entryByTab mirrors
+        return id.isEmpty ? nil : entryByTab[id]
+    }
+
+    /// How a tab's conversation stands, as Home says it, or from the tab alone without a row.
+    func kind(_ t: Tab) -> StampKind {
+        if let e = entry(tab: t.id) { return StampKind(state: e.state) }
+        if t.ask != nil { return .asking }
+        return t.busy ? .working : .idle
+    }
+
+    private static func index(_ entries: [Entry]) -> [String: Entry] {
+        var out: [String: Entry] = [:]
+        for e in entries where !e.tab.isEmpty && out[e.tab] == nil { out[e.tab] = e }
+        return out
     }
 
     func machine(_ id: String) -> Machine? {
@@ -365,6 +388,12 @@ struct Failure: LocalizedError { let errorDescription: String? }
             if let r = demo.modelsReply as? T { return r }
         case "accounts":
             if let r = demo.accounts as? T { return r }
+        case "providers":
+            if let r = demo.providers as? T { return r }
+        case "plugins":
+            if let r = demo.plugins as? T { return r }
+        case "mcp":
+            if let r = demo.mcp as? T { return r }
         case "fs.list":
             if let r = demo.fsList as? T { return r }
         case "fs.read":
