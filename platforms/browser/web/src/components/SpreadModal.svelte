@@ -39,7 +39,8 @@
   $effect(() => {
     if (!orb.spreadModalOpen) return;
     untrack(() => {
-      mode = hasRemotePeer ? "spread" : "join";
+      // "join": opened to paste a code (Settings → Mitosis).
+      mode = hasRemotePeer && orb.spreadModalOpen !== "join" ? "spread" : "join";
       sshTarget = "";
       sshBusy = false;
       sshStatus = "";

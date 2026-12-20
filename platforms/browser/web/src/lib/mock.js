@@ -1675,12 +1675,16 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
     { id: "openai-codex", name: "OpenAI Codex", ready: true, holds: "account", status: "oauth", models: 3, methods: [{ auth: "oauth", label: "ChatGPT Plus / Pro", about: "OAuth sign-in", account: true }] },
     { id: "mistral", name: "Mistral", ready: false, models: 4, methods: [{ auth: "oauth", label: "Mistral account", about: "Le Chat / La Plateforme OAuth", account: true }, { auth: "api_key", label: "API key", about: "console.mistral.ai" }] },
     { id: "github-copilot", name: "GitHub Copilot", ready: false, models: 3, methods: [{ auth: "oauth", label: "GitHub Copilot", about: "Device code sign-in", account: true }] },
-    { id: "google", name: "Google Gemini", ready: false, models: 5, methods: [{ auth: "api_key", label: "API key", about: "aistudio.google.com" }] },
+    { id: "google", name: "Google Gemini", ready: true, holds: "account", status: "oauth", source: "stored", models: 5, methods: [{ auth: "oauth", label: "Google account", about: "Gemini plan sign-in", account: true }, { auth: "api_key", label: "API key", about: "aistudio.google.com" }] },
   ];
+  // 4 accounts on 3 providers, as Usage (活動限界) lists them: two Anthropic accounts, the first
+  // in use; Codex and Google one each.
+  const H = 3600000, D = 86400000;
   const mockAccounts = [
-    { id: "acc-1", provider: "anthropic", provider_name: "Anthropic (Claude)", name: "work@ordalie.com", active: true, plan: "max", windows: [{ name: "5h", left: 74, resets: now + 3 * 3600000 }, { name: "7d", left: 41, resets: now + 4 * 86400000 }] },
-    { id: "acc-3", provider: "anthropic", provider_name: "Anthropic (Claude)", name: "personal@ordalie.com", active: false, plan: "pro", windows: [{ name: "5h", left: 92, resets: now + 4 * 3600000 }] },
-    { id: "acc-2", provider: "openai-codex", provider_name: "OpenAI Codex", name: "personal", active: true, plan: "pro", windows: [{ name: "5h", left: 12, resets: now + 90 * 60000 }] },
+    { id: "acc-1", provider: "anthropic", provider_name: "Anthropic", name: "alex@acme.dev", active: true, plan: "max", windows: [{ name: "5h", left: 42, resets: now + 3 * H + 42 * 60000, span: 5 * H }, { name: "7d", left: 77, resets: now + 4 * D, span: 7 * D }] },
+    { id: "acc-3", provider: "anthropic", provider_name: "Anthropic", name: "alex@personal.dev", active: false, plan: "pro", windows: [{ name: "5h", left: 88, resets: now + 65 * 60000, span: 5 * H }, { name: "7d", left: 60, resets: now + 2 * D + 15 * H, span: 7 * D }] },
+    { id: "acc-2", provider: "openai-codex", provider_name: "OpenAI Codex", name: "alex@acme.dev", active: true, plan: "pro", windows: [{ name: "5h", left: 33, resets: now + 2 * H + 18 * 60000, span: 5 * H }, { name: "7d", left: 69, resets: now + 5 * D + 2 * H, span: 7 * D }] },
+    { id: "acc-4", provider: "google", provider_name: "Google", name: "alex@acme.dev", active: true, plan: "AI Pro", windows: [{ name: "24h", left: 78, resets: now + 14 * H, span: D }] },
   ];
   function markProviderReady(providerId, auth = "oauth") {
     const p = mockProviders.find(x => x.id === providerId);

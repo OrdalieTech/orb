@@ -52,7 +52,8 @@
         }
         dialog.showModal();
       }
-      reset();
+      // "shared": Settings → Mitosis opens straight onto the shared files.
+      reset("", mode === "shared" ? shared : null);
     });
   });
 

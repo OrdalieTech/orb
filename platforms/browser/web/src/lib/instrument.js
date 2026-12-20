@@ -187,15 +187,16 @@ export function windowWords(w) {
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const hm = d => `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 
-// "resets in 3 h 42 min, at 22:24" within a day, "resets Thursday at 09:00" beyond.
-export function resetSentence(resets, now = Date.now()) {
+// "resets in 3 h 42 min, at 22:24" within a day, "resets Thursday at 09:00" beyond. brief drops
+// the clock time within a day, for Usage's account rows.
+export function resetSentence(resets, now = Date.now(), brief = false) {
   if (!resets) return "";
   const left = resets - now;
   if (left <= 0) return "resets now";
   const at = new Date(resets);
   if (left < 86_400_000) {
     const h = Math.floor(left / 3_600_000), m = Math.floor((left % 3_600_000) / 60_000);
-    return `resets in ${h ? `${h} h ` : ""}${m} min, at ${hm(at)}`;
+    return `resets in ${h ? `${h} h ` : ""}${m} min${brief ? "" : `, at ${hm(at)}`}`;
   }
   return `resets ${DAYS[at.getDay()]} at ${hm(at)}`;
 }

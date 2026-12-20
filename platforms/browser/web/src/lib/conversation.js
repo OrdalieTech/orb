@@ -39,6 +39,28 @@ export function usageOf(orb, tab) {
   return t?.usage || null;
 }
 
+// Usage (活動限界): every connected account on the conversation's device, the one it runs on
+// first. That is its provider's account in use (the active one), read from the tab's own windows,
+// the freshest.
+export function usageAccounts(accounts, tab) {
+  const list = (accounts || []).filter(a => a?.provider);
+  const provider = String(tab?.model || "").split("/")[0];
+  const mine = list.filter(a => a.provider === provider);
+  const cur = mine.find(a => a.active) || mine[0];
+  const windows = tab?.usage?.windows?.length ? tab.usage.windows : cur?.windows || [];
+  const current = cur || windows.length
+    ? { provider, provider_name: cur?.provider_name || provider, name: cur?.name || "", plan: cur?.plan || tab?.usage?.plan || "", windows }
+    : null;
+  const providers = new Set(list.map(a => a.provider));
+  if (current) providers.add(provider);
+  return {
+    current,
+    others: list.filter(a => a !== cur),
+    accounts: list.length + (current && !cur ? 1 : 0),
+    providers: providers.size,
+  };
+}
+
 export function readAgo(at, now = Date.now()) {
   if (!at) return "";
   const m = Math.floor((now - at) / 60000);

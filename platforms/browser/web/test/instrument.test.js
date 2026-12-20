@@ -6,6 +6,7 @@ import {
   dayGroup,
   entryState,
   orbitWindows,
+  resetSentence,
   seconds,
   timelineLayout,
   timelineSteps,
@@ -15,7 +16,7 @@ import {
   warmth,
 } from "../src/lib/instrument.js";
 import { tailPreview } from "../src/lib/utils.js";
-import { contextOf, planShare } from "../src/lib/conversation.js";
+import { contextOf, planShare, usageAccounts } from "../src/lib/conversation.js";
 
 const run = [
   { k: "a1", verb: "read", did: "read", target: "bucket.go", result: "148 ln", ms: 200 },
@@ -137,4 +138,34 @@ test("rows take the view's state, else fall back to its older flags; time labels
   assert.equal(dayGroup(new Date(2026, 11, 19, 23, 55).getTime(), now), "Yesterday");
   assert.equal(dayGroup(new Date(2026, 11, 17).getTime(), now), "Earlier");
   assert.equal(dayGroup(0, now), "Earlier");
+});
+
+test("Usage lists every account, the one the conversation runs on first", () => {
+  const accounts = [
+    { id: "a1", provider: "anthropic", provider_name: "Anthropic", name: "work", active: true, plan: "max", windows: [{ name: "5h", left: 90 }] },
+    { id: "a2", provider: "anthropic", provider_name: "Anthropic", name: "personal", plan: "pro", windows: [{ name: "5h", left: 88 }] },
+    { id: "c1", provider: "openai-codex", provider_name: "OpenAI Codex", name: "acme", active: true, plan: "pro", windows: [{ name: "5h", left: 33 }] },
+    { id: "g1", provider: "google", provider_name: "Google", name: "acme", active: true, plan: "AI Pro", windows: [{ name: "24h", left: 78 }] },
+  ];
+  const tab = { model: "anthropic/claude-opus-5-5", usage: { plan: "Claude Max", windows: [{ name: "5h", left: 42 }, { name: "7d", left: 77 }] } };
+  const u = usageAccounts(accounts, tab);
+  assert.equal(u.current.name, "work");
+  assert.equal(u.current.plan, "max");
+  assert.deepEqual(u.current.windows.map(w => w.left), [42, 77]); // the tab's reading wins
+  assert.deepEqual(u.others.map(a => a.id), ["a2", "c1", "g1"]);
+  assert.deepEqual([u.accounts, u.providers], [4, 3]);
+  // With the second Anthropic account in use, that one comes first.
+  const flipped = accounts.map(a => (a.provider === "anthropic" ? { ...a, active: a.id === "a2" } : a));
+  assert.deepEqual([usageAccounts(flipped, tab).current.name, usageAccounts(flipped, tab).others[0].id], ["personal", "a1"]);
+  // A provider with no account listed still shows the tab's own reading.
+  const alone = usageAccounts([], { model: "mistral/large", usage: { plan: "Pro", windows: [{ name: "5h", left: 50 }] } });
+  assert.deepEqual([alone.current.provider_name, alone.accounts, alone.providers, alone.others.length], ["mistral", 1, 1, 0]);
+  assert.equal(usageAccounts([], null).current, null);
+});
+
+test("a reset reads as a sentence, without the clock time when brief", () => {
+  const now = new Date(2026, 11, 20, 18, 0).getTime();
+  assert.equal(resetSentence(now + (3 * 60 + 42) * 60000, now), "resets in 3 h 42 min, at 21:42");
+  assert.equal(resetSentence(now + 65 * 60000, now, true), "resets in 1 h 5 min");
+  assert.equal(resetSentence(now + 2 * 86400000, now, true), "resets Tuesday at 18:00");
 });
