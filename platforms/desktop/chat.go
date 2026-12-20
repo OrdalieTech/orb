@@ -690,6 +690,9 @@ func (a *app) orbRows(turnEl ui.Element, rows []Row, t *Tab, list *transcriptLis
 	})
 }
 
+// prosePull is the assistant's prose set a little tighter, -0.017 em; its inline code keeps 0.
+func prosePull(size float32) style.Attr { return style.LetterSpacing(-0.017 * size) }
+
 // bubbled says a row is the answer's words, which sit in its bubble; code, tables, images and
 // drawings break out under it at the column's full width.
 func bubbled(r Row) bool {
@@ -1608,14 +1611,14 @@ func (a *app) markdown(b Block, size float32, ink style.Color, rec *copyRecorder
 	switch b.Type {
 	case "p":
 		// Prose reads at most 70 characters wide.
-		e := spans(b.Spans, onFile, codeOn).Style(style.MaxWidth(proseWidth(size)), style.MarginStart(indent), style.FontSize(size), style.LineHeight(1.7), style.TextColor(ink))
+		e := spans(b.Spans, onFile, codeOn).Style(style.MaxWidth(proseWidth(size)), style.MarginStart(indent), style.FontSize(size), prosePull(size), style.LineHeight(1.7), style.TextColor(ink))
 		rec.record(e, mdPart{kind: "p", depth: b.Depth, quoteDepth: quoteDepth, spans: b.Spans})
 	case "h":
 		s := size + 1
 		if b.Level <= 2 {
 			s = size + 3
 		}
-		e := spans(b.Spans, onFile, codeOn).Style(style.MaxWidth(style.Percent(100)), style.Margin(6, 0, 0, indent), style.FontSize(s), style.FontWeight(style.Weight(strong)), style.LineHeight(1.25), style.TextColor(ink))
+		e := spans(b.Spans, onFile, codeOn).Style(style.MaxWidth(style.Percent(100)), style.Margin(6, 0, 0, indent), style.FontSize(s), prosePull(s), style.FontWeight(style.Weight(strong)), style.LineHeight(1.25), style.TextColor(ink))
 		rec.record(e, mdPart{kind: "h", level: b.Level, depth: b.Depth, quoteDepth: quoteDepth, spans: b.Spans})
 	case "li":
 		ui.Row().Style(style.Width(style.Fill), style.PaddingStart(indent), style.Align(style.Start)).Children(func() {
@@ -1624,7 +1627,7 @@ func (a *app) markdown(b Block, size float32, ink style.Color, rec *copyRecorder
 				w = size + 1
 			}
 			ui.Text(b.Mark).Style(style.Width(w), style.FontSize(size), style.FontWeight(style.Weight(medium)), style.TextColor(pal.meta)).Unselectable()
-			e := spans(b.Spans, onFile, codeOn).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.MaxWidth(proseWidth(size)), style.FontSize(size), style.LineHeight(1.7), style.TextColor(ink))
+			e := spans(b.Spans, onFile, codeOn).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.MaxWidth(proseWidth(size)), style.FontSize(size), prosePull(size), style.LineHeight(1.7), style.TextColor(ink))
 			rec.record(e, mdPart{kind: "li", mark: b.Mark, depth: b.Depth, quoteDepth: quoteDepth, spans: b.Spans})
 		})
 	case "quote":
@@ -1794,7 +1797,7 @@ func spans(ss []Span, onFile func(path, splitSide string), codeOn style.Color) u
 				e.Style(style.Strikethrough(true))
 			}
 			if s.Code {
-				e.Style(style.Font(machine), style.FontSize(13.5), style.TextColor(pal.fg), style.TextBackground(codeOn))
+				e.Style(style.Font(machine), style.FontSize(13.5), style.LetterSpacing(0), style.TextColor(pal.fg), style.TextBackground(codeOn))
 				if onFile != nil && s.Href == "" {
 					if fp, _, ok := detectFilePath(s.Text); ok {
 						e.Style(style.Cursor(style.CursorPointer)).Tooltip("Open · ⌥Click split right")

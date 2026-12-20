@@ -15,8 +15,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -35,6 +38,7 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowEnvironment
 import org.robolectric.shadows.ShadowLooper
 import tech.ordalie.orb.OrbApp
+import tech.ordalie.orb.core.Block
 import tech.ordalie.orb.core.Span
 import tech.ordalie.orb.core.Tab
 
@@ -73,6 +77,25 @@ class UxPassTest {
             it.setContent { OrbTheme { content() } }
         }
         compose.waitForIdle()
+    }
+
+    /** The assistant's paragraphs and headings read -0.017 em tighter; inline code in them keeps 0 (DESIGN.md, "Type"). */
+    @Test
+    fun assistantProseReadsTighterButItsInlineCodeDoesNot() {
+        fun block(type: String, vararg spans: Span) = Block(type, 1, "", 0, spans.toList(), "", "", emptyList(), emptyList())
+        launch {
+            Column {
+                Markdown(block("p", Span("Run ", false, false, false, false, ""), Span("make check", false, false, true, false, "")))
+                Markdown(block("h", Span("The plan", false, false, false, false, "")))
+            }
+        }
+        fun layout(text: String) = mutableListOf<TextLayoutResult>().also { r ->
+            compose.onNodeWithText(text).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(r) }
+        }.single()
+        val p = layout("Run make check")
+        assertEquals(Tight, p.layoutInput.style.letterSpacing)
+        assertEquals(0.sp, p.layoutInput.text.spanStyles.single { it.start == 4 }.item.letterSpacing)
+        assertEquals(Tight, layout("The plan").layoutInput.style.letterSpacing)
     }
 
     @Test
