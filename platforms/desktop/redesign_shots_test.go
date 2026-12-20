@@ -211,16 +211,19 @@ func redesignDemo(now time.Time, chatLive bool) (State, Home, map[string][]Row) 
 var demoModels = []string{"anthropic/claude-opus-5-5", "anthropic/claude-sonnet-4-6", "anthropic/claude-haiku-5-5",
 	"openai-codex/gpt-6.3-astra", "openai-codex/gpt-6-mini", "google/gemini-3-pro"}
 
-// demoAccounts are the accounts the shots sign in with, each provider's 5-hour window used.
+// demoAccounts are the accounts the shots sign in with, each provider's windows used.
 func demoAccounts() []Account {
+	now := time.Now().UnixMilli()
+	h, d := int64(3600_000), int64(24*3600_000)
 	return []Account{
 		{Provider: "anthropic", ProviderName: "Anthropic (Claude)", ID: "a1", Name: "alex@acme.dev", Active: true, Plan: "max",
-			Windows: []Window{{Name: "5h", Left: 58, Span: 5 * 3600_000}, {Name: "7d", Left: 77, Span: 7 * 24 * 3600_000}}},
-		{Provider: "anthropic", ProviderName: "Anthropic (Claude)", ID: "a2", Name: "alex@personal.dev", Plan: "pro"},
-		{Provider: "openai-codex", ProviderName: "OpenAI (ChatGPT)", ID: "o1", Name: "alex@acme.dev", Active: true, Plan: "pro",
-			Windows: []Window{{Name: "5h", Left: 33, Span: 5 * 3600_000}}},
-		{Provider: "google", ProviderName: "Google (Gemini)", ID: "g1", Name: "alex@acme.dev", Active: true,
-			Windows: []Window{{Name: "5h", Left: 22, Span: 5 * 3600_000}}},
+			Windows: []Window{{Name: "5h", Left: 58, Span: 5 * h}, {Name: "7d", Left: 77, Span: 7 * d}}},
+		{Provider: "anthropic", ProviderName: "Anthropic (Claude)", ID: "a2", Name: "alex@personal.dev", Plan: "pro",
+			Windows: []Window{{Name: "5h", Left: 88, Resets: now + h + 5*60_000, Span: 5 * h}, {Name: "7d", Left: 60, Resets: now + 4*d + 9*h, Span: 7 * d}}},
+		{Provider: "openai-codex", ProviderName: "OpenAI Codex (ChatGPT)", ID: "o1", Name: "alex@acme.dev", Active: true, Plan: "pro",
+			Windows: []Window{{Name: "5h", Left: 33, Resets: now + 2*h + 18*60_000, Span: 5 * h}, {Name: "7d", Left: 69, Resets: now + 5*d + 2*h, Span: 7 * d}}},
+		{Provider: "google", ProviderName: "Google (Gemini)", ID: "g1", Name: "alex@acme.dev", Active: true, Plan: "AI Pro",
+			Windows: []Window{{Name: "5h", Left: 22, Resets: now + 3*h, Span: 5 * h}}},
 	}
 }
 
@@ -338,6 +341,10 @@ func TestRedesignScreenshots(t *testing.T) {
 			case "usage":
 				show("rate")
 				a.openUsage()
+				// The test Orb answers nothing: Usage reads the demo's accounts on the conversation's device.
+				time.Sleep(50 * time.Millisecond)
+				drain(o)
+				*a.providerPage("orb:ed25519:DEMO_MACBOOK_0001") = providerPage{loaded: true, accounts: demoAccounts(), read: time.Now().UnixMilli() - 2*60_000}
 			case "question":
 				show("pg")
 			case "settings-general", "settings-providers":

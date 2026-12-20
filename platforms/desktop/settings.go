@@ -18,6 +18,7 @@ type providerPage struct {
 	loaded    bool
 	providers []Provider
 	accounts  []Account
+	read      int64 // when the accounts were read
 	query     string
 	switching string // the account being made the one in use, provider/id
 	note      string
@@ -77,7 +78,7 @@ func (a *app) reloadAccounts(peer string) {
 	pg := a.providerPage(peer)
 	then(a.o, func(r []Account, err error) {
 		if err == nil {
-			pg.accounts = r
+			pg.accounts, pg.read = r, time.Now().UnixMilli()
 		}
 	}, "accounts", "machine", peer)
 }
