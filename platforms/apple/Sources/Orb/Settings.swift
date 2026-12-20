@@ -438,8 +438,9 @@ private struct SafariSheet: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: SFSafariViewController, context: Context) {}
 }
 
-/// Mitosis (同期): pair a computer (QR, paste or an orb-mitosis link), invite a device (QR, share,
-/// SSH spread) and this device's peer identity. The paired devices themselves are under Machines.
+/// Mitosis (同期): everything about the group of devices. Each device first (status, update, menu),
+/// then sync and shared files, pairing a computer (QR, paste or an orb-mitosis link), inviting a
+/// device (QR, share, SSH spread) and this device's peer identity.
 struct MitosisScreenView: View {
     @Environment(Orb.self) private var orb
     @Environment(Nav.self) private var nav
@@ -465,6 +466,24 @@ struct MitosisScreenView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    DevicesGroup()
+
+                    SettingsGroup("sync") {
+                        Button { nav.openRoute(.files(peer: "mitosis", path: "")) } label: {
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Shared files").font(.sans(14)).foregroundStyle(Ink.fg)
+                                    Text("The folder every device in the group sees").font(.sans(12.5)).foregroundStyle(Ink.meta)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                ChevronIcon(dir: .right, color: Ink.faint, size: 11)
+                            }
+                            .settingsRow()
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.press)
+                    }
+
                     // Pair a computer card
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Pair a device").font(.sans(Size.title - 2, .semibold))

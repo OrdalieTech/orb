@@ -69,29 +69,68 @@ public enum Message: Sendable {
 @MainActor @Observable public final class Feed {
     public var rows: [Row] = []
     public var pendingSend: String? = nil
+    /// While `pendingSend` waits behind a run: the view's note saying so (`queued · sends when this
+    /// run ends`, `steering · lands after the current step`) and its row's key.
+    public private(set) var pendingNote: String? = nil
+    public private(set) var pendingNoteKey: String? = nil
     public private(set) var plainPreview: String = ""
     public private(set) var tailLines: String = ""
     public private(set) var revision: Int = 0
     @ObservationIgnored public private(set) var hasAuthoritativeData = false
-    @ObservationIgnored private var pendingAfterCount = 0
+    /// The rows there were when the message was sent: only a row not among them can be its echo.
+    @ObservationIgnored private var pendingKnown: Set<String> = []
+    /// The view took the message (`send` answered): any new user row is then its echo, even one
+    /// the view could not tell from a peer's.
+    @ObservationIgnored private var pendingAccepted = false
 
     public init() {}
 
-    /// Marks an optimistic local user message; only user rows arriving at or after the current
-    /// transcript length (and not via `"mitosis"`) can clear it, so repeating `"yes"` never clears
-    /// from an older historical message.
+    /// Marks an optimistic local user message. Only a user row that was not there when it was sent
+    /// clears it: one with its text and not via `"mitosis"`, or, once the view took it, any. So
+    /// repeating `"yes"` never clears from an older message, wherever the view's window starts.
     public func markPendingSend(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        pendingAfterCount = rows.count
+        pendingKnown = Set(rows.map(\.k))
+        pendingAccepted = false
         pendingSend = text
+        pendingNote = nil
+        pendingNoteKey = nil
         revision &+= 1
+    }
+
+    /// The view answered `send`: the message is its now.
+    public func acceptPendingSend(_ text: String) {
+        guard pendingSend == text else { return }
+        pendingAccepted = true
+        settlePending()
     }
 
     public func clearPendingSend(matching text: String? = nil) {
         if let text, pendingSend != text { return }
         if pendingSend != nil {
             pendingSend = nil
+            pendingNote = nil
+            pendingNoteKey = nil
+            revision &+= 1
+        }
+    }
+
+    private func settlePending() {
+        guard let pending = pendingSend else { return }
+        let normalized = pending.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fresh = rows.filter { !pendingKnown.contains($0.k) }
+        let echoed = fresh.contains {
+            $0.kind == "you" && (pendingAccepted || $0.via.isEmpty && $0.text.trimmingCharacters(in: .whitespacesAndNewlines) == normalized)
+        }
+        if echoed {
+            clearPendingSend()
+            return
+        }
+        let waiting = fresh.last { $0.kind == "note" && ($0.text.hasPrefix("queued") || $0.text.hasPrefix("steering")) }
+        if waiting?.k != pendingNoteKey {
+            pendingNote = waiting?.text
+            pendingNoteKey = waiting?.k
             revision &+= 1
         }
     }
@@ -136,18 +175,7 @@ public enum Message: Sendable {
         tailLines = Self.computeTailLines(rows)
         revision &+= 1
 
-        if let pending = pendingSend {
-            let normalized = pending.trimmingCharacters(in: .whitespacesAndNewlines)
-            let scanStart = min(max(keep, pendingAfterCount), rows.count)
-            let matched = rows[scanStart...].contains {
-                $0.kind == "you" && $0.via.isEmpty && $0.text.trimmingCharacters(in: .whitespacesAndNewlines) == normalized
-            }
-            if matched {
-                pendingSend = nil
-            } else if rows.count < pendingAfterCount {
-                pendingAfterCount = rows.count
-            }
-        }
+        settlePending()
         return true
     }
 

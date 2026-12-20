@@ -830,8 +830,10 @@ private struct DuoKeyboardDismissRail: View {
     }
 }
 
-/// A drag that starts within 24 of the left edge and goes right pulls the screen along; past a
-/// third of the width, or flicked, it lets go and `back` runs.
+/// A swipe to the right, begun anywhere on the screen, pulls it along; past a third of the width,
+/// or flicked, it lets go and `back` runs. It starts only when the finger moves clearly sideways and
+/// never where something scrolls sideways itself (code, tables, pictures, chips), so vertical
+/// scrolling, taps and those scrollers keep their gestures.
 private struct EdgeBack: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var still
     let back: () -> Void
@@ -842,30 +844,66 @@ private struct EdgeBack: ViewModifier {
         content
             .offset(x: drag)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 10, coordinateSpace: .global)
-                    .onChanged { v in
-                        guard v.startLocation.x < 24, v.translation.width > 0, v.translation.width > abs(v.translation.height) else { return }
-                        drag = v.translation.width
-                    }
-                    .onEnded { v in
-                        guard v.startLocation.x < 24, drag > 0 else { return }
-                        if drag > width / 3 || v.predictedEndTranslation.width > width / 2 {
-                            selectionHaptic()
-                            withAnimation(still ? nil : Motion.drawer(0.22)) { drag = width }
-                            DispatchQueue.main.asyncAfter(deadline: .now() + (still ? 0 : 0.22)) {
-                                var quiet = Transaction()
-                                quiet.disablesAnimations = true
-                                withTransaction(quiet) {
-                                    back()
-                                    drag = 0
-                                }
-                            }
-                        } else {
-                            withAnimation(still ? nil : Motion.out(0.18)) { drag = 0 }
-                        }
-                    }
-            )
+            .gesture(BackPan(changed: { drag = $0 }, ended: release))
+    }
+
+    private func release(_ moved: CGFloat, _ speed: CGFloat) {
+        guard drag > 0 else { return }
+        if moved > width / 3 || speed > 650 {
+            selectionHaptic()
+            withAnimation(still ? nil : Motion.drawer(0.22)) { drag = width }
+            DispatchQueue.main.asyncAfter(deadline: .now() + (still ? 0 : 0.22)) {
+                var quiet = Transaction()
+                quiet.disablesAnimations = true
+                withTransaction(quiet) {
+                    back()
+                    drag = 0
+                }
+            }
+        } else {
+            withAnimation(still ? nil : Motion.out(0.18)) { drag = 0 }
+        }
+    }
+}
+
+/// The pan behind `EdgeBack`: reports how far right the finger went and, when it lifts, how fast.
+private struct BackPan: UIGestureRecognizerRepresentable {
+    let changed: (CGFloat) -> Void
+    let ended: (_ moved: CGFloat, _ speed: CGFloat) -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let g = UIPanGestureRecognizer()
+        g.maximumNumberOfTouches = 1
+        g.delegate = context.coordinator
+        return g
+    }
+
+    func handleUIGestureRecognizerAction(_ g: UIPanGestureRecognizer, context: Context) {
+        let moved = Swift.max(0, g.translation(in: g.view).x)
+        switch g.state {
+        case .began, .changed: changed(moved)
+        case .ended: ended(moved, g.velocity(in: g.view).x)
+        case .cancelled, .failed: ended(0, 0)
+        default: break
+        }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+            guard let pan = g as? UIPanGestureRecognizer, let root = pan.view else { return false }
+            let v = pan.velocity(in: root)
+            guard v.x > 0, v.x > abs(v.y) * 1.5 else { return false }
+            var hit = root.hitTest(pan.location(in: root), with: nil)
+            while let view = hit, view !== root {
+                if let s = view as? UIScrollView, s.isScrollEnabled, s.contentSize.width > s.bounds.width + 1 { return false }
+                hit = view.superview
+            }
+            return true
+        }
+
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
     }
 }
 

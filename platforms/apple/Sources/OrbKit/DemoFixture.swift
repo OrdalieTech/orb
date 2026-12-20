@@ -525,6 +525,18 @@ public struct DemoBundle: Sendable {
             ]
           },
           {
+            "provider": "anthropic",
+            "provider_name": "Anthropic",
+            "id": "acct-4",
+            "name": "alex@personal.dev",
+            "active": false,
+            "plan": "pro",
+            "windows": [
+              {"name": "5h", "left": 88, "resets": \(nowMillis + 1 * hour + 5 * 60_000), "span": 18000000},
+              {"name": "7d", "left": 60, "resets": \(nowMillis + 2 * day + 9 * hour), "span": 604800000}
+            ]
+          },
+          {
             "provider": "google",
             "provider_name": "Google",
             "id": "acct-2",
