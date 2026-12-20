@@ -416,10 +416,19 @@ changes outside the kernel are cherry-picked on merit, never ported by obligatio
   sends intents back, so Android, iOS, the desktop and the platforms that follow behave the same
   and a fix lands everywhere. Each app bundles its `orb` and talks to the machine's Mitosis, the
   CLI's own.
+- **Conversations are never closed.** Every app shows one history ordered by activity; the view
+  keeps a working set loaded by itself: the conversations on screen, every one working or asking
+  on any machine (Mitosis reports them, wherever they started), a failed one until it is seen, and
+  the eight seen last. The rest is unloaded and reloads when opened. Archive and delete tidy the
+  history; there is no close, reopen or manual tab order. Updates stay quiet: a run loaded only because
+  another device ran it ends with its unread mark, never a notification (a question still notifies),
+  a working conversation keeps the place its run began at instead of rising with every step,
+  and lists hold their order under a finger (owner, 2026-12-20).
 - **The desktop app is Go, drawn by MyGo, on macOS, Linux and Windows.** `platforms/desktop` renders
   `orb app` with MyGo's native UI (pure Go, the system's libraries reached through purego, no cgo),
-  in the Android app's look, as a desktop app: a sidebar of conversations by machine, the
-  conversation or a settings screen beside it. It is a Go module of its own, so the toolkit never
+  in the apps' shared look (`docs/DESIGN.md`), as a desktop app: a sidebar of conversations
+  ordered by activity, each row naming its machine (owner, 2026-12-20, replacing grouping by
+  machine), the conversation or a settings screen beside it. It is a Go module of its own, so the toolkit never
   reaches Orb's module or the `orb` binary; it links one Orb package, `internal/qr`, for the
   pairing code. `build.sh` builds each platform's `orb` into the app's resources and `mygo build`
   packages and signs the apps. Its terminal is MyGo's plugin over Ghostty's libghostty-vt, a

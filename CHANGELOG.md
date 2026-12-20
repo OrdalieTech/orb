@@ -5,6 +5,18 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+Desktop, Web, Android and iOS share a new look (`docs/DESIGN.md`): Orb Sans for what people read and Iosevka for what machines produce, flat panes in dark or neutral grey, and colour only where a state needs it. The sidebar lists only conversations, by latest activity, each with its device and what it is doing or asking; Overview, Usage and Settings sit behind one button. A conversation reads as one centred column, with the assistant's prose first: each stretch of tool work stays in place as one quiet sentence ("Read 3 files, edited `bucket.go`, ran tests twice"), with the tests its last run passed or failed and how long it took, and opens onto its steps and their run timeline; a group with a failed step opens by itself. A pill shows the running step with a live output trace, and the composer carries the model, a context dial and the plan's usage orbits. Overview is a roster with traces and context dials, Usage (活動限界) draws each plan window as an orbit, and a question still takes the whole screen in vermilion. The view now orders conversations by activity and serves each one's state, step, output trace, step durations and usage windows, and words every work line and step itself, so all four apps say the same thing; thoughts no longer show an estimated token count.
+
+A new conversation's route (device, folder, model, reasoning) is drawn as one thin line hopping between rings, with reasoning as an encoder needle; values are never cut in the middle, and the focused stop only lights up in amber once you move through the stops with ⇥. The running pill is a capsule with a soft shadow, phones use slightly smaller text, and Orb Sans is set a little tighter.
+
+Files work like notes: `+ new` opens an empty editor at once, named from its first line and written when you leave it; open files save themselves as you type and say so when another device changed them first, instead of overwriting; markdown lists continue on Enter and code keeps its indentation. A new file can name folders that do not exist yet, and the device makes them.
+
+Android now shows images a reply links in markdown, read from the conversation's device; before, they were dropped.
+
+Markdown tables sit flat on the pane in every app, with no row fills: a faint header, the first column in full ink and the rest muted, and columns of quantities (`4.82 ms`, `26.4M ops/s`, `42%`) right-aligned in Iosevka with their header. On Web, units such as `ops/s`, `km/h` or `I/O` are no longer taken for file paths.
+
+Conversations no longer need closing. The apps keep loaded the ones on screen, every one running or asking on any of your devices (including ones started elsewhere), one whose last run failed until you have looked at it, and the last 8 you looked at; the rest are unloaded, still listed with their unread answers and how their last run ended, and come back as they were when you open them.
+
 ## [0.35.1] - 2026-12-18
 
 Buzz automatic replies stay at the first level of a thread instead of nesting under the incoming message; native agents are explicitly instructed to leave ordinary reply publication to the transport.
