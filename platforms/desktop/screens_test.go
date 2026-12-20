@@ -940,3 +940,35 @@ func TestShortcutsSheetUsesStateActions(t *testing.T) {
 		t.Fatalf("shortcutsSheet did not render State.Actions: %q", tt.Texts())
 	}
 }
+
+func TestUsageListsEveryAccountTheConversationsFirst(t *testing.T) {
+	o := testOrb(State{Self: self, Up: true, Tabs: []Tab{{ID: "x", Peer: self, Loaded: true, Model: "anthropic/claude-opus-5-5",
+		Usage: &Usage{Plan: "max", Windows: []Window{{Name: "5h", Left: 42}}}}}}, Home{Machines: machines(2)}, nil)
+	a := testApp(t, o)
+	*a.providerPage(self) = providerPage{loaded: true, accounts: demoAccounts(), read: time.Now().UnixMilli()}
+	cur, others, summary := a.usageAccounts(o.tab("x"))
+	if cur == nil || cur.provider != "Anthropic" || cur.plan != "Max" || cur.name != "alex@acme.dev" || windowUsed(cur.windows[0]) != 58 {
+		t.Fatalf("the conversation's account: %+v", cur)
+	}
+	if len(others) != 3 || others[0].name != "alex@personal.dev" || others[1].provider != "OpenAI Codex" {
+		t.Fatalf("the other accounts: %+v", others)
+	}
+	if summary != "4 accounts on 3 providers · read just now" {
+		t.Fatalf("summary %q", summary)
+	}
+	// Machines is part of Mitosis now: no section of its own, its devices counted on Mitosis.
+	if slices.ContainsFunc(settingsSections, func(x settingsSection) bool { return x.kind == "machines" }) {
+		t.Fatal("Settings still has a Machines section")
+	}
+	if n, _ := a.navCount("mitosis"); n != "3 devices" {
+		t.Fatalf("Mitosis counts %q", n)
+	}
+	a.stack = []screen{{kind: "mitosis", peer: self}}
+	tt := ui.NewTester(a.view, 1280, 1400)
+	frames(tt, o)
+	for _, want := range []string{"devices · ", "this computer · orb", "sync", "pair a device", "Shared files", "browse ›"} {
+		if !tt.HasText(want) {
+			t.Fatalf("Mitosis lacks %q: %q", want, tt.Texts())
+		}
+	}
+}

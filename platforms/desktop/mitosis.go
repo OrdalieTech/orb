@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"github.com/OrdalieTech/orb/internal/qr"
 	"strconv"
@@ -69,11 +70,55 @@ func newer(a, b string) bool {
 	return false
 }
 
-// mitosisScreen is Mitosis (同期): pairing a device with a code, either way, and how this
-// computer stands in the mesh. The devices paired are in Machines.
+// mitosisScreen is Mitosis (同期): every device of the group, each with its status, update and
+// menu; then sync, pairing a device with a code either way, and the shared files.
 func (a *app) mitosisScreen() {
 	o, pal := a.o, p()
 	settingsPage("同期", "Mitosis", nil, func() {
+		// Every device of the group: this computer, then each paired one with its status, its
+		// update and its menu.
+		var peers []Machine
+		connected := 0
+		for _, m := range o.home.Machines {
+			if !m.Self {
+				peers = append(peers, m)
+				if m.Connected {
+					connected++
+				}
+			}
+		}
+		caption := "devices"
+		if len(peers) > 0 {
+			caption = fmt.Sprintf("devices · %d of %d connected", connected, len(peers))
+		}
+		setGroup(caption, func() {
+			var self *Machine
+			for i := range o.home.Machines {
+				if o.home.Machines[i].Self {
+					self = &o.home.Machines[i]
+				}
+			}
+			name, version := device, a.currentOrbVersion()
+			if self != nil {
+				name, version = cmp.Or(self.Name, device), cmp.Or(self.Version, version)
+			}
+			setRow(name, strings.Join(nonEmpty("this computer", "orb "+version), " · "), func() {
+				diamond(hue(o.hue(o.state.Self), pal.fg), 8)
+			})
+			for _, m := range peers {
+				a.peerRow(m)
+			}
+		})
+		setGroup("sync", func() {
+			state := "starting"
+			if o.state.Up {
+				state = "up, peer to peer"
+			}
+			setRow("Mitosis", state, nil)
+			setRow("Fingerprint", "Each device is approved by fingerprint on its own screen. Pairs stay paired and reconnect by themselves; forget revokes one.", func() {
+				ui.Text(fingerprint(o.state.Self, 6)).Style(style.Font(machine), style.FontSize(secondary), style.TextColor(pal.mute)).Tooltip(o.state.Self).Selectable()
+			})
+		})
 		// One code pairs two devices: the other shows it, this one takes it, the other says yes.
 		setGroup("pair a device", func() {
 			setRow("Take a code", "On the other computer run orb mitosis, then paste the code it shows. It asks you to approve this computer there.", func() {
@@ -86,34 +131,20 @@ func (a *app) mitosisScreen() {
 				onPress(actionKey("invite a device"), func() { a.push(screen{kind: "invite"}); a.bump() })
 			})
 		})
-		var peers, connected int
-		for _, m := range o.home.Machines {
-			if !m.Self {
-				peers++
-				if m.Connected {
-					connected++
-				}
-			}
-		}
-		setGroup("this computer", func() {
-			state := "starting"
-			if o.state.Up {
-				state = "up, peer to peer"
-			}
-			if peers > 0 {
-				state += fmt.Sprintf(" · %d of %d devices connected", connected, peers)
-			}
-			setRow("Mitosis", state, func() {
-				onPress(actionKey("machines ›"), func() { a.openSection("machines") })
-			})
-			setRow("Fingerprint", "Each device is approved by fingerprint on its own screen. Pairs stay paired and reconnect by themselves; forget revokes one.", func() {
-				ui.Text(fingerprint(o.state.Self, 6)).Style(style.Font(machine), style.FontSize(secondary), style.TextColor(pal.mute)).Tooltip(o.state.Self).Selectable()
+		setGroup("shared files", func() {
+			setRow("Shared files", "Notes and files every device of the group reads and writes, kept in sync by Mitosis.", func() {
+				onPress(actionKey("browse ›"), func() {
+					a.stack, a.fresh = nil, nil
+					a.openLauncher()
+					a.launcherBrowse("mitosis", "")
+					a.bump()
+				})
 			})
 		})
 	})
 }
 
-// peerRow is a paired device in Machines: its name, whether it is connected, what it runs and its
+// peerRow is a paired device in Mitosis: its name, whether it is connected, what it runs and its
 // Orb; an update when it is behind, and rename or forget in its menu. A click opens what it runs.
 func (a *app) peerRow(m Machine) {
 	o, pal := a.o, p()

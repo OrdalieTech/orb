@@ -6,7 +6,6 @@ import (
 	"math"
 	"slices"
 	"strings"
-	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -23,18 +22,19 @@ type settingsSection struct{ kind, name, kanji string }
 
 var settingsSections = []settingsSection{
 	{"general", "General", "一般"}, {"providers", "Providers", "接続"}, {"usage", "Usage", "活動限界"},
-	{"machines", "Machines", "端末"}, {"plugins", "Plugins", "拡張"}, {"mcp", "MCP", "連携"},
-	{"mitosis", "Mitosis", "同期"}, {"shortcuts", "Shortcuts", "鍵盤"},
+	{"mitosis", "Mitosis", "同期"}, {"plugins", "Plugins", "拡張"}, {"mcp", "MCP", "連携"},
+	{"shortcuts", "Shortcuts", "鍵盤"},
 }
 
-// sectionOf is the section a screen belongs to: a sign-in is Providers', pairing Mitosis'.
+// sectionOf is the section a screen belongs to: a sign-in is Providers', pairing and the devices
+// Mitosis'.
 func sectionOf(kind string) string {
 	switch kind {
 	case "appearance":
 		return "general"
 	case "vendor":
 		return "providers"
-	case "invite", "join":
+	case "invite", "join", "machines":
 		return "mitosis"
 	}
 	return kind
@@ -106,13 +106,11 @@ func (a *app) screen(top screen) {
 		a.vendorScreen(top.arg, top.peer)
 	case "usage":
 		a.usageSection()
-	case "machines":
-		a.machinesScreen()
 	case "plugins":
 		a.pluginsScreen(top.peer)
 	case "mcp":
 		a.mcpScreen(top.peer)
-	case "mitosis":
+	case "mitosis", "machines":
 		a.mitosisScreen()
 	case "invite":
 		a.inviteScreen()
@@ -270,10 +268,6 @@ func (a *app) navCount(kind string) (string, bool) {
 		if used, ok := fiveHourUsed(a.usageFor(a.statusTab())); ok {
 			return fmt.Sprintf("%.0f%%", used), false
 		}
-	case "machines":
-		if n := len(o.home.Machines); n > 0 {
-			return fmt.Sprint(n), false
-		}
 	case "plugins":
 		if pp := pluginPages[self]; pp != nil {
 			n := 0
@@ -303,6 +297,9 @@ func (a *app) navCount(kind string) (string, bool) {
 	case "mitosis":
 		if !o.state.Up {
 			return "off", true
+		}
+		if n := len(o.home.Machines); n > 0 {
+			return fmt.Sprintf("%d device%s", n, map[bool]string{true: "s"}[n != 1]), false
 		}
 	}
 	return "", false
@@ -606,92 +603,21 @@ func (a *app) generalScreen() {
 	})
 }
 
-// usageSection is Usage (活動限界) in Settings: each window of the plan, how much of it is used
-// and when it resets, and the full Usage screen a key away.
+// usageSection is Usage (活動限界) in Settings: what the Usage screen shows, a key away from it.
 func (a *app) usageSection() {
-	pal := p()
 	t := a.statusTab()
-	u := a.usageFor(t)
-	now := time.Now()
+	peer := a.o.state.Self
+	if t != nil {
+		peer = cmp.Or(t.Peer, peer)
+	}
+	if pg := a.providerPage(peer); !pg.loaded {
+		pg.loaded = true
+		a.reloadProviders(peer)
+		a.reloadAccounts(peer)
+	}
 	settingsPage("活動限界", "Usage", func() {
 		onPress(actionKey("open usage"), func() { a.stack, a.fresh = nil, nil; a.openUsage(); a.bump() })
-	}, func() {
-		if u == nil || len(u.Windows) == 0 {
-			ui.Text("No plan reading yet. Orb reads the limits once a conversation has run.").Style(s.FontSize(small), s.TextColor(pal.faint), s.Padding(6, 2))
-			return
-		}
-		ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(0, 0, 6, 0)).Children(func() {
-			orbits(windowOrbits(u, now), 420, 230, true, nil)
-		})
-		read := ""
-		if u.At > 0 {
-			read = "read " + agoWords(u.At, now)
-		}
-		setGroup(strings.ToLower(strings.Join(nonEmpty(planName(t, u), read), " · ")), func() {
-			for _, w := range u.Windows {
-				used := windowUsed(w)
-				ink := pal.mute
-				if used >= 50 {
-					ink = pal.amber
-				}
-				setRow(strings.ToUpper(windowWords(w.Name)[:1])+windowWords(w.Name)[1:], resetsWhen(w.Resets, now), func() {
-					ui.Text(fmt.Sprintf("%.0f%% used", used)).Style(s.Font(machine), s.FontSize(secondary), s.TextColor(ink), s.SingleLine(true))
-				})
-			}
-		})
-	})
-}
-
-// machinesScreen is Machines (端末): this computer, then every paired device, each with its Orb
-// and what it can do from here.
-func (a *app) machinesScreen() {
-	o, pal := a.o, p()
-	settingsPage("端末", "Machines", nil, func() {
-		setGroup("this computer", func() {
-			var self *Machine
-			for i := range o.home.Machines {
-				if o.home.Machines[i].Self {
-					self = &o.home.Machines[i]
-				}
-			}
-			name, version := device, a.currentOrbVersion()
-			if self != nil {
-				name, version = cmp.Or(self.Name, device), cmp.Or(self.Version, version)
-			}
-			setRow(name, strings.Join(nonEmpty("orb "+version, fingerprint(o.state.Self, 6)), " · "), func() {
-				ink := hue(o.hue(o.state.Self), pal.fg)
-				diamond(ink, 8)
-			})
-			up := map[bool]string{true: "up, peer to peer", false: "starting"}[o.state.Up]
-			setRow("Mitosis", up, func() {
-				onPress(actionKey("pair a device"), func() { a.openSection("mitosis") })
-			})
-		})
-		var peers []Machine
-		for _, m := range o.home.Machines {
-			if !m.Self {
-				peers = append(peers, m)
-			}
-		}
-		connected := 0
-		for _, m := range peers {
-			if m.Connected {
-				connected++
-			}
-		}
-		caption := "devices"
-		if len(peers) > 0 {
-			caption = fmt.Sprintf("devices · %d of %d connected", connected, len(peers))
-		}
-		setGroup(caption, func() {
-			if len(peers) == 0 {
-				setRow("No device paired yet", "Pair one in Mitosis: it then runs conversations from here.", nil)
-			}
-			for _, m := range peers {
-				a.peerRow(m)
-			}
-		})
-	})
+	}, func() { a.usageBody(t, true) })
 }
 
 // shortcutsSection is Shortcuts (鍵盤): the keys, grouped, as the sheet of ⌘/ lists them.
@@ -755,9 +681,6 @@ func navIcon(kind string, ink s.Color) {
 			ellipse(&e, x+8, y+8, 6, 3.2)
 			line(&e)
 			dotAt(12.6, 9.6, 1)
-		case "machines":
-			rect(2, 3, 12, 8, 1, false)
-			seg(6, 13.5, 10, 13.5)
 		case "plugins":
 			rect(2, 2, 5, 5, 1, false)
 			rect(9, 2, 5, 5, 1, false)
