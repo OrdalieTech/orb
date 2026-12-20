@@ -10,21 +10,79 @@ private func shortProviderName(_ provider: String) -> String {
     }
 }
 
-/// Teenage Engineering model bottom sheet matching Android's ModelSheet:
-/// current model + make-default + providers link, search field, provider filter chips with live
-/// quota %, grouped/fuzzy-ranked models, per-provider account switcher, and thumb-friendly
-/// reasoning level strip at the bottom.
-struct ModelDeckSheet: View {
+/// The controls the model selector opens from as a popover, in every posture: small and beside
+/// what it changes.
+enum ModelAnchor: Equatable {
+    case composer, route, general
+}
+
+extension View {
+    /// The model selector as a popover from this control, while it was opened from here.
+    func modelPopover(_ anchor: ModelAnchor) -> some View {
+        modifier(ModelPopover(anchor: anchor))
+    }
+
+    /// Shows `nav.modelDeck` opened from no control as a sheet: compact on wide screens, half the
+    /// screen on a folded phone. `active` hands it to a presenter above this one.
+    func modelPanel(active: Bool) -> some View {
+        modifier(ModelSheet(active: active))
+    }
+}
+
+private struct ModelPopover: ViewModifier {
+    @Environment(Nav.self) private var nav
+    let anchor: ModelAnchor
+
+    func body(content: Content) -> some View {
+        content.popover(isPresented: Binding(
+            get: { nav.modelDeck != nil && nav.modelAnchor == anchor },
+            set: { if !$0 { nav.modelDeck = nil } }
+        )) {
+            if let tab = nav.modelDeck {
+                ModelPanel(session: tab, maxHeight: 360)
+                    .frame(width: 280)
+                    .presentationCompactAdaptation(.popover)
+                    .presentationBackground(Ink.float)
+            }
+        }
+    }
+}
+
+private struct ModelSheet: ViewModifier {
+    @Environment(Nav.self) private var nav
+    let active: Bool
+
+    func body(content: Content) -> some View {
+        content.sheet(item: Binding(
+            get: { active && nav.modelAnchor == nil ? nav.modelDeck : nil },
+            set: { nav.modelDeck = $0 }
+        )) { tab in
+            // A compact sheet on wide screens; half the screen on a folded phone, a drag from full.
+            ModelPanel(session: tab, sheet: true)
+                .frame(idealWidth: 360, idealHeight: 480)
+                .presentationSizing(.fitted)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+                .presentationBackground(Ink.float)
+        }
+    }
+}
+
+/// The model selector, a popover beside its control or a sheet: type to filter, models grouped by
+/// provider with the plan window used (amber from half), the current one ticked and the default
+/// named, reasoning keys, and the account with a way to the providers. Long-press a model to start
+/// new conversations on it.
+struct ModelPanel: View {
     @Environment(Orb.self) private var orb
     @Environment(Nav.self) private var nav
     let session: Tab
-    let done: () -> Void
+    var sheet = false
+    var maxHeight: CGFloat = 480
 
     @State private var query = ""
-    @State private var providerFilter = ""
     @State private var accounts: [Account] = []
     @State private var note = ""
-    @State private var defaultToast = ""
+    @State private var listHeight: CGFloat = 240
 
     private var peer: String { session.peer.isEmpty ? orb.state.here : session.peer }
     private var isHome: Bool { session.id.isEmpty }
@@ -32,313 +90,248 @@ struct ModelDeckSheet: View {
         if isHome { return orb.defaults[peer] ?? session }
         return orb.tab(session.id) ?? session
     }
-    private var defaultTab: Tab? { orb.defaults[peer] }
+    private var defaultModel: String { orb.defaults[peer]?.model ?? "" }
 
     var body: some View {
         let s = activeTab
-        let providers = Array(NSOrderedSet(array: s.models.map { String($0.prefix { $0 != "/" }) }.filter { !$0.isEmpty })) as? [String] ?? []
-        let scoped = providerFilter.isEmpty ? s.models : s.models.filter { $0.hasPrefix(providerFilter + "/") }
-        let searching = !query.trimmingCharacters(in: .whitespaces).isEmpty
-        let ranked = searching ? fuzzyFilterModels(scoped, query: query) : []
-        let groups: [(String, [String])] = providerFilter.isEmpty
-            ? s.catalog
-            : [(providerFilter, scoped)]
+        let q = query.trimmingCharacters(in: .whitespaces)
+        // The current model's provider first: what you are likely to pick is at hand.
+        let catalog = s.catalog.filter { $0.provider == s.providerID } + s.catalog.filter { $0.provider != s.providerID }
+        let groups: [(provider: String, models: [String])] = q.isEmpty ? catalog : [("", fuzzyFilterModels(s.models, query: q))]
+        let room = max(120, maxHeight - 132)
 
-        VStack(spacing: 0) {
-            // Header row
+        VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                WherePip(hue: orb.hueIndex(peer), fallback: Ink.fg, size: 7)
-                Text(s.shortModel.isEmpty ? "none" : s.shortModel)
-                    .font(.mono(16, .semibold))
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if !isHome, let def = defaultTab, !s.model.isEmpty, s.model != def.model {
-                    Button("make default") {
-                        Task {
-                            do {
-                                try await orb.makeDefault(peer: peer, model: s.model, level: s.thinking)
-                                note = ""
-                            } catch { note = error.localizedDescription }
-                        }
-                    }
-                    .font(.mono(Size.label, .medium))
-                    .foregroundStyle(Ink.mute)
-                    .buttonStyle(.plain)
-                }
-                Button("providers ›") {
-                    done()
-                    nav.openRoute(.providers(peer: peer))
-                }
-                .font(.mono(Size.label, .medium))
-                .foregroundStyle(Ink.mute)
-                .buttonStyle(.plain)
-            }
-            .padding(.horizontal, Metric.margin)
-            .padding(.top, 14)
-            .padding(.bottom, 8)
-
-            // Search box
-            HStack(spacing: 8) {
-                SearchIcon(color: Ink.meta, size: 14)
-                TextField("Search \(s.models.count) models…", text: $query)
-                    .font(.mono(Size.body))
+                Text("›").font(.mono(13)).foregroundStyle(Ink.faint)
+                TextField("", text: $query, prompt: Text("filter \(s.models.count) models").foregroundStyle(Ink.faint))
+                    .font(.mono(13))
                     .textFieldStyle(.plain)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
-                if !query.isEmpty {
-                    Button { query = "" } label: { CloseIcon(color: Ink.meta, size: 11).frame(width: 24, height: 24) }
-                        .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 12).padding(.vertical, 9)
-            .background(Ink.recessed, in: RoundedRectangle(cornerRadius: Metric.softRadius))
-            .overlay(RoundedRectangle(cornerRadius: Metric.softRadius).stroke(Ink.rule, lineWidth: 1))
-            .padding(.horizontal, Metric.margin)
-            .padding(.bottom, 8)
-
-            // Provider filter chips with tightest remaining quota %
-            if !providers.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        Button { providerFilter = "" } label: {
-                            OrbChip(label: "all", kind: providerFilter.isEmpty ? .inverted : .outline)
-                        }
-                        .buttonStyle(.plain)
-                        ForEach(providers, id: \.self) { prov in
-                            let acct = accounts.first(where: { $0.provider == prov && $0.active }) ?? accounts.first(where: { $0.provider == prov })
-                            let tight = acct?.windows.min(by: { $0.left < $1.left })
-                            let suffix = tight.map { " \(Int($0.left.rounded()))%" } ?? ""
-                            let warn = (tight?.left ?? 100) < 15
-                            Button {
-                                providerFilter = providerFilter == prov ? "" : prov
-                            } label: {
-                                OrbChip(label: shortProviderName(prov) + suffix, kind: providerFilter == prov ? .inverted : .outline, warn: warn)
-                            }
-                            .buttonStyle(.plain)
-                        }
+                    .submitLabel(.done)
+                    .onSubmit {
+                        if !q.isEmpty, let first = groups.first?.models.first { pick(first, in: s) }
                     }
-                    .padding(.horizontal, Metric.margin)
-                }
-                .padding(.bottom, 8)
             }
+            .padding(.horizontal, 14)
+            .frame(height: 42)
 
-            if !defaultToast.isEmpty {
-                Text(defaultToast)
-                    .font(.mono(Size.label, .medium))
-                    .foregroundStyle(Ink.active)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, Metric.margin)
-                    .padding(.bottom, 6)
-            }
-
-            // Models list
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 0) {
                     if s.models.isEmpty {
-                        VStack(spacing: 10) {
-                            Text("No model available yet")
-                                .font(.mono(Size.body, .semibold))
-                            Text("Connect a provider account or add an API key.")
-                                .font(.mono(Size.small))
-                                .foregroundStyle(Ink.meta)
-                            OrbButton(label: "connect a provider", inverted: true) {
-                                done()
-                                nav.openRoute(.providers(peer: peer))
-                            }
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 32)
-                    } else if searching {
-                        if ranked.isEmpty {
-                            Text("no matching models")
-                                .font(.mono(Size.small))
-                                .foregroundStyle(Ink.meta)
-                                .padding(.horizontal, Metric.margin)
-                                .padding(.vertical, 16)
-                        } else {
-                            Caps("matches · \(ranked.count)")
-                                .padding(.horizontal, Metric.margin)
-                                .padding(.top, 10).padding(.bottom, 4)
-                            ForEach(ranked, id: \.self) { id in
-                                modelRow(id: id, s: s, showProvider: true)
-                            }
-                        }
-                    } else {
-                        ForEach(groups, id: \.0) { provider, ids in
-                            if !ids.isEmpty {
-                                Caps("\(provider) · \(ids.count)")
-                                    .padding(.horizontal, Metric.margin)
-                                    .padding(.top, 12).padding(.bottom, 4)
-                                ForEach(ids, id: \.self) { id in
-                                    modelRow(id: id, s: s, showProvider: false)
-                                }
-                            }
-                        }
+                        Text("No model is ready yet.")
+                            .font(.sans(13))
+                            .foregroundStyle(Ink.meta)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 12)
+                    } else if groups.allSatisfy({ $0.models.isEmpty }) {
+                        Text("No model matches.")
+                            .font(.sans(13))
+                            .foregroundStyle(Ink.meta)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 12)
                     }
-
-                    Button {
-                        done()
-                        nav.openRoute(.providers(peer: peer))
-                    } label: {
-                        HStack(spacing: 6) {
-                            PlusIcon(color: Ink.mute, size: 12)
-                            Text("connect a provider").font(.mono(Size.body, .medium)).foregroundStyle(Ink.mute)
+                    ForEach(groups, id: \.provider) { g in
+                        if !g.provider.isEmpty, !g.models.isEmpty {
+                            providerHead(g.provider)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, Metric.margin).padding(.vertical, 14)
+                        ForEach(g.models, id: \.self) { row($0, in: s, filtered: !q.isEmpty) }
                     }
-                    .buttonStyle(.plain)
                 }
+                .padding(.bottom, 6)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeight = $0 }
             }
-            .frame(maxHeight: .infinity)
+            .frame(height: sheet ? nil : min(listHeight, room))
+            .frame(maxHeight: sheet ? .infinity : nil)
+            .scrollBounceBehavior(.basedOnSize)
 
-            // Per-provider accounts switcher
-            let acctProvider = providerFilter.isEmpty ? s.providerID : providerFilter
-            let mine = accounts.filter { $0.provider == acctProvider }
-            if !mine.isEmpty {
-                Rule()
-                VStack(alignment: .leading, spacing: 6) {
-                    Caps("account · \(acctProvider) · \(s.where.isEmpty ? device : s.where)")
-                    ForEach(mine.indices, id: \.self) { i in
-                        let a = mine[i]
-                        Button {
+            if !s.levels.isEmpty {
+                HStack(spacing: 10) {
+                    Text("reasoning").font(.sans(12.5)).foregroundStyle(Ink.faint)
+                    Spacer(minLength: 6)
+                    SegmentedKeys(options: s.levels, selected: s.thinking, bare: true) { level in
+                        if isHome {
                             Task {
                                 do {
-                                    _ = try await orb.ask("account", ["machine": peer, "provider": a.provider, "account": a.id])
+                                    try await orb.makeDefault(peer: peer, model: s.model, level: level)
                                     note = ""
                                 } catch { note = error.localizedDescription }
-                                accounts = (try? await orb.ask("accounts", ["machine": peer], as: [Account].self)) ?? accounts
                             }
-                        } label: {
-                            HStack(spacing: 10) {
-                                Dot(color: a.active ? Ink.fg : Ink.rule, size: 7)
-                                Text(a.name).font(.mono(Size.small, a.active ? .semibold : .regular)).lineLimit(1)
-                                Spacer(minLength: 0)
-                                if let tight = a.windows.min(by: { $0.left < $1.left }) {
-                                    Text("\(tight.name) \(Int(tight.left.rounded()))%")
-                                        .font(.mono(Size.label))
-                                        .foregroundStyle(tight.left < 15 ? Ink.rupture : Ink.meta)
-                                }
-                            }
-                            .padding(.vertical, 4)
-                            .contentShape(Rectangle())
+                        } else {
+                            orb.send("thinking", ["tab": s.id, "name": level])
                         }
-                        .buttonStyle(.plain)
-                    }
-                    if !note.isEmpty {
-                        Text(note).font(.mono(Size.label)).foregroundStyle(Ink.rupture)
                     }
                 }
-                .padding(.horizontal, Metric.margin)
-                .padding(.vertical, 10)
+                .padding(.horizontal, 14)
+                .frame(height: 44)
             }
 
-            // Reasoning levels at thumb position
-            if !s.levels.isEmpty {
-                Rule()
-                HStack(spacing: 8) {
-                    Caps("reasoning")
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(s.levels, id: \.self) { level in
-                                Button {
-                                    selectionHaptic()
-                                    if isHome {
-                                        Task {
-                                            do {
-                                                try await orb.makeDefault(peer: peer, model: s.model, level: level)
-                                                note = ""
-                                            } catch { note = error.localizedDescription }
-                                        }
-                                    } else {
-                                        orb.send("thinking", ["tab": s.id, "name": level])
-                                    }
-                                } label: {
-                                    OrbChip(label: level, kind: level == s.thinking ? .inverted : .outline)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-                }
-                .padding(.horizontal, Metric.margin)
-                .padding(.vertical, 10)
+            footer(s)
+
+            if !note.isEmpty {
+                Text(note)
+                    .font(.mono(12))
+                    .foregroundStyle(Ink.failInk)
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 10)
             }
         }
-        .background(Ink.bg)
-        .font(.mono())
+        .frame(maxHeight: sheet ? .infinity : nil, alignment: .top)
+        .font(.sans())
         .foregroundStyle(Ink.fg)
-        .presentationDetents([.medium, .large])
-        .presentationSizing(.form)
-        .presentationDragIndicator(.visible)
-        .task(id: peer) {
-            async let loadDef: Void = orb.readDefault(peer: peer)
-            async let loadAccts = try? orb.ask("accounts", ["machine": peer], as: [Account].self)
-            _ = await loadDef
-            accounts = (await loadAccts) ?? []
+        .background {
+            Button("") { nav.modelDeck = nil }
+                .keyboardShortcut(.cancelAction)
+                .opacity(0)
+                .accessibilityHidden(true)
         }
-        .onChange(of: s.models) { _, _ in
-            if !providerFilter.isEmpty && !s.models.contains(where: { $0.hasPrefix(providerFilter + "/") }) {
-                providerFilter = ""
-            }
+        .padding(.top, sheet ? 14 : 0)
+        .task(id: peer) {
+            async let loadDefault: Void = orb.readDefault(peer: peer)
+            async let loadAccounts = try? orb.ask("accounts", ["machine": peer], as: [Account].self)
+            _ = await loadDefault
+            accounts = (await loadAccounts) ?? []
         }
     }
 
-    private func modelRow(id: String, s: Tab, showProvider: Bool) -> some View {
+    private func providerHead(_ provider: String) -> some View {
+        let acct = accounts.first { $0.provider == provider && $0.active } ?? accounts.first { $0.provider == provider }
+        let window = acct?.windows.min { $0.left < $1.left }
+        return HStack {
+            Text(shortProviderName(provider)).font(.sans(12.5)).foregroundStyle(Ink.faint)
+            Spacer(minLength: 8)
+            if let w = window {
+                let used = Int((100 - w.left).rounded())
+                Text("\(w.name) \(used)%")
+                    .font(.mono(12))
+                    .foregroundStyle(used >= 50 ? Ink.amber : Ink.faint)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 10)
+        .padding(.bottom, 3)
+    }
+
+    private func row(_ id: String, in s: Tab, filtered: Bool) -> some View {
         let on = id == s.model
         let provider = String(id.prefix { $0 != "/" })
         let short = id.contains("/") ? String(id.drop { $0 != "/" }.dropFirst()) : id
-        return HStack(spacing: 8) {
-            Button {
-                selectionHaptic()
-                if isHome {
-                    Task {
-                        do {
-                            try await orb.makeDefault(peer: peer, model: id)
-                            done()
-                        } catch { note = error.localizedDescription }
-                    }
-                } else {
-                    orb.send("model", ["tab": s.id, "name": id])
-                    done()
+        return Button { pick(id, in: s) } label: {
+            HStack(spacing: 8) {
+                Text(short)
+                    .font(.mono(13))
+                    .foregroundStyle(on ? Ink.fg : Ink.mute)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if filtered && !provider.isEmpty {
+                    Text(shortProviderName(provider)).font(.mono(12)).foregroundStyle(Ink.faint).lineLimit(1)
                 }
-            } label: {
-                HStack(spacing: 8) {
-                    Text(short)
-                        .font(.mono(Size.body, on ? .semibold : .regular))
-                        .foregroundStyle(Ink.fg)
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if showProvider && !provider.isEmpty {
-                        Text(provider).font(.mono(Size.label)).foregroundStyle(Ink.meta).lineLimit(1)
-                    }
+                Spacer(minLength: 8)
+                if id == defaultModel {
+                    Text("default").font(.mono(12)).foregroundStyle(Ink.faint)
                 }
-                .contentShape(Rectangle())
+                if on {
+                    Tick(color: Ink.fg).frame(width: 12, height: 12)
+                }
             }
-            .buttonStyle(.plain)
-
-            if id == defaultTab?.model {
-                Text("default").font(.mono(Size.label, .medium)).foregroundStyle(Ink.meta)
-            } else if !isHome {
-                Button("set default") {
-                    selectionHaptic()
+            .padding(.horizontal, 14)
+            .frame(height: 33)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.press)
+        .contextMenu {
+            if id != defaultModel {
+                Button("Use for new conversations") {
                     Task {
                         do {
                             try await orb.makeDefault(peer: peer, model: id)
                             note = ""
-                            defaultToast = "default model updated"
-                            try? await Task.sleep(for: .seconds(1.5))
-                            if defaultToast == "default model updated" { defaultToast = "" }
                         } catch { note = error.localizedDescription }
                     }
                 }
-                .font(.mono(Size.label, .medium))
-                .foregroundStyle(Ink.meta)
-                .buttonStyle(.plain)
             }
-            if on { Dot(color: Ink.fg, size: 7) }
         }
-        .padding(.horizontal, Metric.margin)
-        .padding(.vertical, 10)
+        .accessibilityLabel(dotted(short, on ? "current" : "", id == defaultModel ? "default" : ""))
+    }
+
+    private func footer(_ s: Tab) -> some View {
+        let mine = accounts.filter { $0.provider == s.providerID }
+        let current = mine.first(where: \.active) ?? mine.first
+        return HStack(spacing: 8) {
+            if let current {
+                if mine.count > 1 {
+                    Menu {
+                        ForEach(mine.indices, id: \.self) { i in
+                            let a = mine[i]
+                            Button(a.active ? "\(a.name) ✓" : a.name) { use(a) }
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text(current.name).font(.mono(12)).foregroundStyle(Ink.meta).lineLimit(1)
+                            ChevronIcon(dir: .down, color: Ink.faint, size: 9)
+                        }
+                        .frame(minHeight: 36)
+                        .contentShape(Rectangle())
+                    }
+                } else {
+                    Text(current.name).font(.mono(12)).foregroundStyle(Ink.faint).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 8)
+            Button {
+                nav.modelDeck = nil
+                nav.openSetting(.providers(peer: peer))
+            } label: {
+                Text("providers ›")
+                    .font(.mono(12))
+                    .foregroundStyle(Ink.meta)
+                    .frame(minHeight: 36)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.press)
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 40)
+    }
+
+    private func pick(_ id: String, in s: Tab) {
+        selectionHaptic()
+        if isHome {
+            Task {
+                do {
+                    try await orb.makeDefault(peer: peer, model: id)
+                    nav.modelDeck = nil
+                } catch { note = error.localizedDescription }
+            }
+        } else {
+            orb.send("model", ["tab": s.id, "name": id])
+            nav.modelDeck = nil
+        }
+    }
+
+    private func use(_ a: Account) {
+        Task {
+            do {
+                _ = try await orb.ask("account", ["machine": peer, "provider": a.provider, "account": a.id])
+                note = ""
+            } catch { note = error.localizedDescription }
+            accounts = (try? await orb.ask("accounts", ["machine": peer], as: [Account].self)) ?? accounts
+        }
+    }
+}
+
+/// The current choice's tick.
+private struct Tick: View {
+    let color: Color
+
+    var body: some View {
+        Canvas { ctx, size in
+            var p = Path()
+            p.move(to: CGPoint(x: size.width * 0.1, y: size.height * 0.55))
+            p.addLine(to: CGPoint(x: size.width * 0.4, y: size.height * 0.82))
+            p.addLine(to: CGPoint(x: size.width * 0.92, y: size.height * 0.18))
+            ctx.stroke(p, with: .color(color), style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
+        }
+        .accessibilityHidden(true)
     }
 }

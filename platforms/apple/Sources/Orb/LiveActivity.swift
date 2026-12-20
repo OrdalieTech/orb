@@ -1,6 +1,7 @@
 import OrbKit
 import SwiftUI
 
+/// What runs in a conversation right now, for the running pill's list.
 struct LiveProcess: Identifiable {
     let id: String
     let verb: String
@@ -35,7 +36,7 @@ func collectTabActivity(tab: Tab, rows: [Row]) -> TabActivitySnapshot {
         for (ri, r) in rows.enumerated() {
             if r.kind == "run", r.live {
                 for a in r.actions where a.live && a.verb != "thought" {
-                    processes.append(LiveProcess(id: "\(r.k)-\(a.k)", verb: a.verb.isEmpty ? "tool" : a.verb, target: a.target))
+                    processes.append(LiveProcess(id: "\(r.k)-\(a.k)", verb: a.did, target: a.target))
                 }
             } else if r.kind == "peer", let ex = r.exchange, ex.live {
                 if !ex.children.isEmpty {
@@ -62,55 +63,4 @@ func collectTabActivity(tab: Tab, rows: [Row]) -> TabActivitySnapshot {
     if processes.count > 3 { parts.append("+\(processes.count - 3)") }
 
     return TabActivitySnapshot(input: input, processes: processes, summary: parts.joined(separator: " · "))
-}
-
-struct LiveActivityBar: View {
-    let snapshot: TabActivitySnapshot
-    @State private var open = false
-
-    var body: some View {
-        let snap = snapshot
-        if !snap.isEmpty {
-            let ink = snap.input == nil ? Ink.fg : Ink.amber
-            VStack(alignment: .leading, spacing: 0) {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.18)) { open.toggle() }
-                } label: {
-                    HStack(spacing: 7) {
-                        Dot(color: ink, size: 6, pulse: true)
-                        Text(snap.summary)
-                            .font(.mono(12.5, .medium))
-                            .foregroundStyle(ink)
-                            .lineLimit(1)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        ChevronIcon(dir: open ? .down : .right, color: Ink.mute, size: 11)
-                    }
-                    .padding(.vertical, 6)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-
-                if open {
-                    VStack(alignment: .leading, spacing: 5) {
-                        if let item = snap.input {
-                            HStack(alignment: .top, spacing: 6) {
-                                Text("input").font(.mono(11.5, .semibold)).foregroundStyle(Ink.amber).lineLimit(1)
-                                Text(item.question).font(.mono(11.5, .medium)).foregroundStyle(Ink.fg).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                        }
-                        ForEach(snap.processes) { proc in
-                            HStack(alignment: .top, spacing: 6) {
-                                Text(proc.verb).font(.mono(11.5, .medium)).foregroundStyle(Ink.fg).lineLimit(1)
-                                if !proc.target.isEmpty {
-                                    Text(proc.target).font(.mono(11.5)).foregroundStyle(Ink.mute).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
-                                }
-                            }
-                        }
-                    }
-                    .padding(.leading, 4)
-                    .padding(.bottom, 6)
-                }
-            }
-        }
-    }
 }

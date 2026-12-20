@@ -31,7 +31,7 @@ struct OrbKitTests {
 
         // Home frame with local + remote machine, folders, running instances, and entries
         let homeJSON = """
-        {"t":"home","machines":[{"id":"m1","name":"iPhone Duo","self":true,"connected":true,"launch":true},{"id":"m2","name":"MacBook","connected":true,"stale":false,"launch":true,"hue":2,"folders":[{"cwd":"/code/orb","threads":5,"modified":1700000000000,"live":true}],"running":[{"instance":"s1","label":"orb","busy":true,"open":false}]}],"entries":[{"key":"t:m2:s1","title":"Refactor","machine":"m2","cwd":"/code/orb","modified":1700000000000,"live":true,"deletable":true}]}
+        {"t":"home","machines":[{"id":"m1","name":"iPhone Duo","self":true,"connected":true,"launch":true},{"id":"m2","name":"MacBook","connected":true,"stale":false,"launch":true,"hue":2,"folders":[{"cwd":"/code/orb","threads":5,"modified":1700000000000,"live":true}],"running":[{"instance":"s1","label":"orb","busy":true}]}],"entries":[{"key":"t:m2:s1","title":"Refactor","machine":"m2","cwd":"/code/orb","modified":1700000000000,"live":true,"deletable":true}]}
         """
         guard case .home(let home) = Message(Data(homeJSON.utf8)) else {
             Issue.record("Failed to decode home frame")
@@ -227,9 +227,9 @@ struct OrbKitTests {
 
     @Test("Resolves all iPhone Duo postures, honors off-center hinge & unified rail visibility, and stays stable with keyboard")
     func duoPostureMatrix() {
-        // 1. Closed outer display portrait (390x678, trailing hardware rail 76pt)
+        // 1. Closed outer display portrait (466x678 as measured on the device, trailing hardware rail 76pt)
         let outerPortrait = DuoGeometry(
-            size: CGSize(width: 390, height: 678),
+            size: CGSize(width: 466, height: 678),
             safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 76),
             horizontalCompact: true,
             verticalCompact: false,
@@ -240,11 +240,11 @@ struct OrbKitTests {
         #expect(outerPortrait.mode == .compactPortrait)
         #expect(outerPortrait.hasTrailingHardwareRail)
         #expect(outerPortrait.showsActionRail)
-        #expect(outerPortrait.bodySize == 13.5)
+        #expect(outerPortrait.bodySize == 14)
 
-        // Standard landscape phone with leading bar edge must NOT be misclassified as trailing hardware rail
+        // Landscape with a leading bar edge must NOT be misclassified as trailing hardware rail
         let leadingBarLandscape = DuoGeometry(
-            size: CGSize(width: 678, height: 390),
+            size: CGSize(width: 678, height: 466),
             safeAreaInsets: EdgeInsets(top: 0, leading: 59, bottom: 21, trailing: 59),
             horizontalCompact: true,
             verticalCompact: true,
@@ -321,6 +321,54 @@ struct OrbKitTests {
         )
         #expect(tabletop.mode == .tabletopSplit(topHeight: 460, hingeGap: 22))
         #expect(!tabletop.hasTrailingHardwareRail)
+    }
+
+    @Test("Inner sidebar stays within 250 to 288, and only panes under 600 take the phone chrome")
+    func duoSidebarClampAndNarrowStage() {
+        let innerLandscape = DuoGeometry(
+            size: CGSize(width: 875, height: 669),
+            horizontalCompact: false,
+            hingeState: .fullyOpen,
+            hasInnerFold: true
+        )
+        #expect(innerLandscape.mode == .expandedSplit(sidebarWidth: 288))
+        #expect(innerLandscape.stageWidth == 587)
+        #expect(innerLandscape.isNarrowStage)
+
+        let innerPortrait = DuoGeometry(
+            size: CGSize(width: 669, height: 951),
+            horizontalCompact: false,
+            hingeState: .fullyOpen,
+            hasInnerFold: true
+        )
+        #expect(innerPortrait.mode == .expandedSplit(sidebarWidth: 250))
+        #expect(innerPortrait.stageWidth == 419)
+        #expect(innerPortrait.isNarrowStage)
+
+        let book = DuoGeometry(
+            size: CGSize(width: 875, height: 669),
+            horizontalCompact: false,
+            hingeState: .partiallyOpen,
+            activeDivision: CGRect(x: 440, y: 0, width: 22, height: 669),
+            hasInnerFold: true
+        )
+        #expect(book.stageWidth == 413)
+        #expect(book.isNarrowStage)
+
+        let tabletop = DuoGeometry(
+            size: CGSize(width: 669, height: 951),
+            horizontalCompact: false,
+            hingeState: .partiallyOpen,
+            activeDivision: CGRect(x: 0, y: 460, width: 669, height: 22),
+            hasInnerFold: true
+        )
+        #expect(tabletop.stageWidth == 669)
+        #expect(!tabletop.isNarrowStage)
+
+        let outerLandscape = DuoGeometry(size: CGSize(width: 678, height: 466), verticalCompact: true, hingeState: .closed)
+        #expect(outerLandscape.mode == .compactLandscape)
+        #expect(!outerLandscape.isNarrowStage)
+        #expect(DuoGeometry(size: CGSize(width: 466, height: 678), hingeState: .closed).isNarrowStage)
     }
 
     // MARK: - Model Catalog & Fuzzy Search
@@ -424,7 +472,7 @@ struct OrbKitTests {
         let rows = try decodeRows("""
         [
           {"k":"1","kind":"you","text":"Check build"},
-          {"k":"2","kind":"run","what":"2 tools","now":"go test"},
+          {"k":"2","kind":"run","say":[{"t":"Ran 2 commands"}],"now":"go test"},
           {"k":"3","kind":"md","block":{"type":"p","spans":[{"t":"All green."}]}}
         ]
         """)
@@ -446,6 +494,131 @@ struct OrbKitTests {
         #expect(bundle.terminalOutput.contains("PASS"))
     }
 
+    @Test("Decodes the redesign's fields: row state, detail, device, hue, folder, running time, trace, step timing and window span")
+    func decodesRedesignFields() throws {
+        let decoder = JSONDecoder()
+        let home = try decoder.decode(Home.self, from: Data("""
+        {"machines":[],"entries":[
+          {"key":"t:m|s","title":"T","machine":"m","where":"MacBook Pro","hue":2,"cwd":"C:\\\\src\\\\orb","folder":"orb","modified":5,"state":"working","since":4,"detail":"go test ./..."},
+          {"key":"i:x","title":"U","machine":"m","where":"here","cwd":"/a","modified":0,"state":"idle"}
+        ]}
+        """.utf8))
+        #expect(home.entries[0].where == "MacBook Pro")
+        #expect(home.entries[0].hue == 2)
+        #expect(home.entries[0].folder == "orb")
+        #expect(home.entries[0].state == "working")
+        #expect(home.entries[0].since == 4)
+        #expect(home.entries[0].detail == "go test ./...")
+        #expect(home.entries[1].hue == 0 && home.entries[1].since == 0 && home.entries[1].detail.isEmpty)
+
+        let tab = try decoder.decode(Tab.self, from: Data("""
+        {"id":"t","since":1700000000000,"trace":{"at":1700000010000,"cps":[1,4,0]},
+         "usage":{"plan":"max","at":1,"windows":[{"name":"5h","left":42,"resets":9,"span":18000000},{"name":"month","left":90,"resets":0}]}}
+        """.utf8))
+        #expect(tab.since == 1_700_000_000_000)
+        #expect(tab.trace?.cps == [1, 4, 0])
+        #expect(tab.usage?.windows[0].span == 18_000_000)
+        #expect(tab.usage?.windows[1].span == 0)
+        #expect(try decoder.decode(Tab.self, from: Data("{\"id\":\"q\"}".utf8)).trace == nil)
+
+        let rows = try decodeRows("""
+        [{"k":"r","kind":"run","live":true,"actions":[
+          {"k":"a","verb":"read","did":"read","target":"x","ms":0},
+          {"k":"b","verb":"thought","did":"thought","target":"y"},
+          {"k":"c","verb":"bash","did":"ran","target":"z","live":true,"started":1700000005000}
+        ]}]
+        """)
+        let actions = rows[0].actions
+        #expect(actions[0].ms == 0)
+        #expect(actions[1].ms == nil)
+        #expect(actions[2].started == 1_700_000_005_000)
+        #expect(actions.map(\.did) == ["read", "thought", "ran"])
+    }
+
+    @Test("A run row draws the view's sentence, outcome, time and open; 承認 keys off the counts alone")
+    @MainActor
+    func workLineFromTheView() throws {
+        let rows = try decodeRows("""
+        [
+          {"k":"g1","kind":"run","say":[{"t":"Read 3 files, edited "},{"t":"bucket.go","c":true},{"t":", ran tests twice"}],"passed":42,"ms":11400,"actions":[
+            {"k":"a","verb":"read","did":"read","target":"a.go","ms":200},
+            {"k":"b","verb":"bash","did":"ran","target":"go test -v ./internal/ratelimit","result":"42 passed","ms":9800}]},
+          {"k":"g2","kind":"run","say":[{"t":"Ran tests"}],"failed":2,"open":true,"ms":2000,"actions":[
+            {"k":"c","verb":"bash","did":"ran","target":"go test ./...","result":"exit 1","failed":true,"ms":2000}]},
+          {"k":"g3","kind":"run","say":[{"t":"Ran tests twice, edited "},{"t":"bucket.go","c":true}],"passed":42,"open":true},
+          {"k":"g4","kind":"run","live":true,"say":[{"t":"Read "},{"t":"gateway.go","c":true}],"passed":2,"ms":600,"now":"go test -race ./internal/gateway"},
+          {"k":"g5","kind":"run","live":true,"now":"go vet ./..."},
+          {"k":"g6","kind":"run","say":[{"t":"Ran "},{"t":"make check","c":true}],"actions":[
+            {"k":"d","verb":"bash","did":"ran","target":"make check","result":"all tests passed"}]}
+        ]
+        """)
+        let (passing, failing, fixed, running, starting, wordy) = (rows[0], rows[1], rows[2], rows[3], rows[4], rows[5])
+
+        #expect(passing.sayText == "Read 3 files, edited bucket.go, ran tests twice")
+        #expect(passing.say.map(\.c) == [false, true, false])
+        #expect(passing.passed == 42 && passing.failed == 0 && passing.ms == 11_400 && !passing.open)
+        #expect(passing.approved && passing.hasWorkLine)
+        #expect(!passing.stepsOpen(chosen: nil) && passing.stepsOpen(chosen: true))
+
+        // Failed tests open the list by themselves, and closing it holds.
+        #expect(failing.failed == 2 && failing.passed == 0 && !failing.approved)
+        #expect(failing.stepsOpen(chosen: nil) && !failing.stepsOpen(chosen: false))
+
+        // A failure a later run made good still opens itself; the last run's passes earn 承認. A
+        // group with an untimed step has no total.
+        #expect(fixed.approved && fixed.stepsOpen(chosen: nil) && fixed.ms == nil)
+
+        // While it runs the line says what is done and nothing is approved yet; before anything
+        // is done there is no line at all, only the running pill.
+        #expect(running.hasWorkLine && !running.approved && running.ms == 600)
+        #expect(!starting.hasWorkLine && starting.sayText.isEmpty && !starting.approved)
+
+        // 承認 never comes from the words of a step's result.
+        #expect(!wordy.approved && wordy.passed == 0)
+
+        // The disk cache keeps every new field.
+        let again = try JSONDecoder().decode([Row].self, from: JSONEncoder().encode(rows))
+        #expect(again == rows)
+
+        // Previews read the view's sentence when no step is running.
+        let feed = Feed()
+        let done = try decodeRows(#"[{"k":"y","kind":"you","text":"Go"},{"k":"g","kind":"run","say":[{"t":"Read "},{"t":"bucket.go","c":true}]}]"#)
+        feed.applyPatch(at: 0, new: done, preserveOnTransientEmpty: false)
+        #expect(feed.plainPreview == "Read bucket.go")
+        #expect(feed.tailLines == "› Go\n· Read bucket.go")
+    }
+
+    @Test("Demo fixture gives every drawn line a value: traces, step durations, window spans, states and a question")
+    func demoCarriesDrawnValues() throws {
+        let now: Int64 = 1_700_000_000_000
+        let bundle = DemoBundle.make(nowMillis: now)
+        let states = Set(bundle.home.entries.map(\.state))
+        #expect(states.isSuperset(of: ["working", "asking", "failed", "done", "idle"]))
+        #expect(bundle.home.entries.allSatisfy { !$0.where.isEmpty && !$0.folder.isEmpty })
+        #expect(zip(bundle.home.entries, bundle.home.entries.dropFirst()).allSatisfy { $0.modified >= $1.modified })
+        let first = try #require(bundle.state.tabs.first { $0.id == bundle.defaultTabID })
+        #expect(first.busy && first.since == now - 42_000)
+        #expect(first.trace?.cps.count == 60)
+        #expect(first.trace?.at == now / 10_000 * 10_000)
+        #expect(first.usage?.windows.map(\.span) == [18_000_000, 604_800_000])
+        let asking = try #require(bundle.state.tabs.first { $0.id == bundle.askingTabID })
+        #expect(asking.ask?.choices.count == 3)
+        #expect(asking.trace?.cps.last == 0)
+        let runs = (bundle.rowsByTab[bundle.defaultTabID] ?? []).filter { $0.kind == "run" }
+        #expect(runs.count == 3)
+        #expect(runs[1].actions.compactMap(\.ms).reduce(0, +) == 11_400)
+        #expect(runs[1].ms == 11_400 && runs[1].passed == 42 && runs[1].approved && !runs[1].open)
+        #expect(runs[2].live && runs[2].actions.last?.started == now - 9_000)
+        #expect(!runs[2].say.isEmpty && !runs[2].now.isEmpty && !runs[2].approved)
+        let allRuns = bundle.rowsByTab.values.flatMap { $0 }.filter { $0.kind == "run" }
+        #expect(allRuns.allSatisfy { !$0.say.isEmpty })
+        let failed = try #require(allRuns.first { $0.failed > 0 })
+        #expect(failed.open && failed.stepsOpen(chosen: nil) && !failed.approved)
+        #expect(failed.actions.contains { $0.failed })
+        let texts = bundle.rowsByTab.values.flatMap { $0 }.map { $0.text + ($0.block?.plainText ?? "") }
+        #expect(!texts.contains { $0.contains("\u{2014}") })
+    }
+
     @Test("tableColumnWidths computes bounded finite widths across short, dense, and ragged rows")
     func tableColumnWidthsBounds() throws {
         #expect(tableColumnWidths(rows: [], fontSize: 14).isEmpty)
@@ -465,5 +638,54 @@ struct OrbKitTests {
         #expect(widths[0] > 150 && widths[0] <= 240)
         #expect(widths[1] == 240) // dense column clamped cleanly to maxWidth
         #expect(widths[2] > 180 && widths[2] <= 240)
+    }
+
+    @Test("numericColumns marks the columns whose body cells all read as quantities")
+    func numericColumnsReadQuantities() throws {
+        func table(_ rows: [[String]]) throws -> [[[Span]]] {
+            let cells = rows.map { "[" + $0.map { $0.isEmpty ? "[]" : #"[{"t":"\#($0)"}]"# }.joined(separator: ",") + "]" }
+            let decoded = try decodeRows(#"[{"k":"t","kind":"md","block":{"type":"table","rows":["# + cells.joined(separator: ",") + "]}}]")
+            return try #require(decoded.first?.block?.rows)
+        }
+        #expect(numericColumns(try table([
+            ["", "before", "after"],
+            ["p99, 64 goroutines", "4.82 ms", "0.19 ms"],
+            ["throughput", "2.1M ops/s", "26.4M ops/s"],
+            ["allocations per op", "2", "0"],
+        ])) == [false, true, true])
+        #expect(numericColumns(try table([
+            ["metric", "share", "speedup", "cost", "delta"],
+            ["a", "42%", "12.5x", "$1,024.50", "-0.5"],
+            ["b", "\u{2014}", "3\u{00d7}", "$3", "+18"],
+        ])) == [false, true, true, true, true])
+        #expect(numericColumns(try table([
+            ["name", "version", "date", "time", "note"],
+            ["orb", "v1.2.3", "2025-04-12", "12:40", "4.82 ms then 0.19 ms"],
+            ["pi", "1.8", "2025-04-13", "09:10", "fast"],
+        ])) == [false, false, false, false, false])
+        #expect(numericColumns(try table([["only", "a header"]])) == [false, false])
+        #expect(numericColumns([]).isEmpty)
+    }
+
+    @Test("A list never reorders under a finger: held while touched, 1.5 s after, then at most once every 2 s")
+    func heldOrderHoldsUnderTheFinger() {
+        let abc = ["a", "b", "c"], cab = ["c", "a", "b"], bca = ["b", "c", "a"]
+        var h = HeldOrder<String>()
+        #expect(h.order(abc, now: 0, holding: false) == abc)
+        #expect(h.wait(now: 0) == nil)
+        // Held however long; a removed row goes at once, a new one waits at the end.
+        #expect(h.order(cab, now: 1, holding: true) == abc)
+        #expect(h.order(["d", "c", "a"], now: 60, holding: true) == ["a", "c", "d"])
+        // Lifted at 61: the wait starts then, not when the finger came down.
+        #expect(h.order(cab, now: 61, holding: false) == ["a", "c", "b"])
+        #expect(h.wait(now: 61) == 1.5)
+        #expect(h.order(cab, now: 62.4, holding: false) == ["a", "c", "b"])
+        #expect(h.order(cab, now: 62.5, holding: false) == cab)
+        // The next change waits for 2 s after the last one shown.
+        #expect(h.order(bca, now: 63, holding: false) == cab)
+        #expect(h.wait(now: 63) == 1.5)
+        #expect(h.order(bca, now: 64.5, holding: false) == bca)
+        #expect(h.wait(now: 64.5) == nil)
+        #expect(HeldOrder.keep(["b", "c", "a"], ["a", "d", "b"]) == ["b", "a", "d"])
     }
 }

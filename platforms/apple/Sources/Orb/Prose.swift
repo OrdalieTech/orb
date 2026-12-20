@@ -2,13 +2,19 @@ import OrbKit
 import SwiftUI
 import UIKit
 
-/// Consecutive paragraphs, headings, list items, quotes and rules of an answer as one native text:
-/// selection runs across them, copies with formatting, and opens links natively.
+/// The words of one message (paragraphs, headings, list items, quotes) as one native text in the
+/// human voice (Orb Sans at 15.5, line height about 1.7), inline code in Term Curly a step off the
+/// bubble: selection runs across them, copies with formatting, and opens links natively. It is as
+/// wide as its longest line, so the bubble around it fits the words.
 struct Prose: Equatable {
+    /// Answers read a touch tighter than the UI: -0.017 em on top of the font's own tracking
+    /// (-0.25 at 15). Code inside them keeps Term Curly's fixed advance.
+    static let tracking: CGFloat = -0.017
+
     let blocks: [Block]
     var fontSize: CGFloat = Size.body
 
-    static func holds(_ b: Block) -> Bool { ["p", "h", "li", "quote", "rule"].contains(b.type) }
+    static func holds(_ b: Block) -> Bool { ["p", "h", "li", "quote"].contains(b.type) }
 
     static func text(_ blocks: [Block], fontSize: CGFloat = Size.body) -> NSAttributedString {
         let out = NSMutableAttributedString()
@@ -22,8 +28,8 @@ struct Prose: Equatable {
 
     private static func append(_ b: Block, to out: NSMutableAttributedString, indent: CGFloat, ink: NativeColor, fontSize: CGFloat, before: CGFloat = 0) {
         let style = NSMutableParagraphStyle()
-        style.lineSpacing = fontSize >= 15 ? 4.5 : 3.5
-        style.paragraphSpacing = fontSize >= 15 ? 10 : 8
+        style.lineSpacing = (fontSize * 0.30).rounded()
+        style.paragraphSpacing = 12
         style.paragraphSpacingBefore = before
         style.firstLineHeadIndent = indent
         style.headIndent = indent
@@ -34,18 +40,15 @@ struct Prose: Equatable {
                 append(inner, to: out, indent: indent + 14, ink: NativeColor(Ink.mute), fontSize: fontSize)
             }
             return
-        case "rule":
-            out.append(NSAttributedString(string: String(repeating: "─", count: 14), attributes: [.paragraphStyle: style, .font: UIFont.mono(fontSize - 2), .foregroundColor: UIColor(Ink.rule)]))
-            return
         case "h":
             style.paragraphSpacingBefore = max(before, 6)
-            out.append(runs(b.spans, size: b.level <= 2 ? fontSize + 3 : fontSize + 1.5, weight: .bold, ink: ink, style: style))
+            out.append(runs(b.spans, size: b.level <= 2 ? fontSize + 2.5 : fontSize + 1, weight: .semibold, ink: ink, style: style))
         case "li":
             let width: CGFloat = b.mark == "·" ? 16 : 24
             style.headIndent = indent + width
             style.tabStops = [NSTextTab(textAlignment: .left, location: indent + width)]
-            style.paragraphSpacing = 4.5
-            let item = NSMutableAttributedString(string: b.mark + "\t", attributes: [.font: NativeFont.mono(fontSize, weight: .semibold), .foregroundColor: NativeColor(Ink.meta), .paragraphStyle: style])
+            style.paragraphSpacing = 6
+            let item = NSMutableAttributedString(string: b.mark + "\t", attributes: [.font: NativeFont.sans(fontSize, weight: .medium), .foregroundColor: NativeColor(Ink.meta), .paragraphStyle: style])
             item.append(runs(b.spans, size: fontSize, weight: .regular, ink: ink, style: style))
             out.append(item)
         default:
@@ -56,9 +59,14 @@ struct Prose: Equatable {
     private static func runs(_ spans: [Span], size: CGFloat, weight: Font.Weight, ink: NativeColor, style: NSParagraphStyle) -> NSAttributedString {
         let out = NSMutableAttributedString()
         for s in spans {
-            var a: [NSAttributedString.Key: Any] = [.font: NativeFont.mono(size, weight: s.b ? .semibold : weight), .foregroundColor: ink, .paragraphStyle: style]
+            var a: [NSAttributedString.Key: Any] = [.font: NativeFont.sans(size, weight: s.b ? .semibold : weight), .foregroundColor: ink, .paragraphStyle: style, .kern: size * Prose.tracking]
             if s.i { a[.obliqueness] = 0.15 }
-            if s.c { a[.foregroundColor] = NativeColor(Ink.mute); a[.backgroundColor] = NativeColor(Ink.raised) }
+            if s.c {
+                a[.font] = NativeFont.mono(size - 2)
+                a[.foregroundColor] = NativeColor(Ink.fg)
+                a[.backgroundColor] = NativeColor(Ink.bubbleCode)
+                a[.kern] = 0
+            }
             if s.s { a[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
             if !s.h.isEmpty, let url = URL(string: s.h) { a[.link] = url }
             out.append(NSAttributedString(string: s.t, attributes: a))
@@ -74,6 +82,7 @@ extension Prose: UIViewRepresentable {
         var lastDark: Bool? = nil
         var cachedWidth: CGFloat = 0
         var cachedHeight: CGFloat = 0
+        var cachedUsed: CGFloat = 0
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -109,12 +118,16 @@ extension Prose: UIViewRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, uiView view: UITextView, context: Context) -> CGSize? {
         guard let width = proposal.width, width.isFinite, width > 0 else { return nil }
         let c = context.coordinator
-        if c.cachedWidth > 0 && abs(c.cachedWidth - width) < 0.5 {
-            return CGSize(width: width, height: c.cachedHeight)
+        // Offered anything from the width the lines use up to the width they were set at, the
+        // lines break the same: answer the same, so the narrower offer never re-wraps.
+        if c.cachedWidth > 0 && width >= c.cachedUsed - 0.5 && width <= c.cachedWidth + 0.5 {
+            return CGSize(width: c.cachedUsed, height: c.cachedHeight)
         }
         let h = ceil(view.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
+        let lines = view.attributedText.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
         c.cachedWidth = width
         c.cachedHeight = h
-        return CGSize(width: width, height: h)
+        c.cachedUsed = min(width, ceil(lines.width) + 2)
+        return CGSize(width: c.cachedUsed, height: h)
     }
 }

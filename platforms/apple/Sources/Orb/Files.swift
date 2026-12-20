@@ -23,6 +23,7 @@ private func joinFsPath(_ base: String, _ name: String) -> String {
 /// Shared Mail-grade Teenage Engineering screen header for secondary views (Files, Terminal, Settings, etc.).
 struct ScreenHeader<Trailing: View>: View {
     @Environment(\.duo) private var duo
+    @Environment(\.settingsChrome) private var chrome
     @Environment(Nav.self) private var nav
     let title: String
     var sub: String = ""
@@ -39,22 +40,61 @@ struct ScreenHeader<Trailing: View>: View {
     }
 
     var body: some View {
+        if let chrome { settingsHeader(chrome) } else { stageHeader }
+    }
+
+    /// In the settings sheet: back, the section's kanji card with the page's word, the line under it.
+    private func settingsHeader(_ chrome: SettingsChrome) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 6) {
+                if chrome.back {
+                    Button {
+                        haptic(.light)
+                        back()
+                    } label: {
+                        BackIcon(color: Ink.fg, size: 18)
+                            .frame(width: 32, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.press)
+                    .accessibilityLabel("Back")
+                    .padding(.leading, -8)
+                }
+                TitleCard(kanji: chrome.kanji, word: title, size: chrome.compact ? 28 : 34, wordSize: 16, wordWeight: .medium)
+                    .layoutPriority(1)
+                Spacer(minLength: 8)
+                trailing()
+            }
+            if !sub.isEmpty {
+                HStack(spacing: 7) {
+                    if let hue { WherePip(hue: hue, fallback: Ink.fg, size: 8) }
+                    Text(sub).font(.sans(13)).foregroundStyle(Ink.meta).lineLimit(1).truncationMode(.middle)
+                }
+            }
+        }
+        .padding(.horizontal, Metric.margin)
+        .padding(.top, chrome.compact ? 16 : 22)
+        .padding(.bottom, 12)
+    }
+
+    private var stageHeader: some View {
         let isWide = duo.mode.showsSidebar
         let hPad: CGFloat = isWide ? Metric.duoMargin : Metric.margin
         let topPad: CGFloat = duo.safeAreaInsets.top > 20 ? 10 : 18
 
-        VStack(spacing: 0) {
+        return VStack(spacing: 0) {
             HStack(spacing: 12) {
                 if isWide && nav.sidebarCollapsed {
                     Button {
                         haptic(.light)
-                        withAnimation(.easeInOut(duration: 0.2)) { nav.sidebarCollapsed = false }
+                        nav.sidebarCollapsed = false
                     } label: {
-                        SidebarIcon(active: false, color: Ink.fg, size: 17)
-                            .frame(width: 42, height: 42)
-                            .glassSurface(in: Circle())
+                        SidebarIcon(active: false, color: Ink.meta, size: 16)
+                            .frame(width: 36, height: 40)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.press)
+                    .accessibilityLabel("Show sidebar")
                 }
 
                 Button {
@@ -62,19 +102,19 @@ struct ScreenHeader<Trailing: View>: View {
                     back()
                 } label: {
                     BackIcon(color: Ink.fg, size: 18)
-                        .frame(width: 42, height: 42)
-                        .glassSurface(in: Circle())
+                        .frame(width: 36, height: 40)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.press)
                 .accessibilityLabel("Back")
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 7) {
                         if let hue { WherePip(hue: hue, fallback: Ink.fg, size: 8) }
-                        Text(title).font(.mono(19, .bold)).foregroundStyle(Ink.fg).lineLimit(1)
+                        Text(title).font(.sans(17, .semibold)).foregroundStyle(Ink.fg).lineLimit(1)
                     }
                     if !sub.isEmpty {
-                        Text(sub).font(.mono(Size.label)).foregroundStyle(Ink.meta).lineLimit(1).truncationMode(.middle)
+                        Text(sub).font(.sans(13)).foregroundStyle(Ink.meta).lineLimit(1).truncationMode(.middle)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -84,11 +124,9 @@ struct ScreenHeader<Trailing: View>: View {
             .padding(.leading, max(hPad, duo.topLeadingOcclusionInset + 8))
             .padding(.trailing, max(hPad, duo.topTrailingOcclusionInset + 8))
             .padding(.top, topPad)
-            .padding(.bottom, 12)
-            Rule(color: Ink.rule.opacity(0.5))
-                .padding(.horizontal, hPad)
+            .padding(.bottom, 10)
         }
-        .background(Ink.bg)
+        .background(Ink.panel)
     }
 }
 
@@ -110,10 +148,6 @@ struct FilesBrowserView: View {
     @State private var searching = false
     @State private var matches: [FsMatch] = []
     @State private var searchError = ""
-    @State private var creating = false
-    @State private var creatingBusy = false
-    @State private var newName = ""
-    @State private var createError = ""
     @State private var refreshTick = 0
     @State private var loadGen = 0
 
@@ -135,6 +169,8 @@ struct FilesBrowserView: View {
         if resolvedPeer == orb.state.here { return device }
         return orb.machine(resolvedPeer)?.name ?? "Files"
     }
+
+    private var browseKey: String { "\(peer)|\(initialPath)" }
 
     private func navigate(to nextPath: String) {
         if nextPath != currentPath {
@@ -199,7 +235,7 @@ struct FilesBrowserView: View {
                             }
                             if resolvedPeer != orb.state.here {
                                 Button {
-                                    nav.openRoute(.folder(peer: resolvedPeer, cwd: shownPath))
+                                    nav.openSetting(.folder(peer: resolvedPeer, cwd: shownPath))
                                 } label: {
                                     Label("Threads in this folder", systemImage: "bubble.left.and.bubble.right")
                                 }
@@ -216,15 +252,15 @@ struct FilesBrowserView: View {
                         }
                         .padding(.horizontal, 10)
                         .frame(height: 36)
-                        .overlay(RoundedRectangle(cornerRadius: Metric.softRadius).stroke(Ink.rule, lineWidth: 1))
+                        .background(Ink.recessed, in: RoundedRectangle(cornerRadius: Metric.row))
                         .contentShape(Rectangle())
                     }
                     .accessibilityLabel("Switch computer")
 
-                    OrbButton(label: creating ? "done" : "+ new", inverted: creating) {
-                        creating.toggle()
-                        createError = ""
+                    OrbButton(label: "+ new") {
+                        nav.openRoute(.draft(peer: isShared ? "mitosis" : resolvedPeer, dir: shownPath))
                     }
+                    .keyboardShortcut("n", modifiers: .command)
                 }
             }
 
@@ -232,7 +268,7 @@ struct FilesBrowserView: View {
             HStack(spacing: 8) {
                 SearchIcon(color: Ink.meta, size: 14)
                 TextField("find files…", text: $query)
-                    .font(.mono(Size.small + 1))
+                    .font(.sans(Size.small + 1))
                     .textFieldStyle(.plain)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
@@ -246,7 +282,6 @@ struct FilesBrowserView: View {
             }
             .padding(.horizontal, 12).padding(.vertical, 10)
             .background(Ink.recessed, in: RoundedRectangle(cornerRadius: Metric.paneRadius, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Metric.paneRadius, style: .continuous).stroke(Ink.rule.opacity(0.6), lineWidth: 1))
             .padding(.horizontal, hPad)
             .padding(.top, 10)
             .padding(.bottom, 6)
@@ -261,37 +296,16 @@ struct FilesBrowserView: View {
                 HStack(spacing: 8) {
                     Text(error)
                         .font(.mono(Size.label))
-                        .foregroundStyle(Ink.rupture)
+                        .foregroundStyle(Ink.failInk)
                         .lineLimit(2)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Button("retry") { refreshTick += 1 }
-                        .font(.mono(Size.label, .semibold))
+                        .font(.sans(Size.label, .semibold))
                         .foregroundStyle(Ink.fg)
                         .buttonStyle(.plain)
                 }
                 .padding(.horizontal, hPad)
                 .padding(.vertical, 6)
-            }
-
-            // Create new file form
-            if creating {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 8) {
-                        TextField("notes/note.md", text: $newName)
-                            .font(.mono(Size.body))
-                            .textFieldStyle(.plain)
-                            .autocorrectionDisabled()
-                            .textInputAutocapitalization(.never)
-                            .padding(.horizontal, 10).padding(.vertical, 8)
-                            .overlay(RoundedRectangle(cornerRadius: Metric.softRadius).stroke(Ink.rule, lineWidth: 1))
-                        OrbButton(label: "create", inverted: true) { createFile() }
-                    }
-                    if !createError.isEmpty {
-                        Text(createError).font(.mono(Size.label)).foregroundStyle(Ink.rupture)
-                    }
-                }
-                .padding(.horizontal, hPad)
-                .padding(.bottom, 8)
             }
 
             // Content
@@ -305,7 +319,7 @@ struct FilesBrowserView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if !error.isEmpty && listing == nil {
                 VStack(spacing: 10) {
-                    Text(error).font(.mono(Size.small)).foregroundStyle(Ink.rupture).multilineTextAlignment(.center)
+                    Text(error).font(.mono(Size.small)).foregroundStyle(Ink.failInk).multilineTextAlignment(.center)
                     OrbButton(label: "retry") { refreshTick += 1 }
                 }
                 .padding(Metric.margin)
@@ -316,8 +330,14 @@ struct FilesBrowserView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .background(Ink.bg)
-        .task(id: "\(activePeer)|\(resolvedPeer)|\(currentPath)|\(refreshTick)") {
+        .task(id: "\(activePeer)|\(resolvedPeer)|\(currentPath)|\(refreshTick)|\(nav.filesRevision)") {
             await loadDirectory()
+        }
+        .onAppear {
+            if activePeer == peer, let last = nav.browsed[browseKey], last != currentPath { currentPath = last }
+        }
+        .onChange(of: shownPath) { _, p in
+            if activePeer == peer { nav.browsed[browseKey] = p }
         }
         .task(id: "\(activePeer)|\(resolvedPeer)|\(shownPath)|\(query)") {
             await runSearch()
@@ -428,11 +448,11 @@ struct FilesBrowserView: View {
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                 if e.git {
                                     Text("git")
-                                        .font(.mono(10.5, .semibold))
+                                        .font(.mono(12, .semibold))
                                         .foregroundStyle(Ink.meta)
                                         .padding(.horizontal, 6)
                                         .padding(.vertical, 2)
-                                        .overlay(RoundedRectangle(cornerRadius: 4).stroke(Ink.rule, lineWidth: 1))
+                                        .background(Ink.recessed, in: RoundedRectangle(cornerRadius: Metric.row))
                                 }
                                 if e.dir {
                                     ChevronIcon(dir: .right, color: Ink.meta, size: 13)
@@ -459,14 +479,14 @@ struct FilesBrowserView: View {
                 if searching && matches.isEmpty {
                     HStack(spacing: 8) {
                         TelemetryLoader(color: Ink.mute, width: 14, height: 11)
-                        Text("searching…").font(.mono(Size.small)).foregroundStyle(Ink.meta)
+                        Text("searching…").font(.sans(Size.small)).foregroundStyle(Ink.meta)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 32)
                 } else if !searchError.isEmpty && matches.isEmpty {
-                    Text(searchError).font(.mono(Size.small)).foregroundStyle(Ink.rupture).padding(Metric.margin)
+                    Text(searchError).font(.mono(Size.small)).foregroundStyle(Ink.failInk).padding(Metric.margin)
                 } else if matches.isEmpty {
-                    Text("no matches").font(.mono(Size.small)).foregroundStyle(Ink.meta).frame(maxWidth: .infinity).padding(.vertical, 32)
+                    Text("no matches").font(.sans(Size.small)).foregroundStyle(Ink.meta).frame(maxWidth: .infinity).padding(.vertical, 32)
                 } else {
                     ForEach(matches) { m in
                         Button {
@@ -571,78 +591,86 @@ struct FilesBrowserView: View {
         }
         searching = false
     }
-
-    private func createFile() {
-        let clean = newName.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard !creatingBusy, !clean.isEmpty else { return }
-        let target = joinFsPath(shownPath, clean)
-        // Guard against clobbering an existing file in the current directory listing.
-        if !clean.contains("/"), listing?.entries.contains(where: { $0.name == clean }) == true {
-            createError = "\(clean) already exists."
-            return
-        }
-        creatingBusy = true
-        createError = ""
-        Task {
-            defer { creatingBusy = false }
-            do {
-                _ = try await orb.ask("fs.write", [
-                    "machine": isShared ? "mitosis" : resolvedPeer,
-                    "path": target,
-                    "content": "",
-                ], as: FsWriteReply.self)
-                creating = false
-                newName = ""
-                refreshTick += 1
-                nav.openRoute(.file(peer: isShared ? "mitosis" : resolvedPeer, path: target))
-            } catch {
-                createError = error.localizedDescription
-            }
-        }
-    }
 }
 
-/// Direct text/Markdown file editor and binary image viewer matching Android's FileScreen.kt.
+/// An open file, or a new one as a draft (docs/DESIGN.md, "Files and the editor"). A draft has no
+/// form: its name is a quiet line above the text, suggested from the first line, and it is written
+/// when you leave it; an empty draft leaves nothing. A file saves itself 800 ms after the last key
+/// and when you leave, guarded by its modification time; the header says `saved`, `saving`, or in
+/// red ink why it could not. Images show as images.
 struct FileEditorView: View {
     @Environment(Orb.self) private var orb
     @Environment(Nav.self) private var nav
+    @Environment(\.scenePhase) private var phase
     let peer: String
+    /// The file, or empty for a draft.
     let path: String
+    /// Where a draft goes.
+    var dir: String = ""
 
     @State private var file: FsFile? = nil
     @State private var decodedImage: UIImage? = nil
-    @State private var text = ""
-    @State private var original = ""
+    @State private var text = Orb.demoScene == .note ? DemoBundle.note : ""
+    /// What the file holds as far as this editor knows.
+    @State private var written = ""
+    @State private var modTime: Int64 = 0
     @State private var loading = true
-    @State private var saving = false
     @State private var error = ""
-    @State private var savedNote = ""
+    @State private var status: SaveState = .idle
     @State private var confirmDelete = false
-    @State private var confirmDiscard = false
+    /// The path a draft was written to; from then on it is a file.
+    @State private var drafted = ""
+    @State private var name = ""
+    @State private var named = false
+    /// Names already in the draft's folder, for `-2`.
+    @State private var taken: Set<String> = []
+
+    enum SaveState: Equatable { case idle, saving, saved, failed(String), conflict }
 
     private var isShared: Bool { peer == "mitosis" }
     private var resolvedPeer: String { peer.isEmpty ? orb.state.here : peer }
-    private var dirty: Bool { file != nil && !(file!.binary) && text != original }
+    private var machine: String { isShared ? "mitosis" : resolvedPeer }
+    private var isDraft: Bool { path.isEmpty && drafted.isEmpty }
+    private var filePath: String { path.isEmpty ? drafted : path }
+    private var whereName: String {
+        isShared ? "shared" : (resolvedPeer == orb.state.here ? device : (orb.machine(resolvedPeer)?.name ?? "the other device"))
+    }
+
+    /// The draft's name as the first line suggests it: `# Rate limiter notes` gives
+    /// `rate-limiter-notes.md`, nothing gives `untitled.md`, a taken name gets `-2`.
+    private var suggested: String {
+        var head = text.split(separator: "\n", omittingEmptySubsequences: true).first.map(String.init) ?? ""
+        head = String(head.drop { $0 == "#" || $0 == " " || $0 == "\t" })
+        var slug = ""
+        for ch in head.lowercased() {
+            if ch.isLetter || ch.isNumber { slug.append(ch) } else if !slug.hasSuffix("-") { slug.append("-") }
+            if slug.count >= 48 { break }
+        }
+        slug = slug.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        return unique((slug.isEmpty ? "untitled" : slug) + ".md")
+    }
+
+    private func unique(_ n: String) -> String {
+        guard taken.contains(n) else { return n }
+        let stem = (n as NSString).deletingPathExtension, ext = (n as NSString).pathExtension
+        var i = 2
+        while taken.contains(ext.isEmpty ? "\(stem)-\(i)" : "\(stem)-\(i).\(ext)") { i += 1 }
+        return ext.isEmpty ? "\(stem)-\(i)" : "\(stem)-\(i).\(ext)"
+    }
+
+    private var draftName: String { named ? name : suggested }
 
     var body: some View {
         VStack(spacing: 0) {
             ScreenHeader(
-                title: file?.name.isEmpty == false ? file!.name : base(path),
-                sub: dotted(isShared ? "shared" : (resolvedPeer == orb.state.here ? "this iPhone" : (orb.machine(resolvedPeer)?.name ?? "")), tidyPath(path)),
+                title: isDraft ? draftName : (file?.name.isEmpty == false ? file!.name : base(filePath)),
+                sub: dotted(whereName, tidyPath(isDraft ? dir : filePath)),
                 hue: isShared ? nil : orb.hueIndex(resolvedPeer),
-                back: {
-                    if dirty { confirmDiscard = true } else { nav.popRoute() }
-                }
+                back: { nav.popRoute() }
             ) {
                 HStack(spacing: 8) {
-                    if !savedNote.isEmpty {
-                        Text(savedNote).font(.mono(Size.label, .medium)).foregroundStyle(Ink.active)
-                    }
-                    if dirty {
-                        OrbButton(label: saving ? "saving…" : "save", inverted: true) { save() }
-                            .keyboardShortcut("s", modifiers: .command)
-                    }
-                    if isShared && !saving {
+                    statusView
+                    if isShared && !isDraft && status != .saving {
                         OrbButton(label: "delete", color: Ink.rupture) { confirmDelete = true }
                     }
                 }
@@ -651,10 +679,22 @@ struct FileEditorView: View {
             if !error.isEmpty {
                 Text(error)
                     .font(.mono(Size.small))
-                    .foregroundStyle(Ink.rupture)
+                    .foregroundStyle(Ink.failInk)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, Metric.margin)
                     .padding(.vertical, 8)
+            }
+
+            if isDraft {
+                TextField("", text: Binding(get: { draftName }, set: { name = $0; named = true }), prompt: Text("untitled.md").foregroundStyle(Ink.faint))
+                    .font(.mono(13))
+                    .foregroundStyle(Ink.meta)
+                    .textFieldStyle(.plain)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 10)
+                    .accessibilityLabel("File name")
             }
 
             if loading {
@@ -676,7 +716,7 @@ struct FileEditorView: View {
                     VStack(spacing: 8) {
                         FileIcon(color: Ink.meta, size: 28)
                         Text("Binary file · \(formatByteCount(f.size))")
-                            .font(.mono(Size.body))
+                            .font(.sans(Size.body))
                             .foregroundStyle(Ink.mute)
                         if !f.mime.isEmpty {
                             Text(f.mime).font(.mono(Size.label)).foregroundStyle(Ink.meta)
@@ -684,45 +724,75 @@ struct FileEditorView: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-            } else if file != nil {
-                // Direct editable monospace text editor
-                TextEditor(text: $text)
-                    .font(.mono(Size.body - 1))
-                    .foregroundStyle(Ink.fg)
-                    .scrollContentBackground(.hidden)
-                    .background(Ink.bg)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 10)
+            } else if isDraft || file != nil {
+                TextFileEditor(
+                    text: $text,
+                    kind: EditKind(path: isDraft ? draftName : filePath),
+                    cursorKey: isDraft ? "" : "cursor|\(machine)|\(filePath)",
+                    focus: isDraft,
+                    onSave: { Task { await flush() } }
+                )
             }
         }
         .background(Ink.bg)
         .task(id: "\(resolvedPeer)|\(path)") { await load() }
-        .confirmationDialog("Delete \(base(path))?", isPresented: $confirmDelete) {
+        // Autosave: 800 ms after the last change to an open file.
+        .task(id: text) {
+            guard !isDraft, !loading, file?.binary == false, text != written else { return }
+            do { try await Task.sleep(for: .milliseconds(800)) } catch { return }
+            await save()
+        }
+        .onDisappear { Task { await flush() } }
+        .onChange(of: phase) { _, p in
+            if p != .active { Task { await flush() } }
+        }
+        .confirmationDialog("Delete \(base(filePath))?", isPresented: $confirmDelete) {
             Button("Delete file", role: .destructive) { deleteFile() }
             Button("Cancel", role: .cancel) {}
         }
-        .confirmationDialog("Unsaved changes in \(base(path))", isPresented: $confirmDiscard) {
-            Button("Save and close") { save(andPop: true) }
-            Button("Discard changes", role: .destructive) { nav.popRoute() }
-            Button("Keep editing", role: .cancel) {}
+    }
+
+    @ViewBuilder private var statusView: some View {
+        switch status {
+        case .saving:
+            Text("saving").font(.mono(Size.label)).foregroundStyle(Ink.faint)
+        case .saved:
+            Text("saved").font(.mono(Size.label)).foregroundStyle(Ink.faint)
+        case .failed(let why):
+            Text(why).font(.mono(Size.label)).foregroundStyle(Ink.failInk).lineLimit(1).truncationMode(.tail)
+        case .conflict:
+            HStack(spacing: 6) {
+                Text("changed on \(whereName):").font(.mono(Size.label)).foregroundStyle(Ink.failInk).lineLimit(1)
+                Button("reload") { Task { await load() } }
+                    .font(.mono(Size.label, .semibold)).foregroundStyle(Ink.failInk).buttonStyle(.plain)
+                Text("or").font(.mono(Size.label)).foregroundStyle(Ink.failInk)
+                Button("keep mine") { Task { await save(force: true) } }
+                    .font(.mono(Size.label, .semibold)).foregroundStyle(Ink.failInk).buttonStyle(.plain)
+            }
+        case .idle:
+            EmptyView()
         }
     }
 
     private func load() async {
-        loading = true
         error = ""
         decodedImage = nil
+        if isDraft {
+            loading = false
+            if let list = try? await orb.ask("fs.list", ["machine": machine, "path": dir], as: FsList.self) {
+                taken = Set(list.entries.map(\.name))
+            }
+            return
+        }
+        loading = file == nil
         do {
-            let f = try await orb.ask("fs.read", [
-                "machine": isShared ? "mitosis" : resolvedPeer,
-                "path": path,
-            ], as: FsFile.self)
+            let f = try await orb.ask("fs.read", ["machine": machine, "path": filePath], as: FsFile.self)
             guard !Task.isCancelled else { return }
             file = f
             text = f.content
-            original = f.content
+            written = f.content
+            modTime = f.mod_time
+            status = .idle
             if f.binary && !f.content.isEmpty {
                 let raw = f.content
                 decodedImage = await Task.detached(priority: .userInitiated) {
@@ -738,45 +808,43 @@ struct FileEditorView: View {
         loading = false
     }
 
-    private func save(andPop: Bool = false) {
-        guard !saving else { return }
-        let submitted = text
-        saving = true
-        error = ""
-        Task {
-            do {
-                var args: [String: Any] = [
-                    "machine": isShared ? "mitosis" : resolvedPeer,
-                    "path": file?.path.isEmpty == false ? file!.path : path,
-                    "content": submitted,
-                ]
-                if let mt = file?.mod_time, mt > 0 { args["mod_time"] = mt }
-                let reply = try await orb.ask("fs.write", args, as: FsWriteReply.self)
-                original = submitted
-                if reply.mod_time > 0 { file?.mod_time = reply.mod_time }
-                if reply.size > 0 { file?.size = reply.size }
-                saving = false
-                haptic(.light)
-                if andPop && text == submitted {
-                    nav.popRoute()
-                    return
-                }
-                if text == submitted {
-                    savedNote = "saved"
-                    try? await Task.sleep(for: .seconds(1.5))
-                    if savedNote == "saved" { savedNote = "" }
-                }
-            } catch {
-                saving = false
-                self.error = error.localizedDescription
-            }
+    /// Writes what is pending now: the draft on leaving, or the file's last changes.
+    private func flush() async {
+        if isDraft { await writeDraft() } else if text != written { await save() }
+    }
+
+    private func writeDraft() async {
+        guard isDraft, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let n = draftName.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard !n.isEmpty else { return }
+        let target = joinFsPath(dir, n)
+        drafted = target
+        await save(force: true)
+    }
+
+    private func save(force: Bool = false) async {
+        guard !filePath.isEmpty, status != .saving, file?.binary != true else { return }
+        let content = text
+        guard force || content != written else { return }
+        status = .saving
+        var args: [String: Any] = ["machine": machine, "path": filePath, "content": content]
+        if modTime > 0 && !force { args["mod_time"] = modTime }
+        do {
+            let reply = try await orb.ask("fs.write", args, as: FsWriteReply.self)
+            written = content
+            if reply.mod_time > 0 { modTime = reply.mod_time }
+            status = .saved
+            nav.filesRevision += 1
+        } catch {
+            let why = error.localizedDescription
+            status = why.localizedCaseInsensitiveContains("conflict") ? .conflict : .failed(why)
         }
     }
 
     private func deleteFile() {
         Task {
             do {
-                _ = try await orb.ask("fs.delete", ["machine": "mitosis", "path": path])
+                _ = try await orb.ask("fs.delete", ["machine": "mitosis", "path": filePath])
                 nav.popRoute()
             } catch {
                 self.error = error.localizedDescription

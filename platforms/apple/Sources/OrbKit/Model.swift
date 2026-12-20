@@ -83,6 +83,15 @@ public struct Window: Decodable, Equatable, Hashable, Sendable {
     @D public var name: String
     @D public var left: Double
     @D public var resets: Int64
+    /// Window length in ms when its name says it (5h, 7d); 0 for rolling or monthly windows.
+    @D public var span: Int64
+}
+
+/// Characters per second a conversation streamed, one sample per 10 s period, oldest first; the
+/// newest sample ends at `at` (Unix ms, a multiple of 10 000 on this device's clock).
+public struct Trace: Decodable, Equatable, Hashable, Sendable {
+    @D public var at: Int64
+    @D public var cps: [Int]
 }
 
 public struct Usage: Decodable, Equatable, Sendable {
@@ -99,6 +108,9 @@ public struct Tab: Decodable, Equatable, Identifiable, Sendable {
     @D public var remote: Bool
     @D public var cwd: String
     @D public var busy: Bool
+    /// While a run is under way, when it began (Unix ms, Orb clock); 0 when unknown.
+    @D public var since: Int64
+    public var trace: Trace?
     @D public var acting: Bool
     @D public var online: Bool
     @D public var asleep: Bool
@@ -242,7 +254,6 @@ public struct Running: Decodable, Equatable, Hashable, Sendable {
     @D public var instance: String
     @D public var label: String
     @D public var busy: Bool
-    @D public var open: Bool
 }
 
 public struct Folder: Decodable, Equatable, Hashable, Sendable {
@@ -275,15 +286,39 @@ public struct Entry: Decodable, Equatable, Identifiable, Sendable {
     @D public var key: String
     @D public var title: String
     @D public var machine: String
+    /// The device's name as this app shows it.
+    @D public var `where`: String
+    /// The device's hue 1...8; 0 is this device without a pinned hue.
+    @D public var hue: Int
     @D public var cwd: String
+    /// Last element of `cwd`.
+    @D public var folder: String
+    /// Latest activity, Unix ms; 0 when none is known.
     @D public var modified: Int64
+    /// asking, working, failed, done or idle.
+    @D public var state: String
+    /// While working, when the run began (Unix ms); 0 when unknown.
+    @D public var since: Int64
+    /// The question, the running step, the error or the first line of the last answer.
+    @D public var detail: String
     @D public var live: Bool
     @D public var asks: Bool
-    @D public var open: Bool
+    /// The loaded tab's id; empty while the view has it unloaded.
     @D public var tab: String
+    /// Answers that finished out of sight since it was last shown.
+    @D public var unread: Int
     @D public var unstored: Bool
     @D public var deletable: Bool
+    /// The conversation whose agent started this one; nil when a person started it.
+    public var from: Origin?
     public var id: String { key }
+}
+
+/// The conversation that started another: its entry key when known, and who it is
+/// ("MacBook Pro · Better-orb").
+public struct Origin: Decodable, Equatable, Hashable, Sendable {
+    @D public var key: String
+    @D public var who: String
 }
 
 public struct Home: Decodable, Equatable, Sendable {
@@ -314,15 +349,23 @@ public struct Block: Codable, Equatable, Sendable {
     @D public var text: String
     @D public var blocks: [Block]
     @D public var rows: [[[Span]]]
+    /// An image block's path or web address, as the Markdown wrote it.
+    @D public var src: String
 }
 
 public struct Action: Codable, Equatable, Identifiable, Sendable {
     @D public var k: String
     @D public var verb: String
+    /// The step as its list and timeline say it: read, edited, ran…
+    @D public var did: String
     @D public var target: String
     @D public var result: String
     @D public var live: Bool
     @D public var failed: Bool
+    /// How long a finished tool step ran, as its Orb timed it; nil when unknown (0 is real).
+    public var ms: Int64?
+    /// While live, when the step started (Unix ms, this device's clock); 0 when unknown.
+    @D public var started: Int64
     public var id: String { k }
 }
 
@@ -359,14 +402,40 @@ public struct Row: Codable, Equatable, Identifiable, Sendable {
     public var block: Block?
     public var exchange: Exchange?
     @D public var live: Bool
-    @D public var what: String
-    @D public var now: String
+    /// A run's finished steps as one sentence the view wrote ("Read 3 files, edited `bucket.go`"):
+    /// spans with `c` set name a file, command, pattern, page or tool. Empty until a step is done.
+    @D public var say: [Span]
+    /// Tests the group's last test run reported passing.
+    @D public var passed: Int
+    /// Tests that run reported failing; with no counts reported, the steps that failed.
     @D public var failed: Int
+    /// A step failed: the step list opens by itself.
+    @D public var open: Bool
+    /// The finished steps' durations added up; nil when a finished tool call was not timed.
+    public var ms: Int64?
+    @D public var now: String
     @D public var actions: [Action]
     @D public var entry_id: String
     @D public var branch: Int
     @D public var branches: [String]
     public var id: String { k }
+}
+
+/// A run row as its work line draws it. The words come from the view; nothing here composes them.
+public extension Row {
+    /// The sentence as plain text.
+    var sayText: String { say.map(\.t).joined() }
+
+    /// 承認: the group is done and its last test run reported passes and no failures.
+    var approved: Bool { !live && passed > 0 && failed == 0 }
+
+    /// The collapsed line has something to say: the finished steps, or once done, an outcome.
+    /// While nothing has finished the running pill carries the group alone.
+    var hasWorkLine: Bool { !say.isEmpty || (!live && (passed > 0 || failed > 0)) }
+
+    /// Whether the step list shows: the person's own choice once they made one, else the view's
+    /// `open`, so a group where a step failed opens by itself until someone closes it.
+    func stepsOpen(chosen: Bool?) -> Bool { chosen ?? open }
 }
 
 public struct Method: Decodable, Equatable, Hashable, Sendable {

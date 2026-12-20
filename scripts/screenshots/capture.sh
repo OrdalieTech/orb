@@ -125,13 +125,12 @@ run_ios_duo() {
     mkdir -p "$dir"
     echo "==> Capturing synthetic demo scenes on physical iPhone Duo ($tag, display $active_disp)..."
     local idx=1
-    for scene in $SCENES; do
-        if [ "$tag" = "iphone-duo-inner" ] && [ "$scene" = "overview" ]; then
-            continue
-        fi
+    # Every posture arranges these itself (flat, book, tabletop, outer); set the posture first and
+    # give each its own --out.
+    for scene in home chat failed table long running started ask overview usage model settings terminal files editor note; do
         xcrun devicectl device process launch --device "$duo_udid" --terminate-existing tech.ordalie.orb --demo "$scene" >/dev/null
         sleep 2.2
-        local out="$dir/0${idx}-${scene}.png"
+        local out="$dir/$(printf '%02d' "$idx")-${scene}.png"
         xcrun devicectl device capture screenshot --device "$duo_udid" --display-unique-id "$active_disp" --destination "$out" >/dev/null
         echo "  Captured $out"
         idx=$((idx + 1))
