@@ -323,9 +323,9 @@ fun prefetchPicture(ref: String, px: Int, scope: CoroutineScope, load: suspend (
     scope.launch(Dispatchers.IO) { runCatching { fetchPicture(ref, px, load) } }
 }
 
-/** An image [load]ed at [px], already fitted by its Orb, showing any cached thumbnail immediately and cross-fading in. */
+/** The bitmap of [ref] at [px], [load]ed once; any cached thumbnail meanwhile, null until one comes. */
 @Composable
-fun Picture(ref: String, px: Int, load: suspend (Int) -> String?, modifier: Modifier = Modifier, showLoading: Boolean = true) {
+fun rememberPicture(ref: String, px: Int, load: suspend (Int) -> String?): ImageBitmap? {
     initPictureCache(LocalContext.current)
     val key = "$ref:$px"
     val image by produceState(cachedPicture(ref, px), key) {
@@ -333,7 +333,13 @@ fun Picture(ref: String, px: Int, load: suspend (Int) -> String?, modifier: Modi
             fetchPicture(ref, px, load)?.let { value = it }
         }
     }
-    val img = image
+    return image
+}
+
+/** An image [load]ed at [px], already fitted by its Orb, showing any cached thumbnail immediately and cross-fading in. */
+@Composable
+fun Picture(ref: String, px: Int, load: suspend (Int) -> String?, modifier: Modifier = Modifier, showLoading: Boolean = true) {
+    val img = rememberPicture(ref, px, load)
     if (img != null) {
         val alpha by animateFloatAsState(1f, motion(180), label = "pictureAlpha")
         Image(img, null, modifier.graphicsLayer { this.alpha = alpha }, contentScale = ContentScale.Fit)

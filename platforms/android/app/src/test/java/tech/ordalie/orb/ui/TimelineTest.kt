@@ -44,6 +44,20 @@ class TimelineTest {
         assertEquals(DarkPalette.meta, timelineInk(l.segs.first(), DarkPalette))
     }
 
+    /** Flat up to twice the median of the finished steps, then climbing evenly to 8 at eight times, and no higher. */
+    @Test fun aRunningStepClimbsOnceItOutlastsTheFinishedOnes() {
+        // Finished 100, 200, 300 and 400: the median taken is the upper middle one, 300.
+        fun rise(ms: Long) = overrun(listOf(100L, 200L, 300L, 400L).map { Segment("read", it, false) } + Segment("ran", ms, true))
+        assertEquals(0f, rise(300), 0f)
+        assertEquals(0f, rise(600), 0f)
+        assertEquals(4f, rise(1_500), 1e-4f)
+        assertEquals(8f, rise(2_400), 1e-4f)
+        assertEquals(8f, rise(60_000), 0f)
+        // Nothing finished to compare with, or nothing running: the line stays flat.
+        assertEquals(0f, overrun(listOf(Segment("ran", 60_000, true))), 0f)
+        assertEquals(0f, overrun(listOf(Segment("read", 100, false), Segment("ran", 60_000, false))), 0f)
+    }
+
     @Test fun labelsThatDoNotFitStillMergeWithinTheTen() {
         val l = layTimeline(steps(36), x0 = 4f, end = 204f, lead = 28f) { 60f }
         assertTrue(l.segs.size < 10)

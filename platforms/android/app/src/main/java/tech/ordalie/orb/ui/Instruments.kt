@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.*
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.*
@@ -28,6 +29,7 @@ import java.util.Locale
 import kotlin.math.*
 import kotlinx.coroutines.delay
 import tech.ordalie.orb.core.Action
+import tech.ordalie.orb.core.Tab
 import tech.ordalie.orb.core.Trace
 import tech.ordalie.orb.core.Window
 
@@ -151,6 +153,28 @@ fun Reading(value: String, caption: String, modifier: Modifier = Modifier, size:
 /** One stroke weight for every drawn value. */
 private val Stroke125 = 1.25.dp
 
+/** A trace's ink: amber while its conversation works, the ink while it waits on you, faint at rest. */
+fun traceInk(state: String, pal: Palette) = when (state) { "working" -> pal.amber; "asking" -> pal.fg; else -> pal.faint }
+
+/**
+ * Now as a trace reads it, every [periodMs]. Under reduced motion only once per sample period
+ * (ten seconds), so the trace steps when a sample is due instead of sliding.
+ */
+@Composable
+fun rememberTraceNow(periodMs: Long): State<Long> = rememberNow(if (LocalReducedMotion.current) 10_000 else periodMs)
+
+/** How many sample widths a trace has slid left since its newest sample: one per ten seconds, at most six. */
+fun traceShift(trace: Trace, now: Long) = (now - trace.at).coerceIn(0, 60_000) / 10_000f
+
+/** The line through a trace's points, smoothed as every trace is: cubic, its control points at mid x. */
+fun traceCurve(pts: List<Offset>) = Path().apply {
+    moveTo(pts[0].x, pts[0].y)
+    for (i in 1 until pts.size) {
+        val (x0, y0) = pts[i - 1]; val (x1, y1) = pts[i]; val mx = (x0 + x1) / 2
+        cubicTo(mx, y0, mx, y1, x1, y1)
+    }
+}
+
 /**
  * What a conversation streamed over the last ten minutes, newest on the right, over a track
  * baseline: amber while it works (a dot on the newest sample), the ink while it waits on you,
@@ -160,12 +184,12 @@ private val Stroke125 = 1.25.dp
 @Composable
 fun TraceLine(trace: Trace?, state: String, modifier: Modifier = Modifier) {
     if (trace == null || trace.cps.isEmpty()) { Box(modifier); return }
-    val ink = when (state) { "working" -> p.amber; "asking" -> p.fg; else -> p.faint }
+    val ink = traceInk(state, p)
     val live = state == "working"
     val track = p.track
     // Slow enough to cost nothing: a sample is a few pixels wide and takes ten seconds to cross.
-    val now by rememberNow(if (LocalReducedMotion.current) 10_000 else 500)
-    val shift = ((now - trace.at).coerceIn(0, 60_000)) / 10_000f
+    val now by rememberTraceNow(500)
+    val shift = traceShift(trace, now)
     Canvas(modifier.clipToBounds().semantics { contentDescription = "output, last 10 min" }) {
         val stroke = Stroke125.toPx()
         val h = size.height
@@ -178,15 +202,72 @@ fun TraceLine(trace: Trace?, state: String, modifier: Modifier = Modifier) {
         val top = bins.max().coerceAtLeast(30f)
         val n = bins.size
         val pts = bins.mapIndexed { i, cps -> Offset(right - (n - 1 - i) * step * k - shift * step, h - 2.dp.toPx() - cps / top * (h - 5.dp.toPx())) }
-        val path = Path().apply {
-            moveTo(pts[0].x, pts[0].y)
-            for (i in 1 until pts.size) {
-                val (x0, y0) = pts[i - 1]; val (x1, y1) = pts[i]; val mx = (x0 + x1) / 2
-                cubicTo(mx, y0, mx, y1, x1, y1)
+        drawPath(traceCurve(pts), ink, style = Stroke(stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        if (live) drawCircle(ink, 2.4.dp.toPx(), pts.last())
+    }
+}
+
+/** The traces Overview's activity field draws: each listed conversation's that has samples, with its state. None, no field. */
+fun fieldTraces(listed: List<Pair<Tab, String>>): List<Pair<Trace, String>> =
+    listed.mapNotNull { (t, state) -> t.trace?.takeIf { it.cps.isNotEmpty() }?.let { it to state } }
+
+/**
+ * Overview's activity field: the last ten minutes of output from every listed conversation on one
+ * time axis and one scale (`N c/s`, the highest sample of all, top left), so their heights compare.
+ * Registration crosses in `track` mark a column per minute and a row per quarter of the scale; a
+ * ruler under the plot ticks every 10 s, longer each minute, with numerals every other minute.
+ * Each trace steps plot width / 59 per sample, newest at the right, slides and is smoothed as a
+ * trace is: working ones amber at 1.4 ending in a 4.8 dot, asking ones the ink at 1.4, the rest
+ * faint at 1, drawn quiet first so the live ones sit on top. Hidden from accessibility: the rows
+ * say the same in words.
+ */
+@Composable
+fun ActivityField(traces: List<Pair<Trace, String>>, modifier: Modifier = Modifier) {
+    val now by rememberTraceNow(250)
+    val measurer = rememberTextMeasurer()
+    val pal = p
+    val label = mono(Size.Caption, pal.faint)
+    // Quiet ones first, so the live ones draw on top.
+    val order = remember(traces) { traces.sortedBy { (_, state) -> when (state) { "working" -> 2; "asking" -> 1; else -> 0 } } }
+    Canvas(modifier.clipToBounds().clearAndSetSemantics {}) {
+        val hair = 1.dp.toPx()
+        val left = 4.dp.toPx()
+        val right = size.width - 4.dp.toPx()
+        val top = 16.dp.toPx()
+        val bottom = size.height - 26.dp.toPx()
+        val w = right - left
+        val h = bottom - top
+        val peak = max(order.maxOfOrNull { (t, _) -> t.cps.maxOrNull() ?: 0 } ?: 0, 1)
+        val arm = 3.dp.toPx()
+        for (c in 0..10) for (r in 0..4) {
+            val x = left + w * c / 10
+            val y = top + h * r / 4
+            drawLine(pal.track, Offset(x - arm, y), Offset(x + arm, y), hair, StrokeCap.Round)
+            drawLine(pal.track, Offset(x, y - arm), Offset(x, y + arm), hair, StrokeCap.Round)
+        }
+        drawText(measurer.measure("$peak c/s", label), topLeft = Offset(left, 0f))
+        drawLine(pal.track, Offset(left, bottom), Offset(right, bottom), hair, StrokeCap.Round)
+        for (t in 0..60) {
+            val x = left + w * t / 60
+            val minute = t % 6 == 0
+            drawLine(if (minute) pal.faint else pal.track, Offset(x, bottom), Offset(x, bottom + (if (minute) 6 else 3).dp.toPx()), hair, StrokeCap.Round)
+            if (t % 12 == 0) {
+                val text = measurer.measure(if (t == 60) "now" else "-${10 - t / 6}", label)
+                val at = when (t) { 0 -> x; 60 -> x - text.size.width; else -> x - text.size.width / 2f }
+                drawText(text, topLeft = Offset(at, size.height - text.size.height))
             }
         }
-        drawPath(path, ink, style = Stroke(stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
-        if (live) drawCircle(ink, 2.4.dp.toPx(), pts.last())
+        val step = w / 59
+        for ((trace, state) in order) {
+            if (trace.cps.isEmpty()) continue
+            val n = trace.cps.size
+            val shift = traceShift(trace, now) * step
+            val pts = trace.cps.mapIndexed { i, v -> Offset(right - (n - 1 - i) * step - shift, bottom - v.toFloat() / peak * h) }
+            val ink = traceInk(state, pal)
+            val weight = if (state == "working" || state == "asking") 1.4.dp else 1.dp
+            drawPath(traceCurve(pts), ink, style = Stroke(weight.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            if (state == "working") drawCircle(ink, 2.4.dp.toPx(), pts.last())
+        }
     }
 }
 
@@ -348,13 +429,28 @@ fun layTimeline(raw: List<Segment>, x0: Float, end: Float, lead: Float, need: (S
 fun timelineInk(s: Segment, pal: Palette) = if (s.live) pal.amber else pal.meta
 
 /**
- * The run timeline across the top of an opened step list: one line, a node per step boundary
- * spaced by duration (each segment at least as wide as its label), `verb 0.2s` under each. The
- * end node is filled `active` once the group finished; while it runs, the last segment grows in
- * amber and ends in an amber dot. A new node appears with a 120 ms fade and scale from 0.6. It
- * draws at most the last [TimelineCap] steps: a longer run arrives from the left as a 28dp dashed
- * run-in in `meta` (2 on, 3 off), the step list below keeping every step. Nothing without
- * timings. [ground] is what it sits on, the hollow nodes' fill.
+ * How high the running step's segment has climbed, in dp, among the steps drawn: nothing until it
+ * has taken twice the median of the finished ones, then up to 8 by eight times. Nothing when no
+ * step runs or none has finished.
+ */
+fun overrun(steps: List<Segment>): Float {
+    val live = steps.lastOrNull { it.live } ?: return 0f
+    val done = steps.filter { !it.live }.map { it.ms }.sorted()
+    if (done.isEmpty()) return 0f
+    val ratio = live.ms / max(done[done.size / 2].toDouble(), 1.0)
+    return if (ratio <= 2) 0f else (min(1.0, (ratio - 2) / 6) * 8).toFloat()
+}
+
+/**
+ * The run timeline across the top of an opened step list: one line at 11 in its 34, a node per
+ * step boundary spaced by duration (each segment at least as wide as its label), `verb 0.2s` under
+ * each. The end node is filled `active` once the group finished; while it runs, the last segment
+ * grows in amber and ends in an amber dot, and climbs as it outlasts the finished steps drawn
+ * ([overrun]): a quadratic to its end raised by the climb, its control point 35% of the segment
+ * back from the end on the line, the dot riding its end. A new node appears with a 120 ms fade and
+ * scale from 0.6. It draws at most the last [TimelineCap] steps: a longer run arrives from the left
+ * as a 28dp dashed run-in in `meta` (2 on, 3 off), the step list below keeping every step. Nothing
+ * without timings. [ground] is what it sits on, the hollow nodes' fill.
  */
 @Composable
 fun RunTimeline(actions: List<Action>, live: Boolean, modifier: Modifier = Modifier, ground: Color = p.panel) {
@@ -376,28 +472,37 @@ fun RunTimeline(actions: List<Action>, live: Boolean, modifier: Modifier = Modif
             val stroke = Stroke125.toPx()
             val x0 = 4.dp.toPx()
             val end = width - 4.dp.toPx()
-            val y = 6.dp.toPx()
+            // Low enough in the 34 for a climbing step and its dot to stay inside.
+            val y = 11.dp.toPx()
             fun label(s: Segment) = "${s.label} ${seconds(s.ms)}"
             fun need(s: Segment) = measurer.measure(label(s), labelStyle).size.width + 12.dp.toPx()
             val lay = layTimeline(raw, x0, end, 28.dp.toPx(), ::need)
             val segs = lay.segs
             val xs = lay.xs
+            val running = segs.last().live
+            // Measured on the steps drawn, before merging for labels, as the step list shows them.
+            val rise = if (running) overrun(raw.takeLast(TimelineCap)).dp.toPx() else 0f
             lay.runIn?.let { to ->
                 drawLine(meta, Offset(0f, y), Offset(to, y), stroke, StrokeCap.Butt, PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 3.dp.toPx())))
             }
-            drawLine(track, Offset(xs.first(), y), Offset(xs.last(), y), stroke, StrokeCap.Round)
+            drawLine(track, Offset(xs.first(), y), Offset(if (rise > 0f) xs[xs.lastIndex - 1] else xs.last(), y), stroke, StrokeCap.Round)
             segs.forEachIndexed { i, s ->
-                drawLine(timelineInk(s, pal), Offset(xs[i], y), Offset(xs[i + 1], y), stroke, StrokeCap.Round)
+                val a = xs[i]
+                val b = xs[i + 1]
+                if (s.live && rise > 0f) {
+                    drawPath(Path().apply { moveTo(a, y); quadraticTo(b - (b - a) * 0.35f, y, b, y - rise) }, timelineInk(s, pal), style = Stroke(stroke, cap = StrokeCap.Round))
+                } else {
+                    drawLine(timelineInk(s, pal), Offset(a, y), Offset(b, y), stroke, StrokeCap.Round)
+                }
                 val text = measurer.measure(label(s), labelStyle)
-                drawText(text, topLeft = Offset((xs[i] + xs[i + 1]) / 2 - text.size.width / 2, y + 8.dp.toPx()))
+                drawText(text, topLeft = Offset((a + b) / 2 - text.size.width / 2, size.height - 2.dp.toPx() - text.size.height))
             }
-            val running = segs.last().live
             xs.forEachIndexed { i, x ->
                 val last = i == xs.lastIndex
                 val grow = if (i == xs.lastIndex - (if (running) 1 else 0)) appear.value else 1f
                 val k = 0.6f + 0.4f * grow
                 when {
-                    last && running -> drawCircle(amber, 2.6.dp.toPx(), Offset(x, y))
+                    last && running -> drawCircle(amber, 2.6.dp.toPx(), Offset(x, y - rise))
                     last && !live -> drawCircle(active.copy(alpha = grow), 3.dp.toPx() * k, Offset(x, y))
                     else -> {
                         drawCircle(ground.copy(alpha = grow), 2.4.dp.toPx() * k, Offset(x, y))

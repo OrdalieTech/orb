@@ -8,15 +8,11 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.calculatePan
-import androidx.compose.foundation.gestures.calculateZoom
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.pager.*
 import androidx.compose.foundation.text.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -26,7 +22,6 @@ import androidx.compose.ui.*
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -50,6 +45,8 @@ sealed interface Screen {
     data object Home : Screen
     /** New conversation (新規): the title card, the route and the composer, centred. */
     data object New : Screen
+    /** Search (検索) as a page, its field focused: Home's search button, or ⌘K on a narrow screen. */
+    data object Search : Screen
     /** Settings (設定): the sections, each pushing its page; [SettingsSection] for those with no screen of their own. */
     data object Settings : Screen
     data class SettingsSection(val section: Section) : Screen
@@ -98,6 +95,8 @@ class Nav(private val rt: Runtime, private val scope: CoroutineScope) {
     var pick by mutableStateOf<String?>(null)
     /** The overview's filter, opened with `/`; null while closed. */
     var find by mutableStateOf<String?>(null)
+    /** Search shows as a window over the veil (⌘K on a wide screen). */
+    var search by mutableStateOf(false)
     /** Usage shows in a sheet: for a conversation by its tab id, "" for the plan alone; null, closed. */
     var usage by mutableStateOf<String?>(null)
     /** The menu sheet of the conversation on screen (or of this phone on Home). */
@@ -167,8 +166,8 @@ fun App(rt: Runtime, cites: SnapshotStateList<String>, onCite: () -> Unit, share
         if (isInvitation(text)) nav.go(Screen.Join(text))
         else java.io.File(rt.orb.cwd, "cites/shared-${System.currentTimeMillis() / 1000}.txt").apply { parentFile?.mkdirs(); writeText(text); cites += "cites/$name" }
     }
-    BackHandler(nav.stack.size > 1 || nav.open != null || picker != null || nav.menu || deck != null || renaming != null || viewing != null || nav.overview || nav.usage != null) {
-        if (viewing != null) viewing = null else if (renaming != null) renaming = null else if (picker != null) picker = null else if (nav.menu) nav.menu = false
+    BackHandler(nav.stack.size > 1 || nav.open != null || picker != null || nav.menu || deck != null || renaming != null || viewing != null || nav.overview || nav.usage != null || nav.search) {
+        if (viewing != null) viewing = null else if (nav.search) nav.search = false else if (renaming != null) renaming = null else if (picker != null) picker = null else if (nav.menu) nav.menu = false
         else if (deck != null) deck = null else if (nav.usage != null) nav.usage = null
         else if (nav.stack.size > 1) nav.back() else if (nav.overview && nav.find != null) nav.find = null else if (nav.overview) nav.overview = false else nav.leave()
     }
@@ -184,6 +183,8 @@ fun App(rt: Runtime, cites: SnapshotStateList<String>, onCite: () -> Unit, share
     }
     val fresh = rt.view.defaults[targetPeer] ?: rt.view.defaults[rt.view.state.self]
     val ctx = Ctx(rt, nav, cites, onCite, LocalContext.current, fresh, { deck = it }, { renaming = it }, { picker = it }) { viewing = it }
+    // Wide as the other apps take it: there ⌘K opens search as a window, elsewhere as a page.
+    val wide = LocalConfiguration.current.screenWidthDp >= 760
     // A keyboard's shortcuts, the desktop's: Ctrl or Meta is ⌘ (⌃⌘ is both; Android keeps most Meta
     // letters for itself). In the terminal Ctrl and Esc are the shell's (^W, ^D, vim), so ⌘ is
     // Ctrl+Shift there, as in a Linux terminal.
@@ -202,13 +203,13 @@ fun App(rt: Runtime, cites: SnapshotStateList<String>, onCite: () -> Unit, share
             if (e.keyCode == KeyEvent.KEYCODE_F11) { if (e.action == KeyEvent.ACTION_DOWN) full = !full; return@shortcuts true }
             val tabs = nav.tabs
             // What a shortcut opens takes the place of any sheet up.
-            fun calm() { picker = null; nav.menu = false; deck = null; renaming = null; viewing = null; nav.usage = null }
+            fun calm() { picker = null; nav.menu = false; deck = null; renaming = null; viewing = null; nav.usage = null; nav.search = false }
             fun show(tab: String?) { calm(); nav.show(tab) }
             fun step(by: Int) {
                 val nextPage = stepPageIndex(tabs.indexOfFirst { it.id == nav.open?.id } + 1, by, tabs.size)
                 show(tabs.getOrNull(nextPage - 1)?.id)
             }
-            val inDeck = top is Screen.Home && !nav.overview && picker == null && !nav.menu && deck == null && renaming == null && viewing == null && nav.open?.ask == null
+            val inDeck = top is Screen.Home && !nav.overview && picker == null && !nav.menu && deck == null && renaming == null && viewing == null && !nav.search && nav.open?.ask == null
             if (e.action == KeyEvent.ACTION_DOWN && !cmd && !e.isAltPressed && inDeck && !nav.promptFocused) {
                 // Shift+Left / Shift+Right switch tabs when not focused in a text field.
                 if (e.isShiftPressed && (e.keyCode == KeyEvent.KEYCODE_DPAD_LEFT || e.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)) {
@@ -224,7 +225,7 @@ fun App(rt: Runtime, cites: SnapshotStateList<String>, onCite: () -> Unit, share
                 }
             }
             // The overview's keys, as its hints say them: ↑↓ select, ⏎ open, a answer, / filter.
-            if (e.action == KeyEvent.ACTION_DOWN && !cmd && !e.isAltPressed && top is Screen.Home && nav.overview && !nav.promptFocused && picker == null && !nav.menu && renaming == null) {
+            if (e.action == KeyEvent.ACTION_DOWN && !cmd && !e.isAltPressed && top is Screen.Home && nav.overview && !nav.promptFocused && picker == null && !nav.menu && renaming == null && !nav.search) {
                 val ids = tabs.map { it.id }
                 val at = ids.indexOf(nav.pick ?: nav.open?.id)
                 when (e.keyCode) {
@@ -251,8 +252,9 @@ fun App(rt: Runtime, cites: SnapshotStateList<String>, onCite: () -> Unit, share
                 KeyEvent.KEYCODE_MINUS, KeyEvent.KEYCODE_NUMPAD_SUBTRACT -> zoom = (zoom / 1.1f).coerceAtLeast(0.5f)
                 KeyEvent.KEYCODE_0 -> zoom = 1f
                 KeyEvent.KEYCODE_F -> if (e.isMetaPressed && e.isCtrlPressed) full = !full else return@shortcuts false
+                KeyEvent.KEYCODE_K -> { calm(); if (wide) nav.search = true else if (top !is Screen.Search) nav.go(Screen.Search) }
                 // Go to: Home, the conversations loaded, then the rest of the history, which `open` loads.
-                KeyEvent.KEYCODE_K, KeyEvent.KEYCODE_P -> {
+                KeyEvent.KEYCODE_P -> {
                     val to = listOf<Pair<String, () -> Unit>>("Home" to { show(null) }) + tabs.map { t -> t.name to { show(t.id) } } +
                         rt.view.home.entries.filter { en -> tabs.none { it.id == en.tab } }.map { en -> named(en.title) to { nav.overview = false; ctx.open(en.key); Unit } }
                     calm()
@@ -288,7 +290,7 @@ fun App(rt: Runtime, cites: SnapshotStateList<String>, onCite: () -> Unit, share
         val top = nav.stack.last()
         val reduced = LocalReducedMotion.current
         // Screens fade into each other briefly; one moved to often, or with reduced motion, cuts.
-        AnimatedContent(top, Modifier.fillMaxSize(), transitionSpec = {
+        AnimatedContent(top, Modifier.fillMaxSize().veiled(nav.search), transitionSpec = {
             if (reduced || Motion.often("screen", times = 6)) EnterTransition.None togetherWith ExitTransition.None
             else fadeIn(tween(160, easing = Motion.Out)) togetherWith fadeOut(tween(120, easing = Motion.In))
         }, label = "screen") { s ->
@@ -310,6 +312,7 @@ fun App(rt: Runtime, cites: SnapshotStateList<String>, onCite: () -> Unit, share
                         }
                     }
                     Screen.New -> NewScreen(ctx)
+                    Screen.Search -> Search(ctx, nav::back, Modifier.fillMaxSize(), page = true)
                     Screen.Settings -> SettingsScreen(ctx)
                     is Screen.SettingsSection -> SettingsSectionScreen(ctx, s.section)
                     Screen.Mitosis -> MitosisScreen(ctx)
@@ -340,6 +343,7 @@ fun App(rt: Runtime, cites: SnapshotStateList<String>, onCite: () -> Unit, share
         Overlay(true.takeIf { nav.menu }) { MenuSheet(ctx, nav.open.takeIf { top is Screen.Home && !nav.overview }) { nav.menu = false } }
         Overlay(deck?.let { if (it.id.isEmpty()) it else rt.view.tab(it.id) }) { t -> ModelSheet(t, ctx) { deck = null } }
         Overlay(renaming) { r -> RenameSheet(r) { renaming = null } }
+        Overlay(true.takeIf { nav.search }) { SearchWindow(ctx) { nav.search = false } }
         Overlay(viewing) { gallery -> Viewer(gallery, ctx) { viewing = null } }
     } }
 }
@@ -533,153 +537,6 @@ fun AnimatedVisibilityScope.MenuSheet(c: Ctx, t: Tab?, dismiss: () -> Unit) = Sh
         Item("Devices", v.state.summary) { c.nav.go(Screen.Mitosis) }
     }
     Spacer(Modifier.height(12.dp))
-}
-
-/** Full-screen swipeable image gallery: pinch or double-tap to zoom, swipe between images at 1x, tap to close. */
-@Composable
-fun Viewer(gallery: ImageGallery, c: Ctx, close: () -> Unit) {
-    if (gallery.refs.isEmpty()) return
-    val initial = gallery.index.coerceIn(0, gallery.refs.lastIndex)
-    val pagerState = rememberPagerState(initialPage = initial) { gallery.refs.size }
-    var zoom by remember { mutableFloatStateOf(1f) }
-    var pan by remember { mutableStateOf(Offset.Zero) }
-    var viewport by remember { mutableStateOf(IntSize.Zero) }
-    val scope = rememberCoroutineScope()
-
-    LaunchedEffect(pagerState.currentPage) {
-        zoom = 1f
-        pan = Offset.Zero
-        val page = pagerState.currentPage
-        // Wait for the active image to finish loading before prefetching neighbors on mobile.
-        gallery.refs.getOrNull(page)?.let { curRef ->
-            fetchPicture(curRef, 2048) { c.image(gallery.tab, curRef, it) }
-        }
-        listOf(page - 1, page + 1).forEach { adj ->
-            gallery.refs.getOrNull(adj)?.let { adjRef ->
-                prefetchPicture(adjRef, 2048, scope) { c.image(gallery.tab, adjRef, it) }
-            }
-        }
-    }
-
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(Color.Black)
-            .onSizeChanged { viewport = it },
-    ) {
-        HorizontalPager(
-            state = pagerState,
-            modifier = Modifier.fillMaxSize(),
-            userScrollEnabled = zoom <= 1.01f,
-        ) { page ->
-            val ref = gallery.refs[page]
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .pointerInput(page) {
-                        detectTapGestures(
-                            onTap = { if (zoom <= 1.01f) close() },
-                            onDoubleTap = {
-                                if (zoom > 1.01f) {
-                                    zoom = 1f
-                                    pan = Offset.Zero
-                                } else {
-                                    zoom = 2.5f
-                                }
-                            },
-                        )
-                    }
-                    .pointerInput(page) {
-                        awaitEachGesture {
-                            awaitFirstDown(requireUnconsumed = false)
-                            do {
-                                val event = awaitPointerEvent()
-                                val pressedCount = event.changes.count { it.pressed }
-                                if (pressedCount >= 2) {
-                                    val zoomChange = event.calculateZoom()
-                                    val panChange = event.calculatePan()
-                                    val nextZoom = (zoom * zoomChange).coerceIn(1f, 8f)
-                                    zoom = nextZoom
-                                    if (nextZoom <= 1.01f) {
-                                        pan = Offset.Zero
-                                    } else {
-                                        val maxX = viewport.width * (nextZoom - 1f) / 2f
-                                        val maxY = viewport.height * (nextZoom - 1f) / 2f
-                                        pan = Offset(
-                                            (pan.x + panChange.x).coerceIn(-maxX, maxX),
-                                            (pan.y + panChange.y).coerceIn(-maxY, maxY),
-                                        )
-                                    }
-                                    event.changes.forEach { it.consume() }
-                                } else if (zoom > 1.01f) {
-                                    val panChange = event.calculatePan()
-                                    if (panChange != Offset.Zero) {
-                                        val maxX = viewport.width * (zoom - 1f) / 2f
-                                        val maxY = viewport.height * (zoom - 1f) / 2f
-                                        pan = Offset(
-                                            (pan.x + panChange.x).coerceIn(-maxX, maxX),
-                                            (pan.y + panChange.y).coerceIn(-maxY, maxY),
-                                        )
-                                        event.changes.forEach { it.consume() }
-                                    }
-                                }
-                            } while (event.changes.any { it.pressed })
-                        }
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                val active = pagerState.currentPage == page
-                Picture(
-                    ref = ref,
-                    px = 2048,
-                    load = { c.image(gallery.tab, ref, it) },
-                    modifier = Modifier.fillMaxSize().graphicsLayer {
-                        if (active) {
-                            scaleX = zoom
-                            scaleY = zoom
-                            translationX = pan.x
-                            translationY = pan.y
-                        }
-                    },
-                )
-            }
-        }
-
-        // Non-intrusive overlay header: page counter at top-left (when > 1 image) and close button at top-right.
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp)
-                .align(Alignment.TopCenter),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            if (gallery.refs.size > 1) {
-                Box(
-                    Modifier
-                        .clip(Pane)
-                        .background(Color(0x99000000))
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                ) {
-                    T("${pagerState.currentPage + 1} / ${gallery.refs.size}", size = Size.Secondary, weight = Medium, color = Color.White)
-                }
-            } else {
-                Spacer(Modifier.width(1.dp))
-            }
-            Box(
-                Modifier
-                    .size(36.dp)
-                    .clip(Pane)
-                    .background(Color(0x99000000))
-                    .press(onClick = close)
-                    .semantics { contentDescription = "close" },
-                contentAlignment = Alignment.Center,
-            ) {
-                CloseIcon(Color.White, size = 15.dp)
-            }
-        }
-    }
 }
 
 /** Clamps a tab index into [0, count - 1], or returns -1 when no tabs are open. */

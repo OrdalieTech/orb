@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -42,7 +43,7 @@ import tech.ordalie.orb.core.Ask
 import tech.ordalie.orb.core.Tab
 
 /**
- * The redesigned screens on a 412x915dp phone, dark and light, fed the design prototype's
+ * The redesigned screens on a 412x915dp phone (a few on a 1280x800dp tablet), dark and light, fed the design prototype's
  * synthetic conversations (never anyone's data) by a stand-in for `orb app`, at a pinned clock.
  * With ORB_SCREENS_PNG set to a folder each scene is kept there as <scene>-<theme>.png.
  */
@@ -133,7 +134,7 @@ class ScreenshotsTest {
         compose.waitForIdle()
     }
 
-    // The prototype's world: four devices, six conversations and one from yesterday.
+    // The prototype's world: four devices, six conversations and one from yesterday, then older ones.
 
     private fun machine(id: String, name: String, hue: Int, self: Boolean = false) =
         JSONObject().put("id", id).put("name", name).put("self", self).put("connected", true).put("launch", !self).put("hue", hue).put("version", "0.35.1")
@@ -176,24 +177,29 @@ class ScreenshotsTest {
             .put("trace", trace(11, flatFrom = 33)).put("ask", JSONObject().put("id", "q").put("owner", "questions").put("title", QUESTION).put("choices", JSONArray(CHOICES)).put("free", true)))
         .put(tab("t-pay", "Payments latency spike", "prod", "prod-eu-1", "payments").put("busy", true).put("since", NOW - 760_000).put("cost", 2.40).put("context", 0.61).put("tokens", 122_000).put("trace", trace(3)))
         .put(tab("t-csm", "CSM", "me", "This phone", "orb-main").put("busy", true).put("since", NOW - 242_000).put("cost", 0.31).put("context", 0.18).put("tokens", 36_000).put("trace", trace(7)))
-        .put(tab("t-alp", "Alpine log parser", "iphone", "iPhone", "workspace").put("cost", 0.32).put("context", 0.18).put("tokens", 36_000))
+        .put(tab("t-alp", "Alpine log parser", "iphone", "iPhone", "workspace").put("cost", 0.32).put("context", 0.18).put("tokens", 36_000).put("trace", trace(2, flatFrom = 41)))
         .put(tab("t-rl", "Rate limiter refactor", "mac", "MacBook Pro", "acme-api").put("cost", 1.84).put("context", 0.42).put("tokens", 84_000))
-        .put(tab("t-pen", "Update Penpot on lab-3", "me", "This phone", "ops").put("cost", 0.58).put("context", 0.27).put("tokens", 54_000))
+        .put(tab("t-pen", "Update Penpot on lab-3", "me", "This phone", "ops").put("cost", 0.58).put("context", 0.27).put("tokens", 54_000).put("trace", trace(4, flatFrom = 22)))
 
     /** Another agent's conversation started these. */
     private val started get() = JSONObject().put("key", "t:mac|rl").put("who", "mac · Rate limiter refactor")
 
     private val home get() = JSONObject()
         .put("machines", JSONArray().put(machine("me", "This phone", 0, self = true)).put(machine("mac", "MacBook Pro", 1)).put(machine("prod", "prod-eu-1", 2)).put(machine("iphone", "iPhone", 3)))
+        // In the view's order: working ones first, newest run first, then the rest by latest activity.
         .put("entries", JSONArray()
             .put(entry("t:me|cos", "Chief of staff", "me", "This phone", 0, "personal", 4_000, "working", "writing", "t-cos", NOW - 4_000))
-            .put(entry("t:mac|pg", "Postgres index migration", "mac", "MacBook Pro", 1, "acme-api", 20_000, "asking", "Run the migration on staging now?", "t-pg"))
-            .put(entry("t:prod|pay", "Payments latency spike", "prod", "prod-eu-1", 2, "payments", 5_000, "working", "go test -race ./internal/payments", "t-pay", NOW - 760_000))
             .put(entry("t:me|csm", "CSM", "me", "This phone", 0, "orb-main", 8_000, "working", "Reading 4 files in platforms/desktop", "t-csm", NOW - 242_000).put("from", started))
+            .put(entry("t:prod|pay", "Payments latency spike", "prod", "prod-eu-1", 2, "payments", 5_000, "working", "go test -race ./internal/payments", "t-pay", NOW - 760_000))
+            .put(entry("t:mac|pg", "Postgres index migration", "mac", "MacBook Pro", 1, "acme-api", 20_000, "asking", "Run the migration on staging now?", "t-pg"))
             .put(entry("t:mac|rl", "Rate limiter refactor", "mac", "MacBook Pro", 1, "acme-api", 720_000, "done", "p99 4.82 ms → 0.19 ms, 42 tests pass under -race", "t-rl", unread = 2))
             .put(entry("t:me|pen", "Update Penpot on lab-3", "me", "This phone", 0, "ops", 3_700_000, "done", "Penpot stopped, OpenPencil Cloud serving design.ordalie.tech", "t-pen").put("from", started))
             .put(entry("t:iphone|alp", "Alpine log parser", "iphone", "iPhone", 3, "workspace", 7_400_000, "failed", "jq exited 5 on a malformed line at 12,480", "t-alp"))
-            .put(entry("t:mac|dt", "Design token alignment", "mac", "MacBook Pro", 1, "orb-main", 86_400_000 + 3_600_000, "done", unread = 1)))
+            .put(entry("t:mac|dt", "Design token alignment", "mac", "MacBook Pro", 1, "orb-main", 86_400_000 + 3_600_000, "done", unread = 1))
+            .put(entry("t:prod|tc", "Tailcat relay timeouts", "prod", "prod-eu-1", 2, "edge", 4 * DAY, "done", "Raised the idle timeout to 90 s; no drops in 6 h"))
+            .put(entry("t:mac|csv", "Invoice export to CSV", "mac", "MacBook Pro", 1, "acme-api", 18 * DAY, "done"))
+            .put(entry("t:iphone|fonts", "Penpot font licences", "iphone", "iPhone", 3, "design", 34 * DAY, "done"))
+            .put(entry("t:me|k8s", "Kubernetes 1.31 upgrade plan", "me", "This phone", 0, "ops", 445 * DAY, "done")))
 
     /** The world as the view says it, with [tabs] open. */
     private fun world(tabs: JSONArray = this.tabs) {
@@ -231,17 +237,49 @@ class ScreenshotsTest {
         assertEquals("mac · Rate limiter refactor", rt.view.home.entries.first { it.key == "t:me|pen" }.from?.who)
         compose.onNodeWithText("This phone · from mac · Rate limiter refactor").assertIsDisplayed()
         compose.onNodeWithText("This phone · Reading 4 files in platforms/desktop").assertIsDisplayed()
+        // Under date labels, the working ones always under Today.
+        compose.onNodeWithText("Today").assertIsDisplayed()
         shoot("home")
+        // Further down: yesterday, the last week, the last month, then months, with the year once it is another.
+        val list = compose.onNode(hasScrollToIndexAction())
+        listOf("Yesterday", "Last 7 days", "Last 30 days", "November", "October 2025").forEach { list.performScrollToNode(hasText(it)); compose.onNodeWithText(it).assertIsDisplayed() }
+        list.performScrollToNode(hasText("Kubernetes 1.31 upgrade plan"))
+        compose.waitForIdle()
+        shoot("home-older")
     }
 
-    @Test fun overview() {
+    /** Search as Home's button pushes it: the field focused; empty, a new conversation first, then every one under the date labels; typed, the best matches first. */
+    @Test fun search() {
+        world()
+        draw { c -> Search(c, {}, Modifier.fillMaxSize(), page = true) }
+        compose.onNodeWithContentDescription("search conversations").assertIsFocused()
+        compose.onNodeWithText("New conversation").assertIsDisplayed()
+        compose.onNodeWithText("Today").assertIsDisplayed()
+        shoot("search")
+        compose.onNodeWithContentDescription("search conversations").performTextInput("rate")
+        compose.waitForIdle()
+        compose.onAllNodesWithText("New conversation").assertCountEquals(0)
+        compose.onNodeWithText("Rate limiter refactor").assertIsDisplayed()
+        assertTrue(compose.onAllNodesWithText("Rate limiter refactor").fetchSemanticsNodes().first().boundsInRoot.top <
+            compose.onNodeWithText("CSM").fetchSemanticsNode().boundsInRoot.top)
+        compose.onAllNodesWithText("Postgres index migration").assertCountEquals(0)
+        shoot("search-filtered")
+    }
+
+    /** The roster under its activity field: three working traces in amber, the one asking in the ink, two at rest in faint, on one scale. */
+    private fun overview(scene: String) {
         world()
         draw { c -> c.nav.pick = "t-pay"; Overview(c) {} }
         noStamps()
         compose.onNodeWithText("Run the migration on staging now?").assertIsDisplayed()
         compose.onNodeWithText("now").assertIsDisplayed()
-        shoot("overview")
+        shoot(scene)
     }
+
+    @Test fun overview() = overview("overview")
+
+    @Config(qualifiers = WIDE)
+    @Test fun overviewWide() = overview("overview-wide")
 
     /** What the stand-in answers [intent] with, as the view would. */
     private fun answer(intent: String, result: Any) = File(dir, "answer-$intent.json").writeText(result.toString())
@@ -362,8 +400,8 @@ class ScreenshotsTest {
         shoot("new-focus")
     }
 
-    /** An image in what Orb wrote: its file read through the conversation's device, its alt under it. */
-    @Test fun image() {
+    /** The benchmark's chart as a PNG: four slow grey bars, then four fast blue ones. */
+    private fun chart(): ByteArray {
         val bitmap = Bitmap.createBitmap(960, 540, Bitmap.Config.ARGB_8888)
         android.graphics.Canvas(bitmap).apply {
             drawColor(0xFFF3F3F2.toInt())
@@ -376,7 +414,12 @@ class ScreenshotsTest {
                 drawRect(120f + i * 96f, 460f - h, 180f + i * 96f, 460f, bar)
             }
         }
-        val png = java.io.ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        return java.io.ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+    }
+
+    /** An image in what Orb wrote: its file read through the conversation's device, its alt under it. */
+    @Test fun image() {
+        val png = chart()
         picture.writeText(JSONObject().put("path", "/Users/dev/acme-api/bench/p99.png").put("name", "p99.png").put("size", png.size).put("binary", true)
             .put("mime", "image/png").put("content", java.util.Base64.getEncoder().encodeToString(png)).toString())
         rateLimiter(JSONArray()
@@ -388,6 +431,20 @@ class ScreenshotsTest {
         until("the picture never came") { cachedPicture("file:mac:/Users/dev/acme-api/bench/p99.png", 1024) != null }
         compose.onNodeWithContentDescription("p99 under 64 goroutines, mutex then lock-free").assertIsDisplayed()
         shoot("image")
+    }
+
+    /** The chart opened and double-tapped on its fast bars: 2.5× there, over the veil, its zoom at the bottom right. */
+    @Test fun imageZoomed() {
+        answer("image", JSONObject().put("data", java.util.Base64.getEncoder().encodeToString(chart())))
+        world()
+        draw { c -> Viewer(ImageGallery("t-rl", listOf("bench/p99.png"), 0), c) {} }
+        until("the picture never came") { cachedPicture("bench/p99.png", 2048) != null }
+        compose.onAllNodesWithText("250%").assertCountEquals(0)
+        compose.onRoot().performTouchInput { doubleClick(Offset(centerX + width * 0.25f, centerY)) }
+        compose.mainClock.advanceTimeBy(400)
+        compose.waitForIdle()
+        compose.onNodeWithText("250%").assertIsDisplayed()
+        shoot("image-zoomed")
     }
 
     @Test fun question() {
@@ -592,6 +649,31 @@ class ScreenshotsTest {
         assertTrue("the list still moved 48 ms in: $shown of $whole", whole > 0 && shown == whole)
     }
 
+    /**
+     * An opened run whose step under way has taken 6.5 times the median of the finished ones (7.8 s
+     * against 1.2 s): its segment has climbed 6 of its 8, the amber dot riding its end.
+     */
+    private fun overrun(scene: String) {
+        rateLimiter(JSONArray()
+            .put(you("u1", "Wire the bucket into the gateway and race it with 64 tenants."))
+            .put(run("run:3", words("Read 2 files, edited ", "`middleware.go`", ", ran ", "`go vet`"),
+                act("d1", "read", "read", "internal/gateway/middleware.go", "212 ln", 400),
+                act("d2", "read", "read", "internal/gateway/limits.go", "64 ln", 300),
+                act("d3", "edit", "edited", "internal/gateway/middleware.go", "+21 -4", 1_200),
+                act("d4", "bash", "ran", "go vet ./internal/gateway", "done", 2_900),
+                act("d5", "bash", "ran", "go test -race -count=20 ./internal/gateway", live = true, started = NOW - 7_800),
+                open = true, now = "go test -race -count=20 ./internal/gateway")))
+        draw { Chat(it, rt.view.tab("t-rl")!!) }
+        compose.onNodeWithContentDescription("run timeline", substring = true).assertExists()
+        compose.onNodeWithText("internal/gateway/limits.go").assertExists()
+        shoot(scene)
+    }
+
+    @Test fun conversationOverrun() = overrun("conversation-overrun")
+
+    @Config(qualifiers = WIDE)
+    @Test fun conversationOverrunWide() = overrun("conversation-overrun-wide")
+
     /** A long run opened: its timeline draws the last ten steps after a dashed run-in; the step list folds all but the last eight behind a line. */
     @Test fun conversationLong() {
         val kinds = listOf(listOf("read", "read", "src/auth/refresh.ts", "120 ln"), listOf("edit", "edited", "src/auth/refresh.ts", "+6 -2"), listOf("bash", "ran", "vitest run src/auth", "18 passed"))
@@ -700,6 +782,9 @@ class ScreenshotsTest {
     private companion object {
         /** 2026-12-20 14:10 UTC. */
         const val NOW = 1_797_775_800_000L
+        const val DAY = 86_400_000L
+        /** A tablet in landscape, past the 760 where the wide layout starts. */
+        const val WIDE = "w1280dp-h800dp-xhdpi"
         const val QUESTION = "Run the migration on staging now?\nCREATE INDEX CONCURRENTLY invoices_paid_idx ON invoices (paid_at) WHERE status = 'paid'; about 4.2M rows, no table lock."
         val CHOICES = listOf("Run it on staging", "Show me the plan first", "Not now")
         val MODELS = listOf("anthropic/claude-opus-5-5", "anthropic/claude-sonnet-5", "anthropic/claude-haiku-5", "openai-codex/gpt-5.5", "openai-codex/gpt-5.5-mini", "google/gemini-3-pro")
