@@ -1453,8 +1453,111 @@ func (a *app) trimGallery() {
 	}
 }
 
-// viewer shows an image whole, fetched at the window's size; a click or Escape closes it, and
-// ArrowLeft/ArrowRight or prev/next controls step through all images in the conversation.
+// zoomView is how the viewer shows an image: z times its fitted size, from 1 (fit) to maxZoom, its
+// top left at (x, y) in the viewport.
+type zoomView struct{ z, x, y float32 }
+
+// maxZoom is the most the viewer zooms past fit; zoomStep is what + and - zoom by; zoomEase is how
+// long a zoom eases.
+const (
+	maxZoom  = 8
+	zoomStep = 1.5
+	zoomEase = 160 * time.Millisecond
+)
+
+// fitSize is an iw×ih image fitted whole in a vw×vh viewport.
+func fitSize(vw, vh, iw, ih float32) (fw, fh float32) {
+	if iw <= 0 || ih <= 0 {
+		return 0, 0
+	}
+	k := min(vw/iw, vh/ih)
+	return iw * k, ih * k
+}
+
+// clampView keeps a view in bounds: its zoom from fit to maxZoom, and on each axis the image
+// centred while it is smaller than the viewport, else never panned past its edges.
+func clampView(v zoomView, vw, vh, fw, fh float32) zoomView {
+	v.z = min(max(v.z, 1), maxZoom)
+	axis := func(at, size, room float32) float32 {
+		if size <= room {
+			return (room - size) / 2
+		}
+		return min(max(at, room-size), 0)
+	}
+	v.x, v.y = axis(v.x, fw*v.z, vw), axis(v.y, fh*v.z, vh)
+	return v
+}
+
+// zoomAbout zooms v to z about the viewport's point (px, py), the point of the image under it
+// staying under it, within bounds.
+func zoomAbout(v zoomView, z, px, py, vw, vh, fw, fh float32) zoomView {
+	v = clampView(v, vw, vh, fw, fh)
+	z = min(max(z, 1), maxZoom)
+	k := z / v.z
+	return clampView(zoomView{z: z, x: px - (px-v.x)*k, y: py - (py-v.y)*k}, vw, vh, fw, fh)
+}
+
+// viewerZoom is the viewer's zoom easing from one view to the next, the viewport and fitted image
+// it was last drawn in (what the pointer zooms and pans in), and a press on it.
+type viewerZoom struct {
+	from, to         zoomView
+	at               time.Time // when the ease from `from` began; zero shows `to` at once
+	vw, vh, fw, fh   float32
+	press            ui.Point
+	pressed, dragged bool
+}
+
+// shown is the view at now, and whether it still eases there.
+func (z *viewerZoom) shown(now time.Time) (zoomView, bool) {
+	k := float32(now.Sub(z.at)) / float32(zoomEase)
+	if z.at.IsZero() || k >= 1 {
+		return clampView(z.to, z.vw, z.vh, z.fw, z.fh), false
+	}
+	e := easeOut(max(k, 0))
+	lerp := func(a, b float32) float32 { return a + (b-a)*e }
+	return clampView(zoomView{lerp(z.from.z, z.to.z), lerp(z.from.x, z.to.x), lerp(z.from.y, z.to.y)}, z.vw, z.vh, z.fw, z.fh), true
+}
+
+// target is the view the zoom settles on.
+func (z *viewerZoom) target() zoomView { return clampView(z.to, z.vw, z.vh, z.fw, z.fh) }
+
+// show moves to v, easing from what shows now when ease.
+func (z *viewerZoom) show(v zoomView, ease bool, now time.Time) {
+	cur, _ := z.shown(now)
+	z.from, z.to, z.at = cur, clampView(v, z.vw, z.vh, z.fw, z.fh), time.Time{}
+	if ease {
+		z.at = now
+	}
+}
+
+// onImage says whether the viewport's point (x, y) falls on the image as it settles.
+func (z *viewerZoom) onImage(x, y float32) bool {
+	t := z.target()
+	return x >= max(t.x, 0) && x <= min(t.x+z.fw*t.z, z.vw) && y >= max(t.y, 0) && y <= min(t.y+z.fh*t.z, z.vh)
+}
+
+// viewerSource is the sharpest picture of ref loaded so far, and its size.
+func (a *app) viewerSource(ref string) (ui.ImageSource, float32, float32) {
+	for _, px := range []int{2048, 384} {
+		key := fmt.Sprint(ref, ":", px)
+		if b := a.pics[key]; b != nil {
+			w, h := b.Size()
+			return b, float32(w), float32(h)
+		}
+		if sv := a.svgs[key]; sv != nil {
+			w, h := sv.Size()
+			return sv, w, h
+		}
+	}
+	return nil, 0, 0
+}
+
+// viewer shows an image whole over a panel veil at 96%, fitted with 24 around it; ←/→ and the
+// gallery's arrows step through the conversation's images. It zooms from fit to 8× about the
+// pointer (a trackpad's pinch, ⌘ with the wheel, a double click toggling fit and 2.5×), + and -
+// by 1.5×, 0 back to fit, easing in 160 ms (at once under Reduce Motion); zoomed, a drag or a
+// scroll pans, never past the image's edges, and the zoom shows as a percent at the bottom right.
+// A click on the veil closes it, one on the image does not; so does Escape.
 func (a *app) viewer() {
 	refs := a.viewRefs
 	if len(refs) == 0 {
@@ -1462,12 +1565,14 @@ func (a *app) viewer() {
 	}
 	a.viewIndex = min(max(a.viewIndex, 0), len(refs)-1)
 	tab := a.viewing[1]
+	c := ui.Current()
 
 	step := func(delta int) {
 		next := a.viewIndex + delta
 		if next >= 0 && next < len(refs) {
 			a.viewIndex = next
 			a.viewing[0] = refs[next]
+			a.viewZoom = viewerZoom{}
 			a.bump()
 		}
 	}
@@ -1477,20 +1582,113 @@ func (a *app) viewer() {
 		a.viewLabels = nil
 		a.trimGallery()
 		a.viewIndex = 0
+		a.viewZoom = viewerZoom{}
 		a.bump()
 	})
 	ui.DialogBase(open, func(backdrop, panel ui.Element) {
-		panel.Focusable().Label("Image viewer").OverlayShortcut(0, ui.KeyLeft, func() { step(-1) }).OverlayShortcut(0, ui.KeyRight, func() { step(1) })
+		const inset = 24
+		var vp ui.Element
+		zoom := func(v zoomView, ease bool) {
+			a.viewZoom.show(v, ease && !stillNow(), c.Now())
+			if vp.Valid() {
+				vp.Repaint()
+			}
+		}
+		zoomBy := func(k, px, py float32, ease bool) {
+			z := &a.viewZoom
+			t := z.target()
+			zoom(zoomAbout(t, t.z*k, px, py, z.vw, z.vh, z.fw, z.fh), ease)
+		}
+		atCentre := func(k float32) func() {
+			return func() { zoomBy(k, a.viewZoom.vw/2, a.viewZoom.vh/2, true) }
+		}
+		panel.Focusable().Label("Image viewer").OverlayShortcut(0, ui.KeyLeft, func() { step(-1) }).OverlayShortcut(0, ui.KeyRight, func() { step(1) }).
+			OverlayShortcut(0, ui.KeyEqual, atCentre(zoomStep)).OverlayShortcut(ui.Shift, ui.KeyEqual, atCentre(zoomStep)).
+			OverlayShortcut(0, ui.KeyMinus, atCentre(1/zoomStep)).OverlayShortcut(0, ui.Key0, func() { zoom(zoomView{z: 1}, true) })
 		panel.Focus(ui.FocusOptions{PreventScroll: true})
-		backdrop.Style(style.Background(style.RGBA(0, 0, 0, 0.92)))
-		panel.Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(24))
-		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Gap(12), style.Align(style.Center)).Children(func() {
+		backdrop.Style(style.Background(style.LightDark(light.panel.Alpha(0.96), dark.panel.Alpha(0.96))))
+		panel.Style(style.Width(style.Fill), style.Height(style.Fill))
+		pal := p()
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center)).Children(func() {
 			ui.DynamicOn(a.rev.Get, func(int) {
 				a.trimGallery()
 				for i := max(0, a.viewIndex-1); i <= min(a.viewIndex+1, len(refs)-1); i++ {
 					a.ensurePicture(refs[i], tab, 2048)
 				}
-				onPress(a.viewerPicture(refs[a.viewIndex]).Label("Close image viewer").Style(style.Grow(1), style.Basis(0), style.Width(style.Fill)), func() { open.Set(false) })
+				ref := refs[a.viewIndex]
+				vp = ui.Box().Key("viewer-image").Label("Image").Style(style.Grow(1), style.Basis(0), style.Width(style.Fill), style.MinHeight(0))
+				vp.Draw(func(pt *ui.Painter, r ui.Rect) {
+					z := &a.viewZoom
+					src, iw, ih := a.viewerSource(ref)
+					z.vw, z.vh = max(r.W-2*inset, 1), max(r.H-2*inset, 1)
+					z.fw, z.fh = fitSize(z.vw, z.vh, iw, ih)
+					if src == nil {
+						pt.Fill(ui.Rect{X: r.X + (r.W-96)/2, Y: r.Y + (r.H-96)/2, W: 96, H: 96}, pal.raised, 0)
+						return
+					}
+					v, easing := z.shown(pt.Now())
+					if easing {
+						pt.AnimationFrame()
+					}
+					frame := ui.Rect{X: r.X + inset, Y: r.Y + inset, W: z.vw, H: z.vh}
+					pt.Clip(frame, 0, func() {
+						pt.Image(src, ui.Rect{X: frame.X + v.x, Y: frame.Y + v.y, W: z.fw * v.z, H: z.fh * v.z}, ui.Contain)
+					})
+					if v.z > 1.005 {
+						l := pt.ShapeText(fmt.Sprintf("%.0f%%", v.z*100), style.Of(style.FontSize(12), style.Font(machine)), 0)
+						pt.Text(l, frame.X+frame.W-l.Width, frame.Y+frame.H+(inset-l.Height)/2, pal.faint)
+					}
+				})
+				vp.OnPinch(func(ev ui.Pinch) { zoomBy(ev.Scale, ev.X-inset, ev.Y-inset, false) })
+				vp.OnScroll(func(ev ui.ScrollEvent) bool {
+					if ev.Mods&cmd != 0 {
+						zoomBy(float32(math.Exp2(float64(-ev.DY/200))), ev.X-inset, ev.Y-inset, !ev.Precise)
+						return true
+					}
+					t := a.viewZoom.target()
+					if t.z <= 1 {
+						return false
+					}
+					zoom(zoomView{t.z, t.x - ev.DX, t.y - ev.DY}, false)
+					return true
+				})
+				vp.OnPointer(func(ev ui.PointerEvent) {
+					z := &a.viewZoom
+					switch ev.Kind {
+					case ui.PointerPress:
+						if ev.Button != 0 {
+							return
+						}
+						z.pressed, z.dragged, z.press = true, false, ui.Point{X: ev.X, Y: ev.Y}
+						if ev.Clicks == 2 {
+							z.dragged = true // a double click zooms, never closes
+							if t := z.target(); t.z > 1.005 {
+								zoom(zoomView{z: 1}, true)
+							} else {
+								zoomBy(2.5, ev.X-inset, ev.Y-inset, true)
+							}
+						}
+					case ui.PointerMove:
+						if !z.pressed {
+							return
+						}
+						dx, dy := ev.X-z.press.X, ev.Y-z.press.Y
+						if !z.dragged && dx*dx+dy*dy < 9 {
+							return
+						}
+						z.dragged, z.press = true, ui.Point{X: ev.X, Y: ev.Y}
+						if t := z.target(); t.z > 1.005 {
+							zoom(zoomView{t.z, t.x + dx, t.y + dy}, false)
+						}
+					case ui.PointerRelease:
+						if z.pressed && !z.dragged && !z.onImage(ev.X-inset, ev.Y-inset) {
+							open.Set(false)
+						}
+						z.pressed = false
+					case ui.PointerCancel:
+						z.pressed = false
+					}
+				})
 			})
 			ui.DynamicOn(a.rev.Get, func(int) {
 				curRef := refs[a.viewIndex]
@@ -1499,30 +1697,30 @@ func (a *app) viewer() {
 					curLabel = a.viewLabels[a.viewIndex]
 				}
 				filePath, isFile := strings.CutPrefix(curRef, "file:")
-				ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+				ui.Row().Style(style.Gap(12), style.Align(style.Center), style.Padding(0, 0, 16, 0)).Children(func() {
 					if curLabel != "" {
-						ui.Text(curLabel).Style(style.MaxWidth(260), style.FontSize(small), style.TextColor(texte.Alpha(0.82)), style.SingleLine(true), style.Ellipsis("…"))
+						ui.Text(curLabel).Style(style.MaxWidth(260), style.FontSize(small), style.TextColor(pal.meta), style.SingleLine(true), style.Ellipsis("…"))
 					}
 					if len(refs) > 1 {
 						arrow := func(delta int, label, glyph string) {
 							disabled := func() bool { _ = a.rev.Get(); i := a.viewIndex + delta; return i < 0 || i >= len(refs) }
-							btn := ui.Row().Label(label).Focusable().Disabled(disabled).Style(style.Width(32), style.Height(32), style.Radius(16), style.Background(style.RGBA(255, 255, 255, 0.14)), style.Justify(style.Center), style.Align(style.Center)).Children(func() {
+							btn := ui.Row().Label(label).Focusable().Disabled(disabled).Style(style.Width(32), style.Height(32), style.Radius(16), style.Background(pal.raised), style.Justify(style.Center), style.Align(style.Center)).Children(func() {
 								ui.Text(glyph).Style(style.FontSize(18), style.FontWeight(style.Weight(strong)), style.TextColor(func() style.Color {
 									if disabled() {
-										return texte.Alpha(0.35)
+										return pal.faint
 									}
-									return texte
+									return pal.fg
 								}))
 							})
 							onPress(btn, func() { step(delta) })
 						}
 						arrow(-1, "Previous image", "‹")
-						ui.Text(fmt.Sprintf("%d / %d", a.viewIndex+1, len(refs))).Style(style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(texte.Alpha(0.85)))
+						ui.Text(fmt.Sprintf("%d / %d", a.viewIndex+1, len(refs))).Style(style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(pal.meta))
 						arrow(1, "Next image", "›")
 					}
 					if isFile && filePath != "" {
-						sp := ui.Row().Label("Open side by side").Focusable().Style(style.Padding(5, 10), style.Radius(4), style.Background(style.RGBA(255, 255, 255, 0.14))).Children(func() {
-							ui.Text("split").Style(style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(texte))
+						sp := ui.Row().Label("Open side by side").Focusable().Style(style.Padding(5, 10), style.Radius(4), style.Background(pal.raised)).Children(func() {
+							ui.Text("split").Style(style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(pal.fg))
 						})
 						onPress(sp, func() {
 							peer := a.o.state.Self

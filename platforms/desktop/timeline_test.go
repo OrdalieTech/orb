@@ -52,39 +52,97 @@ func TestRunTimelineDrawsTheLastTenSteps(t *testing.T) {
 	}
 
 	// Drawn: dashes of meta on the run-in, 2 on and 3 off, and the live segment in amber.
+	at := drawnTimeline(live, now)
+	y := float32(11.25)
+	if got := at(5, y); !nearInk(got, rgb(light.meta)) {
+		t.Fatalf("no dash of the run-in at its start: %v, want meta %v", got, rgb(light.meta))
+	}
+	if got := at(7.5, y); !nearInk(got, rgb(light.panel)) {
+		t.Fatalf("no gap between dashes: %v", got)
+	}
+	// The live step has run 2 s against a median of 0.6 s, so it climbs: sampled halfway along its
+	// quadratic.
+	drawn := layTimeline(live, now.UnixMilli(), 4, 596, floor)
+	x0, x1 := drawn.xs[timelineCap-1], drawn.xs[timelineCap]
+	mx := 0.25*x0 + 0.5*(x1-0.35*(x1-x0)) + 0.25*x1
+	if got := at(mx, 11-drawn.rise/4); drawn.rise == 0 || !nearInk(got, rgb(light.amber)) {
+		t.Fatalf("the live last segment is %v, want amber %v (rise %v)", got, rgb(light.amber), drawn.rise)
+	}
+}
+
+// A running step climbs once it has taken twice the median of the finished steps drawn, 8 at most
+// by eight times, the amber dot riding its end; once it ends the line is straight again.
+func TestRunningStepClimbsPastTwiceTheMedian(t *testing.T) {
+	now := time.Now()
+	run := func(live int64, done ...int64) []timelineStep {
+		var out []timelineStep
+		for _, ms := range done {
+			out = append(out, timelineStep{verb: "read", ms: ms})
+		}
+		if live > 0 {
+			out = append(out, timelineStep{verb: "ran", started: now.UnixMilli() - live})
+		}
+		return out
+	}
+	for _, c := range []struct {
+		name  string
+		steps []timelineStep
+		rise  float32
+	}{
+		{"under twice the median", run(500, 100, 300, 500), 0},
+		{"exactly twice", run(600, 100, 300, 500), 0},
+		{"five times", run(1500, 100, 300, 500), 4},
+		{"eight times", run(2400, 100, 300, 500), 8},
+		{"far past", run(30_000, 100, 300, 500), 8},
+		{"an even count takes the upper median", run(1500, 100, 300), 4},
+		{"nothing finished to compare", run(30_000), 0},
+		{"finished", run(0, 100, 300, 30_000), 0},
+	} {
+		tl := layTimeline(c.steps, now.UnixMilli(), 4, 596, 76)
+		if math.Abs(float64(tl.rise-c.rise)) > 1e-4 {
+			t.Errorf("%s: rise %v, want %v", c.name, tl.rise, c.rise)
+		}
+	}
+
+	climbed := run(2400, 100, 300, 500)
+	at := drawnTimeline(climbed, now)
+	xs := layTimeline(climbed, now.UnixMilli(), 4, 420-4, 76).xs // four steps take the 420 minimum
+	end := xs[len(xs)-1]
+	if got := at(end, 3); !nearInk(got, rgb(light.amber)) {
+		t.Fatalf("the amber dot is not 8 above the line at the end: %v", got)
+	}
+	if got := at(end+1, 11.25); !nearInk(got, rgb(light.panel)) {
+		t.Fatalf("the running end still sits on the line: %v", got)
+	}
+}
+
+// drawnTimeline draws a run's timeline 600 wide on the light panel at 2x, its clock at now, and
+// returns its colour at a point. Reduced motion shows its nodes whole, without their entrance.
+func drawnTimeline(steps []timelineStep, now time.Time) func(x, y float32) [3]uint32 {
 	tt := ui.NewTesterWith(func() {
-		ui.Row().Style(s.Width(600), s.Height(30), s.Background(light.panel)).Children(func() {
-			runTimeline("live", live, false, false, light.panel)
+		ui.Row().Style(s.Width(600), s.Height(34), s.Background(light.panel)).Children(func() {
+			runTimeline("live", steps, false, false, light.panel)
 		})
-	}, 600, 40, ui.TesterOptions{Now: now})
+	}, 600, 40, ui.TesterOptions{Now: now, ReduceMotion: true})
 	tt.SetScale(2)
 	tt.Frame()
 	img := tt.Image()
-	at := func(x, y float32) [3]uint32 {
+	return func(x, y float32) [3]uint32 {
 		r, g, b, _ := img.At(int(x*2), int(y*2)).RGBA()
 		return [3]uint32{r >> 8, g >> 8, b >> 8}
 	}
-	rgb := func(c s.Color) [3]uint32 { return [3]uint32{uint32(c.R), uint32(c.G), uint32(c.B)} }
-	near := func(got, want [3]uint32) bool {
-		for i := range got {
-			if d := int(got[i]) - int(want[i]); d < -24 || d > 24 {
-				return false
-			}
+}
+
+func rgb(c s.Color) [3]uint32 { return [3]uint32{uint32(c.R), uint32(c.G), uint32(c.B)} }
+
+// nearInk is whether two colours are within 24 of each other on every channel.
+func nearInk(got, want [3]uint32) bool {
+	for i := range got {
+		if d := int(got[i]) - int(want[i]); d < -24 || d > 24 {
+			return false
 		}
-		return true
 	}
-	y := float32(6.25)
-	if got := at(5, y); !near(got, rgb(light.meta)) {
-		t.Fatalf("no dash of the run-in at its start: %v, want meta %v", got, rgb(light.meta))
-	}
-	if got := at(7.5, y); !near(got, rgb(light.panel)) {
-		t.Fatalf("no gap between dashes: %v", got)
-	}
-	drawn := layTimeline(live, now.UnixMilli(), 4, 596, floor)
-	mid := (drawn.xs[timelineCap-1] + drawn.xs[timelineCap]) / 2
-	if got := at(mid, y); !near(got, rgb(light.amber)) {
-		t.Fatalf("the live last segment is %v, want amber %v", got, rgb(light.amber))
-	}
+	return true
 }
 
 // sentLines records what the app sends to `orb app`, answering asks with nothing.

@@ -412,12 +412,13 @@ func TestCommandPaletteAndLauncherTypingScrollAndClickUnderStreaming(t *testing.
 	tt.Key(cmd, ui.KeyK)
 	tt.Frame()
 	tt.Frame()
-	if !a.palette || !tt.HasText("Settings") {
+	// Empty, the search panel lists New conversation and every conversation.
+	if !a.palette || !tt.HasText("New conversation") {
 		t.Fatalf("⌘K palette did not open cleanly; palette=%v texts=%q", a.palette, tt.Texts())
 	}
-	hitRect, ok := tt.Find("Settings")
+	hitRect, ok := tt.Find("Thread Topic 01")
 	if !ok {
-		t.Fatalf("Settings item not found in palette")
+		t.Fatalf("a conversation is not listed in the palette")
 	}
 	for range 5 {
 		tt.Wheel(ui.Point{X: hitRect.X + 40, Y: hitRect.Y + 10}, 0, 120, true, 0)

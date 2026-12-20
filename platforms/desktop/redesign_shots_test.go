@@ -19,6 +19,7 @@ func demoSeries(n, seed int, mode string) []int {
 	rnd := func() float64 { s = (s*9301 + 49297) % 233280; return float64(s) / 233280 }
 	v := 0.4
 	out := make([]int, n)
+	stop := 0.25 + float64(seed%5)*0.1 // where a stopped conversation went quiet
 	for i := range n {
 		v += (rnd() - 0.5) * 0.35
 		v = max(0.06, min(0.95, v))
@@ -27,6 +28,9 @@ func demoSeries(n, seed int, mode string) []int {
 			y = 0.02
 		}
 		out[i] = max(1, int(y*180))
+		if mode == "stop" && float64(i) > float64(n)*stop {
+			out[i] = 0
+		}
 	}
 	return out
 }
@@ -50,6 +54,7 @@ func redesignDemo(now time.Time, chatLive bool) (State, Home, map[string][]Row) 
 	}
 	rate := tab("rate", "Rate limiter refactor", mac, "MacBook Pro", "/Users/alex/code/acme-api")
 	rate.Context, rate.Tokens, rate.Cost = 0.42, 84_000, 1.84
+	rate.Trace = &Trace{At: at, CPS: demoSeries(60, 13, "stop")}
 	pay := tab("pay", "Payments latency spike", prod, "prod-eu-1", "/srv/payments")
 	pay.Busy, pay.Since, pay.Context, pay.Cost = true, nowMS-(12*60+40)*1000, 0.61, 2.40
 	pay.Trace = &Trace{At: at, CPS: demoSeries(60, 3, "")}
@@ -64,8 +69,10 @@ func redesignDemo(now time.Time, chatLive bool) (State, Home, map[string][]Row) 
 		Choices: []string{"Run it on staging", "Show me the plan first", "Not now"}, Free: true}
 	alp := tab("alp", "Alpine log parser", phone, "iPhone", "/workspace")
 	alp.Context, alp.Cost = 0.18, 0.32
+	alp.Trace = &Trace{At: at, CPS: demoSeries(60, 4, "stop")}
 	pen := tab("pen", "Update Penpot on lab-3", self, "", "/home/alex/ops")
 	pen.Context, pen.Cost = 0.27, 0.58
+	pen.Trace = &Trace{At: at, CPS: demoSeries(60, 21, "stop")}
 	// A chat-gateway bot's conversation: the view serves no bot identity, so it reads as any other.
 	cos := tab("cos", "Chief of staff", self, "", "/home/alex/personal")
 	cos.Busy, cos.Streaming, cos.Since, cos.Context, cos.Cost = true, true, nowMS-4_000, 0.12, 0.08
@@ -107,6 +114,27 @@ func redesignDemo(now time.Time, chatLive bool) (State, Home, map[string][]Row) 
 		entries[4].Detail, entries[4].Since, entries[4].Live = "go test -race ./internal/gateway", rate.Since, true
 		entries[4].Modified = nowMS - 5_000
 		entries[1], entries[2], entries[3], entries[4] = entries[4], entries[1], entries[2], entries[3]
+	}
+	// Older conversations, stored, so the list runs past the window under every kind of date label.
+	day := int64(24 * 3600_000)
+	for _, old := range []struct {
+		title, machine, where, folder string
+		hue                           int
+		days                          int64
+	}{
+		{"Flaky checkout e2e", mac, "MacBook Pro", "acme-web", 1, 3},
+		{"Terraform state drift", prod, "prod-eu-1", "infra", 2, 5},
+		{"Release notes for 0.35", self, "this computer", "orb-main", 0, 6},
+		{"Webhook retry backoff", mac, "MacBook Pro", "acme-api", 1, 9},
+		{"Sentry noise triage", self, "this computer", "ops", 0, 14},
+		{"Postgres vacuum tuning", prod, "prod-eu-1", "payments", 2, 21},
+		{"Onboarding copy pass", phone, "iPhone", "workspace", 3, 27},
+		{"Grafana alert rules", self, "this computer", "ops", 0, 40},
+		{"S3 lifecycle policy", prod, "prod-eu-1", "infra", 2, 52},
+		{"Parser spike in Rust", mac, "MacBook Pro", "scratch", 1, 71},
+		{"Kubernetes 1.31 upgrade", prod, "prod-eu-1", "infra", 2, 400},
+	} {
+		entries = append(entries, entry("t:old-"+old.folder+old.title[:4], old.title, old.machine, old.where, old.folder, "idle", old.hue, nowMS-old.days*day, ""))
 	}
 	// One answer finished out of sight: its row says so, from the view's count.
 	entries[5].Unread = 1
@@ -275,9 +303,10 @@ func longRunRows() []Row {
 }
 
 // TestRedesignScreenshots captures the redesigned desktop app at 1440x900, Retina, when
-// ORB_SHOWCASE_SHOT_DIR is set: conversation, a bot conversation, overview, new (and new with ⇥
-// on the model stop), usage, question and settings in both themes, and the conversation with one
-// step list opened in dark.
+// ORB_SHOWCASE_SHOT_DIR is set: conversation, the running run's step list opened (its step has
+// overrun, so its timeline climbs), a bot conversation, overview with its activity field, new (and
+// new with ⇥ on the model stop), usage, question and settings in both themes, and the
+// conversation with one finished step list opened in dark.
 func TestRedesignScreenshots(t *testing.T) {
 	dir := os.Getenv("ORB_SHOWCASE_SHOT_DIR")
 	if dir == "" {
@@ -293,10 +322,11 @@ func TestRedesignScreenshots(t *testing.T) {
 	for _, shot := range []struct {
 		scene  string
 		themes []string
-	}{{"conversation", both}, {"conversation-steps", []string{"dark"}}, {"conversation-long", []string{"dark"}}, {"bot", both}, {"overview", both}, {"new", both}, {"new-focus", both}, {"usage", both}, {"question", both}, {"settings-general", both}, {"settings-providers", []string{"light"}}, {"model-panel", both}} {
+	}{{"conversation", both}, {"conversation-steps", []string{"dark"}}, {"conversation-running", both}, {"conversation-long", []string{"dark"}}, {"bot", both}, {"overview", both}, {"new", both}, {"new-focus", both}, {"usage", both}, {"question", both}, {"settings-general", both}, {"settings-providers", []string{"light"}}, {"model-panel", both},
+		{"sidebar-dates", both}, {"search", both}, {"search-filtered", both}, {"image-zoom", both}} {
 		scene := shot.scene
 		for _, theme := range shot.themes {
-			state, home, rows := redesignDemo(now, scene == "conversation" || scene == "conversation-steps")
+			state, home, rows := redesignDemo(now, scene == "conversation" || scene == "conversation-steps" || scene == "conversation-running")
 			o := testOrb(state, home, rows)
 			a := testApp(t, o)
 			a.navMode = "sidebar"
@@ -315,6 +345,10 @@ func TestRedesignScreenshots(t *testing.T) {
 			case "conversation-steps":
 				show("rate")
 				a.expanded["rate\x00r2"] = true
+			case "conversation-running":
+				// The test run has gone 42 s against a median of 0.3 s: its segment has climbed.
+				show("rate")
+				a.expanded["rate\x00r3"] = true
 			case "conversation-long":
 				// A long run opened: its timeline shows the last 10 steps after a dashed run-in, its
 				// list every step.
@@ -347,6 +381,29 @@ func TestRedesignScreenshots(t *testing.T) {
 				*a.providerPage("orb:ed25519:DEMO_MACBOOK_0001") = providerPage{loaded: true, accounts: demoAccounts(), read: time.Now().UnixMilli() - 2*60_000}
 			case "question":
 				show("pg")
+			case "sidebar-dates", "search", "search-filtered":
+				show("rate")
+				if scene != "sidebar-dates" {
+					mac := "orb:ed25519:DEMO_MACBOOK_0001"
+					a.recordRecentFile(mac, "/Users/alex/code/acme-api/internal/ratelimit/bucket.go")
+					a.recordRecentFile(mac, "/Users/alex/code/acme-api/docs/rate-limiter.md")
+					a.openPalette()
+				}
+			case "image-zoom":
+				// The picture is the app's own Overview, drawn as a screenshot is.
+				s2, h2, r2 := redesignDemo(now, false)
+				o2 := testOrb(s2, h2, r2)
+				a2 := testApp(t, o2)
+				a2.navMode, a2.onboardDismissed, a2.overview = "sidebar", true, true
+				a2.syncTabs()
+				inner := ui.NewTesterWith(a2.view, 1440, 900, ui.TesterOptions{Now: now, Dark: theme == "dark"})
+				inner.SetScale(2)
+				frames(inner, o2)
+				inner.Advance(800 * time.Millisecond)
+				inner.Frame()
+				a.pics["shot:2048"] = ui.NewBitmap(inner.Image())
+				show("rate")
+				a.viewing, a.viewRefs, a.viewLabels = [2]string{"shot", "rate"}, []string{"shot"}, []string{"overview.png"}
 			case "settings-general", "settings-providers":
 				show("rate")
 				// The test Orb answers nothing: Settings reads the demo's providers, plugins and servers.
@@ -381,6 +438,23 @@ func TestRedesignScreenshots(t *testing.T) {
 				delete(a.reading, mac) // the test Orb answers no default: keep the demo's
 				a.defaults[mac] = &Tab{Peer: mac, Loaded: true, Model: "anthropic/claude-sonnet-4-6", Thinking: "high", Models: demoModels}
 				a.accountsOf, a.accounts = mac, demoAccounts()
+				a.bump()
+				frames(tt, o)
+			}
+			switch scene {
+			case "search-filtered":
+				tt.Type("rate")
+				frames(tt, o)
+			case "sidebar-dates":
+				// Scrolled partway, the list fades both ways.
+				tt.Scroll(ui.Point{X: 200, Y: 500}, 0, 260)
+				tt.MoveTo(ui.Point{X: 900, Y: 450})
+				frames(tt, o)
+			case "image-zoom":
+				// 2.5× about the activity field, as a double click there zooms.
+				z := &a.viewZoom
+				t0 := z.target()
+				z.show(zoomAbout(t0, 2.5, t0.x+z.fw*0.62, t0.y+z.fh*0.2, z.vw, z.vh, z.fw, z.fh), false, now)
 				a.bump()
 				frames(tt, o)
 			}

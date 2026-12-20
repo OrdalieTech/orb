@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"runtime"
+	"slices"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -383,6 +384,7 @@ func trace(tr *Trace, ink s.Color, live bool, w, h float32) ui.Element {
 		cps = means
 	}
 	samples := float32(traceSamples) / float32(group)
+	period := tracePeriod * time.Duration(group)
 	return e.Draw(func(pt *ui.Painter, r ui.Rect) {
 		base := r.Y + r.H - 1.5
 		left, right := r.X+1, r.X+r.W-4
@@ -390,45 +392,160 @@ func trace(tr *Trace, ink s.Color, live bool, w, h float32) ui.Element {
 		track.MoveTo(left, base).LineTo(right, base)
 		pt.StrokePath(&track, 1, pal.track)
 		sw := (right - left - 2) / max(samples-1, 1)
-		now := pt.Now()
-		shift := float32(0)
-		if motion(pt) {
-			shift = float32(now.Sub(time.UnixMilli(at))) / float32(tracePeriod*time.Duration(group)) * sw
-			shift = min(max(shift, 0), sw*2)
-		}
+		shift := traceSlide(pt, at, period, sw)
 		peak := 60
 		for _, v := range cps {
 			peak = max(peak, v)
 		}
-		n := len(cps)
-		pts := make([][2]float32, 0, n)
-		for i, v := range cps {
-			x := right - 2 - shift - float32(n-1-i)*sw
-			y := r.Y + r.H - 2.5 - float32(v)/float32(peak)*(r.H-5)
-			pts = append(pts, [2]float32{x, y})
+		dot := float32(0)
+		if live {
+			dot = min(2.4, r.H/5)
 		}
 		pt.Clip(ui.Rect{X: left - 1, Y: r.Y - 3, W: right - left + 6, H: r.H + 6}, 0, func() {
-			var line ui.Path
-			line.MoveTo(pts[0][0], pts[0][1])
-			for i := 1; i < len(pts); i++ {
-				x0, y0, x1, y1 := pts[i-1][0], pts[i-1][1], pts[i][0], pts[i][1]
-				mx := (x0 + x1) / 2
-				line.CubeTo(mx, y0, mx, y1, x1, y1)
+			traceLine(pt, cps, peak, right-2-shift, r.Y+r.H-2.5, r.H-5, sw, stroke, ink, dot)
+		})
+		if live {
+			traceRepaint(pt, period, sw)
+		}
+	})
+}
+
+// traceSlide is how far a trace has slid left since its newest sample ended at `at`: a step sw per
+// period, at most two while the next sample is late, none under Reduce Motion.
+func traceSlide(pt *ui.Painter, at int64, period time.Duration, sw float32) float32 {
+	if !motion(pt) {
+		return 0
+	}
+	shift := float32(pt.Now().Sub(time.UnixMilli(at))) / float32(period) * sw
+	return min(max(shift, 0), sw*2)
+}
+
+// traceLine draws samples as a trace: the newest at x right, each older one sw further left, a
+// sample of peak standing h above base, smoothed by a cubic per pair with both control points at
+// mid x. dot > 0 ends it in a dot of that radius.
+func traceLine(pt *ui.Painter, cps []int, peak int, right, base, h, sw, width float32, ink s.Color, dot float32) {
+	n := len(cps)
+	var line ui.Path
+	var x, y float32
+	for i, v := range cps {
+		x1 := right - float32(n-1-i)*sw
+		y1 := base - float32(v)/float32(peak)*h
+		if i == 0 {
+			line.MoveTo(x1, y1)
+		} else {
+			mx := (x + x1) / 2
+			line.CubeTo(mx, y, mx, y1, x1, y1)
+		}
+		x, y = x1, y1
+	}
+	if n == 1 {
+		line.LineTo(x+0.01, y)
+	}
+	pt.StrokePath(&line, width, ink)
+	if dot > 0 {
+		var d ui.Path
+		pt.FillPath(d.Circle(x, y, dot), ink)
+	}
+}
+
+// traceRepaint asks for the next frame of a sliding trace: a quarter of a device pixel's slide at a
+// time, about twice a second for a roster trace at 2x.
+func traceRepaint(pt *ui.Painter, period time.Duration, sw float32) {
+	if motion(pt) && sw > 0 {
+		step := time.Duration(float32(period) / (sw * 4 * max(pt.Scale(), 1)))
+		pt.RepaintAfter(max(step, 50*time.Millisecond))
+	}
+}
+
+// fieldTrace is a listed conversation's trace as the activity field draws it, in its tone:
+// "working" (amber), "asking" (fg) or "rest" (faint).
+type fieldTrace struct {
+	tr   *Trace
+	tone string
+}
+
+// fieldScale is the activity field's one scale: the highest sample of all its traces, at least 1.
+func fieldScale(ts []fieldTrace) int {
+	peak := 1
+	for _, ft := range ts {
+		for _, v := range ft.tr.CPS {
+			peak = max(peak, v)
+		}
+	}
+	return peak
+}
+
+// activityField is Overview's head: the last ten minutes of output from every listed conversation
+// on one time axis and one shared scale, so their heights compare. A 16 band on top carries the
+// scale (`N c/s`); the plot, inset 4 at each side and 26 above the bottom, holds registration
+// crosses in track (a column per minute, a row per quarter of the scale) over a track baseline; the
+// ruler under it ticks every 10 s, longer each minute, with numerals every other minute. Each trace
+// steps plot width / 59 per sample, newest at the right edge, and slides as a live trace does.
+// ts come quiet ones first, so the live ones draw on top; working traces end in a 4.8 dot.
+func activityField(ts []fieldTrace, h float32) ui.Element {
+	pal := p()
+	peak := fieldScale(ts)
+	scale := fmt.Sprintf("%d c/s", peak)
+	return ui.Box().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(h)).Draw(func(pt *ui.Painter, r ui.Rect) {
+		const top, ruler = 16, 26
+		plot := ui.Rect{X: r.X + 4, Y: r.Y + top, W: r.W - 8, H: r.H - top - ruler}
+		bottom := plot.Y + plot.H
+		line := func(x0, y0, x1, y1 float32, ink s.Color) {
+			var path ui.Path
+			path.MoveTo(x0, y0).LineTo(x1, y1)
+			pt.StrokePath(&path, 1, ink)
+		}
+		for c := range 11 {
+			for row := range 5 {
+				x, y := plot.X+plot.W*float32(c)/10, plot.Y+plot.H*float32(row)/4
+				line(x-3, y, x+3, y, pal.track)
+				line(x, y-3, x, y+3, pal.track)
 			}
-			if len(pts) == 1 {
-				line.LineTo(pts[0][0]+0.01, pts[0][1])
+		}
+		font := s.Of(s.FontSize(12), s.Font(machine))
+		pt.Text(pt.ShapeText(scale, font, 0), plot.X, r.Y, pal.faint)
+		line(plot.X, bottom, plot.X+plot.W, bottom, pal.track)
+		for t := range 61 {
+			x := plot.X + plot.W*float32(t)/60
+			if t%6 == 0 {
+				line(x, bottom, x, bottom+6, pal.faint)
+			} else {
+				line(x, bottom, x, bottom+3, pal.track)
 			}
-			pt.StrokePath(&line, stroke, ink)
-			if live {
-				last := pts[len(pts)-1]
-				var dot ui.Path
-				pt.FillPath(dot.Circle(last[0], last[1], min(2.4, r.H/5)), ink)
+			if t%12 == 0 {
+				text := "now"
+				if t < 60 {
+					text = fmt.Sprintf("-%d", 10-t/6)
+				}
+				l := pt.ShapeText(text, font, 0)
+				lx := x - l.Width/2
+				switch t {
+				case 0:
+					lx = x
+				case 60:
+					lx = x - l.Width
+				}
+				pt.Text(l, lx, r.Y+r.H-l.Height, pal.faint)
+			}
+		}
+		sw := plot.W / 59
+		sliding := false
+		pt.Clip(r, 0, func() {
+			for _, ft := range ts {
+				ink, width, dot := pal.faint, float32(1), float32(0)
+				switch ft.tone {
+				case "working":
+					ink, width, dot = pal.amber, 1.4, 2.4
+				case "asking":
+					ink, width = pal.fg, 1.4
+				}
+				shift := traceSlide(pt, ft.tr.At, tracePeriod, sw)
+				sliding = sliding || shift < 2*sw
+				traceLine(pt, ft.tr.CPS, peak, plot.X+plot.W-shift, bottom, plot.H, sw, width, ink, dot)
 			}
 		})
-		if live && motion(pt) && sw > 0 {
-			// A quarter of a device pixel's slide at a time: about twice a second at 2x.
-			step := time.Duration(float32(tracePeriod) * float32(group) / (sw * 4 * max(pt.Scale(), 1)))
-			pt.RepaintAfter(max(step, 50*time.Millisecond))
+		if sliding {
+			traceRepaint(pt, tracePeriod, sw)
 		}
 	})
 }
@@ -605,14 +722,15 @@ const (
 )
 
 // timeline is a run timeline laid out: the steps it draws (the last timelineCap), how long each
-// took (a running one, until now), the x of each node, and how many earlier steps the run-in
-// stands for.
+// took (a running one, until now), the x of each node, how many earlier steps the run-in stands
+// for, and how far a running step has climbed.
 type timeline struct {
 	steps   []timelineStep
 	ms      []int64
 	xs      []float32
 	cut     int
 	running bool
+	rise    float32
 }
 
 // layTimeline places a run's last steps between left and right: each segment a floor wide plus
@@ -646,7 +764,31 @@ func layTimeline(steps []timelineStep, now int64, left, right, floor float32) ti
 		acc += gap + span*share
 		tl.xs = append(tl.xs, acc)
 	}
+	tl.rise = overrun(tl.steps, tl.ms)
 	return tl
+}
+
+// overrun is how high a running step's segment has climbed as it outlasts its neighbours: nothing
+// until it has taken twice the median of the finished steps drawn, then up to 8 by eight times.
+func overrun(steps []timelineStep, ms []int64) float32 {
+	live := -1
+	var done []int64
+	for i, st := range steps {
+		if st.started > 0 {
+			live = i
+		} else {
+			done = append(done, ms[i])
+		}
+	}
+	if live < 0 || len(done) == 0 {
+		return 0
+	}
+	slices.Sort(done)
+	ratio := float64(ms[live]) / max(float64(done[len(done)/2]), 1)
+	if ratio <= 2 {
+		return 0
+	}
+	return float32(min(1, (ratio-2)/6)) * 8
 }
 
 // runTimeline is a run's timeline across the top of its opened step list: one line, a node at
@@ -654,11 +796,14 @@ func layTimeline(steps []timelineStep, now int64, left, right, floor float32) ti
 // 0.6s` under each segment (a label its segment cannot hold is left out). It draws the last 10
 // steps; a longer run arrives from the left as a dashed run-in (meta, 2 on and 3 off). The end
 // node is filled active when the run finished (crimson when its last step failed); while it
-// runs, the last segment grows in amber and ends in an amber dot. A node of a live run comes in
-// with a 120 ms fade and scale from 0.6. ground is the fill under it, which hollow nodes take.
+// runs, the last segment grows in amber and ends in an amber dot. A running step that outlasts its
+// neighbours climbs (see overrun): its segment becomes a quadratic up to its end, the dot riding
+// it, and goes straight again once the step ends. A node of a live run comes in with a 120 ms fade
+// and scale from 0.6. ground is the fill under it, which hollow nodes take.
 func runTimeline(key string, steps []timelineStep, done, failed bool, ground s.Color) ui.Element {
 	pal := p()
-	const h, line, floor = 30, float32(6), float32(76)
+	// The line sits low enough for a climbing step and its dot to stay inside.
+	const h, line, floor = 34, float32(11), float32(76)
 	n := min(len(steps), timelineCap)
 	lead := float32(0)
 	if len(steps) > timelineCap {
@@ -681,11 +826,16 @@ func runTimeline(key string, steps []timelineStep, done, failed bool, ground s.C
 				ink = pal.amber
 			}
 			var seg ui.Path
-			seg.MoveTo(xs[i], y).LineTo(xs[i+1], y)
+			seg.MoveTo(xs[i], y)
+			if st.started > 0 && tl.rise > 0 {
+				seg.QuadTo(xs[i+1]-0.35*(xs[i+1]-xs[i]), y, xs[i+1], y-tl.rise)
+			} else {
+				seg.LineTo(xs[i+1], y)
+			}
 			pt.StrokePath(&seg, stroke, ink)
 			l := pt.ShapeText(st.verb+" "+stepSecs(tl.ms[i]), font, 0)
 			if l.Width <= xs[i+1]-xs[i]-6 {
-				pt.Text(l, (xs[i]+xs[i+1]-l.Width)/2, r.Y+h-l.Height, pal.faint)
+				pt.Text(l, (xs[i]+xs[i+1]-l.Width)/2, r.Y+h-2-l.Height, pal.faint)
 			}
 		}
 		nodeMu.Lock()
@@ -714,7 +864,7 @@ func runTimeline(key string, steps []timelineStep, done, failed bool, ground s.C
 			var node ui.Path
 			switch {
 			case end && running:
-				pt.FillPath(node.Circle(x, y, 2.6*scale), pal.amber.Alpha(alpha))
+				pt.FillPath(node.Circle(x, y-tl.rise, 2.6*scale), pal.amber.Alpha(alpha))
 			case end && done && failed:
 				pt.FillPath(node.Circle(x, y, 3*scale), pal.crimson.Alpha(alpha))
 			case end && done:

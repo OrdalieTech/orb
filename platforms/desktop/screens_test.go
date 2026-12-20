@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"image"
+	"math"
 	"os"
 	"slices"
 	"strings"
@@ -580,6 +582,102 @@ func TestGalleryOnlyKeepsCurrentAndAdjacentFullImages(t *testing.T) {
 	a.trimGallery()
 	if _, ok := a.pics["four:384"]; !ok || len(a.pics) != 1 {
 		t.Fatalf("closed gallery contents %v", a.pics)
+	}
+}
+
+// The viewer zooms about a point, the image's point under it staying put, from fit to 8×; zoomed,
+// it never pans past the image's edges, and an image smaller than the viewport on an axis stays
+// centred on it.
+func TestViewerZoomsAboutAPointWithinTheImagesEdges(t *testing.T) {
+	near := func(a, b float32) bool { return math.Abs(float64(a-b)) < 1e-3 }
+	// A 2:1 image in a 1000×800 viewport fits 1000×500, centred 150 down.
+	fw, fh := fitSize(1000, 800, 2000, 1000)
+	if fw != 1000 || fh != 500 {
+		t.Fatalf("fit %v×%v", fw, fh)
+	}
+	fit := clampView(zoomView{}, 1000, 800, fw, fh)
+	if fit != (zoomView{z: 1, x: 0, y: 150}) {
+		t.Fatalf("fit view %+v", fit)
+	}
+	// 2.5× about (600, 400): the image point under it, (600, 250) of the fitted image, stays there.
+	v := zoomAbout(fit, 2.5, 600, 400, 1000, 800, fw, fh)
+	if !near(v.z, 2.5) || !near((600-v.x)/v.z, 600) || !near((400-v.y)/v.z, 250) {
+		t.Fatalf("2.5× about (600, 400): %+v", v)
+	}
+	// Never past 8, never under fit; back to fit centres again.
+	if v := zoomAbout(v, 50, 10, 10, 1000, 800, fw, fh); v.z != maxZoom {
+		t.Fatalf("zoom past 8: %+v", v)
+	}
+	if v := zoomAbout(v, 0.2, 10, 10, 1000, 800, fw, fh); v != fit {
+		t.Fatalf("zoom under fit: %+v", v)
+	}
+	// About a corner, the edges hold: zoomed 2× about (0, 0) the image's top left stays at the
+	// viewport's, the vertical centring it had being past its edge.
+	if v := zoomAbout(fit, 2, 0, 0, 1000, 800, fw, fh); v.x != 0 || v.y != 0 {
+		t.Fatalf("2× about the top left: %+v", v)
+	}
+	// Panned far, it stops at the image's edges: 2000×1000 in 1000×800 pans x in [-1000, 0], y in [-200, 0].
+	for _, c := range []struct{ in, want zoomView }{
+		{zoomView{2, 400, 400}, zoomView{2, 0, 0}},
+		{zoomView{2, -5000, -5000}, zoomView{2, -1000, -200}},
+		{zoomView{2, -300, -100}, zoomView{2, -300, -100}},
+	} {
+		if got := clampView(c.in, 1000, 800, fw, fh); got != c.want {
+			t.Errorf("clamp %+v = %+v, want %+v", c.in, got, c.want)
+		}
+	}
+	// 1.2× is still narrower than the viewport vertically (600 < 800): it stays centred that way.
+	// Near, not equal: arm64 fuses the multiply-add and lands a hair off 100.
+	if v := clampView(zoomView{1.2, -100, -300}, 1000, 800, fw, fh); !near(v.y, 100) || !near(v.x, -100) {
+		t.Fatalf("1.2× keeps the vertical centre: %+v", v)
+	}
+}
+
+// In the viewer a double click zooms to 2.5× there and back to fit, + and - step by 1.5× and 0
+// fits; a click on the image keeps it open, one on the veil closes it.
+func TestViewerZoomKeysAndClicks(t *testing.T) {
+	st := State{Self: self, Up: true, Tabs: []Tab{{ID: "x", Peer: self, Loaded: true}}}
+	o := testOrb(st, Home{Machines: machines(0)}, map[string][]Row{"x": {{Key: "1", Kind: "you", Images: []string{"img"}}}})
+	a := testApp(t, o)
+	a.show("x")
+	a.pics["img:2048"] = ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 400, 200)))
+	a.viewing, a.viewRefs = [2]string{"img", "x"}, []string{"img"}
+	tt := ui.NewTesterWith(a.view, 1080, 760, ui.TesterOptions{ReduceMotion: true})
+	frames(tt, o)
+	z := &a.viewZoom
+	if z.fw == 0 || z.target().z != 1 {
+		t.Fatalf("the image is not drawn fitted: %+v", *z)
+	}
+	mid := ui.Point{X: 24 + z.vw/2, Y: 24 + z.vh/2}
+	tt.ClickCount(mid, 1)
+	tt.ClickCount(mid, 2)
+	tt.Frame()
+	if a.viewing[0] == "" || z.target().z != 2.5 {
+		t.Fatalf("a double click on the image: open %v, zoom %+v", a.viewing[0] != "", z.target())
+	}
+	tt.ClickCount(mid, 1)
+	tt.ClickCount(mid, 2)
+	tt.Frame()
+	if z.target().z != 1 {
+		t.Fatalf("a second double click did not fit: %+v", z.target())
+	}
+	tt.Key(ui.Shift, ui.KeyEqual)
+	tt.Key(0, ui.KeyEqual)
+	if math.Abs(float64(z.target().z-2.25)) > 1e-4 {
+		t.Fatalf("+ twice: %v, want 2.25", z.target().z)
+	}
+	tt.Key(0, ui.KeyMinus)
+	if math.Abs(float64(z.target().z-1.5)) > 1e-4 {
+		t.Fatalf("- once: %v, want 1.5", z.target().z)
+	}
+	tt.Key(0, ui.Key0)
+	if z.target().z != 1 {
+		t.Fatalf("0 did not fit: %v", z.target().z)
+	}
+	tt.ClickCount(ui.Point{X: 40, Y: 40}, 1) // the veil, outside the image
+	tt.Frame()
+	if a.viewing[0] != "" {
+		t.Fatal("a click on the veil left the viewer open")
 	}
 }
 

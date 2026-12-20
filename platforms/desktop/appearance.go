@@ -42,8 +42,8 @@ func (a *app) restoreAppearance(c *ui.Context) {
 	if a.sidebarSide == "" && (prefs.SidebarSide == "left" || prefs.SidebarSide == "right") {
 		a.sidebarSide = prefs.SidebarSide
 	}
-	if a.sidebarWidth == 0 && prefs.SidebarWidth >= 190 {
-		a.sidebarWidth = min(prefs.SidebarWidth, 360)
+	if a.sidebarWidth == 0 && prefs.SidebarWidth >= minSidebarWidth {
+		a.sidebarWidth = min(prefs.SidebarWidth, maxSidebarWidth)
 	}
 	if prefs.SidebarRecent != nil {
 		a.sidebarHideRecent = !*prefs.SidebarRecent

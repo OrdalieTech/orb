@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
@@ -159,12 +160,12 @@ func TestSidebarSquaresAndGridMenu(t *testing.T) {
 	if !a.home {
 		t.Fatal("the new square did not start a conversation")
 	}
-	if err := tt.Click("Filter conversations  ·  " + keys("K") + " goes to any"); err != nil {
+	if err := tt.Click("Search  " + keys("K")); err != nil {
 		t.Fatal(err)
 	}
 	frames(tt, o)
-	if !a.sbFiltering {
-		t.Fatal("the search square did not open the filter")
+	if !a.palette {
+		t.Fatal("the search square did not open the search panel")
 	}
 }
 
@@ -195,5 +196,63 @@ func TestSidebarRowSaysWhichAgentStartedIt(t *testing.T) {
 	frames(tt, o)
 	if a.tab != "pen" {
 		t.Fatalf("clicking the row shows %q", a.tab)
+	}
+}
+
+// The date labels split the list by the row's latest activity in local calendar days: Today,
+// Yesterday, Last 7 days, Last 30 days, then the month, with its year when not this one.
+func TestDateLabelTurnsAtLocalMidnight(t *testing.T) {
+	loc := time.FixedZone("UTC+9", 9*3600)
+	at := func(y int, m time.Month, d, h, min, sec int) int64 {
+		return time.Date(y, m, d, h, min, sec, 0, loc).UnixMilli()
+	}
+	now := time.Date(2026, 12, 20, 0, 0, 30, 0, loc)
+	for _, c := range []struct {
+		ms   int64
+		want string
+	}{
+		{0, ""},
+		{at(2026, 12, 21, 9, 0, 0), "Today"}, // a clock ahead of ours
+		{at(2026, 12, 20, 0, 0, 0), "Today"},
+		{at(2026, 12, 19, 23, 59, 59), "Yesterday"},
+		{at(2026, 12, 19, 0, 0, 0), "Yesterday"},
+		{at(2026, 12, 18, 23, 59, 59), "Last 7 days"},
+		{at(2026, 12, 13, 0, 0, 0), "Last 7 days"},
+		{at(2026, 12, 12, 23, 59, 59), "Last 30 days"},
+		{at(2026, 11, 20, 0, 0, 0), "Last 30 days"},
+		{at(2026, 11, 19, 23, 59, 59), "November"},
+		{at(2026, 1, 1, 0, 0, 0), "January"},
+		{at(2025, 12, 31, 23, 59, 59), "December 2025"},
+		// 16:00 UTC on the 19th is 01:00 on the 20th here: today in local time.
+		{time.Date(2026, 12, 19, 16, 0, 0, 0, time.UTC).UnixMilli(), "Today"},
+	} {
+		if got := dateLabel(c.ms, now); got != c.want {
+			t.Errorf("%v: %q, want %q", time.UnixMilli(c.ms).In(loc), got, c.want)
+		}
+	}
+	// Past a new year, last year's months carry the year.
+	newYear := time.Date(2027, 1, 1, 0, 10, 0, 0, loc)
+	if got := dateLabel(at(2026, 12, 31, 23, 59, 0), newYear); got != "Yesterday" {
+		t.Errorf("new year's eve from new year's day: %q", got)
+	}
+	if got := dateLabel(at(2026, 11, 15, 12, 0, 0), newYear); got != "November 2026" {
+		t.Errorf("last November from January: %q", got)
+	}
+
+	// A working row is always Today; one with no known activity stays under the label above; a
+	// label that comes again keeps a key of its own.
+	rows := withGroups([]sbItem{
+		{key: "w", state: "working", modified: at(2026, 10, 1, 0, 0, 0)},
+		{key: "y", modified: at(2026, 12, 19, 8, 0, 0)},
+		{key: "u"},
+		{key: "t", modified: at(2026, 12, 20, 0, 0, 1)},
+	}, now)
+	var got []string
+	for _, r := range rows {
+		got = append(got, r.key)
+	}
+	want := []string{"group:Today", "w", "group:Yesterday", "y", "u", "group:Today#1", "t"}
+	if !slices.Equal(got, want) || !rows[0].first || rows[2].first {
+		t.Fatalf("grouped as %q, want %q", got, want)
 	}
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -59,28 +60,74 @@ func TestSearchSwitchKeepsDraftAndRestoresCaret(t *testing.T) {
 	}
 }
 
-func TestSearchPutsQuestionsAndUnreadAheadOfCurrent(t *testing.T) {
+// Empty, the search panel lists New conversation, then every conversation in the sidebar's order
+// under its date labels, as the sidebar's two-line rows; the pick follows its row as the view
+// reorders, and ⏎ opens it.
+func TestSearchListsNewConversationThenTheSidebarsOrder(t *testing.T) {
 	a, tt := searchTester(t)
 	a.o.home.Machines = append(a.o.home.Machines, Machine{ID: "there", Name: "remote", Hue: 5})
 	a.o.state.Tabs = append(a.o.state.Tabs, Tab{ID: "idle", Title: "idle"}, Tab{ID: "news", Title: "news", Unread: 2}, Tab{ID: "ask", Peer: "there", Title: "waiting", Ask: &Ask{Title: "question"}})
 	tt.Key(cmd, ui.KeyK)
 	tt.Frame()
-	rows := a.launcherTopItems()
-	if len(rows) < 4 || rows[0].title != "waiting" || rows[0].hue != 5 || rows[0].icon != nil || !rows[0].asks || rows[1].meta != "2 unread" || rows[2].title != "idle" || rows[3].title != "Project discussion" {
-		t.Fatalf("unexpected priority or device marker: %+v", rows)
+	var titles []string
+	for _, r := range a.launcherTopItems() {
+		titles = append(titles, r.title)
 	}
-	tt.Key(ui.Ctrl, ui.KeyN)
-	a.o.state.Tabs[1].Unread = 3
-	a.o.state.Tabs[1].Title = "news"
+	if want := []string{"New conversation", "Project discussion", "idle", "news", "waiting"}; !slices.Equal(titles, want) {
+		t.Fatalf("empty search lists %q, want %q", titles, want)
+	}
+	rows := a.launcherTopItems()
+	if rows[0].meta != keys("N") || rows[1].head != "Today" || rows[2].head != "" || rows[4].row == nil || rows[4].row.state != "asking" || rows[4].row.detail != "question" {
+		t.Fatalf("New conversation, the date label or the asking row: %+v", rows)
+	}
+	if !tt.HasExactText("Today") || !tt.HasExactText("New conversation") || !tt.HasExactText("question") {
+		t.Fatalf("the panel shows %q", tt.Texts())
+	}
+	for range 3 {
+		tt.Key(ui.Ctrl, ui.KeyN)
+	}
+	news := a.o.state.Tabs[2]
+	a.o.state.Tabs = append([]Tab{news}, slices.Delete(a.o.state.Tabs, 2, 3)...)
 	a.bumpData()
 	tt.Frame()
-	if a.pick != 2 || !tt.HasText("3 unread") {
-		t.Fatalf("selection didn't follow news through reorder: %d %q", a.pick, tt.Texts())
+	if a.pick != 1 {
+		t.Fatalf("the pick did not follow news to the top: %d", a.pick)
 	}
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
 	if a.tab != "news" || a.palette {
 		t.Fatalf("selected %q after background update", a.tab)
+	}
+}
+
+// Typed, the panel lists the conversations that match first, then the matching commands under
+// Commands and files under Files.
+func TestSearchGroupsCommandsAndFilesAfterConversations(t *testing.T) {
+	a, tt := searchTester(t)
+	a.o.state.Tabs = append(a.o.state.Tabs, Tab{ID: "set", Title: "Settings sync bug", Peer: self, Loaded: true})
+	a.recordRecentFile(self, "/work/settings.json")
+	tt.Key(cmd, ui.KeyK)
+	tt.Type("settings")
+	tt.Frame()
+	rows := a.launcherTopItems()
+	at := func(title string) int {
+		return slices.IndexFunc(rows, func(r launcherItem) bool { return r.title == title })
+	}
+	conv, cmdRow, file := at("Settings sync bug"), at("Settings"), at("settings.json")
+	if conv != 0 || rows[conv].row == nil || cmdRow <= conv || file <= cmdRow {
+		t.Fatalf("order: conversation %d, command %d, file %d in %+v", conv, cmdRow, file, rows)
+	}
+	if first := slices.IndexFunc(rows, func(r launcherItem) bool { return r.row == nil }); rows[first].head != "Commands" {
+		t.Fatalf("the first command is not under Commands: %+v", rows[first])
+	}
+	if first := slices.IndexFunc(rows, func(r launcherItem) bool { return r.file }); rows[first].head != "Files" {
+		t.Fatalf("the first file is not under Files: %+v", rows[first])
+	}
+	if at("Project discussion") >= 0 {
+		t.Fatal("a conversation that does not match is listed")
+	}
+	if !tt.HasExactText("Commands") || !tt.HasExactText("Files") {
+		t.Fatalf("the group labels do not show: %q", tt.Texts())
 	}
 }
 
@@ -92,6 +139,9 @@ func TestSearchPageAndArchiveKeys(t *testing.T) {
 		}
 		return nil, nil
 	})
+	for _, id := range []string{"two", "three", "four"} {
+		a.o.state.Tabs = append(a.o.state.Tabs, Tab{ID: id, Title: id + " more", Peer: self, Loaded: true})
+	}
 	tt.Key(cmd, ui.KeyK)
 	tt.Key(0, ui.KeyPageDown)
 	if a.pick < 2 {
@@ -119,7 +169,7 @@ func TestSearchIntentAndOrdering(t *testing.T) {
 		tt.Key(cmd, key)
 		tt.Frame()
 		items := a.launcherTopItems()
-		first := "Project discussion"
+		first := "New conversation"
 		if key == ui.KeyT {
 			first = "New conversation in work"
 		}
