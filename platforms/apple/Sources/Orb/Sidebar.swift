@@ -289,7 +289,7 @@ struct SideFooter: View {
         let count = orb.home.machines.count
         let on = nav.overview || nav.usage
         HStack(spacing: 8) {
-            Button { nav.openSetting(.machines) } label: {
+            Button { nav.openSetting(.mitosis) } label: {
                 HStack(spacing: 10) {
                     Text(device).font(.sans(13.5)).foregroundStyle(Ink.mute).lineLimit(1)
                     if count > 0 {

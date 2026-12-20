@@ -331,8 +331,11 @@ struct Orbit: Equatable {
 
     /// The usage windows, inner (shortest) first; windows of unknown length go outside.
     static func windows(_ usage: Usage?, at nowMs: Int64 = nowMillis()) -> [Orbit] {
-        guard let usage else { return [] }
-        let sorted = usage.windows.sorted { a, b in
+        windows(usage?.windows ?? [], at: nowMs)
+    }
+
+    static func windows(_ windows: [Window], at nowMs: Int64 = nowMillis()) -> [Orbit] {
+        let sorted = windows.sorted { a, b in
             let sa = a.span > 0 ? a.span : Int64.max, sb = b.span > 0 ? b.span : Int64.max
             return sa < sb
         }

@@ -46,6 +46,7 @@ struct Conversation: View {
     @State private var follow = true
     @State private var userScrolling = false
     @State private var scrollToBottomTick = 0
+    @State private var awayFromBottom = false
     /// Earlier messages were asked for and have not arrived yet.
     @State private var loadingEarlier = false
     @State private var dismissedActing = false
@@ -367,7 +368,7 @@ struct Conversation: View {
         let kind = orb.kind(t)
         let running = t.busy && t.ask == nil && kind != .asking
         return VStack(spacing: 8) {
-            if !follow {
+            if awayFromBottom {
                 HStack {
                     Spacer()
                     Button {
@@ -416,7 +417,7 @@ struct Conversation: View {
                 ) {
                     orb.send("abort", ["tab": t.id])
                 }
-                .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
+                .shadow(color: .black.opacity(0.05), radius: 3, y: 1)
                 .transition(pillTransition)
             }
         }
@@ -433,6 +434,7 @@ struct Conversation: View {
             Task {
                 do {
                     let out = try await orb.ask("send", ["tab": t.id, "text": text], as: Outcome.self)
+                    feed.acceptPendingSend(text)
                     nav.apply(out, orb: orb)
                 } catch {
                     feed.clearPendingSend(matching: text)
@@ -472,11 +474,14 @@ struct Conversation: View {
 
     private struct ScrollSnapshot: Equatable {
         let nearBottom: Bool
+        /// Far enough up that the way back down is worth a button.
+        let away: Bool
         let overscroll: CGFloat
     }
 
     private func transcript(feed: Feed, docked: Bool) -> some View {
-        let rows = feed.rows
+        // The note that a sent message waits is said on its bubble, not twice.
+        let rows = feed.pendingNoteKey.map { key in feed.rows.filter { $0.k != key } } ?? feed.rows
         let grouped = groupTurns(rows)
         let lastRowLive = rows.last?.live == true
 
@@ -526,7 +531,7 @@ struct Conversation: View {
                                 .padding(.horizontal, 15)
                                 .padding(.vertical, 10)
                                 .background(Ink.sunk, in: RoundedRectangle(cornerRadius: Metric.bubble, style: .continuous))
-                            Text(t.status.isEmpty ? "Sending…" : t.status)
+                            Text(feed.pendingNote.map { $0.prefix(1).uppercased() + $0.dropFirst() } ?? (t.status.isEmpty ? "Sending…" : t.status))
                                 .font(.sans(12.5))
                                 .foregroundStyle(Ink.meta)
                         }
@@ -546,7 +551,6 @@ struct Conversation: View {
                 .padding(.top, 28)
                 .padding(.bottom, 8)
                 .frame(maxWidth: .infinity)
-                .textSelection(.enabled)
             }
             .defaultScrollAnchor(Orb.demoScene == .table ? .top : .bottom, for: .initialOffset)
             // While earlier messages load, growth above keeps what is on screen where it is: the
@@ -571,10 +575,10 @@ struct Conversation: View {
             }
             .overlay(alignment: .bottom) {
                 if docked {
+                    // Close over the field: the composer's own top padding is the gap.
                     floatingControls(feed: feed)
                         .frame(maxWidth: Metric.column)
                         .padding(.horizontal, phone ? 10 : duo.stageHPad)
-                        .padding(.bottom, 8)
                 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -662,12 +666,18 @@ struct Conversation: View {
                 loadingEarlier = false
             }
             .onScrollGeometryChange(for: ScrollSnapshot.self) { g in
+                // How much content lies below what shows: read off the visible rectangle, so the
+                // composer's inset is never counted twice and the very bottom reads as the bottom.
+                let distFromBottom = g.contentSize.height - g.visibleRect.maxY
+                let nearBottom = distFromBottom <= 36
+                // The pull to Overview keeps its own measure, as tuned.
                 let maxY = max(g.contentSize.height - g.containerSize.height + g.contentInsets.bottom, -g.contentInsets.top)
-                let distFromBottom = maxY - g.contentOffset.y
-                let nearBottom = g.contentSize.height <= g.containerSize.height || distFromBottom <= 36
                 let overscroll = max(0, g.contentOffset.y - maxY)
-                return ScrollSnapshot(nearBottom: nearBottom, overscroll: overscroll)
+                return ScrollSnapshot(nearBottom: nearBottom, away: !nearBottom && distFromBottom > 80, overscroll: overscroll)
             } action: { _, snap in
+                if awayFromBottom != snap.away { awayFromBottom = snap.away }
+                // Back at the bottom by any way (a scroll, a keyboard, content shrinking): follow again.
+                if snap.nearBottom && !follow && !dragging && !userScrolling { follow = true }
                 // Disarm follow the moment a drag moves away from the bottom, so incoming stream
                 // chunks never yank the viewport back down mid-drag.
                 if dragging && !snap.nearBottom && follow {
@@ -683,8 +693,7 @@ struct Conversation: View {
             }
             .onScrollPhaseChange { oldPhase, phase, context in
                 let g = context.geometry
-                let maxY = max(g.contentSize.height - g.containerSize.height + g.contentInsets.bottom, -g.contentInsets.top)
-                let atBottom = g.contentSize.height <= g.containerSize.height || g.contentOffset.y >= maxY - 48
+                let atBottom = g.contentSize.height - g.visibleRect.maxY <= 48
                 switch phase {
                 case .interacting:
                     userScrolling = true
@@ -785,11 +794,24 @@ private struct RunningPill: View {
                 } label: {
                     HStack(spacing: phone ? 8 : 11) {
                         Stamp(kind: .working)
-                        Text(step)
-                            .font(.mono(12.5))
-                            .foregroundStyle(Ink.mute)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
+                        // A fixed slot: the pill keeps its width, and each new step rises into it
+                        // from below as the last one leaves through the top, clipped by the pill.
+                        ZStack(alignment: .leading) {
+                            Text(step)
+                                .font(.mono(12.5))
+                                .foregroundStyle(Ink.mute)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .id(step)
+                                .transition(still ? .identity : .asymmetric(
+                                    insertion: .move(edge: .bottom).combined(with: .opacity),
+                                    removal: .move(edge: .top).combined(with: .opacity)
+                                ))
+                        }
+                        .frame(width: phone ? 150 : 260, height: 20, alignment: .leading)
+                        .clipped()
+                        .animation(still ? nil : Motion.out(0.26), value: step)
                         if tab.trace != nil {
                             TraceLine(trace: tab.trace, tone: .working, width: phone ? 56 : 120, height: 18)
                         }
@@ -815,8 +837,8 @@ private struct RunningPill: View {
                 .buttonStyle(.press)
                 .accessibilityLabel("Stop")
             }
-            .padding(.horizontal, 8)
-            .frame(height: 34)
+            .padding(.horizontal, 7)
+            .frame(height: 30)
             .floating(Metric.row)
         }
         .frame(maxWidth: .infinity)
@@ -873,6 +895,8 @@ private struct TurnView: View, Equatable {
         lhs.rows == rhs.rows && lhs.first == rhs.first && lhs.tabID == rhs.tabID && lhs.tabPeer == rhs.tabPeer && lhs.tabCWD == rhs.tabCWD
     }
 
+    /// The bubble whose words can be selected, after Select text in its menu; nil for none.
+    @State private var selecting: String? = nil
     @State private var editing = false
     @State private var editDraft = ""
     @State private var saving = false
@@ -929,6 +953,7 @@ private struct TurnView: View, Equatable {
                     .padding(.horizontal, 15)
                     .padding(.vertical, 10)
                     .background(Ink.sunk, in: RoundedRectangle(cornerRadius: Metric.bubble, style: .continuous))
+                    .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: Metric.bubble, style: .continuous))
                     .environment(\.openURL, OpenURLAction { url in
                         if url.scheme == "orb-file", let raw = url.host(percentEncoded: false) ?? url.path.removingPercentEncoding {
                             let path = url.query?.removingPercentEncoding ?? raw
@@ -938,18 +963,19 @@ private struct TurnView: View, Equatable {
                         return .systemAction
                     })
                     .contextMenu {
-                        Button("Copy") { copy(you.text) }
+                        Button { copy(you.text) } label: { Label("Copy", systemImage: "doc.on.doc") }
                         if !you.entry_id.isEmpty {
-                            Button("Edit and branch") {
+                            Button {
                                 editDraft = you.text
                                 editError = ""
                                 editing = true
-                            }
+                            } label: { Label("Edit and branch", systemImage: "pencil") }
                         }
-                        Button("Copy into the composer") {
+                        Button {
                             nav.drafts[tabID] = you.text
                             nav.requestFocus(for: tabID)
-                        }
+                        } label: { Label("Copy into the composer", systemImage: "text.cursor") }
+                        ShareLink(item: you.text) { Label("Share…", systemImage: "square.and.arrow.up") }
                     }
             }
 
@@ -1017,12 +1043,17 @@ private struct TurnView: View, Equatable {
                 let gap: CGFloat = i == 0 ? 0 : (bubble && Self.words(pieces[i - 1][0]) ? 4 : 14)
                 Group {
                     if bubble {
-                        Prose(blocks: piece.compactMap(\.block), fontSize: duo.proseSize)
-                            .equatable()
-                            .padding(.vertical, 11)
-                            .padding(.horizontal, 15)
-                            .background(Ink.bubble, in: RoundedRectangle(cornerRadius: Metric.bubble, style: .continuous))
-                            .layout(Share(fraction: duo.mode.isCompact ? 0.92 : 0.86, cap: min(620, duo.proseSize * 36 + 30)))
+                        let key = piece[0].k
+                        Prose(blocks: piece.compactMap(\.block), fontSize: duo.proseSize, selecting: selecting == key) {
+                            if selecting == key { selecting = nil }
+                        }
+                        .equatable()
+                        .padding(.vertical, 11)
+                        .padding(.horizontal, 15)
+                        .background(Ink.bubble, in: RoundedRectangle(cornerRadius: Metric.bubble, style: .continuous))
+                        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: Metric.bubble, style: .continuous))
+                        .contextMenu { bubbleMenu(piece, whole: pieces.count > 1) }
+                        .layout(Share(fraction: duo.mode.isCompact ? 0.92 : 0.86, cap: min(620, duo.proseSize * 36 + 30)))
                     } else if let r = piece.first {
                         other(r)
                     }
@@ -1031,12 +1062,27 @@ private struct TurnView: View, Equatable {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .contextMenu {
-            Button("Copy answer") {
-                let text = plainAnswer
-                if !text.isEmpty { copy(text) }
-            }
+    }
+
+    /// What holding a bubble offers: copy it (or the whole answer), select some of its words,
+    /// share it, or quote it in the reply.
+    @ViewBuilder private func bubbleMenu(_ piece: [Row], whole: Bool) -> some View {
+        let text = piece.compactMap(\.block).map(\.plainText).filter { !$0.isEmpty }.joined(separator: "\n\n")
+        Button { copy(text) } label: { Label("Copy", systemImage: "doc.on.doc") }
+        if whole {
+            Button { copy(plainAnswer) } label: { Label("Copy whole answer", systemImage: "doc.on.doc.fill") }
         }
+        Button { selecting = piece[0].k } label: { Label("Select text", systemImage: "character.cursor.ibeam") }
+        Button { quote(text) } label: { Label("Quote in reply", systemImage: "arrowshape.turn.up.left") }
+        ShareLink(item: text) { Label("Share…", systemImage: "square.and.arrow.up") }
+    }
+
+    /// Puts `text` in the composer as a Markdown quote, after what is already there.
+    private func quote(_ text: String) {
+        let quoted = text.split(separator: "\n", omittingEmptySubsequences: false).map { "> " + $0 }.joined(separator: "\n")
+        let draft = nav.drafts[tabID, default: ""]
+        nav.drafts[tabID] = (draft.isEmpty ? "" : draft + "\n\n") + quoted + "\n\n"
+        nav.requestFocus(for: tabID)
     }
 
     @ViewBuilder private func other(_ r: Row) -> some View {
@@ -1728,6 +1774,11 @@ private struct CodeBlock: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .surface(Metric.row)
+        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: Metric.row, style: .continuous))
+        .contextMenu {
+            Button { copy(b.text) } label: { Label("Copy code", systemImage: "doc.on.doc") }
+            ShareLink(item: b.text) { Label("Share…", systemImage: "square.and.arrow.up") }
+        }
     }
 }
 
@@ -1776,6 +1827,12 @@ private struct TableBlock: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { room = $0 }
+            .contextMenu {
+                // Tab-separated, so it pastes into a spreadsheet as a table.
+                let text = rows.map { $0.map { $0.map(\.t).joined() }.joined(separator: "\t") }.joined(separator: "\n")
+                Button { copy(text) } label: { Label("Copy table", systemImage: "tablecells") }
+                ShareLink(item: text) { Label("Share…", systemImage: "square.and.arrow.up") }
+            }
         }
     }
 }

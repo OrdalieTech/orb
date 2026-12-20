@@ -4,8 +4,9 @@ import UIKit
 
 /// The words of one message (paragraphs, headings, list items, quotes) as one native text in the
 /// human voice (Orb Sans at 15.5, line height about 1.7), inline code in Term Curly a step off the
-/// bubble: selection runs across them, copies with formatting, and opens links natively. It is as
-/// wide as its longest line, so the bubble around it fits the words.
+/// bubble. Holding it is left to the bubble's menu; its links open with a tap. After Select text it
+/// is selectable, all of it selected, until the selection is let go (`deselected`). It is as wide
+/// as its longest line, so the bubble around it fits the words.
 struct Prose: Equatable {
     /// Answers read a touch tighter than the UI: -0.017 em on top of the font's own tracking
     /// (-0.25 at 15). Code inside them keeps Term Curly's fixed advance.
@@ -13,6 +14,12 @@ struct Prose: Equatable {
 
     let blocks: [Block]
     var fontSize: CGFloat = Size.body
+    var selecting = false
+    var deselected: () -> Void = {}
+
+    static func == (a: Prose, b: Prose) -> Bool {
+        a.blocks == b.blocks && a.fontSize == b.fontSize && a.selecting == b.selecting
+    }
 
     static func holds(_ b: Block) -> Bool { ["p", "h", "li", "quote"].contains(b.type) }
 
@@ -76,13 +83,38 @@ struct Prose: Equatable {
 }
 
 extension Prose: UIViewRepresentable {
-    final class Coordinator {
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var deselected: () -> Void = {}
+        /// Set once the selection Select text made shows, so letting it go ends selecting.
+        var armed = false
         var lastBlocks: [Block] = []
         var lastFontSize: CGFloat = 0
         var lastDark: Bool? = nil
         var cachedWidth: CGFloat = 0
         var cachedHeight: CGFloat = 0
         var cachedUsed: CGFloat = 0
+
+        func textViewDidChangeSelection(_ view: UITextView) {
+            guard view.isSelectable else { return }
+            if view.selectedRange.length > 0 {
+                armed = true
+            } else if armed {
+                armed = false
+                DispatchQueue.main.async { self.deselected() }
+            }
+        }
+
+        /// A tap on a link opens it, as a selectable text view would.
+        @objc func tapped(_ g: UITapGestureRecognizer) {
+            guard let view = g.view as? UITextView, !view.isSelectable,
+                  let at = view.closestPosition(to: g.location(in: view)) else { return }
+            let i = view.offset(from: view.beginningOfDocument, to: at)
+            guard i >= 0, i < view.attributedText.length else { return }
+            let link = view.attributedText.attribute(.link, at: i, effectiveRange: nil)
+            if let url = link as? URL ?? (link as? String).flatMap(URL.init(string:)) {
+                UIApplication.shared.open(url)
+            }
+        }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -90,7 +122,9 @@ extension Prose: UIViewRepresentable {
     func makeUIView(context: Context) -> UITextView {
         let view = UITextView()
         view.isEditable = false
-        view.isSelectable = true
+        view.isSelectable = false
+        view.delegate = context.coordinator
+        view.addGestureRecognizer(UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped(_:))))
         view.isScrollEnabled = false
         view.backgroundColor = .clear
         view.textContainerInset = .zero
@@ -101,6 +135,17 @@ extension Prose: UIViewRepresentable {
 
     func updateUIView(_ view: UITextView, context: Context) {
         let c = context.coordinator
+        c.deselected = deselected
+        if view.isSelectable != selecting {
+            view.isSelectable = selecting
+            c.armed = false
+            if selecting {
+                view.becomeFirstResponder()
+                view.selectAll(nil)
+            } else {
+                view.selectedRange = NSRange(location: 0, length: 0)
+            }
+        }
         let isDark = context.environment.colorScheme == .dark
         guard c.lastBlocks != blocks || c.lastFontSize != fontSize || c.lastDark != isDark else { return }
         c.lastBlocks = blocks
