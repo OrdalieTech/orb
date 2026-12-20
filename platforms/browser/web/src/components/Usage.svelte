@@ -1,26 +1,40 @@
 <script>
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, untrack } from "svelte";
   import { orb } from "../lib/store.svelte.js";
-  import { orbitWindows, resetSentence, windowWords } from "../lib/instrument.js";
-  import { contextOf, readAgo, usageOf } from "../lib/conversation.js";
+  import { orbitWindows, resetSentence, warmth, windowWords } from "../lib/instrument.js";
+  import { readAgo, usageAccounts } from "../lib/conversation.js";
   import { reduced, easeDrawer } from "../lib/motion.js";
-  import Dial from "./Dial.svelte";
   import Orbits from "./Orbits.svelte";
 
   // sheet: the phone's bottom sheet over the conversation; otherwise the wide page.
   let { sheet = false } = $props();
 
+  // Home borrows the latest conversation on the aimed device that reported a plan.
   let tab = $derived(orb.getTab(orb.activeTabId()));
-  let usage = $derived(usageOf(orb, tab));
-  let ctx = $derived(contextOf(tab));
+  let from = $derived(tab || (orb.state.tabs || []).find(x => x.peer === orb.getAim().machine?.id && x.usage?.windows?.length) || null);
+  let peer = $derived(from?.peer || orb.getAim().machine?.id || orb.state.self);
+  let u = $derived(usageAccounts(orb.accountsByPeer[peer], from));
   let now = $state(Date.now());
   const timer = setInterval(() => (now = Date.now()), 30000);
   onDestroy(() => clearInterval(timer));
 
-  let wins = $derived(usage ? orbitWindows(usage.windows, now) : []);
-  let caption = $derived([usage?.plan, readAgo(usage?.at, now)].filter(Boolean).join(" · "));
-  let ow = $derived(sheet ? 340 : 520);
-  let oh = $derived(sheet ? 236 : 360);
+  $effect(() => {
+    const p = peer;
+    if (p) untrack(() => orb.readMeta(p, "accounts").catch(() => {}));
+  });
+
+  const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+  const title = s => (s ? s[0].toUpperCase() + s.slice(1) : "");
+  const label = a => [a.provider_name || a.provider, title(a.plan)].filter(Boolean).join(" · ");
+  const pct = w => Math.round(w.used * 100);
+
+  let wins = $derived(u.current ? orbitWindows(u.current.windows, now) : []);
+  let summary = $derived([
+    u.accounts && `${plural(u.accounts, "account")} on ${plural(u.providers, "provider")}`,
+    readAgo(from?.usage?.at, now),
+  ].filter(Boolean).join(" · "));
+  let ow = $derived(sheet ? 340 : 480);
+  let oh = $derived(sheet ? 220 : 300);
 
   function close() {
     orb.toggleUsage(false);
@@ -54,35 +68,54 @@
   <div class="title-card head">
     <span class="kanji">活動限界</span>
     <h1>Usage</h1>
-    {#if caption}<span class="cap cap-line">{caption}</span>{/if}
+    {#if summary}<span class="cap-line">{summary}</span>{/if}
   </div>
-  <div class="use">
-    {#if wins.length}
-      <figure class="orbit-fig">
-        <Orbits windows={usage.windows} big w={ow} h={oh} draw {now} />
-      </figure>
-    {/if}
-    <div class="readouts">
-      {#each wins as w (w.name)}
-        <div class="ro">
-          <span class="th big-num">{Math.round(w.used * 100)}</span>
-          <span class="lbl"><b>% of the {windowWords(w)} used</b>{resetSentence(w.resets, now)}</span>
-        </div>
-      {/each}
-      {#if ctx}
-        <div class="ctx-row">
-          <Dial value={ctx.value} size={96} big label="context {Math.round(ctx.value * 100)}%" />
+  {#if u.current}
+    <div class="use">
+      {#if wins.length}
+        <figure class="orbit-fig">
+          <Orbits windows={u.current.windows} big w={ow} h={oh} draw {now} />
+        </figure>
+      {/if}
+      <div class="readouts">
+        <p class="who">{label(u.current)}<small>{[u.current.name, tab ? "this conversation's provider" : "the latest conversation's provider"].filter(Boolean).join(" · ")}</small></p>
+        {#each wins as w (w.name)}
           <div class="ro">
-            <span class="th mid-num">{Math.round(ctx.value * 100)}</span>
-            <span class="lbl"><b>% context, this conversation</b>{#if ctx.used && ctx.of}{ctx.used} of {ctx.of} tokens{/if}</span>
+            <span class="th big-num {warmth(w.used, 0.9)}">{pct(w)}</span>
+            <span class="lbl"><b>% of the {windowWords(w)} used</b>{resetSentence(w.resets, now)}</span>
+          </div>
+        {:else}
+          <p class="meta">This account has not reported its plan limits yet.</p>
+        {/each}
+      </div>
+    </div>
+  {/if}
+  {#if u.others.length}
+    <p class="gl">{u.current ? "other accounts" : "accounts"}</p>
+    <div class="grp">
+      {#each u.others as a (a.provider + "/" + a.id)}
+        <div class="row">
+          <p class="n">{label(a)}<small>{a.name}</small></p>
+          <div class="bars">
+            {#each orbitWindows(a.windows, now) as w (w.name)}
+              {@const tone = warmth(w.used, 0.9)}
+              <div class="bar">
+                <span>{w.name}</span>
+                <span class="t"><b class={tone} style:width="{pct(w)}%"></b></span>
+                <span class="v {tone}">{pct(w)}%</span>
+                <small>{resetSentence(w.resets, now, true)}</small>
+              </div>
+            {:else}
+              <span class="none">no plan limits reported</span>
+            {/each}
           </div>
         </div>
-      {/if}
-      {#if !wins.length && !ctx}
-        <p class="meta">This conversation has not reported its plan or context yet.</p>
-      {/if}
+      {/each}
     </div>
-  </div>
+  {/if}
+  {#if !u.current && !u.others.length}
+    <p class="meta">No connected account has reported its plan yet.</p>
+  {/if}
 {/snippet}
 
 {#if sheet}
@@ -106,26 +139,60 @@
     padding: 0 32px 24px;
     background: var(--panel);
   }
-  .head { padding: 26px 0 72px; }
+  .head { padding: 26px 0 28px; flex-wrap: wrap; row-gap: 8px; }
   .head .kanji { font-size: 34px; }
-  .cap-line { padding-bottom: 2px; font-size: 13px; color: var(--meta); }
+  .cap-line { flex-basis: 100%; font-size: 13px; color: var(--meta); }
   .use {
     display: grid;
-    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
     gap: 0 40px;
     align-items: center;
+    margin-bottom: 28px;
   }
-  .orbit-fig { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; }
-  .readouts { display: flex; flex-direction: column; gap: 26px; justify-content: center; min-width: 0; }
-  .ro { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
-  .big-num { font-size: 72px; line-height: 0.9; color: var(--fg); min-width: 1.2em; }
-  .mid-num { font-size: 40px; line-height: 0.9; color: var(--fg); }
+  .orbit-fig { margin: 0; display: flex; justify-content: center; }
+  .readouts { display: flex; flex-direction: column; gap: 18px; justify-content: center; min-width: 0; }
+  .who { font-size: 14px; font-weight: 500; color: var(--fg); }
+  .who small, .n small { display: block; font-weight: 400; font-size: 12.5px; color: var(--meta); }
+  .ro { display: flex; align-items: baseline; gap: 14px; min-width: 0; }
+  .big-num { font-size: 64px; line-height: 0.9; color: var(--fg); min-width: 1.25em; letter-spacing: -0.03em; }
+  .big-num.amber { color: var(--amber); }
+  .big-num.rupture { color: var(--rupture); }
   .lbl { display: flex; flex-direction: column; font-size: 13.5px; color: var(--meta); line-height: 1.5; }
   .lbl b { font-weight: 500; color: var(--fg); }
-  .ctx-row { display: flex; align-items: center; gap: 22px; }
   @media (max-width: 1100px) {
-    .use { grid-template-columns: 1fr; gap: 32px; }
+    .use { grid-template-columns: 1fr; gap: 24px; }
   }
+
+  /* Every other account: one tonal group, a row each, its windows as short bars. */
+  .gl { margin: 0 0 6px 2px; font-size: var(--secondary); color: var(--faint); }
+  .grp { display: flex; flex-direction: column; gap: 2px; border-radius: var(--r-box); overflow: hidden; }
+  .row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 18px;
+    align-items: center;
+    padding: 11px 14px;
+    background: var(--group);
+  }
+  .n { font-size: 14px; color: var(--fg); min-width: 0; }
+  .bars { display: grid; grid-template-columns: repeat(2, 230px); gap: 8px 18px; }
+  .bar {
+    display: grid;
+    grid-template-columns: 30px 1fr 40px;
+    gap: 2px 8px;
+    align-items: center;
+    font: 12.5px var(--font-mono);
+    color: var(--meta);
+  }
+  .bar .t { height: 1.25px; background: var(--track); position: relative; }
+  .bar .t b { position: absolute; left: 0; top: -0.6px; height: 2.5px; background: var(--fg); }
+  .bar .t b.amber { background: var(--amber); }
+  .bar .t b.rupture { background: var(--rupture); }
+  .bar .v { text-align: right; }
+  .bar .v.amber { color: var(--amber); }
+  .bar .v.rupture { color: var(--rupture); }
+  .bar small { grid-column: 2 / 4; font: 12px var(--font-human); color: var(--faint); }
+  .none { grid-column: 1 / -1; font-size: 12.5px; color: var(--faint); }
 
   .scrim {
     position: fixed;
@@ -146,10 +213,12 @@
     border-radius: var(--r-box) var(--r-box) 0 0;
     background: var(--float);
   }
-  .sheet .head { padding: 18px 0 20px; flex-wrap: wrap; row-gap: 6px; }
-  .sheet .cap-line { flex-basis: 100%; padding: 0; }
-  .sheet .use { grid-template-columns: 1fr; gap: 20px; }
-  .sheet .readouts { gap: 20px; }
-  .sheet .big-num { font-size: 60px; }
+  .sheet .head { padding: 18px 0 18px; }
+  .sheet .use { grid-template-columns: 1fr; gap: 16px; margin-bottom: 22px; }
+  .sheet .readouts { gap: 14px; }
+  .sheet .big-num { font-size: 54px; }
+  /* The sheet is already the group's tone, so its rows sit a step down on the panel's. */
+  .sheet .row { grid-template-columns: 1fr; gap: 10px; padding: 10px 12px; background: var(--panel); }
+  .sheet .bars { grid-template-columns: 1fr; }
   .sheet-close { width: 100%; margin-top: 22px; min-height: 44px; }
 </style>

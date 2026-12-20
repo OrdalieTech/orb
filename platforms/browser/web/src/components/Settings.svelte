@@ -110,7 +110,6 @@
     if (untrack(() => page) !== "providers") orb.readMeta(peer, "accounts").catch(() => {});
     if (untrack(() => page) !== "plugins") loadPlugins(peer);
     if (untrack(() => page) !== "mcp" && remote) loadMcp(remote.id);
-    if (untrack(() => page) !== "mitosis") loadMitosis();
     requestAnimationFrame(() => navEl?.querySelector(".ni.on, .ni")?.focus({ preventScroll: true }));
   });
 
@@ -568,10 +567,9 @@
     return {
       providers: { text: accts.length ? String(accts.length) : provs.length ? String(provs.filter(p => p.ready).length) : "" },
       usage: { text: plan ? `${plan.pct}%` : "" },
-      machines: { text: String(machines.length), red: machines.some(m => m.connected && m.outdated) },
       plugins: { text: on },
       mcp: waiting ? { text: String(waiting), red: true } : { text: mcpPeer ? String(mcpServers.length) : "" },
-      mitosis: { text: syncGroup?.group_id ? (syncGroup.in_sync ? "in sync" : "syncing") : "" },
+      mitosis: { text: plural(machines.length, "device"), red: machines.some(m => m.connected && m.outdated) },
     };
   });
   let selfMachine = $derived((orb.home.machines || []).find(m => m.self) || null);
@@ -826,7 +824,7 @@
           </button>
         {/each}
         {#if footer}
-          <button type="button" class="nf" onclick={() => go("machines")}>{footer}</button>
+          <button type="button" class="nf" onclick={() => go("mitosis")}>{footer}</button>
         {/if}
       </nav>
     {/if}
@@ -1000,34 +998,6 @@
             {/if}
           {/if}
 
-        {:else if page === "machines"}
-          <div class="gl">devices<span class="aside">{(orb.home.machines || []).filter(m => !m.self && m.connected).length} connected</span></div>
-          <div class="grp">
-            {#each orb.home.machines || [] as m (m.id)}
-              {@const up = m.self ? orb.state.up : m.connected}
-              {@const canUpdate = !m.self && m.connected && (m.outdated || (orb.latestRelease && m.version && newerVersion(orb.latestRelease, m.version)))}
-              <div class="row">
-                <i class="dia" style:--u={m.connected || m.self ? hueOf(m) : "var(--track)"}></i>
-                <button type="button" class="l lb" disabled={m.self || !(m.running?.length || (m.launch && m.connected))} onclick={() => {
-                  if (m.running?.length) orb.openEntry(`i:${m.running[0].instance}`);
-                  else if (m.launch && m.connected) orb.explorerPeer = m.id;
-                }}>
-                  {m.self ? m.name || "this tab" : m.name}
-                  <small>{updatingPeer[m.id] || [m.self ? "this tab" : up ? "connected" : "offline", m.version && `orb ${m.version}`, m.self ? "" : m.launch ? "starts conversations" : m.outdated ? "update needed" : "follows only"].filter(Boolean).join(" · ")}</small>
-                </button>
-                {#if canUpdate && !updatingPeer[m.id]}<button type="button" class="kb primary" onclick={() => updateRemoteDevice(m)}>update</button>{/if}
-                <button type="button" class="kb" onclick={() => orb.openDeviceMenu(m)} aria-label="{m.name} options" title="Colour, providers, plugins, rename, forget">···</button>
-              </div>
-            {/each}
-          </div>
-          <div class="gl">pairing</div>
-          <div class="grp">
-            <div class="row">
-              <span class="l">Pair a device<small>An invite link, a code, or SSH.</small></span>
-              <button type="button" class="kb primary" onclick={() => (orb.spreadModalOpen = true)}>pair</button>
-            </div>
-          </div>
-
         {:else if page === "plugins"}
           {@render machineRow(deviceList, "")}
           {#if loadingPlugins && !pluginsPeer}
@@ -1134,16 +1104,35 @@
           {/if}
 
         {:else if page === "mitosis"}
+          <div class="gl">devices<span class="aside">{(orb.home.machines || []).filter(m => !m.self && m.connected).length} connected</span></div>
+          <div class="grp">
+            {#each orb.home.machines || [] as m (m.id)}
+              {@const up = m.self ? orb.state.up : m.connected}
+              {@const canUpdate = !m.self && m.connected && (m.outdated || (orb.latestRelease && m.version && newerVersion(orb.latestRelease, m.version)))}
+              <div class="row">
+                <i class="dia" style:--u={m.connected || m.self ? hueOf(m) : "var(--track)"}></i>
+                <button type="button" class="l lb" disabled={m.self || !(m.running?.length || (m.launch && m.connected))} onclick={() => {
+                  if (m.running?.length) orb.openEntry(`i:${m.running[0].instance}`);
+                  else if (m.launch && m.connected) orb.explorerPeer = m.id;
+                }}>
+                  {m.self ? m.name || "this tab" : m.name}
+                  <small>{updatingPeer[m.id] || [m.self ? "this tab" : up ? "connected" : "offline", m.version && `orb ${m.version}`, m.self ? "" : m.launch ? "starts conversations" : m.outdated ? "update needed" : "follows only"].filter(Boolean).join(" · ")}</small>
+                </button>
+                {#if canUpdate && !updatingPeer[m.id]}<button type="button" class="kb primary" onclick={() => updateRemoteDevice(m)}>update</button>{/if}
+                <button type="button" class="kb" onclick={() => orb.openDeviceMenu(m)} aria-label="{m.name} options" title="Colour, providers, plugins, rename, forget">···</button>
+              </div>
+            {/each}
+          </div>
           {#if syncGroup?.group_id}
             {@const members = syncGroup.members || []}
             {@const owners = new Set(syncGroup.owners || [])}
             {@const names = syncGroup.names || {}}
-            <div class="gl">sync group<span class="aside">{syncGroup.in_sync ? "in sync" : "syncing"} · {plural(members.length, "device")}</span></div>
+            <div class="gl">sync<span class="aside">{syncGroup.in_sync ? "in sync" : "syncing"} · {plural(members.length, "member")}</span></div>
             <div class="grp">
-              {#each members as id (id)}
-                {@const m = orb.getMachine(id)}
-                {@const display = id === orb.me ? (names[id] || tabName()) : (m?.name || names[id] || shortPeer(id))}
-                {@const tags = [id === orb.me && "this tab", owners.has(id) && "owner", m && !m.self && (m.connected ? "connected" : "offline")].filter(Boolean)}
+              <!-- Devices are listed above: here only the members that are not, like other tabs. -->
+              {#each members.filter(id => !orb.getMachine(id)) as id (id)}
+                {@const display = id === orb.me ? (names[id] || tabName()) : (names[id] || shortPeer(id))}
+                {@const tags = [id === orb.me && "this tab", owners.has(id) && "owner"].filter(Boolean)}
                 <div class="row"><span class="l">{display}<small>{tags.join(" · ") || "sync member"}</small></span></div>
               {/each}
               <div class="row">
@@ -1154,6 +1143,24 @@
           {:else}
             <p class="note">This tab is not in a sync group yet: pair a device to start one.</p>
           {/if}
+          <div class="gl">pairing</div>
+          <div class="grp">
+            <div class="row">
+              <span class="l">Invite a device<small>A link and a QR code the other device opens or scans, or SSH.</small></span>
+              <button type="button" class="kb primary" onclick={() => (orb.spreadModalOpen = true)}>invite</button>
+            </div>
+            <div class="row">
+              <span class="l">Paste a code<small>The code orb mitosis --browser prints on a laptop or server.</small></span>
+              <button type="button" class="kb" onclick={() => (orb.spreadModalOpen = "join")}>paste</button>
+            </div>
+          </div>
+          <div class="gl">shared files</div>
+          <div class="grp">
+            <div class="row">
+              <span class="l">Shared files<small>The Mitosis pack every device in the group reads and writes.</small></span>
+              <button type="button" class="kb" onclick={() => { close(); orb.launcherMode = "shared"; }}>browse</button>
+            </div>
+          </div>
           <div class="gl">this tab</div>
           <div class="grp">
             <div class="row">
@@ -1163,10 +1170,6 @@
             <div class="row">
               <span class="l">Mitosis map<small>Devices and their conversations, drawn as they connect.</small></span>
               <button type="button" class="kb" onclick={() => orb.toggleMitosisMap()}>open</button>
-            </div>
-            <div class="row">
-              <span class="l">Pair a device<small>Each device is approved by fingerprint on its own screen.</small></span>
-              <button type="button" class="kb" onclick={() => (orb.spreadModalOpen = true)}>pair</button>
             </div>
             <div class="row">
               <span class="l">Forget this tab<small>Leaves the sync group and wipes local storage here.</small></span>

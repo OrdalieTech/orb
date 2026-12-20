@@ -2,9 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { ICONS, modelGroups, modelName, SECTIONS, windowUsed } from "../src/lib/settings.js";
 
-test("the Settings nav lists its eight sections, each with a kanji and a 16px icon", () => {
-  assert.deepEqual(SECTIONS.map(s => s.id), ["general", "providers", "usage", "machines", "plugins", "mcp", "mitosis", "shortcuts"]);
-  assert.deepEqual(SECTIONS.map(s => s.kanji), ["一般", "接続", "活動限界", "端末", "拡張", "連携", "同期", "鍵盤"]);
+test("the Settings nav lists its seven sections, each with a kanji and a 16px icon", () => {
+  assert.deepEqual(SECTIONS.map(s => s.id), ["general", "providers", "usage", "mitosis", "plugins", "mcp", "shortcuts"]);
+  assert.deepEqual(SECTIONS.map(s => s.kanji), ["一般", "接続", "活動限界", "同期", "拡張", "連携", "鍵盤"]);
   for (const s of SECTIONS) assert.ok(ICONS[s.id], s.id);
 });
 

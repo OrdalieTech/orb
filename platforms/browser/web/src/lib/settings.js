@@ -7,10 +7,9 @@ export const SECTIONS = [
   { id: "general", kanji: "一般", name: "General" },
   { id: "providers", kanji: "接続", name: "Providers" },
   { id: "usage", kanji: "活動限界", name: "Usage" },
-  { id: "machines", kanji: "端末", name: "Machines" },
+  { id: "mitosis", kanji: "同期", name: "Mitosis" },
   { id: "plugins", kanji: "拡張", name: "Plugins" },
   { id: "mcp", kanji: "連携", name: "MCP" },
-  { id: "mitosis", kanji: "同期", name: "Mitosis" },
   { id: "shortcuts", kanji: "鍵盤", name: "Shortcuts" },
 ];
 
@@ -19,7 +18,6 @@ export const ICONS = {
   general: '<circle cx="8" cy="8" r="2.4"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/>',
   providers: '<rect x="2" y="3" width="12" height="4" rx="1"/><rect x="2" y="9" width="12" height="4" rx="1"/><path d="M5 5h.01M5 11h.01"/>',
   usage: '<ellipse cx="8" cy="8" rx="6" ry="3.2"/><circle cx="12.6" cy="9.6" r="1" fill="currentColor"/>',
-  machines: '<rect x="2" y="3" width="12" height="8" rx="1"/><path d="M6 13.5h4"/>',
   plugins: '<rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1" fill="currentColor"/>',
   mcp: '<path d="M6 10l4-4"/><path d="M7 4.5l1.5-1.5a2.5 2.5 0 013.5 3.5L10.5 8M9 11.5L7.5 13a2.5 2.5 0 01-3.5-3.5L5.5 8"/>',
   mitosis: '<circle cx="5.5" cy="8" r="3.5"/><circle cx="10.5" cy="8" r="3.5"/>',
