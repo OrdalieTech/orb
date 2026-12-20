@@ -17,7 +17,9 @@ match the intent and say so in the commit body.
 2. **Reading first.** One centred column (740 max), prose at 15.5 with generous line height, the
    work of tools folded into one line per turn. Nothing competes with the answer.
 3. **Every drawn line is a measurement.** Dials, orbits, traces and timelines encode a number the
-   view really has. No decorative lines, grids, stripes, glows, mascots or illustrations.
+   view really has. No decorative lines, stripes, glows, mascots or illustrations, and a grid or
+   ruler only where it marks real units. Curves draw relations (the route), straight lines draw
+   time. The one spectacular piece is Overview's activity field; everything else stays quiet.
 4. **Colour is a touch, never a pane.** State colour lives in stamps, short text, keys, traces and
    dial arcs. The one exception is the question takeover, which is full vermilion on purpose.
 5. **Flat content, lifted controls.** Everything is separated by tone, never by lines: no
@@ -105,9 +107,17 @@ are 1.25px (scale with density), round caps and joins.
 (`panel`). No status line: its controls live in the composer.
 
 - **Sidebar.** Only conversations, as minimal as a good chat app. Top: the wordmark, then two
-  square icon buttons, search and new conversation (`⌘N`). No navigation list. Then one list of
-  conversations ordered by latest activity (a working one by when its run began, so steps streaming in never move it; never grouped by device), split by sentence-case
-  time labels (`Today`, `Yesterday`, `Earlier`) in `faint`. Rows carry no prefix of any
+  square icon buttons, search (`⌘K`, opening the search panel) and new conversation (`⌘N`). No
+  navigation list. Then one list of conversations, never grouped by device: working ones lead,
+  newest run first (they are active now, and steps streaming in never make them trade places),
+  then the rest by latest activity. Subtle date labels split it, sentence case, caption size,
+  `faint`, no line or fill, 14 above each but the first: `Today` (working ones always fall
+  here), `Yesterday`, `Last 7 days`, `Last 30 days`, then the month (`November`, with the year
+  when it is not this one), by the row's latest activity in local time. The list fades into the
+  top bar over its first 32 and into the footer over its last 32, each only while more of it
+  lies that way, as the conversation's log fades under its header. The edge between the sidebar
+  and the pane drags its width (200 to 420, default 272; the cursor turns to resize over a 6 wide
+  strip on the edge) and the width is remembered. Rows carry no prefix of any
   kind (no icon, stamp, trace, avatar or diamond in front): the owner rejected that pattern.
   Line one is the title and, right-aligned, the age, or the running time in amber Light
   numerals while working, or `now` in red ink when it needs you. Line two is a plain subtitle:
@@ -158,6 +168,8 @@ are 1.25px (scale with density), round caps and joins.
   icon or mark: the title with the question (red ink), step (Term Curly), failure (crimson) or
   result underneath; device; output trace for the last 10 minutes; elapsed (amber while working,
   `now` in red ink when it needs you); cost; context dial and percent. Header: kanji, title, counts with working in amber and needs you in red ink.
+  Between the header and the roster sits the activity field (see Components), shown only while at
+  least one listed conversation has a trace.
   Keyboard hints under the roster: `↑↓ select`, `⏎ open`, `a answer`, `/ filter` (conversations are never closed; see DECISIONS).
 - **New conversation (新規).** Everything centred: the kanji title, the route, and the composer
   just below it. The route is device, folder, model and reasoning as stops, each a control: a
@@ -185,8 +197,9 @@ are 1.25px (scale with density), round caps and joins.
   rows with square number keys (the suggested one white with red text), and `1–3 answer`, `tab
   type a reply`, `esc later` at the bottom right.
 
-**Phones and narrow Web.** One column. Home is the activity list (the same two-line rows, full
-width, search and new at the top, the grid button at the bottom) with the composer at the bottom starting a new conversation and the route
+**Phones and narrow Web.** One column. Home is the activity list (the same two-line rows and
+date labels, full width, search and new at the top, the grid button at the bottom; search
+pushes the search panel as a page with its field focused) with the composer at the bottom starting a new conversation and the route
 above it. A conversation is header, log and floating dock; the composer foot keeps the model,
 context dial and plan orbits (tapping them opens a sheet with the Usage content). Overview is the
 roster as two-line rows with no leading stamp: title and preview, then device, trace, elapsed
@@ -269,6 +282,27 @@ the account and `providers ›`. Prototype `v19-model-*`.
   `-`, `` ` ``, `[ ]`, `←`, `→` and `done`. `⌘F` (or the system find) searches the file; each
   file reopens with the cursor where you left it.
 
+**Search (検索).** `⌘K` anywhere, or the sidebar's search button, opens one panel:
+a window over the frosted veil, as Settings, 640 wide and at most 560 high, centred a fifth down
+the window. On top the field, no box: Orb Sans 15, placeholder `Search conversations`, `esc` in
+Term Curly `faint` at the right. Empty, it lists `New conversation` with `⌘N` first, then every
+conversation under the sidebar's date labels and in its order. Typing filters at once, on the
+title, folder, device and preview line, best matches first; commands and files that match
+follow under `Commands` and `Files` labels. Rows are the sidebar's two lines (title and age,
+then device, folder or preview); the picked row has the `sunk` fill. `↑↓` move, `⏎` opens,
+`esc` closes; a click opens. On phones the search button pushes the same list as a page with
+the field focused. Message text is not searched yet: the view does not serve it.
+
+**Image viewer.** An opened image fills the window over a `panel` veil at 96%, fitted with 24
+around it (none on phones), with the gallery's `←` `→` when there are several. It zooms from fit
+up to 8×, always about the pointer or the fingers: pinch (a trackpad's or the fingers), `⌘`
+with the scroll wheel, or a double click or double tap (fit to 2.5× there, and back). Zoomed,
+a drag or a scroll pans, never past the image's edges, and the zoom shows as `250%` in Term
+Curly 12 `faint` at the bottom right; at fit nothing shows. Keys: `+` and `-` step by 1.5×, `0`
+fits, `esc` closes. A click (or tap) on the veil outside the image closes it; a click on the
+image no longer does. On phones a swipe down at fit closes it, and at fit a sideways swipe
+moves through the gallery. Zoom eases in 160 ms, without easing under reduced motion.
+
 ## Components
 
 - **Stamp.** Kanji on a filled radius-2 block, 20px tall: 作業中 `amber` on-amber text, 問
@@ -281,6 +315,20 @@ the account and `providers ›`. Prototype `v19-model-*`.
 - **Trace.** A smooth line through the samples (newest on the right) over a `track` baseline;
   a 2.4px dot on the newest sample while live. Amber while working, `fg` when the conversation
   waits on you (the line drops flat), `faint` once stopped.
+- **Activity field.** Overview's head: the last ten minutes of output from every listed
+  conversation with a trace, on one time axis and one shared scale so their heights compare.
+  136 high on wide panes, 118 on phones, inset 32 (16 on phones) at the sides and 16 (10) below.
+  A 16 band on top carries the scale, `N c/s` (the highest sample of all traces) in Term Curly 12
+  `faint`, top left. The plot is inset 4 at each side and 26 above the bottom for the ruler.
+  Registration crosses in `track` (arms 3, stroke 1) mark a column per minute (11, from 0 to 10)
+  and a row per quarter of the scale (5); a `track` baseline closes the plot. The ruler ticks
+  every 10 s (61 ticks), 3 long in `track` and 6 long in `faint` on each minute, with Term Curly
+  12 `faint` numerals every other minute along the bottom (`-10 -8 -6 -4 -2 now`, the first
+  anchored left, `now` right). Each trace steps plot width / 59 per sample with the newest at the
+  right edge, slides like a live trace, and is smoothed the same way (cubic, control points at
+  mid x). Working traces are `amber` at 1.4, asking `fg` at 1.4, the rest `faint` at 1, drawn
+  rest first so the live ones sit on top; working traces end in a 4.8 dot. Hidden from
+  assistive technology.
 - **Context dial.** 270° arc open at the bottom. Large: 31 ticks, every fifth longer, ticks up
   to the value in the arc colour, a needle and centre dot in `fg`. Small (15 to 18px): a thin
   track arc, the value arc and a needle.
@@ -294,7 +342,12 @@ the account and `providers ›`. Prototype `v19-model-*`.
   filled `active` when the turn finished; while running the last segment grows in `amber` and
   ends in an amber dot. It draws at most the last 10 steps: a longer run arrives from the left as
   a 28px dashed run-in (`meta`, 2 on, 3 off) standing for the earlier steps, so the line stays
-  legible with its labels instead of becoming a chain of dots. The step list below keeps every
+  legible with its labels instead of becoming a chain of dots. A running step that outlasts its
+  neighbours climbs: with `ratio` its elapsed time over the median of the finished steps drawn,
+  `rise = 0` up to 2 and `min(1, (ratio − 2) / 6) × 8` beyond, and its segment becomes a quadratic
+  from `(x0, y)` to `(x1, y − rise)` with the control point at `(x1 − 0.35 (x1 − x0), y)`; the
+  amber dot rides its end, and the line goes straight again once the step ends. The timeline is
+  34 high with the line at 11, so the climb stays inside. The step list below keeps every
   step: past 8 it shows the last 8 and folds the earlier ones behind `N earlier steps`, one tap
   away.
 - **Earlier messages.** Loading older messages never moves what is on screen: the control turns

@@ -9,6 +9,8 @@ Desktop, Web, Android and iOS share a new look (`docs/DESIGN.md`): Orb Sans for 
 
 A new conversation's route (device, folder, model, reasoning) is drawn as one thin line hopping between rings, with reasoning as an encoder needle; values are never cut in the middle, and the focused stop only lights up in amber once you move through the stops with ⇥. The running pill is a capsule with a soft shadow, phones use slightly smaller text, and Orb Sans is set a little tighter.
 
+Search is one panel on `⌘K` and the sidebar's search button: new conversation first, then every conversation under date labels, filtered as you type, then matching commands and files (a page of its own on phones). The sidebar and phone Home split by date (Today, Yesterday, Last 7 days, Last 30 days, then by month), working conversations lead them, newest run first, and the desktop sidebar resizes from its edge again. Opened images zoom up to 8× about the pointer or fingers and pan. Overview opens on an activity field, every conversation's last ten minutes of output on one scale, and a running step that outlasts its neighbours climbs on the run timeline.
+
 Files work like notes: `+ new` opens an empty editor at once, named from its first line and written when you leave it; open files save themselves as you type and say so when another device changed them first, instead of overwriting; markdown lists continue on Enter and code keeps its indentation. A new file can name folders that do not exist yet, and the device makes them.
 
 Android now shows images a reply links in markdown, read from the conversation's device; before, they were dropped.
