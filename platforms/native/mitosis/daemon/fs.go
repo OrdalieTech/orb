@@ -356,6 +356,11 @@ func (s *Service) hostFSWrite(ctx context.Context, params json.RawMessage) (json
 	}
 
 	dir := filepath.Dir(target)
+	// A new file may name folders that do not exist yet (`notes/q1/plan.md`): make them, as
+	// writing the file there could only fail otherwise.
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
 	tmp, err := os.CreateTemp(dir, ".orb-fs-tmp-*")
 	if err != nil {
 		return nil, err
