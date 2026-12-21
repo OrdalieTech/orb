@@ -527,6 +527,9 @@ func (a *app) sbRowBody(it sbItem, active bool) {
 				// Nothing else is said: the folder follows the device, or who started it in its
 				// place, when another agent did.
 				then := it.folder
+				if then == it.title {
+					then = "" // a conversation still titled by its folder does not say it twice
+				}
 				if f := it.entry.From; f != nil && f.Who != "" {
 					then = "from " + f.Who
 				}

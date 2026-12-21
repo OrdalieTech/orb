@@ -141,6 +141,16 @@ func (a *app) runningPill(t *Tab, line pillLine, listed []liveProcess) {
 		}
 		stop := keyCap("esc", pal.onFloat(), pal.meta).Tooltip("Stop  esc")
 		onPress(stop, func() { a.o.send("abort", "tab", t.ID) })
+		// esc stops as the cap says: the run of the conversation in focus, else this one. A dialog
+		// over it holds the key, a composer's open choices take it first.
+		ui.Shortcut(0, ui.KeyEscape, func() {
+			id := a.tab
+			if f := a.o.tab(id); f == nil || !f.Busy {
+				id = t.ID
+			}
+			a.o.send("abort", "tab", id)
+			a.bump()
+		})
 	})
 	if asking || len(listed) > 0 {
 		onPress(pill, func() {
