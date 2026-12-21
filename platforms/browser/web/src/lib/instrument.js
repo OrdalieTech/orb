@@ -373,8 +373,15 @@ export function liveStep(rows) {
   return null;
 }
 
-// What a sidebar row says after its device: the question when it needs you, the step while
-// working, the failure; nothing otherwise, so the row falls back to the folder.
+// What a row says on its second line: the question when it needs you, the step while working,
+// the failure; nothing otherwise (the search panel then shows the starter or the folder).
+// The device a sidebar or Home row names before its age: another device's, never this one's
+// (docs/DESIGN.md, Sidebar).
+export function rowDevice(entry, machine) {
+  if (machine?.self) return "";
+  return entry?.where || machine?.name || "";
+}
+
 export function rowSaid(state, detail) {
   const d = String(detail || "");
   if (state === "asking" || state === "working") return d;

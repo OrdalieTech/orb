@@ -1309,8 +1309,9 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
     entries.push(
       entry(cos, "personal", "done", now - 8000, "Here are the rules you set for yourself."),
       entry(pg, "acme-api", "asking", now - 15000, "Run the migration on staging now?"),
-      entry(pay, "payments", "working", now - 30000, "go test -race ./internal/payments"),
-      entry(csm, "orb-main", "working", now - 50000, "Reading 4 files in platforms/desktop"),
+      // A working row's step is worded like the pill: the verb in lowercase, then its target.
+      entry(pay, "payments", "working", now - 30000, "running go test -race ./internal/payments"),
+      entry(csm, "orb-main", "working", now - 50000, "reading platforms/desktop/icons.go"),
       entry(rel, "orb-main", "working", now - 70000, "waiting on make release-artifacts"),
       entry(rl, "acme-api", "done", now - 12 * 60000, "p99 4.82 ms → 0.19 ms, 42 tests pass under -race"),
       // Another agent started this one: its row names the starter at rest.

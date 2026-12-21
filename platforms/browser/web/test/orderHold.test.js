@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createOrderHold, heldOrder } from "../src/lib/orderHold.js";
+import { slideTo } from "../src/lib/motion.js";
 
 test("a held order drops what is gone and puts what is new at its end", () => {
   assert.deepEqual(heldOrder(["a", "b", "c"], ["c", "a", "b"]), ["a", "b", "c"]);
@@ -85,4 +86,14 @@ test("pointer: the order holds while the pointer is over the list and applies as
   assert.deepEqual(list.order(["b", "a"], true, 100).keys, ["a", "b"]);
   assert.deepEqual(list.order(["b", "a"], false, 101), { keys: ["b", "a"], held: false, wait: 0 });
   assert.deepEqual(list.order(["a", "b"], false, 102).keys, ["a", "b"], "no throttle without touch");
+});
+
+test("rows slide to their new place and are never stretched when their height changes", () => {
+  const box = (top, height) => ({ left: 0, top, height, width: 240 });
+  const move = slideTo(null, { from: box(100, 52), to: box(64, 34) }, { duration: () => 180 });
+  assert.equal(move.duration, 180);
+  assert.equal(move.css(0, 1), "transform: translate(0px, 36px)");
+  assert.equal(move.css(1, 0), "transform: translate(0px, 0px)");
+  assert.equal(slideTo(null, { from: box(64, 52), to: box(64, 34) }).duration, 0, "losing a line in place moves nothing");
+  assert.equal(slideTo(null, { from: box(100, 34), to: box(64, 34) }, { duration: () => 0 }).duration, 0, "reduced motion");
 });
