@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -750,6 +751,11 @@ func TestLiveConversationKeepsItsShape(t *testing.T) {
 		stopped,
 	})
 	l.open()
+	// The faux model reads no plan windows and costs nothing: the composer shows neither orbits
+	// nor a spend, and never another provider's plan.
+	if u := l.a.planFor(l.tab()); u != nil || slices.ContainsFunc(l.tt.Texts(), func(s string) bool { return strings.HasPrefix(s, "$") }) {
+		t.Fatalf("the faux model's composer shows a plan or a spend: %+v %q", u, l.tt.Texts())
+	}
 	l.say("Check the build.", 0)
 	l.until("the pill names the step in the present", func() bool { return l.tt.HasExactText("running sleep 1; echo 'build ok'") })
 	if gap := l.gapAboveDock("Checking the build first."); gap < 0 || gap > 60 {

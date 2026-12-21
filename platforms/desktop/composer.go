@@ -116,7 +116,9 @@ func (a *app) composerFootIn(t *Tab, id string, tilePtr *tile, empty bool, sendN
 					onPress(ctx, func() { a.contextInfo(t) })
 				}
 			}
-			if u := a.usageFor(t); u != nil {
+			// The model's own provider's plan windows, else what the device spent on that provider
+			// this week; never another provider's plan (DESIGN.md, Plan or spend).
+			if u := a.planFor(t); u != nil {
 				if ws := windowOrbits(u, time.Now()); len(ws) > 0 {
 					tip := strings.Join(nonEmpty(planName(t, u), "plan windows"), " · ")
 					plan := chipButton(func() {
@@ -127,6 +129,13 @@ func (a *app) composerFootIn(t *Tab, id string, tilePtr *tile, empty bool, sendN
 					}).Label(tip).Tooltip(tip)
 					onPress(plan, func() { a.openUsage() })
 				}
+			} else if d, provider := a.spendFor(t); d > 0 {
+				peer, _ := a.planOf(t)
+				tip := fmt.Sprintf("%s on %s this week, on %s", money(d), provider, a.deviceName(peer))
+				spend := chipButton(func() {
+					ui.Text(money(d)).Style(s.Font(machine), s.FontWeight(s.Light), s.FontSize(secondary), s.TextColor(pal.meta), s.SingleLine(true))
+				}).Label(tip).Tooltip(tip)
+				onPress(spend, func() { a.openUsage() })
 			}
 			busy := t != nil && t.Busy
 			switch {

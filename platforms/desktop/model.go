@@ -200,6 +200,19 @@ type Machine struct {
 	Hue       int       `json:"hue"`
 	Running   []Running `json:"running"`
 	Folders   []Folder  `json:"folders"`
+	// Plans is each provider's plan windows on this machine, as its conversations read them last:
+	// what a composer shows for a model of that provider, never another provider's.
+	Plans map[string]Usage `json:"plans,omitempty"`
+	// Spend is what its conversations of the last 7 days cost, by provider: what a composer shows
+	// for a provider without plan windows, one paid by API key.
+	Spend *Spend `json:"spend,omitempty"`
+}
+
+// Spend is a machine's cost over a window, by provider, in US dollars.
+type Spend struct {
+	Since     int64              `json:"since"` // ms
+	At        int64              `json:"at"`    // ms, when it was read
+	Providers map[string]float64 `json:"providers"`
 }
 
 type Running struct {
