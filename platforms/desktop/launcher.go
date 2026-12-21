@@ -954,7 +954,7 @@ func (a *app) launcherSheet(goTo bool) {
 				case it.row != nil:
 					// A conversation is the sidebar's two lines: title and age, then device, folder or preview.
 					row = ui.Row().Key(fmt.Sprint(i)).Style(s.Width(s.Fill), s.Padding(7, 10, 8, 10), s.Radius(rowR), s.Align(s.Start)).Children(func() {
-						a.sbRowBody(*it.row, false, false)
+						a.sbRowBody(*it.row, false)
 					})
 				case goTo:
 					row = ui.Row().Key(fmt.Sprint(i)).Style(s.Width(s.Fill), s.Height(36), s.Padding(0, 10), s.Gap(12), s.Radius(rowR), s.Align(s.Center)).Children(func() {

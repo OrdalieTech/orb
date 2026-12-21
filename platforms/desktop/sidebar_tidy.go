@@ -56,7 +56,7 @@ func (a *app) askOlder() {
 // pointer is over the row; delete only for a conversation the view can delete.
 func (a *app) rowKeys(it sbItem) {
 	pal := p()
-	ui.Row().Style(s.Attach(s.AnchorTopRight, s.AnchorTopRight), s.Top(4), s.Right(6), s.Padding(0, 0, 0, 6), s.Gap(2), s.Radius(rowR),
+	ui.Row().Style(s.Attach(s.AnchorTopRight, s.AnchorTopRight), s.Top(5), s.Right(6), s.Padding(0, 0, 0, 6), s.Gap(2), s.Radius(rowR),
 		s.Background(pal.sunk), s.Opacity(0), s.GroupHover(s.Opacity(1)), ui.Animate(&ui.Transition{Animation: hovering, Opacity: true})).Unselectable().Children(func() {
 		rowKey("archive", "Archive", func() { a.archiveRow(it) })
 		if it.entry.Deletable {

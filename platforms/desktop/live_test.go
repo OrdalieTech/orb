@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -69,6 +70,7 @@ type live struct {
 	mu       sync.Mutex
 	lines    []liveLine
 	peers    *mitosis.Peers
+	b        *mitosis.Mitosis
 	ctx      context.Context
 	w, h     float32
 	opts     ui.TesterOptions
@@ -90,11 +92,22 @@ func newLive(t *testing.T, w, h float32, speed float64, opts ui.TesterOptions) *
 	}
 	t.Cleanup(func() { _ = b.Close() })
 	peers := mitosis.NewPeers(ctx, b)
-	manager, _ := session.InMemory(l.cwd)
-	l.provider = faux.New(faux.Options{TokensPerSecond: speed})
-	options := agent.AgentSessionOptions{CWD: l.cwd, AgentDir: t.TempDir(), SessionManager: manager, Model: l.provider.GetModel(), StreamFn: l.provider.StreamSimple}
+	l.b = b
+	l.provider, l.session = startOrb(t, ctx, b, l.cwd, speed)
+	l.peers, l.ctx, l.w, l.h, l.opts = peers, ctx, w, h, opts
+	l.attachApp()
+	return l
+}
+
+// startOrb starts one Orb in cwd on a faux model with the activity, jobs and questions plugins,
+// attached to the Mitosis b as `orb` attaches it, and says its model and its session.
+func startOrb(t *testing.T, ctx context.Context, b *mitosis.Mitosis, cwd string, speed float64) (*faux.Provider, string) {
+	t.Helper()
+	manager, _ := session.InMemory(cwd)
+	provider := faux.New(faux.Options{TokensPerSecond: speed})
+	options := agent.AgentSessionOptions{CWD: cwd, AgentDir: t.TempDir(), SessionManager: manager, Model: provider.GetModel(), StreamFn: provider.StreamSimple}
 	bash := func(cwd string) (engine.AgentTool, error) { return tools.NewBashTool(cwd, nil), nil }
-	loader, err := agent.NewDefaultResourceLoader(agent.DefaultResourceLoaderOptions{CWD: l.cwd, AgentDir: options.AgentDir, NoContextFiles: true, NoThemes: true,
+	loader, err := agent.NewDefaultResourceLoader(agent.DefaultResourceLoaderOptions{CWD: cwd, AgentDir: options.AgentDir, NoContextFiles: true, NoThemes: true,
 		ExtensionFactories: []extensions.Factory{activity.Extension(nil), jobs.Extension(bash), questions.Extension(questions.Draw{})}})
 	if err != nil {
 		t.Fatal(err)
@@ -115,7 +128,7 @@ func newLive(t *testing.T, w, h float32, speed float64, opts ui.TesterOptions) *
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { host.Dispose(context.Background()) })
-	enrolled, token, err := b.Enroll("test")
+	enrolled, token, err := b.Enroll("")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,10 +142,35 @@ func newLive(t *testing.T, w, h float32, speed float64, opts ui.TesterOptions) *
 		t.Fatal(err)
 	}
 	_ = at.SetGeneration(generation)
-	l.session = host.Session().Manager().GetSessionID()
-	l.peers, l.ctx, l.w, l.h, l.opts = peers, ctx, w, h, opts
-	l.attachApp()
-	return l
+	return provider, host.Session().Manager().GetSessionID()
+}
+
+// pairDevice is another device named name, paired with this one and connected over a pipe, its
+// Mitosis in memory as this one's: what it runs shows as that device's.
+func (l *live) pairDevice(name string) *mitosis.Mitosis {
+	t := l.t
+	t.Helper()
+	d, err := mitosis.Open(&document.Memory{}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	d.SetName(name)
+	if err := d.AddGrant(mitosis.FullGrant(l.b.PeerID())); err != nil {
+		t.Fatal(err)
+	}
+	_ = l.b.SavePeer(d.PeerID(), "pipe")
+	_ = d.SavePeer(l.b.PeerID(), "pipe")
+	near, far := net.Pipe()
+	served := make(chan error, 1)
+	go func() { _, _, err := d.Connect(l.ctx, far, "", true); served <- err }()
+	if _, _, err := l.b.Connect(l.ctx, near, d.PeerID(), false); err != nil {
+		t.Fatalf("connect %s: %v", name, err)
+	}
+	if err := <-served; err != nil {
+		t.Fatalf("connect %s: %v", name, err)
+	}
+	return d
 }
 
 // attachApp starts a view over the Mitosis and a desktop app over that view, as `orb app` and
@@ -228,23 +266,29 @@ func (l *live) settle(d time.Duration) {
 }
 
 // open opens the Orb's conversation as Home's row would, and waits until it shows.
-func (l *live) open() string {
-	l.t.Helper()
-	l.until("the Orb on Home", func() bool {
-		for _, e := range l.o.home.Entries {
-			if strings.Contains(e.Key, l.session) {
-				return true
-			}
-		}
-		return false
-	})
+func (l *live) open() string { return l.openSession(l.session) }
+
+// entry is the Home entry of session, as the view last listed it.
+func (l *live) entry(session string) (Entry, bool) {
 	for _, e := range l.o.home.Entries {
-		if strings.Contains(e.Key, l.session) {
-			l.a.open(e.Key)
-			break
+		if strings.Contains(e.Key, session) {
+			return e, true
 		}
 	}
-	l.until("the conversation open", func() bool { return l.a.tab != "" && l.o.tab(l.a.tab) != nil && l.o.tab(l.a.tab).Loaded })
+	return Entry{}, false
+}
+
+// openSession opens a session's conversation as Home's row would, and waits until it shows.
+func (l *live) openSession(session string) string {
+	l.t.Helper()
+	l.until("the Orb on Home", func() bool { _, ok := l.entry(session); return ok })
+	e, _ := l.entry(session)
+	l.a.open(e.Key)
+	l.until("the conversation open", func() bool {
+		e, _ := l.entry(session)
+		t := l.o.tab(l.a.tab)
+		return e.Tab != "" && l.a.tab == e.Tab && t != nil && t.Loaded
+	})
 	return l.a.tab
 }
 
@@ -749,4 +793,74 @@ func TestLiveConversationKeepsItsShape(t *testing.T) {
 	l.say("Build the release.", 0)
 	l.until("the build runs", func() bool { return l.tt.HasExactText("running sleep 30; echo built") })
 	l.stop()
+}
+
+// The sidebar's one-line rows on the real stack: a run under way, a question, a failure, an
+// answer given out of sight, a long title, and a conversation on another device, each its own
+// Orb, the last on a paired device.
+func TestLiveSidebarOneLine(t *testing.T) {
+	linesDir, shots := liveDirs(t)
+	l := newLive(t, 1280, 800, 60, ui.TesterOptions{})
+	working, wSession := startOrb(t, l.ctx, l.b, t.TempDir(), 60)
+	asking, aSession := startOrb(t, l.ctx, l.b, t.TempDir(), 60)
+	failing, fSession := startOrb(t, l.ctx, l.b, t.TempDir(), 60)
+	long, lSession := startOrb(t, l.ctx, l.b, t.TempDir(), 0)
+	mac := l.pairDevice("MacBook Pro")
+	there, pSession := startOrb(t, l.ctx, mac, t.TempDir(), 0)
+
+	long.SetResponses([]faux.ResponseStep{step("Raised the rate to 20 in `limit.conf`; the check passes and the burst stays at 64.")})
+	l.openSession(lSession)
+	l.say("Make check.sh pass without touching the script, and keep the burst at sixty-four tokens", 0)
+	l.until("the long one answers", func() bool { return l.tt.HasText("the check passes") && !l.tab().Busy })
+
+	there.SetResponses([]faux.ResponseStep{step("The site builds in 41 s; nothing to fix.")})
+	l.openSession(pSession)
+	l.say("Check the site build.", 0)
+	l.until("the MacBook answers", func() bool { return l.tt.HasText("nothing to fix") && !l.tab().Busy })
+
+	failing.SetResponses([]faux.ResponseStep{faux.Factory(func(context.Context, ai.Context, *ai.StreamOptions, faux.State, *ai.Model) (*ai.AssistantMessage, error) {
+		return nil, fmt.Errorf("401 invalid api key")
+	})})
+	l.openSession(fSession)
+	l.say("Deploy to staging.", 0)
+	l.until("the run fails", func() bool { e, _ := l.entry(fSession); return e.State == "failed" })
+
+	asking.SetResponses([]faux.ResponseStep{
+		step("Two databases match.", faux.ToolCall(questions.ToolName, map[string]any{"questions": []any{map[string]any{
+			"id": "db", "question": "Which database should I migrate first?", "header": "Database",
+			"options": []any{map[string]any{"label": "staging"}, map[string]any{"label": "production"}},
+		}}})),
+		step("Migrating staging first."),
+	})
+	l.openSession(aSession)
+	l.say("Migrate the invoices table.", 0)
+	l.until("it asks", func() bool { e, _ := l.entry(aSession); return e.Asks || e.State == "asking" })
+	l.tt.Key(0, ui.KeyEscape) // later: the question waits in its row
+
+	working.SetResponses([]faux.ResponseStep{step("Building the release.", bash("sleep 60; echo built")), stopped})
+	l.openSession(wSession)
+	l.say("Build the release.", 0)
+	l.until("it runs", func() bool { e, _ := l.entry(wSession); return e.State == "working" && e.Detail != "" })
+
+	// The first answers while another conversation shows: it is unread.
+	l.provider.SetResponses([]faux.ResponseStep{step("The limiter keeps one bucket per tenant, refilled on read; a quiet tenant costs nothing until it calls again.")})
+	l.open()
+	l.say("Summarize the limiter change.", 0)
+	l.openSession(lSession)
+	l.until("the answer given out of sight", func() bool { e, _ := l.entry(l.session); return e.Unread > 0 })
+	l.settle(500 * time.Millisecond)
+
+	for _, want := range []string{"MacBook Pro", "now", "Failed: 401 · invalid api key", "Which database should I migrate first?", "running sleep 60; echo built"} {
+		if !l.tt.HasText(want) {
+			t.Errorf("the sidebar does not say %q: %q", want, l.tt.Texts())
+		}
+	}
+	if len(newAnswers(l.tt)) == 0 {
+		t.Errorf("no unread dot: %q", l.tt.Texts())
+	}
+	l.shot(shots, "one-line-live")
+	_ = l.tt.Hover("Check the site build")
+	l.settle(300 * time.Millisecond)
+	l.shot(shots, "one-line-live-hover")
+	l.save(linesDir, "one-line")
 }

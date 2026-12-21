@@ -377,17 +377,16 @@ func liveClock(since int64, size float32, ink s.Color) ui.Element {
 	})
 }
 
-// sbRowView draws one row on two lines with nothing in front: the title and the age or running
-// time; then the device and a one-line preview. The row shown and the hovered one take a fill;
-// the shown one's title is semibold. A row new to the list fades in over 150 ms; one coming back
-// into view as the list scrolls shows at once.
+// sbRowView draws one row, 2 below it: a line with nothing in front (sbLine). The row shown and
+// the hovered one take a fill; the shown one's title is semibold. A row new to the list fades in
+// over 150 ms; one coming back into view as the list scrolls shows at once.
 func (a *app) sbRowView(it sbItem) {
 	if it.older > 0 {
 		a.olderLine(it.older)
 		return
 	}
 	pal := p()
-	slot := ui.Column().Key("sb:"+it.key).Style(s.Width(s.Fill), s.Padding(0, 0, 1, 0))
+	slot := ui.Column().Key("sb:"+it.key).Style(s.Width(s.Fill), s.Padding(0, 0, 2, 0))
 	if it.group != "" {
 		slot.Children(func() { dateHead(it.group, it.first) })
 		return
@@ -419,7 +418,7 @@ func (a *app) sbRow(item *ui.Store[sbItem], active s.Color) {
 	pal := p()
 	{
 		row := ui.Row().Group().Style(
-			s.Width(s.Fill), s.Padding(7, 10, 8, 10), s.Radius(rowR), s.Align(s.Start),
+			s.Width(s.Fill), s.Padding(0, 10), s.Radius(8), s.Align(s.Start),
 			s.Dynamic(func() s.Attr {
 				_ = a.rev.Get()
 				if a.sbActive(item.Get()) {
@@ -440,7 +439,7 @@ func (a *app) sbRow(item *ui.Store[sbItem], active s.Color) {
 				_ = a.rev.Get()
 				it := item.Get()
 				return look{it, a.sbActive(it), a.deleting == it.key}
-			}, func(l look) { a.sbRowBody(l.it, l.active, keyed) })
+			}, func(l look) { a.sbLine(l.it, l.active, l.deleting, keyed) })
 			if keyed {
 				a.rowKeys(item.Peek())
 			}
@@ -492,29 +491,47 @@ func (a *app) sbRow(item *ui.Store[sbItem], active s.Color) {
 	}
 }
 
-// sbRowBody is a row's two lines, with no prefix of any kind: the title and, at right, the age,
-// the running time in amber Light numerals while it works, or now in red ink when it needs
-// you; then a plain subtitle: the device (and folder when nothing else is said), then the
-// question in red ink, the current step, or the failure in crimson.
+// sbLine is a sidebar row (DESIGN.md, Sidebar): one line, 34 tall, with nothing in front: the
+// title, cut at a word with an ellipsis, and at its right another device's name in faint caption
+// (cut past a fixed 84, which holds `MacBook Pro`, so a wider sidebar gives its room to titles;
+// this device's is never said, nor the folder), the age, the amber running time or the red now,
+// then the unread dot. A second caption line opens, the row 52 tall,
+// only while there is something to say: the step while it works (muted), the question while it
+// asks (red), the failure (crimson), or `Delete forever?`.
 //
-// With keyed (the sidebar's rows), the age gives way to the archive and delete keys under the
-// pointer, and a row asked to delete says `Delete forever?` in place of its subtitle.
-func (a *app) sbRowBody(it sbItem, active, keyed bool) {
+// With keyed (a conversation's row), the device and the age give way to the archive and delete
+// keys under the pointer.
+func (a *app) sbLine(it sbItem, active, deleting, keyed bool) {
 	pal := p()
-	now := time.Now()
 	underKeys := s.Of()
 	if keyed {
 		underKeys = s.Of(s.GroupHover(s.Opacity(0)), ui.Animate(&ui.Transition{Animation: hovering, Opacity: true}))
 	}
-	ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(3)).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
+	second, ink := "", pal.mute
+	switch {
+	case deleting || it.client != "":
+	case it.state == "asking":
+		second, ink = it.detail, pal.ruptureInk
+	case it.state == "working":
+		second = it.detail
+	case it.state == "failed":
+		second, ink = "Failed", pal.failInk()
+		if it.detail != "" {
+			second = "Failed: " + it.detail
+		}
+	}
+	ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Padding(8, 0), s.Gap(2)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Height(18), s.Gap(6), s.Align(s.Center)).Children(func() {
 			// Answers that finished out of sight (the view's count, loaded or not) set the title in
 			// semibold and the age in fg, as a question does.
 			weight := s.Weight(400)
 			if active || it.state == "asking" || it.unread > 0 {
 				weight = s.Weight(strong)
 			}
-			ui.Text(it.title).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.FontSize(navSize), s.FontWeight(weight), s.TextColor(pal.fg), s.SingleLine(true), s.Ellipsis("…"))
+			wordTitle(it.title, s.Of(s.Font(human), s.FontSize(navSize), s.FontWeight(weight)), pal.fg).Style(s.Grow(1), s.Basis(0), s.MinWidth(0))
+			if it.client == "" && it.machine != "" && it.machine != a.o.state.Self && it.where != "" {
+				ui.Text(it.where).Style(s.MaxWidth(84), s.Shrink(1), s.MinWidth(0), s.FontSize(labelSize), s.TextColor(pal.faint), s.SingleLine(true), s.Ellipsis("…"), underKeys)
+			}
 			switch {
 			case it.state == "asking":
 				// A question keeps its red now, and no dot.
@@ -522,12 +539,12 @@ func (a *app) sbRowBody(it sbItem, active, keyed bool) {
 			case it.state == "working" && it.since > 0:
 				liveClock(it.since, labelSize, pal.amber).Style(underKeys)
 			default:
-				if ago := age(it.modified, now); ago != "" {
-					ink := pal.faint
+				if ago := age(it.modified, time.Now()); ago != "" {
+					ageInk := pal.faint
 					if it.unread > 0 && !active {
-						ink = pal.fg
+						ageInk = pal.fg
 					}
-					ui.Text(ago).Style(s.FontSize(labelSize), s.TextColor(ink), s.SingleLine(true), s.NoShrink(true), underKeys)
+					ui.Text(ago).Style(s.FontSize(labelSize), s.TextColor(ageInk), s.SingleLine(true), s.NoShrink(true), underKeys)
 				}
 			}
 			// An answer it gave out of sight: a dot after the age, until the conversation shows.
@@ -535,11 +552,82 @@ func (a *app) sbRowBody(it sbItem, active, keyed bool) {
 				unreadDot(underKeys)
 			}
 		})
-		ui.Row().Style(s.Width(s.Fill), s.Gap(0), s.Align(s.Center)).Children(func() {
-			if keyed && a.deleting == it.key {
-				a.deleteAsk(it)
-				return
+		switch {
+		case deleting:
+			ui.Row().Style(s.Width(s.Fill), s.Height(16), s.Align(s.Center)).Children(func() { a.deleteAsk(it) })
+		case second != "":
+			ui.Text(second).Key(it.state+"\x00"+second).Style(s.Width(s.Fill), s.Height(16), s.FontSize(labelSize), s.TextColor(ink), s.SingleLine(true), s.Ellipsis("…"), crossFade())
+		}
+	})
+}
+
+// wordTitle is a title on one line, cut at a word with an ellipsis where it does not fit: laid out
+// as a text, to be read and found, and painted cut (a text element cuts within a word).
+func wordTitle(text string, look s.Attr, ink s.Color) ui.Element {
+	return ui.Text(text).Style(look, s.SingleLine(true), s.Ellipsis("…"), s.TextColor(ink.Alpha(0))).DrawOver(func(pt *ui.Painter, r ui.Rect) {
+		l := pt.ShapeText(text, look, 0)
+		if l.Width > r.W+0.5 {
+			l = pt.ShapeText(cutAtWord(text, r.W, func(s string) float32 { return pt.ShapeText(s, look, 0).Width }), look, 0)
+		}
+		pt.Text(l, r.X, r.Y+(r.H-l.Height)/2, ink)
+	})
+}
+
+// cutAtWord is text cut to fit w where width measures it: the most whole words with an ellipsis
+// after them, or, when not even the first word fits, as many letters of it.
+func cutAtWord(text string, w float32, width func(string) float32) string {
+	if width(text) <= w {
+		return text
+	}
+	words := strings.Fields(text)
+	for n := len(words) - 1; n > 0; n-- {
+		if cut := strings.TrimRight(strings.Join(words[:n], " "), ",;:.-") + "…"; width(cut) <= w {
+			return cut
+		}
+	}
+	rs := []rune(text)
+	for n := len(rs) - 1; n > 0; n-- {
+		if cut := string(rs[:n]) + "…"; width(cut) <= w {
+			return cut
+		}
+	}
+	return "…"
+}
+
+// sbRowBody is a conversation as the search panel lists it, on two lines, with no prefix of any
+// kind: the title and, at right, the age, the running time in amber Light numerals while it works,
+// or now in red ink when it needs you, then the unread dot; then a plain subtitle: the device
+// (and folder when nothing else is said), then the question in red ink, the current step, or the
+// failure in crimson.
+func (a *app) sbRowBody(it sbItem, active bool) {
+	pal := p()
+	now := time.Now()
+	ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(3)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
+			weight := s.Weight(400)
+			if active || it.state == "asking" || it.unread > 0 {
+				weight = s.Weight(strong)
 			}
+			ui.Text(it.title).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.FontSize(navSize), s.FontWeight(weight), s.TextColor(pal.fg), s.SingleLine(true), s.Ellipsis("…"))
+			switch {
+			case it.state == "asking":
+				ui.Text("now").Style(s.FontSize(labelSize), s.TextColor(pal.ruptureInk), s.SingleLine(true), s.NoShrink(true))
+			case it.state == "working" && it.since > 0:
+				liveClock(it.since, labelSize, pal.amber)
+			default:
+				if ago := age(it.modified, now); ago != "" {
+					ink := pal.faint
+					if it.unread > 0 && !active {
+						ink = pal.fg
+					}
+					ui.Text(ago).Style(s.FontSize(labelSize), s.TextColor(ink), s.SingleLine(true), s.NoShrink(true))
+				}
+			}
+			if it.unread > 0 && !active && it.state != "asking" {
+				unreadDot()
+			}
+		})
+		ui.Row().Style(s.Width(s.Fill), s.Gap(0), s.Align(s.Center)).Children(func() {
 			lead := it.where
 			switch it.client {
 			case "file":
@@ -645,7 +733,7 @@ func (a *app) sidebar() {
 		// history costs what a short one does; they glide to new places in 180 ms.
 		list := ui.List(func() []sbItem { _ = a.bothRev(); return a.sbItems() }, func(it sbItem) string { return it.key },
 			func(it sbItem, _ ui.ListRow) { a.sbRowView(it) }).
-			Overscan(16).EstimatedRowHeight(52).MoveAnimation(rowSlide).RowStyle(s.Radius(0))
+			Overscan(16).EstimatedRowHeight(36).MoveAnimation(rowSlide).RowStyle(s.Radius(0))
 		list.Key("sb-scroll").Style(s.Grow(1), s.Basis(0), s.Width(s.Fill), s.Padding(0, 0, 12, 0))
 		list.TrackScroll(at).DrawOver(func(pt *ui.Painter, r ui.Rect) {
 			if k := min(at.Y(), 32) / 32; k > 0 {
@@ -726,7 +814,7 @@ func (a *app) sidebarFoot() {
 			s.Cursor(s.CursorPointer), s.Hover(s.Background(pal.sunk)), ui.Animate(&ui.Transition{Animation: hovering, Colors: true}),
 		).Children(func() {
 			ui.Text(device).Style(s.Shrink(1), s.MinWidth(0), s.FontSize(small), s.TextColor(pal.mute), s.SingleLine(true), s.Ellipsis("…"))
-			count := "no devices"
+			count := "pair a device"
 			switch n {
 			case 0:
 			case 1:
