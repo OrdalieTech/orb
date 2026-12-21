@@ -66,6 +66,7 @@ func desktopShortcuts() []shortcutGroup {
 				{[]string{mod, "L"}, "Quote selected text (or focus prompt)"},
 				{[]string{"↑"}, "Edit last user message (when prompt is empty)"},
 				{[]string{"Enter"}, "Send message or steer active turn"},
+				{[]string{mod, "Enter"}, "Queue for when the running turn ends"},
 				{[]string{"⇧", "Enter"}, "Insert newline"},
 				{[]string{"⌃", "M"}, "Model & reasoning selector"},
 				{[]string{"⇧", "Tab"}, "Cycle reasoning level"},
