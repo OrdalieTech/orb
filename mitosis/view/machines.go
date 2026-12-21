@@ -409,9 +409,10 @@ func observe(was, found []instance, read bool, now int64) {
 	}
 }
 
-// holds is whether one of m's Orbs or a tab here has session, which its catalog may not list.
+// holds is whether one of m's Orbs or a tab here has session, which its catalog may not list. Until
+// its Orbs are first read, any may.
 func (a *App) holds(m *machine, session string) bool {
-	return a.threadTab(m.id, session) != nil || slices.ContainsFunc(m.instances, func(i instance) bool { return i.session == session })
+	return !m.read || a.threadTab(m.id, session) != nil || slices.ContainsFunc(m.instances, func(i instance) bool { return i.session == session })
 }
 
 // markArchived remembers that session is archived, not new, for as long as something holds it.

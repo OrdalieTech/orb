@@ -14,6 +14,15 @@ import (
 // A conversation its device still has loaded leaves Home when archived: it is stored, so the
 // device's running copy is not a new, unstored conversation to list again at the top.
 func TestArchivingALoadedConversationTakesItOffHome(t *testing.T) {
+	t.Run("after its Orbs are read", func(t *testing.T) { archiveLoaded(t, false) })
+	t.Run("before", func(t *testing.T) { archiveLoaded(t, true) })
+}
+
+func archiveLoaded(t *testing.T, early bool) {
+	described := make(chan struct{})
+	if !early {
+		close(described)
+	}
 	host := &fakeArchiveHost{archived: map[string]bool{}}
 	host.sessions = append(host.sessions, struct {
 		ID       string `json:"session_id"`
@@ -36,6 +45,11 @@ func TestArchivingALoadedConversationTakesItOffHome(t *testing.T) {
 		}
 		_ = json.Unmarshal(raw, &p)
 		if method == "remote" && p.Peer == "p0" && p.Method == "agent.describe" {
+			select {
+			case <-described:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
 			return json.Unmarshal([]byte(`{"items":[{"session_id":"s1","title":"Old one","cwd":"/work/a","state":"idle"}]}`), result)
 		}
 		return host.call(ctx, method, params, result)
@@ -46,8 +60,23 @@ func TestArchivingALoadedConversationTakesItOffHome(t *testing.T) {
 		return slices.ContainsFunc(c.home, func(e Entry) bool { return e.Key == "t:p0|s1" }) &&
 			slices.ContainsFunc(c.home, func(e Entry) bool { return e.Key == "t:p0|s2" })
 	})
+	read := func() {
+		c.until(t, "its Orbs read", func() bool {
+			app.mu.Lock()
+			defer app.mu.Unlock()
+			m := app.machine("p0")
+			return m != nil && len(m.instances) == 1
+		})
+	}
+	if !early {
+		read()
+	}
 	app.Do(mitosis.JSON(map[string]any{"id": "a1", "do": "archive", "key": "t:p0|s1"}))
 	c.until(t, "the archive reply", func() bool { _, ok := c.replies["a1"]; return ok })
+	if early {
+		close(described)
+		read()
+	}
 	app.Do(mitosis.JSON(map[string]any{"id": "r", "do": "probe"}))
 	c.until(t, "s1 gone from Home", func() bool {
 		return !slices.ContainsFunc(c.home, func(e Entry) bool { return strings.HasSuffix(e.Key, "s1") })
