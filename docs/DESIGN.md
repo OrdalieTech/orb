@@ -259,8 +259,10 @@ model selector) keep 24 of margin to the window edge and scroll inside. Checked 
   radius 6, the message's first line in Orb Sans 13 `fg`, and before it `queued` (lands when
   the run ends) or `steering` (lands after the current step) in Term Curly 12 `faint`. At most
   3 rows, then `+N queued`. A row leaves the moment its message lands, when it appears in the
-  log as the user's bubble, so nothing shows twice. The composer's send key reads `queue` while
-  a run is under way and `⌘⏎` steers.
+  log as the user's bubble, so nothing shows twice. Sending during a run steers it by default
+  (owner, 2026-12-21, "by default it should be steering"): the send key reads `steer` and Enter
+  steers; `⌘⏎` (`Ctrl+Enter` off the Mac) queues for when the run ends, and touch screens put a
+  quiet `queue` key beside send. A command or a `!` line is sent as it is, never steered.
 - **Your last message.** While the user's latest message is scrolled above the log's top edge, a
   thin band sits under the header: 28 tall, the full column width, the pill's fill at 92% with
   a hairline under it, `↑` and the message's first line in Orb Sans 12.5 `meta`, cut with an
