@@ -19,6 +19,8 @@ Search is one panel on `⌘K` and the sidebar's search button: new conversation 
 
 A conversation that finished answering while you were elsewhere now shows it: a small green dot after its age in the sidebar, phone Home, search, Overview and the desktop tab bar, until you open it. The app icon counts the conversations waiting for you, answered or asking: the Dock or taskbar badge on the desktop, the launcher badge on Android, and on the web the tab title's `(n)`, a dot on the favicon and the installed app's badge. The web app has a favicon again.
 
+The sidebar and phone Home list one line per conversation, its title and age, so twice as many fit; another device's name shows before the age, and a second line opens only while a conversation works, asks or failed. Archiving a conversation its device still had loaded no longer brings it back at the top of the list as a new one.
+
 Files work like notes: `+ new` opens an empty editor at once, named from its first line and written when you leave it; open files save themselves as you type and say so when another device changed them first, instead of overwriting; markdown lists continue on Enter and code keeps its indentation. A new file can name folders that do not exist yet, and the device makes them.
 
 Android now shows images a reply links in markdown, read from the conversation's device; before, they were dropped.
