@@ -43,6 +43,7 @@ func DefaultActions() []ActionSpec {
 		{ID: "prompt.quote", Group: "Conversation", Title: "Quote selected text (or focus prompt)", KeysMac: []string{"⌘", "L"}, KeysOther: []string{"Ctrl", "L"}, KeysWeb: []string{"⌘", "L"}},
 		{ID: "message.edit_last", Group: "Conversation", Title: "Edit last user message (when prompt is empty)", KeysMac: []string{"↑"}, KeysOther: []string{"↑"}, KeysWeb: []string{"↑"}},
 		{ID: "prompt.send", Group: "Conversation", Title: "Send message or steer active turn", KeysMac: []string{"Enter"}, KeysOther: []string{"Enter"}, KeysWeb: []string{"Enter"}},
+		{ID: "prompt.queue", Group: "Conversation", Title: "Queue for when the running turn ends", KeysMac: []string{"⌘", "Enter"}, KeysOther: []string{"Ctrl", "Enter"}, KeysWeb: []string{"⌘", "Enter"}},
 		{ID: "prompt.newline", Group: "Conversation", Title: "Insert newline", KeysMac: []string{"⇧", "Enter"}, KeysOther: []string{"⇧", "Enter"}, KeysWeb: []string{"⇧", "Enter"}},
 		{ID: "model.select", Group: "Conversation", Title: "Model & reasoning selector", KeysMac: []string{"⌃", "M"}, KeysOther: []string{"Ctrl", "M"}, KeysWeb: []string{"Ctrl", "M"}},
 		{ID: "reasoning.cycle", Group: "Conversation", Title: "Cycle reasoning level", KeysMac: []string{"⇧", "Tab"}, KeysOther: []string{"⇧", "Tab"}, KeysWeb: []string{"⇧", "Tab"}},

@@ -393,6 +393,11 @@ func (a *App) now(in intent) (any, error) {
 	case "send":
 		return a.send(t, in.Text)
 	case "steer":
+		// Steering is what sending during a run does by default (owner, 2026-12-21). With no run
+		// under way, or for a command or a shell line, it is an ordinary send.
+		if !t.Busy || command(in.Text, t.Commands) {
+			return a.send(t, in.Text)
+		}
 		t.tr.sent = append(t.tr.sent, in.Text)
 		t.tr.waiting(in.Text, true)
 		args := t.execution(map[string]any{"text": t.invoking(in.Text)})
@@ -469,6 +474,21 @@ func (a *App) send(t *tab, text string) (any, error) {
 	}
 	t.prompt(text)
 	return nil, nil
+}
+
+// command is whether text is a command for the app or its Orb (`/compact`, `/model`) or a shell
+// line (`!ls`), rather than words for the model.
+func command(text string, orbs []Command) bool {
+	if line, ok := strings.CutPrefix(text, "!"); ok {
+		return strings.TrimSpace(line) != ""
+	}
+	name, ok := strings.CutPrefix(strings.TrimSpace(text), "/")
+	if !ok {
+		return false
+	}
+	name, _, _ = strings.Cut(name, " ")
+	known := func(c Command) bool { return c.Name == name }
+	return name != "" && (slices.ContainsFunc(builtins, known) || slices.ContainsFunc(orbs, known) || navigation(name) != "")
 }
 
 // navigation is the screen a command opens, "" for one the Orb runs.
