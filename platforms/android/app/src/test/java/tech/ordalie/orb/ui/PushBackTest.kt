@@ -30,9 +30,10 @@ import tech.ordalie.orb.OrbApp
 
 /**
  * A conversation is pushed over Home and goes back with the chevron, the system's back or a swipe
- * from the left edge; a sideways swipe mid-screen does nothing, there being no paging between
- * conversations. Pushed screens go back the same way. Only the conversation on screen is shown to
- * the view (DESIGN.md, "Phones and narrow Web").
+ * to the right that starts anywhere on it: clearly sideways, past a third of the width or flicked,
+ * and never over something that scrolls sideways itself. Leftward swipes do nothing, there being no
+ * paging between conversations, and vertical drags scroll. Pushed screens go back the same way. Only
+ * the conversation on screen is shown to the view (DESIGN.md, "Phones and narrow Web").
  */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [35], qualifiers = "w390dp-h844dp-xxhdpi")
@@ -69,6 +70,14 @@ class PushBackTest {
             emit({"t": "state", "self": "me", "up": True, "tabs": [tab("t1", "Rate limiter refactor"), tab("t2", "Payments latency spike")]})
             emit({"t": "home", "machines": [{"id": "me", "name": "This phone", "self": True, "connected": True}],
                   "entries": [entry("t:me|rl", "Rate limiter refactor", "t1"), entry("t:me|pay", "Payments latency spike", "t2")]})
+            # More than a screen of answer, then a table too wide for the phone: it scrolls sideways.
+            def cells(*texts):
+                return [[{"t": t}] for t in texts]
+            rows = [dict(k="%d.0" % i, kind="md", block=dict(type="p", spans=[{"t": "Paragraph %d: the bucket refills lazily on read, so a quiet tenant costs nothing until it comes back." % i}])) for i in range(30)]
+            rows.append(dict(k="30.0", kind="md", block=dict(type="table", rows=[
+                cells("tenants on the gateway", "mutex p50 per call", "mutex p99 per call", "bucket p50 per call", "bucket p99 per call", "allocations per call"),
+                cells("64 tenants, steady load", "0.41 ms per call", "4.82 ms per call", "0.05 ms per call", "0.19 ms per call", "zero per call")])))
+            emit({"t": "rows", "tab": "t1", "at": 0, "rows": rows})
             for line in sys.stdin:
                 with open('${log.path}', "a") as f:
                     f.write(line)
@@ -109,7 +118,11 @@ class PushBackTest {
         until("the conversation never opened") { compose.waitForIdle(); inConversation() }
     }
 
-    private fun drag(from: Float, to: Float, ms: Long) = compose.onRoot().performTouchInput { swipe(Offset(from, centerY), Offset(to, centerY), ms) }
+    /** A drag across the page, a third of the way down: over the answer's words, clear of the table. */
+    private fun drag(from: Float, to: Float, ms: Long) = compose.onRoot().performTouchInput { swipe(Offset(from, height * 0.3f), Offset(to, height * 0.3f), ms) }
+    private fun width() = compose.onRoot().fetchSemanticsNode().size.width.toFloat()
+    private fun left(text: String) = compose.onNodeWithText(text).fetchSemanticsNode().boundsInRoot.left
+    private fun top(text: String) = compose.onNodeWithText(text, substring = true).fetchSemanticsNode().boundsInRoot.top
 
     @Test fun aConversationIsPushedOverHomeAndOnlyItIsFollowed() {
         assertEquals(true, onHome())
@@ -121,7 +134,7 @@ class PushBackTest {
         followed(emptyList())
     }
 
-    @Test fun aSidewaysSwipeMidScreenDoesNothing() {
+    @Test fun aLeftwardSwipeNeverPagesAndARightwardOneGoesBackFromMidScreen() {
         // On Home, across a row: no page comes, and the row it crossed does not open.
         compose.onNodeWithText("Rate limiter refactor").performTouchInput { swipe(Offset(width * 0.85f, centerY), Offset(width * 0.15f, centerY), 200) }
         compose.waitForIdle()
@@ -130,31 +143,59 @@ class PushBackTest {
         assertEquals("a sideways swipe opened the row it crossed", false, log.readText().contains("\"do\":\"open\""))
         assertEquals(true, onHome())
         open()
-        val w = compose.onRoot().fetchSemanticsNode().size.width.toFloat()
+        val w = width()
         drag(w * 0.8f, w * 0.1f, 200)
         compose.waitForIdle()
+        assertEquals("a leftward swipe moved away from the conversation", true, inConversation())
+        followed(listOf("t1"))
+        // To the right from the middle of the page: Home.
         drag(w * 0.3f, w * 0.95f, 200)
         compose.waitForIdle()
-        assertEquals("a swipe mid-screen moved away from the conversation", true, inConversation())
-        followed(listOf("t1"))
+        assertEquals(true, onHome())
     }
 
-    @Test fun aSwipeFromTheLeftEdgeGoesHomePastAThirdOrOnAFlick() {
+    @Test fun aSwipeBackGoesHomePastAThirdOrOnAFlick() {
         open()
-        val w = compose.onRoot().fetchSemanticsNode().size.width.toFloat()
+        val w = width()
         // Short of a third, slowly: it springs back.
-        drag(4f, w * 0.25f, 800)
+        drag(w * 0.4f, w * 0.65f, 800)
         compose.waitForIdle()
         assertEquals(true, inConversation())
         // Past a third: Home.
-        drag(4f, w * 0.6f, 600)
+        drag(w * 0.2f, w * 0.8f, 600)
         compose.waitForIdle()
         assertEquals(true, onHome())
-        // A short flick: Home too.
+        // A short flick, well over 650 dp/s: Home too.
         open()
-        drag(4f, w * 0.2f, 40)
+        drag(w * 0.4f, w * 0.55f, 40)
         compose.waitForIdle()
         assertEquals(true, onHome())
+    }
+
+    /** Over a table too wide for the phone, a swipe either way scrolls the table and never leaves. */
+    @Test fun aSwipeOverSomethingThatScrollsSidewaysScrollsIt() {
+        open()
+        val cell = "mutex p50 per call"
+        val at = left(cell)
+        compose.onNodeWithText(cell).performTouchInput { swipe(center, center - Offset(width * 0.9f, 0f), 300) }
+        compose.waitForIdle()
+        val scrolled = left(cell)
+        assertEquals("the table did not scroll", true, scrolled < at - 20f)
+        compose.onNodeWithText(cell).performTouchInput { swipe(center, center + Offset(width * 0.9f, 0f), 300) }
+        compose.waitForIdle()
+        assertEquals("a swipe over the table left the conversation", true, inConversation())
+        assertEquals("the table did not scroll back", true, left(cell) > scrolled + 20f)
+    }
+
+    /** A drag that is mostly vertical, even leaning right, scrolls the conversation and stays. */
+    @Test fun aMostlyVerticalDragScrolls() {
+        open()
+        val line = "Paragraph 29"
+        val before = top(line)
+        compose.onRoot().performTouchInput { swipe(Offset(width * 0.3f, height * 0.3f), Offset(width * 0.45f, height * 0.7f), 300) }
+        compose.waitForIdle()
+        assertEquals("a vertical drag left the conversation", true, inConversation())
+        assertEquals("the conversation did not scroll", true, top(line) > before + 50f)
     }
 
     @Test fun theSystemBackGoesHomeAndTheDraftWaits() {
@@ -173,11 +214,11 @@ class PushBackTest {
         compose.onAllNodesWithText("Settings").onFirst().performClick()
         compose.waitForIdle()
         assertEquals(false, onHome())
-        val w = compose.onRoot().fetchSemanticsNode().size.width.toFloat()
-        drag(w * 0.3f, w * 0.95f, 200)
+        val w = width()
+        drag(w * 0.8f, w * 0.1f, 200)
         compose.waitForIdle()
-        assertEquals("a swipe mid-screen left Settings", false, onHome())
-        drag(4f, w * 0.6f, 600)
+        assertEquals("a leftward swipe left Settings", false, onHome())
+        drag(w * 0.3f, w * 0.95f, 200)
         compose.waitForIdle()
         assertEquals(true, onHome())
     }

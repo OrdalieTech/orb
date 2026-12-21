@@ -274,8 +274,12 @@ context dial and plan orbits (tapping them opens a sheet with the Usage content)
 roster as two-line rows with no leading stamp: title and preview, then device, trace, elapsed
 and the context dial. The question takeover is the same full-screen vermilion page. A
 conversation is pushed over Home (in from the right, the drawer curve over 280 ms, cut under
-reduced motion) and goes back with the chevron or a swipe from the left edge (start within 24 of
-the edge, the page follows the finger, home past a third of the width or on a flick); pushed
+reduced motion) and goes back with the chevron or a swipe to the right that starts anywhere on
+the page (owner, 2026-12-20, "pretty much anywhere on the screen"): it takes only a clearly
+sideways finger (horizontal speed over 1.5 times the vertical) and never inside something that
+scrolls sideways itself (code, tables, images, chips); the page follows the finger and goes
+home past a third of the width or on a flick (over 650 per second). Vertical scrolling and taps
+are untouched. The web leaves this to the browser's own back gesture; pushed
 screens (Files, Settings, Terminal) go back the same way. There is no sideways paging between
 conversations: a sideways swipe mid-screen does nothing (owner, 2026-12-20, "we feel like it's
 gonna bring us to the previous screen but it moves to the tab next to it"). A conversation
