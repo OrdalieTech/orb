@@ -25,9 +25,11 @@ export function age(at, now = Date.now()) {
   return `${Math.floor(m / 1440)}d`;
 }
 
-// A step's duration under its timeline segment: 0.2s, 9.8s, 42s, then mm:ss.
+// A step's duration under its timeline segment: 0.2s, 9.8s, 42s, then mm:ss. A step quicker
+// than a tenth of a second says so rather than `0.0s`.
 export function seconds(ms) {
   if (!Number.isFinite(ms) || ms < 0) return "";
+  if (ms < 50) return "<0.1s";
   if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
   return clock(ms);
 }

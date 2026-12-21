@@ -15,16 +15,15 @@
   let { tab, activity, rows = [], entry = null } = $props();
 
   let tabKey = $derived(tab?.id || "");
-  let working = $derived(!!tab?.busy);
+  // The view reports a turn left open on background work as waiting, not busy: the pill stays.
+  let working = $derived(!!tab?.busy || !!tab?.waiting);
   let deferred = $derived(!!tab?.ask && orb.isAskDeferred(tab));
 
-  // The view's processes; an older view sends only the log, read into the same shape.
-  let procs = $derived.by(() => {
-    if (Array.isArray(tab?.processes)) return tab.processes.map((p, i) => ({ ...p, id: p.id || `p${i}` }));
-    return (activity?.processes || []).map((p, i) => ({ ...p, id: p.key || `p${i}` }));
-  });
+  // The view's processes, in the present tense. None (null or left out) is none: the log's steps
+  // say what was done, in the past, and are never read as what runs now.
+  let procs = $derived((tab?.processes || []).map((p, i) => ({ ...p, id: p.id || `p${i}` })));
   let step = $derived(liveStep(rows));
-  let ps = $derived(pillState(tab, procs, step?.target || entry?.detail || ""));
+  let ps = $derived(pillState(tab, procs));
 
   let now = $state(Date.now());
   let timer = null;
@@ -34,8 +33,18 @@
     return () => clearInterval(timer);
   });
   onDestroy(() => clearInterval(timer));
-  // Working: the run's time in amber. Waiting: the newest job's time in meta.
-  let started = $derived(ps.waiting ? ps.started : tab?.since || step?.started || 0);
+  // Working: the run's time in amber. Waiting: the newest job's time in meta. The view leaves the
+  // run's start out while it waits and when it answers after the job, so the pill keeps it for
+  // the whole turn.
+  let turnSince = $state({});
+  $effect(() => {
+    const id = tabKey, since = tab?.since || 0, on = working;
+    untrack(() => {
+      if (since && turnSince[id] !== since) turnSince = { ...turnSince, [id]: since };
+      else if (!on && turnSince[id]) turnSince = { ...turnSince, [id]: 0 };
+    });
+  });
+  let started = $derived(ps.waiting ? ps.started : tab?.since || turnSince[tabKey] || step?.started || 0);
   let time = $derived(started ? clock(Math.max(0, now - started)) : "");
 
   // The list keeps a finished process 1.5 s with 完了 before it goes.
@@ -103,7 +112,8 @@
       <div class="prow" role="listitem" out:fadeOut>
         <button type="button" class="proc" aria-expanded={!!expanded[id]} onclick={() => toggleRow(p)}>
           <Stamp state={rowStamp(p.state)} size={18} />
-          {#if p.verb}<span class="pverb">{p.verb}</span>{/if}
+          <!-- The verb says what runs; once it is done the stamp says so. -->
+          {#if p.verb && !p.doneAt}<span class="pverb">{p.verb}</span>{/if}
           <span class="ptarget">{p.target || p.verb}</span>
           {#if p.detail}<span class="pdet">· {p.detail}</span>{/if}
           {#if elapsed(p)}<span class="pel lt">{elapsed(p)}</span>{/if}

@@ -41,6 +41,7 @@ import {
   visibleTabIds,
 } from "./tiles.js";
 import { dirOf, joinPath } from "./editor.js";
+import { patchRows } from "./log.js";
 
 // Code-mode sandboxed iframe + worker (opaque origin, 2-min timeout, nested tool calls).
 function sandboxWorker() {
@@ -465,15 +466,7 @@ function createOrbStore() {
     flushScheduled = false;
     if (pendingRows.size === 0) return;
     const nextMap = { ...rowsByTab };
-    for (const [tabId, patches] of pendingRows) {
-      const arr = nextMap[tabId]?.slice(0, patches[0].at) || [];
-      for (const p of patches) {
-        const incoming = p.rows || [];
-        if (p.at <= arr.length) arr.length = p.at;
-        for (let i = 0; i < incoming.length; i++) arr.push(incoming[i]);
-      }
-      nextMap[tabId] = arr;
-    }
+    for (const [tabId, patches] of pendingRows) nextMap[tabId] = patchRows(nextMap[tabId], patches);
     pendingRows.clear();
     rowsByTab = nextMap;
   }
@@ -1461,6 +1454,51 @@ function createOrbStore() {
   // Boot & Pairing lifecycle
   async function boot() {
     const params = new URLSearchParams(location.search);
+    // Dev only: a recording of a real view played back (src/lib/replay.js). `?replay=<scenario>`
+    // reads replay/<scenario>.jsonl (the dev server serves ORB_REPLAY_DIR there) or a URL;
+    // `&speed=4` plays faster, `&speed=fast` at once.
+    if (params.has("replay")) {
+      isBench = true;
+      const themeParam = params.get("theme");
+      if (themeParam === "dark" || themeParam === "light" || themeParam === "auto") applyTheme(themeParam);
+      const name = params.get("replay") || "";
+      const src = /[/.]/.test(name) ? name : `replay/${name}.jsonl`;
+      const { parseRecording, createReplayPeer } = await import("./replay.js");
+      const text = await fetch(src).then(r => (r.ok ? r.text() : Promise.reject(new Error(`no recording at ${src}`))));
+      const speedParam = params.get("speed");
+      const peer = createReplayPeer({
+        lines: parseRecording(text),
+        speed: speedParam === "fast" ? Infinity : Number(speedParam) || 1,
+        emit: frame => heard(JSON.parse(JSON.stringify(frame))),
+        // What the recording's user typed counts as typed here.
+        onTyped: t => {
+          if ((t.do === "send" || t.do === "steer") && t.text) pushHistory(String(t.text).trim());
+        },
+        // Each conversation the recording opened opens here as soon as the view lists it.
+        onOpen: id => {
+          let tries = 0;
+          const attempt = () => {
+            if (getTab(id)) focus(id);
+            else if (++tries < 250) setTimeout(attempt, 20);
+          };
+          attempt();
+        },
+      });
+      window.__orbReplay = peer;
+      const none = async () => [];
+      tab = {
+        admin: async method => (method === "self" ? { peer_id: peer.facts.self } : {}),
+        app: line => peer.app(line),
+        plugins: none, models: none, providers: none, accounts: none,
+        setKey: async () => ({}), removeAccount: async () => ({}), rpc: async () => ({}),
+      };
+      me = peer.facts.self;
+      screen = "app";
+      send({ do: "hello", budget: 6 });
+      send({ do: "visible", on: true });
+      peer.start();
+      return true;
+    }
     if (params.has("bench") || params.has("mock")) {
       const benchOnly = params.has("bench");
       isBench = true;
