@@ -66,9 +66,13 @@ private fun Account.title() = listOf(providerName.substringBefore(" ("), plan.re
  * Provider quota for every connected account (DESIGN.md, "Usage"): the account [t] (or the latest
  * conversation that read its plan) runs on first, under its provider and plan, its windows as big
  * orbits (inner the shortest) and a Thin numeral each with plain sentences beside it; then every
- * other account of that device as a row in one tonal group. Context is not here: it stays on the
- * composer's dial. On opening, the arcs draw from the window start to their value in 420 ms, inner
- * first, outer 60 ms later.
+ * other account of that device as a row in one tonal group. It opens at once on what was read
+ * last, the summary saying how long ago, and reads again in place: a 2px `faint` line under the
+ * summary while it reads, numbers easing to their new values, never a blank screen. An account
+ * with no window read says so. Under 720 wide the current account stacks, its names and numbers
+ * first, then the orbits at most 300 wide; each other account's bars go under its name. Context is
+ * not here: it stays on the composer's dial. On opening, the arcs draw from the window start to
+ * their value in 420 ms, inner first, outer 60 ms later.
  */
 @Composable
 fun UsageContent(c: Ctx, t: Tab?) {
@@ -76,48 +80,110 @@ fun UsageContent(c: Ctx, t: Tab?) {
     val reduced = LocalReducedMotion.current
     val conv = t?.takeIf { it.usage?.windows?.isNotEmpty() == true } ?: homeUsage(c.v)?.first
     val usage = conv?.usage?.takeIf { it.windows.isNotEmpty() }
-    val peer = conv?.peer?.ifEmpty { null } ?: c.v.state.self
-    var listed by remember(peer) { mutableStateOf(emptyList<Account>()) }
-    LaunchedEffect(peer) { if (peer.isNotEmpty()) listed = accounts(c.v.ask("accounts", "machine" to peer).array) }
-    val provider = conv?.model?.substringBefore('/', "").orEmpty()
-    // Its windows are the tab's own; with no account listed for its provider, the tab's usage shows alone.
-    val mine = usage?.let { accountOf(provider, listed) }
+    val peer = conv?.peer?.ifEmpty { null } ?: t?.peer?.ifEmpty { null } ?: c.v.state.self
+    val known = knownAccounts(peer)
+    val listed = known.orEmpty()
+    var reading by remember(peer) { mutableStateOf(peer.isNotEmpty()) }
+    LaunchedEffect(peer) { if (peer.isNotEmpty()) { reading = true; c.readAccounts(peer); reading = false } }
+    val provider = (conv ?: t)?.model?.substringBefore('/', "").orEmpty()
+    // Its windows are the tab's own when it read them; with no account listed for its provider, the tab's usage shows alone.
+    val mine = accountOf(provider, listed)
     val others = listed.filter { it != mine }
-    Column(Modifier.fillMaxWidth().heightIn(max = 760.dp).verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 18.dp)) {
-        TitleCard("活動限界", "Usage", size = 30.sp)
-        val count = listed.size + if (usage != null && mine == null) 1 else 0
-        val providers = (listed.map { it.provider } + listOfNotNull(provider.takeIf { usage != null && it.isNotEmpty() })).distinct().size
-        val sub = listOfNotNull(
-            "$count account${if (count == 1) "" else "s"} on $providers provider${if (providers == 1) "" else "s"}".takeIf { count > 0 },
-            usage?.let { readWords(it.at, now) }?.ifEmpty { null },
-        )
-        if (sub.isNotEmpty()) T(sub.joinToString(" · "), Modifier.padding(top = 6.dp), size = Size.Secondary, color = p.meta, lines = 1)
-        val ws = orbitOrder(usage?.windows.orEmpty())
-        if (ws.isEmpty() && listed.isEmpty()) T("No plan limits read yet. They show once a conversation's Orb reads them.", Modifier.padding(vertical = 22.dp), size = Size.Ui, color = p.meta)
-        if (ws.isNotEmpty()) {
-            val drawn = remember(ws.size) { ws.map { Animatable(if (reduced) 1f else 0f) } }
-            LaunchedEffect(ws.size) {
-                if (!reduced) drawn.forEachIndexed { i, a -> launch { delay(60L * i); a.animateTo(1f, tween(420, easing = Motion.Out)) } }
-            }
-            Orbits(ws, Modifier.fillMaxWidth().height(230.dp).padding(vertical = 8.dp), big = true, drawn = drawn.map { it.value })
-            T(mine?.title() ?: listOf(provider.replaceFirstChar(Char::uppercaseChar), usage?.plan.orEmpty().replaceFirstChar(Char::uppercaseChar)).filter(String::isNotEmpty).joinToString(" · "),
-                size = Size.Title, weight = Medium, lines = 1)
-            T(listOfNotNull(mine?.name, if (t != null && conv?.id == t.id) "this conversation's provider" else "the latest conversation's provider").joinToString(" · "),
-                Modifier.padding(top = 2.dp, bottom = 14.dp), size = Size.Secondary, color = p.meta, lines = 1)
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                ws.forEach { w -> Measure("${(100 - w.left).roundToInt()}", "% of the ${windowWords(w.name)} window used", resetWords(w.resets, now)) }
-            }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val wide = maxWidth >= 720.dp
+        Column(Modifier.fillMaxWidth().heightIn(max = 760.dp).verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 18.dp)) {
+            TitleCard("活動限界", "Usage", size = 30.sp)
+            val count = listed.size + if (usage != null && mine == null) 1 else 0
+            val providers = (listed.map { it.provider } + listOfNotNull(provider.takeIf { usage != null && it.isNotEmpty() })).distinct().size
+            val read = maxOf(usage?.at ?: 0L, accountsReadAt(peer))
+            val sub = listOfNotNull(
+                "$count account${if (count == 1) "" else "s"} on $providers provider${if (providers == 1) "" else "s"}".takeIf { count > 0 },
+                readWords(read, now).ifEmpty { if (reading) "reading" else "not read yet" },
+            )
+            T(sub.joinToString(" · "), Modifier.padding(top = 6.dp), size = Size.Secondary, color = p.meta, lines = 2)
+            ReadLine(reading, Modifier.padding(top = 6.dp, bottom = 4.dp))
+            val ws = orbitOrder(usage?.windows ?: mine?.windows.orEmpty())
+            val title = mine?.title() ?: listOf(provider.replaceFirstChar(Char::uppercaseChar), usage?.plan.orEmpty().replaceFirstChar(Char::uppercaseChar)).filter(String::isNotEmpty).joinToString(" · ")
+            if (usage != null || mine != null) {
+                val names: @Composable () -> Unit = {
+                    T(title, size = Size.Title, weight = Medium, lines = 2)
+                    T(listOfNotNull(mine?.name, if (t != null && conv?.id == t.id) "this conversation's provider" else if (conv != null) "the latest conversation's provider" else null).joinToString(" · "),
+                        Modifier.padding(top = 2.dp, bottom = 14.dp), size = Size.Secondary, color = p.meta, lines = 2)
+                }
+                val numbers: @Composable () -> Unit = {
+                    if (ws.isEmpty()) T(if (known == null) "not read yet" else "no limits reported", size = Size.Ui, color = p.faint)
+                    else Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        eased(ws).forEach { w -> Measure("${(100 - w.left).roundToInt()}", "% of the ${windowWords(w.name)} window used", resetWords(w.resets, now)) }
+                    }
+                }
+                val orbits: @Composable (Modifier) -> Unit = { m ->
+                    if (ws.isNotEmpty()) {
+                        val drawn = remember(ws.size) { ws.map { Animatable(if (reduced) 1f else 0f) } }
+                        LaunchedEffect(ws.size) {
+                            if (!reduced) drawn.forEachIndexed { i, a -> launch { delay(60L * i); a.animateTo(1f, tween(420, easing = Motion.Out)) } }
+                        }
+                        Orbits(eased(ws), m, big = true, drawn = drawn.map { it.value })
+                    }
+                }
+                if (wide) Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                    orbits(Modifier.weight(1f).heightIn(max = 300.dp).aspectRatio(1.6f))
+                    Column(Modifier.weight(1f)) { names(); numbers() }
+                } else Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                    names(); numbers()
+                    orbits(Modifier.padding(top = 12.dp).widthIn(max = 300.dp).fillMaxWidth().aspectRatio(1.3f).align(Alignment.CenterHorizontally))
+                }
+            } else if (listed.isEmpty() && !reading) T("No plan limits read yet. They show once a conversation's Orb reads them.", Modifier.padding(vertical = 22.dp), size = Size.Ui, color = p.meta)
+            if (others.isNotEmpty()) SetGroup(if (usage == null && mine == null) "accounts" else "other accounts") { others.forEach { AccountUsage(it, now, wide) } }
         }
-        if (others.isNotEmpty()) SetGroup(if (ws.isEmpty()) "accounts" else "other accounts") { others.forEach { AccountUsage(it, now) } }
     }
 }
 
-/** Another account: provider and plan, the account, then each window as a short bar. Recessed, so the group shows on a sheet's fill as on a page's. */
+/** While Usage reads its accounts again: a 2px `faint` line sweeping under the summary, still under reduced motion. Its room stays when it does not read. */
 @Composable
-private fun AccountUsage(a: Account, now: Long) = Column(Modifier.fillMaxWidth().background(if (p.dark) p.sunk else p.recessed).padding(horizontal = 14.dp, vertical = 11.dp)) {
-    T(a.title(), size = Size.Item, lines = 1)
-    T(a.name, Modifier.padding(top = 1.dp), size = Size.Secondary, color = p.meta, lines = 1)
-    orbitOrder(a.windows).forEach { w -> WindowBar(w, now, Modifier.padding(top = 10.dp)) }
+private fun ReadLine(reading: Boolean, modifier: Modifier) {
+    val faint = p.faint
+    val reduced = LocalReducedMotion.current
+    val sweep = if (reading && !reduced) rememberInfiniteTransition(label = "read").animateFloat(0f, 1f, infiniteRepeatable(tween(1_100, easing = LinearEasing)), label = "sweep").value else 0f
+    Canvas(modifier.fillMaxWidth().height(2.dp)) {
+        if (!reading) return@Canvas
+        if (reduced) drawLine(faint, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), size.height)
+        else {
+            val w = size.width * 0.3f
+            val x = -w + (size.width + w) * sweep
+            drawLine(faint, Offset(x.coerceAtLeast(0f), size.height / 2), Offset((x + w).coerceAtMost(size.width), size.height / 2), size.height)
+        }
+    }
+}
+
+/** [ws] with their used shares easing to a new reading over 240 ms (cut under reduced motion). */
+@Composable
+private fun eased(ws: List<Window>): List<Window> = ws.map { w ->
+    key(w.name) {
+        val left by animateFloatAsState(w.left.toFloat(), motion(240), label = "left")
+        w.copy(left = left.toDouble())
+    }
+}
+
+/**
+ * Another account: provider and plan, the account (each wrapping to two lines rather than cut),
+ * then each window as a short bar, under the names on a phone and beside them on a wide pane; with
+ * no window read, `no limits reported`. Recessed, so the group shows on a sheet's fill as on a page's.
+ */
+@Composable
+private fun AccountUsage(a: Account, now: Long, wide: Boolean) {
+    val names: @Composable () -> Unit = {
+        T(a.title(), size = Size.Item, lines = 2)
+        T(a.name, Modifier.padding(top = 1.dp), size = Size.Secondary, color = p.meta, lines = 2)
+    }
+    val bars: @Composable () -> Unit = {
+        if (a.windows.isEmpty()) T("no limits reported", Modifier.padding(top = if (wide) 0.dp else 8.dp), size = Size.Secondary, color = p.faint, lines = 1)
+        else eased(orbitOrder(a.windows)).forEachIndexed { i, w -> WindowBar(w, now, Modifier.padding(top = if (wide && i == 0) 0.dp else if (wide) 8.dp else 10.dp)) }
+    }
+    val fill = if (p.dark) p.sunk else p.recessed
+    if (wide) Row(Modifier.fillMaxWidth().background(fill).padding(horizontal = 14.dp, vertical = 11.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+        Column(Modifier.weight(0.42f)) { names() }
+        Column(Modifier.weight(0.58f)) { bars() }
+    } else Column(Modifier.fillMaxWidth().background(fill).padding(horizontal = 14.dp, vertical = 11.dp)) { names(); bars() }
 }
 
 /** A window as a short bar: its name, a track with the used share (amber from 50%, rupture from 90%), the percent, and when it resets under it. */

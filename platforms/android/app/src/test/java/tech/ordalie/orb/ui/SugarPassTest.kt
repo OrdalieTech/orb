@@ -186,7 +186,7 @@ class SugarPassTest {
     }
 
     @Test
-    fun parseTabAndCollectTabActivityDecomposeParallelProcesses() {
+    fun parseTabAndItsProcessesNeverCountVerbs() {
         val json = JSONObject()
             .put("id", "tab-1")
             .put("title", "parallel work")
@@ -230,25 +230,20 @@ class SugarPassTest {
             tab.processes[0],
         )
 
-        val snap = collectTabActivity(tab, emptyList())
-        assertFalse(snap.isEmpty)
-        assertEquals(3, snap.processes.size)
-        assertEquals("scout", snap.processes[0].verb)
-        assertEquals("inspect Ghostty", snap.processes[0].target)
-        assertEquals("reading src/terminal.zig", snap.processes[0].detail)
-        assertEquals("scout", snap.processes[1].verb)
-        assertEquals("check Kitty protocol", snap.processes[1].target)
-        assertEquals("job", snap.processes[2].verb)
-        assertEquals("go test ./...", snap.processes[2].target)
-        assertEquals("2 scouts · 1 job", snap.summary)
-        assertFalse(snap.summary.contains("scout, scout"))
-
-        val single = collectTabActivity(
-            Tab(id = "tab-2", processes = listOf(tab.processes[0])),
-            emptyList(),
-        )
-        assertEquals(1, single.processes.size)
-        assertEquals("scout · inspect Ghostty", single.summary)
+        val procs = processesOf(tab, emptyList())
+        assertEquals(3, procs.size)
+        assertEquals("scout", procs[0].verb)
+        assertEquals("inspect Ghostty", procs[0].target)
+        assertEquals("reading src/terminal.zig", procs[0].detail)
+        assertEquals("scout", procs[1].verb)
+        assertEquals("check Kitty protocol", procs[1].target)
+        assertEquals("job", procs[2].verb)
+        assertEquals("go test ./...", procs[2].target)
+        // No tool runs: the pill thinks, says how much else runs, and never counts verbs ("2 scouts").
+        val step = pillStep(tab, procs)
+        assertEquals("thinking", step.text)
+        assertEquals(3, step.more)
+        assertTrue(listOpensItself(procs))
     }
 
     @Test
@@ -358,24 +353,23 @@ class SugarPassTest {
             ex.children[2],
         )
 
-        val snap = collectTabActivity(Tab(id = "tab-stacked", busy = true), listOf(row))
-        assertFalse(snap.isEmpty)
-        assertEquals(3, snap.processes.size)
-        assertEquals("scout", snap.processes[0].verb)
-        assertEquals("inspect Android LiveActivity", snap.processes[0].target)
-        assertEquals("done reading LiveActivity.kt", snap.processes[0].detail)
-        assertEquals("completed", snap.processes[0].state)
+        val procs = processesOf(Tab(id = "tab-stacked", busy = true), listOf(row))
+        assertEquals(3, procs.size)
+        assertEquals("scout", procs[0].verb)
+        assertEquals("inspect Android LiveActivity", procs[0].target)
+        assertEquals("done reading LiveActivity.kt", procs[0].detail)
+        assertEquals("completed", procs[0].state)
 
-        assertEquals("worker", snap.processes[1].verb)
-        assertEquals("update Chat.kt peer card", snap.processes[1].target)
-        assertEquals("editing PeerExchangeView", snap.processes[1].detail)
-        assertEquals("running", snap.processes[1].state)
+        assertEquals("worker", procs[1].verb)
+        assertEquals("update Chat.kt peer card", procs[1].target)
+        assertEquals("editing PeerExchangeView", procs[1].detail)
+        assertEquals("running", procs[1].state)
 
-        assertEquals("worker", snap.processes[2].verb)
-        assertEquals("verify gradle build", snap.processes[2].target)
-        assertEquals("ANDROID_HOME missing", snap.processes[2].detail)
-        assertEquals("failed", snap.processes[2].state)
-
-        assertEquals("1 scout · 2 workers", snap.summary)
+        assertEquals("worker", procs[2].verb)
+        assertEquals("verify gradle build", procs[2].target)
+        assertEquals("ANDROID_HOME missing", procs[2].detail)
+        assertEquals("failed", procs[2].state)
+        // Only the running one counts beside the pill's step.
+        assertEquals(1, pillStep(Tab(id = "tab-stacked", busy = true), procs).more)
     }
 }

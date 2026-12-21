@@ -297,7 +297,8 @@ fun App(rt: Runtime, cites: SnapshotStateList<String>, onCite: () -> Unit, share
             // Home and its conversations handle their own edges; the other screens sit between the bars,
             // and go back as a conversation does.
             Column(Modifier.fillMaxSize().then(if (s is Screen.Home) Modifier else Modifier.edgeBack(nav::back)).background(p.panel)
-                .then(if (s is Screen.Home) Modifier else Modifier.statusBarsPadding().navigationBarsPadding()).imePadding()) {
+                .then(if (s is Screen.Home) Modifier else Modifier.statusBarsPadding().navigationBarsPadding()).imePadding()
+                .then(if (s is Screen.Home) Modifier else Modifier.wrapContentWidth().widthIn(max = ReadingWidth))) {
                 when (s) {
                     Screen.Home -> PinchOverviewHost(
                         overview = nav.overview,
@@ -363,7 +364,8 @@ private fun Deck(c: Ctx) {
     LaunchedEffect(open) { if (open != null && homeFocused) focus.clearFocus() }
     Box(Modifier.fillMaxSize()) {
         // Home stays under the conversation, so going back shows it at once; out of TalkBack's and the keyboard's reach meanwhile.
-        Column(Modifier.fillMaxSize().background(p.side).onFocusChanged { homeFocused = it.hasFocus }.then(if (open != null) Modifier.clearAndSetSemantics {} else Modifier)) { Home(c) }
+        Column(Modifier.fillMaxSize().background(p.side).onFocusChanged { homeFocused = it.hasFocus }.then(if (open != null) Modifier.clearAndSetSemantics {} else Modifier)
+            .wrapContentWidth().widthIn(max = ReadingWidth)) { Home(c) }
         AnimatedContent(open, Modifier.fillMaxSize(), transitionSpec = {
             val drawer = tween<IntOffset>(280, easing = Motion.Drawer)
             when {
@@ -373,7 +375,7 @@ private fun Deck(c: Ctx) {
             }
         }, label = "conversation") { id ->
             c.v.tab(id)?.let { t ->
-                saved.SaveableStateProvider(t.id) { Column(Modifier.fillMaxSize().edgeBack(c.nav::leave).background(p.panel)) { Chat(c, t) } }
+                saved.SaveableStateProvider(t.id) { Column(Modifier.fillMaxSize().edgeBack(c.nav::leave).background(p.panel).wrapContentWidth().widthIn(max = ReadingWidth)) { Chat(c, t) } }
             }
         }
     }

@@ -119,6 +119,26 @@ class EarlierMessagesTest {
         compose.onNodeWithText("Answer 39", substring = true).assertExists()
     }
 
+    /** The row being read, wherever it sits on screen, stays exactly where it was while a page loads above it. */
+    @Test fun aChosenRowKeepsItsPlaceOnScreenWhileAPageLoads() {
+        // The lowest of these the screen shows whole: well under the top, where nothing pins it by itself.
+        val chosen = listOf("Answer 45", "Question 44", "Answer 43", "Question 42", "Answer 41").first { text ->
+            runCatching { compose.onNodeWithText(text, substring = true).assertIsDisplayed() }.isSuccess
+        }
+        val before = compose.onNodeWithText(chosen, substring = true).fetchSemanticsNode().boundsInRoot
+        compose.onNodeWithText("Earlier messages").performClick()
+        compose.waitForIdle()
+        say(JSONObject().put("t", "rows").put("tab", "t1").put("at", 0).put("rows", JSONArray().apply {
+            val older = messages(20, 40); for (i in 0 until older.length()) put(older.get(i))
+            val shown = messages(40, 80); for (i in 0 until shown.length()) put(shown.get(i))
+        }))
+        until("the older rows never came") { rt.view.rows["t1"]?.size == 60 }
+        compose.waitForIdle()
+        val after = compose.onNodeWithText(chosen, substring = true).fetchSemanticsNode().boundsInRoot
+        assertEquals("$chosen moved", before.top, after.top, 0.5f)
+        assertEquals("$chosen moved", before.left, after.left, 0.5f)
+    }
+
     @Test fun nothingAfterTenSecondsLetsItBePressedAgain() {
         compose.onNodeWithText("Earlier messages").performClick()
         compose.waitForIdle()

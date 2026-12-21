@@ -155,6 +155,8 @@ fun Modifier.lift(shape: Shape = Capsule, alpha: Float = 0.06f) =
 
 /** A phone's edge. */
 val Margin = 16.dp
+/** The widest a screen's content grows on a wide screen (a tablet, a foldable opened): it keeps this reading width and centres. */
+val ReadingWidth = 760.dp
 /** Filled rows stack with this gap, which shows the pane: it is the separator. */
 val Gap = 2.dp
 
