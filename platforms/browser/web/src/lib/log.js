@@ -47,3 +47,21 @@ export function answerStart(rows = [], i, streaming = false) {
   while (s > 0 && rows[s - 1]?.kind === "md") s--;
   return s;
 }
+
+// A work line with nothing to say yet (a run whose first step has not ended): it draws nothing, so
+// it takes no space either; the pill says what runs.
+export function silentRow(r) {
+  return r?.kind === "run" && !r.say?.length && !(r.passed > 0) && !(r.failed > 0) && !r.open;
+}
+
+// A conversation's rows after `rows` frames from the view, applied in order: each replaces what
+// was from its `at` on (a row being written is sent again whole) and appends past the end.
+export function patchRows(list, patches) {
+  if (!patches?.length) return list || [];
+  const arr = (list || []).slice(0, patches[0].at);
+  for (const p of patches) {
+    if (p.at <= arr.length) arr.length = p.at;
+    for (const r of p.rows || []) arr.push(r);
+  }
+  return arr;
+}

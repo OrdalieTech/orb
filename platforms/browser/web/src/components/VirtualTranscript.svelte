@@ -21,7 +21,7 @@
   import { selectionToMarkdown } from "../lib/markdownCopy.js";
   import TranscriptRow from "./TranscriptRow.svelte";
   import { bubbleRuns, bubbleSpace } from "../lib/bubbles.js";
-  import { answerStart, arrivals, chipLabel, lastYouIndex, newMessageStart } from "../lib/log.js";
+  import { answerStart, arrivals, chipLabel, lastYouIndex, newMessageStart, silentRow } from "../lib/log.js";
   import { blocksToMarkdown } from "../lib/markdownCopy.js";
   import { firstLine } from "../lib/pill.js";
   import { easeOut, reduced } from "../lib/motion.js";
@@ -163,6 +163,7 @@
   // a bubble the space is the bubble's own (inner), and two bubbles in a row stack 4px apart.
   let runs = $derived(bubbleRuns(rows));
   function spaceAt(i) {
+    if (silentRow(rows[i])) return { gap: 0, inner: 0 };
     const base = i === 0 ? 0 : rows[i]?.kind === "md" && rows[i - 1]?.kind === "md" ? 14 : 18;
     return bubbleSpace(rows, runs, i, base);
   }
@@ -614,7 +615,12 @@
       if (tabId !== lastTabSeen) {
         lastTabSeen = tabId;
         chip = null;
-      } else if (!pinned) {
+      } else {
+        // A newer message of yours makes a chip about an older answer moot.
+        const you = lastYouIndex(list);
+        if (chip && you >= 0 && list.findIndex(r => r.k === chip.key) < you) chip = null;
+      }
+      if (tabId === lastTabSeen && !pinned) {
         const sent = new Set(orb.getHistory());
         const fresh = arrivals(list, lastKeySeen, text => sent.has(text));
         if (fresh.length) chip = { key: chip?.key || list[fresh[0]].k, count: (chip?.count || 0) + fresh.length };
@@ -700,7 +706,7 @@
               <TranscriptRow {row} {tabId} {expandedMap} onToggle={handleToggle} gap={space.gap} bubble={runs[visibleRange.start + i]} inner={space.inner} />
               {#if from >= 0}
                 <!-- The whole answer, as markdown; shown under the latest answer, on hover for the rest. -->
-                <div class="answer-acts" class:latest={visibleRange.start + i === lastAnswer} data-no-copy>
+                <div class="answer-acts" class:latest={!busy && visibleRange.start + i === lastAnswer} data-no-copy>
                   <button type="button" class="act" onclick={() => copyAnswer(from, visibleRange.start + i)}>{copied === row.k ? "copied" : "copy"}</button>
                 </div>
               {/if}
