@@ -17,6 +17,8 @@ A conversation says what it is doing: the running pill names the step under way 
 
 Search is one panel on `⌘K` and the sidebar's search button: new conversation first, then every conversation under date labels, filtered as you type, then matching commands and files (a page of its own on phones). The sidebar and phone Home split by date (Today, Yesterday, Last 7 days, Last 30 days, then by month), working conversations lead them, newest run first, and the desktop sidebar resizes from its edge again. Opened images zoom up to 8× about the pointer or fingers and pan. Overview opens on an activity field, every conversation's last ten minutes of output on one scale, and a running step that outlasts its neighbours climbs on the run timeline.
 
+A conversation that finished answering while you were elsewhere now shows it: a small green dot after its age in the sidebar, phone Home, search, Overview and the desktop tab bar, until you open it. The app icon counts the conversations waiting for you, answered or asking: the Dock or taskbar badge on the desktop, the launcher badge on Android, and on the web the tab title's `(n)`, a dot on the favicon and the installed app's badge. The web app has a favicon again.
+
 Files work like notes: `+ new` opens an empty editor at once, named from its first line and written when you leave it; open files save themselves as you type and say so when another device changed them first, instead of overwriting; markdown lists continue on Enter and code keeps its indentation. A new file can name folders that do not exist yet, and the device makes them.
 
 Android now shows images a reply links in markdown, read from the conversation's device; before, they were dropped.

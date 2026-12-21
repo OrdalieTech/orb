@@ -150,6 +150,16 @@ model selector) keep 24 of margin to the window edge and scroll inside. Checked 
   screen around, so a long history costs nothing. Search reaches everything: the panel also
   asks the view (`search` intent, up to 50 matches over every conversation) and shows what
   Home does not list under an `Older` label.
+- **Finished answers.** A conversation that answered while it was not on screen (`unread` > 0)
+  says so with a badge, not only a heavier title (owner, 2026-12-21, "I never ever get a little
+  badge indicating that sessions are finished answering"): a 7px dot in `active` at the right
+  end of line one, after the age, which turns to full ink; the title stays semibold. It shows on
+  every row of a conversation (sidebar, phone Home, search, Overview, the desktop's tabs and the
+  Duo's strip) and clears when the conversation shows. A question keeps its red `now` and no dot.
+  The app itself carries the count of conversations waiting for you, those with an unread answer
+  plus those asking: the Dock badge on macOS and the taskbar's on Windows, the launcher badge on
+  Android, the app icon's on iOS, and on the web the tab title's `(3)` with a dot on the favicon.
+  It updates as they are seen and is absent at zero.
 - **Row actions.** On hover (desktop and web) a row's age gives way to two quiet square keys,
   archive and delete: 14px glyphs in `faint`, `fg` under the pointer, 24 square, with tooltips.
   Archive takes the row out at once and puts `Archived · undo` at the sidebar's foot for 5 s
