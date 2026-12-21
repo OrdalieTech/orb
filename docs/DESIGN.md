@@ -134,12 +134,21 @@ model selector) keep 24 of margin to the window edge and scroll inside. Checked 
   and the pane drags its width (200 to 420, default 272; the cursor turns to resize over a 6 wide
   strip on the edge) and the width is remembered. Rows carry no prefix of any
   kind (no icon, stamp, trace, avatar or diamond in front): the owner rejected that pattern.
-  Line one is the title and, right-aligned, the age, or the running time in amber Light
-  numerals while working, or `now` in red ink when it needs you. Line two is a plain subtitle:
-  the device name (and folder when nothing else is said), then ` · ` and the question in red
-  ink, the current step while working, or `Failed: …` in crimson. The title is semibold when it
-  needs you. Active and hovered rows are a `sunk` fill, the active title semibold. Footer: `this computer` and the device count
-  (opening devices and pairing), and one square grid button that opens Overview, Usage and
+  A row is one line (owner, 2026-12-21, chose it over two tighter lines and over folder
+  groups, "really just manage that sidebar better"), 34 tall with 2 between rows, radius 8: the
+  title (sans 14, never wrapped, cut with an ellipsis, at a word where the app measures its text) and, right-aligned, the age in
+  `faint` numerals, or the running time in amber Light numerals while working, or `now` in red
+  ink when it needs you, then the unread dot. A conversation on another device names it before
+  the age in `faint` caption (`MacBook Pro 12m`), cut with an ellipsis past 84 wide, enough for
+  `MacBook Pro` or `ordalie-lab-3`, so the title keeps the rest and a wider sidebar gives its
+  room to titles (a share of the row cut either the title, at 40%, or `MacBook …`, at 30%); this device's name is never shown, nor the folder. A second line,
+  caption size, opens under the title only while there is something to say: the current step
+  in `muted` while it works, the question in red ink while it asks, `Failed: …` in crimson
+  after a failed run until it shows (the row is then 52 tall). Nothing else takes a second line
+  (no folder, no starter, no last answer): the conversation's header says those. The title is
+  semibold when it needs you or has unread answers. Active and hovered rows are a `sunk` fill,
+  the active title semibold. Footer: `this computer` and the device count
+  (`3 devices`; `pair a device` when it is alone), opening devices and pairing,, and one square grid button that opens Overview, Usage and
   Settings. The width is resizable by dragging the edge; no settings field.
 - **Sidebar length.** The list holds a month (owner, 2026-12-21, "no need to load all of them…
   show them progressively and auto hide convo >30 days"): Home sends the conversations active
@@ -164,8 +173,8 @@ model selector) keep 24 of margin to the window edge and scroll inside. Checked 
   archive and delete: 14px glyphs in `faint`, `fg` under the pointer, 24 square, with tooltips.
   Archive takes the row out at once and puts `Archived · undo` at the sidebar's foot for 5 s
   (undo sends `archive` with `archived: false`); an undone row comes back to its place at once,
-  even under the pointer: the held order is for what changes elsewhere, not for your own undo. Delete asks in place first: the row's subtitle
-  becomes `Delete forever?` in crimson with `delete` and `keep` keys, and nothing is deleted
+  even under the pointer: the held order is for what changes elsewhere, not for your own undo. Delete asks in place first: the row opens a
+  second line, `Delete forever?` in crimson with `delete` and `keep` keys, and nothing is deleted
   without that second click (`delete`). On phones a left swipe on a Home row reveals the same two
   keys, archive on `sunk` and delete in crimson, with the same confirmation for delete. The
   conversation's ⋯ menu keeps both.
@@ -311,8 +320,8 @@ model selector) keep 24 of margin to the window edge and scroll inside. Checked 
   rows with square number keys (the suggested one white with red text), and `1–3 answer`, `tab
   type a reply`, `esc later` at the bottom right.
 
-**Phones and narrow Web.** One column. Home is the activity list (the same two-line rows and
-date labels, full width, search and new at the top, the grid button at the bottom; search
+**Phones and narrow Web.** One column. Home is the activity list (the sidebar's one-line rows, 48 tall
+for the finger, 66 with a second line, and its date labels, full width, search and new at the top, the grid button at the bottom; search
 pushes the search panel as a page with its field focused) with the composer at the bottom starting a new conversation and the route
 above it. A conversation is header, log and floating dock; the composer foot keeps the model,
 context dial and plan orbits (tapping them opens a sheet with the Usage content). Overview is the
@@ -328,7 +337,7 @@ are untouched. The web leaves this to the browser's own back gesture; pushed
 screens (Files, Settings, Terminal) go back the same way. There is no sideways paging between
 conversations: a sideways swipe mid-screen does nothing (owner, 2026-12-20, "we feel like it's
 gonna bring us to the previous screen but it moves to the tab next to it"). A conversation
-another agent started names its starter under its title instead of its folder: `<device> · from mac · Better-orb` (`entries[].from`), only while the row has nothing more urgent to say.
+another agent started names its starter in its header and in search (`<device> · from mac · Better-orb`, `entries[].from`); list rows stay one line.
 
 **iPhone Duo.** The Duo is first-class: every posture gets its own arrangement, resolved by
 `DuoLayout` from the physical geometry, and nothing ever sits in the crease or under a camera cutout.
@@ -406,8 +415,8 @@ the window. On top the field, no box: Orb Sans 15, placeholder `Search conversat
 Term Curly `faint` at the right. Empty, it lists `New conversation` with `⌘N` first, then every
 conversation under the sidebar's date labels and in its order. Typing filters at once, on the
 title, folder, device and preview line, best matches first; commands and files that match
-follow under `Commands` and `Files` labels. Rows are the sidebar's two lines (title and age,
-then device, folder or preview); the picked row has the `sunk` fill. `↑↓` move, `⏎` opens,
+follow under `Commands` and `Files` labels. Rows keep two lines here, since the device and
+folder help pick one among many (title and age, then device, folder or preview); the picked row has the `sunk` fill. `↑↓` move, `⏎` opens,
 `esc` closes; a click opens. On phones the search button pushes the same list as a page with
 the field focused. Message text is not searched yet: the view does not serve it.
 
