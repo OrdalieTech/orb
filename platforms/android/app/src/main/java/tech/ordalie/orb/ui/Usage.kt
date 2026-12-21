@@ -53,7 +53,45 @@ fun readWords(at: Long, now: Long): String {
     return when { m < 1 -> "read just now"; m < 60 -> "read $m min ago"; else -> "read ${m / 60} h ago" }
 }
 
-/** Usage (活動限界) in a sheet: from the composer's instruments, or from Home's grid for the latest plan read. */
+/**
+ * What a composer's usage instrument shows (DESIGN.md, "Plan or spend"): the [plan] windows of the
+ * model's [provider], or with none, what its device [spent] on that provider over the last 7 days.
+ */
+data class Meter(val provider: String, val plan: Usage? = null, val spent: Double = 0.0)
+
+/**
+ * The instrument for a conversation or a route with [model] (`provider/model`) on device [m]: its
+ * [own] windows; else the device's plan for that provider; else, with none, the device's spend on it
+ * when above zero; else nothing. Never another provider's plan.
+ */
+fun meter(own: Usage?, model: String, m: Machine?): Meter? {
+    val provider = model.substringBefore('/', "")
+    own?.takeIf { it.windows.isNotEmpty() }?.let { return Meter(provider, it) }
+    if (provider.isEmpty()) return null
+    m?.plans?.get(provider)?.takeIf { it.windows.isNotEmpty() }?.let { return Meter(provider, it) }
+    return m?.spend?.providers?.get(provider)?.takeIf { it > 0 }?.let { Meter(provider, spent = it) }
+}
+
+/** Dollars as the instrument says them: cents under $100 (`$4.21`), whole dollars from there (`$128`), `<$0.01` below a cent. */
+fun dollars(x: Double): String {
+    if (x < 0.01) return "<$0.01"
+    val cents = Math.round(x * 100)
+    return if (cents < 10_000) "$%d.%02d".format(Locale.ROOT, cents / 100, cents % 100) else "$%d".format(Locale.ROOT, Math.round(x))
+}
+
+/** What a meter says in a word, for a menu row: the shortest window's used percent, or the week's spend. */
+fun Meter.word(): String = plan?.let(::headline)?.let { "${(100 - it.left).roundToInt()}%" } ?: dollars(spent)
+
+/** The route's device: where Home's next conversation goes. */
+fun routePeer(c: Ctx): String = c.nav.target?.first?.ifEmpty { null } ?: c.v.state.self
+
+/** The instrument for Home's route: the next conversation's model on the route's device. */
+fun routeMeter(c: Ctx): Meter? = meter(null, c.fresh?.model.orEmpty(), c.v.machine(routePeer(c)))
+
+/** A device as the spend's label names it: this phone, or its name. */
+fun deviceWords(v: View, peer: String): String = if (peer.isEmpty() || peer == v.state.self) "this phone" else v.machine(peer)?.name ?: "its device"
+
+/** Usage (活動限界) in a sheet: from the composer's instruments, or from Home's grid for the route's provider. */
 @Composable
 fun AnimatedVisibilityScope.UsageSheet(t: Tab?, c: Ctx, dismiss: () -> Unit) = Sheet(dismiss, key = "usage") { UsageContent(c, t) }
 
@@ -78,23 +116,32 @@ private fun Account.title() = listOf(providerName.substringBefore(" ("), plan.re
 fun UsageContent(c: Ctx, t: Tab?) {
     val now by rememberNow(60_000)
     val reduced = LocalReducedMotion.current
-    val conv = t?.takeIf { it.usage?.windows?.isNotEmpty() == true } ?: homeUsage(c.v)?.first
-    val usage = conv?.usage?.takeIf { it.windows.isNotEmpty() }
-    val peer = conv?.peer?.ifEmpty { null } ?: t?.peer?.ifEmpty { null } ?: c.v.state.self
+    // The conversation's, else the route's next one: its provider on its device, never another provider's plan.
+    val subject = t ?: c.fresh
+    val peer = (if (t != null) t.peer else routePeer(c)).ifEmpty { c.v.state.self }
+    val machine = c.v.machine(peer)
+    val usage = meter(t?.usage, subject?.model.orEmpty(), machine)?.plan
     val known = knownAccounts(peer)
     val listed = known.orEmpty()
     var reading by remember(peer) { mutableStateOf(peer.isNotEmpty()) }
     LaunchedEffect(peer) { if (peer.isNotEmpty()) { reading = true; c.readAccounts(peer); reading = false } }
-    val provider = (conv ?: t)?.model?.substringBefore('/', "").orEmpty()
-    // Its windows are the tab's own when it read them; with no account listed for its provider, the tab's usage shows alone.
+    val provider = subject?.model?.substringBefore('/', "").orEmpty()
+    // Its windows are the tab's own or its device's for its provider; with no account listed for it, they show alone.
     val mine = accountOf(provider, listed)
     val others = listed.filter { it != mine }
+    // What the device spent this week, by provider, shown on the account it belongs to (its provider's active one,
+    // else its first) in place of `no limits reported`; a provider with no account listed and no plan gets its own row.
+    val spend = machine?.spend?.providers.orEmpty().filterValues { it > 0 }
+    val holder = spend.keys.associateWith { pv -> accountOf(pv, listed) ?: listed.firstOrNull { it.provider == pv } }
+    fun spentOn(a: Account?) = a?.let { spend[it.provider]?.takeIf { _ -> holder[it.provider] == it && it.windows.isEmpty() } }
+    val keyed = spend.filterKeys { pv -> holder[pv] == null && machine?.plans?.get(pv)?.windows.isNullOrEmpty() && !(pv == provider && usage != null) }
+        .entries.sortedWith(compareBy({ it.key != provider }, { -it.value }))
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val wide = maxWidth >= 720.dp
         Column(Modifier.fillMaxWidth().heightIn(max = 760.dp).verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 18.dp)) {
             TitleCard("活動限界", "Usage", size = 30.sp)
-            val count = listed.size + if (usage != null && mine == null) 1 else 0
-            val providers = (listed.map { it.provider } + listOfNotNull(provider.takeIf { usage != null && it.isNotEmpty() })).distinct().size
+            val count = listed.size + (if (usage != null && mine == null) 1 else 0) + keyed.size
+            val providers = (listed.map { it.provider } + listOfNotNull(provider.takeIf { usage != null && it.isNotEmpty() }) + keyed.map { it.key }).distinct().size
             val read = maxOf(usage?.at ?: 0L, accountsReadAt(peer))
             val sub = listOfNotNull(
                 "$count account${if (count == 1) "" else "s"} on $providers provider${if (providers == 1) "" else "s"}".takeIf { count > 0 },
@@ -107,11 +154,13 @@ fun UsageContent(c: Ctx, t: Tab?) {
             if (usage != null || mine != null) {
                 val names: @Composable () -> Unit = {
                     T(title, size = Size.Title, weight = Medium, lines = 2)
-                    T(listOfNotNull(mine?.name, if (t != null && conv?.id == t.id) "this conversation's provider" else if (conv != null) "the latest conversation's provider" else null).joinToString(" · "),
+                    T(listOfNotNull(mine?.name, if (t != null) "this conversation's provider" else if (subject != null) "the new conversation's provider" else null).joinToString(" · "),
                         Modifier.padding(top = 2.dp, bottom = 14.dp), size = Size.Secondary, color = p.meta, lines = 2)
                 }
                 val numbers: @Composable () -> Unit = {
-                    if (ws.isEmpty()) T(if (known == null) "not read yet" else "no limits reported", size = Size.Ui, color = p.faint)
+                    val spent = spentOn(mine)
+                    if (ws.isEmpty() && spent != null) Measure(dollars(spent), "spent on $provider this week, on ${deviceWords(c.v, peer)}", "")
+                    else if (ws.isEmpty()) T(if (known == null) "not read yet" else "no limits reported", size = Size.Ui, color = p.faint)
                     else Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         eased(ws).forEach { w -> Measure("${(100 - w.left).roundToInt()}", "% of the ${windowWords(w.name)} window used", resetWords(w.resets, now)) }
                     }
@@ -132,8 +181,11 @@ fun UsageContent(c: Ctx, t: Tab?) {
                     names(); numbers()
                     orbits(Modifier.padding(top = 12.dp).widthIn(max = 300.dp).fillMaxWidth().aspectRatio(1.3f).align(Alignment.CenterHorizontally))
                 }
-            } else if (listed.isEmpty() && !reading) T("No plan limits read yet. They show once a conversation's Orb reads them.", Modifier.padding(vertical = 22.dp), size = Size.Ui, color = p.meta)
-            if (others.isNotEmpty()) SetGroup(if (usage == null && mine == null) "accounts" else "other accounts") { others.forEach { AccountUsage(it, now, wide) } }
+            } else if (listed.isEmpty() && keyed.isEmpty() && !reading) T("No plan limits read yet. They show once a conversation's Orb reads them.", Modifier.padding(vertical = 22.dp), size = Size.Ui, color = p.meta)
+            if (others.isNotEmpty() || keyed.isNotEmpty()) SetGroup(if (usage == null && mine == null) "accounts" else "other accounts") {
+                others.forEach { AccountUsage(it, now, wide, spentOn(it)) }
+                keyed.forEach { (pv, d) -> SpendRow(pv, d) }
+            }
         }
     }
 }
@@ -167,16 +219,18 @@ private fun eased(ws: List<Window>): List<Window> = ws.map { w ->
 /**
  * Another account: provider and plan, the account (each wrapping to two lines rather than cut),
  * then each window as a short bar, under the names on a phone and beside them on a wide pane; with
- * no window read, `no limits reported`. Recessed, so the group shows on a sheet's fill as on a page's.
+ * no window read, what the device [spent] on it this week, else `no limits reported`. Recessed, so
+ * the group shows on a sheet's fill as on a page's.
  */
 @Composable
-private fun AccountUsage(a: Account, now: Long, wide: Boolean) {
+private fun AccountUsage(a: Account, now: Long, wide: Boolean, spent: Double? = null) {
     val names: @Composable () -> Unit = {
         T(a.title(), size = Size.Item, lines = 2)
         T(a.name, Modifier.padding(top = 1.dp), size = Size.Secondary, color = p.meta, lines = 2)
     }
     val bars: @Composable () -> Unit = {
-        if (a.windows.isEmpty()) T("no limits reported", Modifier.padding(top = if (wide) 0.dp else 8.dp), size = Size.Secondary, color = p.faint, lines = 1)
+        if (a.windows.isEmpty() && spent != null) BasicTextLight("${dollars(spent)} this week", p.meta, modifier = Modifier.padding(top = if (wide) 0.dp else 8.dp))
+        else if (a.windows.isEmpty()) T("no limits reported", Modifier.padding(top = if (wide) 0.dp else 8.dp), size = Size.Secondary, color = p.faint, lines = 1)
         else eased(orbitOrder(a.windows)).forEachIndexed { i, w -> WindowBar(w, now, Modifier.padding(top = if (wide && i == 0) 0.dp else if (wide) 8.dp else 10.dp)) }
     }
     val fill = if (p.dark) p.sunk else p.recessed
@@ -184,6 +238,17 @@ private fun AccountUsage(a: Account, now: Long, wide: Boolean) {
         Column(Modifier.weight(0.42f)) { names() }
         Column(Modifier.weight(0.58f)) { bars() }
     } else Column(Modifier.fillMaxWidth().background(fill).padding(horizontal = 14.dp, vertical = 11.dp)) { names(); bars() }
+}
+
+/** A provider with spend and no account listed: `google · API key`, and at right what the device spent on it this week. Recessed, as the accounts are. */
+@Composable
+private fun SpendRow(provider: String, spent: Double) = Row(
+    Modifier.fillMaxWidth().background(if (p.dark) p.sunk else p.recessed).padding(horizontal = 14.dp, vertical = 11.dp).semantics(mergeDescendants = true) {},
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    T("$provider · API key", Modifier.weight(1f), size = Size.Item, lines = 1)
+    Spacer(Modifier.width(12.dp))
+    BasicTextLight("${dollars(spent)} this week", p.meta)
 }
 
 /** A window as a short bar: its name, a track with the used share (amber from 50%, rupture from 90%), the percent, and when it resets under it. */

@@ -109,9 +109,6 @@ fun Filter(value: String, modifier: Modifier = Modifier, hint: String = "Search 
     }
 }
 
-/** The plan windows Home shows: those of the conversation that read them last. */
-fun homeUsage(v: View): Pair<Tab, Usage>? = v.state.tabs.mapNotNull { t -> t.usage?.takeIf { it.windows.isNotEmpty() }?.let { t to it } }.maxByOrNull { it.second.at }
-
 /** The used share of the shortest window, the one nearest to running out first. */
 fun headline(u: Usage): Window? = orbitOrder(u.windows).firstOrNull()
 
