@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"image"
 	"image/color"
 	"math"
 	"os"
@@ -362,5 +363,81 @@ func TestAnswerWordsShareABubbleAndCodeBreaksOut(t *testing.T) {
 	}
 	if got := at(after.X-5, (after.Y+after.H+next.Y)/2); got != fill(light.panel) {
 		t.Fatalf("the next message does not start its own bubble: %v", got)
+	}
+}
+
+// Loading earlier messages never moves the row on screen, not by a fraction of a pixel: through
+// the loading state, as older turns with pictures and code come in above, as a picture among them
+// arrives late, and when that page is the last.
+func TestEarlierMessagesHoldToThePixel(t *testing.T) {
+	for _, last := range []bool{false, true} {
+		turn := func(prefix string, i int) []Row {
+			return []Row{
+				{Key: fmt.Sprintf("%s-u%02d", prefix, i), Kind: "you", Text: fmt.Sprintf("%s question %02d", prefix, i)},
+				{Key: fmt.Sprintf("%s-m%02d", prefix, i), Kind: "md", Block: &Block{Type: "p", Spans: []Span{{Text: fmt.Sprintf("%s answer %02d, a line long enough to read as an answer.", prefix, i)}}}},
+			}
+		}
+		var rows []Row
+		for i := range 30 {
+			rows = append(rows, turn("Recent", i)...)
+		}
+		o := testOrb(State{Self: self, Up: true, Tabs: []Tab{{ID: "x", Title: "Long", Peer: self, Loaded: true, Earlier: true}}},
+			Home{Machines: machines(0)}, map[string][]Row{"x": rows})
+		sentLines(t, o)
+		a := testApp(t, o)
+		a.navMode = "sidebar"
+		tt := ui.NewTester(a.view, 1280, 820)
+		a.show("x")
+		frames(tt, o)
+		for range 40 {
+			tt.Scroll(ui.Point{X: 900, Y: 400}, 0, -2000)
+		}
+		frames(tt, o)
+		const anchor = "Recent question 02"
+		before, ok := tt.Find(anchor)
+		if !ok {
+			t.Fatalf("%s not on screen at the top: %q", anchor, tt.Texts())
+		}
+		still := func(when string) {
+			t.Helper()
+			now, ok := tt.Find(anchor)
+			if !ok || now.Y != before.Y {
+				t.Fatalf("last page %v, %s: the row moved from %v to %v (shown %v)", last, when, before.Y, now.Y, ok)
+			}
+		}
+		if err := tt.Click("earlier messages"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		still("the frame of the press")
+		frames(tt, o)
+		still("while it loads")
+
+		// The older turns come, with pictures and code.
+		var older []Row
+		for i := range 12 {
+			older = append(older, turn("Older", i)...)
+			older[len(older)-2].Images = []string{fmt.Sprintf("pic%d", i)}
+			older = append(older, Row{Key: fmt.Sprintf("Older-c%02d", i), Kind: "md", Block: &Block{Type: "code", Lang: "go", Text: "func main() {\n\tfmt.Println(\"hello\")\n\tfor i := range 3 {\n\t\tfmt.Println(i)\n\t}\n}"}})
+		}
+		o.rows["x"] = append(older, rows...)
+		o.state.Tabs[0].Earlier = !last
+		o.rowRevision("x").Set(1)
+		a.bumpData()
+		tt.Frame()
+		still("the frame they came")
+		frames(tt, o)
+		still("once they are laid out")
+
+		// A picture among them arrives late, bigger than its placeholder.
+		a.pics["pic11:384"] = ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 384, 260)))
+		o.rowRevision("x").Set(2)
+		a.bumpData()
+		tt.Frame()
+		still("the frame a picture came")
+		frames(tt, o)
+		tt.Advance(2 * time.Second)
+		tt.Frame()
+		still("after the hold")
 	}
 }

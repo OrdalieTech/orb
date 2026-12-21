@@ -89,7 +89,15 @@ func (a *app) tabTranscriptKey(tabID string, neighbor bool) string {
 		fmt.Fprintf(&sb, ":ask:%s:%s", t.Ask.ID, t.Ask.Title)
 	}
 	for _, pr := range t.Processes {
-		fmt.Fprintf(&sb, "|p:%s:%s:%s", pr.ID, pr.State, pr.Detail)
+		fmt.Fprintf(&sb, "|p:%s:%s:%s:%d", pr.ID, pr.State, pr.Detail, pr.Started)
+	}
+	now := time.Now()
+	if a.clock != nil {
+		now = a.clock()
+	}
+	fmt.Fprintf(&sb, ":w%v:s%d:l%d:n%s:%d", t.Waiting, t.Since, a.lingerCount(tabID, now), a.newMsg[tabID], a.newCount[tabID])
+	for _, q := range t.Queued {
+		fmt.Fprintf(&sb, "|q:%v:%s", q.Steer, q.Text)
 	}
 	if a.dismissedBlue[tabID] {
 		sb.WriteString(":db")
@@ -122,6 +130,7 @@ func (a *app) tabTranscriptKey(tabID string, neighbor bool) string {
 
 func (a *app) conversation(t *Tab) {
 	c := ui.Current()
+	a.clock = c.Now
 	o, pal := a.o, p()
 	tabID := t.ID
 	tilePtr := a.building
@@ -201,76 +210,90 @@ func (a *app) conversation(t *Tab) {
 			}
 			// Keep the list and unchanged turns mounted. A suffix patch must not
 			// discard an earlier row's pressed target or its measured height.
-			list := &transcriptList{pressed: pressed}
-			list.ListElement = ui.List(func() []turnSpan {
-				_ = transcript.Get()
-				cur := o.tab(tabID)
-				if cur == nil {
-					return nil
-				}
-				tt := turns(o.rows[tabID], cur.Earlier, isNeighbor)
-				if len(tt) > 1 {
-					tt[len(tt)-2].patch = o.rowRevision(tabID).Peek()
-				}
-				return tt
-			}, func(span turnSpan) string { return span.key }, func(span turnSpan, row ui.ListRow) {
-				cur := o.tab(tabID)
-				if cur == nil {
-					return
-				}
-				defer beginClickScope(c, "chat:"+cur.ID)()
-				switch {
-				case span.from < 0:
-					a.earlierControl(cur.ID, list, isNeighbor)
-				case span.from < span.to:
-					if live := o.rows[tabID]; span.to <= len(live) && live[span.from].Key == span.key {
-						first := row.Index() == 0 || cur.Earlier && row.Index() == 1
-						a.turn(slices.Clone(live[span.from:span.to]), first, cur, list)
+			list := &transcriptList{pressed: pressed, width: ui.NewSignal(float32(0)), rows: map[string]ui.Element{}, band: ui.NewSignal("")}
+			// The log and, over its top under the header, the person's last message while it is
+			// scrolled above.
+			ui.Column().Key("log:"+key).Style(style.Position(style.Relative), style.Grow(1), style.Basis(0), style.Width(style.Fill), style.MinHeight(0)).Children(func() {
+				list.ListElement = ui.List(func() []turnSpan {
+					_ = transcript.Get()
+					cur := o.tab(tabID)
+					if cur == nil {
+						return nil
 					}
-				default:
-					ui.DynamicOn(transcript.Get, func(string) {
-						cur := o.tab(tabID)
-						if cur == nil {
-							return
+					if a.earlierRev != nil {
+						_ = a.earlierRev.Get()
+					}
+					tt := turns(o.rows[tabID], a.hasEarlier(cur), isNeighbor)
+					if len(tt) > 1 {
+						tt[len(tt)-2].patch = o.rowRevision(tabID).Peek()
+					}
+					return tt
+				}, func(span turnSpan) string { return span.key }, func(span turnSpan, row ui.ListRow) {
+					cur := o.tab(tabID)
+					if cur == nil {
+						return
+					}
+					defer beginClickScope(c, "chat:"+cur.ID)()
+					switch {
+					case span.from < 0:
+						a.earlierControl(cur.ID, list, isNeighbor)
+					case span.from < span.to:
+						if live := o.rows[tabID]; span.to <= len(live) && live[span.from].Key == span.key {
+							first := row.Index() == 0 || a.hasEarlier(cur) && row.Index() == 1
+							a.turn(slices.Clone(live[span.from:span.to]), first, cur, list)
 						}
-						rows := o.rows[tabID]
-						lastLive := len(rows) > 0 && rows[len(rows)-1].Live
-						hasLiveAct := !activity.Get().empty()
-						// The caret shows while text streams; otherwise the row takes no room.
-						if cur.Streaming && !hasLiveAct && !lastLive {
-							reading().Style(style.Height(18), style.Padding(0, logPad, 0, logPad)).Children(caret)
-						} else {
-							ui.Box().Style(style.Height(8))
-						}
-					})
+					default:
+						ui.DynamicOn(transcript.Get, func(string) {
+							cur := o.tab(tabID)
+							if cur == nil {
+								return
+							}
+							rows := o.rows[tabID]
+							lastLive := len(rows) > 0 && rows[len(rows)-1].Live
+							hasLiveAct := !activity.Get().empty()
+							// The caret shows while text streams; otherwise the row takes no room.
+							if cur.Streaming && !hasLiveAct && !lastLive {
+								reading().Style(style.Height(18), style.Padding(0, logPad, 0, logPad)).Children(caret)
+							} else {
+								ui.Box().Style(style.Height(8))
+							}
+						})
+					}
+				})
+				// Older messages come in above the turn that was on screen, which stays where it was.
+				list.HoldRow(func() (int, float32, bool) {
+					ld := a.earlier[tabID]
+					cur := o.tab(tabID)
+					if ld == nil || ld.key == "" || cur == nil {
+						return 0, 0, false
+					}
+					i := slices.IndexFunc(turns(o.rows[tabID], a.hasEarlier(cur), isNeighbor), func(sp turnSpan) bool { return sp.key == ld.key })
+					return i, 0, i >= 0
+				})
+				// Sending and streaming follow the end at once or nearly: a new message never slides in.
+				list.FollowEnd().FollowAnimation(ui.Animation{Duration: 120 * time.Millisecond, Ease: easeOut})
+				list.OnWidth(func(w float32) { list.width.Set(w) })
+				if !isNeighbor {
+					if chatScroll.MaxY()-chatScroll.Y() > 28 {
+						list.HoldPlace()
+					}
+					list.TrackScroll(chatScroll)
+					if tilePtr != nil {
+						tilePtr.listAt = list.Element
+					}
+					a.transcripts[tabID] = list
+					a.watchSeen(tabID, list, chatScroll)
 				}
-			})
-			// Older messages come in above the turn that was on screen, which stays where it was.
-			list.HoldRow(func() (int, float32, bool) {
-				ld := a.earlier[tabID]
-				cur := o.tab(tabID)
-				if ld == nil || ld.key == "" || cur == nil {
-					return 0, 0, false
+				list.Key("list:"+key).Style(style.Grow(1), style.Basis(0), style.Width(style.Fill), style.Justify(style.End))
+				// The log fades into the header over its first 48px, as the column scrolls under it.
+				fadeInk := pal.panel
+				list.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+					pt.FillGradient(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 48}, ui.LinearGradient{From: fadeInk, To: fadeInk.Alpha(0), Angle: 180}, 0)
+				})
+				if !isNeighbor {
+					a.lastMessageBand(tabID, list)
+					a.jumpToLatest(tabID, list)
 				}
-				i := slices.IndexFunc(turns(o.rows[tabID], cur.Earlier, isNeighbor), func(sp turnSpan) bool { return sp.key == ld.key })
-				return i, 0, i >= 0
-			})
-			// Sending and streaming follow the end at once or nearly: a new message never slides in.
-			list.FollowEnd().FollowAnimation(ui.Animation{Duration: 120 * time.Millisecond, Ease: easeOut})
-			if !isNeighbor {
-				if chatScroll.MaxY()-chatScroll.Y() > 28 {
-					list.HoldPlace()
-				}
-				list.TrackScroll(chatScroll)
-				if tilePtr != nil {
-					tilePtr.listAt = list.Element
-				}
-			}
-			list.Key("list:"+key).Style(style.Grow(1), style.Basis(0), style.Width(style.Fill), style.Justify(style.End))
-			// The log fades into the header over its first 48px, as the column scrolls under it.
-			fadeInk := pal.panel
-			list.DrawOver(func(pt *ui.Painter, r ui.Rect) {
-				pt.FillGradient(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 48}, ui.LinearGradient{From: fadeInk, To: fadeInk.Alpha(0), Angle: 180}, 0)
 			})
 		})
 		ui.DynamicOn(transcript.Get, func(string) {
@@ -313,7 +336,7 @@ func (a *app) conversation(t *Tab) {
 					}
 				})
 			}
-			reading().Style(style.Padding(0, logPad, 10, logPad)).Children(func() { a.runningPill(cur, *activity.Get()) })
+			reading().Style(style.Padding(0, logPad, 10, logPad)).Children(func() { a.dock(cur, *activity.Get()) })
 		})
 		ui.DynamicOn(func() string {
 			_ = a.bothRev()
@@ -488,9 +511,13 @@ func (a *app) turn(rows []Row, first bool, t *Tab, list *transcriptList) {
 		}
 		editing := you.EntryID != "" && a.editingTab == t.ID && a.editingEntry == you.EntryID
 		var youEl ui.Element
-		reading().Style(style.Padding(top, logPad, 0, logPad)).Children(func() {
+		turnRow := reading().Style(style.Padding(top, logPad, 0, logPad))
+		if list != nil && list.rows != nil {
+			list.rows[you.Key] = turnRow
+		}
+		turnRow.Children(func() {
 			youEl = ui.Column().Style(style.Width(style.Fill), style.Gap(6), style.Align(style.End)).Selectable()
-			a.youBody(youEl, you, editing, t)
+			a.youBody(youEl, you, editing, t, list)
 		})
 		if sel := youEl.SelectedTexts(); len(sel) > 0 {
 			var parts []string
@@ -511,7 +538,7 @@ func (a *app) turn(rows []Row, first bool, t *Tab, list *transcriptList) {
 }
 
 // youBody is what the person said: a recessed block, editable in place, its branches beside it.
-func (a *app) youBody(youEl ui.Element, you Row, editing bool, t *Tab) {
+func (a *app) youBody(youEl ui.Element, you Row, editing bool, t *Tab, list *transcriptList) {
 	pal := p()
 	{
 		youEl.ContextMenu(panelMenu(func(m *ui.Menu) {
@@ -579,7 +606,7 @@ func (a *app) youBody(youEl ui.Element, you Row, editing bool, t *Tab) {
 					if full := resolveFilePath(t.CWD, p); full != "" {
 						a.openFile(t.Peer, full, splitSide)
 					}
-				}).Style(style.MaxWidth(style.Percent(72)), style.Padding(10, 15), style.Radius(bubbleR), style.Background(pal.sunk), style.FontSize(size), style.LineHeight(1.55), style.TextColor(pal.fg))
+				}).Style(list.share(0.72, column), style.Padding(10, 15), style.Radius(bubbleR), style.Background(pal.sunk), style.FontSize(size), style.LineHeight(1.55), style.TextColor(pal.fg))
 				if you.EntryID != "" {
 					bubble.OnPointer(func(ev ui.PointerEvent) {
 						if ev.Kind == ui.PointerPress && ev.Clicks >= 2 {
@@ -627,7 +654,11 @@ func (a *app) orbTurn(rows []Row, t *Tab, list *transcriptList) {
 		}
 	}
 	var turnEl ui.Element
-	reading().Style(style.Padding(18, logPad, 4, logPad)).Children(func() {
+	turnRow := reading().Style(style.Padding(18, logPad, 4, logPad))
+	if list != nil && list.rows != nil && len(rows) > 0 {
+		list.rows[rows[0].Key] = turnRow
+	}
+	turnRow.Children(func() {
 		turnEl = ui.Column().Style(style.Width(style.Fill), style.Gap(14)).Selectable()
 		a.orbRows(turnEl, rows, t, list, rec, onFile)
 	})
@@ -660,7 +691,7 @@ func (a *app) orbRows(turnEl ui.Element, rows []Row, t *Tab, list *transcriptLis
 					media = extractMentionedMedia(*rows[j].Block, t.CWD)
 					j++
 				}
-				a.answerBubbles(rows[i:j], t, rec, onFile)
+				a.answerBubbles(rows[i:j], t, rec, onFile, list)
 				a.mentionedMediaStrip(media, t, onFile)
 				i = j - 1
 				continue
@@ -677,7 +708,12 @@ func (a *app) orbRows(turnEl ui.Element, rows []Row, t *Tab, list *transcriptLis
 				a.workLine(r, t, list)
 			case "peer":
 				if r.Exchange != nil {
-					a.peerExchange(r, t, list)
+					// Known by its key, so the new message chip can bring it under the header.
+					ex := ui.Column().Style(style.Width(style.Fill))
+					if list != nil && list.rows != nil {
+						list.rows[r.Key] = ex
+					}
+					ex.Children(func() { a.peerExchange(r, t, list) })
 				}
 			case "note":
 				ink := pal.meta
@@ -708,7 +744,7 @@ func bubbled(r Row) bool {
 
 // answerBubbles is a run of the answer's words: a bubble per message, 4px apart, one step off the
 // pane (recessed in light, raised in dark), at most 620 wide or 86% of the column.
-func (a *app) answerBubbles(rows []Row, t *Tab, rec *copyRecorder, onFile func(string, string)) {
+func (a *app) answerBubbles(rows []Row, t *Tab, rec *copyRecorder, onFile func(string, string), list *transcriptList) {
 	pal := p()
 	fill := pal.recessed
 	if pal == &dark {
@@ -723,8 +759,8 @@ func (a *app) answerBubbles(rows []Row, t *Tab, rec *copyRecorder, onFile func(s
 			}
 			words := rows[:n]
 			rows = rows[n:]
-			ui.Column().Style(style.MaxWidth(style.Percent(86)), style.Align(style.Start)).Children(func() {
-				ui.Column().Style(style.MaxWidth(620), style.Padding(11, 15), style.Gap(10), style.Radius(bubbleR), style.Background(fill)).Children(func() {
+			ui.Column().Style(list.share(0.86, 620), style.Align(style.Start)).Children(func() {
+				ui.Column().Style(style.Padding(11, 15), style.Gap(10), style.Radius(bubbleR), style.Background(fill)).Children(func() {
 					for _, r := range words {
 						a.markdown(*r.Block, prose, pal.fg, rec, 0, t, onFile)
 					}
@@ -943,6 +979,10 @@ type earlierLoad struct {
 	key     string
 	arrived bool
 	cancel  func()
+	// nudge is how far the list was scrolled off its very top to hold the turn on screen (a list
+	// at its top keeps its top, not a turn), and how much taller the control grows meanwhile, so
+	// nothing on screen moves.
+	nudge float32
 }
 
 // earlierGiveUp is how long earlier messages waits for older ones before it can be pressed again.
@@ -956,13 +996,31 @@ func (a *app) earlierControl(tabID string, list *transcriptList, neighbor bool) 
 	if a.earlierRev == nil {
 		a.earlierRev = ui.NewSignal(0)
 	}
-	ui.DynamicOn(func() bool {
+	ui.DynamicOn(func() int {
 		_ = a.earlierRev.Get()
 		_ = a.o.rowRevision(tabID).Get()
-		return a.earlierLoading(tabID)
-	}, func(loading bool) {
+		_ = a.bothRev()
+		switch t := a.o.tab(tabID); {
+		case a.earlierLoading(tabID):
+			return 2
+		case t != nil && t.Earlier:
+			return 1
+		}
+		return 0
+	}, func(state int) {
+		loading := state == 2
+		if state == 0 {
+			// The last page came: the control's place stays, empty, while the turn on screen is held,
+			// so the row the list keeps its place by stays the same.
+			ui.Box().Style(style.Height(0))
+			return
+		}
 		pal := p()
-		e := reading().Style(style.Padding(12, logPad, 12, logPad), style.Align(style.Center))
+		top := float32(12)
+		if ld := a.earlier[tabID]; loading && ld != nil {
+			top += ld.nudge
+		}
+		e := reading().Style(style.Padding(top, logPad, 12, logPad), style.Align(style.Center))
 		if loading {
 			e.Children(func() {
 				ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
@@ -980,6 +1038,10 @@ func (a *app) earlierControl(tabID string, list *transcriptList, neighbor bool) 
 		}
 	})
 }
+
+// hasEarlier says the log starts with the earlier messages control: while there are older
+// messages to load, and while a load holds the turn on screen.
+func (a *app) hasEarlier(t *Tab) bool { return t.Earlier || a.earlier[t.ID] != nil }
 
 // earlierLoading says older messages were asked for and have not come; when they came, the hold
 // on the turn that was on screen ends once they are laid out.
@@ -1009,7 +1071,7 @@ func (a *app) loadEarlier(tabID string, list *transcriptList) {
 	if cur := a.o.tab(tabID); cur != nil && list != nil && list.ListElement != nil && list.Valid() {
 		// The turn held is the first in view past the oldest one loaded, which sits closer to the
 		// top while it is the first and moves its own text down once older ones come above it.
-		tt := turns(a.o.rows[tabID], cur.Earlier, false)
+		tt := turns(a.o.rows[tabID], a.hasEarlier(cur), false)
 		first, last := list.Visible()
 		for i := max(first, 0); i < min(last, len(tt)); i++ {
 			if tt[i].from >= 0 && tt[i].from < tt[i].to {
@@ -1019,9 +1081,11 @@ func (a *app) loadEarlier(tabID string, list *transcriptList) {
 				}
 			}
 		}
-		if first == 0 {
-			// At the very top the list keeps its top, not a turn: half a DIP down, the turn holds.
-			list.ScrollBy(0.5)
+		if at := a.chatScrollFor(tabID); first == 0 && at.Y() <= 0 {
+			// At the very top the list keeps its top, not a turn: half a DIP down, the turn holds,
+			// and the control grows by as much while it loads, so nothing on screen moves.
+			ld.nudge = 0.5
+			list.ScrollBy(ld.nudge)
 		}
 	}
 	ld.cancel = a.after(earlierGiveUp, func() { a.endEarlier(tabID, ld) })
@@ -1044,6 +1108,25 @@ func (a *app) endEarlier(tabID string, ld *earlierLoad) {
 type transcriptList struct {
 	*ui.ListElement[turnSpan, string]
 	pressed *ui.Signal[bool]
+	width   *ui.Signal[float32]   // the list's width, told before it makes the rows in view
+	rows    map[string]ui.Element // each turn made, by its key, to tell what shows of it
+	band    *ui.Signal[string]    // the person's latest message while it is above the view, else ""
+}
+
+// share is a max width of frac of the reading column, at most most, in pixels from the list's
+// width. A percent max width inside the transcript list was measured against another basis than
+// it was laid out at, so the list sized a row by more wrapped lines than it showed and left the
+// difference as blank space under the last message.
+func (l *transcriptList) share(frac, most float32) style.Attr {
+	return style.MaxWidth(func() style.Length {
+		col := float32(column)
+		if l != nil && l.width != nil {
+			if w := l.width.Get(); w > 0 {
+				col = min(w, column+2*logPad) - 2*logPad
+			}
+		}
+		return style.Px(min(most, max(col, 0)*frac))
+	})
 }
 
 func (l *transcriptList) toggle(line ui.Element, click func()) {

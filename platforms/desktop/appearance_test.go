@@ -86,6 +86,11 @@ func TestAppearanceRestoresAtStartupAndFitsNarrowSettings(t *testing.T) {
 	a.settings()
 	a.bump()
 	tt.Frame()
+	// Narrow, Settings opens on its nav, which pushes a section's page.
+	if err := tt.Click("General"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
 	for _, name := range []string{"Theme", "auto", "light", "dark", "125%", "actual size", "subtle", "strong"} {
 		r, ok := tt.Find(name)
 		if !ok || r.W <= 0 || r.H <= 0 || r.X < 0 || r.X+r.W > 440 || r.Y < 0 || r.Y+r.H > 860 {

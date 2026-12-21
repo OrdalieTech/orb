@@ -976,12 +976,10 @@ func TestCollectTabActivityDecomposedProcesses(t *testing.T) {
 	if snap.Processes[0].Target != "inspect Ghostty" || snap.Processes[1].Target != "inspect Desktop" || snap.Processes[2].Kind != "job" {
 		t.Fatalf("unexpected decomposed processes: %+v", snap.Processes)
 	}
-	summary := tabActivitySummary(snap)
-	if strings.Contains(summary, "scout, scout") {
-		t.Fatalf("summary collapsed parallel scouts: %q", summary)
-	}
-	if summary != "2 scouts · 1 job" {
-		t.Fatalf("tabActivitySummary() = %q, want %q", summary, "2 scouts · 1 job")
+	// No step of the turn's own runs: the pill thinks and counts the three beside it, never "2
+	// scouts".
+	if got := pillOf(tab, snap); got.text != "thinking" || got.more != 3 || got.current != "" {
+		t.Fatalf("pill %+v, want thinking +3", got)
 	}
 }
 
@@ -1048,10 +1046,14 @@ func TestUsageListsEveryAccountTheConversationsFirst(t *testing.T) {
 	if cur == nil || cur.provider != "Anthropic" || cur.plan != "Max" || cur.name != "alex@acme.dev" || windowUsed(cur.windows[0]) != 58 {
 		t.Fatalf("the conversation's account: %+v", cur)
 	}
-	if len(others) != 3 || others[0].name != "alex@personal.dev" || others[1].provider != "OpenAI Codex" {
+	if len(others) != 4 || others[0].name != "alex@personal.dev" || others[1].provider != "OpenAI Codex" {
 		t.Fatalf("the other accounts: %+v", others)
 	}
-	if summary != "4 accounts on 3 providers · read just now" {
+	// An account with no window read says so on its row.
+	if others[3].provider != "Mistral" || len(others[3].windows) != 0 || others[3].note != "no limits reported" {
+		t.Fatalf("the account without windows: %+v", others[3])
+	}
+	if summary != "5 accounts on 4 providers · read just now" {
 		t.Fatalf("summary %q", summary)
 	}
 	// Machines is part of Mitosis now: no section of its own, its devices counted on Mitosis.

@@ -121,9 +121,10 @@ func (a *app) answer(tab string) {
 	a.show(tab)
 }
 
-// openUsage shows 活動限界 in the main pane, reading the accounts again; its orbits draw in once
-// per opening, unless it is opened often.
+// openUsage shows 活動限界 in the main pane at once, on what was read last, and reads the accounts
+// again, which refresh it in place; its orbits draw in once per opening, unless it is opened often.
 func (a *app) openUsage() {
+	defer a.bump()
 	if a.usageOpen {
 		a.usageOpen = false
 		return
@@ -220,6 +221,7 @@ func planName(t *Tab, u *Usage) string {
 type usageAccount struct {
 	provider, plan, name string
 	windows              []Window
+	note                 string // what its row says without windows: no limits reported, not read yet
 }
 
 // usageAccounts is what Usage shows for a conversation: the account it runs on (its provider's
@@ -262,16 +264,27 @@ func (a *app) usageAccounts(t *Tab) (cur *usageAccount, others []usageAccount, s
 		}
 		cur.plan = title(cur.plan)
 	}
+	read := pg.read
+	if u != nil {
+		read = max(read, u.At)
+	}
+	note := "no limits reported"
+	if read == 0 {
+		note = "not read yet"
+	}
+	if cur != nil && len(cur.windows) == 0 {
+		cur.note = note
+	}
 	providers := map[string]bool{}
 	for i, ac := range pg.accounts {
 		providers[ac.Provider] = true
 		if i != in {
-			others = append(others, usageAccount{name(ac), title(ac.Plan), cmp.Or(ac.Name, ac.ID), ac.Windows})
+			ua := usageAccount{name(ac), title(ac.Plan), cmp.Or(ac.Name, ac.ID), ac.Windows, ""}
+			if len(ua.windows) == 0 {
+				ua.note = note
+			}
+			others = append(others, ua)
 		}
-	}
-	read := pg.read
-	if u != nil {
-		read = max(read, u.At)
 	}
 	var parts []string
 	if n := len(pg.accounts); n > 0 {
@@ -295,51 +308,88 @@ func usageInk(used float64) s.Color {
 	return pal.fg
 }
 
-// usageBody is 活動限界 below its title: the account the conversation runs on (big plan orbits at
-// left, each window's used percent in Thin numerals with plain sentences, the account under its
-// provider and plan), then every other account as a row of one tonal group, each window a short
-// bar with its percent and reset. Compact is Settings' narrower page.
-func (a *app) usageBody(t *Tab, compact bool) {
+// usageBody is 活動限界 below its title, width wide: the summary (a 2px read line under it while the
+// accounts are read again), the account the conversation runs on (big plan orbits at left, each
+// window's used percent in Thin numerals easing to new readings, with plain sentences, the account
+// under its provider and plan; under 720 its name and numbers first, then the orbits at most 300
+// wide, centred), then every other account as a row of one tonal group, each window a short bar
+// with its percent and reset, or what it says without any. Names wrap to two lines before they cut.
+// Compact is Settings' page.
+func (a *app) usageBody(t *Tab, width float32, compact bool) {
 	pal := p()
 	now := time.Now()
 	cur, others, summary := a.usageAccounts(t)
-	ow, oh, big, col := float32(520), float32(340), float32(58), float32(440)
-	if compact {
-		ow, oh, big, col = 250, 180, 40, 300
+	peer := a.o.state.Self
+	if t != nil {
+		peer = cmp.Or(t.Peer, peer)
 	}
-	if summary != "" {
-		ui.Text(summary).Style(s.FontSize(13), s.TextColor(pal.meta), s.SingleLine(true), s.Margin(0, 0, 18, 0))
+	reading := a.providerPage(peer).reading
+	if summary != "" || reading {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(8), s.Margin(0, 0, 18, 0)).Children(func() {
+			ui.Text(cmp.Or(summary, "reading the accounts")).Style(s.FontSize(13), s.TextColor(pal.meta), s.MaxLines(2))
+			readLine(reading)
+		})
 	}
 	if cur == nil && len(others) == 0 {
-		ui.Text("No plan reading yet. Orb reads the limits once a conversation has run.").Style(s.Padding(6, 2), s.FontSize(small), s.TextColor(pal.faint))
+		if !reading {
+			ui.Text("No plan reading yet. Orb reads the limits once a conversation has run.").Style(s.Padding(6, 2), s.FontSize(small), s.TextColor(pal.faint))
+		}
 		return
 	}
+	// A pane under 720 (this width less its 72 of margins) stacks the current account.
+	stacked := compact || width < 720-72
 	if cur != nil {
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(28), s.Margin(0, 0, 28, 0)).Children(func() {
-			opened := &a.usageOpened
-			if a.usageInstant || compact {
-				opened = nil
+		ow := min(520, max(width-480, 300))
+		if stacked {
+			ow = min(300, width)
+		}
+		oh := ow * 0.65
+		big := float32(58)
+		if compact {
+			big = 40
+		}
+		opened := &a.usageOpened
+		if a.usageInstant || compact {
+			opened = nil
+		}
+		numbers := func() {
+			ui.Column().Style(s.Gap(1)).Children(func() {
+				ui.Text(strings.Join(nonEmpty(cur.provider, cur.plan), " · ")).Style(s.FontSize(14), s.FontWeight(s.Weight(medium)), s.TextColor(pal.fg), s.MaxLines(2))
+				ui.Text(strings.Join(nonEmpty(cur.name, "this conversation's provider"), " · ")).Style(s.FontSize(12.5), s.TextColor(pal.meta), s.MaxLines(2), s.Ellipsis("…")).Tooltip(cur.name)
+			})
+			if cur.note != "" {
+				ui.Text(cur.note).Style(s.FontSize(13), s.TextColor(pal.faint))
 			}
-			orbits(windowOrbits(&Usage{Windows: cur.windows}, now), ow, oh, true, opened)
-			ui.Column().Style(s.Width(col), s.MinWidth(0), s.Gap(14)).Children(func() {
-				ui.Column().Style(s.Gap(1)).Children(func() {
-					ui.Text(strings.Join(nonEmpty(cur.provider, cur.plan), " · ")).Style(s.FontSize(14), s.FontWeight(s.Weight(medium)), s.TextColor(pal.fg), s.SingleLine(true))
-					ui.Text(strings.Join(nonEmpty(cur.name, "this conversation's provider"), " · ")).Style(s.FontSize(12.5), s.TextColor(pal.meta), s.SingleLine(true), s.Ellipsis("…"))
+			for _, w := range cur.windows {
+				used := windowUsed(w)
+				ui.Row().Key(w.Name).Style(s.Gap(14), s.Align(s.End)).Children(func() {
+					easedNumeral("usage:"+cur.provider+":"+cur.name+":"+w.Name, used, big, usageInk(used))
+					ui.Column().Style(s.Gap(2), s.Shrink(1), s.MinWidth(0), s.Margin(0, 0, 4, 0)).Children(func() {
+						ui.Text("% of the "+windowWords(w.Name)+" used").Style(s.FontSize(13.5), s.TextColor(pal.fg), s.MaxLines(2))
+						if r := resetsWhen(w.Resets, now); r != "" {
+							ui.Text(r).Style(s.FontSize(12.5), s.TextColor(pal.meta), s.MaxLines(2))
+						}
+					})
 				})
-				for _, w := range cur.windows {
-					used := windowUsed(w)
-					ui.Row().Key(w.Name).Style(s.Gap(14), s.Align(s.End)).Children(func() {
-						ui.Text(fmt.Sprintf("%.0f", used)).Style(s.Font(machine), s.FontSize(big), s.FontWeight(s.Thin), s.LineHeight(1), s.TextColor(usageInk(used)), s.SingleLine(true), s.NoShrink(true), s.MinWidth(big*1.5))
-						ui.Column().Style(s.Gap(2), s.MinWidth(0), s.Margin(0, 0, 4, 0)).Children(func() {
-							ui.Text("% of the "+windowWords(w.Name)+" used").Style(s.FontSize(13.5), s.TextColor(pal.fg), s.SingleLine(true))
-							if r := resetsWhen(w.Resets, now); r != "" {
-								ui.Text(r).Style(s.FontSize(12.5), s.TextColor(pal.meta), s.SingleLine(true))
-							}
-						})
+			}
+		}
+		if stacked {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(14), s.Margin(0, 0, 24, 0)).Children(func() {
+				numbers()
+				if len(cur.windows) > 0 {
+					ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center)).Children(func() {
+						orbits(windowOrbits(&Usage{Windows: cur.windows}, now), ow, oh, true, opened)
 					})
 				}
 			})
-		})
+		} else {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(28), s.Margin(0, 0, 28, 0)).Children(func() {
+				if len(cur.windows) > 0 {
+					orbits(windowOrbits(&Usage{Windows: cur.windows}, now), ow, oh, true, opened)
+				}
+				ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.MaxWidth(440), s.Gap(14)).Children(numbers)
+			})
+		}
 	}
 	if len(others) == 0 {
 		return
@@ -349,28 +399,86 @@ func (a *app) usageBody(t *Tab, compact bool) {
 		caption = "accounts"
 	}
 	bar, columns := float32(230), 0
-	if compact {
-		bar = 150
+	if compact || width < 900 {
+		bar = 170
 	}
 	for _, ac := range others {
 		columns = max(columns, len(ac.windows))
 	}
+	// A row too narrow for its name beside its bars puts the bars on their own line under the name,
+	// as wide as fits, wrapping when even that is too narrow.
+	under := width < 200+float32(columns)*(bar+18)+28
+	if under && columns > 0 {
+		bar = min(bar, max(120, (width-28-18*float32(columns-1))/float32(columns)))
+	}
 	setGroup(caption, func() {
 		for _, ac := range others {
-			ui.Row().Style(s.Width(s.Fill), s.Padding(11, 14), s.Gap(18), s.Align(s.Center), s.Background(groupFill())).Children(func() {
-				ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(1)).Children(func() {
-					ui.Text(strings.Join(nonEmpty(ac.provider, ac.plan), " · ")).Style(s.FontSize(14), s.TextColor(pal.fg), s.SingleLine(true), s.Ellipsis("…"))
-					ui.Text(ac.name).Style(s.FontSize(12.5), s.TextColor(pal.meta), s.SingleLine(true), s.Ellipsis("…"))
+			row := ui.Row().Style(s.Width(s.Fill), s.Padding(11, 14), s.Gap(18), s.Align(s.Center), s.Background(groupFill()))
+			if under {
+				row.Style(s.Direction(s.Vertical), s.Align(s.Start), s.Gap(10))
+			}
+			row.Children(func() {
+				name := ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(1))
+				if under {
+					// Its own line: in a column, a zero basis would give it no height under the bars.
+					name.Style(s.Width(s.Fill), s.Grow(0), s.Basis(s.Auto))
+				}
+				name.Children(func() {
+					ui.Text(strings.Join(nonEmpty(ac.provider, ac.plan), " · ")).Style(s.FontSize(14), s.TextColor(pal.fg), s.MaxLines(2), s.Ellipsis("…"))
+					ui.Text(ac.name).Style(s.FontSize(12.5), s.TextColor(pal.meta), s.MaxLines(2), s.Ellipsis("…")).Tooltip(ac.name)
 				})
-				for _, w := range ac.windows {
-					windowBar(w, bar, now)
+				if ac.note != "" {
+					ui.Text(ac.note).Style(s.FontSize(12.5), s.TextColor(pal.faint), s.SingleLine(true), s.NoShrink(true))
+					return
 				}
-				// Windows keep their columns: a row with fewer leaves the rest empty.
-				for range columns - len(ac.windows) {
-					ui.Box().Style(s.Width(bar), s.NoShrink(true))
+				bars := ui.Row().Style(s.Gap(18), s.NoShrink(true), s.Align(s.Center))
+				if under {
+					bars.Style(s.Width(s.Fill), s.Wrap(true), s.GapY(8))
 				}
+				bars.Children(func() {
+					for _, w := range ac.windows {
+						windowBar(w, bar, now)
+					}
+					// Windows keep their columns beside the name: a row with fewer leaves the rest empty.
+					if !under {
+						for range columns - len(ac.windows) {
+							ui.Box().Style(s.Width(bar), s.NoShrink(true))
+						}
+					}
+				})
 			})
 		}
+	})
+}
+
+// readLine is the 2px faint line under Usage's summary while the accounts are read again: a short
+// stretch sweeping across, still under Reduce Motion. Nothing while it is not reading.
+func readLine(reading bool) {
+	pal := p()
+	e := ui.Box().Key("read-line").Style(s.Width(s.Fill), s.Height(2))
+	if !reading {
+		return
+	}
+	e.Draw(func(pt *ui.Painter, r ui.Rect) {
+		w := r.W / 4
+		x := r.X
+		if motion(pt) {
+			k := float32(pt.Now().UnixMilli()%1200) / 1200
+			x = r.X - w + (r.W+w)*k
+			pt.AnimationFrame()
+		}
+		pt.Clip(r, 0, func() { pt.Fill(ui.Rect{X: x, Y: r.Y, W: w, H: r.H}, pal.faint, 1) })
+	})
+}
+
+// easedNumeral is a used percent in Thin numerals that eases to a new reading over 240 ms, kept
+// across paints by key.
+func easedNumeral(key string, v float64, size float32, ink s.Color) {
+	w := size * 0.62 * 3
+	ui.Box().Style(s.Width(w), s.Height(size), s.NoShrink(true)).Label(fmt.Sprintf("%.0f", v)).Draw(func(pt *ui.Painter, r ui.Rect) {
+		shown := eased(pt, key, v, 240*time.Millisecond)
+		l := pt.ShapeText(fmt.Sprintf("%.0f", shown), s.Of(s.Font(machine), s.FontSize(size), s.FontWeight(s.Thin), s.LineHeight(1)), 0)
+		pt.Text(l, r.X, r.Y+(r.H-l.Height)/2, ink)
 	})
 }
 
@@ -399,17 +507,27 @@ func windowBar(w Window, width float32, now time.Time) {
 	})
 }
 
-// usageScreen is 活動限界 in the main pane: provider quota only, for every connected account.
+// usageScreen is 活動限界 in the main pane: provider quota only, for every connected account, laid
+// out for the pane's width.
 func (a *app) usageScreen() {
+	c := ui.Current()
 	pal := p()
 	t := a.statusTab()
 	ui.ScrollView().Key("usage").Style(s.Grow(1), s.Basis(0), s.Width(s.Fill)).Children(func() {
-		ui.Column().Style(s.Width(s.Fill), s.MaxWidth(1080), s.Padding(0, 32, 40, 32)).Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Padding(26, 4, 4, 4), s.Gap(16), s.Align(s.End)).DragWindow().Children(func() {
-				kanji("活動限界", 34, pal.fg)
-				ui.Text("Usage").Style(s.FontSize(16), s.FontWeight(s.Weight(strong)), s.TextColor(pal.fg), s.SingleLine(true), s.Margin(0, 0, 1, 0))
+		ui.DynamicOn(func() int { return int(c.Size().Get().Width - a.sidebarRenderedWidth()) }, func(pane int) {
+			side := float32(32)
+			if pane < 720 {
+				side = 20
+			}
+			ui.Column().Style(s.Width(s.Fill), s.MaxWidth(1080), s.Margin(0, s.AutoMargin), s.Padding(0, side, 40, side)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Padding(26, 4, 4, 4), s.Gap(16), s.Align(s.End)).DragWindow().Children(func() {
+					kanji("活動限界", 34, pal.fg)
+					ui.Text("Usage").Style(s.FontSize(16), s.FontWeight(s.Weight(strong)), s.TextColor(pal.fg), s.SingleLine(true), s.Margin(0, 0, 1, 0))
+				})
+				ui.Column().Style(s.Width(s.Fill), s.Padding(0, 4)).Children(func() {
+					a.usageBody(t, min(float32(pane), 1080)-2*side-8, false)
+				})
 			})
-			ui.Column().Style(s.Width(s.Fill), s.Padding(0, 4)).Children(func() { a.usageBody(t, false) })
 		})
 	})
 }

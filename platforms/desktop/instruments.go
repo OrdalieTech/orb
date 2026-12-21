@@ -73,6 +73,9 @@ func drawIcon(pt *ui.Painter, kind string, r ui.Rect, ink s.Color) {
 	case "up":
 		line(8, 13, 8, 3)
 		line(3.5, 7.5, 8, 3, 12.5, 7.5)
+	case "below":
+		line(8, 3, 8, 13)
+		line(3.5, 8.5, 8, 13, 12.5, 8.5)
 	case "stop":
 		pt.Fill(ui.Rect{X: x(3), Y: y(3), W: 10 * k, H: 10 * k}, ink, 1.5*k)
 	case "attach":

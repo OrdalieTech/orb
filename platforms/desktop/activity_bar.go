@@ -3,7 +3,9 @@ package main
 import (
 	"cmp"
 	"fmt"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -11,8 +13,10 @@ import (
 
 type liveProcess struct {
 	Key, Verb, Target, Detail string
-	Kind                      string // "action", "subagent", "peer"
+	Kind                      string // "tool", "action", "subagent", "job", "peer"
 	State                     string // "running", "queued", "waiting", "completed", "failed"
+	Started                   int64  // when it began, Unix ms; 0 when unknown
+	Ended                     int64  // when a lingering finished row ended, Unix ms
 }
 
 type liveInput struct {
@@ -28,10 +32,47 @@ func (s tabActivitySnapshot) empty() bool {
 	return s.Input == nil && len(s.Processes) == 0
 }
 
-// collectTabActivity gathers ONLY the active tab's pending input and live child
-// processes (running tool calls and live subagents/peer exchanges). It never
-// includes unrelated tabs, unopened remotes, or a fallback "working…" entry
-// for the main thread itself.
+// running says a process still runs: queued, running or waiting.
+func (pr liveProcess) running() bool {
+	switch pr.State {
+	case "completed", "done", "failed", "error":
+		return false
+	}
+	return true
+}
+
+// step says whether a process is one of the turn's own steps (a tool call), rather than work
+// beside it: a subagent, a background job or a peer.
+func (pr liveProcess) step() bool { return pr.Kind == "tool" || pr.Kind == "action" }
+
+// line is a process as the pill and the roster say it: the verb and what it acts on,
+// `running go test ./...`.
+func (pr liveProcess) line() string { return strings.Join(nonEmpty(pr.Verb, pr.Target), " ") }
+
+// presentVerb is a step's verb in the present, for views that sent the past tense or the tool.
+func presentVerb(verb string) string {
+	switch verb {
+	case "bash", "ran", "run":
+		return "running"
+	case "read":
+		return "reading"
+	case "edit", "edited", "write", "wrote":
+		return "editing"
+	case "grep", "find", "glob", "searched", "search":
+		return "searching"
+	case "fetch", "fetched":
+		return "fetching"
+	case "think", "thought":
+		return "thinking"
+	case "delegated", "subagent", "task":
+		return "delegating"
+	}
+	return verb
+}
+
+// collectTabActivity gathers ONLY the tab's pending input and live child processes (tool calls,
+// subagents, background jobs, peer exchanges), as the view lists them or, from a view that does
+// not, as its live rows say. It never adds a fallback "working…" entry for the main thread.
 func collectTabActivity(tab *Tab, rows []Row) tabActivitySnapshot {
 	var snap tabActivitySnapshot
 	if tab == nil {
@@ -46,17 +87,19 @@ func collectTabActivity(tab *Tab, rows []Row) tabActivitySnapshot {
 
 	if len(tab.Processes) > 0 {
 		for i, pr := range tab.Processes {
-			kind := strings.TrimSpace(pr.Kind)
-			if kind == "" {
-				kind = "action"
+			kind := cmp.Or(strings.TrimSpace(pr.Kind), "action")
+			verb := cmp.Or(strings.TrimSpace(pr.Verb), kind)
+			if kind == "tool" || kind == "action" {
+				verb = presentVerb(verb)
 			}
 			snap.Processes = append(snap.Processes, liveProcess{
-				Key:    cmp.Or(strings.TrimSpace(pr.ID), fmt.Sprintf("proc-%d", i)),
-				Verb:   cmp.Or(strings.TrimSpace(pr.Verb), kind),
-				Target: strings.TrimSpace(pr.Target),
-				Detail: strings.TrimSpace(pr.Detail),
-				Kind:   kind,
-				State:  strings.TrimSpace(pr.State),
+				Key:     cmp.Or(strings.TrimSpace(pr.ID), fmt.Sprintf("proc-%d", i)),
+				Verb:    verb,
+				Target:  strings.TrimSpace(pr.Target),
+				Detail:  strings.TrimSpace(pr.Detail),
+				Kind:    kind,
+				State:   strings.TrimSpace(pr.State),
+				Started: pr.Started,
 			})
 		}
 	} else if tab.Busy || tab.Streaming {
@@ -67,12 +110,13 @@ func collectTabActivity(tab *Tab, rows []Row) tabActivitySnapshot {
 				for _, act := range r.Actions {
 					if act.Live {
 						snap.Processes = append(snap.Processes, liveProcess{
-							Key:    act.Key,
-							Verb:   act.Did,
-							Target: strings.TrimSpace(act.Target),
-							Detail: strings.TrimSpace(act.Result),
-							Kind:   "action",
-							State:  "running",
+							Key:     act.Key,
+							Verb:    presentVerb(cmp.Or(act.Verb, act.Did)),
+							Target:  strings.TrimSpace(act.Target),
+							Detail:  strings.TrimSpace(act.Result),
+							Kind:    "action",
+							State:   "running",
+							Started: act.Started,
 						})
 					}
 				}
@@ -118,205 +162,117 @@ func collectTabActivity(tab *Tab, rows []Row) tabActivitySnapshot {
 	return snap
 }
 
-func pluralizeProcessLabel(s string) string {
-	if s == "" || strings.HasSuffix(s, "s") {
-		return s
-	}
-	return s + "s"
+// pillLine is what the running pill says: its stamp, the step in the present, how many others
+// run besides it, and when its clock started (0 for none).
+type pillLine struct {
+	stamp   string // working, or idle (待機) while the run waits on background work
+	text    string
+	more    int
+	since   int64
+	waiting bool
+	current string // the key of the process the pill names, which the process list leaves out
 }
 
-// tabActivitySummary formats a compact one-line summary for a single tab's live activity.
-func tabActivitySummary(s tabActivitySnapshot) string {
-	if s.empty() {
-		return ""
-	}
-	var parts []string
-	if s.Input != nil {
-		parts = append(parts, "input · "+s.Input.Prompt)
-	}
-	if len(s.Processes) == 1 && s.Input == nil {
-		pr := s.Processes[0]
-		if sub := cmp.Or(pr.Target, pr.Detail); sub != "" {
-			parts = append(parts, pr.Verb+" · "+sub)
-		} else {
-			parts = append(parts, pr.Verb)
-		}
-		return strings.Join(parts, " · ")
-	}
-	var order []string
-	counts := map[string]int{}
-	for _, pr := range s.Processes {
-		lbl := pr.Verb
-		if pr.Kind == "job" {
-			lbl = "job"
-		}
-		if _, ok := counts[lbl]; !ok {
-			order = append(order, lbl)
-		}
-		counts[lbl]++
-	}
-	for _, lbl := range order {
-		n := counts[lbl]
-		switch {
-		case n > 1:
-			parts = append(parts, fmt.Sprintf("%d %s", n, pluralizeProcessLabel(lbl)))
-		case len(s.Processes) > 1 && lbl == "job":
-			parts = append(parts, "1 job")
-		default:
-			parts = append(parts, lbl)
+// pillOf words the running pill. Working, it names the newest step under way (`running go test
+// ./...`), else `writing` while the answer streams, else the tab's status or `thinking`, and
+// counts every other process; its clock is the run's. Waiting (the run answered, its turn open
+// on background work), it says `waiting on` the newest background task, counts the rest, and its
+// clock is that task's. It never counts verbs.
+func pillOf(t *Tab, snap tabActivitySnapshot) pillLine {
+	var live []liveProcess
+	for _, pr := range snap.Processes {
+		if pr.running() {
+			live = append(live, pr)
 		}
 	}
-	return strings.Join(parts, " · ")
+	if t.Waiting {
+		var bg []liveProcess
+		for _, pr := range live {
+			if !pr.step() {
+				bg = append(bg, pr)
+			}
+		}
+		if len(bg) == 0 {
+			bg = live
+		}
+		p := pillLine{stamp: "idle", text: "waiting", waiting: true}
+		if n := len(bg); n > 0 {
+			newest := bg[n-1]
+			p.text = "waiting on " + cmp.Or(newest.Target, newest.Verb)
+			p.more, p.since = n-1, newest.Started
+		}
+		return p
+	}
+	p := pillLine{stamp: "working", text: cmp.Or(strings.TrimSpace(t.Status), "thinking"), since: t.Since}
+	if t.Streaming {
+		p.text = "writing"
+	}
+	for i := len(live) - 1; i >= 0; i-- {
+		if live[i].step() {
+			p.text, p.current = live[i].line(), live[i].Key
+			if p.since == 0 {
+				p.since = live[i].Started
+			}
+			break
+		}
+	}
+	p.more = len(live)
+	if p.current != "" {
+		p.more--
+	}
+	return p
 }
 
-// liveActivityBar renders a quiet 1-line collapsible & expandable hairline drawer
-// above the prompt box showing ONLY the active tab's pending input and live child
-// processes (tools/subagents). When nothing is active, it renders nothing (0px).
-func (a *app) liveActivityBar(t *Tab, s tabActivitySnapshot) {
-	if s.empty() {
-		return
-	}
+// lingerFor is how long a finished row stays in the process list with 完了 before it leaves.
+const lingerFor = 1500 * time.Millisecond
 
-	pal := p()
-	expKey := "live:" + t.ID
-	open := a.expanded[expKey]
-	ink, chevron := pal.fg, "›"
-	if s.Input != nil {
-		ink = pal.amber
+// lingering keeps the rows that finished in the last lingerFor in a tab's process list: one seen
+// running before that is gone now, or now says it ended, stays (completed, or failed) until
+// lingerFor after it ended; one already ended when first seen never shows. ended remembers each
+// ended one until the view drops it. It returns the rows to show, those that just ended first and
+// then the running ones in the view's order, and when the next ended one leaves (zero for none).
+func lingering(prev []liveProcess, now []liveProcess, ended map[string]liveProcess, at time.Time) (rows []liveProcess, next time.Time) {
+	wasRunning := map[string]bool{}
+	for _, pr := range prev {
+		wasRunning[pr.Key] = pr.running()
 	}
-	if open {
-		chevron = "⌄"
-	}
-
-	reading().Style(style.Padding(0, margin+6, 4)).Unselectable().Children(func() {
-		hdr := ui.Row().Style(style.Width(style.Fill), style.Padding(4, 2), style.Radius(soft), style.Gap(8), style.Align(style.Center)).Children(func() {
-			team := s.Input == nil && len(s.Processes) > 1
-			for _, pr := range s.Processes {
-				team = team && pr.Kind == "subagent"
+	listed := map[string]bool{}
+	for _, pr := range now {
+		listed[pr.Key] = true
+		if _, ok := ended[pr.Key]; !ok && !pr.running() {
+			if wasRunning[pr.Key] {
+				pr.Ended = at.UnixMilli()
 			}
-			if !team {
-				dot(ink, 5, s.Input == nil, s.Input != nil)
-			}
-			text := ui.Text(tabActivitySummary(s)).Style(style.Shrink(1), style.MinWidth(0), style.FontSize(small), style.TextColor(ink), style.SingleLine(true), style.Ellipsis("…"))
-			if team {
-				dotLeader()
-				for _, pr := range s.Processes[:min(4, len(s.Processes))] {
-					agentCue(pr.State, pal)
-				}
-			} else {
-				text.Style(style.Grow(1))
-			}
-			ui.Text(chevron).Style(style.FontSize(small), style.TextColor(pal.meta), style.SingleLine(true))
-		})
-		hover(hdr, pal.hover).OnClick(func() {
-			if a.activityToggled == nil {
-				a.activityToggled = map[string]int{}
-			}
-			a.activityToggled[t.ID]++
-			a.expanded[expKey] = !open
-			a.bump()
-		})
-		if !open {
-			return
+			ended[pr.Key] = pr
 		}
-
-		ui.ScrollView().Style(style.Width(style.Fill), style.MaxHeight(260), style.Padding(4, 0, 6, 4), foldIn()).Children(func() {
-			ui.Row().Style(style.Width(style.Fill), style.Gap(10)).Children(func() {
-				ui.Column().Style(style.Grow(1), style.Basis(0), style.Gap(4)).Children(func() {
-					if s.Input != nil {
-						ui.Row().Key("in:"+t.ID).Style(style.Width(style.Fill), style.Padding(3, 6), style.Radius(soft), style.Gap(8), style.Align(style.Center)).Children(func() {
-							dot(pal.amber, 6, false, true)
-							ui.Text("input").Style(style.FontSize(12), style.FontWeight(style.Weight(medium)), style.TextColor(pal.amber), style.SingleLine(true))
-							ui.Text(s.Input.Prompt).Style(style.Grow(1), style.Basis(0), style.FontSize(12), style.TextColor(pal.fg), style.SingleLine(true), style.Ellipsis("…"))
-						})
-					}
-
-					for i, pr := range s.Processes {
-						pr := pr
-						pKey := fmt.Sprintf("livep:%s:%s:%d", t.ID, pr.Key, i)
-						pOpen := a.expanded[pKey]
-						canInspect := (pr.Kind == "action" && pr.Key != "") || pr.Detail != "" || pr.Target != ""
-						detKey := t.ID + "\x00" + pr.Key
-						st := strings.ToLower(strings.TrimSpace(pr.State))
-						done := st == "completed" || st == "done"
-						failed := st == "failed" || st == "error"
-
-						roleInk := pal.fg
-						if failed {
-							roleInk = rupture
-						} else if done {
-							roleInk = pal.mute
-						}
-						targetInk := pal.fg
-						if done {
-							targetInk = pal.mute
-						}
-
-						ui.Column().Key(pKey).Style(style.Width(style.Fill), style.Gap(2)).Children(func() {
-							pCard := ui.Row().Style(style.Width(style.Fill), style.Padding(4, 8), style.Radius(soft), style.Background(pal.recessed), style.Gap(6), style.Align(style.Center)).Children(func() {
-								if pr.Kind == "subagent" {
-									agentCue(st, pal)
-								} else {
-									processStatusCue(st, pal)
-									feather(processKindIcon(pr.Kind, pr.Verb), 12, roleInk)
-								}
-								ui.Text(pr.Verb).Style(style.FontSize(12), style.FontWeight(style.Weight(medium)), style.TextColor(roleInk), style.SingleLine(true))
-								if pr.Target != "" {
-									ui.Text(pr.Target).Style(style.Grow(1), style.Basis(0), style.FontSize(12), style.TextColor(targetInk), style.SingleLine(true), style.Ellipsis("…"))
-								} else {
-									ui.Box().Style(style.Grow(1))
-								}
-								if canInspect {
-									pChev := "›"
-									if pOpen {
-										pChev = "⌄"
-									}
-									ui.Text(pChev).Style(style.FontSize(12), style.TextColor(pal.meta), style.SingleLine(true))
-								}
-							})
-							if canInspect {
-								hover(pCard, pal.hover).OnClick(func() {
-									a.expanded[pKey] = !pOpen
-									if !pOpen && pr.Kind == "action" && pr.Key != "" {
-										delete(a.details, detKey)
-									}
-									a.activityToggled[t.ID]++
-									a.bump()
-								})
-							}
-							if pOpen && canInspect {
-								ui.Column().Style(style.Width(style.Fill), style.Margin(2, 0, 2, 10), style.Padding(6, 8), style.Radius(soft), style.Background(pal.recessed), style.Gap(4), foldIn()).Children(func() {
-									if pr.Kind == "action" && pr.Key != "" {
-										detail := a.actionDetail(t.ID, pr.Key, !done && !failed)
-										ui.Dynamic(func() {
-											d := detail.Get()
-											if d == nil {
-												ui.Text("…").Style(style.FontSize(12), style.TextColor(pal.meta))
-											} else {
-												if args := strings.TrimSpace(d["args"]); args != "" {
-													ui.Text(args).Style(style.FontSize(12), style.TextColor(pal.mute))
-												}
-												if out := strings.TrimSpace(cmp.Or(d["output"], d["text"])); out != "" {
-													ui.Text(out).Style(style.FontSize(12), style.TextColor(pal.fg))
-												}
-											}
-										})
-									} else {
-										if pr.Target != "" {
-											ui.Text(pr.Target).Style(style.FontSize(12), style.TextColor(pal.fg))
-										}
-										if pr.Detail != "" {
-											ui.Text(pr.Detail).Style(style.FontSize(12), style.TextColor(pal.mute))
-										}
-									}
-								})
-							}
-						})
-					}
-				})
-			})
-		})
-	})
+	}
+	for _, pr := range prev {
+		if _, ok := ended[pr.Key]; !ok && !listed[pr.Key] && pr.running() {
+			pr.State, pr.Ended = "completed", at.UnixMilli()
+			ended[pr.Key] = pr
+		}
+	}
+	var done []liveProcess
+	for key, pr := range ended {
+		leaves := time.UnixMilli(pr.Ended).Add(lingerFor)
+		if pr.Ended == 0 || !at.Before(leaves) {
+			if !listed[key] {
+				delete(ended, key)
+			}
+			continue
+		}
+		if next.IsZero() || leaves.Before(next) {
+			next = leaves
+		}
+		done = append(done, pr)
+	}
+	slices.SortFunc(done, func(x, y liveProcess) int { return cmp.Or(cmp.Compare(x.Ended, y.Ended), cmp.Compare(x.Key, y.Key)) })
+	for _, pr := range now {
+		if pr.running() {
+			rows = append(rows, pr)
+		}
+	}
+	return append(done, rows...), next
 }
 
 func agentCue(state string, pal *palette) {

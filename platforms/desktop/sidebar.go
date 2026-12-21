@@ -22,11 +22,19 @@ const (
 // isSidebar: the desktop layout is the sidebar beside the main pane; the top bar stays a choice.
 func (a *app) isSidebar() bool { return a.navMode != "topbar" }
 
+// sidebarEffectiveWidth is the sidebar's width: as dragged (or the default), and on a small window
+// at most a third of it, never under the minimum, so the conversation keeps its room.
 func (a *app) sidebarEffectiveWidth() float32 {
+	w := float32(defaultSidebarWidth)
 	if a.sidebarWidth >= minSidebarWidth && a.sidebarWidth <= maxSidebarWidth {
-		return float32(a.sidebarWidth)
+		w = float32(a.sidebarWidth)
 	}
-	return defaultSidebarWidth
+	if a.windowWidth != nil {
+		if win := a.windowWidth(); win > 0 {
+			w = min(w, max(minSidebarWidth, win/3))
+		}
+	}
+	return w
 }
 
 func (a *app) sidebarRenderedWidth() float32 {
@@ -618,7 +626,7 @@ func (a *app) sidebar() {
 		})
 
 		// The foot: this computer and the device count, opening devices, pairing and settings.
-		ui.DynamicOn(a.bothRev, func(int) {
+		ui.DynamicOn(func() [2]int { return [2]int{a.bothRev(), int(a.sidebarEffectiveWidth())} }, func([2]int) {
 			defer beginClickScope(c, "sb-foot")()
 			a.sidebarFoot()
 		})
@@ -685,8 +693,11 @@ func (a *app) sidebarFoot() {
 			default:
 				count = fmt.Sprintf("%d devices", n)
 			}
-			ui.Text(count).Style(s.Font(machine), s.FontSize(small), s.TextColor(pal.faint), s.SingleLine(true), s.NoShrink(true))
-		}).Tooltip(cmp.Or(o.state.Summary, "Devices"))
+			// A narrow sidebar keeps "this computer" whole and leaves the count to the tooltip.
+			if a.sidebarEffectiveWidth() >= 240 {
+				ui.Text(count).Style(s.Font(machine), s.FontSize(small), s.TextColor(pal.faint), s.SingleLine(true), s.NoShrink(true))
+			}
+		}).Tooltip(cmp.Or(o.state.Summary, fmt.Sprintf("Devices · %d", n)))
 		devices.Menu(panelMenu(func(m *ui.Menu) { a.deviceMenu(m) }))
 		ui.Spacer()
 		sqButton("sb-grid", "grid", "Overview, usage and settings").Menu(panelMenu(func(m *ui.Menu) { a.gridMenu(m) }))

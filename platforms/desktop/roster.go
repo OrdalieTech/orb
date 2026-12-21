@@ -110,6 +110,29 @@ func fieldTraces(rows []rosterRow) []fieldTrace {
 	return out
 }
 
+// rosterFit is what the roster's row holds for the pane's width: the device column's width, and
+// whether the trace, the cost and the context show. Under 720 it drops the cost, then the context,
+// then the trace, so the title keeps its room.
+type rosterFit struct {
+	device               float32
+	trace, cost, context bool
+}
+
+func (a *app) rosterFit() rosterFit {
+	w := a.paneWidth()
+	f := rosterFit{device: rosterColumns[0], trace: true, cost: true, context: true}
+	if w > 0 && w < 720 {
+		f.cost, f.device = false, 120
+	}
+	if w > 0 && w < 620 {
+		f.context = false
+	}
+	if w > 0 && w < 520 {
+		f.trace = false
+	}
+	return f
+}
+
 // rosterColumns are the widths of the roster's fixed columns after the title: device, output over
 // the last ten minutes, elapsed, cost and context.
 var rosterColumns = [...]float32{150, 136, 60, 56, 64}
@@ -192,92 +215,104 @@ func (a *app) overviewScreen() {
 		})
 	})
 
-	ui.Column().Key("overview").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(pal.panel), s.Padding(0, 28)).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Padding(26, 4, 18, 4), s.Gap(16), s.Align(s.End), s.NoShrink(true)).DragWindow().Children(func() {
-			kanji("一覧", 34, pal.fg)
-			ui.Text("Overview").Style(s.FontSize(16), s.FontWeight(s.Weight(strong)), s.TextColor(pal.fg), s.SingleLine(true), s.Margin(0, 0, 1, 0))
-			ui.DynamicOn(a.bothRev, func(int) {
-				defer beginClickScope(c, "overview-counts")()
-				a.rosterCounts()
+	// The roster keeps its reading width on a wide window, centred.
+	ui.Column().Key("overview").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(pal.panel), s.Align(s.Center)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.MaxWidth(1280+2*28), s.Height(s.Fill), s.MinHeight(0), s.Padding(0, 28)).Children(func() {
+			// The counts go to a second line rather than cut, in a narrow pane.
+			ui.Row().Style(s.Width(s.Fill), s.Padding(26, 4, 18, 4), s.Gap(16), s.Wrap(true), s.Align(s.End), s.NoShrink(true)).DragWindow().Children(func() {
+				kanji("一覧", 34, pal.fg)
+				ui.Text("Overview").Style(s.FontSize(16), s.FontWeight(s.Weight(strong)), s.TextColor(pal.fg), s.SingleLine(true), s.Margin(0, 0, 1, 0))
+				ui.DynamicOn(a.bothRev, func(int) {
+					defer beginClickScope(c, "overview-counts")()
+					a.rosterCounts()
+				})
+				ui.Spacer()
+				ui.DynamicOn(func() bool { _ = a.rev.Get(); return a.overviewFiltering || a.overviewQuery != "" }, func(on bool) {
+					if !on {
+						return
+					}
+					ui.Row().Style(s.Width(240), s.Height(30), s.Padding(0, 10), s.Gap(8), s.Radius(rowR), s.Background(pal.recessed), s.Align(s.Center)).Children(func() {
+						keyCap("/", pal.raised, pal.faint)
+						q := a.strSig("overview-filter", &a.overviewQuery)
+						in := ui.TextInputBase(q).Placeholder("filter").OnChange(func() {
+							a.overviewQuery = q.Get()
+							a.overviewSel = 0
+							a.bump()
+						})
+						in.Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.FontSize(small), s.TextColor(pal.fg), s.PlaceholderColor(pal.faint), s.CaretColor(pal.amber))
+						in.AutoFocus()
+						in.OnTextKey(func(k ui.TextKey) bool {
+							switch k.Key {
+							case ui.KeyEscape:
+								a.overviewFiltering, a.overviewQuery = false, ""
+								a.bump()
+								return true
+							case ui.KeyEnter, ui.KeyDown:
+								a.overviewFiltering = false
+								a.bump()
+								return true
+							}
+							return false
+						})
+					})
+				})
 			})
-			ui.Spacer()
-			ui.DynamicOn(func() bool { _ = a.rev.Get(); return a.overviewFiltering || a.overviewQuery != "" }, func(on bool) {
-				if !on {
-					return
+			ui.Dynamic(func() {
+				if ts := fieldTraces(rows.Get()); len(ts) > 0 {
+					// 136 high, 32 from the pane's sides (the column's 28 and 4), 16 above the roster.
+					ui.Row().Key("activity-field").Style(s.Width(s.Fill), s.Padding(0, 4, 16, 4), s.NoShrink(true)).Children(func() {
+						activityField(ts, 136)
+					})
 				}
-				ui.Row().Style(s.Width(240), s.Height(30), s.Padding(0, 10), s.Gap(8), s.Radius(rowR), s.Background(pal.recessed), s.Align(s.Center)).Children(func() {
-					keyCap("/", pal.raised, pal.faint)
-					q := a.strSig("overview-filter", &a.overviewQuery)
-					in := ui.TextInputBase(q).Placeholder("filter").OnChange(func() {
-						a.overviewQuery = q.Get()
-						a.overviewSel = 0
-						a.bump()
+			})
+			label := func(text string, w float32, right bool) {
+				e := ui.Text(text).Style(s.FontSize(secondary), s.TextColor(pal.faint), s.SingleLine(true))
+				if w > 0 {
+					e.Style(s.Width(w), s.NoShrink(true))
+				} else {
+					e.Style(s.Grow(1), s.Basis(0), s.MinWidth(0))
+				}
+				if right {
+					e.Style(s.TextAlign(s.End))
+				}
+			}
+			ui.DynamicOn(a.rosterFit, func(fit rosterFit) {
+				ui.Row().Style(s.Width(s.Fill), s.Height(30), s.Padding(0, 12), s.Gap(16), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+					label("conversation", 0, false)
+					label("device", fit.device, false)
+					if fit.trace {
+						label("output, 10 min", rosterColumns[1], false)
+					}
+					label("elapsed", rosterColumns[2], true)
+					if fit.cost {
+						label("cost", rosterColumns[3], true)
+					}
+					if fit.context {
+						label("context", rosterColumns[4], true)
+					}
+				})
+			})
+			ui.ScrollView().Key("in:overview").TrackScroll(a.scrollFor("overview")).Style(s.Grow(1), s.Basis(0), s.Width(s.Fill)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+					ui.ForStore(rows.Get, func(r rosterRow) string { return r.tab }, func(item *ui.Store[rosterRow]) {
+						a.rosterRowView(item, rows, first)
 					})
-					in.Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.FontSize(small), s.TextColor(pal.fg), s.PlaceholderColor(pal.faint), s.CaretColor(pal.amber))
-					in.AutoFocus()
-					in.OnTextKey(func(k ui.TextKey) bool {
-						switch k.Key {
-						case ui.KeyEscape:
-							a.overviewFiltering, a.overviewQuery = false, ""
-							a.bump()
-							return true
-						case ui.KeyEnter, ui.KeyDown:
-							a.overviewFiltering = false
-							a.bump()
-							return true
-						}
-						return false
+					ui.Show(func() bool { return reveal.Get() && len(rows.Get()) == 0 }, func() {
+						ui.Text(func() string {
+							if a.overviewQuery != "" || a.overviewFilter != "" {
+								return "Nothing matches."
+							}
+							return "No conversations yet."
+						}).Style(s.Padding(16, 12), s.FontSize(small), s.TextColor(pal.faint))
 					})
 				})
 			})
-		})
-		ui.Dynamic(func() {
-			if ts := fieldTraces(rows.Get()); len(ts) > 0 {
-				// 136 high, 32 from the pane's sides (the column's 28 and 4), 16 above the roster.
-				ui.Row().Key("activity-field").Style(s.Width(s.Fill), s.Padding(0, 4, 16, 4), s.NoShrink(true)).Children(func() {
-					activityField(ts, 136)
-				})
-			}
-		})
-		label := func(text string, w float32, right bool) {
-			e := ui.Text(text).Style(s.FontSize(secondary), s.TextColor(pal.faint), s.SingleLine(true))
-			if w > 0 {
-				e.Style(s.Width(w), s.NoShrink(true))
-			} else {
-				e.Style(s.Grow(1), s.Basis(0), s.MinWidth(0))
-			}
-			if right {
-				e.Style(s.TextAlign(s.End))
-			}
-		}
-		ui.Row().Style(s.Width(s.Fill), s.Height(30), s.Padding(0, 12), s.Gap(16), s.Align(s.Center), s.NoShrink(true)).Children(func() {
-			label("conversation", 0, false)
-			label("device", rosterColumns[0], false)
-			label("output, 10 min", rosterColumns[1], false)
-			label("elapsed", rosterColumns[2], true)
-			label("cost", rosterColumns[3], true)
-			label("context", rosterColumns[4], true)
-		})
-		ui.ScrollView().Key("in:overview").TrackScroll(a.scrollFor("overview")).Style(s.Grow(1), s.Basis(0), s.Width(s.Fill)).Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-				ui.ForStore(rows.Get, func(r rosterRow) string { return r.tab }, func(item *ui.Store[rosterRow]) {
-					a.rosterRowView(item, rows, first)
-				})
-				ui.Show(func() bool { return reveal.Get() && len(rows.Get()) == 0 }, func() {
-					ui.Text(func() string {
-						if a.overviewQuery != "" || a.overviewFilter != "" {
-							return "Nothing matches."
-						}
-						return "No conversations yet."
-					}).Style(s.Padding(16, 12), s.FontSize(small), s.TextColor(pal.faint))
-				})
+			ui.Row().Style(s.Width(s.Fill), s.Gap(18), s.Padding(16, 4, 20, 4), s.NoShrink(true)).Children(func() {
+				hint("↑↓", "select")
+				hint("⏎", "open")
+				hint("a", "answer")
+				hint("/", "filter")
 			})
-		})
-		ui.Row().Style(s.Width(s.Fill), s.Gap(18), s.Padding(16, 4, 20, 4), s.NoShrink(true)).Children(func() {
-			hint("↑↓", "select")
-			hint("⏎", "open")
-			hint("a", "answer")
-			hint("/", "filter")
 		})
 	})
 }
@@ -362,7 +397,11 @@ func (a *app) rosterRowView(item *ui.Store[rosterRow], rows *ui.Memo[[]rosterRow
 		enter,
 	)
 	row.Children(func() {
-		ui.DynamicOn(item.Get, func(r rosterRow) { a.rosterCells(r) })
+		type cells struct {
+			r   rosterRow
+			fit rosterFit
+		}
+		ui.DynamicOn(func() cells { return cells{item.Get(), a.rosterFit()} }, func(c cells) { a.rosterCells(c.r, c.fit) })
 	})
 	onPress(row, func() {
 		a.overview = false
@@ -378,7 +417,7 @@ func (a *app) rosterRowView(item *ui.Store[rosterRow], rows *ui.Memo[[]rosterRow
 	}))
 }
 
-func (a *app) rosterCells(r rosterRow) {
+func (a *app) rosterCells(r rosterRow, fit rosterFit) {
 	pal := p()
 	ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(3)).Children(func() {
 		w, ink := s.Weight(strong), pal.fg
@@ -404,20 +443,22 @@ func (a *app) rosterCells(r rosterRow) {
 			}
 		}
 	})
-	ui.Row().Style(s.Width(rosterColumns[0]), s.NoShrink(true), s.Gap(8), s.Align(s.Center)).Children(func() {
+	ui.Row().Style(s.Width(fit.device), s.NoShrink(true), s.Gap(8), s.Align(s.Center)).Children(func() {
 		diamond(hue(r.hue, pal.fg), 8)
 		ui.Text(r.where).Style(s.Shrink(1), s.MinWidth(0), s.FontSize(13), s.TextColor(pal.mute), s.SingleLine(true), s.Ellipsis("…"))
 	})
-	ui.Row().Style(s.Width(rosterColumns[1]), s.NoShrink(true)).Children(func() {
-		ink, live := pal.faint, false
-		switch r.state {
-		case "working":
-			ink, live = pal.amber, true
-		case "asking":
-			ink = pal.fg
-		}
-		trace(r.trace, ink, live, rosterColumns[1], 22)
-	})
+	if fit.trace {
+		ui.Row().Style(s.Width(rosterColumns[1]), s.NoShrink(true)).Children(func() {
+			ink, live := pal.faint, false
+			switch r.state {
+			case "working":
+				ink, live = pal.amber, true
+			case "asking":
+				ink = pal.fg
+			}
+			trace(r.trace, ink, live, rosterColumns[1], 22)
+		})
+	}
 	ui.Row().Style(s.Width(rosterColumns[2]), s.NoShrink(true), s.Justify(s.End)).Children(func() {
 		switch {
 		case r.state == "asking":
@@ -426,11 +467,16 @@ func (a *app) rosterCells(r rosterRow) {
 			liveClock(r.since, 14, pal.amber)
 		}
 	})
-	ui.Row().Style(s.Width(rosterColumns[3]), s.NoShrink(true), s.Justify(s.End)).Children(func() {
-		if r.cost > 0 {
-			numeral(fmt.Sprintf("$%.2f", r.cost), 14, pal.mute)
-		}
-	})
+	if fit.cost {
+		ui.Row().Style(s.Width(rosterColumns[3]), s.NoShrink(true), s.Justify(s.End)).Children(func() {
+			if r.cost > 0 {
+				numeral(fmt.Sprintf("$%.2f", r.cost), 14, pal.mute)
+			}
+		})
+	}
+	if !fit.context {
+		return
+	}
 	ui.Row().Style(s.Width(rosterColumns[4]), s.NoShrink(true), s.Justify(s.End), s.Gap(7), s.Align(s.Center)).Children(func() {
 		if r.context > 0 {
 			dial("roster:"+r.tab, r.context, 17, false)

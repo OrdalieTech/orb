@@ -2,6 +2,9 @@ package main
 
 import (
 	"fmt"
+	"image"
+	"image/color"
+	"image/draw"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -267,6 +270,8 @@ func demoAccounts() []Account {
 			Windows: []Window{{Name: "5h", Left: 33, Resets: now + 2*h + 18*60_000, Span: 5 * h}, {Name: "7d", Left: 69, Resets: now + 5*d + 2*h, Span: 7 * d}}},
 		{Provider: "google", ProviderName: "Google (Gemini)", ID: "g1", Name: "alex@acme.dev", Active: true, Plan: "AI Pro",
 			Windows: []Window{{Name: "5h", Left: 22, Resets: now + 3*h, Span: 5 * h}}},
+		// An API key reports no plan windows: its row says so.
+		{Provider: "mistral", ProviderName: "Mistral", ID: "m1", Name: "alex.martin-delacroix@acme-research.example", Active: true},
 	}
 }
 
@@ -339,155 +344,194 @@ func TestRedesignScreenshots(t *testing.T) {
 		themes []string
 	}{{"conversation", both}, {"conversation-steps", []string{"dark"}}, {"conversation-running", both}, {"conversation-long", []string{"dark"}}, {"bot", both}, {"overview", both}, {"new", both}, {"new-focus", both}, {"usage", both}, {"question", both}, {"settings-general", both}, {"settings-providers", []string{"light"}}, {"model-panel", both},
 		{"sidebar-dates", both}, {"search", both}, {"search-filtered", both}, {"image-zoom", both}, {"relations", both}} {
-		scene := shot.scene
 		for _, theme := range shot.themes {
-			state, home, rows := redesignDemo(now, scene == "conversation" || scene == "conversation-steps" || scene == "conversation-running")
-			o := testOrb(state, home, rows)
-			a := testApp(t, o)
-			a.navMode = "sidebar"
-			a.onboardDismissed = true
-			a.syncTabs()
-			show := func(id string) {
-				for i, ws := range a.workspaces {
-					if ws.root != nil && ws.root.tab == id {
-						a.selectWorkspace(i, false)
-					}
-				}
-			}
-			switch scene {
-			case "conversation":
-				show("rate")
-			case "conversation-steps":
-				show("rate")
-				a.expanded["rate\x00r2"] = true
-			case "conversation-running":
-				// The test run has gone 42 s against a median of 0.3 s: its segment has climbed.
-				show("rate")
-				a.expanded["rate\x00r3"] = true
-			case "conversation-long":
-				// A long run opened: its timeline shows the last 10 steps after a dashed run-in, its
-				// list every step.
-				o.rows["rate"] = longRunRows()
-				show("rate")
-				a.expanded["rate\x00long"] = true
-			case "bot":
-				show("cos")
-			case "overview":
-				show("rate")
-				a.overview = true
-				a.overviewSel = 1
-			case "new", "new-focus":
-				mac := "orb:ed25519:DEMO_MACBOOK_0001"
-				a.defaults[mac] = &Tab{Peer: mac, Where: "MacBook Pro", Loaded: true, Model: "anthropic/claude-opus-5-5", Thinking: "high",
-					Levels: []string{"off", "low", "medium", "high", "xhigh"}, Models: []string{"anthropic/claude-opus-5-5"}}
-				a.showHome(true)
-				a.aimHome(mac, "/Users/alex/code/acme-api")
-				delete(a.reading, mac) // the test Orb answers no models: keep the demo default
-				a.drafts[""] = "Profile the gateway under 64 tenants"
-				if scene == "new-focus" {
-					a.routeKeyed, a.routeStop = true, 2 // ⇥ twice: the model stop has the keys
-				}
-			case "usage":
-				show("rate")
-				a.openUsage()
-				// The test Orb answers nothing: Usage reads the demo's accounts on the conversation's device.
-				time.Sleep(50 * time.Millisecond)
-				drain(o)
-				*a.providerPage("orb:ed25519:DEMO_MACBOOK_0001") = providerPage{loaded: true, accounts: demoAccounts(), read: time.Now().UnixMilli() - 2*60_000}
-			case "question":
-				show("pg")
-			case "relations":
-				show("pen")
-			case "sidebar-dates", "search", "search-filtered":
-				show("rate")
-				if scene != "sidebar-dates" {
-					mac := "orb:ed25519:DEMO_MACBOOK_0001"
-					a.recordRecentFile(mac, "/Users/alex/code/acme-api/internal/ratelimit/bucket.go")
-					a.recordRecentFile(mac, "/Users/alex/code/acme-api/docs/rate-limiter.md")
-					a.openPalette()
-				}
-			case "image-zoom":
-				// The picture is the app's own Overview, drawn as a screenshot is.
-				s2, h2, r2 := redesignDemo(now, false)
-				o2 := testOrb(s2, h2, r2)
-				a2 := testApp(t, o2)
-				a2.navMode, a2.onboardDismissed, a2.overview = "sidebar", true, true
-				a2.syncTabs()
-				inner := ui.NewTesterWith(a2.view, 1440, 900, ui.TesterOptions{Now: now, Dark: theme == "dark"})
-				inner.SetScale(2)
-				frames(inner, o2)
-				inner.Advance(800 * time.Millisecond)
-				inner.Frame()
-				a.pics["shot:2048"] = ui.NewBitmap(inner.Image())
-				show("rate")
-				a.viewing, a.viewRefs, a.viewLabels = [2]string{"shot", "rate"}, []string{"shot"}, []string{"overview.png"}
-			case "settings-general", "settings-providers":
-				show("rate")
-				// The test Orb answers nothing: Settings reads the demo's providers, plugins and servers.
-				a.fresh = &Tab{Peer: self, Loaded: true, Model: "anthropic/claude-sonnet-4-6", Thinking: "high", Models: demoModels, Levels: []string{"off", "low", "medium", "high"}}
-				a.defaults[self] = a.fresh
-				demoSettings(a)
-				a.settings()
-				if scene == "settings-providers" {
-					a.openSection("providers")
-				}
-				// Opening rereads them; the test Orb answers nothing, and its refusals land first.
-				time.Sleep(50 * time.Millisecond)
-				drain(o)
-				demoSettings(a)
-			case "model-panel":
-				for i := range o.state.Tabs {
-					if o.state.Tabs[i].ID == "rate" {
-						o.state.Tabs[i].Models = demoModels
-						o.state.Tabs[i].Levels = []string{"off", "low", "medium", "high"}
-					}
-				}
-				show("rate") // the panel opens once the composer's chip is laid out, below
-			}
-			tt := ui.NewTesterWith(a.view, 1440, 900, ui.TesterOptions{Now: now, Dark: theme == "dark"})
-			tt.SetScale(2)
-			a.bump()
-			frames(tt, o)
-			if scene == "model-panel" {
-				mac := "orb:ed25519:DEMO_MACBOOK_0001"
-				a.chooseModel(o.tab("rate"), true)
-				drain(o)
-				delete(a.reading, mac) // the test Orb answers no default: keep the demo's
-				a.defaults[mac] = &Tab{Peer: mac, Loaded: true, Model: "anthropic/claude-sonnet-4-6", Thinking: "high", Models: demoModels}
-				a.accountsOf, a.accounts = mac, demoAccounts()
-				a.bump()
-				frames(tt, o)
-			}
-			switch scene {
-			case "search-filtered":
-				tt.Type("rate")
-				frames(tt, o)
-			case "sidebar-dates":
-				// Scrolled partway, the list fades both ways.
-				tt.Scroll(ui.Point{X: 200, Y: 500}, 0, 260)
-				tt.MoveTo(ui.Point{X: 900, Y: 450})
-				frames(tt, o)
-			case "image-zoom":
-				// 2.5× about the activity field, as a double click there zooms.
-				z := &a.viewZoom
-				t0 := z.target()
-				z.show(zoomAbout(t0, 2.5, t0.x+z.fw*0.62, t0.y+z.fh*0.2, z.vw, z.vh, z.fw, z.fh), false, now)
-				a.bump()
-				frames(tt, o)
-			}
-			if scene == "conversation-long" {
-				for range 40 {
-					tt.Scroll(ui.Point{X: 900, Y: 400}, 0, -2000) // up to the run's timeline
-				}
-				tt.MoveTo(ui.Point{X: 230, Y: 650}) // the pointer rests on the sidebar's empty foot, hovering nothing
-				frames(tt, o)
-			}
-			tt.Advance(800 * time.Millisecond)
-			drain(o)
-			tt.Frame()
-			savePNG(t, filepath.Join(dir, scene+"-"+theme+".png"), tt.Image())
+			savePNG(t, filepath.Join(dir, shot.scene+"-"+theme+".png"), shootScene(t, shot.scene, theme, now, 1440, 900, 2))
 		}
 	}
+}
+
+// shootScene draws one scene of the demo, w by h at scale, as the screenshots show it: the scene's
+// state set up, laid out, and left to settle.
+func shootScene(t *testing.T, scene, theme string, now time.Time, w, h, scale float32) image.Image {
+	t.Helper()
+	state, home, rows := redesignDemo(now, scene == "conversation" || scene == "conversation-steps" || scene == "conversation-running")
+	o := testOrb(state, home, rows)
+	a := testApp(t, o)
+	a.navMode = "sidebar"
+	a.onboardDismissed = true
+	a.syncTabs()
+	show := func(id string) {
+		for i, ws := range a.workspaces {
+			if ws.root != nil && ws.root.tab == id {
+				a.selectWorkspace(i, false)
+			}
+		}
+	}
+	switch scene {
+	case "conversation":
+		show("rate")
+	case "conversation-steps":
+		show("rate")
+		a.expanded["rate\x00r2"] = true
+	case "conversation-running":
+		// The test run has gone 42 s against a median of 0.3 s: its segment has climbed.
+		show("rate")
+		a.expanded["rate\x00r3"] = true
+	case "conversation-long":
+		// A long run opened: its timeline shows the last 10 steps after a dashed run-in, its
+		// list every step.
+		o.rows["rate"] = longRunRows()
+		show("rate")
+		a.expanded["rate\x00long"] = true
+	case "bot":
+		show("cos")
+	case "overview":
+		show("rate")
+		a.overview = true
+		a.overviewSel = 1
+	case "new", "new-focus":
+		mac := "orb:ed25519:DEMO_MACBOOK_0001"
+		a.defaults[mac] = &Tab{Peer: mac, Where: "MacBook Pro", Loaded: true, Model: "anthropic/claude-opus-5-5", Thinking: "high",
+			Levels: []string{"off", "low", "medium", "high", "xhigh"}, Models: []string{"anthropic/claude-opus-5-5"}}
+		a.showHome(true)
+		a.aimHome(mac, "/Users/alex/code/acme-api")
+		delete(a.reading, mac) // the test Orb answers no models: keep the demo default
+		a.drafts[""] = "Profile the gateway under 64 tenants"
+		if scene == "new-focus" {
+			a.routeKeyed, a.routeStop = true, 2 // ⇥ twice: the model stop has the keys
+		}
+	case "usage", "usage-accounts", "usage-unread":
+		show("rate")
+		a.openUsage()
+		// The test Orb answers nothing: Usage reads the demo's accounts on the conversation's device.
+		time.Sleep(50 * time.Millisecond)
+		drain(o)
+		read := time.Now().UnixMilli() - 2*60_000
+		if scene == "usage-unread" {
+			// Before the first reading: the rows say so.
+			read = 0
+			for i := range o.state.Tabs {
+				if u := o.state.Tabs[i].Usage; u != nil {
+					u.At = 0
+				}
+			}
+		}
+		*a.providerPage("orb:ed25519:DEMO_MACBOOK_0001") = providerPage{loaded: true, accounts: demoAccounts(), read: read}
+	case "question":
+		show("pg")
+	case "relations":
+		show("pen")
+	case "jump":
+		o.rows["rate"] = longAnswer(30)
+		show("rate")
+	case "sidebar-dates", "search", "search-filtered":
+		show("rate")
+		if scene != "sidebar-dates" {
+			mac := "orb:ed25519:DEMO_MACBOOK_0001"
+			a.recordRecentFile(mac, "/Users/alex/code/acme-api/internal/ratelimit/bucket.go")
+			a.recordRecentFile(mac, "/Users/alex/code/acme-api/docs/rate-limiter.md")
+			a.openPalette()
+		}
+	case "image-zoom":
+		// The picture is the app's own Overview, drawn as a screenshot is.
+		s2, h2, r2 := redesignDemo(now, false)
+		o2 := testOrb(s2, h2, r2)
+		a2 := testApp(t, o2)
+		a2.navMode, a2.onboardDismissed, a2.overview = "sidebar", true, true
+		a2.syncTabs()
+		inner := ui.NewTesterWith(a2.view, 1440, 900, ui.TesterOptions{Now: now, Dark: theme == "dark"})
+		inner.SetScale(2)
+		frames(inner, o2)
+		inner.Advance(800 * time.Millisecond)
+		inner.Frame()
+		a.pics["shot:2048"] = ui.NewBitmap(inner.Image())
+		show("rate")
+		a.viewing, a.viewRefs, a.viewLabels = [2]string{"shot", "rate"}, []string{"shot"}, []string{"overview.png"}
+	case "files":
+		show("rate")
+		mac := "orb:ed25519:DEMO_MACBOOK_0001"
+		file := "/Users/alex/code/acme-api/internal/ratelimit/bucket.go"
+		id := fileTabID(mac, file)
+		a.ensurePaneMaps()
+		a.files[id] = &filePaneState{machine: mac, path: file, name: filepath.Base(file), content: demoCode, savedContent: demoCode, modTime: 1, zoom: 1}
+		a.show(id)
+	case "settings-general", "settings-providers", "settings-usage", "settings-mitosis", "settings-plugins", "settings-mcp", "settings-shortcuts":
+		show("rate")
+		// The test Orb answers nothing: Settings reads the demo's providers, plugins and servers.
+		a.fresh = &Tab{Peer: self, Loaded: true, Model: "anthropic/claude-sonnet-4-6", Thinking: "high", Models: demoModels, Levels: []string{"off", "low", "medium", "high"}}
+		a.defaults[self] = a.fresh
+		demoSettings(a)
+		a.settings()
+		if sec := strings.TrimPrefix(scene, "settings-"); sec != "general" {
+			a.openSection(sec)
+		}
+		// Opening rereads them; the test Orb answers nothing, and its refusals land first.
+		time.Sleep(50 * time.Millisecond)
+		drain(o)
+		demoSettings(a)
+	case "model-panel":
+		for i := range o.state.Tabs {
+			if o.state.Tabs[i].ID == "rate" {
+				o.state.Tabs[i].Models = demoModels
+				o.state.Tabs[i].Levels = []string{"off", "low", "medium", "high"}
+			}
+		}
+		show("rate") // the panel opens once the composer's chip is laid out, below
+	}
+	tt := ui.NewTesterWith(a.view, w, h, ui.TesterOptions{Now: now, Dark: theme == "dark"})
+	tt.SetScale(scale)
+	a.bump()
+	frames(tt, o)
+	if scene == "model-panel" {
+		mac := "orb:ed25519:DEMO_MACBOOK_0001"
+		a.chooseModel(o.tab("rate"), true)
+		drain(o)
+		delete(a.reading, mac) // the test Orb answers no default: keep the demo's
+		a.defaults[mac] = &Tab{Peer: mac, Loaded: true, Model: "anthropic/claude-sonnet-4-6", Thinking: "high", Models: demoModels}
+		a.accountsOf, a.accounts = mac, demoAccounts()
+		a.bump()
+		frames(tt, o)
+	}
+	switch scene {
+	case "jump":
+		// Scrolled up from the end: the round key over the dock jumps back to the latest.
+		for range 4 {
+			tt.Scroll(ui.Point{X: w * 0.6, Y: h / 2}, 0, -400)
+		}
+		tt.MoveTo(ui.Point{X: w - 8, Y: 8})
+		frames(tt, o)
+	case "usage-accounts", "usage-unread":
+		// Down to the other accounts, the pointer then resting where it hovers nothing.
+		tt.Scroll(ui.Point{X: w - 200, Y: h / 2}, 0, 3000)
+		tt.MoveTo(ui.Point{X: w - 8, Y: 8})
+		frames(tt, o)
+	case "search-filtered":
+		tt.Type("rate")
+		frames(tt, o)
+	case "sidebar-dates":
+		// Scrolled partway, the list fades both ways.
+		tt.Scroll(ui.Point{X: 200, Y: 500}, 0, 260)
+		tt.MoveTo(ui.Point{X: 900, Y: 450})
+		frames(tt, o)
+	case "image-zoom":
+		// 2.5× about the activity field, as a double click there zooms.
+		z := &a.viewZoom
+		t0 := z.target()
+		z.show(zoomAbout(t0, 2.5, t0.x+z.fw*0.62, t0.y+z.fh*0.2, z.vw, z.vh, z.fw, z.fh), false, now)
+		a.bump()
+		frames(tt, o)
+	}
+	if scene == "conversation-long" {
+		for range 40 {
+			tt.Scroll(ui.Point{X: 900, Y: 400}, 0, -2000) // up to the run's timeline
+		}
+		tt.MoveTo(ui.Point{X: 230, Y: 650}) // the pointer rests on the sidebar's empty foot, hovering nothing
+		frames(tt, o)
+	}
+	tt.Advance(800 * time.Millisecond)
+	drain(o)
+	tt.Frame()
+	return tt.Image()
 }
 
 // demoMarkdown and demoCode are the files the editor shots show: synthetic, as the rest of the demo.
@@ -556,5 +600,47 @@ func TestFilesScreenshots(t *testing.T) {
 		drain(o)
 		tt.Frame()
 		savePNG(t, filepath.Join(dir, shot.scene+"-"+shot.theme+".png"), tt.Image())
+	}
+}
+
+// sizes are the window sizes every screen is checked at (docs/DESIGN.md, Layout).
+var sizes = [][2]float32{{640, 480}, {800, 600}, {1024, 700}, {1280, 800}, {1440, 900}, {1920, 1080}, {2560, 1440}}
+
+// TestSizesContactSheets draws every screen at every size in light, when ORB_SIZES_DIR is set: one
+// PNG per screen and size, and a contact sheet per screen with its sizes side by side.
+func TestSizesContactSheets(t *testing.T) {
+	dir := os.Getenv("ORB_SIZES_DIR")
+	if dir == "" {
+		t.Skip("set ORB_SIZES_DIR to draw every screen at every size")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	macKeys = true
+	t.Cleanup(func() { macKeys = runtime.GOOS == "darwin" })
+	now := time.Now()
+	screens := []string{"conversation", "conversation-running", "new", "overview", "usage", "search", "search-filtered", "model-panel", "files", "question", "image-zoom",
+		"settings-general", "settings-providers", "settings-usage", "settings-mitosis", "settings-plugins", "settings-mcp", "settings-shortcuts"}
+	if only := os.Getenv("ORB_SIZES_ONLY"); only != "" {
+		screens = strings.Split(only, ",")
+	}
+	for _, scene := range screens {
+		var shots []image.Image
+		width, height := 0, 0
+		for _, sz := range sizes {
+			img := shootScene(t, scene, "light", now, sz[0], sz[1], 1)
+			savePNG(t, filepath.Join(dir, fmt.Sprintf("%s-%dx%d.png", scene, int(sz[0]), int(sz[1]))), img)
+			shots = append(shots, img)
+			width += img.Bounds().Dx() + 40
+			height = max(height, img.Bounds().Dy())
+		}
+		sheet := image.NewRGBA(image.Rect(0, 0, width+40, height+80))
+		draw.Draw(sheet, sheet.Bounds(), image.NewUniform(color.RGBA{0x9a, 0x9a, 0x97, 0xff}), image.Point{}, draw.Src)
+		x := 40
+		for _, img := range shots {
+			draw.Draw(sheet, img.Bounds().Add(image.Point{x, 40}), img, img.Bounds().Min, draw.Src)
+			x += img.Bounds().Dx() + 40
+		}
+		savePNG(t, filepath.Join(dir, scene+"-sheet.png"), sheet)
 	}
 }
