@@ -5,6 +5,8 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+A conversation already running when an app opens shows how long it has run, from the moment the run began on its device, where it used to show no time until it was seen starting; going back from a conversation to the list reads every device at once instead of at the next poll.
+
 The Orb plugin for the Buzz app starts its agents on `opus`, the newest Opus the computer's Claude Code knows (Claude Opus 5.6 from Claude Code 2.1.354), instead of pinning Claude Opus 5.5.
 
 ## [0.36.0] - 2026-12-21

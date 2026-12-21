@@ -26,6 +26,8 @@ type Conversation struct {
 	Title     string `json:"title,omitempty"`
 	CWD       string `json:"cwd,omitempty"`
 	State     string `json:"state"` // "idle", "running" during a turn, or "asking" while a question waits for an answer
+	// While running or asking, when the run began, Unix ms; absent from a runtime that does not say.
+	Since int64 `json:"since,omitempty"`
 }
 
 // resolution is an agent.call operation as asked, and the call it first resolved to.
@@ -42,6 +44,7 @@ type held struct {
 		Session   string `json:"session_id"`
 		Revision  string `json:"session_revision"`
 		Execution string `json:"execution_id"`
+		Started   int64  `json:"execution_started"`
 	}
 	descriptor map[string]json.RawMessage
 }
@@ -202,6 +205,9 @@ func (b *Mitosis) conversations(ctx context.Context) []Conversation {
 			c.State = "asking"
 		case h.target.Execution != "":
 			c.State = "running"
+		}
+		if c.State != "idle" {
+			c.Since = h.target.Started
 		}
 		out = append(out, c)
 	}

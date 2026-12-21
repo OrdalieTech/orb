@@ -91,6 +91,10 @@ func TestControlReservationFencesTransitionsAndQueueCallbacks(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer finish()
+	// The run says when it began, for an app reading it mid-run.
+	if got := control.Target(); got.ExecutionID == "" || got.Started == 0 {
+		t.Fatalf("a reserved run's target: %+v", got)
+	}
 	nested, end, err := h.Session().reserveControl(reserved)
 	_ = nested
 	if err != nil {
@@ -109,5 +113,9 @@ func TestControlReservationFencesTransitionsAndQueueCallbacks(t *testing.T) {
 	}
 	if !called {
 		t.Fatal("queue callback missing")
+	}
+	finish()
+	if got := control.Target(); got.ExecutionID != "" || got.Started != 0 {
+		t.Fatalf("a settled run's target: %+v", got)
 	}
 }
