@@ -58,8 +58,9 @@ All text is at least 4.5:1 against its surface; `faint` is the floor for text.
 | `plus` / `minus` | `#5CC48F` / `#FF7A5C` | `#1E7E5B` / `#B23A1E` | diff counts |
 
 Floating surfaces (composer, running pill, menus, sheets) use `raised` in light and `recessed`
-in dark. Floating controls add one soft shadow, `0 2px 8px` black at 6% (8% under the running
-pill), in both themes; the composer stays flat. Panels and windows over content (the model
+in dark. Floating controls add one soft shadow, `0 2px 8px` black at 6% (the running pill a
+lighter `0 1px 3px` at 5%, owner on the Duo: "too present… too big shadow"), in both themes;
+the composer stays flat. Panels and windows over content (the model
 panel, menus, pickers, the Settings window) get a hairline edge, `0 0 0 1px` black at 9% in light
 and white at 8% in dark, and a two-layer shadow: panels `0 2px 6px` at 6% plus `0 8px 24px` at
 10% (dark 40% and 50%), windows `0 2px 6px` at 6% plus `0 18px 50px` at 16% (dark 40% and 60%).
@@ -179,7 +180,12 @@ model selector) keep 24 of margin to the window edge and scroll inside. Checked 
   Thinking is a step like any other (`thought 8s`, opening to the text). While the agent works,
   the line lists what is done and the running pill carries the current step, so nothing repeats.
 - **Running pill.** Centred above the composer, a capsule with one soft shadow: 作業中 stamp, the current step in Term Curly,
-  the live trace, the running time in amber Light numerals, `esc` to stop. The step always says
+  the live trace, the running time in amber Light numerals, `esc` to stop. It sits close to the
+  field, 6 above the composer, and is 30 tall. Its width never changes while it runs (owner,
+  "not a huge fan of the floating chip changing width progressively… fixed width and a nice fly
+  update transition"): the step has a fixed slot, 150 on phones and 260 on wide panes, cut with
+  an ellipsis, and a new step flies in from below while the old one leaves upward, both clipped
+  by the slot (160 ms, cut under reduced motion). The step always says
   what happens now, in the present, from the view's process (`verb` is present tense for tools):
   `running go test ./...`, `editing sidebar.go`, `thinking` before any tool, `writing` while
   the answer streams. With several at once it names the newest and adds `+2` in Term Curly
@@ -200,6 +206,17 @@ model selector) keep 24 of margin to the window edge and scroll inside. Checked 
   most 4 rows, then `+N more` opens the rest; a row opens what it was given and returned. A row
   that finished stays 1.5 s with 完了, then leaves with a 120 ms fade. The list never covers the
   last line of the log: the log's bottom padding follows the dock's real height.
+- **Message actions.** Any message can be held for its actions (owner, "I should be able to hold
+  a message to do actions such as copy it"): a long press on touch, a right-click or a quiet
+  `⋯` on hover on desktop and web, opening the platform's own menu. An answer: `Copy` (the
+  paragraph held, as text), `Copy whole answer` (markdown), `Quote in reply` (the paragraph as a
+  `>` quote in the composer, focused), `Share…` where the platform shares. Your message: `Copy`,
+  `Edit and branch` (opens it for editing; sending it branches the conversation through `edit`),
+  `Copy into the composer`, `Share…`. A code block: `Copy code`, `Share…`; a table: `Copy table`
+  (tab-separated, so it pastes into a sheet), `Share…`. Copying says `copied` in place for 1.2 s.
+  On desktop and web the text stays selectable with the pointer; on phones a long press opens
+  the menu instead of selecting a word, `Select text` in it makes the bubble selectable, and
+  links open on a tap.
 - **Queued messages.** What is sent while a run is under way waits over the composer, never as
   a note in the log (`tabs[].queued`, oldest first): one compact row each on the pill's fill,
   radius 6, the message's first line in Orb Sans 13 `fg`, and before it `queued` (lands when
@@ -452,7 +469,8 @@ cutting straight to the end state.
   preview line changing).
 - **Work line.** Opening and closing the step list animates its height over 180 ms ease-out.
 - **Running pill.** Appears with a 160 ms fade and 6px rise when the agent starts, leaves with a
-  120 ms fade when it stops.
+  120 ms fade when it stops; a new step flies into its fixed slot from below as the old one
+  leaves upward, 160 ms.
 - **Live trace.** New samples slide in from the right continuously (one sample width per sample
   period, linear); the newest dot rides the line. Paused off-screen and when the window is hidden.
 - **Dial needle and arcs.** Ease to a new value over 240 ms.
