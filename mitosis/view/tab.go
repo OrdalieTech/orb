@@ -181,6 +181,7 @@ type tab struct {
 	a                         *App
 	Tab                              // what the app draws
 	running                   bool   // an Orb was found running its thread
+	named                     bool   // its Orb has a name for it, which no first message replaces
 	session                   string // the thread, kept across the Orbs that serve it
 	info                      descriptor
 	cursor, pulse             string
@@ -433,7 +434,7 @@ func (t *tab) describe() bool {
 		t.Status = ""
 	}
 	t.session, t.CWD = d.Target.Session, d.CWD
-	t.Title = cmp.Or(d.Name, firstUserLine(&t.tr), t.Title, path.Base(d.CWD))
+	t.Title, t.named = cmp.Or(d.Name, firstUserLine(&t.tr), t.Title, path.Base(d.CWD)), d.Name != ""
 	// The Orb names its model by display name and provider (an older one, the name alone); its
 	// catalog maps that to an id and the levels it takes.
 	t.Model, t.Levels, t.Models = d.Model, nil, nil
@@ -514,7 +515,7 @@ func (t *tab) describe() bool {
 func firstUserLine(t *transcript) string {
 	for _, it := range t.items {
 		if it.kind == "y" || it.kind == "p" {
-			return firstLine(it.text, 48)
+			return headline(it.text, 48)
 		}
 	}
 	return ""

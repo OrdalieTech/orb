@@ -1,0 +1,112 @@
+package view
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+// spoken is a run's sentence as plain text.
+func spokenText(say []Span) string {
+	var b strings.Builder
+	for _, s := range say {
+		b.WriteString(s.Text)
+	}
+	return b.String()
+}
+
+// A command sent to the background says it started, the job is named by that command, its end
+// reads in plain words, and while it runs after the answer the conversation waits.
+func TestABackgroundJobReadsAsWhatItIs(t *testing.T) {
+	a := &App{self: "me", o: Options{Name: "this computer"}}
+	a.machines = []*machine{{id: "me", state: "connected"}}
+	w := &tab{a: a, Tab: Tab{ID: "w", Peer: "me", Busy: true, CWD: "/home/u/api"}, session: "w"}
+	applied(&w.tr,
+		`{"type":"agent_start"}`,
+		`{"type":"message_end","message":{"role":"user","content":"run the e2e suite","timestamp":1000}}`,
+		`{"type":"message_end","message":{"role":"assistant","content":[{"type":"toolCall","id":"j","name":"bash","arguments":{"command":"make e2e","run_in_background":true}}],"stopReason":"toolUse","timestamp":1100}}`,
+		`{"type":"tool_execution_start","toolCallId":"j","toolName":"bash","args":{"command":"make e2e"}}`,
+		`{"type":"message_end","message":{"role":"toolResult","toolCallId":"j","toolName":"bash","content":[{"type":"text","text":"Started background job 1 (pid 4242). Output: /tmp/orb-jobs-x/1.log. A message reports when it ends, so keep working rather than wait or poll; stop it with stop_job."}],"timestamp":1200}}`,
+		`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"It runs; I'll tell you when it ends."}],"stopReason":"stop","timestamp":1300}}`,
+		`{"type":"agent_end"}`,
+	)
+	w.Busy = false
+	wire, _ := json.Marshal([]activityWireRecord{{ID: "1", Source: "Orb", Kind: "process", Title: "Bash #1 · make", State: "running", Started: 1150}})
+	w.activityProcs, _ = extractActivityProcesses([]Slot{{Key: "widget:activity", Lines: []string{activitySlotPrefix + string(wire)}}})
+	a.tabs = []*tab{w}
+
+	rows, _ := w.tr.rows()
+	var run Row
+	for _, r := range rows {
+		if r.Kind == "run" {
+			run = r
+		}
+	}
+	if got := spokenText(run.Say); got != "Started make e2e in the background" {
+		t.Fatalf("the run says %q", got)
+	}
+	if run.Actions[0].Did != "started" || strings.Contains(run.Actions[0].Result, "/tmp/") {
+		t.Fatalf("the step: %+v", run.Actions[0])
+	}
+	s := a.state()
+	if !s.Tabs[0].Waiting || len(s.Tabs[0].Processes) != 1 || s.Tabs[0].Processes[0].Verb != "job" || s.Tabs[0].Processes[0].Target != "make e2e" {
+		t.Fatalf("waiting %v on %+v", s.Tabs[0].Waiting, s.Tabs[0].Processes)
+	}
+
+	applied(&w.tr, `{"type":"message_end","message":{"role":"custom","customType":"job","display":true,"content":"Job 1 (make e2e) exited with code 0 after 41s. Output: /tmp/orb-jobs-x/1.log\nLast lines:\nok  ./internal/gateway\ne2e: 38 passed\n","timestamp":5000}}`)
+	rows, _ = w.tr.rows()
+	note := rows[len(rows)-1]
+	if note.Kind != "note" || note.Text != "make e2e · done after 41s · e2e: 38 passed" || note.Alarm {
+		t.Fatalf("the job's end reads %+v", note)
+	}
+	if said, failed, ok := jobNote("Job 2 (go test ./...) exited with code 1 after 3s. Output: /tmp/x/2.log"); !ok || !failed || said != "go test ./... · exit 1 after 3s" {
+		t.Fatalf("a failed job reads %q %v %v", said, failed, ok)
+	}
+}
+
+// A step a stopped run cut short says it stopped; it is not a failure.
+func TestAStoppedStepIsNotAFailure(t *testing.T) {
+	tr := replayed(`{"role":"user","content":"go","timestamp":1}`)
+	applied(&tr,
+		`{"type":"message_end","message":{"role":"assistant","content":[{"type":"toolCall","id":"s","name":"bash","arguments":{"command":"sleep 30"}}],"stopReason":"toolUse","timestamp":2}}`,
+		`{"type":"tool_execution_start","toolCallId":"s","toolName":"bash","args":{"command":"sleep 30"}}`,
+		`{"type":"message_end","message":{"role":"toolResult","toolCallId":"s","toolName":"bash","isError":true,"content":[{"type":"text","text":"Command aborted"}],"timestamp":3}}`,
+	)
+	rows, _ := tr.rows()
+	for _, r := range rows {
+		if r.Kind == "run" && (r.Failed != 0 || r.Open || r.Actions[0].Failed || r.Actions[0].Result != "stopped") {
+			t.Fatalf("a stopped step reads as failed: %+v", r)
+		}
+	}
+}
+
+// Titles from what someone wrote end at a word, with an ellipsis.
+func TestTitlesEndAtAWord(t *testing.T) {
+	for in, want := range map[string]string{
+		"How does the token bucket in limiter.go work, and why": "How does the token bucket in limiter.go work…",
+		"Short one":                  "Short one",
+		"Fix it\nwith details below": "Fix it",
+		"Supercalifragilisticexpialidocious-and-even-longer-word-here-ok": "Supercalifragilisticexpialidocious-and-even-long…",
+	} {
+		if got := headline(in, 48); got != want {
+			t.Errorf("headline(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// A conversation still named after its folder takes its first message's words as soon as it
+// has one, mid-run included; one its Orb named keeps its name.
+func TestAFolderTitleGivesWayToTheFirstMessage(t *testing.T) {
+	a := &App{self: "me", o: Options{Name: "this computer"}}
+	a.machines = []*machine{{id: "me", state: "connected"}}
+	w := &tab{a: a, Tab: Tab{ID: "w", Peer: "me", Busy: true, Title: "004", CWD: "/home/u/004"}, session: "w"}
+	n := &tab{a: a, Tab: Tab{ID: "n", Peer: "me", Title: "004", CWD: "/home/u/004"}, session: "n", named: true}
+	for _, x := range []*tab{w, n} {
+		applied(&x.tr, `{"type":"agent_start"}`, `{"type":"message_end","message":{"role":"user","content":"Make the bucket lock-free","timestamp":1}}`)
+	}
+	a.tabs = []*tab{w, n}
+	s := a.state()
+	if s.Tabs[0].Title != "Make the bucket lock-free" || s.Tabs[1].Title != "004" {
+		t.Fatalf("titles %q and %q", s.Tabs[0].Title, s.Tabs[1].Title)
+	}
+}

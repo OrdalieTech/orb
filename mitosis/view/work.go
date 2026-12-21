@@ -112,6 +112,9 @@ func (it *item) part() (kind, name string) {
 	}
 	switch strings.ToLower(cmp.Or(it.rawName, it.verb)) { // Claude Code names its tools Bash, Read…
 	case "bash":
+		if it.runs == "job" {
+			return "job", cmp.Or(it.subject, it.target)
+		}
 		if it.runs != "" {
 			return it.runs, ""
 		}
@@ -154,6 +157,8 @@ func (it *item) did() string {
 		return "fetched"
 	case "command", "test", "bench":
 		return "ran"
+	case "job":
+		return "started"
 	case "delegate":
 		return "delegated"
 	case "tasks":
@@ -182,6 +187,8 @@ func (it *item) doing() string {
 		return "fetching"
 	case "command", "test", "bench":
 		return "running"
+	case "job":
+		return "starting"
 	case "delegate":
 		return "delegating"
 	case "tasks":
@@ -286,6 +293,11 @@ func (c *clause) words() []Span {
 			return naming("ran", named)
 		}
 		return plain("ran " + count(c.n, "command"))
+	case "job":
+		if c.n == 1 && named != "" && !strings.Contains(named, "\n") && utf8.RuneCountInString(named) <= longest {
+			return append(naming("started", named), Span{Text: " in the background"})
+		}
+		return plain("started " + count(c.n, "background job"))
 	case "test":
 		return plain("ran tests" + times(c.n))
 	case "bench":

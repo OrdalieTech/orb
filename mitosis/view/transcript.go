@@ -213,6 +213,7 @@ type wireMessage struct {
 	ExitCode     int             `json:"exitCode"`
 	Details      json.RawMessage `json:"details"`
 	Display      bool            `json:"display"`
+	CustomType   string          `json:"customType"`
 	TokensBefore int             `json:"tokensBefore"`
 	Summary      string          `json:"summary"`
 	Timestamp    int64           `json:"timestamp"`
@@ -501,7 +502,14 @@ func (t *transcript) message(m wireMessage, final bool) {
 		it.finish(content{text: m.Output, cut: m.Truncated}, m.ExitCode != 0)
 	case "custom":
 		if m.Display {
-			t.note(clip(parse(m.Content).text, 400), false)
+			text := parse(m.Content).text
+			if m.CustomType == "job" {
+				if said, failed, ok := jobNote(text); ok {
+					t.note(said, failed)
+					break
+				}
+			}
+			t.note(clip(text, 400), false)
 		}
 	case "toolResult":
 		if it := t.tools[m.ToolCallID]; it != nil {
@@ -516,6 +524,16 @@ func (t *transcript) message(m wireMessage, final bool) {
 func (it *item) finish(c content, failed bool) {
 	it.result, it.output, it.diff, it.failed, it.live = it.summarize(c, failed), kept(c.text), c.diff, failed, false
 	it.rawResult, it.rawDetails = c.text, c.rawDetails
+	// Stopped is not failed: a run stopped with esc cuts its step, which says so quietly.
+	if failed && stopped(c.text) {
+		it.failed, it.result = false, "stopped"
+		return
+	}
+	// A command sent to the background is under way, not done: it says it started.
+	if strings.EqualFold(it.verb, "bash") && startedJob(c.text) {
+		it.runs, it.result = "job", "in the background"
+		return
+	}
 	if strings.EqualFold(it.verb, "bash") {
 		// A command whose output sums up tests ran tests, whatever its words say.
 		if it.tests = tally(c.text, !c.cut && !strings.Contains(c.text, "\n\n[Showing ")); it.tests != nil && it.runs == "" {
@@ -1013,4 +1031,62 @@ func kept(s string) string {
 		return string(r[len(r)-outputKept:])
 	}
 	return s
+}
+
+// stopped is a tool result that a stopped run cut short: the loop's or the shell's own words.
+func stopped(text string) bool {
+	text = strings.TrimSpace(text)
+	return text == "Operation aborted" || strings.HasSuffix(text, "Command aborted")
+}
+
+// startedJob is a command's result saying it now runs as a background job (Orb's jobs, or
+// Claude's own background commands).
+func startedJob(text string) bool {
+	return strings.HasPrefix(text, "Started background job ") || strings.HasPrefix(text, "Command running in background")
+}
+
+// jobNote says a background job's end in plain words, from the message the jobs plugin sends
+// the model ("Job 1 (go test ./...) exited with code 0 after 10s. Output: /tmp/… Last lines: …"):
+// the command, how it ended and after how long, then its last line. No path, nothing the model
+// alone needs. failed is a non-zero exit.
+func jobNote(text string) (said string, failed bool, ok bool) {
+	head, tail, _ := strings.Cut(text, "\n")
+	rest, found := strings.CutPrefix(head, "Job ")
+	if !found {
+		return "", false, false
+	}
+	open, close := strings.Index(rest, " ("), strings.LastIndex(rest, ") exited with code ")
+	if open < 0 || close < open {
+		return "", false, false
+	}
+	command := rest[open+2 : close]
+	code, after, _ := strings.Cut(rest[close+len(") exited with code "):], " after ")
+	after, _, _ = strings.Cut(after, ". Output:")
+	said = clip(command, 60) + " · "
+	if code == "0" {
+		said += "done after " + after
+	} else {
+		said, failed = said+"exit "+code+" after "+after, true
+	}
+	if _, lines, found := strings.Cut(tail, "Last lines:\n"); found {
+		if last := strings.TrimSpace(lastLine(lines)); last != "" {
+			said += " · " + clip(last, 120)
+		}
+	}
+	return said, failed, true
+}
+
+// headline is a title from what someone wrote: its first line, cut at a word with an ellipsis
+// past n runes, never mid-word.
+func headline(s string, n int) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
+	r := []rune(strings.TrimSpace(line))
+	if len(r) <= n {
+		return string(r)
+	}
+	cut := string(r[:n])
+	if i := strings.LastIndexByte(cut, ' '); i > n/2 {
+		cut = cut[:i]
+	}
+	return strings.TrimRight(cut, " ,;:.-") + "…"
 }

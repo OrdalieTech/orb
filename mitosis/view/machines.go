@@ -787,7 +787,7 @@ func (a *App) start(peer, cwd, session, text string) (any, error) {
 	t := a.newTab(peer, where, session, true)
 	t.seen = time.Now() // the app shows it next: it stays loaded until then
 	// Titled from the start, so it never shows its folder's name while its Orb describes itself.
-	t.Title = firstLine(text, 48)
+	t.Title = headline(text, 48)
 	for _, th := range m.threads {
 		if th.id == session {
 			t.Title = th.title

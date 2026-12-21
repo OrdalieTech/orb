@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -677,7 +678,16 @@ func (a *App) state() State {
 		you := lastYou(&t.tr)
 		t.Acting = !t.Remote && t.Busy && you != nil && you.via != ""
 		t.Processes = buildTabProcesses(t.activityProcs, &t.tr)
-		t.Waiting = t.Busy && t.Ask == nil && !t.Streaming && !t.tr.going && t.tr.since > 0 && len(t.Processes) > 0
+		// Waiting: it answered, and background work it started goes on, whether its backend holds
+		// the turn open meanwhile (Claude) or ended it (Orb's own jobs and subagents).
+		t.Waiting = t.Ask == nil && !t.Streaming && !t.tr.going && (t.Busy && t.tr.since > 0 && len(t.Processes) > 0 || !t.Busy && background(t.Processes))
+		// Untitled (its folder's name), it takes its first message's words once there is one,
+		// also mid-run: describe, which titles it otherwise, does not run while it is live.
+		if !t.named && (t.Title == "" || t.Title == path.Base(t.CWD)) {
+			if line := firstUserLine(&t.tr); line != "" {
+				t.Title = line
+			}
+		}
 		t.Queued = t.tr.queued()
 		s.Acting = s.Acting || t.Acting
 		s.Tabs = append(s.Tabs, t.Tab)
