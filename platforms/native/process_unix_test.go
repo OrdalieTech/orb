@@ -4,11 +4,15 @@ package native
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func TestMigrationProcessExitsDuringInspection(t *testing.T) {
@@ -74,5 +78,44 @@ func TestMigrationOffersToStopTheOldOrb(t *testing.T) {
 	case <-done:
 	default:
 		t.Fatal("the old Orb still runs")
+	}
+}
+
+// A child this process started without anyone waiting on it, as one an earlier image started
+// before Exec, is listed among its children and reaped once it exits, instead of staying a zombie.
+func TestReapInheritedCollectsAnOrphanedChild(t *testing.T) {
+	process, err := os.StartProcess("/bin/sh", []string{"sh", "-c", "exit 0"}, &os.ProcAttr{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid := process.Pid
+	if !slices.Contains(children(os.Getpid()), pid) {
+		t.Fatalf("children of %d lack %d", os.Getpid(), pid)
+	}
+	done := make(chan struct{})
+	go func() { reap(t.Context(), []int{pid}, 10*time.Millisecond); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the exited child was never reaped")
+	}
+	// Reaped, it is no longer a zombie answering signals.
+	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
+		t.Fatalf("pid %d after reaping: %v", pid, err)
+	}
+}
+
+// Without procfs, ps lists the children.
+func TestChildrenWithoutProcfs(t *testing.T) {
+	previous := procfs
+	procfs = filepath.Join(t.TempDir(), "no-procfs")
+	t.Cleanup(func() { procfs = previous })
+	process, err := os.StartProcess("/bin/sh", []string{"sh", "-c", "sleep 5"}, &os.ProcAttr{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = process.Kill(); _, _ = process.Wait() })
+	if !slices.Contains(children(os.Getpid()), process.Pid) {
+		t.Fatalf("ps children of %d lack %d", os.Getpid(), process.Pid)
 	}
 }
