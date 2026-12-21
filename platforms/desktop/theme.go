@@ -99,7 +99,7 @@ const (
 	// bubbles, choices and the composer. Floating controls are fully round: the running pill is a
 	// capsule, its radius half its height. Nothing else is round.
 	soft, pane, rowR, bubbleR, composerR = 2, 4, 4, 6, 6
-	pillH                                = 34
+	pillH                                = 30
 	// Two voices: Orb Sans for what people read and write, Term Curly for what machines produce.
 	sans, mono = "Orb Sans", "Iosevka Term Curly"
 	human      = sans + ", " + mono + ", sans-serif"
@@ -116,9 +116,9 @@ func (pl *palette) float() style.Color {
 	return pl.raised
 }
 
-// pillShadow is the one soft shadow the running pill lifts with, the same in both themes: 0 2px
-// 8px, black at 8%. Content surfaces never cast one.
-var pillShadow = style.Shadow(style.BoxShadow{Y: 2, Blur: 8, Color: style.RGBA(0, 0, 0, 0.08)})
+// pillShadow is the one soft shadow the running pill lifts with, the same in both themes: 0 1px
+// 3px, black at 5%, lighter than other floating controls'. Content surfaces never cast one.
+var pillShadow = style.Shadow(style.BoxShadow{Y: 1, Blur: 3, Color: style.RGBA(0, 0, 0, 0.05)})
 
 // floatShadow is a floating control's one soft shadow (the jump to latest key): 6%, lighter than
 // the running pill's.

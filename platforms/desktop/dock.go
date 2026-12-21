@@ -100,12 +100,13 @@ func (a *app) lingerCount(tabID string, now time.Time) int {
 	return n
 }
 
-// runningPill floats centred above the composer while the agent works, a capsule lifted by one
-// soft shadow: 作業中 and the step under way in the present (`running go test ./...`) with `+N`
-// for what else runs, the live trace, the running time in amber Light numerals, and esc to stop.
-// Waiting on background work it says 待機, `waiting on` the newest task, and that task's time in
-// meta. With a question put off it says 問 and the question, which it reopens. A click toggles
-// the process list. It comes in with a 160 ms fade and 6px rise and leaves in 120 ms.
+// runningPill floats centred 6 above the composer while the agent works, a capsule 30 tall lifted
+// by one light shadow: 作業中 and the step under way in the present (`running go test ./...`) with
+// `+N` for what else runs, in a slot of fixed width, the live trace, the running time in amber
+// Light numerals, and esc to stop; its width never changes while it runs. Waiting on background
+// work it says 待機, `waiting on` the newest task, and that task's time in meta. With a question
+// put off it says 問 and the question, which it reopens. A click toggles the process list. It
+// comes in with a 160 ms fade and 6px rise and leaves in 120 ms.
 func (a *app) runningPill(t *Tab, line pillLine, listed []liveProcess) {
 	pal := p()
 	asking := t.Ask != nil
@@ -124,20 +125,25 @@ func (a *app) runningPill(t *Tab, line pillLine, listed []liveProcess) {
 			return
 		}
 		stamp(line.stamp, false, 20)
-		ui.Text(line.text).Key("pill-step").Style(s.Font(machine), s.Shrink(1), s.MinWidth(0), s.FontSize(secondary), s.TextColor(pal.mute), s.SingleLine(true), s.Ellipsis("…")).Tooltip(line.text)
-		if line.more > 0 {
-			ui.Text(fmt.Sprintf("+%d", line.more)).Style(s.Font(machine), s.FontSize(secondary), s.TextColor(pal.faint), s.SingleLine(true), s.NoShrink(true))
+		a.pillStep(t, line)
+		// The trace keeps its room while the agent works, drawn or not yet, so the pill keeps its
+		// width; a narrow pane gives it to the step.
+		if pane := a.paneWidth(); !line.waiting && (pane == 0 || pane >= 620) {
+			if t.Trace != nil && len(t.Trace.CPS) > 0 {
+				trace(t.Trace, pal.amber, true, 120, 18)
+			} else {
+				ui.Box().Style(s.Width(120), s.Height(18))
+			}
 		}
-		// The trace gives its room to the step on a narrow pane.
-		if pane := a.paneWidth(); !line.waiting && t.Trace != nil && len(t.Trace.CPS) > 0 && (pane == 0 || pane >= 620) {
-			trace(t.Trace, pal.amber, true, 120, 18)
+		ink := pal.amber
+		if line.waiting {
+			ink = pal.meta
 		}
 		if line.since > 0 {
-			ink := pal.amber
-			if line.waiting {
-				ink = pal.meta
-			}
 			liveClock(line.since, 13.5, ink)
+		} else {
+			// The clock's room, as liveClock sizes 00:00, kept until its start is known.
+			ui.Box().Style(s.Width(float32(len("00:00")+1)*13.5/2), s.Height(13.5*1.3), s.NoShrink(true))
 		}
 		stop := keyCap("esc", pal.onFloat(), pal.meta).Tooltip("Stop  esc")
 		onPress(stop, func() { a.o.send("abort", "tab", t.ID) })
@@ -163,6 +169,76 @@ func (a *app) runningPill(t *Tab, line pillLine, listed []liveProcess) {
 			a.bump()
 		})
 	}
+}
+
+// stepSlot is how wide the pill's step is: fixed, so the pill keeps its width while it runs, 150
+// on a phone-narrow pane and 260 on wider ones.
+func (a *app) stepSlot() float32 {
+	if pane := a.paneWidth(); pane > 0 && pane < 480 {
+		return 150
+	}
+	return 260
+}
+
+// stepFly is what a tab's pill said before its step changed, and when it changed: the dock is
+// made anew with each change, so its slot paints the flight itself.
+type stepFly struct {
+	from, to string
+	at       time.Time
+}
+
+// pillStep is the pill's step in its slot, cut with an ellipsis, `+N` after it: a new step flies
+// in from below as the old one leaves upward, both clipped by the slot, over 160 ms; cut under
+// reduced motion.
+func (a *app) pillStep(t *Tab, line pillLine) {
+	pal := p()
+	if a.pillFly == nil {
+		a.pillFly = map[string]*stepFly{}
+	}
+	f := a.pillFly[t.ID]
+	switch {
+	case f == nil:
+		f = &stepFly{to: line.text}
+		a.pillFly[t.ID] = f
+	case f.to != line.text:
+		f.from, f.to, f.at = f.to, line.text, ui.Current().Now()
+	}
+	still, slot := stillNow(), a.stepSlot()
+	look := s.Of(s.Font(machine), s.FontSize(secondary), s.SingleLine(true), s.Ellipsis("…"))
+	ui.Row().Key("pill-slot").Style(s.Width(slot), s.Height(20), s.NoShrink(true), s.Overflow(s.Clip), s.Align(s.Center), s.Gap(8)).Children(func() {
+		// The words are laid out here, to be read and found; the slot paints them, flying.
+		ui.Text(line.text).Style(look, s.Shrink(1), s.MinWidth(0), s.TextColor(pal.mute.Alpha(0))).Tooltip(line.text).DrawOver(func(pt *ui.Painter, r ui.Rect) {
+			k := float32(1)
+			if !still && !f.at.IsZero() && f.from != "" {
+				k = easeOut(min(1, float32(pt.Now().Sub(f.at))/float32(pillIn.Duration)))
+			}
+			// One line, cut with an ellipsis where it would pass most.
+			paint := func(words string, most, dy, alpha float32) {
+				l := pt.ShapeText(words, look, 0)
+				if l.Width > most+0.5 {
+					rs := []rune(words)
+					lo, hi := 0, len(rs)
+					for lo < hi {
+						if mid := (lo + hi + 1) / 2; pt.ShapeText(string(rs[:mid])+"…", look, 0).Width <= most {
+							lo = mid
+						} else {
+							hi = mid - 1
+						}
+					}
+					l = pt.ShapeText(strings.TrimRight(string(rs[:lo]), " ")+"…", look, 0)
+				}
+				pt.Text(l, r.X, r.Y+(r.H-l.Height)/2+dy, pal.mute.Alpha(alpha))
+			}
+			if k < 1 {
+				paint(f.from, slot, -14*k, 1-k)
+				pt.RepaintAfter(16 * time.Millisecond)
+			}
+			paint(f.to, r.W, 14*(1-k), k)
+		})
+		if line.more > 0 {
+			ui.Text(fmt.Sprintf("+%d", line.more)).Style(s.Font(machine), s.FontSize(secondary), s.TextColor(pal.faint), s.SingleLine(true), s.NoShrink(true))
+		}
+	})
 }
 
 // processList is what runs in a turn besides its current step, one quiet row each on the pill's
