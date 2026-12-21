@@ -309,7 +309,7 @@ func TestHomeIsReadBeforeTheAppShows(t *testing.T) {
 		if method == "remote" {
 			reply = `{}`
 			if params.(map[string]any)["method"] == "host.sessions" {
-				reply = `{"items":[{"session_id":"s","name":"tides","cwd":"/w","modified":1}]}`
+				reply = `{"items":[{"session_id":"s","name":"tides","cwd":"/w","modified":` + recentMs(1) + `}]}`
 			}
 		}
 		return json.Unmarshal([]byte(reply), result)
@@ -331,7 +331,7 @@ func TestADeviceThatConnectsHasItsThreadsReadAtOnce(t *testing.T) {
 			}
 			reply = `{}`
 			if p["peer_id"] == "pc" && p["method"] == "host.sessions" {
-				reply = `{"items":[{"session_id":"s","name":"tides","cwd":"/w","modified":1}]}`
+				reply = `{"items":[{"session_id":"s","name":"tides","cwd":"/w","modified":` + recentMs(1) + `}]}`
 			}
 		}
 		return json.Unmarshal([]byte(reply), result)
@@ -718,7 +718,7 @@ func TestGroupMembersSeedNamesAndOfflinePeersBackOff(t *testing.T) {
 			}
 			if p["peer_id"] == "fedora" {
 				if p["method"] == "host.sessions" {
-					return json.Unmarshal([]byte(`{"host":"Fedora","items":[{"session_id":"s1","name":"build","cwd":"/src","modified":10}]}`), result)
+					return json.Unmarshal([]byte(`{"host":"Fedora","items":[{"session_id":"s1","name":"build","cwd":"/src","modified":`+recentMs(10)+`}]}`), result)
 				}
 				return json.Unmarshal([]byte(`{}`), result)
 			}

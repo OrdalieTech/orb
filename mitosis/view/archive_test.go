@@ -46,9 +46,9 @@ func (f *fakeArchiveHost) call(_ context.Context, method string, params, result 
 				// Simulate a peer with one archived session and one active session.
 				wantArchived, _ := rparams["archived"].(bool)
 				if wantArchived {
-					return json.Unmarshal([]byte(`{"host":"lab","version":"1.0","items":[{"session_id":"s-remote","name":"Remote Old","cwd":"/srv/app","modified":300}]}`), result)
+					return json.Unmarshal([]byte(`{"host":"lab","version":"1.0","items":[{"session_id":"s-remote","name":"Remote Old","cwd":"/srv/app","modified":`+recentMs(300)+`}]}`), result)
 				}
-				return json.Unmarshal([]byte(`{"host":"lab","version":"1.0","items":[{"session_id":"s-remote-active","name":"Remote Active","cwd":"/srv/app","modified":400}]}`), result)
+				return json.Unmarshal([]byte(`{"host":"lab","version":"1.0","items":[{"session_id":"s-remote-active","name":"Remote Active","cwd":"/srv/app","modified":`+recentMs(400)+`}]}`), result)
 			}
 			f.mu.Lock()
 			defer f.mu.Unlock()
@@ -95,9 +95,9 @@ func TestArchiveAndUnarchiveIntents(t *testing.T) {
 			First    string `json:"first"`
 			Modified int64  `json:"modified"`
 		}{
-			{ID: "s1", Name: "First", CWD: "/work/a", Modified: 200},
-			{ID: "s2", Name: "Second", CWD: "/work/b", Modified: 100},
-			{ID: "s3", Name: "Already Archived", CWD: "/work/c", Modified: 150},
+			{ID: "s1", Name: "First", CWD: "/work/a", Modified: recentBase + 200},
+			{ID: "s2", Name: "Second", CWD: "/work/b", Modified: recentBase + 100},
+			{ID: "s3", Name: "Already Archived", CWD: "/work/c", Modified: recentBase + 150},
 		},
 	}
 
@@ -202,8 +202,8 @@ func TestStartedConversationNamesItsStarter(t *testing.T) {
 			First    string `json:"first"`
 			Modified int64  `json:"modified"`
 		}{
-			{ID: "s1", Name: "Better-orb", CWD: "/work/orb", First: "Redesign the apps", Modified: 200},
-			{ID: "s2", CWD: "/work/orb", First: exchange.FormatIncoming("p0", "s1", "Better-orb", "mac", "Check migration 042\nthen report"), Modified: 300},
+			{ID: "s1", Name: "Better-orb", CWD: "/work/orb", First: "Redesign the apps", Modified: recentBase + 200},
+			{ID: "s2", CWD: "/work/orb", First: exchange.FormatIncoming("p0", "s1", "Better-orb", "mac", "Check migration 042\nthen report"), Modified: recentBase + 300},
 		},
 	}
 	c := newClient()

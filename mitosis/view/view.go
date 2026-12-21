@@ -88,6 +88,10 @@ var builtins = []Command{
 }
 
 type App struct {
+	// older is how many conversations past Home's 30 days the app asked to see; allHome is
+	// every conversation, for search.
+	older      int
+	allHome    []Entry
 	o          Options
 	ctx        context.Context
 	mu         sync.Mutex
@@ -286,6 +290,13 @@ func (a *App) now(in intent) (any, error) {
 	}
 	t := a.tab(in.Tab)
 	switch in.Do {
+	case "older":
+		// The next conversations past Home's 30 days, a page at a time as the list scrolls.
+		a.older += olderPage
+		a.home = nil
+		return nil, nil
+	case "search":
+		return search(a.allHome, in.Text, 50), nil
 	case "hello":
 		// A fresh app has nothing drawn: everything is sent again.
 		a.budget, a.sent, a.home = cmp.Or(in.Budget, a.budget), nil, nil
@@ -635,7 +646,9 @@ func (a *App) flushWith(rebuildHome bool) {
 	if rebuildHome || a.home == nil {
 		machines, entries := a.machinesState()
 		a.order(entries)
-		if b := mitosis.JSON(map[string]any{"t": "home", "machines": machines, "entries": entries}); !bytes.Equal(b, a.home) {
+		a.allHome = entries
+		shown, hidden := homeWindow(entries, time.Now(), a.older)
+		if b := mitosis.JSON(map[string]any{"t": "home", "machines": machines, "entries": shown, "older": hidden}); !bytes.Equal(b, a.home) {
 			a.home = b
 			a.o.Emit(json.RawMessage(b))
 		}

@@ -857,3 +857,50 @@ func (a *App) delete(key string) (any, error) {
 	a.mu.Unlock()
 	return nil, nil
 }
+
+// homeDays is how far back Home lists conversations by itself; olderPage is how many more each
+// "older" intent shows.
+const (
+	homeDays  = 30
+	olderPage = 100
+)
+
+// homeWindow is what Home sends: every conversation active in the last 30 days, any older one that
+// works, asks, has something unread or is open in a tab, any running Orb or one of unknown date,
+// then the first `more` of the rest, in order. hidden counts the rest, which the app offers as "older conversations".
+func homeWindow(entries []Entry, now time.Time, more int) (shown []Entry, hidden int) {
+	since := now.AddDate(0, 0, -homeDays).UnixMilli()
+	shown = make([]Entry, 0, len(entries))
+	for _, e := range entries {
+		switch {
+		// No known date (an Orb running that has not done anything yet), or a running Orb not
+		// stored yet: shown, it is present, whatever its age.
+		case e.Modified == 0 || strings.HasPrefix(e.Key, "i:") || e.Modified >= since || e.Since > 0 || e.Asks || e.Live || e.Unread > 0 || e.Tab != "":
+			shown = append(shown, e)
+		case more > 0:
+			shown, more = append(shown, e), more-1
+		default:
+			hidden++
+		}
+	}
+	return shown, hidden
+}
+
+// search is up to n conversations, among all of them, whose title, folder, device or last line
+// holds every word of text, so search reaches what Home no longer lists.
+func search(entries []Entry, text string, n int) []Entry {
+	words := strings.Fields(strings.ToLower(text))
+	out := []Entry{}
+	if len(words) == 0 {
+		return out
+	}
+	for _, e := range entries {
+		hay := strings.ToLower(e.Title + " " + e.Folder + " " + e.Where + " " + e.Detail)
+		if !slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(hay, w) }) {
+			if out = append(out, e); len(out) == n {
+				break
+			}
+		}
+	}
+	return out
+}
