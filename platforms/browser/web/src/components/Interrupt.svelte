@@ -237,7 +237,7 @@
   .in {
     width: min(620px, calc(100% - 40px));
     margin: 0 auto;
-    padding: 64px 0 32px;
+    padding: max(64px, 10dvh) 0 32px;
     display: flex;
     flex-direction: column;
     gap: 22px;
@@ -253,7 +253,7 @@
   }
   .card .word { font-size: 17px; padding-bottom: 7px; color: rgba(255, 255, 255, 0.92); }
   .src { display: inline-flex; align-items: center; gap: 9px; font-size: 14px; color: rgba(255, 255, 255, 0.9); }
-  .src .dev { --u: #FFFFFF; }
+  .src .dev { --u: #FFFFFF; align-self: flex-start; margin-top: 6px; }
   h2 { font-size: 26px; font-weight: 600; line-height: 1.3; }
   .detail {
     margin: 0;
@@ -335,6 +335,12 @@
     .card .kanji { font-size: 64px; }
     h2 { font-size: 24px; }
     .keys { justify-content: flex-start; padding: 0 20px 18px; }
+  }
+  /* Short windows (a phone on its side): less air above, so the choices show without a scroll. */
+  @media (max-height: 560px) {
+    .in { padding-top: 24px; gap: 14px; }
+    .card .kanji { font-size: 52px; }
+    h2 { font-size: 22px; }
   }
   /* Touch has no keys: the hints go, the buttons stay. */
   @media (pointer: coarse) {

@@ -1254,19 +1254,37 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
     machines.push(
       { id: selfId, name: "this computer", self: true, connected: true, version: "0.35.1", launch: true, hue: 0, running: [{ instance: "inst-self", label: "orb-main · CSM", busy: true }], folders: [{ cwd: "/home/alex/orb-main", threads: 12, modified: now - 50000, live: true }, { cwd: "/home/alex/ops", threads: 5, modified: now - 3600000, live: false }] },
       { id: macId, name: "MacBook Pro", self: false, connected: true, version: "0.35.1", launch: true, hue: 1, running: [], folders: [{ cwd: acme, threads: 18, modified: now - 15000, live: true }, { cwd: "/Users/alex/code/orb-main", threads: 9, modified: now - 6 * 3600000, live: false }] },
-      { id: boxId, name: "prod-eu-1", self: false, connected: true, version: "0.35.1", launch: true, hue: 2, running: [], folders: [{ cwd: "/srv/payments", threads: 11, modified: now - 30000, live: true }] },
-      { id: phnId, name: "iPhone", self: false, connected: true, version: "0.35.1", launch: true, hue: 3, running: [], folders: [{ cwd: "/workspace", threads: 4, modified: now - 2 * 3600000, live: false }] },
+      { id: boxId, name: "ordalie-prod-eu-west-1", self: false, connected: true, version: "0.35.1", launch: true, hue: 2, running: [], folders: [{ cwd: "/srv/payments", threads: 11, modified: now - 30000, live: true }] },
+      { id: phnId, name: "Baudouin's iPhone 15 Pro", self: false, connected: true, version: "0.35.1", launch: true, hue: 3, running: [], folders: [{ cwd: "/workspace", threads: 4, modified: now - 2 * 3600000, live: false }] },
     );
     tabs.push(
       { ...base, id: "demo-pg", title: "Postgres index migration", peer: macId, where: "MacBook Pro", cwd: acme, busy: true, since: now - (3 * 60 + 51) * 1000,
         context: 0.31, tokens: 62000, cost: 0.96, model: "anthropic/claude-sonnet-4-6", thinking: "medium",
         trace: { at: nowAt, cps: series(40, 11, "flat") },
         ask: { id: "ask-pg", owner: "questions", title: "Run the migration on staging now?", message: "CREATE INDEX CONCURRENTLY invoices_paid_idx ON invoices (paid_at) WHERE status = 'paid'; about 4.2M rows, no table lock.", choices: ["Run it on staging", "Show me the plan first", "Not now"], free: true } },
-      { ...base, id: "demo-pay", title: "Payments latency spike", peer: boxId, where: "prod-eu-1", cwd: "/srv/payments", busy: true, since: now - (12 * 60 + 40) * 1000,
+      { ...base, id: "demo-pay", title: "Payments latency spike on EU webhook deliveries after the 09:10 deploy", peer: boxId, where: "ordalie-prod-eu-west-1", cwd: "/srv/payments", busy: true, since: now - (12 * 60 + 40) * 1000,
         context: 0.61, tokens: 122000, cost: 2.40, model: "google/gemini-4-neon", trace: { at: nowAt, cps: series(60, 3) },
-        processes: [{ id: "p1", kind: "subagent", verb: "reviewer", target: "read transport.go" }] },
+        // As the view serves them: the running tool in the present, a subagent and a background
+        // job, each with when it started.
+        processes: [
+          { id: "act:subagents:rv1", kind: "subagent", verb: "reviewer", target: "Audit outbound HTTP transport pooling", detail: "reading internal/payments/transport.go", state: "running", started: now - 95000 },
+          { id: "act:jobs:pp1", kind: "job", verb: "job", target: "pprof capture on prod for 5 min", detail: "2.1 MB written", state: "running", started: now - 3 * 60000 - 12000 },
+          { id: "tool:pay-a2", kind: "tool", verb: "running", target: "go test -race ./internal/payments", state: "running", started: now - 38000 },
+        ] },
       { ...base, id: "demo-csm", title: "CSM", peer: selfId, where: "this computer", remote: false, cwd: "/home/alex/orb-main", busy: true, since: now - (4 * 60 + 2) * 1000,
-        context: 0.18, tokens: 36000, cost: 0.31, trace: { at: nowAt, cps: series(25, 7) } },
+        context: 0.18, tokens: 36000, cost: 0.31, trace: { at: nowAt, cps: series(25, 7) },
+        // Parallel tool calls alone: the pill names the newest and folds the other behind +1.
+        processes: [
+          { id: "tool:csm-a4", kind: "tool", verb: "reading", target: "platforms/desktop/icons.go", state: "running", started: now - 6000 },
+          { id: "tool:csm-a3", kind: "tool", verb: "reading", target: "platforms/desktop/fonts.py", state: "running", started: now - 4000 },
+        ] },
+      // The run answered, but its turn stays open on background jobs: waiting, not working.
+      { ...base, id: "demo-rel", title: "Cut the 0.36 release", peer: selfId, where: "this computer", remote: false, cwd: "/home/alex/orb-main", busy: true, waiting: true, since: now - (9 * 60 + 30) * 1000,
+        context: 0.24, tokens: 48000, cost: 0.66, model: "anthropic/claude-sonnet-4-6", thinking: "medium",
+        processes: [
+          { id: "act:jobs:rel1", kind: "job", verb: "job", target: "make release-artifacts", detail: "linking orb-darwin-arm64", state: "running", started: now - (4 * 60 + 12) * 1000 },
+          { id: "act:jobs:rel2", kind: "job", verb: "job", target: "upload the artifacts to the CDN", state: "queued" },
+        ] },
       { ...base, id: "demo-rl", title: "Rate limiter refactor", peer: macId, where: "MacBook Pro", cwd: acme, busy: false,
         context: 0.42, tokens: 84000, cost: 1.84 },
       { ...base, id: "demo-pen", title: "Update Penpot on lab-3", unread: 1, peer: selfId, where: "this computer", remote: false, cwd: "/home/alex/ops", busy: false,
@@ -1287,12 +1305,13 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         live: !!t.busy, asks: !!t.ask, tab: t.id, deletable: false, ...extra,
       };
     };
-    const [pg, pay, csm, rl, pen, alp, cos] = tabs;
+    const [pg, pay, csm, rel, rl, pen, alp, cos] = tabs;
     entries.push(
       entry(cos, "personal", "done", now - 8000, "Here are the rules you set for yourself."),
       entry(pg, "acme-api", "asking", now - 15000, "Run the migration on staging now?"),
       entry(pay, "payments", "working", now - 30000, "go test -race ./internal/payments"),
       entry(csm, "orb-main", "working", now - 50000, "Reading 4 files in platforms/desktop"),
+      entry(rel, "orb-main", "working", now - 70000, "waiting on make release-artifacts"),
       entry(rl, "acme-api", "done", now - 12 * 60000, "p99 4.82 ms → 0.19 ms, 42 tests pass under -race"),
       // Another agent started this one: its row names the starter at rest.
       entry(pen, "ops", "done", now - 62 * 60000, "Penpot stopped, OpenPencil Cloud serving design.ordalie.tech", { key: `t:${selfId}|s-penpot`, from: { key: `t:${macId}|s-better-orb`, who: "mac · Better-orb" } }),
@@ -1300,10 +1319,10 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
       { key: `t:${macId}|s-better-orb`, title: "Better-orb", machine: macId, where: "MacBook Pro", hue: 1, cwd: "/Users/alex/code/orb-main", folder: "orb-main", modified: now - 58 * 60000, state: "done", live: false, asks: false, tab: "", deletable: false },
       entry(alp, "workspace", "failed", now - 2 * 3600000, "jq exited 5 on a malformed line at 12,480"),
       { key: `t:${macId}|s-design`, title: "Design token alignment", machine: macId, where: "MacBook Pro", hue: 1, cwd: "/Users/alex/code/orb-main", folder: "orb-main", modified: now - 26 * 3600000, state: "idle", live: false, asks: false, tab: "", deletable: false },
-      { key: `t:${boxId}|s-webhook`, title: "Webhook replay worker", machine: boxId, where: "prod-eu-1", hue: 2, cwd: "/srv/worker", folder: "worker", modified: now - 50 * 3600000, state: "idle", live: false, asks: false, tab: "", deletable: false },
+      { key: `t:${boxId}|s-webhook`, title: "Webhook replay worker", machine: boxId, where: "ordalie-prod-eu-west-1", hue: 2, cwd: "/srv/worker", folder: "worker", modified: now - 50 * 3600000, state: "idle", live: false, asks: false, tab: "", deletable: false },
       { key: `t:${macId}|s-oauth`, title: "OAuth PKCE rotation", machine: macId, where: "MacBook Pro", hue: 1, cwd: "/Users/alex/code/web-studio", folder: "web-studio", modified: now - 74 * 3600000, state: "idle", live: false, asks: false, tab: "", deletable: false },
       // Older ones, for the date labels past last week: last 30 days, a month, last year.
-      { key: `t:${boxId}|s-invoice`, title: "Invoice PDF renderer", machine: boxId, where: "prod-eu-1", hue: 2, cwd: "/srv/invoices", folder: "invoices", modified: now - 12 * 86400000, state: "idle", live: false, asks: false, tab: "", deletable: false },
+      { key: `t:${boxId}|s-invoice`, title: "Invoice PDF renderer", machine: boxId, where: "ordalie-prod-eu-west-1", hue: 2, cwd: "/srv/invoices", folder: "invoices", modified: now - 12 * 86400000, state: "idle", live: false, asks: false, tab: "", deletable: false },
       { key: `t:${macId}|s-k8s`, title: "Node pool upgrade to 1.31", machine: macId, where: "MacBook Pro", hue: 1, cwd: "/Users/alex/code/infra", folder: "infra", modified: now - 45 * 86400000, state: "idle", live: false, asks: false, tab: "", deletable: false },
       { key: `t:${selfId}|s-mail`, title: "Onboarding email sequence", machine: selfId, where: "this computer", cwd: "/home/alex/ops", folder: "ops", modified: now - 400 * 86400000, state: "idle", live: false, asks: false, tab: "", deletable: false },
     );
@@ -1362,6 +1381,15 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         { k: "csm-a3", verb: "read", did: "read", target: "platforms/desktop/fonts.py", live: true, started: now - 4000 },
       ] },
     ]);
+    rowMap.set("demo-rel", [
+      { k: "rel-1", kind: "you", text: "Cut the 0.36 release: notes, then the artifacts and the upload." },
+      { k: "run:rel-a1", kind: "run", say: [{ t: "Read " }, { t: "CHANGELOG.md", c: true }, { t: ", edited it, started 2 jobs" }], ms: 9400, actions: [
+        { k: "rel-a1", verb: "read", did: "read", target: "CHANGELOG.md", result: "212 ln", ms: 300 },
+        { k: "rel-a2", verb: "edit", did: "edited", target: "CHANGELOG.md", result: "+41 -3", ms: 2100 },
+        { k: "rel-a3", verb: "bash", did: "ran", target: "make release-artifacts &", result: "job started", ms: 7000 },
+      ] },
+      p("rel-3", [{ t: "The notes for 0.36 are in " }, { t: "CHANGELOG.md", c: true }, { t: ". The artifacts build in the background and upload when they are done; I'll report the checksums then." }]),
+    ]);
     rowMap.set("demo-pen", [
       // Started by another agent: its message arrives as an exchange, linking back to the starter.
       { k: "pen-1", kind: "peer", text: "Update Penpot on lab-3: stop Penpot and serve design.ordalie.tech from OpenPencil Cloud.", exchange: { dir: "in", scope: "peer", who: "MacBook Pro · Better-orb", peer: macId, session: "s-better-orb", text: "Update Penpot on lab-3: stop Penpot and serve design.ordalie.tech from OpenPencil Cloud." } },
@@ -1401,7 +1429,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
     summaryText = "1 needs you · Postgres index migration";
     instrument = { series, tabs: { pg, pay, csm, rl, cos } };
     // As the view keys them: the markdown blocks of one answer share its key, `<key>.<n>`.
-    for (const id of ["demo-pg", "demo-pay", "demo-csm", "demo-rl", "demo-pen", "demo-better", "demo-alp", "demo-cos"]) {
+    for (const id of ["demo-pg", "demo-pay", "demo-csm", "demo-rel", "demo-rl", "demo-pen", "demo-better", "demo-alp", "demo-cos"]) {
       const list = rowMap.get(id);
       if (!list) continue;
       let head = "";
@@ -1502,6 +1530,146 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
 
   function emitRows(tabId, at = 0, list = rowMap.get(tabId) || []) {
     emit(JSON.stringify({ t: "rows", tab: tabId, at, rows: list }));
+  }
+
+  // The instrument demo's runs, as the view serves one: the step in the present with when it
+  // started, a background job that outlives the answer (the turn then waits on it), the answer
+  // streaming in, and what is sent meanwhile queued (`tabs[].queued`): a steer lands after the
+  // current step, the rest when the run ends, each starting the next turn.
+  const runs = new Map(); // tab id -> { timers, row }
+  let runSeq = 0;
+  function runEntry(t, fields) {
+    const e = entries.find(x => x.tab === t.id);
+    if (e) Object.assign(e, fields);
+  }
+  function landYou(t, text, via = "") {
+    const list = rowMap.get(t.id) || [];
+    rowMap.set(t.id, list);
+    const at = list.length;
+    const msg = { k: `sent-${t.id}-${++runSeq}`, entry_id: `e-sent-${runSeq}`, kind: "you", text, ...(via ? { via } : {}) };
+    list.push(msg);
+    emitRows(t.id, at, [msg]);
+  }
+  function stopRun(t) {
+    const r = runs.get(t.id);
+    if (r) r.timers.forEach(clearTimeout);
+    runs.delete(t.id);
+    Object.assign(t, { busy: false, waiting: false, streaming: false, since: 0, processes: [] });
+  }
+  function startRun(t, text) {
+    const list = rowMap.get(t.id) || [];
+    rowMap.set(t.id, list);
+    const seq = ++runSeq;
+    const at = Date.now();
+    const r = { timers: [] };
+    runs.set(t.id, r);
+    const later = (ms, fn) => r.timers.push(setTimeout(() => { if (runs.get(t.id) === r) fn(); }, ms));
+    const patch = row => {
+      const i = list.indexOf(row);
+      if (i >= 0) emitRows(t.id, i, list.slice(i));
+    };
+    const job = { id: `act:jobs:bench${seq}`, kind: "job", verb: "job", target: "go test -bench=. -benchtime=20s ./internal/gateway", detail: "", state: "running", started: 0 };
+    const steers = () => {
+      const keep = [];
+      for (const q of t.queued || []) (q.steer ? landYou(t, q.text) : keep.push(q));
+      t.queued = keep;
+    };
+    Object.assign(t, { busy: true, waiting: false, streaming: false, since: at, processes: [], queued: t.queued || [] });
+    runEntry(t, { state: "working", live: true, since: at, modified: at, detail: "thinking" });
+    emitState();
+    emitHome();
+    const run = { k: `run:sim-${seq}`, kind: "run", live: true, say: [], ms: 0, now: "", actions: [] };
+    const step = (verb, did, doing, target, ms, result) => ({ verb, did, doing, target, ms, result });
+    const plan = [
+      step("read", "read", "reading", "internal/gateway/limiter.go", 1100, "212 ln"),
+      step("bash", "ran", "running", "go test -race ./internal/gateway", 2500, "ok  0.84s"),
+      step("edit", "edited", "editing", "internal/gateway/limiter.go", 1500, "+18 -6"),
+    ];
+    let clock = 900;
+    later(clock, () => {
+      list.push(run);
+      emitRows(t.id, list.length - 1, [run]);
+    });
+    plan.forEach((a, n) => {
+      later(clock, () => {
+        if (n > 0) steers();
+        const started = Date.now();
+        const act = { k: `sim-${seq}-a${n}`, verb: a.verb, did: a.did, target: a.target, live: true, started };
+        run.actions = [...run.actions.map(x => ({ ...x, live: false })), act];
+        run.now = a.target;
+        t.processes = [
+          ...(job.started ? [job] : []),
+          { id: `tool:${act.k}`, kind: "tool", verb: a.doing, target: a.target, state: "running", started },
+        ];
+        if (n === 1 && !job.started) {
+          job.started = started;
+          t.processes.unshift(job);
+        }
+        runEntry(t, { detail: a.target });
+        patch(run);
+        emitState();
+        emitHome();
+      });
+      clock += a.ms;
+      later(clock, () => {
+        const last = run.actions[run.actions.length - 1];
+        Object.assign(last, { live: false, ms: a.ms, result: a.result });
+        run.say = [{ t: n === 0 ? "Read " : "Read 1 file, " }, ...(n > 0 ? [{ t: n === 1 ? "ran " : "ran the tests, edited " }] : []), { t: a.target.split("/").pop(), c: true }];
+        patch(run);
+      });
+    });
+    // The answer streams in while the job keeps running, then the turn waits on the job.
+    const answer = [
+      { type: "p", spans: [{ t: "The limiter now refills lazily on read, so a tenant that goes quiet costs nothing, and " }, { t: "Allow", c: true }, { t: " is one compare-and-swap with no mutex on the hot path." }] },
+      { type: "li", mark: "·", spans: [{ t: "p99 under 64 tenants: ", b: true }, { t: "4.82 ms before, 0.19 ms after." }] },
+      { type: "li", mark: "·", spans: [{ t: "Race detector: ", b: true }, { t: "clean across 42 tests." }] },
+      { type: "code", lang: "go", text: "func (l *Limiter) Allow(tenant string) bool {\n    b := l.bucket(tenant)\n    for cur := b.Load(); ; cur = b.Load() {\n        next, ok := refill(cur, l.now(), l.rate)\n        if !ok || b.CompareAndSwap(cur, next) {\n            return ok\n        }\n    }\n}" },
+      { type: "p", spans: [{ t: "The 20 s benchmark keeps running in the background; I'll add its numbers to the PR when it ends." }] },
+    ];
+    later(clock + 200, () => {
+      run.live = false;
+      run.ms = clock - 900;
+      run.say = [{ t: "Read 1 file, ran the tests, edited " }, { t: "limiter.go", c: true }];
+      run.passed = 42;
+      t.processes = [job];
+      t.streaming = true;
+      runEntry(t, { detail: "writing" });
+      patch(run);
+      emitState();
+      emitHome();
+    });
+    answer.forEach((block, n) => {
+      later(clock + 500 + n * 450, () => {
+        const row = { k: `ans-${seq}.${n}`, kind: "md", block };
+        list.push(row);
+        emitRows(t.id, list.length - 1, [row]);
+      });
+    });
+    const answered = clock + 500 + answer.length * 450;
+    later(answered, () => {
+      t.streaming = false;
+      t.waiting = true;
+      job.detail = "BenchmarkAllow-12 running";
+      t.processes = [job];
+      runEntry(t, { detail: `waiting on ${job.target}` });
+      emitState();
+      emitHome();
+    });
+    later(answered + 4000, () => {
+      t.processes = [{ ...job, state: "completed", detail: "BenchmarkAllow-12  41.2 ns/op" }];
+      emitState();
+    });
+    later(answered + 4300, () => {
+      stopRun(t);
+      runEntry(t, { state: "done", live: false, since: 0, modified: Date.now(), detail: "The limiter now refills lazily on read." });
+      const next = (t.queued || []).shift();
+      emitState();
+      emitHome();
+      if (next) {
+        landYou(t, next.text);
+        startRun(t, next.text);
+      }
+    });
   }
 
   // Expose benchmark hooks on window so bench.mjs can drive streaming bursts directly.
@@ -1705,14 +1873,17 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
     { id: "github-copilot", name: "GitHub Copilot", ready: false, models: 3, methods: [{ auth: "oauth", label: "GitHub Copilot", about: "Device code sign-in", account: true }] },
     { id: "google", name: "Google Gemini", ready: true, holds: "account", status: "oauth", source: "stored", models: 5, methods: [{ auth: "oauth", label: "Google account", about: "Gemini plan sign-in", account: true }, { auth: "api_key", label: "API key", about: "aistudio.google.com" }] },
   ];
-  // 4 accounts on 3 providers, as Usage (活動限界) lists them: two Anthropic accounts, the first
-  // in use; Codex and Google one each.
+  // 7 accounts on 5 providers, as Usage (活動限界) lists them, with real-length names: two
+  // Anthropic accounts, the first in use; Codex, Google, and two that report no limits.
   const H = 3600000, D = 86400000;
   const mockAccounts = [
-    { id: "acc-1", provider: "anthropic", provider_name: "Anthropic", name: "alex@acme.dev", active: true, plan: "max", windows: [{ name: "5h", left: 42, resets: now + 3 * H + 42 * 60000, span: 5 * H }, { name: "7d", left: 77, resets: now + 4 * D, span: 7 * D }] },
-    { id: "acc-3", provider: "anthropic", provider_name: "Anthropic", name: "alex@personal.dev", active: false, plan: "pro", windows: [{ name: "5h", left: 88, resets: now + 65 * 60000, span: 5 * H }, { name: "7d", left: 60, resets: now + 2 * D + 15 * H, span: 7 * D }] },
-    { id: "acc-2", provider: "openai-codex", provider_name: "OpenAI Codex", name: "alex@acme.dev", active: true, plan: "pro", windows: [{ name: "5h", left: 33, resets: now + 2 * H + 18 * 60000, span: 5 * H }, { name: "7d", left: 69, resets: now + 5 * D + 2 * H, span: 7 * D }] },
-    { id: "acc-4", provider: "google", provider_name: "Google", name: "alex@acme.dev", active: true, plan: "AI Pro", windows: [{ name: "24h", left: 78, resets: now + 14 * H, span: D }] },
+    { id: "acc-1", provider: "anthropic", provider_name: "Anthropic", name: "baudouin.arbaretier@ordalie.com", active: true, plan: "max", windows: [{ name: "5h", left: 42, resets: now + 3 * H + 42 * 60000, span: 5 * H }, { name: "7d", left: 77, resets: now + 4 * D, span: 7 * D }] },
+    { id: "acc-3", provider: "anthropic", provider_name: "Anthropic", name: "netapy8@gmail.com", active: false, plan: "pro", windows: [{ name: "5h", left: 88, resets: now + 65 * 60000, span: 5 * H }, { name: "7d", left: 60, resets: now + 2 * D + 15 * H, span: 7 * D }] },
+    { id: "acc-2", provider: "openai-codex", provider_name: "OpenAI Codex", name: "baudouin@ordalie.com", active: true, plan: "pro", windows: [{ name: "5h", left: 33, resets: now + 2 * H + 18 * 60000, span: 5 * H }, { name: "7d", left: 9, resets: now + 5 * D + 2 * H, span: 7 * D }] },
+    { id: "acc-5", provider: "openai-codex", provider_name: "OpenAI Codex", name: "lea.marchand@ordalie.com", active: false, plan: "plus", windows: [] },
+    { id: "acc-4", provider: "google", provider_name: "Google", name: "Default", active: true, plan: "AI Pro", windows: [{ name: "24h", left: 78, resets: now + 14 * H, span: D }] },
+    { id: "acc-6", provider: "mistral", provider_name: "Mistral", name: "b.arbaretier@ordalie.tech", active: true, plan: "Le Chat Pro", windows: [] },
+    { id: "acc-7", provider: "github-copilot", provider_name: "GitHub Copilot", name: "netapy", active: true, plan: "business", windows: [] },
   ];
   function markProviderReady(providerId, auth = "oauth") {
     const p = mockProviders.find(x => x.id === providerId);
@@ -1891,6 +2062,21 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         emitHome();
         if (!wasLoaded) emitRows(id);
         reply({ tab: id });
+        return;
+      }
+      if (m.do === "steer" || m.do === "abort") {
+        const live = tabs.find(x => x.id === m.tab);
+        if (live && m.do === "steer" && live.busy) {
+          live.queued = [...(live.queued || []), { text: m.text, steer: true }];
+          emitState();
+        } else if (live && m.do === "abort" && runs.has(live.id)) {
+          stopRun(live);
+          live.queued = [];
+          runEntry(live, { state: "idle", live: false, since: 0, detail: "" });
+          emitState();
+          emitHome();
+        }
+        reply({});
         return;
       }
       // Conversations are never closed and their order is the view's.
@@ -2232,9 +2418,17 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
       }
       if (m.do === "earlier") {
         if (stallEarlier) return;
-        // As over a network: the older rows arrive a moment later.
+        // As over a network: the older rows arrive a moment later. The instrument demo's carry
+        // code and pictures that lay out late (`?late=` makes a test server hold the picture).
         setTimeout(() => {
-          const extra = generateHeavyRows(40, `earlier-${Date.now()}`);
+          const seq = Date.now();
+          const rich = n => [
+            { k: `er-${seq}-${n}-y`, kind: "you", text: `Earlier question ${n}: why does the refresh token rotate twice under load?` },
+            { k: `er-${seq}-${n}-m.0`, kind: "md", block: { type: "p", spans: [{ t: "Two tabs refreshed at once, each with the same token, so the second rotation invalidated the first." }] } },
+            { k: `er-${seq}-${n}-m.1`, kind: "md", block: { type: "code", lang: "ts", text: "const inflight = new Map<string, Promise<Token>>();\nexport function refresh(account: string) {\n  let p = inflight.get(account);\n  if (!p) {\n    p = rotate(account).finally(() => inflight.delete(account));\n    inflight.set(account, p);\n  }\n  return p;\n}" } },
+            { k: `er-${seq}-${n}-m.2`, kind: "md", block: { type: "image", src: `${typeof location !== "undefined" ? location.origin : ""}/icon-512.png?late=${700 + n * 150}&n=${seq}-${n}`, text: `refresh timeline ${n}` } },
+          ];
+          const extra = instrumentMode ? [1, 2, 3, 4, 5].flatMap(rich) : generateHeavyRows(40, `earlier-${Date.now()}`);
           const next = extra.concat(rowMap.get(m.tab) || []);
           rowMap.set(m.tab, next);
           emitRows(m.tab, 0, next);
@@ -2267,6 +2461,19 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         const nav = NAVIGATION[/^\/(\S+)/.exec(m.text || "")?.[1]];
         if (nav) {
           reply({ nav });
+          return;
+        }
+        // The instrument demo runs a turn; sent during one, a message queues.
+        const live = instrumentMode && tabs.find(x => x.id === m.tab);
+        if (live) {
+          if (live.busy) {
+            live.queued = [...(live.queued || []), { text: m.text }];
+            emitState();
+          } else {
+            landYou(live, m.text);
+            startRun(live, m.text);
+          }
+          reply({});
           return;
         }
         const list = rowMap.get(m.tab) || [];
@@ -2499,7 +2706,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         known.set(id, {
           ...(tabs.at(-1) || {}),
           id,
-          title: text.slice(0, 40),
+          title: text.slice(0, 64).trim(),
           peer: machine.id,
           where: machine.name,
           remote: !machine.self,
@@ -2518,8 +2725,14 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
           cost: 0,
           slots: [],
           commands: [],
+          // Nothing of the tab it was copied from runs in a new conversation.
+          processes: [],
+          queued: [],
+          waiting: false,
+          since: 0,
+          trace: null,
         });
-        entries.unshift({ key: `t:${id}`, title: text.slice(0, 40), machine: machine.id, cwd: m.cwd || "", modified: Date.now(), live: !!text, asks: false, tab: id, deletable: false });
+        entries.unshift({ key: `t:${id}`, title: text.slice(0, 64).trim(), machine: machine.id, cwd: m.cwd || "", modified: Date.now(), live: !!text, asks: false, tab: id, deletable: false });
         entryTab.set(`t:${id}`, id);
         seenAt.set(id, Date.now());
         rowMap.set(id, text ? [{ k: `${id}-0`, kind: "you", text }] : []);
@@ -2527,6 +2740,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         emitState();
         emitRows(id);
         reply({ tab: id });
+        if (instrumentMode && text) startRun(known.get(id), text);
         return;
       }
       if (m.do === "invite") {

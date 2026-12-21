@@ -28,7 +28,11 @@
   let stage = $state(null);
 
   let box = $derived({ w: bw, h: bh });
-  let fit = $derived(fitSize(natural, box, orb.wide ? 24 : 0));
+  // 24 around the image, and at fit it also clears the bar above it and the gallery's arrows
+  // beside it, so no chrome covers it until it is zoomed.
+  let fit = $derived(orb.wide
+    ? fitSize(natural, { w: box.w - (count > 1 ? 72 : 0), h: box.h - 64 }, 24)
+    : fitSize(natural, box, 0));
   let shown = $derived(clampView(view, fit, box));
   let zoomed = $derived(shown.k > 1.001);
 

@@ -3,6 +3,7 @@
   import { orb } from "../lib/store.svelte.js";
   import { easeDrawer, easeOut, reduced } from "../lib/motion.js";
   import { modelGroups, modelName, windowUsed } from "../lib/settings.js";
+  import { nameParts } from "../lib/conversation.js";
 
   // The model selector (docs/DESIGN.md): a small panel anchored to what opened it (the
   // composer's model chip), a short bottom sheet on phones. Typing filters at once; ↑↓ move,
@@ -47,15 +48,16 @@
     });
   });
 
-  // Placed over the anchor and right-aligned to it, or under it when it sits high on screen.
+  // Placed over the anchor and right-aligned to it, or under it when it sits high on screen,
+  // 24 from the window's edges at least and scrolling inside past that.
   let place = $derived.by(() => {
     if (!orb.wide || !anchor) return "";
-    const w = 300;
+    const w = 300, edge = 24;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    const left = Math.max(8, Math.min(vw - w - 8, anchor.right - w));
-    if (anchor.top > vh * 0.45) return `left:${left}px; bottom:${Math.round(vh - anchor.top + 8)}px; max-height:${Math.round(anchor.top - 16)}px`;
-    return `left:${left}px; top:${Math.round(anchor.bottom + 6)}px; max-height:${Math.round(vh - anchor.bottom - 16)}px`;
+    const left = Math.max(edge, Math.min(vw - w - edge, anchor.right - w));
+    if (anchor.top > vh * 0.45) return `left:${left}px; bottom:${Math.round(vh - anchor.top + 8)}px; max-height:${Math.round(Math.min(520, anchor.top - 8 - edge))}px`;
+    return `left:${left}px; top:${Math.round(anchor.bottom + 6)}px; max-height:${Math.round(Math.min(520, vh - anchor.bottom - 6 - edge))}px`;
   });
 
   function close() {
@@ -202,7 +204,7 @@
 
     <div class="pf">
       {#if account}
-        <button type="button" class="lnk" onclick={switchAccount} title={mine.length > 1 ? "Switch account" : ""}>{account.name}</button>
+        <button type="button" class="lnk acct" onclick={switchAccount} title={mine.length > 1 ? `${account.name}, switch account` : account.name}>{#each nameParts(account.name) as part, i}{#if i}<wbr />{/if}{part}{/each}</button>
       {:else}
         <span>{machine ? (machine.self ? "this tab" : machine.name) : ""}</span>
       {/if}
@@ -237,7 +239,9 @@
     right: 0;
     bottom: 0;
     width: auto;
+    max-width: 560px;
     max-height: 62dvh;
+    margin: 0 auto;
     padding: 8px 8px calc(10px + var(--sab));
     border-radius: var(--r-box) var(--r-box) 0 0;
   }
@@ -349,6 +353,17 @@
     text-overflow: ellipsis;
   }
   .lnk:hover { color: var(--fg); }
+  .pf .lnk:last-child { flex-shrink: 0; }
+  /* The account wraps to a second line before it ellipsizes. */
+  .lnk.acct {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    white-space: normal;
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
   .sheet .it { height: 38px; font-size: 14px; }
   .sheet .o { padding: 5px 10px; }
 </style>

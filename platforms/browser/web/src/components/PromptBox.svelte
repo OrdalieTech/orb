@@ -2,6 +2,8 @@
   import { onDestroy, untrack } from "svelte";
   import { orb } from "../lib/store.svelte.js";
   import { extractTransferFiles, HOME_COMMANDS, isExternalFileTransfer } from "../lib/utils.js";
+  import { modKey } from "../lib/keys.js";
+  import { touchFirst } from "../lib/orderHold.js";
   import Icon from "./Icon.svelte";
   import Dial from "./Dial.svelte";
   import Orbits from "./Orbits.svelte";
@@ -379,10 +381,11 @@
       return;
     }
 
-    // Alt+Enter or Ctrl/Cmd+Enter queues when busy (or sends)
+    // While a run is under way ⌘/Ctrl+Enter steers it (lands after the current step); Enter and
+    // Alt+Enter queue for when it ends.
     if (e.key === "Enter" && (e.altKey || e.ctrlKey || e.metaKey) && !e.isComposing) {
       e.preventDefault();
-      submit(tab?.busy ? "queue" : "send");
+      submit(tab?.busy && e.altKey ? "queue" : "send");
       return;
     }
     if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && onTab) {
@@ -393,7 +396,7 @@
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       if (!draft.trim() && !attachments.some(a => a.path) && onEmptyEnter) onEmptyEnter();
-      else submit("send");
+      else submit(tab?.busy ? "queue" : "send");
     }
   }
 
@@ -481,6 +484,7 @@
   }
 
   let busy = $derived(!!tab?.busy);
+  const touch = touchFirst();
   let hasText = $derived(draft.trim().length > 0);
   let hasReadyAttachments = $derived(attachments.some(a => a.path && !a.uploading && !a.error));
   let canSend = $derived(hasText || hasReadyAttachments);
@@ -504,7 +508,7 @@
   class="composer"
   class:dragging
   data-prompt-key={tabKey}
-  onsubmit={e => { e.preventDefault(); submit("send"); }}
+  onsubmit={e => { e.preventDefault(); submit(tab?.busy ? "queue" : "send"); }}
   ondragenter={onDragEnter}
   ondragover={onDragOver}
   ondragleave={onDragLeave}
@@ -559,7 +563,7 @@
       onkeyup={onKeyUp}
       onkeydown={onKeyDown}
       onpaste={onPaste}
-      placeholder={tab ? (busy ? "Steer, or / for commands" : "Message, or / for commands") : homePlaceholder}
+      placeholder={tab ? (busy ? (touchFirst() ? "Queue a message, or steer" : `Queue a message, or ${modKey("⏎")} to steer`) : "Message, or / for commands") : homePlaceholder}
       aria-label="Message"
     ></textarea>
   </div>
@@ -615,19 +619,23 @@
           <span class="num">{plan.pct}%</span>
         </button>
       {/if}
-      {#if busy && canSend}
-        <button type="button" class="chip press" onclick={() => submit("queue")} title="Queue for after this turn (Alt+Enter)">queue</button>
+      {#if busy && canSend && touch}
+        <!-- No ⌘ on a touch screen: steering gets its own key there. -->
+        <button type="button" class="chip press" onclick={() => submit("send")} title="Steer: lands after the current step">steer</button>
       {/if}
       <button
         type="submit"
         class="send press"
         class:off={!busy && !canSend}
+        class:word={busy && canSend}
         disabled={unavailable || (!canSend && !busy)}
-        aria-label={busy && !canSend ? "Stop" : busy ? "Steer" : "Send"}
-        title={busy && !canSend ? "Stop (esc)" : busy ? "Steer (Enter)" : "Send (Enter, Shift+Enter for a new line)"}
+        aria-label={busy && !canSend ? "Stop" : busy ? "Queue" : "Send"}
+        title={busy && !canSend ? "Stop (esc)" : busy ? `Queue for when this run ends (Enter), steer it now (${modKey("⏎")})` : "Send (Enter, Shift+Enter for a new line)"}
       >
         {#if busy && !canSend}
           <svg width="11" height="11" viewBox="0 0 10 10" aria-hidden="true"><rect width="10" height="10" rx="1.5" fill="currentColor" /></svg>
+        {:else if busy}
+          <span class="sendword">queue</span>
         {:else}
           <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" /></svg>
         {/if}
@@ -776,6 +784,9 @@
     cursor: pointer;
   }
   .send:disabled, .send.off { opacity: 0.3; }
+  /* While a run is under way the send key reads queue. */
+  .send.word { width: auto; padding: 0 12px; }
+  .sendword { font: 500 13px var(--font-human); }
 
   .attach-strip {
     display: flex;
