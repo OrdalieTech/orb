@@ -17,6 +17,7 @@
   let folder = $state.raw(null);
   let archived = $state(false);
   let results = $state.raw(null);
+  let older = $state.raw([]);
   let pageSize = $state(48);
   let search = $derived(mode && !folder && !archived ? fileSearch(query, scope) : null);
   // ⌘K and the sidebar's search button open "go": the search panel (docs/DESIGN.md, Search).
@@ -80,12 +81,20 @@
     }
   });
 
+  // The view searches every conversation too, Home's older ones included (docs/DESIGN.md, Sidebar length).
+  $effect(() => {
+    older = [];
+    const text = query.trim();
+    if (!searching || !text) return;
+    return loadResults(() => orb.ask("search", { text }), data => { older = Array.isArray(data) ? data : []; }, 150);
+  });
+
   const rowKey = item => item.id || item.label;
   const join = (dir, name) => dir ? dir.replace(/\/+$/, "") + "/" + name : name;
   let items = $derived.by(() => {
     if (!mode) return [];
     // A file lookup that failed leaves the search panel's conversations and commands.
-    if (searching) return searchItems(orb, query, scope, { found: results?.matches, newKbd: modKey("N", true) });
+    if (searching) return searchItems(orb, query, scope, { found: results?.matches, older, newKbd: modKey("N", true) });
     if (results?.error) return [];
     const q = query.trim().toLowerCase();
     if (archived) {

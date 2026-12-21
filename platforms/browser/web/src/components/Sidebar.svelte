@@ -157,6 +157,9 @@
   </div>
 
   <footer class="foot">
+    {#if orb.archivedUndo}
+      <p class="undo" role="status">Archived · <button type="button" onclick={orb.undoArchive}>undo</button></p>
+    {/if}
     {#if orb.shouldShowUpdatePill}
       <button type="button" class="upd press" onclick={() => orb.openSettings("mitosis", orb.defaultPeer())} title="Orb {orb.latestRelease} is available">
         <span>Update to</span><span class="num">{orb.latestRelease}</span>
@@ -288,6 +291,9 @@
   }
   .upd .num { font-size: 12.5px; }
   .upd:hover { background: var(--sunk); }
+  .undo { margin: 0; padding: 4px 8px; font-size: var(--secondary); color: var(--meta); }
+  .undo button { padding: 0; border: 0; background: none; color: var(--fg); font: inherit; cursor: pointer; }
+  .undo button:hover { text-decoration: underline; }
   .foot-row { display: flex; align-items: center; gap: 6px; padding-right: 2px; }
   .me {
     display: flex;

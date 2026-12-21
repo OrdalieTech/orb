@@ -1319,10 +1319,10 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
       { key: `t:${macId}|s-better-orb`, title: "Better-orb", machine: macId, where: "MacBook Pro", hue: 1, cwd: "/Users/alex/code/orb-main", folder: "orb-main", modified: now - 58 * 60000, state: "done", live: false, asks: false, tab: "", deletable: false },
       entry(alp, "workspace", "failed", now - 2 * 3600000, "jq exited 5 on a malformed line at 12,480"),
       { key: `t:${macId}|s-design`, title: "Design token alignment", machine: macId, where: "MacBook Pro", hue: 1, cwd: "/Users/alex/code/orb-main", folder: "orb-main", modified: now - 26 * 3600000, state: "idle", live: false, asks: false, tab: "", deletable: false },
-      { key: `t:${boxId}|s-webhook`, title: "Webhook replay worker", machine: boxId, where: "ordalie-prod-eu-west-1", hue: 2, cwd: "/srv/worker", folder: "worker", modified: now - 50 * 3600000, state: "idle", live: false, asks: false, tab: "", deletable: false },
-      { key: `t:${macId}|s-oauth`, title: "OAuth PKCE rotation", machine: macId, where: "MacBook Pro", hue: 1, cwd: "/Users/alex/code/web-studio", folder: "web-studio", modified: now - 74 * 3600000, state: "idle", live: false, asks: false, tab: "", deletable: false },
+      { key: `t:${boxId}|s-webhook`, title: "Webhook replay worker", machine: boxId, where: "ordalie-prod-eu-west-1", hue: 2, cwd: "/srv/worker", folder: "worker", modified: now - 50 * 3600000, state: "idle", live: false, asks: false, tab: "", deletable: true },
+      { key: `t:${macId}|s-oauth`, title: "OAuth PKCE rotation", machine: macId, where: "MacBook Pro", hue: 1, cwd: "/Users/alex/code/web-studio", folder: "web-studio", modified: now - 74 * 3600000, state: "idle", live: false, asks: false, tab: "", deletable: true },
       // Older ones, for the date labels past last week: last 30 days, a month, last year.
-      { key: `t:${boxId}|s-invoice`, title: "Invoice PDF renderer", machine: boxId, where: "ordalie-prod-eu-west-1", hue: 2, cwd: "/srv/invoices", folder: "invoices", modified: now - 12 * 86400000, state: "idle", live: false, asks: false, tab: "", deletable: false },
+      { key: `t:${boxId}|s-invoice`, title: "Invoice PDF renderer", machine: boxId, where: "ordalie-prod-eu-west-1", hue: 2, cwd: "/srv/invoices", folder: "invoices", modified: now - 12 * 86400000, state: "idle", live: false, asks: false, tab: "", deletable: true },
       { key: `t:${macId}|s-k8s`, title: "Node pool upgrade to 1.31", machine: macId, where: "MacBook Pro", hue: 1, cwd: "/Users/alex/code/infra", folder: "infra", modified: now - 45 * 86400000, state: "idle", live: false, asks: false, tab: "", deletable: false },
       { key: `t:${selfId}|s-mail`, title: "Onboarding email sequence", machine: selfId, where: "this computer", cwd: "/home/alex/ops", folder: "ops", modified: now - 400 * 86400000, state: "idle", live: false, asks: false, tab: "", deletable: false },
     );
@@ -1426,6 +1426,21 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
       { k: "cos-7", kind: "md", block: { type: "li", mark: "·", spans: [{ t: "One paradigm:", b: true }, { t: " reuse the low-level pieces instead of keeping two in parallel." }] } },
       { k: "cos-8", kind: "md", block: { type: "li", mark: "·", spans: [{ t: "Strict merges:", b: true }, { t: " no force-push, nothing merges until " }, { t: "make check", c: true }, { t: " and every review comment are green." }] } },
     ]);
+    // A long history past Home's 30 days, held back by the view until asked (`older`).
+    const topics = ["Rotate the staging TLS certificates", "Profile the invoice exporter", "Draft the Q3 incident review", "Migrate cron jobs to systemd timers", "Fix flaky e2e login test", "Tune Postgres autovacuum", "Upgrade the Go toolchain", "Audit S3 bucket policies", "Bisect the memory regression", "Write the onboarding checklist", "Split the payments service", "Port the CLI to cobra", "Clean up feature flags", "Benchmark the JSON encoder", "Review the API rate limits", "Debug the websocket reconnect"];
+    const folders = ["acme-api", "ordalie-back", "orb-main", "infra", "payments", "web-studio"];
+    const homes = [[macId, "MacBook Pro", 1], [boxId, "ordalie-prod-eu-west-1", 2], [selfId, "this computer", 0]];
+    for (let i = 0; i < 420; i++) {
+      const [machine, where, hue] = homes[i % 3];
+      const folder = folders[i % folders.length];
+      entries.push({ key: `t:${machine}|s-old-${i}`, title: `${topics[i % topics.length]}${i >= topics.length ? ` (${Math.floor(i / topics.length) + 1})` : ""}`, machine, where, ...(hue ? { hue } : {}), cwd: `/srv/${folder}`, folder, modified: now - (31 + i * 1.7) * 86400000, state: "idle", live: false, asks: false, tab: "", deletable: true });
+    }
+    // `?homeLoad=2000`: that many conversations within the month, to measure a long list.
+    const heavy = parseInt(search?.get("homeLoad") || "0", 10) || 0;
+    for (let i = 0; i < heavy; i++) {
+      const [machine, where, hue] = homes[i % 3];
+      entries.push({ key: `t:${machine}|s-load-${i}`, title: `${topics[i % topics.length]} #${i + 1}`, machine, where, ...(hue ? { hue } : {}), cwd: `/srv/${folders[i % folders.length]}`, folder: folders[i % folders.length], modified: now - 2 * 86400000 - i * 1100000, state: "idle", live: false, asks: false, tab: "", deletable: true });
+    }
     summaryText = "1 needs you · Postgres index migration";
     instrument = { series, tabs: { pg, pay, csm, rl, cos } };
     // As the view keys them: the markdown blocks of one answer share its key, `<key>.<n>`.
@@ -1501,10 +1516,40 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
     entries.sort((a, b) => Number(b.since > 0) - Number(a.since > 0) || placed(b) - placed(a));
   }
 
+  // Home as the view windows it (mitosis/view homeWindow): the last 30 days, plus whatever works,
+  // asks, is unread or open, then the `older` pages asked for; `older` counts the rest.
+  let olderShown = 0;
+  function homeWindow() {
+    const since = Date.now() - 30 * 86400000;
+    const shown = [];
+    let more = olderShown, hidden = 0;
+    for (const e of entries) {
+      if (!e.modified || e.key.startsWith("i:") || e.modified >= since || e.since > 0 || e.asks || e.live || e.unread > 0 || e.tab) shown.push(e);
+      else if (more > 0) {
+        shown.push(e);
+        more--;
+      } else hidden++;
+    }
+    return { shown, hidden };
+  }
+  // Up to n conversations, over all of them, holding every word of text.
+  function searchAll(text, n = 50) {
+    const words = String(text || "").toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) return [];
+    const out = [];
+    for (const e of entries) {
+      const hay = `${e.title} ${e.folder || ""} ${e.where || ""} ${e.detail || ""}`.toLowerCase();
+      if (words.every(w => hay.includes(w))) out.push(e);
+      if (out.length === n) break;
+    }
+    return out;
+  }
+
   function emitHome() {
     viewOrder();
     balance();
-    emit(JSON.stringify({ t: "home", machines, entries }));
+    const { shown, hidden } = homeWindow();
+    emit(JSON.stringify({ t: "home", machines, entries: shown, ...(hidden ? { older: hidden } : {}) }));
   }
 
   // Traces move on at every 10 s boundary, as the view sends a new state while visible.
@@ -2091,6 +2136,23 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
           const entry = entries.find(e => e.tab === target.id);
           if (entry) entry.title = m.name;
           emitState();
+          emitHome();
+        }
+        return;
+      }
+      if (m.do === "older") {
+        olderShown += 100;
+        emitHome();
+        return;
+      }
+      if (m.do === "search") {
+        reply(searchAll(m.text).map(e => ({ ...e })));
+        return;
+      }
+      if (m.do === "delete") {
+        const at = entries.findIndex(e => e.key === m.key);
+        if (at >= 0) {
+          entries.splice(at, 1);
           emitHome();
         }
         return;

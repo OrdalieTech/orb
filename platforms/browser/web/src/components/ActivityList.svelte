@@ -36,7 +36,7 @@
   let holding = $derived(down || hovering || (focused && !touch) || hold);
   let shown = $derived.by(() => {
     pulse;
-    return orderHold.order(entries.map(e => e.key), holding, Date.now());
+    return orderHold.order(entries.map(e => e.key), holding, Date.now(), orb.restored);
   });
   $effect(() => {
     const wait = shown.wait;
@@ -85,6 +85,36 @@
 
   let activeTab = $derived(orb.shown);
   const moveMs = () => (reduced() ? 0 : 180);
+
+  // Rows mount as the list scrolls (docs/DESIGN.md, Sidebar length): the first screens, then more
+  // as a sentinel a screen below comes near; rows off screen skip rendering (content-visibility).
+  const STEP = 80;
+  let limit = $state(STEP);
+  let drawn = $derived(items.length > limit ? items.slice(0, limit) : items);
+  let sentinel = $state(null);
+  $effect(() => {
+    if (!sentinel || drawn.length >= items.length || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(([e]) => { if (e.isIntersecting) limit += STEP; }, { root: listEl?.closest(".scroll") || null, rootMargin: "0px 0px 100% 0px" });
+    io.observe(sentinel);
+    return () => io.disconnect();
+  });
+
+  // What Home holds back (older than 30 days, at rest): the list ends with how many, and reaching
+  // that line or clicking it asks for the next page, once per count.
+  let older = $derived(orb.home.older || 0);
+  let olderEl = $state(null);
+  let askedAt = -1;
+  function askOlder() {
+    if (!older || askedAt === older) return;
+    askedAt = older;
+    orb.send({ do: "older" });
+  }
+  $effect(() => {
+    if (!olderEl || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(([e]) => { if (e.isIntersecting) askOlder(); }, { root: listEl?.closest(".scroll") || null });
+    io.observe(olderEl);
+    return () => io.disconnect();
+  });
 </script>
 
 <div
@@ -103,16 +133,21 @@
   onfocusin={() => (focused = true)}
   onfocusout={e => { if (!listEl?.contains(e.relatedTarget)) focused = false; }}
 >
-  {#each items as it (it.key)}
+  {#each drawn as it (it.key)}
     <!-- Rows slide to their new place over 180 ms; a new row fades in over 150 ms. -->
     <div class="slot" class:label={!!it.label} animate:flip={{ duration: moveMs, easing: easeOut }} in:fadeT={{ duration: 150 }}>
       {#if it.label}
         <div class="group">{it.label}</div>
       {:else}
-        <ActivityRow entry={it.entry} active={!!it.entry.tab && it.entry.tab === activeTab} {onOpen} {phone} />
+        <ActivityRow entry={it.entry} active={!!it.entry.tab && it.entry.tab === activeTab} {onOpen} {phone} actions />
       {/if}
     </div>
   {/each}
+  {#if drawn.length < items.length}
+    <div class="sentinel" bind:this={sentinel} aria-hidden="true"></div>
+  {:else if older > 0}
+    <button type="button" class="group older press" bind:this={olderEl} onclick={askOlder}>Older conversations · {older}</button>
+  {/if}
 </div>
 
 <style>
@@ -122,7 +157,12 @@
     gap: 2px;
     outline: none;
   }
-  .slot { min-width: 0; }
+  /* Off-screen rows skip layout and paint; their room is kept at their last size. */
+  .slot { min-width: 0; content-visibility: auto; contain-intrinsic-size: auto 52px; }
+  .slot.label { contain-intrinsic-size: auto 30px; }
+  .sentinel { height: 1px; }
+  .older { display: block; width: 100%; border: 0; background: none; text-align: left; cursor: pointer; }
+  .older:hover { color: var(--fg); }
   /* Caption size, faint, no line or fill; 14 above each label but the first. */
   .group {
     padding: 14px 8px 4px;

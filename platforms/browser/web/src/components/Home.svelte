@@ -304,6 +304,9 @@
         <p class="none">{orb.home.machines?.length ? "No conversations yet." : "Reading conversations…"}</p>
       {/if}
     </div>
+    {#if orb.archivedUndo}
+      <p class="undo ph" role="status">Archived · <button type="button" onclick={orb.undoArchive}>undo</button></p>
+    {/if}
     <div class="ph-foot">
       <button type="button" class="me press" onclick={() => orb.openSettings("mitosis", orb.state.self)} title="Devices and pairing">
         <span class="who">{self?.name || "this tab"}</span>
@@ -525,6 +528,10 @@
     cursor: pointer;
   }
   .sq.on { background: var(--sunk); color: var(--fg); }
+  .undo { margin: 0; padding: 4px 8px; font-size: var(--secondary); color: var(--meta); }
+  .undo button { padding: 0; border: 0; background: none; color: var(--fg); font: inherit; cursor: pointer; }
+  .undo button:hover { text-decoration: underline; }
+  .undo.ph { padding: 4px 22px; }
   .ph-foot { display: flex; align-items: center; gap: 6px; padding: 2px 10px 4px 10px; }
   .me {
     display: flex;

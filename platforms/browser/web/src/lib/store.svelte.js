@@ -1351,6 +1351,27 @@ function createOrbStore() {
     return ask("archive", { key, archived }).catch(err => showError(err.message));
   }
 
+  // Archiving from a row or its menu puts `Archived · undo` at the sidebar's foot for 5 s
+  // (docs/DESIGN.md, Row actions).
+  let archivedUndo = $state.raw(null);
+  // The row an undo brings back returns to its place at once, even under the pointer.
+  let restored = $state("");
+  let undoTimer = 0;
+  function archiveWithUndo(key) {
+    restored = "";
+    archiveEntry(key, true);
+    clearTimeout(undoTimer);
+    archivedUndo = { key };
+    undoTimer = setTimeout(() => (archivedUndo = null), 5000);
+  }
+  function undoArchive() {
+    if (!archivedUndo) return;
+    restored = archivedUndo.key;
+    archiveEntry(archivedUndo.key, false);
+    clearTimeout(undoTimer);
+    archivedUndo = null;
+  }
+
   async function openThreadMenu(e) {
     const what = await pick(named(e.title), [
       { label: "rename" },
@@ -1360,7 +1381,7 @@ function createOrbStore() {
     if (what === "rename") {
       renamePrompt(e.title, name => ask("rename", { key: e.key, name }).catch(err => showError(err.message)));
     }
-    if (what === "archive") archiveEntry(e.key, true);
+    if (what === "archive") archiveWithUndo(e.key);
     if (
       what === "delete forever" &&
       (await pick(`delete ${named(e.title)}? it cannot come back`, [{ label: "keep it" }, { label: "delete forever" }])) ===
@@ -2051,6 +2072,10 @@ function createOrbStore() {
     defaultPeer,
     openEntry,
     archiveEntry,
+    archiveWithUndo,
+    undoArchive,
+    get archivedUndo() { return archivedUndo; },
+    get restored() { return restored; },
     openExchange,
     stepTab,
     getDraft,
