@@ -12,7 +12,8 @@ import kotlinx.coroutines.delay
  * A list's order as a finger may see it (docs/DESIGN.md, Motion, "Sidebar order"): the true order
  * held still while [order] is told it is holding (a finger down, the list scrolling, a search open)
  * and for [settle] ms after, then given way to at most once every [every] ms, so a row never moves
- * between seeing it and tapping it. What leaves goes at once; what arrives while held waits at the end.
+ * between seeing it and tapping it. What leaves goes at once; what arrives while held waits at the end,
+ * except what the user put back themselves (an undone archive): it returns to its place at once.
  */
 class HeldOrder<K>(private val settle: Long = 1_500L, private val every: Long = 2_000L) {
     private var shown: List<K>? = null
@@ -21,13 +22,17 @@ class HeldOrder<K>(private val settle: Long = 1_500L, private val every: Long = 
     private var touched = Long.MIN_VALUE / 2
     private var applied = Long.MIN_VALUE / 2
 
-    /** What to show of [truth] at [now]; [holding] while a finger is down, the list scrolls or a search is open. */
-    fun order(truth: List<K>, now: Long, holding: Boolean): List<K> {
+    /**
+     * What to show of [truth] at [now]; [holding] while a finger is down, the list scrolls or a search
+     * is open. [back] is what the user put back, by its former index: there it shows, held or not.
+     */
+    fun order(truth: List<K>, now: Long, holding: Boolean, back: Map<K, Int> = emptyMap()): List<K> {
+        val truth = putBack(truth, back)
         this.truth = truth
         // Holding counts as touching for as long as it lasts, so the wait starts when it ends.
         if (holding || held) touched = now
         held = holding
-        val kept = shown?.let { keep(it, truth) } ?: truth
+        val kept = shown?.let { putBack(keep(it, truth), back) } ?: truth
         val free = !holding && now - touched >= settle && now - applied >= every
         shown = if (free && kept != truth) truth.also { applied = now } else kept
         return shown!!
@@ -45,15 +50,23 @@ class HeldOrder<K>(private val settle: Long = 1_500L, private val every: Long = 
             val seen = kept.toHashSet()
             return kept + truth.filter { it !in seen }
         }
+
+        /** [list] with each key of [back] it holds moved to that key's index, the lowest first. */
+        fun <K> putBack(list: List<K>, back: Map<K, Int>): List<K> {
+            if (back.isEmpty()) return list
+            val out = list.toMutableList()
+            back.entries.filter { it.key in out }.sortedBy { it.value }.forEach { (k, at) -> out.remove(k); out.add(at.coerceIn(0, out.size), k) }
+            return out
+        }
     }
 }
 
-/** [truth] as [HeldOrder] lets it show; asked again by itself when a held change may apply. */
+/** [truth] as [HeldOrder] lets it show, [back] put back where it was; asked again by itself when a held change may apply. */
 @Composable
-fun <K> rememberHeldOrder(truth: List<K>, holding: Boolean): List<K> {
+fun <K> rememberHeldOrder(truth: List<K>, holding: Boolean, back: Map<K, Int> = emptyMap()): List<K> {
     val order = remember { HeldOrder<K>() }
     var tick by remember { mutableIntStateOf(0) }
-    val shown = remember(truth, holding, tick) { order.order(truth, Clock.now(), holding) }
+    val shown = remember(truth, holding, tick, back) { order.order(truth, Clock.now(), holding, back) }
     val wait = remember(shown, truth, holding, tick) { order.wait(Clock.now()) }
     LaunchedEffect(wait, tick) { if (wait != null && !holding) { delay(wait); tick++ } }
     return shown

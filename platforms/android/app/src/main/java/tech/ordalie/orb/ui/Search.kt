@@ -34,6 +34,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.*
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import tech.ordalie.orb.core.Entry
 import tech.ordalie.orb.core.named
@@ -77,9 +78,11 @@ private fun datedIndex(list: List<Entry>, at: Int, now: Long): Int {
  * Search (検索): the field on top with no box (Orb Sans 15, `Search conversations`, `esc` at the
  * right when a keyboard is attached), then the list. Empty, it lists `New conversation` first, then
  * every conversation under Home's date labels in the view's order; typing filters at once on the
- * title, folder, device and preview line, best matches first. Rows are Home's two lines. With a
- * keyboard, ↑↓ move the picked row, ⏎ opens it and esc closes. [page] adds the back chevron of a
- * pushed page; [close] leaves.
+ * title, folder, device and preview line, best matches first. Home holds a month, so typing also
+ * asks the view (150 ms after the last key) for matches among every conversation, and those Home
+ * does not list follow under an `Older` label. Rows are Home's two lines. With a keyboard, ↑↓ move
+ * the picked row, ⏎ opens it and esc closes. [page] adds the back chevron of a pushed page;
+ * [close] leaves.
  */
 @Composable
 fun Search(c: Ctx, close: () -> Unit, modifier: Modifier = Modifier, page: Boolean) = Column(modifier) {
@@ -92,17 +95,28 @@ fun Search(c: Ctx, close: () -> Unit, modifier: Modifier = Modifier, page: Boole
     val found = searchConversations(c.v.home.entries, query)
     val empty = query.isBlank()
     val lead = if (empty) 1 else 0
+    // What the view finds among every conversation; those Home does not hold list under Older.
+    var remote by remember { mutableStateOf(emptyList<Entry>()) }
+    LaunchedEffect(query) {
+        val q = query.trim()
+        if (q.isEmpty()) { remote = emptyList(); return@LaunchedEffect }
+        delay(150)
+        remote = runCatching { c.v.search(q) }.getOrDefault(emptyList())
+    }
+    val held = c.v.home.entries.mapTo(HashSet()) { it.key }
+    val older = if (empty) emptyList() else remote.filter { it.key !in held }
+    val rows = found + older
     var picked by remember(query) { mutableIntStateOf(0) }
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     fun start() { close(); c.nav.go(Screen.New) }
     fun open(i: Int) {
-        if (empty && i == 0) start() else found.getOrNull(i - lead)?.let { close(); c.open(it.key) }
+        if (empty && i == 0) start() else rows.getOrNull(i - lead)?.let { close(); c.open(it.key) }
     }
     fun pick(i: Int) {
-        picked = i.coerceIn(0, (found.size + lead - 1).coerceAtLeast(0))
+        picked = i.coerceIn(0, (rows.size + lead - 1).coerceAtLeast(0))
         val row = picked - lead
-        scope.launch { list.animateScrollToItem(if (row < 0) 0 else if (empty) lead + datedIndex(found, row, now) else row) }
+        scope.launch { list.animateScrollToItem(if (row < 0) 0 else if (empty) lead + datedIndex(found, row, now) else if (row < found.size) row else row + 1) }
     }
     Row(Modifier.fillMaxWidth().height(56.dp).padding(start = if (page) 4.dp else 20.dp, end = 18.dp), verticalAlignment = Alignment.CenterVertically) {
         if (page) IconButton("back", onClick = close) { BackIcon(p.fg, size = 18.dp) }
@@ -128,10 +142,14 @@ fun Search(c: Ctx, close: () -> Unit, modifier: Modifier = Modifier, page: Boole
     }
     LazyColumn(Modifier.weight(1f, fill = false).fillMaxWidth(), state = list, contentPadding = PaddingValues(bottom = 8.dp)) {
         if (empty) item(key = "new") { NewRow(keys, picked == 0 && keys) { start() } }
-        val at = found.withIndex().associate { it.value.key to it.index + lead }
+        val at = rows.withIndex().associate { it.value.key to it.index + lead }
         if (empty) dated(found, now) { e -> ActivityRow(e, now, Modifier.padding(horizontal = 8.dp, vertical = 1.dp), selected = keys && picked == at[e.key], onLong = { c.threadMenu(e) }) { open(at.getValue(e.key)) } }
         else items(found, key = { it.key }) { e -> ActivityRow(e, now, Modifier.padding(horizontal = 8.dp, vertical = 1.dp), selected = keys && picked == at[e.key], onLong = { c.threadMenu(e) }) { open(at.getValue(e.key)) } }
-        if (!empty && found.isEmpty()) item(key = "none") {
+        if (older.isNotEmpty()) {
+            item(key = "older") { T("Older", Modifier.padding(start = 18.dp, top = 14.dp, bottom = 4.dp), size = Size.Caption, color = p.faint, lines = 1) }
+            items(older, key = { "older:" + it.key }) { e -> ActivityRow(e, now, Modifier.padding(horizontal = 8.dp, vertical = 1.dp), selected = keys && picked == at[e.key], onLong = { c.threadMenu(e) }) { open(at.getValue(e.key)) } }
+        }
+        if (!empty && rows.isEmpty()) item(key = "none") {
             T("Nothing matches ${query.trim()}", Modifier.padding(horizontal = 18.dp, vertical = 14.dp), size = Size.Secondary, color = p.meta)
         }
     }

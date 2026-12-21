@@ -1,7 +1,12 @@
 package tech.ordalie.orb.ui
 
 import androidx.compose.animation.*
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.text.BasicText
@@ -17,6 +22,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -151,30 +158,171 @@ fun LazyListScope.dated(list: List<Entry>, now: Long, row: @Composable LazyItemS
 
 /**
  * The conversations, in the order the view sends them, held still under touch: while a finger is
- * down or the list scrolls, and a moment after ([HeldOrder]).
+ * down, the list scrolls or a row stands open, and a moment after ([HeldOrder]). Rows draw lazily.
+ * The list holds a month (DESIGN.md, "Sidebar length"): it ends with `Older conversations · N`,
+ * which asks the view for the next page once it comes into view (or on a tap); they arrive under
+ * their month labels. A left swipe on a row reveals its archive and delete keys, and with a
+ * pointer on a wide screen hovering shows them in place of its age (DESIGN.md, "Row actions").
  */
 @Composable
 private fun Activity(c: Ctx, modifier: Modifier) {
     val v = c.v
     val list = rememberLazyListState()
     var touching by remember { mutableStateOf(false) }
-    val order = rememberHeldOrder(v.home.entries.map { it.key }, touching || list.isScrollInProgress)
-    val byKey = v.home.entries.associateBy { it.key }
-    val shown = order.mapNotNull(byKey::get)
+    // The row swiped open, the row asking whether to delete for good, and rows taken out before the view says so.
+    var opened by remember { mutableStateOf<String?>(null) }
+    var asking by remember { mutableStateOf<String?>(null) }
+    var gone by remember { mutableStateOf(emptySet<String>()) }
+    var archived by remember { mutableStateOf<Entry?>(null) }
+    LaunchedEffect(archived) { if (archived != null) { delay(5_000); archived = null } }
+    // An undone archive comes back to its place at once, held or not, before the view lists it again:
+    // where each archived row was, and the rows put back, until the view has them again.
+    var places by remember { mutableStateOf(emptyMap<String, Int>()) }
+    var back by remember { mutableStateOf(emptyMap<String, Entry>()) }
+    val listed = v.home.entries.map { it.key }
+    val truth = listed + back.keys.filter { it !in listed }
+    val order = rememberHeldOrder(truth, touching || list.isScrollInProgress || opened != null || asking != null, back.keys.associateWith { places[it] ?: 0 })
+    LaunchedEffect(listed, order) { back = back.filterKeys { it !in listed || it !in order } }
+    val byKey = back + v.home.entries.associateBy { it.key }
+    val shown = order.mapNotNull(byKey::get).filter { it.key !in gone }
     val now by rememberNow(1000)
-    LazyColumn(
-        modifier.fillMaxWidth().touching { touching = it },
-        state = list,
-        contentPadding = PaddingValues(bottom = 8.dp),
-    ) {
-        dated(shown, now) { e ->
-            ActivityRow(e, now, Modifier.padding(horizontal = 8.dp, vertical = 1.dp).animateItem(fadeInSpec = motion(150), placementSpec = motion(180), fadeOutSpec = motion(120)), onLong = { c.threadMenu(e) }) { c.open(e.key) }
+    val pointer = LocalConfiguration.current.screenWidthDp >= 600
+    fun archive(e: Entry) {
+        opened = null; asking = null
+        places = places + (e.key to order.indexOf(e.key).coerceAtLeast(0))
+        gone = gone + e.key
+        archived = e
+        v.archive(e.key, true) { error -> if (error != null) { gone = gone - e.key; if (archived?.key == e.key) archived = null } }
+    }
+    fun ask(e: Entry) { opened = null; asking = e.key }
+    Box(modifier.fillMaxWidth()) {
+        LazyColumn(
+            Modifier.fillMaxSize().touching { touching = it },
+            state = list,
+            contentPadding = PaddingValues(bottom = 8.dp),
+        ) {
+            dated(shown, now) { e ->
+                val keys: @Composable RowScope.(Boolean) -> Unit = { swiped -> RowKeys(e, swiped, { archive(e) }) { ask(e) } }
+                SwipeRow(
+                    open = opened == e.key, count = if (e.deletable) 2 else 1,
+                    onOpen = { open -> opened = if (open) e.key else null; if (open && asking == e.key) asking = null },
+                    keys = { keys(true) },
+                    modifier = Modifier.animateItem(fadeInSpec = motion(150), placementSpec = motion(180), fadeOutSpec = motion(120)),
+                ) {
+                    ActivityRow(
+                        e, now, Modifier.padding(horizontal = 8.dp, vertical = 1.dp), onLong = { c.threadMenu(e) },
+                        hoverKeys = if (pointer) { { keys(false) } } else null,
+                        confirm = if (asking == e.key) { { DeleteConfirm(onDelete = { asking = null; gone = gone + e.key; v.send("delete", "key" to e.key) }) { asking = null } } } else null,
+                    ) { if (opened != null) opened = null else c.open(e.key) }
+                }
+            }
+            // A month is listed; the rest comes a page at a time as the list reaches its end.
+            if (v.home.older > 0) item(key = "older") {
+                LaunchedEffect(v.home.older, v.home.entries.size) { v.send("older") }
+                T(
+                    "Older conversations · ${v.home.older}",
+                    Modifier.fillMaxWidth().press { v.send("older") }.padding(start = 18.dp, top = 14.dp, bottom = 10.dp),
+                    size = Size.Caption, color = p.faint, lines = 1,
+                )
+            }
+            // Until the view sends Home (its Mitosis starting), words rather than an empty list.
+            if (v.home.machines.isEmpty()) item(key = "loading") {
+                T("Reading conversations…", Modifier.padding(horizontal = 18.dp, vertical = 18.dp), color = p.meta)
+            }
         }
-        // Until the view sends Home (its Mitosis starting), words rather than an empty list.
-        if (v.home.machines.isEmpty()) item(key = "loading") {
-            T("Reading conversations…", Modifier.padding(horizontal = 18.dp, vertical = 18.dp), color = p.meta)
+        // Archived: the row went at once; for 5 s it can come back.
+        val rise = with(LocalDensity.current) { 6.dp.roundToPx() }
+        AnimatedVisibility(
+            archived != null, Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp),
+            enter = fadeIn(motion(160)) + slideInVertically(motion(160)) { rise }, exit = fadeOut(motion(120, Motion.In)),
+        ) {
+            var last by remember { mutableStateOf(archived) }
+            if (archived != null) last = archived
+            Row(
+                Modifier.height(36.dp).lift().clip(Capsule).background(p.float).padding(start = 16.dp, end = 6.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                T("Archived", size = 13.sp, color = p.fg, lines = 1)
+                T("·", size = 13.sp, color = p.faint, lines = 1)
+                T("undo", Modifier.clip(Capsule).press {
+                    last?.let { e -> archived = null; back = back + (e.key to e); gone = gone - e.key; v.archive(e.key, false) }
+                }.padding(horizontal = 10.dp, vertical = 6.dp), size = 13.sp, color = p.fg, weight = Strong, lines = 1)
+            }
         }
     }
+}
+
+/**
+ * A row that a left swipe opens onto its [keys], behind it at its right; a right swipe, or a tap
+ * on the row, closes it. It settles open past half way or on a leftward flick, in 180 ms (cut
+ * under reduced motion). [count] is how many 64-wide keys it reveals.
+ */
+@Composable
+private fun SwipeRow(open: Boolean, count: Int, onOpen: (Boolean) -> Unit, keys: @Composable RowScope.() -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val reveal = with(LocalDensity.current) { (KeyWidth * count + 8.dp).toPx() }
+    val x = remember { mutableFloatStateOf(0f) }
+    val reduced = LocalReducedMotion.current
+    val latest by rememberUpdatedState(onOpen)
+    LaunchedEffect(open, reveal) {
+        val to = if (open) -reveal else 0f
+        if (reduced) x.floatValue = to else animate(x.floatValue, to, animationSpec = tween(180, easing = Motion.Out)) { v, _ -> x.floatValue = v }
+    }
+    Box(modifier.fillMaxWidth()) {
+        if (x.floatValue < 0f) Row(Modifier.matchParentSize().padding(end = 8.dp, top = 1.dp, bottom = 1.dp), horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.End), content = keys)
+        Box(
+            Modifier.fillMaxWidth().graphicsLayer { translationX = x.floatValue }.background(p.side)
+                .draggable(
+                    rememberDraggableState { d -> x.floatValue = (x.floatValue + d).coerceIn(-reveal, 0f) },
+                    Orientation.Horizontal,
+                    onDragStopped = { speed ->
+                        val go = x.floatValue < -reveal / 2 && speed < 600f || speed < -600f
+                        latest(go)
+                        val to = if (go) -reveal else 0f
+                        if (reduced) x.floatValue = to else animate(x.floatValue, to, animationSpec = tween(180, easing = Motion.Out)) { v, _ -> x.floatValue = v }
+                    },
+                ),
+        ) { content() }
+    }
+}
+
+/** How wide a swiped row's keys are. */
+private val KeyWidth = 64.dp
+
+/**
+ * A row's archive and delete keys: behind it when [swiped] (archive on `sunk`, delete in crimson,
+ * the row's height), else on hover in place of its age (24 square, 14 glyphs in `faint`, `fg`
+ * under the pointer). Delete is there only when the view can delete the conversation.
+ */
+@Composable
+private fun RowScope.RowKeys(e: Entry, swiped: Boolean, archive: () -> Unit, delete: () -> Unit) {
+    if (swiped) {
+        Box(Modifier.width(KeyWidth).fillMaxHeight().clip(Pane).background(p.sunk).press(onClick = archive).semantics { contentDescription = "archive conversation" }, contentAlignment = Alignment.Center) {
+            ArchiveIcon(p.fg, size = 16.dp)
+        }
+        if (e.deletable) Box(Modifier.width(KeyWidth).fillMaxHeight().clip(Pane).background(p.crimson).press(onClick = delete).semantics { contentDescription = "delete conversation" }, contentAlignment = Alignment.Center) {
+            TrashIcon(Ink.White, size = 16.dp)
+        }
+    } else {
+        HoverKey("archive conversation", archive) { ink -> ArchiveIcon(ink, size = 14.dp) }
+        if (e.deletable) HoverKey("delete conversation", delete) { ink -> TrashIcon(ink, size = 14.dp) }
+    }
+}
+
+@Composable
+private fun HoverKey(description: String, onClick: () -> Unit, glyph: @Composable (Color) -> Unit) {
+    val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val hovered by source.collectIsHoveredAsState()
+    Box(Modifier.size(24.dp).clip(Soft).hoverable(source).press(onClick = onClick).semantics { contentDescription = description }, contentAlignment = Alignment.Center) {
+        glyph(if (hovered) p.fg else p.faint)
+    }
+}
+
+/** Delete asks first, in place of the row's subtitle: `Delete forever?` in crimson, then `delete` and `keep`. */
+@Composable
+private fun DeleteConfirm(onDelete: () -> Unit, onKeep: () -> Unit) = Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    T("Delete forever?", Modifier.weight(1f, fill = false), size = Size.Secondary, color = failInk(), lines = 1)
+    Box(Modifier.clip(Soft).background(p.crimson).press(onClick = onDelete).padding(horizontal = 8.dp, vertical = 3.dp)) { T("delete", size = Size.Caption, color = Ink.White, lines = 1, mono = true) }
+    Box(Modifier.clip(Soft).background(p.recessed).press(onClick = onKeep).padding(horizontal = 8.dp, vertical = 3.dp)) { T("keep", size = Size.Caption, color = p.fg, lines = 1, mono = true) }
 }
 
 /**
@@ -224,28 +372,40 @@ fun subtitle(e: Entry): AnnotatedString {
  * title is semibold and its age in `fg`, as the desktop's sidebar says it; semibold too when it needs you.
  */
 @Composable
-fun ActivityRow(e: Entry, now: Long, modifier: Modifier = Modifier, selected: Boolean = false, onLong: (() -> Unit)? = null, onClick: () -> Unit) =
+fun ActivityRow(
+    e: Entry, now: Long, modifier: Modifier = Modifier, selected: Boolean = false, onLong: (() -> Unit)? = null,
+    hoverKeys: (@Composable RowScope.() -> Unit)? = null, confirm: (@Composable () -> Unit)? = null, onClick: () -> Unit,
+) {
+    val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val hovered by source.collectIsHoveredAsState()
     Column(
-        modifier.fillMaxWidth().clip(Pane).background(if (selected) (if (p.dark) p.recessed else p.sunk) else Color.Transparent).press(onLong = onLong, onClick = onClick)
+        modifier.fillMaxWidth().clip(Pane).background(if (selected) (if (p.dark) p.recessed else p.sunk) else Color.Transparent).hoverable(source).press(onLong = onLong, onClick = onClick)
             .padding(start = 10.dp, end = 10.dp, top = 9.dp, bottom = 10.dp)
             .semantics { if (e.unread > 0 && !selected) stateDescription = "${e.unread} new" },
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        // With hover keys, the line keeps their 24 of room, so a row never grows under the pointer.
+        Row(Modifier.heightIn(min = if (hoverKeys != null) 24.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
             val news = e.unread > 0 && !selected
             T(named(e.title), Modifier.weight(1f), size = Size.Item, weight = if (selected || e.state == "asking" || news) Strong else Regular, lines = 1)
             Spacer(Modifier.width(10.dp))
             when {
+                // With a pointer over it, the row's keys take its age's place.
+                hovered && hoverKeys != null -> Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically, content = hoverKeys)
                 e.state == "working" && e.since > 0 -> BasicText(clock(now - e.since), style = mono(Size.Caption, p.amber, Light))
                 e.state == "asking" -> T("now", size = Size.Caption, color = p.ruptureInk, lines = 1)
                 else -> T(ago(e.modified, now), size = Size.Caption, color = if (news) p.fg else p.faint, lines = 1)
             }
         }
-        val line = subtitle(e)
-        Crossfade(line, Modifier.fillMaxWidth(), motion(150), label = "preview") { text ->
-            BasicText(text, style = type(Size.Secondary), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        if (confirm != null) confirm()
+        else {
+            val line = subtitle(e)
+            Crossfade(line, Modifier.fillMaxWidth(), motion(150), label = "preview") { text ->
+                BasicText(text, style = type(Size.Secondary), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            }
         }
     }
+}
 
 /** Numerals in the Light face, as running times are set. */
 @Composable

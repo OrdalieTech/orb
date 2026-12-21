@@ -242,6 +242,41 @@ fun ArrowIcon(dir: IconDir, color: Color, modifier: Modifier = Modifier, size: D
         }
     }
 
+/** An archive box: its lid, the box under it and a handle slot. */
+@Composable
+fun ArchiveIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 14.dp) =
+    BytesizeCanvas(color, modifier, size) {
+        rect(2f, 5f, 28f, 7f)
+        path {
+            moveTo(5f, 12f)
+            lineTo(5f, 28f)
+            lineTo(27f, 28f)
+            lineTo(27f, 12f)
+        }
+        line(12f, 18f, 20f, 18f)
+    }
+
+/** A bin: its lid with a handle, the bin and two ribs. */
+@Composable
+fun TrashIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 14.dp) =
+    BytesizeCanvas(color, modifier, size) {
+        line(3f, 8f, 29f, 8f)
+        path {
+            moveTo(12f, 8f)
+            lineTo(12f, 4f)
+            lineTo(20f, 4f)
+            lineTo(20f, 8f)
+        }
+        path {
+            moveTo(7f, 8f)
+            lineTo(9f, 28f)
+            lineTo(23f, 28f)
+            lineTo(25f, 8f)
+        }
+        line(13f, 13f, 13f, 23f)
+        line(19f, 13f, 19f, 23f)
+    }
+
 /** Bytesize folder outline with top rule. */
 @Composable
 fun FolderIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 15.dp) =
