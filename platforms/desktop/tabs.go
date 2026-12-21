@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -357,12 +356,10 @@ func (a *app) workspaceTabs() {
 						if dirty {
 							ui.Text("•").Style(s.FontSize(small), s.FontWeight(s.Weight(strong)), s.TextColor(p().ruptureInk))
 						}
+						// An answer it gave out of sight: the dot the sidebar's rows have; a question keeps
+						// its ink and no dot.
 						if unread > 0 && !wsActive && !asking {
-							badge := "(" + map[bool]string{true: "99+", false: strconv.Itoa(unread)}[unread > 99] + ")"
-							if lay.badgeMode == "compact" {
-								badge = map[bool]string{true: "99", false: strconv.Itoa(unread)}[unread > 99]
-							}
-							ui.Text(badge).Style(s.TextColor(pal.fg), s.FontSize(labelSize+1), s.FontWeight(s.Weight(strong)))
+							unreadDot()
 						}
 						// A file or terminal tab closes; a conversation never does.
 						if wsActive && isClientTab(pane.tab) {

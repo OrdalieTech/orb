@@ -43,7 +43,6 @@ type tabLayoutItem struct {
 	w, padL, padR, innerGap float32
 	label                   string
 	mode                    string // "full", "smart", "split"
-	badgeMode               string // "text", "compact"
 	panes                   []tabPaneLayout
 }
 
@@ -175,10 +174,6 @@ func computeTabLayout(tabs []tabLayoutInput, stripWidth float32) tabLayoutResult
 			activeIdx = i
 		}
 	}
-	badgeMode := "text"
-	if veryCrowded {
-		badgeMode = "compact"
-	}
 
 	mins := make([]float32, n)
 	wants := make([]float32, n)
@@ -247,7 +242,7 @@ func computeTabLayout(tabs []tabLayoutInput, stripWidth float32) tabLayoutResult
 			}
 			mins[i], wants[i] = gMin, max(gMin, gMax)
 			weights[i] = map[bool]float32{true: 2.2, false: 1.0}[t.active]
-			items[i] = tabLayoutItem{mode: "split", badgeMode: badgeMode}
+			items[i] = tabLayoutItem{mode: "split"}
 			splits[i] = sp
 			continue
 		}
@@ -269,7 +264,7 @@ func computeTabLayout(tabs []tabLayoutInput, stripWidth float32) tabLayoutResult
 		}
 		unrW := float32(0)
 		if !isAct && !isAsk && t.unread > 0 {
-			unrW = map[bool]float32{true: 12, false: 20}[badgeMode == "compact"] + ig
+			unrW = 7 + ig // the unread dot
 		}
 
 		if isAct {
@@ -293,7 +288,7 @@ func computeTabLayout(tabs []tabLayoutInput, stripWidth float32) tabLayoutResult
 			fl := max(float32(46), min(nat, heroFloor))
 			cp := max(fl, min(nat, map[bool]float32{true: 180, false: 242}[narrow]))
 			mins[i], wants[i], weights[i] = fl, cp, 2.4
-			items[i] = tabLayoutItem{padL: pl, padR: pr, innerGap: ig, label: lbl, mode: "full", badgeMode: badgeMode}
+			items[i] = tabLayoutItem{padL: pl, padR: pr, innerGap: ig, label: lbl, mode: "full"}
 		} else {
 			pl, pr := float32(7), float32(7)
 			if spacious {
@@ -321,7 +316,7 @@ func computeTabLayout(tabs []tabLayoutInput, stripWidth float32) tabLayoutResult
 			fl := max(float32(26), min(nat, baseFloor+unrW))
 			cp := max(fl, min(nat, baseCap+unrW))
 			mins[i], wants[i], weights[i] = fl, cp, map[bool]float32{true: 1.4, false: 1.0}[isNear]
-			items[i] = tabLayoutItem{padL: pl, padR: pr, innerGap: ig, label: lbl, mode: "smart", badgeMode: badgeMode}
+			items[i] = tabLayoutItem{padL: pl, padR: pr, innerGap: ig, label: lbl, mode: "smart"}
 		}
 	}
 

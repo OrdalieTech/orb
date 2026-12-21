@@ -517,6 +517,7 @@ func (a *app) sbRowBody(it sbItem, active, keyed bool) {
 			ui.Text(it.title).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.FontSize(navSize), s.FontWeight(weight), s.TextColor(pal.fg), s.SingleLine(true), s.Ellipsis("…"))
 			switch {
 			case it.state == "asking":
+				// A question keeps its red now, and no dot.
 				ui.Text("now").Style(s.FontSize(labelSize), s.TextColor(pal.ruptureInk), s.SingleLine(true), s.NoShrink(true), underKeys)
 			case it.state == "working" && it.since > 0:
 				liveClock(it.since, labelSize, pal.amber).Style(underKeys)
@@ -528,6 +529,10 @@ func (a *app) sbRowBody(it sbItem, active, keyed bool) {
 					}
 					ui.Text(ago).Style(s.FontSize(labelSize), s.TextColor(ink), s.SingleLine(true), s.NoShrink(true), underKeys)
 				}
+			}
+			// An answer it gave out of sight: a dot after the age, until the conversation shows.
+			if it.unread > 0 && !active && it.state != "asking" {
+				unreadDot(underKeys)
 			}
 		})
 		ui.Row().Style(s.Width(s.Fill), s.Gap(0), s.Align(s.Center)).Children(func() {

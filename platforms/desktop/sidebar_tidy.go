@@ -182,6 +182,34 @@ func (a *app) undoLine() {
 	})
 }
 
+// waiting is how many conversations wait for the person: those with an answer not seen yet and
+// those asking, as Home lists them (loaded or not), less those archived or deleted here.
+func (a *app) waiting() int {
+	n := 0
+	for _, e := range a.o.home.Entries {
+		if !a.tidied[e.Key] && (e.Unread > 0 || e.Asks || e.State == "asking") {
+			n++
+		}
+	}
+	return n
+}
+
+// syncBadge puts how many conversations wait on the app's icon, when it changed: absent at zero.
+func (a *app) syncBadge() {
+	if a.setBadge == nil || a.o == nil {
+		return
+	}
+	if n := a.waiting(); n != a.badge {
+		a.badge = n
+		a.setBadge(n)
+	}
+}
+
+// unreadDot is the 7px dot of a conversation that answered while it was not on screen.
+func unreadDot(attrs ...s.Attr) ui.Element {
+	return dot(p().active, 7, false, false).Style(s.NoShrink(true), s.Of(attrs...)).Label("New answer")
+}
+
 // findAll asks the view, 150 ms after the person stops typing, for the conversations matching q
 // among all of them, so search reaches what Home no longer lists.
 func (a *app) findAll(c *ui.Context, q string) {

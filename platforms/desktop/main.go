@@ -22,7 +22,7 @@ func newApp() *app {
 		procsOpen: map[string]bool{}, procPrev: map[string][]liveProcess{}, procEnded: map[string]map[string]liveProcess{},
 		wasWorking: map[string]bool{}, newMsg: map[string]string{}, transcripts: map[string]*transcriptList{},
 		newCount: map[string]int{}, lastRow: map[string]string{}, sentTexts: map[string]map[string]bool{},
-		sbKnown: map[string]bool{}, tidied: map[string]bool{}, olderAt: -1,
+		sbKnown: map[string]bool{}, tidied: map[string]bool{}, olderAt: -1, badge: -1,
 	}
 }
 
@@ -53,6 +53,8 @@ func main() {
 		}
 	})
 	mygo.App.WhenReady(func() {
+		a.setBadge = mygo.App.SetBadgeCount // the Dock's on macOS, the taskbar's on Windows
+		a.syncBadge()
 		if runtime.GOOS == "darwin" {
 			mygo.App.SetMenu(a.menu())
 		}
