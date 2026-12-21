@@ -141,6 +141,24 @@ model selector) keep 24 of margin to the window edge and scroll inside. Checked 
   needs you. Active and hovered rows are a `sunk` fill, the active title semibold. Footer: `this computer` and the device count
   (opening devices and pairing), and one square grid button that opens Overview, Usage and
   Settings. The width is resizable by dragging the edge; no settings field.
+- **Sidebar length.** The list holds a month (owner, 2026-12-21, "no need to load all of them…
+  show them progressively and auto hide convo >30 days"): Home sends the conversations active
+  in the last 30 days, plus any working, asking, unread or open whatever its age, and counts the
+  rest (`home.older`). The list ends with `Older conversations · 412` in the date labels' style;
+  reaching it (scrolled into view, or a click) asks for the next 100 (`older` intent), which
+  arrive under their month labels, and so on. Rows draw lazily, only what is on screen and a
+  screen around, so a long history costs nothing. Search reaches everything: the panel also
+  asks the view (`search` intent, up to 50 matches over every conversation) and shows what
+  Home does not list under an `Older` label.
+- **Row actions.** On hover (desktop and web) a row's age gives way to two quiet square keys,
+  archive and delete: 14px glyphs in `faint`, `fg` under the pointer, 24 square, with tooltips.
+  Archive takes the row out at once and puts `Archived · undo` at the sidebar's foot for 5 s
+  (undo sends `archive` with `archived: false`); an undone row comes back to its place at once,
+  even under the pointer: the held order is for what changes elsewhere, not for your own undo. Delete asks in place first: the row's subtitle
+  becomes `Delete forever?` in crimson with `delete` and `keep` keys, and nothing is deleted
+  without that second click (`delete`). On phones a left swipe on a Home row reveals the same two
+  keys, archive on `sunk` and delete in crimson, with the same confirmation for delete. The
+  conversation's ⋯ menu keeps both.
 - **Conversation.** One layout for every conversation, agent run or bot chat alike; it adapts to
   what happened in it, never to a mode. Header: title, then the device diamond, device and folder;
   a conversation that belongs to a named bot (a chat-gateway bot such as a Buzz bot) shows the
