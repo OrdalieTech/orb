@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/OrdalieTech/orb/agent/extensions"
 )
@@ -176,6 +177,8 @@ type ControlTarget struct {
 	SessionID   string `json:"session_id"`
 	Revision    string `json:"session_revision"`
 	ExecutionID string `json:"execution_id,omitempty"`
+	// When the execution began, Unix ms: what an app shows as the run's time from its first look.
+	Started int64 `json:"execution_started,omitempty"`
 }
 type controlTargetKey struct{}
 type controlReservationKey struct{}
@@ -191,6 +194,7 @@ type SessionControl struct {
 	session   func() *SessionRuntime
 	revision  uint64
 	execution string
+	started   int64 // when execution began, Unix ms; 0 with none
 	changing  bool
 }
 
@@ -216,7 +220,7 @@ func (s *SessionRuntime) controlled(c *SessionControl) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.activeRuns != 0 {
-		c.execution = newExecution()
+		c.execution, c.started = newExecution(), time.Now().UnixMilli()
 	}
 	s.control.Store(c)
 }
@@ -227,7 +231,7 @@ func newExecution() string {
 	return base64.RawURLEncoding.EncodeToString(id[:])
 }
 func (c *SessionControl) targetLocked() ControlTarget {
-	t := ControlTarget{Revision: strconv.FormatUint(c.revision, 10), ExecutionID: c.execution}
+	t := ControlTarget{Revision: strconv.FormatUint(c.revision, 10), ExecutionID: c.execution, Started: c.started}
 	if s := c.session(); s != nil {
 		t.SessionID = s.Manager().GetSessionID()
 	}
@@ -306,11 +310,11 @@ func (s *SessionRuntime) beginControlRun(ctx context.Context) (func(), error) {
 		return nil, ErrControlBusy
 	}
 	execution := newExecution()
-	c.execution = execution
+	c.execution, c.started = execution, time.Now().UnixMilli()
 	return func() {
 		c.mu.Lock()
 		if c.execution == execution {
-			c.execution = ""
+			c.execution, c.started = "", 0
 		}
 		c.mu.Unlock()
 	}, nil
@@ -322,7 +326,7 @@ func (s *SessionRuntime) endControlRun() {
 	if c := s.control.Load(); c != nil {
 		c.mu.Lock()
 		if c.session() == s {
-			c.execution = ""
+			c.execution, c.started = "", 0
 		}
 		c.mu.Unlock()
 	}

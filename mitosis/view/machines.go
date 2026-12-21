@@ -366,7 +366,7 @@ func (a *App) fetch(m *machine) {
 		}
 		name = cmp.Or(page.Name, name)
 		for _, c := range page.Items {
-			found = append(found, instance{title: c.Title, cwd: c.CWD, session: c.SessionID, busy: c.State == "running", asks: c.State == "asking"})
+			found = append(found, instance{title: c.Title, cwd: c.CWD, session: c.SessionID, busy: c.State == "running", asks: c.State == "asking", since: c.Since})
 		}
 		if cursor = page.Cursor; cursor == "" {
 			break
@@ -376,31 +376,35 @@ func (a *App) fetch(m *machine) {
 
 // observe dates what changed in a machine's conversations between two reads, read at now: one
 // that appeared once the machine was read before, a state that changed, a run that began. A
-// first read dates nothing, having seen nothing happen.
+// first read dates nothing, having seen nothing happen, except a run whose machine says when it
+// began (found with since set): that is believed over what was seen, on any read.
 func observe(was, found []instance, read bool, now int64) {
 	for i := range found {
 		f := &found[i]
-		at := slices.IndexFunc(was, func(w instance) bool { return w.session == f.session })
-		if at < 0 {
-			if read {
-				f.seen = now
-				if f.busy || f.asks {
-					f.at, f.since = now, now
-				}
+		// A start from a machine whose clock runs ahead is no later than the read that saw it.
+		told := min(f.since, now)
+		f.since = 0
+		if at := slices.IndexFunc(was, func(w instance) bool { return w.session == f.session }); at >= 0 {
+			w := was[at]
+			f.seen, f.at, f.since = w.seen, w.at, w.since
+			if f.busy != w.busy || f.asks != w.asks {
+				f.at = now
 			}
-			continue
+			// A question belongs to the run that asks it.
+			switch active := f.busy || f.asks; {
+			case !active:
+				f.since = 0
+			case !w.busy && !w.asks:
+				f.since = now
+			}
+		} else if read {
+			f.seen = now
+			if f.busy || f.asks {
+				f.at, f.since = now, now
+			}
 		}
-		w := was[at]
-		f.seen, f.at, f.since = w.seen, w.at, w.since
-		if f.busy != w.busy || f.asks != w.asks {
-			f.at = now
-		}
-		// A question belongs to the run that asks it.
-		switch active := f.busy || f.asks; {
-		case !active:
-			f.since = 0
-		case !w.busy && !w.asks:
-			f.since = now
+		if told > 0 && (f.busy || f.asks) {
+			f.since, f.at = told, max(f.at, told)
 		}
 	}
 }

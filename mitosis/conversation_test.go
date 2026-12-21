@@ -15,6 +15,7 @@ type runtime struct {
 	mu               sync.Mutex
 	session, pending string
 	calls            []Call
+	started          int64 // a run under way since, Unix ms; 0 at rest
 }
 
 func (r *runtime) Invoke(_ context.Context, method string, raw json.RawMessage) (json.RawMessage, error) {
@@ -22,7 +23,11 @@ func (r *runtime) Invoke(_ context.Context, method string, raw json.RawMessage) 
 	defer r.mu.Unlock()
 	switch method {
 	case "instances.describe":
-		return JSON(map[string]any{"instance_id": "internal", "name": "title " + r.session, "cwd": "/w", "target": map[string]string{"session_id": r.session, "session_revision": "7"}, "methods": []string{"inspect", "prompt", "session.new"}}), nil
+		target := map[string]any{"session_id": r.session, "session_revision": "7"}
+		if r.started > 0 {
+			target["execution_id"], target["execution_started"] = "run", r.started
+		}
+		return JSON(map[string]any{"instance_id": "internal", "name": "title " + r.session, "cwd": "/w", "target": target, "methods": []string{"inspect", "prompt", "session.new"}}), nil
 	case "call":
 		var q Request
 		if err := json.Unmarshal(raw, &q); err != nil {
@@ -60,6 +65,33 @@ func attachRuntime(t *testing.T, b *Mitosis, session string) (*runtime, string) 
 		t.Fatal(err)
 	}
 	return r, generation
+}
+
+// A conversation under way says when its run began, so a peer reading the agent for the first time
+// can show how long it has gone; one at rest says nothing.
+func TestAgentDescribeSaysWhenARunBegan(t *testing.T) {
+	b, peer := newMitosis(t), newMitosis(t)
+	if err := b.AddGrant(Grant{Principal: peer.Principal(), Permissions: []string{"agent.list", "agent.inspect"}}); err != nil {
+		t.Fatal(err)
+	}
+	attachRuntime(t, b, "rest")
+	busy, _ := attachRuntime(t, b, "busy")
+	busy.mu.Lock()
+	busy.started = 1_700_000_000_000
+	busy.mu.Unlock()
+	raw, err := b.Handle(t.Context(), peer.PeerID(), "agent.describe", JSON(struct{}{}))
+	var agent struct{ Items []Conversation }
+	if err == nil {
+		err = json.Unmarshal(raw, &agent)
+	}
+	if err != nil || len(agent.Items) != 2 {
+		t.Fatalf("agent.describe: %+v %v", agent, err)
+	}
+	for _, c := range agent.Items {
+		if c.SessionID == "busy" && (c.State != "running" || c.Since != 1_700_000_000_000) || c.SessionID == "rest" && (c.State != "idle" || c.Since != 0) {
+			t.Fatalf("%s: %+v", c.SessionID, c)
+		}
+	}
 }
 
 // A peer addresses the agent and one of its conversations: the call reaches the runtime holding

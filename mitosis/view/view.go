@@ -342,6 +342,8 @@ func (a *App) now(in intent) (any, error) {
 		}
 		return nil, nil
 	case "show":
+		watching := func(t *tab) bool { return t.watched }
+		wasWatching := slices.ContainsFunc(a.tabs, watching)
 		// A peeking neighbor may follow, but only opening it reads or wakes it.
 		for _, t := range a.tabs {
 			shown := slices.Contains(in.Tabs, t.ID)
@@ -355,6 +357,11 @@ func (a *App) now(in intent) (any, error) {
 				}
 			}
 			t.watched = shown
+		}
+		// Back on the list from a conversation, its rows are read at once, not at the slower pace
+		// kept while the conversation showed.
+		if wasWatching && !slices.ContainsFunc(a.tabs, watching) {
+			a.wakeMachines()
 		}
 		a.balance()
 		return nil, nil
