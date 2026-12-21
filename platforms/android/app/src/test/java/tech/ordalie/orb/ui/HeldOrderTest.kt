@@ -49,6 +49,18 @@ class HeldOrderTest {
         assertEquals(listOf("a", "c"), h.order(listOf("c", "a"), 100, holding = true))
     }
 
+    /** An undone archive is the user's own doing: back to its place at once, held or not, not at the end. */
+    @Test fun aRowPutBackReturnsToItsPlaceAtOnceEvenWhileHeld() {
+        val abcd = listOf("a", "b", "c", "d")
+        val h = HeldOrder<String>().apply { order(abcd, 0, holding = false) }
+        // Archived: the view drops it, and it goes at once.
+        assertEquals(listOf("a", "c", "d"), h.order(listOf("a", "c", "d"), 100, holding = true))
+        // Undone under a finger, before the view lists it again: where it was.
+        assertEquals(abcd, h.order(listOf("a", "c", "d", "b"), 200, holding = true, back = mapOf("b" to 1)))
+        // The view lists it again (elsewhere, here first): the held order keeps it where it came back.
+        assertEquals(abcd, h.order(listOf("b", "a", "c", "d"), 300, holding = true))
+    }
+
     @Test fun aNewConversationWaitsAtTheEndOfTheHeldOrderThenTakesItsPlace() {
         val h = HeldOrder<String>().apply { order(abc, 0, holding = false) }
         val dabc = listOf("d", "a", "b", "c")

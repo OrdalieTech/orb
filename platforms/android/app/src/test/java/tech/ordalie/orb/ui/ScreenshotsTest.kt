@@ -144,7 +144,7 @@ class ScreenshotsTest {
     private fun entry(key: String, title: String, machine: String, where: String, hue: Int, folder: String, ago: Long, state: String, detail: String = "", tab: String = "", since: Long = 0, unread: Int = 0) =
         JSONObject().put("key", key).put("title", title).put("machine", machine).put("where", where).put("hue", hue).put("cwd", "/w/$folder").put("folder", folder)
             .put("modified", NOW - ago).put("state", state).put("detail", detail).put("tab", tab)
-            .put("live", state == "working").put("asks", state == "asking").apply { if (since > 0) put("since", since); if (unread > 0) put("unread", unread) }
+            .put("live", state == "working").put("asks", state == "asking").put("deletable", true).apply { if (since > 0) put("since", since); if (unread > 0) put("unread", unread) }
 
     /** Characters per second, a sample per ten seconds: a seeded walk, gone flat at the end for a row that stopped. */
     private fun trace(seed: Int, flatFrom: Int = 60): JSONObject {
@@ -248,6 +248,65 @@ class ScreenshotsTest {
         shoot("home-older")
     }
 
+    /** Home holds a month: its end says how many older conversations wait, and reaching it asks for them. */
+    @Test fun homeOlderRow() {
+        world()
+        say(home.put("t", "home").put("older", 412))
+        until("the count never came") { rt.view.home.older == 412 }
+        draw(fresh) { Home(it) }
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Older conversations · 412"))
+        compose.waitForIdle()
+        compose.onNodeWithText("Older conversations · 412").assertIsDisplayed()
+        shoot("home-older-row")
+    }
+
+    /** A row swiped left: archive and delete behind it; delete asks in place; archive leaves with an undo. */
+    @Test fun rowActions() {
+        world()
+        draw(fresh) { Home(it) }
+        fun swipe(title: String) { compose.onNodeWithText(title).performTouchInput { swipeLeft(startX = width * 0.9f, endX = width * 0.2f) }; compose.waitForIdle() }
+        swipe("Rate limiter refactor")
+        compose.onNodeWithContentDescription("delete conversation").assertIsDisplayed()
+        shoot("row-swiped")
+        compose.onNodeWithContentDescription("delete conversation").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Delete forever?").assertIsDisplayed()
+        shoot("row-delete")
+        compose.onNodeWithText("keep").performClick()
+        compose.waitForIdle()
+        swipe("Update Penpot on lab-3")
+        compose.onNodeWithContentDescription("archive conversation").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Archived").assertIsDisplayed()
+        // Both pictures within the 5 s the undo stays.
+        shoot("row-archived", settle = 300)
+    }
+
+    /** With a pointer over a row on a wide screen, its keys take its age's place. */
+    @Config(qualifiers = WIDE)
+    @Test fun rowHover() {
+        world()
+        draw(fresh) { c -> Column(Modifier.fillMaxSize().background(p.side).wrapContentWidth().widthIn(max = ReadingWidth)) { Home(c) } }
+        compose.onNodeWithText("Rate limiter refactor").performMouseInput { moveTo(center) }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("archive conversation").assertIsDisplayed()
+        shoot("row-hover") { compose.onNodeWithText("Rate limiter refactor").performMouseInput { moveTo(center) } }
+    }
+
+    /** Search reaches past Home's month: what the view finds that Home does not list comes under Older. */
+    @Test fun searchOlder() {
+        answer("search", JSONArray()
+            .put(entry("t:mac|rl", "Rate limiter refactor", "mac", "MacBook Pro", 1, "acme-api", 720_000, "done", tab = "t-rl"))
+            .put(entry("t:mac|cards", "Rate card migration", "mac", "MacBook Pro", 1, "billing", 120 * DAY, "done", "Moved the per-tenant rate cards to the new schema")))
+        world()
+        draw { c -> Search(c, {}, Modifier.fillMaxSize(), page = true) }
+        compose.onNodeWithContentDescription("search conversations").performTextInput("rate")
+        compose.mainClock.advanceTimeBy(200)
+        until("the view's matches never came") { compose.onAllNodesWithText("Rate card migration").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Older").assertIsDisplayed()
+        shoot("search-older")
+    }
+
     /** Search as Home's button pushes it: the field focused; empty, a new conversation first, then every one under the date labels; typed, the best matches first. */
     @Test fun search() {
         world()
@@ -323,7 +382,8 @@ class ScreenshotsTest {
     @Test fun settingsNav() {
         settingsWorld()
         draw { SettingsScreen(it) }
-        until("the counts never came") { compose.onAllNodesWithText("14").fetchSemanticsNodes().isNotEmpty() && compose.onAllNodesWithText("2").fetchSemanticsNodes().isNotEmpty() }
+        // Every count it checks comes on its own (the MCP one with the servers' answer): wait for all of them.
+        until("the counts never came") { listOf("14", "2", "1").all { compose.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() } }
         compose.onNodeWithText("58%").assertIsDisplayed()
         compose.onNodeWithText("1").assertIsDisplayed()
         // Machines is part of Mitosis now, its count with it.

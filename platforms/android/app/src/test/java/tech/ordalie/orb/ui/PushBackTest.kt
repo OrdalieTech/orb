@@ -135,13 +135,18 @@ class PushBackTest {
     }
 
     @Test fun aLeftwardSwipeNeverPagesAndARightwardOneGoesBackFromMidScreen() {
-        // On Home, across a row: no page comes, and the row it crossed does not open.
+        // On Home, leftward across a row: no page comes and the row does not open; it shows its keys
+        // (DESIGN.md, "Row actions"), and a tap on it puts them away.
         compose.onNodeWithText("Rate limiter refactor").performTouchInput { swipe(Offset(width * 0.85f, centerY), Offset(width * 0.15f, centerY), 200) }
         compose.waitForIdle()
         Thread.sleep(300)
         ShadowLooper.idleMainLooper()
         assertEquals("a sideways swipe opened the row it crossed", false, log.readText().contains("\"do\":\"open\""))
         assertEquals(true, onHome())
+        compose.onNodeWithContentDescription("archive conversation").assertIsDisplayed()
+        compose.onNodeWithText("Rate limiter refactor").performClick()
+        compose.waitForIdle()
+        assertEquals("a tap on an open row opened it", false, log.readText().contains("\"do\":\"open\""))
         open()
         val w = width()
         drag(w * 0.8f, w * 0.1f, 200)

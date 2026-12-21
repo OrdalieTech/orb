@@ -84,7 +84,8 @@ data class Entry(
 )
 /** Who started a conversation: [who] as lists name it (`mac · Better-orb`), [key] the starter's entry key when known. */
 data class Origin(val key: String, val who: String)
-data class Home(val machines: List<Machine> = emptyList(), val entries: List<Entry> = emptyList())
+/** Home: the machines, the conversations it lists (a month, and whatever is live or open), and how many [older] ones it holds back. */
+data class Home(val machines: List<Machine> = emptyList(), val entries: List<Entry> = emptyList(), val older: Int = 0)
 data class Span(val text: String, val bold: Boolean, val italic: Boolean, val code: Boolean, val strike: Boolean, val href: String)
 /** A block of what Orb wrote, parsed by the view; an image carries its file path or web address in [src], its alt in [text]. */
 data class Block(val type: String, val level: Int, val mark: String, val depth: Int, val spans: List<Span>, val lang: String, val text: String, val blocks: List<Block>, val rows: List<List<List<Span>>>, val src: String = "")
@@ -188,6 +189,7 @@ private fun home(o: JSONObject) = Home(
             m.list("folders") { Folder(it.optString("cwd"), it.optInt("threads"), it.optLong("modified"), it.optBoolean("live")) })
     },
     o.list("entries", ::entry),
+    o.optInt("older"),
 )
 private fun spans(a: JSONArray?) = a.map { Span(it.optString("t"), it.optBoolean("b"), it.optBoolean("i"), it.optBoolean("c"), it.optBoolean("s"), it.optString("h")) }
 private fun block(o: JSONObject): Block = Block(
@@ -376,6 +378,9 @@ class View(private val scope: CoroutineScope, orb: Orb, private val budget: Int,
 
     /** Pins a machine's channel hue (1..8) or resets to auto (0). */
     fun setHue(machine: String, hue: Int) = send("hue", "machine" to machine, "hue" to hue)
+
+    /** Up to 50 conversations, among all of them (Home's held-back ones too), that match [text]. */
+    suspend fun search(text: String): List<Entry> = ask("search", "text" to text).array.map(::entry)
 
     /** Archives or unarchives a thread by key. */
     fun archive(key: String, archived: Boolean = true, onDone: (String?) -> Unit = {}) {
