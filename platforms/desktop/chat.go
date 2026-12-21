@@ -336,7 +336,8 @@ func (a *app) conversation(t *Tab) {
 					}
 				})
 			}
-			reading().Style(style.Padding(0, logPad, 10, logPad)).Children(func() { a.dock(cur, *activity.Get()) })
+			// The dock sits 6 above the composer.
+			reading().Style(style.Padding(0, logPad, 6, logPad)).Children(func() { a.dock(cur, *activity.Get()) })
 		})
 		ui.DynamicOn(func() string {
 			_ = a.bothRev()
@@ -448,22 +449,16 @@ func (a *app) pending() {
 
 // copyButton draws a quiet "copy" trigger (unselectable so drag-selection skips it)
 // that flashes "copied" for 1.2s after writing trimmed text to the clipboard.
-func copyButton(text string) {
-	c := ui.Current()
+func copyButton(cp copier, text string) {
 	pal := p()
-	copied := ui.NewSignal(false)
 	btn := ui.Row().Style(style.Height(22), style.Padding(0, 6), style.Radius(soft), style.Align(style.Center), style.Hover(style.Background(pal.recessed))).Unselectable().Children(func() {
-		ui.Show(copied.Get, func() {
+		ui.Show(cp.copied.Get, func() {
 			ui.Text("copied").Style(style.FontSize(labelSize), style.TextColor(pal.fg))
 		}, func() {
 			ui.Text("copy").Style(style.FontSize(labelSize), style.TextColor(pal.meta))
 		})
 	})
-	onPress(btn, func() {
-		mygo.Clipboard.WriteText(strings.TrimSpace(text))
-		copied.Set(true)
-		c.After(1200*time.Millisecond, func() { copied.Set(false) })
-	})
+	onPress(btn, func() { cp.copy(strings.TrimSpace(text)) })
 }
 
 func (a *app) startEditMessage(tabID, entryID, text string) {
@@ -541,19 +536,19 @@ func (a *app) turn(rows []Row, first bool, t *Tab, list *transcriptList) {
 func (a *app) youBody(youEl ui.Element, you Row, editing bool, t *Tab, list *transcriptList) {
 	pal := p()
 	{
-		youEl.ContextMenu(panelMenu(func(m *ui.Menu) {
-			if you.EntryID != "" {
-				m.Item("Edit message").OnClick(func() {
-					a.startEditMessage(t.ID, you.EntryID, you.Text)
-					a.bump()
-				})
-			}
-			if strings.TrimSpace(you.Text) != "" {
-				m.Item("Copy message").OnClick(func() {
-					mygo.Clipboard.WriteText(you.Text)
-				})
-			}
-		})).Children(func() {
+		cp := newCopier()
+		acts := func() []action {
+			return a.youActions(cp, t, you, func() string {
+				var parts []string
+				for _, s := range youEl.SelectedTexts() {
+					if sub := sliceRunes(s.Text, s.Start, s.End); sub != "" {
+						parts = append(parts, sub)
+					}
+				}
+				return strings.TrimSpace(strings.Join(parts, "\n"))
+			})
+		}
+		youEl.ContextMenu(actionMenu(acts)).Children(func() {
 			if you.Via != "" {
 				ui.Text("from a peer").Style(style.FontSize(labelSize), style.TextColor(pal.faint)).Unselectable()
 			}
@@ -602,19 +597,23 @@ func (a *app) youBody(youEl ui.Element, you Row, editing bool, t *Tab, list *tra
 					})
 				})
 			} else if strings.TrimSpace(you.Text) != "" {
-				bubble := tokensForTab(you.Text, func(p, splitSide string) {
-					if full := resolveFilePath(t.CWD, p); full != "" {
-						a.openFile(t.Peer, full, splitSide)
-					}
-				}).Style(list.share(0.72, column), style.Padding(10, 15), style.Radius(bubbleR), style.Background(pal.sunk), style.FontSize(size), style.LineHeight(1.55), style.TextColor(pal.fg))
-				if you.EntryID != "" {
-					bubble.OnPointer(func(ev ui.PointerEvent) {
-						if ev.Kind == ui.PointerPress && ev.Clicks >= 2 {
-							a.startEditMessage(t.ID, you.EntryID, you.Text)
-							a.bump()
+				// Its ⋯ waits just before it, seen with the pointer over it.
+				ui.Row().Group().Children(func() {
+					bubble := tokensForTab(you.Text, func(p, splitSide string) {
+						if full := resolveFilePath(t.CWD, p); full != "" {
+							a.openFile(t.Peer, full, splitSide)
 						}
-					})
-				}
+					}).Style(list.share(0.72, column), style.Padding(10, 15), style.Radius(bubbleR), style.Background(pal.sunk), style.FontSize(size), style.LineHeight(1.55), style.TextColor(pal.fg))
+					if you.EntryID != "" {
+						bubble.OnPointer(func(ev ui.PointerEvent) {
+							if ev.Kind == ui.PointerPress && ev.Clicks >= 2 {
+								a.startEditMessage(t.ID, you.EntryID, you.Text)
+								a.bump()
+							}
+						})
+					}
+					more(cp, acts, style.Attach(style.AnchorBottomStart, style.AnchorBottomEnd), style.Left(-4))
+				})
 			}
 			// Branch rotation switcher: [‹]  2 / 3  [›]
 			if len(you.Branches) > 1 {
@@ -673,12 +672,23 @@ func (a *app) orbTurn(rows []Row, t *Tab, list *transcriptList) {
 
 func (a *app) orbRows(turnEl ui.Element, rows []Row, t *Tab, list *transcriptList, rec *copyRecorder, onFile func(string, string)) {
 	pal := p()
-	turnEl.CopyData(rec.copyData).ContextMenu(panelMenu(func(m *ui.Menu) {
-		if md := turnToMarkdown(rows); md != "" {
-			m.Item("Copy message as Markdown").OnClick(func() {
-				mygo.Clipboard.WriteText(md)
-			})
+	ans := answer{
+		whole: func() string { return turnToMarkdown(rows) },
+		selected: func() string {
+			if sel := turnEl.SelectedTexts(); len(sel) > 0 {
+				return strings.TrimSpace(rec.format(sel))
+			}
+			return ""
+		},
+	}
+	// Elsewhere than on a paragraph, a code block or a table (a work line, between them), the
+	// menu copies the whole answer.
+	turnCopy := newCopier()
+	turnEl.CopyData(rec.copyData).ContextMenu(actionMenu(func() []action {
+		if md := ans.whole(); md != "" {
+			return []action{{"Copy whole answer", func() { turnCopy.copy(md) }}}
 		}
+		return nil
 	})).Children(func() {
 		for i := 0; i < len(rows); i++ {
 			r := rows[i]
@@ -691,7 +701,7 @@ func (a *app) orbRows(turnEl ui.Element, rows []Row, t *Tab, list *transcriptLis
 					media = extractMentionedMedia(*rows[j].Block, t.CWD)
 					j++
 				}
-				a.answerBubbles(rows[i:j], t, rec, onFile, list)
+				a.answerBubbles(rows[i:j], t, rec, onFile, list, ans)
 				a.mentionedMediaStrip(media, t, onFile)
 				i = j - 1
 				continue
@@ -744,7 +754,7 @@ func bubbled(r Row) bool {
 
 // answerBubbles is a run of the answer's words: a bubble per message, 4px apart, one step off the
 // pane (recessed in light, raised in dark), at most 620 wide or 86% of the column.
-func (a *app) answerBubbles(rows []Row, t *Tab, rec *copyRecorder, onFile func(string, string), list *transcriptList) {
+func (a *app) answerBubbles(rows []Row, t *Tab, rec *copyRecorder, onFile func(string, string), list *transcriptList, ans answer) {
 	pal := p()
 	fill := pal.recessed
 	if pal == &dark {
@@ -760,10 +770,21 @@ func (a *app) answerBubbles(rows []Row, t *Tab, rec *copyRecorder, onFile func(s
 			words := rows[:n]
 			rows = rows[n:]
 			ui.Column().Style(list.share(0.86, 620), style.Align(style.Start)).Children(func() {
-				ui.Column().Style(style.Padding(11, 15), style.Gap(10), style.Radius(bubbleR), style.Background(fill)).Children(func() {
+				// A right-click acts on the paragraph under the pointer; the bubble's ⋯, just after
+				// it and seen with the pointer over it, on the whole bubble.
+				cp := newCopier()
+				ui.Column().Group().Style(style.Padding(11, 15), style.Gap(10), style.Radius(bubbleR), style.Background(fill)).Children(func() {
+					var blocks []Block
 					for _, r := range words {
-						a.markdown(*r.Block, prose, pal.fg, rec, 0, t, onFile)
+						b := *r.Block
+						blocks = append(blocks, b)
+						el := a.markdown(b, prose, pal.fg, rec, 0, t, onFile)
+						if blockText(b) != "" {
+							el.ContextMenu(actionMenu(func() []action { return a.answerActions(cp, t, blockText(b), ans) }))
+						}
 					}
+					more(cp, func() []action { return a.answerActions(cp, t, blocksText(blocks), ans) },
+						style.Attach(style.AnchorBottomEnd, style.AnchorBottomStart), style.Left(4))
 				})
 			})
 		}
@@ -1895,7 +1916,9 @@ func detectFilePath(raw string) (filePath string, line int, ok bool) {
 
 // markdown is one block of what Orb wrote, parsed by the view: a paragraph, heading, list item,
 // quote, code, drawing, table, image or rule.
-func (a *app) markdown(b Block, size float32, ink style.Color, rec *copyRecorder, quoteDepth int, t *Tab, onFile func(path, splitSide string)) {
+// markdown draws a block and returns its element, which a caller can give a menu: none for an
+// image it cannot show or a block it does not know.
+func (a *app) markdown(b Block, size float32, ink style.Color, rec *copyRecorder, quoteDepth int, t *Tab, onFile func(path, splitSide string)) (el ui.Element) {
 	pal := p()
 	// Words sit in the answer's bubble, so their inline code takes the next step: sunk in light,
 	// recessed in dark.
@@ -1907,17 +1930,17 @@ func (a *app) markdown(b Block, size float32, ink style.Color, rec *copyRecorder
 	switch b.Type {
 	case "p":
 		// Prose reads at most 70 characters wide.
-		e := spans(b.Spans, onFile, codeOn).Style(style.MaxWidth(proseWidth(size)), style.MarginStart(indent), style.FontSize(size), prosePull(size), style.LineHeight(1.7), style.TextColor(ink))
-		rec.record(e, mdPart{kind: "p", depth: b.Depth, quoteDepth: quoteDepth, spans: b.Spans})
+		el = spans(b.Spans, onFile, codeOn).Style(style.MaxWidth(proseWidth(size)), style.MarginStart(indent), style.FontSize(size), prosePull(size), style.LineHeight(1.7), style.TextColor(ink))
+		rec.record(el, mdPart{kind: "p", depth: b.Depth, quoteDepth: quoteDepth, spans: b.Spans})
 	case "h":
 		s := size + 1
 		if b.Level <= 2 {
 			s = size + 3
 		}
-		e := spans(b.Spans, onFile, codeOn).Style(style.MaxWidth(style.Percent(100)), style.Margin(6, 0, 0, indent), style.FontSize(s), prosePull(s), style.FontWeight(style.Weight(strong)), style.LineHeight(1.25), style.TextColor(ink))
-		rec.record(e, mdPart{kind: "h", level: b.Level, depth: b.Depth, quoteDepth: quoteDepth, spans: b.Spans})
+		el = spans(b.Spans, onFile, codeOn).Style(style.MaxWidth(style.Percent(100)), style.Margin(6, 0, 0, indent), style.FontSize(s), prosePull(s), style.FontWeight(style.Weight(strong)), style.LineHeight(1.25), style.TextColor(ink))
+		rec.record(el, mdPart{kind: "h", level: b.Level, depth: b.Depth, quoteDepth: quoteDepth, spans: b.Spans})
 	case "li":
-		ui.Row().Style(style.Width(style.Fill), style.PaddingStart(indent), style.Align(style.Start)).Children(func() {
+		el = ui.Row().Style(style.Width(style.Fill), style.PaddingStart(indent), style.Align(style.Start)).Children(func() {
 			w := size * 1.8
 			if b.Mark == "·" {
 				w = size + 1
@@ -1928,7 +1951,7 @@ func (a *app) markdown(b Block, size float32, ink style.Color, rec *copyRecorder
 		})
 	case "quote":
 		// A quote holds blocks of its own, its bar as tall as they are.
-		ui.Column().Style(style.Width(style.Fill), style.MarginStart(indent), style.PaddingStart(14), style.Gap(size*0.6), style.TextColor(pal.mute)).Children(func() {
+		el = ui.Column().Style(style.Width(style.Fill), style.MarginStart(indent), style.PaddingStart(14), style.Gap(size*0.6), style.TextColor(pal.mute)).Children(func() {
 			for _, q := range b.Blocks {
 				a.markdown(q, size, pal.mute, rec, quoteDepth+1, t, onFile)
 			}
@@ -1941,7 +1964,7 @@ func (a *app) markdown(b Block, size float32, ink style.Color, rec *copyRecorder
 		ref := fileAssetRef(resolved)
 		a.ensurePicture(ref, t.ID, 384)
 		caption := cmp.Or(b.Text, assetBase(resolved), resolved)
-		ui.Column().Style(style.Margin(8, 0, 10, indent), style.Gap(5), style.Align(style.Start)).Unselectable().Children(func() {
+		el = ui.Column().Style(style.Margin(8, 0, 10, indent), style.Gap(5), style.Align(style.Start)).Unselectable().Children(func() {
 			var box ui.Element
 			if el, bw, bh, ok := a.imageEl(ref, 384); ok {
 				w, h := float32(480), float32(300)
@@ -1986,13 +2009,17 @@ func (a *app) markdown(b Block, size float32, ink style.Color, rec *copyRecorder
 		if pal == &dark {
 			codeFill = pal.side
 		}
-		ui.Column().Style(style.Width(style.Fill), style.MarginStart(indent), style.Padding(0, 14, 13, 14), style.Radius(rowR), style.Background(codeFill)).Children(func() {
+		// Its copy key and its menu's Copy code say `copied` in the same place.
+		cp := newCopier()
+		el = ui.Column().Style(style.Width(style.Fill), style.MarginStart(indent), style.Padding(0, 14, 13, 14), style.Radius(rowR), style.Background(codeFill)).ContextMenu(actionMenu(func() []action {
+			return []action{{"Copy code", func() { cp.copy(strings.TrimSpace(b.Text)) }}}
+		})).Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Height(32), style.Margin(0, -4, 0, 0), style.Align(style.Center)).Unselectable().Children(func() {
 				if b.Lang != "" {
 					ui.Text(b.Lang).Style(style.Font(machine), style.FontSize(labelSize), style.TextColor(pal.meta), style.SingleLine(true))
 				}
 				ui.Spacer()
-				copyButton(b.Text)
+				copyButton(cp, b.Text)
 			})
 			if b.Type == "art" {
 				// A drawing scrolls, its lines flush.
@@ -2007,10 +2034,11 @@ func (a *app) markdown(b Block, size float32, ink style.Color, rec *copyRecorder
 			}
 		})
 	case "table":
-		table(b.Rows, size, indent, rec, quoteDepth, onFile)
+		el = table(b.Rows, size, indent, rec, quoteDepth, onFile)
 	case "rule":
-		ui.Box().Style(style.Height(4))
+		el = ui.Box().Style(style.Height(4))
 	}
+	return el
 }
 
 // spans is styled runs as text: bold, italic, code on a raised ground, struck, links that open.
@@ -2147,7 +2175,7 @@ func numericColumns(rows [][][]Span) []bool {
 // wrapping beyond). A table that fits in 560 spreads to the room it has up to that, its columns
 // sharing it as a browser's do; a wider one scrolls sideways, and fades at the side more of it is.
 // MyGo lays what scrolls out at an unbounded width, so only the one that fits can spread.
-func table(rows [][][]Span, size, indent float32, rec *copyRecorder, quoteDepth int, onFile func(path, splitSide string)) {
+func table(rows [][][]Span, size, indent float32, rec *copyRecorder, quoteDepth int, onFile func(path, splitSide string)) ui.Element {
 	pal := p()
 	num := numericColumns(rows)
 	cols := len(num)
@@ -2214,40 +2242,48 @@ func table(rows [][][]Span, size, indent float32, rec *copyRecorder, quoteDepth 
 			})
 		}
 	}
-	copyMenu := func(m *ui.Menu) {
-		if md := tableToMarkdown(rows); md != "" {
-			m.Item("Copy table as Markdown").OnClick(func() {
-				mygo.Clipboard.WriteText(md)
-			})
+	// Copy table copies it tab-separated, so it pastes into a sheet as a table; `copied` shows
+	// over its top end.
+	cp := newCopier()
+	copyMenu := actionMenu(func() []action {
+		if tsv := tableTSV(rows); tsv != "" {
+			return []action{{"Copy table", func() { cp.copy(tsv) }}}
 		}
-	}
-	if spread {
-		ui.Column().Style(style.Width(style.Fill), style.MaxWidth(560), style.MarginStart(indent), style.Gap(2)).ContextMenu(panelMenu(copyMenu)).Children(cells)
-		return
-	}
-	sc := ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Width(style.Fill), style.MarginStart(indent))
-	at := ui.NewScrollState()
-	// MyGo runs the carousel's wheel handler before native scrolling. A wide
-	// table must claim horizontal input itself, including momentum at either edge.
-	sc.TrackScroll(at).OnScroll(func(ev ui.ScrollEvent) bool {
-		dx, dy := ev.Distance()
-		if ev.Mods&ui.Shift != 0 && dx == 0 {
-			dx, dy = dy, 0
-		}
-		if at.MaxX() <= 0 || abs32(dx) <= abs32(dy) {
-			return false
-		}
-		at.ScrollTo(at.X()+dx, 0)
-		return true
-	}).ContextMenu(panelMenu(copyMenu)).DrawOver(func(pt *ui.Painter, r ui.Rect) {
-		if at.X() < at.MaxX()-1 {
-			x := r.X + r.W - 32
-			pt.FillPathGradient((&ui.Path{}).MoveTo(x, r.Y).LineTo(r.X+r.W, r.Y).LineTo(r.X+r.W, r.Y+r.H).LineTo(x, r.Y+r.H).Close(),
-				ui.LinearGradient{From: pal.bg.Alpha(0), To: pal.bg, Angle: 90})
-		}
+		return nil
 	})
-	sc.Children(func() {
-		ui.Column().Style(style.Gap(2)).Children(cells)
+	if spread {
+		return ui.Column().Style(style.Width(style.Fill), style.MaxWidth(560), style.MarginStart(indent), style.Gap(2)).ContextMenu(copyMenu).Children(func() {
+			cells()
+			copiedNote(cp)
+		})
+	}
+	// A wide table scrolls sideways; `copied` shows over its top end, which stays.
+	return ui.Column().Style(style.Width(style.Fill), style.MarginStart(indent)).Children(func() {
+		sc := ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Width(style.Fill))
+		at := ui.NewScrollState()
+		// MyGo runs the carousel's wheel handler before native scrolling. A wide
+		// table must claim horizontal input itself, including momentum at either edge.
+		sc.TrackScroll(at).OnScroll(func(ev ui.ScrollEvent) bool {
+			dx, dy := ev.Distance()
+			if ev.Mods&ui.Shift != 0 && dx == 0 {
+				dx, dy = dy, 0
+			}
+			if at.MaxX() <= 0 || abs32(dx) <= abs32(dy) {
+				return false
+			}
+			at.ScrollTo(at.X()+dx, 0)
+			return true
+		}).ContextMenu(copyMenu).DrawOver(func(pt *ui.Painter, r ui.Rect) {
+			if at.X() < at.MaxX()-1 {
+				x := r.X + r.W - 32
+				pt.FillPathGradient((&ui.Path{}).MoveTo(x, r.Y).LineTo(r.X+r.W, r.Y).LineTo(r.X+r.W, r.Y+r.H).LineTo(x, r.Y+r.H).Close(),
+					ui.LinearGradient{From: pal.bg.Alpha(0), To: pal.bg, Angle: 90})
+			}
+		})
+		sc.Children(func() {
+			ui.Column().Style(style.Gap(2)).Children(cells)
+		})
+		copiedNote(cp)
 	})
 }
 

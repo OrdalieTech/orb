@@ -87,6 +87,7 @@ type app struct {
 	veils             *ui.Signal[int]                // windows open over the app (Settings, a centred dialog); the app blurs under them
 	sigs              map[string]*ui.Signal[string]  // cached text-input signals keyed by id
 	drafts            map[string]string              // each conversation's draft, "" for Home's
+	pillFly           map[string]*stepFly            // each tab's pill step and the one before, for its flight
 	attachments       map[string][]pendingAttachment // per-tab pending attachments, "" for Home
 	attachSeq         int                            // monotonic id for pendingAttachment
 	focus             int                            // asked to focus the prompt box, each time it grows
