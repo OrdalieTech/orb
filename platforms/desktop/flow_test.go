@@ -30,7 +30,7 @@ func TestAWholeConversation(t *testing.T) {
 	}
 	usage := &Usage{Plan: "max", At: nowMS - 60_000, Windows: []Window{{Name: "5h", Left: 55, Resets: nowMS + 2*3600_000, Span: 5 * 3600_000}, {Name: "7d", Left: 80, Span: 7 * 24 * 3600_000}}}
 	tab := Tab{ID: "g", Title: "Gateway rate limits", Peer: self, CWD: "/home/me/acme-api", Loaded: true, Earlier: true,
-		Model: "anthropic/claude-opus-5-5", Thinking: "high", Levels: []string{"off", "low", "medium", "high"}, Models: []string{"anthropic/claude-opus-5-5"},
+		Model: "anthropic/claude-opus-5-5", Thinking: "high", Levels: []string{"off", "low", "medium", "high"}, Models: listed("anthropic/claude-opus-5-5"),
 		Context: 0.34, ContextWindow: 200_000, Tokens: 68_000, Cost: 0.42, Usage: usage}
 	entries := []Entry{{Key: "t:g", Tab: "g", Title: tab.Title, Machine: self, Folder: "acme-api", Modified: nowMS - 60_000}}
 	o := testOrb(State{Self: self, Up: true, Tabs: []Tab{tab}}, Home{Machines: machines(1), Entries: entries}, map[string][]Row{"g": rows})

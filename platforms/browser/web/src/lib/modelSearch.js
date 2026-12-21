@@ -98,12 +98,13 @@ function scoreRawToken(tok, shortLower, shortCompact, idLower, hayLower, hayComp
 }
 
 /**
- * Ranked fuzzy filter for LLM model IDs (e.g. "anthropic/claude-sonnet-4-6").
+ * Ranked fuzzy filter for models, over both id ("anthropic/claude-sonnet-4-6") and name
+ * ("Claude Sonnet 4.6"). Equal matches keep the order they come in, best first.
  *
- * @param {string[]} models
+ * @param {{id: string, name: string}[]} models
  * @param {string} query
  * @param {(providerId: string) => string} [getProviderName]
- * @returns {string[]}
+ * @returns {{id: string, name: string}[]}
  */
 export function fuzzyFilterModels(models, query, getProviderName = () => "") {
   const list = models || [];
@@ -114,7 +115,8 @@ export function fuzzyFilterModels(models, query, getProviderName = () => "") {
   const fullCompact = stripSep(trimmed);
   const scored = [];
 
-  for (const id of list) {
+  for (const model of list) {
+    const { id } = model;
     const slash = id.indexOf("/");
     const provider = slash >= 0 ? id.slice(0, slash) : "";
     const shortName = slash >= 0 ? id.slice(slash + 1) : id;
@@ -125,17 +127,18 @@ export function fuzzyFilterModels(models, query, getProviderName = () => "") {
     const hayLower = providerName ? `${idLower} ${providerName.toLowerCase()}` : idLower;
     const shortCompact = stripSep(shortLower);
     const hayCompact = stripSep(hayLower);
+    const nameLower = (model.name || "").toLowerCase();
+    const nameCompact = stripSep(nameLower);
+    const scoreToken = tok => Math.max(
+      scoreRawToken(tok, shortLower, shortCompact, idLower, hayLower, hayCompact),
+      scoreRawToken(tok, nameLower, nameCompact, nameLower, nameLower, nameCompact),
+    );
 
     let total = 0;
     let matchedAll = true;
 
     for (const tok of tokens) {
-      let best = scoreRawToken(tok, shortLower, shortCompact, idLower, hayLower, hayCompact);
-      const alias = ALIASES[tok];
-      if (alias) {
-        const aliasScore = scoreRawToken(alias, shortLower, shortCompact, idLower, hayLower, hayCompact);
-        if (aliasScore > best) best = aliasScore;
-      }
+      const best = Math.max(scoreToken(tok), ALIASES[tok] ? scoreToken(ALIASES[tok]) : 0);
       if (best <= 0) {
         matchedAll = false;
         break;
@@ -145,18 +148,12 @@ export function fuzzyFilterModels(models, query, getProviderName = () => "") {
 
     if (!matchedAll) continue;
 
-    // Bonus for full-query exact or prefix match on shortName
-    if (shortLower === trimmed || shortCompact === fullCompact) total += 500;
-    else if (shortLower.startsWith(trimmed) || shortCompact.startsWith(fullCompact)) total += 200;
+    // Bonus for full-query exact or prefix match on the short id or the name
+    if (shortCompact === fullCompact || nameCompact === fullCompact) total += 500;
+    else if (shortCompact.startsWith(fullCompact) || nameCompact.startsWith(fullCompact)) total += 200;
 
-    scored.push({ id, score: total });
+    scored.push({ model, score: total });
   }
 
-  scored.sort((a, b) => {
-    if (b.score !== a.score) return b.score - a.score;
-    if (a.id.length !== b.id.length) return a.id.length - b.id.length;
-    return a.id.localeCompare(b.id);
-  });
-
-  return scored.map(s => s.id);
+  return scored.sort((a, b) => b.score - a.score).map(s => s.model);
 }

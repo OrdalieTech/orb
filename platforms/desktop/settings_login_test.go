@@ -784,7 +784,7 @@ func TestAdversarialMultiAccountAndModelSwitching(t *testing.T) {
 		a.defaults["local"] = &Tab{
 			Model:    tc.model,
 			Thinking: tc.thinking,
-			Models:   []string{"antigravity/gemini-4-neon", "anthropic/claude-opus-4-6", "mistral/mistral-medium-latest", "openai/gpt-5.4"},
+			Models:   listed("antigravity/gemini-4-neon", "anthropic/claude-opus-4-6", "mistral/mistral-medium-latest", "openai/gpt-5.4"),
 		}
 		tt = ui.NewTester(func() {
 			a.providersScreen("local")

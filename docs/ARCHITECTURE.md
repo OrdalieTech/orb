@@ -328,7 +328,9 @@ stream → `AssistantMessageEvent`s. Implementation per D10: official SDK where 
 **Providers & catalog.** A provider = metadata (id, api shape, baseURL, auth kind, compat flags,
 models). Generated from models.dev by `go:generate` into `ai/models/generated.go` + hand-maintained
 corrections (mirroring upstream `scripts/generate-models.ts` structure); runtime refresh writes
-per-provider catalogs under `~/.orb/agent/` as upstream's models-store does. `models.json` overlay:
+per-provider catalogs under `~/.orb/agent/` as upstream's models-store does: at startup and every four
+hours, in a running conversation and in Mitosis. The scores in it, and the version numbers in the names,
+decide which models the pickers show first (`ai/models/shelf.go`, D12). `models.json` overlay:
 same semantics as upstream `docs/models.md`, including `$ENV` / `!command` apiKey interpolation and
 compat flags (`supportsDeveloperRole`, `supportsCacheControlOnTools`, `supportsToolReferences`, …).
 
@@ -395,7 +397,7 @@ existing context APIs and standard footer. Parsing native metadata remains the p
 
 `plugins/claudesessions/` owns the official SDK host, the transcript mirror, event translation,
 Claude accounts and configuration. Only CLI assembly imports it. Its embedded JavaScript runs
-on user-provided Node with `@anthropic-ai/claude-agent-sdk@0.3.280` and a user-installed, unmodified
+on user-provided Node with `@anthropic-ai/claude-agent-sdk` (0.3.354 or a later compatible release) and a user-installed, unmodified
 Claude executable. No Go dependency, vendor binary, SDK bundle or credential is embedded in Orb.
 Importing the package performs no I/O. The CLI supplies it as the default-off `claude-sessions`
 catalog row: the Claude provider, its footer and the executor exist only once that plugin is enabled.
@@ -1071,7 +1073,7 @@ dependency; a well-maintained official SDK beats reinventing a provider.
 | creack/pty | `platforms/native/mitosis/daemon` | the pseudo-terminal behind a terminal opened on a paired machine |
 | dlclark/regexp2/v2 | `internal/chromalexers` | the regexp engine chroma's lexers are written for; already in the build through chroma |
 | gofrs/flock | memory, native mitosis storage | file locking for the JSONL memory store (session/config use internal/filelock) |
-| @anthropic-ai/claude-agent-sdk 0.3.280 | optional `plugins/claudesessions` Node host | Official native session, permission and cancellation API; installed automatically on first Claude session, outside Go module and release binary |
+| @anthropic-ai/claude-agent-sdk ^0.3.354 | optional `plugins/claudesessions` Node host | Official native session, permission and cancellation API; installed automatically on first Claude session, outside Go module and release binary |
 | egoist/mygo v0.7.4 | `platforms/desktop` (its own module) | native UI, windows and packaging for the desktop app in pure Go (purego, no cgo); its terminal plugin loads libghostty-vt, pinned and bundled by `mygo build`. Never imported by Orb's module |
 | modernc.org/sqlite v1.59.0 | native CLI / opt-in SDK `platforms/native/sqlite` adapter | CGo-free SQLite 3.53.4; WAL/FULL durability, transactional documents, indexed session journals and FTS5 catalogs, memory, chat spool and bounded foreign previews; CLI explicitly owns the database lifetime |
 

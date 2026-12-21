@@ -21,6 +21,26 @@ const NAVIGATION = {
   login: "providers", providers: "providers", accounts: "providers", plugins: "plugins", mcp: "mcp",
 };
 
+// The models the mock's Orbs run, as the view describes them; the scores are the Artificial Analysis
+// Intelligence Index of 2026-12-21.
+const MODELS = {
+  "anthropic/claude-opus-5-5": { name: "Claude Opus 5.5", score: 55 },
+  "anthropic/claude-sonnet-4-6": { name: "Claude Sonnet 4.6" },
+  "anthropic/claude-opus-4-6": { name: "Claude Opus 4.6", older: true },
+  "openai/gpt-5.4": { name: "GPT-5.4" },
+  "openai/gpt-5.4-mini": { name: "GPT-5.4 mini" },
+  "openai-codex/gpt-6.3-astra": { name: "GPT-6.3 Astra", score: 61 },
+  "openai-codex/gpt-5.3-codex": { name: "GPT-5.3 Codex", older: true },
+  "google/gemini-4-neon": { name: "Gemini 4 Neon", score: 59 },
+  "google/gemini-4-argon": { name: "Gemini 4 Argon" },
+  "google/gemini-3-pro": { name: "Gemini 3 Pro", older: true },
+  "google/gemini-2.5-pro": { name: "Gemini 2.5 Pro" },
+  "google/gemini-2.5-flash": { name: "Gemini 2.5 Flash", older: true },
+  "mistral/mistral-large-latest": { name: "Mistral Large" },
+  "openrouter/anthropic/claude-sonnet-4-6": { name: "Claude Sonnet 4.6" },
+};
+const listed = ids => ids.map(id => ({ id, name: id.slice(id.indexOf("/") + 1), ...MODELS[id] }));
+
 export function generateHeavyRows(count = 2000, prefix = "r") {
   const rows = [];
   const langs = ["go", "ts", "sql", "bash"];
@@ -324,13 +344,13 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
       slots: [{ key: "tasks", lines: ["[x] Profile virtualizer", "[ ] Measure streaming P99"], alarm: false }],
       unread: 0,
       commands: [{ name: "review", hint: "code review current diff" }],
-      models: [
+      models: listed([
         "anthropic/claude-sonnet-4-6",
         "anthropic/claude-opus-4-6",
         "openai/gpt-5.4",
         "openai-codex/gpt-5.3-codex",
         "google/gemini-3-pro",
-      ],
+      ]),
     },
     {
       id: "tab-live",
@@ -362,7 +382,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
       slots: [],
       unread: 2,
       commands: [],
-      models: ["openai-codex/gpt-5.3-codex", "anthropic/claude-sonnet-4-6"],
+      models: listed(["openai-codex/gpt-5.3-codex", "anthropic/claude-sonnet-4-6"]),
     },
   ];
 
@@ -410,13 +430,13 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
       "mcp tools",
       "terminal pty",
     ];
-    const models = [
+    const models = listed([
       "anthropic/claude-sonnet-4-6",
       "anthropic/claude-opus-4-6",
       "openai/gpt-5.4",
       "openai-codex/gpt-5.3-codex",
       "google/gemini-3-pro",
-    ];
+    ]);
     for (let idx = 2; idx < requestedTabs; idx++) {
       const id = `tab-bench-${idx + 1}`;
       const isBox = idx % 3 === 0;
@@ -439,7 +459,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         earlier: true,
         streaming: false,
         status: idx % 7 === 0 ? "working…" : "",
-        model: models[idx % models.length],
+        model: models[idx % models.length].id,
         thinking: idx % 2 === 0 ? "high" : "medium",
         levels: ["off", "low", "medium", "high", "max"],
         context: Number((0.15 + ((idx * 13) % 75) / 100).toFixed(2)),
@@ -499,7 +519,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
       slots: [],
       unread: opts.unread || 0,
       commands: [],
-      models: ["google/gemini-4-neon", "anthropic/claude-opus-5-5"],
+      models: listed(["google/gemini-4-neon", "anthropic/claude-opus-5-5"]),
     });
 
     machines.push(
@@ -693,7 +713,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
       unread: 0,
       processes: subProcesses,
       commands: [],
-      models: ["anthropic/claude-sonnet-4-6"],
+      models: listed(["anthropic/claude-sonnet-4-6"]),
     });
 
     entries.push({
@@ -780,13 +800,13 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
     entries.length = 0;
     rowMap.clear();
     const cwd = "/Users/alex/code/acme-api";
-    const showcaseModels = [
+    const showcaseModels = listed([
       "anthropic/claude-opus-5-5",
       "anthropic/claude-sonnet-4-6",
       "google/gemini-4-neon",
       "google/gemini-4-argon",
       "openai-codex/gpt-6.3-astra",
-    ];
+    ]);
 
     machines.push(
       { id: selfId, name: "this browser", self: true, connected: true, version: "0.34.8", launch: false, hue: 0, running: [], folders: [] },
@@ -1027,7 +1047,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         slots: [],
         unread: 0,
         commands: [],
-        models: ["anthropic/claude-sonnet-4-6", "anthropic/claude-opus-4-6"],
+        models: listed(["anthropic/claude-sonnet-4-6", "anthropic/claude-opus-4-6"]),
       },
       {
         id: "tab-bg",
@@ -1055,7 +1075,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         slots: [],
         unread: 1,
         commands: [],
-        models: ["openai-codex/gpt-5.3-codex", "anthropic/claude-sonnet-4-6"],
+        models: listed(["openai-codex/gpt-5.3-codex", "anthropic/claude-sonnet-4-6"]),
       },
       {
         id: "tab-ask",
@@ -1090,7 +1110,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         slots: [],
         unread: 1,
         commands: [],
-        models: ["anthropic/claude-sonnet-4-6"],
+        models: listed(["anthropic/claude-sonnet-4-6"]),
       },
       {
         id: "tab-idle",
@@ -1118,7 +1138,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         slots: [],
         unread: 0,
         commands: [],
-        models: ["anthropic/claude-sonnet-4-6"],
+        models: listed(["anthropic/claude-sonnet-4-6"]),
       },
     );
 
@@ -1245,7 +1265,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         { name: "7d", left: 77, resets: nextThursday, span: 604800000 },
       ],
     };
-    const models = ["anthropic/claude-opus-5-5", "anthropic/claude-sonnet-4-6", "google/gemini-4-neon", "openai-codex/gpt-6.3-astra"];
+    const models = listed(["anthropic/claude-opus-5-5", "anthropic/claude-sonnet-4-6", "google/gemini-4-neon", "openai-codex/gpt-6.3-astra"]);
     const base = {
       remote: true, acting: false, online: true, asleep: false, loaded: true, earlier: false, streaming: false, status: "",
       model: "anthropic/claude-opus-5-5", thinking: "high", levels: ["off", "low", "medium", "high", "max"],
@@ -2876,7 +2896,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
           default: list[0],
           thinking: "medium",
           levels: ["off", "low", "medium", "high"],
-          models: list,
+          models: listed(list),
         });
       }
       if (onboardMode) {
@@ -2886,7 +2906,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         default: "anthropic/claude-sonnet-4-6",
         thinking: "high",
         levels: ["off", "low", "medium", "high", "max"],
-        models: tabs[0]?.models || ["anthropic/claude-sonnet-4-6"],
+        models: tabs[0]?.models || listed(["anthropic/claude-sonnet-4-6"]),
       });
     },
     async providers() {

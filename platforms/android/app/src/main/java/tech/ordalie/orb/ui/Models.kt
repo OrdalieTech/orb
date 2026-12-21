@@ -25,10 +25,11 @@ import tech.ordalie.orb.core.*
  * The model selector (docs/DESIGN.md, "Model selector"), a short sheet one fill step up, flat:
  * typing filters at once (no search box, a `filter 11 models` hint; a keyboard types into it
  * straight away, a touch brings the phone's up); the models grouped by provider, each provider's
- * 5-hour window used at right (amber from half); a row per model in Term Curly 13, a tick on the
- * current one, `default` on the default one (a held row makes it the default); one row of
- * reasoning keys; the account and `providers ›` at the foot. With no conversation (Home, Settings)
- * it chooses what new conversations start on, on its machine.
+ * 5-hour window used at right (amber from half); a row per model by name, a tick on the
+ * current one, `default` on the default one (a held row makes it the default), its score at right;
+ * the older ones behind one line at the end; one row of reasoning keys; the account and
+ * `providers ›` at the foot. With no conversation (Home, Settings) it chooses what new
+ * conversations start on, on its machine.
  */
 @Composable
 fun AnimatedVisibilityScope.ModelSheet(session: Tab, c: Ctx, dismiss: () -> Unit) = Sheet(dismiss, Modifier.heightIn(max = LocalConfiguration.current.screenHeightDp.dp * 0.62f), key = "model") {
@@ -45,8 +46,11 @@ fun AnimatedVisibilityScope.ModelSheet(session: Tab, c: Ctx, dismiss: () -> Unit
     // Run past the sheet, which a pick closes.
     fun default(model: String, level: String = "") = c.rt.scope.launch { c.v.makeDefault(s.peer, model, level) }
     fun choose(id: String) { if (home) default(id) else c.v.send("model", "tab" to s.id, "name" to id); dismiss() }
-    val shown = remember(s.models, query) { if (query.isBlank()) s.models else fuzzyFilterModels(s.models, query) }
-    val groups = shown.groupBy { it.substringBefore('/') }
+    var unfolded by remember { mutableStateOf(false) }
+    val shown = remember(s.models, query, unfolded, s.model, def?.model) { listedModels(s.models, query, unfolded, s.model, def?.model) }
+    val groups = shown.groupBy { it.id.substringBefore('/') }
+    val older = if (query.isBlank()) s.models.size - shown.size else 0
+    val best = s.models.maxOfOrNull { it.score } ?: 0.0
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
 
@@ -60,26 +64,36 @@ fun AnimatedVisibilityScope.ModelSheet(session: Tab, c: Ctx, dismiss: () -> Unit
         )
     }
     LazyColumn(Modifier.weight(1f, fill = false).padding(horizontal = 8.dp)) {
-        groups.forEach { (provider, ids) ->
+        groups.forEach { (provider, models) ->
             item(key = "h:$provider") {
                 Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     T(shortProvider(provider), Modifier.weight(1f), size = Size.Secondary, color = p.meta, lines = 1)
                     fiveHour(accountList, provider)?.let { (name, used) -> T("$name $used%", size = Size.Caption, color = if (used >= 50) p.amber else p.faint, mono = true, lines = 1) }
                 }
             }
-            items(ids, key = { "m:$it" }) { id ->
-                val current = id == s.model
+            items(models, key = { "m:${it.id}" }) { m ->
                 Row(
-                    Modifier.fillMaxWidth().clip(Pane).press(onLong = { default(id) }) { choose(id) }.padding(horizontal = 10.dp, vertical = 12.dp),
+                    Modifier.fillMaxWidth().clip(Pane).press(onLong = { default(m.id) }) { choose(m.id) }.padding(horizontal = 10.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    T(id.substringAfter('/'), Modifier.weight(1f), size = 13.sp, color = p.fg, mono = true, lines = 1)
-                    if (id == def?.model) T("default", size = Size.Caption, color = p.faint, mono = true, lines = 1)
-                    if (current) CheckIcon(p.fg, size = 13.dp)
+                    T(m.name, Modifier.weight(1f), size = Size.Ui, color = p.fg, lines = 1)
+                    if (m.id == def?.model) T("default", size = Size.Caption, color = p.faint, mono = true, lines = 1)
+                    if (m.id == s.model) CheckIcon(p.fg, size = 13.dp)
+                    if (m.score > 0) Column(Modifier.width(28.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        T("${m.score.roundToInt()}", size = Size.Caption, color = p.faint, mono = true, lines = 1)
+                        Box(Modifier.fillMaxWidth().height(2.dp).background(p.track)) { Box(Modifier.fillMaxWidth((m.score / best).toFloat()).fillMaxHeight().background(p.fg)) }
+                    }
                 }
             }
         }
         if (shown.isEmpty()) item(key = "none") { T("no model matches “${query.trim()}”", Modifier.padding(horizontal = 10.dp, vertical = 14.dp), size = Size.Ui, color = p.meta) }
+        if (older > 0 || shown.any { it.score > 0 }) item(key = "older") {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (older > 0) T("$older older model${if (older == 1) "" else "s"}", Modifier.clip(Pane).press { unfolded = true }.padding(horizontal = 10.dp, vertical = 12.dp), size = Size.Secondary, color = p.meta, lines = 1)
+                Spacer(Modifier.weight(1f))
+                if (best > 0) T("scores: Artificial Analysis", Modifier.padding(horizontal = 10.dp, vertical = 12.dp), size = Size.Caption, color = p.faint, lines = 1)
+            }
+        }
     }
     // Reasoning is what changes most often: it sits last, where the thumb already is.
     if (s.levels.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {

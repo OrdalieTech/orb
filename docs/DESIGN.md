@@ -380,9 +380,19 @@ another agent started names its starter in its header and in search (`<device> �
 **Model selector.** A small panel anchored to the composer's model chip (300 wide; a short
 bottom sheet on phones), one fill step up, flat: typing filters at once (no search box, a
 `filter 11 models` hint); models grouped by provider with the provider's 5-hour window used on
-the right (amber from 50%); a row per model in Term Curly 13, a tick on the current one,
-`default` on the default one (settable from the row); one row of reasoning keys; a footer with
-the account and `providers ›`. Prototype `v19-model-*`.
+the right (amber from 50%); a row per model, its name as people say it (`Claude Opus 5.6`, never
+the alias it runs under) in Orb Sans 13.5, a tick on the current one, `default` on the default one
+(settable from the row); one row of reasoning keys; a footer with the account and `providers ›`.
+Prototype `v19-model-*`.
+Only good, current models are in sight (owner, 2026-12-22): the newest of each family, scoring at
+least half of the best on the Artificial Analysis Intelligence Index, best first, plus the current
+and the default one whatever they are. The rest wait behind one quiet `147 older models` line at
+the end of the list, which unfolds them in their provider's group; typing always searches them
+all. The view decides (`score`, `older` on each model); apps only draw it. A measured model shows
+its score at the right end of its row, Term Curly 12 in `faint`, with a 28-wide bar under it on
+`track` (score out of the best one listed) in `fg`; one not measured yet shows nothing there.
+The scores' source is named once, beside the older line: `scores: Artificial Analysis`. The
+composer's chip and Settings write the model's name too.
 
 **Files and the editor.** Writing a file is as quick as writing a note:
 

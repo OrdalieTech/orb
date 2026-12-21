@@ -298,7 +298,7 @@ private struct GeneralPage: View {
                             Button {
                                 if let def, !def.models.isEmpty { nav.openModel(def, from: .general) } else { nav.openSetting(.providers(peer: peer)) }
                             } label: {
-                                DropdownKey(value: def?.shortModel.isEmpty == false ? def!.shortModel : "none")
+                                DropdownKey(value: def?.modelName.isEmpty == false ? def!.modelName : "none")
                             }
                             .buttonStyle(.press)
                             .modelPopover(.general)
@@ -583,7 +583,11 @@ struct SegmentedKeys: View {
     var body: some View {
         ViewThatFits(in: .horizontal) {
             keys
-            ScrollView(.horizontal, showsIndicators: false) { keys }
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) { keys }
+                    .onAppear { proxy.scrollTo(selected, anchor: .center) }
+                    .onChange(of: selected) { withAnimation(.snappy) { proxy.scrollTo(selected, anchor: .center) } }
+            }
         }
     }
 

@@ -858,7 +858,7 @@
             <div class="row">
               <span class="l">Model</span>
               {#if generalDefault?.machine}
-                {@render drop(def?.default ? modelName(def.default) : "pick one", e => orb.openModelDeck(null, { anchor: e.currentTarget, peer: generalDefault.machine.id }))}
+                {@render drop(def?.default ? modelName(def.default, def.models) : "pick one", e => orb.openModelDeck(null, { anchor: e.currentTarget, peer: generalDefault.machine.id }))}
               {:else}
                 <small class="v">no device yet</small>
               {/if}
@@ -919,7 +919,7 @@
               <div class="grp">
                 <div class="row">
                   <span class="l">Model<small>For new conversations on {where(activeMachine)}.</small></span>
-                  {@render drop(`${modelName(peerDefault.default)}${peerDefault.thinking ? ` · ${peerDefault.thinking}` : ""}`, e => orb.openModelDeck(null, { anchor: e.currentTarget, peer: peerId }))}
+                  {@render drop(`${modelName(peerDefault.default, peerDefault.models)}${peerDefault.thinking ? ` · ${peerDefault.thinking}` : ""}`, e => orb.openModelDeck(null, { anchor: e.currentTarget, peer: peerId }))}
                 </div>
               </div>
             {/if}

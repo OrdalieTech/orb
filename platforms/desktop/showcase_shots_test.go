@@ -27,12 +27,12 @@ func TestDesktopShowcaseScreenshots(t *testing.T) {
 	pixelID := "orb:ed25519:DEMO_PIXEL_0004"
 	cwd := "/Users/alex/code/acme-api"
 
-	models := []string{
+	models := listed(
 		"anthropic/claude-opus-5-5",
 		"anthropic/claude-sonnet-4-6",
 		"google/gemini-4-neon",
 		"openai-codex/gpt-6.3-astra",
-	}
+	)
 
 	tabs := []Tab{
 		{

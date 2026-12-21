@@ -24,7 +24,7 @@ struct OrbKitTests {
         #expect(st.here == "orb:ed25519:abc")
         #expect(st.up)
         #expect(st.tabs.count == 1)
-        #expect(st.tabs[0].shortModel == "gemini-4-neon")
+        #expect(st.tabs[0].modelName == "gemini-4-neon")
         #expect(st.tabs[0].providerID == "google")
         #expect(st.tabs[0].processes.count == 1)
         #expect(st.tabs[0].slots.count == 1)
@@ -433,29 +433,55 @@ struct OrbKitTests {
 
     // MARK: - Model Catalog & Fuzzy Search
 
+    private func models(_ json: String) throws -> [Model] {
+        try JSONDecoder().decode([Model].self, from: Data(json.utf8))
+    }
+
     @Test("Interleaved providers group into unique first-seen sections without duplicate section IDs")
-    func catalogGroupsInterleavedProviders() {
+    func catalogGroupsInterleavedProviders() throws {
         var t = Tab.blank
-        t.models = ["anthropic/claude-opus", "google/gemini-4", "anthropic/claude-sonnet", "openai/gpt-6.3"]
-        let groups = t.catalog
+        t.models = try models(#"[{"id":"anthropic/claude-opus"},{"id":"google/gemini-4"},{"id":"anthropic/claude-sonnet"},{"id":"openai/gpt-6.3"}]"#)
+        let groups = t.catalog()
         #expect(groups.map(\.provider) == ["anthropic", "google", "openai"])
-        #expect(groups[0].models == ["anthropic/claude-opus", "anthropic/claude-sonnet"])
+        #expect(groups[0].models.map(\.id) == ["anthropic/claude-opus", "anthropic/claude-sonnet"])
+    }
+
+    @Test("Older models stay folded unless current, default, unfolded or searched")
+    func olderModels() throws {
+        let reply = try JSONDecoder().decode(ModelsReply.self, from: Data(#"""
+        {"models":[
+          {"id":"anthropic/claude-opus-5-6","name":"Claude Opus 5.6","score":55},
+          {"id":"anthropic/claude-opus-5-5","name":"Claude Opus 5.5","score":54,"older":true},
+          {"id":"anthropic/claude-opus-4-8","name":"Claude Opus 4.8","older":true},
+          {"id":"openai/gpt-5","name":"GPT-5","older":true}
+        ],"default":"anthropic/claude-opus-5-6"}
+        """#.utf8))
+        var t = Tab.defaultModel(peer: "p", whereName: "Mac", reply: reply)
+        func ids(_ groups: [(provider: String, models: [Model])]) -> [String] { groups.flatMap(\.models).map(\.id) }
+
+        #expect(t.modelName == "Claude Opus 5.6")
+        #expect(ids(t.catalog()) == ["anthropic/claude-opus-5-6"])
+        #expect(t.catalog(older: true).map(\.provider) == ["anthropic", "openai"])
+        #expect(ids(t.catalog(older: true)) == reply.models.map(\.id))
+        #expect(fuzzyFilterModels(t.models, query: "opus 4.8").map(\.id) == ["anthropic/claude-opus-4-8"])
+
+        t.model = "anthropic/claude-opus-4-8"
+        #expect(ids(t.catalog(fallback: "openai/gpt-5")) == ["anthropic/claude-opus-5-6", "anthropic/claude-opus-4-8", "openai/gpt-5"])
     }
 
     @Test("Ranks exact, prefix, token, multi-whitespace, and subsequence model matches")
-    func modelSearch() {
-        let models = [
-            "anthropic/claude-opus-5-5",
-            "anthropic/claude-sonnet-4-5",
-            "google/gemini-4-argon",
-            "google/gemini-4-neon",
-            "openai-codex/gpt-6.3-astra",
-        ]
-        #expect(fuzzyFilterModels(models, query: "argon") == ["google/gemini-4-argon"])
-        #expect(fuzzyFilterModels(models, query: "cl\top").first == "anthropic/claude-opus-5-5")
-        #expect(fuzzyFilterModels(models, query: "cl   opus") == ["anthropic/claude-opus-5-5"])
-        #expect(fuzzyFilterModels(models, query: "g4n").contains("google/gemini-4-neon"))
-        #expect(fuzzyFilterModels(models, query: "zzz").isEmpty)
+    func modelSearch() throws {
+        let models = try models(#"""
+        [{"id":"anthropic/claude-opus-5-5","name":"Claude Opus 5.5"},{"id":"anthropic/claude-sonnet-4-5","name":"Claude Sonnet 4.5"},
+         {"id":"google/gemini-4-argon","name":"Gemini 4 Argon"},{"id":"google/gemini-4-neon","name":"Gemini 4 Neon"},
+         {"id":"openai-codex/gpt-6.3-astra","name":"GPT-6.3 Astra"}]
+        """#)
+        func search(_ query: String) -> [String] { fuzzyFilterModels(models, query: query).map(\.id) }
+        #expect(search("argon") == ["google/gemini-4-argon"])
+        #expect(search("cl\top").first == "anthropic/claude-opus-5-5")
+        #expect(search("cl   opus") == ["anthropic/claude-opus-5-5"])
+        #expect(search("g4n").contains("google/gemini-4-neon"))
+        #expect(search("zzz").isEmpty)
     }
 
     @Test("Camera occlusion insets clear top leading and trailing cutouts")

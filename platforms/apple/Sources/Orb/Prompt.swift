@@ -334,7 +334,7 @@ struct PromptBox: View {
                     .padding(.leading, 4)
             }
             Spacer(minLength: 4)
-            if let t = tab, !t.shortModel.isEmpty {
+            if let t = tab, !t.modelName.isEmpty {
                 modelChip(t)
             }
             if let t = tab {
@@ -393,8 +393,8 @@ struct PromptBox: View {
             if !t.models.isEmpty { nav.openModel(t, from: .composer) } else { nav.openSetting(.providers(peer: activeTarget.machine)) }
         } label: {
             HStack(spacing: 8) {
-                Text(t.shortModel)
-                    .font(.mono(13))
+                Text(t.modelName)
+                    .font(.sans(13))
                     .foregroundStyle(Ink.mute)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -408,7 +408,7 @@ struct PromptBox: View {
         }
         .buttonStyle(.press)
         .modelPopover(.composer)
-        .accessibilityLabel("Model, \(t.shortModel), \(t.thinking)")
+        .accessibilityLabel("Model, \(t.modelName), \(t.thinking)")
     }
 
     private func chip<Mark: View>(label: String, accessibility: String, @ViewBuilder mark: () -> Mark) -> some View {

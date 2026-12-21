@@ -40,7 +40,7 @@ func TestModelPopoverNeverJumpsScrollsAndClicksUnderBackgroundUpdates(t *testing
 		Model:    "anthropic/claude-model-01",
 		Thinking: "medium",
 		Levels:   []string{"off", "low", "medium", "high"},
-		Models:   models,
+		Models:   listed(models...),
 	}
 	st := State{Self: self, Up: true, Tabs: []Tab{tab}}
 	o := testOrb(st, Home{Machines: machines(0)}, map[string][]Row{

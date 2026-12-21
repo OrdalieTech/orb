@@ -132,7 +132,7 @@ func (a *app) providersScreen(peer string) {
 			if d := a.defaults[peer]; d != nil && len(d.Models) > 0 && q == "" {
 				setGroup("new conversations on "+a.machineName(peer), func() {
 					setRow("Model", "", func() {
-						key := dropKey(strings.Trim(modelName(d.Model)+" · "+d.Thinking, " ·"), nil).Label("Default model")
+						key := dropKey(strings.Trim(d.modelTitle()+" · "+d.Thinking, " ·"), nil).Label("Default model")
 						onPress(key, func() { a.chooseModelAt(d, key) })
 					})
 				})

@@ -84,7 +84,7 @@ func (a *app) composerFootIn(t *Tab, id string, tilePtr *tile, empty bool, sendN
 		ui.Row().Style(s.Gap(2), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 			if t != nil {
 				model := chipButton(func() {
-					name := cmp.Or(modelName(t.Model), "model")
+					name := cmp.Or(t.modelTitle(), "model")
 					if t.Model == "" && len(t.Models) == 0 && t.Loaded {
 						name = "connect a provider"
 					}
@@ -299,7 +299,7 @@ func (a *app) route(w float32) {
 	model, level := "model", "default"
 	var levels []string
 	if on != nil {
-		model = cmp.Or(modelName(on.Model), model)
+		model = cmp.Or(on.modelTitle(), model)
 		if on.Model == "" && len(on.Models) == 0 && on.Loaded {
 			model = "connect a provider"
 		}

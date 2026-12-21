@@ -410,29 +410,9 @@ func (s *Service) cli(ctx context.Context, method string, params json.RawMessage
 	if args == nil {
 		return nil, mitosis.Fail("invalid_params")
 	}
-	var output []byte
-	var stderrText string
-	var exitFailed bool
-	var err error
-	if s.local != nil && s.local.RunCLI != nil {
-		var stdout, stderr bytes.Buffer
-		if code := s.local.RunCLI(ctx, "", false, args, strings.NewReader(""), &stdout, &stderr); code != 0 {
-			exitFailed = true
-			stderrText = stderr.String()
-			err = errors.New("exit non-zero")
-		}
-		output = stdout.Bytes()
-	} else {
-		var exe string
-		exe, err = s.loginExecutable()
-		if err != nil {
-			return nil, err
-		}
-		output, err = exec.CommandContext(ctx, exe, args...).Output()
-		if exit := (*exec.ExitError)(nil); errors.As(err, &exit) {
-			exitFailed = true
-			stderrText = string(exit.Stderr)
-		}
+	output, stderrText, exitFailed, err := s.runCLI(ctx, args)
+	if err != nil && !exitFailed && output == nil {
+		return nil, err
 	}
 	if method == "host.plugins" || strings.HasPrefix(method, "host.accounts") || strings.HasPrefix(method, "host.models") {
 		// A refused account or model switch still says why, as an error line.
@@ -452,6 +432,41 @@ func (s *Service) cli(ctx context.Context, method string, params json.RawMessage
 		s.notify()
 	}
 	return mitosis.JSON(struct{}{}), nil
+}
+
+// runCLI runs an orb command on this machine, in this process where the platform has no other.
+func (s *Service) runCLI(ctx context.Context, args []string) (output []byte, complaint string, failed bool, err error) {
+	if s.local != nil && s.local.RunCLI != nil {
+		var stdout, stderr bytes.Buffer
+		if code := s.local.RunCLI(ctx, "", false, args, strings.NewReader(""), &stdout, &stderr); code != 0 {
+			return stdout.Bytes(), stderr.String(), true, errors.New("exit non-zero")
+		}
+		return stdout.Bytes(), "", false, nil
+	}
+	exe, err := s.loginExecutable()
+	if err != nil {
+		return nil, "", false, err
+	}
+	output, err = exec.CommandContext(ctx, exe, args...).Output()
+	if exit := (*exec.ExitError)(nil); errors.As(err, &exit) {
+		return output, string(exit.Stderr), true, err
+	}
+	return output, "", false, err
+}
+
+// keepModels refreshes this machine's model catalogs while Mitosis runs, so what its apps and new
+// conversations offer is never older than a few hours, whoever last opened a terminal here.
+func (s *Service) keepModels(every time.Duration) {
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	for {
+		_, _, _, _ = s.runCLI(s.ctx, []string{"update", "--models"})
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
 }
 
 func (s *Service) notify() {

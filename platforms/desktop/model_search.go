@@ -59,10 +59,10 @@ func fuzzyTextScore(target, query string) (int, bool) {
 	return total, true
 }
 
-// fuzzyFilterModels filters and ranks model IDs (e.g. "anthropic/claude-sonnet-4-6") against
+// fuzzyFilterModels filters and ranks models by id (e.g. "anthropic/claude-sonnet-4-6") or name against
 // a whitespace-separated query. Every token must match (AND, any order), ignoring separators
 // (- _ . / : space) and supporting shorthand aliases and ordered subsequence matching.
-func fuzzyFilterModels(models []string, query string) []string {
+func fuzzyFilterModels(models []Model, query string) []Model {
 	q := strings.ToLower(strings.TrimSpace(query))
 	if q == "" {
 		return models
@@ -74,24 +74,24 @@ func fuzzyFilterModels(models []string, query string) []string {
 	fullNorm := normalizeModel(q)
 
 	type scored struct {
-		id    string
+		model Model
 		score int
 	}
 	var hits []scored
-	for _, id := range models {
-		if sc, ok := scoreModel(id, q, fullNorm, tokens); ok {
-			hits = append(hits, scored{id: id, score: sc})
+	for _, m := range models {
+		provider, _, _ := strings.Cut(m.ID, "/")
+		byID, okID := scoreModel(m.ID, q, fullNorm, tokens)
+		byName, okName := scoreModel(provider+"/"+m.Name, q, fullNorm, tokens)
+		if okID || okName {
+			hits = append(hits, scored{model: m, score: max(byID, byName)})
 		}
 	}
 	slices.SortStableFunc(hits, func(a, b scored) int {
-		if a.score != b.score {
-			return b.score - a.score
-		}
-		return len(a.id) - len(b.id)
+		return b.score - a.score
 	})
-	out := make([]string, len(hits))
+	out := make([]Model, len(hits))
 	for i, h := range hits {
-		out[i] = h.id
+		out[i] = h.model
 	}
 	return out
 }

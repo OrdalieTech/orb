@@ -45,7 +45,7 @@ func redesignDemo(now time.Time, chatLive bool) (State, Home, map[string][]Row) 
 	at := now.Truncate(10 * time.Second).UnixMilli()
 	nowMS := now.UnixMilli()
 	mac, prod, phone := "orb:ed25519:DEMO_MACBOOK_0001", "orb:ed25519:DEMO_PROD_EU_0002", "orb:ed25519:DEMO_IPHONE_0003"
-	models := []string{"anthropic/claude-opus-5-5", "anthropic/claude-sonnet-5", "openai-codex/gpt-6"}
+	models := listed("anthropic/claude-opus-5-5", "anthropic/claude-sonnet-5", "openai-codex/gpt-6")
 	levels := []string{"off", "low", "medium", "high", "xhigh"}
 	usage := &Usage{Plan: "max", At: nowMS - 2*60_000, Windows: []Window{
 		{Name: "5h", Left: 42, Resets: nowMS + (3*60+42)*60_000, Span: 5 * 3600_000},
@@ -254,8 +254,19 @@ func redesignDemo(now time.Time, chatLive bool) (State, Home, map[string][]Row) 
 }
 
 // demoModels are the models the Settings and model panel shots list.
-var demoModels = []string{"anthropic/claude-opus-5-5", "anthropic/claude-sonnet-4-6", "anthropic/claude-haiku-5-5",
-	"openai-codex/gpt-6.3-astra", "openai-codex/gpt-6-mini", "google/gemini-3-pro"}
+var demoModels = []Model{
+	{ID: "claude-sessions/fable", Name: "Claude Fable 5.2", Score: 62},
+	{ID: "claude-sessions/opus", Name: "Claude Opus 5.6"},
+	{ID: "claude-sessions/sonnet", Name: "Claude Sonnet 5.6"},
+	{ID: "claude-sessions/haiku", Name: "Claude Haiku 5.5", Score: 34},
+	{ID: "claude-sessions/claude-opus-5-5", Name: "Claude Opus 5.5", Score: 55, Older: true},
+	{ID: "claude-sessions/claude-opus-4-8", Name: "Claude Opus 4.8", Older: true},
+	{ID: "openai-codex/gpt-6.3-astra", Name: "GPT-6.3 Astra", Score: 61},
+	{ID: "openai-codex/gpt-6.2-sol", Name: "GPT-6.2 Sol", Score: 54},
+	{ID: "openai-codex/gpt-6-luna", Name: "GPT-6 Luna", Score: 24, Older: true},
+	{ID: "google/gemini-4-neon", Name: "Gemini 4 Neon", Score: 59},
+	{ID: "google/gemini-2.5-pro", Name: "Gemini 2.5 Pro", Older: true},
+}
 
 // demoAccounts are the accounts the shots sign in with, each provider's windows used.
 func demoAccounts() []Account {
@@ -393,7 +404,7 @@ func shootScene(t *testing.T, scene, theme string, now time.Time, w, h, scale fl
 	case "new", "new-focus":
 		mac := "orb:ed25519:DEMO_MACBOOK_0001"
 		a.defaults[mac] = &Tab{Peer: mac, Where: "MacBook Pro", Loaded: true, Model: "anthropic/claude-opus-5-5", Thinking: "high",
-			Levels: []string{"off", "low", "medium", "high", "xhigh"}, Models: []string{"anthropic/claude-opus-5-5"}}
+			Levels: []string{"off", "low", "medium", "high", "xhigh"}, Models: listed("anthropic/claude-opus-5-5")}
 		a.showHome(true)
 		a.aimHome(mac, "/Users/alex/code/acme-api")
 		delete(a.reading, mac) // the test Orb answers no models: keep the demo default
@@ -478,7 +489,7 @@ func shootScene(t *testing.T, scene, theme string, now time.Time, w, h, scale fl
 	case "settings-general", "settings-providers", "settings-usage", "settings-mitosis", "settings-plugins", "settings-mcp", "settings-shortcuts":
 		show("rate")
 		// The test Orb answers nothing: Settings reads the demo's providers, plugins and servers.
-		a.fresh = &Tab{Peer: self, Loaded: true, Model: "anthropic/claude-sonnet-4-6", Thinking: "high", Models: demoModels, Levels: []string{"off", "low", "medium", "high"}}
+		a.fresh = &Tab{Peer: self, Loaded: true, Model: "claude-sessions/opus", Thinking: "high", Models: demoModels, Levels: []string{"off", "low", "medium", "high"}}
 		a.defaults[self] = a.fresh
 		demoSettings(a)
 		a.settings()
@@ -492,7 +503,7 @@ func shootScene(t *testing.T, scene, theme string, now time.Time, w, h, scale fl
 	case "model-panel":
 		for i := range o.state.Tabs {
 			if o.state.Tabs[i].ID == "rate" {
-				o.state.Tabs[i].Models = demoModels
+				o.state.Tabs[i].Models, o.state.Tabs[i].Model = demoModels, "claude-sessions/opus"
 				o.state.Tabs[i].Levels = []string{"off", "low", "medium", "high"}
 			}
 		}
@@ -507,7 +518,7 @@ func shootScene(t *testing.T, scene, theme string, now time.Time, w, h, scale fl
 		a.chooseModel(o.tab("rate"), true)
 		drain(o)
 		delete(a.reading, mac) // the test Orb answers no default: keep the demo's
-		a.defaults[mac] = &Tab{Peer: mac, Loaded: true, Model: "anthropic/claude-sonnet-4-6", Thinking: "high", Models: demoModels}
+		a.defaults[mac] = &Tab{Peer: mac, Loaded: true, Model: "claude-sessions/opus", Thinking: "high", Models: demoModels}
 		a.accountsOf, a.accounts = mac, demoAccounts()
 		a.bump()
 		frames(tt, o)

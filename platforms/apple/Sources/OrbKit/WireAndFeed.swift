@@ -393,34 +393,34 @@ public func formatCompactTokens(_ tokens: Int64) -> String {
     return String(format: "%.1fM", Double(tokens) / 1_000_000.0)
 }
 
-/// Fuzzy model filter matching Android's ModelSearch: token prefix/subsequence scoring.
-public func fuzzyFilterModels(_ models: [String], query: String) -> [String] {
+/// Fuzzy model filter over ids and names: token prefix/subsequence scoring, ties in list order.
+public func fuzzyFilterModels(_ models: [Model], query: String) -> [Model] {
     let tokens = query.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
     guard !tokens.isEmpty else { return models }
-    var scored: [(model: String, score: Int)] = []
+    var scored: [(model: Model, score: Int)] = []
     for m in models {
-        let lower = m.lowercased()
-        let name = m.split(separator: "/", maxSplits: 1).last.map(String.init)?.lowercased() ?? lower
+        let id = m.id.lowercased()
+        let names = [id.split(separator: "/", maxSplits: 1).last.map(String.init) ?? id, m.name.lowercased()]
         var total = 0
         var matched = true
         for tok in tokens {
-            if name == tok { total += 120 }
-            else if name.hasPrefix(tok) { total += 90 }
-            else if lower.contains(tok) { total += 60 }
-            else {
-                var idx = name.startIndex
-                var ok = true
-                for ch in tok {
-                    if let found = name[idx...].firstIndex(of: ch) {
-                        idx = name.index(after: found)
-                    } else {
-                        ok = false; break
-                    }
-                }
-                if ok { total += 25 } else { matched = false; break }
-            }
+            if names.contains(tok) { total += 120 }
+            else if names.contains(where: { $0.hasPrefix(tok) }) { total += 90 }
+            else if id.contains(tok) || names[1].contains(tok) { total += 60 }
+            else if names.contains(where: { holds(tok, in: $0) }) { total += 25 }
+            else { matched = false; break }
         }
         if matched { scored.append((m, total)) }
     }
-    return scored.sorted { a, b in a.score != b.score ? a.score > b.score : a.model < b.model }.map(\.model)
+    return scored.sorted { $0.score > $1.score }.map(\.model)
+}
+
+/// Whether `name` has the characters of `token` in order.
+private func holds(_ token: String, in name: String) -> Bool {
+    var rest = name[...]
+    for ch in token {
+        guard let found = rest.firstIndex(of: ch) else { return false }
+        rest = rest[rest.index(after: found)...]
+    }
+    return true
 }

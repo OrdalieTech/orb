@@ -5,6 +5,10 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+Model lists show the newest good model of each family under its name, best first, with its Artificial Analysis Intelligence Index, and keep the older ones behind one row, in every app and in the terminal: 204 models become 42. Typing still searches them all.
+
+New models show up by themselves: a running conversation and Mitosis refresh the lists every four hours, `orb update --models` asks every signed-in account, and Claude Code sessions follow new releases of Claude's SDK, each tried before it replaces the last. Claude's models are named with their version ("Claude Opus 5.6") instead of `opus`.
+
 ## [0.37.0] - 2026-12-21
 
 Opening a conversation is faster everywhere: one whose Orb is not running shows its saved messages at once while its Orb starts, instead of waiting for it, and a long one is read from its end back to the latest compaction instead of whole.

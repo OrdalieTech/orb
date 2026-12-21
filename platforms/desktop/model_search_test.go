@@ -6,7 +6,7 @@ import (
 )
 
 func TestFuzzyFilterModels(t *testing.T) {
-	models := []string{
+	models := listed(
 		"anthropic/claude-opus-5-5",
 		"anthropic/claude-sonnet-4-6",
 		"anthropic/claude-haiku-4-5",
@@ -16,7 +16,7 @@ func TestFuzzyFilterModels(t *testing.T) {
 		"google/gemini-4-neon",
 		"google/gemini-2.5-pro",
 		"deepseek/deepseek-r1",
-	}
+	)
 
 	tests := []struct {
 		name      string
@@ -29,7 +29,7 @@ func TestFuzzyFilterModels(t *testing.T) {
 			name:    "empty query returns all",
 			query:   "   ",
 			wantTop: "anthropic/claude-opus-5-5",
-			wantIn:  models,
+			wantIn:  modelIDs(models),
 		},
 		{
 			name:    "separator-agnostic version 54 matches 5.4",
@@ -94,7 +94,7 @@ func TestFuzzyFilterModels(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := fuzzyFilterModels(models, tc.query)
+			got := modelIDs(fuzzyFilterModels(models, tc.query))
 			if len(got) == 0 {
 				t.Fatalf("fuzzyFilterModels(%q) returned empty, want top %q", tc.query, tc.wantTop)
 			}
@@ -116,7 +116,7 @@ func TestFuzzyFilterModels(t *testing.T) {
 }
 
 func TestFuzzyFilterModelsNoMatch(t *testing.T) {
-	models := []string{"anthropic/claude-sonnet-4-6", "openai/gpt-5.4"}
+	models := listed("anthropic/claude-sonnet-4-6", "openai/gpt-5.4")
 	if got := fuzzyFilterModels(models, "zzzznotamodel"); len(got) != 0 {
 		t.Fatalf("expected no matches, got %v", got)
 	}
@@ -133,5 +133,43 @@ func TestFuzzyTextScorePalette(t *testing.T) {
 	sub, ok2 := fuzzyTextScore("Some old demo label", "model")
 	if !ok1 || !ok2 || exact <= sub {
 		t.Fatalf("exact (%d,%v) should beat scattered (%d,%v)", exact, ok1, sub, ok2)
+	}
+}
+
+// listed are models named as their ids.
+func listed(ids ...string) []Model {
+	models := make([]Model, len(ids))
+	for i, id := range ids {
+		models[i] = Model{ID: id, Name: modelName(id)}
+	}
+	return models
+}
+
+func modelIDs(models []Model) []string {
+	ids := make([]string, len(models))
+	for i, m := range models {
+		ids[i] = m.ID
+	}
+	return ids
+}
+
+func TestTheModelListKeepsOlderModelsBehindOneRow(t *testing.T) {
+	models := []Model{
+		{ID: "a/opus", Name: "Claude Opus 5.6"}, {ID: "a/claude-opus-5-5", Name: "Claude Opus 5.5", Older: true},
+		{ID: "b/astra", Name: "GPT-6.3 Astra"}, {ID: "a/claude-opus-4-8", Name: "Claude Opus 4.8", Older: true},
+	}
+	folded := listModels(models, "", "a/claude-opus-5-5", "", false)
+	if got := modelIDs(folded); !slices.Equal(got, []string{"a/opus", "a/claude-opus-5-5", "b/astra", ""}) || folded[3].Name != "1 older model" {
+		t.Errorf("folded: %q, last %q", got, folded[len(folded)-1].Name)
+	}
+	if got := modelIDs(listModels(models, "", "a/opus", "", true)); !slices.Equal(got, []string{"a/opus", "a/claude-opus-5-5", "a/claude-opus-4-8", "b/astra"}) {
+		t.Errorf("unfolded: %q", got)
+	}
+	// An alias is found by the name it runs under, and a search reaches the older ones.
+	if got := modelIDs(listModels(models, "opus 5.6", "", "", false)); len(got) == 0 || got[0] != "a/opus" {
+		t.Errorf("search by name: %q", got)
+	}
+	if got := modelIDs(listModels(models, "opus 4.8", "", "", false)); len(got) == 0 || got[0] != "a/claude-opus-4-8" {
+		t.Errorf("search older: %q", got)
 	}
 }

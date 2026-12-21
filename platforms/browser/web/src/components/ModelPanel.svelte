@@ -7,8 +7,10 @@
 
   // The model selector (docs/DESIGN.md): a small panel anchored to what opened it (the
   // composer's model chip), a short bottom sheet on phones. Typing filters at once; ↑↓ move,
-  // ⏎ picks, ⇧⏎ makes the row the default, ←→ step the reasoning, esc closes.
+  // ⏎ picks, ⇧⏎ makes the row the default, ←→ step the reasoning, esc closes. Older models wait
+  // behind the list's last line, folded again at each opening.
   let query = $state("");
+  let older = $state(false);
   let at = $state(0);
   let input = $state(null);
   let listEl = $state(null);
@@ -29,8 +31,13 @@
   );
   let providers = $derived(orb.providersByPeer[peerId] || []);
   let accounts = $derived(orb.accountsByPeer[peerId] || []);
-  let groups = $derived(modelGroups(source.models, query, source.model, id => providers.find(p => p.id === id)?.name || ""));
-  let flat = $derived(groups.flatMap(g => g.models));
+  let list = $derived(modelGroups(source.models, {
+    query, older, current: source.model, def: def?.default,
+    providerName: id => providers.find(p => p.id === id)?.name || "",
+  }));
+  let flat = $derived(list.groups.flatMap(g => g.models));
+  let rows = $derived(flat.length + (list.hidden ? 1 : 0));
+  let best = $derived(Math.max(0, ...(source.models || []).map(m => m.score || 0)));
   let provider = $derived((source.model || "").split("/")[0]);
   let mine = $derived(accounts.filter(a => a.provider === provider));
   let account = $derived(mine.find(a => a.active) || mine[0] || null);
@@ -40,8 +47,9 @@
     if (!orb.modelDeckOpen) return;
     untrack(() => {
       query = "";
+      older = false;
       anchor = orb.modelDeckAnchor;
-      at = Math.max(0, flat.indexOf(source.model));
+      at = Math.max(0, flat.findIndex(m => m.id === source.model));
       if (peerId) orb.refreshPeerMeta(peerId);
       // On phones the keyboard would cover the sheet: a tap on the filter line starts typing.
       if (orb.wide) requestAnimationFrame(() => input?.focus({ preventScroll: true }));
@@ -75,7 +83,7 @@
   function makeDefault(id) {
     if (!peerId || !id) return;
     orb.setDefaultModel(peerId, id);
-    orb.showToast(`default model · ${modelName(id)}`);
+    orb.showToast(`default model · ${modelName(id, source.models)}`);
   }
 
   function level(l) {
@@ -84,10 +92,17 @@
   }
 
   async function move(i) {
-    if (!flat.length) return;
-    at = (i + flat.length) % flat.length;
+    if (!rows) return;
+    at = (i + rows) % rows;
     await tick();
-    listEl?.querySelector(".it.hi")?.scrollIntoView({ block: "nearest" });
+    listEl?.querySelector(".hi")?.scrollIntoView({ block: "nearest" });
+  }
+
+  // Unfolds the older models and lands on the first of them.
+  function unfold() {
+    const shown = new Set(flat);
+    older = true;
+    move(flat.findIndex(m => !shown.has(m)));
   }
 
   function onKey(e) {
@@ -97,8 +112,9 @@
       move(at + (e.key === "ArrowDown" ? 1 : -1));
     } else if (e.key === "Enter") {
       e.preventDefault();
-      if (e.shiftKey) makeDefault(flat[at]);
-      else choose(flat[at]);
+      if (e.shiftKey) makeDefault(flat[at]?.id);
+      else if (list.hidden && at === flat.length) unfold();
+      else choose(flat[at]?.id);
     } else if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
@@ -152,7 +168,7 @@
         placeholder="filter {source.models?.length || 0} models"
         aria-label="Filter models"
         aria-controls="model-list"
-        aria-activedescendant={flat[at] ? `m-${at}` : undefined}
+        aria-activedescendant={at < rows ? `m-${at}` : undefined}
         autocomplete="off"
         autocapitalize="off"
         spellcheck="false"
@@ -160,11 +176,12 @@
     </label>
 
     <div class="list scroll" id="model-list" role="listbox" bind:this={listEl}>
-      {#each groups as g (g.provider)}
+      {#each list.groups as g (g.provider)}
         {@const used = windowUsed(accounts, g.provider)}
         <div class="gh"><span>{g.provider}</span>{#if used}<span class="u" class:am={used.amber}>{used.name} {used.pct}%</span>{/if}</div>
-        {#each g.models as id (id)}
-          {@const i = flat.indexOf(id)}
+        {#each g.models as m (m.id)}
+          {@const { id } = m}
+          {@const i = flat.indexOf(m)}
           {@const current = id === source.model}
           {@const isDefault = id === def?.default}
           <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -179,18 +196,39 @@
             onpointermove={() => (at = i)}
             onclick={() => choose(id)}
           >
-            <span class="nm">{modelName(id)}</span>
+            <span class="nm">{m.name}</span>
             {#if isDefault}
               <span class="note">default</span>
             {:else if peerId}
               <button type="button" class="note set" title="Make it the default (⇧⏎)" onclick={e => { e.stopPropagation(); makeDefault(id); }}>set default</button>
             {/if}
             {#if current}<i class="tick" aria-hidden="true"></i>{/if}
+            {#if m.score}<span class="score">{Math.round(m.score)}<i aria-hidden="true"><b style:width="{(m.score / best) * 100}%"></b></i></span>{/if}
           </div>
         {/each}
-      {:else}
-        <p class="empty">{query ? "no model matches" : machine && !def && !tab ? "reading models…" : "no models yet"}</p>
       {/each}
+      {#if !rows}
+        <p class="empty">{query ? "no model matches" : machine && !def && !tab ? "reading models…" : "no models yet"}</p>
+      {:else if list.hidden || best}
+        <div class="end">
+          {#if list.hidden}
+            <!-- mousedown keeps the focus, and so the keys, on the filter. -->
+            <button
+              type="button"
+              class="older"
+              class:hi={at === flat.length}
+              id="m-{flat.length}"
+              role="option"
+              aria-selected="false"
+              tabindex="-1"
+              onmousedown={e => e.preventDefault()}
+              onpointermove={() => (at = flat.length)}
+              onclick={unfold}
+            >{list.hidden} older {list.hidden === 1 ? "model" : "models"}</button>
+          {/if}
+          {#if best}<span class="src">scores: Artificial Analysis</span>{/if}
+        </div>
+      {/if}
     </div>
 
     {#if levels.length > 1}
@@ -285,7 +323,7 @@
     height: 28px;
     padding: 0 8px;
     border-radius: var(--r-row);
-    font: 13px var(--font-mono);
+    font: 13.5px var(--font-human);
     color: var(--mute);
     cursor: pointer;
   }
@@ -298,9 +336,9 @@
     border: 0;
     background: none;
     cursor: pointer;
-    visibility: hidden;
+    display: none;
   }
-  .it:hover .set, .it.hi .set { visibility: visible; }
+  .it:hover .set, .it.hi .set { display: block; }
   .set:hover { color: var(--fg); }
   .tick {
     width: 10px;
@@ -310,6 +348,22 @@
     transform: rotate(-45deg) translateY(-2px);
     flex-shrink: 0;
   }
+  .score { width: 28px; flex-shrink: 0; text-align: right; font: 12px/14px var(--font-mono); color: var(--faint); }
+  .score i { display: block; height: 2px; background: var(--track); }
+  .score b { display: block; height: 100%; background: var(--fg); }
+  .end { display: flex; align-items: center; min-height: 28px; margin-top: 6px; font-size: 12px; color: var(--faint); }
+  .older {
+    height: 28px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: var(--r-row);
+    background: none;
+    color: var(--meta);
+    font: 12.5px var(--font-human);
+    cursor: pointer;
+  }
+  .older.hi { background: var(--pop-hi); color: var(--fg); }
+  .src { margin-left: auto; padding: 0 8px; white-space: nowrap; }
   .empty { padding: 10px 8px; font-size: 12.5px; color: var(--faint); }
   .lv {
     display: flex;
@@ -365,5 +419,6 @@
     overflow-wrap: anywhere;
   }
   .sheet .it { height: 38px; font-size: 14px; }
+  .sheet .older { height: 38px; }
   .sheet .o { padding: 5px 10px; }
 </style>

@@ -632,9 +632,9 @@ func (a *Attachment) inspect(known string) json.RawMessage {
 		for _, c := range session.Commands() {
 			d.Commands = append(d.Commands, Command{c.Name, c.Description})
 		}
-		for _, model := range session.AvailableModels() {
-			row := mitosis.Model{ID: model.ID, Provider: string(model.Provider), Name: model.Name}
-			for _, level := range ai.SupportedThinkingLevels(&model) {
+		for _, model := range session.ModelChoices() {
+			row := mitosis.Model{ID: model.ID, Provider: string(model.Provider), Name: model.Name, Score: model.Score, Older: model.Older}
+			for _, level := range ai.SupportedThinkingLevels(&model.Model) {
 				row.Thinking = append(row.Thinking, string(level))
 			}
 			d.Models = append(d.Models, row)

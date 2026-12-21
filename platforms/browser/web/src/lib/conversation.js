@@ -3,12 +3,6 @@
 import { tokens } from "./instrument.js";
 import { named } from "./utils.js";
 
-export function shortModel(raw) {
-  if (!raw) return "";
-  const i = raw.indexOf("/");
-  return i >= 0 ? raw.slice(i + 1) : raw;
-}
-
 // Reasoning as lit bars: the levels the model takes, "off" left out.
 export function levelBars(levels, thinking) {
   const shown = (levels || []).filter(l => l !== "off");
@@ -17,10 +11,10 @@ export function levelBars(levels, thinking) {
 
 // The model and reasoning a message would go to: the conversation's, or on New the aim's default.
 export function modelOf(orb, tab) {
-  if (tab) return { model: tab.model || "", thinking: tab.thinking || "", levels: tab.levels || [] };
+  if (tab) return { model: tab.model || "", models: tab.models || [], thinking: tab.thinking || "", levels: tab.levels || [] };
   const aim = orb.getAim();
   const d = aim.machine ? orb.defaultsByPeer[aim.machine.id] : null;
-  return { model: d?.default || "", thinking: d?.thinking || "", levels: d?.levels || [] };
+  return { model: d?.default || "", models: d?.models || [], thinking: d?.thinking || "", levels: d?.levels || [] };
 }
 
 export function contextOf(tab) {

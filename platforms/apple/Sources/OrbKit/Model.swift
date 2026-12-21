@@ -50,6 +50,19 @@ public struct Command: Decodable, Equatable, Hashable, Sendable {
     @D public var now: Bool
 }
 
+/// A model a conversation can run on; the view lists them best first within each provider.
+public struct Model: Decodable, Equatable, Identifiable, Sendable {
+    /// `provider/model`.
+    @D public var id: String
+    @D public var name: String
+    /// Its Artificial Analysis Intelligence Index, 0 until it is measured.
+    @D public var score: Double
+    /// Listed only by a search or once the older models are unfolded.
+    @D public var older: Bool
+
+    public var provider: String { String(id.prefix { $0 != "/" }) }
+}
+
 public struct Ask: Decodable, Hashable, Sendable {
     @D public var id: String
     @D public var owner: String
@@ -145,7 +158,7 @@ public struct Tab: Decodable, Equatable, Identifiable, Sendable {
     @D public var queued: [Queued]
     @D public var unread: Int
     @D public var commands: [Command]
-    @D public var models: [String]
+    @D public var models: [Model]
 }
 
 public extension Tab {
@@ -191,8 +204,9 @@ public extension Tab {
         return loaded ? "ready" : "loading…"
     }
 
-    var shortModel: String {
-        guard !model.isEmpty else { return "" }
+    /// The model in use as people say it, or its short id while the list doesn't hold it.
+    var modelName: String {
+        if let name = models.first(where: { $0.id == model })?.name, !name.isEmpty { return name }
         if let slash = model.firstIndex(of: "/") { return String(model[model.index(after: slash)...]) }
         return model
     }
@@ -202,13 +216,14 @@ public extension Tab {
         return String(model[..<slash])
     }
 
-    var catalog: [(provider: String, models: [String])] {
+    /// The model list by provider: the current models, the one in use and the `fallback` one new
+    /// conversations start on; with `older`, all of them.
+    func catalog(fallback: String = "", older: Bool = false) -> [(provider: String, models: [Model])] {
         var order: [String] = []
-        var grouped: [String: [String]] = [:]
-        for m in models {
-            let provider = String(m.prefix { $0 != "/" })
-            if grouped[provider] == nil { order.append(provider) }
-            grouped[provider, default: []].append(m)
+        var grouped: [String: [Model]] = [:]
+        for m in models where older || !m.older || m.id == model || m.id == fallback {
+            if grouped[m.provider] == nil { order.append(m.provider) }
+            grouped[m.provider, default: []].append(m)
         }
         return order.map { ($0, grouped[$0] ?? []) }
     }
@@ -227,7 +242,7 @@ public extension Tab {
 }
 
 public struct ModelsReply: Decodable, Equatable, Empty, Sendable {
-    @D public var models: [String]
+    @D public var models: [Model]
     @D public var `default`: String
     @D public var thinking: String
     @D public var levels: [String]

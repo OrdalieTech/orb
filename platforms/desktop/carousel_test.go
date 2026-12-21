@@ -460,9 +460,9 @@ func TestTypingInPromptBoxNeverLosesFocusInCarousel(t *testing.T) {
 
 func TestClickTabsModelSelectorAndMagneticFlick(t *testing.T) {
 	tabs := []Tab{
-		{ID: "ws-left", Title: "alpha tab", Peer: self, Where: "this computer", Model: "anthropic/claude-opus-4-6", Models: []string{"anthropic/claude-opus-4-6", "openai/gpt-5.4"}, Loaded: true},
-		{ID: "ws-center", Title: "beta tab", Peer: self, Where: "this computer", Model: "anthropic/claude-opus-4-6", Models: []string{"anthropic/claude-opus-4-6", "openai/gpt-5.4"}, Loaded: true},
-		{ID: "ws-right", Title: "gamma tab", Peer: self, Where: "this computer", Model: "openai/gpt-5.4", Models: []string{"anthropic/claude-opus-4-6", "openai/gpt-5.4"}, Loaded: true},
+		{ID: "ws-left", Title: "alpha tab", Peer: self, Where: "this computer", Model: "anthropic/claude-opus-4-6", Models: listed("anthropic/claude-opus-4-6", "openai/gpt-5.4"), Loaded: true},
+		{ID: "ws-center", Title: "beta tab", Peer: self, Where: "this computer", Model: "anthropic/claude-opus-4-6", Models: listed("anthropic/claude-opus-4-6", "openai/gpt-5.4"), Loaded: true},
+		{ID: "ws-right", Title: "gamma tab", Peer: self, Where: "this computer", Model: "openai/gpt-5.4", Models: listed("anthropic/claude-opus-4-6", "openai/gpt-5.4"), Loaded: true},
 	}
 	o := testOrb(State{Up: true, Self: self, Tabs: tabs}, Home{Machines: machines(1)}, map[string][]Row{
 		"ws-left":   {{Key: "l1", Kind: "you", Text: "left msg"}},

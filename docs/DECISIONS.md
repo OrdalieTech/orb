@@ -133,8 +133,11 @@ changes outside the kernel are cherry-picked on merit, never ported by obligatio
 - **D12 — Model catalog from direct authoritative sources.** Build-time generation uses
   models.dev's v2 catalog (`models.dev/experimental/v2.0/api.json`) for the baseline, intersects
   NVIDIA's manifest with the live NIM listing, and uses the live OpenRouter and Vercel AI Gateway APIs for those catalogs. Runtime refresh is a
-  direct models.dev fetch into the `~/.orb` cache, never a pi.dev endpoint, keeping upstream's
-  `checkedAt`/`lastModified` freshness semantics. With a ChatGPT login, startup also stores the
+  direct models.dev and OpenRouter fetch into the `~/.orb` cache, never a pi.dev endpoint, keeping upstream's
+  `checkedAt`/`lastModified` freshness semantics. OpenRouter's listing carries the Artificial Analysis
+  Intelligence Index, matched to every provider's copy of a model by its normalized id. Pickers show the
+  newest model of each family that scores at least half of the best one, and keep the rest behind one row:
+  a provider lists dozens of superseded models nobody picks. With a ChatGPT login, startup also stores the
   account's `openai-codex` models from the ChatGPT backend list Codex CLI reads. `models.json` user
   overrides behave exactly as upstream (`docs/models.md`). The image catalog is checked in as
   deterministic Go data pinned by digest; generation-time validation plus full-catalog tests stand
@@ -515,7 +518,7 @@ changes outside the kernel are cherry-picked on merit, never ported by obligatio
 | External Agent Skills discovery | compatibility addition | standard skill roots from Claude Code, Codex, OpenCode, Gemini CLI, Cursor and GitHub Copilot are imported. Pi-native and `.agents` roots keep precedence, project roots require trust, canonical files load once, first-name-wins diagnostics apply, and plugin/cache directories (including Claude Code's `skills/synced`) are never scanned. Interactive `@` completion offers badged skills at any token and inserts the canonical `/skill:name` token, drawn as an atomic `◆ name` chip. A message starting with one token keeps upstream's expansion; otherwise interactive mode prepends `/skill:name ` per distinct skill, and the kernel expands a leading run of distinct tokens into consecutive skill blocks before the message, so one message can invoke several skills. The transcript shows the chips inline and an expandable `◆ name · description` footer per skill; the HTML export template stays upstream-pinned (F6) |
 | `/share` | neutralized | local HTML export instead of pi.dev upload |
 | `/changelog`, `/arminsayshi`, `/dementedelves` | product identity | `/changelog` shows Orb's CHANGELOG.md; pi's easter eggs and the Earendil announcement image are removed |
-| Model catalog runtime refresh | neutralized | models.dev directly, not pi.dev overlays; `openai-codex` models come from the signed-in ChatGPT account (D12) |
+| Model catalog runtime refresh | neutralized | models.dev and OpenRouter directly, not pi.dev overlays; `openai-codex` models come from the signed-in ChatGPT account (D12) |
 | darwin modifier-key native addon | gap | kitty keyboard protocol where possible |
 | win32 console native addon | replaced | pure-Go console-mode calls (P2) |
 | Bundled llama.cpp extension, `packages/storage/sqlite-node` | excluded | native Node integrations cannot satisfy P2 |

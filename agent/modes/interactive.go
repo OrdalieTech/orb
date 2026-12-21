@@ -501,8 +501,17 @@ func (mode *InteractiveMode) run(ctx context.Context) int {
 	mode.setupExtensionShortcuts()
 	if mode.options.StartupModelRefresh != nil {
 		go func() {
-			if mode.options.StartupModelRefresh(ctx) == nil {
-				mode.ui.RequestRender()
+			tick := time.NewTicker(4 * time.Hour)
+			defer tick.Stop()
+			for {
+				if mode.options.StartupModelRefresh(ctx) == nil {
+					mode.ui.RequestRender()
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-tick.C:
+				}
 			}
 		}()
 	}
@@ -2375,7 +2384,7 @@ func (mode *InteractiveMode) showModelSelector(initialSearch string) {
 			}
 			mode.mu.Unlock()
 		}()
-		result := mode.selectModelSearchable(ctx, current, defaultModel, models, scoped, initialSearch)
+		result := mode.selectModelSearchable(ctx, current, defaultModel, mode.session.ModelChoices(), scoped, initialSearch)
 		if result.openAccounts {
 			mode.authenticateProvider("", false)
 			return

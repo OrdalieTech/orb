@@ -550,7 +550,7 @@ func (a *app) generalScreen() {
 		})
 		setGroup("new conversations", func() {
 			d := a.nextOn(a.o.state.Self)
-			model := modelName(d.Model)
+			model := d.modelTitle()
 			if model == "" {
 				model = map[bool]string{true: "none yet", false: "reading…"}[d.Loaded]
 			}

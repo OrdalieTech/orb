@@ -424,7 +424,7 @@ test("createMockPeer supports standalone browser mode with local API keys", asyn
   assert.deepEqual(JSON.parse(await peer.models()).models, []);
 
   const saved = JSON.parse(await peer.setKey("anthropic", "sk-ant-test"));
-  assert.ok(saved.models.some(m => m.startsWith("anthropic/")));
+  assert.ok(saved.models.some(m => m.id.startsWith("anthropic/") && m.name));
   assert.equal(JSON.parse(await peer.accounts()).length, 1);
 
   const cleared = JSON.parse(await peer.removeAccount("anthropic", "default"));

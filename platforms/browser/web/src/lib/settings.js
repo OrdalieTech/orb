@@ -39,22 +39,31 @@ export function windowUsed(accounts, provider) {
 }
 
 /**
- * The model panel's list: the models typing matches, grouped by provider, the current model's
- * provider first and the rest in the order they come (best match first while filtering).
+ * The model panel's list, grouped by provider, the current model's provider first and the rest
+ * in the order they come (best match first while filtering). Older models are left out and
+ * counted in `hidden`, except the current and the default one, until `older` unfolds them;
+ * typing searches them all.
  */
-export function modelGroups(models, query = "", current = "", providerName = () => "") {
-  const ids = fuzzyFilterModels(models || [], query, providerName);
+export function modelGroups(models, { query = "", current = "", def = "", older = false, providerName } = {}) {
+  const all = models || [];
+  const shown = query.trim() ? fuzzyFilterModels(all, query, providerName)
+    : older ? all
+      : all.filter(m => !m.older || m.id === current || m.id === def);
   const groups = new Map();
-  for (const id of ids) {
-    const p = id.includes("/") ? id.slice(0, id.indexOf("/")) : "";
+  for (const m of shown) {
+    const p = m.id.includes("/") ? m.id.slice(0, m.id.indexOf("/")) : "";
     if (!groups.has(p)) groups.set(p, []);
-    groups.get(p).push(id);
+    groups.get(p).push(m);
   }
   const mine = (current || "").split("/")[0];
-  return [...groups]
-    .sort(([a], [b]) => Number(b === mine) - Number(a === mine))
-    .map(([provider, list]) => ({ provider, models: list }));
+  return {
+    groups: [...groups]
+      .sort(([a], [b]) => Number(b === mine) - Number(a === mine))
+      .map(([provider, list]) => ({ provider, models: list })),
+    hidden: query.trim() ? 0 : all.length - shown.length,
+  };
 }
 
-/** A model's name without its provider. */
-export const modelName = id => (id || "").split("/").slice(1).join("/") || id || "";
+/** A model's name as the list it comes from has it, else its id without the provider. */
+export const modelName = (id, models) =>
+  (models || []).find(m => m.id === id)?.name || (id || "").split("/").slice(1).join("/") || id || "";

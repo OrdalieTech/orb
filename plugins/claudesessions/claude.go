@@ -41,7 +41,7 @@ import (
 )
 
 const Name = "claude-sessions"
-const SDKVersion = "0.3.280"
+const SDKVersion = "0.3.354"
 
 //go:embed host.mjs
 var hostSource string

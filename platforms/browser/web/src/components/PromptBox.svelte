@@ -7,7 +7,8 @@
   import Icon from "./Icon.svelte";
   import Dial from "./Dial.svelte";
   import Orbits from "./Orbits.svelte";
-  import { contextOf, levelBars, planShare, shortModel, usageOf } from "../lib/conversation.js";
+  import { contextOf, levelBars, planShare, usageOf } from "../lib/conversation.js";
+  import { modelName } from "../lib/settings.js";
 
   let {
     tab = null, // null = Home prompt
@@ -498,7 +499,6 @@
   let whereName = $derived(whereEntry?.where || (whereMachine?.self ? whereMachine.name || "this tab" : whereMachine?.name || tab?.where || ""));
   let whereHue = $derived(whereEntry?.hue ?? whereMachine?.hue ?? 0);
   let whereFolder = $derived(whereEntry?.folder || (tab?.cwd || "").split(/[\\/]/).filter(Boolean).pop() || "");
-  let modelName = $derived(tab ? shortModel(tab.model) : "");
   let bars = $derived(tab ? levelBars(tab.levels, tab.thinking) : { count: 0, lit: 0 });
   let ctx = $derived(contextOf(tab));
   let usage = $derived(usageOf(orb, tab));
@@ -603,7 +603,7 @@
     <div class="right">
       {#if tab}
         <button type="button" class="chip model press" onclick={e => orb.openModelDeck(tab, { anchor: e.currentTarget })} title="Model and reasoning">
-          <span class="mname">{modelName || "model"}</span>
+          <span class="mname">{modelName(tab.model, tab.models) || "model"}</span>
           {#if bars.count > 0}
             <span class="lvl" aria-label="reasoning {tab.thinking || ''}">
               {#each Array(bars.count) as _, i}<i class:on={i < bars.lit} style:height="{4 + i * (bars.count > 1 ? 9 / (bars.count - 1) : 0)}px"></i>{/each}

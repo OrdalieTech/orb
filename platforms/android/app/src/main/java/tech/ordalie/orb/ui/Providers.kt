@@ -89,7 +89,7 @@ fun ColumnScope.ProvidersScreen(c: Ctx, peer: String) {
         Field(query, "Anthropic, OpenAI, Groq…", Modifier.padding(top = 12.dp).fillMaxWidth()) { query = it }
         if (def != null) SetGroup("new conversations") {
             SetRow("Default model") {
-                DropdownKey(listOf(def.model.substringAfter('/'), def.thinking).filter(String::isNotEmpty).joinToString(" · ")) { c.deck(def) }
+                DropdownKey(listOf(def.modelName, def.thinking).filter(String::isNotEmpty).joinToString(" · ")) { c.deck(def) }
             }
         }
         if (accounts.isNotEmpty()) SetGroup("accounts", note = note) {

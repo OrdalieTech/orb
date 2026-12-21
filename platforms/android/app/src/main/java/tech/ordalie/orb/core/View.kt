@@ -33,12 +33,14 @@ data class LiveProc(
     val state: String,
     val started: Long = 0L,
 )
+/** A model a conversation can run on: [id] is "provider/id", [score] its Intelligence Index (0 unmeasured), [older] one listed only by a search or unfolded. */
+data class Model(val id: String, val name: String, val score: Double = 0.0, val older: Boolean = false)
 /** An open conversation; one with no id is Home's, what a new conversation will start on. */
 data class Tab(
     val id: String = "", val title: String = "", val peer: String = "", val where: String = "", val remote: Boolean = false, val cwd: String = "", val busy: Boolean = false,
     val online: Boolean = true, val loaded: Boolean = true, val earlier: Boolean = false, val streaming: Boolean = false, val status: String = "", val model: String = "",
     val thinking: String = "", val levels: List<String> = emptyList(), val context: Double? = null, val tokens: Long = 0L, val contextWindow: Long = 0L, val cost: Double = 0.0, val usage: Usage? = null, val ask: Ask? = null,
-    val unread: Int = 0, val commands: List<Command> = emptyList(), val models: List<String> = emptyList(), val slots: List<PluginSlot> = emptyList(),
+    val unread: Int = 0, val commands: List<Command> = emptyList(), val models: List<Model> = emptyList(), val slots: List<PluginSlot> = emptyList(),
     val asleep: Boolean = false, val acting: Boolean = false, val processes: List<LiveProc> = emptyList(),
     /** While a run is under way, when it began (Unix ms, its Orb's clock); 0 when unknown. */
     val since: Long = 0L,
@@ -49,6 +51,8 @@ data class Tab(
     val queued: List<Queued> = emptyList(),
 ) {
     val name: String get() = named(title)
+    /** Its model as people say it, the short id when its name isn't known; "" with none. */
+    val modelName: String get() = models.firstOrNull { it.id == model }?.name ?: model.substringAfter('/')
     /** What its page says before anything shows. */
     val empty: String get() = if (asleep) "asleep · a message wakes it" else if (loaded) "ready" else "loading…"
 }
@@ -145,6 +149,7 @@ fun JSONObject.strings(name: String): List<String> = optJSONArray(name)?.let { a
 private fun JSONObject.obj(name: String) = optJSONObject(name)
 
 private fun command(o: JSONObject) = Command(o.optString("name"), o.optString("hint"), o.optBoolean("now"))
+private fun model(o: JSONObject) = Model(o.optString("id"), o.optString("name"), o.optDouble("score", 0.0), o.optBoolean("older"))
 private fun window(o: JSONObject) = Window(o.optString("name"), o.optDouble("left"), o.optLong("resets"), o.optLong("span"))
 private fun trace(o: JSONObject) = Trace(o.optLong("at"), o.optJSONArray("cps")?.let { a -> (0 until a.length()).map { a.optInt(it) } }.orEmpty())
 private fun liveProc(o: JSONObject) = LiveProc(
@@ -161,7 +166,7 @@ private fun tab(o: JSONObject) = Tab(
     o.optBoolean("loaded"), o.optBoolean("earlier"), o.optBoolean("streaming"), o.optString("status"), o.optString("model"), o.optString("thinking"), o.strings("levels"),
     o.optDouble("context", Double.NaN).takeUnless { it.isNaN() }, o.optLong("tokens"), o.optLong("context_window"), o.optDouble("cost", 0.0), o.obj("usage")?.let { Usage(it.optString("plan"), it.optLong("at"), it.list("windows", ::window)) },
     o.obj("ask")?.let { Ask(it.optString("id"), it.optString("owner"), it.optString("title"), it.optString("message"), it.strings("choices"), it.optBoolean("free")) },
-    o.optInt("unread"), o.list("commands", ::command), o.strings("models"),
+    o.optInt("unread"), o.list("commands", ::command), o.list("models", ::model),
     o.list("slots") { PluginSlot(it.optString("key"), it.strings("lines"), it.optBoolean("alarm")) }, o.optBoolean("asleep"), o.optBoolean("acting"),
     o.list("processes", ::liveProc), o.optLong("since"), o.obj("trace")?.let(::trace)?.takeIf { it.cps.isNotEmpty() }, o.optBoolean("waiting"),
     o.list("queued") { Queued(it.optString("text"), it.optBoolean("steer")) },
@@ -344,7 +349,7 @@ class View(private val scope: CoroutineScope, orb: Orb, private val budget: Int,
     suspend fun readDefault(peer: String) {
         ask("models", "machine" to peer).obj?.let { o ->
             defaults[peer] = Tab(peer = peer, where = if (peer == state.self) "phone" else machine(peer)?.name.orEmpty(), model = o.optString("default"),
-                thinking = o.optString("thinking"), levels = o.strings("levels"), models = o.strings("models"))
+                thinking = o.optString("thinking"), levels = o.strings("levels"), models = o.list("models", ::model))
         }
     }
 

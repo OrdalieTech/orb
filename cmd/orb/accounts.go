@@ -277,10 +277,21 @@ func openBook(ctx context.Context) (accountBook, error) {
 	return accountBook{store: store, credentials: storage, registry: registry, settings: settings, agentDir: agentDir}, nil
 }
 
+// refreshAccountModels refreshes the models that come from the accounts signed in here: ChatGPT's,
+// Claude's, Antigravity's.
+func refreshAccountModels(ctx context.Context, agentDir string) error {
+	book, err := openBook(ctx)
+	if err != nil {
+		return err
+	}
+	return errors.Join(refreshCodexModels(ctx, agentDir, book.registry), book.registry.RefreshProviders(ctx))
+}
+
 // runModels is the model choice for apps that draw their own screens, before any session runs.
 //
-//	orb models --json                       one JSON line per model a new session can use: its
-//	                                        reasoning levels, the one it starts at, the default marked
+//	orb models --json                       one JSON line per model a new session can use, best first:
+//	                                        its name, score, whether a newer or better one stands before
+//	                                        it, its reasoning levels, the one it starts at, the default marked
 //	orb models use <provider> <id> [level]  makes that model, at that level, the one new sessions start on
 func runModels(ctx context.Context, args []string, streams cliStreams) int {
 	if slices.Contains(args, "--help") || slices.Contains(args, "-h") {
@@ -323,11 +334,11 @@ func runModels(ctx context.Context, args []string, streams cliStreams) int {
 		return 0
 	}
 	def := agent.DefaultModel(book.registry, book.settings)
-	for _, m := range book.registry.Available(nil) {
+	for _, m := range book.registry.Shelve(book.registry.Available(nil)) {
 		// As a new session picks it: the model's own level, else the default, else medium.
 		level := cmp.Or(book.settings.GetModelThinkingLevel(string(m.Provider), m.ID), book.settings.GetDefaultThinkingLevel(), ai.ModelThinkingMedium)
-		out.Emit(map[string]any{"model": string(m.Provider) + "/" + m.ID, "default": def != nil && def.Provider == m.Provider && def.ID == m.ID,
-			"levels": ai.SupportedThinkingLevels(&m), "thinking": ai.ClampThinkingLevel(&m, level)})
+		out.Emit(map[string]any{"model": string(m.Provider) + "/" + m.ID, "name": m.Name, "score": m.Score, "older": m.Older, "default": def != nil && def.Provider == m.Provider && def.ID == m.ID,
+			"levels": ai.SupportedThinkingLevels(&m.Model), "thinking": ai.ClampThinkingLevel(&m.Model, level)})
 	}
 	return 0
 }

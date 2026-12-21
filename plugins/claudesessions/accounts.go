@@ -426,8 +426,12 @@ func (p *provider) catalog() ([]ai.Model, error) {
 
 // refresh rediscovers the catalog in the background, one discovery at a time,
 // and keeps it for the next listing and start: asking Claude takes a CLI start,
-// and a listing (opening the model picker) never waits for it.
+// and a listing (opening the model picker) never waits for it. A forced refresh is waited for,
+// and brings the SDK up to date first.
 func (p *provider) refresh(refresh extensions.RefreshModelsContext) error {
+	if refresh.Force {
+		return p.discover(refresh.Signal, refresh)
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.refreshing {
@@ -440,24 +444,39 @@ func (p *provider) refresh(refresh extensions.RefreshModelsContext) error {
 			p.refreshing = false
 			p.mu.Unlock()
 		}()
-		ctx := context.Background()
-		options, err := configuredOptions(ctx, p.settings, p.agentDir, p.env)
-		if err != nil {
-			return
-		}
-		if dir := accountDir(refresh.Credential); dir != "" {
-			options.Env = withConfigDir(options.Env, dir)
-		}
-		cwd, _ := os.Getwd()
-		models, err := discoverModels(ctx, options, cwd)
-		if err != nil {
-			return
-		}
-		p.mu.Lock()
-		p.models = models
-		p.mu.Unlock()
-		p.settings.SetPluginSetting(Name, "catalog", models)
+		_ = p.discover(context.Background(), refresh)
 	}()
+	return nil
+}
+
+func (p *provider) discover(ctx context.Context, refresh extensions.RefreshModelsContext) error {
+	options, err := configuredOptions(ctx, p.settings, p.agentDir, p.env)
+	if err != nil {
+		return err
+	}
+	if dir := accountDir(refresh.Credential); dir != "" {
+		options.Env = withConfigDir(options.Env, dir)
+	}
+	cwd, _ := os.Getwd()
+	var models []ai.Model
+	if custom, _ := p.settings.GetPluginSettings(Name)["sdk"].(string); refresh.Force && custom == "" {
+		// ponytail: an update that fails (offline, a broken release) keeps the SDK in use; the next refresh tries again.
+		_ = updateSDK(ctx, p.agentDir, p.env, func(sdk string) error {
+			candidate := options
+			candidate.SDK = sdk
+			models, err = discoverModels(ctx, candidate, cwd)
+			return err
+		})
+	}
+	if len(models) == 0 {
+		if models, err = discoverModels(ctx, options, cwd); err != nil {
+			return err
+		}
+	}
+	p.mu.Lock()
+	p.models = models
+	p.mu.Unlock()
+	p.settings.SetPluginSetting(Name, "catalog", models)
 	return nil
 }
 

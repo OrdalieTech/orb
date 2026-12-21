@@ -250,7 +250,7 @@ fun PlanChip(u: Usage, onClick: () -> Unit) = FootChip("usage", onClick) {
 @Composable
 private fun RowScope.Instruments(t: Tab, c: Ctx) {
     FootChip("model", { c.chooseModel(t) }, Modifier.weight(1f, fill = false)) {
-        T(t.model.substringAfter('/').ifEmpty { if (t.loaded && !t.asleep && t.models.isEmpty()) "connect" else "model" }, Modifier.weight(1f, fill = false).widthIn(max = 140.dp), size = Size.Secondary, color = p.mute, lines = 1)
+        T(t.modelName.ifEmpty { if (t.loaded && !t.asleep && t.models.isEmpty()) "connect" else "model" }, Modifier.weight(1f, fill = false).widthIn(max = 140.dp), size = Size.Secondary, color = p.mute, lines = 1)
         Levels(t.levels, t.thinking)
     }
     if (t.context != null || t.contextWindow > 0) FootChip("context", { c.usage(t) }) {

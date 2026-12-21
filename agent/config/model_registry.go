@@ -2,6 +2,7 @@ package config
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -42,6 +43,7 @@ type ModelRegistry struct {
 	providerVersions    map[string]uint64
 	nextProviderVersion uint64
 	allowModelNetwork   bool
+	index               func() *aimodels.Index
 	revision            uint64
 	// environment supplies ambient provider credentials (the Env port).
 	environment aiauth.AuthContext
@@ -162,6 +164,31 @@ func (registry *ModelRegistry) RefreshAuth() error {
 	return registry.refreshSnapshot(base, config, authProviders)
 }
 
+// RefreshProviders asks every registered provider in use for its models now, and waits for them.
+func (registry *ModelRegistry) RefreshProviders(ctx context.Context) error {
+	registry.mu.RLock()
+	config, order, native := registry.config, append([]string(nil), registry.nativeOrder...), maps.Clone(registry.nativeProviders)
+	providerConfigs, credentials := cloneProviderConfigs(registry.providerConfigs), cloneCredentials(registry.authProviders)
+	registry.mu.RUnlock()
+	var failures []error
+	for _, id := range order {
+		if native[id].RefreshModels == nil {
+			continue
+		}
+		methods := providerAuthFromLayers(id, config, providerConfigs, native)
+		credential, err := registry.resolveRefreshCredential(ctx, id, methods, credentials[id], nil, config)
+		if err == nil && credential != nil {
+			request := registry.refreshContext(id, credential, true, true)
+			request.Signal = ctx
+			err = native[id].RefreshModels(request)
+		}
+		if err != nil {
+			failures = append(failures, fmt.Errorf("refresh %s: %w", id, err))
+		}
+	}
+	return errors.Join(failures...)
+}
+
 // Revision increments each time the registry's loaded models or credentials change.
 func (registry *ModelRegistry) Revision() uint64 {
 	registry.mu.RLock()
@@ -242,14 +269,15 @@ func (registry *ModelRegistry) refreshSnapshot(base []ai.Model, config *ModelCon
 			return fmt.Errorf("provider %q: %w", id, compositionErr)
 		}
 	}
-	errors := make([]string, 0)
+	loadErrors := make([]string, 0)
 	if config.Error() != "" {
-		errors = append(errors, config.Error())
+		loadErrors = append(loadErrors, config.Error())
 	}
-	errors = append(errors, compositionErrors...)
+	loadErrors = append(loadErrors, compositionErrors...)
 	registry.mu.Lock()
-	registry.config, registry.base, registry.all, registry.errors, registry.authProviders = config, base, all, errors, authProviders
+	registry.config, registry.base, registry.all, registry.errors, registry.authProviders = config, base, all, loadErrors, authProviders
 	registry.providerConfigs = providerConfigs
+	registry.index = sync.OnceValue(func() *aimodels.Index { return aimodels.NewIndex(base) })
 	registry.revision++
 	registry.mu.Unlock()
 	return nil
@@ -385,6 +413,15 @@ func (registry *ModelRegistry) Models() []ai.Model {
 	registry.mu.RLock()
 	defer registry.mu.RUnlock()
 	return append([]ai.Model(nil), registry.all...)
+}
+
+// Shelve orders models as pickers list them, with what the catalog says of how good and how
+// current each one is.
+func (registry *ModelRegistry) Shelve(models []ai.Model) []aimodels.Choice {
+	registry.mu.RLock()
+	index := registry.index
+	registry.mu.RUnlock()
+	return index().Shelve(models)
 }
 
 func (registry *ModelRegistry) Find(provider, id string) (ai.Model, bool) {

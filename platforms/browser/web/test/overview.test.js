@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { overviewFolder, overviewTurn, shortModel } from "../src/lib/overview.js";
+import { overviewFolder, overviewTurn } from "../src/lib/overview.js";
 
 test("overviewTurn classifies asking, running, finished with failures, and idle", () => {
   const doneRows = [
@@ -27,9 +27,7 @@ test("overviewTurn classifies asking, running, finished with failures, and idle"
   assert.equal(blank.finished, false);
 });
 
-test("shortModel and overviewFolder format key metadata concisely", () => {
-  assert.equal(shortModel("anthropic/claude-opus-4-6"), "claude-opus-4-6");
-  assert.equal(shortModel("gpt-5.4"), "gpt-5.4");
+test("overviewFolder names the folder concisely", () => {
   assert.equal(overviewFolder("/home/ordalie/orb-main/"), "orb-main");
   assert.equal(overviewFolder("/"), "");
 });

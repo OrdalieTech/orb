@@ -109,7 +109,7 @@ func TestKeyboardFirstArrowsBeatStationaryMouseAcrossAllLists(t *testing.T) {
 		Model:    "anthropic/model-01",
 		Thinking: "medium",
 		Levels:   []string{"off", "low", "medium", "high"},
-		Models:   models,
+		Models:   listed(models...),
 		Commands: []Command{
 			{Name: "alpha", Hint: "first command", Now: true},
 			{Name: "beta", Hint: "second command", Now: true},

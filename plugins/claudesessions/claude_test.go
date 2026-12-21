@@ -289,7 +289,7 @@ func TestSDKSessionResumeEventsAndApprovalIsolation(t *testing.T) {
 	}
 	s := host.Session()
 	models := s.AvailableModels()
-	if len(models) != 3 || models[0].ID != "default" || !strings.Contains(models[2].Name, "claude-opus-current") {
+	if len(models) != 3 || models[0].ID != "default" || models[2].Name != "Claude Opus Current" {
 		t.Fatalf("native catalog: %+v", models)
 	}
 	if err := s.SetModel(t.Context(), models[2]); err != nil {
@@ -1069,11 +1069,11 @@ func TestAutomaticSDKSetup(t *testing.T) {
 	if err := os.WriteFile(old, []byte("old installed SDK"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := installSDK(t.Context(), dir, env); err == nil {
+	if _, err := installSDK(t.Context(), dir, env); err == nil {
 		t.Fatal("failed installation accepted")
 	}
 	for range 2 {
-		if err := installSDK(t.Context(), dir, env); err != nil {
+		if _, err := installSDK(t.Context(), dir, env); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1924,5 +1924,54 @@ func TestAnAllowedNativeCallIsNotAskedAgain(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("an allowed call was asked again")
+	}
+}
+
+func TestTheSDKFollowsCompatibleReleases(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeFakeNPM(t, filepath.Join(bin, "npm"))
+	env := []string{"PATH=" + bin + string(os.PathListSeparator) + systemSearchPath, "TRACE_DIR=" + dir}
+	release := func(version string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, "latest"), []byte(version+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	works := func(string) error { return nil }
+	running := func() string {
+		t.Helper()
+		sdk, err := installSDK(t.Context(), dir, env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sdk
+	}
+	_, _ = installSDK(t.Context(), dir, env) // the fake npm's first install fails
+	pinned := running()
+
+	release("0.3.9998")
+	if err := updateSDK(t.Context(), dir, env, func(string) error { return errors.New("no models") }); err == nil || running() != pinned {
+		t.Fatalf("a release that does not work replaced the one in use: %v", err)
+	}
+	month := time.Now().Add(-30 * 24 * time.Hour)
+	if err := os.Chtimes(filepath.Join(sdkRoot(dir), "sdk-"+SDKVersion), month, month); err != nil {
+		t.Fatal(err)
+	}
+	if err := updateSDK(t.Context(), dir, env, works); err != nil {
+		t.Fatal(err)
+	}
+	if sdk := running(); !strings.Contains(sdk, "sdk-0.3.9998") {
+		t.Fatalf("runs %s after the update", sdk)
+	}
+	if _, err := os.Stat(pinned); !os.IsNotExist(err) {
+		t.Fatal("a version unused for a month is still there")
+	}
+	release("0.4.0")
+	if err := updateSDK(t.Context(), dir, env, works); err != nil || !strings.Contains(running(), "sdk-0.3.9998") {
+		t.Fatalf("followed an incompatible release: %v", err)
 	}
 }

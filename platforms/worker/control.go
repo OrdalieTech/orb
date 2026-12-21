@@ -96,10 +96,19 @@ func (instance *Instance) Settings() (*config.SettingsManager, error) {
 		config.WithGlobalDocument(instance.Host.Document("settings.json")), config.WithProjectTrusted(false))
 }
 
+// Model is one a session can run on, as the view lists it (mitosis/view.Model, which the Worker
+// does not link).
+type Model struct {
+	ID    string  `json:"id"`
+	Name  string  `json:"name"`
+	Score float64 `json:"score,omitempty"`
+	Older bool    `json:"older,omitempty"`
+}
+
 // DefaultModels is what a new session of this object can start on: its
 // available models, the persisted default and that default's reasoning levels.
 type DefaultModels struct {
-	Models   []string `json:"models"`
+	Models   []Model  `json:"models"`
 	Default  string   `json:"default"`
 	Thinking string   `json:"thinking,omitempty"`
 	Levels   []string `json:"levels,omitempty"`
@@ -112,12 +121,12 @@ func (instance *Instance) DefaultModels() (DefaultModels, error) {
 	if err != nil {
 		return DefaultModels{}, err
 	}
-	out := DefaultModels{Models: []string{}}
+	out := DefaultModels{Models: []Model{}}
 	if instance.registry == nil {
 		return out, nil
 	}
-	for _, m := range instance.registry.Available(nil) {
-		out.Models = append(out.Models, string(m.Provider)+"/"+m.ID)
+	for _, m := range instance.registry.Shelve(instance.registry.Available(nil)) {
+		out.Models = append(out.Models, Model{ID: string(m.Provider) + "/" + m.ID, Name: cmp.Or(m.Name, m.ID), Score: m.Score, Older: m.Older})
 	}
 	if def := agent.DefaultModel(instance.registry, settings); def != nil {
 		out.Default = string(def.Provider) + "/" + def.ID
