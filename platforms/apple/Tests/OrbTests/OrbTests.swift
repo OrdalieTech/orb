@@ -147,26 +147,17 @@ struct OrbKitTests {
         #expect(feed.pendingSend == nil)
     }
 
-    @Test("A sent message never sticks on Sending: queued behind a run it says so, and once taken any new echo clears it, wherever the window starts")
+    @Test("A sent message never sticks on Sending: once taken, any new echo clears it, wherever the window starts")
     @MainActor
     func feedSentMessageSettles() throws {
         let feed = Feed()
         feed.applyPatch(at: 0, new: try decodeRows(#"[{"k":"1.0","kind":"you","text":"go"},{"k":"1.1","kind":"md","block":{"type":"p","spans":[{"t":"Working"}]}}]"#), preserveOnTransientEmpty: false)
-
-        // Sent during a run: the view's waiting note moves onto the bubble.
         feed.markPendingSend("and the tests")
-        feed.applyPatch(at: 2, new: try decodeRows(#"[{"k":"1.2","kind":"note","text":"queued · sends when this run ends"}]"#), preserveOnTransientEmpty: false)
-        #expect(feed.pendingSend == "and the tests")
-        #expect(feed.pendingNote == "queued · sends when this run ends")
-        #expect(feed.pendingNoteKey == "1.2")
-
-        // Taken by the view, it lands in a window that dropped its first row, its echo marked as a
-        // peer's: it still clears, and the note goes with it.
         feed.acceptPendingSend("and the tests")
         #expect(feed.pendingSend != nil)
+        // It lands in a window that dropped its first row, its echo marked as a peer's: still clears.
         feed.applyPatch(at: 0, new: try decodeRows(#"[{"k":"1.1","kind":"md","block":{"type":"p","spans":[{"t":"Working"}]}},{"k":"2.0","kind":"you","via":"mitosis","text":"and the tests\n"}]"#), preserveOnTransientEmpty: false)
         #expect(feed.pendingSend == nil)
-        #expect(feed.pendingNote == nil)
     }
 
     @Test("Incremental suffix patching skips identical no-ops, rejects negative offsets, and bumps revision on span changes")
