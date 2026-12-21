@@ -1285,7 +1285,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
           { id: "act:jobs:rel1", kind: "job", verb: "job", target: "make release-artifacts", detail: "linking orb-darwin-arm64", state: "running", started: now - (4 * 60 + 12) * 1000 },
           { id: "act:jobs:rel2", kind: "job", verb: "job", target: "upload the artifacts to the CDN", state: "queued" },
         ] },
-      { ...base, id: "demo-rl", title: "Rate limiter refactor", peer: macId, where: "MacBook Pro", cwd: acme, busy: false,
+      { ...base, id: "demo-rl", title: "Rate limiter refactor", unread: 2, peer: macId, where: "MacBook Pro", cwd: acme, busy: false,
         context: 0.42, tokens: 84000, cost: 1.84 },
       { ...base, id: "demo-pen", title: "Update Penpot on lab-3", unread: 1, peer: selfId, where: "this computer", remote: false, cwd: "/home/alex/ops", busy: false,
         context: 0.27, tokens: 54000, cost: 0.58 },

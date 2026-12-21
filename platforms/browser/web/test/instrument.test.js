@@ -8,6 +8,7 @@ import {
   entryLabel,
   entryState,
   fieldTraces,
+  finishedDot,
   orbitWindows,
   resetSentence,
   seconds,
@@ -18,6 +19,7 @@ import {
   timelineView,
   traceDrift,
   tracePath,
+  waitingCount,
   warmth,
   withDateLabels,
 } from "../src/lib/instrument.js";
@@ -267,4 +269,26 @@ test("a started conversation names its starter by its title in Home, else by the
   assert.equal(starterName({ key: "", who: "mac · Better-orb · notes" }, []), "Better-orb · notes", "only the first part goes");
   assert.equal(starterName({ key: "", who: "Better-orb" }, []), "Better-orb", "a who with no device stays whole");
   assert.equal(starterName(null, []), "");
+});
+
+test("a finished answer not seen yet dots its row, and the badge counts what waits", () => {
+  assert.equal(finishedDot({ unread: 2 }, null), true);
+  assert.equal(finishedDot({ unread: 2 }, null, true), false, "clears when it shows");
+  assert.equal(finishedDot({ unread: 1, asks: true }, null), false, "a question keeps its red now and no dot");
+  assert.equal(finishedDot({ unread: 1, state: "asking" }, null), false);
+  assert.equal(finishedDot({ unread: 0 }, { unread: 3 }), false, "the view's entry count wins");
+  assert.equal(finishedDot({}, { unread: 1 }), true, "a tab's count when the entry has none");
+  assert.equal(finishedDot({ unread: 1, live: true }, null), true, "working again, still unseen");
+  assert.equal(finishedDot(undefined, { unread: 0 }), false);
+
+  const entries = [
+    { key: "a", unread: 2 },
+    { key: "b", asks: true },
+    { key: "c", state: "asking", unread: 1 },
+    { key: "d", unread: 0 },
+    { key: "e", state: "done" },
+  ];
+  assert.equal(waitingCount(entries), 3, "unread or asking, each conversation once");
+  assert.equal(waitingCount([]), 0);
+  assert.equal(waitingCount(undefined), 0);
 });

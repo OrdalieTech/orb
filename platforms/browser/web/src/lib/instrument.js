@@ -65,6 +65,18 @@ export function entryState(entry, tab) {
   return "idle";
 }
 
+// A finished answer not seen yet: a dot on the row, unless it asks (its red `now` says more) or
+// it is the conversation on screen (docs/DESIGN.md, Finished answers).
+export function finishedDot(entry, tab, active = false) {
+  return !active && entryState(entry, tab) !== "asking" && (entry?.unread ?? tab?.unread ?? 0) > 0;
+}
+
+// What waits for you, the app's badge: conversations with an unread answer or a question. Home's
+// entries count them all, loaded or not.
+export function waitingCount(entries) {
+  return (entries || []).filter(e => (e.unread || 0) > 0 || entryState(e) === "asking").length;
+}
+
 // Overview orders by what needs attention first, then by latest activity.
 export const STATE_RANK = { asking: 0, working: 1, failed: 2, done: 3, idle: 4 };
 

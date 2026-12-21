@@ -42,6 +42,8 @@ import {
 } from "./tiles.js";
 import { dirOf, joinPath } from "./editor.js";
 import { patchRows } from "./log.js";
+import { waitingCount } from "./instrument.js";
+import { showBadge } from "./badge.js";
 
 // Code-mode sandboxed iframe + worker (opaque origin, 2-min timeout, nested tool calls).
 function sandboxWorker() {
@@ -546,6 +548,7 @@ function createOrbStore() {
     if (m.t === "home") {
       const prevConnected = new Set((home.machines || []).filter(x => !x.self && x.connected).map(x => x.id));
       home = m;
+      updateTitle();
       const newlyConnected = (m.machines || []).filter(x => !x.self && x.connected && !prevConnected.has(x.id));
       if (newlyConnected.length > 0 && tab && state.self) {
         // Peers may have changed accounts offline. Fetch only the selected peer now.
@@ -587,11 +590,14 @@ function createOrbStore() {
     };
   }
 
+  // The tab title and the app's badge count what waits for you, from Home's entries: they cover
+  // conversations that aren't loaded (docs/DESIGN.md, Finished answers).
+  let waiting = -1;
   function updateTitle() {
     const t = getTab(activeTabId());
-    const unread = (state.tabs || []).reduce((n, c) => n + (c.unread || 0), 0);
-    const hasAsk = (state.tabs || []).some(c => c.ask);
-    document.title = `${hasAsk ? "● " : unread ? `(${unread}) ` : ""}${t ? named(t.title) : "Orb"}`;
+    const n = waitingCount(activityEntries());
+    document.title = `${n ? `(${n}) ` : ""}${t ? named(t.title) : "Orb"}`;
+    if (n !== waiting) showBadge((waiting = n));
   }
 
   function getTab(id) {

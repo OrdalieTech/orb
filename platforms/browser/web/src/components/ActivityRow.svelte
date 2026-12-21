@@ -4,7 +4,7 @@
 </script>
 
 <script>
-  import { age, clock, entryState, rowSaid } from "../lib/instrument.js";
+  import { age, clock, entryState, finishedDot, rowSaid } from "../lib/instrument.js";
   import { fadeT } from "../lib/motion.js";
   import { named } from "../lib/utils.js";
   import { orb } from "../lib/store.svelte.js";
@@ -26,6 +26,7 @@
   let since = $derived(state === "working" ? entry.since || tab?.since || 0 : 0);
   // Answers that finished out of sight since it last showed; the view counts them, loaded or not.
   let unread = $derived(!active && (entry.unread ?? tab?.unread ?? 0) > 0);
+  let dot = $derived(finishedDot(entry, tab, active));
 
   // After the device: the question when it needs you, the step while working, the failure; the
   // folder when nothing else is said.
@@ -134,7 +135,7 @@
   oncontextmenu={e => { e.preventDefault(); orb.openThreadMenu(entry); }}
 >
   <span class="t">{named(entry.title)}</span>
-  {#if right}<span class="a" class:lt={!!since && state === "working"}>{right}</span>{/if}
+  {#if right || dot}<span class="a" class:lt={!!since && state === "working"}>{right}{#if dot}<i class="dot" aria-label="New answer"></i>{/if}</span>{/if}
   <!-- The subtitle cross-fades in 150 ms when it changes. -->
   <span class="p">
     {#if confirm}
@@ -208,6 +209,8 @@
   /* Unread: the title in semibold and its age in full ink. */
   .row.strong:not(.asking) .a:not(.lt) { color: var(--fg); }
   .row.asking .a { color: var(--rupture-ink); }
+  /* A finished answer not seen yet: 7px in active after the age. */
+  .dot { display: inline-block; width: 7px; height: 7px; margin-left: 6px; border-radius: 50%; background: var(--active); vertical-align: 1px; }
   .p {
     grid-column: 1 / 3;
     display: grid;
