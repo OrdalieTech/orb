@@ -78,13 +78,18 @@ func (s *Server) Connect(ctx context.Context, transport mcp.Transport) error {
 	return err
 }
 
-func (s *Server) call(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+func (s *Server) call(asked context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	s.mu.Lock()
 	turn, options := s.turn, s.run
 	s.mu.Unlock()
-	ctx, cancel := context.WithCancel(ctx)
+	// The tool runs in the turn, with what the turn carries (the chat conversation send_file
+	// answers in, among others), and stops when the turn ends or the harness drops its request.
+	// The request's context alone would lose those values: send_file then said the platform
+	// takes no files.
+	ctx, cancel := context.WithCancel(context.WithoutCancel(turn))
 	defer cancel()
 	defer context.AfterFunc(turn, cancel)()
+	defer context.AfterFunc(asked, cancel)()
 	arguments := map[string]any{}
 	if len(request.Params.Arguments) > 0 {
 		if err := json.Unmarshal(request.Params.Arguments, &arguments); err != nil {
