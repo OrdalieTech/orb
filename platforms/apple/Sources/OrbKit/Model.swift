@@ -77,6 +77,15 @@ public struct LiveProc: Decodable, Equatable, Hashable, Identifiable, Sendable {
     @D public var target: String
     @D public var detail: String
     @D public var state: String
+    /// When it began, Unix ms on this device's clock; 0 when unknown.
+    @D public var started: Int64
+}
+
+/// A message sent while a run is under way, waiting to land: after the run (`queued`), or after
+/// the current step (`steer`).
+public struct Queued: Decodable, Equatable, Hashable, Sendable {
+    @D public var text: String
+    @D public var steer: Bool
 }
 
 public struct Window: Decodable, Equatable, Hashable, Sendable {
@@ -130,6 +139,10 @@ public struct Tab: Decodable, Equatable, Identifiable, Sendable {
     public var ask: Ask?
     @D public var slots: [PluginSlot]
     @D public var processes: [LiveProc]
+    /// The run has answered but its turn stays open on background work.
+    @D public var waiting: Bool
+    /// Messages sent during the run, oldest first, until each lands in the log.
+    @D public var queued: [Queued]
     @D public var unread: Int
     @D public var commands: [Command]
     @D public var models: [String]
@@ -324,6 +337,8 @@ public struct Origin: Decodable, Equatable, Hashable, Sendable {
 public struct Home: Decodable, Equatable, Sendable {
     @D public var machines: [Machine]
     @D public var entries: [Entry]
+    /// Conversations older than Home's month, not sent; `older` asks for the next ones.
+    @D public var older: Int
 }
 
 public struct ArchivedReply: Decodable, Equatable, Empty, Sendable {

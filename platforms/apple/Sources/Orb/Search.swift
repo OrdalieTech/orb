@@ -3,7 +3,8 @@ import SwiftUI
 
 /// Search (検索), as a ⌘K menu: the field focused with the keyboard up, then `New conversation` and
 /// every conversation under the lists' date labels in Home's order. Typing filters at once on the
-/// title, folder, device and preview line, best matches first (message text is not searched: the
+/// title, folder, device and preview line, best matches first; the view's own search over every
+/// conversation adds what Home does not hold under `Older` (message text is not searched: the
 /// view does not serve it). The picked row is `sunk`; ↑↓ move it, ⏎ opens it, esc closes. A page
 /// pushed over Home on phones, a sheet on wide layouts.
 struct ConversationSearch: View {
@@ -15,6 +16,8 @@ struct ConversationSearch: View {
     @State private var query = ""
     /// The picked row: 0 is New conversation, then the matches in order.
     @State private var picked = 0
+    /// What the view found that Home does not hold (`search` reaches every conversation).
+    @State private var older: [Entry] = []
     @FocusState private var focused: Bool
 
     private var typed: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -39,9 +42,9 @@ struct ConversationSearch: View {
     }
 
     var body: some View {
-        let rows = matches
+        let rows = matches + older
         // Typed, the matches stand alone, best first; empty, the list under its date labels.
-        let sections = typed.isEmpty ? dateSections(rows) : [(label: "", rows: rows)]
+        let sections = typed.isEmpty ? dateSections(rows) : [(label: "", rows: matches), (label: "Older", rows: older)].filter { !$0.rows.isEmpty }
         VStack(spacing: 0) {
             field
             ScrollViewReader { proxy in
@@ -91,6 +94,14 @@ struct ConversationSearch: View {
         .background(Ink.panel)
         .background(keys(count: rows.count))
         .onChange(of: query) { _, _ in picked = typed.isEmpty || matches.isEmpty ? 0 : 1 }
+        // Home holds a month: the view searches every conversation, and what Home lacks comes after.
+        .task(id: typed) {
+            guard !typed.isEmpty else { older = []; return }
+            do { try await Task.sleep(for: .milliseconds(220)) } catch { return }
+            let found = (try? await orb.ask("search", ["text": typed], as: [Entry].self)) ?? []
+            let shown = Set(orb.home.entries.map(\.key))
+            older = found.filter { !shown.contains($0.key) }
+        }
         .onAppear {
             nav.sideSearching = true
             focused = true
@@ -156,7 +167,7 @@ struct ConversationSearch: View {
     }
 
     private func openPicked() {
-        let rows = matches
+        let rows = matches + older
         if picked == 0 { startNew() } else if rows.indices.contains(picked - 1) { open(rows[picked - 1]) }
     }
 

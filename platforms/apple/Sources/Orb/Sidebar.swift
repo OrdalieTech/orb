@@ -130,6 +130,12 @@ struct ActivityList: View {
     @State private var hold = OrderHold()
     @State private var handsDown = false
     @State private var deleting: Entry? = nil
+    /// The row whose archive and delete keys a left swipe has revealed.
+    @State private var swiped: String? = nil
+    /// Just archived, for `Archived · undo` at the foot for 5 s.
+    @State private var archived: Entry? = nil
+    /// The `older` count last asked for, so reaching the end asks once per batch.
+    @State private var askedOlder = -1
 
     private var holding: Bool { handsDown || hovering }
 
@@ -148,15 +154,32 @@ struct ActivityList: View {
                 ForEach(Array(sections.enumerated()), id: \.offset) { i, section in
                     DateLabel(text: section.label, first: i == 0)
                     ForEach(section.rows) { e in
-                        Button {
-                            nav.openEntry(e, orb: orb)
-                        } label: {
-                            ActivityRow(e: e, selected: isSelected(e), onSide: onSide)
+                        SwipeRow(open: swiped == e.key, deletable: e.deletable, onOpen: { swiped = $0 ? e.key : nil },
+                                 archive: { archive(e) }, delete: { orb.send("delete", ["key": e.key]); swiped = nil }) {
+                            Button {
+                                if swiped != nil { swiped = nil } else { nav.openEntry(e, orb: orb) }
+                            } label: {
+                                ActivityRow(e: e, selected: isSelected(e), onSide: onSide)
+                            }
+                            .buttonStyle(.press)
                         }
-                        .buttonStyle(.press)
                         .contextMenu { menu(e) }
                         .transition(.opacity.animation(still ? nil : Motion.out(0.15)))
                     }
+                }
+                // Home holds a month; the rest comes a hundred at a time as the end is reached.
+                if orb.home.older > 0 {
+                    Button { askOlder() } label: {
+                        Text("Older conversations · \(orb.home.older)")
+                            .font(.sans(12.5))
+                            .foregroundStyle(Ink.faint)
+                            .padding(.horizontal, 8)
+                            .padding(.top, 14)
+                            .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.press)
+                    .onAppear { askOlder() }
                 }
                 Color.clear.frame(height: max(bottomInset, 22))
             }
@@ -174,6 +197,31 @@ struct ActivityList: View {
             }
         }
         .scrollDismissesKeyboard(.interactively)
+        .overlay(alignment: .bottom) {
+            if let a = archived {
+                HStack(spacing: 10) {
+                    Text("Archived").font(.sans(13)).foregroundStyle(Ink.fg)
+                    Button {
+                        hold.letThrough(a.key)
+                        Task { _ = try? await orb.ask("archive", ["key": a.key, "archived": false]) }
+                        archived = nil
+                    } label: {
+                        Text("undo").font(.mono(12.5)).foregroundStyle(Ink.fg).frame(minHeight: 32).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.press)
+                }
+                .padding(.horizontal, 12)
+                .frame(minHeight: 36)
+                .floating(6)
+                .padding(.bottom, 10)
+                .transition(.opacity)
+                .task(id: a.key) {
+                    try? await Task.sleep(for: .seconds(5))
+                    if archived?.key == a.key { archived = nil }
+                }
+            }
+        }
+        .animation(still ? nil : Motion.out(0.15), value: archived?.key)
         .handsOn { handsDown = $0 }
         .onChange(of: orb.home.entries.map(\.key), initial: true) { _, keys in hold.update(keys, holding: holding) }
         .onChange(of: holding) { _, on in hold.update(orb.home.entries.map(\.key), holding: on) }
@@ -190,6 +238,18 @@ struct ActivityList: View {
         } message: { _ in
             Text("This conversation cannot be recovered.")
         }
+    }
+
+    private func archive(_ e: Entry) {
+        swiped = nil
+        archived = e
+        Task { _ = try? await orb.ask("archive", ["key": e.key, "archived": true]) }
+    }
+
+    private func askOlder() {
+        guard askedOlder != orb.home.older else { return }
+        askedOlder = orb.home.older
+        orb.send("older")
     }
 
     private func isSelected(_ e: Entry) -> Bool {
@@ -439,6 +499,92 @@ struct TabletopWindowStrip: View {
     }
 }
 
+/// A row that a left swipe opens onto two keys: archive (on `sunk`) and delete (in crimson), which
+/// asks in the row first: `Delete forever?` with `delete` and `keep`. A tap on an open row closes it.
+private struct SwipeRow<Content: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var still
+    let open: Bool
+    let deletable: Bool
+    let onOpen: (Bool) -> Void
+    let archive: () -> Void
+    let delete: () -> Void
+    @ViewBuilder let content: () -> Content
+    @State private var drag: CGFloat = 0
+    @State private var confirming = false
+
+    private var reveal: CGFloat { deletable ? 112 : 56 }
+
+    var body: some View {
+        let shift = open ? -reveal + Swift.min(0, drag) : Swift.min(0, drag)
+        ZStack(alignment: .trailing) {
+            if open || drag < 0 {
+                HStack(spacing: 4) {
+                    key("archive", fill: Ink.sunk, ink: Ink.fg) { archive() }
+                    if deletable {
+                        key("delete", fill: Ink.crimson, ink: .white) { confirming = true }
+                    }
+                }
+                .padding(.trailing, 4)
+            }
+            content()
+                .background(Ink.panel)
+                .offset(x: Swift.max(-reveal, shift))
+                .overlay {
+                    if confirming {
+                        HStack(spacing: 8) {
+                            Text("Delete forever?").font(.sans(13)).foregroundStyle(Ink.failInk)
+                            Spacer(minLength: 6)
+                            Button { confirming = false; delete() } label: {
+                                Text("delete").font(.mono(12.5)).foregroundStyle(.white)
+                                    .padding(.horizontal, 10).frame(minHeight: 30)
+                                    .background(Ink.crimson, in: RoundedRectangle(cornerRadius: Metric.row))
+                            }
+                            .buttonStyle(.press)
+                            Button { confirming = false; onOpen(false) } label: {
+                                Text("keep").font(.mono(12.5)).foregroundStyle(Ink.fg)
+                                    .padding(.horizontal, 10).frame(minHeight: 30)
+                                    .background(Ink.sunk, in: RoundedRectangle(cornerRadius: Metric.row))
+                            }
+                            .buttonStyle(.press)
+                        }
+                        .padding(.horizontal, 10)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Ink.panel)
+                    }
+                }
+        }
+        .clipped()
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 14)
+                .onChanged { v in
+                    guard abs(v.translation.width) > abs(v.translation.height) * 1.3 else { return }
+                    drag = v.translation.width
+                }
+                .onEnded { v in
+                    let opening = (open ? -reveal : 0) + v.translation.width < -reveal / 2 && abs(v.translation.width) > abs(v.translation.height)
+                    withAnimation(still ? nil : Motion.out(0.18)) {
+                        drag = 0
+                        onOpen(opening)
+                    }
+                }
+        )
+        .onChange(of: open) { _, now in if !now { confirming = false } }
+        .animation(still ? nil : Motion.out(0.18), value: open)
+    }
+
+    private func key(_ label: String, fill: Color, ink: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(label).font(.mono(12)).foregroundStyle(ink)
+                .frame(width: 52)
+                .frame(maxHeight: .infinity)
+                .background(fill, in: RoundedRectangle(cornerRadius: Metric.row))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.press)
+        .padding(.vertical, 2)
+    }
+}
+
 /// The view's order as `HeldOrder` lets it show, for SwiftUI: told the true order and whether the
 /// list is held, it publishes `shown` and asks again by itself when a held change may apply.
 @MainActor @Observable final class OrderHold {
@@ -447,10 +593,19 @@ struct TabletopWindowStrip: View {
     @ObservationIgnored private var truth: [String] = []
     @ObservationIgnored private var holding = false
     @ObservationIgnored private var due: Task<Void, Never>? = nil
+    @ObservationIgnored private var passing: String? = nil
+
+    /// An undone archive's row comes back to its place at once, held or not: the hold is for what
+    /// changes elsewhere, not for your own undo.
+    func letThrough(_ key: String) { passing = key }
 
     func update(_ truth: [String], holding: Bool) {
         self.truth = truth
         self.holding = holding
+        if let key = passing, truth.contains(key) {
+            order = HeldOrder()
+            passing = nil
+        }
         let now = Date().timeIntervalSinceReferenceDate
         let next = order.order(truth, now: now, holding: holding)
         if next != shown { shown = next }

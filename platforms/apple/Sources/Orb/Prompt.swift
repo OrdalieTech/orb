@@ -360,6 +360,7 @@ struct PromptBox: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.press)
+                .keyboardShortcut(.return, modifiers: .command)
                 .accessibilityLabel("Steer")
             }
             sendButton(busy: busy, hasInput: hasInput)
@@ -442,12 +443,19 @@ struct PromptBox: View {
             .buttonStyle(.press)
             .accessibilityLabel("Stop")
         } else {
+            // While a run is under way the key queues: the message lands when the run ends.
             Button { submit() } label: {
-                ArrowIcon(dir: .up, color: Ink.panel, size: 14)
-                    .frame(width: 34, height: 34)
-                    .background(Ink.fg, in: RoundedRectangle(cornerRadius: Metric.row))
-                    .opacity(hasInput ? 1 : 0.3)
-                    .contentShape(Rectangle())
+                Group {
+                    if busy {
+                        Text("queue").font(.mono(12.5, .medium)).foregroundStyle(Ink.panel).padding(.horizontal, 10)
+                    } else {
+                        ArrowIcon(dir: .up, color: Ink.panel, size: 14).frame(width: 34)
+                    }
+                }
+                .frame(minWidth: 34, minHeight: 34)
+                .background(Ink.fg, in: RoundedRectangle(cornerRadius: Metric.row))
+                .opacity(hasInput ? 1 : 0.3)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.press)
             .disabled(!hasInput)

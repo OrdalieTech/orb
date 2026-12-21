@@ -139,7 +139,11 @@ public struct DemoBundle: Sendable {
                 ]
               },
               "processes": [
-                {"id": "p1", "kind": "tool", "verb": "bash", "target": "go test -race ./internal/gateway", "state": "running"}
+                {"id": "p1", "kind": "tool", "verb": "running", "target": "go test -race ./internal/gateway", "state": "running", "started": \(nowMillis - 46_000)}
+              ],
+              "queued": [
+                {"text": "Then benchmark it with 64 tenants and keep the numbers"},
+                {"text": "use the lock-free bucket, not the mutex", "steer": true}
               ],
               "models": \(jsonArray(models))
             },
@@ -164,8 +168,9 @@ public struct DemoBundle: Sendable {
               "cost": 2.40,
               "unread": 2,
               "processes": [
-                {"id": "p1", "kind": "subagent", "verb": "reviewer", "target": "read transport.go"},
-                {"id": "p2", "kind": "tool", "verb": "bash", "target": "go test -race ./internal/payments"}
+                {"id": "p1", "kind": "subagent", "verb": "reviewer", "target": "read transport.go", "detail": "checking MaxIdleConnsPerHost", "state": "running", "started": \(nowMillis - 184_000)},
+                {"id": "p2", "kind": "job", "verb": "job", "target": "pgbench -c 64 -T 120", "state": "running", "started": \(nowMillis - 95_000)},
+                {"id": "p3", "kind": "tool", "verb": "running", "target": "go test -race ./internal/payments", "state": "running", "started": \(nowMillis - 12_000)}
               ],
               "models": \(jsonArray(models))
             },
@@ -308,6 +313,7 @@ public struct DemoBundle: Sendable {
               "version": "0.35.1"
             }
           ],
+          "older": 412,
           "entries": [
             {"key": "t:\(macID)|s1", "title": "Rate limiter refactor", "machine": "\(macID)", "where": "MacBook Pro", "hue": 1, "cwd": "\(cwd)", "folder": "acme-api", "modified": \(nowMillis - 6_000), "state": "working", "since": \(nowMillis - 42_000), "detail": "go test -race ./internal/gateway", "live": true, "tab": "demo-tab-1"},
             {"key": "t:\(srvID)|s2", "title": "Payments latency spike", "machine": "\(srvID)", "where": "prod-eu-1", "hue": 2, "cwd": "/srv/payments", "folder": "payments", "modified": \(nowMillis - 12_000), "state": "working", "since": \(nowMillis - 760_000), "detail": "go test -race ./internal/payments", "live": true, "tab": "demo-tab-2"},
