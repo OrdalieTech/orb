@@ -658,7 +658,10 @@
   }
   .new-file:hover { background: var(--recessed); color: var(--fg); }
   .back:hover { color: var(--fg); }
-  .back, .search small { max-width: 42%; }
+  .search small { max-width: 42%; }
+  /* The folder crumb keeps what it can and the filter keeps room for its placeholder. */
+  .back { flex: 0 1 auto; }
+  .search .back + input { flex: 1 0 96px; }
   .back span, .search small {
     overflow: hidden;
     white-space: nowrap;

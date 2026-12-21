@@ -1,5 +1,4 @@
 <script>
-  import { onDestroy } from "svelte";
   import { orb } from "../lib/store.svelte.js";
   import { collectConversationAssets } from "../lib/assets.js";
   import { clock, money } from "../lib/instrument.js";
@@ -37,16 +36,17 @@
   let from = $derived(entry?.from || null);
   let starter = $derived(from ? starterName(from, orb.home.entries) : "");
 
-  // Elapsed is the run under way, as the view dates it; at rest there is none to show.
+  // Elapsed is the run under way, as the view dates it; at rest there is none to show. The clock
+  // follows the run's start alone: state arriving more often than once a second must not restart it.
+  let since = $derived(tab.since || 0);
   let now = $state(Date.now());
-  let timer = null;
   $effect(() => {
-    clearInterval(timer);
-    if (tab.since) timer = setInterval(() => (now = Date.now()), 1000);
-    return () => clearInterval(timer);
+    if (!since) return;
+    now = Date.now();
+    const t = setInterval(() => (now = Date.now()), 1000);
+    return () => clearInterval(t);
   });
-  onDestroy(() => clearInterval(timer));
-  let elapsed = $derived(tab.since ? clock(Math.max(0, now - tab.since)) : "");
+  let elapsed = $derived(since ? clock(Math.max(0, now - since)) : "");
   let cost = $derived(money(tab.cost));
 
   $effect(() => {
@@ -76,7 +76,7 @@
     </div>
     <div class="right">
       {#if elapsed}<span class="fig"><span class="lt">{elapsed}</span><span class="cap">elapsed</span></span>{/if}
-      {#if cost}<span class="fig"><span class="lt">{cost}</span><span class="cap">cost</span></span>{/if}
+      {#if cost}<span class="fig cost"><span class="lt">{cost}</span><span class="cap">cost</span></span>{/if}
       <button type="button" class="more press" onclick={() => orb.openTabMenu(tab)} aria-label="Conversation options" title="Conversation options">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3" cy="8" r="1.3" /><circle cx="8" cy="8" r="1.3" /><circle cx="13" cy="8" r="1.3" /></svg>
       </button>
@@ -104,6 +104,9 @@
     status={tab.status || ""}
     sync={tab.sync || ""}
     dockSpace={dockH}
+    waiting={!!tab.waiting}
+    remote={!machine?.self}
+    {hue}
     onEarlier={() => orb.send({ do: "earlier", tab: tab.id })}
   />
 
@@ -288,5 +291,9 @@
     .fig .lt { font-size: 17px; margin-right: 0; }
     .fig .cap { display: none; }
     .dock { padding: 0 10px calc(10px + var(--sab)); }
+  }
+  /* The narrowest phones give the title the room: the run's clock stays, the cost goes. */
+  @media (max-width: 419px) {
+    .fig.cost { display: none; }
   }
 </style>

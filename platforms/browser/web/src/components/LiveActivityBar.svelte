@@ -1,30 +1,30 @@
 <script>
-  import { onDestroy } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import { orb } from "../lib/store.svelte.js";
   import { clock, liveStep } from "../lib/instrument.js";
-  import { processIconName } from "../lib/utils.js";
-  import Icon from "./Icon.svelte";
-  import AgentSignal from "./AgentSignal.svelte";
+  import { capRows, LINGER_MS, listRows, listWanted, pillState, queuedRows, rowStamp } from "../lib/pill.js";
   import Stamp from "./Stamp.svelte";
   import Trace from "./Trace.svelte";
-  import { easeOut, menuT, reduced } from "../lib/motion.js";
+  import { easeOut, reduced } from "../lib/motion.js";
 
-  // The running pill, centred above the composer: 作業中, the current step, the live trace, the
-  // running time and esc to stop. Its processes (subagents, tools) unfold above it.
+  // The running pill, centred above the composer (docs/DESIGN.md, Running pill, Waiting, Process
+  // list, Queued messages): 作業中 and the step in the present with `+N`, the live trace, the run's
+  // time and esc. A turn left open on background work says 待機 and `waiting on` its newest job.
+  // Over it, the process list of everything else the turn runs; under it, what was sent during
+  // the run and has not landed.
   let { tab, activity, rows = [], entry = null } = $props();
 
-  let openByTab = $state({});
-  let expandedProc = $state({});
-  let procDetail = $state({});
-  let procLoading = $state({});
-
   let tabKey = $derived(tab?.id || "");
-  let open = $derived(!!openByTab[tabKey]);
   let working = $derived(!!tab?.busy);
   let deferred = $derived(!!tab?.ask && orb.isAskDeferred(tab));
+
+  // The view's processes; an older view sends only the log, read into the same shape.
+  let procs = $derived.by(() => {
+    if (Array.isArray(tab?.processes)) return tab.processes.map((p, i) => ({ ...p, id: p.id || `p${i}` }));
+    return (activity?.processes || []).map((p, i) => ({ ...p, id: p.key || `p${i}` }));
+  });
   let step = $derived(liveStep(rows));
-  let what = $derived(step?.target || entry?.detail || activity?.summary || (tab?.streaming ? "writing" : "thinking"));
-  let procs = $derived(activity?.processes || []);
+  let ps = $derived(pillState(tab, procs, step?.target || entry?.detail || ""));
 
   let now = $state(Date.now());
   let timer = null;
@@ -34,98 +34,132 @@
     return () => clearInterval(timer);
   });
   onDestroy(() => clearInterval(timer));
-  let started = $derived(tab?.since || step?.started || 0);
+  // Working: the run's time in amber. Waiting: the newest job's time in meta.
+  let started = $derived(ps.waiting ? ps.started : tab?.since || step?.started || 0);
+  let time = $derived(started ? clock(Math.max(0, now - started)) : "");
+
+  // The list keeps a finished process 1.5 s with 完了 before it goes.
+  let listed = $state([]);
+  $effect(() => {
+    const next = procs;
+    const except = ps.current;
+    listed = listRows(untrack(() => listed), next, Date.now(), except);
+  });
+  $effect(() => {
+    const pending = listed.filter(p => p.doneAt);
+    if (!pending.length) return;
+    const wait = Math.max(0, Math.min(...pending.map(p => p.doneAt + LINGER_MS - Date.now()))) + 20;
+    const t = setTimeout(() => (listed = listRows(listed, untrack(() => procs), Date.now(), untrack(() => ps.current))), wait);
+    return () => clearTimeout(t);
+  });
+
+  // Shown by itself while a subagent, a job or a peer is live; the pill toggles it.
+  let toggled = $state({});
+  let listOpen = $derived(toggled[tabKey] ?? (listWanted(procs) || ps.waiting));
+  let allRows = $state({});
+  let cap = $derived(capRows(listed, !!allRows[tabKey]));
+  let showList = $derived(working && listOpen && listed.length > 0);
+  let foldable = $derived(listed.length > 0);
+
+  let queued = $derived(queuedRows(tab?.queued));
+
+  // A row opens what it was given and returned.
+  let expanded = $state({});
+  let detail = $state({});
+  async function toggleRow(p) {
+    const id = `${tabKey}:${p.id}`;
+    const next = !expanded[id];
+    expanded = { ...expanded, [id]: next };
+    if (!next || p.kind !== "tool" || detail[id] !== undefined) return;
+    detail = { ...detail, [id]: null };
+    try {
+      const res = await orb.ask("detail", { tab: tab.id, key: String(p.id).replace(/^tool:/, "") });
+      detail = { ...detail, [id]: res || false };
+    } catch {
+      detail = { ...detail, [id]: false };
+    }
+  }
 
   // Appears with a 160 ms fade and 6px rise when the agent starts, leaves with a 120 ms fade.
   function pillIn() {
     if (reduced()) return { duration: 0 };
     return { duration: 160, easing: easeOut, css: t => `opacity: ${t}; transform: translateY(${(1 - t) * 6}px)` };
   }
-  function pillOut() {
+  function fadeOut() {
     if (reduced()) return { duration: 0 };
     return { duration: 120, easing: easeOut, css: t => `opacity: ${t}` };
   }
-  let running = $derived(started ? clock(Math.max(0, now - started)) : "");
-
-  const procId = (proc, idx) => `${tabKey}:${proc.key || idx}`;
-
-  function procStateKind(state) {
-    if (state === "completed" || state === "done") return "completed";
-    if (state === "failed" || state === "error" || state === "input") return "failed";
-    if (state === "queued" || state === "waiting") return "queued";
-    return "running";
-  }
-
-  async function toggleProcess(proc, idx) {
-    if (!tab) return;
-    const id = procId(proc, idx);
-    const next = !expandedProc[id];
-    expandedProc = { ...expandedProc, [id]: next };
-    if (!next || proc.kind !== "action" || !proc.key || procDetail[id] || procLoading[id]) return;
-    procLoading = { ...procLoading, [id]: true };
-    try {
-      const res = await orb.ask("detail", { tab: tab.id, key: proc.key });
-      if (res) procDetail = { ...procDetail, [id]: res };
-    } catch {
-      // A detail can vanish with its run.
-    } finally {
-      procLoading = { ...procLoading, [id]: false };
-    }
-  }
+  const elapsed = p => (p.started ? clock(Math.max(0, (p.doneAt || now) - p.started)) : "");
 </script>
 
-{#if working && open && procs.length > 0}
-  <div class="procs scroll" transition:menuT={{ origin: "bottom center" }}>
-    {#each procs as proc, idx (procId(proc, idx))}
-      {@const id = procId(proc, idx)}
-      {@const st = procStateKind(proc.state)}
-      {@const isOpen = !!expandedProc[id]}
-      {@const det = procDetail[id]}
-      <button type="button" class="proc" class:done={st === "completed"} class:failed={st === "failed"} aria-expanded={isOpen} onclick={() => toggleProcess(proc, idx)}>
-        <AgentSignal state={proc.state || "running"} />
-        <Icon name={processIconName(proc.kind, proc.verb)} size={12} />
-        <span class="pverb">{proc.verb}</span>
-        {#if proc.target}<span class="ptarget">{proc.target}</span>{/if}
-      </button>
-      {#if isOpen}
-        <div class="pdetail">
-          {#if procLoading[id]}
-            <span class="meta">loading…</span>
-          {:else if det}
-            {#if det.args}<pre>{det.args}</pre>{/if}
-            {#if det.output}<pre>{det.output}</pre>{/if}
-            {#if !det.args && !det.output && det.text}<pre>{det.text}</pre>{/if}
-          {:else if proc.detail}
-            <pre>{proc.detail}</pre>
-          {:else if proc.target}
-            <pre>{proc.target}</pre>
-          {/if}
-        </div>
-      {/if}
+{#if showList}
+  <div class="procs" in:pillIn out:fadeOut role="list" aria-label="What runs">
+    {#if cap.more}
+      <button type="button" class="more-row press" onclick={() => (allRows = { ...allRows, [tabKey]: true })}>+{cap.more} more</button>
+    {/if}
+    {#each cap.rows as p (p.id)}
+      {@const id = `${tabKey}:${p.id}`}
+      {@const d = detail[id]}
+      <div class="prow" role="listitem" out:fadeOut>
+        <button type="button" class="proc" aria-expanded={!!expanded[id]} onclick={() => toggleRow(p)}>
+          <Stamp state={rowStamp(p.state)} size={18} />
+          {#if p.verb}<span class="pverb">{p.verb}</span>{/if}
+          <span class="ptarget">{p.target || p.verb}</span>
+          {#if p.detail}<span class="pdet">· {p.detail}</span>{/if}
+          {#if elapsed(p)}<span class="pel lt">{elapsed(p)}</span>{/if}
+        </button>
+        {#if expanded[id]}
+          <div class="pdetail">
+            {#if d === null}
+              <span class="reading">reading…</span>
+            {:else if d && (d.args || d.output || d.text)}
+              {#if d.args}<pre>{d.args}</pre>{/if}
+              {#if d.output}<pre>{d.output}</pre>{/if}
+              {#if !d.args && !d.output && d.text}<pre>{d.text}</pre>{/if}
+            {:else}
+              <pre>{[p.target, p.detail].filter(Boolean).join("\n")}</pre>
+            {/if}
+          </div>
+        {/if}
+      </div>
     {/each}
   </div>
 {/if}
 
 {#if deferred}
-  <button type="button" class="pill ask press" in:pillIn out:pillOut onclick={() => orb.openAsk(tab.id)}>
+  <button type="button" class="pill ask press" in:pillIn out:fadeOut onclick={() => orb.openAsk(tab.id)}>
     <Stamp state="asking" />
     <span class="what">{tab.ask.title || tab.ask.message || "A question waits"}</span>
     <span class="key">⏎</span><span class="hint">answer</span>
   </button>
 {:else if working}
-  <div class="pill" in:pillIn out:pillOut>
-    <Stamp state="working" />
-    <button type="button" class="what-btn" onclick={() => (openByTab = { ...openByTab, [tabKey]: !open })} aria-expanded={open} disabled={!procs.length} title={procs.length ? "Show what runs" : what}>
-      <span class="what" class:mono={!!step?.target}>{what}</span>
-      {#if procs.length > 1}<span class="hint num">+{procs.length - 1}</span>{/if}
+  <div class="pill" class:waiting={ps.waiting} in:pillIn out:fadeOut>
+    <Stamp state={ps.waiting ? "idle" : "working"} />
+    <button type="button" class="what-btn" onclick={() => (toggled = { ...toggled, [tabKey]: !listOpen })}
+      aria-expanded={showList} disabled={!foldable} title={foldable ? (showList ? "Hide what runs" : "Show what runs") : ps.text}>
+      <span class="what" class:mono={ps.mono}>{ps.text}</span>
+      {#if ps.more}<span class="more num">+{ps.more}</span>{/if}
     </button>
-    {#if tab.trace}
+    {#if tab.trace && !ps.waiting}
       <span class="tr"><Trace trace={tab.trace} w={120} h={18} tone="amber" live /></span>
     {/if}
-    {#if running}<span class="lt time">{running}</span>{/if}
+    {#if time}<span class="lt time">{time}</span>{/if}
     <button type="button" class="stop press" onclick={() => orb.send({ do: "abort", tab: tab.id })} title="Stop (esc)" aria-label="Stop">
       <span class="key">esc</span>
     </button>
+  </div>
+{/if}
+
+{#if working && queued.rows.length}
+  <div class="queued" role="list" aria-label="Queued messages">
+    <!-- A row leaves the moment its message lands in the log, so nothing shows twice. -->
+    {#each queued.rows as q (q.key)}
+      <div class="qrow" role="listitem">
+        <span class="qtag">{q.steer ? "steering" : "queued"}</span>
+        <span class="qtext">{q.text}</span>
+      </div>
+    {/each}
+    {#if queued.more}<div class="qmore">+{queued.more} queued</div>{/if}
   </div>
 {/if}
 
@@ -153,25 +187,28 @@
   .what-btn {
     display: inline-flex;
     align-items: center;
-    gap: 8px;
+    gap: 7px;
     min-width: 0;
     flex: 0 1 auto;
     padding: 0;
     border: 0;
     background: none;
-    color: inherit;
+    color: var(--fg);
     cursor: pointer;
     font-size: inherit;
   }
   .what-btn:disabled { opacity: 1; cursor: default; }
-  .what { min-width: 0; max-width: 340px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .what { min-width: 0; max-width: 360px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .what.mono { font-family: var(--font-mono); font-size: 12.5px; }
+  .more { flex-shrink: 0; font: 400 12px var(--font-mono); color: var(--faint); }
   .tr { flex-shrink: 1; min-width: 0; overflow: hidden; }
-  .time { color: var(--amber); font-size: var(--ui); }
+  .time { flex-shrink: 0; color: var(--amber); font-size: var(--ui); }
+  .waiting .time { color: var(--meta); }
   .hint { font-size: var(--caption); color: var(--faint); }
   .stop {
     display: inline-flex;
     align-items: center;
+    flex-shrink: 0;
     padding: 0;
     border: 0;
     background: none;
@@ -179,50 +216,70 @@
   }
   .stop .key { background: var(--float-hover); }
   .stop:hover .key { color: var(--fg); }
+
+  /* The process list: one quiet line per process on the pill's fill, newest last. */
   .procs {
     align-self: center;
     display: flex;
     flex-direction: column;
     gap: 2px;
-    width: min(560px, 100%);
-    max-height: 260px;
+    width: min(600px, 100%);
+    max-height: min(40dvh, 300px);
     overflow-y: auto;
-    padding: 4px;
-    border-radius: var(--r-box);
-    background: var(--float);
   }
-  .proc {
+  .prow { display: flex; flex-direction: column; gap: 2px; }
+  .proc, .more-row {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 9px;
     width: 100%;
-    min-height: 32px;
-    padding: 0 10px;
+    height: 32px;
+    padding: 0 10px 0 7px;
     border: 0;
-    border-radius: var(--r-row);
-    background: transparent;
-    color: var(--mute);
+    border-radius: var(--r-box);
+    background: var(--float);
+    box-shadow: var(--lift-pill);
+    color: var(--fg);
     font-size: var(--secondary);
     text-align: left;
     cursor: pointer;
+    container-type: inline-size;
   }
-  .proc:hover { background: var(--float-hover); }
-  .proc.done { color: var(--meta); }
-  .proc.failed { color: var(--rupture-ink); }
-  .pverb { font-weight: 600; color: var(--fg); flex-shrink: 0; }
-  .ptarget { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-family: var(--font-mono); font-size: 12px; }
+  .more-row { justify-content: center; color: var(--meta); font: 400 12px var(--font-mono); }
+  .pverb { flex-shrink: 0; color: var(--faint); }
+  .ptarget { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-family: var(--font-mono); font-size: 12.5px; }
+  .pdet { flex: 0 10 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--meta); }
+  @container (max-width: 380px) { .pdet { display: none; } }
+  .pel { margin-left: auto; flex-shrink: 0; padding-left: 8px; color: var(--mute); font-size: 13px; font-variant-numeric: tabular-nums; }
   .pdetail {
     padding: 8px 12px;
-    border-radius: var(--r-row);
-    background: var(--float-hover);
+    border-radius: var(--r-box);
+    background: var(--float);
     max-height: 160px;
     overflow: auto;
   }
   .pdetail pre { margin: 0; font-size: var(--caption); line-height: 1.5; white-space: pre-wrap; word-break: break-word; color: var(--mute); }
   .pdetail pre + pre { margin-top: 6px; }
+  .reading { font-size: var(--caption); color: var(--faint); }
+
+  /* Queued messages wait over the composer, one compact row each. */
+  .queued { display: flex; flex-direction: column; gap: 2px; }
+  .qrow {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    min-height: 30px;
+    padding: 6px 12px;
+    border-radius: var(--r-box);
+    background: var(--float);
+  }
+  .qtag { flex-shrink: 0; font: 400 12px var(--font-mono); color: var(--faint); }
+  .qtext { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; color: var(--fg); }
+  .qmore { padding: 2px 12px; font: 400 12px var(--font-mono); color: var(--faint); }
+
   @media (max-width: 799px) {
     .tr { display: none; }
     .pill { gap: 9px; }
-    .what { max-width: 190px; }
+    .what { max-width: none; }
   }
 </style>

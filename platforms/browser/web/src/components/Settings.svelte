@@ -2,7 +2,7 @@
   import { onMount, untrack } from "svelte";
   import { orb } from "../lib/store.svelte.js";
   import { fadeT, reduced } from "../lib/motion.js";
-  import { planShare, usageOf } from "../lib/conversation.js";
+  import { nameParts, planShare, usageOf } from "../lib/conversation.js";
   import { ICONS, modelName, SECTIONS } from "../lib/settings.js";
   import {
     allowsEmptyLoginAnswer,
@@ -685,6 +685,8 @@
   const windowsText = a => (a.windows || []).map(w => `${w.name} ${Math.round(w.left)}% left${w.resets ? `, resets ${resetsAt(w.resets)}` : ""}`).join(" · ");
 </script>
 
+{#snippet nm(name)}{#each nameParts(name) as part, i}{#if i}<wbr />{/if}{part}{/each}{/snippet}
+
 {#snippet seg(options, value, pick, label)}
   <span class="seg" role="group" aria-label={label}>
     {#each options as o (o)}
@@ -930,7 +932,7 @@
                   {#each filteredAccounts as a (a.provider + "/" + a.id)}
                     {@const cnt = selfModelCounts.get(a.provider)}
                     <div class="row">
-                      <span class="l">{a.name}<small>{[providerLabel(a), a.auth === "oauth" ? "account" : "api key", cnt ? plural(cnt, "model") : ""].filter(Boolean).join(" · ")}</small></span>
+                      <span class="l">{@render nm(a.name)}<small>{[providerLabel(a), a.auth === "oauth" ? "account" : "api key", cnt ? plural(cnt, "model") : ""].filter(Boolean).join(" · ")}</small></span>
                       {#if a.active}<small class="v">in use</small>{:else}<button type="button" class="kb" onclick={() => orb.switchAccount(orb.state.self, a.provider, a.id)}>use</button>{/if}
                       {#if a.auth === "api_key"}<button type="button" class="kb" onclick={() => removeTabAccount(a.provider, a.id)}>remove</button>{/if}
                     </div>
@@ -967,7 +969,7 @@
                 <div class="grp">
                   {#each filteredAccounts as a (a.provider + "/" + a.id)}
                     <div class="row">
-                      <span class="l">{a.name}<small>{[providerLabel(a), a.plan].filter(Boolean).join(" · ")}{#if a.windows?.length}<br />{windowsText(a)}{/if}</small></span>
+                      <span class="l">{@render nm(a.name)}<small>{[providerLabel(a), a.plan].filter(Boolean).join(" · ")}{#if a.windows?.length}<br />{windowsText(a)}{/if}</small></span>
                       {#if a.active}<small class="v">in use</small>{:else}<button type="button" class="kb" onclick={() => orb.switchAccount(peerId, a.provider, a.id)}>use</button>{/if}
                     </div>
                   {:else}
@@ -1203,7 +1205,7 @@
     z-index: 16;
     display: grid;
     place-items: center;
-    padding: 20px;
+    padding: 24px;
     /* The veil: what is behind blurs and steps back, so the window is the clearest thing on screen. */
     background: var(--veil);
     -webkit-backdrop-filter: blur(10px) saturate(0.85);
@@ -1214,7 +1216,7 @@
     display: grid;
     grid-template-columns: 220px minmax(0, 1fr);
     width: min(880px, 100%);
-    height: min(620px, calc(100dvh - 40px));
+    height: min(620px, calc(100dvh - 48px));
     border-radius: var(--r-box);
     background: var(--win);
     box-shadow: var(--shadow-win);
@@ -1297,10 +1299,12 @@
     border-radius: var(--r-box);
     overflow: hidden;
   }
+  /* A control that leaves its label under 120 wide wraps under it rather than squeezing it. */
   .row {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 12px;
+    gap: 8px 12px;
     min-height: 48px;
     padding: 8px 14px;
     background: var(--group);
@@ -1310,7 +1314,7 @@
   .row.short { min-height: 40px; }
   .row.end { justify-content: flex-end; }
   .l {
-    flex: 1;
+    flex: 1 1 120px;
     min-width: 0;
     color: var(--fg);
     font-size: 14px;
@@ -1364,7 +1368,7 @@
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    max-width: 60%;
+    max-width: 100%;
     height: 28px;
     padding: 0 9px;
     border: 0;
@@ -1484,6 +1488,8 @@
   .phone .nh { align-items: center; padding: 6px 2px 14px; }
   .phone .ni { height: 48px; font-size: var(--nav); }
   .phone .page { flex: 1; padding: 8px 16px calc(28px + var(--sab)); }
+  /* Pushed pages and the nav keep a reading width on wide phones and tablets. */
+  .phone .nav, .phone .page { padding-inline: max(16px, calc((100% - 680px) / 2)); }
   .back {
     display: inline-flex;
     align-items: center;

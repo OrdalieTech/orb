@@ -42,14 +42,16 @@ export function usageOf(orb, tab) {
 
 // Usage (活動限界): every connected account on the conversation's device, the one it runs on
 // first. That is its provider's account in use (the active one), read from the tab's own windows,
-// the freshest.
+// the freshest. accounts is undefined until the device's accounts were read once: the
+// conversation's own provider still leads then, so the page is never blank while it reads.
 export function usageAccounts(accounts, tab) {
+  const read = Array.isArray(accounts);
   const list = (accounts || []).filter(a => a?.provider);
   const provider = String(tab?.model || "").split("/")[0];
   const mine = list.filter(a => a.provider === provider);
   const cur = mine.find(a => a.active) || mine[0];
   const windows = tab?.usage?.windows?.length ? tab.usage.windows : cur?.windows || [];
-  const current = cur || windows.length
+  const current = cur || windows.length || (!read && provider)
     ? { provider, provider_name: cur?.provider_name || provider, name: cur?.name || "", plan: cur?.plan || tab?.usage?.plan || "", windows }
     : null;
   const providers = new Set(list.map(a => a.provider));
@@ -59,7 +61,33 @@ export function usageAccounts(accounts, tab) {
     others: list.filter(a => a !== cur),
     accounts: list.length + (current && !cur ? 1 : 0),
     providers: providers.size,
+    read,
   };
+}
+
+// What an account's Usage row says when it has no window to draw, so no row is ever empty: its
+// windows were read and are empty, or its device's accounts have not been read yet.
+export function usageNote(account, read) {
+  if ((account?.windows || []).some(w => Number.isFinite(w?.left))) return "";
+  return read ? "no limits reported" : "not read yet";
+}
+
+// An account name (an email, mostly) in the pieces it may wrap between when it has to: before
+// its @, then after the dots before it, so a narrow row never cuts `ordalie.co` from `m`.
+export function nameParts(name) {
+  const s = String(name || "");
+  const at = s.indexOf("@");
+  if (at <= 0) return s.split(/(?<=\.)(?=.)/);
+  return [...s.slice(0, at).split(/(?<=\.)(?=.)/), s.slice(at)];
+}
+
+// Usage eases each window's used share from what it showed to what was just read; a window
+// that was not on screen starts at its value. Shares are keyed by account and window.
+export function shareStep(from, to) {
+  return t => Object.fromEntries(Object.entries(to || {}).map(([k, v]) => {
+    const a = from?.[k];
+    return [k, Number.isFinite(a) ? a + (v - a) * t : v];
+  }));
 }
 
 export function readAgo(at, now = Date.now()) {

@@ -15,12 +15,16 @@
 </script>
 
 <script>
-  import { onDestroy, onMount, tick } from "svelte";
+  import { onDestroy, onMount, tick, untrack } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
   import { orb } from "../lib/store.svelte.js";
   import { selectionToMarkdown } from "../lib/markdownCopy.js";
   import TranscriptRow from "./TranscriptRow.svelte";
   import { bubbleRuns, bubbleSpace } from "../lib/bubbles.js";
+  import { answerStart, arrivals, chipLabel, lastYouIndex, newMessageStart } from "../lib/log.js";
+  import { blocksToMarkdown } from "../lib/markdownCopy.js";
+  import { firstLine } from "../lib/pill.js";
+  import { easeOut, reduced } from "../lib/motion.js";
 
   let {
     tabId,
@@ -34,6 +38,9 @@
     status = "",
     sync = "",
     dockSpace = 0, // the floating dock's height: the log scrolls under it
+    waiting = false, // the run answered and its turn waits on background work
+    remote = false, // not this computer's conversation: the chip carries its device diamond
+    hue = 0,
     onEarlier = () => {},
   } = $props();
 
@@ -265,6 +272,7 @@
         pendingHeightChanges = false;
         measureVersion++;
       }
+      measureList();
       if (anchor) tick().then(() => holdAnchor());
       else if (pinned && scroller) {
         scroller.scrollTop = scroller.scrollHeight;
@@ -289,10 +297,18 @@
           }
         }
       }
-      if (changed) {
-        pendingHeightChanges = true;
-        scheduleMeasureFlush();
+      if (!changed) return;
+      // Holding a row (earlier messages, a scroll to a message): correct it now, after layout and
+      // before paint, and again once the re-measured offsets are drawn, so a picture or a block
+      // that lays out late above it never moves it for a frame.
+      if (anchor) {
+        measureVersion++;
+        holdAnchor();
+        tick().then(() => holdAnchor());
+        return;
       }
+      pendingHeightChanges = true;
+      scheduleMeasureFlush();
     });
 
     vpObserver = new ResizeObserver(entries => {
@@ -438,6 +454,7 @@
     if (!scroller) return;
     const top = scroller.scrollTop;
     scrollTop = top;
+    measureList();
     if (anchor) {
       // Our own scroll, or the browser clamping it as heights change: hold the row again.
       lastScrollTop = top;
@@ -479,12 +496,35 @@
 
   export function scrollToBottom() {
     letGo();
+    cancelAnimationFrame(easing);
+    chip = null;
     slack = 0;
     pinned = true;
     if (scroller) {
       scroller.scrollTop = scroller.scrollHeight;
       scrollTop = scroller.scrollTop;
     }
+  }
+
+  // Copying an answer takes its blocks from first to last.
+  let copied = $state("");
+  let lastAnswer = $derived.by(() => {
+    for (let i = rows.length - 1; i >= 0; i--) if (answerStart(rows, i, streaming) >= 0) return i;
+    return -1;
+  });
+  function copyAnswer(from, to) {
+    const md = blocksToMarkdown(rows.slice(from, to + 1).map(r => r.block).filter(Boolean));
+    const key = rows[to].k;
+    navigator.clipboard?.writeText(md).then(() => {
+      copied = key;
+      setTimeout(() => { if (copied === key) copied = ""; }, 1200);
+    }).catch(() => orb.showToast("Copying needs clipboard access."));
+  }
+
+  // The band and the chip fade in and out in 120 ms.
+  function bandT() {
+    if (reduced()) return { duration: 0 };
+    return { duration: 120, easing: easeOut, css: t => `opacity: ${t}` };
   }
 
   // was: whether it shows open now, for a line that opens by itself (a failed work line).
@@ -503,6 +543,93 @@
       e.preventDefault();
     }
   }
+
+  // Where the rows sit in the scroll: the list starts below the earlier-messages control.
+  let listOffset = $state(0);
+  function measureList() {
+    const list = scroller?.querySelector(".virt-list");
+    if (list) listOffset = list.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+  }
+  const rowTop = i => listOffset + layout.offsets[i] + gapAt(i);
+  const rowBottom = i => listOffset + layout.offsets[i + 1];
+  // The part of the log not under the dock.
+  const seenBottom = () => scrollTop + viewportHeight - dockSpace;
+  const startSeen = i => rowTop(i) >= scrollTop - 1 && rowTop(i) + 18 <= seenBottom();
+
+  // Scroll so row i's first line sits just under the header: eased 240 ms (cut under reduced
+  // motion), then held there while the rows around it are measured.
+  let easing = 0;
+  function bringToTop(i) {
+    if (!scroller || i < 0 || i >= rows.length) return;
+    cancelAnimationFrame(easing);
+    letGo();
+    pinned = false;
+    const key = rows[i].k;
+    const to = () => Math.max(0, Math.min(scroller.scrollHeight - scroller.clientHeight, rowTop(i) - 12));
+    const settle = () => {
+      anchor = { key, offset: 12 };
+      holdAnchor();
+    };
+    if (reduced()) {
+      setTop(to());
+      tick().then(settle);
+      return;
+    }
+    const from = scroller.scrollTop, t0 = performance.now();
+    const frame = t => {
+      const k = Math.min(1, (t - t0) / 240);
+      setTop(from + (to() - from) * easeOut(k));
+      if (k < 1) easing = requestAnimationFrame(frame);
+      else tick().then(settle);
+    };
+    easing = requestAnimationFrame(frame);
+  }
+
+  // Your last message: a band under the header while it is scrolled above the log's top edge.
+  let youAt = $derived(lastYouIndex(rows));
+  let youLine = $derived(youAt >= 0 ? firstLine(rows[youAt].text || (rows[youAt].images?.length ? "Images" : "")) : "");
+  let band = $derived(!!youLine && youAt >= 0 && rowBottom(youAt) <= scrollTop + 1);
+
+  // New message: when the agent finishes while the start of its new message is not on screen, or
+  // messages arrive from elsewhere while scrolled up. It goes once that start is seen.
+  let chip = $state(null); // { key, count }
+  let wasWorking = untrack(() => busy && !waiting);
+  $effect(() => {
+    const working = busy && !waiting;
+    const done = wasWorking && !working;
+    wasWorking = working;
+    if (!done) return;
+    untrack(() => tick().then(() => {
+      measureList();
+      const i = newMessageStart(rows);
+      if (i >= 0 && !startSeen(i)) chip = { key: rows[i].k, count: 1 };
+    }));
+  });
+  let lastKeySeen = "";
+  let lastTabSeen = "";
+  $effect(() => {
+    const list = rows;
+    untrack(() => {
+      const last = list[list.length - 1]?.k || "";
+      if (tabId !== lastTabSeen) {
+        lastTabSeen = tabId;
+        chip = null;
+      } else if (!pinned) {
+        const sent = new Set(orb.getHistory());
+        const fresh = arrivals(list, lastKeySeen, text => sent.has(text));
+        if (fresh.length) chip = { key: chip?.key || list[fresh[0]].k, count: (chip?.count || 0) + fresh.length };
+      }
+      lastKeySeen = last;
+    });
+  });
+  // Gone once its start is seen.
+  $effect(() => {
+    void scrollTop;
+    void viewportHeight;
+    if (!chip) return;
+    const i = rows.findIndex(r => r.k === chip.key);
+    if (i < 0 || startSeen(i)) chip = null;
+  });
 
   let statusWorking = $derived(
     status === "sending…" ||
@@ -568,8 +695,15 @@
         <div class="virt-list" style="padding-top:{visibleRange.padTop}px;padding-bottom:{visibleRange.padBottom}px;">
           {#each visibleRows as row, i (row.k)}
             {@const space = spaceAt(visibleRange.start + i)}
-            <div class="virt-row" data-k={row.k} data-gap={space.gap} use:observeRow={row.k}>
+            {@const from = answerStart(rows, visibleRange.start + i, streaming)}
+            <div class="virt-row" class:answer-end={from >= 0} data-k={row.k} data-gap={space.gap} use:observeRow={row.k}>
               <TranscriptRow {row} {tabId} {expandedMap} onToggle={handleToggle} gap={space.gap} bubble={runs[visibleRange.start + i]} inner={space.inner} />
+              {#if from >= 0}
+                <!-- The whole answer, as markdown; shown under the latest answer, on hover for the rest. -->
+                <div class="answer-acts" class:latest={visibleRange.start + i === lastAnswer} data-no-copy>
+                  <button type="button" class="act" onclick={() => copyAnswer(from, visibleRange.start + i)}>{copied === row.k ? "copied" : "copy"}</button>
+                </div>
+              {/if}
             </div>
           {/each}
         </div>
@@ -591,7 +725,19 @@
     </div>
   </div>
 
-  {#if !pinned && behind && rows.length > 0}
+  {#if band}
+    <button class="you-band" type="button" transition:bandT onclick={() => bringToTop(youAt)} title="Back to your last message">
+      <span class="you-col"><span class="arr" aria-hidden="true">↑</span><span class="you-text">{youLine}</span></span>
+    </button>
+  {/if}
+
+  {#if chip}
+    <button class="new-chip press" type="button" style:bottom="{dockSpace + 10}px" transition:bandT
+      onclick={() => bringToTop(rows.findIndex(r => r.k === chip.key))}>
+      {#if remote}<i class="dev" style:--u={hue ? `var(--hue${hue})` : undefined} aria-hidden="true"></i>{/if}
+      <span aria-hidden="true">↓</span>{chipLabel(chip.count)}
+    </button>
+  {:else if !pinned && behind && rows.length > 0}
     <button class="jump-live press" type="button" style:bottom="{dockSpace + 10}px" onclick={scrollToBottom} title="Jump to the end (End)">
       <span class="key">end</span>latest
     </button>
@@ -706,8 +852,71 @@
     animation: menu-in 160ms var(--ease-out);
   }
   .jump-live .key { background: var(--float-hover); }
+  .answer-acts { display: flex; gap: 12px; padding: 4px 0 0 2px; }
+  .act {
+    padding: 2px 0;
+    border: 0;
+    background: none;
+    color: var(--faint);
+    font: 400 12px var(--font-human);
+    cursor: pointer;
+  }
+  .act:hover { color: var(--fg); }
+  @media (hover: hover) {
+    .answer-acts:not(.latest) { opacity: 0; transition: opacity var(--t-fast) var(--ease-out); }
+    .virt-row:hover .answer-acts, .answer-acts:focus-within { opacity: 1; }
+  }
+  /* Your last message: 28 tall under the header, the column's width, the pill's fill at 92% with
+     a hairline under it. */
+  .you-band {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 2;
+    width: min(var(--col), calc(100% - 48px));
+    height: 28px;
+    margin: 0 auto;
+    padding: 0 12px;
+    border: 0;
+    border-bottom: 1px solid var(--track);
+    border-radius: 0 0 var(--r-row) var(--r-row);
+    background: color-mix(in srgb, var(--float) 92%, transparent);
+    color: var(--meta);
+    font: 400 12.5px var(--font-human);
+    text-align: left;
+    cursor: pointer;
+  }
+  .you-col { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .you-band .arr { flex-shrink: 0; color: var(--faint); }
+  .you-text { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .you-band:hover .you-text { color: var(--fg); }
+  /* New message: in the pill's place, a capsule on the pill's fill. */
+  .new-chip {
+    position: absolute;
+    left: 0;
+    right: 0;
+    z-index: 4;
+    width: max-content;
+    max-width: calc(100% - 32px);
+    height: 32px;
+    margin: 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: var(--round);
+    background: var(--float);
+    box-shadow: var(--lift-pill);
+    color: var(--fg);
+    font: 400 13px var(--font-human);
+    cursor: pointer;
+  }
+  .new-chip .dev { width: 7px; height: 7px; transform: rotate(45deg); background: var(--u, var(--fg)); flex-shrink: 0; }
   @media (max-width: 799px) {
     .transcript { padding: 0 16px; }
+    .you-band { width: calc(100% - 32px); }
     .chat-col { padding-top: 16px; }
   }
 </style>

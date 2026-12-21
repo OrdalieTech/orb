@@ -95,6 +95,16 @@
 
   let listEl = $state(null);
 
+  // Wide panes drop columns as they narrow (docs/DESIGN.md, Layout): below 720 cost goes, then
+  // context under 600, then the trace under 480; device and trace slim down from 1100.
+  let paneW = $state(typeof window === "undefined" ? 1280 : window.innerWidth - (orb.wide ? orb.sidebarWidth : 0));
+  let roomy = $derived(paneW >= 1100);
+  let showCost = $derived(paneW >= 720);
+  let showCtx = $derived(paneW >= 600);
+  let showTrace = $derived(paneW >= 480);
+  let traceW = $derived(roomy ? 136 : showCost ? 96 : 72);
+  let cols = $derived(["minmax(0, 1fr)", roomy ? "150px" : showCost ? "120px" : "110px", showTrace && `${traceW}px`, "60px", showCost && "56px", showCtx && "64px"].filter(Boolean).join(" "));
+
   function open(r) {
     if (!r) return;
     if (r.t.ask) orb.openAsk(r.t.id);
@@ -144,7 +154,7 @@
   });
 </script>
 
-<section class="overview" aria-label="Overview">
+<section class="overview" class:wide={orb.wide} class:slim={!roomy} aria-label="Overview" bind:clientWidth={paneW}>
   <div class="title-card ov-head">
     {#if !orb.wide}
       <button type="button" class="back press" onclick={() => orb.toggleOverview()} aria-label="Back">
@@ -175,9 +185,9 @@
     onpointercancel={e => { if (e.pointerType !== "mouse") { down = false; touched(); } }}
     onscroll={() => { if (touch) touched(); }}>
     {#if orb.wide}
-      <div class="rh" aria-hidden="true">
-        <span>conversation</span><span>device</span><span>output, 10 min</span>
-        <span class="n">elapsed</span><span class="n">cost</span><span class="n">context</span>
+      <div class="rh" aria-hidden="true" style:grid-template-columns={cols}>
+        <span>conversation</span><span>device</span>{#if showTrace}<span>output, 10 min</span>{/if}
+        <span class="n">elapsed</span>{#if showCost}<span class="n">cost</span>{/if}{#if showCtx}<span class="n">context</span>{/if}
       </div>
     {/if}
     {#each shown as r, i (r.t.id)}
@@ -194,22 +204,25 @@
         tabindex="-1"
         aria-selected={i === selected}
         data-i={i}
+        style:grid-template-columns={orb.wide ? cols : undefined}
         onclick={() => { selected = i; open(r); }}
         onkeydown={() => {}}
         onpointerenter={() => (selected = i)}
         oncontextmenu={ev => { ev.preventDefault(); orb.openTabMenu(r.t); }}
       >
         <div class="c">
-          <div class="t">{named(r.t.title)}</div>
-          {#if r.detail}<div class="s" class:mono={r.state === "working" && !!r.e?.detail}>{r.detail}</div>{/if}
+          <div class="t" title={named(r.t.title)}>{named(r.t.title)}</div>
+          {#if r.detail}<div class="s" class:mono={r.state === "working" && !!r.e?.detail} title={r.detail}>{r.detail}</div>{/if}
         </div>
-        <span class="w"><span class="dev" style:--u={r.hue ? `var(--hue${r.hue})` : undefined}></span><span class="wn">{r.where}</span></span>
-        <span class="tr">
-          <Trace trace={r.t.trace} w={orb.wide ? 136 : 76} h={orb.wide ? 24 : 18} tone={traceTone(r.state)} live={r.state === "working"} />
-        </span>
+        <span class="w" title={r.where}><span class="dev" style:--u={r.hue ? `var(--hue${r.hue})` : undefined}></span><span class="wn">{r.where}</span></span>
+        {#if showTrace || !orb.wide}
+          <span class="tr">
+            <Trace trace={r.t.trace} w={orb.wide ? traceW : paneW < 380 ? 52 : 76} h={orb.wide ? 24 : 18} tone={traceTone(r.state)} live={r.state === "working"} />
+          </span>
+        {/if}
         <span class="lt n el" class:run={r.state === "working"} class:ask={r.state === "asking"}>{elapsed}</span>
-        <span class="lt n cost">{money(r.t.cost)}</span>
-        <span class="x n">{#if pct !== null}<Dial value={r.t.context} size={18} />{pct}{/if}</span>
+        {#if showCost && orb.wide}<span class="lt n cost">{money(r.t.cost)}</span>{/if}
+        {#if showCtx || !orb.wide}<span class="x n">{#if pct !== null}<Dial value={r.t.context} size={18} />{pct}{/if}</span>{/if}
       </div>
     {/each}
     {#if !shown.length}
@@ -236,6 +249,9 @@
     padding: 0 28px;
     background: var(--panel);
   }
+  /* Content keeps its reading width and centres on large windows; the roster scrolls full width. */
+  .ov-head, .keys { width: 100%; max-width: 1200px; margin-inline: auto; }
+  .rh, .rr { width: 100%; max-width: 1200px; margin-inline: auto; }
   .ov-head { padding: 26px 4px 18px; flex-wrap: wrap; row-gap: 8px; }
   .counts { color: var(--meta); font-size: 13px; padding-bottom: 2px; }
   .counts b { font-weight: 600; }
@@ -257,7 +273,7 @@
     cursor: pointer;
   }
   /* Inset 32 from the pane's sides (its own 28 plus 4) and 16 above the roster. */
-  .field { flex-shrink: 0; min-width: 0; margin: 0 4px 16px; }
+  .field { flex-shrink: 0; min-width: 0; margin: 0 max(4px, calc((100% - 1192px) / 2)) 16px; }
   .filter {
     margin-left: auto;
     width: 220px;
@@ -286,6 +302,7 @@
     align-items: center;
     padding: 0 12px;
   }
+  .slim .rh, .slim .rr { column-gap: 12px; }
   .rh { min-height: 30px; font-size: var(--secondary); color: var(--faint); flex-shrink: 0; }
   .n { text-align: right; justify-content: flex-end; }
   /* Rows are transparent; hover and selection are a raised fill. */
@@ -301,7 +318,18 @@
   /* On the first opening of a session rows fade and rise 4px over 180 ms, 20 ms apart. */
   .rr.rise { animation: rise-in 180ms var(--ease-out) both; }
   .c { min-width: 0; padding: 8px 0; }
-  .t { font-size: 14.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* A title wraps to a second line before it ellipsizes; the row's title attribute shows it whole. */
+  .t {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: break-word;
+    font-size: 14.5px;
+    font-weight: 600;
+    line-height: 1.35;
+  }
   .s { font-size: 13px; color: var(--meta); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .s.mono { font-family: var(--font-mono); font-size: 12.5px; }
   .asking .s { color: var(--rupture-ink); }
@@ -316,7 +344,16 @@
     color: var(--mute);
     white-space: nowrap;
   }
-  .wn { overflow: hidden; text-overflow: ellipsis; }
+  .wn {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: break-word;
+    white-space: normal;
+    line-height: 1.3;
+  }
   .tr { display: flex; min-width: 0; }
   .lt { font-size: 14px; color: var(--mute); }
   .el { color: var(--faint); }
@@ -360,6 +397,9 @@
       column-gap: 12px;
       row-gap: 4px;
       padding: 10px 12px 12px;
+    }
+    @media (max-width: 379px) {
+      .rr { grid-template-columns: minmax(0, 1fr) 52px 42px 44px; column-gap: 8px; padding-inline: 10px; }
     }
     .rr.sel { background: transparent; }
     .rr:active { background: var(--raised); }

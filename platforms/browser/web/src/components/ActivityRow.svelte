@@ -83,16 +83,21 @@
   }
   .row.on, .row.picked { background: var(--sunk); }
   .row:focus-visible { outline: 1.25px solid var(--fg); outline-offset: -1px; }
+  /* A long title wraps to a second line before it ellipsizes; the row's title shows it whole. */
   .t {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
     min-width: 0;
+    align-self: baseline;
     font-size: var(--nav);
-    white-space: nowrap;
     overflow: hidden;
-    text-overflow: ellipsis;
+    overflow-wrap: break-word;
   }
   .row.on .t, .row.asking .t, .row.strong .t { font-weight: 600; }
   .a {
-    align-self: center;
+    align-self: baseline;
     font-family: var(--font-mono);
     font-size: var(--caption);
     color: var(--faint);
