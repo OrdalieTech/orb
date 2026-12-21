@@ -294,9 +294,9 @@ fun App(rt: Runtime, cites: SnapshotStateList<String>, onCite: () -> Unit, share
             if (reduced || Motion.often("screen", times = 6)) EnterTransition.None togetherWith ExitTransition.None
             else fadeIn(tween(160, easing = Motion.Out)) togetherWith fadeOut(tween(120, easing = Motion.In))
         }, label = "screen") { s ->
-            // Home and its conversations handle their own edges; the other screens sit between the bars,
+            // Home and its conversations handle their own swipes; the other screens sit between the bars,
             // and go back as a conversation does.
-            Column(Modifier.fillMaxSize().then(if (s is Screen.Home) Modifier else Modifier.edgeBack(nav::back)).background(p.panel)
+            Column(Modifier.fillMaxSize().then(if (s is Screen.Home) Modifier else Modifier.swipeBack(nav::back)).background(p.panel)
                 .then(if (s is Screen.Home) Modifier else Modifier.statusBarsPadding().navigationBarsPadding()).imePadding()
                 .then(if (s is Screen.Home) Modifier else Modifier.wrapContentWidth().widthIn(max = ReadingWidth))) {
                 when (s) {
@@ -351,8 +351,9 @@ fun App(rt: Runtime, cites: SnapshotStateList<String>, onCite: () -> Unit, share
 
 /**
  * Home, and the conversation on screen pushed over it: in from the right on the drawer curve over
- * 280 ms (cut under reduced motion), back with the chevron, the system's back or a swipe from the
- * left edge. There is no sideways paging between conversations (DESIGN.md, "Phones and narrow Web").
+ * 280 ms (cut under reduced motion), back with the chevron, the system's back or a swipe to the
+ * right from anywhere on it ([swipeBack]). There is no sideways paging between conversations
+ * (DESIGN.md, "Phones and narrow Web").
  */
 @Composable
 private fun Deck(c: Ctx) {
@@ -375,15 +376,16 @@ private fun Deck(c: Ctx) {
             }
         }, label = "conversation") { id ->
             c.v.tab(id)?.let { t ->
-                saved.SaveableStateProvider(t.id) { Column(Modifier.fillMaxSize().edgeBack(c.nav::leave).background(p.panel).wrapContentWidth().widthIn(max = ReadingWidth)) { Chat(c, t) } }
+                saved.SaveableStateProvider(t.id) { Column(Modifier.fillMaxSize().swipeBack(c.nav::leave).background(p.panel).wrapContentWidth().widthIn(max = ReadingWidth)) { Chat(c, t) } }
             }
         }
     }
 }
 
 /**
- * A sideways swipe that nothing under it took (a code block or the image viewer scrolls sideways)
- * is no tap on the row it crossed either: with no paging between conversations, it does nothing.
+ * A sideways swipe that nothing under it took (a table or the image viewer scrolls sideways, a page
+ * goes back) is no tap on the row it crossed either: with no paging between conversations, it does
+ * nothing more.
  */
 fun Modifier.sidewaysInert() = pointerInput(Unit) {
     awaitEachGesture {
@@ -405,12 +407,15 @@ fun Modifier.sidewaysInert() = pointerInput(Unit) {
 }
 
 /**
- * Back by a swipe from the left edge: a drag that starts within 24dp of it and goes right pulls the
- * screen along; past a third of the width, or flicked, it lets go and [back] runs, else it springs
- * back. A tap by the edge (the chevron) stays a tap; a sideways swipe anywhere else does nothing.
+ * Back by a swipe to the right that starts anywhere on the page (DESIGN.md, "Phones and narrow
+ * Web"): a clearly sideways drag, its horizontal movement over 1.5 times its vertical one as it
+ * passes the touch slop, that nothing under it took (a table, a drawing, pictures or chips scroll
+ * sideways themselves, and keep it) pulls the page along; past a third of the width, or flicked
+ * faster than 650 dp/s, it lets go and [back] runs, else it springs back. Taps, vertical scrolling
+ * and leftward swipes are untouched; the system's own back gesture stays the system's.
  */
 @Composable
-fun Modifier.edgeBack(back: () -> Unit): Modifier {
+fun Modifier.swipeBack(back: () -> Unit): Modifier {
     val x = remember { mutableFloatStateOf(0f) }
     val scope = rememberCoroutineScope()
     val reduced = LocalReducedMotion.current
@@ -418,26 +423,32 @@ fun Modifier.edgeBack(back: () -> Unit): Modifier {
     return pointerInput(reduced) {
         val slop = viewConfiguration.touchSlop
         awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            if (down.position.x > 24.dp.toPx()) return@awaitEachGesture
+            // After what is under the finger has had each move (the Main pass climbs from it), so
+            // anything that scrolls sideways takes the swipe first.
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Main)
             val speed = androidx.compose.ui.input.pointer.util.VelocityTracker().apply { addPosition(down.uptimeMillis, down.position) }
             var pulling = false
             while (true) {
-                val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
+                // Once it pulls, it has every move before anything under it.
+                val event = awaitPointerEvent(if (pulling) PointerEventPass.Initial else PointerEventPass.Main)
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                // A second finger makes it a pinch, never a swipe.
+                if (event.changes.count { it.pressed } > 1) break
                 speed.addPosition(change.uptimeMillis, change.position)
                 val d = change.position - down.position
                 if (!pulling) {
-                    if (!change.pressed) return@awaitEachGesture
+                    if (!change.pressed || change.isConsumed) return@awaitEachGesture
                     if (d.getDistance() < slop) continue
-                    if (d.x <= kotlin.math.abs(d.y)) return@awaitEachGesture
+                    if (d.x <= 0f || d.x <= 1.5f * kotlin.math.abs(d.y)) return@awaitEachGesture
                     pulling = true
                 }
                 change.consume()
                 x.floatValue = d.x.coerceAtLeast(0f)
                 if (!change.pressed) break
             }
+            if (!pulling) return@awaitEachGesture
             val width = size.width.toFloat()
-            val go = x.floatValue > width / 3 || speed.calculateVelocity().x > 1000.dp.toPx()
+            val go = x.floatValue > width / 3 || speed.calculateVelocity().x > 650.dp.toPx()
             scope.launch {
                 if (!reduced) animate(x.floatValue, if (go) width else 0f, animationSpec = tween(if (go) 220 else 180, easing = if (go) Motion.Drawer else Motion.Out)) { v, _ -> x.floatValue = v }
                 // Gone: it stays off to the right while it leaves; back where it was if it did not.
