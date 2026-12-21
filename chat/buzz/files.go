@@ -106,7 +106,7 @@ func (a *Adapter) SendFile(ctx context.Context, key chat.ConversationKey, name s
 	if key.ThreadID != "" {
 		tags = append(tags, []string{"e", key.ThreadID, "", "reply"})
 	}
-	tags = append(tags, []string{"imeta", "url " + blob.URL, "m " + blob.MIME, "x " + digest, "size " + strconv.FormatInt(size, 10), "name " + name})
+	tags = append(tags, []string{"imeta", "url " + blob.URL, "m " + blob.MIME, "x " + digest, "size " + strconv.FormatInt(size, 10), "filename " + name})
 	_, err = a.publish(ctx, 9, tags, name+"\n"+blob.URL)
 	return err
 }

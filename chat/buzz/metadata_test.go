@@ -129,8 +129,20 @@ func TestSendFileUploadsAScreenshotWithoutItsMetadata(t *testing.T) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if len(r.published) != 1 || !slices.ContainsFunc(r.published[0].Tags, func(tag []string) bool {
-		return len(tag) > 1 && tag[0] == "imeta" && slices.Contains(tag, "size "+strconv.Itoa(len(raw)))
+		return len(tag) > 1 && tag[0] == "imeta" && slices.Contains(tag, "size "+strconv.Itoa(len(raw))) && slices.Contains(tag, "filename 1-haut-desktop.png")
 	}) {
 		t.Fatalf("published %+v", r.published)
+	}
+	// The relay refuses a message whose imeta has any other field (buzz-relay handlers/imeta.rs).
+	allowed := []string{"url", "m", "x", "size", "dim", "blurhash", "alt", "thumb", "fallback", "duration", "bitrate", "image", "filename"}
+	for _, tag := range r.published[0].Tags {
+		if len(tag) == 0 || tag[0] != "imeta" {
+			continue
+		}
+		for _, field := range tag[1:] {
+			if key, _, _ := strings.Cut(field, " "); !slices.Contains(allowed, key) {
+				t.Fatalf("imeta field %q: the relay answers \"disallowed imeta key\"", key)
+			}
+		}
 	}
 }
