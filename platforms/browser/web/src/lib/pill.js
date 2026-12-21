@@ -40,6 +40,11 @@ export function pillState(tab, processes = [], fallback = "") {
   return { waiting: false, text: "thinking", mono: false, more: live.length, current: "", started: 0 };
 }
 
+// The pill's step slot: fixed, so the pill keeps its width as steps change.
+export function pillSlot(wide) {
+  return wide ? 260 : 150;
+}
+
 // Whether the process list shows by itself: whenever a subagent, a job or a peer is live.
 // Parallel tools alone stay folded behind the pill's `+N`.
 export function listWanted(processes = []) {

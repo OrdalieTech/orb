@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { capRows, LINGER_MS, listRows, listWanted, pillState, queuedRows, rowStamp } from "../src/lib/pill.js";
+import { capRows, LINGER_MS, listRows, listWanted, pillSlot, pillState, queuedRows, rowStamp } from "../src/lib/pill.js";
 import { answerStart, arrivals, chipLabel, lastYouIndex, newMessageStart } from "../src/lib/log.js";
 
 const tool = (id, verb, target, started) => ({ id, kind: "tool", verb, target, state: "running", started });
@@ -111,4 +111,12 @@ test("an answer can be copied whole from under its last block, once it stops str
   assert.equal(answerStart(rows, 4), 4);
   assert.equal(answerStart(rows, 4, true), -1, "still streaming");
   assert.equal(answerStart(rows, 2, true), 1, "an earlier answer is done");
+});
+
+test("the pill's step has a fixed slot, whatever the step says", () => {
+  assert.equal(pillSlot(true), 260);
+  assert.equal(pillSlot(false), 150);
+  // The slot depends on the pane alone: steps of any length share it (cut with an ellipsis).
+  const steps = ["thinking", "running go test -race -count=1 ./internal/gateway/... -run TestAllowUnderContention", pillState({ busy: true, waiting: true }, [{ id: "j", kind: "job", target: "make release-artifacts", state: "running", started: 1 }]).text];
+  assert.deepEqual(steps.map(() => pillSlot(true)), [260, 260, 260]);
 });

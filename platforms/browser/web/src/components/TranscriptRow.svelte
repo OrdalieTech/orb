@@ -38,11 +38,6 @@
     }
   });
 
-  function beginEdit() {
-    if (!row.entry_id) return;
-    orb.startEditingEntry(tabId, row.entry_id);
-  }
-
   async function saveEdit() {
     const trimmed = editDraft.trim();
     if (!trimmed || !row.entry_id) {
@@ -173,22 +168,8 @@
         </div>
       </div>
     {:else if row.text?.trim()}
-      <!-- svelte-ignore a11y_click_events_have_key_events -->
-      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-      <p
-        class="you-bubble"
-        class:editable={!!row.entry_id}
-        title={row.entry_id ? "Click to edit & branch" : ""}
-        onclick={e => {
-          if (e.target.closest("a, button")) return;
-          if (row.entry_id) beginEdit();
-        }}
-        oncontextmenu={e => {
-          if (!row.entry_id) return;
-          e.preventDefault();
-          beginEdit();
-        }}
-      >
+      <!-- Its actions (copy, edit and branch...) open from a right-click, the ⋯ or a long press. -->
+      <p class="you-bubble">
         {#each tokenizeText(row.text) as seg}
           {#if seg.kind === "skill"}
             <span class="tok-skill">{seg.text}</span>
@@ -820,12 +801,6 @@
     border-radius: var(--r);
     background: var(--recessed);
     flex-shrink: 0;
-  }
-  .you-bubble.editable {
-    cursor: pointer;
-  }
-  .you-bubble.editable:hover {
-    background: var(--sunk);
   }
   .tok-file-btn {
     background: none;

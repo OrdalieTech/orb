@@ -314,6 +314,7 @@ function createOrbStore() {
   let promptHistory = [];
   let focusTick = $state(0);
   let pendingQuote = $state(null);
+  let messageMenuClose = null;
 
   // Worker peer handle & RPC correlation
   let tab = null;
@@ -2097,6 +2098,16 @@ function createOrbStore() {
       }
       const targetTabId = activeTabId() || currentActiveTileId();
       pendingQuote = { tabId: targetTabId, text: formatted, nonce: Date.now() + Math.random() };
+      focusTick++;
+    },
+    // An open message menu's close, so Escape closes it first (App's overlay stack).
+    get messageMenuClose() { return messageMenuClose; },
+    set messageMenuClose(fn) { messageMenuClose = fn || null; },
+    // The same way in, as is: a message copied back into the composer, focused.
+    insertIntoPrompt(text) {
+      const raw = String(text || "").trim();
+      if (!raw) return;
+      pendingQuote = { tabId: activeTabId() || currentActiveTileId(), text: raw, nonce: Date.now() + Math.random() };
       focusTick++;
     },
     consumeQuote(tabId) {

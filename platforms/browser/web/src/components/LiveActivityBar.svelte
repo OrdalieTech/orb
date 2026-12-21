@@ -2,7 +2,7 @@
   import { onDestroy, untrack } from "svelte";
   import { orb } from "../lib/store.svelte.js";
   import { clock, liveStep } from "../lib/instrument.js";
-  import { capRows, LINGER_MS, listRows, listWanted, pillState, queuedRows, rowStamp } from "../lib/pill.js";
+  import { capRows, LINGER_MS, listRows, listWanted, pillSlot, pillState, queuedRows, rowStamp } from "../lib/pill.js";
   import Stamp from "./Stamp.svelte";
   import Trace from "./Trace.svelte";
   import { easeOut, reduced } from "../lib/motion.js";
@@ -94,6 +94,15 @@
     if (reduced()) return { duration: 0 };
     return { duration: 160, easing: easeOut, css: t => `opacity: ${t}; transform: translateY(${(1 - t) * 6}px)` };
   }
+  // The step's fly: in from below, out upward, 160 ms; cut under reduced motion.
+  function stepIn() {
+    if (reduced()) return { duration: 0 };
+    return { duration: 160, easing: easeOut, css: (t, u) => `transform: translateY(${u * 100}%); opacity: ${t}` };
+  }
+  function stepOut() {
+    if (reduced()) return { duration: 0 };
+    return { duration: 160, easing: easeOut, css: (t, u) => `transform: translateY(${-u * 100}%); opacity: ${t}` };
+  }
   function fadeOut() {
     if (reduced()) return { duration: 0 };
     return { duration: 120, easing: easeOut, css: t => `opacity: ${t}` };
@@ -144,14 +153,25 @@
   </button>
 {:else if working}
   <div class="pill" class:waiting={ps.waiting} in:pillIn out:fadeOut>
-    <Stamp state={ps.waiting ? "idle" : "working"} />
+    <!-- As wide as 作業中, so 待機 keeps the pill's width. -->
+    <span class="st"><Stamp state={ps.waiting ? "idle" : "working"} /></span>
     <button type="button" class="what-btn" onclick={() => (toggled = { ...toggled, [tabKey]: !listOpen })}
       aria-expanded={showList} disabled={!foldable} title={foldable ? (showList ? "Hide what runs" : "Show what runs") : ps.text}>
-      <span class="what" class:mono={ps.mono}>{ps.text}</span>
-      {#if ps.more}<span class="more num">+{ps.more}</span>{/if}
+      <!-- A fixed slot: the pill never changes width while it runs. A new step flies in from
+           below as the old one leaves upward, both clipped by the slot. -->
+      <span class="slot" style:--slot="{pillSlot(orb.wide)}px">
+        <span class="clip">
+          {#key ps.text}
+            <span class="what step" class:mono={ps.mono} title={ps.text} in:stepIn out:stepOut>{ps.text}</span>
+          {/key}
+        </span>
+        {#if ps.more}<span class="more num">+{ps.more}</span>{/if}
+      </span>
     </button>
-    {#if tab.trace && !ps.waiting}
-      <span class="tr"><Trace trace={tab.trace} w={120} h={18} tone="amber" live /></span>
+    <!-- The trace's room is kept before samples come and while waiting (its baseline alone), so
+         nothing resizes the pill. -->
+    {#if orb.wide}
+      <span class="tr"><Trace trace={ps.waiting ? null : tab.trace || null} w={120} h={18} tone={ps.waiting ? "faint" : "amber"} live={!ps.waiting} /></span>
     {/if}
     {#if time}<span class="lt time">{time}</span>{/if}
     <button type="button" class="stop press" onclick={() => orb.send({ do: "abort", tab: tab.id })} title="Stop (esc)" aria-label="Stop">
@@ -180,12 +200,13 @@
     align-items: center;
     gap: 11px;
     max-width: 100%;
-    height: 34px;
+    height: 30px;
     padding: 0 10px;
     border: 0;
     border-radius: var(--round);
     background: var(--float);
-    box-shadow: var(--lift-pill);
+    /* Lighter than the other floating controls (owner on the Duo: "too big shadow"). */
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
     font-size: var(--ui);
     color: var(--mute);
     min-width: 0;
@@ -211,7 +232,12 @@
   .what { min-width: 0; max-width: 360px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .what.mono { font-family: var(--font-mono); font-size: 12.5px; }
   .more { flex-shrink: 0; font: 400 12px var(--font-mono); color: var(--faint); }
-  .tr { flex-shrink: 1; min-width: 0; overflow: hidden; }
+  /* The step's slot: 260 on wide panes, 150 on phones; narrower only when the window is. */
+  .slot { display: flex; align-items: center; gap: 6px; width: var(--slot); flex: 0 1 auto; min-width: 0; height: 30px; }
+  .clip { position: relative; flex: 1; min-width: 0; height: 100%; overflow: hidden; }
+  .step { position: absolute; inset: 0; max-width: none; line-height: 30px; text-align: left; }
+  .tr { flex: 0 0 120px; height: 18px; overflow: hidden; }
+  .st { display: inline-flex; justify-content: center; min-width: 46px; flex-shrink: 0; }
   .time { flex-shrink: 0; color: var(--amber); font-size: var(--ui); }
   .waiting .time { color: var(--meta); }
   .hint { font-size: var(--caption); color: var(--faint); }
