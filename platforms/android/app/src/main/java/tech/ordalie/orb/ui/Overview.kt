@@ -458,7 +458,13 @@ private fun RosterRow(t: Tab, e: Entry?, state: String, c: Ctx, now: Long, selec
             .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            T(t.name, size = Size.Item, weight = if (state == "done") Medium else Strong, color = if (state == "done") p.mute else p.fg, lines = 1)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                // Answers that finished out of sight: the title semibold in full ink, the dot at the line's end, until it shows.
+                val news = dotted(e?.unread ?: t.unread, state == "asking", c.nav.open?.id == t.id)
+                val rest = state == "done" && !news
+                T(t.name, Modifier.weight(1f), size = Size.Item, weight = if (rest) Medium else Strong, color = if (rest) p.mute else p.fg, lines = 1)
+                if (news) NewDot()
+            }
             if (step.isNotEmpty()) Crossfade(step, label = "step", animationSpec = motion(150)) { s -> T(s, size = Size.Secondary, color = stepInk, lines = 1, mono = state == "working") }
             Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Diamond(hue(c.v.hue(t.peer)), 8.dp)

@@ -293,6 +293,28 @@ class ScreenshotsTest {
         shoot("row-hover") { compose.onNodeWithText("Rate limiter refactor").performMouseInput { moveTo(center) } }
     }
 
+    /**
+     * Answers that finished out of sight (DESIGN.md, "Finished answers"): the `active` dot after the
+     * age, the age in full ink, the title semibold; the question, with an answer unread too, keeps
+     * its red `now` and no dot.
+     */
+    private fun unread(scene: String, side: Boolean) {
+        world()
+        val h = home.put("t", "home")
+        h.getJSONArray("entries").let { for (i in 0 until it.length()) it.getJSONObject(i).run { if (getString("key") == "t:mac|pg") put("unread", 1) } }
+        say(h)
+        until("the unread question never came") { rt.view.home.entries.first { it.key == "t:mac|pg" }.unread == 1 }
+        draw(fresh) { c -> if (side) Column(Modifier.fillMaxSize().background(p.side).wrapContentWidth().widthIn(max = ReadingWidth)) { Home(c) } else Home(c) }
+        compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "2 new")).assertIsDisplayed()
+        compose.onNodeWithText("now").assertIsDisplayed()
+        shoot(scene)
+    }
+
+    @Test fun unread() = unread("unread", side = false)
+
+    @Config(qualifiers = WIDE)
+    @Test fun unreadWide() = unread("unread-wide", side = true)
+
     /** Search reaches past Home's month: what the view finds that Home does not list comes under Older. */
     @Test fun searchOlder() {
         answer("search", JSONArray()

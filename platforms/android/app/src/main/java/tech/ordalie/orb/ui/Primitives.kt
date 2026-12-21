@@ -110,6 +110,17 @@ fun AnimatedVisibilityScope.Sheet(dismiss: () -> Unit, modifier: Modifier = Modi
 fun Dot(color: Color = p.fg, size: Dp = 6.dp, square: Boolean = false, @Suppress("UNUSED_PARAMETER") pulse: Boolean = false) =
     Box(Modifier.size(size).background(color, if (square) RoundedCornerShape(0) else CircleShape))
 
+/**
+ * Whether a conversation's row carries the finished-answers dot (DESIGN.md, "Finished answers"):
+ * answers came while it was not on screen, it is not the one showing, and it does not ask (its red
+ * `now` says that).
+ */
+fun dotted(unread: Int, asks: Boolean, shown: Boolean = false) = unread > 0 && !asks && !shown
+
+/** The finished-answers dot at the right end of a row's first line, after its age: 7 in `active`. */
+@Composable
+fun NewDot() { Spacer(Modifier.width(6.dp)); Dot(p.active, 7.dp) }
+
 /** A device as the older screens name it: its diamond, this phone's in [phone]. */
 @Composable
 fun Where(hue: Int, @Suppress("UNUSED_PARAMETER") live: Boolean = false, @Suppress("UNUSED_PARAMETER") asks: Boolean = false, phone: Color = p.fg, size: Dp = 8.dp) =
@@ -200,7 +211,7 @@ private fun HeaderBar(title: String, sub: String, back: () -> Unit, ink: Color?,
 /**
  * A list row of the screens below Home, as Home's rows with nothing in front: a title with its age
  * at right (`now` in red ink when it needs you, amber while it works), its detail under it; with
- * [unread] answers, its title semibold and its age in `fg`.
+ * [unread] answers, its title semibold, its age in `fg` and the finished-answers dot after it.
  */
 @Composable
 fun SessionRow(
@@ -215,6 +226,7 @@ fun SessionRow(
         T(title, Modifier.weight(1f), size = Size.Item, weight = if (asks || current || news) Strong else Regular, lines = 1)
         val when_ = if (asks) "now" else age
         if (when_.isNotEmpty()) T(when_, Modifier.padding(start = 10.dp), size = Size.Caption, color = when { asks -> p.ruptureInk; live -> p.amber; news -> p.fg; else -> p.faint }, lines = 1)
+        if (dotted(unread, asks, current)) NewDot()
     }
     if (meta.isNotEmpty()) T(meta, size = Size.Secondary, color = p.meta, lines = 1)
 }

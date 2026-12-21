@@ -369,7 +369,8 @@ fun subtitle(e: Entry): AnnotatedString {
  * A conversation as lists show it, in two lines and with nothing in front: its title and, at
  * right, its age, its running time in amber while it works, or `now` in red ink when it needs
  * you; then the plain subtitle. With news (answers that finished out of sight, loaded or not), its
- * title is semibold and its age in `fg`, as the desktop's sidebar says it; semibold too when it needs you.
+ * title is semibold, its age in `fg` and the finished-answers dot after it (none on a question:
+ * its red `now` says it); semibold too when it needs you.
  */
 @Composable
 fun ActivityRow(
@@ -396,6 +397,7 @@ fun ActivityRow(
                 e.state == "asking" -> T("now", size = Size.Caption, color = p.ruptureInk, lines = 1)
                 else -> T(ago(e.modified, now), size = Size.Caption, color = if (news) p.fg else p.faint, lines = 1)
             }
+            if (dotted(e.unread, e.state == "asking", selected)) NewDot()
         }
         if (confirm != null) confirm()
         else {
