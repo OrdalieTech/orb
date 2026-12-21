@@ -51,9 +51,15 @@ type Tab struct {
 	Ask           *Ask      `json:"ask,omitempty"`
 	Slots         []Slot    `json:"slots,omitempty"`     // what its plugins show beside it: the task list, a status, the last notice
 	Processes     []Process `json:"processes,omitempty"` // decomposed live child processes (each parallel subagent, bg job, tool, peer)
-	Unread        int       `json:"unread,omitempty"`    // answers that finished out of sight since it was last shown
-	Commands      []Command `json:"commands,omitempty"`
-	Models        []string  `json:"models,omitempty"`
+	// Waiting: the run has answered, but its turn stays open on work it started in the background
+	// (a backend holds it until those tasks end). Apps say so instead of "working".
+	Waiting bool `json:"waiting,omitempty"`
+	// Queued is what was sent during the run and waits to land, oldest first: apps show it over
+	// the composer, never as a note in the log.
+	Queued   []Queued  `json:"queued,omitempty"`
+	Unread   int       `json:"unread,omitempty"` // answers that finished out of sight since it was last shown
+	Commands []Command `json:"commands,omitempty"`
+	Models   []string  `json:"models,omitempty"`
 }
 
 // Usage is the plan limits of a conversation's provider account, as its Orb last read them;
@@ -776,6 +782,13 @@ func (t *tab) since() int64 {
 	return t.tr.since
 }
 
+// Queued is a message sent while a run was under way: a steer lands after the current step, a
+// follow-up once the run ends.
+type Queued struct {
+	Text  string `json:"text"`
+	Steer bool   `json:"steer,omitempty"`
+}
+
 // call runs a method on the Orb's session; its error, if any, becomes the tab's status. Not
 // found is an Orb that ended over there (its machine retires those it started when their
 // plugins change) before this side noticed. A call leaving the Orb on another session (a new or
@@ -968,7 +981,7 @@ func (t *tab) prompt(text string) {
 	case t.info.Target.Session == "":
 		t.queued, t.queuedFrom = text, ""
 	case t.Busy:
-		t.tr.waiting(false)
+		t.tr.waiting(text, false)
 		args := t.execution(map[string]any{"text": t.invoking(text)})
 		go t.call("follow_up", args)
 	default:

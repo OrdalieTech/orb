@@ -164,6 +164,34 @@ func (it *item) did() string {
 	return it.verb
 }
 
+// doing is a live step's verb in the present, as the running pill and its process list say it:
+// reading, editing, running… A tool the line doesn't know keeps its own name.
+func (it *item) doing() string {
+	switch kind, _ := it.part(); kind {
+	case "read":
+		return "reading"
+	case "thought":
+		return "thinking"
+	case "edit":
+		return "editing"
+	case "list":
+		return "listing"
+	case "search", "web":
+		return "searching"
+	case "fetch":
+		return "fetching"
+	case "command", "test", "bench":
+		return "running"
+	case "delegate":
+		return "delegating"
+	case "tasks":
+		return "updating"
+	case "ask":
+		return "asking"
+	}
+	return it.verb
+}
+
 // say is a run's done steps as one sentence, in plain words, its clauses in the order their kinds
 // first came: "Read 3 files, edited bucket.go, ran tests twice". It names the file, command or
 // pattern when there was exactly one, and counts them otherwise. A thought counts only in a run
