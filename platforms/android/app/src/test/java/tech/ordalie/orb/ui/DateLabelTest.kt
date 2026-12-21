@@ -44,6 +44,19 @@ class DateLabelTest {
         assertEquals("Earlier", group(0, false, at("2026-12-20T14:10:00"), paris))
     }
 
+    /** A Home row's second line says only what is under way: the step, the question, the failure. */
+    @Test fun aRowsSecondLineIsTheStepTheQuestionOrTheFailureAndNothingElse() {
+        fun line(state: String, detail: String = "") = secondLine(Entry("k", "t", "mac", "/w", 0, false, state == "asking", "", false, true, state = state, detail = detail, folder = "acme-api"))
+        assertEquals("Reading 4 files", line("working", "Reading 4 files"))
+        assertEquals(null, line("working"))
+        assertEquals("Run it on staging?", line("asking", "Run it on staging?"))
+        assertEquals("Failed: jq exited 5", line("failed", "jq exited 5"))
+        assertEquals("Failed", line("failed"))
+        // At rest, not the last answer, nor the folder.
+        assertEquals(null, line("done", "p99 4.82 ms → 0.19 ms"))
+        assertEquals(null, line("idle"))
+    }
+
     private fun entry(key: String, title: String, folder: String = "") =
         Entry(key, title, "mac", "/w/$folder", 0, false, false, "", false, false, where = "MacBook Pro", folder = folder)
 
