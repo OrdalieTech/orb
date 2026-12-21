@@ -192,6 +192,14 @@ func (a *App) slow(in intent) func() (any, error) {
 			if m := a.machine(peer); m != nil {
 				if archived {
 					m.threads = slices.DeleteFunc(m.threads, func(th thread) bool { return th.id == sessionID })
+					if slices.ContainsFunc(m.instances, func(i instance) bool { return i.session == sessionID }) {
+						if a.archived == nil {
+							a.archived = map[string]bool{}
+						}
+						a.archived[peer+"|"+sessionID] = true
+					}
+				} else {
+					delete(a.archived, peer+"|"+sessionID)
 				}
 				m.threadsDigest = ""
 				if !archived || m.loading {

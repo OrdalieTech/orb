@@ -86,7 +86,7 @@ func TestHomeListsConversationsByLatestActivity(t *testing.T) {
 		want Entry
 	}{
 		{row("i:fresh"), Entry{Where: "prod-eu-1", Hue: peerHue, Folder: "orb", Modified: 7000, State: "working", Since: 7000, Live: true}},
-		{row("t:peer:abc|work"), Entry{Where: "prod-eu-1", Hue: peerHue, Folder: "pay", Modified: 6300, State: "working", Since: 6000, Detail: "go test ./...", Live: true, Tab: "t-work"}},
+		{row("t:peer:abc|work"), Entry{Where: "prod-eu-1", Hue: peerHue, Folder: "pay", Modified: 6300, State: "working", Since: 6000, Detail: "running go test ./...", Live: true, Tab: "t-work"}},
 		{row("t:me|done"), Entry{Where: "this computer", Folder: "api", Modified: 5000, State: "done", Detail: "Fixed the bug", Tab: "t-done"}},
 		{row("t:peer:abc|ask"), Entry{Where: "prod-eu-1", Hue: peerHue, Folder: "pay", Modified: 4000, State: "asking", Asks: true}},
 		{row("t:me|failed"), Entry{Where: "this computer", Folder: "api", Modified: 2600, State: "failed", Detail: "429 · rate limited", Tab: "t-failed"}},
