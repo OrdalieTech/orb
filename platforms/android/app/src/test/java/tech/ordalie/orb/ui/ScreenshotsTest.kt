@@ -233,10 +233,11 @@ class ScreenshotsTest {
         compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "2 new")).assertExists()
         compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "1 new")).assertExists()
         compose.onAllNodesWithText("open").assertCountEquals(0)
-        // Started by another agent: at rest, its starter in place of the folder; working, what it does.
+        // One line each: no starter, no folder, no device for this phone; a second line only for the step under way.
         assertEquals("mac · Rate limiter refactor", rt.view.home.entries.first { it.key == "t:me|pen" }.from?.who)
-        compose.onNodeWithText("This phone · from mac · Rate limiter refactor").assertIsDisplayed()
-        compose.onNodeWithText("This phone · Reading 4 files in platforms/desktop").assertIsDisplayed()
+        compose.onAllNodesWithText("from mac", substring = true).assertCountEquals(0)
+        compose.onAllNodesWithText("acme-api", substring = true).assertCountEquals(0)
+        compose.onNodeWithText("Reading 4 files in platforms/desktop").assertIsDisplayed()
         // Under date labels, the working ones always under Today.
         compose.onNodeWithText("Today").assertIsDisplayed()
         shoot("home")
@@ -314,6 +315,47 @@ class ScreenshotsTest {
 
     @Config(qualifiers = WIDE)
     @Test fun unreadWide() = unread("unread-wide", side = true)
+
+    /**
+     * The sidebar's one-line rows (DESIGN.md, "Sidebar"), on a phone 48 tall for the finger and 66
+     * with a second line, wide 34 and 52: the title never wrapped, another device's name in `faint`
+     * before the age (cut past 84), a second line only working, asking or failed; a long title and
+     * a long device name among them, and the steps and failure worded as the view words them.
+     */
+    private fun oneLine(scene: String, side: Boolean, line: Float, two: Float) {
+        world()
+        val h = home.put("t", "home")
+        val was = h.getJSONArray("entries")
+        val entries = JSONArray()
+        val worded = mapOf("t:me|csm" to "reading 4 files in platforms/desktop", "t:prod|pay" to "running go test -race ./internal/payments", "t:iphone|alp" to "401 · invalid api key")
+        for (i in 0 until was.length()) {
+            entries.put(was.getJSONObject(i).apply { worded[getString("key")]?.let { put("detail", it) } })
+            if (was.getJSONObject(i).getString("key") == "t:mac|rl") entries
+                .put(entry("t:mac|bill", "Migrate the nightly billing export from cron to the event pipeline, with a backfill for November", "mac", "MacBook Pro", 1, "billing", 1_500_000, "done"))
+                .put(entry("t:ci|flaky", "Flaky integration tests on the large runners", "ci", "ci-runner-eu-west-3-large-02", 2, "acme-api", 2_400_000, "done"))
+        }
+        say(h.put("entries", entries))
+        until("the long rows never came") { rt.view.home.entries.any { it.key == "t:ci|flaky" } }
+        draw(fresh) { c -> if (side) Column(Modifier.fillMaxSize().background(p.side).wrapContentWidth().widthIn(max = ReadingWidth)) { Home(c) } else Home(c) }
+        fun height(title: String) = with(compose.density) { compose.onNode(hasClickAction() and hasText(title)).fetchSemanticsNode().size.height.toDp().value }
+        assertEquals(line, height("Rate limiter refactor"), 0.5f)
+        assertEquals(line, height("Flaky integration tests on the large runners"), 0.5f)
+        assertEquals(two, height("Chief of staff"), 0.5f)
+        assertEquals(two, height("Postgres index migration"), 0.5f)
+        assertEquals(two, height("Alpine log parser"), 0.5f)
+        // Another device's name before the age, this phone's never; the failure in place of the folder.
+        compose.onNode(hasClickAction() and hasText("Rate limiter refactor")).assert(hasText("MacBook Pro"))
+        compose.onNode(hasClickAction() and hasText("Chief of staff")).assert(hasText("This phone").not())
+        compose.onNodeWithText("Failed: 401 · invalid api key").assertIsDisplayed()
+        compose.onNodeWithText("running go test -race ./internal/payments").assertIsDisplayed()
+        compose.onAllNodesWithText("billing", substring = true).assertCountEquals(1)
+        shoot(scene)
+    }
+
+    @Test fun oneLine() = oneLine("one-line", side = false, line = 48f, two = 66f)
+
+    @Config(qualifiers = WIDE)
+    @Test fun oneLineWide() = oneLine("one-line-wide", side = true, line = 34f, two = 52f)
 
     /** Search reaches past Home's month: what the view finds that Home does not list comes under Older. */
     @Test fun searchOlder() {

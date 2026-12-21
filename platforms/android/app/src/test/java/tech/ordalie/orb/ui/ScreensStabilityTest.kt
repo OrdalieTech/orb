@@ -301,16 +301,16 @@ class ScreensStabilityTest {
         screen(JSONObject().put("self", "me").put("up", true).put("summary", "starting")) { Home(it) }
         assertTrue(shown("Reading conversations…"))
         assertTrue(compose.onAllNodesWithText("This phone").fetchSemanticsNodes().isNotEmpty())
-        assertTrue(shown("Pair a device"))
+        assertTrue(shown("pair a device"))
         assertTrue(shown("Message, or / for commands"))
     }
 
     @Test fun homeWithOnlyThisPhoneOffersToPair() {
         screen(JSONObject().put("self", "me").put("up", true).put("summary", "idle"),
             home(machine("me", "Pixel", self = true), entries = JSONArray().put(entry("t:me|1", "", "me")))) { Home(it) }
-        assertTrue(shown("Pair a device"))
+        assertTrue(shown("pair a device"))
         assertTrue(shown("New session"))
-        compose.onNodeWithText("Pair a device").performClick()
+        compose.onNodeWithText("pair a device").performClick()
     }
 
     @Test fun homeWithManyMachinesListsEveryConversationInOneListAndSearchNarrowsIt() {
@@ -322,8 +322,9 @@ class ScreensStabilityTest {
             if (c.nav.stack.last() == Screen.Search) Search(c, c.nav::back, Modifier.fillMaxSize(), page = true) else Home(c)
         }
         picture("home-many")
-        // One list, never grouped by device: each row names its device under its title.
-        names.forEach { compose.onNodeWithText("Thread on $it").assertExists(); compose.onNodeWithText("$it · w").assertExists() }
+        // One list, never grouped by device: each row names its device on its one line, and never its folder.
+        names.forEach { compose.onNode(hasText("Thread on $it") and hasText(it)).assertExists() }
+        compose.onAllNodesWithText(" · w", substring = true).assertCountEquals(0)
         assertTrue("the prompt box went off screen", shown("Message, or / for commands"))
         // Search pushes its page, the field focused: empty, a new conversation first, then every one.
         compose.onNodeWithContentDescription("search").performClick()

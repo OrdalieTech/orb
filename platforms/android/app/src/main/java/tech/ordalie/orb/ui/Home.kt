@@ -8,6 +8,7 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
@@ -187,6 +188,9 @@ private fun Activity(c: Ctx, modifier: Modifier) {
     val shown = order.mapNotNull(byKey::get).filter { it.key !in gone }
     val now by rememberNow(1000)
     val pointer = LocalConfiguration.current.screenWidthDp >= 600
+    // Wide as the other apps take it, rows are the sidebar's 34 (52); on a phone, 48 (66) for the finger.
+    val wide = LocalConfiguration.current.screenWidthDp >= 760
+    val self = v.state.self
     fun archive(e: Entry) {
         opened = null; asking = null
         places = places + (e.key to order.indexOf(e.key).coerceAtLeast(0))
@@ -209,8 +213,9 @@ private fun Activity(c: Ctx, modifier: Modifier) {
                     keys = { keys(true) },
                     modifier = Modifier.animateItem(fadeInSpec = motion(150), placementSpec = motion(180), fadeOutSpec = motion(120)),
                 ) {
-                    ActivityRow(
-                        e, now, Modifier.padding(horizontal = 8.dp, vertical = 1.dp), onLong = { c.threadMenu(e) },
+                    HomeRow(
+                        e, now, device = if (e.machine == self) "" else e.where, wide = wide,
+                        Modifier.padding(horizontal = 8.dp, vertical = 1.dp), onLong = { c.threadMenu(e) },
                         hoverKeys = if (pointer) { { keys(false) } } else null,
                         confirm = if (asking == e.key) { { DeleteConfirm(onDelete = { asking = null; gone = gone + e.key; v.send("delete", "key" to e.key) }) { asking = null } } } else null,
                     ) { if (opened != null) opened = null else c.open(e.key) }
@@ -317,7 +322,7 @@ private fun HoverKey(description: String, onClick: () -> Unit, glyph: @Composabl
     }
 }
 
-/** Delete asks first, in place of the row's subtitle: `Delete forever?` in crimson, then `delete` and `keep`. */
+/** Delete asks first, on a second line the row opens: `Delete forever?` in crimson, then `delete` and `keep`. */
 @Composable
 private fun DeleteConfirm(onDelete: () -> Unit, onKeep: () -> Unit) = Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
     T("Delete forever?", Modifier.weight(1f, fill = false), size = Size.Secondary, color = failInk(), lines = 1)
@@ -336,7 +341,7 @@ private fun Footer(c: Ctx) {
         Row(Modifier.weight(1f).clip(Pane).press { c.nav.go(Screen.Mitosis) }.semantics { contentDescription = "devices" }.padding(horizontal = 10.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             T("This phone", size = Size.Ui, color = p.mute, lines = 1)
-            if (others == 0) T("Pair a device", size = Size.Secondary, color = p.fg, lines = 1)
+            if (others == 0) T("pair a device", size = Size.Secondary, color = p.fg, lines = 1)
             else T("$others device" + if (others == 1) "" else "s", size = Size.Secondary, color = p.faint, lines = 1, mono = true)
         }
         Square("overview, usage and settings", onClick = { c.nav.menu = true }) { OverviewGlyph(p.mute, size = 15.dp) }
@@ -365,45 +370,91 @@ fun subtitle(e: Entry): AnnotatedString {
     }
 }
 
+/** A row's age at right: the running time in amber Light numerals while it works, `now` in red ink when it asks, else the age (in `fg` with news). */
+@Composable
+private fun Age(e: Entry, now: Long, news: Boolean) = when {
+    e.state == "working" && e.since > 0 -> BasicText(clock(now - e.since), style = mono(Size.Caption, p.amber, Light))
+    e.state == "asking" -> T("now", size = Size.Caption, color = p.ruptureInk, lines = 1)
+    else -> T(ago(e.modified, now), size = Size.Caption, color = if (news) p.fg else p.faint, lines = 1)
+}
+
 /**
- * A conversation as lists show it, in two lines and with nothing in front: its title and, at
+ * A conversation as search lists it, in two lines and with nothing in front: its title and, at
  * right, its age, its running time in amber while it works, or `now` in red ink when it needs
  * you; then the plain subtitle. With news (answers that finished out of sight, loaded or not), its
  * title is semibold, its age in `fg` and the finished-answers dot after it (none on a question:
  * its red `now` says it); semibold too when it needs you.
  */
 @Composable
-fun ActivityRow(
-    e: Entry, now: Long, modifier: Modifier = Modifier, selected: Boolean = false, onLong: (() -> Unit)? = null,
-    hoverKeys: (@Composable RowScope.() -> Unit)? = null, confirm: (@Composable () -> Unit)? = null, onClick: () -> Unit,
+fun ActivityRow(e: Entry, now: Long, modifier: Modifier = Modifier, selected: Boolean = false, onLong: (() -> Unit)? = null, onClick: () -> Unit) = Column(
+    modifier.fillMaxWidth().clip(Pane).background(if (selected) (if (p.dark) p.recessed else p.sunk) else Color.Transparent).press(onLong = onLong, onClick = onClick)
+        .padding(start = 10.dp, end = 10.dp, top = 9.dp, bottom = 10.dp)
+        .semantics { if (e.unread > 0 && !selected) stateDescription = "${e.unread} new" },
+    verticalArrangement = Arrangement.spacedBy(2.dp),
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        val news = e.unread > 0 && !selected
+        T(named(e.title), Modifier.weight(1f), size = Size.Item, weight = if (selected || e.state == "asking" || news) Strong else Regular, lines = 1)
+        Spacer(Modifier.width(10.dp))
+        Age(e, now, news)
+        if (dotted(e.unread, e.state == "asking", selected)) NewDot()
+    }
+    Crossfade(subtitle(e), Modifier.fillMaxWidth(), motion(150), label = "preview") { text ->
+        BasicText(text, style = type(Size.Secondary), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+    }
+}
+
+/**
+ * What a Home row says on its second line, or null: the step while it works, the question while
+ * it asks, the failure after a failed run (until it shows). Nothing else: no folder, no starter, no
+ * last answer; the conversation's header says those.
+ */
+fun secondLine(e: Entry): String? = when {
+    e.state == "working" || e.state == "asking" -> e.detail.ifEmpty { null }
+    e.state == "failed" -> if (e.detail.isEmpty()) "Failed" else "Failed: ${e.detail}"
+    else -> null
+}
+
+/**
+ * A Home row (DESIGN.md, "Sidebar"), one line with nothing in front, 48 tall for the finger (34
+ * [wide]): the title, never wrapped, then at right another device's [device] name in `faint`
+ * caption (cut past 84, which fits `MacBook Pro`, so wider rows give their room to titles), the age, running time or `now`, and the unread
+ * dot. A second caption line (66, or 52) opens only while there is something to say ([secondLine]:
+ * the step in `muted`, the question in red ink, the failure in crimson), or for [confirm]. With
+ * [hoverKeys] a pointer over it shows them in place of the device and age.
+ */
+@Composable
+private fun HomeRow(
+    e: Entry, now: Long, device: String, wide: Boolean, modifier: Modifier, onLong: () -> Unit,
+    hoverKeys: (@Composable RowScope.() -> Unit)?, confirm: (@Composable () -> Unit)?, onClick: () -> Unit,
 ) {
     val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val hovered by source.collectIsHoveredAsState()
+    val line = secondLine(e)
+    val two = line != null || confirm != null
+    val news = e.unread > 0
     Column(
-        modifier.fillMaxWidth().clip(Pane).background(if (selected) (if (p.dark) p.recessed else p.sunk) else Color.Transparent).hoverable(source).press(onLong = onLong, onClick = onClick)
-            .padding(start = 10.dp, end = 10.dp, top = 9.dp, bottom = 10.dp)
-            .semantics { if (e.unread > 0 && !selected) stateDescription = "${e.unread} new" },
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+        modifier.fillMaxWidth().height(if (wide) (if (two) 52.dp else 34.dp) else if (two) 66.dp else 48.dp)
+            .clip(RoundedCornerShape(8.dp)).hoverable(source).press(onLong = onLong, onClick = onClick).padding(horizontal = 10.dp)
+            .semantics { if (news) stateDescription = "${e.unread} new" },
+        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
     ) {
         // With hover keys, the line keeps their 24 of room, so a row never grows under the pointer.
         Row(Modifier.heightIn(min = if (hoverKeys != null) 24.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
-            val news = e.unread > 0 && !selected
-            T(named(e.title), Modifier.weight(1f), size = Size.Item, weight = if (selected || e.state == "asking" || news) Strong else Regular, lines = 1)
+            T(named(e.title), Modifier.weight(1f), size = Size.Item, weight = if (e.state == "asking" || news) Strong else Regular, lines = 1)
             Spacer(Modifier.width(10.dp))
-            when {
-                // With a pointer over it, the row's keys take its age's place.
-                hovered && hoverKeys != null -> Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically, content = hoverKeys)
-                e.state == "working" && e.since > 0 -> BasicText(clock(now - e.since), style = mono(Size.Caption, p.amber, Light))
-                e.state == "asking" -> T("now", size = Size.Caption, color = p.ruptureInk, lines = 1)
-                else -> T(ago(e.modified, now), size = Size.Caption, color = if (news) p.fg else p.faint, lines = 1)
+            if (hovered && hoverKeys != null) Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically, content = hoverKeys)
+            else {
+                if (device.isNotEmpty()) { T(device, Modifier.widthIn(max = 84.dp), size = Size.Caption, color = p.faint, lines = 1); Spacer(Modifier.width(6.dp)) }
+                Age(e, now, news)
             }
-            if (dotted(e.unread, e.state == "asking", selected)) NewDot()
+            if (dotted(e.unread, e.state == "asking")) NewDot()
         }
-        if (confirm != null) confirm()
-        else {
-            val line = subtitle(e)
-            Crossfade(line, Modifier.fillMaxWidth(), motion(150), label = "preview") { text ->
-                BasicText(text, style = type(Size.Secondary), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        when {
+            confirm != null -> confirm()
+            line != null -> {
+                val ink = when (e.state) { "asking" -> p.ruptureInk; "failed" -> failInk(); else -> p.mute }
+                Crossfade(line to ink, Modifier.fillMaxWidth(), motion(150), label = "step") { (text, color) -> T(text, size = Size.Caption, color = color, lines = 1) }
             }
         }
     }
