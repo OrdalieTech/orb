@@ -334,7 +334,11 @@ func (o *Orb) write(m map[string]any) error {
 func (o *Orb) send(name string, args ...any) { _ = o.write(intent(name, args)) }
 
 // ask asks the view something and waits for its reply; never on the main thread.
-func (o *Orb) ask(name string, args ...any) (json.RawMessage, error) {
+func (o *Orb) ask(name string, args ...any) (json.RawMessage, error) { return o.asking(name, args)() }
+
+// asking sends the ask before it returns, so asks reach the view in the order they are made; what
+// it returns waits for the reply.
+func (o *Orb) asking(name string, args []any) func() (json.RawMessage, error) {
 	o.mu.Lock()
 	o.asked++
 	id := strconv.Itoa(o.asked)
@@ -347,19 +351,21 @@ func (o *Orb) ask(name string, args ...any) (json.RawMessage, error) {
 		o.mu.Lock()
 		delete(o.replies, id)
 		o.mu.Unlock()
-		return nil, err
+		return func() (json.RawMessage, error) { return nil, err }
 	}
-	select {
-	case r := <-c:
-		if r.Error != "" {
-			return nil, errors.New(r.Error)
+	return func() (json.RawMessage, error) {
+		select {
+		case r := <-c:
+			if r.Error != "" {
+				return nil, errors.New(r.Error)
+			}
+			return r.Result, nil
+		case <-time.After(askLimit(name)):
+			o.mu.Lock()
+			delete(o.replies, id)
+			o.mu.Unlock()
+			return nil, errors.New("no answer")
 		}
-		return r.Result, nil
-	case <-time.After(askLimit(name)):
-		o.mu.Lock()
-		delete(o.replies, id)
-		o.mu.Unlock()
-		return nil, errors.New("no answer")
 	}
 }
 
@@ -375,11 +381,12 @@ func askLimit(name string) time.Duration {
 	return 2 * time.Minute
 }
 
-// then asks on a goroutine of its own and hands the reply, decoded into a T, to done on the main thread.
+// then asks, waits on a goroutine of its own and hands the reply, decoded into a T, to done on the main thread.
 func then[T any](o *Orb, done func(T, error), name string, args ...any) {
+	wait := o.asking(name, args)
 	go func() {
 		var v T
-		raw, err := o.ask(name, args...)
+		raw, err := wait()
 		if err == nil && len(raw) > 0 && string(raw) != "null" {
 			err = json.Unmarshal(raw, &v)
 		}
