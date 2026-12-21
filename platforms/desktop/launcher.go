@@ -414,6 +414,7 @@ func (a *app) searchItems(q string) []launcherItem {
 		return append([]launcherItem{newConv}, convs...)
 	}
 	slices.SortStableFunc(convs, func(x, y launcherItem) int { return cmp.Compare(y.score, x.score) })
+	convs = append(convs, a.olderMatches(q)...)
 
 	var commands, files []launcherItem
 	add := func(it launcherItem, fields ...string) {
@@ -768,6 +769,7 @@ func (a *app) launcherSheet(goTo bool) {
 	}
 	kb.resetRows()
 	sig := ui.NewSignal(*query)
+	c := ui.Current()
 	// The field has no box: Orb Sans 15 on the window's fill, esc in Term Curly at its right.
 	var in *ui.TextInputElement
 	ui.Row().Key("launcher-field").Style(s.Width(s.Fill), s.Padding(16, 18, 12, 18), s.Gap(12), s.Align(s.Center), s.NoShrink(true)).Children(func() {
@@ -804,6 +806,10 @@ func (a *app) launcherSheet(goTo bool) {
 		sig.Set(q)
 		if !a.showArchived {
 			a.scheduleLookup(q)
+		}
+		if goTo {
+			// Search reaches what Home no longer lists: the view looks over every conversation.
+			a.findAll(c, q)
 		}
 		reset()
 	}
@@ -948,7 +954,7 @@ func (a *app) launcherSheet(goTo bool) {
 				case it.row != nil:
 					// A conversation is the sidebar's two lines: title and age, then device, folder or preview.
 					row = ui.Row().Key(fmt.Sprint(i)).Style(s.Width(s.Fill), s.Padding(7, 10, 8, 10), s.Radius(rowR), s.Align(s.Start)).Children(func() {
-						a.sbRowBody(*it.row, false)
+						a.sbRowBody(*it.row, false, false)
 					})
 				case goTo:
 					row = ui.Row().Key(fmt.Sprint(i)).Style(s.Width(s.Fill), s.Height(36), s.Padding(0, 10), s.Gap(12), s.Radius(rowR), s.Align(s.Center)).Children(func() {

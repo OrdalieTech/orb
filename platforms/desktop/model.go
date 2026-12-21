@@ -182,6 +182,9 @@ type Option struct {
 type Home struct {
 	Machines []Machine `json:"machines"`
 	Entries  []Entry   `json:"entries"`
+	// Older is how many conversations Home holds back: older than 30 days and not working, asking,
+	// unread or open. The `older` intent asks for the next 100 of them.
+	Older int `json:"older,omitempty"`
 }
 
 type Machine struct {
