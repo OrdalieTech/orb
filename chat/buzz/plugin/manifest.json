@@ -8,7 +8,7 @@
       {
         "id": "orb",
         "program": "orb",
-        "args": ["--mode", "acp", "--provider", "claude-sessions", "--model", "claude-opus-5-5", "--thinking", "high"]
+        "args": ["--mode", "acp", "--provider", "claude-sessions", "--model", "opus", "--thinking", "high"]
       }
     ],
     "files": true
