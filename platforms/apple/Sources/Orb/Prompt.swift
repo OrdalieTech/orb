@@ -358,6 +358,7 @@ struct PromptBox: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.press)
+                .keyboardShortcut(.return, modifiers: .command)
                 .accessibilityLabel("Queue for when the run ends")
             }
             sendButton(busy: busy, hasInput: hasInput)

@@ -23,8 +23,11 @@ struct UsageView: View {
     /// Inside Settings, whose page header carries the title.
     @Environment(\.settingsChrome) private var chrome
     var sheet = false
-    @State private var accounts: [Account] = []
-    @State private var read: Int64 = 0
+    @State private var reading = false
+
+    /// What was read last for this machine: Usage opens on it at once and refreshes in place.
+    private var accounts: [Account] { orb.accountsRead[peer]?.accounts ?? [] }
+    private var read: Int64 { orb.accountsRead[peer]?.at ?? 0 }
 
     /// The machine whose accounts show: the open conversation's, else the chosen one, else here.
     private var peer: String {
@@ -70,10 +73,11 @@ struct UsageView: View {
                             said
                         }
                     } else if phone {
+                        // Narrow: the account and its numbers first, then the orbits, centred.
                         VStack(alignment: .leading, spacing: 24) {
+                            said
                             PlanOrbits(orbits: orbits, big: true, width: 300, height: 190)
                                 .frame(maxWidth: .infinity)
-                            said
                         }
                     } else {
                         HStack(alignment: .center, spacing: 48) {
@@ -104,8 +108,13 @@ struct UsageView: View {
         .defaultScrollAnchor(.top, for: .sizeChanges)
         .background(chrome != nil ? .clear : Ink.panel)
         .task(id: peer) {
-            accounts = (try? await orb.ask("accounts", ["machine": peer], as: [Account].self)) ?? []
-            read = Int64(Date.now.timeIntervalSince1970 * 1000)
+            reading = true
+            if let fresh = try? await orb.ask("accounts", ["machine": peer], as: [Account].self) {
+                withAnimation(Motion.out(0.24)) {
+                    orb.accountsRead[peer] = AccountsRead(at: Int64(Date.now.timeIntervalSince1970 * 1000), accounts: fresh)
+                }
+            }
+            reading = false
         }
     }
 
@@ -132,6 +141,9 @@ struct UsageView: View {
             if !line.isEmpty {
                 Text(line).font(.sans(13)).foregroundStyle(Ink.meta).lineLimit(1)
             }
+            // While it reads: a 2px read line, never a blank or a spinner over the last numbers.
+            Capsule().fill(Ink.faint.opacity(reading ? 0.6 : 0)).frame(height: 2)
+                .animation(Motion.out(0.18), value: reading)
         }
     }
 
@@ -162,6 +174,7 @@ struct UsageView: View {
                         .font(.mono(phone ? 52 : 70, .thin))
                         .foregroundStyle(QuotaInk.tint(o.used))
                         .monospacedDigit()
+                        .contentTransition(.numericText())
                         .fixedSize()
                     VStack(alignment: .leading, spacing: 3) {
                         Text("% of the \(o.phrase) window used")
@@ -201,6 +214,9 @@ private struct AccountQuotaRow: View {
                 Text(account.name).font(.sans(13)).foregroundStyle(Ink.meta).lineLimit(1)
             }
             .frame(width: wide ? 200 : nil, alignment: .leading)
+            if account.windows.isEmpty {
+                Text("no limits reported").font(.sans(13)).foregroundStyle(Ink.faint)
+            }
             ForEach(Array(account.windows.enumerated()), id: \.offset) { _, w in
                 window(w)
             }

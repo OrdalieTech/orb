@@ -141,6 +141,24 @@ func TestObservedConversationsAreDatedByWhatChanged(t *testing.T) {
 			t.Errorf("got %+v, want %+v", found[i], want)
 		}
 	}
+	// A machine that says when a run began is believed: a first read dates it, and a later one
+	// keeps its start rather than the moment the change was seen.
+	told := []instance{{session: "f", busy: true, since: 40}, {session: "g", since: 40}}
+	observe(nil, told, false, 100)
+	if told[0].since != 40 || told[0].at != 40 || told[1].since != 0 {
+		t.Fatalf("a first read of told runs: %+v", told)
+	}
+	later := []instance{{session: "f", asks: true, since: 40}, {session: "g", busy: true, since: 90}}
+	observe(told, later, true, 200)
+	if later[0].since != 40 || later[1].since != 90 || later[1].at != 200 {
+		t.Fatalf("a later read of told runs: %+v", later)
+	}
+	// A start from a clock ahead of this one is no later than the read.
+	ahead := []instance{{session: "h", busy: true, since: 500}}
+	observe(nil, ahead, false, 300)
+	if ahead[0].since != 300 {
+		t.Fatalf("a start from a clock ahead: %+v", ahead)
+	}
 }
 
 // A trace is the output a conversation streamed in each ten seconds since the view followed it,

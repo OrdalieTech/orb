@@ -9,6 +9,12 @@ struct Failure: LocalizedError { let errorDescription: String? }
 /// The app's side of `orb app` (`mitosis/view`): holds the synced view state, machines, default
 /// models per machine, async-hydrated per-tab feeds backed by a coalesced `FeedStore`, embedded
 /// Linux boot status, and typed intent helpers.
+/// A machine's provider accounts as they were read, at a time (Unix ms).
+struct AccountsRead {
+    let at: Int64
+    let accounts: [Account]
+}
+
 @MainActor @Observable final class Orb {
     /// Non-nil only when launched with `--demo <scene>` for automated App Store / docs screenshots.
     static let demoScene: DemoScene? = {
@@ -25,6 +31,8 @@ struct Failure: LocalizedError { let errorDescription: String? }
     private(set) var state = ViewState.blank
     private(set) var home = Home.blank
     private(set) var defaults: [String: Tab] = [:]
+    /// Each machine's provider accounts as last read, and when: Usage opens on them at once.
+    var accountsRead: [String: AccountsRead] = [:]
     private(set) var linuxStatus: String = ""
     @ObservationIgnored private var demoBundle: DemoBundle? = nil
     @ObservationIgnored private var demoTermReadOnce = false

@@ -3,7 +3,8 @@ import SwiftUI
 
 /// Search (検索), as a ⌘K menu: the field focused with the keyboard up, then `New conversation` and
 /// every conversation under the lists' date labels in Home's order. Typing filters at once on the
-/// title, folder, device and preview line, best matches first (message text is not searched: the
+/// title, folder, device and preview line, best matches first; the view's own search over every
+/// conversation adds what Home does not hold under `Older` (message text is not searched: the
 /// view does not serve it). The picked row is `sunk`; ↑↓ move it, ⏎ opens it, esc closes. A page
 /// pushed over Home on phones, a sheet on wide layouts.
 struct ConversationSearch: View {
