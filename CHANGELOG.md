@@ -5,6 +5,8 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-21
+
 Opening a conversation is faster everywhere: one whose Orb is not running shows its saved messages at once while its Orb starts, instead of waiting for it, and a long one is read from its end back to the latest compaction instead of whole.
 
 An Orb with a long conversation no longer rereads its whole history each time the apps follow a change: on one of 6,000 entries that took 0.1 s of processor time per update, now 2 ms.
