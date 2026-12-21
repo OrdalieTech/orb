@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -27,6 +28,72 @@ func DetachedProcAttr() *syscall.SysProcAttr { return &syscall.SysProcAttr{Setsi
 // Exec replaces this process with path.
 func Exec(path string, argv, environment []string) error {
 	return unix.Exec(path, argv, environment)
+}
+
+// ReapInherited waits, until ctx ends, on the children this process had when it began: an earlier
+// image of it that replaced itself with Exec started them, and no one else waits on them, so each
+// would stay a zombie once it exits (a Mitosis daemon restarted in place kept a dozen). Call it
+// before this process starts any child of its own.
+func ReapInherited(ctx context.Context) {
+	if pids := children(os.Getpid()); len(pids) > 0 {
+		go reap(ctx, pids, 5*time.Second)
+	}
+}
+
+// reap collects each of pids as it exits, checking every interval, until all are gone or ctx ends.
+func reap(ctx context.Context, pids []int, every time.Duration) {
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	for {
+		pids = slices.DeleteFunc(pids, func(pid int) bool {
+			var status syscall.WaitStatus
+			got, err := syscall.Wait4(pid, &status, syscall.WNOHANG, nil)
+			return got == pid || err != nil // reaped, or not this process's child any more
+		})
+		if len(pids) == 0 {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// children lists the processes whose parent is parent: from procfs where there is one, else ps.
+func children(parent int) []int {
+	var pids []int
+	if entries, err := os.ReadDir(procfs); err == nil {
+		for _, entry := range entries {
+			pid, err := strconv.Atoi(entry.Name())
+			if err != nil {
+				continue
+			}
+			stat, err := os.ReadFile(filepath.Join(procfs, entry.Name(), "stat"))
+			end := bytes.LastIndexByte(stat, ')')
+			if err != nil || end < 0 {
+				continue
+			}
+			// After the command in parentheses: state, then the parent's pid.
+			if fields := strings.Fields(string(stat[end+1:])); len(fields) > 1 && fields[1] == strconv.Itoa(parent) {
+				pids = append(pids, pid)
+			}
+		}
+		return pids
+	}
+	output, err := exec.Command("ps", "-A", "-o", "pid=,ppid=").Output()
+	if err != nil {
+		return nil
+	}
+	for _, line := range strings.Split(string(output), "\n") {
+		if fields := strings.Fields(line); len(fields) == 2 && fields[1] == strconv.Itoa(parent) {
+			if pid, err := strconv.Atoi(fields[0]); err == nil {
+				pids = append(pids, pid)
+			}
+		}
+	}
+	return pids
 }
 
 // procfs is replaced in tests to exercise the ps path on Linux.

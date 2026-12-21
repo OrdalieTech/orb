@@ -22,6 +22,9 @@ func DetachedProcAttr() *syscall.SysProcAttr {
 	}
 }
 
+// ReapInherited has nothing to do on Windows, which has no exec(2) and keeps no zombies.
+func ReapInherited(context.Context) {}
+
 // Windows has no exec(2); sandbox.SelfRestrict already refuses before this runs.
 func Exec(string, []string, []string) error { return errors.ErrUnsupported }
 

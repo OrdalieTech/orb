@@ -138,6 +138,8 @@ orb mitosis instances|peers|grants|scopes|prune|pipe`)
 		}
 		ctx, cancel := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 		defer cancel()
+		// Restarted in place, it inherits the runtimes its earlier image started: reap them as they end.
+		native.ReapInherited(ctx)
 		err := daemon.RunWith(ctx, stateFromContext(ctx), profile, version, web, platformLocalRunner)
 		var next daemon.RestartInto
 		if errors.As(err, &next) {
