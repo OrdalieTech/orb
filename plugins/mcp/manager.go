@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -503,7 +504,7 @@ func defaultConnect(
 			return nil, err
 		}
 		base := headerRoundTripper{base: authenticated, headers: headers}
-		httpClient := &http.Client{Transport: progressRoundTripper{base: base, manager: tracker.manager}, CheckRedirect: sameOrigin}
+		httpClient := &http.Client{Transport: progressRoundTripper{base: replayable{base: base}, manager: tracker.manager}, CheckRedirect: sameOrigin}
 		var sessionOptions *mcpsdk.ClientSessionOptions
 		if config.Protocol == StatelessProtocol {
 			sessionOptions = &mcpsdk.ClientSessionOptions{ProtocolVersion: StatelessProtocol}
@@ -665,6 +666,21 @@ func (transport progressRoundTripper) RoundTrip(request *http.Request) (*http.Re
 		response.Body = &boundedBody{ReadCloser: response.Body, remaining: mcpsdk.DefaultMaxEventSize + 1, err: errMessageTooLarge}
 	}
 	return response, nil
+}
+
+// replayable gives each POST its own Idempotency-Key, which lets Go's transport send it again on a
+// new connection when the kept-alive one it went out on proves dead before any reply: a server that
+// restarted on the same port (an app's local bridge) closed it. Go resends only then, never a
+// request that was answered, and a server that honours the key sees the same one twice.
+type replayable struct{ base http.RoundTripper }
+
+func (transport replayable) RoundTrip(request *http.Request) (*http.Response, error) {
+	if request.Method != http.MethodPost || request.Body != nil && request.GetBody == nil || request.Header.Get("Idempotency-Key") != "" {
+		return transport.base.RoundTrip(request)
+	}
+	request = request.Clone(request.Context())
+	request.Header.Set("Idempotency-Key", rand.Text())
+	return transport.base.RoundTrip(request)
 }
 
 var errMessageTooLarge = fmt.Errorf("MCP message exceeds %d bytes", mcpsdk.DefaultMaxEventSize)
