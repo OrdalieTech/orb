@@ -103,6 +103,18 @@ are 1.25px (scale with density), round caps and joins.
 
 ## Layout
 
+Every screen works at every window size the apps allow, desktop from 640×480 and web from 320
+wide, up to 2560 and beyond (owner, 2026-12-21, "work out the desktop app and web app on any
+screen dimensions"). Content keeps its reading width and centres; nothing grows past what it is
+for (an orbit, a field, a list caps its width), and nothing is cut while there is room to wrap:
+names, accounts and titles wrap to a second line before they ellipsize, and an ellipsized one
+shows whole on hover. Below 720 the desktop and web stack what sat side by side (Usage's
+orbits and numbers, Settings' nav and page become a list that pushes, the Overview roster
+drops cost, then context, then trace, in that order). Floating windows (Settings, search,
+model selector) keep 24 of margin to the window edge and scroll inside. Checked at 640×480,
+800×600, 1024×700, 1280×800, 1440×900, 1920×1080 and 2560×1440, and on the web also at 360,
+390, 768 and 1024 wide.
+
 **Desktop and wide Web.** Two columns, no seams: a 272px sidebar (`side`) and the main pane
 (`panel`). No status line: its controls live in the composer.
 
@@ -167,7 +179,48 @@ are 1.25px (scale with density), round caps and joins.
   Thinking is a step like any other (`thought 8s`, opening to the text). While the agent works,
   the line lists what is done and the running pill carries the current step, so nothing repeats.
 - **Running pill.** Centred above the composer, a capsule with one soft shadow: 作業中 stamp, the current step in Term Curly,
-  the live trace, the running time in amber Light numerals, `esc` to stop.
+  the live trace, the running time in amber Light numerals, `esc` to stop. The step always says
+  what happens now, in the present, from the view's process (`verb` is present tense for tools):
+  `running go test ./...`, `editing sidebar.go`, `thinking` before any tool, `writing` while
+  the answer streams. With several at once it names the newest and adds `+2` in Term Curly
+  `faint`; it never counts verbs (no `2 rans`). Nothing is a mystery: what else runs is listed
+  over the pill (see Process list), and the pill only toggles that list.
+- **Waiting.** When the run has answered but its turn stays open on background work
+  (`tabs[].waiting`: a backend holds the turn until its background tasks end), it is not
+  working any more: the pill says 待機 (the `sunk` stamp), `waiting on` and the newest background
+  task's title (`+N` for the rest), and the elapsed time of that task in `meta` numerals rather
+  than amber. The process list shows. `esc` still stops it.
+- **Process list.** Everything a turn runs besides its current step (subagents, background jobs,
+  peer exchanges, parallel tool calls) is one quiet list stacked over the pill, newest last,
+  shown by itself whenever a subagent, a job or a peer is live (parallel tools alone keep it
+  folded behind `+N`). Each row is one line on the pill's fill, radius 6, 32 tall: state stamp
+  (作業中, 待機 when queued, 完了, 失敗), the verb in Orb Sans `faint` (`running`, `scout`,
+  `job`), the command or title in Term Curly, the latest progress line in `meta` after a ` · `
+  when there is room, and the elapsed time from `started` in Light numerals at the right. At
+  most 4 rows, then `+N more` opens the rest; a row opens what it was given and returned. A row
+  that finished stays 1.5 s with 完了, then leaves with a 120 ms fade. The list never covers the
+  last line of the log: the log's bottom padding follows the dock's real height.
+- **Queued messages.** What is sent while a run is under way waits over the composer, never as
+  a note in the log (`tabs[].queued`, oldest first): one compact row each on the pill's fill,
+  radius 6, the message's first line in Orb Sans 13 `fg`, and before it `queued` (lands when
+  the run ends) or `steering` (lands after the current step) in Term Curly 12 `faint`. At most
+  3 rows, then `+N queued`. A row leaves the moment its message lands, when it appears in the
+  log as the user's bubble, so nothing shows twice. The composer's send key reads `queue` while
+  a run is under way and `⌘⏎` steers.
+- **Your last message.** While the user's latest message is scrolled above the log's top edge, a
+  thin band sits under the header: 28 tall, the full column width, the pill's fill at 92% with
+  a hairline under it, `↑` and the message's first line in Orb Sans 12.5 `meta`, cut with an
+  ellipsis. A click scrolls (eased 240 ms) to that message under the header. It fades in and out
+  in 120 ms and never shows while the message is on screen.
+- **New message chip.** When the agent finishes (a run ends, or it answers and waits) while the
+  start of its new message is not on screen, the pill's place takes a chip: `↓ New message`, Orb
+  Sans 13 `fg` on the pill's fill, capsule, soft shadow, with the device diamond when the
+  conversation is not this computer's. A click scrolls (eased 240 ms, cut under reduced motion)
+  so the new message's first line sits under the header, never to the very bottom of a long
+  answer. The chip goes as soon as that first line is seen, or with the next message sent. A
+  message arriving from elsewhere while scrolled up (a peer, a steer from another device) brings
+  the same chip, `↓ 2 new messages` when more arrive. On phones it sits over the composer, the
+  same way.
 - **Composer.** A floating box (one fill step up, no shadow), radius 6: the text (`Message, or / for commands`),
   then a foot: attach, the device and folder chip, then right-aligned the model with its level
   bars, the context mini dial with percent, the plan mini orbits with percent (opens Usage), and
@@ -200,7 +253,14 @@ are 1.25px (scale with density), round caps and joins.
   window as a short bar (track plus used share, amber from 50%, rupture from 90%) with its percent
   and reset. The summary under the title counts accounts and providers and says when it was read.
   Context is not here: it belongs to a conversation and stays on the composer's dial. Opened from
-  the composer's plan orbits, the grid button, or Settings.
+  the composer's plan orbits, the grid button, or Settings. It opens at once on what was read
+  last (the summary says how long ago), refreshing in place: a 2px `faint` read line under the
+  summary while it reads, numbers easing to their new values, never a blank or loading screen.
+  An account with no window read says so in `faint` on its row (`no limits reported`, or
+  `not read yet` before its first read), never an empty row. Narrow panes (under 720) stack the
+  current account: its name and numbers first, then the orbits at most 300 wide, centred; names
+  and accounts wrap to two lines rather than cut. Phone width puts each other account's bars
+  under its name.
 - **Question (質問).** The full-screen vermilion takeover: white 質問 kanji with "Question", the
   device and conversation, the question in Orb Sans 26, the detail block in Term Curly, choices as
   rows with square number keys (the suggested one white with red text), and `1–3 answer`, `tab
