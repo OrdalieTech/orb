@@ -684,13 +684,20 @@ func (a *App) state() State {
 		// Untitled (its folder's name), it takes its first message's words once there is one,
 		// also mid-run: describe, which titles it otherwise, does not run while it is live.
 		if !t.named && (t.Title == "" || t.Title == path.Base(t.CWD)) {
-			if line := firstUserLine(&t.tr); line != "" {
+			if line := t.firstLine(); line != "" {
 				t.Title = line
 			}
 		}
 		t.Queued = t.tr.queued()
 		s.Acting = s.Acting || t.Acting
-		s.Tabs = append(s.Tabs, t.Tab)
+		shown := t.Tab
+		// Answered with nothing left under way, the run only has its end to report (a moment, or
+		// as long as a backend holds the turn for work it does not show): apps would say
+		// "thinking" after the answer. They see it at rest; the view still sends as during a run.
+		if shown.Busy && !shown.Waiting && shown.Ask == nil && !shown.Streaming && len(shown.Processes) == 0 && !t.tr.going && t.tr.since > 0 {
+			shown.Busy = false
+		}
+		s.Tabs = append(s.Tabs, shown)
 		if t.Ask != nil && asking == nil {
 			asking = t
 		}
