@@ -106,6 +106,9 @@ func (a *app) convHeader(t *Tab) {
 func (a *app) convHeaderIn(t *Tab, room footRoom) {
 	o, pal := a.o, p()
 	where, folder := a.convWhere(t)
+	if folder == t.Title {
+		folder = "" // a conversation still titled by its folder does not say it twice
+	}
 	ui.Text(cmp.Or(t.Title, "new session")).Style(s.Shrink(1), s.MinWidth(min(float32(len([]rune(t.Title)))*8, 150)), s.FontSize(title), s.FontWeight(s.Weight(strong)), s.TextColor(pal.fg), s.SingleLine(true), s.Ellipsis("…")).Tooltip(t.Title)
 	ui.Row().Style(s.Gap(7), s.Align(s.Center), s.Shrink(20), s.MinWidth(0)).Children(func() {
 		diamond(hue(o.hue(t.Peer), pal.fg), 8)
@@ -276,16 +279,17 @@ func sentence(say []Span, ink s.Color) ui.Element {
 }
 
 // stepList is a run's steps, opened under its work line on a block one fill step up: the labelled
-// run timeline across its top (承認 at its end when the run finished and its last test run passed
-// with none failing), then one row per step, each opening to what it was given and returned.
+// run timeline across its top when there are two steps or more, one saying no more than its row
+// (承認 at its end when the run finished and its last test run passed with none failing), then one
+// row per step, each opening to what it was given and returned.
 func (a *app) stepList(r Row, t *Tab, list *transcriptList) {
 	pal := p()
 	steps := runSteps(r)
 	approved := !r.Live && r.Passed > 0 && r.Failed == 0
 	ui.Column().Key("steps").Style(s.Width(s.Fill), s.Padding(12, 14, 10, 14), s.Radius(pane), s.Background(pal.float()), s.Gap(2), foldIn()).Children(func() {
-		if len(steps) > 0 || approved {
+		if len(steps) > 1 || approved {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(14), s.Align(s.Start), s.Margin(0, 0, 6, 0)).Children(func() {
-				if len(steps) > 0 {
+				if len(steps) > 1 {
 					last := r.Actions[len(r.Actions)-1]
 					runTimeline(t.ID+"\x00"+r.Key, steps, !r.Live, last.Failed, pal.float())
 				} else {
