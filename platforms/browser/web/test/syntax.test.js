@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { highlight, syntaxLang } from "../src/lib/syntax.js";
-import { rowSaid } from "../src/lib/instrument.js";
+import { rowDevice, rowSaid } from "../src/lib/instrument.js";
 
 const runs = (code, lang) => highlight(code, lang).filter(r => r.c).map(r => `${r.c}:${r.t}`);
 
@@ -23,11 +23,18 @@ test("unknown languages and huge blocks stay plain", () => {
 
 test("a sidebar row says the question, the step or the failure after its device, else nothing", () => {
   assert.equal(rowSaid("asking", "Run the migration on staging now?"), "Run the migration on staging now?");
-  assert.equal(rowSaid("working", "go test -race ./internal/payments"), "go test -race ./internal/payments");
+  assert.equal(rowSaid("working", "running go test -race ./internal/payments"), "running go test -race ./internal/payments");
   assert.equal(rowSaid("failed", "jq exited 5"), "Failed: jq exited 5");
   assert.equal(rowSaid("failed", ""), "Failed");
   assert.equal(rowSaid("done", "p99 4.82 ms → 0.19 ms"), "");
   assert.equal(rowSaid("idle", ""), "");
+
+  // A one-line row names another device before its age, never this one.
+  assert.equal(rowDevice({ where: "MacBook Pro" }, { self: false, name: "mac" }), "MacBook Pro");
+  assert.equal(rowDevice({ where: "this computer" }, { self: true, name: "lab-3" }), "");
+  assert.equal(rowDevice({}, { self: false, name: "lab-3" }), "lab-3");
+  assert.equal(rowDevice({ where: "prod-eu" }, null), "prod-eu", "a device Home doesn't list yet");
+  assert.equal(rowDevice({}, null), "");
 });
 
 test("held popovers close on Escape first, last opened first", async () => {

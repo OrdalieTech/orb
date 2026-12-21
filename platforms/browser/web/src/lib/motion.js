@@ -58,6 +58,16 @@ export function fadeT(node, { duration = 150, delay = 0, easing = easeOut } = {}
   return { duration, delay, easing, css: t => `opacity: ${t * o}` };
 }
 
+// List rows slide to their new place (FLIP) without the stretch svelte's flip adds when a row
+// changes height as it moves (a one-line row losing its second line).
+export function slideTo(node, { from, to }, { duration = 180, easing = easeOut } = {}) {
+  const dx = from.left - to.left;
+  const dy = from.top - to.top;
+  const ms = typeof duration === "function" ? duration(Math.hypot(dx, dy)) : duration;
+  if ((!dx && !dy) || !ms) return { duration: 0 };
+  return { duration: ms, easing, css: (t, u) => `transform: translate(${u * dx}px, ${u * dy}px)` };
+}
+
 // Menus and pickers: 160 ms in from their anchor (scale 0.98 and fade), 120 ms out.
 export function menuT(node, { duration = 0, origin = "" } = {}, opts = {}) {
   if (reduced()) return { duration: 0 };

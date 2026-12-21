@@ -168,7 +168,7 @@
     <div class="foot-row">
       <button type="button" class="me press" onclick={() => orb.openSettings("mitosis", orb.state.self)} title="Devices and pairing">
         <span class="who">{self?.name || "this tab"}</span>
-        <span class="count num">{others} device{others === 1 ? "" : "s"}</span>
+        <span class="count" class:num={others > 0}>{others ? `${others} device${others === 1 ? "" : "s"}` : "pair a device"}</span>
       </button>
       <GridMenu {plan} />
     </div>

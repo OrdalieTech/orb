@@ -1,8 +1,7 @@
 <script>
-  import { flip } from "svelte/animate";
   import { orb } from "../lib/store.svelte.js";
   import { entryLabel } from "../lib/instrument.js";
-  import { easeOut, fadeT, reduced } from "../lib/motion.js";
+  import { easeOut, fadeT, reduced, slideTo } from "../lib/motion.js";
   import { createOrderHold, touchFirst } from "../lib/orderHold.js";
   import ActivityRow from "./ActivityRow.svelte";
 
@@ -135,11 +134,11 @@
 >
   {#each drawn as it (it.key)}
     <!-- Rows slide to their new place over 180 ms; a new row fades in over 150 ms. -->
-    <div class="slot" class:label={!!it.label} animate:flip={{ duration: moveMs, easing: easeOut }} in:fadeT={{ duration: 150 }}>
+    <div class="slot" class:label={!!it.label} animate:slideTo={{ duration: moveMs, easing: easeOut }} in:fadeT={{ duration: 150 }}>
       {#if it.label}
         <div class="group">{it.label}</div>
       {:else}
-        <ActivityRow entry={it.entry} active={!!it.entry.tab && it.entry.tab === activeTab} {onOpen} {phone} actions />
+        <ActivityRow entry={it.entry} active={!!it.entry.tab && it.entry.tab === activeTab} {onOpen} {phone} list />
       {/if}
     </div>
   {/each}
@@ -158,14 +157,17 @@
     outline: none;
   }
   /* Off-screen rows skip layout and paint; their room is kept at their last size. */
-  .slot { min-width: 0; content-visibility: auto; contain-intrinsic-size: auto 52px; }
-  .slot.label { contain-intrinsic-size: auto 30px; }
+  /* Their room is the one-line row's (34, 48 on a phone) and a label's (36) until first drawn. */
+  .slot { min-width: 0; content-visibility: auto; contain-intrinsic-size: auto 34px; }
+  .phone .slot { contain-intrinsic-size: auto 48px; }
+  .slot.label { contain-intrinsic-size: auto 36px; }
   .sentinel { height: 1px; }
   .older { display: block; width: 100%; border: 0; background: none; text-align: left; cursor: pointer; }
   .older:hover { color: var(--fg); }
   /* Caption size, faint, no line or fill; 14 above each label but the first. */
   .group {
     padding: 14px 8px 4px;
+    line-height: 18px;
     font-size: var(--caption);
     color: var(--faint);
   }
