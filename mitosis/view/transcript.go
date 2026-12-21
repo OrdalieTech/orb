@@ -129,6 +129,7 @@ type transcript struct {
 	latest              int64 // when the last message seen began or, for an answer, ended: Unix ms on its Orb's clock
 	since               int64 // when the message that began the run under way was written, 0 when unknown
 	going               bool  // a run is under way: the next message from someone does not begin one
+	opened              bool  // a run started and no message has dated it yet (a job's end can, too)
 }
 
 const outputKept = 8000
@@ -315,7 +316,7 @@ func (t *transcript) apply(raw json.RawMessage) bool {
 		t.message(m, e.Type == "message_end")
 	case "agent_start":
 		// The message that begins it comes next, and says when.
-		t.going, t.since = false, 0
+		t.going, t.since, t.opened = false, 0, true
 		return false
 	case "tool_execution_start":
 		t.tool(e.ToolCallID, e.ToolName, e.Args)
@@ -428,7 +429,7 @@ func (t *transcript) message(m wireMessage, final bool) {
 		}
 		// What someone says begins a run, unless one is under way (steering it).
 		if !t.going {
-			t.since, t.going = m.Timestamp, true
+			t.since, t.going, t.opened = m.Timestamp, true, false
 		}
 		c := parse(m.Content)
 		text := invocation(c.text)
@@ -501,6 +502,11 @@ func (t *transcript) message(m wireMessage, final bool) {
 		it := t.add(&item{kind: "t", verb: "bash", target: firstLine(m.Command, 120), args: m.Command, subject: m.Command, runs: runs(m.Command)})
 		it.finish(content{text: m.Output, cut: m.Truncated}, m.ExitCode != 0)
 	case "custom":
+		// A message a plugin sends to start a run (a background job that ended) dates that run, as
+		// someone's message would.
+		if t.opened && !t.going {
+			t.since, t.going, t.opened = cmp.Or(m.Timestamp, time.Now().UnixMilli()), true, false
+		}
 		if m.Display {
 			text := parse(m.Content).text
 			if m.CustomType == "job" {
@@ -792,7 +798,11 @@ func (t *transcript) rows() (rows []Row, last []int) {
 // (comparing a string kept by reference costs nothing).
 func (it *item) markdown() []Block {
 	if it.parsed == nil || it.parsed.text != it.text || it.parsed.live != it.live {
-		it.blocks, it.parsed = Blocks(it.text, !it.live), &face{text: it.text, live: it.live}
+		text := it.text
+		if it.live {
+			text = closeOpen(text)
+		}
+		it.blocks, it.parsed = Blocks(text, !it.live), &face{text: it.text, live: it.live}
 	}
 	return it.blocks
 }
@@ -1089,4 +1099,42 @@ func headline(s string, n int) string {
 		cut = cut[:i]
 	}
 	return strings.TrimRight(cut, " ,;:.-") + "…"
+}
+
+// closeOpen ends, for drawing, what a streaming answer opened and has not closed yet in its last
+// paragraph (bold, strikethrough, inline code), so the marks never flash as literal asterisks
+// until the closing ones arrive. A mark just opened with nothing after it is left out instead.
+// Inside a code fence nothing is touched: the fence draws as code to its end anyway.
+func closeOpen(md string) string {
+	if strings.Count(md, "```")%2 == 1 {
+		return md
+	}
+	tail := md[strings.LastIndex(md, "\n\n")+1:]
+	if strings.Count(tail, "`")%2 == 1 {
+		if strings.HasSuffix(md, "`") {
+			return strings.TrimSuffix(md, "`")
+		}
+		return md + "`"
+	}
+	// Marks inside code spans mean nothing: count outside them only.
+	plain := tail
+	for parts := strings.Split(tail, "`"); len(parts) > 1; parts = nil {
+		var b strings.Builder
+		for i, p := range parts {
+			if i%2 == 0 {
+				b.WriteString(p)
+			}
+		}
+		plain = b.String()
+	}
+	for _, mark := range []string{"**", "~~"} {
+		if strings.Count(plain, mark)%2 == 1 {
+			if trimmed := strings.TrimRight(md, " "); strings.HasSuffix(trimmed, mark) {
+				md = strings.TrimSuffix(trimmed, mark)
+			} else {
+				md += mark
+			}
+		}
+	}
+	return md
 }

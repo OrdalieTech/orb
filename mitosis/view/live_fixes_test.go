@@ -110,3 +110,64 @@ func TestAFolderTitleGivesWayToTheFirstMessage(t *testing.T) {
 		t.Fatalf("titles %q and %q", s.Tabs[0].Title, s.Tabs[1].Title)
 	}
 }
+
+// A run a job's end starts is dated by that message, so its clock runs as any run's.
+func TestARunAJobStartsHasItsStart(t *testing.T) {
+	tr := replayed(`{"role":"user","content":"go","timestamp":1}`, `{"role":"assistant","content":[{"type":"text","text":"started"}],"stopReason":"stop","timestamp":2}`)
+	applied(&tr,
+		`{"type":"agent_start"}`,
+		`{"type":"message_end","message":{"role":"custom","customType":"job","display":true,"content":"Job 1 (make e2e) exited with code 0 after 41s. Output: /tmp/x/1.log","timestamp":5000}}`,
+	)
+	if !tr.going || tr.since != 5000 {
+		t.Fatalf("going %v since %d", tr.going, tr.since)
+	}
+}
+
+// While an answer streams, what it opened and has not closed draws closed.
+func TestAStreamingAnswerNeverShowsItsMarks(t *testing.T) {
+	for in, want := range map[string]string{
+		"1. **Burst is cappe":             "1. **Burst is cappe**",
+		"Done.\n\nSee **":                 "Done.\n\nSee ",
+		"Use `go test":                    "Use `go test`",
+		"Run `a ** b` and **then":         "Run `a ** b` and **then**",
+		"**One** and **two** closed":      "**One** and **two** closed",
+		"```go\nx := **y\n":               "```go\nx := **y\n",
+		"Old **bold** para\n\nNew ~~gone": "Old **bold** para\n\nNew ~~gone~~",
+	} {
+		if got := closeOpen(in); got != want {
+			t.Errorf("closeOpen(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// A window that starts mid-conversation never renames it after the message it opens with.
+func TestAReopenedWindowKeepsTheTitle(t *testing.T) {
+	w := &tab{Tab: Tab{Title: "Question 1 about the limiter?", Earlier: true}}
+	w.tr = replayed(`{"role":"user","content":"Question 5 about the limiter?","timestamp":9}`)
+	if got := w.firstLine(); got != "" {
+		t.Fatalf("a later window gave the title %q", got)
+	}
+	w.Earlier = false
+	if got := w.firstLine(); got != "Question 5 about the limiter?" {
+		t.Fatalf("from the start: %q", got)
+	}
+}
+
+// Once it answered with nothing left under way, the app sees the run at rest, not "thinking".
+func TestAnAnsweredRunIsShownAtRest(t *testing.T) {
+	a := &App{self: "me", o: Options{Name: "this computer"}}
+	a.machines = []*machine{{id: "me", state: "connected"}}
+	w := &tab{a: a, Tab: Tab{ID: "w", Peer: "me", Busy: true}, session: "w"}
+	applied(&w.tr,
+		`{"type":"agent_start"}`,
+		`{"type":"message_end","message":{"role":"user","content":"hi","timestamp":1}}`,
+	)
+	a.tabs = []*tab{w}
+	if !a.state().Tabs[0].Busy {
+		t.Fatal("a run under way shows at rest")
+	}
+	applied(&w.tr, `{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"hello"}],"stopReason":"stop","timestamp":2}}`)
+	if a.state().Tabs[0].Busy || !w.Busy {
+		t.Fatalf("after the answer: shown busy %v, held busy %v", a.state().Tabs[0].Busy, w.Busy)
+	}
+}

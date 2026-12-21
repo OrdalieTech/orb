@@ -434,7 +434,7 @@ func (t *tab) describe() bool {
 		t.Status = ""
 	}
 	t.session, t.CWD = d.Target.Session, d.CWD
-	t.Title, t.named = cmp.Or(d.Name, firstUserLine(&t.tr), t.Title, path.Base(d.CWD)), d.Name != ""
+	t.Title, t.named = cmp.Or(d.Name, t.firstLine(), t.Title, path.Base(d.CWD)), d.Name != ""
 	// The Orb names its model by display name and provider (an older one, the name alone); its
 	// catalog maps that to an id and the levels it takes.
 	t.Model, t.Levels, t.Models = d.Model, nil, nil
@@ -510,6 +510,15 @@ func (t *tab) describe() bool {
 		go t.call("prompt", map[string]string{"text": t.invoking(text)})
 	}
 	return true
+}
+
+// firstLine is the conversation's first message as a title, when the loaded window starts at the
+// beginning: a page further on would rename it after whatever message it opens with.
+func (t *tab) firstLine() string {
+	if t.Earlier {
+		return ""
+	}
+	return firstUserLine(&t.tr)
 }
 
 func firstUserLine(t *transcript) string {
