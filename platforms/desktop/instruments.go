@@ -66,6 +66,17 @@ func drawIcon(pt *ui.Painter, kind string, r ui.Rect, ink s.Color) {
 			var d ui.Path
 			pt.FillPath(d.Circle(x(cx), y(8), 1.3*k), ink)
 		}
+	case "archive":
+		// A box under its lid, a handle on its front.
+		line(2, 3, 14, 3, 14, 6, 2, 6, 2, 3)
+		line(3, 6, 3, 13.5, 13, 13.5, 13, 6)
+		line(6.5, 9, 9.5, 9)
+	case "trash":
+		line(2.5, 4, 13.5, 4)
+		line(6, 4, 6, 2.5, 10, 2.5, 10, 4)
+		line(3.8, 4, 4.6, 13.5, 11.4, 13.5, 12.2, 4)
+		line(6.6, 6.8, 6.6, 11)
+		line(9.4, 6.8, 9.4, 11)
 	case "chevron":
 		line(6, 3.5, 10.5, 8, 6, 12.5)
 	case "down":

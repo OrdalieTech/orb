@@ -121,6 +121,7 @@ type sbItem struct {
 	unread                 int
 	trace                  *Trace
 	entry                  Entry
+	older                  int // set on the list's last line alone: how many conversations Home holds back
 }
 
 // onSide is the fill a control takes on the sidebar: recessed on dark, sunk on aluminium, where
@@ -165,7 +166,11 @@ func (a *app) sbItems() []sbItem {
 			a.sbHeld = append(a.sbHeld, it.key)
 		}
 	}
-	return withGroups(out, time.Now())
+	out = withGroups(out, time.Now())
+	if n := a.o.home.Older; n > 0 {
+		out = append(out, sbItem{key: "older", older: n})
+	}
+	return out
 }
 
 // sbList is every row the sidebar can list, in the view's order: conversations not listed yet
@@ -176,35 +181,19 @@ func (a *app) sbList(hideIdle bool) []sbItem {
 	listed := map[string]bool{}
 	var out []sbItem
 	for _, e := range o.home.Entries {
-		if a.hiddenPeers[e.Machine] {
+		if a.hiddenPeers[e.Machine] || a.tidied[e.Key] {
 			continue
 		}
-		t := o.tab(e.Tab)
 		if e.Tab != "" {
 			listed[e.Tab] = true
 		}
-		it := sbItem{
-			key: e.Key, tab: e.Tab, title: cmp.Or(e.Title, "new session"), machine: e.Machine,
-			where: cmp.Or(e.Where, a.deviceName(e.Machine)), folder: cmp.Or(e.Folder, folderOf(e.CWD)),
-			hue: e.Hue, modified: e.Modified, since: e.Since, detail: e.Detail, unread: e.Unread, entry: e,
-		}
-		if t == nil {
-			it.tab = ""
-		} else {
-			it.trace, it.unread = t.Trace, t.Unread
-			if it.since == 0 {
-				it.since = t.Since
-			}
-		}
-		it.state = itemState(e, t)
-		if it.state == "asking" && t != nil && t.Ask != nil && it.detail == "" {
-			it.detail = askLine(*t.Ask)
-		}
+		it := a.entryItem(e)
 		if hideIdle && it.tab == "" && it.state == "idle" {
 			continue
 		}
 		out = append(out, it)
 	}
+	out = a.withRestored(out)
 	var lead []sbItem
 	for _, t := range o.state.Tabs {
 		if listed[t.ID] {
@@ -259,6 +248,29 @@ func (a *app) sbList(hideIdle bool) []sbItem {
 		}
 	}
 	return out
+}
+
+// entryItem is a conversation the view lists, as a row says it.
+func (a *app) entryItem(e Entry) sbItem {
+	t := a.o.tab(e.Tab)
+	it := sbItem{
+		key: e.Key, tab: e.Tab, title: cmp.Or(e.Title, "new session"), machine: e.Machine,
+		where: cmp.Or(e.Where, a.deviceName(e.Machine)), folder: cmp.Or(e.Folder, folderOf(e.CWD)),
+		hue: e.Hue, modified: e.Modified, since: e.Since, detail: e.Detail, unread: e.Unread, entry: e,
+	}
+	if t == nil {
+		it.tab = ""
+	} else {
+		it.trace, it.unread = t.Trace, t.Unread
+		if it.since == 0 {
+			it.since = t.Since
+		}
+	}
+	it.state = itemState(e, t)
+	if it.state == "asking" && t != nil && t.Ask != nil && it.detail == "" {
+		it.detail = askLine(*t.Ask)
+	}
+	return it
 }
 
 // dateLabel names when a row was last active, as the date labels split the list: Today, Yesterday,
@@ -367,23 +379,28 @@ func liveClock(since int64, size float32, ink s.Color) ui.Element {
 
 // sbRowView draws one row on two lines with nothing in front: the title and the age or running
 // time; then the device and a one-line preview. The row shown and the hovered one take a fill;
-// the shown one's title is semibold.
-func (a *app) sbRowView(item *ui.Store[sbItem]) {
-	key := item.Peek().key
-	// Rows glide to a new place in 180 ms and fade in over 150 ms when new.
-	slot := ui.Column().Key("sb:"+key).Style(
-		s.Width(s.Fill),
-		ui.Animate(&ui.Transition{Animation: rowSlide, Position: true}),
-	)
-	pal := p()
-	if g := item.Peek().group; g != "" {
-		slot.Children(func() { dateHead(func() string { return item.Get().group }, item.Peek().first) })
+// the shown one's title is semibold. A row new to the list fades in over 150 ms; one coming back
+// into view as the list scrolls shows at once.
+func (a *app) sbRowView(it sbItem) {
+	if it.older > 0 {
+		a.olderLine(it.older)
 		return
 	}
-	active := pal.sunk
+	pal := p()
+	slot := ui.Column().Key("sb:"+it.key).Style(s.Width(s.Fill), s.Padding(0, 0, 1, 0))
+	if it.group != "" {
+		slot.Children(func() { dateHead(it.group, it.first) })
+		return
+	}
+	known := a.sbKnown[it.key]
+	a.sbKnown[it.key] = true
+	item := ui.NewStore(it)
 	slot.Children(func() {
-		fade := ui.Column().Style(s.Width(s.Fill), s.Enter(s.Opacity(0)), ui.Animate(&ui.Transition{Animation: fadeQuick, Opacity: true}))
-		fade.Children(func() { a.sbRow(item, active) })
+		fade := ui.Column().Style(s.Width(s.Fill))
+		if !known {
+			fade.Style(s.Enter(s.Opacity(0)), ui.Animate(&ui.Transition{Animation: fadeQuick, Opacity: true}))
+		}
+		fade.Children(func() { a.sbRow(item, pal.sunk) })
 	})
 }
 
@@ -414,15 +431,19 @@ func (a *app) sbRow(item *ui.Store[sbItem], active s.Color) {
 			ui.Animate(&ui.Transition{Animation: hovering, Colors: true, Pose: true}),
 		)
 		type look struct {
-			it     sbItem
-			active bool
+			it               sbItem
+			active, deleting bool
 		}
+		keyed := item.Peek().entry.Key != "" && item.Peek().client == ""
 		row.Children(func() {
 			ui.DynamicOn(func() look {
 				_ = a.rev.Get()
 				it := item.Get()
-				return look{it, a.sbActive(it)}
-			}, func(l look) { a.sbRowBody(l.it, l.active) })
+				return look{it, a.sbActive(it), a.deleting == it.key}
+			}, func(l look) { a.sbRowBody(l.it, l.active, keyed) })
+			if keyed {
+				a.rowKeys(item.Peek())
+			}
 		})
 		row.Tooltip(func() string {
 			it := item.Get()
@@ -475,9 +496,16 @@ func (a *app) sbRow(item *ui.Store[sbItem], active s.Color) {
 // the running time in amber Light numerals while it works, or now in red ink when it needs
 // you; then a plain subtitle: the device (and folder when nothing else is said), then the
 // question in red ink, the current step, or the failure in crimson.
-func (a *app) sbRowBody(it sbItem, active bool) {
+//
+// With keyed (the sidebar's rows), the age gives way to the archive and delete keys under the
+// pointer, and a row asked to delete says `Delete forever?` in place of its subtitle.
+func (a *app) sbRowBody(it sbItem, active, keyed bool) {
 	pal := p()
 	now := time.Now()
+	underKeys := s.Of()
+	if keyed {
+		underKeys = s.Of(s.GroupHover(s.Opacity(0)), ui.Animate(&ui.Transition{Animation: hovering, Opacity: true}))
+	}
 	ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(3)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
 			// Answers that finished out of sight (the view's count, loaded or not) set the title in
@@ -489,20 +517,24 @@ func (a *app) sbRowBody(it sbItem, active bool) {
 			ui.Text(it.title).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.FontSize(navSize), s.FontWeight(weight), s.TextColor(pal.fg), s.SingleLine(true), s.Ellipsis("…"))
 			switch {
 			case it.state == "asking":
-				ui.Text("now").Style(s.FontSize(labelSize), s.TextColor(pal.ruptureInk), s.SingleLine(true), s.NoShrink(true))
+				ui.Text("now").Style(s.FontSize(labelSize), s.TextColor(pal.ruptureInk), s.SingleLine(true), s.NoShrink(true), underKeys)
 			case it.state == "working" && it.since > 0:
-				liveClock(it.since, labelSize, pal.amber)
+				liveClock(it.since, labelSize, pal.amber).Style(underKeys)
 			default:
 				if ago := age(it.modified, now); ago != "" {
 					ink := pal.faint
 					if it.unread > 0 && !active {
 						ink = pal.fg
 					}
-					ui.Text(ago).Style(s.FontSize(labelSize), s.TextColor(ink), s.SingleLine(true), s.NoShrink(true))
+					ui.Text(ago).Style(s.FontSize(labelSize), s.TextColor(ink), s.SingleLine(true), s.NoShrink(true), underKeys)
 				}
 			}
 		})
 		ui.Row().Style(s.Width(s.Fill), s.Gap(0), s.Align(s.Center)).Children(func() {
+			if keyed && a.deleting == it.key {
+				a.deleteAsk(it)
+				return
+			}
 			lead := it.where
 			switch it.client {
 			case "file":
@@ -604,19 +636,19 @@ func (a *app) sidebar() {
 		// The list fades into the top bar over its first 32 and into the footer over its last 32,
 		// each as more of it lies that way, reaching full strength 32 in.
 		at := a.scrollFor("nav-sidebar")
-		ui.ScrollView().Key("sb-scroll").TrackScroll(at).Style(
-			s.Grow(1), s.Basis(0), s.Width(s.Fill),
-		).DrawOver(func(pt *ui.Painter, r ui.Rect) {
+		// Rows are made lazily, those in view and about a screen around (16 rows each way), so a long
+		// history costs what a short one does; they glide to new places in 180 ms.
+		list := ui.List(func() []sbItem { _ = a.bothRev(); return a.sbItems() }, func(it sbItem) string { return it.key },
+			func(it sbItem, _ ui.ListRow) { a.sbRowView(it) }).
+			Overscan(16).EstimatedRowHeight(52).MoveAnimation(rowSlide).RowStyle(s.Radius(0))
+		list.Key("sb-scroll").Style(s.Grow(1), s.Basis(0), s.Width(s.Fill), s.Padding(0, 0, 12, 0))
+		list.TrackScroll(at).DrawOver(func(pt *ui.Painter, r ui.Rect) {
 			if k := min(at.Y(), 32) / 32; k > 0 {
 				pt.FillGradient(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 32}, ui.LinearGradient{From: pal.side.Alpha(k), To: pal.side.Alpha(0), Angle: 180}, 0)
 			}
 			if k := min(at.MaxY()-at.Y(), 32) / 32; k > 0 {
 				pt.FillGradient(ui.Rect{X: r.X, Y: r.Y + r.H - 32, W: r.W, H: 32}, ui.LinearGradient{From: pal.side.Alpha(0), To: pal.side.Alpha(k), Angle: 180}, 0)
 			}
-		}).Children(func() {
-			ui.Column().Key("sb-list").Style(s.Width(s.Fill), s.Padding(0, 0, 12, 0), s.Gap(1)).Children(func() {
-				ui.ForStore(func() []sbItem { _ = a.bothRev(); return a.sbItems() }, func(it sbItem) string { return it.key }, a.sbRowView)
-			})
 		})
 
 		ui.Show(func() bool { _ = a.bothRev(); return a.shouldRemindUpdate() || a.upd.updating || a.upd.needsDownload }, func() {
@@ -631,6 +663,7 @@ func (a *app) sidebar() {
 		// The foot: this computer and the device count, opening devices, pairing and settings.
 		ui.DynamicOn(func() [2]int { return [2]int{a.bothRev(), int(a.sidebarEffectiveWidth())} }, func([2]int) {
 			defer beginClickScope(c, "sb-foot")()
+			a.undoLine()
 			a.sidebarFoot()
 		})
 

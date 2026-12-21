@@ -69,6 +69,13 @@ type app struct {
 	sidebarPeer       string                         // optional device filter inside sidebar
 	sbHover           bool                           // the pointer is over the sidebar: its order holds
 	sbHeld            []string                       // the sidebar's order as last shown, which holds while sbHolding
+	sbKnown           map[string]bool                // the rows the sidebar listed already: only a new one fades in
+	olderAt           int                            // how many entries Home held when older ones were last asked for; -1 for none
+	tidied            map[string]bool                // rows archived here, out of the list before Home says so
+	unarchive         *archivedRow                   // the row just archived, which `Archived · undo` brings back for 5 s
+	restored          *archivedRow                   // the row just brought back, in its place until Home lists it again
+	deleting          string                         // the row whose subtitle asks `Delete forever?`
+	olderFound        foundOlder                     // what the view found over every conversation for the search panel
 	clientSince       map[string]int64               // when each file or terminal tab opened, its place in the sidebar
 	usageOpen         bool                           // the main pane shows Usage (活動限界)
 	usageOpened       time.Time                      // when Usage last opened: its orbits draw in once per opening
