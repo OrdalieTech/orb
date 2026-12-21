@@ -134,9 +134,6 @@ func TestCollectTabActivity(t *testing.T) {
 		if !snap.empty() {
 			t.Fatalf("expected empty snapshot for idle tab, got %+v", snap)
 		}
-		if got := tabActivitySummary(snap); got != "" {
-			t.Fatalf("tabActivitySummary(empty) = %q, want empty", got)
-		}
 	})
 
 	t.Run("busy main thread with no live tools/subagents/input is empty", func(t *testing.T) {
@@ -148,8 +145,9 @@ func TestCollectTabActivity(t *testing.T) {
 		if !snap.empty() {
 			t.Fatalf("expected empty snapshot when no child process is live, got %+v", snap)
 		}
-		if got := tabActivitySummary(snap); got != "" {
-			t.Fatalf("tabActivitySummary() = %q, want empty", got)
+		// Streaming with no step under way, the pill says it writes.
+		if got := pillOf(tab, snap); got.text != "writing" || got.more != 0 {
+			t.Fatalf("pill %+v, want writing", got)
 		}
 	})
 
@@ -188,16 +186,17 @@ func TestCollectTabActivity(t *testing.T) {
 		if len(snap.Processes) != 2 {
 			t.Fatalf("len(Processes) = %d, want 2", len(snap.Processes))
 		}
-		if snap.Processes[0].Verb != "ran" || snap.Processes[0].Target != "go test ./..." || snap.Processes[0].Kind != "action" {
+		if snap.Processes[0].Verb != "running" || snap.Processes[0].Target != "go test ./..." || snap.Processes[0].Kind != "action" {
 			t.Fatalf("unexpected first process: %+v", snap.Processes[0])
 		}
 		if snap.Processes[1].Verb != "scout" || snap.Processes[1].Target != "inspecting activity_bar.go" || snap.Processes[1].Detail != "reading model.go" || snap.Processes[1].Kind != "subagent" {
 			t.Fatalf("unexpected subagent process: %+v", snap.Processes[1])
 		}
 
-		wantSummary := "ran · scout"
-		if got := tabActivitySummary(snap); got != wantSummary {
-			t.Fatalf("tabActivitySummary() = %q, want %q", got, wantSummary)
+		// The pill names the step under way in the present and counts the rest; it never counts
+		// verbs.
+		if got := pillOf(tab, snap); got.text != "running go test ./..." || got.more != 1 || got.current != "a2" {
+			t.Fatalf("pill %+v, want running go test ./... +1", got)
 		}
 	})
 
@@ -214,8 +213,6 @@ func TestCollectTabActivity(t *testing.T) {
 		if snap.Input.Prompt != "Approve production push?" {
 			t.Fatalf("Input.Prompt = %q, want %q", snap.Input.Prompt, "Approve production push?")
 		}
-		if got := tabActivitySummary(snap); got != "input · Approve production push?" {
-			t.Fatalf("tabActivitySummary() = %q, want %q", got, "input · Approve production push?")
-		}
+
 	})
 }

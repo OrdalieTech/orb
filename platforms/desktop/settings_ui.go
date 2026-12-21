@@ -48,6 +48,7 @@ func (a *app) settings() {
 		return
 	}
 	a.stack = []screen{{kind: "general", peer: a.o.state.Self}}
+	a.settingsNavOpen = true // a narrow window starts on the nav, which pushes a section's page
 	a.readSettingsCounts()
 }
 
@@ -77,10 +78,13 @@ func (a *app) readSettingsCounts() {
 // openSection shows a section of Settings, on this computer.
 func (a *app) openSection(kind string) {
 	if len(a.stack) == 1 && a.stack[0].kind == kind {
+		a.settingsNavOpen = false
+		a.bump()
 		return
 	}
 	reread()
 	a.stack = []screen{{kind: kind, peer: a.o.state.Self}}
+	a.settingsNavOpen = false
 	a.bump()
 }
 
@@ -127,8 +131,9 @@ func (a *app) screen(top screen) {
 func (a *app) settingsModal() {
 	c := ui.Current()
 	size := c.Size()
-	w := func() s.Length { width := size.Get().Width; return s.Px(min(width-min(48, width*0.06), 880)) }
-	h := func() s.Length { height := size.Get().Height; return s.Px(min(height-min(64, height*0.08), 620)) }
+	// 24 from the window's edges at most, as every floating window.
+	w := func() s.Length { return s.Px(min(size.Get().Width-48, 880)) }
+	h := func() s.Length { return s.Px(min(size.Get().Height-48, 620)) }
 	open := watchDialog(nil, func() {
 		a.stack, a.fresh = nil, nil
 		reread()
@@ -164,17 +169,34 @@ func (a *app) settingsModal() {
 	})
 }
 
-// settingsWindow is the nav beside the page, or above it in a narrow window.
+// settingsWindow is the nav beside the page; in a narrow window the nav is a list that pushes
+// a section's page, `‹ Settings` going back to it.
 func (a *app) settingsWindow(compact bool) {
+	pal := p()
 	layout := ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch))
 	if compact {
 		layout.Style(s.Direction(s.Vertical))
 	}
 	layout.Children(func() {
-		a.settingsNav(compact)
+		if compact && a.settingsNavOpen {
+			a.settingsNav(true)
+			return
+		}
+		if compact {
+			ui.Row().Style(s.Width(s.Fill), s.Padding(10, 14, 0, 10), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+				back := ui.Row().Label("Settings").Style(s.Height(28), s.Padding(0, 6), s.Gap(4), s.Radius(rowR), s.Align(s.Center)).Children(func() {
+					ui.Text("‹ Settings").Style(s.FontSize(13.5), s.TextColor(pal.mute), s.SingleLine(true))
+				})
+				onPress(hover(back, pal.onFloat()), func() { a.settingsNavOpen = true; a.bump() })
+				ui.Spacer()
+				onPress(ui.Row().Label("Close settings").Children(func() { keycap("esc") }), func() { a.stack, a.fresh = nil, nil; reread(); a.bump() })
+			})
+		} else {
+			a.settingsNav(false)
+		}
 		page := ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.MinHeight(0), s.Padding(26, 34, 0, 34))
 		if compact {
-			page.Style(s.Padding(12, 14, 0, 14))
+			page.Style(s.Padding(8, 18, 0, 18))
 		}
 		page.Children(func() { a.screen(a.top()) })
 		if !compact {
@@ -190,7 +212,7 @@ func (a *app) settingsNav(compact bool) {
 	on := sectionOf(a.top().kind)
 	nav := ui.Column().Style(s.Background(s.LightDark(light.side, dark.panel)), s.Gap(2), s.NoShrink(true))
 	if compact {
-		nav.Style(s.Width(s.Fill), s.Padding(8, 8, 8))
+		nav.Style(s.Width(s.Fill), s.Grow(1), s.Padding(10, 10))
 	} else {
 		nav.Style(s.Width(220), s.Padding(14, 10))
 	}
@@ -207,16 +229,9 @@ func (a *app) settingsNav(compact bool) {
 				onPress(ui.Row().Label("Close settings").Children(func() { keycap("esc") }), func() { a.stack, a.fresh = nil, nil; reread(); a.bump() })
 			}
 		})
-		rows := func() {
-			for _, sec := range settingsSections {
-				a.navRow(sec, sec.kind == on, compact)
-			}
+		for _, sec := range settingsSections {
+			a.navRow(sec, sec.kind == on && !compact, compact)
 		}
-		if compact {
-			ui.Box().Style(s.Width(s.Fill), s.Columns(s.Repeat(2, s.Fr(1))), s.Gap(2)).Children(rows)
-			return
-		}
-		rows()
 		ui.Spacer()
 		ui.Text(a.versionWords()).Style(s.Font(machine), s.FontSize(12), s.TextColor(pal.faint), s.Padding(8), s.SingleLine(true))
 	})
@@ -242,7 +257,7 @@ func (a *app) navRow(sec settingsSection, on, compact bool) {
 		}
 		navIcon(sec.kind, ink)
 		ui.Text(sec.name).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.FontSize(13.5), s.TextColor(ink), s.SingleLine(true))
-		if count != "" && !compact {
+		if count != "" {
 			ui.Text(count).Style(s.Font(machine), s.FontSize(12), s.TextColor(map[bool]s.Color{true: pal.ruptureInk, false: pal.faint}[alarm]), s.SingleLine(true), s.NoShrink(true))
 		}
 	})
@@ -617,7 +632,7 @@ func (a *app) usageSection() {
 	}
 	settingsPage("活動限界", "Usage", func() {
 		onPress(actionKey("open usage"), func() { a.stack, a.fresh = nil, nil; a.openUsage(); a.bump() })
-	}, func() { a.usageBody(t, true) })
+	}, func() { a.usageBody(t, 300, true) })
 }
 
 // shortcutsSection is Shortcuts (鍵盤): the keys, grouped, as the sheet of ⌘/ lists them.

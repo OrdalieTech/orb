@@ -120,6 +120,10 @@ func (pl *palette) float() style.Color {
 // 8px, black at 8%. Content surfaces never cast one.
 var pillShadow = style.Shadow(style.BoxShadow{Y: 2, Blur: 8, Color: style.RGBA(0, 0, 0, 0.08)})
 
+// floatShadow is a floating control's one soft shadow (the jump to latest key): 6%, lighter than
+// the running pill's.
+var floatShadow = style.Shadow(style.BoxShadow{Y: 2, Blur: 8, Color: style.RGBA(0, 0, 0, 0.06)})
+
 // A panel or window over content (the model panel, menus, pickers, the Settings window) has a
 // hairline edge, 1px black at 9% in light and white at 8% in dark, drawn as a shadow so it follows
 // the radius, and two shadows under it: panels 0 2px 6px and 0 8px 24px, windows 0 2px 6px and

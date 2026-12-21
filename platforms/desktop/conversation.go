@@ -6,7 +6,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -74,7 +73,6 @@ func (a *app) starterLink(t *Tab) {
 // cost, in Light numerals with lowercase captions, then its menu.
 func (a *app) convHeader(t *Tab) {
 	c := ui.Current()
-	o, pal := a.o, p()
 	tb := c.TitleBar().Get()
 	right := float32(16)
 	if a.corner && tb.Right > 0 {
@@ -87,33 +85,54 @@ func (a *app) convHeader(t *Tab) {
 	bar := ui.Row().Key("head:"+t.ID).Group().Style(
 		s.Width(s.Fill), s.Height(height), s.Padding(0, right, 0, logPad), s.Gap(12), s.Align(s.Center), s.NoShrink(true),
 	).DragWindow()
+	size := bar.Size()
 	bar.Children(func() {
-		where, folder := a.convWhere(t)
-		ui.Text(cmp.Or(t.Title, "new session")).Style(s.Shrink(1), s.MinWidth(0), s.FontSize(title), s.FontWeight(s.Weight(strong)), s.TextColor(pal.fg), s.SingleLine(true), s.Ellipsis("…"))
-		ui.Row().Style(s.Gap(7), s.Align(s.Center), s.Shrink(1), s.MinWidth(0)).Children(func() {
-			diamond(hue(o.hue(t.Peer), pal.fg), 8)
-			ui.Text(strings.Join(nonEmpty(where, folder), " · ")).Style(s.Shrink(1), s.MinWidth(0), s.FontSize(13), s.TextColor(pal.meta), s.SingleLine(true), s.Ellipsis("…")).Tooltip(cmp.Or(tidy(t.CWD), where))
-			a.starterLink(t)
-		})
-		ui.Spacer()
-		reading := func(value func(), caption string) {
-			ui.Row().Style(s.Gap(5), s.Align(s.Center), s.NoShrink(true)).Children(func() {
-				value()
-				ui.Text(caption).Style(s.FontSize(secondary), s.TextColor(pal.meta), s.SingleLine(true))
-			})
-		}
-		ui.Row().Style(s.Gap(18), s.Align(s.Center), s.NoShrink(true)).Children(func() {
-			if t.Busy && t.Since > 0 {
-				reading(func() { liveClock(t.Since, title, pal.mute) }, "elapsed")
+		// How much the bar holds: the title always (it gives way last), the device line next,
+		// then the readings' captions and the cost.
+		ui.DynamicOn(func() footRoom {
+			w := size.Get().Width
+			switch {
+			case w <= 0 || w >= 620:
+				return footFull
+			case w >= 460:
+				return footNarrow
 			}
-			if t.Cost > 0 {
-				reading(func() { numeral(fmt.Sprintf("$%.2f", t.Cost), title, pal.mute) }, "cost")
-			}
-		})
-		more := iconButton("head-more", "more", "Conversation")
-		more.Menu(panelMenu(func(m *ui.Menu) { a.conversationMenu(m, t) }))
+			return footTight
+		}, func(room footRoom) { a.convHeaderIn(t, room) })
 	})
 	a.tileMenu(bar)
+}
+
+func (a *app) convHeaderIn(t *Tab, room footRoom) {
+	o, pal := a.o, p()
+	where, folder := a.convWhere(t)
+	ui.Text(cmp.Or(t.Title, "new session")).Style(s.Shrink(1), s.MinWidth(min(float32(len([]rune(t.Title)))*8, 150)), s.FontSize(title), s.FontWeight(s.Weight(strong)), s.TextColor(pal.fg), s.SingleLine(true), s.Ellipsis("…")).Tooltip(t.Title)
+	ui.Row().Style(s.Gap(7), s.Align(s.Center), s.Shrink(20), s.MinWidth(0)).Children(func() {
+		diamond(hue(o.hue(t.Peer), pal.fg), 8)
+		if room > footTight {
+			ui.Text(strings.Join(nonEmpty(where, folder), " · ")).Style(s.Shrink(1), s.MinWidth(0), s.FontSize(13), s.TextColor(pal.meta), s.SingleLine(true), s.Ellipsis("…")).Tooltip(cmp.Or(tidy(t.CWD), where))
+			a.starterLink(t)
+		}
+	}).Tooltip(strings.Join(nonEmpty(where, tidy(t.CWD)), " · "))
+	ui.Spacer()
+	reading := func(value func(), caption string) {
+		ui.Row().Style(s.Gap(5), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+			value()
+			if room == footFull {
+				ui.Text(caption).Style(s.FontSize(secondary), s.TextColor(pal.meta), s.SingleLine(true))
+			}
+		})
+	}
+	ui.Row().Style(s.Gap(18), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+		if t.Busy && t.Since > 0 {
+			reading(func() { liveClock(t.Since, title, pal.mute) }, "elapsed")
+		}
+		if t.Cost > 0 && room > footTight {
+			reading(func() { numeral(fmt.Sprintf("$%.2f", t.Cost), title, pal.mute) }, "cost")
+		}
+	})
+	more := iconButton("head-more", "more", "Conversation")
+	more.Menu(panelMenu(func(m *ui.Menu) { a.conversationMenu(m, t) }))
 }
 
 // conversationMenu is the header's menu: the conversation's own actions, then the tile's layout.
@@ -362,143 +381,4 @@ func plural(n int, one, many string) string {
 		return one
 	}
 	return many
-}
-
-// runningPill floats centred above the composer while the agent works, a capsule lifted by one
-// soft shadow: 作業中, the step under way
-// in Term Curly, the live trace, the running time in amber Light numerals and esc to stop. With
-// a question put off it says 問 and the question, which it reopens. What else runs (subagents,
-// processes) opens above it. It comes in with a 160 ms fade and 6px rise and leaves in 120 ms.
-func (a *app) runningPill(t *Tab, snap tabActivitySnapshot) {
-	pal := p()
-	asking := t.Ask != nil
-	running := t.Busy || t.Streaming || len(snap.Processes) > 0
-	expKey := "live:" + t.ID
-	open := a.expanded[expKey]
-	ui.Column().Key("dock-pill:"+t.ID).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Unselectable().Children(func() {
-		ui.Show(func() bool { return asking || running }, func() {
-			rise := s.Of(s.Enter(s.Opacity(0), s.Y(6)), s.Exit(s.Opacity(0)),
-				ui.Animate(&ui.Transition{Animation: pillIn, Opacity: true, Pose: true, ExitDuration: 120 * time.Millisecond}))
-			if stillNow() {
-				rise = s.Of()
-			}
-			ui.Column().Key("pill-in").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6), rise).Children(func() {
-				if open && len(snap.Processes) > 1 {
-					a.processList(t, snap, pal.float())
-				}
-				pill := ui.Row().Style(s.Height(pillH), s.MaxWidth(s.Percent(100)), s.Padding(0, 10), s.Gap(11), s.Radius(pillH/2), s.Background(pal.float()), pillShadow, s.Align(s.Center))
-				pill.Children(func() {
-					if asking {
-						stamp("asking", true, 20)
-						ui.Text(askLine(*t.Ask)).Style(s.Shrink(1), s.MinWidth(0), s.FontSize(13), s.TextColor(pal.ruptureInk), s.SingleLine(true), s.Ellipsis("…"))
-						keyCap("⏎", pal.onFloat(), pal.meta)
-						ui.Text("answer").Style(s.FontSize(secondary), s.TextColor(pal.faint), s.SingleLine(true), s.Margin(0, 4, 0, 0))
-						return
-					}
-					stamp("working", false, 20)
-					what := cmp.Or(strings.TrimSpace(t.Status), "thinking")
-					if len(snap.Processes) > 1 {
-						// Several at once: who runs, which opens the list of them.
-						what = tabActivitySummary(snap)
-					} else if len(snap.Processes) > 0 {
-						pr := snap.Processes[len(snap.Processes)-1]
-						what = cmp.Or(strings.Join(nonEmpty(pr.Target, pr.Detail), " · "), pr.Verb)
-					} else if t.Streaming {
-						what = "writing"
-					}
-					ui.Text(what).Style(s.Font(machine), s.Shrink(1), s.MinWidth(0), s.FontSize(secondary), s.TextColor(pal.mute), s.SingleLine(true), s.Ellipsis("…"))
-					trace(t.Trace, pal.amber, true, 120, 18)
-					if t.Since > 0 {
-						liveClock(t.Since, 13.5, pal.amber)
-					}
-					stop := keyCap("esc", pal.onFloat(), pal.meta).Tooltip("Stop  esc")
-					onPress(stop, func() { a.o.send("abort", "tab", t.ID) })
-				})
-				onPress(pill, func() {
-					if asking {
-						a.answer(t.ID)
-					} else if len(snap.Processes) > 1 {
-						if a.activityToggled == nil {
-							a.activityToggled = map[string]int{}
-						}
-						a.activityToggled[t.ID]++
-						a.expanded[expKey] = !open
-					}
-					a.bump()
-				})
-			})
-		})
-	})
-}
-
-// processList is what runs in a turn besides its step: subagents and processes, one filled row
-// each, a row opening to what it was given and returned.
-func (a *app) processList(t *Tab, snap tabActivitySnapshot, fill s.Color) {
-	pal := p()
-	ui.ScrollView().Style(s.Width(s.Fill), s.MaxWidth(620), s.MaxHeight(260), foldIn()).Children(func() {
-		ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-			for i, pr := range snap.Processes {
-				pKey := fmt.Sprintf("livep:%s:%s:%d", t.ID, pr.Key, i)
-				pOpen := a.expanded[pKey]
-				st := strings.ToLower(strings.TrimSpace(pr.State))
-				done := st == "completed" || st == "done"
-				failed := st == "failed" || st == "error"
-				state := "working"
-				switch {
-				case failed:
-					state = "failed"
-				case done:
-					state = "done"
-				case st == "queued" || st == "waiting" || st == "pending":
-					state = "idle"
-				}
-				ui.Column().Key(pKey).Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-					row := ui.Row().Style(s.Width(s.Fill), s.Height(32), s.Padding(0, 10), s.Gap(12), s.Radius(rowR), s.Background(fill), s.Align(s.Center)).Children(func() {
-						stamp(state, true, 18)
-						ui.Text(pr.Verb).Style(s.Font(machine), s.FontSize(13), s.TextColor(pal.meta), s.SingleLine(true), s.NoShrink(true))
-						ui.Text(cmp.Or(pr.Target, pr.Detail)).Style(s.Font(machine), s.Grow(1), s.Basis(0), s.MinWidth(0), s.FontSize(13), s.TextColor(pal.mute), s.SingleLine(true), s.Ellipsis("…"))
-					})
-					onPress(row, func() {
-						a.expanded[pKey] = !pOpen
-						if !pOpen && pr.Kind == "action" && pr.Key != "" {
-							delete(a.details, t.ID+"\x00"+pr.Key)
-						}
-						if a.activityToggled == nil {
-							a.activityToggled = map[string]int{}
-						}
-						a.activityToggled[t.ID]++
-						a.bump()
-					})
-					if !pOpen {
-						return
-					}
-					ui.Column().Style(s.Width(s.Fill), s.Padding(8, 10), s.Radius(rowR), s.Background(pal.recessed), s.Gap(4), foldIn()).Children(func() {
-						if pr.Kind == "action" && pr.Key != "" {
-							detail := a.actionDetail(t.ID, pr.Key, !done && !failed)
-							ui.Dynamic(func() {
-								d := detail.Get()
-								if d == nil {
-									ui.Text("…").Style(s.FontSize(labelSize), s.TextColor(pal.meta))
-									return
-								}
-								if args := strings.TrimSpace(d["args"]); args != "" {
-									ui.Text(args).Style(s.Font(machine), s.FontSize(labelSize), s.TextColor(pal.mute))
-								}
-								if out := strings.TrimSpace(cmp.Or(d["output"], d["text"])); out != "" {
-									ui.Text(out).Style(s.Font(machine), s.FontSize(labelSize), s.TextColor(pal.fg))
-								}
-							})
-							return
-						}
-						if pr.Target != "" {
-							ui.Text(pr.Target).Style(s.Font(machine), s.FontSize(labelSize), s.TextColor(pal.fg))
-						}
-						if pr.Detail != "" {
-							ui.Text(pr.Detail).Style(s.FontSize(labelSize), s.TextColor(pal.mute))
-						}
-					})
-				})
-			}
-		})
-	})
 }

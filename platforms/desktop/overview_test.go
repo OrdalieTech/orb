@@ -361,3 +361,34 @@ func TestOverviewRosterOrdersByState(t *testing.T) {
 		}
 	}
 }
+
+// In a narrow pane the roster drops the cost, then the context, then the trace, so each row keeps
+// its title; a wide one shows them all.
+func TestOverviewRosterFitsTheSmallestWindow(t *testing.T) {
+	o := testOrb(State{Self: self, Up: true, Tabs: []Tab{
+		{ID: "t1", Title: "Payments latency spike", Peer: self, Loaded: true, Busy: true, Cost: 2.4, Context: 0.6},
+		{ID: "t2", Title: "Postgres index migration", Peer: self, Loaded: true, Cost: 0.9, Context: 0.3},
+	}}, Home{Machines: machines(0)}, nil)
+	a := testApp(t, o)
+	a.navMode = "sidebar"
+	a.overview = true
+	tt := ui.NewTester(a.view, 640, 480)
+	frames(tt, o)
+	for _, gone := range []string{"cost", "context", "output, 10 min"} {
+		if tt.HasExactText(gone) {
+			t.Fatalf("640 wide, the roster still shows %q", gone)
+		}
+	}
+	r, ok := tt.Find("Payments latency spike")
+	if !ok || r.W < 100 || r.X+r.W > 640 {
+		t.Fatalf("640 wide, the title is cut away: %+v", r)
+	}
+	tt.Resize(1440, 900)
+	a.bump()
+	frames(tt, o)
+	for _, want := range []string{"cost", "context", "output, 10 min"} {
+		if !tt.HasExactText(want) {
+			t.Fatalf("1440 wide, the roster lost %q", want)
+		}
+	}
+}

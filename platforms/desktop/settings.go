@@ -22,6 +22,7 @@ type providerPage struct {
 	query     string
 	switching string // the account being made the one in use, provider/id
 	note      string
+	reading   bool // the accounts are being read again
 }
 
 // vendorPage is one provider's sign-in screen: what it said, the page it opened, the answer typed.
@@ -76,7 +77,9 @@ func (a *app) reloadProviders(peer string) {
 
 func (a *app) reloadAccounts(peer string) {
 	pg := a.providerPage(peer)
+	pg.reading = true
 	then(a.o, func(r []Account, err error) {
+		pg.reading = false
 		if err == nil {
 			pg.accounts, pg.read = r, time.Now().UnixMilli()
 		}

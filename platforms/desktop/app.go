@@ -137,12 +137,24 @@ type app struct {
 	shells            map[string]*shell // each conversation's terminal, while it lives
 	defaults          map[string]*Tab   // what a new conversation on each machine starts on, as it last said
 
-	expanded        map[string]bool          // the actions open, by tab and key
-	activityToggled map[string]int           // per-tab disclosure revision of the live activity bar
-	details         map[string]*actionDetail // what an open action was given and returned
-	pics            map[string]*ui.Bitmap    // pictures by reference and size
-	svgs            map[string]*ui.SVG       // parsed vector SVGs by reference and size
-	loading         map[string]bool          // pictures asked for
+	expanded        map[string]bool                   // the actions open, by tab and key
+	activityToggled map[string]int                    // per-tab disclosure revision of the live activity bar
+	details         map[string]*actionDetail          // what an open action was given and returned
+	procsOpen       map[string]bool                   // the process list as the pill last toggled it, by tab; absent shows it by itself
+	procPrev        map[string][]liveProcess          // each tab's processes as last shown, to tell which just finished
+	procEnded       map[string]map[string]liveProcess // each tab's finished processes that linger with 完了
+	wasWorking      map[string]bool                   // each tab was working when its dock was last made
+	newMsg          map[string]string                 // the message whose start the new message chip goes to, by tab
+	newCount        map[string]int                    // how many new messages the chip stands for, by tab
+	lastRow         map[string]string                 // each tab's last row as its dock last saw it, to tell what arrived
+	sentTexts       map[string]map[string]bool        // what the person sent from here, by tab, not yet landed in its log
+	transcripts     map[string]*transcriptList        // each shown conversation's log
+	clock           func() time.Time                  // the window's clock, which a test's tester moves
+	windowWidth     func() float32                    // the window's width, read reactively
+	settingsNavOpen bool                              // a narrow Settings shows its nav, not a section's page
+	pics            map[string]*ui.Bitmap             // pictures by reference and size
+	svgs            map[string]*ui.SVG                // parsed vector SVGs by reference and size
+	loading         map[string]bool                   // pictures asked for
 
 	query            string                     // the model sheet's search
 	modelProvider    string                     // selected provider filter inside modelSheet
@@ -418,6 +430,8 @@ func (a *app) offer(s string, undo func()) {
 }
 
 func (a *app) view() {
+	size := ui.Current().Size()
+	a.windowWidth = func() float32 { return size.Get().Width }
 	if a.rev == nil {
 		a.rev = ui.NewSignal(0)
 	}
@@ -950,10 +964,38 @@ func (a *app) send(t *Tab, text string) {
 	a.sendFrom(t, nil, text)
 }
 
+// steer sends text into the run under way, to land after its current step.
+func (a *app) steer(id, text string) {
+	a.sentFrom(id)
+	a.sentText(id, text)
+	a.o.send("steer", "tab", id, "text", text)
+}
+
+// sentFrom readies a conversation's log for a message the person sent: the chip goes, and the
+// log goes to its end, where the message lands, even when it was scrolled up.
+func (a *app) sentFrom(id string) {
+	delete(a.newMsg, id)
+	delete(a.newCount, id)
+	if l := a.transcripts[id]; l != nil && l.Valid() {
+		l.ScrollToEnd()
+	}
+}
+
+// sentText notes text the person sent into a conversation from here, so that when it lands in the
+// log (a queued message, perhaps while scrolled up) it is not taken for one from elsewhere.
+func (a *app) sentText(id, text string) {
+	if a.sentTexts[id] == nil {
+		a.sentTexts[id] = map[string]bool{}
+	}
+	a.sentTexts[id][strings.TrimSpace(text)] = true
+}
+
 func (a *app) sendFrom(t *Tab, pane *tile, text string) {
 	id := ""
 	if t != nil {
 		id = t.ID
+		a.sentFrom(id)
+		a.sentText(id, text)
 	}
 	peer := a.o.state.Self
 	method, args := "send", []any{"tab", id, "text", text}
@@ -1865,7 +1907,8 @@ func popoverRect(b ui.Rect, open *bool, width float32, keyed bool, body func(), 
 	if above {
 		room = b.Y
 	}
-	left := min(max(b.X, 8), max(sz.Width-width-8, 8))
+	// A floating window keeps 24 to the window's edges.
+	left := min(max(b.X, 24), max(sz.Width-width-24, 24))
 	var closeFn func()
 	if len(onClose) > 0 {
 		closeFn = onClose[0]
@@ -1882,8 +1925,8 @@ func popoverRect(b ui.Rect, open *bool, width float32, keyed bool, body func(), 
 			style.Position(style.Absolute),
 			style.Left(left),
 			pos,
-			style.Width(min(width, max(sz.Width-16, 1))),
-			style.MaxHeight(max(room-16, 160)),
+			style.Width(min(width, max(sz.Width-48, 1))),
+			style.MaxHeight(max(room-24, 160)),
 			style.Radius(bubbleR),
 			style.Background(pal.float()),
 			panelShadow,
@@ -1908,7 +1951,7 @@ func (a *app) veil() {
 // Settings: 640 wide, at most 560 high, centred a fifth down the window.
 func (a *app) searchWindow(open *bool, body func(), onClose func()) {
 	size := ui.Current().Size()
-	width := func() float32 { return min(640, size.Get().Width-32) }
+	width := func() float32 { return min(640, size.Get().Width-48) }
 	openSig := watchDialog(open, onClose)
 	ui.DialogBase(openSig, func(backdrop, panel ui.Element) {
 		a.veil()
@@ -1918,7 +1961,7 @@ func (a *app) searchWindow(open *bool, body func(), onClose func()) {
 			style.Top(func() style.Length { return style.Px(size.Get().Height / 5) }),
 			style.Left(func() style.Length { return style.Px((size.Get().Width - width()) / 2) }),
 			style.Width(func() style.Length { return style.Px(width()) }),
-			style.MaxHeight(func() style.Length { return style.Px(min(560, size.Get().Height*4/5-16)) }),
+			style.MaxHeight(func() style.Length { return style.Px(min(560, size.Get().Height*4/5-24)) }),
 			style.Radius(composerR), style.Background(style.LightDark(style.Hex("#EDEDEB"), style.Hex("#1C1D1B"))),
 			windowShadow, style.Overflow(style.Clip), sheetMotion(),
 		)
@@ -2114,6 +2157,7 @@ func (a *app) toast() {
 // ticks NEVER rebuild Settings forms or steal focus while typing API keys / MCP URLs / codes!
 type settingsContentSig struct {
 	compact    bool
+	navOpen    bool
 	dark       bool
 	appearance bool
 	loaded     bool
@@ -2139,10 +2183,10 @@ func (a *app) settingsContentKey(c *ui.Context) settingsContentSig {
 		_ = a.dataRev.Get()
 	}
 	sz := c.Size().Get()
-	compact := sz.Width < 620 || sz.Height < 430
+	compact := sz.Width < 720 || sz.Height < 430
 	if a.top().kind == "appearance" {
 		// Its controls follow live theme and zoom bindings. Keep the keyboard focus.
-		return settingsContentSig{appearance: true, compact: compact, loaded: a.appearanceLoaded}
+		return settingsContentSig{appearance: true, compact: compact, navOpen: a.settingsNavOpen, loaded: a.appearanceLoaded}
 	}
 	var loginSig, inviteSig, joining string
 	var nMach, nConn int
@@ -2167,6 +2211,7 @@ func (a *app) settingsContentKey(c *ui.Context) settingsContentSig {
 	}
 	return settingsContentSig{
 		compact: compact,
+		navOpen: a.settingsNavOpen,
 		dark:    c.Theme().Dark,
 		rev:     rev,
 		rpcSeq: func() int {

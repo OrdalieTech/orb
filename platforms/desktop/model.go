@@ -50,18 +50,31 @@ type Tab struct {
 	Ask           *Ask      `json:"ask"`
 	Slots         []Slot    `json:"slots"`
 	Processes     []Process `json:"processes"`
-	Unread        int       `json:"unread"`
-	Commands      []Command `json:"commands"`
-	Models        []string  `json:"models"`
+	// Waiting: the run answered, but its turn stays open on background work it started.
+	Waiting bool `json:"waiting"`
+	// Queued is what was sent during the run and waits to land, oldest first.
+	Queued   []Queued  `json:"queued"`
+	Unread   int       `json:"unread"`
+	Commands []Command `json:"commands"`
+	Models   []string  `json:"models"`
+}
+
+// Queued is a message sent while a run was under way: a steer lands after the current step, a
+// follow-up once the run ends.
+type Queued struct {
+	Text  string `json:"text"`
+	Steer bool   `json:"steer"`
 }
 
 type Process struct {
 	ID     string `json:"id"`
-	Kind   string `json:"kind"`
-	Verb   string `json:"verb"`
+	Kind   string `json:"kind"` // subagent · job · tool · peer
+	Verb   string `json:"verb"` // a tool's in the present (running, editing), else scout, a job's kind, a peer's name
 	Target string `json:"target,omitempty"`
 	Detail string `json:"detail,omitempty"`
-	State  string `json:"state,omitempty"`
+	State  string `json:"state,omitempty"` // queued · running · waiting · completed · failed
+	// Started is when it began, Unix ms on this device's clock; 0 when unknown.
+	Started int64 `json:"started,omitempty"`
 }
 
 type ActionSpec struct {

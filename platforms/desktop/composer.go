@@ -16,19 +16,61 @@ import (
 
 // composerFoot is the composer's foot: attach and where the conversation runs at left; at right
 // the model with its level bars, the context mini dial, the plan mini orbits (which open Usage)
-// and the round send button (stop while it runs, queue and steer once something is written).
+// and the square send button (stop while it runs, queue once something is written; ⌘⏎ steers).
 // A new conversation's foot keeps attach, the ⇥ hint for the route's stops, the plan and send.
-func (a *app) composerFoot(t *Tab, id string, tilePtr *tile, empty bool, sendNow, steer func()) {
+func (a *app) composerFoot(t *Tab, id string, tilePtr *tile, empty bool, sendNow func()) {
+	foot := ui.Row().Key("composer-foot").Style(s.Width(s.Fill), s.Margin(10, 0, 0, -6), s.Gap(4), s.Align(s.Center))
+	size := foot.Size()
+	foot.Children(func() {
+		ui.DynamicOn(func() footRoom {
+			w := size.Get().Width
+			if w <= 0 && a.windowWidth != nil {
+				// Not laid out yet: the pane's width, less the composer's margins.
+				w = a.windowWidth() - a.sidebarRenderedWidth() - 2*logPad - 24
+			}
+			return roomFor(w)
+		}, func(room footRoom) { a.composerFootIn(t, id, tilePtr, empty, sendNow, room) })
+	})
+}
+
+// footRoom is how much the composer's foot can show: everything, then without the percents beside
+// the dial and the orbits and with the folder alone, then with the device's diamond alone and the
+// model's name short. The send key always shows.
+type footRoom int
+
+const (
+	footTight footRoom = iota
+	footNarrow
+	footFull
+)
+
+func roomFor(w float32) footRoom {
+	switch {
+	case w <= 0 || w >= 540:
+		return footFull
+	case w >= 400:
+		return footNarrow
+	}
+	return footTight
+}
+
+func (a *app) composerFootIn(t *Tab, id string, tilePtr *tile, empty bool, sendNow func(), room footRoom) {
 	o, pal := a.o, p()
-	ui.Row().Key("composer-foot").Style(s.Width(s.Fill), s.Margin(10, 0, 0, -6), s.Gap(4), s.Align(s.Center)).Children(func() {
+	{
 		attach := iconButton("attach", "plus", "Attach files  (or drop, or paste)")
 		onPress(attach, func() { a.attachChosen(t, id) })
 		if t != nil {
 			where, folder := a.convWhere(t)
 			wh := chipButton(func() {
 				diamond(hue(o.hue(t.Peer), pal.fg), 8)
-				ui.Text(strings.Join(nonEmpty(where, folder), " · ")).Style(s.FontSize(13), s.TextColor(pal.mute), s.SingleLine(true), s.MaxWidth(240), s.Ellipsis("…"))
-			}).Tooltip(cmp.Or(tidy(t.CWD), where))
+				said := strings.Join(nonEmpty(where, folder), " · ")
+				if room == footNarrow {
+					said = cmp.Or(folder, where)
+				}
+				if room > footTight {
+					ui.Text(said).Style(s.FontSize(13), s.TextColor(pal.mute), s.SingleLine(true), s.Shrink(1), s.MinWidth(0), s.MaxWidth(240), s.Ellipsis("…"))
+				}
+			}).Style(s.Shrink(1), s.MinWidth(0)).Label(strings.Join(nonEmpty(where, folder), " · ")).Tooltip(cmp.Or(tidy(t.CWD), where))
 			if tilePtr != nil {
 				wh.Ref(&tilePtr.whereAt)
 			}
@@ -46,7 +88,11 @@ func (a *app) composerFoot(t *Tab, id string, tilePtr *tile, empty bool, sendNow
 					if t.Model == "" && len(t.Models) == 0 && t.Loaded {
 						name = "connect a provider"
 					}
-					ui.Text(name).Style(s.Font(machine), s.FontSize(13), s.TextColor(pal.mute), s.SingleLine(true), s.MaxWidth(200), s.Ellipsis("…"))
+					most := float32(200)
+					if room == footTight {
+						most = 96
+					}
+					ui.Text(name).Style(s.Font(machine), s.FontSize(13), s.TextColor(pal.mute), s.SingleLine(true), s.MaxWidth(most), s.Ellipsis("…"))
 					levelBars(t)
 				})
 				if tilePtr != nil {
@@ -63,17 +109,22 @@ func (a *app) composerFoot(t *Tab, id string, tilePtr *tile, empty bool, sendNow
 					}
 					ctx := chipButton(func() {
 						dial("composer:"+t.ID, t.Context, 15, false)
-						ui.Text(fmt.Sprintf("%.0f%%", t.Context*100)).Style(s.Font(machine), s.FontSize(secondary), s.TextColor(pal.meta), s.SingleLine(true))
-					}).Tooltip(tip)
+						if room == footFull {
+							ui.Text(fmt.Sprintf("%.0f%%", t.Context*100)).Style(s.Font(machine), s.FontSize(secondary), s.TextColor(pal.meta), s.SingleLine(true))
+						}
+					}).Tooltip(fmt.Sprintf("%.0f%% · %s", t.Context*100, tip))
 					onPress(ctx, func() { a.contextInfo(t) })
 				}
 			}
 			if u := a.usageFor(t); u != nil {
 				if ws := windowOrbits(u, time.Now()); len(ws) > 0 {
+					tip := strings.Join(nonEmpty(planName(t, u), "plan windows"), " · ")
 					plan := chipButton(func() {
 						orbits(ws, 26, 14, false, nil)
-						ui.Text(fmt.Sprintf("%.0f%%", ws[0].used*100)).Style(s.Font(machine), s.FontSize(secondary), s.TextColor(pal.meta), s.SingleLine(true))
-					}).Tooltip(strings.Join(nonEmpty(planName(t, u), "plan windows"), " · "))
+						if room == footFull {
+							ui.Text(fmt.Sprintf("%.0f%%", ws[0].used*100)).Style(s.Font(machine), s.FontSize(secondary), s.TextColor(pal.meta), s.SingleLine(true))
+						}
+					}).Label(tip).Tooltip(tip)
 					onPress(plan, func() { a.openUsage() })
 				}
 			}
@@ -84,10 +135,9 @@ func (a *app) composerFoot(t *Tab, id string, tilePtr *tile, empty bool, sendNow
 				onPress(stop, func() { o.send("abort", "tab", id) })
 			case busy:
 				queue := chipButton(func() {
-					ui.Text("queue").Style(s.FontSize(13), s.TextColor(pal.mute), s.SingleLine(true))
-				}).Tooltip("Send after this turn")
+					ui.Text("queue").Style(s.FontSize(13), s.TextColor(pal.fg), s.SingleLine(true))
+				}).Tooltip("Queue for when the run ends  ⏎ · steer it now  ⌘⏎")
 				onPress(queue, sendNow)
-				onPress(sendButton("up", pal.fg, pal.panel).Tooltip("Steer this turn  ⏎"), steer)
 			default:
 				b := sendButton("up", pal.fg, pal.panel).Tooltip("Send  ⏎ · new line  ⇧⏎")
 				if empty {
@@ -97,7 +147,7 @@ func (a *app) composerFoot(t *Tab, id string, tilePtr *tile, empty bool, sendNow
 				}
 			}
 		})
-	})
+	}
 }
 
 // chipButton is a quiet control of the composer's foot: its content on no fill until the pointer

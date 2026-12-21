@@ -16,9 +16,12 @@ import (
 func newApp() *app {
 	return &app{
 		drafts: map[string]string{}, found: map[string][]Completion{}, foundFor: map[string]string{}, shells: map[string]*shell{},
-		expanded: map[string]bool{}, details: map[string]*actionDetail{},
+		expanded: map[string]bool{}, details: map[string]*actionDetail{}, activityToggled: map[string]int{},
 		pics: map[string]*ui.Bitmap{}, loading: map[string]bool{},
-		defaults: map[string]*Tab{},
+		defaults:  map[string]*Tab{},
+		procsOpen: map[string]bool{}, procPrev: map[string][]liveProcess{}, procEnded: map[string]map[string]liveProcess{},
+		wasWorking: map[string]bool{}, newMsg: map[string]string{}, transcripts: map[string]*transcriptList{},
+		newCount: map[string]int{}, lastRow: map[string]string{}, sentTexts: map[string]map[string]bool{},
 	}
 }
 
@@ -54,6 +57,8 @@ func main() {
 		}
 		win := mygo.NewWindow(mygo.WindowOptions{
 			Title: "Orb", Width: 1080, Height: 760, StateKey: "main",
+			// Every screen is laid out from 640×480 up (docs/DESIGN.md, Layout).
+			MinWidth: 640, MinHeight: 480,
 			TitleBarStyle: mygo.TitleBarHidden,
 			// The traffic lights centred in the tiles' 48-high bars, as the tabs are.
 			TrafficLightPosition: &mygo.Point{X: 18, Y: 17},

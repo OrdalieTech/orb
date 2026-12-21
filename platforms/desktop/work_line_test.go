@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -86,15 +87,15 @@ func TestLiveWorkLineListsOnlyWhatIsDone(t *testing.T) {
 		{Key: "b", Verb: "bash", Did: "ran", Target: "go test -race ./internal/gateway", Live: true, Started: now - 4_000},
 	}}
 	_, tt, o := workTab(t, []Row{{Key: "u", Kind: "you", Text: "go"}, live}, true, ui.TesterOptions{})
-	// Nothing done yet: no line; the running pill carries the step.
+	// Nothing done yet: no line; the running pill carries the step, in the present.
 	texts := tt.Texts()
 	n := 0
 	for _, s := range texts {
-		if s == "go test -race ./internal/gateway" {
+		if strings.Contains(s, "go test -race ./internal/gateway") {
 			n++
 		}
 	}
-	if n != 1 {
+	if n != 1 || !tt.HasExactText("running go test -race ./internal/gateway") {
 		t.Fatalf("the running step shows %d times: %q", n, texts)
 	}
 	live.Say = spoken("Edited tenant.go")

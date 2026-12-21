@@ -344,7 +344,7 @@ func (a *app) promptBox(t *Tab) {
 					return "Start a conversation, or / for commands"
 				}
 				if current := o.tab(id); current != nil && current.Busy {
-					return "Steer, or / for commands"
+					return "Queue a message, or ⌘⏎ to steer"
 				}
 				return "Message, or / for commands"
 			}
@@ -364,8 +364,9 @@ func (a *app) promptBox(t *Tab) {
 			in.TextRanges(func() []ui.TextRange {
 				return promptTextRanges(draftSig.Get(), *pal)
 			})
-			// Enter sends (steers a turn under way, as its button says), Shift+Enter breaks the
-			// line; Tab takes the first choice; Shift+Left/Right switches tabs when the draft is empty.
+			// Enter sends (queues behind a run under way, as its key says; ⌘Enter steers it),
+			// Shift+Enter breaks the line; Tab takes the first choice; Shift+Left/Right switches
+			// tabs when the draft is empty.
 			in.OnTextKey(func(k ui.TextKey) bool {
 				if !(k.Mods == ui.Ctrl && k.Key == ui.KeyP) && a.searchKey(k) {
 					return true
@@ -434,7 +435,7 @@ func (a *app) promptBox(t *Tab) {
 					}
 					a.bump()
 					return true
-				case k.Key == ui.KeyEnter && k.Mods == 0:
+				case k.Key == ui.KeyEnter && (k.Mods == 0 || k.Mods == cmd):
 					if origin != nil && origin.starting != "" {
 						return true
 					}
@@ -448,8 +449,8 @@ func (a *app) promptBox(t *Tab) {
 					text := a.composeMessage(id, curText)
 					k.SetText("")
 					setDraft("")
-					if curBusy && text != "" {
-						o.send("steer", "tab", id, "text", text)
+					if curBusy && text != "" && k.Mods == cmd {
+						a.steer(id, text)
 					} else {
 						send(text)
 					}
@@ -546,11 +547,7 @@ func (a *app) promptBox(t *Tab) {
 				if id != "" {
 					curTab = o.tab(id)
 				}
-				a.composerFoot(curTab, id, tilePtr, strings.TrimSpace(draftSig.Peek()) == "" && len(a.readyAttachments(id)) == 0, func() { send(take()) }, func() {
-					if text := take(); text != "" {
-						o.send("steer", "tab", id, "text", text)
-					}
-				})
+				a.composerFoot(curTab, id, tilePtr, strings.TrimSpace(draftSig.Peek()) == "" && len(a.readyAttachments(id)) == 0, func() { send(take()) })
 			})
 		})
 	})

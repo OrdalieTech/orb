@@ -103,12 +103,10 @@ func TestStackedMultiSubagentsCompactAndExpand(t *testing.T) {
 	tt.SetDark(true)
 	frames(tt, o)
 
-	// 1. liveActivityBar must be collapsed by default (1 quiet summary line, no duplicate stack).
-	if a.expanded["live:"+tabID] {
-		t.Fatalf("expected liveActivityBar to be collapsed by default")
-	}
-	if !tt.HasText("scout · worker · reviewer") {
-		t.Fatalf("expected collapsed liveActivityBar summary, got texts: %v", tt.Texts())
+	// 1. The pill says it writes and counts the two subagents still running, never "worker ·
+	// reviewer"; the process list over it shows them by itself.
+	if !tt.HasExactText("writing") || !tt.HasExactText("+2") || !tt.HasExactText(" · editing agent/exchange.go…") {
+		t.Fatalf("expected the pill and the process list, got texts: %v", tt.Texts())
 	}
 
 	// 2. Peer card renders each child as 1 compact line (role + prompt + status cue), NO 2nd step line by default.
@@ -128,8 +126,6 @@ func TestStackedMultiSubagentsCompactAndExpand(t *testing.T) {
 	for _, hidden := range []string{
 		"found 2 backoff edge cases",
 		"reading mitosis/sync.go…",
-		"editing agent/exchange.go…",
-		"running go test -race ./mitosis/…",
 	} {
 		if tt.HasText(hidden) {
 			t.Fatalf("expected step/detail %q to be hidden until row is clicked, got texts: %v", hidden, tt.Texts())
@@ -167,16 +163,20 @@ func TestStackedMultiSubagentsCompactAndExpand(t *testing.T) {
 		t.Fatalf("expected peer child step to collapse after second click")
 	}
 
-	// 4. Clicking liveActivityBar opens the compact 1-line-per-agent list (still no 2nd detail line until clicked).
-	if err := tt.Click("scout · worker · reviewer"); err != nil {
-		t.Fatalf("click activity bar header: %v", err)
+	// 4. Clicking the pill folds the process list, and again shows it.
+	if err := tt.Click("writing"); err != nil {
+		t.Fatalf("click the pill: %v", err)
 	}
 	frames(tt, o)
-	if !a.expanded["live:"+tabID] {
-		t.Fatalf("expected liveActivityBar to expand on click")
+	if open, chosen := a.procsOpen[tabID]; !chosen || open || tt.HasText(" · editing agent/exchange.go…") {
+		t.Fatalf("the pill did not fold the process list: %v %v", open, chosen)
 	}
-	if tt.HasText("reading mitosis/sync.go…") {
-		t.Fatalf("expected activity bar row detail to stay hidden until that row is clicked")
+	if err := tt.Click("writing"); err != nil {
+		t.Fatalf("click the pill: %v", err)
+	}
+	frames(tt, o)
+	if !a.procsOpen[tabID] || !tt.HasText(" · editing agent/exchange.go…") {
+		t.Fatal("the pill did not show the process list again")
 	}
 }
 
