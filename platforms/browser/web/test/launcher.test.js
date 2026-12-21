@@ -111,6 +111,11 @@ test("the search panel lists a new conversation and Home under date labels, then
   assert.deepEqual(typed.filter(r => r.entry).map(r => r.entry.key), ["a"]);
   assert.deepEqual(groups, ["Files"], "no command says rate; files follow under their label");
   assert.deepEqual(typed.slice(typed.findIndex(r => r.group === "Files") + 1).map(r => r.label), ["notes/rate.md", "rate_test.go"]);
+  // The view's matches over every conversation: what Home holds stays above, the rest under Older.
+  const older = [entries[1], { key: "old", title: "Rate card import", where: "lab-3", modified: now - 90 * 86_400_000 }];
+  const withOlder = searchItems(app, "rate", shared, { now, older });
+  assert.deepEqual(withOlder.map(r => r.group || r.entry?.key || r.label).slice(0, 3), ["a", "Older", "old"]);
+  assert.deepEqual(searchItems(app, "rate", shared, { now, older: [entries[1]] }).filter(r => r.group === "Older"), [], "no label when Home holds them all");
   const split = searchItems(app, "split", shared, { now });
   assert.equal(split[0].group, "Commands");
   assert.ok(split.some(r => r.label === "Split right"));

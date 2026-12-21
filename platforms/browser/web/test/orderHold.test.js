@@ -8,6 +8,25 @@ test("a held order drops what is gone and puts what is new at its end", () => {
   assert.deepEqual(heldOrder(["a", "b"], ["n", "b", "a", "m"]), ["a", "b", "n", "m"]);
 });
 
+test("an undone archive comes back to its old place at once, even while held", () => {
+  assert.deepEqual(heldOrder(["a", "c"], ["n", "a", "b", "c"], new Map([["b", 1]])), ["a", "b", "c", "n"]);
+  assert.deepEqual(heldOrder(["a"], ["a", "b"], new Map([["b", 9]])), ["a", "b"], "past the end it goes last");
+
+  for (const opts of [{ quiet: 0, every: 0 }, {}]) {
+    const list = createOrderHold(opts);
+    list.order(["a", "b", "c", "d"], false, 0);
+    // b is archived under the pointer (or finger), and the list closes up.
+    assert.deepEqual(list.order(["a", "c", "d"], true, 10).keys, ["a", "c", "d"]);
+    // Meanwhile n is new from elsewhere; undo brings b back: b at its place, n held at the end.
+    assert.deepEqual(list.order(["n", "a", "b", "c", "d"], true, 20, "b").keys, ["a", "b", "c", "d", "n"]);
+    // Without the undo a returning row waits at the end like any other.
+    const other = createOrderHold(opts);
+    other.order(["a", "b", "c"], false, 0);
+    other.order(["a", "c"], true, 10);
+    assert.deepEqual(other.order(["a", "b", "c"], true, 20).keys, ["a", "c", "b"]);
+  }
+});
+
 test("touch: the order holds while a finger is down and for 1.5 s after the last touch", () => {
   const list = createOrderHold();
   assert.deepEqual(list.order(["a", "b", "c"], false, 0).keys, ["a", "b", "c"]);

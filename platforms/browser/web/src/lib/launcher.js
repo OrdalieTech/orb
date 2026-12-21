@@ -196,8 +196,9 @@ function openEntry(orb, entry, split) {
 // The search panel (⌘K). Empty, it offers a new conversation and then every conversation under
 // Home's date labels in Home's order; typing narrows the conversations (best first), then lists
 // the commands and files that match under `Commands` and `Files` labels. A label is an item
-// with `group`; `found` are the file matches the panel looked up for the text.
-export function searchItems(orb, text, scope, { found = [], now = Date.now(), newKbd = "" } = {}) {
+// with `group`; `found` are the file matches the panel looked up for the text, and `older` the
+// view's own matches over every conversation, listed under `Older` when Home doesn't hold them.
+export function searchItems(orb, text, scope, { found = [], older = [], now = Date.now(), newKbd = "" } = {}) {
   const q = text.trim().toLowerCase();
   const entries = orb.activityEntries();
   const conversation = e => ({ id: "conv:" + e.key, entry: e, run: split => openEntry(orb, e, split) });
@@ -213,6 +214,9 @@ export function searchItems(orb, text, scope, { found = [], now = Date.now(), ne
     return [fresh, ...withDateLabels(entries, now).map(x => (x.label && !x.key ? { id: "g:" + x.label, group: x.label } : conversation(x)))];
   }
   const out = searchConversations(entries, text).map(conversation);
+  const held = new Set(entries.map(e => e.key));
+  const old = (older || []).filter(e => !held.has(e.key) && !orb.isPeerHidden(e.machine));
+  if (old.length) out.push({ id: "g:Older", group: "Older" }, ...old.map(conversation));
   const others = rootItems(orb, "go", "", scope).filter(row => !row.nextMode && !row.id?.startsWith("open:") && !row.id?.startsWith("thread:"));
   const commands = others.filter(row => matches(row, q));
   if (commands.length) out.push({ id: "g:Commands", group: "Commands" }, ...commands);
