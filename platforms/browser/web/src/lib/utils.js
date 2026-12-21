@@ -750,6 +750,7 @@ export const SHORTCUT_GROUPS = [
       ["← / →", "Previous / next image in the viewer"],
       ["↑  (empty input)", "Edit last user message (creates branch)"],
       ["Enter / ⇧Enter", "Send or steer · insert newline"],
+      ["⌘Enter / Ctrl + Enter", "Queue for when the running turn ends"],
       ["Ctrl + M / Alt + M", "Model & reasoning selector"],
       ["Shift + Tab", "Cycle reasoning level"],
       ["Ctrl + O", "Expand / collapse tool outputs"],

@@ -264,8 +264,8 @@
     const text = raw.trim();
     const ready = attachments.filter(a => a.path && !a.uploading && !a.error);
     const hasReady = ready.length > 0;
-    // An empty box stops a running turn on send; an empty queue (Alt/Ctrl+Enter) has nothing to do.
-    if (tab?.busy && !text && !hasReady && mode !== "queue") {
+    // The send key on an empty box stops a running turn; an empty Enter has nothing to do.
+    if (tab?.busy && !text && !hasReady && mode === "stop") {
       orb.send({ do: "abort", tab: tab.id });
       return;
     }
@@ -381,11 +381,11 @@
       return;
     }
 
-    // While a run is under way ⌘/Ctrl+Enter steers it (lands after the current step); Enter and
-    // Alt+Enter queue for when it ends.
+    // While a run is under way Enter steers it (lands after the current step), the default
+    // (owner, 2026-12-21); ⌘/Ctrl/Alt+Enter queues for when it ends.
     if (e.key === "Enter" && (e.altKey || e.ctrlKey || e.metaKey) && !e.isComposing) {
       e.preventDefault();
-      submit(tab?.busy && e.altKey ? "queue" : "send");
+      submit(tab?.busy ? "queue" : "send");
       return;
     }
     if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && onTab) {
@@ -396,7 +396,7 @@
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       if (!draft.trim() && !attachments.some(a => a.path) && onEmptyEnter) onEmptyEnter();
-      else submit(tab?.busy ? "queue" : "send");
+      else submit("send");
     }
   }
 
@@ -508,7 +508,7 @@
   class="composer"
   class:dragging
   data-prompt-key={tabKey}
-  onsubmit={e => { e.preventDefault(); submit(tab?.busy ? "queue" : "send"); }}
+  onsubmit={e => { e.preventDefault(); submit(busy && !canSend ? "stop" : "send"); }}
   ondragenter={onDragEnter}
   ondragover={onDragOver}
   ondragleave={onDragLeave}
@@ -620,8 +620,8 @@
         </button>
       {/if}
       {#if busy && canSend && touch}
-        <!-- No ⌘ on a touch screen: steering gets its own key there. -->
-        <button type="button" class="chip press" onclick={() => submit("send")} title="Steer: lands after the current step">steer</button>
+        <!-- No ⌘ on a touch screen: queueing gets its own key there. -->
+        <button type="button" class="chip press" onclick={() => submit("queue")} title="Queue: sends when this run ends">queue</button>
       {/if}
       <button
         type="submit"
@@ -629,13 +629,13 @@
         class:off={!busy && !canSend}
         class:word={busy && canSend}
         disabled={unavailable || (!canSend && !busy)}
-        aria-label={busy && !canSend ? "Stop" : busy ? "Queue" : "Send"}
-        title={busy && !canSend ? "Stop (esc)" : busy ? `Queue for when this run ends (Enter), steer it now (${modKey("⏎")})` : "Send (Enter, Shift+Enter for a new line)"}
+        aria-label={busy && !canSend ? "Stop" : busy ? "Steer" : "Send"}
+        title={busy && !canSend ? "Stop (esc)" : busy ? `Steer it now (Enter), queue for when this run ends (${modKey("⏎")})` : "Send (Enter, Shift+Enter for a new line)"}
       >
         {#if busy && !canSend}
           <svg width="11" height="11" viewBox="0 0 10 10" aria-hidden="true"><rect width="10" height="10" rx="1.5" fill="currentColor" /></svg>
         {:else if busy}
-          <span class="sendword">queue</span>
+          <span class="sendword">steer</span>
         {:else}
           <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" /></svg>
         {/if}
@@ -784,7 +784,7 @@
     cursor: pointer;
   }
   .send:disabled, .send.off { opacity: 0.3; }
-  /* While a run is under way the send key reads queue. */
+  /* While a run is under way the send key reads steer. */
   .send.word { width: auto; padding: 0 12px; }
   .sendword { font: 500 13px var(--font-human); }
 
