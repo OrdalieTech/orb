@@ -74,6 +74,8 @@ type app struct {
 	tidied            map[string]bool                // rows archived here, out of the list before Home says so
 	unarchive         *archivedRow                   // the row just archived, which `Archived · undo` brings back for 5 s
 	restored          *archivedRow                   // the row just brought back, in its place until Home lists it again
+	setBadge          func(n int)                    // shows n on the app's icon, none at zero; nil until the app runs
+	badge             int                            // the count the icon shows, -1 before the first
 	deleting          string                         // the row whose subtitle asks `Delete forever?`
 	olderFound        foundOlder                     // what the view found over every conversation for the search panel
 	clientSince       map[string]int64               // when each file or terminal tab opened, its place in the sidebar
@@ -1636,6 +1638,7 @@ func (a *app) overlayRev() int {
 
 // bumpData updates live Mitosis state in Top Bar and panes WITHOUT disturbing any open modal or popover.
 func (a *app) bumpData() {
+	a.syncBadge()
 	wasFocused := !a.overlayOrEditOpen() && a.active != nil && a.active.boxAt.FocusWithin()
 	if wasFocused {
 		a.keepPromptFocus = true

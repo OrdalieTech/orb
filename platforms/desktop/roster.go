@@ -21,6 +21,7 @@ type rosterRow struct {
 	cost, context             float64
 	trace                     *Trace
 	mono                      bool // the detail is a step, set in Term Curly
+	unread                    int  // answers given while it was not on screen
 }
 
 // stateRank orders the roster: what needs you, then what works, what failed, what is done.
@@ -52,7 +53,7 @@ func (a *app) rosterRows() []rosterRow {
 			e = Entry{Live: t.Busy || t.Streaming}
 		}
 		r := rosterRow{tab: t.ID, title: cmp.Or(t.Title, e.Title, "new session"), state: itemState(e, &t), detail: e.Detail,
-			hue: o.hue(t.Peer), since: cmp.Or(e.Since, t.Since), cost: t.Cost, context: t.Context, trace: t.Trace}
+			hue: o.hue(t.Peer), since: cmp.Or(e.Since, t.Since), cost: t.Cost, context: t.Context, trace: t.Trace, unread: t.Unread}
 		r.where, _ = a.convWhere(&t)
 		if e.Where != "" && t.Remote {
 			r.where = e.Where
@@ -421,10 +422,17 @@ func (a *app) rosterCells(r rosterRow, fit rosterFit) {
 	pal := p()
 	ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(3)).Children(func() {
 		w, ink := s.Weight(strong), pal.fg
-		if r.state == "done" || r.state == "idle" {
+		fresh := r.unread > 0 && r.state != "asking"
+		if (r.state == "done" || r.state == "idle") && !fresh {
 			w, ink = s.Weight(medium), pal.mute
 		}
-		ui.Text(r.title).Style(s.FontSize(14.5), s.FontWeight(w), s.TextColor(ink), s.SingleLine(true), s.Ellipsis("…"))
+		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Text(r.title).Style(s.Shrink(1), s.MinWidth(0), s.FontSize(14.5), s.FontWeight(w), s.TextColor(ink), s.SingleLine(true), s.Ellipsis("…"))
+			// An answer it gave out of sight: the dot, as the sidebar's rows have it.
+			if fresh {
+				unreadDot()
+			}
+		})
 		detail := r.detail
 		if r.state == "failed" && detail == "" {
 			detail = "Failed"
