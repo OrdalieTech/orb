@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/OrdalieTech/orb/agent/extensions"
@@ -75,5 +76,27 @@ func TestAnHTTPServerThatRestartsIsReachedAgain(t *testing.T) {
 	b.start()
 	if text, err := call("back"); err != nil || text != "ping" {
 		t.Fatalf("once back: %q, %v (status %#v)", text, err, manager.Status())
+	}
+}
+
+// A server the ACP client lent the session and shut (Buzz Desktop closes its bridge after 15 idle
+// minutes) says so, so the agent tells the user rather than scheduling retries.
+func TestAServerTheClientClosedSaysItWillNotComeBack(t *testing.T) {
+	b := &bridge{t: t, addr: "127.0.0.1:0"}
+	b.start()
+	entries := []Entry{{Name: "buzz", Source: "ACP client", Scope: "session", Config: ServerConfig{URL: "http://" + b.addr, Exposure: ExposureDirect}}}
+	manager := newManager(t.TempDir(), func(string, bool) ([]Entry, []string) { return entries, nil })
+	manager.configure(t.TempDir(), entries)
+	runner, active := registerManager(t, manager)
+	defer closeManager(t, manager)
+	tools := runner.AllRegisteredTools()
+	if len(tools) != 1 {
+		t.Fatalf("tools = %d, status = %#v", len(tools), manager.Status())
+	}
+	active.set([]string{tools[0].Definition.Name})
+	b.stop()
+	_, err := extensions.WrapRegisteredTool(tools[0], runner).Execute(context.Background(), "closed", map[string]any{}, nil)
+	if err == nil || !strings.Contains(err.Error(), "came from the app that opened this conversation") {
+		t.Fatalf("error %v does not say the client closed it", err)
 	}
 }

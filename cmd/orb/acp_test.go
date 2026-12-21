@@ -797,3 +797,50 @@ func TestACPParallelToolCallsDoNotRaceSessionUpdates(t *testing.T) {
 	}
 	client.close()
 }
+
+// A client closes a session it dropped (Buzz Desktop does after 15 idle minutes): Orb offers
+// session/close and disposes the session, so nothing of it runs on against the MCP servers the
+// client lent it; a later prompt opens it again from the store.
+func TestACPSessionCloseDisposesTheSession(t *testing.T) {
+	root := t.TempDir()
+	t.Chdir(root)
+	t.Setenv("HOME", root)
+	t.Setenv(config.EnvAgentDir, filepath.Join(root, "agent"))
+	provider := faux.New(faux.Options{API: "faux", Provider: "faux"})
+	provider.SetResponses([]faux.ResponseStep{faux.AssistantMessage("First."), faux.AssistantMessage("Again.")})
+	var opens int
+	var opensMu sync.Mutex
+	dependencies := scriptedRuntime(provider)
+	create := dependencies.createRuntime
+	dependencies.createRuntime = func(cwd string, args CLIArgs, prior engine.AgentMessages) (runtimeInputs, error) {
+		opensMu.Lock()
+		opens++
+		opensMu.Unlock()
+		return create(cwd, args, prior)
+	}
+	stdinReader, stdinWriter := io.Pipe()
+	stdoutReader, stdoutWriter := io.Pipe()
+	client := &acpClient{t: t, in: stdinWriter, out: bufio.NewReader(stdoutReader), done: make(chan int, 1)}
+	go func() {
+		client.done <- runCLIWithDependencies(context.Background(), []string{"--mode", "acp"}, cliStreams{Stdin: stdinReader, Stdout: stdoutWriter, Stderr: io.Discard}, dependencies)
+		_ = stdoutWriter.Close()
+	}()
+	initialized, _ := client.call("initialize", map[string]any{"protocolVersion": 2})
+	caps, _ := initialized["result"].(map[string]any)["agentCapabilities"].(map[string]any)
+	if sessions, _ := caps["sessionCapabilities"].(map[string]any); sessions == nil || sessions["close"] == nil {
+		t.Fatalf("session/close is not offered: %v", caps)
+	}
+	created, _ := client.call("session/new", map[string]any{"cwd": root, "mcpServers": []any{}})
+	id := created["result"].(map[string]any)["sessionId"].(string)
+	client.call("session/prompt", map[string]any{"sessionId": id, "prompt": []any{map[string]any{"type": "text", "text": "One."}}})
+	if closed, _ := client.call("session/close", map[string]any{"sessionId": id}); closed["error"] != nil {
+		t.Fatalf("session/close = %v", closed)
+	}
+	client.call("session/prompt", map[string]any{"sessionId": id, "prompt": []any{map[string]any{"type": "text", "text": "Two."}}})
+	opensMu.Lock()
+	defer opensMu.Unlock()
+	if opens != 2 {
+		t.Fatalf("opens = %d, want 2: the closed session was not disposed", opens)
+	}
+	client.close()
+}

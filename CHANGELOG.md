@@ -25,6 +25,8 @@ Markdown tables sit flat on the pane in every app, with no row fills: a faint he
 
 Conversations no longer need closing. The apps keep loaded the ones on screen, every one running or asking on any of your devices (including ones started elsewhere), one whose last run failed until you have looked at it, and the last 8 you looked at; the rest are unloaded, still listed with their unread answers and how their last run ended, and come back as they were when you open them.
 
+Orb's ACP server offers `session/close`: a client that drops an idle session (Buzz Desktop does after 15 minutes) now closes it in Orb as well, so a wake scheduled in it no longer runs on against the MCP bridge the client shut, and a tool from a bridge the client closed says it will not come back, so the agent tells the user instead of scheduling retries.
+
 Buzz agents running on Claude (`claude-sessions`) can send files again: Orb's own tools called by Claude ran without the chat turn they belonged to, so `send_file` answered that the platform takes no files since 0.35.1. Images go up to Buzz without the metadata its relay refuses (PNG text and density chunks, JPEG EXIF, ICC and comments), the pixels unchanged. An MCP server reached over HTTP that restarts or is briefly down, such as an app's local bridge, is reached again: a call that never got to it reconnects and is sent once more, where every later call used to fail on the dead session until the conversation ended.
 
 ## [0.35.1] - 2026-12-18

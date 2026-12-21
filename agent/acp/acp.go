@@ -176,6 +176,10 @@ func (s *server) request(method string, params json.RawMessage) (any, error) {
 				"loadSession":        true,
 				"promptCapabilities": map[string]bool{"image": true, "audio": false, "embeddedContext": true},
 				"mcpCapabilities":    map[string]bool{"http": true, "sse": false},
+				// A client that drops an idle session (Buzz Desktop does after 15 minutes)
+				// closes it here, so nothing of it, a wake included, runs on against the
+				// MCP servers the client provided and has shut.
+				"sessionCapabilities": map[string]any{"close": map[string]any{}},
 			},
 			"agentInfo":   map[string]string{"name": "orb", "title": "Orb", "version": s.version},
 			"authMethods": []any{},
@@ -239,6 +243,29 @@ func (s *server) request(method string, params json.RawMessage) (any, error) {
 		// by some clients, so the commands follow the response.
 		go s.update(session.id, map[string]any{"sessionUpdate": "available_commands_update", "availableCommands": commands(runtime)})
 		return map[string]any{"sessionId": session.id, "configOptions": configOptions(runtime)}, nil
+	case "session/close":
+		var p struct {
+			SessionID string `json:"sessionId"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil || p.SessionID == "" {
+			return nil, invalid("session/close: sessionId is required")
+		}
+		s.mu.Lock()
+		var session *live
+		if index := slices.IndexFunc(s.live, func(candidate *live) bool { return candidate.id == p.SessionID }); index >= 0 {
+			session = s.live[index]
+			s.live = slices.Delete(s.live, index, index+1)
+		}
+		delete(s.options, p.SessionID)
+		s.mu.Unlock()
+		if session != nil {
+			// A turn under way stops first; the runtime is disposed once it has.
+			session.runtime.Session().Abort()
+			session.turn.Lock()
+			session.close()
+			session.turn.Unlock()
+		}
+		return map[string]any{}, nil
 	case "session/prompt":
 		var p struct {
 			SessionID string            `json:"sessionId"`

@@ -1009,6 +1009,12 @@ func (manager *Manager) execute(
 			// The next call reconnects.
 			manager.setServerFailed(server, session, err)
 		}
+		if isUndelivered(err) && connection.entry.Source == "ACP client" {
+			// The app that opened this conversation lent the server for its session and has
+			// shut it (Buzz Desktop does after 15 idle minutes): retrying or scheduling a
+			// retry here cannot reach it again.
+			err = fmt.Errorf("%w (MCP server %q came from the app that opened this conversation, which has closed it: it will not answer again in this conversation; tell the user instead of retrying)", err, server)
+		}
 		return engine.AgentToolResult{}, err
 	}
 	return mapToolResult(server, tool, result), nil
