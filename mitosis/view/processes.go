@@ -21,7 +21,8 @@ type Process struct {
 	Detail string `json:"detail,omitempty"` // latest live step or status detail
 	State  string `json:"state"`            // "queued" | "running" | "waiting" | "completed" | "failed"
 	// Started is when it began, Unix ms on this device's clock, absent when unknown.
-	Started int64 `json:"started,omitempty"`
+	Started int64  `json:"started,omitempty"`
+	job     string // a background job's number, to find the command that started it
 }
 
 type activityWireRecord struct {
@@ -94,6 +95,12 @@ func parseActivitySlot(lines []string) ([]Process, bool) {
 				verb = "job"
 			}
 		}
+		// The jobs plugin titles a job "Bash #1 · go" (its executable alone): it reads as a job,
+		// and buildTabProcesses names it by the command that started it.
+		number := ""
+		if n, found := strings.CutPrefix(verb, "Bash #"); found {
+			verb, number = "job", n
+		}
 		procs = append(procs, Process{
 			ID:      "act:" + r.Source + ":" + r.ID,
 			Kind:    kind,
@@ -102,6 +109,7 @@ func parseActivitySlot(lines []string) ([]Process, bool) {
 			Detail:  firstLine(strings.TrimSpace(r.Detail), 160),
 			State:   state,
 			Started: r.Started,
+			job:     number,
 		})
 	}
 	return procs, true
@@ -116,6 +124,14 @@ func buildTabProcesses(activityProcs []Process, tr *transcript) []Process {
 	for _, p := range activityProcs {
 		if p.Kind == "subagent" {
 			hasActivitySubagent = true
+		}
+		if p.job != "" && tr != nil {
+			// The command the transcript already shows, rather than its executable alone.
+			for _, it := range tr.items {
+				if it.runs == "job" && strings.HasPrefix(it.rawResult, "Started background job "+p.job+" ") {
+					p.Target = firstLine(cmp.Or(it.subject, it.target), 240)
+				}
+			}
 		}
 		out = append(out, p)
 	}
@@ -218,4 +234,18 @@ func decomposeSubagentCall(it *item) []Process {
 		Detail: firstLine(step, 160),
 		State:  stepState(step),
 	}}
+}
+
+// background is whether any of a turn's processes is work that outlives its run: a job, a
+// subagent or a peer still under way.
+func background(procs []Process) bool {
+	for _, p := range procs {
+		switch p.State {
+		case "running", "queued", "waiting":
+			if p.Kind == "job" || p.Kind == "subagent" || p.Kind == "peer" {
+				return true
+			}
+		}
+	}
+	return false
 }
