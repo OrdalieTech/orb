@@ -2,8 +2,10 @@ package view
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 // spoken is a run's sentence as plain text.
@@ -184,5 +186,32 @@ func TestYourMessageEchoedDifferentlyIsStillYours(t *testing.T) {
 	applied(&tr, `{"type":"message_end","message":{"role":"user","content":"from the phone","timestamp":2}}`)
 	if rows, _ = tr.rows(); rows[len(rows)-1].Via != "mitosis" {
 		t.Fatalf("a message from elsewhere reads as yours: %+v", rows[len(rows)-1])
+	}
+}
+
+// Home lists the last 30 days, and what is under way or unread whatever its age; the rest is
+// counted, shown a page at a time on request, and found by search.
+func TestHomeListsAMonthAndTheRestOnRequest(t *testing.T) {
+	now := time.Now()
+	old := now.AddDate(0, 0, -45).UnixMilli()
+	var entries []Entry
+	entries = append(entries,
+		Entry{Key: "t:me|fresh", Title: "Fresh", Modified: now.UnixMilli()},
+		Entry{Key: "t:me|asks", Title: "Old but asking", Modified: old, Asks: true},
+		Entry{Key: "t:me|unread", Title: "Old but unread", Modified: old, Unread: 1},
+		Entry{Key: "i:run", Title: "Running, undated"},
+	)
+	for i := range 150 {
+		entries = append(entries, Entry{Key: fmt.Sprintf("t:me|o%d", i), Title: fmt.Sprintf("Old ledger %d", i), Modified: old - int64(i)})
+	}
+	shown, hidden := homeWindow(entries, now, 0)
+	if len(shown) != 4 || hidden != 150 {
+		t.Fatalf("shown %d, hidden %d", len(shown), hidden)
+	}
+	if shown, hidden = homeWindow(entries, now, olderPage); len(shown) != 4+olderPage || hidden != 50 {
+		t.Fatalf("with a page more: shown %d, hidden %d", len(shown), hidden)
+	}
+	if found := search(entries, "ledger 149", 50); len(found) != 1 || found[0].Key != "t:me|o149" {
+		t.Fatalf("search found %+v", found)
 	}
 }
