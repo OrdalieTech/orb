@@ -5,6 +5,8 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+The Orb plugin for the Buzz app starts its agents on `opus`, the newest Opus the computer's Claude Code knows (Claude Opus 5.6 from Claude Code 2.1.354), instead of pinning Claude Opus 5.5.
+
 ## [0.36.0] - 2026-12-21
 
 Desktop, Web, Android and iOS share a new look (`docs/DESIGN.md`): Orb Sans for what people read and Iosevka for what machines produce, flat panes in dark or neutral grey, and colour only where a state needs it. The sidebar lists only conversations, by latest activity, each with its device and what it is doing or asking; Overview, Usage and Settings sit behind one button. A conversation reads as one centred column, with the assistant's prose first: each stretch of tool work stays in place as one quiet sentence ("Read 3 files, edited `bucket.go`, ran tests twice"), with the tests its last run passed or failed and how long it took, and opens onto its steps and their run timeline; a group with a failed step opens by itself. A pill shows the running step with a live output trace, and the composer carries the model, a context dial and the plan's usage orbits. Overview is a roster with traces and context dials, Usage (活動限界) draws each plan window as an orbit, and a question still takes the whole screen in vermilion. The view now orders conversations by activity and serves each one's state, step, output trace, step durations and usage windows, and words every work line and step itself, so all four apps say the same thing; thoughts no longer show an estimated token count.
