@@ -12,6 +12,7 @@ import (
 	"io"
 	"maps"
 	"mime"
+	"net"
 	"net/http"
 	"os/exec"
 	"path/filepath"
@@ -979,6 +980,20 @@ func (manager *Manager) execute(
 	params := &mcpsdk.CallToolParams{Name: tool, Arguments: args}
 	params.SetProgressToken(token)
 	result, err := session.CallTool(callCtx, params)
+	if err != nil && isUndelivered(err) && callCtx.Err() == nil {
+		// The server never ran it: it restarted (an app's local bridge, after a relaunch), or
+		// nothing answered at its address. Reconnect and send it once more; without this every
+		// later call failed the same way until the session ended.
+		manager.setServerFailed(server, session, err)
+		if manager.connectServer(callCtx, server, true) == nil {
+			manager.mu.Lock()
+			session = connection.session
+			manager.mu.Unlock()
+			if session != nil {
+				result, err = session.CallTool(callCtx, params)
+			}
+		}
+	}
 	if err == nil {
 		err = manager.waitForProgress(callCtx, registration)
 	}
@@ -990,13 +1005,24 @@ func (manager *Manager) execute(
 			manager.setServerFailed(server, session, err)
 			return engine.AgentToolResult{}, fmt.Errorf("MCP server %q needs sign-in: the user can run /mcp login %s, or you can run `orb mcp login %s` for them to approve in the browser", server, server, server)
 		}
-		if isConnectionDead(err) {
+		if isConnectionDead(err) || isUndelivered(err) {
 			// The next call reconnects.
 			manager.setServerFailed(server, session, err)
 		}
 		return engine.AgentToolResult{}, err
 	}
 	return mapToolResult(server, tool, result), nil
+}
+
+// isUndelivered reports whether a call failed before the server could run it: the server no
+// longer knows the session (it restarted), or nothing answered at its address. Sending it
+// again on a new session is safe.
+func isUndelivered(err error) bool {
+	if errors.Is(err, mcpsdk.ErrSessionMissing) {
+		return true
+	}
+	var dial *net.OpError
+	return errors.As(err, &dial) && dial.Op == "dial"
 }
 
 // isConnectionDead reports whether a tool call failed because the transport
