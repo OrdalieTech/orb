@@ -125,6 +125,9 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
   const botId = "orb:ed25519:GROKVM0000000000000000000000000000000000007";
 
   const now = Date.now();
+  // Devices that pay a provider by API key: machine id -> [provider, default model]. They answer
+  // `accounts` with that key alone and `models` with that model (instrument demo).
+  const keyed = new Map();
   const heavyRows = generateHeavyRows(swarmMode ? 12 : rowCount, "heavy");
   const lightRows = generateHeavyRows(swarmMode ? 12 : 48, "light");
 
@@ -1252,18 +1255,22 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
       context_window: 200000, usage: plan, ask: null, slots: [], unread: 0, commands: [], models,
     };
     machines.push(
-      { id: selfId, name: "this computer", self: true, connected: true, version: "0.35.1", launch: true, hue: 0, running: [{ instance: "inst-self", label: "orb-main · CSM", busy: true }], folders: [{ cwd: "/home/alex/orb-main", threads: 12, modified: now - 50000, live: true }, { cwd: "/home/alex/ops", threads: 5, modified: now - 3600000, live: false }] },
-      { id: macId, name: "MacBook Pro", self: false, connected: true, version: "0.35.1", launch: true, hue: 1, running: [], folders: [{ cwd: acme, threads: 18, modified: now - 15000, live: true }, { cwd: "/Users/alex/code/orb-main", threads: 9, modified: now - 6 * 3600000, live: false }] },
-      { id: boxId, name: "ordalie-prod-eu-west-1", self: false, connected: true, version: "0.35.1", launch: true, hue: 2, running: [], folders: [{ cwd: "/srv/payments", threads: 11, modified: now - 30000, live: true }] },
+      { id: selfId, name: "this computer", self: true, connected: true, version: "0.35.1", launch: true, hue: 0, plans: { anthropic: plan }, running: [{ instance: "inst-self", label: "orb-main · CSM", busy: true }], folders: [{ cwd: "/home/alex/orb-main", threads: 12, modified: now - 50000, live: true }, { cwd: "/home/alex/ops", threads: 5, modified: now - 3600000, live: false }] },
+      { id: macId, name: "MacBook Pro", self: false, connected: true, version: "0.35.1", launch: true, hue: 1, plans: { anthropic: plan }, running: [], folders: [{ cwd: acme, threads: 18, modified: now - 15000, live: true }, { cwd: "/Users/alex/code/orb-main", threads: 9, modified: now - 6 * 3600000, live: false }] },
+      { id: boxId, name: "ordalie-prod-eu-west-1", self: false, connected: true, version: "0.35.1", launch: true, hue: 2, running: [], folders: [{ cwd: "/srv/payments", threads: 11, modified: now - 30000, live: true }],
+        // Paid by a Google API key: no plan, what it spent this week.
+        plans: {}, spend: { since: now - 7 * 86400000, at: now - 60000, providers: { google: 4.21 } } },
       { id: phnId, name: "Baudouin's iPhone 15 Pro", self: false, connected: true, version: "0.35.1", launch: true, hue: 3, running: [], folders: [{ cwd: "/workspace", threads: 4, modified: now - 2 * 3600000, live: false }] },
     );
+    keyed.set(boxId, ["google", "google/gemini-4-neon"]);
     tabs.push(
       { ...base, id: "demo-pg", title: "Postgres index migration", peer: macId, where: "MacBook Pro", cwd: acme, busy: true, since: now - (3 * 60 + 51) * 1000,
         context: 0.31, tokens: 62000, cost: 0.96, model: "anthropic/claude-sonnet-4-6", thinking: "medium",
         trace: { at: nowAt, cps: series(40, 11, "flat") },
         ask: { id: "ask-pg", owner: "questions", title: "Run the migration on staging now?", message: "CREATE INDEX CONCURRENTLY invoices_paid_idx ON invoices (paid_at) WHERE status = 'paid'; about 4.2M rows, no table lock.", choices: ["Run it on staging", "Show me the plan first", "Not now"], free: true } },
       { ...base, id: "demo-pay", title: "Payments latency spike on EU webhook deliveries after the 09:10 deploy", peer: boxId, where: "ordalie-prod-eu-west-1", cwd: "/srv/payments", busy: true, since: now - (12 * 60 + 40) * 1000,
-        context: 0.61, tokens: 122000, cost: 2.40, model: "google/gemini-4-neon", trace: { at: nowAt, cps: series(60, 3) },
+        // A Google API key: no plan windows of its own (docs/DESIGN.md, Plan or spend).
+        context: 0.61, tokens: 122000, cost: 2.40, model: "google/gemini-4-neon", usage: null, trace: { at: nowAt, cps: series(60, 3) },
         // As the view serves them: the running tool in the present, a subagent and a background
         // job, each with when it started.
         processes: [
@@ -2244,7 +2251,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         }
         const d = machineDefaults.get(m.machine) || {};
         reply({
-          default: d.default || "anthropic/claude-sonnet-4-6",
+          default: d.default || keyed.get(m.machine)?.[1] || "anthropic/claude-sonnet-4-6",
           thinking: d.thinking || "high",
           levels: ["off", "low", "medium", "high", "max"],
           models: tabs[0]?.models || [],
@@ -2263,6 +2270,11 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         return;
       }
       if (m.do === "accounts") {
+        const key = keyed.get(m.machine);
+        if (key) {
+          reply([{ id: `key-${key[0]}`, provider: key[0], provider_name: "Google", name: "Google key", active: true, auth: "api_key", plan: "api", windows: [] }]);
+          return;
+        }
         reply(mockAccounts.map(a => ({ ...a, windows: (a.windows || []).map(w => ({ ...w })) })));
         return;
       }
