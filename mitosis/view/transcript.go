@@ -444,13 +444,13 @@ func (t *transcript) message(m wireMessage, final bool) {
 			t.add(&item{kind: "p", text: ex.Text, via: via, images: c.images, exchange: &ex})
 		} else {
 			via := "mitosis"
-			if i := slices.Index(t.sent, text); i >= 0 || t.replaying {
+			if i := slices.IndexFunc(t.sent, func(s string) bool { return sameText(s, text) }); i >= 0 || t.replaying {
 				via = ""
 				if i >= 0 {
 					t.sent = slices.Delete(t.sent, i, i+1)
 					// It landed: what said it waits goes.
 					// A steer lands before a follow-up sent earlier: take the one with this text.
-					w := slices.IndexFunc(t.items, func(it *item) bool { return it.kind == "n" && it.live && it.subject == text })
+					w := slices.IndexFunc(t.items, func(it *item) bool { return it.kind == "n" && it.live && sameText(it.subject, text) })
 					if w < 0 {
 						w = slices.IndexFunc(t.items, func(it *item) bool { return it.kind == "n" && it.live })
 					}
@@ -1137,4 +1137,18 @@ func closeOpen(md string) string {
 		}
 	}
 	return md
+}
+
+// sameText is whether a message the Orb echoes is one this side sent: the Orb may trim it or
+// change its line endings, and such a message is still yours, never one from another device.
+func sameText(sent, echoed string) bool {
+	norm := func(s string) string {
+		s = strings.ReplaceAll(s, "\r\n", "\n")
+		lines := strings.Split(strings.TrimSpace(s), "\n")
+		for i, l := range lines {
+			lines[i] = strings.TrimRight(l, " \t")
+		}
+		return strings.Join(lines, "\n")
+	}
+	return sent == echoed || norm(sent) == norm(echoed)
 }

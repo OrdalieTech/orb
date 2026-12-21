@@ -171,3 +171,18 @@ func TestAnAnsweredRunIsShownAtRest(t *testing.T) {
 		t.Fatalf("after the answer: shown busy %v, held busy %v", a.state().Tabs[0].Busy, w.Busy)
 	}
 }
+
+// A message the Orb echoes trimmed or with other line endings is still this side's.
+func TestYourMessageEchoedDifferentlyIsStillYours(t *testing.T) {
+	tr := transcript{}
+	tr.sent = append(tr.sent, "fix the gateway\r\nand the tests  \n")
+	applied(&tr, `{"type":"message_end","message":{"role":"user","content":"fix the gateway\nand the tests","timestamp":1}}`)
+	rows, _ := tr.rows()
+	if len(rows) != 1 || rows[0].Via != "" || len(tr.sent) != 0 {
+		t.Fatalf("your message came back as %+v (sent left %v)", rows, tr.sent)
+	}
+	applied(&tr, `{"type":"message_end","message":{"role":"user","content":"from the phone","timestamp":2}}`)
+	if rows, _ = tr.rows(); rows[len(rows)-1].Via != "mitosis" {
+		t.Fatalf("a message from elsewhere reads as yours: %+v", rows[len(rows)-1])
+	}
+}
