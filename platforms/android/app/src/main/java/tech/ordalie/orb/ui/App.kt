@@ -107,6 +107,8 @@ class Nav(private val rt: Runtime, private val scope: CoroutineScope) {
     var promptFocused by mutableStateOf(false)
     /** Printable text typed on a hardware keyboard while unfocused, forwarded into the active prompt box. */
     var typed by mutableStateOf("")
+    /** What a message action puts in the composer of the conversation on screen (a quote, a message again), after what is there. */
+    var insert by mutableStateOf<String?>(null)
     /** The page on screen was opened from the overview, which Back returns to. */
     var fromOverview by mutableStateOf(false)
     /** The screen on top's own ⌘N and ⌘S, while it shows: Files' new file, the editor's write now. */

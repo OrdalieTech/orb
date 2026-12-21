@@ -147,11 +147,14 @@ val Bubble = RoundedCornerShape(6.dp)
 val Capsule = RoundedCornerShape(50)
 
 /**
- * A floating control's one soft shadow, CSS `0 2px 8px` black at [alpha] (8% under the running pill,
- * 6% for any other), the same in both themes. Content surfaces never cast one.
+ * A floating control's one soft shadow, CSS `0 2px 8px` black at 6%, the same in both themes;
+ * the running pill a lighter `0 1px 3px` at 5% ([pillLift]). Content surfaces never cast one.
  */
 fun Modifier.lift(shape: Shape = Capsule, alpha: Float = 0.06f) =
     dropShadow(shape, Shadow(radius = 8.dp, color = Color.Black, offset = DpOffset(0.dp, 2.dp), alpha = alpha))
+
+/** The running pill's shadow, lighter than other floating controls': `0 1px 3px` black at 5%. */
+fun Modifier.pillLift() = dropShadow(Capsule, Shadow(radius = 3.dp, color = Color.Black, offset = DpOffset(0.dp, 1.dp), alpha = 0.05f))
 
 /** A phone's edge. */
 val Margin = 16.dp

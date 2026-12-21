@@ -655,6 +655,70 @@ class ScreenshotsTest {
         compose.onAllNodesWithText(chipWords(1)).assertCountEquals(0)
     }
 
+    /** A long press on the message words that say [text] (never a text field, which may hold them too). */
+    private fun hold(text: String, substring: Boolean = true) {
+        compose.onNode(hasText(text, substring) and !hasSetTextAction()).performScrollTo().performTouchInput { longClick() }
+        compose.waitForIdle()
+    }
+
+    /** Each kind of message held: an answer's paragraph, your message, a code block, a table; each opens its own menu. */
+    @Test fun messageMenus() {
+        fun row(vararg cells: String) = JSONArray(cells.map { t -> JSONArray().put(span(t)) })
+        rateLimiter(JSONArray()
+            .put(you("u1", "Make the token bucket lock-free under 64 goroutines and keep p99 under 0.5 ms.").put("entry_id", "e1"))
+            .put(md("m1", packed))
+            .put(md("m2", JSONObject().put("type", "code").put("lang", "go").put("text", CODE)))
+            .put(md("m3", JSONObject().put("type", "table").put("rows", JSONArray()
+                .put(row("", "before", "after")).put(row("p99, 64 goroutines", "4.82 ms", "0.19 ms")).put(row("allocations per op", "2", "0")))))
+            .put(md("m4", para(span("Want me to wire the same bucket into the gateway middleware?")))))
+        draw { Chat(it, rt.view.tab("t-rl")!!) }
+        // A tap on the log by its left edge: the menu opens at the finger, well right of it.
+        fun close() { compose.onRoot().performTouchInput { click(Offset(width * 0.04f, height * 0.2f)) }; compose.waitForIdle(); compose.onAllNodesWithContentDescription("message actions").assertCountEquals(0) }
+        hold("Packed the token count")
+        compose.onNodeWithText("Quote in reply").assertIsDisplayed()
+        shoot("menu-answer")
+        close()
+        hold("Make the token bucket lock-free")
+        compose.onNodeWithText("Edit and branch").assertIsDisplayed()
+        shoot("menu-yours")
+        close()
+        compose.onAllNodesWithContentDescription("edit message").assertCountEquals(0)
+        hold("func (b *Bucket) tryConsume")
+        compose.onNodeWithText("Copy code").assertIsDisplayed()
+        shoot("menu-code")
+        close()
+        hold("allocations per op", substring = false)
+        compose.onNodeWithText("Copy table").assertIsDisplayed()
+        compose.onNodeWithText("Copy table").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("copied").assertIsDisplayed()
+        // Both pictures within the 1.2 s it says so.
+        shoot("menu-copied", settle = 300)
+        hold("allocations per op", substring = false)
+        shoot("menu-table")
+    }
+
+    /** The pill keeps its width while its step changes, the new step flying into the fixed slot; `+1` stays inside it. */
+    @Test fun pillKeepsItsWidth() {
+        gatewayWorld(gateway { put("processes", JSONArray().put(proc("t1", "tool", "reading", "limits.go", NOW - 3_000))) })
+        draw { Chat(it, rt.view.tab("t-gw")!!) }
+        compose.onNodeWithText("reading limits.go").assertIsDisplayed()
+        val before = compose.onNodeWithContentDescription("processes").fetchSemanticsNode().size.width
+        shoot("pill")
+        say(JSONObject().put("t", "state").put("self", "me").put("up", true).put("summary", "3 devices").put("tabs", JSONArray().put(gateway {
+            put("processes", JSONArray()
+                .put(proc("t1", "tool", "running", "go test -race -count=20 ./internal/gateway/... ./internal/ratelimit/...", NOW - 9_000))
+                .put(proc("t2", "tool", "editing", "internal/gateway/middleware_test.go", NOW - 2_000)))
+        })))
+        until("the step never changed") { rt.view.tab("t-gw")?.processes?.size == 2 }
+        compose.mainClock.advanceTimeBy(400)
+        compose.waitForIdle()
+        compose.onNodeWithText("editing internal/gateway/middleware_test.go").assertExists()
+        compose.onNodeWithText("+1").assertIsDisplayed()
+        assertEquals("the pill changed width with its step", before, compose.onNodeWithContentDescription("processes").fetchSemanticsNode().size.width)
+        shoot("pill-next")
+    }
+
     private fun exchange(k: String, dir: String, who: String, peer: String, session: String, text: String, status: String) = JSONObject().put("k", k).put("kind", "peer")
         .put("exchange", JSONObject().put("dir", dir).put("scope", "peer").put("who", who).put("peer", peer).put("session", session).put("text", text).put("status", status))
 
