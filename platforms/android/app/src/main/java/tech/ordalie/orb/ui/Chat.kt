@@ -17,8 +17,8 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.*
@@ -30,7 +30,6 @@ import androidx.compose.ui.text.*
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.*
 import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import org.json.JSONObject
@@ -56,7 +55,7 @@ private class Earlier(val first: String?, val anchor: Any?, val offset: Int)
 /** The log's side margin. */
 private val Side = 18.dp
 
-/** A conversation: its header, the log in one column, and the dock (the running pill, then the composer). */
+/** A conversation: its header, the log in one column, and the composer. */
 @Composable
 fun ColumnScope.Chat(c: Ctx, t: Tab) {
     val v = c.v
@@ -68,6 +67,7 @@ fun ColumnScope.Chat(c: Ctx, t: Tab) {
     if (t.acting && !dismissedActing) PatternBlue(stop = { v.send("abort", "tab" to t.id) }, dismiss = { dismissedActing = true })
     var breaks by remember(t.id) { mutableStateOf(emptySet<String>()) }
     val turns = turns(rows, breaks)
+    val live = liveOf(t, rows)
     // Anchored at the top, the list never moves on its own: what streams in follows only a reader at
     // the bottom. Scrolling away leaves them where they read until they come back down, or send. It
     // opens at its end, and only a scroll the reader ends there or away decides whether it follows.
@@ -88,7 +88,7 @@ fun ColumnScope.Chat(c: Ctx, t: Tab) {
     LaunchedEffect(list) { list.interactionSource.interactions.collect { if (it is DragInteraction.Start) follow = false } }
     LaunchedEffect(list) { snapshotFlow { list.isScrollInProgress }.drop(1).collect { if (!it) follow = !list.canScrollForward } }
     LaunchedEffect(list) {
-        snapshotFlow { list.canScrollForward to list.layoutInfo.totalItemsCount }.collect { (more, n) -> if (follow && more && n > 0) list.requestScrollToItem(n - 1, Int.MAX_VALUE) }
+        snapshotFlow { (follow && list.canScrollForward) to list.layoutInfo.totalItemsCount }.collect { (behind, n) -> if (behind && n > 0) list.requestScrollToItem(n - 1, Int.MAX_VALUE) }
     }
     val lead = if (t.earlier) 1 else 0
     val scope = rememberCoroutineScope()
@@ -113,15 +113,29 @@ fun ColumnScope.Chat(c: Ctx, t: Tab) {
             else list.animateScrollBy((info.offset - list.layoutInfo.viewportStartOffset).toFloat(), tween(240, easing = Motion.Out))
         }
     }
-    // The new message chip (DESIGN.md, "New message chip"): the agent finished, or a message came
-    // from elsewhere while the reader is up the log, and the start of it is not on screen.
-    var fresh by remember(t.id) { mutableStateOf<NewMessages?>(null) }
+    // Back to the log's end, its last screen eased over 240 ms.
+    fun end() {
+        scope.launch {
+            val last = list.layoutInfo.totalItemsCount - 1
+            if (reduced) list.scrollToItem(last, Int.MAX_VALUE)
+            else {
+                val screen = list.layoutInfo.viewportSize.height
+                fun left() = list.layoutInfo.run { visibleItemsInfo.lastOrNull { it.index == last }?.let { it.offset + it.size - viewportEndOffset } }
+                if (left() == null) list.scrollToItem(last, -screen)
+                list.animateScrollBy((left() ?: screen).toFloat(), tween(240, easing = Motion.Out))
+            }
+            follow = true
+        }
+    }
+    // What is new below a reader up the log (DESIGN.md, "Jump to latest"): the turn the agent
+    // finished, or a message from elsewhere, whose start was not on screen; the first of them.
+    var fresh by remember(t.id) { mutableStateOf<String?>(null) }
     val working = t.busy && !t.waiting
     var wasWorking by remember(t.id) { mutableStateOf(working) }
     LaunchedEffect(working) {
         if (wasWorking && !working) {
             withFrameNanos {}
-            current.lastOrNull { it.first().kind != "you" }?.first()?.key?.let { key -> if (!seen(key)) fresh = fresh.plus(key) }
+            current.lastOrNull { it.first().kind != "you" }?.first()?.key?.let { key -> if (!seen(key)) fresh = fresh ?: key }
         }
         wasWorking = working
     }
@@ -132,9 +146,9 @@ fun ColumnScope.Chat(c: Ctx, t: Tab) {
         val from = current.indexOfFirst { it.first().key == was }
         if (follow || was == null || from < 0) return@LaunchedEffect
         withFrameNanos {}
-        current.drop(from + 1).filter { it.first().kind == "you" || it.first().kind == "peer" }.forEach { b -> if (!seen(b.first().key)) fresh = fresh.plus(b.first().key) }
+        current.drop(from + 1).filter { it.first().kind == "you" || it.first().kind == "peer" }.forEach { b -> if (!seen(b.first().key)) fresh = fresh ?: b.first().key }
     }
-    LaunchedEffect(fresh?.first) { fresh?.first?.let { key -> snapshotFlow { seen(key) }.first { it }; fresh = null } }
+    LaunchedEffect(fresh) { fresh?.let { key -> snapshotFlow { seen(key) }.first { it }; fresh = null } }
     // Your last message (DESIGN.md): while it is scrolled above the log's top edge, a band under the header.
     val mine = turns.indexOfLast { it.first().kind == "you" }.takeIf { it >= 0 }
     val mineText = mine?.let { turns[it].first().text.lineSequence().firstOrNull { l -> l.isNotBlank() }?.trim() }.orEmpty()
@@ -146,7 +160,7 @@ fun ColumnScope.Chat(c: Ctx, t: Tab) {
             if (info != null) info.offset + info.size <= li.viewportStartOffset else (li.visibleItemsInfo.firstOrNull()?.index ?: -1) > at
         }
     }
-    MessageMenuHost(Modifier.weight(1f).fillMaxWidth()) {
+    MessageMenuHost(Modifier.weight(1f).fillMaxWidth(), { c.nav.held = it }) {
         Box(
             Modifier.fillMaxSize()
                 // The log fades out under the header rather than meeting it at a line.
@@ -162,9 +176,9 @@ fun ColumnScope.Chat(c: Ctx, t: Tab) {
             // so an opening thread never flashes "Ready".
             var waited by remember(t.id) { mutableStateOf(false) }
             LaunchedEffect(t.id) { delay(700); waited = true }
-            if (turns.isEmpty() && (waited || !t.loaded || t.busy)) Column(Modifier.fillMaxSize(), Arrangement.spacedBy(12.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
-                if (!t.busy && t.loaded && !t.asleep) Ordalie()
-                T(if (t.busy) t.status.ifBlank { "Working" } else t.empty, size = Size.Secondary, color = p.faint)
+            if (turns.isEmpty() && (waited && !t.busy || !t.loaded)) Column(Modifier.fillMaxSize(), Arrangement.spacedBy(12.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
+                if (t.loaded && !t.asleep) Ordalie()
+                T(t.empty, size = Size.Secondary, color = p.faint)
             }
             // Items never slide: a streamed line would set every row around it moving.
             LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(top = 12.dp)) {
@@ -189,38 +203,32 @@ fun ColumnScope.Chat(c: Ctx, t: Tab) {
                     // Select text lets the system select its words. Only the conversation's very first
                     // turn sits closer to the top: a turn that may get older ones above it keeps its
                     // spacing, so loading them leaves it where it is.
-                    Box(Modifier.padding(top = if (i == 0 && !t.earlier) 4.dp else 22.dp)) { Turn(b, t, c) }
+                    Box(Modifier.padding(top = if (i == 0 && !t.earlier) 4.dp else 22.dp)) { Turn(b, t, c, live, follow) }
                 }
-                // Room under the last message, where the caret waits while Orb writes.
-                item(key = "end") {
-                    Box(Modifier.fillMaxWidth().height(24.dp).padding(start = Side, top = 4.dp)) {
-                        if (t.streaming) Caret(p.amber)
-                    }
-                }
+                item(key = "end") { LogEnd(t, c, live, follow) }
             }
         }
         androidx.compose.animation.AnimatedVisibility(mineAbove && mineText.isNotEmpty(), Modifier.align(Alignment.TopCenter), enter = fadeIn(motion(120)), exit = fadeOut(motion(120))) {
-            Column(Modifier.fillMaxWidth()) {
-                Row(
-                    Modifier.fillMaxWidth().height(28.dp).background(p.float.copy(alpha = 0.92f)).press { turns.getOrNull(mine ?: -1)?.first()?.key?.let(::reveal) }
-                        .semantics { contentDescription = "your last message" }.padding(horizontal = Side),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) { T("↑  $mineText", size = Size.Secondary, color = p.meta, lines = 1) }
-                Box(Modifier.fillMaxWidth().height(1.dp).background(p.track))
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = Side).height(28.dp).clip(Pane).background(p.float).press { turns.getOrNull(mine ?: -1)?.first()?.key?.let(::reveal) }
+                    .semantics { contentDescription = "your last message" }.padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) { T("↑  $mineText", size = Size.Secondary, color = p.meta, lines = 1) }
+        }
+        // Up from the end, the way back to it: the start of what is new, else the end.
+        androidx.compose.animation.AnimatedVisibility(!follow && list.canScrollForward, Modifier.align(Alignment.BottomEnd).padding(16.dp), enter = fadeIn(motion(120)), exit = fadeOut(motion(120))) {
+            Box(
+                Modifier.size(40.dp).lift().clip(Capsule).background(if (p.dark) p.sunk else p.float).press { fresh?.let(::reveal) ?: end() }
+                    .semantics { contentDescription = if (fresh != null) "jump to what is new" else "jump to latest" },
+                contentAlignment = Alignment.Center,
+            ) {
+                ArrowIcon(IconDir.Down, p.fg, size = 14.dp)
+                if (fresh != null) Box(Modifier.align(Alignment.TopEnd).padding(9.dp)) { Dot(p.active, 7.dp) }
             }
         }
     }
-    Dock(c, t, rows, entry, fresh, jump = { fresh?.first?.let(::reveal) }) { follow = true; fresh = null }
+    PromptBox(t, c, c.palette(t), modifier = Modifier.padding(top = 4.dp)) { follow = true; fresh = null; c.send(t, it) }
 }
-
-/** The new message chip's count: [first] the earliest message not seen yet (its turn's key) and how many came. */
-data class NewMessages(val first: String, val count: Int)
-
-/** One more unseen message: the first stays the one the chip leads to. */
-fun NewMessages?.plus(key: String) = this?.copy(count = count + 1) ?: NewMessages(key, 1)
-
-/** What the chip says: `↓ New message`, `↓ 2 new messages`. */
-fun chipWords(count: Int) = if (count > 1) "↓ $count new messages" else "↓ New message"
 
 /** Failure text: crimson on the light panes; on the dark ones crimson is too dim to read, so the red ink. */
 @Composable
@@ -278,119 +286,45 @@ private fun ChatHeader(c: Ctx, t: Tab, entry: Entry?) = Column(Modifier.fillMaxW
 }
 
 /**
- * The dock under the log, from the top: the run's status and its plugins' lines; the process list
- * (DESIGN.md, "Process list"); the running pill, or in its place the new message chip; the
- * messages waiting to land; the composer. The log ends at its top edge in every state, so nothing
- * in it ever hides the log's last line.
+ * The log's end, under its last turn: the live line when no work line of the turn is still last, a
+ * question put off (a tap opens it again), the conversation's status and what its plugins show,
+ * then the messages sent during the run that wait to land, as your bubbles at 60%.
  */
 @Composable
-private fun Dock(c: Ctx, t: Tab, rows: List<Row>, entry: Entry?, fresh: NewMessages?, jump: () -> Unit, sent: () -> Unit) = Column(Modifier.fillMaxWidth().padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-    val open = (t.busy || t.waiting) && t.ask == null
-    if (t.status.isNotBlank() && !open) T(t.status, Modifier.padding(horizontal = Side), size = Size.Caption, color = p.faint, lines = 1)
-    // What its plugins show beside it: the task list, a status, the last notice.
-    t.slots.forEach { s -> Box(Modifier.padding(horizontal = Side)) { Folded(s.lines.joinToString("\n"), if (s.alarm) failInk() else p.meta) } }
-    // Asked something, it says so first, in red.
-    t.ask?.let { a -> T("input · " + a.title.ifBlank { a.message }.ifBlank { "waiting for input" }, Modifier.padding(horizontal = Side), size = Size.Secondary, color = p.ruptureInk, lines = 2) }
-    val processes = processesOf(t, rows)
-    val run = rows.lastOrNull { it.kind == "run" && it.live }
-    val step = if (t.waiting) waitStep(processes) else pillStep(t, processes, run?.now?.ifEmpty { null } ?: entry?.detail?.ifEmpty { null })
-    // The list's rows: what runs, and what just finished for a moment more.
-    val lingering = remember(t.id) { Lingering() }
-    val latest = rememberUpdatedState(processes)
-    var shown by remember(t.id) { mutableStateOf(lingering.update(processes, Clock.now())) }
-    LaunchedEffect(t.id) {
-        snapshotFlow { latest.value }.collectLatest { procs ->
-            while (true) {
-                shown = lingering.update(procs, Clock.now())
-                if (shown.all { it.live }) break
-                delay(250)
-            }
-        }
-    }
-    // The pill's own process is the pill's; waiting, every background task lists.
-    val rows2 = if (t.waiting) shown else shown.filter { it.key != step.named }
-    var chosen by remember(t.id) { mutableStateOf<Boolean?>(null) }
-    LaunchedEffect(open) { if (!open) chosen = null }
-    val listed = rows2.isNotEmpty() && (chosen ?: (t.waiting || rows2.any { it.background }))
-    AnimatedVisibility(listed, Modifier.fillMaxWidth(), enter = fadeIn(motion(160)), exit = fadeOut(motion(120, Motion.In))) {
-        ProcessList(rows2, Modifier.padding(horizontal = 12.dp))
-    }
-    val rise = with(LocalDensity.current) { 6.dp.roundToPx() }
-    AnimatedVisibility(
-        fresh != null, Modifier.fillMaxWidth(),
-        enter = fadeIn(motion(160)) + slideInVertically(motion(160)) { rise },
-        exit = fadeOut(motion(120, Motion.In)),
-    ) {
-        var last by remember { mutableStateOf(fresh ?: NewMessages("", 1)) }
-        if (fresh != null) last = fresh
-        Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp), contentAlignment = Alignment.Center) { NewMessageChip(c, t, last.count, jump) }
-    }
-    AnimatedVisibility(
-        open && fresh == null, Modifier.fillMaxWidth(),
-        enter = fadeIn(motion(160)) + slideInVertically(motion(160)) { rise },
-        exit = fadeOut(motion(120, Motion.In)),
-    ) {
-        // A narrow phone gives the step the trace's room.
-        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
-            RunningPill(c, t, step, trace = maxWidth >= 376.dp, slot = if (maxWidth >= 600.dp) 260.dp else 150.dp) { chosen = !listed }
-        }
-    }
-    QueuedMessages(t.queued, Modifier.padding(horizontal = 12.dp))
-    PromptBox(t, c, c.palette(t)) { sent(); c.send(t, it) }
-}
-
-/**
- * The running pill, 30 tall, a capsule lifted by a light shadow: 作業中, the step in the present with
- * `+N` for what else runs, the live trace (left out on a narrow phone, where the step needs its
- * room), the running time in amber, `esc` to stop. The step sits in a fixed [slot] (narrower only
- * when the screen is), cut with an ellipsis, so the pill never changes width while it runs; a new
- * step flies in from below as the old one leaves upward, clipped by the slot, in 160 ms (cut under
- * reduced motion). While the turn
- * waits on background work: 待機, `waiting on` the newest task, its elapsed time in `meta`. A tap
- * opens or folds the process list.
- */
-@Composable
-private fun RunningPill(c: Ctx, t: Tab, step: PillStep, trace: Boolean, slot: Dp, toggle: () -> Unit) {
-    val started = if (t.waiting) step.started else t.since.takeIf { it > 0 } ?: step.started
-    val now by rememberNow(1000)
-    Row(
-        // The round ends need more room than square ones: the stamp and the key keep clear of the curve.
-        Modifier.height(30.dp).pillLift().clip(Capsule).background(p.float).press(onClick = toggle)
-            .semantics { contentDescription = "processes" }.padding(start = 6.dp, end = 5.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Stamp(if (t.waiting) Mark.Idle else Mark.Working, height = 18.dp)
-        val reduced = LocalReducedMotion.current
-        Row(Modifier.weight(1f, fill = false).width(slot), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            AnimatedContent(
-                step.text, Modifier.weight(1f).clipToBounds(),
-                transitionSpec = {
-                    if (reduced) EnterTransition.None togetherWith ExitTransition.None
-                    else (slideInVertically(tween(160, easing = Motion.Out)) { it } + fadeIn(tween(160, easing = Motion.Out))) togetherWith
-                        (slideOutVertically(tween(160, easing = Motion.Out)) { -it } + fadeOut(tween(120, easing = Motion.In))) using SizeTransform(clip = true)
-                },
-                contentAlignment = Alignment.CenterStart, label = "step",
-            ) { text -> T(text, size = Size.Step, color = p.mute, lines = 1, mono = true) }
-            if (step.more > 0) T("+${step.more}", size = Size.Step, color = p.faint, lines = 1, mono = true)
-        }
-        if (trace && !t.waiting && t.trace != null) TraceLine(t.trace, "working", Modifier.size(56.dp, 16.dp))
-        if (started > 0) BasicTextLight(clock(now - started), if (t.waiting) p.meta else p.amber, Size.Ui)
-        Box(Modifier.clip(Soft).press { c.v.send("abort", "tab" to t.id) }.semantics { contentDescription = "stop" }) { Key("esc") }
-    }
-}
-
-/**
- * The new message chip in the pill's place: `↓ New message` (`↓ 2 new messages`), Orb Sans 13 on
- * the pill's fill, a capsule with its soft shadow, the device diamond when the conversation is
- * another device's. A tap brings the first unseen message's first line under the header.
- */
-@Composable
-private fun NewMessageChip(c: Ctx, t: Tab, count: Int, jump: () -> Unit) = Row(
-    Modifier.height(30.dp).lift().clip(Capsule).background(p.float).press(onClick = jump).padding(horizontal = 16.dp),
-    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+private fun LogEnd(t: Tab, c: Ctx, live: Live?, follow: Boolean) = Column(
+    Modifier.fillMaxWidth().padding(start = Side, end = Side, top = 14.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
 ) {
-    if (t.peer.isNotEmpty() && t.peer != c.v.state.self) Diamond(hue(c.v.hue(t.peer)), 8.dp)
-    T(chipWords(count), size = 13.sp, color = p.fg, lines = 1)
+    if (live != null && live.group == null && (t.ask == null || live.beside.isNotEmpty())) WorkLine(null, t, c, live, follow)
+    t.ask?.let { a ->
+        Row(
+            Modifier.press(onLong = { c.pick(Picker(a.title, listOf("answer", "dismiss the question")) { if (it == "answer") c.nav.later -= a else c.v.send("answer", "tab" to t.id, "value" to null) }) }) { c.nav.later -= a }
+                .semantics(mergeDescendants = true) { contentDescription = "answer the question" },
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Stamp(Mark.Asking, height = 18.dp)
+            T(a.title.ifBlank { a.message }.ifBlank { "A question waits" }, Modifier.weight(1f, fill = false), size = Size.Step, color = p.ruptureInk, lines = 2)
+            ChevronIcon(IconDir.Right, p.faint, size = 10.dp)
+        }
+    }
+    if (t.status.isNotBlank() && (live == null || t.ask != null)) T(t.status, size = Size.Caption, color = p.faint, lines = 1)
+    t.slots.forEach { s -> Folded(s.lines.joinToString("\n"), if (s.alarm) failInk() else p.meta) }
+    t.queued.forEach { q ->
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Box(Modifier.fillMaxWidth(0.72f).alpha(0.6f), contentAlignment = Alignment.CenterEnd) { YourWords(q.text) }
+            T(if (q.steer) "steering" else "queued", size = Size.Caption, color = p.faint, lines = 1, mono = true)
+        }
+    }
+}
+
+/** Your words in their bubble, one step darker than Orb's. */
+@Composable
+private fun YourWords(text: String, modifier: Modifier = Modifier, onFile: ((String) -> Unit)? = null) {
+    val ctx = LocalContext.current
+    BasicText(
+        tokens(text, p.fg, p.panel, onLink = { openExternalLink(ctx, it) }, onFile = onFile),
+        modifier.clip(Bubble).background(p.sunk).padding(horizontal = 15.dp, vertical = 11.dp),
+        type(Size.Reading, p.fg).copy(lineHeight = 1.55.em),
+    )
 }
 
 /**
@@ -398,19 +332,19 @@ private fun NewMessageChip(c: Ctx, t: Tab, count: Int, jump: () -> Unit) = Row(
  * the turn's words selectable, with the system's handles, until `Done`.
  */
 @Composable
-private fun Turn(rows: List<Row>, t: Tab, c: Ctx) {
+private fun Turn(rows: List<Row>, t: Tab, c: Ctx, live: Live?, follow: Boolean) {
     var selecting by remember(rows.first().key) { mutableStateOf(false) }
     val select = MessageAction("Select text") { selecting = true }
     if (selecting) Column(Modifier.fillMaxWidth()) {
-        CompositionLocalProvider(LocalMessageMenu provides null) { SelectionContainer { TurnBody(rows, t, c, select) } }
+        CompositionLocalProvider(LocalMessageMenu provides null) { SelectionContainer { TurnBody(rows, t, c, select, live, follow) } }
         T("Done", Modifier.align(if (rows.first().kind == "you") Alignment.End else Alignment.Start).padding(horizontal = Side).clip(Pane).press { selecting = false }
             .padding(horizontal = 10.dp, vertical = 8.dp), size = Size.Caption, color = p.meta, lines = 1)
-    } else TurnBody(rows, t, c, select)
+    } else TurnBody(rows, t, c, select, live, follow)
 }
 
 /** What the person said, a recessed bubble at the right; Orb's turn, its work line, then what it wrote. */
 @Composable
-private fun TurnBody(rows: List<Row>, t: Tab, c: Ctx, select: MessageAction) {
+private fun TurnBody(rows: List<Row>, t: Tab, c: Ctx, select: MessageAction, live: Live?, follow: Boolean) {
     val ctx = LocalContext.current
     // A path Orb wrote, from the conversation's folder.
     val resolve: (String) -> String = { raw ->
@@ -457,9 +391,8 @@ private fun TurnBody(rows: List<Row>, t: Tab, c: Ctx, select: MessageAction) {
                 }
             }
         } else if (you.text.isNotBlank()) Box(Modifier.fillMaxWidth(0.72f), contentAlignment = Alignment.CenterEnd) {
-            // Yours, at right, one step darker than Orb's bubbles.
-            BasicText(
-                tokens(you.text, p.fg, p.panel, onLink = { openExternalLink(ctx, it) }, onFile = openFile),
+            YourWords(
+                you.text,
                 Modifier.held {
                     listOfNotNull(
                         MessageAction("Copy", copies = true) { ctx.clip(you.text) },
@@ -468,8 +401,8 @@ private fun TurnBody(rows: List<Row>, t: Tab, c: Ctx, select: MessageAction) {
                         MessageAction("Share…") { ctx.share(you.text) },
                         select,
                     )
-                }.clip(Bubble).background(p.sunk).padding(horizontal = 15.dp, vertical = 11.dp),
-                type(Size.Reading, p.fg).copy(lineHeight = 1.55.em),
+                },
+                openFile,
             )
         }
         if (!editing && (you.branches.size > 1 || you.entryId.isNotEmpty())) {
@@ -510,7 +443,7 @@ private fun TurnBody(rows: List<Row>, t: Tab, c: Ctx, select: MessageAction) {
             else -> listOf(MessageAction("Copy whole answer", copies = true) { ctx.clip(answer) }, select, MessageAction("Share…") { ctx.share(answer) })
         }
         var last: Piece? = null
-        pieces(rows).forEach { piece ->
+        pieces(if (live == null) rows else rows.filterNot(::listed)).forEach { piece ->
             // Bubbles of one answer stack close; anything else keeps the column's spacing.
             val gap = when { last == null -> 0.dp; last is Piece.Words && piece is Piece.Words -> 4.dp; else -> 14.dp }
             last = piece
@@ -521,8 +454,7 @@ private fun TurnBody(rows: List<Row>, t: Tab, c: Ctx, select: MessageAction) {
                         val r = piece.row
                         when (r.kind) {
                             "md" -> r.block?.let { b -> Box(Modifier.held { standing(b) }) { Markdown(b, onFile = openFile, figures = figures) } }
-                            // A group with nothing finished yet says nothing: the running pill carries its step.
-                            "run" -> if (r.say.isNotEmpty()) WorkLine(r, t, c)
+                            "run" -> live?.takeIf { it.group == r.key }.let { l -> if (l != null || r.say.isNotEmpty()) WorkLine(r, t, c, l, follow) }
                             "peer" -> r.exchange?.let { PeerExchangeView(it, c) }
                             "note" -> Folded(r.text, if (r.alarm) failInk() else p.meta)
                         }
@@ -571,7 +503,7 @@ internal fun pieces(rows: List<Row>): List<Piece> = buildList {
 
 /**
  * Orb's words in a bubble at left: one step darker than the pane in light (`recessed`), one lighter
- * in dark (`raised`), radius 6, 11×15 in, at most 92% of the column; inline code in it on the next
+ * in dark (`raised`), 11×15 in, at most 92% of the column; inline code in it on the next
  * step (`sunk` in light, `recessed` in dark).
  */
 @Composable
@@ -595,91 +527,134 @@ internal const val GAP = "  "
  * A work line: the steps between two pieces of prose, folded where they happened into the
  * sentence the view words of them (`Read 3 files, edited bucket.go, ran tests twice`), the
  * outcome (`42 passed` in active, `1 failed` in the failure ink), the duration in Light numerals
- * and a chevron. Live it says only what is done: the running pill carries the step under way. A
- * tap opens the step list, and a group with a failed step opens by itself; the list's height
- * eases over 180 ms, a cut under reduced motion.
+ * and a chevron. A tap opens the step list, and a group with a failed step opens by itself; the
+ * list's height eases over 180 ms, a cut under reduced motion.
+ *
+ * [live], it is the turn's last line (DESIGN.md, "Under way"): what is done so far, the running
+ * time in amber, its list open under it. With no step to list yet ([r] null, or only a thought), or
+ * folded by hand, it is the stamp and the step in the present. It folds once something follows it
+ * or the run ends, but never under a reader up the log: the list waits for them to come back to
+ * the end ([follow]), so nothing they read moves.
  */
 @Composable
-private fun WorkLine(r: Row, t: Tab, c: Ctx) = Column(Modifier.fillMaxWidth()) {
-    // Opened or closed by hand, it stays so; until then it is open when a step failed.
-    var chosen by rememberSaveable(r.key) { mutableStateOf<Boolean?>(null) }
-    val open = chosen ?: r.open
+private fun WorkLine(r: Row?, t: Tab, c: Ctx, live: Live?, follow: Boolean) = Column(Modifier.fillMaxWidth()) {
+    // Opened or closed by hand, it stays so; until then it is open while live or when a step failed.
+    var chosen by rememberSaveable(r?.key) { mutableStateOf<Boolean?>(null) }
+    var held by remember { mutableStateOf(live != null) }
+    SideEffect { if (live != null) held = true else if (follow) held = false }
+    val steps = r != null && (r.say.isNotEmpty() || live?.step?.tool != null)
+    val listed = steps || live?.beside?.isNotEmpty() == true
+    val open = listed && (chosen ?: (live != null || held || r?.open == true))
     val turn by animateFloatAsState(if (open) 90f else 0f, motion(180), label = "chevron")
-    val ink = if (r.live) p.meta else p.faint
-    val name = SpanStyle(fontFamily = Mono, fontSize = Size.Step, color = p.meta, fontFeatureSettings = "tnum")
-    val passed = SpanStyle(color = p.active)
-    val failed = SpanStyle(color = failInk())
-    val time = SpanStyle(fontFamily = Mono, fontSize = Size.Step, fontWeight = Light, fontFeatureSettings = "tnum")
-    // One text, so the outcome and the time flow on from the sentence's last line rather than under it.
-    val line = remember(r.say, r.passed, r.failed, r.ms, r.live, name, passed, failed) {
-        buildAnnotatedString {
-            r.say.forEach { s -> if (s.code) withStyle(name) { append(s.text) } else append(s.text) }
-            fun then(style: SpanStyle, text: String) { append(GAP); withStyle(style) { append(text) } }
-            if (r.passed > 0) then(passed, "${r.passed}\u00A0passed")
-            if (r.failed > 0) then(failed, "${r.failed}\u00A0failed")
-            // Live, its steps so far would read as the whole: the header and the pill keep the time.
-            if (r.ms > 0 && !r.live) then(time, seconds(r.ms))
-            append(GAP)
-            appendInlineContent("chevron", "›")
-        }
-    }
+    val now by rememberNow(if (live != null) 1000 else 3_600_000)
+    val elapsed = live?.since?.takeIf { it > 0 }?.let { clock(now - it) }.orEmpty()
+    val tap = Modifier.clip(Pane).press(enabled = listed) { chosen = !open }.semantics { if (listed) contentDescription = if (open) "close steps" else "open steps" }.padding(vertical = 3.dp)
     val faint = p.faint
-    val marks = mapOf(
-        "chevron" to InlineTextContent(Placeholder(0.8.em, 1.em, PlaceholderVerticalAlign.TextCenter)) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { ChevronIcon(IconDir.Right, faint, Modifier.rotate(turn), size = 10.dp) }
-        },
-    )
-    BasicText(
-        line, Modifier.clip(Pane).press { chosen = !open }.semantics { contentDescription = if (open) "close steps" else "open steps" }.padding(vertical = 3.dp),
-        style = type(Size.Step, ink), inlineContent = marks,
-    )
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.weight(1f)) {
+            if (r == null || live != null && !(steps && open)) Row(tap, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Stamp(if (live?.waiting == true) Mark.Idle else Mark.Working, height = 18.dp)
+                T(live?.step?.text.orEmpty(), Modifier.weight(1f, fill = false), size = Size.Step, color = p.mute, lines = 1, mono = true)
+                if (elapsed.isNotEmpty()) BasicTextLight(elapsed, if (live?.waiting == true) p.meta else p.amber, Size.Step)
+                if (listed) ChevronIcon(IconDir.Right, faint, Modifier.rotate(turn), size = 10.dp)
+            } else {
+                val name = SpanStyle(fontFamily = Mono, fontSize = Size.Step, color = p.meta, fontFeatureSettings = "tnum")
+                val passed = SpanStyle(color = p.active)
+                val failed = SpanStyle(color = failInk())
+                val time = SpanStyle(fontFamily = Mono, fontSize = Size.Step, fontWeight = Light, fontFeatureSettings = "tnum")
+                val running = time.copy(color = p.amber)
+                // One text, so the outcome and the time flow on from the sentence's last line rather than under it.
+                val line = remember(r.say, r.passed, r.failed, r.ms, elapsed, name, passed, failed) {
+                    buildAnnotatedString {
+                        if (r.say.isEmpty()) append("Working")
+                        r.say.forEach { s -> if (s.code) withStyle(name) { append(s.text) } else append(s.text) }
+                        fun then(style: SpanStyle, text: String) { append(GAP); withStyle(style) { append(text) } }
+                        if (r.passed > 0) then(passed, "${r.passed}\u00A0passed")
+                        if (r.failed > 0) then(failed, "${r.failed}\u00A0failed")
+                        if (elapsed.isNotEmpty()) then(running, elapsed) else if (r.ms > 0 && live == null) then(time, seconds(r.ms))
+                        append(GAP)
+                        appendInlineContent("chevron", "›")
+                    }
+                }
+                val marks = mapOf(
+                    "chevron" to InlineTextContent(Placeholder(0.8.em, 1.em, PlaceholderVerticalAlign.TextCenter)) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { ChevronIcon(IconDir.Right, faint, Modifier.rotate(turn), size = 10.dp) }
+                    },
+                )
+                BasicText(line, tap, style = type(Size.Step, if (live != null) p.meta else faint), inlineContent = marks)
+            }
+        }
+        // What it streams, over the last ten minutes.
+        if (live != null && !live.waiting && t.trace != null) TraceLine(t.trace, "working", Modifier.size(56.dp, 16.dp))
+    }
     AnimatedVisibility(
         open, Modifier.fillMaxWidth(),
         enter = expandVertically(motion(180), Alignment.Top), exit = shrinkVertically(motion(180), Alignment.Top),
-    ) { StepList(r, t, c) }
+    ) { StepList(r.takeIf { steps }, t, c, live, now) }
 }
 
 /**
  * The opened step list, on a block one fill step up: the run timeline across its top (承認 at its
  * end when the group's last test run passed), then one row per step: the last eight, the earlier
- * ones folded behind `N earlier steps`.
+ * ones folded behind `N earlier steps`. [live], the last five with the one under way at the end
+ * (the earlier ones behind `+N earlier`), then what runs beside it.
  */
 @Composable
-private fun StepList(r: Row, t: Tab, c: Ctx) = Column(
-    Modifier.padding(top = 6.dp).fillMaxWidth().clip(Pane).background(p.float).padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 8.dp),
+private fun StepList(r: Row?, t: Tab, c: Ctx, live: Live?, now: Long) = Column(
+    Modifier.padding(top = 6.dp).fillMaxWidth().clip(Pane).background(p.float).padding(start = 12.dp, end = 12.dp, top = if (r != null) 12.dp else 6.dp, bottom = 8.dp),
 ) {
-    val now by rememberNow(if (r.live) 1000 else 3_600_000)
-    val approved = !r.live && r.passed > 0 && r.failed == 0
-    val timed = segments(r.actions, now).isNotEmpty()
-    if (timed || approved) Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (timed) RunTimeline(r.actions, r.live, Modifier.weight(1f), ground = p.float) else Spacer(Modifier.weight(1f))
-        if (approved) Stamp(Mark.Approved)
+    if (r != null) {
+        val approved = live == null && !r.live && r.passed > 0 && r.failed == 0
+        val timed = segments(r.actions, now).isNotEmpty()
+        if (timed || approved) Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (timed) RunTimeline(r.actions, live != null || r.live, Modifier.weight(1f), ground = p.float) else Spacer(Modifier.weight(1f))
+            if (approved) Stamp(Mark.Approved)
+        }
+        // The step under way goes last: the view's newest tool, else the thought it is having.
+        val current = live?.let { l ->
+            r.actions.lastOrNull { it.live && l.step.tool?.id?.endsWith(":" + it.key) == true }
+                ?: r.actions.lastOrNull { it.live && l.step.tool == null } ?: Action("", "thought", "thinking", "", "", live = true, failed = false)
+        }
+        val list = if (current == null) r.actions else r.actions.filter { !it.live } + current
+        // Opened live it keeps its length as it folds, so it only ever closes.
+        val most = remember { if (live != null) 5 else 8 }
+        // The earlier ones fold behind one line, a tap away (none is dropped).
+        var all by remember(r.key) { mutableStateOf(false) }
+        // One alone shows: its row takes the room of the line that would fold it.
+        val hidden = if (all || list.size < most + 2) 0 else list.size - most
+        if (hidden > 0) T(if (live != null) "+$hidden earlier" else "$hidden earlier steps", Modifier.press { all = true }.padding(vertical = 4.dp), size = Size.Caption, color = p.faint)
+        list.drop(hidden).forEach { a ->
+            key(a.key) {
+                val step: @Composable () -> Unit = { Step(a, t, c, now, live?.step.takeIf { a === current }) }
+                if (most == 5) Arriving(step) else step()
+            }
+        }
     }
-    // The last eight show; the earlier ones fold behind one line, a tap away (none is dropped).
-    var all by remember(r.key) { mutableStateOf(false) }
-    val hidden = if (all) 0 else (r.actions.size - 8).coerceAtLeast(0)
-    if (hidden > 0) T("$hidden earlier steps", Modifier.press { all = true }.padding(vertical = 4.dp), size = Size.Caption, color = p.faint)
-    r.actions.drop(hidden).forEach { Step(it, t, c, now) }
+    if (live != null) ProcessList(live.beside, t, c, now)
 }
 
 private val DIFF = Regex("""^\+(\d+) -(\d+)$""")
 
 /**
  * A step: its verb in the human voice, what it acted on in the machine's, what came of it (失敗
- * when it failed) and how long it took, or its running time in amber. It opens onto what it was
- * given and returned, a thought onto its text.
+ * when it failed) and how long it took; the one under way, 作業中, what it does in the present
+ * ([present]) and its running time in amber. It opens onto what it was given and returned, a
+ * thought onto its text.
  */
 @Composable
-private fun Step(a: Action, t: Tab, c: Ctx, now: Long) = Column(Modifier.fillMaxWidth()) {
+private fun Step(a: Action, t: Tab, c: Ctx, now: Long, present: LiveStep?) = Column(Modifier.fillMaxWidth()) {
     var open by remember { mutableStateOf(false) }
-    var detail by remember { mutableStateOf<JSONObject?>(null) }
-    LaunchedEffect(open, a.result, a.live) { if (open) detail = c.v.ask("detail", "tab" to t.id, "key" to a.key).obj }
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 26.dp).press { open = !open },
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+        Modifier.fillMaxWidth().heightIn(min = 26.dp).press(enabled = a.key.isNotEmpty()) { open = !open },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (present != null) 8.dp else 10.dp),
     ) {
-        T(a.did, Modifier.width(58.dp), size = Size.Step, color = p.faint, lines = 1)
-        T(a.target, Modifier.weight(1f), size = Size.Step, color = if (a.live) p.fg else p.mute, lines = 1, mono = true)
+        if (present != null) {
+            Stamp(Mark.Working, height = 18.dp)
+            T(present.text, Modifier.weight(1f), size = Size.Step, color = p.fg, lines = 1, mono = true)
+        } else {
+            T(a.did, Modifier.width(58.dp), size = Size.Step, color = p.faint, lines = 1)
+            T(a.target, Modifier.weight(1f), size = Size.Step, color = if (a.live) p.fg else p.mute, lines = 1, mono = true)
+        }
         val diff = DIFF.find(a.result.trim())
         when {
             a.live -> Unit
@@ -693,38 +668,45 @@ private fun Step(a: Action, t: Tab, c: Ctx, now: Long) = Column(Modifier.fillMax
             }
             a.result.isNotEmpty() -> T(a.result, Modifier.widthIn(max = 104.dp), size = Size.Step, color = p.meta, lines = 1, mono = true)
         }
+        val started = a.started.takeIf { it > 0 } ?: present?.started ?: 0L
         Box(Modifier.widthIn(min = 34.dp), contentAlignment = Alignment.CenterEnd) {
             when {
-                a.live && a.started > 0 -> BasicText(clock(now - a.started), style = mono(Size.Step, p.amber, Light))
+                a.live && started > 0 -> BasicText(clock(now - started), style = mono(Size.Step, p.amber, Light))
                 a.ms != null -> BasicText(seconds(a.ms), style = mono(Size.Step, p.faint, Light))
             }
         }
     }
-    if (open) Panel {
-        val d = detail
-        val diff = d?.optString("diff").orEmpty().trimEnd('\n')
-        if (a.verb == "thought") BasicText(d?.optString("text").orEmpty().ifEmpty { "…" }, style = type(Size.Secondary, p.mute))
-        // An edit shows what it changed, its lines inked by what happened to them.
-        else if (diff.isNotEmpty()) Column {
-            diff.lines().forEach { line ->
-                val ink = when { line.startsWith('+') -> p.plus; line.startsWith('-') -> p.minus; else -> p.meta }
-                BasicText(line, style = mono(Size.Caption, ink))
-            }
+    if (open) StepDetail(a.key, t, c, a.live to a.result, a.verb == "thought", a.failed)
+}
+
+/** What a step was given and returned in full, or a thought's text; asked for again when [state] changes. */
+@Composable
+internal fun StepDetail(key: String, t: Tab, c: Ctx, state: Any?, thought: Boolean = false, failed: Boolean = false) = Panel {
+    var detail by remember { mutableStateOf<JSONObject?>(null) }
+    LaunchedEffect(key, state) { detail = c.v.ask("detail", "tab" to t.id, "key" to key).obj }
+    val d = detail
+    val diff = d?.optString("diff").orEmpty().trimEnd('\n')
+    if (thought) BasicText(d?.optString("text").orEmpty().ifEmpty { "…" }, style = type(Size.Secondary, p.mute))
+    // An edit shows what it changed, its lines inked by what happened to them.
+    else if (diff.isNotEmpty()) Column {
+        diff.lines().forEach { line ->
+            val ink = when { line.startsWith('+') -> p.plus; line.startsWith('-') -> p.minus; else -> p.meta }
+            BasicText(line, style = mono(Size.Caption, ink))
         }
-        else {
-            val args = d?.optString("args").orEmpty()
-            if (args.isNotBlank()) {
-                BasicText(args, style = mono(Size.Caption, p.mute))
-                Spacer(Modifier.height(6.dp))
-            }
-            BasicText(d?.optString("output") ?: "…", style = mono(Size.Caption, if (a.failed) failInk() else p.mute))
+    }
+    else {
+        val args = d?.optString("args").orEmpty()
+        if (args.isNotBlank()) {
+            BasicText(args, style = mono(Size.Caption, p.mute))
+            Spacer(Modifier.height(6.dp))
         }
+        BasicText(d?.optString("output") ?: "…", style = mono(Size.Caption, if (failed) failInk() else p.mute))
     }
 }
 
 /** What a step opens onto: a height-capped tray under it, on the list's ground. */
 @Composable
-private fun Panel(content: @Composable ColumnScope.() -> Unit) = Column(
+internal fun Panel(content: @Composable ColumnScope.() -> Unit) = Column(
     Modifier.padding(top = 2.dp, bottom = 6.dp).fillMaxWidth().heightIn(max = 260.dp).clip(Pane).background(p.panel)
         .verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 10.dp),
     verticalArrangement = Arrangement.spacedBy(4.dp), content = content,

@@ -95,7 +95,7 @@ func drawIcon(pt *ui.Painter, kind string, r ui.Rect, ink s.Color) {
 	}
 }
 
-// sqButton is one of the sidebar's square controls: 32px, radius 4, one fill step up from the
+// sqButton is one of the sidebar's square controls: 32px, radius 8, one fill step up from the
 // side, its glyph in mute brightening to fg under the pointer.
 func sqButton(key, kind, tip string) ui.Element {
 	pal := p()

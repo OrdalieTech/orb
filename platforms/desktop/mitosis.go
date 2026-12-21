@@ -3,10 +3,11 @@ package main
 import (
 	"cmp"
 	"fmt"
-	"github.com/OrdalieTech/orb/internal/qr"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/OrdalieTech/orb/internal/qr"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
@@ -362,7 +363,7 @@ func (a *app) inviteScreen() {
 							tip = h.Alias
 						}
 						active := pairing.sshTarget == h.Alias
-						chip := ui.Row().Key("ssh:"+h.Alias).Style(style.Padding(4, 10), style.Radius(soft), style.Align(style.Center))
+						chip := ui.Row().Key("ssh:"+h.Alias).Style(style.Padding(4, 10), style.Radius(rowR), style.Align(style.Center))
 						if active {
 							chip.Style(style.Background(pal.recessed))
 						} else {
@@ -425,7 +426,7 @@ func (a *app) inviteScreen() {
 						if name == "" {
 							name = cl.ID
 						}
-						chip := hover(ui.Row().Key("client:"+cl.ID).Style(style.Padding(4, 10), style.Radius(soft), style.Align(style.Center)), pal.hover)
+						chip := hover(ui.Row().Key("client:"+cl.ID).Style(style.Padding(4, 10), style.Radius(rowR), style.Align(style.Center)), pal.hover)
 						chip.Children(func() {
 							ui.Text("hand to "+name).Style(style.FontSize(12), style.FontWeight(style.Weight(medium)), style.TextColor(pal.fg), style.SingleLine(true))
 						})
@@ -444,7 +445,7 @@ func (a *app) inviteScreen() {
 		// 3. QR code & waiting status
 		section("qr code", left, func() {
 			// 2-option segmented toggle: Browser | App
-			ui.Row().Style(style.Padding(2), style.Radius(soft), style.Background(pal.recessed), style.Gap(2), style.Margin(0, 0, 10, 0)).Children(func() {
+			ui.Row().Style(style.Padding(2), style.Radius(rowR), style.Background(pal.recessed), style.Gap(2), style.Margin(0, 0, 10, 0)).Children(func() {
 				seg := func(label string, active bool, onClick func()) {
 					bg := style.Transparent
 					fg := pal.mute
@@ -454,7 +455,7 @@ func (a *app) inviteScreen() {
 						fg = pal.bg
 						wt = medium
 					}
-					el := ui.Row().Key("qrseg:"+label).Style(style.Padding(5, 12), style.Radius(soft-1), style.Background(bg), style.Align(style.Center)).Children(func() {
+					el := ui.Row().Key("qrseg:"+label).Style(style.Padding(5, 12), style.Radius(keyR), style.Background(bg), style.Align(style.Center)).Children(func() {
 						ui.Text(label).Style(style.FontSize(12), style.FontWeight(style.Weight(wt)), style.TextColor(fg), style.SingleLine(true))
 					})
 					if !active {

@@ -360,19 +360,6 @@ export function turnLeads(rows) {
   return out;
 }
 
-// The step a conversation is on now, from its last run row: the live action, else the row's now.
-export function liveStep(rows) {
-  for (let i = (rows?.length || 0) - 1; i >= 0; i--) {
-    const r = rows[i];
-    if (r?.kind === "you") return null;
-    if (r?.kind === "run" && r.live) {
-      const a = [...(r.actions || [])].reverse().find(x => x.live);
-      return { verb: a ? a.did : "", target: a?.target || r.now || "", started: a?.started || 0, key: a?.k || "" };
-    }
-  }
-  return null;
-}
-
 // What a row says on its second line: the question when it needs you, the step while working,
 // the failure; nothing otherwise (the search panel then shows the starter or the folder).
 // The device a sidebar or Home row names before its age: another device's, never this one's

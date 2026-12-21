@@ -239,11 +239,10 @@ class SugarPassTest {
         assertEquals("check Kitty protocol", procs[1].target)
         assertEquals("job", procs[2].verb)
         assertEquals("go test ./...", procs[2].target)
-        // No tool runs: the pill thinks, says how much else runs, and never counts verbs ("2 scouts").
-        val step = pillStep(tab, procs)
-        assertEquals("thinking", step.text)
-        assertEquals(3, step.more)
-        assertTrue(listOpensItself(procs))
+        // No tool runs: the turn thinks, and each lists beside it, never counted by verb ("2 scouts").
+        val live = liveOf(tab, emptyList())!!
+        assertEquals("thinking", live.step.text)
+        assertEquals(3, live.beside.size)
     }
 
     @Test
@@ -369,7 +368,5 @@ class SugarPassTest {
         assertEquals("verify gradle build", procs[2].target)
         assertEquals("ANDROID_HOME missing", procs[2].detail)
         assertEquals("failed", procs[2].state)
-        // Only the running one counts beside the pill's step.
-        assertEquals(1, pillStep(Tab(id = "tab-stacked", busy = true), procs).more)
     }
 }

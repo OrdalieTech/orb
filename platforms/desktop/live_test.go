@@ -368,22 +368,25 @@ func (l *live) shot(dir, name string) {
 // tab is the conversation open now, as the view last said it.
 func (l *live) tab() *Tab { return l.o.tab(l.a.tab) }
 
-// gapAboveDock is the blank between the log's last line drawn and the top of the dock (the first
-// of the process list, the pill, the queued rows and the composer that shows).
-func (l *live) gapAboveDock(lastLine string) float32 {
+// gapBelow is the blank between a line of the log and what shows next under it: a live line, a
+// message that waits, or the composer.
+func (l *live) gapBelow(lastLine string) float32 {
 	l.t.Helper()
 	last, ok := l.tt.Find(lastLine)
 	if !ok {
 		l.t.Fatalf("no %q on screen: %q", lastLine, l.tt.Texts())
 	}
 	top := float32(1e9)
-	for _, label := range []string{"作業中", "待機", "queued", "steering", "Message, or / for commands", "Steer the run, or ⌘⏎ to queue for its end"} {
+	for _, label := range []string{"Working", "作業中", "待機", "queued", "steering", "Message, or / for commands", "Steer the run, or ⌘⏎ to queue for its end"} {
 		if r, ok := l.tt.Find(label); ok && r.Y > last.Y {
 			top = min(top, r.Y)
 		}
 	}
 	return top - (last.Y + last.H)
 }
+
+// newBelow says the jump key carries the dot of something new.
+func (l *live) newBelow() bool { _, ok := l.tt.Find("New below"); return ok }
 
 func step(content ...any) faux.ResponseStep {
 	var blocks ai.AssistantContent
@@ -485,9 +488,8 @@ func liveDirs(t *testing.T) (lines, shots string) {
 }
 
 // A plain question, answered in markdown streamed at a model's pace. The answer outgrows the window
-// as the log follows it, so once it ends the chip offers its start, and a click brings it back. The
-// follow-up's answer is read from the conversation's start, scrolled up mid-stream: it ends below,
-// and the chip brings it.
+// as the log follows it. The follow-up's answer is read from the conversation's start, scrolled up
+// mid-stream: it ends below, and the jump key brings it.
 func TestLiveQuestionAndAnswer(t *testing.T) {
 	linesDir, shots := liveDirs(t)
 	l := newLive(t, 1280, 800, 70, ui.TesterOptions{})
@@ -499,11 +501,6 @@ func TestLiveQuestionAndAnswer(t *testing.T) {
 	l.shot(shots, "qa-writing")
 	l.until("the answer ends", func() bool { return l.tab() != nil && !l.tab().Busy })
 	l.settle(300 * time.Millisecond)
-	l.shot(shots, "qa-chip")
-	if err := l.tt.Click("New message"); err != nil {
-		t.Fatalf("no chip once the answer outgrew the window: %v", err)
-	}
-	l.settle(500 * time.Millisecond)
 	l.shot(shots, "qa-answer")
 
 	l.say("And what does it cost us?", 0)
@@ -513,11 +510,11 @@ func TestLiveQuestionAndAnswer(t *testing.T) {
 	}
 	l.settle(300 * time.Millisecond)
 	l.shot(shots, "qa-scrolled-up-writing")
-	l.until("it ends below", func() bool { return !l.tab().Busy && l.tt.HasExactText("↓ New message") })
+	l.until("it ends below", func() bool { return !l.tab().Busy && l.newBelow() })
 	l.settle(300 * time.Millisecond)
 	l.shot(shots, "qa-ended-scrolled-up")
-	if err := l.tt.Click("New message"); err != nil {
-		t.Fatalf("no chip for the answer that ended below: %v", err)
+	if err := l.tt.Click("Jump to latest"); err != nil {
+		t.Fatalf("no jump key for the answer that ended below: %v", err)
 	}
 	l.settle(500 * time.Millisecond)
 	l.shot(shots, "qa-new-message")
@@ -593,7 +590,7 @@ func TestLiveLongRunWithABackgroundJob(t *testing.T) {
 	l.save(linesDir, "long-run")
 }
 
-// Mid-run, a follow-up is queued (⏎) and a steer sent (⌘⏎): both wait over the composer, the steer
+// Mid-run, a follow-up is queued (⏎) and a steer sent (⌘⏎): both wait in the log, the steer
 // lands after the step under way, the follow-up once the run ends.
 func TestLiveQueueAndSteer(t *testing.T) {
 	linesDir, shots := liveDirs(t)
@@ -609,7 +606,7 @@ func TestLiveQueueAndSteer(t *testing.T) {
 	l.until("the migration runs", func() bool { return l.tt.HasText("running sleep 5") })
 	l.say("Then add it to the changelog.", cmd)
 	l.say("Use the staging database, not the default one.", 0)
-	l.until("both wait over the composer", func() bool {
+	l.until("both wait in the log", func() bool {
 		return l.tt.HasExactText("queued") && l.tt.HasExactText("steering")
 	})
 	l.shot(shots, "queued-and-steering")
@@ -693,7 +690,7 @@ var stopped = faux.Factory(func(ctx context.Context, _ ai.Context, _ *ai.StreamO
 	return &ai.AssistantMessage{StopReason: ai.StopReasonAborted, ErrorMessage: &msg}, nil
 })
 
-// esc stops a run under way, as the pill's cap says, well before its command would end.
+// esc stops a run under way, well before its command would end.
 func TestLiveStop(t *testing.T) {
 	linesDir, shots := liveDirs(t)
 	l := newLive(t, 1280, 800, 60, ui.TesterOptions{})
@@ -732,9 +729,9 @@ func (l *live) count(text string) int {
 }
 
 // The invariants a real conversation keeps, on the real stack and fast enough for every run: the
-// pill says the step in the present, the log's last line sits right above the dock with no empty
-// band, a queued message stays over the composer until it lands in the log and then leaves it, a
-// run that ends while the log is scrolled up brings the new message chip, and esc stops a run.
+// live list says the step in the present right under the log's last line with no empty band, a
+// queued message waits under it until it lands, shown once throughout, a run that ends while the
+// log is scrolled up puts the dot on the jump key, and esc stops a run.
 func TestLiveConversationKeepsItsShape(t *testing.T) {
 	shots := ""
 	if os.Getenv("ORB_LIVE") == "1" {
@@ -751,21 +748,21 @@ func TestLiveConversationKeepsItsShape(t *testing.T) {
 	})
 	l.open()
 	l.say("Check the build.", 0)
-	l.until("the pill names the step in the present", func() bool { return l.tt.HasExactText("running sleep 1; echo 'build ok'") })
-	if gap := l.gapAboveDock("Checking the build first."); gap < 0 || gap > 60 {
-		t.Fatalf("a %.0fpx band between the log and the pill", gap)
+	l.until("the live list names the step in the present", func() bool { return l.tt.HasExactText("running sleep 1; echo 'build ok'") })
+	if gap := l.gapBelow("Checking the build first."); gap < 0 || gap > 60 {
+		t.Fatalf("a %.0fpx band above the live line", gap)
 	}
 
 	const queued = "Then add it to the changelog."
 	l.say(queued, cmd)
-	l.until("the message waits over the composer", func() bool { return l.tt.HasExactText("queued") })
-	if gap := l.gapAboveDock("Checking the build first."); gap < 0 || gap > 60 {
-		t.Fatalf("a %.0fpx band between the log and the dock with a queued row", gap)
+	l.until("the message waits in the log", func() bool { return l.tt.HasExactText("queued") })
+	if gap := l.gapBelow("Checking the build first."); gap < 0 || gap > 60 {
+		t.Fatalf("a %.0fpx band above the live line with a queued message", gap)
 	}
-	l.until("the queued message lands and leaves the dock", func() bool {
+	l.until("the queued message lands", func() bool {
 		waiting, shown := l.tt.HasExactText("queued"), l.count(queued)
 		if !waiting && shown == 0 {
-			t.Fatalf("the queued row left before its message landed: %q", l.tt.Texts())
+			t.Fatalf("the queued bubble left before its message landed: %q", l.tt.Texts())
 		}
 		return !waiting && shown == 1 && l.tt.HasText("Added it to the changelog.") && !l.tab().Busy
 	})
@@ -784,11 +781,11 @@ func TestLiveConversationKeepsItsShape(t *testing.T) {
 		t.Fatalf("scrolled up, the conversation's start is not on screen: %q", l.tt.Texts())
 	}
 	l.until("the answer ends while scrolled up", func() bool { return !l.tab().Busy })
-	l.until("the new message chip", func() bool { return l.tt.HasExactText("↓ New message") })
+	l.until("the dot for what is new", l.newBelow)
 	if at, ok := l.tt.Find(top); !ok || at.Y != held.Y {
 		t.Fatalf("the log moved under the person while the answer ended: %v then %v", held, at)
 	}
-	l.shot(shots, "shape-chip")
+	l.shot(shots, "shape-new-below")
 
 	l.say("Build the release.", 0)
 	l.until("the build runs", func() bool { return l.tt.HasExactText("running sleep 30; echo built") })

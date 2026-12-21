@@ -697,8 +697,9 @@ type translation struct {
 	streamed        string      // the last streamed message.id
 	blocks          map[int]int // API content index -> partial content index
 	args            map[int]*strings.Builder
-	tools           map[string]string // started, unanswered tool calls
-	seen            map[string]bool   // every started tool call
+	tools           map[string]string    // started, unanswered tool calls
+	began           map[string]time.Time // when each of them started
+	seen            map[string]bool      // every started tool call
 	last            *ai.AssistantMessage
 	results         []*ai.ToolResultMessage
 	result, errored bool
@@ -1106,9 +1107,14 @@ func (t *translation) taskActivity(task *nativeTask, state work.State, detail st
 }
 
 func (t *translation) toolResult(id string, content ai.ToolResultContent, isError bool, details json.RawMessage) error {
-	result := &ai.ToolResultMessage{ToolCallID: id, ToolName: t.tools[id], Content: content, Details: details, IsError: isError, Timestamp: time.Now().UnixMilli()}
+	now := time.Now()
+	result := &ai.ToolResultMessage{ToolCallID: id, ToolName: t.tools[id], Content: content, Details: details, IsError: isError, Timestamp: now.UnixMilli()}
+	if at, ok := t.began[id]; ok {
+		ms := now.Sub(at).Milliseconds()
+		result.DurationMS = &ms
+	}
 	for _, event := range []engine.AgentEvent{
-		engine.ToolExecutionEndEvent{ToolCallID: id, ToolName: result.ToolName, IsError: isError, Result: engine.AgentToolResult{Content: content, Details: details}},
+		engine.ToolExecutionEndEvent{ToolCallID: id, ToolName: result.ToolName, IsError: isError, Result: engine.AgentToolResult{Content: content, Details: details}, DurationMS: result.DurationMS},
 		engine.MessageStartEvent{Message: result},
 		engine.MessageEndEvent{Message: result},
 	} {
@@ -1118,6 +1124,7 @@ func (t *translation) toolResult(id string, content ai.ToolResultContent, isErro
 	}
 	t.results = append(t.results, result)
 	delete(t.tools, id)
+	delete(t.began, id)
 	delete(t.progress, id)
 	return nil
 }
@@ -1198,9 +1205,9 @@ func (t *translation) start(call *ai.ToolCall) error {
 		return nil
 	}
 	if t.seen == nil {
-		t.seen = map[string]bool{}
+		t.seen, t.began = map[string]bool{}, map[string]time.Time{}
 	}
-	t.tools[call.ID], t.seen[call.ID] = call.Name, true
+	t.tools[call.ID], t.began[call.ID], t.seen[call.ID] = call.Name, time.Now(), true
 	return t.emit(t.ctx, engine.NewToolExecutionStartEvent(call))
 }
 

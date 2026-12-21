@@ -38,7 +38,7 @@ fun ColumnScope.SettingsScreen(c: Ctx) {
     }
     TitleCard("設定", "Settings", Modifier.padding(start = 20.dp, end = Margin, top = 2.dp, bottom = 10.dp))
     Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
-        Column(Modifier.fillMaxWidth().clip(Bubble), verticalArrangement = Arrangement.spacedBy(Gap)) {
+        Column(Modifier.fillMaxWidth().clip(Card), verticalArrangement = Arrangement.spacedBy(Gap)) {
             Section.entries.forEach { s ->
                 val waiting = mcp.orEmpty().count { it.enabled && it.oauth && !it.signedIn }
                 val (count, ink) = when (s) {
@@ -185,7 +185,7 @@ private fun ColumnScope.ShortcutsPage(c: Ctx) = SettingsPage(c, Section.Shortcut
         SetRow("Settings") { KeyRow("ctrl", ",") }
         SetRow("Zoom in, out, back") { KeyRow("ctrl", "=", "-", "0") }
         SetRow("Full screen") { KeyRow("F11") }
-        SetRow("Back") { KeyRow("esc") }
+        SetRow("Stop the run, else back") { KeyRow("esc") }
     }
     SetGroup("a conversation") {
         SetRow("Its composer") { KeyRow("ctrl", "L") }

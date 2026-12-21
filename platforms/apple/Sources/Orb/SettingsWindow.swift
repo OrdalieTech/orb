@@ -602,7 +602,7 @@ struct SegmentedKeys: View {
                         .fixedSize()
                         .padding(.horizontal, 9)
                         .frame(minHeight: 26)
-                        .background(on ? Ink.fg : .clear, in: RoundedRectangle(cornerRadius: 3))
+                        .background(on ? Ink.fg : .clear, in: RoundedRectangle(cornerRadius: Metric.choice))
                         .frame(minHeight: 36)
                         .contentShape(Rectangle())
                 }
@@ -611,7 +611,7 @@ struct SegmentedKeys: View {
             }
         }
         .padding(.horizontal, bare ? 0 : 2)
-        .background(bare ? .clear : Ink.settingsKey, in: RoundedRectangle(cornerRadius: Metric.row).inset(by: 0))
+        .background(bare ? .clear : Ink.settingsKey, in: RoundedRectangle(cornerRadius: Metric.row))
         .frame(minHeight: 30)
     }
 }

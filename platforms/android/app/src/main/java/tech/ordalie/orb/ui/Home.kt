@@ -8,7 +8,6 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
@@ -79,7 +78,7 @@ fun HomeBar(c: Ctx) =
         Square("new conversation", onClick = { c.nav.go(Screen.New) }) { PlusIcon(p.mute, size = 14.dp) }
     }
 
-/** A square icon button, radius 4, one fill step up from the side. */
+/** A square icon button, one fill step up from the side. */
 @Composable
 fun Square(description: String, modifier: Modifier = Modifier, onClick: () -> Unit, glyph: @Composable () -> Unit) =
     Box(modifier.size(38.dp).press(onClick = onClick).clip(Pane).background(p.float).semantics { contentDescription = description }, contentAlignment = Alignment.Center) { glyph() }
@@ -326,8 +325,8 @@ private fun HoverKey(description: String, onClick: () -> Unit, glyph: @Composabl
 @Composable
 private fun DeleteConfirm(onDelete: () -> Unit, onKeep: () -> Unit) = Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
     T("Delete forever?", Modifier.weight(1f, fill = false), size = Size.Secondary, color = failInk(), lines = 1)
-    Box(Modifier.clip(Soft).background(p.crimson).press(onClick = onDelete).padding(horizontal = 8.dp, vertical = 3.dp)) { T("delete", size = Size.Caption, color = Ink.White, lines = 1, mono = true) }
-    Box(Modifier.clip(Soft).background(p.recessed).press(onClick = onKeep).padding(horizontal = 8.dp, vertical = 3.dp)) { T("keep", size = Size.Caption, color = p.fg, lines = 1, mono = true) }
+    Box(Modifier.clip(Pane).background(p.crimson).press(onClick = onDelete).padding(horizontal = 8.dp, vertical = 3.dp)) { T("delete", size = Size.Caption, color = Ink.White, lines = 1, mono = true) }
+    Box(Modifier.clip(Pane).background(p.recessed).press(onClick = onKeep).padding(horizontal = 8.dp, vertical = 3.dp)) { T("keep", size = Size.Caption, color = p.fg, lines = 1, mono = true) }
 }
 
 /**
@@ -435,7 +434,7 @@ private fun HomeRow(
     val news = e.unread > 0
     Column(
         modifier.fillMaxWidth().height(if (wide) (if (two) 52.dp else 34.dp) else if (two) 66.dp else 48.dp)
-            .clip(RoundedCornerShape(8.dp)).hoverable(source).press(onLong = onLong, onClick = onClick).padding(horizontal = 10.dp)
+            .clip(Pane).hoverable(source).press(onLong = onLong, onClick = onClick).padding(horizontal = 10.dp)
             .semantics { if (news) stateDescription = "${e.unread} new" },
         verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
     ) {
@@ -539,7 +538,7 @@ fun ColumnScope.NewScreen(c: Ctx) {
 
 @Composable
 private fun Onboarding(hasPaired: Boolean, onConnect: () -> Unit, onPair: () -> Unit, onDismiss: () -> Unit) =
-    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp).clip(Pane).background(p.raised).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp).clip(Card).background(p.raised).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             T("Welcome to Orb", Modifier.weight(1f), size = Size.Title, weight = Strong)
             Box(Modifier.press(onClick = onDismiss).semantics { contentDescription = "close" }.padding(6.dp)) { CloseIcon(p.meta, size = 12.dp) }
@@ -582,7 +581,7 @@ private fun Notice(c: Ctx) {
         }
         else -> return
     }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).clip(Pane).background(p.raised).press(onClick = act).padding(horizontal = 14.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).clip(Card).background(p.raised).press(onClick = act).padding(horizontal = 14.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
         T(text, Modifier.weight(1f), size = Size.Secondary, weight = Medium, color = if (failed) failInk() else p.mute, lines = 2)
         if (next != null && linux.state.isEmpty()) Box(Modifier.press {
             val until = System.currentTimeMillis() + Release.SNOOZE_MS

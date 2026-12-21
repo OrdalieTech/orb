@@ -24,9 +24,8 @@ match the intent and say so in the commit body.
    dial arcs. The one exception is the question takeover, which is full vermilion on purpose.
 5. **Flat content, lifted controls.** Everything is separated by tone, never by lines: no
    outlined boxes, no side borders or accent stripes, no seams. What floats over content
-   (composer, running pill, menus, sheets) sits one fill step brighter than what is under it.
-   Only floating controls (the running pill, the Duo rail, round icon buttons, the jump to
-   latest key) also lift, with one soft shadow; content surfaces never cast one.
+   (composer, menus, sheets) sits one fill step brighter than what is under it.
+   Only floating controls (the Duo rail, round icon buttons, the jump to latest key) also lift, with one soft shadow; content surfaces never cast one.
 6. **Lowercase, plain labels.** No uppercase or letter-spaced micro-labels, no numbered section
    labels, no text under 12px, prose at most 70 characters wide.
 7. **Frequent actions are instant.** Anything done 100 times a day (switching conversations,
@@ -41,7 +40,7 @@ All text is at least 4.5:1 against its surface; `faint` is the floor for text.
 |---|---|---|---|
 | `side` | `#0A0B0A` | `#DADAD8` | sidebar |
 | `panel` | `#121312` | `#E7E7E5` | main pane background |
-| `raised` | `#191A18` | `#F3F3F2` | composer, running pill, code, roster hover, assistant bubble (dark) |
+| `raised` | `#191A18` | `#F3F3F2` | composer, code, roster hover, assistant bubble (dark) |
 | `recessed` | `#1F201D` | `#DCDCDA` | assistant bubble (light), inline code, keys, chip hover |
 | `sunk` | `#2A2B27` | `#CDCDCA` | user bubble, active and hovered sidebar row, done stamp |
 | `track` | `#34352F` | `#C2C2BF` | the faint full-range line under every drawn value |
@@ -57,9 +56,8 @@ All text is at least 4.5:1 against its surface; `faint` is the floor for text.
 | `active` | `#5ABDAC` | `#0F6B5C` | approved (承認), timeline end node |
 | `plus` / `minus` | `#5CC48F` / `#FF7A5C` | `#1E7E5B` / `#B23A1E` | diff counts |
 
-Floating surfaces (composer, running pill, menus, sheets) use `raised` in light and `recessed`
-in dark. Floating controls add one soft shadow, `0 2px 8px` black at 6% (the running pill a
-lighter `0 1px 3px` at 5%, owner on the Duo: "too present… too big shadow"), in both themes;
+Floating surfaces (composer, menus, sheets) use `raised` in light and `recessed`
+in dark. Floating controls add one soft shadow, `0 2px 8px` black at 6%, in both themes;
 the composer stays flat. Panels and windows over content (the model
 panel, menus, pickers, the Settings window) get a hairline edge, `0 0 0 1px` black at 9% in light
 and white at 8% in dark, and a two-layer shadow: panels `0 2px 6px` at 6% plus `0 8px 24px` at
@@ -96,10 +94,14 @@ on New, 76 on the question. Phones and the Duo's outer screen read a little smal
 14.5 prose, 14 messages and composer, 13.5 UI, 12.5 step lines, 15 titles, 12 captions; the
 Duo's inner screen uses 15, 14.5, 14, 13, 15 and 12.5.
 
-**Shape and space.** Radius 2 for stamps and keys, 4 for rows, chips, code, buttons and the send
-button, 6 for message bubbles, choices and the composer. Floating controls are fully round: the
-running pill and the Duo rail are capsules, a floating icon button (the phone's new button, a
-rail item's selection) is a circle. Nothing else is round. 4px grid; rows 7 to 8 vertical padding; 2px between stacked rows. Strokes for drawn data
+**Shape and space.** One scale on every app (owner, 2026-12-21: "we like the menus with curves",
+the iOS app being the reference): 2 for stamps and key glyphs, 6 for a choice inside segmented
+keys, 8 for rows, chips, code, step lists, buttons and the send button, 10 for message bubbles
+and choices, 12 for the composer, menus, popovers and grouped cards, 16 for windows and sheets
+the app draws itself. What sits inset in a panel takes the next step down, so the two curves run
+together. Floating controls are fully round: the
+Duo rail is a capsule, a floating icon button (the phone's new button, a
+rail item's selection) is a circle. 4px grid; rows 7 to 8 vertical padding; 2px between stacked rows. Strokes for drawn data
 are 1.25px (scale with density), round caps and joins.
 
 ## Layout
@@ -194,15 +196,15 @@ model selector) keep 24 of margin to the window edge and scroll inside. Checked 
   puts the assistant's messages first. Messages sit in tinted bubbles (owner, 2026-12-20,
   prototype `v22-balance-*`): the assistant's words in a left-aligned bubble one step darker than
   the pane in light (`recessed`) and one step lighter in dark (`raised`), never brighter than the
-  pane in light, radius 6, padding 11×15, at most 620 wide or 86% of the column (92% on phones);
+  pane in light, radius 10, padding 11×15, at most 620 wide or 86% of the column (92% on phones);
   inline code inside it sits on the next step (`sunk` in light, `recessed` in dark). Only words
   go in the bubble: code blocks, tables, images, diagrams and opened step lists sit under it at
   the column's full width, so nothing wraps inside a narrow bubble. Consecutive bubbles of one
   answer stack 4px apart. The user's message is a right-aligned bubble one step darker still
   (`sunk`, 72% max). The machine's work sits between them as quiet work lines, never in a
   bubble: bubbles change nothing about the work line, its opened step list, the aligned step
-  rows or the run timeline, which keep their place, width and alignment in the column. The dock floats over the bottom of the log: the running pill when the agent
-  works, then the composer (its model chip hidden when a bot's model is fixed). When the
+  rows or the run timeline, which keep their place, width and alignment in the column. Under the log comes the composer and nothing
+  between them (its model chip hidden when a bot's model is fixed). When the
   assistant offers choices, they sit under its message as `recessed` reply chips.
 - **Work line.** Consecutive steps fold into one quiet line where they happened in the turn, so a
   turn that alternates prose and tools keeps its order. The line is one readable sentence in
@@ -211,38 +213,34 @@ model selector) keep 24 of margin to the window edge and scroll inside. Checked 
   named file or command sits in Term Curly `meta`. Then the outcome when there is one (`42 passed`
   in `active`, `1 failed` in crimson), the duration in Light numerals, and a chevron. Collapsed by
   default; a failed step opens its line by itself so nothing that went wrong hides. Opening shows
-  the step list: a `raised` (light) or `recessed` (dark) block, radius 4, with the labelled run
+  the step list: a `raised` (light) or `recessed` (dark) block, radius 8, with the labelled run
   timeline across its top, then one row per step: the verb in Orb Sans `faint` (read, edited, ran,
   searched, fetched, delegated, thought), the target in Term Curly, the result, the duration.
-  Thinking is a step like any other (`thought 8s`, opening to the text). While the agent works,
-  the line lists what is done and the running pill carries the current step, so nothing repeats.
-- **Running pill.** Centred above the composer, a capsule with one soft shadow: 作業中 stamp, the current step in Term Curly,
-  the live trace, the running time in amber Light numerals, `esc` to stop. It sits close to the
-  field, 6 above the composer, and is 30 tall. Its width never changes while it runs (owner,
-  "not a huge fan of the floating chip changing width progressively… fixed width and a nice fly
-  update transition"): the step has a fixed slot, 150 on phones and 260 on wide panes, cut with
-  an ellipsis, and a new step flies in from below while the old one leaves upward, both clipped
-  by the slot (160 ms, cut under reduced motion). The step always says
-  what happens now, in the present, from the view's process (`verb` is present tense for tools):
-  `running go test ./...`, `editing sidebar.go`, `thinking` before any tool, `writing` while
-  the answer streams. With several at once it names the newest and adds `+2` in Term Curly
-  `faint`; it never counts verbs (no `2 rans`). Nothing is a mystery: what else runs is listed
-  over the pill (see Process list), and the pill only toggles that list.
-- **Waiting.** When the run has answered but its turn stays open on background work
-  (`tabs[].waiting`: a backend holds the turn until its background tasks end), it is not
-  working any more: the pill says 待機 (the `sunk` stamp), `waiting on` and the newest background
-  task's title (`+N` for the rest), and the elapsed time of that task in `meta` numerals rather
-  than amber. The process list shows. `esc` still stops it.
-- **Process list.** Everything a turn runs besides its current step (subagents, background jobs,
-  peer exchanges, parallel tool calls) is one quiet list stacked over the pill, newest last,
-  shown by itself whenever a subagent, a job or a peer is live (parallel tools alone keep it
-  folded behind `+N`). Each row is one line on the pill's fill, radius 6, 32 tall: state stamp
-  (作業中, 待機 when queued, 完了, 失敗), the verb in Orb Sans `faint` (`running`, `scout`,
-  `job`), the command or title in Term Curly, the latest progress line in `meta` after a ` · `
-  when there is room, and the elapsed time from `started` in Light numerals at the right. At
-  most 4 rows, then `+N more` opens the rest; a row opens what it was given and returned. A row
-  that finished stays 1.5 s with 完了, then leaves with a 120 ms fade. The list never covers the
-  last line of the log: the log's bottom padding follows the dock's real height.
+  Thinking is a step like any other (`thought 8s`, opening to the text). While the agent works
+  its last line is the live one (see Under way).
+- **Under way.** The conversation itself says what the agent does; nothing ever sits above the
+  composer (owner, 2026-12-21: "I really don't like the small toasts above the main input… I
+  preferred the written steps next to the message with then the box showing the curves"): no
+  pill, no stacked rows, no chips. The turn's last work line is live, at the end of the log: what
+  is done so far in its sentence, then the running time in amber Light numerals, and at its right
+  end the trace of what it streams (120×18, 56×16 on phones; none while it only waits). Its step list is
+  open under it while the run lasts: the timeline of curves across the top, the segment under
+  way drawn in amber, then the last 5 steps (earlier ones behind `+N earlier`, two or more), the current one
+  last: the 作業中 stamp, the step in the present in Term Curly (`running go test ./...`, from
+  the view's process) and its own time in amber. Before the first tool, and while the answer
+  streams, there is only the line, `thinking` or `writing`, with the stamp and the time; while
+  the first step runs and nothing is done yet, it reads `Working`. With several tools at once
+  the timeline grows the newest and the others are rows. When
+  prose follows, that group folds to its quiet line and the next group is the live one; when the
+  run ends the list folds too, unless the person opened it. The composer's stop key and `esc`
+  stop the run. A question put off is a line in the same place: 問, the question, and it reopens.
+- **Beside the step.** Subagents, background jobs, peer exchanges and parallel tool calls are
+  rows of the same list, after the steps, newest last: state stamp (作業中, 待機 when queued,
+  完了, 失敗), the verb in Orb Sans `faint`, the title in Term Curly, the latest progress line in
+  `meta` when there is room, the time from `started` at the right. Only what this
+  run started shows. At most 4, then `+N more`; a row opens what it was given and returned. When only background work is left
+  (`tabs[].waiting`), the live line says 待機 `waiting on` and the newest task's title, its time
+  in `meta` rather than amber.
 - **Message actions.** Any message can be held for its actions (owner, "I should be able to hold
   a message to do actions such as copy it"): a long press on touch, a right-click or a quiet
   `⋯` on hover on desktop and web, opening the platform's own menu. An answer: `Copy` (the
@@ -254,30 +252,25 @@ model selector) keep 24 of margin to the window edge and scroll inside. Checked 
   On desktop and web the text stays selectable with the pointer; on phones a long press opens
   the menu instead of selecting a word, `Select text` in it makes the bubble selectable, and
   links open on a tap.
-- **Queued messages.** What is sent while a run is under way waits over the composer, never as
-  a note in the log (`tabs[].queued`, oldest first): one compact row each on the pill's fill,
-  radius 6, the message's first line in Orb Sans 13 `fg`, and before it `queued` (lands when
-  the run ends) or `steering` (lands after the current step) in Term Curly 12 `faint`. At most
-  3 rows, then `+N queued`. A row leaves the moment its message lands, when it appears in the
-  log as the user's bubble, so nothing shows twice. Sending during a run steers it by default
+- **Queued messages.** What is sent while a run is under way (`tabs[].queued`, oldest first) shows
+  at once at the end of the log, under the live work line, as your bubble at 60%, with `steering`
+  (lands after the current step) or `queued` (lands when the run ends) in Term Curly 12 `faint`
+  under it. When it lands, that bubble leaves as the real one appears in its place in the log, so
+  nothing shows twice. Sending during a run steers it by default
   (owner, 2026-12-21, "by default it should be steering"): the send key reads `steer` and Enter
   steers; `⌘⏎` (`Ctrl+Enter` off the Mac) queues for when the run ends, and touch screens put a
   quiet `queue` key beside send. A command or a `!` line is sent as it is, never steered.
 - **Your last message.** While the user's latest message is scrolled above the log's top edge, a
-  thin band sits under the header: 28 tall, the full column width, the pill's fill at 92% with
-  a hairline under it, `↑` and the message's first line in Orb Sans 12.5 `meta`, cut with an
+  row sits under the header: 28 tall, the full column width, solid on the composer's fill at
+  radius 8, `↑` and the message's first line in Orb Sans 12.5 `meta`, cut with an
   ellipsis. A click scrolls (eased 240 ms) to that message under the header. It fades in and out
   in 120 ms and never shows while the message is on screen.
-- **New message chip.** When the agent finishes (a run ends, or it answers and waits) while the
-  start of its new message is not on screen, the pill's place takes a chip: `↓ New message`, Orb
-  Sans 13 `fg` on the pill's fill, capsule, soft shadow, with the device diamond when the
-  conversation is not this computer's. A click scrolls (eased 240 ms, cut under reduced motion)
-  so the new message's first line sits under the header, never to the very bottom of a long
-  answer. The chip goes as soon as that first line is seen, or with the next message sent. A
-  message arriving from elsewhere while scrolled up (a peer, a steer from another device) brings
-  the same chip, `↓ 2 new messages` when more arrive. On phones it sits over the composer, the
-  same way.
-- **Composer.** A floating box (one fill step up, no shadow), radius 6: the text (`Message, or / for commands`),
+- **Jump to latest.** Scrolled up from the end, one round `↓` key floats in the log's bottom right
+  corner, 16 from the edges, never centred over the composer. When something new arrived below
+  (a run ended, an answer, a message from elsewhere) it carries the small `active` dot that means
+  unread. A click scrolls (eased 240 ms, cut under reduced motion) to the start of what is new,
+  its first line under the header, or to the end when nothing is.
+- **Composer.** A floating box (one fill step up, no shadow), radius 12: the text (`Message, or / for commands`),
   then a foot: attach, the device and folder chip, then right-aligned the model with its level
   bars, the context mini dial with percent, the plan mini orbits with percent (opens Usage), and
   the square send button (stop while running).
@@ -325,7 +318,7 @@ model selector) keep 24 of margin to the window edge and scroll inside. Checked 
 **Phones and narrow Web.** One column. Home is the activity list (the sidebar's one-line rows, 48 tall
 for the finger, 66 with a second line, and its date labels, full width, search and new at the top, the grid button at the bottom; search
 pushes the search panel as a page with its field focused) with the composer at the bottom starting a new conversation and the route
-above it. A conversation is header, log and floating dock; the composer foot keeps the model,
+above it. A conversation is header, log and composer; the composer foot keeps the model,
 context dial and plan orbits (tapping them opens a sheet with the Usage content). Overview is the
 roster as two-line rows with no leading stamp: title and preview, then device, trace, elapsed
 and the context dial. The question takeover is the same full-screen vermilion page. A
@@ -352,7 +345,7 @@ another agent started names its starter in its header and in search (`<device> �
   conversation fills the trailing page, and the hinge gap is plain `panel`. Overview and Usage
   open on the trailing page so the list stays in reach.
 - Tabletop (horizontal hinge, half open, like a laptop): the upper page reads (header and log, or
-  the Overview roster, or the Usage orbits); the lower page acts (running pill, route, composer,
+  the Overview roster, or the Usage orbits); the lower page acts (route, composer,
   the window strip of open conversations), where the thumbs and the keyboard are. The question
   takeover splits the same way: kanji, source, question and detail above the hinge, the choices
   and keys below it.
@@ -362,7 +355,7 @@ another agent started names its starter in its header and in search (`<device> �
 **Settings (設定).** Structured like a good chat app's settings, in Orb's look (prototype
 `v20-settings-*`):
 
-- **Window.** On wide screens a window over the frosted veil (see the floating surfaces rule), up to 880×620, radius 6, its fill `#EDEDEB` in light and `#1C1D1B` in dark: a nav on the
+- **Window.** On wide screens a window over the frosted veil (see the floating surfaces rule), up to 880×620, radius 16, its fill `#EDEDEB` in light and `#1C1D1B` in dark: a nav on the
   left (`side` fill; `panel` in dark) and the page on the right. `esc` closes it. On phones the
   nav is the first screen and each section pushes as its own page.
 - **Nav.** The 設定 Settings title card, then one row per section: a 16px monoline icon (one stroke
@@ -373,12 +366,12 @@ another agent started names its starter in its header and in search (`<device> �
   and menu (folders, providers, plugins, colour, rename, forget), then sync, pairing (invite, scan
   or paste) and shared files; there is no separate Machines section (owner, 2026-12-20). The footer gives the version (`Orb 0.35.1, up to date`).
 - **Page.** The section's kanji title card and name, then groups: a lowercase caption in `faint`,
-  and rows on a tonal fill (`raised` on light, `recessed` on dark), 2px apart, the group radius 6.
+  and rows on a tonal fill (`raised` on light, `recessed` on dark), 2px apart, the group radius 12.
   A row is 48 high: the label in Orb Sans 14, an optional one-line explanation in 12.5 `meta`
   under it, and the control on the right.
 - **Controls.** Segmented keys for two to four short choices (Term Curly 12.5, the chosen one
   filled `fg`); a dropdown key for long lists (`recessed`, the value in Term Curly and a chevron);
-  a square switch for on and off (34×18, radius 3, a 12px radius-2 knob; on is `fg`); actions as
+  a switch for on and off (a 34×18 capsule with a round 12px knob; on is `fg`); actions as
   keys. No outlines, no hairlines between rows.
 - Only settings the apps really have go in: each app maps its existing settings and screens
   (providers, accounts, machines, pairing, plugins, MCP servers, Mitosis, shortcuts, appearance,
@@ -436,9 +429,9 @@ moves through the gallery. Zoom eases in 160 ms, without easing under reduced mo
 
 - **Stamp.** Kanji on a filled radius-2 block, 20px tall: 作業中 `amber` on-amber text, 問
   `rupture` white, 失敗 `crimson` white, 承認 `active`, 完了 `sunk` with `meta` text (done is
-  quiet), 待機 `sunk`. Stamps live only in the running pill (作業中), the opened step list (承認 on
-  a passing test run, 失敗 on a failed step) and the question takeover; never in front of a
-  conversation in any list (sidebar, phone Home, Overview) and never in a collapsed work line.
+  quiet), 待機 `sunk`. Stamps live only in the live work line and its step list (作業中 on the step under
+  way, 承認 on a passing test run, 失敗 on a failed step) and the question takeover; never in front
+  of a conversation in any list (sidebar, phone Home, Overview) and never in a collapsed work line.
 - **Device diamond.** An 8px square rotated 45°, filled with the device hue; this computer uses
   `fg`. No number inside.
 - **Trace.** A smooth line through the samples (newest on the right) over a `track` baseline;
@@ -482,7 +475,9 @@ moves through the gallery. Zoom eases in 160 ms, without easing under reduced mo
 - **Earlier messages.** Loading older messages never moves what is on screen: the control turns
   into `Loading earlier messages` with the loader and cannot be pressed again, the older messages
   are inserted above with the scroll anchored to the row that was on screen, and after 10 s with
-  nothing it becomes pressable again.
+  nothing it becomes pressable again. They go on past a compaction, back to the first message:
+  `context compacted · from 312k tokens` marks the place, as any note, and what came before reads,
+  opens and edits like the rest. A conversation compacted while it shows keeps its messages.
 - **Route.** Stops on one `track` line: the device as a hue diamond, the rest as hollow 5px
   circles, value in Orb Sans 14.5 above a lowercase caption.
 - **Keys.** Radius-2 `recessed` blocks with the key glyph in Term Curly (`⌘N`, `/`, `esc`, `⏎`).
@@ -507,9 +502,8 @@ cutting straight to the end state.
 - **Stamps and previews.** State changes cross-fade in 150 ms (作業中 to 完了, 問 appearing, the
   preview line changing).
 - **Work line.** Opening and closing the step list animates its height over 180 ms ease-out.
-- **Running pill.** Appears with a 160 ms fade and 6px rise when the agent starts, leaves with a
-  120 ms fade when it stops; a new step flies into its fixed slot from below as the old one
-  leaves upward, 160 ms.
+- **Live work line.** Its step list opens and folds as any other (180 ms); a new step's row fades
+  in over 120 ms. The log stays pinned to its end while it grows, unless the person scrolled up.
 - **Live trace.** New samples slide in from the right continuously (one sample width per sample
   period, linear); the newest dot rides the line. Paused off-screen and when the window is hidden.
 - **Dial needle and arcs.** Ease to a new value over 240 ms.

@@ -1584,8 +1584,7 @@ function createOrbStore() {
       } else if (openParam === "split") {
         setTimeout(() => {
           focus("demo-tab-1");
-          splitActiveTile("right");
-          focus("demo-tab-2");
+          splitActiveTile("right", "demo-tab-2");
         }, 40);
       } else if (openParam) {
         setTimeout(() => focus(openParam), 30);

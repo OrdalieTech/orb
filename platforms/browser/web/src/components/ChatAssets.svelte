@@ -200,7 +200,6 @@
     width: 148px;
     height: 92px;
     padding: 0;
-    border: 1px solid var(--rule-soft);
     background: var(--bg);
     overflow: hidden;
     display: grid;

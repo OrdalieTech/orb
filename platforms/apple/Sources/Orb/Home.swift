@@ -33,7 +33,7 @@ struct HomeView: View {
                             OverviewView()
                         } else {
                             phoneBar
-                            ActivityList(onSide: false)
+                            ActivityList()
                                 .padding(.horizontal, 8)
                             SideFooter()
                                 .padding(.horizontal, 8)
@@ -69,7 +69,7 @@ struct HomeView: View {
             phoneBar
             HomeNotices(target: targetPeerID)
                 .padding(.horizontal, Metric.margin)
-            ActivityList(onSide: false)
+            ActivityList()
                 .padding(.horizontal, 8)
             // The Duo's trailing rail already holds Overview and the menu.
             SideFooter(grid: !duo.hasTrailingHardwareRail)
@@ -143,7 +143,7 @@ struct HomeView: View {
             tab: nil,
             placeholder: "Message, or / for commands",
             compact: compact,
-            onSend: { sendFromHome($0) },
+            onSend: { text, _ in sendFromHome(text) },
             nextStop: {
                 // The first ⇥ shows the focus on the current stop; the next ones move it.
                 if !keyed {

@@ -147,26 +147,64 @@ struct OrbKitTests {
         #expect(feed.pendingSend == nil)
     }
 
-    @Test("A sent message never sticks on Sending: queued behind a run it says so, and once taken any new echo clears it, wherever the window starts")
+    @Test("A sent message never sticks on Sending: once taken any new echo clears it, wherever the window starts")
     @MainActor
     func feedSentMessageSettles() throws {
         let feed = Feed()
         feed.applyPatch(at: 0, new: try decodeRows(#"[{"k":"1.0","kind":"you","text":"go"},{"k":"1.1","kind":"md","block":{"type":"p","spans":[{"t":"Working"}]}}]"#), preserveOnTransientEmpty: false)
 
-        // Sent during a run: the view's waiting note moves onto the bubble.
         feed.markPendingSend("and the tests")
-        feed.applyPatch(at: 2, new: try decodeRows(#"[{"k":"1.2","kind":"note","text":"queued · sends when this run ends"}]"#), preserveOnTransientEmpty: false)
-        #expect(feed.pendingSend == "and the tests")
-        #expect(feed.pendingNote == "queued · sends when this run ends")
-        #expect(feed.pendingNoteKey == "1.2")
 
         // Taken by the view, it lands in a window that dropped its first row, its echo marked as a
-        // peer's: it still clears, and the note goes with it.
+        // peer's: it still clears.
         feed.acceptPendingSend("and the tests")
         #expect(feed.pendingSend != nil)
         feed.applyPatch(at: 0, new: try decodeRows(#"[{"k":"1.1","kind":"md","block":{"type":"p","spans":[{"t":"Working"}]}},{"k":"2.0","kind":"you","via":"mitosis","text":"and the tests\n"}]"#), preserveOnTransientEmpty: false)
         #expect(feed.pendingSend == nil)
-        #expect(feed.pendingNote == nil)
+    }
+
+    @Test("The log carries what runs: the live group, its steps in the present, everything beside them, and the live line alone otherwise")
+    func liveInTheLog() throws {
+        func tab(_ json: String) throws -> OrbKit.Tab { try JSONDecoder().decode(OrbKit.Tab.self, from: Data(json.utf8)) }
+        let tools = #"{"id":"tool:a","kind":"tool","verb":"running","target":"go vet","started":1},{"id":"tool:b","kind":"tool","verb":"editing","target":"sidebar.go","started":2}"#
+        let job = #"{"id":"c","kind":"job","verb":"job","target":"soak test","started":3}"#
+        let earlier = #"{"k":"g0","kind":"run","live":true},{"k":"y","kind":"you","text":"go"}"#
+        let prose = #"{"k":"m","kind":"md"}"#
+        let group = #"{"k":"g1","kind":"run","live":true,"actions":[{"k":"a","verb":"bash","did":"ran","target":"go vet","live":true},{"k":"0"},{"k":"1"},{"k":"2"},{"k":"b","verb":"edit","did":"edited","target":"sidebar.go","live":true}]}"#
+        let rows = try decodeRows("[\(earlier),\(prose),\(group)]")
+
+        let working = try tab(#"{"busy":true,"processes":[\#(tools),\#(job)]}"#)
+        #expect(working.liveGroup(in: rows) == "g1")
+        #expect(rows[3].actions.filter(\.live).map(working.doing) == ["running go vet", "editing sidebar.go"])
+        #expect(working.beside(rows).map(\.id) == ["c"])
+        // A process no step shows is still listed.
+        #expect(working.beside(Array(rows.prefix(3))).count == 3)
+        // Steps under way stay in a shortened list, at its end.
+        #expect(rows[3].lastSteps(3).map(\.k) == ["2", "a", "b"] && rows[3].lastSteps(1).map(\.k) == ["a", "b"])
+
+        // Between two steps the last group stays live; once prose follows, or before any, none is.
+        let between = try decodeRows(#"[{"k":"y","kind":"you"},{"k":"g","kind":"run"}]"#)
+        #expect(working.liveGroup(in: between) == "g")
+        #expect(working.liveGroup(in: between + [rows[2]]) == nil && working.liveGroup(in: Array(rows.prefix(2))) == nil)
+        #expect(try tab(#"{"busy":true,"streaming":true}"#).step == "writing")
+        #expect(try tab(#"{"busy":true}"#).step == "thinking")
+
+        let waiting = try tab(#"{"waiting":true,"processes":[\#(job)]}"#)
+        #expect(waiting.step == "waiting on soak test" && waiting.liveGroup(in: between) == nil && waiting.beside(between).count == 1)
+        // What ended is listed only when this run started it, before what still runs, and is never waited on.
+        let old = #"{"id":"o","kind":"job","target":"old","state":"completed","started":1}"#
+        let done = #"{"id":"d","kind":"job","target":"done","state":"failed","started":9}"#
+        let later = try tab(#"{"waiting":true,"since":2,"processes":[\#(job),\#(old),\#(done)]}"#)
+        #expect(later.beside(between).map(\.id) == ["d", "c"] && later.step == "waiting on soak test")
+    }
+
+    @Test("What came after the person scrolled up starts at its first message, never at a step")
+    @MainActor
+    func firstNewRow() throws {
+        let feed = Feed()
+        feed.applyPatch(at: 0, new: try decodeRows(#"[{"k":"y","kind":"you"},{"k":"g","kind":"run"},{"k":"m.0","kind":"md"},{"k":"m.1","kind":"md"}]"#), preserveOnTransientEmpty: false)
+        #expect(feed.firstNew(after: "y")?.k == "m.0")
+        #expect(feed.firstNew(after: "m.1") == nil && feed.firstNew(after: "gone") == nil)
     }
 
     @Test("Incremental suffix patching skips identical no-ops, rejects negative offsets, and bumps revision on span changes")
@@ -580,18 +618,21 @@ struct OrbKitTests {
         #expect(passing.say.map(\.c) == [false, true, false])
         #expect(passing.passed == 42 && passing.failed == 0 && passing.ms == 11_400 && !passing.open)
         #expect(passing.approved && passing.hasWorkLine)
-        #expect(!passing.stepsOpen(chosen: nil) && passing.stepsOpen(chosen: true))
+        #expect(!passing.stepsOpen(chosen: nil, live: false) && passing.stepsOpen(chosen: true, live: false))
+        // Open while live and, scrolled up, until the person is back at the end; closing it holds.
+        #expect(passing.stepsOpen(chosen: nil, live: true) && !passing.stepsOpen(chosen: false, live: true))
+        #expect(passing.stepsOpen(chosen: nil, live: false, held: true))
 
         // Failed tests open the list by themselves, and closing it holds.
         #expect(failing.failed == 2 && failing.passed == 0 && !failing.approved)
-        #expect(failing.stepsOpen(chosen: nil) && !failing.stepsOpen(chosen: false))
+        #expect(failing.stepsOpen(chosen: nil, live: false) && !failing.stepsOpen(chosen: false, live: false))
 
         // A failure a later run made good still opens itself; the last run's passes earn 承認. A
         // group with an untimed step has no total.
-        #expect(fixed.approved && fixed.stepsOpen(chosen: nil) && fixed.ms == nil)
+        #expect(fixed.approved && fixed.stepsOpen(chosen: nil, live: false) && fixed.ms == nil)
 
         // While it runs the line says what is done and nothing is approved yet; before anything
-        // is done there is no line at all, only the running pill.
+        // is done it has no sentence of its own.
         #expect(running.hasWorkLine && !running.approved && running.ms == 600)
         #expect(!starting.hasWorkLine && starting.sayText.isEmpty && !starting.approved)
 
@@ -635,7 +676,7 @@ struct OrbKitTests {
         let allRuns = bundle.rowsByTab.values.flatMap { $0 }.filter { $0.kind == "run" }
         #expect(allRuns.allSatisfy { !$0.say.isEmpty })
         let failed = try #require(allRuns.first { $0.failed > 0 })
-        #expect(failed.open && failed.stepsOpen(chosen: nil) && !failed.approved)
+        #expect(failed.open && failed.stepsOpen(chosen: nil, live: false) && !failed.approved)
         #expect(failed.actions.contains { $0.failed })
         let texts = bundle.rowsByTab.values.flatMap { $0 }.map { $0.text + ($0.block?.plainText ?? "") }
         #expect(!texts.contains { $0.contains("\u{2014}") })

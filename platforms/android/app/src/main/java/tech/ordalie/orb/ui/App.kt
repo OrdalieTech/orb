@@ -8,7 +8,6 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.*
@@ -83,6 +82,10 @@ class Nav(private val rt: Runtime, private val scope: CoroutineScope) {
     val open: Tab? get() = rt.view.tab(shown)
     /** A message the view refused, for the prompt box it came from to take back: its tab ("" for Home) and text. */
     var unsent by mutableStateOf<Pair<String, String>?>(null)
+    /** Questions put off with `later`: a line at their log's end, which opens them again. */
+    val later = mutableStateListOf<tech.ordalie.orb.core.Ask>()
+    /** A message's menu is up. */
+    var held by mutableStateOf(false)
     /** Where Home's next message starts a conversation: a machine and a folder; null, this phone. */
     var target by mutableStateOf<Pair<String, String>?>(null)
     /** The route's current stop (device, folder, model, reasoning), which ⇥ moves. */
@@ -196,7 +199,11 @@ fun App(rt: Runtime, cites: SnapshotStateList<String>, onCite: () -> Unit, share
             val shell = top is Screen.Terminal
             val cmd = e.isMetaPressed || e.isCtrlPressed && (!shell || e.isShiftPressed)
             val shift = e.isShiftPressed && !(shell && !e.isMetaPressed)
+            val inDeck = top is Screen.Home && !nav.overview && picker == null && !nav.menu && deck == null && renaming == null && viewing == null && !nav.search && nav.open?.ask.let { it == null || it in nav.later }
             if (e.keyCode == KeyEvent.KEYCODE_ESCAPE && !shell) {
+                // In a conversation under way it stops the run.
+                val run = nav.open?.takeIf { inDeck && it.busy && !nav.held && nav.usage == null }
+                if (run != null) { if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) rt.view.send("abort", "tab" to run.id); return@shortcuts true }
                 // Back, but never out of the app, as Android's own Esc does on Home.
                 if (e.action == KeyEvent.ACTION_DOWN && activity.onBackPressedDispatcher.hasEnabledCallbacks()) activity.onBackPressedDispatcher.onBackPressed()
                 return@shortcuts true
@@ -211,7 +218,6 @@ fun App(rt: Runtime, cites: SnapshotStateList<String>, onCite: () -> Unit, share
                 val nextPage = stepPageIndex(tabs.indexOfFirst { it.id == nav.open?.id } + 1, by, tabs.size)
                 show(tabs.getOrNull(nextPage - 1)?.id)
             }
-            val inDeck = top is Screen.Home && !nav.overview && picker == null && !nav.menu && deck == null && renaming == null && viewing == null && !nav.search && nav.open?.ask == null
             if (e.action == KeyEvent.ACTION_DOWN && !cmd && !e.isAltPressed && inDeck && !nav.promptFocused) {
                 // Shift+Left / Shift+Right switch tabs when not focused in a text field.
                 if (e.isShiftPressed && (e.keyCode == KeyEvent.KEYCODE_DPAD_LEFT || e.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)) {
@@ -337,8 +343,8 @@ fun App(rt: Runtime, cites: SnapshotStateList<String>, onCite: () -> Unit, share
         // A question stops the world once its conversation is on screen; out of sight it waits, its
         // row marked 問 and its preview in red ink. The takeover wipes itself in and out.
         val asking = nav.open?.takeIf { top is Screen.Home && !nav.overview }
-        Overlay(asking?.ask, still = true, hold = 300) { a ->
-            Interrupt(a, asking?.let { listOf(it.where.ifEmpty { "This phone" }, it.name).joinToString(" · ") }.orEmpty()) { v -> asking?.let { t -> rt.view.send("answer", "tab" to t.id, "value" to v) } }
+        Overlay(asking?.ask?.takeIf { it !in nav.later }, still = true, hold = 300) { a ->
+            Interrupt(a, asking?.let { listOf(it.where.ifEmpty { "This phone" }, it.name).joinToString(" · ") }.orEmpty()) { v -> if (v == null) nav.later += a else asking?.let { t -> rt.view.send("answer", "tab" to t.id, "value" to v) } }
         }
         Overlay(rt.view.state.claim, still = true) { PairRequest(it, ctx) }
         Overlay(nav.usage) { id -> UsageSheet(rt.view.tab(id.ifEmpty { null }), ctx) { nav.usage = null } }

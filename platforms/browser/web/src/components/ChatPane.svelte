@@ -3,10 +3,9 @@
   import { collectConversationAssets } from "../lib/assets.js";
   import { clock, money } from "../lib/instrument.js";
   import { starterName } from "../lib/conversation.js";
-  import { collectTabActivity, hasVisibleText, named, stripAnsi } from "../lib/utils.js";
+  import { hasVisibleText, named, stripAnsi } from "../lib/utils.js";
   import VirtualTranscript from "./VirtualTranscript.svelte";
   import PromptBox from "./PromptBox.svelte";
-  import LiveActivityBar from "./LiveActivityBar.svelte";
   import ChatAssets from "./ChatAssets.svelte";
   import Icon from "./Icon.svelte";
 
@@ -25,8 +24,6 @@
   let rows = $derived(orb.rowsByTab[tab.id] || []);
   let assets = $derived(collectConversationAssets(rows, tab.cwd || ""));
   let visibleSlots = $derived((tab.slots || []).filter(s => hasVisibleText(s.lines)));
-  let activity = $derived(collectTabActivity(tab, rows));
-  let hasLiveActivity = $derived(!!activity.input || activity.processes.length > 0 || !!tab.busy);
   let entry = $derived((orb.home.entries || []).find(e => e.tab === tab.id) || null);
   let machine = $derived(orb.getMachine(tab.peer));
   let where = $derived(entry?.where || (machine?.self ? "this tab" : machine?.name || tab.where || ""));
@@ -93,24 +90,12 @@
 
   <VirtualTranscript
     bind:this={transcriptRef}
-    tabId={tab.id}
+    {tab}
     {rows}
-    earlier={!!tab.earlier}
-    loaded={!!tab.loaded}
-    asleep={!!tab.asleep}
-    busy={!!tab.busy}
-    streaming={!!tab.streaming}
-    {hasLiveActivity}
-    status={tab.status || ""}
-    sync={tab.sync || ""}
     dockSpace={dockH}
-    waiting={!!tab.waiting}
-    remote={!machine?.self}
-    {hue}
-    onEarlier={() => orb.send({ do: "earlier", tab: tab.id })}
   />
 
-  <!-- The dock floats over the bottom of the log: the running pill, then the composer. -->
+  <!-- The dock floats over the bottom of the log. -->
   <div class="dock" bind:clientHeight={dockH}>
     <div class="dock-col">
     {#if visibleSlots.length > 0}
@@ -131,8 +116,6 @@
     {#if assetsOpen && assets.total > 0}
       <ChatAssets {tab} {assets} onClose={() => (assetsOpen = false)} />
     {/if}
-
-    <LiveActivityBar {tab} {activity} {rows} {entry} />
 
     <PromptBox
       {tab}
@@ -255,7 +238,6 @@
   .dock-col {
     display: flex;
     flex-direction: column;
-    /* The running pill sits 6 above the composer. */
     gap: 6px;
     width: 100%;
     max-width: var(--col);

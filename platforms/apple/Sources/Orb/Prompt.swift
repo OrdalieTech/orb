@@ -19,7 +19,8 @@ struct PromptBox: View {
     var placeholder: String = "Message, or / for commands"
     var targetOverride: (machine: String, cwd: String)? = nil
     var compact: Bool = false
-    let onSend: (String) -> Void
+    /// The message, and whether it steers the run under way (else it waits for its end).
+    let onSend: (String, _ steer: Bool) -> Void
     /// ⇥ with nothing to complete moves the route's current stop.
     var nextStop: (() -> Void)? = nil
     /// Kept for callers; the composer always floats on its own.
@@ -110,7 +111,7 @@ struct PromptBox: View {
                     if c.now {
                         draft.wrappedValue = ""
                         pendingCursor = 0
-                        onSend("/" + c.name)
+                        onSend("/" + c.name, false)
                     } else {
                         let next = "/" + c.name + " "
                         draft.wrappedValue = next
@@ -260,6 +261,8 @@ struct PromptBox: View {
                     nextStop?()
                 case .enter:
                     submit()
+                case .queue:
+                    submit(steer: false)
                 case .escape where !choices.isEmpty:
                     found = []
                     if draft.wrappedValue.hasPrefix("/") { draft.wrappedValue = "" }
@@ -344,23 +347,18 @@ struct PromptBox: View {
                     PlanOrbits(orbits: orbits, width: 26, height: 14)
                 }
             }
-            if busy && hasInput, let tab {
-                Button {
-                    if let text = take() {
-                        haptic(.light)
-                        orb.send("steer", ["tab": tab.id, "text": text])
-                    }
-                } label: {
-                    Text("Steer")
-                        .font(.sans(13, .medium))
-                        .foregroundStyle(Ink.fg)
-                        .padding(.horizontal, 10)
-                        .frame(height: 30)
-                        .background(Ink.sunk, in: RoundedRectangle(cornerRadius: Metric.row))
+            if busy && hasInput {
+                Button { submit(steer: false) } label: {
+                    Text("queue")
+                        .font(.sans(13))
+                        .foregroundStyle(Ink.meta)
+                        .fixedSize()
+                        .padding(.horizontal, 8)
+                        .frame(height: 34)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.press)
-                .accessibilityLabel("Steer")
+                .accessibilityLabel("Queue for when the run ends")
             }
             sendButton(busy: busy, hasInput: hasInput)
                 .padding(.leading, 6)
@@ -451,7 +449,7 @@ struct PromptBox: View {
             }
             .buttonStyle(.press)
             .disabled(!hasInput)
-            .accessibilityLabel(busy ? "Queue" : "Send")
+            .accessibilityLabel(busy ? "Steer" : "Send")
         }
     }
 
@@ -494,10 +492,10 @@ struct PromptBox: View {
         return combined
     }
 
-    private func submit() {
+    private func submit(steer: Bool = true) {
         guard let text = take() else { return }
         haptic(.light)
-        onSend(text)
+        onSend(text, steer && tab?.busy == true)
     }
 
     private func handlePastedImages(_ images: [UIImage]) async {
@@ -894,7 +892,7 @@ struct Interrupt: View {
 }
 
 /// Hardware keyboard keys handled inside the prompt editor.
-enum Key { case up, down, enter, tab, escape }
+enum Key { case up, down, enter, queue, tab, escape }
 
 /// Native UITextView prompt editor hosted inside a strictly clipping viewport with conditional
 /// top/bottom alpha edge fades so long drafts scroll smoothly and never bleed over adjacent chrome.
@@ -1182,7 +1180,7 @@ final class KeyTextView: UITextView {
             let mods = k.modifierFlags
             switch k.keyCode {
             case .keyboardReturnOrEnter where !mods.contains(.shift) && !mods.contains(.alternate):
-                if onKey(.enter) { return }
+                if onKey(mods.contains(.command) ? .queue : .enter) { return }
             case .keyboardTab where mods.isEmpty:
                 if onKey(.tab) { return }
             case .keyboardUpArrow where mods.isEmpty:

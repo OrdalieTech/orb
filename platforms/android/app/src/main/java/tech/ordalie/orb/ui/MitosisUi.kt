@@ -250,7 +250,7 @@ fun ColumnScope.InviteScreen(c: Ctx) {
             T("on the computer, run", Modifier.weight(1f), label = true)
             T(if (inv == null) "creating" else "%d:%02d · single use".format(left / 60, left % 60), size = Size.Label, color = if (left > 0 || inv == null) p.meta else failInk())
         }
-        Box(Modifier.fillMaxWidth().clip(Pane).background(p.raised).padding(14.dp)) {
+        Box(Modifier.fillMaxWidth().clip(Card).background(p.raised).padding(14.dp)) {
             T("orb mitosis join " + code.ifEmpty { "…" }, size = Size.Secondary, color = if (left > 0) p.fg else p.meta, mono = true)
         }
         Row(
@@ -378,7 +378,7 @@ fun ColumnScope.JoinScreen(c: Ctx, text: String) {
                 if (!editing && inviter.isNotEmpty()) {
                     // A valid code reads as what it is: an invitation from one machine, for a while.
                     val left = (expires - System.currentTimeMillis() / 1000).coerceAtLeast(0)
-                    Column(Modifier.fillMaxWidth().clip(Pane).background(p.raised).padding(16.dp)) {
+                    Column(Modifier.fillMaxWidth().clip(Card).background(p.raised).padding(16.dp)) {
                         T("invitation from", label = true, color = p.meta)
                         T(inviter.substringAfterLast(':').take(8), Modifier.padding(vertical = 8.dp), size = 28.sp, weight = Strong, mono = true)
                         T(inviter, size = Size.Label, color = p.meta)

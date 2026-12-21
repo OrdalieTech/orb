@@ -282,7 +282,7 @@
     padding: 1px 5px;
     font-family: var(--font-mono);
     font-size: 0.87em;
-    border-radius: 4px;
+    border-radius: var(--r-row);
     background: var(--recessed);
   }
   .md-file-chip,
@@ -329,7 +329,7 @@
     color: var(--meta);
     background: transparent;
     border: 0;
-    border-radius: var(--r);
+    border-radius: var(--r-seg);
     transition: background-color var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out);
   }
   @media (hover: hover) {
@@ -366,7 +366,7 @@
     color: var(--meta);
     background: var(--sunk);
     border: 0;
-    border-radius: var(--r);
+    border-radius: var(--r-seg);
     opacity: 0;
     user-select: none;
     transition: opacity var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out);

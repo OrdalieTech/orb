@@ -98,7 +98,7 @@ class ScreenshotsTest {
         val script = listOf(
             "#!/bin/sh",
             "export PATH=/usr/bin:/bin",
-            "tail -f --pid=\$\$ '${feed.path}' &",
+            "tail -f '${feed.path}' &",
             "while IFS= read -r line; do",
             "  id=\$(printf '%s\\n' \"\$line\" | sed -n 's/.*\"id\":\"\\([^\"]*\\)\".*/\\1/p')",
             "  [ -z \"\$id\" ] && continue",
@@ -168,7 +168,7 @@ class ScreenshotsTest {
         .put("levels", JSONArray(listOf("low", "medium", "high", "xhigh"))).put("models", JSONArray(MODELS))
         .put("usage", usage).put("context_window", 200_000)
 
-    private val chief get() = tab("t-cos", "Chief of staff", "me", "This phone", "personal").put("busy", true).put("since", NOW - 4_000).put("cost", 0.08)
+    private val chief get() = tab("t-cos", "Chief of staff", "me", "This phone", "personal").put("busy", true).put("streaming", true).put("since", NOW - 4_000).put("cost", 0.08)
         .put("context", 0.12).put("tokens", 24_000).put("trace", trace(9))
 
     private val tabs get() = JSONArray()
@@ -677,8 +677,8 @@ class ScreenshotsTest {
         compose.onNodeWithText("Read 3 files, edited bucket.go, ran tests twice${GAP}42\u00A0passed${GAP}11.4s", substring = true).assertExists()
         compose.onAllNodesWithContentDescription(Mark.Approved.word).assertCountEquals(0)
         compose.onAllNodesWithText("go test -race -count=3 ./internal/ratelimit").assertCountEquals(0)
-        // Live, the line lists what is done; the running pill carries the step under way, once.
-        compose.onNodeWithText("Read 3 files, edited 2 files${GAP}›").assertExists()
+        // Live, the line lists what is done, its open list the step under way, once.
+        compose.onNodeWithText("Read 3 files, edited 2 files", substring = true).assertExists()
         compose.onAllNodesWithText("running go test -race ./internal/gateway").assertCountEquals(1)
         compose.onAllNodesWithText("2.5s", substring = true).assertCountEquals(0)
         compose.onAllNodesWithContentDescription("open steps")[1].performScrollTo().performClick()
@@ -709,56 +709,141 @@ class ScreenshotsTest {
         until("the rows never came") { rt.view.rows["t-gw"]?.size == rows.length() }
     }
 
-    /** Two tools at once: the pill names the newest in the present and counts the other; a tap opens the list. */
-    @Test fun pillRunning() {
-        gatewayWorld(gateway {
-            put("processes", JSONArray()
-                .put(proc("t1", "tool", "running", "go test -race ./internal/gateway", NOW - 40_000))
-                .put(proc("t2", "tool", "editing", "internal/gateway/limits.go", NOW - 6_000)))
-        })
-        draw { Chat(it, rt.view.tab("t-gw")!!) }
-        compose.onNodeWithText("editing internal/gateway/limits.go").assertIsDisplayed()
-        compose.onNodeWithText("+1").assertIsDisplayed()
-        // Parallel tools alone keep the list folded.
-        compose.onAllNodesWithContentDescription("running go test -race ./internal/gateway, working").assertCountEquals(0)
-        shoot("pill-running")
-        compose.onNodeWithContentDescription("processes").performClick()
-        compose.waitForIdle()
-        compose.onNodeWithContentDescription("running go test -race ./internal/gateway, working").assertIsDisplayed()
-        shoot("pill-running-list")
-    }
+    /** The gateway's state again, changed by [extra]. */
+    private fun turn(extra: JSONObject.() -> Unit) = say(JSONObject().put("t", "state").put("self", "me").put("up", true).put("summary", "3 devices").put("tabs", JSONArray().put(gateway(extra))))
+    private fun top(text: String) = compose.onNodeWithText(text, substring = true).fetchSemanticsNode().boundsInRoot.top
+
+    /** The rollout with a second group under way: six steps done, the tests running. */
+    private val testing get() = JSONArray(rollout.toString()).put(run("run:2", words("Read 5 files, edited ", "`limits.go`"),
+        act("h1", "read", "read", "internal/gateway/router.go", "188 ln", 300), act("h2", "read", "read", "internal/gateway/tenant.go", "74 ln", 200),
+        act("h3", "read", "read", "internal/gateway/limits.go", "96 ln", 200), act("h4", "read", "read", "internal/gateway/limits_test.go", "141 ln", 300),
+        act("h5", "read", "read", "internal/ratelimit/bucket.go", "174 ln", 200), act("h6", "edit", "edited", "internal/gateway/limits.go", "+21 -4", 1_900),
+        act("h7", "bash", "ran", "go test -race ./internal/gateway").put("live", true).put("started", NOW - 6_000)).put("live", true))
+
+    private fun testingProcesses(o: JSONObject) = o.put("processes", JSONArray()
+        .put(proc("tool:h7", "tool", "running", "go test -race ./internal/gateway", NOW - 6_000))
+        .put(proc("s1", "subagent", "scout", "inspect the desktop gateway", NOW - 40_000, detail = "reading middleware.go"))
+        .put(proc("j1", "job", "job", "npm run build", NOW - 70_000, state = "completed")))
 
     /**
-     * It answered and waits on its background work: 待機, `waiting on` the newest task, its time in
-     * meta; the list shows by itself, a finished build still there as done; two messages wait to land.
+     * Under way: the turn's last work line is live with its list open, the last five steps, the one
+     * under way last in the present, then what goes beside it, ended first. Messages sent meanwhile wait under it.
      */
+    @Test fun live() {
+        gatewayWorld(gateway {
+            testingProcesses(this)
+            put("queued", JSONArray()
+                .put(JSONObject().put("text", "Use 64 tenants, not 16.").put("steer", true))
+                .put(JSONObject().put("text", "Then bench the mutex version for comparison.")))
+        }, testing)
+        draw { Chat(it, rt.view.tab("t-gw")!!) }
+        compose.onNodeWithText("Read 5 files, edited limits.go${GAP}01:35", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("+2 earlier").assertIsDisplayed()
+        compose.onAllNodesWithText("internal/gateway/tenant.go").assertCountEquals(0)
+        val rows = listOf("internal/gateway/limits_test.go", "running go test -race ./internal/gateway", "npm run build", "inspect the desktop gateway", "Use 64 tenants", "steering", "Then bench", "queued")
+        rows.forEach { compose.onNodeWithText(it, substring = true, useUnmergedTree = true).assertIsDisplayed() }
+        assertEquals("out of order", rows, rows.sortedBy { compose.onNodeWithText(it, substring = true, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.top })
+        compose.onNodeWithContentDescription("scout inspect the desktop gateway, working").assertIsDisplayed()
+        compose.onNodeWithContentDescription("job npm run build, done").assertIsDisplayed()
+        compose.onNodeWithContentDescription("stop").assertIsDisplayed()
+        shoot("live")
+        compose.onNodeWithText("+2 earlier").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("internal/gateway/tenant.go").assertExists()
+    }
+
+    /** Before the first tool, and while the answer streams, only the line; prose after a group folds it. */
+    @Test fun liveLineAlone() {
+        gatewayWorld(gateway {}, JSONArray().put(rollout.getJSONObject(0)))
+        draw { Chat(it, rt.view.tab("t-gw")!!) }
+        compose.onNodeWithText("thinking").assertIsDisplayed()
+        // The header says it too.
+        compose.onAllNodesWithText("01:35").assertCountEquals(2)
+        compose.onAllNodesWithContentDescription("close steps").assertCountEquals(0)
+        turn { put("streaming", true) }
+        say(JSONObject().put("t", "rows").put("tab", "t-gw").put("at", 0).put("rows", rollout))
+        until("the answer never came") { rt.view.rows["t-gw"]?.size == 3 && rt.view.tab("t-gw")?.streaming == true }
+        compose.onNodeWithText("writing").assertIsDisplayed()
+        compose.onAllNodesWithContentDescription("close steps").assertCountEquals(0)
+        shoot("live-writing")
+    }
+
+    /** It answered and waits on its background work: 待機, `waiting on` the newest task, the tasks listed under it. */
     @Test fun waiting() {
         gatewayWorld(gateway {
             put("waiting", true)
-            put("processes", JSONArray()
-                .put(proc("j1", "job", "job", "go test -race -count=50 ./...", NOW - 95_000, detail = "ok internal/ratelimit 41.2s"))
-                .put(proc("s1", "subagent", "scout", "inspect the desktop gateway", NOW - 40_000, detail = "reading middleware.go"))
-                .put(proc("j2", "job", "job", "npm run build", NOW - 70_000, state = "completed")))
-            put("queued", JSONArray()
-                .put(JSONObject().put("text", "Then bench the mutex version for comparison."))
-                .put(JSONObject().put("text", "Use 64 tenants, not 16.").put("steer", true)))
+            put("processes", JSONArray((1..6).map { proc("j$it", "job", "job", "go test -race ./part$it", NOW - 100_000 + it * 1_000) }))
         })
         draw { Chat(it, rt.view.tab("t-gw")!!) }
-        compose.onNodeWithText("waiting on inspect the desktop gateway").assertIsDisplayed()
-        compose.onNodeWithContentDescription("job go test -race -count=50 ./..., working").assertIsDisplayed()
-        compose.onNodeWithContentDescription("job npm run build, done").assertIsDisplayed()
-        compose.onNodeWithText("steering").assertIsDisplayed()
-        compose.onNodeWithText("Then bench the mutex version for comparison.").assertIsDisplayed()
-        // Both pictures within the 1.5 s the finished build stays.
-        shoot("waiting", settle = 500)
+        compose.onNodeWithText("waiting on go test -race ./part6").assertIsDisplayed()
+        compose.onAllNodesWithText("01:34").assertCountEquals(2)
+        compose.onAllNodesWithContentDescription("job go test -race ./part2, working").assertCountEquals(0)
+        shoot("live-waiting")
+        compose.onNodeWithText("+2 more").performClick()
+        compose.waitForIdle()
+        (1..6).forEach { compose.onNodeWithContentDescription("job go test -race ./part$it, working").assertExists() }
+    }
+
+    /** A question put off is a line at the log's end; a tap opens it again. */
+    @Test fun questionPutOff() {
+        gatewayWorld(gateway { put("ask", JSONObject().put("id", "q").put("owner", "questions").put("title", QUESTION)) })
+        draw { Chat(it, rt.view.tab("t-gw")!!) }
+        val ask = rt.view.tab("t-gw")!!.ask!!
+        nav.later += ask
+        compose.onNodeWithContentDescription("answer the question").assertIsDisplayed()
+        shoot("live-question")
+        compose.onNodeWithContentDescription("answer the question").performClick()
+        compose.waitForIdle()
+        assertTrue(nav.later.isEmpty())
     }
 
     /**
-     * The agent finishes a long answer whose start is above the screen: `↓ New message` in the
-     * pill's place, the band of the reader's last message under the header; a tap brings the
-     * answer's first line under the header and the chip goes.
+     * The log stays pinned to its end as the live list grows, and folds it when the run ends; a
+     * reader scrolled up keeps every line where it was, through both, and goes back with the ↓ key.
      */
-    @Test fun newMessageChip() {
+    @Test fun theLogNeverJumps() {
+        val rows = JSONArray().put(you("u0", "Wire the bucket into the gateway."))
+        (1..12).forEach { i -> rows.put(md("m$i", para(span("Change $i: the tenant key travels with the request, so the bucket for that tenant is found in one lookup and refilled on read, never on a timer.")))) }
+        val short = JSONArray(rows.toString()).put(run("run:2", words("Read ", "`router.go`"), act("h1", "read", "read", "internal/gateway/router.go", "188 ln", 300),
+            act("h7", "bash", "ran", "go test ./...").put("live", true).put("started", NOW - 6_000)).put("live", true))
+        fun rows(r: JSONArray) = say(JSONObject().put("t", "rows").put("tab", "t-gw").put("at", 0).put("rows", r))
+        val long = JSONArray(rows.toString()).put(testing.getJSONObject(testing.length() - 1))
+        gatewayWorld(gateway { put("processes", JSONArray().put(proc("tool:h7", "tool", "running", "go test ./...", NOW - 6_000))) }, short)
+        draw { Chat(it, rt.view.tab("t-gw")!!) }
+        compose.onNodeWithText("running go test ./...").assertIsDisplayed()
+        compose.onAllNodesWithContentDescription("jump to latest").assertCountEquals(0)
+        rows(long)
+        turn { testingProcesses(this) }
+        until("the list never grew") { rt.view.tab("t-gw")?.processes?.size == 3 && rt.view.rows["t-gw"]?.last()?.actions?.size == 7 }
+        compose.onNodeWithContentDescription("job npm run build, done").assertIsDisplayed()
+        // Up a little: the list is still in sight, and the run ends.
+        compose.onNode(hasScrollToIndexAction()).performTouchInput { swipeDown(startY = centerY - 150f, endY = centerY + 150f, durationMillis = 1_000) }
+        compose.waitForIdle()
+        val line = top("Read 5 files")
+        rows(JSONArray(rows.toString()).put(testing.getJSONObject(testing.length() - 1).put("live", false)).put(md("m13", para(span("It passes with 64 tenants.")))))
+        turn { put("busy", false) }
+        until("the run never ended") { rt.view.tab("t-gw")?.busy == false && rt.view.rows["t-gw"]?.size == 15 }
+        compose.mainClock.advanceTimeBy(400)
+        compose.waitForIdle()
+        assertEquals("the log moved under the reader", line, top("Read 5 files"), 0.5f)
+        compose.onNodeWithContentDescription("close steps").assertExists()
+        // The answer started above what is read: the key says something is new, and leads there.
+        compose.onNodeWithContentDescription("jump to what is new").assertIsDisplayed()
+        shoot("live-jump")
+        // Back at the end by hand, the list folds.
+        repeat(3) { compose.onNode(hasScrollToIndexAction()).performTouchInput { swipeUp() }; compose.waitForIdle() }
+        compose.mainClock.advanceTimeBy(400)
+        compose.waitForIdle()
+        compose.onNodeWithText("It passes with 64 tenants.").assertIsDisplayed()
+        compose.onAllNodesWithContentDescription("close steps").assertCountEquals(0)
+    }
+
+    /**
+     * The agent finishes a long answer whose start is above the screen: the ↓ key carries the dot,
+     * under the header the band of the reader's last message; a tap brings the answer's first line
+     * under the header, and from there the key leads back to the end.
+     */
+    @Test fun jumpToWhatIsNew() {
         val rows = JSONArray().put(you("u1", "Wire the bucket into the gateway, then tell me what changed and why."))
             .put(run("run:1", words("Read ", "`middleware.go`", ", edited ", "`limits.go`"),
                 act("g1", "read", "read", "internal/gateway/middleware.go", "212 ln", 400),
@@ -766,17 +851,21 @@ class ScreenshotsTest {
         (1..12).forEach { i -> rows.put(md("m$i", para(span("Change $i: the tenant key travels with the request, so the bucket for that tenant is found in one lookup and refilled on read, never on a timer."))))  }
         gatewayWorld(gateway {}, rows)
         draw { Chat(it, rt.view.tab("t-gw")!!) }
-        compose.onAllNodesWithText(chipWords(1)).assertCountEquals(0)
-        say(JSONObject().put("t", "state").put("self", "me").put("up", true).put("summary", "3 devices").put("tabs", JSONArray().put(gateway { put("busy", false) })))
+        compose.onNode(hasScrollToIndexAction()).performTouchInput { swipeDown(startY = centerY - 200f, endY = centerY) }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("jump to latest").assertIsDisplayed()
+        turn { put("busy", false) }
         until("the run never ended") { rt.view.tab("t-gw")?.busy == false }
-        compose.onNodeWithText(chipWords(1)).assertIsDisplayed()
         compose.onNodeWithContentDescription("your last message").assertIsDisplayed()
-        shoot("chip")
-        compose.onNodeWithText(chipWords(1)).performClick()
+        compose.onNodeWithContentDescription("jump to what is new").performClick()
         compose.mainClock.advanceTimeBy(400)
         compose.waitForIdle()
         compose.onNodeWithText("Read middleware.go, edited limits.go", substring = true).assertIsDisplayed()
-        compose.onAllNodesWithText(chipWords(1)).assertCountEquals(0)
+        compose.onNodeWithContentDescription("jump to latest").performClick()
+        compose.mainClock.advanceTimeBy(800)
+        compose.waitForIdle()
+        compose.onNodeWithText("Change 12:", substring = true).assertIsDisplayed()
+        compose.onAllNodesWithContentDescription("jump to latest").assertCountEquals(0)
     }
 
     /** A long press on the message words that say [text] (never a text field, which may hold them too). */
@@ -820,27 +909,6 @@ class ScreenshotsTest {
         shoot("menu-copied", settle = 300)
         hold("allocations per op", substring = false)
         shoot("menu-table")
-    }
-
-    /** The pill keeps its width while its step changes, the new step flying into the fixed slot; `+1` stays inside it. */
-    @Test fun pillKeepsItsWidth() {
-        gatewayWorld(gateway { put("processes", JSONArray().put(proc("t1", "tool", "reading", "limits.go", NOW - 3_000))) })
-        draw { Chat(it, rt.view.tab("t-gw")!!) }
-        compose.onNodeWithText("reading limits.go").assertIsDisplayed()
-        val before = compose.onNodeWithContentDescription("processes").fetchSemanticsNode().size.width
-        shoot("pill")
-        say(JSONObject().put("t", "state").put("self", "me").put("up", true).put("summary", "3 devices").put("tabs", JSONArray().put(gateway {
-            put("processes", JSONArray()
-                .put(proc("t1", "tool", "running", "go test -race -count=20 ./internal/gateway/... ./internal/ratelimit/...", NOW - 9_000))
-                .put(proc("t2", "tool", "editing", "internal/gateway/middleware_test.go", NOW - 2_000)))
-        })))
-        until("the step never changed") { rt.view.tab("t-gw")?.processes?.size == 2 }
-        compose.mainClock.advanceTimeBy(400)
-        compose.waitForIdle()
-        compose.onNodeWithText("editing internal/gateway/middleware_test.go").assertExists()
-        compose.onNodeWithText("+1").assertIsDisplayed()
-        assertEquals("the pill changed width with its step", before, compose.onNodeWithContentDescription("processes").fetchSemanticsNode().size.width)
-        shoot("pill-next")
     }
 
     private fun exchange(k: String, dir: String, who: String, peer: String, session: String, text: String, status: String) = JSONObject().put("k", k).put("kind", "peer")
@@ -931,7 +999,8 @@ class ScreenshotsTest {
             .put(run("run:1", words("Read ", "`limits.go`", ", ran ", "`go vet ./...`"),
                 act("a1", "read", "read", "internal/gateway/limits.go", "64 ln", 120),
                 act("a2", "bash", "ran", "go vet ./...", "done", 900),
-                ms = 1_020)))
+                ms = 1_020))
+            .put(md("m1", para(span("It builds.")))))
         draw { Chat(it, rt.view.tab("t-rl")!!) }
         compose.mainClock.autoAdvance = false
         compose.onNodeWithContentDescription("open steps").performClick()

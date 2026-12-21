@@ -110,7 +110,7 @@
     if (untrack(() => page) !== "providers") orb.readMeta(peer, "accounts").catch(() => {});
     if (untrack(() => page) !== "plugins") loadPlugins(peer);
     if (untrack(() => page) !== "mcp" && remote) loadMcp(remote.id);
-    requestAnimationFrame(() => navEl?.querySelector(".ni.on, .ni")?.focus({ preventScroll: true }));
+    requestAnimationFrame(() => (navEl?.querySelector(".ni.on") || navEl?.querySelector(".ni"))?.focus({ preventScroll: true }));
   });
 
   // Auto-copy device code on first appearance, reset stale inputs on state transitions,
@@ -1217,7 +1217,7 @@
     grid-template-columns: 220px minmax(0, 1fr);
     width: min(880px, 100%);
     height: min(620px, calc(100dvh - 48px));
-    border-radius: var(--r-box);
+    border-radius: var(--r-win);
     background: var(--win);
     box-shadow: var(--shadow-win);
     color: var(--fg);
@@ -1356,7 +1356,7 @@
   .seg button {
     padding: 3px 10px;
     border: 0;
-    border-radius: var(--r);
+    border-radius: var(--r-seg);
     background: transparent;
     color: var(--meta);
     font: 12.5px var(--font-mono);
@@ -1390,7 +1390,7 @@
     flex-shrink: 0;
     padding: 0;
     border: 0;
-    border-radius: 3px;
+    border-radius: var(--round);
     background: var(--ctl);
     cursor: pointer;
   }
@@ -1400,7 +1400,7 @@
     left: 3px;
     width: 12px;
     height: 12px;
-    border-radius: var(--r);
+    border-radius: var(--round);
     background: var(--meta);
     transition: left 120ms var(--ease-out);
   }

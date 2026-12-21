@@ -103,10 +103,9 @@ func TestStackedMultiSubagentsCompactAndExpand(t *testing.T) {
 	tt.SetDark(true)
 	frames(tt, o)
 
-	// 1. The pill says it writes and counts the two subagents still running, never "worker ·
-	// reviewer"; the process list over it shows them by itself.
-	if !tt.HasExactText("writing") || !tt.HasExactText("+2") || !tt.HasExactText(" · editing agent/exchange.go…") {
-		t.Fatalf("expected the pill and the process list, got texts: %v", tt.Texts())
+	// 1. The live line says it writes; the two subagents still running are rows under it.
+	if !tt.HasExactText("writing") || !tt.HasExactText(" · running go test -race ./mitosis/…") || !tt.HasExactText(" · editing agent/exchange.go…") {
+		t.Fatalf("expected the live line and its rows, got texts: %v", tt.Texts())
 	}
 
 	// 2. Peer card renders each child as 1 compact line (role + prompt + status cue), NO 2nd step line by default.
@@ -163,20 +162,17 @@ func TestStackedMultiSubagentsCompactAndExpand(t *testing.T) {
 		t.Fatalf("expected peer child step to collapse after second click")
 	}
 
-	// 4. Clicking the pill folds the process list, and again shows it.
-	if err := tt.Click("writing"); err != nil {
-		t.Fatalf("click the pill: %v", err)
-	}
-	frames(tt, o)
-	if open, chosen := a.procsOpen[tabID]; !chosen || open || tt.HasText(" · editing agent/exchange.go…") {
-		t.Fatalf("the pill did not fold the process list: %v %v", open, chosen)
-	}
-	if err := tt.Click("writing"); err != nil {
-		t.Fatalf("click the pill: %v", err)
-	}
-	frames(tt, o)
-	if !a.procsOpen[tabID] || !tt.HasText(" · editing agent/exchange.go…") {
-		t.Fatal("the pill did not show the process list again")
+	// 4. Clicking the live line folds its rows, and again shows them.
+	for _, shown := range []bool{false, true} {
+		if err := tt.Click("writing"); err != nil {
+			t.Fatalf("click the live line: %v", err)
+		}
+		frames(tt, o)
+		tt.Advance(300 * time.Millisecond)
+		tt.Frame()
+		if tt.HasText(" · editing agent/exchange.go…") != shown {
+			t.Fatalf("after a click its rows show: %v, want %v", !shown, shown)
+		}
 	}
 }
 

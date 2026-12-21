@@ -326,3 +326,25 @@ func TestUndoneArchiveComesBackToItsPlace(t *testing.T) {
 		})
 	}
 }
+
+// An archived conversation still open leaves the list; brought back from elsewhere, it is listed.
+func TestArchivedWhileOpenStaysOffTheSidebar(t *testing.T) {
+	row := Entry{Key: "t:" + self + "|a", Title: "Limiter under load", Machine: self, Modified: time.Now().UnixMilli(), Tab: "T1"}
+	a, _, o, _ := tidyApp(t, Home{Machines: machines(0), Entries: []Entry{row}})
+	titles := func() (out []string) {
+		for _, it := range a.sbList(false) {
+			out = append(out, it.title)
+		}
+		return
+	}
+	o.state.Tabs = []Tab{{ID: "T1", Title: row.Title, Peer: self}, {ID: "T2", Title: "Just started", Peer: self}}
+	a.archiveRow(a.entryItem(row))
+	o.home.Entries, o.state.Tabs[0].Archived = nil, true
+	if got := titles(); !slices.Equal(got, []string{"Just started"}) {
+		t.Fatalf("archived: %q", got)
+	}
+	o.home.Entries, o.state.Tabs[0].Archived = []Entry{row}, false
+	if got := titles(); !slices.Equal(got, []string{"Just started", row.Title}) {
+		t.Fatalf("brought back: %q", got)
+	}
+}

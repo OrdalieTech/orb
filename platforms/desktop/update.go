@@ -96,13 +96,6 @@ func (a *app) setAutoUpdate(on bool) {
 	_ = saveDesktopPrefs(prefsFile(), a.upd.prefs)
 }
 
-func (a *app) dismissUpdateReminder() {
-	a.ensurePrefs()
-	a.upd.prefs.DismissedVer = a.latestKnownVersion()
-	a.upd.prefs.DismissedUntil = time.Now().Add(updateDismissSnooze).Unix()
-	_ = saveDesktopPrefs(prefsFile(), a.upd.prefs)
-}
-
 func shouldRemindUpdate(current, latest string, prefs desktopPrefs, now time.Time) bool {
 	if current == "" || latest == "" || !newer(latest, current) {
 		return false

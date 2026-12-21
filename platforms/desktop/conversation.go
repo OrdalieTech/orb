@@ -11,8 +11,8 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// The conversation of docs/DESIGN.md: a header, one centred reading column, and the dock that
-// floats at its foot: the running pill while the agent works, then the composer.
+// The conversation of docs/DESIGN.md: a header, one centred reading column whose end says
+// what is under way, and the composer.
 
 // logPad is the main pane's side padding; logWidth the reading column's width.
 const logPad, logWidth = 24, 740
@@ -177,58 +177,93 @@ func said(say []Span) string {
 	return b.String()
 }
 
-// runSteps is a run's timeline: its timed steps in order, the running one growing from when it
-// was seen starting. A step its Orb did not time (a thought whose answer also wrote prose) is
-// left out rather than guessed.
+// runSteps is a run's timeline: its timed steps in order, then the newest one under way, growing
+// from when it was seen starting (one line draws one step at a time; the list has the others). A
+// step its Orb did not time (a thought whose answer also wrote prose) is left out rather than
+// guessed.
 func runSteps(r Row) []timelineStep {
-	var steps []timelineStep
+	var steps, running []timelineStep
 	for _, x := range r.Actions {
 		switch {
 		case x.Live && x.Started > 0:
-			steps = append(steps, timelineStep{verb: x.Did, started: x.Started})
+			running = []timelineStep{{verb: x.Did, started: x.Started}}
 		case !x.Live && x.MS != nil:
 			steps = append(steps, timelineStep{verb: x.Did, ms: *x.MS})
 		}
 	}
-	return steps
+	return append(steps, running...)
 }
 
-// workOpen is whether a run's step list shows: as someone last left it, else open when one of
-// its steps failed, so nothing that went wrong hides.
-func (a *app) workOpen(tab string, r Row) bool {
+// workOpen is whether a run's step list shows: as someone last left it, else open while the run is
+// the live one or when one of its steps failed, so nothing that went wrong hides.
+func (a *app) workOpen(tab string, r Row, live bool) bool {
 	if open, chosen := a.expanded[tab+"\x00"+r.Key]; chosen {
 		return open
 	}
-	return r.Open
+	return live || r.Open
 }
 
 // workLine is a run of steps folded into one quiet line where it happened in the turn: the view's
 // sentence of its finished steps in faint Orb Sans (a named file or command in Term Curly), the
 // outcome (passed in active, failed in crimson), the duration in Light numerals and a chevron.
-// While the run goes on the line says only what is done, as the running pill carries the step
-// under way; with nothing done yet it draws nothing. Clicking it opens the step list under it,
-// its height easing over 180 ms.
+// The turn's last one is live while the run lasts: its time runs in amber, its step list is open
+// under it, and with nothing done yet it says what goes on after its stamp. Clicking it opens or
+// folds the step list, its height easing over 180 ms.
 func (a *app) workLine(r Row, t *Tab, list *transcriptList) {
 	key := t.ID + "\x00" + r.Key
 	pal := p()
+	var now *underWay
+	if a.liveRun(t) == r.Key {
+		l := liveOf(t, collectTabActivity(t, a.o.rows[t.ID]))
+		now = &l
+	}
+	steps := r.Actions
+	if now != nil {
+		steps = slices.DeleteFunc(slices.Clone(steps), func(x Action) bool { return x.Live })
+	}
+	listed := len(steps) > 0 || now != nil && (now.current.Key != "" || len(now.beside) > 0)
 	ui.Column().Key("work:"+r.Key).Style(s.Width(s.Fill), s.Gap(8)).Unselectable().Children(func() {
 		// Opened, and its earlier steps unfolded: either rebuilds the list.
-		ui.DynamicOn(func() [2]bool { a.rev.Get(); return [2]bool{a.workOpen(t.ID, r), a.expanded[key+"\x00earlier"]} }, func(state [2]bool) {
+		ui.DynamicOn(func() [3]bool {
+			a.rev.Get()
+			return [3]bool{listed && a.workOpen(t.ID, r, now != nil), a.expanded[key+"\x00earlier"], a.expanded[key+"\x00beside"]}
+		}, func(state [3]bool) {
 			open := state[0]
-			if len(r.Say) == 0 && !open {
+			if len(r.Say) == 0 && !open && now == nil {
 				return
 			}
 			ink := pal.faint
-			if r.Live {
+			if now != nil {
 				ink = pal.meta
 			}
-			line := ui.Row().Group().Label(said(r.Say)).Role(ui.RoleButton).Expanded(open).Style(
-				s.AlignSelf(s.Start), s.MaxWidth(s.Percent(100)), s.Height(24), s.Gap(10), s.Align(s.Center),
+			words := said(r.Say)
+			if words == "" && now != nil {
+				words = cmp.Or(now.text, "working")
+				if now.current.Key != "" {
+					words = "Working" // its step says the rest
+				}
+			}
+			top := ui.Row().Key("top").Style(s.Width(s.Fill), s.Gap(14), s.Align(s.Center))
+			var line ui.Element
+			top.Children(func() {
+				line = ui.Row().Group().Label(words)
+				if now != nil && !t.Waiting {
+					ui.Spacer()
+					a.liveTrace(t.ID)
+				}
+			})
+			line.Style(
+				s.Shrink(1), s.MinWidth(0), s.MaxWidth(s.Percent(100)), s.Height(24), s.Gap(10), s.Align(s.Center),
 				s.Radius(rowR), s.Padding(0, 6), s.Margin(0, -6),
 			)
 			line.Children(func() {
 				if len(r.Say) > 0 {
 					sentence(r.Say, ink).Style(s.Shrink(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
+				} else if now != nil {
+					if now.current.Key == "" {
+						stamp(now.stamp, false, 20)
+					}
+					ui.Text(words).Style(s.Shrink(1), s.MinWidth(0), s.FontSize(13), s.TextColor(ink), s.SingleLine(true), s.Ellipsis("…"))
 				}
 				if r.Passed > 0 {
 					ui.Text(fmt.Sprintf("%d passed", r.Passed)).Style(s.FontSize(13), s.TextColor(pal.active), s.SingleLine(true), s.NoShrink(true))
@@ -236,9 +271,19 @@ func (a *app) workLine(r Row, t *Tab, list *transcriptList) {
 				if r.Failed > 0 {
 					ui.Text(fmt.Sprintf("%d failed", r.Failed)).Style(s.FontSize(13), s.TextColor(pal.failInk()), s.SingleLine(true), s.NoShrink(true))
 				}
-				if r.MS > 0 && !r.Live {
+				switch {
+				case now != nil && now.since > 0:
+					clockInk := pal.amber
+					if t.Waiting {
+						clockInk = pal.meta
+					}
+					liveClock(now.since, 13, clockInk)
+				case now == nil && r.MS > 0 && !r.Live:
 					ui.Text(stepSecs(r.MS)).Style(s.Font(machine), s.FontSize(secondary), s.FontWeight(s.Light), s.TextColor(pal.faint),
 						s.GroupHover(s.TextColor(pal.meta)), s.SingleLine(true), s.NoShrink(true))
+				}
+				if !listed {
+					return
 				}
 				turn := s.Of()
 				if !stillNow() {
@@ -248,19 +293,37 @@ func (a *app) workLine(r Row, t *Tab, list *transcriptList) {
 					icon("chevron", 9, pal.faint)
 				})
 			})
-			list.toggle(line, func() {
-				a.expanded[key] = !open
-				if often("work-line") {
-					a.instant = true
-				}
-				a.bump()
-			})
+			if listed {
+				list.toggle(line.Role(ui.RoleButton).Expanded(open), func() {
+					a.expanded[key] = !open
+					if often("work-line") {
+						a.instant = true
+					}
+					a.bump()
+				})
+			}
 			if open {
-				a.stepList(r, t, list)
+				a.stepList(r, steps, now, t, list)
 			}
 		})
 		// What the tools showed the model stays in view, even while their steps are folded.
 		a.pictures(r.Images, t)
+	})
+}
+
+// liveTrace is what the turn under way streams, over the last ten minutes, at the end of its live
+// line; a narrow pane leaves the line to its words.
+func (a *app) liveTrace(tab string) {
+	ui.DynamicOn(func() int64 {
+		a.bothRev()
+		if t := a.o.tab(tab); t != nil && t.Trace != nil {
+			return t.Trace.At
+		}
+		return 0
+	}, func(int64) {
+		if t := a.o.tab(tab); t != nil && (a.paneWidth() == 0 || a.paneWidth() >= 620) {
+			trace(t.Trace, p().amber, true, 120, 18)
+		}
 	})
 }
 
@@ -281,17 +344,20 @@ func sentence(say []Span, ink s.Color) ui.Element {
 // stepList is a run's steps, opened under its work line on a block one fill step up: the labelled
 // run timeline across its top when there are two steps or more, one saying no more than its row
 // (承認 at its end when the run finished and its last test run passed with none failing), then one
-// row per step, each opening to what it was given and returned.
-func (a *app) stepList(r Row, t *Tab, list *transcriptList) {
+// row per step, each opening to what it was given and returned. Live, the timeline grows from the
+// first step, the last finished steps lead to the one under way, and what runs beside it follows.
+func (a *app) stepList(r Row, done []Action, now *underWay, t *Tab, list *transcriptList) {
 	pal := p()
-	steps := runSteps(r)
-	approved := !r.Live && r.Passed > 0 && r.Failed == 0
+	key := t.ID + "\x00" + r.Key
+	timed := runSteps(r)
+	approved := now == nil && !r.Live && r.Passed > 0 && r.Failed == 0
+	lined := len(timed) > 1 || now != nil && len(timed) > 0
 	ui.Column().Key("steps").Style(s.Width(s.Fill), s.Padding(12, 14, 10, 14), s.Radius(pane), s.Background(pal.float()), s.Gap(2), foldIn()).Children(func() {
-		if len(steps) > 1 || approved {
+		if lined || approved {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(14), s.Align(s.Start), s.Margin(0, 0, 6, 0)).Children(func() {
-				if len(steps) > 1 {
+				if lined {
 					last := r.Actions[len(r.Actions)-1]
-					runTimeline(t.ID+"\x00"+r.Key, steps, !r.Live, last.Failed, pal.float())
+					runTimeline(key, timed, now == nil && !r.Live, last.Failed, pal.float())
 				} else {
 					ui.Spacer()
 				}
@@ -300,51 +366,107 @@ func (a *app) stepList(r Row, t *Tab, list *transcriptList) {
 				}
 			})
 		}
-		shown := foldedSteps(r.Actions, a.expanded[t.ID+"\x00"+r.Key+"\x00earlier"])
-		if folded := len(r.Actions) - len(shown); folded > 0 {
-			fold := ui.Row().Key("earlier-steps").Group().Role(ui.RoleButton).Style(
+		// more is the quiet line that unfolds what a list leaves out.
+		more := func(key, words string) {
+			fold := ui.Row().Key(key).Group().Role(ui.RoleButton).Style(
 				s.AlignSelf(s.Start), s.Height(28), s.Gap(8), s.Align(s.Center), s.Radius(rowR), s.Padding(0, 6), s.Margin(0, -6),
 			).Children(func() {
-				ui.Text(fmt.Sprintf("%d %s", folded, plural(folded, "earlier step", "earlier steps"))).Style(s.FontSize(13), s.TextColor(pal.faint),
-					s.GroupHover(s.TextColor(pal.meta)), s.SingleLine(true))
+				ui.Text(words).Style(s.FontSize(13), s.TextColor(pal.faint), s.GroupHover(s.TextColor(pal.meta)), s.SingleLine(true))
 				icon("chevron", 9, pal.faint)
 			})
 			list.toggle(fold, func() {
-				a.expanded[t.ID+"\x00"+r.Key+"\x00earlier"] = true
+				a.expanded[key] = true
 				a.bump()
 			})
+		}
+		shown := foldedSteps(done, now != nil, a.expanded[key+"\x00earlier"])
+		if folded := len(done) - len(shown); folded > 0 {
+			words := fmt.Sprintf("%d %s", folded, plural(folded, "earlier step", "earlier steps"))
+			if now != nil {
+				words = fmt.Sprintf("+%d earlier", folded)
+			}
+			more(key+"\x00earlier", words)
 		}
 		for _, x := range shown {
 			a.action(x, t, list)
 		}
+		if now == nil {
+			return
+		}
+		// The step under way, or, once some are done, what goes on between two of them.
+		running := func(pr liveProcess) {
+			if !pr.step() {
+				a.besideRow(pr, t, list)
+				return
+			}
+			a.action(Action{Key: pr.Key, Did: pr.Verb, Target: pr.Target, Live: true, Started: pr.Started}, t, list)
+		}
+		if now.current.Key != "" {
+			running(now.current)
+		} else if len(r.Say) > 0 && now.text != "" {
+			if i := slices.IndexFunc(r.Actions, func(x Action) bool { return x.Live }); i >= 0 {
+				x := r.Actions[i] // a thought, which opens to its text so far
+				x.Did, x.Target = now.text, ""
+				a.action(x, t, list)
+			} else {
+				stepRow(Action{Did: now.text, Live: true}, false)
+			}
+		}
+		beside := now.beside
+		if n := len(beside) - besideFold; n > 0 && !a.expanded[key+"\x00beside"] {
+			beside = beside[n:]
+			more(key+"\x00beside", fmt.Sprintf("+%d more", n))
+		}
+		for _, pr := range beside {
+			running(pr)
+		}
 	})
 }
 
-// stepFold is how many steps a step list shows before it folds the earlier ones.
-const stepFold = 8
+// stepFold is how many steps a finished step list shows before it folds the earlier ones, liveFold
+// how many finished ones lead to the step under way, and besideFold how many rows show of what
+// runs beside it.
+const stepFold, liveFold, besideFold = 8, 4, 4
 
-// foldedSteps are the steps a step list shows: all of a run of 8 or fewer, or once unfolded;
-// else the last 8, the earlier ones behind "N earlier steps". A failed step never hides.
-func foldedSteps(steps []Action, unfolded bool) []Action {
-	if unfolded || len(steps) <= stepFold || slices.ContainsFunc(steps[:len(steps)-stepFold], func(x Action) bool { return x.Failed }) {
+// foldedSteps are the finished steps a step list shows: all of a run of 8 or fewer, or once
+// unfolded; else the last 8, the earlier ones behind "N earlier steps", where a failed step never
+// hides. Live, the last 4, so the list keeps its height, the line counting what failed. One step
+// alone never folds: its row takes the room of the words that would hide it.
+func foldedSteps(steps []Action, live, unfolded bool) []Action {
+	fold := stepFold
+	if live {
+		fold = liveFold
+	}
+	if unfolded || len(steps) <= fold+1 || !live && slices.ContainsFunc(steps[:len(steps)-fold], func(x Action) bool { return x.Failed }) {
 		return steps
 	}
-	return steps[len(steps)-stepFold:]
+	return steps[len(steps)-fold:]
 }
 
 var diffCounts = regexp.MustCompile(`^\+(\d+)\s+[-−](\d+)$`)
 
 // stepRow is a step of the opened list: its verb in Orb Sans faint, its target in Term Curly (a
 // thought's title in Orb Sans), its result (diff counts in their colours, 失敗 and the error in
-// crimson when it failed) and its duration in Light numerals, or its running time in amber.
+// crimson when it failed) and its duration in Light numerals. Under way it is 作業中, the step in
+// the present in Term Curly (`running go test ./...`), and its own time in amber.
 func stepRow(x Action, open bool) ui.Element {
 	pal := p()
 	mono := s.Font(machine)
+	if x.Live {
+		words := strings.Join(nonEmpty(presentVerb(x.Did), x.Target), " ")
+		return ui.Row().Style(s.Width(s.Fill), s.Height(24), s.Gap(10), s.Align(s.Center), s.Radius(rowR), s.Padding(0, 6), s.Margin(0, -6)).Children(func() {
+			stamp("working", false, 18)
+			ui.Text(words).Style(mono, s.Grow(1), s.Basis(0), s.MinWidth(0), s.FontSize(secondary), s.TextColor(pal.fg), s.SingleLine(true), s.Ellipsis("…")).Tooltip(words)
+			if x.Started > 0 {
+				liveClock(x.Started, secondary, pal.amber)
+			}
+		})
+	}
 	targetInk := pal.mute
-	if open || x.Live {
+	if open {
 		targetInk = pal.fg
 	}
-	return ui.Row().Style(s.Width(s.Fill), s.Height(24), s.Gap(14), s.Align(s.Center), s.Radius(soft), s.Padding(0, 6), s.Margin(0, -6)).Children(func() {
+	return ui.Row().Style(s.Width(s.Fill), s.Height(24), s.Gap(14), s.Align(s.Center), s.Radius(rowR), s.Padding(0, 6), s.Margin(0, -6)).Children(func() {
 		ui.Text(x.Did).Style(s.Width(64), s.FontSize(secondary), s.TextColor(pal.faint), s.SingleLine(true), s.Ellipsis("…"), s.NoShrink(true))
 		target := ui.Text(x.Target).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.FontSize(secondary), s.TextColor(targetInk), s.SingleLine(true), s.Ellipsis("…"))
 		if x.Verb != "thought" {
@@ -354,7 +476,6 @@ func stepRow(x Action, open bool) ui.Element {
 		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.NoShrink(true), s.MaxWidth(s.Percent(40))).Children(func() {
 			res := strings.TrimSpace(x.Result)
 			switch {
-			case x.Live:
 			case x.Failed:
 				stamp("failed", false, 18)
 				if res != "" {
@@ -370,10 +491,7 @@ func stepRow(x Action, open bool) ui.Element {
 			}
 		})
 		ui.Row().Style(s.Width(48), s.Justify(s.End), s.Align(s.Center), s.NoShrink(true)).Children(func() {
-			switch {
-			case x.Live && x.Started > 0:
-				liveClock(x.Started, secondary, pal.amber)
-			case !x.Live && x.MS != nil:
+			if x.MS != nil {
 				numeral(stepSecs(*x.MS), secondary, pal.faint)
 			}
 		})

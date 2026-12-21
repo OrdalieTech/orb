@@ -99,7 +99,7 @@ func TestAWholeConversation(t *testing.T) {
 			{ID: "a3", Kind: "tool", Verb: "running", Target: "go vet ./internal/gateway", State: "running", Started: nowMS},
 		}
 	})
-	must("two tools: the newest and +1", tt.HasExactText("running go vet ./internal/gateway") && tt.HasExactText("+1"))
+	must("two tools at once", tt.HasExactText("running go vet ./internal/gateway") && tt.HasExactText("editing internal/gateway/limiter.go"))
 	must("parallel tools alone keep the list folded", !tt.HasExactText("editing"))
 	shot("two-tools")
 
@@ -142,7 +142,7 @@ func TestAWholeConversation(t *testing.T) {
 	must("writing", tt.HasExactText("writing"))
 	shot("streaming")
 
-	// 6. Scroll up while it writes, then it answers and waits on the benchmark: the chip.
+	// 6. Scroll up while it writes, then it answers and waits on the benchmark: the jump key.
 	for range 6 {
 		tt.Scroll(ui.Point{X: 800, Y: 400}, 0, -600)
 	}
@@ -152,14 +152,14 @@ func TestAWholeConversation(t *testing.T) {
 		t.Streaming, t.Waiting = false, true
 		t.Processes = t.Processes[:1]
 	})
-	must("waiting", tt.HasExactText("waiting on go test -bench . -benchtime 30s ./internal/gateway") || tt.HasExactText("↓ New message"))
 	shot("answered-waiting")
-	if tt.HasExactText("↓ New message") {
-		must("the chip opens the answer", tt.Click("New message") == nil)
+	if _, ok := tt.Find("Jump to latest"); ok {
+		must("the key goes to the latest", tt.Click("Jump to latest") == nil)
 		frames(tt, o)
-		must("the chip goes once seen", !tt.HasExactText("↓ New message"))
 	}
-	must("waiting pill", tt.HasExactText("待機"))
+	scrollLog(tt, o, 2000)
+	must("waiting", tt.HasExactText("waiting on go test -bench . -benchtime 30s ./internal/gateway"))
+	must("waiting stamp", tt.HasExactText("待機"))
 	shot("read-the-answer")
 
 	// Sent while scrolled up, a message brings the log to its end, where it lands.
@@ -179,7 +179,7 @@ func TestAWholeConversation(t *testing.T) {
 	// 7. The run ends; the queued message lands.
 	o.rows["g"] = append(o.rows["g"], Row{Key: "u3", Kind: "you", Text: "Then open a PR with the numbers."})
 	update(func(t *Tab) { t.Busy, t.Waiting, t.Processes, t.Queued = false, false, nil, nil })
-	must("no pill at rest", !tt.HasExactText("待機") && !tt.HasExactText("作業中"))
+	must("nothing live at rest", !tt.HasExactText("待機") && !tt.HasExactText("作業中"))
 	shot("at-rest")
 
 	// 8. Load earlier messages.

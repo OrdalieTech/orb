@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -230,4 +231,21 @@ func TestFailuresKeepTheirWords(t *testing.T) {
 			t.Errorf("errorText(%q) = %q, want %q", in, got, want)
 		}
 	}
+}
+
+// An Orb that does not say how long a step took still gives the timeline its length, as seen here.
+func TestAStepWithoutADurationIsTimedHere(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var tr transcript
+		tr.apply(json.RawMessage(`{"type":"tool_execution_start","toolCallId":"a","toolName":"bash","args":{"command":"make"}}`))
+		synctest.Sleep(3 * time.Second)
+		tr.apply(json.RawMessage(`{"type":"tool_execution_end","toolCallId":"a","result":{"content":[]}}`))
+		// Both ends read at once say nothing of its length.
+		tr.apply(json.RawMessage(`{"type":"tool_execution_start","toolCallId":"b","toolName":"bash","args":{"command":"ls"}}`))
+		tr.apply(json.RawMessage(`{"type":"tool_execution_end","toolCallId":"b","result":{"content":[]}}`))
+		rows, _ := tr.rows()
+		if a := rows[0].Actions; len(a) != 2 || a[0].MS == nil || *a[0].MS != 3000 || a[1].MS != nil {
+			t.Fatalf("%+v", a)
+		}
+	})
 }

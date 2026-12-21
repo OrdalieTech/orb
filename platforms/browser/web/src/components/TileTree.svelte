@@ -244,7 +244,7 @@
     padding: 1px 5px;
     font-family: var(--font-mono);
     font-size: var(--caption);
-    border-radius: var(--radius-sm);
+    border-radius: var(--r-row);
     transition: color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
   }
   .tile-btn:hover {

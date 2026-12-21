@@ -36,7 +36,6 @@ type picker struct {
 type renaming struct {
 	name, row string
 	apply     func(string)
-	took      bool // its field took the keys: losing them saves it
 }
 
 // pendingAttachment is a dropped or pasted file/image waiting to be sent with the next message.
@@ -54,7 +53,6 @@ type app struct {
 	o                 *Orb
 	stack             []screen
 	tab               string                         // the conversation shown, "" for Home
-	allOpen           bool                           // Home shows every open conversation, not the first few
 	target            [2]string                      // the machine and folder Home's next message starts in; none, this computer
 	instant           bool                           // a key acted: the frame shows what it did at once, nothing a key does animates
 	scale             float32                        // the window's zoom (⌘= ⌘- ⌘0), 0 for 1
@@ -82,7 +80,6 @@ type app struct {
 	usageOpen         bool                           // the main pane shows Usage (活動限界)
 	usageOpened       time.Time                      // when Usage last opened: its orbits draw in once per opening
 	usageInstant      bool                           // Usage was opened often: it shows at once
-	overviewSeen      bool                           // the roster opened once this session: later openings are instant
 	overviewSel       int                            // the roster's selected row
 	overviewQuery     string                         // what / typed to filter the roster
 	overviewFiltering bool                           // the roster's filter has the keys
@@ -96,7 +93,6 @@ type app struct {
 	veils             *ui.Signal[int]                // windows open over the app (Settings, a centred dialog); the app blurs under them
 	sigs              map[string]*ui.Signal[string]  // cached text-input signals keyed by id
 	drafts            map[string]string              // each conversation's draft, "" for Home's
-	pillFly           map[string]*stepFly            // each tab's pill step and the one before, for its flight
 	attachments       map[string][]pendingAttachment // per-tab pending attachments, "" for Home
 	attachSeq         int                            // monotonic id for pendingAttachment
 	focus             int                            // asked to focus the prompt box, each time it grows
@@ -119,8 +115,6 @@ type app struct {
 	left              bool                  // or its top left, where the traffic lights are
 	narrow            bool                  // it is too narrow for its bar's details
 	tight             bool                  // and for its gauges: a column among four or five
-	barHover          bool                  // the pointer is on its bar, which shows its controls
-	tools             bool                  // they are drawn: left of its readings, which then stay put
 	dragging          bool                  // something is dragged: the tiles show where it would drop
 	dragNow           bool                  // a source said so in this frame
 	linger            int                   // frames the tiles keep taking a drop after the drag, which arrives after release
@@ -147,24 +141,18 @@ type app struct {
 	shells            map[string]*shell // each conversation's terminal, while it lives
 	defaults          map[string]*Tab   // what a new conversation on each machine starts on, as it last said
 
-	expanded        map[string]bool                   // the actions open, by tab and key
-	activityToggled map[string]int                    // per-tab disclosure revision of the live activity bar
-	details         map[string]*actionDetail          // what an open action was given and returned
-	procsOpen       map[string]bool                   // the process list as the pill last toggled it, by tab; absent shows it by itself
-	procPrev        map[string][]liveProcess          // each tab's processes as last shown, to tell which just finished
-	procEnded       map[string]map[string]liveProcess // each tab's finished processes that linger with 完了
-	wasWorking      map[string]bool                   // each tab was working when its dock was last made
-	newMsg          map[string]string                 // the message whose start the new message chip goes to, by tab
-	newCount        map[string]int                    // how many new messages the chip stands for, by tab
-	lastRow         map[string]string                 // each tab's last row as its dock last saw it, to tell what arrived
-	sentTexts       map[string]map[string]bool        // what the person sent from here, by tab, not yet landed in its log
-	transcripts     map[string]*transcriptList        // each shown conversation's log
-	clock           func() time.Time                  // the window's clock, which a test's tester moves
-	windowWidth     func() float32                    // the window's width, read reactively
-	settingsNavOpen bool                              // a narrow Settings shows its nav, not a section's page
-	pics            map[string]*ui.Bitmap             // pictures by reference and size
-	svgs            map[string]*ui.SVG                // parsed vector SVGs by reference and size
-	loading         map[string]bool                   // pictures asked for
+	expanded        map[string]bool            // the actions open, by tab and key
+	details         map[string]*actionDetail   // what an open action was given and returned
+	wasWorking      map[string]bool            // each tab was working when its log was last made
+	newMsg          map[string]string          // the first message that arrived below while the log was scrolled up, by tab
+	lastRow         map[string]string          // each tab's last row as last seen, to tell what arrived
+	sentTexts       map[string]map[string]bool // what the person sent from here, by tab, not yet landed in its log
+	transcripts     map[string]*transcriptList // each shown conversation's log
+	windowWidth     func() float32             // the window's width, read reactively
+	settingsNavOpen bool                       // a narrow Settings shows its nav, not a section's page
+	pics            map[string]*ui.Bitmap      // pictures by reference and size
+	svgs            map[string]*ui.SVG         // parsed vector SVGs by reference and size
+	loading         map[string]bool            // pictures asked for
 
 	query            string                     // the model sheet's search
 	modelProvider    string                     // selected provider filter inside modelSheet
@@ -177,7 +165,6 @@ type app struct {
 	anchorCache      map[*ui.Element]ui.Rect    // last non-zero measured bounds per popover anchor
 	accounts         []Account                  // the accounts of the machine the model sheet shows
 	accountsOf       string                     // that machine
-	providers        []Provider                 // the providers of the machine the model sheet shows
 	providersOf      string                     // that machine
 	dismissedBlue    map[string]bool            // tabs whose PATTERN BLUE banner was dismissed while acting
 	hiddenPeers      map[string]bool            // peers hidden from the Home peer grid
@@ -200,7 +187,6 @@ type app struct {
 	listing          time.Time                  // until when a tab shown waits for the view to list it
 	answered         string                     // the pairing claim answered, until the view drops it
 	keyed            bool                       // what shows now was opened by a key, so it shows at once
-	carded           bool                       // the start screen's title has wiped in, once a launch
 	opening          string                     // the thread being opened, until its Orb answers
 	overview         bool                       // live agent grid view (pinch out or ⌘G)
 	overviewFilter   string
@@ -926,7 +912,6 @@ func (a *app) forget(id string) {
 	prefix := id + "\x00"
 	// Actions are keyed by the tab's id and the action's key.
 	maps.DeleteFunc(a.expanded, func(key string, _ bool) bool { return strings.HasPrefix(key, prefix) })
-	delete(a.activityToggled, id)
 	maps.DeleteFunc(a.details, func(key string, _ *actionDetail) bool { return strings.HasPrefix(key, prefix) })
 }
 
@@ -987,11 +972,10 @@ func (a *app) steer(id, text string) {
 	a.o.send("steer", "tab", id, "text", text)
 }
 
-// sentFrom readies a conversation's log for a message the person sent: the chip goes, and the
+// sentFrom readies a conversation's log for a message the person sent: what was new is, and the
 // log goes to its end, where the message lands, even when it was scrolled up.
 func (a *app) sentFrom(id string) {
 	delete(a.newMsg, id)
-	delete(a.newCount, id)
 	if l := a.transcripts[id]; l != nil && l.Valid() {
 		l.ScrollToEnd()
 	}
@@ -1474,9 +1458,12 @@ func (a *app) toggleToolOutputs() {
 		return
 	}
 	rows := a.o.rows[a.tab]
-	anyOpen := false
+	anyOpen, live := false, ""
+	if t := a.o.tab(a.tab); t != nil {
+		live = a.liveRun(t)
+	}
 	for _, r := range rows {
-		if r.Kind == "run" && a.workOpen(a.tab, r) {
+		if r.Kind == "run" && a.workOpen(a.tab, r, r.Key == live) {
 			anyOpen = true
 			break
 		}
@@ -1825,60 +1812,6 @@ func (k *kbList) bindRow(i int, row ui.Element, selectedBg style.Color) ui.Eleme
 	return row
 }
 
-// listNav unifies keyboard navigation (Up/Down/Ctrl+P/Ctrl+N), pointer-lock on keyboard move,
-// and hover selection across keyboard-navigated list sheets.
-type listNav struct {
-	pick   *int
-	n      int
-	wrap   bool
-	locked *bool
-	lastX  *float32
-	lastY  *float32
-	bump   func()
-}
-
-func (ln listNav) move(delta int) {
-	if ln.n <= 0 {
-		return
-	}
-	if ln.wrap {
-		*ln.pick = (*ln.pick + delta + ln.n) % ln.n
-	} else {
-		*ln.pick = min(max(*ln.pick+delta, 0), ln.n-1)
-	}
-	if ln.locked != nil {
-		*ln.locked = true
-	}
-	ln.bump()
-}
-
-func (ln listNav) bindKeys() {
-	ui.Shortcut(0, ui.KeyDown, func() { ln.move(1) })
-	ui.Shortcut(0, ui.KeyUp, func() { ln.move(-1) })
-	ui.Shortcut(ui.Ctrl, ui.KeyN, func() { ln.move(1) })
-	ui.Shortcut(ui.Ctrl, ui.KeyP, func() { ln.move(-1) })
-}
-
-func (ln listNav) onPointerMove(x, y float32) {
-	if ln.locked == nil || ln.lastX == nil || ln.lastY == nil {
-		return
-	}
-	if x != *ln.lastX || y != *ln.lastY {
-		*ln.lastX, *ln.lastY = x, y
-		*ln.locked = false
-	}
-}
-
-func (ln listNav) onHover(i int) func(bool) {
-	return func(in bool) {
-		if in && (ln.locked == nil || !*ln.locked) {
-			// Native hover(row, pal.hover) already highlights the row on GPU; NEVER call
-			// ln.bump() on pointer hover, or tearing down DialogBase cancels in-flight clicks!
-			*ln.pick = i
-		}
-	}
-}
-
 // key opened shows at once, as anything a key does.
 // popover opens a floating panel anchored to the screen rect of *at (above if *at sits in
 // the lower half of the window, below otherwise). Anchoring by measured rect inside DialogBase
@@ -1944,7 +1877,7 @@ func popoverRect(b ui.Rect, open *bool, width float32, keyed bool, body func(), 
 			pos,
 			style.Width(min(width, max(sz.Width-48, 1))),
 			style.MaxHeight(max(room-24, 160)),
-			style.Radius(bubbleR),
+			style.Radius(panelR),
 			style.Background(pal.float()),
 			panelShadow,
 			style.Overflow(style.Clip),
@@ -1955,13 +1888,19 @@ func popoverRect(b ui.Rect, open *bool, width float32, keyed bool, body func(), 
 	})
 }
 
-// veil counts a window open over the app while the dialog it is called in shows.
-func (a *app) veil() {
-	if a.veils == nil {
-		return
+// window dresses a dialog as every window over the app: the same veil, fill, radius and shadow.
+// MyGo has no backdrop blur, so the app itself blurs while a window shows (veils counts them).
+func (a *app) window(backdrop, panel ui.Element) {
+	if a.veils != nil {
+		a.veils.Set(a.veils.Peek() + 1)
+		ui.OnCleanup(func() { a.veils.Set(a.veils.Peek() - 1) })
 	}
-	a.veils.Set(a.veils.Peek() + 1)
-	ui.OnCleanup(func() { a.veils.Set(a.veils.Peek() - 1) })
+	backdrop.Style(style.Background(style.LightDark(style.RGBA(231, 231, 229, 0.35), style.RGBA(0, 0, 0, 0.40))))
+	panel.Style(
+		style.Direction(style.Vertical), style.Radius(windowR), style.Overflow(style.Clip),
+		style.Background(style.LightDark(style.Hex("#EDEDEB"), style.Hex("#1C1D1B"))),
+		windowShadow, sheetMotion(),
+	)
 }
 
 // searchWindow is the search panel's window (and the new tab launcher's) over the frosted veil, as
@@ -1971,57 +1910,32 @@ func (a *app) searchWindow(open *bool, body func(), onClose func()) {
 	width := func() float32 { return min(640, size.Get().Width-48) }
 	openSig := watchDialog(open, onClose)
 	ui.DialogBase(openSig, func(backdrop, panel ui.Element) {
-		a.veil()
-		backdrop.Style(style.Background(style.LightDark(style.RGBA(231, 231, 229, 0.35), style.RGBA(0, 0, 0, 0.40))))
+		a.window(backdrop, panel)
 		panel.Style(
 			style.Direction(style.Vertical), style.Position(style.Absolute),
 			style.Top(func() style.Length { return style.Px(size.Get().Height / 5) }),
 			style.Left(func() style.Length { return style.Px((size.Get().Width - width()) / 2) }),
 			style.Width(func() style.Length { return style.Px(width()) }),
 			style.MaxHeight(func() style.Length { return style.Px(min(560, size.Get().Height*4/5-24)) }),
-			style.Radius(composerR), style.Background(style.LightDark(style.Hex("#EDEDEB"), style.Hex("#1C1D1B"))),
-			windowShadow, style.Overflow(style.Clip), sheetMotion(),
 		)
 		body()
 	})
 }
 
-// modal is a centered dialog over the dimmed, blurred window.
+// modal is a centered window.
 func (a *app) modal(open *bool, width float32, body func(), onClose ...func()) {
-	pal := p()
 	var closeFn func()
 	if len(onClose) > 0 {
 		closeFn = onClose[0]
 	}
 	openSig := watchDialog(open, closeFn)
 	ui.DialogBase(openSig, func(backdrop, panel ui.Element) {
-		a.veil()
-		backdrop.Style(style.Background(style.LightDark(style.RGBA(0, 0, 0, 0.18), style.RGBA(0, 0, 0, 0.45))))
+		a.window(backdrop, panel)
 		panel.Style(
 			style.Direction(style.Vertical),
-			style.Width(width), style.MaxWidth(style.Percent(96)), style.MaxHeight(style.Percent(80)), style.Radius(composerR),
-			style.Background(pal.float()), panelShadow, style.Overflow(style.Clip), sheetMotion(),
+			style.Width(width), style.MaxWidth(style.Percent(96)), style.MaxHeight(style.Percent(80)),
 		)
 		body()
-	})
-}
-
-// menuRow is a choice in a popover or a dialog: its text, a note by it (the default), and a dot by
-// the one chosen.
-func menuRow(text, note string, chosen bool) ui.Element {
-	pal := p()
-	return hover(ui.Row().Style(style.Width(style.Fill), style.Padding(8, 12), style.Radius(rowR), style.Gap(10)), pal.onFloat()).Children(func() {
-		w := 400
-		if chosen {
-			w = strong
-		}
-		ui.Text(text).Style(style.Grow(1), style.Basis(0), style.FontWeight(style.Weight(w)), style.SingleLine(true)).Tooltip(text)
-		if note != "" {
-			label(note).Style(style.TextColor(pal.meta))
-		}
-		if chosen {
-			dot(pal.fg, 6, false, false)
-		}
 	})
 }
 
@@ -2066,7 +1980,7 @@ func (a *app) pickerSheet() {
 				var row ui.Element
 				if hue >= 0 {
 					chosen := o == pk.selected
-					row = ui.Row().Key(o).Style(style.Width(style.Fill), style.Padding(8, 12), style.Radius(8), style.Gap(10), style.Align(style.Center)).Children(func() {
+					row = ui.Row().Key(o).Style(style.Width(style.Fill), style.Padding(8, 12), style.Radius(rowR), style.Gap(10), style.Align(style.Center)).Children(func() {
 						where(hue, false, false, pal.fg)
 						w := 400
 						if chosen {
@@ -2079,7 +1993,7 @@ func (a *app) pickerSheet() {
 					})
 				} else {
 					chosen := o == pk.selected
-					row = ui.Row().Key(o).Style(style.Width(style.Fill), style.Padding(8, 12), style.Radius(8), style.Gap(10), style.Align(style.Center)).Children(func() {
+					row = ui.Row().Key(o).Style(style.Width(style.Fill), style.Padding(8, 12), style.Radius(rowR), style.Gap(10), style.Align(style.Center)).Children(func() {
 						w := 400
 						if chosen {
 							w = strong

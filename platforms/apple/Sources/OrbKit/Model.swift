@@ -77,6 +77,16 @@ public struct LiveProc: Decodable, Equatable, Hashable, Identifiable, Sendable {
     @D public var target: String
     @D public var detail: String
     @D public var state: String
+    /// When it began, Unix ms; 0 when unknown.
+    @D public var started: Int64
+
+    public var ended: Bool { state == "completed" || state == "failed" }
+}
+
+/// A message sent during a run that has not landed yet: a steer lands after the current step.
+public struct Queued: Decodable, Equatable, Hashable, Sendable {
+    @D public var text: String
+    @D public var steer: Bool
 }
 
 public struct Window: Decodable, Equatable, Hashable, Sendable {
@@ -130,6 +140,9 @@ public struct Tab: Decodable, Equatable, Identifiable, Sendable {
     public var ask: Ask?
     @D public var slots: [PluginSlot]
     @D public var processes: [LiveProc]
+    /// The run has answered, but its turn stays open on background work.
+    @D public var waiting: Bool
+    @D public var queued: [Queued]
     @D public var unread: Int
     @D public var commands: [Command]
     @D public var models: [String]
@@ -137,6 +150,41 @@ public struct Tab: Decodable, Equatable, Identifiable, Sendable {
 
 public extension Tab {
     var displayName: String { namedTitle(title) }
+
+    /// What runs now: the newest tool under way or, waiting, the newest background task.
+    var current: LiveProc? {
+        processes.reversed().filter { !$0.ended && (waiting ? $0.kind != "tool" : $0.kind == "tool") }.max { $0.started < $1.started }
+    }
+
+    /// What the live line says, in the present: `running go test ./...`, `writing` while the answer
+    /// streams, `thinking` before any tool, `waiting on review the diff`.
+    var step: String {
+        guard let p = current else { return waiting ? "waiting" : streaming ? "writing" : "thinking" }
+        return waiting ? "waiting on " + (p.target.isEmpty ? p.verb : p.target) : p.target.isEmpty ? p.verb : p.verb + " " + p.target
+    }
+
+    /// The work group under way among `rows`: the last turn's newest one with a step running, else
+    /// the one the turn ends on, between two steps. Nil when the live line stands alone.
+    func liveGroup(in rows: [Row]) -> String? {
+        guard !waiting else { return nil }
+        let turn = rows.lastIndex { $0.kind == "you" }.map { rows[($0 + 1)...] } ?? rows[...]
+        return (turn.last { $0.kind == "run" && $0.live } ?? turn.last.flatMap { $0.kind == "run" ? $0 : nil })?.k
+    }
+
+    /// A step under way as the view words its process: `running go test ./...`.
+    func doing(_ a: Action) -> String {
+        if a.verb == "thought" { return "thinking" }
+        let p = processes.first { $0.id == "tool:" + a.k }
+        return [p?.verb ?? a.did, p?.target ?? a.target].filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
+    /// Every process that is not already a step of `rows`: subagents, jobs, peers. The view keeps
+    /// what ended: only this run's is listed, before what still runs.
+    func beside(_ rows: [Row]) -> [LiveProc] {
+        let steps = Set(rows.flatMap(\.actions).map { "tool:" + $0.k })
+        let others = processes.filter { !steps.contains($0.id) }
+        return others.filter { $0.ended && since > 0 && $0.started >= since } + others.filter { !$0.ended }
+    }
 
     var emptyLabel: String {
         if asleep { return "asleep · a message wakes it" }
@@ -324,6 +372,8 @@ public struct Origin: Decodable, Equatable, Hashable, Sendable {
 public struct Home: Decodable, Equatable, Sendable {
     @D public var machines: [Machine]
     @D public var entries: [Entry]
+    /// How many conversations past Home's month are not listed; `older` asks for the next ones.
+    @D public var older: Int
 }
 
 public struct ArchivedReply: Decodable, Equatable, Empty, Sendable {
@@ -430,12 +480,19 @@ public extension Row {
     var approved: Bool { !live && passed > 0 && failed == 0 }
 
     /// The collapsed line has something to say: the finished steps, or once done, an outcome.
-    /// While nothing has finished the running pill carries the group alone.
     var hasWorkLine: Bool { !say.isEmpty || (!live && (passed > 0 || failed > 0)) }
 
-    /// Whether the step list shows: the person's own choice once they made one, else the view's
-    /// `open`, so a group where a step failed opens by itself until someone closes it.
-    func stepsOpen(chosen: Bool?) -> Bool { chosen ?? open }
+    /// Whether the step list shows: the person's own choice once they made one, else while the group
+    /// is `live`, where a step failed (the view's `open`), or while it is `held` open.
+    func stepsOpen(chosen: Bool?, live: Bool, held: Bool = false) -> Bool { chosen ?? (open || live || held) }
+
+    /// The last `n` steps, those under way at the end and never left out. One step alone is never
+    /// left out: its row takes the room of the words that would hide it.
+    func lastSteps(_ n: Int) -> [Action] {
+        guard actions.count > n + 1 else { return actions.filter { !$0.live } + actions.filter(\.live) }
+        let running = actions.filter(\.live)
+        return actions.filter { !$0.live }.suffix(max(0, n - running.count)) + running
+    }
 }
 
 public struct Method: Decodable, Equatable, Hashable, Sendable {

@@ -69,10 +69,6 @@ public enum Message: Sendable {
 @MainActor @Observable public final class Feed {
     public var rows: [Row] = []
     public var pendingSend: String? = nil
-    /// While `pendingSend` waits behind a run: the view's note saying so (`queued · sends when this
-    /// run ends`, `steering · lands after the current step`) and its row's key.
-    public private(set) var pendingNote: String? = nil
-    public private(set) var pendingNoteKey: String? = nil
     public private(set) var plainPreview: String = ""
     public private(set) var tailLines: String = ""
     public private(set) var revision: Int = 0
@@ -94,8 +90,6 @@ public enum Message: Sendable {
         pendingKnown = Set(rows.map(\.k))
         pendingAccepted = false
         pendingSend = text
-        pendingNote = nil
-        pendingNoteKey = nil
         revision &+= 1
     }
 
@@ -110,8 +104,6 @@ public enum Message: Sendable {
         if let text, pendingSend != text { return }
         if pendingSend != nil {
             pendingSend = nil
-            pendingNote = nil
-            pendingNoteKey = nil
             revision &+= 1
         }
     }
@@ -123,16 +115,7 @@ public enum Message: Sendable {
         let echoed = fresh.contains {
             $0.kind == "you" && (pendingAccepted || $0.via.isEmpty && $0.text.trimmingCharacters(in: .whitespacesAndNewlines) == normalized)
         }
-        if echoed {
-            clearPendingSend()
-            return
-        }
-        let waiting = fresh.last { $0.kind == "note" && ($0.text.hasPrefix("queued") || $0.text.hasPrefix("steering")) }
-        if waiting?.k != pendingNoteKey {
-            pendingNote = waiting?.text
-            pendingNoteKey = waiting?.k
-            revision &+= 1
-        }
+        if echoed { clearPendingSend() }
     }
 
     /// Hydrates cached rows asynchronously; never overwrites rows once an authoritative wire patch
@@ -177,6 +160,12 @@ public enum Message: Sendable {
 
         settlePending()
         return true
+    }
+
+    /// The first message that came after the row `seen`; nil when only steps did, or nothing.
+    public func firstNew(after seen: String) -> Row? {
+        guard let i = rows.lastIndex(where: { $0.k == seen }) else { return nil }
+        return rows[(i + 1)...].first { $0.kind != "run" }
     }
 
     private static func computeTailLines(_ rows: [Row]) -> String {

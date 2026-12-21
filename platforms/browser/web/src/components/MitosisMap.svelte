@@ -696,7 +696,8 @@
     display: inline-block;
     transform: scaleX(0.82);
     transform-origin: left bottom;
-    margin-right: -0.3em;
+    margin-right: -0.5em;
+    white-space: nowrap;
   }
   .bar-title { font-size: 16px; font-weight: 600; }
   .map-bar {
@@ -711,7 +712,8 @@
   .bar-left {
     display: flex;
     align-items: flex-end;
-    gap: 14px;
+    flex-wrap: wrap;
+    gap: 6px 14px;
     min-width: 0;
   }
   .bar-stat {
@@ -729,8 +731,9 @@
   }
   .bar-abort {
     color: var(--rupture);
-    font-weight: 700;
+    font-weight: 600;
     font-size: var(--caption);
+    white-space: nowrap;
   }
   .bar-seg {
     display: inline-flex;
@@ -742,6 +745,7 @@
   .bar-seg button {
     padding: 2px 9px;
     border: 0;
+    border-radius: var(--r-seg);
     background: none;
     color: var(--meta);
     font-family: inherit;
@@ -749,7 +753,6 @@
     font-weight: 700;
     cursor: pointer;
   }
-  .bar-seg button { border-radius: var(--r); }
   .bar-seg button.on {
     background: var(--sunk);
     color: var(--fg);
@@ -838,7 +841,7 @@
     position: absolute;
     transform: translate(-50%, -50%);
     background: var(--raised);
-    border-radius: var(--r-bubble);
+    border-radius: var(--r-box);
     overflow: hidden;
     transition: opacity 140ms var(--ease);
   }
@@ -897,7 +900,7 @@
     place-items: center;
     padding: 0;
     border: 0;
-    border-radius: var(--r);
+    border-radius: var(--r-row);
     background: var(--recessed);
     color: var(--fg);
     font-family: inherit;
@@ -958,7 +961,7 @@
   .cell-title {
     flex: 1;
     min-width: 0;
-    font-family: var(--font-sans, sans-serif);
+    font-family: var(--font-human);
     font-size: 12px;
     font-weight: 600;
     overflow: hidden;
@@ -977,6 +980,7 @@
   .cell-status.asks {
     color: #fff;
   }
+  .cell-row:has(.cell-ctx) .cell-meta { padding-right: 72px; }
   .cell-meta {
     font-size: var(--caption);
     color: var(--meta);
@@ -987,7 +991,6 @@
   .cell-subs {
     margin-top: 3px;
     padding-top: 3px;
-    border-top: 1px dashed var(--rule-soft);
     display: flex;
     flex-direction: column;
     gap: 2px;

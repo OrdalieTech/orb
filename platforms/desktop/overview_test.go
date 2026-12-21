@@ -77,27 +77,8 @@ func TestOverviewTurnDetectsDoneFailuresAndKeyInfo(t *testing.T) {
 	if got := overviewStateWithRows(doneTab, rows); got != "Done" {
 		t.Fatalf("overviewStateWithRows = %q, want Done", got)
 	}
-	if got := overviewFolder(doneTab.CWD); got != "orb-main" {
-		t.Fatalf("overviewFolder = %q", got)
-	}
-	if got := shortOverviewModel(doneTab.Model); got != "claude-opus-4-6" {
-		t.Fatalf("shortOverviewModel = %q", got)
-	}
 	if got := overviewStateWithRows(Tab{ID: "blank", Loaded: true}, nil); got != "Idle" {
 		t.Fatalf("blank tab state = %q, want Idle", got)
-	}
-}
-
-func TestOverviewTailFormatsRows(t *testing.T) {
-	rows := []Row{
-		{Kind: "you", Text: "check the build\nsecond line"},
-		{Kind: "run", Say: spoken("2 reads · 1 command")},
-		{Kind: "md", Block: &Block{Type: "p", Spans: []Span{{Text: "All "}, {Text: "green", Bold: true}}}},
-	}
-	got := overviewTail(rows)
-	want := "› check the build\n2 reads · 1 command\nAll **green**"
-	if got != want {
-		t.Fatalf("overviewTail = %q, want %q", got, want)
 	}
 }
 
@@ -162,24 +143,6 @@ func TestFormatTokens(t *testing.T) {
 		if got := formatTokens(tc.in); got != tc.want {
 			t.Errorf("formatTokens(%d) = %q, want %q", tc.in, got, tc.want)
 		}
-	}
-}
-
-func TestOverviewCardHeightAdaptive(t *testing.T) {
-	if got := overviewCardHeight(1); got != 220 {
-		t.Fatalf("height(1) = %v, want 220", got)
-	}
-	if got := overviewCardHeight(4); got != 220 {
-		t.Fatalf("height(4) = %v, want 220", got)
-	}
-	if got := overviewCardHeight(5); got != 176 {
-		t.Fatalf("height(5) = %v, want 176", got)
-	}
-	if got := overviewCardHeight(8); got != 176 {
-		t.Fatalf("height(8) = %v, want 176", got)
-	}
-	if got := overviewCardHeight(9); got != 148 {
-		t.Fatalf("height(9) = %v, want 148", got)
 	}
 }
 

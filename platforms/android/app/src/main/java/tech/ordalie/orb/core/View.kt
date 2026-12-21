@@ -45,7 +45,7 @@ data class Tab(
     val trace: Trace? = null,
     /** The run has answered, but its turn stays open on background work it started: it waits rather than works. */
     val waiting: Boolean = false,
-    /** What was sent during the run and waits to land, oldest first; shown over the composer, never in the log. */
+    /** What was sent during the run and waits to land, oldest first; shown at the log's end, never among its rows. */
     val queued: List<Queued> = emptyList(),
 ) {
     val name: String get() = named(title)

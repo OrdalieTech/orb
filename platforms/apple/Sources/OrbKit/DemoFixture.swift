@@ -11,7 +11,7 @@ import Foundation
 public enum DemoScene: String, CaseIterable, Sendable {
     /// Phones: Home (nav, activity list, route and composer). Wide: the New conversation page.
     case home
-    /// A conversation with a finished turn, a running turn, the running pill and the composer.
+    /// A conversation with a finished turn, a running turn and the composer.
     case chat
     /// The roster of open conversations.
     case overview
@@ -139,8 +139,10 @@ public struct DemoBundle: Sendable {
                 ]
               },
               "processes": [
-                {"id": "p1", "kind": "tool", "verb": "bash", "target": "go test -race ./internal/gateway", "state": "running"}
+                {"id": "tool:a10", "kind": "tool", "verb": "running", "target": "go test -race ./internal/gateway", "state": "running", "started": \(nowMillis - 9_000)},
+                {"id": "p2", "kind": "subagent", "verb": "reviewer", "target": "check the refill maths", "detail": "reading bucket.go", "state": "running", "started": \(nowMillis - 31_000)}
               ],
+              "queued": [{"text": "Then add a benchmark with 64 tenants", "steer": true}],
               "models": \(jsonArray(models))
             },
             {
@@ -165,7 +167,7 @@ public struct DemoBundle: Sendable {
               "unread": 2,
               "processes": [
                 {"id": "p1", "kind": "subagent", "verb": "reviewer", "target": "read transport.go"},
-                {"id": "p2", "kind": "tool", "verb": "bash", "target": "go test -race ./internal/payments"}
+                {"id": "tool:a11", "kind": "tool", "verb": "running", "target": "go test -race ./internal/payments"}
               ],
               "models": \(jsonArray(models))
             },
@@ -262,6 +264,7 @@ public struct DemoBundle: Sendable {
 
         let homeJSON = """
         {
+          "older": 412,
           "machines": [
             {
               "id": "\(selfID)",

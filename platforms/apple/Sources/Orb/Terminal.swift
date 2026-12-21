@@ -714,7 +714,7 @@ struct TerminalScreenView: View {
                 .foregroundStyle(accent ? Ink.termBg : Ink.termFg)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
-                .background(accent ? Ink.termFg : Ink.termBg, in: RoundedRectangle(cornerRadius: 6))
+                .background(accent ? Ink.termFg : Ink.termBg, in: RoundedRectangle(cornerRadius: Metric.row))
         }
         .buttonStyle(.plain)
     }
@@ -941,7 +941,7 @@ private final class TerminalKeyResponder: UIView, UIKeyInput, UITextInputTraits 
         hideCfg.baseForegroundColor = UIColor(rgb: 0xE5E3DD)
         hideCfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 11, bottom: 6, trailing: 11)
         hideCfg.cornerStyle = .fixed
-        hideCfg.background.cornerRadius = 6
+        hideCfg.background.cornerRadius = Metric.row
         var hideTitle = AttributedString("hide")
         hideTitle.font = .mono(13.5, .medium)
         hideCfg.attributedTitle = hideTitle
@@ -983,7 +983,7 @@ private final class TerminalKeyResponder: UIView, UIKeyInput, UITextInputTraits 
             cfg.baseForegroundColor = UIColor(rgb: 0xE5E3DD)
             cfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 11, bottom: 6, trailing: 11)
             cfg.cornerStyle = .fixed
-            cfg.background.cornerRadius = 6
+            cfg.background.cornerRadius = Metric.row
             var attrTitle = AttributedString(title)
             attrTitle.font = .mono(13.5, .medium)
             cfg.attributedTitle = attrTitle

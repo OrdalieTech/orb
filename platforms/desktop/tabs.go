@@ -571,7 +571,7 @@ func (a *app) workspaceTabs() {
 		}
 
 		// + opens ⌘T Launcher, pinned cleanly after the scrollable strip so it is never pushed off-screen
-		plus := ui.Row().Key("+").Style(s.Width(28), s.Height(28), s.Radius(6), s.Justify(s.Center), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+		plus := ui.Row().Key("+").Style(s.Width(28), s.Height(28), s.Radius(rowR), s.Justify(s.Center), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 			ui.Text("+").Style(s.FontSize(18), s.TextColor(pal.mute))
 		}).Tooltip("New tab  " + keys("T"))
 		if press(hover(plus, pal.hover)) {
@@ -589,7 +589,7 @@ func (a *app) menuMark() {
 	if t != nil {
 		peer = t.Peer
 	}
-	e := ui.Row().Style(s.Width(28), s.Height(28), s.Radius(6), s.Justify(s.Center), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+	e := ui.Row().Style(s.Width(28), s.Height(28), s.Radius(rowR), s.Justify(s.Center), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 		feather(icMenu, 15, pal.mute)
 	}).Tooltip("Menu")
 	hover(e, pal.hover)

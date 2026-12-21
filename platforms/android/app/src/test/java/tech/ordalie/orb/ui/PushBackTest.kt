@@ -45,6 +45,7 @@ class PushBackTest {
     private val app get() = ApplicationProvider.getApplicationContext<OrbApp>()
     private val rt get() = app.runtime
     private lateinit var activity: ComponentActivity
+    private var shortcut: (android.view.KeyEvent) -> Boolean = { false }
 
     private fun until(what: String, ok: () -> Boolean) {
         val end = System.currentTimeMillis() + 15_000
@@ -63,11 +64,11 @@ class PushBackTest {
             def emit(obj):
                 sys.stdout.write(json.dumps(obj) + "\n")
                 sys.stdout.flush()
-            def tab(id, title):
-                return dict(id=id, title=title, peer="me", where="This phone", cwd="/w/orb", online=True, loaded=True)
+            def tab(id, title, busy=False):
+                return dict(id=id, title=title, peer="me", where="This phone", cwd="/w/orb", online=True, loaded=True, busy=busy)
             def entry(key, title, tab):
                 return dict(key=key, title=title, machine="me", where="This phone", folder="orb", cwd="/w/orb", modified=1797775800000, state="done", tab=tab)
-            emit({"t": "state", "self": "me", "up": True, "tabs": [tab("t1", "Rate limiter refactor"), tab("t2", "Payments latency spike")]})
+            emit({"t": "state", "self": "me", "up": True, "tabs": [tab("t1", "Rate limiter refactor", True), tab("t2", "Payments latency spike")]})
             emit({"t": "home", "machines": [{"id": "me", "name": "This phone", "self": True, "connected": True}],
                   "entries": [entry("t:me|rl", "Rate limiter refactor", "t1"), entry("t:me|pay", "Payments latency spike", "t2")]})
             # More than a screen of answer, then a table too wide for the phone: it scrolls sideways.
@@ -93,7 +94,7 @@ class PushBackTest {
         shadowOf(app.packageManager).apply { addActivityIfNotPresent(bare); addIntentFilterForActivity(bare, IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) }) }
         ActivityScenario.launch(ComponentActivity::class.java).onActivity {
             activity = it
-            it.setContent { OrbTheme { App(rt, mutableStateListOf(), {}, mutableStateOf(null)) {} } }
+            it.setContent { OrbTheme { App(rt, mutableStateListOf(), {}, mutableStateOf(null)) { shortcut = it } } }
         }
         compose.waitForIdle()
     }
@@ -132,6 +133,16 @@ class PushBackTest {
         compose.waitForIdle()
         assertEquals(true, onHome())
         followed(emptyList())
+    }
+
+    @Test fun escStopsTheRunOfTheConversationOnScreen() {
+        val esc = android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_ESCAPE)
+        assertEquals(true, shortcut(esc))
+        open()
+        assertEquals("esc on Home stopped a run", false, log.readText().contains("\"do\":\"abort\""))
+        assertEquals(true, shortcut(esc))
+        until("esc never stopped the run") { log.readText().contains("\"do\":\"abort\"") }
+        assertEquals(true, inConversation())
     }
 
     @Test fun aLeftwardSwipeNeverPagesAndARightwardOneGoesBackFromMidScreen() {

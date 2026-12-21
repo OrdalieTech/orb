@@ -26,7 +26,7 @@ func questionLook(owner string) (kanjiText, word string) {
 // the choices as rows with square number keys (the suggested one white with red text), and the
 // keys at the bottom right. It wipes in from the top over 260 ms on the drawer curve, its content
 // fading in over the last 120 ms; a choice flashes inverted, then the page wipes away downward
-// over 200 ms. esc puts the question off for later (a pairing request is declined); the dock
+// over 200 ms. esc puts the question off for later (a pairing request is declined); the log
 // keeps it until it is answered.
 func (a *app) interrupt(ask Ask, source string, answer func(*string, []string)) {
 	a.interruptFor(ask, source, "", answer, nil)

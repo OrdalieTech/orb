@@ -383,7 +383,7 @@ struct LoginFlowCard: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .surface(Metric.paneRadius)
+        .surface(Metric.group)
         .onChange(of: login.url, initial: true) { _, urlStr in
             if ["browser", "code"].contains(login.state), let u = URL(string: urlStr), !urlStr.isEmpty {
                 onOpenURL(u)
@@ -612,7 +612,7 @@ struct MitosisScreenView: View {
                             .resizable()
                             .frame(width: 140, height: 140)
                             .padding(6)
-                            .background(.white, in: RoundedRectangle(cornerRadius: Metric.softRadius))
+                            .background(.white, in: RoundedRectangle(cornerRadius: Metric.row))
                     }
                     VStack(alignment: .leading, spacing: 8) {
                         Text(cmd).font(.mono(Size.label)).foregroundStyle(Ink.mute).lineLimit(4).textSelection(.enabled)
@@ -1249,7 +1249,7 @@ struct FolderScreenView: View {
                 tab: nil,
                 placeholder: "Work in \(folderName) on \(m?.name ?? "device")…",
                 targetOverride: (peer, cwd)
-            ) { text in
+            ) { text, _ in
                 Task {
                     do {
                         let out = try await orb.ask("start", ["machine": peer, "cwd": cwd, "text": text], as: Outcome.self)

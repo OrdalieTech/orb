@@ -16,7 +16,6 @@ var (
 
 	fadeQuick  = ui.Animation{Duration: 150 * time.Millisecond, Ease: easeOut} // stamps and previews cross-fade
 	folding    = ui.Animation{Duration: 180 * time.Millisecond, Ease: easeOut} // a step list opening
-	pillIn     = ui.Animation{Duration: 160 * time.Millisecond, Ease: easeOut} // the running pill rises in
 	rowSlide   = ui.Animation{Duration: 180 * time.Millisecond, Ease: easeOut} // sidebar rows to their new place
 	rosterRise = ui.Animation{Duration: 180 * time.Millisecond, Ease: easeOut} // overview rows, first opening
 	wipeIn     = ui.Animation{Duration: 260 * time.Millisecond, Ease: drawer}  // the question takeover
@@ -85,4 +84,12 @@ func crossFade() s.Attr {
 		return s.Of()
 	}
 	return s.Of(s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0)), ui.Animate(&ui.Transition{Animation: fadeQuick, Opacity: true, Colors: true}))
+}
+
+// stepIn is how a new row of the live step list comes: a 120 ms fade.
+func stepIn() s.Attr {
+	if stillNow() {
+		return s.Of()
+	}
+	return s.Of(s.Enter(s.Opacity(0)), ui.Animate(&ui.Transition{Animation: hovering, Opacity: true}))
 }

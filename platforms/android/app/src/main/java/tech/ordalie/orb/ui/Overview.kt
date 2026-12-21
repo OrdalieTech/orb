@@ -9,7 +9,6 @@ import androidx.compose.foundation.gestures.calculateCentroidSize
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.alpha
@@ -350,7 +349,7 @@ fun PinchOverviewHost(
                     scaleY = activeScale
                     translationY = -pullLiftPx
                     alpha = 1f - 0.16f * overProgress
-                    if (shrinkProgress > 0.01f) { shape = Bubble; clip = true }
+                    if (shrinkProgress > 0.01f) { shape = Frame; clip = true }
                 },
         ) {
             content()

@@ -184,7 +184,7 @@ fun ColumnScope.VendorScreen(c: Ctx, id: String, peer: String) {
 
 @Composable
 private fun MethodCard(m: Method, ready: Boolean, go: () -> Unit) = Column(
-    Modifier.fillMaxWidth().clip(Pane).background(p.raised).press(onClick = go).padding(18.dp),
+    Modifier.fillMaxWidth().clip(Card).background(p.raised).press(onClick = go).padding(18.dp),
 ) {
     T(if (m.account) "account" else "api key", label = true, color = p.meta)
     T(m.label, Modifier.padding(top = 6.dp), size = Size.Title, weight = Strong)

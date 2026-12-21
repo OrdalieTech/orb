@@ -345,7 +345,7 @@
   /* Touch has no keys: the hints go, the buttons stay. */
   @media (pointer: coarse) {
     .keys > span, .keys .key { display: none; }
-    .kb { min-height: 44px; padding: 0 16px; border-radius: var(--r-bubble); background: rgba(0, 0, 0, 0.16); font-size: 15px; }
+    .kb { min-height: 44px; padding: 0 16px; border-radius: var(--r-row); background: rgba(0, 0, 0, 0.16); font-size: 15px; }
     .keys { gap: 4px; }
   }
 </style>

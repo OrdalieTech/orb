@@ -197,7 +197,7 @@ func redesignDemo(now time.Time, chatLive bool) (State, Home, map[string][]Row) 
 		{Key: "m3", Kind: "md", Block: &Block{Type: "p", Spans: []Span{{Text: "Want me to wire the same bucket into the gateway middleware?"}}}},
 	}
 	if chatLive {
-		// Live, the line lists only what is done; the running pill carries the command under way.
+		// Live, the line says what is done, its list under it the command under way.
 		rateRows = append(rateRows,
 			Row{Key: "u2", Kind: "you", Text: "Yes, and benchmark it with 64 tenants."},
 			Row{Key: "r3", Kind: "run", Live: true, Say: []Span{{Text: "Read 3 files, edited 2 files"}}, Now: "go test -race ./internal/gateway", Actions: []Action{
@@ -323,8 +323,9 @@ func longRunRows() []Row {
 }
 
 // TestRedesignScreenshots captures the redesigned desktop app at 1440x900, Retina, when
-// ORB_SHOWCASE_SHOT_DIR is set: conversation, the running run's step list opened (its step has
-// overrun, so its timeline climbs), a bot conversation, overview with its activity field, new (and
+// ORB_SHOWCASE_SHOT_DIR is set: conversation, the running run's live step list (its step has
+// overrun, so its timeline climbs), waiting on background work, a subagent running, messages
+// queued, scrolled up with something new below, a bot conversation, overview with its activity field, new (and
 // new with ⇥ on the model stop), usage, question and settings in both themes, and the
 // conversation with one finished step list opened in dark.
 func TestRedesignScreenshots(t *testing.T) {
@@ -343,7 +344,8 @@ func TestRedesignScreenshots(t *testing.T) {
 		scene  string
 		themes []string
 	}{{"conversation", both}, {"conversation-steps", []string{"dark"}}, {"conversation-running", both}, {"conversation-long", []string{"dark"}}, {"bot", both}, {"overview", both}, {"new", both}, {"new-focus", both}, {"usage", both}, {"question", both}, {"settings-general", both}, {"settings-providers", []string{"light"}}, {"model-panel", both},
-		{"sidebar-dates", both}, {"search", both}, {"search-filtered", both}, {"image-zoom", both}, {"relations", both}} {
+		{"sidebar-dates", both}, {"search", both}, {"search-filtered", both}, {"image-zoom", both}, {"relations", both},
+		{"waiting", both}, {"subagent", both}, {"queued", both}, {"jump", both}} {
 		for _, theme := range shot.themes {
 			savePNG(t, filepath.Join(dir, shot.scene+"-"+theme+".png"), shootScene(t, shot.scene, theme, now, 1440, 900, 2))
 		}
@@ -354,7 +356,7 @@ func TestRedesignScreenshots(t *testing.T) {
 // state set up, laid out, and left to settle.
 func shootScene(t *testing.T, scene, theme string, now time.Time, w, h, scale float32) image.Image {
 	t.Helper()
-	state, home, rows := redesignDemo(now, scene == "conversation" || scene == "conversation-steps" || scene == "conversation-running")
+	state, home, rows := redesignDemo(now, scene == "conversation" || scene == "conversation-steps" || scene == "conversation-running" || scene == "subagent" || scene == "queued")
 	o := testOrb(state, home, rows)
 	a := testApp(t, o)
 	a.navMode = "sidebar"
@@ -376,7 +378,6 @@ func shootScene(t *testing.T, scene, theme string, now time.Time, w, h, scale fl
 	case "conversation-running":
 		// The test run has gone 42 s against a median of 0.3 s: its segment has climbed.
 		show("rate")
-		a.expanded["rate\x00r3"] = true
 	case "conversation-long":
 		// A long run opened: its timeline shows the last 10 steps after a dashed run-in, its
 		// list every step.
@@ -424,6 +425,25 @@ func shootScene(t *testing.T, scene, theme string, now time.Time, w, h, scale fl
 	case "jump":
 		o.rows["rate"] = longAnswer(30)
 		show("rate")
+	case "waiting", "subagent", "queued":
+		show("rate")
+		rate, at := o.tab("rate"), now.UnixMilli()
+		switch scene {
+		case "waiting":
+			rate.Busy, rate.Waiting, rate.Since = true, true, at-90_000
+			rate.Processes = []Process{
+				{ID: "act:jobs:1", Kind: "job", Verb: "job", Target: "docker compose build gateway", Detail: "layer 7 of 12", State: "running", Started: at - 74_000},
+				{ID: "act:jobs:2", Kind: "job", Verb: "job", Target: "gh run watch 4821", State: "running", Started: at - 61_000},
+			}
+		case "subagent":
+			rate.Processes = []Process{
+				{ID: "act:agents:0", Kind: "subagent", Verb: "scout", Target: "find every caller of tryConsume", State: "completed", Started: at - 50_000},
+				{ID: "act:agents:1", Kind: "subagent", Verb: "reviewer", Target: "check the refill maths for overflow", Detail: "reading refill.go", State: "running", Started: at - 31_000},
+				{ID: "tool:b6", Kind: "tool", Verb: "running", Target: "go test -race ./internal/gateway", State: "running", Started: at - 42_000},
+			}
+		case "queued":
+			rate.Queued = []Queued{{Text: "Use 128 tenants instead", Steer: true}, {Text: "Then add it to the changelog"}}
+		}
 	case "sidebar-dates", "search", "search-filtered":
 		show("rate")
 		if scene != "sidebar-dates" {
@@ -494,11 +514,15 @@ func shootScene(t *testing.T, scene, theme string, now time.Time, w, h, scale fl
 	}
 	switch scene {
 	case "jump":
-		// Scrolled up from the end: the round key over the dock jumps back to the latest.
+		// Scrolled up from the end: the round key in the corner jumps back to the latest.
 		for range 4 {
 			tt.Scroll(ui.Point{X: w * 0.6, Y: h / 2}, 0, -400)
 		}
 		tt.MoveTo(ui.Point{X: w - 8, Y: 8})
+		frames(tt, o)
+		o.rows["rate"] = append(o.rows["rate"], Row{Key: "new", Kind: "you", Text: "And the changelog?"})
+		o.rowRevision("rate").Set(1)
+		a.bumpData()
 		frames(tt, o)
 	case "usage-accounts", "usage-unread":
 		// Down to the other accounts, the pointer then resting where it hovers nothing.

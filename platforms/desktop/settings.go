@@ -231,16 +231,19 @@ func (a *app) accountRow(peer string, ac Account) {
 			if used >= 50 {
 				ink = pal.amber
 			}
-			ui.Text(fmt.Sprintf("%s %.0f%%", w.Name, used)).Style(style.Font(machine), style.FontSize(12), style.TextColor(ink), style.SingleLine(true)).Tooltip(resetsAt(w.Resets))
+			ui.Text(fmt.Sprintf("%s %.0f%%", w.Name, used)).Style(style.Font(machine), style.FontSize(12), style.TextColor(ink), style.SingleLine(true), style.MinWidth(52), style.TextAlign(style.End)).Tooltip(resetsAt(w.Resets))
 		}
-		switch {
-		case busy:
-			ui.Text("switching…").Style(style.Font(machine), style.FontSize(secondary), style.TextColor(pal.meta))
-		case ac.Active:
-			ui.Text("in use").Style(style.Font(machine), style.FontSize(secondary), style.TextColor(pal.fg))
-		default:
-			actionKey("use")
-		}
+		// As wide on every row, so the windows line up down the list.
+		ui.Row().Style(style.MinWidth(56), style.Justify(style.End)).Children(func() {
+			switch {
+			case busy:
+				ui.Text("switching…").Style(style.Font(machine), style.FontSize(secondary), style.TextColor(pal.meta))
+			case ac.Active:
+				ui.Text("in use").Style(style.Font(machine), style.FontSize(secondary), style.TextColor(pal.fg))
+			default:
+				actionKey("use")
+			}
+		})
 	}).Key("acc:" + key)
 	if ac.Active || busy {
 		return
@@ -369,7 +372,7 @@ func loginBtn(text string, icon *ui.SVG, primary bool, fn func()) ui.Element {
 	}
 	e := ui.Row().Style(
 		style.Padding(7, 14),
-		style.Radius(soft),
+		style.Radius(rowR),
 		style.Background(bg),
 		style.Align(style.Center),
 		style.Justify(style.Center),
@@ -628,7 +631,7 @@ func (a *app) loginAnswer(vp *vendorPage, pr *Prompt, flowAllowEmpty, remote boo
 			style.Width(style.Fill),
 			style.PlaceholderColor(pal.meta),
 			style.Padding(8, 12),
-			style.Radius(soft),
+			style.Radius(rowR),
 			style.FontSize(body),
 		)
 		ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Wrap(true)).Children(func() {
@@ -718,7 +721,7 @@ func (a *app) pluginsScreen(peer string) {
 			setGroup(fmt.Sprintf("plugins on %s · %d of %d on", a.machineName(peer), on, len(pg.list)), func() {
 				for _, pl := range pg.list {
 					setRow(pl.Name, pl.About, func() {
-						onPress(squareSwitch(pl.Name, pl.On), func() { change("name", pl.Name, "on", !pl.On) })
+						onPress(onSwitch(pl.Name, pl.On), func() { change("name", pl.Name, "on", !pl.On) })
 					}).Key("plugin:" + pl.Name)
 					if !pl.On {
 						continue

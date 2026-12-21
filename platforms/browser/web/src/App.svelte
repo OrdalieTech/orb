@@ -972,7 +972,7 @@
   .term-wrap { flex-shrink: 0; }
   @keyframes push-in { from { transform: translate3d(100%, 0, 0); } to { transform: none; } }
   .workspace-card.shrunk {
-    border-radius: var(--r-box);
+    border-radius: var(--r-win);
   }
   .pull-grid-hint {
     position: absolute;
@@ -1002,7 +1002,7 @@
     transform: translateX(-50%);
     z-index: 30;
     max-width: min(560px, calc(100vw - 32px));
-    border-radius: var(--r-row);
+    border-radius: var(--r-box);
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -1049,7 +1049,7 @@
     font-weight: 500;
     color: var(--fg);
     background: var(--float);
-    border-radius: var(--r-row);
+    border-radius: var(--r-box);
     animation: toast-in 160ms var(--ease-out);
   }
   @keyframes toast-in {

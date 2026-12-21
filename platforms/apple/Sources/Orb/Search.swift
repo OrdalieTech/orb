@@ -13,6 +13,8 @@ struct ConversationSearch: View {
     let sheet: Bool
 
     @State private var query = ""
+    /// Matches the view found that Home does not list.
+    @State private var older: [Entry] = []
     /// The picked row: 0 is New conversation, then the matches in order.
     @State private var picked = 0
     @FocusState private var focused: Bool
@@ -39,9 +41,10 @@ struct ConversationSearch: View {
     }
 
     var body: some View {
-        let rows = matches
+        let listed = matches
+        let rows = listed + older
         // Typed, the matches stand alone, best first; empty, the list under its date labels.
-        let sections = typed.isEmpty ? dateSections(rows) : [(label: "", rows: rows)]
+        let sections = typed.isEmpty ? dateSections(rows) : [(label: "", rows: listed), (label: "Older", rows: older)].filter { !$0.rows.isEmpty }
         VStack(spacing: 0) {
             field
             ScrollViewReader { proxy in
@@ -73,7 +76,7 @@ struct ConversationSearch: View {
                             ForEach(section.rows) { e in
                                 let at = (rows.firstIndex { $0.key == e.key } ?? 0) + 1
                                 Button { open(e) } label: {
-                                    ActivityRow(e: e, selected: picked == at, onSide: false)
+                                    ActivityRow(e: e, selected: picked == at, detailed: true)
                                 }
                                 .buttonStyle(.press)
                                 .id(at)
@@ -91,6 +94,13 @@ struct ConversationSearch: View {
         .background(Ink.panel)
         .background(keys(count: rows.count))
         .onChange(of: query) { _, _ in picked = typed.isEmpty || matches.isEmpty ? 0 : 1 }
+        .task(id: typed) {
+            older = []
+            guard !typed.isEmpty, (try? await Task.sleep(for: .milliseconds(150))) != nil,
+                  let found = try? await orb.ask("search", ["text": typed], as: [Entry].self), !Task.isCancelled else { return }
+            let known = Set(orb.home.entries.map(\.key))
+            older = found.filter { !known.contains($0.key) }
+        }
         .onAppear {
             nav.sideSearching = true
             focused = true
@@ -156,7 +166,7 @@ struct ConversationSearch: View {
     }
 
     private func openPicked() {
-        let rows = matches
+        let rows = matches + older
         if picked == 0 { startNew() } else if rows.indices.contains(picked - 1) { open(rows[picked - 1]) }
     }
 

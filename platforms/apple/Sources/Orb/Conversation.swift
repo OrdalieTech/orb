@@ -2,14 +2,14 @@ import OrbKit
 import SwiftUI
 
 /// A conversation: the header (title, device diamond, device and folder; elapsed and cost in Light
-/// numerals, then the menu), the log as one centred reading column, and the dock floating over the
-/// bottom of the log: the running pill while the agent works, then the composer. The user's
+/// numerals, then the menu), the log as one centred reading column, and the composer. The log ends
+/// with what runs, notices and the messages waiting to land. The user's
 /// messages are right-aligned bubbles; an agent turn puts its prose, code and tables first, with
 /// each group of steps folded into one quiet work line in place that opens into the step list.
 /// Keeps every feature of the old screen:
 /// editing and branching messages, subagent exchanges, plugin slots, pictures and the gallery,
 /// earlier messages, the peer-acting banner, the pull to the roster, and the tabletop split (the
-/// log, Overview or Usage above the hinge; the window strip, running pill and composer below it).
+/// log, Overview or Usage above the hinge; the window strip and composer below it).
 /// Lays its content out in a share of the width it is offered, at most `cap`, against its leading
 /// or trailing edge: a bubble's measure follows the column it sits in.
 private struct Share: Layout {
@@ -47,6 +47,10 @@ struct Conversation: View {
     @State private var userScrolling = false
     @State private var scrollToBottomTick = 0
     @State private var awayFromBottom = false
+    /// The last row there was when the person scrolled up: what follows it is new.
+    @State private var seen = ""
+    /// The user's latest message is above the log's top edge.
+    @State private var askedAbove = false
     /// Earlier messages were asked for and have not arrived yet.
     @State private var loadingEarlier = false
     @State private var dismissedActing = false
@@ -108,11 +112,11 @@ struct Conversation: View {
             // Physical crease clearance
             Color.clear.frame(height: hingeGap)
 
-            // Lower flat deck: window switcher, then the dock.
+            // Lower flat deck: window switcher, then the composer.
             VStack(spacing: 0) {
                 TabletopWindowStrip()
                 Spacer(minLength: 0)
-                dock(feed: feed)
+                composerBar
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Ink.panel)
@@ -144,11 +148,7 @@ struct Conversation: View {
 
     private var hueColor: Color { Ink.hue(entry?.hue ?? orb.hueIndex(t.peer)) }
 
-    /// When the running turn began, from the tab or its Home row; 0 when unknown.
-    private var since: Int64 {
-        if t.since > 0 { return t.since }
-        return entry?.since ?? 0
-    }
+    private var since: Int64 { orb.since(t) }
 
     private var stateWord: String {
         if !t.online { return "offline" }
@@ -297,6 +297,10 @@ struct Conversation: View {
 
     private var conversationMenu: some View {
         Menu {
+            if t.busy {
+                // The composer's stop key gives way to steer while there is a draft.
+                Button("Stop") { orb.send("abort", ["tab": t.id]) }
+            }
             Section {
                 Button("Rename…") {
                     nav.renaming = RenamePrompt(title: t.title) { newName in
@@ -336,24 +340,10 @@ struct Conversation: View {
         .accessibilityLabel("Conversation menu")
     }
 
-    // MARK: Dock
+    // MARK: Composer
 
-    /// Full dock for tabletop's lower deck: floating controls stacked directly over the composer.
-    private func dock(feed: Feed) -> some View {
-        VStack(spacing: 10) {
-            floatingControls(feed: feed)
-            promptBox(feed: feed)
-        }
-        .frame(maxWidth: Metric.column)
-        .padding(.horizontal, phone ? 10 : duo.stageHPad)
-        .padding(.top, 10)
-        .padding(.bottom, dockBottom)
-        .frame(maxWidth: .infinity)
-    }
-
-    /// Only the input field reserves bottom inset so the scroll zone reaches right down to its top edge.
-    private func composerBar(feed: Feed) -> some View {
-        promptBox(feed: feed)
+    private var composerBar: some View {
+        promptBox
             .frame(maxWidth: Metric.column)
             .padding(.horizontal, phone ? 10 : duo.stageHPad)
             .padding(.top, 6)
@@ -362,78 +352,18 @@ struct Conversation: View {
             .background(Ink.panel.ignoresSafeArea(edges: .bottom))
     }
 
-    /// Jump-to-end arrow, live running pill and notices float lightly over the bottom of the scroll zone.
-    private func floatingControls(feed: Feed) -> some View {
-        let activity = collectTabActivity(tab: t, rows: feed.rows)
-        let kind = orb.kind(t)
-        let running = t.busy && t.ask == nil && kind != .asking
-        return VStack(spacing: 8) {
-            if awayFromBottom {
-                HStack {
-                    Spacer()
-                    Button {
-                        selectionHaptic()
-                        follow = true
-                        scrollToBottomTick += 1
-                    } label: {
-                        ArrowIcon(dir: .down, color: Ink.fg, size: 14)
-                            .frame(width: 34, height: 34)
-                            .glassSurface(in: RoundedRectangle(cornerRadius: Metric.row))
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.press)
-                    .accessibilityLabel("Jump to the end")
-                }
-            }
-            // Persistent notices only; transient loading states never move the log.
-            if !t.status.isEmpty && !t.status.hasPrefix("opening") && !t.status.hasPrefix("checking") && !t.status.hasPrefix("catching") {
-                Text(t.status)
-                    .font(.sans(12.5))
-                    .foregroundStyle(Ink.meta)
-                    .lineLimit(2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            ForEach(t.slots, id: \.key) { slot in
-                Folded(text: slot.lines.joined(separator: "\n"), color: slot.alarm ? Ink.failInk : Ink.meta)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            if let ask = t.ask, nav.deferred.contains(ask.id) {
-                DeferredQuestion(
-                    ask: ask,
-                    reopen: { _ = nav.deferred.remove(ask.id) },
-                    dismiss: {
-                        _ = nav.deferred.remove(ask.id)
-                        orb.send("answer", ["tab": t.id, "value": NSNull()])
-                    }
-                )
-            }
-            if running {
-                RunningPill(
-                    tab: t,
-                    step: runningStep(feed: feed, activity: activity),
-                    since: since,
-                    processes: activity.processes
-                ) {
-                    orb.send("abort", ["tab": t.id])
-                }
-                .shadow(color: .black.opacity(0.05), radius: 3, y: 1)
-                .transition(pillTransition)
-            }
-        }
-    }
-
-    private func promptBox(feed: Feed) -> some View {
-        PromptBox(tab: t, compact: duo.mode == .compactLandscape) { text in
+    private var promptBox: some View {
+        PromptBox(tab: t, compact: duo.mode == .compactLandscape) { text, steer in
             follow = true
             let feed = orb.feed(t.id)
-            if !text.hasPrefix("/") && !text.hasPrefix("!") {
+            // Sent during a run, it shows at the end of the log (`queued`) until it lands.
+            if !t.busy && !text.hasPrefix("/") && !text.hasPrefix("!") {
                 feed.markPendingSend(text)
             }
             scrollToBottomTick += 1
             Task {
                 do {
-                    let out = try await orb.ask("send", ["tab": t.id, "text": text], as: Outcome.self)
+                    let out = try await orb.ask(steer ? "steer" : "send", ["tab": t.id, "text": text], as: Outcome.self)
                     feed.acceptPendingSend(text)
                     nav.apply(out, orb: orb)
                 } catch {
@@ -446,28 +376,11 @@ struct Conversation: View {
         }
     }
 
-    /// The running pill rises 6px and fades in over 160 ms, and fades out over 120 ms.
-    private var pillTransition: AnyTransition {
-        if still { return .identity }
-        return .asymmetric(
-            insertion: AnyTransition.opacity.combined(with: AnyTransition.offset(x: 0, y: 6)).animation(Motion.out(0.16)),
-            removal: AnyTransition.opacity.animation(Motion.out(0.12))
-        )
-    }
-
     private var dockBottom: CGFloat {
         if duo.isUnfoldedDuo { return 22 }
         if duo.mode.showsSidebar || duo.hasTrailingHardwareRail { return 16 }
         if duo.keyboardVisible { return 8 }
         return max(12, duo.safeAreaInsets.bottom)
-    }
-
-    /// The running step: the live group's `now`, else the Home row's detail, else a live process.
-    private func runningStep(feed: Feed, activity: TabActivitySnapshot) -> String {
-        if let r = feed.rows.last(where: { $0.kind == "run" && $0.live }), !r.now.isEmpty { return r.now }
-        if let d = entry?.detail, !d.isEmpty { return d }
-        if let p = activity.processes.first { return p.target.isEmpty ? p.verb : p.target }
-        return t.streaming ? "writing" : "thinking"
     }
 
     // MARK: Log
@@ -480,10 +393,13 @@ struct Conversation: View {
     }
 
     private func transcript(feed: Feed, docked: Bool) -> some View {
-        // The note that a sent message waits is said on its bubble, not twice.
-        let rows = feed.pendingNoteKey.map { key in feed.rows.filter { $0.k != key } } ?? feed.rows
-        let grouped = groupTurns(rows)
-        let lastRowLive = rows.last?.live == true
+        let grouped = groupTurns(feed.rows)
+        let asked = grouped.last { $0[0].kind == "you" }?[0]
+        let running = (t.busy || t.waiting) && t.ask == nil && orb.kind(t) != .asking
+        // Rows that landed since the person scrolled up, by the piece the first one belongs to.
+        let fresh = follow ? nil : feed.firstNew(after: seen).flatMap { new in
+            TurnView.pieces(feed.rows).first { $0.contains { $0.k == new.k } }?.first?.k
+        }
 
         return ScrollViewReader { proxy in
             ScrollView {
@@ -516,34 +432,28 @@ struct Conversation: View {
                             first: idx == 0,
                             tabID: t.id,
                             tabPeer: t.peer,
-                            tabCWD: t.cwd
+                            tabCWD: t.cwd,
+                            live: running && idx == grouped.count - 1 ? t : nil
                         )
                         .equatable()
-                        .id(run.first!.k)
+                        .onGeometryChange(for: Bool?.self) { g in
+                            run[0].k == asked?.k ? g.frame(in: .scrollView).maxY < 0 : nil
+                        } action: { above in
+                            if let above { askedAbove = above }
+                        }
                     }
                     // Optimistic bubble while a remote or asleep session wakes, so the message is
                     // visible at once.
                     if let pending = feed.pendingSend, !pending.isEmpty {
-                        VStack(alignment: .trailing, spacing: 6) {
-                            Text(pending)
-                                .font(.sans(duo.bodySize))
-                                .lineSpacing(4)
-                                .padding(.horizontal, 15)
-                                .padding(.vertical, 10)
-                                .background(Ink.sunk, in: RoundedRectangle(cornerRadius: Metric.bubble, style: .continuous))
-                            Text(feed.pendingNote.map { $0.prefix(1).uppercased() + $0.dropFirst() } ?? (t.status.isEmpty ? "Sending…" : t.status))
-                                .font(.sans(12.5))
-                                .foregroundStyle(Ink.meta)
-                        }
-                        .layout(Share(fraction: phone ? 0.86 : 0.72, trailing: true))
-                        .id("__pending__")
+                        waitingBubble(pending, Text(t.status.isEmpty ? "Sending…" : t.status).font(.sans(12.5)).foregroundStyle(Ink.meta))
                     }
-                    if t.busy && !lastRowLive && !grouped.isEmpty && feed.pendingSend == nil {
-                        WorkingCue(text: t.status.isEmpty ? "Working…" : t.status)
+                    underWay(feed.rows, running: running)
+                    notices
+                    ForEach(Array(t.queued.enumerated()), id: \.offset) { _, q in
+                        waitingBubble(q.text, Text(q.steer ? "steering" : "queued").font(.mono(12)).foregroundStyle(Ink.faint), dim: 0.6)
                     }
-
                     Color.clear
-                        .frame(height: docked && t.busy && t.ask == nil && orb.kind(t) != .asking ? 54 : 6)
+                        .frame(height: 6)
                         .id("__bottom__")
                 }
                 .frame(maxWidth: Metric.column, alignment: .leading)
@@ -553,9 +463,11 @@ struct Conversation: View {
                 .frame(maxWidth: .infinity)
             }
             .defaultScrollAnchor(Orb.demoScene == .table ? .top : .bottom, for: .initialOffset)
+            .environment(\.followingLog, follow)
             // While earlier messages load, growth above keeps what is on screen where it is: the
-            // scroll holds its distance from the bottom instead of its offset from the top.
-            .defaultScrollAnchor(loadingEarlier ? .bottom : .top, for: .sizeChanges)
+            // scroll holds its distance from the bottom instead of its offset from the top. So it
+            // does while following a run, whose step list opens, grows and folds.
+            .defaultScrollAnchor(loadingEarlier || (follow && running) ? .bottom : .top, for: .sizeChanges)
             .scrollBounceBehavior(.always)
             .scrollDismissesKeyboard(.interactively)
             .mask {
@@ -573,25 +485,41 @@ struct Conversation: View {
                     Color.black
                 }
             }
-            .overlay(alignment: .bottom) {
-                if docked {
-                    // Close over the field: the composer's own top padding is the gap.
-                    floatingControls(feed: feed)
-                        .frame(maxWidth: Metric.column)
-                        .padding(.horizontal, phone ? 10 : duo.stageHPad)
+            .overlay(alignment: .top) {
+                if askedAbove, let asked, let line = asked.text.split(whereSeparator: \.isNewline).first {
+                    lastMessageBand(String(line)) {
+                        follow = false
+                        withAnimation(still ? nil : Motion.out(0.24)) { proxy.scrollTo(Landing.id(asked.k), anchor: .top) }
+                    }
+                    .transition(.opacity)
                 }
             }
+            .animation(still ? nil : Motion.out(0.12), value: askedAbove)
+            .overlay(alignment: .bottomTrailing) {
+                if awayFromBottom {
+                    jumpToLatest(new: fresh != nil) {
+                        selectionHaptic()
+                        seen = feed.rows.last?.k ?? ""
+                        if fresh == nil { follow = true }
+                        withAnimation(still ? nil : Motion.out(0.24)) {
+                            if let fresh { proxy.scrollTo(Landing.id(fresh), anchor: .top) }
+                            else { proxy.scrollTo("__bottom__", anchor: .bottom) }
+                        }
+                    }
+                }
+            }
+            .onChange(of: follow) { _, following in
+                if !following { seen = feed.rows.last?.k ?? "" }
+            }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if docked { composerBar(feed: feed) }
+                if docked { composerBar }
             }
             .overlay {
                 if grouped.isEmpty && feed.pendingSend == nil {
                     VStack(spacing: 10) {
-                        if t.busy {
-                            WorkingCue(text: t.status.isEmpty ? "Working…" : t.status)
-                        } else if !t.loaded {
+                        if !t.loaded {
                             TelemetryLoader(color: Ink.mute, width: 16, height: 12)
-                        } else {
+                        } else if !t.busy {
                             Caps(namedTitle(t.emptyLabel), color: Ink.faint)
                         }
                     }
@@ -605,7 +533,7 @@ struct Conversation: View {
                         .foregroundStyle(pullArmed ? Ink.fg : Ink.meta)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
-                        .glassSurface(in: RoundedRectangle(cornerRadius: Metric.row))
+                        .glassSurface(in: Capsule())
                         .padding(.bottom, 10)
                         .opacity(pullHintAlpha)
                         .allowsHitTesting(false)
@@ -634,6 +562,9 @@ struct Conversation: View {
                 if follow && !userScrolling && nav.tab == t.id {
                     proxy.scrollTo("__bottom__", anchor: .bottom)
                 }
+            }
+            .onChange(of: running) { _, _ in
+                if follow { snapToBottom(proxy) }
             }
             .onChange(of: scrollToBottomTick) { _, _ in
                 userScrolling = false
@@ -722,6 +653,106 @@ struct Conversation: View {
         }
     }
 
+    /// The end of the log while a run goes: a question put off, or the live line when no work group
+    /// carries it (before the first tool, while the answer streams, waiting on background work).
+    @ViewBuilder private func underWay(_ rows: [Row], running: Bool) -> some View {
+        let put = t.ask.flatMap { nav.deferred.contains($0.id) ? $0 : nil }
+        if put != nil || (running && t.liveGroup(in: rows) == nil) {
+            let beside = t.beside(rows)
+            VStack(alignment: .leading, spacing: 8) {
+                if let put {
+                    DeferredQuestion(
+                        ask: put,
+                        reopen: { _ = nav.deferred.remove(put.id) },
+                        dismiss: {
+                            _ = nav.deferred.remove(put.id)
+                            orb.send("answer", ["tab": t.id, "value": NSNull()])
+                        }
+                    )
+                } else {
+                    let since = t.waiting ? t.current?.started ?? 0 : orb.since(t)
+                    HStack(spacing: 10) {
+                        Stamp(kind: t.waiting ? .idle : .working)
+                        Text(t.step).font(.mono(12.5)).foregroundStyle(Ink.meta).lineLimit(1).truncationMode(.middle)
+                        if since > 0 { Elapsed(since: since, size: 12.5, ink: t.waiting ? Ink.meta : Ink.amber) }
+                        if !t.waiting, t.trace != nil {
+                            Spacer(minLength: 0)
+                            TabTrace(tab: t, kind: .working, width: 56, height: 16)
+                        }
+                    }
+                    .frame(minHeight: 26)
+                    .accessibilityElement(children: .combine)
+                }
+                if !beside.isEmpty {
+                    ProcessRows(rows: beside)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .floating(Metric.row)
+                }
+            }
+        }
+    }
+
+    /// Persistent notices only; transient loading states never move the log.
+    @ViewBuilder private var notices: some View {
+        if !t.status.isEmpty && !["opening", "checking", "catching"].contains(where: t.status.hasPrefix) {
+            Text(t.status).font(.sans(12.5)).foregroundStyle(Ink.meta)
+        }
+        ForEach(t.slots, id: \.key) { slot in
+            Folded(text: slot.lines.joined(separator: "\n"), color: slot.alarm ? Ink.failInk : Ink.meta)
+        }
+    }
+
+    /// Your message before it lands, with what it waits for under it.
+    private func waitingBubble(_ text: String, _ caption: Text, dim: Double = 1) -> some View {
+        VStack(alignment: .trailing, spacing: 6) {
+            Text(text)
+                .font(.sans(duo.bodySize))
+                .lineSpacing(4)
+                .padding(.horizontal, 15)
+                .padding(.vertical, 10)
+                .background(Ink.sunk, in: RoundedRectangle(cornerRadius: Metric.bubble, style: .continuous))
+                .opacity(dim)
+            caption
+        }
+        .layout(Share(fraction: phone ? 0.86 : 0.72, trailing: true))
+        .accessibilityElement(children: .combine)
+    }
+
+    /// Your latest message, under the header while it is scrolled above the log.
+    private func lastMessageBand(_ line: String, open: @escaping () -> Void) -> some View {
+        Button(action: open) {
+            HStack(spacing: 8) {
+                ArrowIcon(dir: .up, color: Ink.meta, size: 11)
+                Text(line).font(.sans(12.5)).foregroundStyle(Ink.meta).lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 28)
+            .background(Ink.float, in: RoundedRectangle(cornerRadius: Metric.row, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: Metric.column)
+        .padding(.horizontal, duo.stageHPad)
+        .accessibilityLabel("Your last message: \(line)")
+    }
+
+    private func jumpToLatest(new: Bool, go: @escaping () -> Void) -> some View {
+        Button(action: go) {
+            ArrowIcon(dir: .down, color: Ink.fg, size: 14)
+                .frame(width: 34, height: 34)
+                .glassSurface(in: Circle())
+                .shadow(color: .black.opacity(0.06), radius: 8, y: 2)
+                .overlay(alignment: .topTrailing) { if new { UnreadDot() } }
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.press)
+        .padding(11)
+        .accessibilityLabel(new ? "Jump to what is new" : "Jump to the end")
+    }
+
     private func finishBottomPull() {
         let shouldOpenGrid = pullState.finish()
         pullArmed = false
@@ -756,96 +787,118 @@ struct Conversation: View {
     }
 }
 
-/// The running pill, centred above the composer: 作業中, the current step in Term Curly, the live
-/// trace, the running time in amber Light numerals and `esc` to stop. Tapping it lists what runs.
-private struct RunningPill: View {
-    @Environment(\.duo) private var duo
-    @Environment(\.accessibilityReduceMotion) private var still
-    let tab: Tab
-    let step: String
-    let since: Int64
-    let processes: [LiveProcess]
-    let stop: () -> Void
-    @State private var open = false
+private extension Orb {
+    /// When the running turn began, from the tab or its Home row; 0 when unknown.
+    func since(_ t: Tab) -> Int64 { t.since > 0 ? t.since : entry(tab: t.id)?.since ?? 0 }
+}
 
-    var body: some View {
-        let phone = duo.mode.isCompact || duo.isNarrowStage
-        VStack(spacing: 8) {
-            if open && !processes.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(processes) { p in
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text(p.verb).font(.sans(13, .medium)).foregroundStyle(Ink.fg).lineLimit(1)
-                            if !p.target.isEmpty {
-                                Text(p.target).font(.mono(12.5)).foregroundStyle(Ink.mute).lineLimit(2)
-                            }
-                        }
-                    }
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .frame(maxWidth: 520, alignment: .leading)
-                .floating(Metric.row)
-                .transition(.opacity)
-            }
-            HStack(spacing: phone ? 8 : 11) {
-                Button {
-                    withAnimation(still ? nil : Motion.out(0.16)) { open.toggle() }
-                } label: {
-                    HStack(spacing: phone ? 8 : 11) {
-                        Stamp(kind: .working)
-                        // A fixed slot: the pill keeps its width, and each new step rises into it
-                        // from below as the last one leaves through the top, clipped by the pill.
-                        ZStack(alignment: .leading) {
-                            Text(step)
-                                .font(.mono(12.5))
-                                .foregroundStyle(Ink.mute)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .id(step)
-                                .transition(still ? .identity : .asymmetric(
-                                    insertion: .move(edge: .bottom).combined(with: .opacity),
-                                    removal: .move(edge: .top).combined(with: .opacity)
-                                ))
-                        }
-                        .frame(width: phone ? 150 : 260, height: 20, alignment: .leading)
-                        .clipped()
-                        .animation(still ? nil : Motion.out(0.26), value: step)
-                        if tab.trace != nil {
-                            TraceLine(trace: tab.trace, tone: .working, width: phone ? 56 : 120, height: 18)
-                        }
-                        if since > 0 {
-                            TimelineView(.periodic(from: .now, by: 1)) { tl in
-                                Text(clock(Int64(tl.date.timeIntervalSince1970 * 1000) - since))
-                                    .font(.numerals(13.5))
-                                    .foregroundStyle(Ink.amber)
-                                    .fixedSize()
-                            }
-                        }
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.press)
-                .accessibilityLabel("Working, \(step)")
-                .accessibilityHint(processes.isEmpty ? "" : "Shows what runs")
-                Button(action: stop) {
-                    KeyCap(glyph: "esc", fill: Ink.sunk)
-                        .frame(minWidth: 28, minHeight: 28)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.press)
-                .accessibilityLabel("Stop")
-            }
-            .padding(.horizontal, 7)
-            .frame(height: 30)
-            .floating(Metric.row)
-        }
-        .frame(maxWidth: .infinity)
+private struct FollowingLogKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
+private extension EnvironmentValues {
+    /// The log is pinned to its end; false while the person reads further up.
+    var followingLog: Bool {
+        get { self[FollowingLogKey.self] }
+        set { self[FollowingLogKey.self] = newValue }
     }
 }
 
-/// A question put off with `esc later`: one floating line in red ink that opens the takeover again.
+/// Where a scroll to a message lands: its first line just clear of the fade under the header.
+private struct Landing: ViewModifier {
+    let key: String
+
+    static func id(_ key: String) -> String { "landing:" + key }
+
+    func body(content: Content) -> some View {
+        content.background(alignment: .top) {
+            Color.clear.frame(height: 48).id(Self.id(key)).alignmentGuide(.top) { $0[.bottom] }
+        }
+    }
+}
+
+/// What a turn runs besides its steps, one row each, newest last: its stamp, the verb, what it
+/// works on in Term Curly, its latest progress and its time. The four newest, then `+N more` opens
+/// the rest; a tap on a row shows it whole.
+private struct ProcessRows: View {
+    let rows: [LiveProc]
+    @State private var all = false
+    @State private var whole: String? = nil
+
+    var body: some View {
+        let shown = all ? rows : Array(rows.suffix(4))
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(shown) { p in
+                let words = p.target.isEmpty ? p.detail : p.target
+                let progress = p.target.isEmpty || p.detail.isEmpty ? "" : " · " + p.detail
+                Button { whole = whole == p.id ? nil : p.id } label: {
+                    HStack(spacing: 10) {
+                        Stamp(kind: kind(p), height: 18)
+                        Text(p.verb).font(.sans(12.5)).foregroundStyle(Ink.faint).lineLimit(1).fixedSize()
+                        (Text(verbatim: words).font(.mono(12.5)).foregroundStyle(Ink.mute)
+                            + Text(verbatim: progress).font(.sans(12.5)).foregroundStyle(Ink.meta))
+                            .lineLimit(whole == p.id ? nil : 1)
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if p.started > 0 && !p.ended {
+                            Elapsed(since: p.started, size: 12.5, ink: Ink.meta)
+                        }
+                    }
+                    .frame(minHeight: 26)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            if shown.count < rows.count {
+                MoreRows(label: "+\(rows.count - shown.count) more") { all = true }
+            }
+        }
+    }
+
+    private func kind(_ p: LiveProc) -> StampKind {
+        switch p.state {
+        case "queued", "waiting": return .idle
+        case "completed": return .done
+        case "failed": return .failed
+        default: return .working
+        }
+    }
+}
+
+/// The time since `since`, ticking, in Light numerals.
+private struct Elapsed: View {
+    let since: Int64
+    let size: CGFloat
+    let ink: Color
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { tl in
+            Text(clock(Int64(tl.date.timeIntervalSince1970 * 1000) - since))
+                .font(.numerals(size))
+                .foregroundStyle(ink)
+                .fixedSize()
+        }
+    }
+}
+
+/// The quiet line that opens the rows a list leaves out.
+private struct MoreRows: View {
+    let label: String
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            Text(label)
+                .font(.mono(12))
+                .foregroundStyle(Ink.faint)
+                .frame(minHeight: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.press)
+    }
+}
+
+/// A question put off with `esc later`: a line in red ink where the live one was, opening the takeover again.
 private struct DeferredQuestion: View {
     let ask: Ask
     let reopen: () -> Void
@@ -864,10 +917,7 @@ private struct DeferredQuestion: View {
                     .font(.sans(13, .semibold))
                     .foregroundStyle(Ink.fg)
             }
-            .padding(.leading, 8)
-            .padding(.trailing, 14)
-            .frame(height: 34)
-            .floating(Metric.row)
+            .frame(minHeight: 34)
             .contentShape(Rectangle())
         }
         .buttonStyle(.press)
@@ -875,7 +925,6 @@ private struct DeferredQuestion: View {
             Button("Answer") { reopen() }
             Button("Dismiss the question", role: .destructive) { dismiss() }
         }
-        .frame(maxWidth: .infinity)
     }
 }
 
@@ -890,9 +939,11 @@ private struct TurnView: View, Equatable {
     let tabID: String
     let tabPeer: String
     let tabCWD: String
+    /// The conversation while its run is under way in this turn, the last one; nil otherwise.
+    let live: Tab?
 
     nonisolated static func == (lhs: TurnView, rhs: TurnView) -> Bool {
-        lhs.rows == rhs.rows && lhs.first == rhs.first && lhs.tabID == rhs.tabID && lhs.tabPeer == rhs.tabPeer && lhs.tabCWD == rhs.tabCWD
+        lhs.rows == rhs.rows && lhs.first == rhs.first && lhs.tabID == rhs.tabID && lhs.tabPeer == rhs.tabPeer && lhs.tabCWD == rhs.tabCWD && lhs.live == rhs.live
     }
 
     /// The bubble whose words can be selected, after Select text in its menu; nil for none.
@@ -905,6 +956,7 @@ private struct TurnView: View, Equatable {
     var body: some View {
         if rows.count == 1, let you = rows.first, you.kind == "you" {
             userTurn(you)
+                .modifier(Landing(key: you.k))
         } else {
             assistantTurn
         }
@@ -1036,7 +1088,8 @@ private struct TurnView: View, Equatable {
     /// images, rules, work lines and exchanges sit between them at the column's width. Two bubbles
     /// in a row stack 4 apart.
     private var assistantTurn: some View {
-        let pieces = pieces
+        let pieces = Self.pieces(rows)
+        let group = live?.liveGroup(in: rows)
         return VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(pieces.enumerated()), id: \.element.first!.k) { i, piece in
                 let bubble = Self.words(piece[0])
@@ -1055,9 +1108,10 @@ private struct TurnView: View, Equatable {
                         .contextMenu { bubbleMenu(piece, whole: pieces.count > 1) }
                         .layout(Share(fraction: duo.mode.isCompact ? 0.92 : 0.86, cap: min(620, duo.proseSize * 36 + 30)))
                     } else if let r = piece.first {
-                        other(r)
+                        other(r, group: group)
                     }
                 }
+                .modifier(Landing(key: piece[0].k))
                 .padding(.top, gap)
             }
         }
@@ -1085,15 +1139,16 @@ private struct TurnView: View, Equatable {
         nav.requestFocus(for: tabID)
     }
 
-    @ViewBuilder private func other(_ r: Row) -> some View {
+    @ViewBuilder private func other(_ r: Row, group: String?) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             switch r.kind {
             case "md":
                 if let b = r.block { MarkdownBlock(b: b, peer: tabPeer.isEmpty ? orb.state.here : tabPeer, cwd: tabCWD) }
             case "run":
-                // Nothing finished yet: the running pill carries the group alone.
-                if r.hasWorkLine || r.open {
-                    WorkLine(r: r, tab: tabID)
+                // An earlier group shows live too while one of its steps still runs.
+                let live = r.live || r.k == group ? live : nil
+                if r.hasWorkLine || r.open || live != nil {
+                    WorkLine(r: r, tab: tabID, live: live, beside: r.k == group ? live?.beside(rows) ?? [] : [])
                 }
             case "peer":
                 if let ex = r.exchange { PeerExchangeView(ex: ex) }
@@ -1114,9 +1169,9 @@ private struct TurnView: View, Equatable {
 
     /// Rows in pieces: the words of one message together (the view keys a message's blocks
     /// `<message>.<n>`), every other row alone.
-    private var pieces: [[Row]] {
+    static func pieces(_ rows: [Row]) -> [[Row]] {
         rows.reduce(into: []) { out, r in
-            if let last = out.last?.last, Self.words(last), Self.words(r), Self.message(last) == Self.message(r) {
+            if let last = out.last?.last, words(last), words(r), message(last) == message(r) {
                 out[out.count - 1].append(r)
             } else {
                 out.append([r])
@@ -1185,62 +1240,79 @@ private struct TurnView: View, Equatable {
 /// the steps done (`Read 3 files, edited bucket.go, ran tests twice`) in `faint`, a named file or
 /// command in Term Curly `meta`, then once done the outcome (`42 passed` in active, `1 failed` in
 /// crimson ink) and the total in Light numerals, and a chevron. Nothing in front of it, no box. It
-/// stays one line: a sentence too long for it is cut short, never the outcome or the time. While the
-/// run goes it says only what is done: the running pill carries the current step. Opening it shows
-/// the step list, its height easing over 180 ms; a group where a step failed opens by itself until
-/// someone closes it.
+/// stays one line: a sentence too long for it is cut short, never the outcome or the time. The live
+/// one says what is done so far, then the running time in amber, with its step list open under it.
+/// The list's height eases over 180 ms; it opens by itself while the run is there and where a step
+/// failed, until someone closes it, and never folds while the person reads further up.
 private struct WorkLine: View {
+    @Environment(Orb.self) private var orb
     @Environment(\.duo) private var duo
     @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.followingLog) private var following
     let r: Row
     let tab: String
-    /// The person's own choice; nil follows the view's `open`.
+    /// The conversation while this group is under way.
+    let live: Tab?
+    let beside: [LiveProc]
+    /// The person's own choice; nil follows the run and the view's `open`.
     @State private var chosen: Bool? = nil
+    @State private var open: Bool
+
+    init(r: Row, tab: String, live: Tab?, beside: [LiveProc]) {
+        self.r = r; self.tab = tab; self.live = live; self.beside = beside
+        _open = State(initialValue: r.stepsOpen(chosen: nil, live: live != nil))
+    }
 
     var body: some View {
-        let open = r.stepsOpen(chosen: chosen)
         let size: CGFloat = duo.mode.isCompact || duo.isNarrowStage ? 12.5 : 13
-        let ink = r.live ? Ink.meta : Ink.faint
+        let ink = live != nil ? Ink.meta : Ink.faint
         VStack(alignment: .leading, spacing: 8) {
-            if r.hasWorkLine || open {
-                Button {
-                    withAnimation(still ? nil : Motion.out(0.18)) { chosen = !open }
-                } label: {
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        if !r.say.isEmpty {
-                            Text(sentence(size: size, ink: ink))
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                        }
-                        if !r.live {
-                            if r.passed > 0 {
-                                Text("\(r.passed) passed").font(.sans(size)).foregroundStyle(Ink.active).fixedSize()
-                            }
-                            if r.failed > 0 {
-                                Text("\(r.failed) failed").font(.sans(size)).foregroundStyle(Ink.failInk).fixedSize()
-                            }
-                            if let ms = r.ms, ms > 0 {
-                                Text(seconds(ms)).font(.numerals(size - 0.5)).foregroundStyle(ink).fixedSize()
-                            }
-                        }
-                        ChevronIcon(dir: .right, color: Ink.faint, size: 10)
-                            .rotationEffect(.degrees(open ? 90 : 0))
-                            .alignmentGuide(.firstTextBaseline) { d in d[.bottom] - 1 }
+            Button { chosen = !open } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    if !r.say.isEmpty {
+                        Text(sentence(size: size, ink: ink))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    } else if live != nil {
+                        Text("Working").font(.sans(size)).foregroundStyle(ink)
                     }
-                    .padding(.vertical, 3)
-                    .frame(minHeight: 26)
-                    .contentShape(Rectangle())
+                    if let live {
+                        let since = orb.since(live)
+                        if since > 0 { Elapsed(since: since, size: size - 0.5, ink: Ink.amber) }
+                    } else if !r.live {
+                        if r.passed > 0 {
+                            Text("\(r.passed) passed").font(.sans(size)).foregroundStyle(Ink.active).fixedSize()
+                        }
+                        if r.failed > 0 {
+                            Text("\(r.failed) failed").font(.sans(size)).foregroundStyle(Ink.failInk).fixedSize()
+                        }
+                        if let ms = r.ms, ms > 0 {
+                            Text(seconds(ms)).font(.numerals(size - 0.5)).foregroundStyle(ink).fixedSize()
+                        }
+                    }
+                    ChevronIcon(dir: .right, color: Ink.faint, size: 10)
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                        .alignmentGuide(.firstTextBaseline) { d in d[.bottom] - 1 }
+                    if let live, live.trace != nil {
+                        Spacer(minLength: 0)
+                        TabTrace(tab: live, kind: .working, width: 56, height: 16)
+                    }
                 }
-                .buttonStyle(.press)
-                .accessibilityLabel(spoken)
-                .accessibilityHint(open ? "Hides the steps" : "Shows the steps")
+                .padding(.vertical, 3)
+                .frame(minHeight: 26)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.press)
+            .accessibilityLabel(spoken)
+            .accessibilityHint(open ? "Hides the steps" : "Shows the steps")
             if open {
-                WorkSteps(r: r, tab: tab)
+                WorkSteps(r: r, tab: tab, live: live, beside: beside)
                     .transition(.opacity)
             }
         }
-        .animation(still ? nil : Motion.out(0.18), value: r.open)
+        .onChange(of: r.stepsOpen(chosen: chosen, live: live != nil, held: open && !following)) { _, now in
+            withAnimation(still ? nil : Motion.out(0.18)) { open = now }
+        }
     }
 
     /// The view's sentence: plain words in the line's ink, named things in Term Curly `meta`.
@@ -1254,8 +1326,8 @@ private struct WorkLine: View {
     }
 
     private var spoken: String {
-        var parts = [r.sayText]
-        if !r.live {
+        var parts = [live != nil && r.say.isEmpty ? "Working" : r.sayText]
+        if live == nil && !r.live {
             if r.passed > 0 { parts.append("\(r.passed) passed") }
             if r.failed > 0 { parts.append("\(r.failed) failed") }
             if let ms = r.ms, ms > 0 { parts.append(seconds(ms)) }
@@ -1266,28 +1338,32 @@ private struct WorkLine: View {
 
 /// The opened step list: a flat block one fill step up (`raised` in light, `recessed` in dark),
 /// radius 4, with the labelled run timeline across its top and 承認 beside it when the last test run
-/// passed, then a row per step. A long run shows its last steps; the rest unfold on demand.
+/// passed, then a row per step, the ones under way last, then what runs beside them. A long run
+/// shows its last steps; the rest unfold on demand.
 private struct WorkSteps: View {
     @Environment(\.duo) private var duo
+    @Environment(\.accessibilityReduceMotion) private var still
     let r: Row
     let tab: String
+    let live: Tab?
+    let beside: [LiveProc]
     @State private var all = false
-
-    private static let shown = 8
 
     var body: some View {
         let tight = duo.mode.isCompact || duo.isNarrowStage
-        let hidden = all ? 0 : max(0, r.actions.count - Self.shown)
+        let steps = all ? r.actions : r.lastSteps(live != nil ? 5 : 8)
+        let hidden = r.actions.count - steps.count
+        let approved = r.approved && live == nil
         let timed = r.actions.contains { $0.ms != nil || ($0.live && $0.started > 0) }
         VStack(alignment: .leading, spacing: 2) {
-            if timed || r.approved {
+            if timed || approved {
                 // 承認 follows the timeline's end node, in the room the timeline leaves it.
                 GeometryReader { geo in
                     HStack(alignment: .top, spacing: 14) {
                         if timed {
-                            RunTimeline(actions: r.actions, live: r.live, room: geo.size.width - (r.approved ? 48 : 0))
+                            RunTimeline(actions: r.actions, live: r.live || live != nil, room: geo.size.width - (approved ? 48 : 0))
                         }
-                        if r.approved {
+                        if approved {
                             Stamp(kind: .approved)
                         }
                     }
@@ -1296,35 +1372,42 @@ private struct WorkSteps: View {
                 .padding(.bottom, 6)
             }
             if hidden > 0 {
-                Button { all = true } label: {
-                    Text("\(hidden) earlier steps")
-                        .font(.sans(12.5))
-                        .foregroundStyle(Ink.faint)
-                        .frame(minHeight: 24)
-                        .contentShape(Rectangle())
+                MoreRows(label: "+\(hidden) earlier") { all = true }
+            }
+            ForEach(steps) { a in
+                StepRow(a: a, tab: tab, tight: tight, doing: a.live ? live?.doing(a) : nil)
+                    .transition(.opacity)
+            }
+            if let live, !r.actions.contains(where: \.live) {
+                // Between two steps.
+                HStack(spacing: 10) {
+                    Stamp(kind: .working, height: 18)
+                    Text(live.step).font(.mono(tight ? 12 : 12.5)).foregroundStyle(Ink.mute)
                 }
-                .buttonStyle(.press)
+                .frame(minHeight: 26)
+                .accessibilityElement(children: .combine)
             }
-            ForEach(r.actions.suffix(r.actions.count - hidden)) { a in
-                StepRow(a: a, tab: tab, tight: tight)
-            }
+            if !beside.isEmpty { ProcessRows(rows: beside) }
         }
         .padding(.horizontal, tight ? 12 : 14)
         .padding(.top, tight ? 10 : 12)
         .padding(.bottom, tight ? 8 : 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .floating(Metric.row)
+        .animation(still ? nil : Motion.out(0.12), value: r.actions.last?.k)
     }
 }
 
-/// One step of an opened work line: the verb in Orb Sans `faint` (amber while it runs), the target
-/// in Term Curly, what came of it (diff counts in their colours, 失敗 and the error in crimson ink),
-/// and how long it took. Tapping it fetches and shows what it was given and returned.
+/// One step of an opened work line: under way, 作業中, what it does in Term Curly and its time in
+/// amber; done, the verb in Orb Sans `faint`, the target in Term Curly, what came of it (diff
+/// counts in their colours, 失敗 and the error in crimson ink) and how long it took. Tapping it fetches and shows what it was given and returned.
 private struct StepRow: View {
     @Environment(Orb.self) private var orb
     let a: Action
     let tab: String
     let tight: Bool
+    /// What it does, in the present, while under way.
+    let doing: String?
     @State private var open = false
     @State private var detail: [String: String] = [:]
 
@@ -1333,29 +1416,47 @@ private struct StepRow: View {
         let thought = a.verb == "thought"
         VStack(alignment: .leading, spacing: 0) {
             Button { open.toggle() } label: {
-                HStack(alignment: .firstTextBaseline, spacing: tight ? 10 : 14) {
-                    Text(a.did)
-                        .font(.sans(size))
-                        .foregroundStyle(a.live ? Ink.amber : Ink.faint)
-                        .lineLimit(1)
-                        .frame(width: tight ? 58 : 64, alignment: .leading)
-                    Text(a.target)
-                        .font(thought ? .sans(size) : .mono(size))
-                        .foregroundStyle(open ? Ink.fg : Ink.mute)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    result(size: size)
-                    if !tight || a.live {
-                        duration(size: size)
-                            .frame(minWidth: 44, alignment: .trailing)
+                Group {
+                    if let doing {
+                        HStack(spacing: 10) {
+                            Stamp(kind: .working, height: 18)
+                            Text(doing)
+                                .font(.mono(size))
+                                .foregroundStyle(open ? Ink.fg : Ink.mute)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            if a.started > 0 { Elapsed(since: a.started, size: size, ink: Ink.amber) }
+                        }
+                    } else {
+                        HStack(alignment: .firstTextBaseline, spacing: tight ? 10 : 14) {
+                            Text(a.did)
+                                .font(.sans(size))
+                                .foregroundStyle(Ink.faint)
+                                .lineLimit(1)
+                                .frame(width: tight ? 58 : 64, alignment: .leading)
+                            Text(a.target)
+                                .font(thought ? .sans(size) : .mono(size))
+                                .foregroundStyle(open ? Ink.fg : Ink.mute)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            result(size: size)
+                            if !tight, let ms = a.ms {
+                                Text(seconds(ms))
+                                    .font(.numerals(size))
+                                    .foregroundStyle(Ink.faint)
+                                    .fixedSize()
+                                    .frame(minWidth: 44, alignment: .trailing)
+                            }
+                        }
                     }
                 }
                 .frame(minHeight: 24)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(dotted(a.did, a.target, a.failed ? "failed" : a.result))
+            .accessibilityLabel(doing.map { "Working, " + $0 } ?? dotted(a.did, a.target, a.failed ? "failed" : a.result))
             if open {
                 VStack(alignment: .leading, spacing: 8) {
                     if thought {
@@ -1421,23 +1522,6 @@ private struct StepRow: View {
         }
     }
 
-    @ViewBuilder private func duration(size: CGFloat) -> some View {
-        if a.live {
-            if a.started > 0 {
-                TimelineView(.periodic(from: .now, by: 1)) { tl in
-                    Text(clock(Int64(tl.date.timeIntervalSince1970 * 1000) - a.started))
-                        .font(.numerals(size))
-                        .foregroundStyle(Ink.amber)
-                        .fixedSize()
-                }
-            }
-        } else if let ms = a.ms {
-            Text(seconds(ms))
-                .font(.numerals(size))
-                .foregroundStyle(Ink.faint)
-                .fixedSize()
-        }
-    }
 }
 
 /// Diff counts a step reports as its result: "+38 -12", "+41", "-6".

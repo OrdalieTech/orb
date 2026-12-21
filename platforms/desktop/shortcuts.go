@@ -128,7 +128,7 @@ func (a *app) restorePromptFocus() {
 	}
 }
 
-// shortcutsSheet renders a calm, Ghostty-inspired filterable keyboard shortcuts reference.
+// shortcutsSheet renders a filterable keyboard shortcuts reference.
 func (a *app) shortcutsSheet() {
 	c := ui.Current()
 	pal := p()
@@ -142,8 +142,8 @@ func (a *app) shortcutsSheet() {
 	scroll := a.scrollFor("shortcuts")
 	scroll.ScrollTo(0, 0)
 	ui.DialogBase(open, func(backdrop, panel ui.Element) {
-		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.42)))
-		panel.Style(s.Direction(s.Vertical), s.MaxWidth(680), s.Width(s.Fill), s.Margin(0, 24), s.Radius(12), s.Background(pal.bg), s.Overflow(s.Clip))
+		a.window(backdrop, panel)
+		panel.Style(s.MaxWidth(680), s.Width(s.Fill), s.Margin(0, 24))
 		ui.Shortcut(0, ui.KeyEscape, func() { open.Set(false) })
 
 		ui.Column().Style(s.Width(s.Fill), s.Gap(12), s.Padding(14, 16, 16)).Children(func() {
@@ -163,14 +163,12 @@ func (a *app) shortcutsSheet() {
 					a.shortcutsFocused = true
 					in.AutoFocus()
 				}
-				hover(ui.Row().Key("shortcuts-close").Style(s.Padding(2, 7), s.Radius(5), s.Background(pal.recessed)), pal.hover).OnClick(func() {
+				hover(ui.Row().Key("shortcuts-close").Style(s.Padding(2, 7), s.Radius(soft), s.Background(pal.recessed)), pal.hover).OnClick(func() {
 					open.Set(false)
 				}).Children(func() {
-					ui.Text("Esc").Style(s.FontSize(12), s.TextColor(pal.meta), s.SingleLine(true))
+					ui.Text("esc").Style(s.FontSize(12), s.TextColor(pal.meta), s.SingleLine(true))
 				})
 			})
-			ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(pal.rule.Alpha(0.7)))
-
 			ui.ScrollView().Key("shortcuts-scroll").TrackScroll(scroll).Style(s.Width(s.Fill), s.MaxHeight(460), s.Overflow(s.Scroll)).Children(func() {
 				ui.DynamicOn(func() string {
 					_ = a.overlayRev()
@@ -207,7 +205,7 @@ func (a *app) shortcutsSheet() {
 										ui.Text(it.desc).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.FontSize(12), s.TextColor(pal.mute), s.MaxLines(2))
 										ui.Row().Style(s.Gap(3), s.Align(s.Center)).Children(func() {
 											for ki, k := range it.keys {
-												ui.Row().Key(it.desc+"-"+k+string(rune('0'+ki))).Style(s.Padding(2, 6), s.Radius(4), s.Background(pal.recessed), s.Align(s.Center)).Children(func() {
+												ui.Row().Key(it.desc+"-"+k+string(rune('0'+ki))).Style(s.Padding(2, 6), s.Radius(soft), s.Background(pal.recessed), s.Align(s.Center)).Children(func() {
 													ui.Text(k).Style(s.FontSize(12), s.FontWeight(s.Weight(medium)), s.TextColor(pal.fg), s.SingleLine(true))
 												})
 											}

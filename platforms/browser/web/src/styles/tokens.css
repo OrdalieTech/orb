@@ -1,7 +1,7 @@
 /* Orb tokens (docs/DESIGN.md). Dark is the default; light is neutral aluminium grey.
    Two voices: Orb Sans for what people read and write, Iosevka Term Curly for what machines
    produce. Device hues stay this platform's own table. Flat content, lifted controls: only
-   floating controls (the running pill, the jump to latest key) are round and cast a shadow. */
+   floating controls (round icon buttons, the jump to latest key) are round and cast a shadow. */
 
 @font-face { font-family: "Orb Sans"; src: url(../fonts/orb_sans_regular.woff2) format("woff2"); font-weight: 400; font-display: swap; }
 @font-face { font-family: "Orb Sans"; src: url(../fonts/orb_sans_medium.woff2) format("woff2"); font-weight: 500; font-display: swap; }
@@ -26,7 +26,7 @@
   --sunk: #2A2B27;
   --track: #34352F;
   --code-bg: #0B0C0B;
-  /* What floats over content (composer, running pill, menus, sheets): one fill step up. */
+  /* What floats over content (composer, menus, sheets): one fill step up. */
   --float: var(--recessed);
   --float-hover: var(--sunk);
   --done: var(--sunk);
@@ -45,7 +45,6 @@
   --bubble-code: var(--recessed);
   /* Panels and windows over content: a hairline edge and a two-layer shadow; a window's veil
      blurs and darkens what is behind it (docs/DESIGN.md, floating surfaces). */
-  --edge: 0 0 0 1px rgba(255, 255, 255, 0.08);
   --shadow-panel: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 2px 6px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.5);
   --shadow-win: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 2px 6px rgba(0, 0, 0, 0.4), 0 18px 50px rgba(0, 0, 0, 0.6);
   --veil: rgba(0, 0, 0, 0.4);
@@ -68,7 +67,6 @@
   /* Failure text: crimson where it reads at 4.5:1, the rupture ink on dark panes */
   --fail-ink: #FF4E26;
 
-  --hue0: var(--fg);
   --hue1: #5B9BE6;
   --hue2: #3DBB86;
   --hue3: #DDA43B;
@@ -86,7 +84,6 @@
   /* Floating surfaces separate by tone; only floating controls lift, the same in both themes.
      The composer, menus, sheets and every content surface cast no shadow. */
   --lift: 0 2px 8px rgba(0, 0, 0, 0.06);
-  --lift-pill: 0 2px 8px rgba(0, 0, 0, 0.08);
 
   /* Older names, so every screen draws from the same palette. Lines between panes are gone:
      the old rule colours are transparent and panes separate by tone. */
@@ -94,21 +91,8 @@
   --hover: var(--recessed);
   --rule: transparent;
   --rule-soft: transparent;
-  --rule-focus: var(--faint);
   --rule-strong: var(--meta);
-  --rupture-soft: color-mix(in srgb, var(--rupture) 14%, transparent);
-  --accent: var(--fg);
-  --line: var(--track);
-  --dim: var(--meta);
-  --chip: var(--recessed);
-  --well: var(--recessed);
   --ink: var(--fg);
-  --ink2: var(--mute);
-  --ink3: var(--faint);
-  --ok: var(--active);
-  --err: var(--rupture-ink);
-  --blue: var(--hue1);
-  --paper-ink: #FFFFFF;
   --mono: var(--font-mono);
   --backdrop: rgba(0, 0, 0, 0.62);
 
@@ -120,19 +104,16 @@
   --message: 15px;      /* messages and composer */
   --prose: 15.5px;      /* agent prose */
   --titles: 15px;       /* header and pane titles */
-  --reading: var(--prose);
-  --title: var(--titles);
   --body: var(--ui);
   --small: var(--secondary);
-  --label: var(--caption);
 
   /* Shape and space */
-  --r: 2px;             /* stamps and keys */
-  --r-row: 4px;         /* rows, chips, code, buttons, the send button */
-  --r-bubble: 6px;      /* message bubbles and choices */
-  --r-box: 6px;         /* the composer, menus and sheets */
-  --radius-sm: var(--r-row);
-  --radius-md: var(--r-row);
+  --r: 2px;             /* stamps and key glyphs */
+  --r-seg: 6px;         /* a choice inside segmented keys */
+  --r-row: 8px;         /* rows, chips, code, step lists, buttons, the send button */
+  --r-bubble: 10px;     /* message bubbles and choices */
+  --r-box: 12px;        /* the composer, menus, popovers and grouped cards */
+  --r-win: 16px;        /* windows and sheets */
   --round: 999px;       /* floating controls only: capsules, or circles when square */
   --margin: 24px;
   --stroke: 1.25;
@@ -183,7 +164,6 @@
   --pop-hi: var(--recessed);
   --bubble: var(--recessed);
   --bubble-code: var(--sunk);
-  --edge: 0 0 0 1px rgba(0, 0, 0, 0.09);
   --shadow-panel: 0 0 0 1px rgba(0, 0, 0, 0.09), 0 2px 6px rgba(0, 0, 0, 0.06), 0 8px 24px rgba(0, 0, 0, 0.1);
   --shadow-win: 0 0 0 1px rgba(0, 0, 0, 0.09), 0 2px 6px rgba(0, 0, 0, 0.06), 0 18px 50px rgba(0, 0, 0, 0.16);
   --veil: rgba(231, 231, 229, 0.35);
@@ -236,7 +216,6 @@
     --pop-hi: var(--recessed);
     --bubble: var(--recessed);
     --bubble-code: var(--sunk);
-    --edge: 0 0 0 1px rgba(0, 0, 0, 0.09);
     --shadow-panel: 0 0 0 1px rgba(0, 0, 0, 0.09), 0 2px 6px rgba(0, 0, 0, 0.06), 0 8px 24px rgba(0, 0, 0, 0.1);
     --shadow-win: 0 0 0 1px rgba(0, 0, 0, 0.09), 0 2px 6px rgba(0, 0, 0, 0.06), 0 18px 50px rgba(0, 0, 0, 0.16);
     --veil: rgba(231, 231, 229, 0.35);
@@ -303,7 +282,7 @@ html, body, #root {
 
 p { margin: 0; }
 h1, h2, h3, h4 { margin: 0; font-weight: 600; line-height: 1.3; }
-button, textarea, input, select { font: inherit; color: inherit; }
+button, textarea, input, select { font: inherit; color: inherit; border: 0; }
 button { -webkit-tap-highlight-color: transparent; }
 pre, code, kbd, samp { font-family: var(--font-mono); }
 
@@ -422,7 +401,6 @@ pre, code, kbd, samp { font-family: var(--font-mono); }
   color: var(--fg);
   padding-bottom: 6px;
 }
-.hud-label .idx { display: none; }
 .hud-label .tail { margin-left: auto; font-weight: 400; color: var(--meta); }
 
 .meta { font-size: var(--secondary); color: var(--meta); overflow-wrap: anywhere; }
@@ -458,14 +436,11 @@ pre, code, kbd, samp { font-family: var(--font-mono); }
 
 .scroll { scrollbar-width: thin; scrollbar-color: var(--sunk) transparent; }
 
-/* Rows that fill: a 2px gap of the pane colour separates them */
-.stack { display: flex; flex-direction: column; gap: 2px; }
 
 @keyframes sig-bar { 0%, 100% { transform: scaleY(0.3); } 45% { transform: scaleY(1); } }
 @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
 /* Menus, pickers and sheets: 160 ms from their anchor, scale 0.98 and fade. */
 @keyframes menu-in { from { opacity: 0; transform: scale(0.98); } to { opacity: 1; transform: scale(1); } }
-@keyframes menu-out { from { opacity: 1; transform: scale(1); } to { opacity: 0; transform: scale(0.98); } }
 @keyframes rise-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 @keyframes sheet-up { from { transform: translateY(100%); } to { transform: none; } }
 /* A live trace slides one sample width (--step) per 10 s sample period, linear, over 20 s: a late
@@ -480,10 +455,6 @@ pre, code, kbd, samp { font-family: var(--font-mono); }
 @keyframes led-breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
 @keyframes led-step { 50% { opacity: 0.18; } }
 
-/* Phone sheets slide up over 260 ms with the drawer curve. */
-@media (max-width: 799px) {
-  .sheet-phone { animation: sheet-up 260ms var(--ease-drawer); }
-}
 
 /* Reduced motion cuts straight to the end state. */
 @media (prefers-reduced-motion: reduce) {

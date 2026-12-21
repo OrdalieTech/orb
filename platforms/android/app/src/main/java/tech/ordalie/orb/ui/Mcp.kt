@@ -413,7 +413,7 @@ fun ColumnScope.McpScreen(c: Ctx, initialPeer: String = "") {
 
 /** A server on or off: the settings' square switch. */
 @Composable
-internal fun ToggleSwitch(on: Boolean, enabled: Boolean = true, onToggle: () -> Unit) = SquareSwitch(on, enabled, toggle = onToggle)
+internal fun ToggleSwitch(on: Boolean, enabled: Boolean = true, onToggle: () -> Unit) = Switch(on, enabled, toggle = onToggle)
 
 @Composable
 private fun McpLoginCard(
@@ -425,7 +425,7 @@ private fun McpLoginCard(
 ) {
     var paste by remember(login.provider, login.url) { mutableStateOf("") }
     Column(
-        Modifier.fillMaxWidth().padding(vertical = 10.dp).clip(Pane).background(p.raised).padding(16.dp),
+        Modifier.fillMaxWidth().padding(vertical = 10.dp).clip(Card).background(p.raised).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         T("sign in · ${login.provider.removePrefix("mcp:")}", label = true, color = p.meta)

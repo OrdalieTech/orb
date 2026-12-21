@@ -271,7 +271,7 @@ func (a *app) modelSheet() {
 					ui.Text("reasoning").Style(s.Grow(1), s.FontSize(secondary), s.TextColor(pal.faint), s.SingleLine(true))
 					for _, l := range t.Levels {
 						on := l == t.Thinking
-						key := ui.Row().Key("lv:"+l).Role(ui.RoleButton).Label(l).Style(s.Padding(2, 7), s.Radius(soft), s.Align(s.Center))
+						key := ui.Row().Key("lv:"+l).Role(ui.RoleButton).Label(l).Style(s.Padding(2, 7), s.Radius(keyR), s.Align(s.Center))
 						if on {
 							key.Style(s.Background(pal.fg))
 						} else {

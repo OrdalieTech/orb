@@ -65,14 +65,14 @@ fun Modifier.press(enabled: Boolean = true, onLong: (() -> Unit)? = null, onClic
     ) { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onClick() }
 }
 
-/** A filled button, radius 6: the main one sunk with semibold ink, the others recessed. */
+/** A filled button: the main one sunk with semibold ink, the others recessed. */
 @Composable
 fun Btn(label: String, inverted: Boolean = false, modifier: Modifier = Modifier, color: Color = Color.Unspecified, on: Color = Color.Unspecified, shape: Shape = Pane, onClick: () -> Unit) =
     Box(modifier.press(onClick = onClick).clip(shape).background(if (on != Color.Unspecified) on else if (inverted) p.sunk else p.recessed).padding(horizontal = 14.dp, vertical = 9.dp), contentAlignment = Alignment.Center) {
         T(label, size = Size.Ui, weight = if (inverted) Strong else Medium, color = if (color != Color.Unspecified) color else if (inverted) p.fg else p.mute, lines = 1)
     }
 
-/** The one text field: a recessed fill, radius 6. */
+/** The one text field: a recessed fill. */
 @Composable
 fun Field(value: String, hint: String, modifier: Modifier = Modifier, secret: Boolean = false, set: (String) -> Unit) =
     Box(modifier.clip(Pane).background(p.recessed).padding(horizontal = 12.dp, vertical = 11.dp)) {
@@ -83,7 +83,7 @@ fun Field(value: String, hint: String, modifier: Modifier = Modifier, secret: Bo
     }
 
 /**
- * A sheet: it floats, so it sits one fill step up with no shadow, its top corners radius 6. It
+ * A sheet: it floats, so it sits one fill step up with no shadow, its top corners rounded. It
  * rises over 260 ms on the drawer curve over a dimmed screen and leaves in 120 ms; a tap outside
  * closes it. Opened often, it shows at once. On a wide screen it keeps a reading width (760), centred.
  */
@@ -91,7 +91,7 @@ fun Field(value: String, hint: String, modifier: Modifier = Modifier, secret: Bo
 fun AnimatedVisibilityScope.Sheet(dismiss: () -> Unit, modifier: Modifier = Modifier, key: String = "sheet", content: @Composable ColumnScope.() -> Unit) =
     Box(Modifier.fillMaxSize().background(Color(0x73000000)).press(onClick = dismiss), contentAlignment = Alignment.BottomCenter) {
         val fast = instant(key)
-        val shape = RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp)
+        val shape = Frame.copy(bottomStart = CornerSize(0), bottomEnd = CornerSize(0))
         Column(
             Modifier.animateEnterExit(
                 enter = if (fast) EnterTransition.None else slideInVertically(tween(260, easing = Motion.Drawer)) { it },
@@ -108,7 +108,7 @@ fun AnimatedVisibilityScope.Sheet(dismiss: () -> Unit, modifier: Modifier = Modi
 /** A small filled square or dot: a chosen row's mark. Still: nothing pulses. */
 @Composable
 fun Dot(color: Color = p.fg, size: Dp = 6.dp, square: Boolean = false, @Suppress("UNUSED_PARAMETER") pulse: Boolean = false) =
-    Box(Modifier.size(size).background(color, if (square) RoundedCornerShape(0) else CircleShape))
+    Box(Modifier.size(size).background(color, if (square) RectangleShape else CircleShape))
 
 /**
  * Whether a conversation's row carries the finished-answers dot (DESIGN.md, "Finished answers"):
@@ -135,21 +135,6 @@ fun TelemetryLoader(color: Color = p.meta, modifier: Modifier = Modifier, size: 
     Row(modifier.height(size), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(size / 6)) {
         repeat(3) { i -> Box(Modifier.size(size / 4).background(if (reduced || i == at) color else color.copy(alpha = 0.3f))) }
     }
-}
-
-/** The caret where Orb writes, steady under reduced motion. */
-@Composable
-fun Caret(color: Color = p.amber, width: Dp = 2.dp, height: Dp = 18.dp) {
-    val on = if (LocalReducedMotion.current) remember { mutableStateOf(true) } else blink(530)
-    Box(Modifier.width(width).height(height).graphicsLayer { alpha = if (on.value) 1f else 0f }.background(color))
-}
-
-/** Flips every [ms], every blink in step and read as it draws: a frame per flip, not sixty a second. */
-@Composable
-private fun blink(ms: Long): State<Boolean> {
-    val on = remember { mutableStateOf(true) }
-    LaunchedEffect(ms) { while (true) { delay(ms - System.currentTimeMillis() % ms); on.value = System.currentTimeMillis() / ms % 2 == 0L } }
-    return on
 }
 
 /** The maker's mark, small and faint where the app waits on you, as the TUI's empty chat shows it. */

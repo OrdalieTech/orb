@@ -144,7 +144,7 @@ func TestTheWorkingSetIsWhatShowsWhatRunsAndWhatWasSeenLast(t *testing.T) {
 	}
 
 	// Opened again it is the one seen last, with its id and its unread answer; a stored thread
-	// comes back through its machine as before.
+	// comes back at once, its Orb started only once it shows.
 	k.mu.Unlock()
 	opened, err := k.open("i:away")
 	k.mu.Lock()
@@ -159,7 +159,7 @@ func TestTheWorkingSetIsWhatShowsWhatRunsAndWhatWasSeenLast(t *testing.T) {
 	opened, err = k.open("t:me|s2")
 	k.mu.Lock()
 	s2 := k.threadTab("me", "s2")
-	if err != nil || s2 == nil || s2.ID != tabs[2].ID || s2.Unread != 2 || k.launches.Load() != 1 {
+	if err != nil || s2 == nil || s2.ID != tabs[2].ID || s2.Unread != 2 || s2.running || k.launches.Load() != 0 {
 		t.Fatalf("stored thread reopened: %v %v, %+v, Orbs started %d", opened, err, s2, k.launches.Load())
 	}
 	if _, err := k.now(intent{Do: "show", Tabs: []string{s2.ID}}); err != nil || s2.Unread != 0 {

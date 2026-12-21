@@ -5,6 +5,22 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+Opening a conversation is faster everywhere: one whose Orb is not running shows its saved messages at once while its Orb starts, instead of waiting for it, and a long one is read from its end back to the latest compaction instead of whole.
+
+An Orb with a long conversation no longer rereads its whole history each time the apps follow a change: on one of 6,000 entries that took 0.1 s of processor time per update, now 2 ms.
+
+Earlier messages go on past a compaction, in every app: scroll back to the first message of a conversation, with what came before each compaction reading, opening and editing like the rest. A conversation compacted while you look at it keeps its messages on screen.
+
+Nothing sits above the composer any more, in any app: what the agent does now is the conversation's last work line, with its live output trace, open on its timeline and its latest steps, with subagents and background jobs as rows of the same list. Messages sent meanwhile wait at the end of the conversation, and one round `↓` key leads back to what is new.
+
+Conversations on Claude Code draw their step timeline: each step now says how long it ran, and the apps time the steps of an Orb that does not say.
+
+Archiving a conversation that is open takes it off the desktop sidebar for good: it used to come back at the top as a new one, with no way to archive it. One archived or brought back on another device follows here too.
+
+A new conversation's messages and description load together, in one round trip to its device, and a run's steps no longer redraw the whole conversation list each time.
+
+Menus, popovers, windows, composers, rows and buttons share one rounder scale in every app, closer to the iOS app's.
+
 ## [0.36.0] - 2026-12-21
 
 Desktop, Web, Android and iOS share a new look (`docs/DESIGN.md`): Orb Sans for what people read and Iosevka for what machines produce, flat panes in dark or neutral grey, and colour only where a state needs it. The sidebar lists only conversations, by latest activity, each with its device and what it is doing or asking; Overview, Usage and Settings sit behind one button. A conversation reads as one centred column, with the assistant's prose first: each stretch of tool work stays in place as one quiet sentence ("Read 3 files, edited `bucket.go`, ran tests twice"), with the tests its last run passed or failed and how long it took, and opens onto its steps and their run timeline; a group with a failed step opens by itself. A pill shows the running step with a live output trace, and the composer carries the model, a context dial and the plan's usage orbits. Overview is a roster with traces and context dials, Usage (活動限界) draws each plan window as an orbit, and a question still takes the whole screen in vermilion. The view now orders conversations by activity and serves each one's state, step, output trace, step durations and usage windows, and words every work line and step itself, so all four apps say the same thing; thoughts no longer show an estimated token count.

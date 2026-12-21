@@ -144,11 +144,8 @@ func TestActionDuringSameTurnPatch(t *testing.T) {
 		drain(o)
 		tt.Frame()
 	}
-	// The work line opens to its steps; the command's step is pressed on its verb, as the
-	// running pill shows the command too.
-	tt.Release(press(said(r.Say)))
-	frames(tt, o)
-	pt := press("ran")
+	// The live work line is open to its steps; the command's is pressed.
+	pt := press("running go test")
 	r.Actions = append(r.Actions, Action{Key: "two", Verb: "write", Did: "edited", Target: "output.go"})
 	r.Say = spoken("Read main.go, edited output.go")
 	patch()
@@ -158,7 +155,7 @@ func TestActionDuringSameTurnPatch(t *testing.T) {
 	if !tt.HasExactText("output.go") {
 		t.Fatal("second action hid the open command")
 	}
-	pt = press("ran")
+	pt = press("running go test")
 	r.Actions[1].Live = false
 	r.Live = false
 	r.Actions[1].Result = "ok"
@@ -221,7 +218,7 @@ func TestActionTogglesStayIndependent(t *testing.T) {
 	if !tt.HasExactText("file.go") || tt.HasExactText("…") {
 		t.Fatalf("group opened a child: %q", tt.Texts())
 	}
-	for _, pair := range [][2]string{{"file.go", "read"}, {"go test", "cmd"}, {"other.go", "next"}} {
+	for _, pair := range [][2]string{{"file.go", "read"}, {"running go test", "cmd"}, {"other.go", "next"}} {
 		label, key := pair[0], pair[1]
 		out := "result for " + key
 		click(label)

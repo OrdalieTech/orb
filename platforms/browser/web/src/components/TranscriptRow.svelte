@@ -8,8 +8,8 @@
 
   // gap: the space above this row in the reading column.
   // bubble: this text row's place in the bubble its message's words share (lib/bubbles.js);
-  // inner: the space above it inside that bubble.
-  let { row, tabId, expandedMap, onToggle, gap = 18, bubble = "", inner = 0 } = $props();
+  // inner: the space above it inside that bubble. live: this group of steps is the live work line.
+  let { row, tabId, expandedMap, onToggle, gap = 18, bubble = "", inner = 0, live = null } = $props();
 
   let noteExpanded = $state(false);
   let expandedChildren = $state({});
@@ -255,7 +255,7 @@
   </button>
 {:else if row.kind === "run"}
   <div class="row-run">
-    <WorkLine {row} {tabId} {expandedMap} {onToggle} />
+    <WorkLine {row} {tabId} {expandedMap} {onToggle} {live} />
     {@render pictures()}
   </div>
 {:else if row.kind === "peer" && row.exchange}
@@ -567,7 +567,7 @@
     padding: 8px 10px;
     background: var(--recessed) !important;
     border: 0;
-    border-radius: var(--radius-sm);
+    border-radius: var(--r-row);
     background: transparent;
     text-align: left;
     cursor: pointer;
@@ -612,7 +612,7 @@
     margin: 2px 4px 4px 18px;
     padding: 6px 8px;
     background: var(--bg);
-    border-radius: var(--radius-sm);
+    border-radius: var(--r-row);
     display: flex;
     flex-direction: column;
     gap: 4px;
@@ -784,7 +784,7 @@
   .pic-btn {
     padding: 0;
     border: 0;
-    border-radius: var(--r);
+    border-radius: var(--r-row);
     overflow: hidden;
     background: var(--raised);
     cursor: zoom-in;
@@ -798,7 +798,7 @@
   .pic-ph {
     width: 96px;
     height: 112px;
-    border-radius: var(--r);
+    border-radius: var(--r-row);
     background: var(--recessed);
     flex-shrink: 0;
   }
@@ -850,7 +850,7 @@
     height: 26px;
     padding: 0 10px;
     border: 0;
-    border-radius: var(--r);
+    border-radius: var(--r-row);
     background: var(--sunk);
     color: var(--fg);
     cursor: pointer;
@@ -865,7 +865,7 @@
     gap: 4px;
     margin-top: 4px;
     padding: 0 4px;
-    border-radius: var(--r);
+    border-radius: var(--r-row);
     background: var(--raised);
     font-size: var(--caption);
     color: var(--meta);

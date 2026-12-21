@@ -484,6 +484,8 @@
   }
 
   let busy = $derived(!!tab?.busy);
+  // Nothing typed while the agent works, or its turn waits on background work: the key stops it.
+  let stops = $derived(tab?.busy && !canSend);
   const touch = touchFirst();
   let hasText = $derived(draft.trim().length > 0);
   let hasReadyAttachments = $derived(attachments.some(a => a.path && !a.uploading && !a.error));
@@ -508,7 +510,7 @@
   class="composer"
   class:dragging
   data-prompt-key={tabKey}
-  onsubmit={e => { e.preventDefault(); submit(busy && !canSend ? "stop" : "send"); }}
+  onsubmit={e => { e.preventDefault(); submit(stops ? "stop" : "send"); }}
   ondragenter={onDragEnter}
   ondragover={onDragOver}
   ondragleave={onDragLeave}
@@ -563,7 +565,7 @@
       onkeyup={onKeyUp}
       onkeydown={onKeyDown}
       onpaste={onPaste}
-      placeholder={tab ? (busy ? (touchFirst() ? "Queue a message, or steer" : `Queue a message, or ${modKey("⏎")} to steer`) : "Message, or / for commands") : homePlaceholder}
+      placeholder={tab ? (busy ? (touchFirst() ? "Steer, or queue a message" : `Steer, or ${modKey("⏎")} to queue`) : "Message, or / for commands") : homePlaceholder}
       aria-label="Message"
     ></textarea>
   </div>
@@ -626,13 +628,13 @@
       <button
         type="submit"
         class="send press"
-        class:off={!busy && !canSend}
+        class:off={!stops && !canSend}
         class:word={busy && canSend}
-        disabled={unavailable || (!canSend && !busy)}
-        aria-label={busy && !canSend ? "Stop" : busy ? "Steer" : "Send"}
-        title={busy && !canSend ? "Stop (esc)" : busy ? `Steer it now (Enter), queue for when this run ends (${modKey("⏎")})` : "Send (Enter, Shift+Enter for a new line)"}
+        disabled={unavailable || (!canSend && !stops)}
+        aria-label={stops ? "Stop" : busy ? "Steer" : "Send"}
+        title={stops ? "Stop (esc)" : busy ? `Steer it now (Enter), queue for when this run ends (${modKey("⏎")})` : "Send (Enter, Shift+Enter for a new line)"}
       >
-        {#if busy && !canSend}
+        {#if stops}
           <svg width="11" height="11" viewBox="0 0 10 10" aria-hidden="true"><rect width="10" height="10" rx="1.5" fill="currentColor" /></svg>
         {:else if busy}
           <span class="sendword">steer</span>
@@ -817,7 +819,7 @@
     flex-shrink: 0;
     padding: 0;
     border: 0;
-    border-radius: var(--r);
+    border-radius: var(--r-seg);
     background: none;
     color: var(--meta);
     cursor: pointer;
@@ -873,7 +875,8 @@
     .ico .num { display: none; }
     .chip { padding: 0 4px; gap: 4px; }
     .chip .num { font-size: 12px; }
-    .mname { max-width: 64px; }
+    .mname { max-width: 110px; }
+    .right { gap: 0; }
     .send { margin-left: 4px; }
   }
   @media (max-width: 799px) {

@@ -221,7 +221,8 @@
   /* Content keeps its reading width and centres on large windows. */
   .col { max-width: 960px; margin: 0 auto; }
   .head { padding: 26px 0 0; flex-wrap: wrap; row-gap: 8px; }
-  .head .kanji { font-size: 34px; }
+  /* Four kanji squeeze by twice what a two-kanji card does. */
+  .head .kanji { margin-right: -0.72em; }
   .cap-line { flex-basis: 100%; font-size: 13px; color: var(--meta); }
 
   /* The read line: 2px under the summary while the accounts are read; its room is kept so
@@ -328,7 +329,7 @@
     max-height: 88dvh;
     overflow-y: auto;
     padding: 6px 20px calc(16px + var(--sab));
-    border-radius: var(--r-box) var(--r-box) 0 0;
+    border-radius: var(--r-win) var(--r-win) 0 0;
     background: var(--float);
   }
   .sheet .head { padding-top: 18px; }

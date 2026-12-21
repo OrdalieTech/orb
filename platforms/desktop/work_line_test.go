@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -76,37 +77,145 @@ func TestFailedWorkLineOpensItselfAndStaysAsLeft(t *testing.T) {
 	frames(tt, o)
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
-	if tt.HasExactText("go test ./internal/gateway") || a.workOpen("w", r) {
+	if tt.HasExactText("go test ./internal/gateway") || a.workOpen("w", r, false) {
 		t.Fatalf("closing a failed run did not hold: %q", tt.Texts())
 	}
 }
 
-func TestLiveWorkLineListsOnlyWhatIsDone(t *testing.T) {
+// The turn's last work line is live: it says what is done and the run's time, its step list open
+// under it with the step under way last, in the present. When prose follows, it folds to its quiet
+// line and the end of the log says what goes on; when the run ends nothing does.
+func TestLiveWorkLine(t *testing.T) {
 	now := time.Now().UnixMilli()
+	you := Row{Key: "u", Kind: "you", Text: "go"}
 	live := Row{Key: "r", Kind: "run", Live: true, Now: "go test -race ./internal/gateway", Actions: []Action{
 		{Key: "b", Verb: "bash", Did: "ran", Target: "go test -race ./internal/gateway", Live: true, Started: now - 4_000},
 	}}
-	_, tt, o := workTab(t, []Row{{Key: "u", Kind: "you", Text: "go"}, live}, true, ui.TesterOptions{})
-	// Nothing done yet: no line; the running pill carries the step, in the present.
-	texts := tt.Texts()
-	n := 0
-	for _, s := range texts {
-		if strings.Contains(s, "go test -race ./internal/gateway") {
-			n++
+	a, tt, o := workTab(t, []Row{you}, true, ui.TesterOptions{})
+	set := func(rows ...Row) {
+		o.rows["w"] = rows
+		rev := o.rowRevision("w")
+		rev.Set(rev.Peek() + 1)
+		frames(tt, o)
+		tt.Advance(300 * time.Millisecond)
+		tt.Frame()
+	}
+	if !tt.HasExactText("thinking") || !tt.HasExactText("作業中") {
+		t.Fatalf("before the first tool, no live line: %q", tt.Texts())
+	}
+	const step = "running go test -race ./internal/gateway"
+	set(you, live)
+	if !tt.HasExactText(step) || tt.HasExactText("thinking") {
+		t.Fatalf("the first step is not under the live line: %q", tt.Texts())
+	}
+	live.Say = spoken("Edited 6 files")
+	var done []Action
+	for i := range 6 {
+		done = append(done, Action{Key: fmt.Sprintf("e%d", i), Verb: "edit", Did: "edited", Target: fmt.Sprintf("f%d.go", i), Result: "+9 -2", MS: ms(800)})
+	}
+	live.Actions = append(done, live.Actions...)
+	set(you, live)
+	if !tt.HasExactText("Edited 6 files") || !tt.HasExactText("+2 earlier") || tt.HasExactText("f1.go") || !tt.HasExactText("f2.go") {
+		t.Fatalf("the live list is not the last steps behind +2 earlier: %q", tt.Texts())
+	}
+	last, _ := tt.Find("f4.go")
+	current, _ := tt.Find(step)
+	if current.Y <= last.Y {
+		t.Fatalf("the step under way is not last: %v then %v", last, current)
+	}
+	// Between two steps, the list says it thinks, so it keeps its height.
+	idle := live
+	idle.Live, idle.Actions = false, done
+	set(you, idle)
+	if between, ok := tt.Find("thinking"); !ok || between.Y != current.Y {
+		t.Fatalf("between two steps: %v, want it at %v: %q", between, current, tt.Texts())
+	}
+	prose := Row{Key: "m", Kind: "md", Block: &Block{Type: "p", Spans: []Span{{Text: "Both limiters agree."}}}}
+	o.state.Tabs[0].Streaming = true
+	set(you, idle, prose)
+	if tt.HasExactText("f4.go") || !tt.HasExactText("Edited 6 files") || !tt.HasExactText("writing") {
+		t.Fatalf("prose did not fold the group into its line: %q", tt.Texts())
+	}
+	o.state.Tabs[0].Streaming, o.state.Tabs[0].Busy = false, false
+	set(you, idle, prose)
+	if tt.HasExactText("writing") || tt.HasExactText("作業中") {
+		t.Fatalf("at rest something still runs: %q", tt.Texts())
+	}
+
+	// A run that ends on its steps folds them, unless someone opened them.
+	for _, opened := range []bool{false, true} {
+		o.state.Tabs[0].Busy = true
+		delete(a.expanded, "w\x00r")
+		a.bumpData()
+		set(you, live)
+		if opened {
+			for range 2 {
+				if err := tt.Click("Edited 6 files"); err != nil {
+					t.Fatal(err)
+				}
+				frames(tt, o)
+			}
+		}
+		o.state.Tabs[0].Busy = false
+		a.bumpData()
+		set(you, idle)
+		if tt.HasExactText("f4.go") != opened {
+			t.Fatalf("opened by the person %v, the ended run shows its steps: %v", opened, !opened)
 		}
 	}
-	if n != 1 || !tt.HasExactText("running go test -race ./internal/gateway") {
-		t.Fatalf("the running step shows %d times: %q", n, texts)
+}
+
+// The log stays at its end while the live list grows; scrolled up, neither its growth nor its
+// folding moves what is being read.
+func TestLiveListKeepsTheLogsPlace(t *testing.T) {
+	rows := append(longAnswer(30), Row{Key: "u2", Kind: "you", Text: "go"})
+	a, tt, o := workTab(t, rows, true, ui.TesterOptions{ReduceMotion: true})
+	set := func(more ...Row) {
+		o.rows["w"] = append(rows[:len(rows):len(rows)], more...)
+		rev := o.rowRevision("w")
+		rev.Set(rev.Peek() + 1)
+		frames(tt, o)
 	}
-	live.Say = spoken("Edited tenant.go")
-	live.Actions = append([]Action{{Key: "e", Verb: "edit", Did: "edited", Target: "tenant.go", Result: "+9 -2", MS: ms(800)}}, live.Actions...)
-	o.rows["w"] = []Row{{Key: "u", Kind: "you", Text: "go"}, live}
-	rev := o.rowRevision("w")
-	rev.Set(rev.Peek() + 1)
+	run := Row{Key: "r", Kind: "run", Live: true, Say: spoken("Read some files")}
+	grow := func(n int) {
+		for range n {
+			run.Actions = append(run.Actions, Action{Key: fmt.Sprintf("s%d", len(run.Actions)), Verb: "read", Did: "read", Target: "a.go", MS: ms(100)})
+			set(run)
+		}
+	}
+	grow(6)
+	if !a.transcripts["w"].AtEnd() {
+		t.Fatal("the log left its end as the live list grew")
+	}
+	tt.Scroll(ui.Point{X: 700, Y: 400}, 0, -900)
 	frames(tt, o)
-	if !tt.HasExactText("Edited tenant.go") || tt.HasExactText("0.8s") {
-		t.Fatalf("live line should say only what is done, with no total: %q", tt.Texts())
+	var read string
+	var at ui.Rect
+	log := a.transcripts["w"].Element.Bounds()
+	for _, s := range tt.Texts() {
+		if r, ok := tt.Find(s); ok && strings.HasPrefix(s, "Paragraph") && r.Y > log.Y+60 {
+			read, at = s, r
+			break
+		}
 	}
+	if read == "" {
+		t.Fatalf("nothing to read scrolled up: %q", tt.Texts())
+	}
+	still := func(when string) {
+		t.Helper()
+		if r, ok := tt.Find(read); !ok || r.Y != at.Y {
+			t.Fatalf("%s moved what is being read: %v then %v", when, at, r)
+		}
+	}
+	grow(3)
+	still("the live list growing")
+	run.Live = false
+	set(run, Row{Key: "m", Kind: "md", Block: &Block{Type: "p", Spans: []Span{{Text: "Done."}}}})
+	still("the group folding")
+	o.state.Tabs[0].Busy = false
+	a.bumpData()
+	frames(tt, o)
+	still("the run ending")
 }
 
 func TestStepListCutsToItsEndUnderReducedMotion(t *testing.T) {

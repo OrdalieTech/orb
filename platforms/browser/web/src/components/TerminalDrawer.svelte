@@ -117,7 +117,6 @@
 <div class="term-drawer">
   <div class="term-head">
     <div class="hud-label">
-      <span class="idx">&gt;_</span>
       <span>terminal</span>
       <span class="term-sub">{status}</span>
     </div>
@@ -139,7 +138,6 @@
     display: flex;
     flex-direction: column;
     background: var(--recessed);
-    border-top: 1px solid var(--rule-soft);
     animation: drawer-in 140ms var(--ease);
   }
   .term-head {

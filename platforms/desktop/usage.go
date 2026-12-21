@@ -398,6 +398,7 @@ func (a *app) usageBody(t *Tab, width float32, compact bool) {
 	if cur == nil {
 		caption = "accounts"
 	}
+	const barGap = 28
 	bar, columns := float32(230), 0
 	if compact || width < 900 {
 		bar = 170
@@ -407,9 +408,9 @@ func (a *app) usageBody(t *Tab, width float32, compact bool) {
 	}
 	// A row too narrow for its name beside its bars puts the bars on their own line under the name,
 	// as wide as fits, wrapping when even that is too narrow.
-	under := width < 200+float32(columns)*(bar+18)+28
+	under := width < 200+float32(columns)*(bar+barGap)+28
 	if under && columns > 0 {
-		bar = min(bar, max(120, (width-28-18*float32(columns-1))/float32(columns)))
+		bar = min(bar, max(120, (width-28-barGap*float32(columns-1))/float32(columns)))
 	}
 	setGroup(caption, func() {
 		for _, ac := range others {
@@ -431,7 +432,7 @@ func (a *app) usageBody(t *Tab, width float32, compact bool) {
 					ui.Text(ac.note).Style(s.FontSize(12.5), s.TextColor(pal.faint), s.SingleLine(true), s.NoShrink(true))
 					return
 				}
-				bars := ui.Row().Style(s.Gap(18), s.NoShrink(true), s.Align(s.Center))
+				bars := ui.Row().Style(s.Gap(barGap), s.NoShrink(true), s.Align(s.Center))
 				if under {
 					bars.Style(s.Width(s.Fill), s.Wrap(true), s.GapY(8))
 				}

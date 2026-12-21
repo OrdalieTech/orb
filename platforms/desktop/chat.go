@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
@@ -29,6 +28,7 @@ type turnSpan struct {
 	key      string
 	from, to int
 	patch    int
+	live     string // what is under way, for the last turn when its steps say it
 }
 
 func turns(rows []Row, earlier, neighbor bool) []turnSpan {
@@ -55,7 +55,7 @@ func turns(rows []Row, earlier, neighbor bool) []turnSpan {
 				j++
 			}
 		}
-		out = append(out, turnSpan{rows[i].Key, i, j, rows[j-1].patch})
+		out = append(out, turnSpan{key: rows[i].Key, from: i, to: j, patch: rows[j-1].patch})
 		i = j
 	}
 	return append(out, turnSpan{key: "end", from: len(rows), to: len(rows)})
@@ -91,11 +91,7 @@ func (a *app) tabTranscriptKey(tabID string, neighbor bool) string {
 	for _, pr := range t.Processes {
 		fmt.Fprintf(&sb, "|p:%s:%s:%s:%d", pr.ID, pr.State, pr.Detail, pr.Started)
 	}
-	now := time.Now()
-	if a.clock != nil {
-		now = a.clock()
-	}
-	fmt.Fprintf(&sb, ":w%v:s%d:l%d:n%s:%d", t.Waiting, t.Since, a.lingerCount(tabID, now), a.newMsg[tabID], a.newCount[tabID])
+	fmt.Fprintf(&sb, ":w%v:s%d", t.Waiting, t.Since)
 	for _, q := range t.Queued {
 		fmt.Fprintf(&sb, "|q:%v:%s", q.Steer, q.Text)
 	}
@@ -107,7 +103,6 @@ func (a *app) tabTranscriptKey(tabID string, neighbor bool) string {
 			fmt.Fprintf(&sb, ":c%d", r)
 		}
 	}
-	fmt.Fprintf(&sb, ":activity:%d", a.activityToggled[tabID])
 	if a.editingEntry != "" {
 		sb.WriteString(":ed:")
 		sb.WriteString(a.editingEntry)
@@ -130,7 +125,6 @@ func (a *app) tabTranscriptKey(tabID string, neighbor bool) string {
 
 func (a *app) conversation(t *Tab) {
 	c := ui.Current()
-	a.clock = c.Now
 	o, pal := a.o, p()
 	tabID := t.ID
 	tilePtr := a.building
@@ -155,7 +149,7 @@ func (a *app) conversation(t *Tab) {
 				a.building = prevBuilding
 			}
 		})
-		// A live turn can grow or lose its activity bar between press and
+		// A live turn can grow or fold its step list between press and
 		// release. Commit the latest projection once the pointer lets go.
 		pressed := ui.NewSignal(false)
 		var shown string
@@ -164,11 +158,6 @@ func (a *app) conversation(t *Tab) {
 				shown = a.tabTranscriptKey(tabID, isNeighbor)
 			}
 			return shown
-		})
-		activity := ui.NewMemo(func() *tabActivitySnapshot {
-			_ = transcript.Get()
-			s := collectTabActivity(o.tab(tabID), o.rows[tabID])
-			return &s
 		})
 		type listKey struct {
 			acting, dismissed bool
@@ -215,7 +204,7 @@ func (a *app) conversation(t *Tab) {
 			// scrolled above.
 			ui.Column().Key("log:"+key).Style(style.Position(style.Relative), style.Grow(1), style.Basis(0), style.Width(style.Fill), style.MinHeight(0)).Children(func() {
 				list.ListElement = ui.List(func() []turnSpan {
-					_ = transcript.Get()
+					live := transcript.Get()
 					cur := o.tab(tabID)
 					if cur == nil {
 						return nil
@@ -225,7 +214,11 @@ func (a *app) conversation(t *Tab) {
 					}
 					tt := turns(o.rows[tabID], a.hasEarlier(cur), isNeighbor)
 					if len(tt) > 1 {
-						tt[len(tt)-2].patch = o.rowRevision(tabID).Peek()
+						last := &tt[len(tt)-2]
+						last.patch = o.rowRevision(tabID).Peek()
+						if last.to > 0 && o.rows[tabID][last.to-1].Kind == "run" {
+							last.live = live
+						}
 					}
 					return tt
 				}, func(span turnSpan) string { return span.key }, func(span turnSpan, row ui.ListRow) {
@@ -244,18 +237,8 @@ func (a *app) conversation(t *Tab) {
 						}
 					default:
 						ui.DynamicOn(transcript.Get, func(string) {
-							cur := o.tab(tabID)
-							if cur == nil {
-								return
-							}
-							rows := o.rows[tabID]
-							lastLive := len(rows) > 0 && rows[len(rows)-1].Live
-							hasLiveAct := !activity.Get().empty()
-							// The caret shows while text streams; otherwise the row takes no room.
-							if cur.Streaming && !hasLiveAct && !lastLive {
-								reading().Style(style.Height(18), style.Padding(0, logPad, 0, logPad)).Children(caret)
-							} else {
-								ui.Box().Style(style.Height(8))
+							if cur := o.tab(tabID); cur != nil {
+								a.logEnd(cur, list)
 							}
 						})
 					}
@@ -313,31 +296,19 @@ func (a *app) conversation(t *Tab) {
 			default:
 				ui.Text("ready").Style(style.FontSize(labelSize), style.TextColor(pal.faint), style.Attach(style.AnchorCenter, style.AnchorCenter))
 			}
-			var visibleSlots []Slot
-			for _, s := range cur.Slots {
-				if strings.ContainsFunc(ansi.ReplaceAllString(strings.Join(s.Lines, ""), ""), func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) {
-					visibleSlots = append(visibleSlots, s)
-				}
-			}
-			if cur.Status != "" || cur.Sync != "" || len(visibleSlots) > 0 {
-				reading().Style(style.Padding(0, logPad, 6, logPad), style.Gap(2)).Children(func() {
-					if cur.Sync != "" {
-						ui.Text(cur.Sync).Style(style.Padding(2, 0), style.FontSize(labelSize), style.TextColor(pal.meta))
+			a.noteNews(cur)
+			if (cur.Busy || cur.Streaming) && cur.Ask == nil {
+				// esc stops the run of the conversation in focus, else this one. A dialog over it
+				// holds the key, a composer's open choices take it first.
+				ui.Shortcut(0, ui.KeyEscape, func() {
+					id := a.tab
+					if f := o.tab(id); f == nil || !f.Busy {
+						id = tabID
 					}
-					if cur.Status != "" && !cur.Busy {
-						ui.Text(cur.Status).Style(style.Padding(2, 0), style.FontSize(labelSize), style.TextColor(pal.meta))
-					}
-					for _, s := range visibleSlots {
-						ink := pal.meta
-						if s.Alarm {
-							ink = pal.ruptureInk
-						}
-						a.folded(strings.Join(s.Lines, "\n"), ink)
-					}
+					o.send("abort", "tab", id)
+					a.bump()
 				})
 			}
-			// The dock sits 6 above the composer.
-			reading().Style(style.Padding(0, logPad, 6, logPad)).Children(func() { a.dock(cur, *activity.Get()) })
 		})
 		ui.DynamicOn(func() string {
 			_ = a.bothRev()
@@ -396,20 +367,6 @@ func (a *app) contextInfo(t *Tab) {
 	}
 }
 
-func (a *app) usage(t *Tab) {
-	u := t.Usage
-	provider, _, _ := strings.Cut(t.Model, "/")
-	var lines []string
-	for _, w := range u.Windows {
-		line := fmt.Sprintf("%s · %d%% left", w.Name, int(math.Round(w.Left)))
-		if w.Resets > 0 {
-			line += " · resets " + time.UnixMilli(w.Resets).Format("Mon 15:04")
-		}
-		lines = append(lines, line)
-	}
-	a.picker = &picker{title: strings.Join(slices.DeleteFunc([]string{provider, u.Plan, "read " + ago(u.At)}, func(s string) bool { return s == "" }), " · "), options: lines, pick: func(string) {}}
-}
-
 // patternBlue says another Orb is driving this computer: a raised line over the log, its device
 // marked in blue, with stop and dismiss.
 func patternBlue(stop, dismiss func()) {
@@ -428,19 +385,6 @@ func patternBlue(stop, dismiss func()) {
 	})
 }
 
-// caret blinks, off then on, each half of its period; painted, it draws a frame at each change only.
-func caret() {
-	const half = 530 * time.Millisecond
-	ui.Box().Style(style.Width(size*0.55), style.Height(size*1.1)).Draw(func(p *ui.Painter, r ui.Rect) {
-		at := time.Duration(p.Now().UnixNano()) % (2 * half)
-		if at >= half {
-			p.Fill(r, rupture, 0)
-			at -= half
-		}
-		p.RepaintAfter(half - at)
-	})
-}
-
 // pending says a conversation's transcript is on its way, in the middle of its pane.
 func (a *app) pending() {
 	pal := p()
@@ -451,7 +395,7 @@ func (a *app) pending() {
 // that flashes "copied" for 1.2s after writing trimmed text to the clipboard.
 func copyButton(cp copier, text string) {
 	pal := p()
-	btn := ui.Row().Style(style.Height(22), style.Padding(0, 6), style.Radius(soft), style.Align(style.Center), style.Hover(style.Background(pal.recessed))).Unselectable().Children(func() {
+	btn := ui.Row().Style(style.Height(22), style.Padding(0, 6), style.Radius(rowR), style.Align(style.Center), style.Hover(style.Background(pal.recessed))).Unselectable().Children(func() {
 		ui.Show(cp.copied.Get, func() {
 			ui.Text("copied").Style(style.FontSize(labelSize), style.TextColor(pal.fg))
 		}, func() {
@@ -588,7 +532,7 @@ func (a *app) youBody(youEl ui.Element, you Row, editing bool, t *Tab, list *tra
 						if press(cancelBtn) {
 							a.cancelEditMessage()
 						}
-						sendBtn := hover(ui.Row().Key("edit-send").Style(style.Padding(3, 10), style.Radius(6), style.Background(pal.fg)), pal.fg.Alpha(0.85)).Children(func() {
+						sendBtn := hover(ui.Row().Key("edit-send").Style(style.Padding(3, 10), style.Radius(rowR), style.Background(pal.fg)), pal.fg.Alpha(0.85)).Children(func() {
 							ui.Text("Send").Style(style.FontSize(12), style.FontWeight(style.Weight(medium)), style.TextColor(pal.bg))
 						})
 						if press(sendBtn) {
@@ -624,14 +568,14 @@ func (a *app) youBody(youEl ui.Element, you Row, editing bool, t *Tab, list *tra
 				prevIdx := (cur - 1 + len(you.Branches)) % len(you.Branches)
 				nextIdx := (cur + 1) % len(you.Branches)
 				ui.Row().Key("br:"+you.EntryID).Style(style.Gap(4), style.Align(style.Center)).Unselectable().Children(func() {
-					prevBtn := hover(ui.Row().Key("br-prev").Style(style.Padding(1, 6), style.Radius(soft)), pal.recessed).Children(func() {
+					prevBtn := hover(ui.Row().Key("br-prev").Style(style.Padding(1, 6), style.Radius(rowR)), pal.recessed).Children(func() {
 						ui.Text("‹").Style(style.FontSize(12), style.TextColor(pal.meta))
 					})
 					if press(prevBtn) {
 						a.rotateBranch(t.ID, you.Branches[prevIdx])
 					}
 					ui.Textf("%d / %d", cur+1, len(you.Branches)).Style(style.Font(machine), style.FontSize(12), style.TextColor(pal.meta))
-					nextBtn := hover(ui.Row().Key("br-next").Style(style.Padding(1, 6), style.Radius(soft)), pal.recessed).Children(func() {
+					nextBtn := hover(ui.Row().Key("br-next").Style(style.Padding(1, 6), style.Radius(rowR)), pal.recessed).Children(func() {
 						ui.Text("›").Style(style.FontSize(12), style.TextColor(pal.meta))
 					})
 					if press(nextBtn) {
@@ -718,7 +662,7 @@ func (a *app) orbRows(turnEl ui.Element, rows []Row, t *Tab, list *transcriptLis
 				a.workLine(r, t, list)
 			case "peer":
 				if r.Exchange != nil {
-					// Known by its key, so the new message chip can bring it under the header.
+					// Known by its key, so the jump key can bring it under the header.
 					ex := ui.Column().Style(style.Width(style.Fill))
 					if list != nil && list.rows != nil {
 						list.rows[r.Key] = ex
@@ -794,22 +738,15 @@ func (a *app) answerBubbles(rows []Row, t *Tab, rec *copyRecorder, onFile func(s
 func (a *app) peerExchange(r Row, t *Tab, list *transcriptList) {
 	ex := r.Exchange
 	pal := p()
-	accent := pal.meta
-	if ex.Scope == "peer" {
-		accent = hue(a.o.hue(ex.Peer), blue)
-	}
-	if ex.Failed {
-		accent = rupture
-	}
 	arrow := "→"
 	if ex.Dir == "in" {
 		arrow = "←"
 	}
 	rowKey := t.ID + "\x00" + r.Key
-	ui.Column().Style(style.Width(style.Fill), style.Padding(10, 12), style.Background(pal.raised), style.Gap(4)).Unselectable().Children(func() {
+	ui.Column().Style(style.Width(style.Fill), style.Padding(10, 12), style.Radius(rowR), style.Background(pal.raised), style.Gap(4)).Unselectable().Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(6)).Children(func() {
 			if ex.Scope == "peer" {
-				dot(accent, 5, ex.Live, false)
+				diamond(hue(a.o.hue(ex.Peer), pal.fg), 8)
 				ui.Text(arrow).Style(style.FontSize(labelSize), style.FontWeight(700), style.TextColor(pal.meta))
 			} else if len(ex.Children) == 0 {
 				if ex.Failed {
@@ -839,7 +776,6 @@ func (a *app) peerExchange(r Row, t *Tab, list *transcriptList) {
 				}
 			}
 			if ex.Status != "" {
-				dotLeader()
 				ink := pal.meta
 				if ex.Failed {
 					ink = rupture
@@ -867,9 +803,6 @@ func (a *app) peerExchange(r Row, t *Tab, list *transcriptList) {
 		if len(ex.Children) > 0 {
 			ui.Column().Style(style.Width(style.Fill), style.Gap(3), style.Padding(2, 0)).Children(func() {
 				for ci, ch := range ex.Children {
-					if ci > 0 {
-						ui.Box().Style(style.Width(style.Fill), style.Height(1), ui.GradientFill(ui.Stripes{Color: pal.rule, Width: 4, Gap: 4, Angle: 90}))
-					}
 					st := strings.TrimSpace(ch.State)
 					if st == "" {
 						if ch.Error {
@@ -920,7 +853,7 @@ func (a *app) peerExchange(r Row, t *Tab, list *transcriptList) {
 								})
 							}
 							if chOpen && canExpand {
-								ui.Column().Style(style.Width(style.Fill), style.Margin(0, 0, 2, 10), style.Padding(6, 8), style.Radius(soft), style.Background(pal.bg.Alpha(0.25)), style.Gap(4), foldIn()).Children(func() {
+								ui.Column().Style(style.Width(style.Fill), style.Margin(0, 0, 2, 10), style.Padding(6, 8), style.Radius(rowR), style.Background(pal.recessed), style.Gap(4), foldIn()).Children(func() {
 									if ptxt != "" {
 										ui.Text(ptxt).Style(style.FontSize(12), style.TextColor(promptInk))
 									}
@@ -1180,7 +1113,11 @@ func (a *app) disclosure(key string, render func(bool)) {
 func (a *app) action(x Action, t *Tab, list *transcriptList) {
 	pal := p()
 	key := t.ID + "\x00" + x.Key
-	ui.Column().Style(style.Width(style.Fill)).Children(func() {
+	row := ui.Column().Key("step:" + x.Key).Style(style.Width(style.Fill))
+	if x.Live {
+		row.Style(stepIn())
+	}
+	row.Children(func() {
 		a.disclosure(key, func(open bool) {
 			line := stepRow(x, open)
 			list.toggle(hover(line, pal.onFloat()), func() {
@@ -1333,10 +1270,6 @@ func trimURLTrailing(raw string) (string, string) {
 	return trimmed, raw[len(trimmed):]
 }
 
-func tokens(text string) ui.Element {
-	return tokensForTab(text, nil)
-}
-
 func tokensForTab(text string, onFile func(path, splitSide string)) ui.Element {
 	pal := p()
 	return ui.RichText(func() {
@@ -1376,14 +1309,6 @@ func tokensForTab(text string, onFile func(path, splitSide string)) ui.Element {
 	})
 }
 
-func conversationImages(rows []Row) []string {
-	var all []string
-	for _, r := range rows {
-		all = append(all, r.Images...)
-	}
-	return all
-}
-
 // pictures is a row of thumbnails, fetched small from the Orb; a click shows one whole.
 func (a *app) pictures(refs []string, t *Tab) {
 	if len(refs) == 0 {
@@ -1404,7 +1329,7 @@ func (a *app) pictures(refs []string, t *Tab) {
 				pic := a.picture(ref, t.ID, 384).Key(ref).Label(fmt.Sprintf("Open image %d", i+1)).Focusable().KeepFocus().Style(
 					style.Width(w),
 					style.Height(thumbH),
-					style.Radius(soft),
+					style.Radius(rowR),
 					style.Overflow(style.Clip),
 				)
 				onPress(pic, func() {
@@ -1528,18 +1453,6 @@ func (a *app) picture(ref, tab string, px int) ui.Element {
 		return ui.Image(b).Element
 	}
 	a.ensurePicture(ref, tab, px)
-	return ui.Box().Style(style.Width(96), style.Height(96), style.Background(p().raised))
-}
-
-// viewerPicture displays the full-resolution 2048px image when ready, falling back immediately to
-// the cached 384px thumbnail while 2048px loads.
-func (a *app) viewerPicture(ref string) ui.Element {
-	if el, _, _, ok := a.imageEl(ref, 2048); ok {
-		return el.Fit(ui.Contain).Element
-	}
-	if el, _, _, ok := a.imageEl(ref, 384); ok {
-		return el.Fit(ui.Contain).Element
-	}
 	return ui.Box().Style(style.Width(96), style.Height(96), style.Background(p().raised))
 }
 
@@ -1838,7 +1751,7 @@ func (a *app) viewer() {
 						arrow(1, "Next image", "›")
 					}
 					if isFile && filePath != "" {
-						sp := ui.Row().Label("Open side by side").Focusable().Style(style.Padding(5, 10), style.Radius(4), style.Background(pal.raised)).Children(func() {
+						sp := ui.Row().Label("Open side by side").Focusable().Style(style.Padding(5, 10), style.Radius(rowR), style.Background(pal.raised)).Children(func() {
 							ui.Text("split").Style(style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(pal.fg))
 						})
 						onPress(sp, func() {
@@ -2289,5 +2202,3 @@ func table(rows [][][]Span, size, indent float32, rec *copyRecorder, quoteDepth 
 
 // The full red field is reserved for an interruption. Keep the choices reachable
 // even when a tool supplies pages of arguments.
-// reasoning says each level in words.
-var reasoning = map[string]string{"off": "no thinking", "minimal": "barely", "low": "light", "medium": "balanced", "high": "thorough", "xhigh": "very thorough", "max": "as long as it takes"}

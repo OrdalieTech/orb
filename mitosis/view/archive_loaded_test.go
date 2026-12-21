@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/OrdalieTech/orb/mitosis"
 )
@@ -98,5 +99,49 @@ func TestHomeLeavesOutHeldConversationsArchivedFromHere(t *testing.T) {
 	slices.Sort(keys)
 	if want := []string{"i:archived-asks", "i:fresh", "i:undated"}; !slices.Equal(keys, want) {
 		t.Fatalf("home = %v, want %v", keys, want)
+	}
+}
+
+// An open conversation missing from its machine's list is archived, not new, when it was open
+// before the app closed or the list held it before: archived here, on another device, or while the
+// app was closed. One just started is neither, and one brought back is listed again.
+func TestAnOpenConversationKnowsItIsArchived(t *testing.T) {
+	stored := `[{"session_id":"kept"},{"session_id":"elsewhere"}]`
+	a := &App{ctx: t.Context(), self: "me", asked: map[*tab]bool{}}
+	a.o.Emit, a.o.SaveTabs = func(any) {}, func([]byte) {}
+	a.o.Call = func(_ context.Context, _ string, params, result any) error {
+		if params.(map[string]any)["method"] != "host.sessions" {
+			return json.Unmarshal([]byte(`{"items":[]}`), result)
+		}
+		return json.Unmarshal([]byte(`{"items":`+stored+`}`), result)
+	}
+	m := &machine{id: "me", state: "connected"}
+	a.machines = []*machine{m}
+	for _, id := range []string{"kept", "elsewhere", "closed", "new"} {
+		a.tabs = append(a.tabs, &tab{a: a, Tab: Tab{ID: id, Peer: "me"}, session: id, restored: id != "new"})
+	}
+	archived := func() (out []string) {
+		m.loading, m.threadsAt = true, time.Now()
+		a.loadThreads(m, "")
+		m.fetching = true
+		a.fetch(m)
+		for _, t := range a.state().Tabs {
+			if t.Archived {
+				out = append(out, t.ID)
+			}
+		}
+		slices.Sort(out)
+		return out
+	}
+	if got := archived(); !slices.Equal(got, []string{"closed"}) {
+		t.Fatalf("after launch: %v", got)
+	}
+	stored = `[{"session_id":"kept"}]`
+	if got := archived(); !slices.Equal(got, []string{"closed", "elsewhere"}) {
+		t.Fatalf("archived elsewhere: %v", got)
+	}
+	stored = `[{"session_id":"kept"},{"session_id":"closed"}]`
+	if got := archived(); !slices.Equal(got, []string{"elsewhere"}) {
+		t.Fatalf("one brought back: %v", got)
 	}
 }

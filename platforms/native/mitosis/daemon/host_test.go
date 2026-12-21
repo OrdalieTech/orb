@@ -928,4 +928,18 @@ func TestHostSessionsDigestShortCircuit(t *testing.T) {
 	if err := json.Unmarshal(raw3, &page3); err != nil || page3.Unchanged || page3.Digest == "" || page3.Digest == page1.Digest || len(page3.Items) != 2 {
 		t.Fatalf("expected updated full list after new session, got: %s (%v)", raw3, err)
 	}
+
+	// A list over several pages has one digest, on each of them, so it too is read once.
+	ctx, cursor := protocol.WithPageLimit(t.Context(), 1), ""
+	for range 2 {
+		raw, err := s.host(ctx, p, "host.sessions", mitosis.JSON(map[string]string{"cursor": cursor}))
+		var page struct{ Digest, Cursor string }
+		if err != nil || json.Unmarshal(raw, &page) != nil || page.Digest != page3.Digest {
+			t.Fatalf("page after %q: %s (%v)", cursor, raw, err)
+		}
+		cursor = page.Cursor
+	}
+	if cursor != "" {
+		t.Fatal("two threads took more than two pages of one")
+	}
 }

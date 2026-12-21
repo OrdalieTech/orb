@@ -6,7 +6,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
@@ -72,12 +72,12 @@ fun SettingsHead(c: Ctx, kanji: String, name: String, sub: String = "", right: @
     if (sub.isNotEmpty()) T(sub, Modifier.padding(start = 20.dp, end = Margin, top = 6.dp), size = Size.Secondary, color = p.meta, lines = 2)
 }
 
-/** A group: its lowercase caption in `faint`, then its rows 2dp apart, the whole radius 6; [note] in `meta` under it. */
+/** A group: its lowercase caption in `faint`, then its rows 2dp apart, the whole a card; [note] in `meta` under it. */
 @Composable
 fun SetGroup(caption: String = "", note: String = "", content: @Composable ColumnScope.() -> Unit) {
     if (caption.isNotEmpty()) T(caption, Modifier.padding(start = 4.dp, top = 18.dp, bottom = 6.dp), size = Size.Secondary, color = p.faint, lines = 1)
     else Spacer(Modifier.height(14.dp))
-    Column(Modifier.fillMaxWidth().clip(Bubble), verticalArrangement = Arrangement.spacedBy(Gap), content = content)
+    Column(Modifier.fillMaxWidth().clip(Card), verticalArrangement = Arrangement.spacedBy(Gap), content = content)
     if (note.isNotEmpty()) T(note, Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp), size = Size.Caption, color = p.meta)
 }
 
@@ -110,9 +110,9 @@ fun SetRow(
 
 /** A row's shape inside a group laid out row by row (a lazy list): only the group's ends are rounded. */
 fun groupShape(i: Int, n: Int): androidx.compose.ui.graphics.Shape = when {
-    n == 1 -> Bubble
-    i == 0 -> RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp)
-    i == n - 1 -> RoundedCornerShape(bottomStart = 6.dp, bottomEnd = 6.dp)
+    n == 1 -> Card
+    i == 0 -> Card.copy(bottomStart = CornerSize(0), bottomEnd = CornerSize(0))
+    i == n - 1 -> Card.copy(topStart = CornerSize(0), topEnd = CornerSize(0))
     else -> androidx.compose.ui.graphics.RectangleShape
 }
 
@@ -129,7 +129,7 @@ fun Segmented(options: List<String>, chosen: String, modifier: Modifier = Modifi
             val on = o == chosen
             val fill by animateColorAsState(if (on) p.fg else Color.Transparent, motion(120), label = "segment")
             Box(
-                Modifier.clip(Soft).background(fill).press { if (!on) pick(o) }.semantics { selected = on; role = Role.Tab }
+                Modifier.clip(Inset).background(fill).press { if (!on) pick(o) }.semantics { selected = on; role = Role.Tab }
                     .padding(horizontal = 10.dp, vertical = 4.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -151,30 +151,30 @@ fun DropdownKey(value: String, modifier: Modifier = Modifier, dot: Color? = null
         ChevronIcon(IconDir.Down, p.meta, size = 10.dp)
     }
 
-/** An action as a key: its word in Term Curly on a slot, radius 2. */
+/** An action as a key: its word in Term Curly on a slot. */
 @Composable
 fun ActionKey(label: String, modifier: Modifier = Modifier, ink: Color = p.mute, enabled: Boolean = true, onClick: () -> Unit) =
-    Box(modifier.heightIn(min = 30.dp).clip(Soft).background(slotFill).press(enabled = enabled, onClick = onClick).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+    Box(modifier.heightIn(min = 30.dp).clip(Pane).background(slotFill).press(enabled = enabled, onClick = onClick).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
         T(label, size = ControlSize, color = if (enabled) ink else p.faint, lines = 1, mono = true)
     }
 
 /**
- * A square switch, 34×18 radius 3 with a 12dp radius-2 knob: on, the track `fg` and the knob the
+ * A switch, a 34×18 capsule with a round 12dp knob: on, the track `fg` and the knob the
  * row's fill at its right; off, the track a slot and the knob `meta` at its left.
  */
 @Composable
-fun SquareSwitch(on: Boolean, enabled: Boolean = true, description: String = "", toggle: () -> Unit) {
+fun Switch(on: Boolean, enabled: Boolean = true, description: String = "", toggle: () -> Unit) {
     val ground = groupFill
     val track by animateColorAsState(if (on) p.fg else slotFill, motion(120), label = "switchTrack")
     val knob by animateColorAsState(if (on) ground else p.meta, motion(120), label = "switchKnob")
     val at by animateDpAsState(if (on) 16.dp else 0.dp, motion(120), label = "switchKnobAt")
     Box(
-        Modifier.size(34.dp, 18.dp).clip(RoundedCornerShape(3.dp)).background(track).press(enabled = enabled, onClick = toggle)
+        Modifier.size(34.dp, 18.dp).clip(Capsule).background(track).press(enabled = enabled, onClick = toggle)
             .semantics { toggleableState = ToggleableState(on); role = Role.Switch; if (description.isNotEmpty()) contentDescription = description }
             .padding(3.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
-        Box(Modifier.offset(x = at).size(12.dp).clip(Soft).background(knob))
+        Box(Modifier.offset(x = at).size(12.dp).clip(Capsule).background(knob))
     }
 }
 

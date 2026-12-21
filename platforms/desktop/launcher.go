@@ -982,7 +982,7 @@ func (a *app) launcherSheet(goTo bool) {
 					onPress(row, func() { choose(it, clickSplit(row)) })
 					continue
 				}
-				row = ui.Row().Key(fmt.Sprint(i)).Style(s.Width(s.Fill), s.Height(34), s.Padding(0, 10), s.Gap(10), s.Radius(soft), s.Align(s.Center)).Children(func() {
+				row = ui.Row().Key(fmt.Sprint(i)).Style(s.Width(s.Fill), s.Height(34), s.Padding(0, 10), s.Gap(10), s.Radius(rowR), s.Align(s.Center)).Children(func() {
 					// A conversation starts with its title: no mark leads it.
 					if it.icon != nil {
 						feather(it.icon, 14, pal.mute)

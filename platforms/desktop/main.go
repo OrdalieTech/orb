@@ -16,12 +16,11 @@ import (
 func newApp() *app {
 	return &app{
 		drafts: map[string]string{}, found: map[string][]Completion{}, foundFor: map[string]string{}, shells: map[string]*shell{},
-		expanded: map[string]bool{}, details: map[string]*actionDetail{}, activityToggled: map[string]int{},
+		expanded: map[string]bool{}, details: map[string]*actionDetail{},
 		pics: map[string]*ui.Bitmap{}, loading: map[string]bool{},
-		defaults:  map[string]*Tab{},
-		procsOpen: map[string]bool{}, procPrev: map[string][]liveProcess{}, procEnded: map[string]map[string]liveProcess{},
+		defaults:   map[string]*Tab{},
 		wasWorking: map[string]bool{}, newMsg: map[string]string{}, transcripts: map[string]*transcriptList{},
-		newCount: map[string]int{}, lastRow: map[string]string{}, sentTexts: map[string]map[string]bool{},
+		lastRow: map[string]string{}, sentTexts: map[string]map[string]bool{},
 		sbKnown: map[string]bool{}, tidied: map[string]bool{}, olderAt: -1, badge: -1,
 	}
 }

@@ -5,7 +5,8 @@
   import Stamp from "./Stamp.svelte";
 
   // One step of an opened work line: the verb, the target, what came of it (失敗 when it
-  // failed) and how long it took; its detail unfolds below.
+  // failed) and how long it took; its detail unfolds below. In the live list (lib/live.js) the
+  // step under way and what runs beside it carry their `stamp` in the verb's place.
   let { action, tabId, expandedMap, onToggle } = $props();
 
   let open = $derived(!!expandedMap.get(action.k));
@@ -42,7 +43,7 @@
   }
 
   $effect(() => {
-    if (!open) return;
+    if (!open || action.given) return;
     const key = action.k;
     const version = `${tabId}\0${key}\0${action.result || ""}`;
     const live = action.live;
@@ -60,12 +61,12 @@
 </script>
 
 <div class="step">
-  <button class="line" class:open class:live={action.live} class:failed={action.failed} class:thought={action.verb === "thought"} type="button" data-no-copy onclick={() => onToggle(action.k)} aria-expanded={open}>
-    <span class="v">{action.did}</span>
-    <span class="g" title={action.target}>{action.target}</span>
+  <button class="line" class:open class:live={action.live} class:failed={action.failed} class:thought={action.verb === "thought"} class:now={action.stamp && !action.did} class:beside={action.stamp && action.did} type="button" disabled={action.k === "now"} data-no-copy onclick={() => onToggle(action.k)} aria-expanded={open}>
+    {#if action.stamp}<Stamp state={action.stamp} size={18} />{:else}<span class="v">{action.did}</span>{/if}
+    <span class="g" title={action.target}>{#if action.stamp && action.did}<span class="v">{action.did}</span>{/if}{action.target}</span>
     <span class="r">
       {#if action.failed}<Stamp state="failed" />{/if}
-      {#if action.live}
+      {#if action.live && !action.stamp}
         {#if !action.started}<span class="run">running</span>{/if}
       {:else if diff}
         <span><span class="plus">+{diff.plus}</span> <span class="minus">−{diff.minus}</span></span>
@@ -82,6 +83,8 @@
     <div class="pane">
       {#if loading && !detail}
         <span class="meta">loading…</span>
+      {:else if action.given}
+        <pre class="pane-pre scroll">{action.given}</pre>
       {:else if !detail}
         <span class="meta">Details unavailable</span>
       {:else}
@@ -112,7 +115,7 @@
     min-height: 24px;
     padding: 1px 0;
     border: 0;
-    border-radius: var(--r);
+    border-radius: var(--r-row);
     background: none;
     text-align: left;
     cursor: pointer;
@@ -126,7 +129,12 @@
   .g { color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .thought .g { font-family: var(--font-human); }
   .line.open .g { color: var(--fg); }
-  .line.live .v { color: var(--amber); }
+  .line.live:not(.beside) .v { color: var(--amber); }
+  .line:disabled { cursor: default; opacity: 1; }
+  .line.now .g { color: var(--fg); }
+  .line > :global(.stamp-slot) { justify-self: start; }
+  .g .v { margin-right: 9px; }
+  .beside .run { color: var(--meta); }
   .r {
     display: inline-flex;
     align-items: center;
@@ -164,7 +172,7 @@
     color: var(--meta);
     background: var(--sunk);
     border: 0;
-    border-radius: var(--r);
+    border-radius: var(--r-seg);
     opacity: 0;
     cursor: pointer;
   }
@@ -195,6 +203,8 @@
     .d { display: none; }
     .line.live { grid-template-columns: 58px minmax(0, 1fr) auto auto; }
     .line.live .d { display: block; }
+    .line.beside { grid-template-columns: 58px minmax(0, 1fr) auto; }
+    .beside .r { display: none; }
     .pane { margin-left: 0; }
   }
 </style>

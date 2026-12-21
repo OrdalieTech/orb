@@ -55,6 +55,7 @@ type observation struct {
 	Wait        bool   `json:"wait,omitempty"`
 	State       string `json:"state,omitempty"`
 	Tail        int    `json:"tail,omitempty"`
+	Past        int    `json:"past,omitempty"`
 	Catalog     string `json:"catalog,omitempty"`
 }
 
