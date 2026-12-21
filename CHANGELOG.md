@@ -21,6 +21,8 @@ A conversation that finished answering while you were elsewhere now shows it: a 
 
 The sidebar and phone Home list one line per conversation, its title and age, so twice as many fit; another device's name shows before the age, and a second line opens only while a conversation works, asks or failed. Archiving a conversation its device still had loaded no longer brings it back at the top of the list as a new one.
 
+A message sent while a conversation works now steers it by default, landing after the current step: Enter and the send key (which reads `steer`) steer, and `⌘⏎` or `Ctrl+Enter` queues it for when the run ends. Commands and `!` lines are sent as they are.
+
 Files work like notes: `+ new` opens an empty editor at once, named from its first line and written when you leave it; open files save themselves as you type and say so when another device changed them first, instead of overwriting; markdown lists continue on Enter and code keeps its indentation. A new file can name folders that do not exist yet, and the device makes them.
 
 Android now shows images a reply links in markdown, read from the conversation's device; before, they were dropped.
