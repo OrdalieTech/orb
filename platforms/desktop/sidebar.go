@@ -534,7 +534,7 @@ func (a *app) sbRowBody(it sbItem, active bool) {
 	})
 }
 
-// sidebar is the column of conversations: the wordmark with search and new conversation, one
+// sidebar is the column of conversations: search and new conversation at the top, one
 // flat list ordered by activity, and this computer at its foot beside the grid button (overview,
 // usage, settings). Its width follows its edge, dragged; no line separates it from the pane, only
 // its tone.
@@ -574,13 +574,9 @@ func (a *app) sidebar() {
 		ui.Row().Key("sb-head").Style(
 			s.Width(s.Fill), s.Height(headH), s.Padding(0, 2, 0, padL), s.Gap(6), s.Align(s.Center), s.NoShrink(true),
 		).DragWindow().Children(func() {
-			brand := ui.Row().Key("sb-brand").Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(32), s.Align(s.Center)).Children(func() {
-				ui.Text("ORB").Style(
-					s.Font(machine), s.FontSize(18), s.FontWeight(s.Bold), s.TextColor(pal.fg),
-					s.NoWrap(true), s.LetterSpacing(-0.36), s.Origin(0, 0.5), s.ScaleX(0.92), s.ScaleY(1.4),
-				)
-			}).Tooltip("New conversation  " + keys("N"))
-			onPress(brand, func() { a.newConversation(); a.bump() })
+			// No wordmark: beside macOS's window buttons it only crowded them (owner, 2026-12-21).
+			// The empty head still drags the window.
+			ui.Box().Style(s.Grow(1), s.Basis(0))
 			sqButton("sb-search", "search", "Search  "+keys("K")).OnClick(func() { a.openPalette(); a.bump() })
 			sqButton("sb-new", "plus", "New conversation  "+keys("N")).OnClick(func() { a.newConversation(); a.bump() })
 		})
@@ -800,7 +796,7 @@ func (a *app) toggleOverview() {
 	a.pinchScale = 1
 }
 
-// sidebarRail is the collapsed sidebar: the wordmark, expand and new, then each conversation open
+// sidebarRail is the collapsed sidebar: new and expand, then each conversation open
 // as the first letter of its title in its state's ink, with the grid menu and the devices menu at
 // its foot.
 func (a *app) sidebarRail(topPad float32, rightEdge bool) {
@@ -810,13 +806,7 @@ func (a *app) sidebarRail(topPad float32, rightEdge bool) {
 		s.Background(pal.side), s.Align(s.Center), s.Padding(topPad, 0, 10, 0), s.Gap(2),
 	)
 	rail.Children(func() {
-		homeBtn := ui.Row().Key("rail-orb").Style(s.Width(34), s.Height(28), s.Justify(s.Center), s.Align(s.Center)).Children(func() {
-			ui.Text("ORB").Style(
-				s.Font(machine), s.FontSize(13), s.FontWeight(s.Bold), s.NoWrap(true),
-				s.Origin(0.5, 0.5), s.ScaleX(0.84), s.ScaleY(1.38), s.TextColor(pal.fg),
-			)
-		}).Tooltip("New conversation  " + keys("N"))
-		if press(homeBtn) {
+		if sbIcon("rail-new", icPlus, 14, "New conversation  "+keys("N")) {
 			a.newConversation()
 		}
 		if sbIcon("rail-expand", icSidebar, 15, "Expand  "+keys("B")) {

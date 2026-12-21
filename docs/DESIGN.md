@@ -106,8 +106,10 @@ are 1.25px (scale with density), round caps and joins.
 **Desktop and wide Web.** Two columns, no seams: a 272px sidebar (`side`) and the main pane
 (`panel`). No status line: its controls live in the composer.
 
-- **Sidebar.** Only conversations, as minimal as a good chat app. Top: the wordmark, then two
-  square icon buttons, search (`⌘K`, opening the search panel) and new conversation (`⌘N`). No
+- **Sidebar.** Only conversations, as minimal as a good chat app. Top: two square icon buttons
+  at the right, search (`⌘K`, opening the search panel) and new conversation (`⌘N`); the web
+  puts the wordmark at the left, the desktop app none, since it crowded macOS's window buttons
+  (owner, 2026-12-21), and its empty head drags the window. No
   navigation list. Then one list of conversations, never grouped by device: working ones lead,
   newest run first (they are active now, and steps streaming in never make them trade places),
   then the rest by latest activity. Subtle date labels split it, sentence case, caption size,
