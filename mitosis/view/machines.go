@@ -101,7 +101,7 @@ func untitled(first, cwd string) string {
 	if ex, ok := exchange.ParseIncoming(first); ok {
 		first = ex.Text
 	}
-	return cmp.Or(firstLine(invocation(first), 200), path.Base(cwd))
+	return cmp.Or(headline(invocation(first), 200), path.Base(cwd))
 }
 
 type machine struct {
@@ -335,6 +335,11 @@ func (a *App) fetch(m *machine) {
 				wasUp := m.state == "connected"
 				observe(m.instances, found, m.read, time.Now().UnixMilli())
 				m.instances, m.read, m.retryAt = found, true, time.Time{}
+				for key := range a.archived {
+					if peer, session, _ := strings.Cut(key, "|"); peer == m.id && !slices.ContainsFunc(found, func(i instance) bool { return i.session == session }) {
+						delete(a.archived, key) // no Orb holds it any more: the catalog alone speaks for it
+					}
+				}
 				if len(found) > 0 || peer != a.self {
 					m.state = "connected"
 				}
@@ -544,6 +549,11 @@ func (a *App) machinesState() ([]Machine, []Entry) {
 		}
 		for at, i := range m.instances {
 			if slices.ContainsFunc(m.threads, func(th thread) bool { return th.id == i.session }) {
+				continue
+			}
+			// One archived from here is stored, not new: it stays off Home while its Orb holds it,
+			// unless it asks.
+			if !i.asks && a.archived[m.id+"|"+i.session] {
 				continue
 			}
 			// Not stored yet, it has no message to date it: only appearing, or running, does.

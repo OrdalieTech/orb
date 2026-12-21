@@ -172,7 +172,7 @@ func TestArchiveARunningThreadFromHome(t *testing.T) {
 		}
 		_ = json.Unmarshal(raw, &p)
 		if method == "remote" && p.Peer == "p1" && p.Method == "agent.describe" {
-			return json.Unmarshal([]byte(`{"items":[{"session_id":"s-live","cwd":"/srv/app","state":"working"}]}`), result)
+			return json.Unmarshal([]byte(`{"items":[{"session_id":"s-live","cwd":"/srv/app","state":"running"}]}`), result)
 		}
 		return host.call(ctx, method, params, result)
 	}

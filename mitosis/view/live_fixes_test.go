@@ -87,6 +87,8 @@ func TestTitlesEndAtAWord(t *testing.T) {
 	for in, want := range map[string]string{
 		"How does the token bucket in limiter.go work, and why": "How does the token bucket in limiter.go work…",
 		"Short one":                  "Short one",
+		"Build the release.":         "Build the release",
+		"Wait for it...":             "Wait for it...",
 		"Fix it\nwith details below": "Fix it",
 		"Supercalifragilisticexpialidocious-and-even-longer-word-here-ok": "Supercalifragilisticexpialidocious-and-even-long…",
 	} {
@@ -213,5 +215,19 @@ func TestHomeListsAMonthAndTheRestOnRequest(t *testing.T) {
 	}
 	if found := search(entries, "ledger 149", 50); len(found) != 1 || found[0].Key != "t:me|o149" {
 		t.Fatalf("search found %+v", found)
+	}
+}
+
+// A failure keeps the words a plain-text error gives after its status, as it does a JSON one's.
+func TestFailuresKeepTheirWords(t *testing.T) {
+	for in, want := range map[string]string{
+		"401 invalid api key":                      "401 · invalid api key",
+		`429 {"error":{"message":"rate limited"}}`: "429 · rate limited",
+		`500 {"error":{}}`:                         "500",
+		"connection reset by peer":                 "connection reset by peer",
+	} {
+		if got := errorText(in); got != want {
+			t.Errorf("errorText(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

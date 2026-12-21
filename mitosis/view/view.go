@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -100,6 +101,7 @@ type App struct {
 	machines   []*machine
 	tabs       []*tab              // the working set (keep), in Home's order
 	unloaded   map[string]unloaded // what the conversations unloaded since the app started had, by peer|session
+	archived   map[string]bool     // by peer|session: archived from here while one of its Orbs holds it, kept with the working set
 	visible    bool
 	budget     int
 	claim      *Claim
@@ -133,6 +135,13 @@ func New(ctx context.Context, o Options) *App {
 	}
 	a.mu.Lock()
 	for _, s := range saved {
+		if s.Archived {
+			if a.archived == nil {
+				a.archived = map[string]bool{}
+			}
+			a.archived[s.Peer+"|"+s.Session] = true
+			continue
+		}
 		t := a.newTab(s.Peer, s.Where, s.Session, false)
 		t.ID, t.Title, t.Unread, t.failed = cmp.Or(s.ID, t.ID), s.Title, max(s.Unread, 0), s.Failed
 		if s.Seen > 0 {
@@ -806,6 +815,9 @@ type savedTab struct {
 	Unread                          int   `json:",omitempty"`
 	Seen                            int64 `json:",omitempty"` // when it last showed, Unix ms
 	Failed                          bool  `json:",omitempty"` // its last run failed and it has not shown since
+	// Archived marks no tab: a conversation archived from here while one of its Orbs still held it,
+	// kept so it stays off Home after the app restarts, until no Orb holds it.
+	Archived bool `json:",omitempty"`
 }
 
 // save keeps the working set to bring back; a conversation that loaded empty is not stored yet, so
@@ -823,6 +835,10 @@ func (a *App) save() {
 			}
 			kept = append(kept, s)
 		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(a.archived)) {
+		peer, session, _ := strings.Cut(key, "|")
+		kept = append(kept, savedTab{Peer: peer, Session: session, Archived: true})
 	}
 	if b := mitosis.JSON(kept); !bytes.Equal(b, a.saved) {
 		a.saved = b

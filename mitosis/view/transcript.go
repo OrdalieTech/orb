@@ -898,7 +898,8 @@ func (t *transcript) step() string {
 		case it.kind == "y" || it.kind == "p":
 			return ""
 		case it.kind == "t" && it.live:
-			return cmp.Or(it.target, it.verb)
+			// As the running pill says it: the verb in the present, then what it acts on.
+			return strings.TrimSpace(cmp.Or(it.doing(), it.verb) + " " + it.target)
 		case it.kind == "s" && it.live && strings.TrimSpace(it.text) != "":
 			return "writing"
 		case it.kind == "s" && it.live && strings.TrimSpace(it.thinking) != "":
@@ -966,6 +967,12 @@ func errorText(raw string) string {
 	}
 	if m := message.FindStringSubmatch(raw); m != nil {
 		parts = append(parts, strings.ReplaceAll(m[1], `\"`, `"`))
+	} else if len(parts) > 0 {
+		// A plain-text error after its status keeps its words: "401 invalid api key".
+		rest := strings.TrimLeft(strings.TrimSpace(raw)[len(parts[0]):], " :-–·")
+		if rest != "" && !strings.HasPrefix(rest, "{") {
+			parts = append(parts, firstLine(rest, 160))
+		}
 	}
 	if len(parts) == 0 {
 		return firstLine(raw, 200)
@@ -1092,6 +1099,10 @@ func headline(s string, n int) string {
 	line, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
 	r := []rune(strings.TrimSpace(line))
 	if len(r) <= n {
+		// A title is not a sentence: one closing full stop goes, an ellipsis stays.
+		if t := string(r); strings.HasSuffix(t, ".") && !strings.HasSuffix(t, "..") {
+			return strings.TrimSuffix(t, ".")
+		}
 		return string(r)
 	}
 	cut := string(r[:n])
