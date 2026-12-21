@@ -104,6 +104,15 @@ fun PromptBox(
         if (value.text.isEmpty()) value = TextFieldValue(text, TextRange(text.length))
         c.nav.unsent = null
     }
+    // A message action's text goes after the draft, on its own lines, and the box takes the keyboard.
+    LaunchedEffect(c.nav.insert, c.nav.open?.id) {
+        val text = c.nav.insert ?: return@LaunchedEffect
+        if (session?.id != c.nav.open?.id) return@LaunchedEffect
+        val next = if (value.text.isBlank()) text else value.text.trimEnd() + "\n\n" + text
+        value = TextFieldValue(next, TextRange(next.length))
+        c.nav.insert = null
+        c.nav.compose = true
+    }
     // Type-to-focus on hardware keyboard: carry characters typed while unfocused into this box.
     LaunchedEffect(c.nav.typed, c.nav.open?.id) {
         val text = c.nav.typed

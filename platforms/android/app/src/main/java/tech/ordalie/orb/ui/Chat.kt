@@ -18,6 +18,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.*
@@ -145,7 +146,7 @@ fun ColumnScope.Chat(c: Ctx, t: Tab) {
             if (info != null) info.offset + info.size <= li.viewportStartOffset else (li.visibleItemsInfo.firstOrNull()?.index ?: -1) > at
         }
     }
-    Box(Modifier.weight(1f).fillMaxWidth()) {
+    MessageMenuHost(Modifier.weight(1f).fillMaxWidth()) {
         Box(
             Modifier.fillMaxSize()
                 // The log fades out under the header rather than meeting it at a line.
@@ -184,10 +185,11 @@ fun ColumnScope.Chat(c: Ctx, t: Tab) {
                     }
                 }
                 itemsIndexed(turns, key = { _, b -> b.first().key }) { i, b ->
-                    // A held finger selects words, in what anyone said, with the system's copy and share.
-                    // Only the conversation's very first turn sits closer to the top: a turn that may get older
-                    // ones above it keeps its spacing, so loading them leaves it where it is.
-                    SelectionContainer(Modifier.padding(top = if (i == 0 && !t.earlier) 4.dp else 22.dp)) { Turn(b, t, c) }
+                    // A held finger opens the message's menu (DESIGN.md, "Message actions"), whose
+                    // Select text lets the system select its words. Only the conversation's very first
+                    // turn sits closer to the top: a turn that may get older ones above it keeps its
+                    // spacing, so loading them leaves it where it is.
+                    Box(Modifier.padding(top = if (i == 0 && !t.earlier) 4.dp else 22.dp)) { Turn(b, t, c) }
                 }
                 // Room under the last message, where the caret waits while Orb writes.
                 item(key = "end") {
@@ -330,7 +332,7 @@ private fun Dock(c: Ctx, t: Tab, rows: List<Row>, entry: Entry?, fresh: NewMessa
     ) {
         // A narrow phone gives the step the trace's room.
         BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
-            RunningPill(c, t, step, trace = maxWidth >= 376.dp) { chosen = !listed }
+            RunningPill(c, t, step, trace = maxWidth >= 376.dp, slot = if (maxWidth >= 600.dp) 260.dp else 150.dp) { chosen = !listed }
         }
     }
     QueuedMessages(t.queued, Modifier.padding(horizontal = 12.dp))
@@ -338,25 +340,37 @@ private fun Dock(c: Ctx, t: Tab, rows: List<Row>, entry: Entry?, fresh: NewMessa
 }
 
 /**
- * The running pill, a capsule lifted by one soft shadow: 作業中, the step in the present with `+N`
- * for what else runs, the live trace (left out on a narrow phone, where the step needs its room),
- * the running time in amber, `esc` to stop. While the turn
+ * The running pill, 30 tall, a capsule lifted by a light shadow: 作業中, the step in the present with
+ * `+N` for what else runs, the live trace (left out on a narrow phone, where the step needs its
+ * room), the running time in amber, `esc` to stop. The step sits in a fixed [slot] (narrower only
+ * when the screen is), cut with an ellipsis, so the pill never changes width while it runs; a new
+ * step flies in from below as the old one leaves upward, clipped by the slot, in 160 ms (cut under
+ * reduced motion). While the turn
  * waits on background work: 待機, `waiting on` the newest task, its elapsed time in `meta`. A tap
  * opens or folds the process list.
  */
 @Composable
-private fun RunningPill(c: Ctx, t: Tab, step: PillStep, trace: Boolean, toggle: () -> Unit) {
+private fun RunningPill(c: Ctx, t: Tab, step: PillStep, trace: Boolean, slot: Dp, toggle: () -> Unit) {
     val started = if (t.waiting) step.started else t.since.takeIf { it > 0 } ?: step.started
     val now by rememberNow(1000)
     Row(
         // The round ends need more room than square ones: the stamp and the key keep clear of the curve.
-        Modifier.height(36.dp).lift(alpha = 0.08f).clip(Capsule).background(p.float).press(onClick = toggle)
-            .semantics { contentDescription = "processes" }.padding(start = 10.dp, end = 9.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp),
+        Modifier.height(30.dp).pillLift().clip(Capsule).background(p.float).press(onClick = toggle)
+            .semantics { contentDescription = "processes" }.padding(start = 6.dp, end = 5.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Stamp(if (t.waiting) Mark.Idle else Mark.Working)
-        Row(Modifier.weight(1f, fill = false), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            T(step.text, Modifier.weight(1f, fill = false), size = Size.Step, color = p.mute, lines = 1, mono = true)
+        Stamp(if (t.waiting) Mark.Idle else Mark.Working, height = 18.dp)
+        val reduced = LocalReducedMotion.current
+        Row(Modifier.weight(1f, fill = false).width(slot), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            AnimatedContent(
+                step.text, Modifier.weight(1f).clipToBounds(),
+                transitionSpec = {
+                    if (reduced) EnterTransition.None togetherWith ExitTransition.None
+                    else (slideInVertically(tween(160, easing = Motion.Out)) { it } + fadeIn(tween(160, easing = Motion.Out))) togetherWith
+                        (slideOutVertically(tween(160, easing = Motion.Out)) { -it } + fadeOut(tween(120, easing = Motion.In))) using SizeTransform(clip = true)
+                },
+                contentAlignment = Alignment.CenterStart, label = "step",
+            ) { text -> T(text, size = Size.Step, color = p.mute, lines = 1, mono = true) }
             if (step.more > 0) T("+${step.more}", size = Size.Step, color = p.faint, lines = 1, mono = true)
         }
         if (trace && !t.waiting && t.trace != null) TraceLine(t.trace, "working", Modifier.size(56.dp, 16.dp))
@@ -372,16 +386,31 @@ private fun RunningPill(c: Ctx, t: Tab, step: PillStep, trace: Boolean, toggle: 
  */
 @Composable
 private fun NewMessageChip(c: Ctx, t: Tab, count: Int, jump: () -> Unit) = Row(
-    Modifier.height(36.dp).lift(alpha = 0.08f).clip(Capsule).background(p.float).press(onClick = jump).padding(horizontal = 16.dp),
+    Modifier.height(30.dp).lift().clip(Capsule).background(p.float).press(onClick = jump).padding(horizontal = 16.dp),
     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
 ) {
     if (t.peer.isNotEmpty() && t.peer != c.v.state.self) Diamond(hue(c.v.hue(t.peer)), 8.dp)
     T(chipWords(count), size = 13.sp, color = p.fg, lines = 1)
 }
 
-/** What the person said, a recessed bubble at the right; Orb's turn, its work line, then what it wrote. */
+/**
+ * A turn as the log shows it. A long press on a message opens its menu; `Select text` in it makes
+ * the turn's words selectable, with the system's handles, until `Done`.
+ */
 @Composable
 private fun Turn(rows: List<Row>, t: Tab, c: Ctx) {
+    var selecting by remember(rows.first().key) { mutableStateOf(false) }
+    val select = MessageAction("Select text") { selecting = true }
+    if (selecting) Column(Modifier.fillMaxWidth()) {
+        CompositionLocalProvider(LocalMessageMenu provides null) { SelectionContainer { TurnBody(rows, t, c, select) } }
+        T("Done", Modifier.align(if (rows.first().kind == "you") Alignment.End else Alignment.Start).padding(horizontal = Side).clip(Pane).press { selecting = false }
+            .padding(horizontal = 10.dp, vertical = 8.dp), size = Size.Caption, color = p.meta, lines = 1)
+    } else TurnBody(rows, t, c, select)
+}
+
+/** What the person said, a recessed bubble at the right; Orb's turn, its work line, then what it wrote. */
+@Composable
+private fun TurnBody(rows: List<Row>, t: Tab, c: Ctx, select: MessageAction) {
     val ctx = LocalContext.current
     // A path Orb wrote, from the conversation's folder.
     val resolve: (String) -> String = { raw ->
@@ -431,7 +460,15 @@ private fun Turn(rows: List<Row>, t: Tab, c: Ctx) {
             // Yours, at right, one step darker than Orb's bubbles.
             BasicText(
                 tokens(you.text, p.fg, p.panel, onLink = { openExternalLink(ctx, it) }, onFile = openFile),
-                Modifier.clip(Bubble).background(p.sunk).padding(horizontal = 15.dp, vertical = 11.dp),
+                Modifier.held {
+                    listOfNotNull(
+                        MessageAction("Copy", copies = true) { ctx.clip(you.text) },
+                        MessageAction("Edit and branch") { draft = you.text; editError = null; editing = true }.takeIf { you.entryId.isNotEmpty() },
+                        MessageAction("Copy into the composer") { c.nav.insert = you.text },
+                        MessageAction("Share…") { ctx.share(you.text) },
+                        select,
+                    )
+                }.clip(Bubble).background(p.sunk).padding(horizontal = 15.dp, vertical = 11.dp),
                 type(Size.Reading, p.fg).copy(lineHeight = 1.55.em),
             )
         }
@@ -456,6 +493,22 @@ private fun Turn(rows: List<Row>, t: Tab, c: Ctx) {
             }
         }
     } else Column(Modifier.fillMaxWidth().padding(horizontal = Side)) {
+        val answer = remember(rows) { answerMarkdown(rows) }
+        val whole = rows.count { it.kind == "md" && it.block != null } > 1
+        // Words: the paragraph held, the whole answer, a quote of it in the reply.
+        fun said(text: String) = listOfNotNull(
+            MessageAction("Copy", copies = true) { ctx.clip(text) },
+            MessageAction("Copy whole answer", copies = true) { ctx.clip(answer) }.takeIf { whole },
+            select,
+            MessageAction("Quote in reply") { c.nav.insert = quoted(text) },
+            MessageAction("Share…") { ctx.share(text) },
+        )
+        // A block standing on its own: code and tables copy as themselves.
+        fun standing(b: Block) = when (b.type) {
+            "code", "art" -> listOf(MessageAction("Copy code", copies = true) { ctx.clip(cleanCodeCopy(b.text)) }, MessageAction("Share…") { ctx.share(b.text) })
+            "table" -> tableText(b.rows).let { tsv -> listOf(MessageAction("Copy table", copies = true) { ctx.clip(tsv) }, MessageAction("Share…") { ctx.share(tsv) }) }
+            else -> listOf(MessageAction("Copy whole answer", copies = true) { ctx.clip(answer) }, select, MessageAction("Share…") { ctx.share(answer) })
+        }
         var last: Piece? = null
         pieces(rows).forEach { piece ->
             // Bubbles of one answer stack close; anything else keeps the column's spacing.
@@ -463,11 +516,11 @@ private fun Turn(rows: List<Row>, t: Tab, c: Ctx) {
             last = piece
             Box(Modifier.padding(top = gap)) {
                 when (piece) {
-                    is Piece.Words -> Words(piece.rows) { Markdown(it, onFile = openFile, figures = figures) }
+                    is Piece.Words -> Words(piece.rows) { b -> Box(Modifier.held { said(blockText(b)) }) { Markdown(b, onFile = openFile, figures = figures) } }
                     is Piece.Whole -> {
                         val r = piece.row
                         when (r.kind) {
-                            "md" -> r.block?.let { Markdown(it, onFile = openFile, figures = figures) }
+                            "md" -> r.block?.let { b -> Box(Modifier.held { standing(b) }) { Markdown(b, onFile = openFile, figures = figures) } }
                             // A group with nothing finished yet says nothing: the running pill carries its step.
                             "run" -> if (r.say.isNotEmpty()) WorkLine(r, t, c)
                             "peer" -> r.exchange?.let { PeerExchangeView(it, c) }
