@@ -170,7 +170,9 @@ func TestSidebarSquaresAndGridMenu(t *testing.T) {
 	}
 }
 
-func TestSidebarRowSaysWhichAgentStartedIt(t *testing.T) {
+// A row is one line: the starter and the folder are the conversation header's to say, not the
+// row's (DESIGN.md, Sidebar); the search panel's rows still say who started it.
+func TestSidebarRowLeavesTheStarterToTheHeader(t *testing.T) {
 	var e Entry
 	raw := `{"key":"t:pen","title":"Update Penpot","machine":"` + self + `","where":"this computer","folder":"ops","modified":1,"from":{"key":"t:cos","who":"mac · Better-orb"}}`
 	if err := json.Unmarshal([]byte(raw), &e); err != nil || e.From == nil || e.From.Who != "mac · Better-orb" || e.From.Key != "t:cos" {
@@ -183,8 +185,8 @@ func TestSidebarRowSaysWhichAgentStartedIt(t *testing.T) {
 	a.onboardDismissed = true
 	tt := ui.NewTester(a.view, 1280, 820)
 	frames(tt, o)
-	if !tt.HasText("this computer · from mac · Better-orb") || tt.HasText("Better-orb · ops") {
-		t.Fatalf("the row's subtitle: %q", tt.Texts())
+	if tt.HasText("from mac · Better-orb") || tt.HasText("ops") || tt.HasText("this computer · ") {
+		t.Fatalf("the row says more than its title and age: %q", tt.Texts())
 	}
 	a.showHome(true)
 	frames(tt, o)
