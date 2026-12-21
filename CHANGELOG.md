@@ -5,6 +5,8 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+A Mitosis daemon that updates itself in place now collects the conversations' runtimes its earlier version started as they end, instead of leaving them as defunct processes (a Mac had a dozen after a week).
+
 The iOS app catches up with the others: the running pill names the step under way and says when a run waits on background work, subagents and jobs are listed over it, queued messages wait over the composer, a band recalls your last message, a chip says when there is a new message, and Usage opens at once on its last reading. Home holds a month with older conversations on request, search reaches every conversation, and a left swipe archives (with undo) or deletes a conversation.
 
 A conversation already running when an app opens shows how long it has run, from the moment the run began on its device, where it used to show no time until it was seen starting; going back from a conversation to the list reads every device at once instead of at the next poll.
