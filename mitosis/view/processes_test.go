@@ -77,7 +77,7 @@ func TestBuildTabProcessesFallbackDecomposesParallelSubagents(t *testing.T) {
 	if procs[1].Verb != "scout" || procs[1].Target != "Audit Orb" || procs[1].Detail != "grep strip" {
 		t.Fatalf("procs[1] = %+v", procs[1])
 	}
-	if procs[2].Kind != "tool" || procs[2].Verb != "bash" {
+	if procs[2].Kind != "tool" || procs[2].Verb != "running" {
 		t.Fatalf("procs[2] = %+v", procs[2])
 	}
 
@@ -190,5 +190,81 @@ func TestInviteWithBrowserPopulatesBrowserFields(t *testing.T) {
 	}
 	if !inv.BrowserRemote {
 		t.Fatal("BrowserRemote = false, want true for wss:// locator")
+	}
+}
+
+// A live tool says what it does now, in the present, and since when; a job carries its start.
+func TestLiveProcessesSpeakInThePresentAndKeepTheirStart(t *testing.T) {
+	tr := &transcript{}
+	applied(tr,
+		`{"type":"agent_start"}`,
+		`{"type":"message_end","message":{"role":"user","content":"go","timestamp":1000}}`,
+		`{"type":"message_end","message":{"role":"assistant","content":[{"type":"toolCall","id":"e","name":"edit","arguments":{"path":"a.go","oldText":"x","newText":"y"}},{"type":"toolCall","id":"b","name":"bash","arguments":{"command":"go test ./..."}}],"stopReason":"toolUse","timestamp":1100}}`,
+		`{"type":"tool_execution_start","toolCallId":"e","toolName":"edit","args":{"path":"a.go"}}`,
+		`{"type":"tool_execution_start","toolCallId":"b","toolName":"bash","args":{"command":"go test ./..."}}`,
+	)
+	wire, _ := json.Marshal([]activityWireRecord{{ID: "j", Source: "Orb", Kind: "process", Title: "Wait for CI", State: "running", Started: 4242}})
+	jobs, _ := extractActivityProcesses([]Slot{{Key: "widget:activity", Lines: []string{activitySlotPrefix + string(wire)}}})
+	procs := buildTabProcesses(jobs, tr)
+	var verbs []string
+	for _, p := range procs {
+		verbs = append(verbs, p.Verb)
+		if p.Kind == "tool" && p.Started == 0 {
+			t.Fatalf("a started tool has no start: %+v", p)
+		}
+	}
+	if strings.Join(verbs, ",") != "job,editing,running" {
+		t.Fatalf("verbs %v, want job,editing,running", verbs)
+	}
+	if procs[0].Started != 4242 {
+		t.Fatalf("the job lost its start: %+v", procs[0])
+	}
+}
+
+// A run that answered while its background work goes on waits: it is not "working" any more.
+func TestATabThatAnsweredWaitsOnItsBackgroundWork(t *testing.T) {
+	a := &App{self: "me", o: Options{Name: "this computer"}}
+	a.machines = []*machine{{id: "me", state: "connected"}}
+	w := &tab{a: a, Tab: Tab{ID: "w", Peer: "me", Busy: true}, session: "w"}
+	applied(&w.tr,
+		`{"type":"agent_start"}`,
+		`{"type":"message_end","message":{"role":"user","content":"watch CI","timestamp":1000}}`,
+		`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"I'll tell you when it's green."}],"stopReason":"stop","timestamp":1200}}`,
+	)
+	a.tabs = []*tab{w}
+	if a.state().Tabs[0].Waiting {
+		t.Fatal("waiting with nothing in the background")
+	}
+	w.activityProcs = []Process{{ID: "act:j", Kind: "job", Verb: "job", Target: "Wait for CI", State: "running", Started: 1300}}
+	if s := a.state(); !s.Tabs[0].Waiting {
+		t.Fatalf("an answered run with a job under way does not wait: %+v", s.Tabs[0])
+	}
+	// Steps again: the run goes on, it works.
+	applied(&w.tr,
+		`{"type":"message_end","message":{"role":"user","content":"and deploy","timestamp":2000}}`,
+	)
+	if a.state().Tabs[0].Waiting {
+		t.Fatal("a run under way again still waits")
+	}
+}
+
+// A message sent during a run waits over the composer, not in the log, and goes once it lands.
+func TestQueuedMessagesWaitOverTheComposerUntilTheyLand(t *testing.T) {
+	tr := replayed(`{"role":"user","content":"go","timestamp":1000}`)
+	tr.sent = append(tr.sent, "and the tests", "stop after this step")
+	tr.waiting("and the tests", false)
+	tr.waiting("stop after this step", true)
+	if q := tr.queued(); len(q) != 2 || q[0].Text != "and the tests" || q[0].Steer || !q[1].Steer {
+		t.Fatalf("queued: %+v", q)
+	}
+	rows, _ := tr.rows()
+	for _, r := range rows {
+		if r.Kind == "note" {
+			t.Fatalf("a queued message shows as a note in the log: %+v", r)
+		}
+	}
+	applied(&tr, `{"type":"message_end","message":{"role":"user","content":"stop after this step","timestamp":2000}}`)
+	if q := tr.queued(); len(q) != 1 || q[0].Text != "and the tests" {
+		t.Fatalf("after one landed: %+v", q)
 	}
 }

@@ -21,6 +21,8 @@ type wireRecord struct {
 	Title  string `json:"title"`
 	Detail string `json:"detail,omitempty"`
 	State  State  `json:"state"`
+	// Started is when the work began, Unix ms, so a view can say how long it has run.
+	Started int64 `json:"started,omitempty"`
 }
 
 // View is supplied by the presentation assembly; the activity module stays headless.
@@ -57,10 +59,14 @@ func Extension(factory ViewFactory) extensions.Factory {
 				} else {
 					records := make([]wireRecord, 0, len(snap))
 					for _, r := range snap {
-						records = append(records, wireRecord{
+						w := wireRecord{
 							ID: r.ID, Source: r.Source, Kind: r.Kind,
 							Title: r.Title, Detail: r.Detail, State: r.State,
-						})
+						}
+						if !r.Started.IsZero() {
+							w.Started = r.Started.UnixMilli()
+						}
+						records = append(records, w)
 					}
 					if b, err := json.Marshal(records); err == nil {
 						ui.SetWidget("activity", &extensions.Widget{Lines: []string{SnapshotSlotPrefix + string(b)}}, nil)

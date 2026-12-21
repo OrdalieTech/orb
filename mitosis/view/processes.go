@@ -16,19 +16,22 @@ const activitySlotPrefix = "orb-activity-v1:"
 type Process struct {
 	ID     string `json:"id"`
 	Kind   string `json:"kind"`             // "subagent" | "job" | "tool" | "peer"
-	Verb   string `json:"verb"`             // e.g. "scout", "worker", "bash", "read", peer name
+	Verb   string `json:"verb"`             // a tool's in the present ("running", "editing"), else "scout", "worker", a job's kind, a peer's name
 	Target string `json:"target,omitempty"` // task title, command, or path
 	Detail string `json:"detail,omitempty"` // latest live step or status detail
 	State  string `json:"state"`            // "queued" | "running" | "waiting" | "completed" | "failed"
+	// Started is when it began, Unix ms on this device's clock, absent when unknown.
+	Started int64 `json:"started,omitempty"`
 }
 
 type activityWireRecord struct {
-	ID     string `json:"id"`
-	Source string `json:"source"`
-	Kind   string `json:"kind"` // "agent" | "process"
-	Title  string `json:"title"`
-	Detail string `json:"detail,omitempty"`
-	State  string `json:"state"`
+	ID      string `json:"id"`
+	Source  string `json:"source"`
+	Kind    string `json:"kind"` // "agent" | "process"
+	Title   string `json:"title"`
+	Detail  string `json:"detail,omitempty"`
+	State   string `json:"state"`
+	Started int64  `json:"started,omitempty"`
 }
 
 // extractActivityProcesses pulls the structured "widget:activity" slot (when present) out of
@@ -92,12 +95,13 @@ func parseActivitySlot(lines []string) ([]Process, bool) {
 			}
 		}
 		procs = append(procs, Process{
-			ID:     "act:" + r.Source + ":" + r.ID,
-			Kind:   kind,
-			Verb:   verb,
-			Target: firstLine(target, 240),
-			Detail: firstLine(strings.TrimSpace(r.Detail), 160),
-			State:  state,
+			ID:      "act:" + r.Source + ":" + r.ID,
+			Kind:    kind,
+			Verb:    verb,
+			Target:  firstLine(target, 240),
+			Detail:  firstLine(strings.TrimSpace(r.Detail), 160),
+			State:   state,
+			Started: r.Started,
 		})
 	}
 	return procs, true
@@ -146,11 +150,12 @@ func buildTabProcesses(activityProcs []Process, tr *transcript) []Process {
 			continue
 		}
 		out = append(out, Process{
-			ID:     "tool:" + it.key,
-			Kind:   "tool",
-			Verb:   cmp.Or(it.verb, it.rawName, "tool"),
-			Target: it.target,
-			State:  "running",
+			ID:      "tool:" + it.key,
+			Kind:    "tool",
+			Verb:    cmp.Or(it.doing(), it.rawName, "tool"),
+			Target:  it.target,
+			State:   "running",
+			Started: it.started,
 		})
 	}
 	return out

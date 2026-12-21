@@ -75,6 +75,7 @@ type item struct {
 	text, via, thinking                string
 	images                             []string
 	live, failed, alarm                bool
+	steering                           bool // a queued message ('n' with subject) steers the run under way
 	verb, target, args, result, output string
 	subject                            string // whole, the command a step runs, the file it reads, edits or lists, or the pattern it searches
 	runs                               string // what a command runs: "test", "bench", or "" for anything else
@@ -160,10 +161,22 @@ func (t *transcript) note(text string, alarm bool) *item {
 	return t.add(&item{kind: "n", text: text, alarm: alarm})
 }
 
-// waiting says that a message sent during a run waits: steering lands after the current step,
-// a follow-up after the run.
-func (t *transcript) waiting(steer bool) {
-	t.add(&item{kind: "n", text: map[bool]string{true: "steering · lands after the current step", false: "queued · sends when this run ends"}[steer], live: true})
+// waiting holds a message sent during a run until it lands: steering lands after the current
+// step, a follow-up after the run. It is no row of the log: apps show it over the composer
+// (Tab.Queued), the way it will read once sent.
+func (t *transcript) waiting(text string, steer bool) {
+	t.add(&item{kind: "n", text: map[bool]string{true: "steering · lands after the current step", false: "queued · sends when this run ends"}[steer], subject: text, steering: steer, live: true})
+}
+
+// queued is what was sent during the run and has not landed yet, oldest first.
+func (t *transcript) queued() []Queued {
+	var out []Queued
+	for _, it := range t.items {
+		if it.kind == "n" && it.live && it.subject != "" {
+			out = append(out, Queued{Text: it.subject, Steer: it.steering})
+		}
+	}
+	return out
 }
 
 // shell is a `!command` this side ran: live until the conversation, reloaded, holds its output.
@@ -434,7 +447,12 @@ func (t *transcript) message(m wireMessage, final bool) {
 				if i >= 0 {
 					t.sent = slices.Delete(t.sent, i, i+1)
 					// It landed: what said it waits goes.
-					if w := slices.IndexFunc(t.items, func(it *item) bool { return it.kind == "n" && it.live }); w >= 0 {
+					// A steer lands before a follow-up sent earlier: take the one with this text.
+					w := slices.IndexFunc(t.items, func(it *item) bool { return it.kind == "n" && it.live && it.subject == text })
+					if w < 0 {
+						w = slices.IndexFunc(t.items, func(it *item) bool { return it.kind == "n" && it.live })
+					}
+					if w >= 0 {
 						t.items = slices.Delete(t.items, w, w+1)
 					}
 				}
@@ -741,6 +759,9 @@ func (t *transcript) rows() (rows []Row, last []int) {
 			}
 			run, end = append(run, it), i
 		case "n":
+			if it.live && it.subject != "" {
+				continue // a queued message shows over the composer, not in the log
+			}
 			flush()
 			rows, last = append(rows, Row{Key: it.key, Kind: "note", Text: it.text, Alarm: it.alarm}), append(last, i)
 		}

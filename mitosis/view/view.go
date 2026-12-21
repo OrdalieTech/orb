@@ -373,7 +373,7 @@ func (a *App) now(in intent) (any, error) {
 		return a.send(t, in.Text)
 	case "steer":
 		t.tr.sent = append(t.tr.sent, in.Text)
-		t.tr.waiting(true)
+		t.tr.waiting(in.Text, true)
 		args := t.execution(map[string]any{"text": t.invoking(in.Text)})
 		go t.call("steer", args)
 	case "abort":
@@ -677,6 +677,8 @@ func (a *App) state() State {
 		you := lastYou(&t.tr)
 		t.Acting = !t.Remote && t.Busy && you != nil && you.via != ""
 		t.Processes = buildTabProcesses(t.activityProcs, &t.tr)
+		t.Waiting = t.Busy && t.Ask == nil && !t.Streaming && !t.tr.going && t.tr.since > 0 && len(t.Processes) > 0
+		t.Queued = t.tr.queued()
 		s.Acting = s.Acting || t.Acting
 		s.Tabs = append(s.Tabs, t.Tab)
 		if t.Ask != nil && asking == nil {

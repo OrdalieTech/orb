@@ -336,7 +336,7 @@ func TestAConversationStands(t *testing.T) {
 		}
 	}
 	failing := replayed(`{"role":"user","content":"hi"}`, `{"role":"assistant","content":[],"stopReason":"error","errorMessage":"overloaded"}`)
-	failing.waiting(false)
+	failing.waiting("try again", false)
 	if state, _ := failing.rest(); state != "failed" {
 		t.Fatalf("a message waiting hides the failure: %s", state)
 	}
