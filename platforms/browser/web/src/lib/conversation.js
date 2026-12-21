@@ -1,6 +1,7 @@
 // What a conversation's chrome reads from the view: its model and reasoning, its context, its
 // plan. Shared by the status line, the phone's compact row, the Usage page and the route.
 import { tokens } from "./instrument.js";
+import { named } from "./utils.js";
 
 export function shortModel(raw) {
   if (!raw) return "";
@@ -79,4 +80,15 @@ export function planShare(usage, now = Date.now()) {
   const pick = five || [...wins].sort((a, b) => (a.span || Infinity) - (b.span || Infinity))[0];
   const used = Math.max(0, Math.min(100, 100 - pick.left));
   return { pct: Math.round(used), win: pick, now };
+}
+
+// The conversation that started this one (`entries[].from`), named as the lists name it now: its
+// title while it is in Home, else what the starting message called it, `who` without its first
+// ` · ` part (the device).
+export function starterName(from, entries = []) {
+  if (!from) return "";
+  const e = from.key ? (entries || []).find(x => x.key === from.key) : null;
+  if (e) return named(e.title);
+  const parts = String(from.who || "").split(" · ");
+  return parts.length > 1 ? parts.slice(1).join(" · ") : parts[0];
 }

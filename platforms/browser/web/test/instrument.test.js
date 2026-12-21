@@ -22,7 +22,7 @@ import {
   withDateLabels,
 } from "../src/lib/instrument.js";
 import { tailPreview } from "../src/lib/utils.js";
-import { contextOf, planShare, usageAccounts } from "../src/lib/conversation.js";
+import { contextOf, planShare, starterName, usageAccounts } from "../src/lib/conversation.js";
 
 const run = [
   { k: "a1", verb: "read", did: "read", target: "bucket.go", result: "148 ln", ms: 200 },
@@ -258,4 +258,13 @@ test("a reset reads as a sentence, without the clock time when brief", () => {
   assert.equal(resetSentence(now + (3 * 60 + 42) * 60000, now), "resets in 3 h 42 min, at 21:42");
   assert.equal(resetSentence(now + 65 * 60000, now, true), "resets in 1 h 5 min");
   assert.equal(resetSentence(now + 2 * 86400000, now, true), "resets Tuesday at 18:00");
+});
+
+test("a started conversation names its starter by its title in Home, else by the title part of who", () => {
+  const from = { key: "t:mac|s-better-orb", who: "mac · Better-orb" };
+  assert.equal(starterName(from, [{ key: "t:mac|s-better-orb", title: "design tools move" }]), "Design tools move", "renamed since: the current title");
+  assert.equal(starterName(from, [{ key: "t:other", title: "Other" }]), "Better-orb", "not in Home: who without its device");
+  assert.equal(starterName({ key: "", who: "mac · Better-orb · notes" }, []), "Better-orb · notes", "only the first part goes");
+  assert.equal(starterName({ key: "", who: "Better-orb" }, []), "Better-orb", "a who with no device stays whole");
+  assert.equal(starterName(null, []), "");
 });

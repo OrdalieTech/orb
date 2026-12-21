@@ -58,7 +58,7 @@ fun ColumnScope.Chat(c: Ctx, t: Tab) {
     val v = c.v
     val rows = v.rows[t.id].orEmpty()
     val entry = v.home.entries.firstOrNull { it.tab == t.id }
-    ChatHeader(c, t)
+    ChatHeader(c, t, entry)
     var dismissedActing by remember(t.id) { mutableStateOf(false) }
     LaunchedEffect(t.acting) { if (!t.acting) dismissedActing = false }
     if (t.acting && !dismissedActing) PatternBlue(stop = { v.send("abort", "tab" to t.id) }, dismiss = { dismissedActing = true })
@@ -147,9 +147,26 @@ fun failInk() = if (p.dark) p.ruptureInk else p.crimson
 /** A conversation's folder: the last element of its path, Windows paths included. */
 fun folderOf(cwd: String) = cwd.replace('\\', '/').trimEnd('/').substringAfterLast('/')
 
-/** The header: title, the device diamond, device and folder; the run's elapsed time and the cost in Light numerals, then the menu. */
+/**
+ * The starter of a conversation another agent started, as its header names it: the starter's
+ * current title when Home lists it, else the title part of `from.who` (`mac · Better-orb` gives
+ * `Better-orb`).
+ */
+fun starterName(from: Origin, entries: List<Entry>): String {
+    if (from.key.isNotEmpty()) entries.firstOrNull { it.key == from.key }?.let { return named(it.title) }
+    val parts = from.who.split(" · ")
+    return if (parts.size > 1) parts.drop(1).joinToString(" · ") else from.who
+}
+
+/** The conversation on an exchange's other end, `t:<peer>|<session>`; null when it is no conversation's (a subagent, an unknown session). */
+fun relationKey(ex: Exchange): String? = if (ex.scope == "peer" && ex.peer.isNotEmpty() && ex.session.isNotEmpty()) "t:${ex.peer}|${ex.session}" else null
+
+/**
+ * The header: title, the device diamond, device and folder, and `↳ <starter>` when another agent
+ * started it (a tap opens the starter); the run's elapsed time and the cost in Light numerals, then the menu.
+ */
 @Composable
-private fun ChatHeader(c: Ctx, t: Tab) = Column(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 4.dp)) {
+private fun ChatHeader(c: Ctx, t: Tab, entry: Entry?) = Column(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 4.dp)) {
     val now by rememberNow(1000)
     Row(verticalAlignment = Alignment.CenterVertically) {
         IconButton("home", onClick = c.nav::leave) { BackIcon(p.fg, size = 18.dp) }
@@ -159,7 +176,20 @@ private fun ChatHeader(c: Ctx, t: Tab) = Column(Modifier.fillMaxWidth().statusBa
     Row(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         Diamond(hue(c.v.hue(t.peer)), 8.dp)
         Spacer(Modifier.width(8.dp))
-        T(listOf(t.where.ifEmpty { "This phone" }, folderOf(t.cwd)).filter(String::isNotEmpty).joinToString(" · "), Modifier.weight(1f), size = Size.Secondary, color = p.meta, lines = 1)
+        // The starter follows the device and folder, and goes under them when the line has no room for it.
+        FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            T(listOf(t.where.ifEmpty { "This phone" }, folderOf(t.cwd)).filter(String::isNotEmpty).joinToString(" · "), size = Size.Secondary, color = p.meta, lines = 1)
+            entry?.from?.let { from ->
+                val name = starterName(from, c.v.home.entries)
+                val faint = p.faint
+                val meta = p.meta
+                BasicText(
+                    buildAnnotatedString { withStyle(SpanStyle(color = faint)) { append("↳ ") }; withStyle(SpanStyle(color = meta)) { append(name) } },
+                    Modifier.press(enabled = from.key.isNotEmpty()) { c.open(from.key) }.semantics { contentDescription = "started by $name" },
+                    style = type(Size.Secondary), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
+            }
+        }
         if (t.busy && t.since > 0) { Spacer(Modifier.width(12.dp)); Reading(clock(now - t.since), "elapsed", ink = p.mute) }
         if (t.cost > 0.0) { Spacer(Modifier.width(14.dp)); Reading("$" + "%.2f".format(java.util.Locale.ROOT, t.cost), "cost", ink = p.mute) }
     }
@@ -298,7 +328,7 @@ private fun Turn(rows: List<Row>, t: Tab, c: Ctx) {
                             "md" -> r.block?.let { Markdown(it, onFile = openFile, figures = figures) }
                             // A group with nothing finished yet says nothing: the running pill carries its step.
                             "run" -> if (r.say.isNotEmpty()) WorkLine(r, t, c)
-                            "peer" -> r.exchange?.let { PeerExchangeView(it) }
+                            "peer" -> r.exchange?.let { PeerExchangeView(it, c) }
                             "note" -> Folded(r.text, if (r.alarm) failInk() else p.meta)
                         }
                     }
@@ -513,14 +543,27 @@ private fun Folded(text: String, color: Color) {
 }
 
 /** A message between agents (a Mitosis peer or a local subagent) on a raised block; a subagent's
- *  children each say how they stand, and its reply opens below. */
+ *  children each say how they stand, and its reply opens below. With a conversation on its other
+ *  end, a quiet link at its right opens it: `starter ›` on the way in, `open ›` on the way out. */
 @Composable
-private fun PeerExchangeView(ex: Exchange) = Column(Modifier.fillMaxWidth().clip(Pane).background(p.raised).animateContentSize(motion(180)).padding(horizontal = 12.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+private fun PeerExchangeView(ex: Exchange, c: Ctx) = Column(Modifier.fillMaxWidth().clip(Pane).background(p.raised).animateContentSize(motion(180)).padding(horizontal = 12.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
     var open by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         ArrowIcon(if (ex.dir == "in") IconDir.Left else IconDir.Right, p.meta, size = 12.dp)
         T(ex.who, Modifier.weight(1f), size = Size.Secondary, weight = Medium, color = p.fg, lines = 1)
         if (ex.status.isNotEmpty()) T(ex.status, size = Size.Caption, color = if (ex.failed) failInk() else p.faint, lines = 1)
+        relationKey(ex)?.let { key ->
+            val incoming = ex.dir == "in"
+            Row(
+                Modifier.heightIn(min = 28.dp).clip(Soft).press { c.open(key) }
+                    .semantics(mergeDescendants = true) { contentDescription = if (incoming) "open the conversation that started this one" else "open that conversation" }
+                    .padding(start = 4.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                T(if (incoming) "starter" else "open", size = Size.Secondary, color = p.meta, lines = 1)
+                ChevronIcon(IconDir.Right, p.meta, size = 9.dp)
+            }
+        }
     }
     if (ex.children.isNotEmpty()) {
         var inspectedChild by remember { mutableStateOf<Int?>(null) }

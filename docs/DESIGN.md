@@ -130,7 +130,14 @@ are 1.25px (scale with density), round caps and joins.
   what happened in it, never to a mode. Header: title, then the device diamond, device and folder;
   a conversation that belongs to a named bot (a chat-gateway bot such as a Buzz bot) shows the
   bot's seal (one glyph on a 22px square in its hue, radius 2: the seal kanji the bot defines, else
-  its initial) and name instead, when the view knows them. Right: elapsed and
+  its initial) and name instead, when the view knows them. A conversation another agent started
+  (`entries[].from`) adds `↳ <starter>` after the device and folder, `↳` in `faint` and the
+  starter in `meta`: its current title when it is in Home, else the title part of `from.who`; a
+  click or tap opens the starter (`open` with `from.key`). An exchange row with another
+  conversation on its other end (scope `peer`, with peer and session) carries a quiet link at its
+  right, `starter ›` on the incoming exchange and `open ›` on the outgoing one, opening
+  `t:<peer>|<session>`, so a relation can be walked both ways. No nesting in the lists: it would
+  break their activity order and the order held under a finger. Right: elapsed and
   cost in Light numerals with lowercase captions, then a menu. The log is one centred column and
   puts the assistant's messages first. Messages sit in tinted bubbles (owner, 2026-12-20,
   prototype `v22-balance-*`): the assistant's words in a left-aligned bubble one step darker than

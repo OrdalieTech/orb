@@ -791,6 +791,21 @@ func (a *app) peerExchange(r Row, t *Tab, list *transcriptList) {
 				}
 				ui.Text(ex.Status).Style(style.FontSize(12), style.TextColor(ink))
 			}
+			// Another conversation is on the other end: a quiet link goes to it, so a relation walks
+			// both ways.
+			if ex.Scope == "peer" && ex.Peer != "" && ex.Session != "" {
+				ui.Spacer()
+				word, tip := "open", "Open that conversation"
+				if ex.Dir == "in" {
+					word, tip = "starter", "Open the conversation that started this one"
+				}
+				link := ui.Row().Key("exchange-link").Label(tip).Style(style.Gap(4), style.Align(style.Center), style.NoShrink(true), style.Padding(0, 0, 0, 12)).Children(func() {
+					ui.Text(word).Style(style.FontSize(secondary), style.TextColor(pal.meta), style.SingleLine(true))
+					icon("chevron", 9, pal.meta)
+				})
+				key := "t:" + ex.Peer + "|" + ex.Session
+				onPress(link, func() { a.open(key); a.bump() })
+			}
 		})
 		if len(ex.Children) > 0 {
 			ui.Column().Style(style.Width(style.Fill), style.Gap(3), style.Padding(2, 0)).Children(func() {

@@ -565,6 +565,32 @@ class ScreenshotsTest {
         shoot("conversation-steps")
     }
 
+    private fun exchange(k: String, dir: String, who: String, peer: String, session: String, text: String, status: String) = JSONObject().put("k", k).put("kind", "peer")
+        .put("exchange", JSONObject().put("dir", dir).put("scope", "peer").put("who", who).put("peer", peer).put("session", session).put("text", text).put("status", status))
+
+    /**
+     * A conversation another agent started: `↳ Rate limiter refactor` after its device and folder;
+     * the message that started it links back (`starter ›`) and the one it sent on links ahead (`open ›`).
+     * A tap on the starter opens it.
+     */
+    @Test fun relations() {
+        world()
+        val rows = JSONArray()
+            .put(exchange("x1", "in", "mac · Rate limiter refactor", "mac", "rl", "Read the desktop gateway's middleware and list what the lock-free bucket needs there.", "received"))
+            .put(md("m1", para(span("The desktop gateway takes the bucket as is; only "), span("limits.go", code = true), span(" needs the tenant key passed through."))))
+            .put(exchange("x2", "out", "prod-eu-1 · Payments latency spike", "prod", "pay", "Is p99 on the payments gateway still above 0.5 ms with the new bucket?", "answered"))
+        say(JSONObject().put("t", "rows").put("tab", "t-csm").put("at", 0).put("rows", rows))
+        until("the rows never came") { rt.view.rows["t-csm"]?.size == rows.length() }
+        answer("open", JSONObject().put("tab", "t-rl"))
+        draw { Chat(it, rt.view.tab("t-csm")!!) }
+        compose.onNodeWithText("↳ Rate limiter refactor").assertIsDisplayed()
+        compose.onNodeWithText("starter").assertIsDisplayed()
+        compose.onNodeWithText("open").assertIsDisplayed()
+        shoot("relations")
+        compose.onNodeWithText("↳ Rate limiter refactor").performClick()
+        until("the starter never opened") { nav.shown == "t-rl" }
+    }
+
     /** The benchmark's table as the prototype sets it: flat on the pane, quantities right-aligned in Term Curly with their header. */
     @Test fun table() {
         fun row(vararg cells: String) = JSONArray(cells.map { t -> JSONArray().apply { if (t.isNotEmpty()) put(span(t)) } })

@@ -1295,7 +1295,9 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
       entry(csm, "orb-main", "working", now - 50000, "Reading 4 files in platforms/desktop"),
       entry(rl, "acme-api", "done", now - 12 * 60000, "p99 4.82 ms → 0.19 ms, 42 tests pass under -race"),
       // Another agent started this one: its row names the starter at rest.
-      entry(pen, "ops", "done", now - 62 * 60000, "Penpot stopped, OpenPencil Cloud serving design.ordalie.tech", { from: { key: `t:${macId}|s-better-orb`, who: "mac · Better-orb" } }),
+      entry(pen, "ops", "done", now - 62 * 60000, "Penpot stopped, OpenPencil Cloud serving design.ordalie.tech", { key: `t:${selfId}|s-penpot`, from: { key: `t:${macId}|s-better-orb`, who: "mac · Better-orb" } }),
+      // The conversation on the Mac that started it, unloaded until opened.
+      { key: `t:${macId}|s-better-orb`, title: "Better-orb", machine: macId, where: "MacBook Pro", hue: 1, cwd: "/Users/alex/code/orb-main", folder: "orb-main", modified: now - 58 * 60000, state: "done", live: false, asks: false, tab: "", deletable: false },
       entry(alp, "workspace", "failed", now - 2 * 3600000, "jq exited 5 on a malformed line at 12,480"),
       { key: `t:${macId}|s-design`, title: "Design token alignment", machine: macId, where: "MacBook Pro", hue: 1, cwd: "/Users/alex/code/orb-main", folder: "orb-main", modified: now - 26 * 3600000, state: "idle", live: false, asks: false, tab: "", deletable: false },
       { key: `t:${boxId}|s-webhook`, title: "Webhook replay worker", machine: boxId, where: "prod-eu-1", hue: 2, cwd: "/srv/worker", folder: "worker", modified: now - 50 * 3600000, state: "idle", live: false, asks: false, tab: "", deletable: false },
@@ -1361,12 +1363,19 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
       ] },
     ]);
     rowMap.set("demo-pen", [
-      { k: "pen-1", kind: "you", text: "Update Penpot on lab-3." },
+      // Started by another agent: its message arrives as an exchange, linking back to the starter.
+      { k: "pen-1", kind: "peer", text: "Update Penpot on lab-3: stop Penpot and serve design.ordalie.tech from OpenPencil Cloud.", exchange: { dir: "in", scope: "peer", who: "MacBook Pro · Better-orb", peer: macId, session: "s-better-orb", text: "Update Penpot on lab-3: stop Penpot and serve design.ordalie.tech from OpenPencil Cloud." } },
       { k: "run:pen-a1", kind: "run", say: [{ t: "Ran 2 commands" }], ms: 4500, actions: [
         { k: "pen-a1", verb: "bash", did: "ran", target: "docker compose -f penpot.yml down", result: "6 ln", ms: 4200 },
         { k: "pen-a2", verb: "bash", did: "ran", target: "systemctl status openpencil", result: "12 ln", ms: 300 },
       ] },
       p("pen-3", [{ t: "Penpot stopped, OpenPencil Cloud serving design.ordalie.tech." }]),
+    ]);
+    // The starter's side: the exchange that started Update Penpot, opening it.
+    rowMap.set("demo-better", [
+      { k: "bo-1", kind: "you", text: "Move our design tools off Penpot. Have lab-3 switch to OpenPencil Cloud." },
+      { k: "bo-2", kind: "peer", text: "Update Penpot on lab-3: stop Penpot and serve design.ordalie.tech from OpenPencil Cloud.", exchange: { dir: "out", scope: "peer", who: "this computer · Update Penpot on lab-3", peer: selfId, session: "s-penpot", text: "Update Penpot on lab-3: stop Penpot and serve design.ordalie.tech from OpenPencil Cloud.", status: "replied" } },
+      p("bo-3", [{ t: "lab-3 confirmed it: Penpot is stopped and OpenPencil Cloud serves design.ordalie.tech." }]),
     ]);
     // A failed step opens its work line by itself.
     rowMap.set("demo-alp", [
@@ -1392,7 +1401,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
     summaryText = "1 needs you · Postgres index migration";
     instrument = { series, tabs: { pg, pay, csm, rl, cos } };
     // As the view keys them: the markdown blocks of one answer share its key, `<key>.<n>`.
-    for (const id of ["demo-pg", "demo-pay", "demo-csm", "demo-rl", "demo-pen", "demo-alp", "demo-cos"]) {
+    for (const id of ["demo-pg", "demo-pay", "demo-csm", "demo-rl", "demo-pen", "demo-better", "demo-alp", "demo-cos"]) {
       const list = rowMap.get(id);
       if (!list) continue;
       let head = "";
@@ -1417,6 +1426,10 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
       const [verb, did, target, result, ms] = longVerbs[i % 3];
       return { k: `oa-a${i}`, verb, did, target, result, ms: ms + ((i * 37) % 400) };
     });
+    parked.push([`t:${macId}|s-better-orb`, {
+      ...base, id: "demo-better", title: "Better-orb", peer: macId, where: "MacBook Pro", cwd: "/Users/alex/code/orb-main",
+      busy: false, context: 0.22, tokens: 44000, cost: 0.41,
+    }]);
     parked.push([`t:${macId}|s-oauth`, {
       ...base, id: "demo-oauth", title: "OAuth PKCE rotation", peer: macId, where: "MacBook Pro", cwd: "/Users/alex/code/web-studio",
       busy: false, earlier: true, context: 0.38, tokens: 76000, cost: 1.12, model: "anthropic/claude-opus-5-5", thinking: "high",

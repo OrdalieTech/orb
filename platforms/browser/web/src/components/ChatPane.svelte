@@ -3,6 +3,7 @@
   import { orb } from "../lib/store.svelte.js";
   import { collectConversationAssets } from "../lib/assets.js";
   import { clock, money } from "../lib/instrument.js";
+  import { starterName } from "../lib/conversation.js";
   import { collectTabActivity, hasVisibleText, named, stripAnsi } from "../lib/utils.js";
   import VirtualTranscript from "./VirtualTranscript.svelte";
   import PromptBox from "./PromptBox.svelte";
@@ -32,6 +33,9 @@
   let where = $derived(entry?.where || (machine?.self ? "this tab" : machine?.name || tab.where || ""));
   let hue = $derived(entry?.hue ?? machine?.hue ?? 0);
   let folder = $derived(entry?.folder || (tab.cwd || "").split(/[\\/]/).filter(Boolean).pop() || "");
+  // Another agent started this conversation: `↳ <starter>` after the device line opens it.
+  let from = $derived(entry?.from || null);
+  let starter = $derived(from ? starterName(from, orb.home.entries) : "");
 
   // Elapsed is the run under way, as the view dates it; at rest there is none to show.
   let now = $state(Date.now());
@@ -63,6 +67,11 @@
       <span class="where">
         <span class="dev" style:--u={hue ? `var(--hue${hue})` : undefined}></span>
         <span class="wtext">{[where, folder].filter(Boolean).join(" · ")}</span>
+        {#if starter}
+          <button type="button" class="starter press" disabled={!from.key} onclick={() => orb.openEntry(from.key)} aria-label="Started by {starter}" title="Open {starter}">
+            <span class="arr" aria-hidden="true">↳</span><span class="sname">{starter}</span>
+          </button>
+        {/if}
       </span>
     </div>
     <div class="right">
@@ -176,6 +185,22 @@
     white-space: nowrap;
   }
   .wtext { overflow: hidden; text-overflow: ellipsis; }
+  /* `↳` faint, the starter meta, the size of the device line. */
+  .starter {
+    display: inline-flex;
+    gap: 5px;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--meta);
+    font: inherit;
+    cursor: pointer;
+  }
+  .starter:disabled { cursor: default; }
+  .starter .arr { color: var(--faint); }
+  .sname { overflow: hidden; text-overflow: ellipsis; }
+  @media (hover: hover) { .starter:not(:disabled):hover .sname { color: var(--fg); } }
   .right {
     margin-left: auto;
     display: flex;

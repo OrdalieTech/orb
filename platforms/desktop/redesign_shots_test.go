@@ -224,9 +224,24 @@ func redesignDemo(now time.Time, chatLive bool) (State, Home, map[string][]Row) 
 		{Key: "li:merge", Kind: "md", Block: &Block{Type: "li", Mark: "•", Spans: []Span{{Text: "Strict merges:", Bold: true}, {Text: " no force-push, nothing merges until "}, {Text: "make check", Code: true}, {Text: " and every review comment are green."}}}},
 		{Key: "y2", Kind: "you", Text: "What's on my plate today?"},
 	}
+	// Penpot's conversation was started by Chief of staff: the request came in from it, and the
+	// answer went back.
+	penRows := []Row{
+		{Key: "e1", Kind: "peer", Exchange: &Exchange{Dir: "in", Scope: "peer", Who: "Chief of staff", Peer: self, Session: "cos",
+			Text: "Stop Penpot on lab-3 and serve design.ordalie.tech from OpenPencil Cloud.", Status: "asked"}},
+		{Key: "e2", Kind: "run", Say: []Span{{Text: "Ran "}, {Text: "docker compose", Code: true}, {Text: " twice, edited "}, {Text: "Caddyfile", Code: true}}, MS: 9_200, Actions: []Action{
+			{Key: "p1", Verb: "bash", Did: "ran", Target: "docker compose -p penpot stop", Result: "6 stopped", MS: ms(4100)},
+			{Key: "p2", Verb: "edit", Did: "edited", Target: "/etc/caddy/Caddyfile", Result: "+3 -3", MS: ms(600)},
+			{Key: "p3", Verb: "bash", Did: "ran", Target: "systemctl reload caddy", Result: "ok", MS: ms(4500)},
+		}},
+		{Key: "e3", Kind: "md", Block: &Block{Type: "p", Spans: []Span{{Text: "Penpot is stopped with its volumes kept, and design.ordalie.tech now points at OpenPencil Cloud."}}}},
+		{Key: "e4", Kind: "peer", Exchange: &Exchange{Dir: "out", Scope: "peer", Who: "Chief of staff", Peer: self, Session: "cos",
+			Text: "Penpot stopped, OpenPencil Cloud serving design.ordalie.tech", Status: "replied"}},
+	}
 	rows := map[string][]Row{
 		"rate": rateRows,
 		"cos":  cosRows,
+		"pen":  penRows,
 		"pg": {
 			{Key: "p1", Kind: "you", Text: "Add a partial index for paid invoices and migrate staging."},
 			{Key: "p2", Kind: "md", Block: &Block{Type: "p", Spans: []Span{{Text: "The migration is ready: one concurrent index build, no lock on invoices."}}}},
@@ -323,7 +338,7 @@ func TestRedesignScreenshots(t *testing.T) {
 		scene  string
 		themes []string
 	}{{"conversation", both}, {"conversation-steps", []string{"dark"}}, {"conversation-running", both}, {"conversation-long", []string{"dark"}}, {"bot", both}, {"overview", both}, {"new", both}, {"new-focus", both}, {"usage", both}, {"question", both}, {"settings-general", both}, {"settings-providers", []string{"light"}}, {"model-panel", both},
-		{"sidebar-dates", both}, {"search", both}, {"search-filtered", both}, {"image-zoom", both}} {
+		{"sidebar-dates", both}, {"search", both}, {"search-filtered", both}, {"image-zoom", both}, {"relations", both}} {
 		scene := shot.scene
 		for _, theme := range shot.themes {
 			state, home, rows := redesignDemo(now, scene == "conversation" || scene == "conversation-steps" || scene == "conversation-running")
@@ -381,6 +396,8 @@ func TestRedesignScreenshots(t *testing.T) {
 				*a.providerPage("orb:ed25519:DEMO_MACBOOK_0001") = providerPage{loaded: true, accounts: demoAccounts(), read: time.Now().UnixMilli() - 2*60_000}
 			case "question":
 				show("pg")
+			case "relations":
+				show("pen")
 			case "sidebar-dates", "search", "search-filtered":
 				show("rate")
 				if scene != "sidebar-dates" {

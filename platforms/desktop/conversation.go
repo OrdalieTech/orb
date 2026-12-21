@@ -27,9 +27,51 @@ func (a *app) convWhere(t *Tab) (where, folder string) {
 	return where, folderOf(t.CWD)
 }
 
-// convHeader is the conversation's header: its title, its device diamond, device and folder; at
-// right its running time while it works and its cost, in Light numerals with lowercase
-// captions, then its menu.
+// starterName is who started a conversation, as its header names them: the starter's title while
+// it is in Home, else from.who with its first part (the device) dropped.
+func starterName(from Origin, home []Entry) string {
+	if from.Key != "" {
+		for _, e := range home {
+			if e.Key == from.Key && e.Title != "" {
+				return e.Title
+			}
+		}
+	}
+	if _, rest, ok := strings.Cut(from.Who, " · "); ok {
+		return rest
+	}
+	return from.Who
+}
+
+// starterLink is `↳ <starter>` after the header's device and folder when another agent started
+// the conversation: ↳ in faint, the starter in meta, opening the starter.
+func (a *app) starterLink(t *Tab) {
+	var from *Origin
+	for _, e := range a.o.home.Entries {
+		if e.Tab == t.ID {
+			from = e.From
+			break
+		}
+	}
+	if from == nil {
+		return
+	}
+	pal := p()
+	name := starterName(*from, a.o.home.Entries)
+	link := ui.Row().Key("starter").Label("Started by "+name).Style(s.Gap(5), s.Align(s.Center), s.Shrink(1), s.MinWidth(0)).Children(func() {
+		ui.Text("↳").Style(s.FontSize(13), s.TextColor(pal.faint), s.SingleLine(true), s.NoShrink(true))
+		ui.Text(name).Style(s.Shrink(1), s.MinWidth(0), s.FontSize(13), s.TextColor(pal.meta), s.SingleLine(true), s.Ellipsis("…"))
+	})
+	if key := from.Key; key != "" {
+		onPress(link, func() { a.open(key); a.bump() })
+	} else {
+		link.Disabled(true)
+	}
+}
+
+// convHeader is the conversation's header: its title, its device diamond, device and folder (and
+// `↳ <starter>` when another agent started it); at right its running time while it works and its
+// cost, in Light numerals with lowercase captions, then its menu.
 func (a *app) convHeader(t *Tab) {
 	c := ui.Current()
 	o, pal := a.o, p()
@@ -50,8 +92,9 @@ func (a *app) convHeader(t *Tab) {
 		ui.Text(cmp.Or(t.Title, "new session")).Style(s.Shrink(1), s.MinWidth(0), s.FontSize(title), s.FontWeight(s.Weight(strong)), s.TextColor(pal.fg), s.SingleLine(true), s.Ellipsis("…"))
 		ui.Row().Style(s.Gap(7), s.Align(s.Center), s.Shrink(1), s.MinWidth(0)).Children(func() {
 			diamond(hue(o.hue(t.Peer), pal.fg), 8)
-			ui.Text(strings.Join(nonEmpty(where, folder), " · ")).Style(s.FontSize(13), s.TextColor(pal.meta), s.SingleLine(true), s.Ellipsis("…"))
-		}).Tooltip(cmp.Or(tidy(t.CWD), where))
+			ui.Text(strings.Join(nonEmpty(where, folder), " · ")).Style(s.Shrink(1), s.MinWidth(0), s.FontSize(13), s.TextColor(pal.meta), s.SingleLine(true), s.Ellipsis("…")).Tooltip(cmp.Or(tidy(t.CWD), where))
+			a.starterLink(t)
+		})
 		ui.Spacer()
 		reading := func(value func(), caption string) {
 			ui.Row().Style(s.Gap(5), s.Align(s.Center), s.NoShrink(true)).Children(func() {
