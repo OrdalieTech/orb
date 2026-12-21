@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -254,5 +255,80 @@ func TestDateLabelTurnsAtLocalMidnight(t *testing.T) {
 	want := []string{"group:Today", "w", "group:Yesterday", "y", "u", "group:Today#1", "t"}
 	if !slices.Equal(got, want) || !rows[0].first || rows[2].first {
 		t.Fatalf("grouped as %q, want %q", got, want)
+	}
+}
+
+// The starter is named by its title while it is in Home, else by the starting message's who
+// without its device.
+func TestStarterNameRule(t *testing.T) {
+	home := []Entry{{Key: "t:cos", Title: "Chief of staff"}, {Key: "t:blank"}}
+	for _, c := range []struct {
+		from Origin
+		want string
+	}{
+		{Origin{Key: "t:cos", Who: "mac · Better-orb"}, "Chief of staff"},
+		{Origin{Key: "t:gone", Who: "mac · Better-orb"}, "Better-orb"},
+		{Origin{Key: "t:blank", Who: "mac · Better-orb"}, "Better-orb"},
+		{Origin{Who: "mac · Better-orb · v2"}, "Better-orb · v2"},
+		{Origin{Who: "Better-orb"}, "Better-orb"},
+	} {
+		if got := starterName(c.from, home); got != c.want {
+			t.Errorf("%+v: %q, want %q", c.from, got, c.want)
+		}
+	}
+}
+
+// `↳ <starter>` in the header opens the starter (open with from.key), and does nothing without a
+// key; an exchange with another conversation links to it, starter › incoming and open › outgoing,
+// opening t:<peer>|<session>.
+func TestRelationLinksSendOpen(t *testing.T) {
+	for _, key := range []string{"t:cos", ""} {
+		rows := []Row{
+			{Key: "x1", Kind: "peer", Exchange: &Exchange{Dir: "in", Scope: "peer", Who: "Chief of staff", Peer: "orb:PEER000", Session: "s-in", Text: "Move Penpot"}},
+			{Key: "x2", Kind: "peer", Exchange: &Exchange{Dir: "out", Scope: "peer", Who: "Chief of staff", Peer: "orb:PEER000", Session: "s-out", Text: "Done"}},
+		}
+		entries := []Entry{
+			{Key: "t:pen", Tab: "pen", Title: "Update Penpot", Machine: self, From: &Origin{Key: key, Who: "mac · Better-orb"}},
+			{Key: "t:cos", Title: "Chief of staff", Machine: self},
+		}
+		o := testOrb(State{Self: self, Up: true, Tabs: []Tab{{ID: "pen", Title: "Update Penpot", Peer: self, Loaded: true}}}, Home{Machines: machines(1), Entries: entries}, map[string][]Row{"pen": rows})
+		sent := sentLines(t, o)
+		a := testApp(t, o)
+		a.show("pen")
+		tt := ui.NewTester(a.view, 1280, 820)
+		frames(tt, o)
+		opened := func() (keys []string) {
+			for _, m := range sent() {
+				if m["do"] == "open" {
+					keys = append(keys, fmt.Sprint(m["key"]))
+				}
+			}
+			return keys
+		}
+		name := map[string]string{"t:cos": "Chief of staff", "": "Better-orb"}[key]
+		_ = tt.Click("Started by " + name)
+		frames(tt, o)
+		want := []string{"t:cos"}
+		if key == "" {
+			want = nil
+		}
+		if got := opened(); !slices.Equal(got, want) {
+			t.Fatalf("from.key %q: the starter link opened %q, want %q", key, got, want)
+		}
+		if key == "" {
+			continue
+		}
+		for _, label := range []string{"Open the conversation that started this one", "Open that conversation"} {
+			if err := tt.Click(label); err != nil {
+				t.Fatalf("%s: %v (%q)", label, err, tt.Texts())
+			}
+			frames(tt, o)
+		}
+		if got := opened(); !slices.Equal(got, []string{"t:cos", "t:orb:PEER000|s-in", "t:orb:PEER000|s-out"}) {
+			t.Fatalf("the exchange links opened %q", got)
+		}
+		if !tt.HasExactText("starter") || !tt.HasExactText("open") || !tt.HasExactText("↳") {
+			t.Fatalf("the links do not read starter, open and ↳: %q", tt.Texts())
+		}
 	}
 }

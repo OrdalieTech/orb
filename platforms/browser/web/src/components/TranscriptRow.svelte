@@ -314,6 +314,13 @@
           {ex.status}
         </span>
       {/if}
+      {#if isPeer && ex.peer && ex.session}
+        <!-- Another conversation is on the other end: walk the relation either way. -->
+        <button type="button" class="peer-link press" class:after={!!ex.status}
+          onclick={() => orb.openEntry(`t:${ex.peer}|${ex.session}`)}
+          aria-label={ex.dir === "in" ? "Open the conversation that started this one" : "Open that conversation"}
+        >{ex.dir === "in" ? "starter" : "open"}<svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 1.5 6.5 5 3 8.5" /></svg></button>
+      {/if}
     </div>
     {#if ex.text && !(Array.isArray(ex.children) && ex.children.length > 0 && /^parallel subagent/i.test(ex.text.trim()))}
       <p class="peer-body">{ex.text}</p>
@@ -693,6 +700,22 @@
     font-size: var(--caption);
     color: var(--meta);
   }
+  /* A quiet link at the right: `starter ›` on the incoming exchange, `open ›` on the outgoing. */
+  .peer-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+    margin-left: auto;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--meta);
+    font: 400 12.5px var(--font-human);
+    cursor: pointer;
+  }
+  .peer-link.after { margin-left: 12px; }
+  @media (hover: hover) { .peer-link:hover { color: var(--fg); } }
   .peer-status.live { color: var(--amber); }
   .peer-status.failed { color: var(--fail-ink); }
   .peer-body {
