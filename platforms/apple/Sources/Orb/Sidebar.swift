@@ -114,57 +114,28 @@ extension Orb {
 }
 
 /// The activity list: every conversation on every machine in the order the view sends (latest
-/// activity first), split by sentence-case time labels. The order on screen never moves under a
-/// hand (`HeldOrder`): it holds while a finger is down, while it scrolls, while the pointer is over
-/// it or its filter has focus, and for 1.5 s after; then it takes the view's order at most once
-/// every 2 s, rows sliding to their place in 180 ms and new rows fading in over 150 ms. A search
-/// narrows the held order. Row contents (times, steps) stay live throughout.
+/// activity first), split by date labels. The order on screen never moves under a hand
+/// (`HeldOrder`): it holds while a finger is down, while it scrolls or while the pointer is over
+/// it, and for 1.5 s after; then it takes the view's order at most once every 2 s, rows sliding to
+/// their place in 180 ms and new rows fading in over 150 ms. Row contents (times, steps) stay live
+/// throughout. Search is its own page (`ConversationSearch`).
 struct ActivityList: View {
     @Environment(Orb.self) private var orb
     @Environment(Nav.self) private var nav
     @Environment(\.accessibilityReduceMotion) private var still
-    let query: String
-    let machineFilter: String
     var onSide = true
     var hovering = false
-    var focused = false
     var bottomInset: CGFloat = 0
 
     @State private var hold = OrderHold()
     @State private var handsDown = false
     @State private var deleting: Entry? = nil
 
-    private var filtered: [Entry] {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return orb.home.entries.filter { e in
-            (machineFilter.isEmpty || e.machine == machineFilter)
-                && (q.isEmpty
-                    || e.title.localizedCaseInsensitiveContains(q)
-                    || e.where.localizedCaseInsensitiveContains(q)
-                    || e.folder.localizedCaseInsensitiveContains(q)
-                    || e.detail.localizedCaseInsensitiveContains(q))
-        }
-    }
-
-    private var holding: Bool { handsDown || hovering || focused }
-
-    /// Consecutive rows under one label; a label starts wherever the group changes.
-    private func groups(_ rows: [Entry]) -> [(label: String, rows: [Entry])] {
-        var out: [(label: String, rows: [Entry])] = []
-        for e in rows {
-            let label = timeGroup(e.modified, live: e.state == "working" || e.state == "asking")
-            if let last = out.last, last.label == label {
-                out[out.count - 1].rows.append(e)
-            } else {
-                out.append((label, [e]))
-            }
-        }
-        return out
-    }
+    private var holding: Bool { handsDown || hovering }
 
     var body: some View {
-        let rows = hold.arrange(filtered, key: \.key)
-        let sections = groups(rows)
+        let rows = hold.arrange(orb.home.entries, key: \.key)
+        let sections = dateSections(rows)
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 1) {
                 if orb.home.machines.isEmpty {
@@ -173,21 +144,9 @@ struct ActivityList: View {
                         .foregroundStyle(Ink.faint)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 14)
-                } else if rows.isEmpty && !query.isEmpty {
-                    Text("Nothing matches")
-                        .font(.sans(13))
-                        .foregroundStyle(Ink.faint)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 14)
                 }
-                ForEach(Array(sections.enumerated()), id: \.offset) { _, section in
-                    Text(section.label)
-                        .font(.sans(12.5))
-                        .foregroundStyle(Ink.faint)
-                        .padding(.horizontal, 8)
-                        .padding(.top, 10)
-                        .padding(.bottom, 4)
-                        .accessibilityAddTraits(.isHeader)
+                ForEach(Array(sections.enumerated()), id: \.offset) { i, section in
+                    DateLabel(text: section.label, first: i == 0)
                     ForEach(section.rows) { e in
                         Button {
                             nav.openEntry(e, orb: orb)
@@ -335,66 +294,6 @@ struct Wordmark: View {
     }
 }
 
-/// The search field, with the device filter inside it.
-struct FilterField: View {
-    @Environment(Orb.self) private var orb
-    @Binding var query: String
-    @Binding var machineFilter: String
-    var focus: FocusState<Bool>.Binding
-    var onSide = true
-
-    var body: some View {
-        HStack(spacing: 8) {
-            SearchIcon(color: Ink.faint, size: 14)
-            TextField("", text: $query, prompt: Text("Search").foregroundStyle(Ink.faint))
-                .font(.sans(14))
-                .foregroundStyle(Ink.fg)
-                .textFieldStyle(.plain)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .focused(focus)
-            if !query.isEmpty {
-                Button { query = "" } label: {
-                    CloseIcon(color: Ink.meta, size: 10)
-                        .frame(width: 26, height: 26)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.press)
-                .accessibilityLabel("Clear search")
-            }
-            if orb.home.machines.count > 1 {
-                Menu {
-                    Button {
-                        machineFilter = ""
-                    } label: {
-                        Label("All devices", systemImage: machineFilter.isEmpty ? "checkmark" : "")
-                    }
-                    Divider()
-                    ForEach(orb.home.machines.sorted { a, b in a.here && !b.here }) { m in
-                        Button {
-                            machineFilter = m.id
-                        } label: {
-                            Label(m.here ? device : m.name, systemImage: machineFilter == m.id ? "checkmark" : "")
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 5) {
-                        Diamond(color: machineFilter.isEmpty ? Ink.faint : orb.hue(machineFilter), size: 8)
-                        ChevronIcon(dir: .down, color: Ink.meta, size: 10)
-                    }
-                    .frame(width: 34, height: 30)
-                    .contentShape(Rectangle())
-                }
-                .accessibilityLabel("Filter by device")
-            }
-        }
-        .padding(.leading, 10)
-        .padding(.trailing, 2)
-        .frame(height: 36)
-        .background(onSide ? Ink.onSide : Ink.raised, in: RoundedRectangle(cornerRadius: Metric.row))
-    }
-}
-
 /// The wide layout's sidebar (iPad, iPhone Duo unfolded or in book posture): the wordmark with search
 /// and new conversation as square buttons, the activity list split by time (no navigation list), and
 /// this device with the grid. The pane is `side` with no seam beside it.
@@ -403,11 +302,7 @@ struct DuoSidebar: View {
     @Environment(Nav.self) private var nav
     @Environment(\.duo) private var duo
 
-    @State private var query = ""
-    @State private var machineFilter = ""
-    @State private var searching = false
     @State private var hovering = false
-    @FocusState private var filtering: Bool
 
     var body: some View {
         let leadingPad: CGFloat = max(duo.isUnfoldedDuo ? 20 : 10, duo.topLeadingOcclusionInset)
@@ -418,17 +313,12 @@ struct DuoSidebar: View {
                 }
                 .buttonStyle(.press)
                 Spacer(minLength: 0)
-                Button {
-                    searching.toggle()
-                    filtering = searching
-                    if !searching { query = ""; machineFilter = "" }
-                } label: {
-                    SquareIcon(on: searching) {
-                        SearchIcon(color: searching ? Ink.fg : Ink.mute, size: 15)
+                Button { nav.searching = true } label: {
+                    SquareIcon(on: nav.searching) {
+                        SearchIcon(color: nav.searching ? Ink.fg : Ink.mute, size: 15)
                     }
                 }
                 .buttonStyle(.press)
-                .keyboardShortcut("f", modifiers: .command)
                 .accessibilityLabel("Search")
                 Button {
                     nav.showHome()
@@ -446,11 +336,6 @@ struct DuoSidebar: View {
             .padding(.top, duo.isUnfoldedDuo ? 18 : (duo.safeAreaInsets.top > 20 ? 0 : 6))
             .frame(minHeight: 52)
 
-            if searching {
-                FilterField(query: $query, machineFilter: $machineFilter, focus: $filtering, onSide: true)
-                    .padding(.bottom, 8)
-            }
-
             if !orb.linuxStatus.isEmpty {
                 let failed = orb.linuxStatus.localizedCaseInsensitiveContains("failed") || orb.linuxStatus.localizedCaseInsensitiveContains("unavailable")
                 Text(orb.linuxStatus)
@@ -462,7 +347,7 @@ struct DuoSidebar: View {
                     .padding(.bottom, 6)
             }
 
-            ActivityList(query: query, machineFilter: machineFilter, onSide: true, hovering: hovering, focused: filtering)
+            ActivityList(onSide: true, hovering: hovering)
 
             // On the unfolded Duo the footer drops into the bottom inset so its grid key sits on the
             // composer's and the rail's bottom line, 22 above the glass: 12 below the 52 row, whose
@@ -475,9 +360,6 @@ struct DuoSidebar: View {
         .ignoresSafeArea(.container, edges: duo.isUnfoldedDuo ? .bottom : [])
         .background(Ink.side.ignoresSafeArea())
         .onHover { hovering = $0 }
-        .onChange(of: filtering) { _, on in nav.sideSearching = on }
-        // Opening a result puts the keyboard away; the filter stays for the next pick.
-        .onChange(of: nav.tab) { _, _ in filtering = false }
     }
 }
 

@@ -127,7 +127,7 @@ run_ios_duo() {
     local idx=1
     # Every posture arranges these itself (flat, book, tabletop, outer); set the posture first and
     # give each its own --out.
-    for scene in home chat failed table long running started ask overview usage model settings terminal files editor note; do
+    for scene in home chat failed table long running started ask overview usage model settings search terminal files editor note; do
         xcrun devicectl device process launch --device "$duo_udid" --terminate-existing tech.ordalie.orb --demo "$scene" >/dev/null
         sleep 2.2
         local out="$dir/$(printf '%02d' "$idx")-${scene}.png"

@@ -460,7 +460,7 @@ private struct ShortcutsPage: View {
             ("Back", ["⌘W"]),
             ("Settings", ["⌘,"]),
             ("Stop the turn", ["⌘."]),
-            ("Search conversations", ["⌘F"]),
+            ("Search conversations", ["⌘K"]),
         ]),
         ("new conversation", [
             ("Next stop on the route", ["⇥"]),

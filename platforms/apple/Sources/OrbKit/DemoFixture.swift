@@ -39,6 +39,8 @@ public enum DemoScene: String, CaseIterable, Sendable {
     /// Settings: the section list on phones, General on wide layouts; `--setting <section>` opens
     /// that section's page instead.
     case settings
+    /// Search, open over Home with the field focused.
+    case search
 }
 
 public struct DemoBundle: Sendable {

@@ -1932,14 +1932,26 @@ struct ImageGalleryState: Equatable {
     let index: Int
 }
 
+/// The image viewer, over a `panel` veil at 96%: each picture fits the window (24 around it on
+/// wide layouts, none on phones) and zooms from fit up to 8×, always about the fingers (a pinch, or
+/// a double tap from fit to 2.5× there and back). Zoomed, a drag pans and never passes the
+/// picture's edges, and the zoom reads `250%` at the bottom right; at fit nothing does. Keys: `+`
+/// and `-` step by 1.5×, `0` fits, `←` `→` move through the gallery, `esc` closes. A tap on the
+/// veil outside the picture closes it, a tap on the picture does not; at fit a swipe down closes
+/// it and a sideways swipe moves through the gallery. Zoom eases in 160 ms, cut under reduced
+/// motion.
 struct ImageGalleryViewer: View {
     @Environment(Orb.self) private var orb
+    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.duo) private var duo
     let gallery: ImageGalleryState
     let close: () -> Void
 
     @State private var page: Int
     @State private var images: [String: UIImage] = [:]
-    @State private var scale: CGFloat = 1
+    @State private var zoom: CGFloat = 1
+    /// The last zoom a key asked of the picture on show.
+    @State private var request = ZoomRequest(n: 0, factor: nil)
 
     init(gallery: ImageGalleryState, close: @escaping () -> Void) {
         self.gallery = gallery
@@ -1948,20 +1960,20 @@ struct ImageGalleryViewer: View {
     }
 
     var body: some View {
+        let several = gallery.refs.count > 1
         ZStack(alignment: .top) {
-            Color.black.ignoresSafeArea()
             TabView(selection: $page) {
                 ForEach(Array(gallery.refs.enumerated()), id: \.offset) { idx, ref in
                     Group {
                         if let img = images[ref] {
-                            Image(uiImage: img)
-                                .resizable()
-                                .scaledToFit()
-                                .scaleEffect(page == idx ? scale : 1)
-                                .gesture(MagnifyGesture().onChanged { val in scale = min(max(val.magnification, 1), 6) }.onEnded { _ in if scale < 1.05 { withAnimation { scale = 1 } } })
-                                .onTapGesture(count: 2) { withAnimation { scale = scale > 1.1 ? 1 : 2.5 } }
+                            ZoomImage(image: img, current: page == idx, still: still, request: page == idx ? request : nil,
+                                      zoomed: { if page == idx { zoom = $0 } }, close: close)
+                                .padding(duo.mode.isCompact ? 0 : 24)
+                                .ignoresSafeArea(edges: duo.mode.isCompact ? .all : [])
                         } else {
-                            ProgressView().tint(.white)
+                            ProgressView().tint(Ink.meta)
+                                .contentShape(Rectangle())
+                                .onTapGesture { close() }
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1970,23 +1982,43 @@ struct ImageGalleryViewer: View {
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
             .task(id: page) {
-                scale = 1
+                zoom = 1
                 await loadAround(page)
             }
 
+            if zoom > 1.01 {
+                Text("\(Int((zoom * 100).rounded()))%")
+                    .font(.mono(12))
+                    .foregroundStyle(Ink.faint)
+                    .monospacedDigit()
+                    .padding(16)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                    .allowsHitTesting(false)
+            }
+
+            if several && !duo.mode.isCompact {
+                HStack {
+                    step(-1, "←", "Previous image")
+                    Spacer()
+                    step(1, "→", "Next image")
+                }
+                .padding(.horizontal, 12)
+                .frame(maxHeight: .infinity)
+            }
+
             HStack {
-                if gallery.refs.count > 1 {
+                if several {
                     Text("\(page + 1) / \(gallery.refs.count)")
                         .font(.mono(13, .medium))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Ink.fg)
                         .padding(.horizontal, 12).padding(.vertical, 6)
-                        .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: Metric.row))
+                        .background(Ink.raised, in: RoundedRectangle(cornerRadius: Metric.row))
                 }
                 Spacer()
                 Button(action: close) {
-                    CloseIcon(color: .white, size: 15)
+                    CloseIcon(color: Ink.fg, size: 15)
                         .frame(width: 44, height: 44)
-                        .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: Metric.row))
+                        .background(Ink.raised, in: RoundedRectangle(cornerRadius: Metric.row))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -1995,6 +2027,38 @@ struct ImageGalleryViewer: View {
             .padding(.horizontal, 16)
             .padding(.top, 12)
         }
+        .presentationBackground(Ink.panel.opacity(0.96))
+        .background(keys)
+    }
+
+    private func step(_ by: Int, _ glyph: String, _ label: String) -> some View {
+        Button {
+            page = min(max(page + by, 0), gallery.refs.count - 1)
+        } label: {
+            Text(glyph)
+                .font(.mono(16))
+                .foregroundStyle(Ink.fg)
+                .frame(width: 44, height: 44)
+                .background(Ink.raised, in: RoundedRectangle(cornerRadius: Metric.row))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.press)
+        .keyboardShortcut(by < 0 ? .leftArrow : .rightArrow, modifiers: [])
+        .accessibilityLabel(label)
+    }
+
+    /// `+` and `-` step by 1.5×, `0` fits, `esc` closes.
+    private var keys: some View {
+        Group {
+            Button("") { request = ZoomRequest(n: request.n + 1, factor: 1.5) }.keyboardShortcut("+", modifiers: [])
+            Button("") { request = ZoomRequest(n: request.n + 1, factor: 1.5) }.keyboardShortcut("=", modifiers: [])
+            Button("") { request = ZoomRequest(n: request.n + 1, factor: 1 / 1.5) }.keyboardShortcut("-", modifiers: [])
+            Button("") { request = ZoomRequest(n: request.n + 1, factor: nil) }.keyboardShortcut("0", modifiers: [])
+            Button("") { close() }.keyboardShortcut(.cancelAction)
+        }
+        .frame(width: 0, height: 0)
+        .opacity(0)
+        .accessibilityHidden(true)
     }
 
     private func loadAround(_ idx: Int) async {
@@ -2018,4 +2082,154 @@ struct ImageGalleryViewer: View {
 private extension View {
     /// Wraps the view in a layout that takes one subview.
     func layout<L: Layout>(_ l: L) -> some View { l { self } }
+}
+
+/// One picture of the viewer in a zooming scroll view, so a pinch zooms about the fingers and a
+/// zoomed drag pans within the picture's edges, as Photos does.
+/// A zoom a key asks for: `factor` times the current zoom, or fit when nil; `n` tells requests apart.
+struct ZoomRequest: Equatable {
+    let n: Int
+    let factor: CGFloat?
+}
+
+private struct ZoomImage: UIViewRepresentable {
+    let image: UIImage
+    let current: Bool
+    let still: Bool
+    let request: ZoomRequest?
+    let zoomed: (CGFloat) -> Void
+    let close: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> ZoomScroll {
+        let view = ZoomScroll()
+        view.delegate = context.coordinator
+        view.imageView.image = image
+        let double = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.doubleTapped(_:)))
+        double.numberOfTapsRequired = 2
+        let single = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped(_:)))
+        single.require(toFail: double)
+        let down = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.pulled(_:)))
+        down.delegate = context.coordinator
+        [double, single, down].forEach(view.addGestureRecognizer)
+        return view
+    }
+
+    func updateUIView(_ view: ZoomScroll, context: Context) {
+        context.coordinator.parent = self
+        if view.imageView.image !== image {
+            view.imageView.image = image
+            view.refit()
+        }
+        // A picture paged away from goes back to fit.
+        if !current && view.zoomScale > view.minimumZoomScale { view.setZoomScale(view.minimumZoomScale, animated: false) }
+        if let r = request, r.n != context.coordinator.applied {
+            context.coordinator.applied = r.n
+            let target = r.factor.map { Swift.min(Swift.max(view.zoomScale * $0, view.minimumZoomScale), view.maximumZoomScale) } ?? view.minimumZoomScale
+            let change = { view.setZoomScale(target, animated: false) }
+            if still { change() } else { UIView.animate(withDuration: 0.16, delay: 0, options: .curveEaseOut, animations: change) }
+            zoomed(target)
+        }
+    }
+
+    final class Coordinator: NSObject, UIScrollViewDelegate, UIGestureRecognizerDelegate {
+        var parent: ZoomImage
+        /// The last key request applied, so each is applied once.
+        var applied = 0
+        init(_ parent: ZoomImage) { self.parent = parent }
+
+        func viewForZooming(in view: UIScrollView) -> UIView? { (view as? ZoomScroll)?.imageView }
+
+        func scrollViewDidZoom(_ view: UIScrollView) {
+            (view as? ZoomScroll)?.center()
+            parent.zoomed(view.zoomScale)
+        }
+
+        /// From fit to 2.5× about the tap, and back.
+        @objc func doubleTapped(_ g: UITapGestureRecognizer) {
+            guard let view = g.view as? ZoomScroll else { return }
+            let change = {
+                if view.zoomScale > 1.01 {
+                    view.setZoomScale(1, animated: false)
+                } else {
+                    let p = g.location(in: view.imageView)
+                    let size = CGSize(width: view.bounds.width / 2.5, height: view.bounds.height / 2.5)
+                    view.zoom(to: CGRect(x: p.x - size.width / 2, y: p.y - size.height / 2, width: size.width, height: size.height), animated: false)
+                }
+            }
+            if parent.still { change() } else { UIView.animate(withDuration: 0.16, delay: 0, options: .curveEaseOut, animations: change) }
+            parent.zoomed(view.zoomScale)
+        }
+
+        /// A tap on the veil closes; a tap on the picture does nothing.
+        @objc func tapped(_ g: UITapGestureRecognizer) {
+            guard let view = g.view as? ZoomScroll else { return }
+            if !view.imageView.frame.contains(g.location(in: view)) { parent.close() }
+        }
+
+        /// At fit, a swipe down carries the picture with it and, far or fast enough, closes.
+        @objc func pulled(_ g: UIPanGestureRecognizer) {
+            guard let view = g.view as? ZoomScroll else { return }
+            let drop = Swift.max(0, g.translation(in: view).y)
+            switch g.state {
+            case .changed:
+                view.imageView.transform = CGAffineTransform(translationX: 0, y: drop)
+            case .ended where drop > 120 || g.velocity(in: view).y > 900:
+                parent.close()
+            default:
+                let back = { view.imageView.transform = .identity }
+                if parent.still { back() } else { UIView.animate(withDuration: 0.18, delay: 0, options: .curveEaseOut, animations: back) }
+            }
+        }
+
+        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+            guard let pan = g as? UIPanGestureRecognizer, let view = pan.view as? UIScrollView, pan.delegate === self else { return true }
+            let v = pan.velocity(in: view)
+            return view.zoomScale <= 1.01 && v.y > 0 && v.y > abs(v.x) * 1.2
+        }
+    }
+}
+
+/// The zooming scroll view: the picture fitted to the bounds, centred while smaller than them.
+private final class ZoomScroll: UIScrollView {
+    let imageView = UIImageView()
+    private var fittedTo: CGSize = .zero
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        minimumZoomScale = 1
+        maximumZoomScale = 8
+        bounces = false
+        bouncesZoom = false
+        showsHorizontalScrollIndicator = false
+        showsVerticalScrollIndicator = false
+        contentInsetAdjustmentBehavior = .never
+        backgroundColor = .clear
+        imageView.contentMode = .scaleAspectFit
+        addSubview(imageView)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if fittedTo != bounds.size && zoomScale <= minimumZoomScale { refit() }
+    }
+
+    /// Sizes the picture to fit at zoom 1.
+    func refit() {
+        guard let size = imageView.image?.size, size.width > 0, size.height > 0, bounds.width > 0 else { return }
+        fittedTo = bounds.size
+        let fit = Swift.min(bounds.width / size.width, bounds.height / size.height)
+        imageView.frame = CGRect(x: 0, y: 0, width: size.width * fit, height: size.height * fit)
+        contentSize = imageView.frame.size
+        center()
+    }
+
+    func center() {
+        let x = Swift.max(0, (bounds.width - imageView.frame.width) / 2)
+        let y = Swift.max(0, (bounds.height - imageView.frame.height) / 2)
+        contentInset = UIEdgeInsets(top: y, left: x, bottom: y, right: x)
+    }
 }

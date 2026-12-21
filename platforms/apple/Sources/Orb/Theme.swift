@@ -696,13 +696,55 @@ func percent(_ share: Double) -> String {
 func nowMillis() -> Int64 { Int64(Date.now.timeIntervalSince1970 * 1000) }
 
 /// The sentence-case time label a row of the activity list falls under.
-func timeGroup(_ ms: Int64, live: Bool) -> String {
+/// A row's date label in the lists, by its latest activity in local time: `Today` (where a working
+/// conversation always falls), `Yesterday`, `Last 7 days`, `Last 30 days`, then the month
+/// (`November`, with the year when it is not this one).
+func timeGroup(_ ms: Int64, live: Bool, now: Date = .now) -> String {
     if live { return "Today" }
     guard ms > 0 else { return "Earlier" }
+    let cal = Calendar.current
     let d = Date(timeIntervalSince1970: Double(ms) / 1000)
-    if Calendar.current.isDateInToday(d) { return "Today" }
-    if Calendar.current.isDateInYesterday(d) { return "Yesterday" }
-    return "Earlier"
+    if cal.isDate(d, inSameDayAs: now) { return "Today" }
+    let days = cal.dateComponents([.day], from: cal.startOfDay(for: d), to: cal.startOfDay(for: now)).day ?? 0
+    if days == 1 { return "Yesterday" }
+    if days < 7 { return "Last 7 days" }
+    if days < 30 { return "Last 30 days" }
+    let month = monthNames[cal.component(.month, from: d) - 1]
+    let year = cal.component(.year, from: d)
+    return year == cal.component(.year, from: now) ? month : "\(month) \(year)"
+}
+
+/// Month names in English, as the rest of the interface speaks.
+private let monthNames = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+
+/// Consecutive rows under one date label; a label starts wherever the label changes.
+func dateSections(_ rows: [Entry]) -> [(label: String, rows: [Entry])] {
+    var out: [(label: String, rows: [Entry])] = []
+    for e in rows {
+        let label = timeGroup(e.modified, live: e.state == "working" || e.state == "asking")
+        if let last = out.last, last.label == label {
+            out[out.count - 1].rows.append(e)
+        } else {
+            out.append((label, [e]))
+        }
+    }
+    return out
+}
+
+/// A date label over its rows: caption size, `faint`, no line or fill, 14 above each but the first.
+struct DateLabel: View {
+    let text: String
+    let first: Bool
+
+    var body: some View {
+        Text(text)
+            .font(.sans(12.5))
+            .foregroundStyle(Ink.faint)
+            .padding(.horizontal, 8)
+            .padding(.top, first ? 2 : 14)
+            .padding(.bottom, 4)
+            .accessibilityAddTraits(.isHeader)
+    }
 }
 
 extension Int64 {
