@@ -5,6 +5,7 @@ package tech.ordalie.orb.ui
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -28,7 +29,9 @@ import androidx.compose.ui.text.*
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import org.json.JSONObject
 import tech.ordalie.orb.core.*
 
@@ -86,59 +89,136 @@ fun ColumnScope.Chat(c: Ctx, t: Tab) {
     LaunchedEffect(list) {
         snapshotFlow { list.canScrollForward to list.layoutInfo.totalItemsCount }.collect { (more, n) -> if (follow && more && n > 0) list.requestScrollToItem(n - 1, Int.MAX_VALUE) }
     }
-    Box(
-        Modifier.weight(1f).fillMaxWidth()
-            // The log fades out under the header rather than meeting it at a line.
-            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-            .drawWithContent {
-                drawContent()
-                val f = (24.dp.toPx() / size.height).coerceIn(0f, 0.5f)
-                val g = (16.dp.toPx() / size.height).coerceIn(0f, 0.5f)
-                drawRect(Brush.verticalGradient(0f to Color.Transparent, f to Color.Black, 1f - g to Color.Black, 1f to Color.Transparent), blendMode = BlendMode.DstIn)
-            },
-    ) {
-        // A thread still coming says so at once; a loaded one only once its rows had time to come,
-        // so an opening thread never flashes "Ready".
-        var waited by remember(t.id) { mutableStateOf(false) }
-        LaunchedEffect(t.id) { delay(700); waited = true }
-        if (turns.isEmpty() && (waited || !t.loaded || t.busy)) Column(Modifier.fillMaxSize(), Arrangement.spacedBy(12.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
-            if (!t.busy && t.loaded && !t.asleep) Ordalie()
-            T(if (t.busy) t.status.ifBlank { "Working" } else t.empty, size = Size.Secondary, color = p.faint)
+    val lead = if (t.earlier) 1 else 0
+    val scope = rememberCoroutineScope()
+    val reduced = LocalReducedMotion.current
+    val firstLine = with(LocalDensity.current) { 20.dp.roundToPx() }
+    val current by rememberUpdatedState(turns)
+    fun item(key: String) = current.indexOfFirst { it.first().key == key }.takeIf { it >= 0 }?.plus(lead)
+    // A turn's first line is on screen.
+    fun seen(key: String): Boolean {
+        val at = item(key) ?: return true
+        val li = list.layoutInfo
+        val info = li.visibleItemsInfo.firstOrNull { it.index == at } ?: return false
+        return info.offset >= li.viewportStartOffset - 1 && info.offset + firstLine <= li.viewportEndOffset
+    }
+    // Brings a turn's first line under the header: eased 240 ms when it is laid out, cut otherwise.
+    fun reveal(key: String) {
+        val at = item(key) ?: return
+        follow = false
+        scope.launch {
+            val info = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == at }
+            if (reduced || info == null) list.scrollToItem(at)
+            else list.animateScrollBy((info.offset - list.layoutInfo.viewportStartOffset).toFloat(), tween(240, easing = Motion.Out))
         }
-        // Items never slide: a streamed line would set every row around it moving.
-        LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(top = 12.dp)) {
-            if (t.earlier) item(key = "earlier") {
-                val loading = earlier != null
+    }
+    // The new message chip (DESIGN.md, "New message chip"): the agent finished, or a message came
+    // from elsewhere while the reader is up the log, and the start of it is not on screen.
+    var fresh by remember(t.id) { mutableStateOf<NewMessages?>(null) }
+    val working = t.busy && !t.waiting
+    var wasWorking by remember(t.id) { mutableStateOf(working) }
+    LaunchedEffect(working) {
+        if (wasWorking && !working) {
+            withFrameNanos {}
+            current.lastOrNull { it.first().kind != "you" }?.first()?.key?.let { key -> if (!seen(key)) fresh = fresh.plus(key) }
+        }
+        wasWorking = working
+    }
+    var lastTurn by remember(t.id) { mutableStateOf(turns.lastOrNull()?.first()?.key) }
+    LaunchedEffect(turns.lastOrNull()?.first()?.key) {
+        val was = lastTurn
+        lastTurn = current.lastOrNull()?.first()?.key
+        val from = current.indexOfFirst { it.first().key == was }
+        if (follow || was == null || from < 0) return@LaunchedEffect
+        withFrameNanos {}
+        current.drop(from + 1).filter { it.first().kind == "you" || it.first().kind == "peer" }.forEach { b -> if (!seen(b.first().key)) fresh = fresh.plus(b.first().key) }
+    }
+    LaunchedEffect(fresh?.first) { fresh?.first?.let { key -> snapshotFlow { seen(key) }.first { it }; fresh = null } }
+    // Your last message (DESIGN.md): while it is scrolled above the log's top edge, a band under the header.
+    val mine = turns.indexOfLast { it.first().kind == "you" }.takeIf { it >= 0 }
+    val mineText = mine?.let { turns[it].first().text.lineSequence().firstOrNull { l -> l.isNotBlank() }?.trim() }.orEmpty()
+    val mineAbove by remember(mine, lead) {
+        derivedStateOf {
+            val at = (mine ?: return@derivedStateOf false) + lead
+            val li = list.layoutInfo
+            val info = li.visibleItemsInfo.firstOrNull { it.index == at }
+            if (info != null) info.offset + info.size <= li.viewportStartOffset else (li.visibleItemsInfo.firstOrNull()?.index ?: -1) > at
+        }
+    }
+    Box(Modifier.weight(1f).fillMaxWidth()) {
+        Box(
+            Modifier.fillMaxSize()
+                // The log fades out under the header rather than meeting it at a line.
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    val f = (24.dp.toPx() / size.height).coerceIn(0f, 0.5f)
+                    val g = (16.dp.toPx() / size.height).coerceIn(0f, 0.5f)
+                    drawRect(Brush.verticalGradient(0f to Color.Transparent, f to Color.Black, 1f - g to Color.Black, 1f to Color.Transparent), blendMode = BlendMode.DstIn)
+                },
+        ) {
+            // A thread still coming says so at once; a loaded one only once its rows had time to come,
+            // so an opening thread never flashes "Ready".
+            var waited by remember(t.id) { mutableStateOf(false) }
+            LaunchedEffect(t.id) { delay(700); waited = true }
+            if (turns.isEmpty() && (waited || !t.loaded || t.busy)) Column(Modifier.fillMaxSize(), Arrangement.spacedBy(12.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
+                if (!t.busy && t.loaded && !t.asleep) Ordalie()
+                T(if (t.busy) t.status.ifBlank { "Working" } else t.empty, size = Size.Secondary, color = p.faint)
+            }
+            // Items never slide: a streamed line would set every row around it moving.
+            LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(top = 12.dp)) {
+                if (t.earlier) item(key = "earlier") {
+                    val loading = earlier != null
+                    Row(
+                        Modifier.fillMaxWidth().press(enabled = !loading) {
+                            val first = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key != "earlier" && it.key != "end" }
+                            earlier = Earlier(rows.firstOrNull()?.key, first?.key, first?.offset ?: 0)
+                            rows.firstOrNull()?.key?.let { breaks = breaks + it }
+                            follow = false
+                            v.send("earlier", "tab" to t.id)
+                        }.padding(vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (loading) TelemetryLoader(p.faint, size = 12.dp)
+                        T(if (loading) "Loading earlier messages" else "Earlier messages", size = Size.Caption, color = p.faint)
+                    }
+                }
+                itemsIndexed(turns, key = { _, b -> b.first().key }) { i, b ->
+                    // A held finger selects words, in what anyone said, with the system's copy and share.
+                    // Only the conversation's very first turn sits closer to the top: a turn that may get older
+                    // ones above it keeps its spacing, so loading them leaves it where it is.
+                    SelectionContainer(Modifier.padding(top = if (i == 0 && !t.earlier) 4.dp else 22.dp)) { Turn(b, t, c) }
+                }
+                // Room under the last message, where the caret waits while Orb writes.
+                item(key = "end") {
+                    Box(Modifier.fillMaxWidth().height(24.dp).padding(start = Side, top = 4.dp)) {
+                        if (t.streaming) Caret(p.amber)
+                    }
+                }
+            }
+        }
+        androidx.compose.animation.AnimatedVisibility(mineAbove && mineText.isNotEmpty(), Modifier.align(Alignment.TopCenter), enter = fadeIn(motion(120)), exit = fadeOut(motion(120))) {
+            Column(Modifier.fillMaxWidth()) {
                 Row(
-                    Modifier.fillMaxWidth().press(enabled = !loading) {
-                        val first = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key != "earlier" && it.key != "end" }
-                        earlier = Earlier(rows.firstOrNull()?.key, first?.key, first?.offset ?: 0)
-                        rows.firstOrNull()?.key?.let { breaks = breaks + it }
-                        follow = false
-                        v.send("earlier", "tab" to t.id)
-                    }.padding(vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (loading) TelemetryLoader(p.faint, size = 12.dp)
-                    T(if (loading) "Loading earlier messages" else "Earlier messages", size = Size.Caption, color = p.faint)
-                }
-            }
-            itemsIndexed(turns, key = { _, b -> b.first().key }) { i, b ->
-                // A held finger selects words, in what anyone said, with the system's copy and share.
-                // Only the conversation's very first turn sits closer to the top: a turn that may get older
-                // ones above it keeps its spacing, so loading them leaves it where it is.
-                SelectionContainer(Modifier.padding(top = if (i == 0 && !t.earlier) 4.dp else 22.dp)) { Turn(b, t, c) }
-            }
-            // Room under the last message, where the caret waits while Orb writes.
-            item(key = "end") {
-                Box(Modifier.fillMaxWidth().height(24.dp).padding(start = Side, top = 4.dp)) {
-                    if (t.streaming) Caret(p.amber)
-                }
+                    Modifier.fillMaxWidth().height(28.dp).background(p.float.copy(alpha = 0.92f)).press { turns.getOrNull(mine ?: -1)?.first()?.key?.let(::reveal) }
+                        .semantics { contentDescription = "your last message" }.padding(horizontal = Side),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) { T("↑  $mineText", size = Size.Secondary, color = p.meta, lines = 1) }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(p.track))
             }
         }
     }
-    Dock(c, t, rows, entry) { follow = true }
+    Dock(c, t, rows, entry, fresh, jump = { fresh?.first?.let(::reveal) }) { follow = true; fresh = null }
 }
+
+/** The new message chip's count: [first] the earliest message not seen yet (its turn's key) and how many came. */
+data class NewMessages(val first: String, val count: Int)
+
+/** One more unseen message: the first stays the one the chip leads to. */
+fun NewMessages?.plus(key: String) = this?.copy(count = count + 1) ?: NewMessages(key, 1)
+
+/** What the chip says: `↓ New message`, `↓ 2 new messages`. */
+fun chipWords(count: Int) = if (count > 1) "↓ $count new messages" else "↓ New message"
 
 /** Failure text: crimson on the light panes; on the dark ones crimson is too dim to read, so the red ink. */
 @Composable
@@ -195,46 +275,108 @@ private fun ChatHeader(c: Ctx, t: Tab, entry: Entry?) = Column(Modifier.fillMaxW
     }
 }
 
-/** The dock under the log: what runs beside the step, the running pill while the agent works, the composer. */
+/**
+ * The dock under the log, from the top: the run's status and its plugins' lines; the process list
+ * (DESIGN.md, "Process list"); the running pill, or in its place the new message chip; the
+ * messages waiting to land; the composer. The log ends at its top edge in every state, so nothing
+ * in it ever hides the log's last line.
+ */
 @Composable
-private fun Dock(c: Ctx, t: Tab, rows: List<Row>, entry: Entry?, sent: () -> Unit) = Column(Modifier.fillMaxWidth().padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-    val running = t.busy && t.ask == null
-    if (t.status.isNotBlank() && !running) T(t.status, Modifier.padding(horizontal = Side), size = Size.Caption, color = p.faint, lines = 1)
+private fun Dock(c: Ctx, t: Tab, rows: List<Row>, entry: Entry?, fresh: NewMessages?, jump: () -> Unit, sent: () -> Unit) = Column(Modifier.fillMaxWidth().padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val open = (t.busy || t.waiting) && t.ask == null
+    if (t.status.isNotBlank() && !open) T(t.status, Modifier.padding(horizontal = Side), size = Size.Caption, color = p.faint, lines = 1)
     // What its plugins show beside it: the task list, a status, the last notice.
     t.slots.forEach { s -> Box(Modifier.padding(horizontal = Side)) { Folded(s.lines.joinToString("\n"), if (s.alarm) failInk() else p.meta) } }
-    LiveActivityBar(t, rows, modifier = Modifier.padding(horizontal = Side))
+    // Asked something, it says so first, in red.
+    t.ask?.let { a -> T("input · " + a.title.ifBlank { a.message }.ifBlank { "waiting for input" }, Modifier.padding(horizontal = Side), size = Size.Secondary, color = p.ruptureInk, lines = 2) }
+    val processes = processesOf(t, rows)
+    val run = rows.lastOrNull { it.kind == "run" && it.live }
+    val step = if (t.waiting) waitStep(processes) else pillStep(t, processes, run?.now?.ifEmpty { null } ?: entry?.detail?.ifEmpty { null })
+    // The list's rows: what runs, and what just finished for a moment more.
+    val lingering = remember(t.id) { Lingering() }
+    val latest = rememberUpdatedState(processes)
+    var shown by remember(t.id) { mutableStateOf(lingering.update(processes, Clock.now())) }
+    LaunchedEffect(t.id) {
+        snapshotFlow { latest.value }.collectLatest { procs ->
+            while (true) {
+                shown = lingering.update(procs, Clock.now())
+                if (shown.all { it.live }) break
+                delay(250)
+            }
+        }
+    }
+    // The pill's own process is the pill's; waiting, every background task lists.
+    val rows2 = if (t.waiting) shown else shown.filter { it.key != step.named }
+    var chosen by remember(t.id) { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(open) { if (!open) chosen = null }
+    val listed = rows2.isNotEmpty() && (chosen ?: (t.waiting || rows2.any { it.background }))
+    AnimatedVisibility(listed, Modifier.fillMaxWidth(), enter = fadeIn(motion(160)), exit = fadeOut(motion(120, Motion.In))) {
+        ProcessList(rows2, Modifier.padding(horizontal = 12.dp))
+    }
     val rise = with(LocalDensity.current) { 6.dp.roundToPx() }
     AnimatedVisibility(
-        running, Modifier.fillMaxWidth(),
+        fresh != null, Modifier.fillMaxWidth(),
         enter = fadeIn(motion(160)) + slideInVertically(motion(160)) { rise },
         exit = fadeOut(motion(120, Motion.In)),
     ) {
-        Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp), contentAlignment = Alignment.Center) { RunningPill(c, t, rows, entry) }
+        var last by remember { mutableStateOf(fresh ?: NewMessages("", 1)) }
+        if (fresh != null) last = fresh
+        Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp), contentAlignment = Alignment.Center) { NewMessageChip(c, t, last.count, jump) }
     }
+    AnimatedVisibility(
+        open && fresh == null, Modifier.fillMaxWidth(),
+        enter = fadeIn(motion(160)) + slideInVertically(motion(160)) { rise },
+        exit = fadeOut(motion(120, Motion.In)),
+    ) {
+        // A narrow phone gives the step the trace's room.
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+            RunningPill(c, t, step, trace = maxWidth >= 376.dp) { chosen = !listed }
+        }
+    }
+    QueuedMessages(t.queued, Modifier.padding(horizontal = 12.dp))
     PromptBox(t, c, c.palette(t)) { sent(); c.send(t, it) }
 }
 
 /**
- * The running pill, a capsule lifted by one soft shadow: 作業中, the current step in Term Curly, the
- * live trace, the running time in amber, `esc` to stop.
+ * The running pill, a capsule lifted by one soft shadow: 作業中, the step in the present with `+N`
+ * for what else runs, the live trace (left out on a narrow phone, where the step needs its room),
+ * the running time in amber, `esc` to stop. While the turn
+ * waits on background work: 待機, `waiting on` the newest task, its elapsed time in `meta`. A tap
+ * opens or folds the process list.
  */
 @Composable
-private fun RunningPill(c: Ctx, t: Tab, rows: List<Row>, entry: Entry?) {
-    val run = rows.lastOrNull { it.kind == "run" && it.live }
-    val step = run?.now?.ifEmpty { null } ?: entry?.detail?.ifEmpty { null } ?: t.status.ifBlank { "thinking" }
-    val started = t.since.takeIf { it > 0 } ?: run?.actions?.lastOrNull { it.live && it.started > 0 }?.started ?: 0L
+private fun RunningPill(c: Ctx, t: Tab, step: PillStep, trace: Boolean, toggle: () -> Unit) {
+    val started = if (t.waiting) step.started else t.since.takeIf { it > 0 } ?: step.started
     val now by rememberNow(1000)
     Row(
         // The round ends need more room than square ones: the stamp and the key keep clear of the curve.
-        Modifier.height(36.dp).lift(alpha = 0.08f).clip(Capsule).background(p.float).padding(start = 10.dp, end = 9.dp),
+        Modifier.height(36.dp).lift(alpha = 0.08f).clip(Capsule).background(p.float).press(onClick = toggle)
+            .semantics { contentDescription = "processes" }.padding(start = 10.dp, end = 9.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp),
     ) {
-        Stamp(Mark.Working)
-        T(step, Modifier.weight(1f, fill = false), size = Size.Step, color = p.mute, lines = 1, mono = true)
-        if (t.trace != null) TraceLine(t.trace, "working", Modifier.size(56.dp, 16.dp))
-        if (started > 0) BasicTextLight(clock(now - started), p.amber, Size.Ui)
+        Stamp(if (t.waiting) Mark.Idle else Mark.Working)
+        Row(Modifier.weight(1f, fill = false), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            T(step.text, Modifier.weight(1f, fill = false), size = Size.Step, color = p.mute, lines = 1, mono = true)
+            if (step.more > 0) T("+${step.more}", size = Size.Step, color = p.faint, lines = 1, mono = true)
+        }
+        if (trace && !t.waiting && t.trace != null) TraceLine(t.trace, "working", Modifier.size(56.dp, 16.dp))
+        if (started > 0) BasicTextLight(clock(now - started), if (t.waiting) p.meta else p.amber, Size.Ui)
         Box(Modifier.clip(Soft).press { c.v.send("abort", "tab" to t.id) }.semantics { contentDescription = "stop" }) { Key("esc") }
     }
+}
+
+/**
+ * The new message chip in the pill's place: `↓ New message` (`↓ 2 new messages`), Orb Sans 13 on
+ * the pill's fill, a capsule with its soft shadow, the device diamond when the conversation is
+ * another device's. A tap brings the first unseen message's first line under the header.
+ */
+@Composable
+private fun NewMessageChip(c: Ctx, t: Tab, count: Int, jump: () -> Unit) = Row(
+    Modifier.height(36.dp).lift(alpha = 0.08f).clip(Capsule).background(p.float).press(onClick = jump).padding(horizontal = 16.dp),
+    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+) {
+    if (t.peer.isNotEmpty() && t.peer != c.v.state.self) Diamond(hue(c.v.hue(t.peer)), 8.dp)
+    T(chipWords(count), size = 13.sp, color = p.fg, lines = 1)
 }
 
 /** What the person said, a recessed bubble at the right; Orb's turn, its work line, then what it wrote. */

@@ -85,7 +85,7 @@ fun Field(value: String, hint: String, modifier: Modifier = Modifier, secret: Bo
 /**
  * A sheet: it floats, so it sits one fill step up with no shadow, its top corners radius 6. It
  * rises over 260 ms on the drawer curve over a dimmed screen and leaves in 120 ms; a tap outside
- * closes it. Opened often, it shows at once.
+ * closes it. Opened often, it shows at once. On a wide screen it keeps a reading width (760), centred.
  */
 @Composable
 fun AnimatedVisibilityScope.Sheet(dismiss: () -> Unit, modifier: Modifier = Modifier, key: String = "sheet", content: @Composable ColumnScope.() -> Unit) =
@@ -97,7 +97,7 @@ fun AnimatedVisibilityScope.Sheet(dismiss: () -> Unit, modifier: Modifier = Modi
                 enter = if (fast) EnterTransition.None else slideInVertically(tween(260, easing = Motion.Drawer)) { it },
                 exit = if (fast) ExitTransition.None else slideOutVertically(tween(120, easing = Motion.In)) { it },
             )
-                .fillMaxWidth().then(modifier).clip(shape).background(p.float)
+                .widthIn(max = ReadingWidth).fillMaxWidth().then(modifier).clip(shape).background(p.float)
                 .navigationBarsPadding().imePadding().press {}.padding(top = 6.dp),
         ) {
             Box(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp), contentAlignment = Alignment.Center) { Box(Modifier.size(32.dp, 4.dp).clip(Soft).background(p.track)) }

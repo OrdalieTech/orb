@@ -355,8 +355,8 @@ class ScreensStabilityTest {
         var tab by mutableStateOf(rt.view.tab("t")!!)
         screen { Chat(it, tab) }
         picture("chat-streaming")
-        // The running pill says the step under way; the composer steers and stops.
-        assertTrue(shown("make test"))
+        // The running pill says the step under way, in the present; the composer steers and stops.
+        assertTrue(shown("running make test"))
         assertTrue(shown("Steer, or / for commands"))
         compose.onAllNodesWithContentDescription("stop")[0].assertIsDisplayed()
         // Everything the composer's foot says fits a phone, the menu above included.
@@ -364,7 +364,8 @@ class ScreensStabilityTest {
         assertTrue(shown("42%"))
         compose.onNodeWithContentDescription("open steps").performClick()
         compose.waitForIdle()
-        assertTrue(compose.onAllNodesWithText("make test").fetchSemanticsNodes().size >= 2)
+        // Opened, the step list has the step too.
+        assertTrue(compose.onAllNodesWithText("make test").fetchSemanticsNodes().isNotEmpty())
 
         // Typed while it works, a message steers it.
         compose.onAllNodes(hasSetTextAction())[0].performTextInput("also run lint")

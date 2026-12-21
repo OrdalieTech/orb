@@ -75,13 +75,13 @@ class ScreenshotsTest {
     }
 
     /** Keeps a picture of what shows, in both themes, as [scene]-dark.png and [scene]-light.png. */
-    private fun shoot(scene: String, between: () -> Unit = {}) {
+    private fun shoot(scene: String, settle: Long = 1_000, between: () -> Unit = {}) {
         val at = System.getenv("ORB_SCREENS_PNG")
         for (theme in listOf("dark", "light")) {
             dark = theme == "dark"
             compose.waitForIdle()
             between()
-            compose.mainClock.advanceTimeBy(1_000)
+            compose.mainClock.advanceTimeBy(settle)
             compose.waitForIdle()
             if (at != null) File(at, "$scene-$theme.png").outputStream().use { out ->
                 compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, out)
@@ -555,7 +555,7 @@ class ScreenshotsTest {
         compose.onAllNodesWithText("go test -race -count=3 ./internal/ratelimit").assertCountEquals(0)
         // Live, the line lists what is done; the running pill carries the step under way, once.
         compose.onNodeWithText("Read 3 files, edited 2 files${GAP}›").assertExists()
-        compose.onAllNodesWithText("go test -race ./internal/gateway").assertCountEquals(1)
+        compose.onAllNodesWithText("running go test -race ./internal/gateway").assertCountEquals(1)
         compose.onAllNodesWithText("2.5s", substring = true).assertCountEquals(0)
         compose.onAllNodesWithContentDescription("open steps")[1].performScrollTo().performClick()
         compose.waitForIdle()
@@ -563,6 +563,96 @@ class ScreenshotsTest {
         compose.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
         compose.waitForIdle()
         shoot("conversation-steps")
+    }
+
+    private fun proc(id: String, kind: String, verb: String, target: String, started: Long, state: String = "running", detail: String = "") =
+        JSONObject().put("id", id).put("kind", kind).put("verb", verb).put("target", target).put("state", state).put("started", started).apply { if (detail.isNotEmpty()) put("detail", detail) }
+
+    /** The gateway rollout on the Mac, under way for 1:35. */
+    private fun gateway(extra: JSONObject.() -> Unit) = tab("t-gw", "Gateway rollout", "mac", "MacBook Pro", "acme-api").put("busy", true).put("since", NOW - 95_000)
+        .put("cost", 0.74).put("context", 0.36).put("tokens", 72_000).put("trace", trace(5)).apply(extra)
+
+    private val rollout get() = JSONArray()
+        .put(you("u1", "Roll the lock-free bucket out to the gateway and race it with 64 tenants."))
+        .put(run("run:1", words("Read ", "`middleware.go`", ", edited ", "`limits.go`"),
+            act("g1", "read", "read", "internal/gateway/middleware.go", "212 ln", 400),
+            act("g2", "edit", "edited", "internal/gateway/limits.go", "+9 -2", 1_200), ms = 1_600))
+        .put(md("m1", para(span("The bucket is wired into the middleware; the tenant key now reaches "), span("limits.go", code = true), span("."))))
+
+    private fun gatewayWorld(tab: JSONObject, rows: JSONArray = rollout) {
+        world(JSONArray().put(tab))
+        say(JSONObject().put("t", "rows").put("tab", "t-gw").put("at", 0).put("rows", rows))
+        until("the rows never came") { rt.view.rows["t-gw"]?.size == rows.length() }
+    }
+
+    /** Two tools at once: the pill names the newest in the present and counts the other; a tap opens the list. */
+    @Test fun pillRunning() {
+        gatewayWorld(gateway {
+            put("processes", JSONArray()
+                .put(proc("t1", "tool", "running", "go test -race ./internal/gateway", NOW - 40_000))
+                .put(proc("t2", "tool", "editing", "internal/gateway/limits.go", NOW - 6_000)))
+        })
+        draw { Chat(it, rt.view.tab("t-gw")!!) }
+        compose.onNodeWithText("editing internal/gateway/limits.go").assertIsDisplayed()
+        compose.onNodeWithText("+1").assertIsDisplayed()
+        // Parallel tools alone keep the list folded.
+        compose.onAllNodesWithContentDescription("running go test -race ./internal/gateway, working").assertCountEquals(0)
+        shoot("pill-running")
+        compose.onNodeWithContentDescription("processes").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("running go test -race ./internal/gateway, working").assertIsDisplayed()
+        shoot("pill-running-list")
+    }
+
+    /**
+     * It answered and waits on its background work: 待機, `waiting on` the newest task, its time in
+     * meta; the list shows by itself, a finished build still there as done; two messages wait to land.
+     */
+    @Test fun waiting() {
+        gatewayWorld(gateway {
+            put("waiting", true)
+            put("processes", JSONArray()
+                .put(proc("j1", "job", "job", "go test -race -count=50 ./...", NOW - 95_000, detail = "ok internal/ratelimit 41.2s"))
+                .put(proc("s1", "subagent", "scout", "inspect the desktop gateway", NOW - 40_000, detail = "reading middleware.go"))
+                .put(proc("j2", "job", "job", "npm run build", NOW - 70_000, state = "completed")))
+            put("queued", JSONArray()
+                .put(JSONObject().put("text", "Then bench the mutex version for comparison."))
+                .put(JSONObject().put("text", "Use 64 tenants, not 16.").put("steer", true)))
+        })
+        draw { Chat(it, rt.view.tab("t-gw")!!) }
+        compose.onNodeWithText("waiting on inspect the desktop gateway").assertIsDisplayed()
+        compose.onNodeWithContentDescription("job go test -race -count=50 ./..., working").assertIsDisplayed()
+        compose.onNodeWithContentDescription("job npm run build, done").assertIsDisplayed()
+        compose.onNodeWithText("steering").assertIsDisplayed()
+        compose.onNodeWithText("Then bench the mutex version for comparison.").assertIsDisplayed()
+        // Both pictures within the 1.5 s the finished build stays.
+        shoot("waiting", settle = 500)
+    }
+
+    /**
+     * The agent finishes a long answer whose start is above the screen: `↓ New message` in the
+     * pill's place, the band of the reader's last message under the header; a tap brings the
+     * answer's first line under the header and the chip goes.
+     */
+    @Test fun newMessageChip() {
+        val rows = JSONArray().put(you("u1", "Wire the bucket into the gateway, then tell me what changed and why."))
+            .put(run("run:1", words("Read ", "`middleware.go`", ", edited ", "`limits.go`"),
+                act("g1", "read", "read", "internal/gateway/middleware.go", "212 ln", 400),
+                act("g2", "edit", "edited", "internal/gateway/limits.go", "+9 -2", 1_200), ms = 1_600))
+        (1..12).forEach { i -> rows.put(md("m$i", para(span("Change $i: the tenant key travels with the request, so the bucket for that tenant is found in one lookup and refilled on read, never on a timer."))))  }
+        gatewayWorld(gateway {}, rows)
+        draw { Chat(it, rt.view.tab("t-gw")!!) }
+        compose.onAllNodesWithText(chipWords(1)).assertCountEquals(0)
+        say(JSONObject().put("t", "state").put("self", "me").put("up", true).put("summary", "3 devices").put("tabs", JSONArray().put(gateway { put("busy", false) })))
+        until("the run never ended") { rt.view.tab("t-gw")?.busy == false }
+        compose.onNodeWithText(chipWords(1)).assertIsDisplayed()
+        compose.onNodeWithContentDescription("your last message").assertIsDisplayed()
+        shoot("chip")
+        compose.onNodeWithText(chipWords(1)).performClick()
+        compose.mainClock.advanceTimeBy(400)
+        compose.waitForIdle()
+        compose.onNodeWithText("Read middleware.go, edited limits.go", substring = true).assertIsDisplayed()
+        compose.onAllNodesWithText(chipWords(1)).assertCountEquals(0)
     }
 
     private fun exchange(k: String, dir: String, who: String, peer: String, session: String, text: String, status: String) = JSONObject().put("k", k).put("kind", "peer")
@@ -719,28 +809,113 @@ class ScreenshotsTest {
     }
 
     /** Every connected account: the conversation's first (its provider's active one, with the tab's own windows), then the others as rows. */
+    /** Every account of the Mac, one of them with no window read. */
+    private val macAccounts get() = JSONArray()
+        .put(account("anthropic", "Anthropic", "a1", "alex@acme.dev", true, "max", window("5h", 58, 18_000_000), window("7d", 23, 604_800_000)))
+        .put(account("anthropic", "Anthropic", "a2", "alex@personal.dev", false, "pro", window("5h", 12, 18_000_000), window("7d", 40, 604_800_000)))
+        .put(account("openai-codex", "OpenAI Codex", "o1", "alex@acme.dev", false, "pro", window("5h", 67, 18_000_000), window("7d", 31, 604_800_000)))
+        .put(account("google", "Google", "g1", "alex@acme.dev", false, "AI Pro", window("24h", 22, 86_400_000)))
+        .put(account("google", "Google", "g2", "alex@personal.dev", false, ""))
+
     @Test fun usage() {
         conversation()
-        answer("accounts", JSONArray()
-            .put(account("anthropic", "Anthropic", "a1", "alex@acme.dev", true, "max", window("5h", 58, 18_000_000), window("7d", 23, 604_800_000)))
-            .put(account("anthropic", "Anthropic", "a2", "alex@personal.dev", false, "pro", window("5h", 12, 18_000_000), window("7d", 40, 604_800_000)))
-            .put(account("openai-codex", "OpenAI Codex", "o1", "alex@acme.dev", false, "pro", window("5h", 67, 18_000_000), window("7d", 31, 604_800_000)))
-            .put(account("google", "Google", "g1", "alex@acme.dev", false, "AI Pro", window("24h", 22, 86_400_000))))
+        answer("accounts", macAccounts)
         draw { c -> UsageOverChat(c, rt.view.tab("t-rl")!!) }
         until("the accounts never came") { compose.onAllNodesWithText("Google · AI Pro").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Anthropic · Max").assertIsDisplayed()
         compose.onNodeWithText("alex@acme.dev · this conversation's provider").assertIsDisplayed()
-        compose.onNodeWithText("4 accounts on 3 providers", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("5 accounts on 3 providers", substring = true).assertIsDisplayed()
         // The conversation's own account is not listed again; no context here.
         compose.onAllNodesWithText("Context belongs", substring = true, useUnmergedTree = true).assertCountEquals(0)
         compose.onAllNodesWithText("Anthropic · Max", useUnmergedTree = true).assertCountEquals(1)
         compose.onAllNodesWithText("% context", substring = true).assertCountEquals(0)
         shoot("usage")
         // The sheet is one pressable node; its rows are found in the unmerged tree.
-        compose.onNodeWithText("Google · AI Pro", useUnmergedTree = true).performScrollTo()
+        compose.onNodeWithText("no limits reported", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("67%", useUnmergedTree = true).assertIsDisplayed()
         shoot("usage-accounts")
     }
+
+    /** Usage opens on what was read last, at once, even while its machine does not answer again. */
+    @Test fun usageOpensOnTheLastRead() {
+        conversation()
+        answer("accounts", macAccounts)
+        var open by mutableStateOf(true)
+        draw { c -> if (open) UsageOverChat(c, rt.view.tab("t-rl")!!) else Chat(c, rt.view.tab("t-rl")!!) }
+        until("the accounts never came") { compose.onAllNodesWithText("Google · AI Pro", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        open = false
+        compose.waitForIdle()
+        File(dir, "answer-accounts.json").delete()
+        open = true
+        compose.waitForIdle()
+        compose.onNodeWithText("Google · AI Pro", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("5 accounts on 3 providers", substring = true, useUnmergedTree = true).assertExists()
+    }
+
+    /** Keeps a picture of what shows in the light theme only, as [scene].png. */
+    private fun shootLight(scene: String) {
+        dark = false
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.waitForIdle()
+        System.getenv("ORB_SCREENS_PNG")?.let { at -> File(at, "$scene.png").outputStream().use { out -> compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, out) } }
+    }
+
+    /** Every screen at one size, light, as sweep-<size>-<screen>.png, to check nothing is cut or overflows. */
+    private fun sweep(size: String) {
+        dark = false
+        settingsWorld()
+        file("/Users/dev/acme-api/internal/ratelimit/bucket.go", GO)
+        say(JSONObject().put("t", "state").put("self", "me").put("up", true).put("summary", "3 devices").put("tabs", JSONArray().apply {
+            for (i in 0 until tabs.length()) put(tabs.getJSONObject(i).let { t ->
+                if (t.getString("id") != "t-pay") t else t.put("processes", JSONArray()
+                    .put(proc("t1", "tool", "running", "go test -race ./internal/payments", NOW - 30_000))
+                    .put(proc("j1", "job", "job", "pprof capture on prod-eu-1", NOW - 160_000, detail = "38 of 60 s")))
+                    .put("queued", JSONArray().put(JSONObject().put("text", "Compare with yesterday's profile too.")))
+            })
+        }))
+        until("the processes never came") { rt.view.tab("t-pay")?.processes?.isNotEmpty() == true }
+        say(JSONObject().put("t", "rows").put("tab", "t-pay").put("at", 0).put("rows", rollout))
+        until("the rows never came") { rt.view.rows["t-pay"]?.isNotEmpty() == true }
+        var page by mutableStateOf<@Composable ColumnScope.(Ctx) -> Unit>({ Home(it) })
+        // As the app holds its screens: at a reading width, centred; sheets and the takeover cover it all.
+        var capped by mutableStateOf(true)
+        var side by mutableStateOf(false)
+        draw(fresh) { c -> Column(Modifier.fillMaxSize().background(if (side) p.side else p.panel).then(if (capped) Modifier.wrapContentWidth().widthIn(max = ReadingWidth) else Modifier)) { page(c) } }
+        fun shot(name: String, show: @Composable ColumnScope.(Ctx) -> Unit, cap: Boolean = true, ready: () -> Boolean = { true }) {
+            capped = cap
+            side = name == "home"
+            page = show
+            compose.waitForIdle()
+            until("$name never showed") { ready() }
+            shootLight("sweep-$size-$name")
+        }
+        fun has(text: String) = compose.onAllNodesWithText(text, substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        shot("home", { Home(it) })
+        shot("search", { Search(it, {}, Modifier.fillMaxSize(), page = true) })
+        shot("new", { c -> c.nav.target = "mac" to "/Users/dev/acme-api"; NewScreen(c) })
+        shot("overview", { c -> Overview(c) {} })
+        shot("conversation", { c -> Chat(c, rt.view.tab("t-pay")!!) })
+        shot("usage", { c -> UsageOverChat(c, rt.view.tab("t-pay")!!) }, cap = false) { has("ops@acme.dev") }
+        shot("model", { c -> ModelOverChat(c, rt.view.tab("t-pay")!!) }, cap = false) { has("filter") }
+        shot("settings", { SettingsScreen(it) }) { has("Shortcuts") }
+        shot("providers", { ProvidersScreen(it, "me") }) { has("ops@acme.dev") }
+        shot("mitosis", { MitosisScreen(it) }) { has("MacBook Pro") }
+        shot("question", { Interrupt(Ask("q", "questions", QUESTION, "", CHOICES, true), "MacBook Pro · Postgres index migration") {} }, cap = false)
+        shot("file", { FileScreen(it, "mac", "/Users/dev/acme-api/internal/ratelimit/bucket.go") }) { has("tryConsume") }
+    }
+
+    @Config(qualifiers = "w360dp-h780dp-xxhdpi")
+    @Test fun sweep360() = sweep("360")
+
+    @Config(qualifiers = "w390dp-h844dp-xxhdpi")
+    @Test fun sweep390() = sweep("390")
+
+    @Config(qualifiers = "w430dp-h932dp-xxhdpi")
+    @Test fun sweep430() = sweep("430")
+
+    @Config(qualifiers = WIDE)
+    @Test fun sweepTablet() = sweep("1280")
 
     /** A text file on the Mac, as `fs.read` answers it. */
     private fun file(path: String, content: String) = picture.writeText(JSONObject().put("path", path).put("name", path.substringAfterLast('/'))

@@ -33,6 +33,20 @@ private fun known(peer: String) = listings[peer].orEmpty()
 /** The last accounts listing per machine, with plan limits: they take a few seconds to read. */
 private val accountListings = mutableStateMapOf<String, List<Account>>()
 
+/** When each machine's accounts were last read (Unix ms). */
+private val accountsRead = mutableStateMapOf<String, Long>()
+
+/** A machine's accounts as last read; null before the first reading. */
+internal fun knownAccounts(peer: String): List<Account>? = accountListings[peer]
+
+/** When a machine's accounts were last read; 0 before the first reading. */
+internal fun accountsReadAt(peer: String): Long = accountsRead[peer] ?: 0L
+
+/** Reads a machine's accounts and their plan limits again, keeping what was read until the answer comes. */
+internal suspend fun Ctx.readAccounts(peer: String) {
+    v.ask("accounts", "machine" to peer).array?.let { accountListings[peer] = accounts(it); accountsRead[peer] = Clock.now() }
+}
+
 private suspend fun Ctx.reload(peer: String) {
     v.ask("providers", "machine" to peer).array?.let { listings[peer] = providers(it) }
 }
@@ -62,7 +76,7 @@ fun ColumnScope.ProvidersScreen(c: Ctx, peer: String) {
     var note by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     LaunchedEffect(peer) { c.reload(peer) }
-    LaunchedEffect(peer) { c.v.ask("accounts", "machine" to peer).array?.let { accountListings[peer] = accounts(it) } }
+    LaunchedEffect(peer) { c.readAccounts(peer) }
     LaunchedEffect(peer) { c.v.readDefault(peer) }
     val def = c.v.defaults[peer]?.takeIf { it.models.isNotEmpty() }
     val known = known(peer)
@@ -85,7 +99,7 @@ fun ColumnScope.ProvidersScreen(c: Ctx, peer: String) {
                     note = ""
                     scope.launch {
                         note = c.v.ask("account", "machine" to peer, "provider" to a.provider, "account" to a.id).error.orEmpty()
-                        c.v.ask("accounts", "machine" to peer).array?.let { accountListings[peer] = accounts(it) }
+                        c.readAccounts(peer)
                         switching = null
                     }
                 }

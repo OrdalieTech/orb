@@ -390,7 +390,7 @@ fun Overview(c: Ctx, done: () -> Unit) {
         done()
         c.nav.fromOverview = true
     }
-    Column(Modifier.fillMaxSize().background(p.panel).statusBarsPadding()) {
+    Column(Modifier.fillMaxSize().background(p.panel).statusBarsPadding().wrapContentWidth().widthIn(max = ReadingWidth)) {
         Row(Modifier.fillMaxWidth().padding(start = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton("back", onClick = done) { BackIcon(p.fg, size = 18.dp) }
         }

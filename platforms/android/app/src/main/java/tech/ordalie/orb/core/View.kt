@@ -17,6 +17,13 @@ data class Window(val name: String, val left: Double, val resets: Long, val span
  *  seconds, oldest first, the newest ending at [at] on this device's clock. */
 data class Trace(val at: Long, val cps: List<Int>)
 data class Usage(val plan: String, val at: Long, val windows: List<Window>)
+/** A message sent while a run was under way: a [steer] lands after the current step, else once the run ends. */
+data class Queued(val text: String, val steer: Boolean)
+/**
+ * Something a conversation's turn runs: a tool ([verb] in the present, `running`, `editing`), a
+ * subagent, a background job or a peer; [state] queued, running, waiting, completed or failed;
+ * [started] when it began (Unix ms on this device's clock, 0 when unknown).
+ */
 data class LiveProc(
     val id: String,
     val kind: String,
@@ -24,6 +31,7 @@ data class LiveProc(
     val target: String,
     val detail: String,
     val state: String,
+    val started: Long = 0L,
 )
 /** An open conversation; one with no id is Home's, what a new conversation will start on. */
 data class Tab(
@@ -35,6 +43,10 @@ data class Tab(
     /** While a run is under way, when it began (Unix ms, its Orb's clock); 0 when unknown. */
     val since: Long = 0L,
     val trace: Trace? = null,
+    /** The run has answered, but its turn stays open on background work it started: it waits rather than works. */
+    val waiting: Boolean = false,
+    /** What was sent during the run and waits to land, oldest first; shown over the composer, never in the log. */
+    val queued: List<Queued> = emptyList(),
 ) {
     val name: String get() = named(title)
     /** What its page says before anything shows. */
@@ -141,6 +153,7 @@ private fun liveProc(o: JSONObject) = LiveProc(
     o.optString("target"),
     o.optString("detail"),
     o.optString("state"),
+    o.optLong("started"),
 )
 private fun tab(o: JSONObject) = Tab(
     o.optString("id"), o.optString("title"), o.optString("peer"), o.optString("where"), o.optBoolean("remote"), o.optString("cwd"), o.optBoolean("busy"), o.optBoolean("online"),
@@ -149,7 +162,8 @@ private fun tab(o: JSONObject) = Tab(
     o.obj("ask")?.let { Ask(it.optString("id"), it.optString("owner"), it.optString("title"), it.optString("message"), it.strings("choices"), it.optBoolean("free")) },
     o.optInt("unread"), o.list("commands", ::command), o.strings("models"),
     o.list("slots") { PluginSlot(it.optString("key"), it.strings("lines"), it.optBoolean("alarm")) }, o.optBoolean("asleep"), o.optBoolean("acting"),
-    o.list("processes", ::liveProc), o.optLong("since"), o.obj("trace")?.let(::trace)?.takeIf { it.cps.isNotEmpty() },
+    o.list("processes", ::liveProc), o.optLong("since"), o.obj("trace")?.let(::trace)?.takeIf { it.cps.isNotEmpty() }, o.optBoolean("waiting"),
+    o.list("queued") { Queued(it.optString("text"), it.optBoolean("steer")) },
 )
 fun parseTab(o: JSONObject): Tab = tab(o)
 private fun state(o: JSONObject) = State(
