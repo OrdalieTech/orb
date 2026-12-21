@@ -30,14 +30,53 @@ export function contextOf(tab) {
   return { value: tab.context, used, of };
 }
 
-// The plan the conversation draws on. Home borrows the latest conversation on the same device
-// that reported one, since a plan belongs to the account, not the conversation.
+// The composer's usage instrument belongs to the provider the model runs on, never another's
+// (docs/DESIGN.md, Plan or spend): the conversation's own windows; else that provider's plan on
+// the device (`machines[].plans`); else, paid by API key, what the device spent on it over the
+// last 7 days (`machines[].spend`); else nothing. On New: the route's device and default model.
+export function planOrSpend(tab, machine, model) {
+  if (tab?.usage?.windows?.length) return { usage: tab.usage };
+  const provider = String(model || "").split("/")[0];
+  if (!provider || !machine) return null;
+  const plan = machine.plans?.[provider];
+  if (plan?.windows?.length) return { usage: plan };
+  const spent = spentOn(machine, provider);
+  if (spent <= 0) return null;
+  const text = dollars(spent);
+  return { spend: spent, text, label: `${text} on ${provider} this week, on ${machine.name || "this computer"}` };
+}
+
+export function instrumentOf(orb, tab) {
+  const machine = tab ? orb.getMachine(tab.peer) : orb.getAim().machine;
+  return planOrSpend(tab, machine, modelOf(orb, tab).model);
+}
+
+// The plan windows the conversation (or New's route) draws on, for the orbits and percentages.
 export function usageOf(orb, tab) {
-  if (tab?.usage?.windows?.length) return tab.usage;
-  if (tab) return null;
-  const peer = orb.getAim().machine?.id;
-  const t = (orb.state.tabs || []).find(x => x.peer === peer && x.usage?.windows?.length);
-  return t?.usage || null;
+  return instrumentOf(orb, tab)?.usage || null;
+}
+
+// Dollars as the instrument shows them: cents under $100, whole dollars from there, `<$0.01`
+// below a cent.
+export function dollars(n) {
+  if (!(n >= 0.01)) return "<$0.01";
+  const cents = Math.round(n * 100) / 100;
+  return cents < 100 ? `$${cents.toFixed(2)}` : `$${Math.round(n)}`;
+}
+
+// What the device spent on a provider over the last 7 days, in dollars.
+export function spentOn(machine, provider) {
+  return Math.max(0, Number(machine?.spend?.providers?.[provider]) || 0);
+}
+
+// Usage shows spend on the account it belongs to; only a provider with spend and no account
+// listed (nor the current one) gets a row of its own: `google · API key`, `$4.21 this week`.
+export function spendRows(machine, accounts, current = null) {
+  const listed = new Set([...(accounts || []).map(a => a?.provider), current?.provider].filter(Boolean));
+  return Object.entries(machine?.spend?.providers || {})
+    .filter(([p, n]) => Number(n) > 0 && !listed.has(p) && !machine?.plans?.[p]?.windows?.length)
+    .sort((a, b) => b[1] - a[1])
+    .map(([provider, n]) => ({ provider, label: `${provider} · API key`, value: `${dollars(Number(n))} this week` }));
 }
 
 // Usage (活動限界): every connected account on the conversation's device, the one it runs on

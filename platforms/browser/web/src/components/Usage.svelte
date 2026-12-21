@@ -20,19 +20,31 @@
   import { Tween } from "svelte/motion";
   import { orb } from "../lib/store.svelte.js";
   import { orbitWindows, resetSentence, warmth, windowWords } from "../lib/instrument.js";
-  import { nameParts, readAgo, shareStep, usageAccounts, usageNote } from "../lib/conversation.js";
+  import { dollars, modelOf, nameParts, readAgo, shareStep, spendRows, spentOn, usageAccounts, usageNote, usageOf } from "../lib/conversation.js";
   import { reduced, easeDrawer, easeOut } from "../lib/motion.js";
   import Orbits from "./Orbits.svelte";
 
   // sheet: the phone's bottom sheet over the conversation; otherwise the wide page.
   let { sheet = false } = $props();
 
-  // Home borrows the latest conversation on the aimed device that reported a plan.
+  // On New, the route stands for the conversation: its device, its model's provider and that
+  // provider's plan on the device, never another conversation's (docs/DESIGN.md, Plan or spend).
   let tab = $derived(orb.getTab(orb.activeTabId()));
-  let from = $derived(tab || (orb.state.tabs || []).find(x => x.peer === orb.getAim().machine?.id && x.usage?.windows?.length) || null);
+  let from = $derived.by(() => {
+    void orb.aimVersion;
+    void orb.defaultsByPeer;
+    if (tab) return tab;
+    const machine = orb.getAim().machine;
+    return machine ? { peer: machine.id, model: modelOf(orb, null).model, usage: usageOf(orb, null) } : null;
+  });
   let peer = $derived(from?.peer || orb.getAim().machine?.id || orb.state.self);
   let reads = $state.raw(keptReads());
   let u = $derived(usageAccounts(orb.accountsByPeer[peer] || reads[peer]?.list, from));
+  // What the device spent this week on providers it pays by API key: on their accounts, and a
+  // row of its own only for a provider no account lists (docs/DESIGN.md, Plan or spend).
+  let machine = $derived(orb.getMachine(peer));
+  let spend = $derived(spendRows(machine, orb.accountsByPeer[peer] || reads[peer]?.list, u.current));
+  const spentIf = a => (a?.windows || []).some(w => Number.isFinite(w?.left)) ? 0 : spentOn(machine, a?.provider);
   let now = $state(Date.now());
   const timer = setInterval(() => (now = Date.now()), 30000);
   onDestroy(() => clearInterval(timer));
@@ -60,7 +72,8 @@
   const title = s => (s ? s[0].toUpperCase() + s.slice(1) : "");
   // Before the first read only the model's provider id is known: the device's provider list names it.
   const providerName = a => (a.provider_name && a.provider_name !== a.provider ? a.provider_name : (orb.providersByPeer[peer] || []).find(p => p.id === a.provider)?.name || a.provider);
-  const label = a => [providerName(a), title(a.plan)].filter(Boolean).join(" · ");
+  // An API key has no plan to name: the provider as the accounts list it.
+  const label = a => [providerName(a), a.auth === "api_key" || /^api$/i.test(a.plan || "") ? "" : title(a.plan)].filter(Boolean).join(" · ");
   const keyOf = a => `${a.provider}/${a.id || ""}`;
 
   // Numbers and arcs ease from what they showed to what was read.
@@ -86,7 +99,7 @@
     u.accounts && `${plural(u.accounts, "account")} on ${plural(u.providers, "provider")}`,
     readAgo(readAt, now) || (reading ? "reading" : ""),
   ].filter(Boolean).join(" · "));
-  let currentSub = $derived(u.current ? [u.current.name, tab ? "this conversation's provider" : "the latest conversation's provider"].filter(Boolean).join(" · ") : "");
+  let currentSub = $derived(u.current ? [u.current.name, tab ? "this conversation's provider" : "the new conversation's provider"].filter(Boolean).join(" · ") : "");
 
   // The pane's width decides the arrangement: under 720 the current account stacks (name and
   // numbers, then the orbits at most 300 wide), under 560 each account's bars go under its name.
@@ -153,7 +166,14 @@
               <span class="lbl"><b>% of the {windowWords(w)} used</b>{resetSentence(w.resets, now)}</span>
             </div>
           {:else}
-            <p class="none">{usageNote(cur, u.read)}</p>
+            {#if spentIf(cur)}
+              <div class="ro">
+                <span class="th big-num">{dollars(spentIf(cur))}</span>
+                <span class="lbl"><span><b>spent on {cur.provider} this week</b>, on {machine?.name || "this computer"}</span></span>
+              </div>
+            {:else}
+              <p class="none">{usageNote(cur, u.read)}</p>
+            {/if}
           {/each}
         </div>
         {#if wins.length}
@@ -163,12 +183,12 @@
         {/if}
       </div>
     {/if}
-    {#if u.others.length}
+    {#if u.others.length || spend.length}
       <p class="gl">{u.current ? "other accounts" : "accounts"}</p>
       <div class="grp">
         {#each u.others as a (keyOf(a))}
           {@const ws = orbitWindows(a.windows, now)}
-          <div class="row">
+          <div class="row" class:sp={!ws.length && !!spentIf(a)}>
             <p class="n">
               <span class="clamp" title={label(a)}>{label(a)}</span>
               {#if a.name}<small class="clamp" title={a.name}>{@render nm(a.name)}</small>{/if}
@@ -183,14 +203,24 @@
                   <small>{resetSentence(w.resets, now, true)}</small>
                 </div>
               {:else}
-                <span class="none">{usageNote(a, u.read)}</span>
+                {#if spentIf(a)}
+                  <span class="sv num">{dollars(spentIf(a))} this week</span>
+                {:else}
+                  <span class="none">{usageNote(a, u.read)}</span>
+                {/if}
               {/each}
             </div>
           </div>
         {/each}
+        {#each spend as s (s.provider)}
+          <div class="row sp">
+            <p class="n"><span class="clamp" title={s.label}>{s.label}</span></p>
+            <span class="sv num">{s.value}</span>
+          </div>
+        {/each}
       </div>
     {/if}
-    {#if !u.current && !u.others.length}
+    {#if !u.current && !u.others.length && !spend.length}
       <p class="meta">{reading ? "Reading the connected accounts." : "No connected account has reported its plan yet."}</p>
     {/if}
   </div>
@@ -294,6 +324,9 @@
   .narrow .bars.two { grid-template-columns: 230px; }
   .phone .row { grid-template-columns: minmax(0, 1fr); }
   .phone .bars, .phone .bars.two { grid-template-columns: minmax(0, 1fr); }
+  /* A provider paid by API key: its week's spend on the right, on phones too. */
+  .phone .row.sp { grid-template-columns: minmax(0, 1fr) auto; }
+  .sv { justify-self: end; font-size: 12.5px; font-weight: 300; color: var(--meta); white-space: nowrap; }
   .bar {
     display: grid;
     grid-template-columns: 30px minmax(0, 1fr) 40px;

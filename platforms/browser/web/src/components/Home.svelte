@@ -186,7 +186,11 @@
   }
   // The phone's list; its search button pushes the search panel as a page.
   let entries = $derived(orb.activityEntries());
-  let usage = $derived(usageOf(orb, null));
+  let usage = $derived.by(() => {
+    void orb.aimVersion;
+    void orb.defaultsByPeer;
+    return usageOf(orb, null);
+  });
   let plan = $derived(planShare(usage));
   let self = $derived((orb.home.machines || []).find(m => m.self) || null);
   let others = $derived((orb.home.machines || []).filter(m => !m.self && !orb.isPeerHidden(m.id)).length);
