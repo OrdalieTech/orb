@@ -20,6 +20,8 @@
   import { orb } from "../lib/store.svelte.js";
   import { selectionToMarkdown } from "../lib/markdownCopy.js";
   import TranscriptRow from "./TranscriptRow.svelte";
+  import MessageMenu from "./MessageMenu.svelte";
+  import { actionEffect, messageActions, messageTarget } from "../lib/actions.js";
   import { bubbleRuns, bubbleSpace } from "../lib/bubbles.js";
   import { answerStart, arrivals, chipLabel, lastYouIndex, newMessageStart, silentRow } from "../lib/log.js";
   import { blocksToMarkdown } from "../lib/markdownCopy.js";
@@ -522,6 +524,66 @@
     }).catch(() => orb.showToast("Copying needs clipboard access."));
   }
 
+  // Message actions: a right-click, the `⋯` on hover, or on touch a long press opens the menu
+  // (docs/DESIGN.md, Message actions). On touch the text is not selectable until `Select text`.
+  let menu = $state(null); // { x, y, target, items, touch }
+  let selectable = $state("");
+  let copiedFlag = $state(null); // { x, y }
+  function openMenu(i, x, y, touch = false) {
+    const target = messageTarget(rows, i);
+    if (!target || orb.editingEntry) return false;
+    const share = typeof navigator !== "undefined" && typeof navigator.share === "function";
+    menu = { x, y, target, touch, items: messageActions(target, { share, touch }) };
+    return true;
+  }
+  // Escape goes to the open menu before anything else (App's overlay stack).
+  $effect(() => {
+    orb.messageMenuClose = menu ? () => (menu = null) : null;
+    return () => (orb.messageMenuClose = null);
+  });
+  let heldAt = 0;
+  function onContext(e, i) {
+    if (e.target.closest?.("a, input, textarea, .you-edit-box")) return;
+    // A long press already opened it (Android fires contextmenu for the same press).
+    if (Date.now() - heldAt < 800) return e.preventDefault();
+    if (openMenu(i, e.clientX, e.clientY)) e.preventDefault();
+  }
+  let hold = null;
+  function holdStart(e, i) {
+    if (e.pointerType !== "touch") return;
+    const at = { x: e.clientX, y: e.clientY };
+    hold = { at, timer: setTimeout(() => {
+      if (openMenu(i, at.x, at.y, true)) heldAt = Date.now();
+      hold = null;
+    }, 480) };
+  }
+  function holdMove(e) {
+    if (hold && Math.hypot(e.clientX - hold.at.x, e.clientY - hold.at.y) > 10) holdEnd();
+  }
+  function holdEnd() {
+    if (hold) clearTimeout(hold.timer);
+    hold = null;
+  }
+  async function pick(item) {
+    const { target, x, y } = menu;
+    menu = null;
+    const fx = actionEffect(item.id, target);
+    if (fx.clipboard != null) {
+      try {
+        await navigator.clipboard.writeText(fx.clipboard);
+        copiedFlag = { x, y };
+        const mine = copiedFlag;
+        setTimeout(() => { if (copiedFlag === mine) copiedFlag = null; }, 1200);
+      } catch {
+        orb.showToast("Copying needs clipboard access.");
+      }
+    }
+    if (fx.composer) (item.id === "quote" ? orb.quoteIntoPrompt(target.text) : orb.insertIntoPrompt(fx.composer));
+    if (fx.share) navigator.share?.({ text: fx.share }).catch(() => {});
+    if (fx.edit) orb.startEditingEntry(tabId, fx.edit);
+    if (fx.select) selectable = fx.select;
+  }
+
   // The band and the chip fade in and out in 120 ms.
   function bandT() {
     if (reduced()) return { duration: 0 };
@@ -702,8 +764,16 @@
           {#each visibleRows as row, i (row.k)}
             {@const space = spaceAt(visibleRange.start + i)}
             {@const from = answerStart(rows, visibleRange.start + i, streaming)}
-            <div class="virt-row" class:answer-end={from >= 0} data-k={row.k} data-gap={space.gap} use:observeRow={row.k}>
+            {@const holdable = row.kind === "you" || (row.kind === "md" && !!row.block)}
+            <!-- svelte-ignore a11y_no_static_element_interactions -->
+            <div class="virt-row" class:answer-end={from >= 0} class:selectable={selectable === row.k} data-k={row.k} data-gap={space.gap} use:observeRow={row.k}
+              oncontextmenu={e => onContext(e, visibleRange.start + i)}
+              onpointerdown={e => holdStart(e, visibleRange.start + i)} onpointermove={holdMove} onpointerup={holdEnd} onpointercancel={holdEnd}>
               <TranscriptRow {row} {tabId} {expandedMap} onToggle={handleToggle} gap={space.gap} bubble={runs[visibleRange.start + i]} inner={space.inner} />
+              {#if holdable}
+                <button type="button" class="msg-more" class:you={row.kind === "you"} style:top="{space.gap + 2}px" aria-label="Message actions" title="Actions"
+                  onclick={e => { const r = e.currentTarget.getBoundingClientRect(); openMenu(visibleRange.start + i, r.left, r.bottom + 4); }}>⋯</button>
+              {/if}
               {#if from >= 0}
                 <!-- The whole answer, as markdown; shown under the latest answer, on hover for the rest. -->
                 <div class="answer-acts" class:latest={!busy && visibleRange.start + i === lastAnswer} data-no-copy>
@@ -730,6 +800,15 @@
       </div>
     </div>
   </div>
+
+  {#if menu}
+    {#key menu}
+      <MessageMenu x={menu.x} y={menu.y} items={menu.items} touch={menu.touch} onPick={pick} onClose={() => (menu = null)} />
+    {/key}
+  {/if}
+  {#if copiedFlag}
+    <span class="copied-flag" style:left="{copiedFlag.x}px" style:top="{copiedFlag.y}px" transition:bandT>copied</span>
+  {/if}
 
   {#if band}
     <button class="you-band" type="button" transition:bandT onclick={() => bringToTop(youAt)} title="Back to your last message">
@@ -802,7 +881,45 @@
     color: var(--faint);
   }
   .virt-row {
+    position: relative;
     contain: layout style;
+  }
+  /* The quiet `⋯` beside a message, in the gutter, on hover. */
+  .msg-more {
+    position: absolute;
+    right: -24px;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--r-row);
+    background: transparent;
+    color: var(--faint);
+    font-size: 15px;
+    line-height: 1;
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity var(--t-fast) var(--ease-out);
+  }
+  .msg-more:hover { color: var(--fg); background: var(--float-hover); }
+  @media (hover: hover) {
+    .virt-row:hover .msg-more, .msg-more:focus-visible { opacity: 1; }
+  }
+  @media (hover: none) {
+    .msg-more { display: none; }
+    /* On touch a long press opens the menu instead of selecting a word; Select text lifts that. */
+    .virt-row:not(.selectable) { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  }
+  .copied-flag {
+    position: fixed;
+    z-index: 41;
+    padding: 3px 8px;
+    border-radius: var(--round);
+    background: var(--float);
+    box-shadow: var(--lift-pill);
+    color: var(--fg);
+    font: 400 12px var(--font-human);
+    pointer-events: none;
   }
   .tail-space {
     padding-top: 8px;

@@ -255,7 +255,8 @@
   .dock-col {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    /* The running pill sits 6 above the composer. */
+    gap: 6px;
     width: 100%;
     max-width: var(--col);
     margin: 0 auto;

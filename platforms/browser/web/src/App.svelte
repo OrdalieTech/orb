@@ -85,6 +85,7 @@
 
   function closeTopOverlay() {
     if (closeHeld()) return true;
+    if (orb.messageMenuClose) { orb.messageMenuClose(); return true; }
     if (orb.viewerImage) { orb.viewerImage = null; return true; }
     if (orb.pickerState) { orb.pickerState.resolve(null); return true; }
     if (orb.shortcutsOpen) { orb.shortcutsOpen = false; return true; }
