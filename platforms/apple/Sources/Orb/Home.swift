@@ -11,13 +11,9 @@ struct HomeView: View {
     @Environment(Nav.self) private var nav
     @Environment(\.duo) private var duo
 
-    @State private var query = ""
-    @State private var machineFilter = ""
-    @State private var searching = false
     @State private var stop = 0
     /// Set once ⇥ moves through the route, so its focus shows only for keyboard use.
     @State private var keyed = false
-    @FocusState private var filtering: Bool
 
     private var targetPeerID: String {
         if let t = nav.target, !t.machine.isEmpty { return t.machine }
@@ -37,12 +33,7 @@ struct HomeView: View {
                             OverviewView()
                         } else {
                             phoneBar
-                            if searching {
-                                FilterField(query: $query, machineFilter: $machineFilter, focus: $filtering, onSide: false)
-                                    .padding(.horizontal, Metric.margin)
-                                    .padding(.bottom, 8)
-                            }
-                            ActivityList(query: query, machineFilter: machineFilter, onSide: false, focused: filtering)
+                            ActivityList(onSide: false)
                                 .padding(.horizontal, 8)
                             SideFooter()
                                 .padding(.horizontal, 8)
@@ -66,14 +57,6 @@ struct HomeView: View {
             }
         }
         .background(Ink.panel)
-        // Opening a result ends the search: the keyboard goes away and the list comes back whole.
-        .onChange(of: nav.tab) { _, tab in
-            guard tab != nil, searching else { return }
-            filtering = false
-            searching = false
-            query = ""
-            machineFilter = ""
-        }
         .task(id: "\(orb.state.up)|\(targetPeerID)") {
             if orb.state.up { await orb.readDefault(peer: targetPeerID) }
         }
@@ -84,30 +67,21 @@ struct HomeView: View {
     private var phoneHome: some View {
         VStack(spacing: 0) {
             phoneBar
-            if searching {
-                FilterField(query: $query, machineFilter: $machineFilter, focus: $filtering, onSide: false)
-                    .padding(.horizontal, Metric.margin)
-                    .padding(.bottom, 8)
-            }
             HomeNotices(target: targetPeerID)
                 .padding(.horizontal, Metric.margin)
-            ActivityList(query: query, machineFilter: machineFilter, onSide: false, focused: filtering)
+            ActivityList(onSide: false)
                 .padding(.horizontal, 8)
-            // Searching gives the results the whole height above the keyboard; the footer, route and
-            // composer come back when the search closes.
-            if !searching {
-                // The Duo's trailing rail already holds Overview and the menu.
-                SideFooter(grid: !duo.hasTrailingHardwareRail)
-                    .padding(.horizontal, 8)
-                VStack(spacing: 12) {
-                    RouteBar(compact: true, stop: $stop, focused: keyed)
-                        .padding(.horizontal, 6)
-                    composer(compact: duo.mode == .compactLandscape)
-                }
-                .padding(.horizontal, 10)
-                .padding(.top, 10)
-                .padding(.bottom, duo.hasTrailingHardwareRail ? 16 : (duo.keyboardVisible ? 8 : max(14, duo.safeAreaInsets.bottom)))
+            // The Duo's trailing rail already holds Overview and the menu.
+            SideFooter(grid: !duo.hasTrailingHardwareRail)
+                .padding(.horizontal, 8)
+            VStack(spacing: 12) {
+                RouteBar(compact: true, stop: $stop, focused: keyed)
+                    .padding(.horizontal, 6)
+                composer(compact: duo.mode == .compactLandscape)
             }
+            .padding(.horizontal, 10)
+            .padding(.top, 10)
+            .padding(.bottom, duo.hasTrailingHardwareRail ? 16 : (duo.keyboardVisible ? 8 : max(14, duo.safeAreaInsets.bottom)))
         }
     }
 
@@ -117,13 +91,9 @@ struct HomeView: View {
             Wordmark()
                 .padding(.leading, max(Metric.margin, duo.topLeadingOcclusionInset + 8))
             Spacer(minLength: 0)
-            Button {
-                searching.toggle()
-                filtering = searching
-                if !searching { query = ""; machineFilter = "" }
-            } label: {
-                SquareIcon(on: searching, size: 36) {
-                    SearchIcon(color: searching ? Ink.fg : Ink.mute, size: 16)
+            Button { nav.searching = true } label: {
+                SquareIcon(on: nav.searching, size: 36) {
+                    SearchIcon(color: nav.searching ? Ink.fg : Ink.mute, size: 16)
                 }
             }
             .buttonStyle(.press)

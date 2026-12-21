@@ -66,8 +66,10 @@ enum AppTheme: String, CaseIterable, Equatable {
     var usage = false
     /// Questions put off with `esc later`; the dock offers them again.
     var deferred: Set<String> = []
-    /// The sidebar's search has focus: the roster's single-letter keys stand down so they type there.
+    /// Search has focus: the roster's single-letter keys stand down so they type there.
     var sideSearching = false
+    /// Search (`ConversationSearch`) is open: a page over Home on phones, a sheet on wide layouts.
+    var searching = false
     /// The roster's rows rise in on the first opening of a session only.
     @ObservationIgnored var overviewShown = false
     var sidebarCollapsed = false
@@ -294,6 +296,9 @@ enum AppTheme: String, CaseIterable, Equatable {
         case .note:
             nav.tab = bundle.defaultTabID
             nav.routes = [.files(peer: bundle.macPeerID, path: bundle.projectCWD), .draft(peer: bundle.macPeerID, dir: bundle.projectCWD)]
+        case .search:
+            nav.tab = nil
+            nav.searching = true
         case .settings:
             nav.tab = bundle.defaultTabID
             let args = ProcessInfo.processInfo.arguments
@@ -373,6 +378,11 @@ struct MainView: View {
             get: { nav.settings != nil },
             set: { if !$0 { nav.settings = nil } }
         )
+        // Search: pushed over everything on a folded phone, a sheet on wide layouts.
+        let wideSearch = Binding<Bool>(
+            get: { !duoSnapshot.mode.isCompact && nav.searching },
+            set: { if !$0 { nav.searching = false } }
+        )
         return lifecycleStage
             .onOpenURL { url in
                 guard url.scheme == "orb-mitosis" else { return }
@@ -384,12 +394,21 @@ struct MainView: View {
             .sheet(isPresented: settingsShown) {
                 SettingsWindow().environment(\.duo, duoSnapshot)
             }
+            .sheet(isPresented: wideSearch) {
+                ConversationSearch(sheet: true)
+                    .environment(\.duo, duoSnapshot)
+                    .frame(idealWidth: 640, idealHeight: 560)
+                    .presentationSizing(.fitted)
+                    .presentationDragIndicator(.visible)
+                    .presentationBackground(Ink.panel)
+            }
             .sheet(item: $nav.renaming) { prompt in
                 RenameSheetView(prompt: prompt) { nav.renaming = nil }
             }
             .fullScreenCover(isPresented: galleryPresented) {
                 if let g = nav.gallery {
                     ImageGalleryViewer(gallery: g) { nav.gallery = nil }
+                        .environment(\.duo, duoSnapshot)
                 }
             }
             .background(keyboardShortcuts)
@@ -574,7 +593,19 @@ struct MainView: View {
 
     /// Phones: one column. Home and the open conversations are pages of one swipeable deck, each
     /// with its own header; Overview is the roster; Usage is a sheet. Pinch the deck to the roster.
-    @ViewBuilder private func compactShell(duo: DuoGeometry) -> some View {
+    private func compactShell(duo: DuoGeometry) -> some View {
+        compactScreens(duo: duo)
+            .overlay {
+                if nav.searching {
+                    ConversationSearch(sheet: false)
+                        .edgeBack { nav.searching = false }
+                        .transition(still ? .identity : .move(edge: .trailing))
+                }
+            }
+            .animation(still ? nil : Motion.drawer(0.28), value: nav.searching)
+    }
+
+    @ViewBuilder private func compactScreens(duo: DuoGeometry) -> some View {
         @Bindable var nav = nav
         if let route = nav.route {
             // A pushed screen goes back the same way a conversation does.
@@ -685,6 +716,7 @@ struct MainView: View {
             }.keyboardShortcut("o", modifiers: .command)
             Button("") { if nav.route != nil { nav.popRoute() } }.keyboardShortcut("w", modifiers: .command)
             Button("") { nav.requestFocus() }.keyboardShortcut("l", modifiers: .command)
+            Button("") { nav.searching.toggle() }.keyboardShortcut("k", modifiers: .command)
             Button("") {
                 let peer = orb.tab(nav.tab)?.peer ?? orb.state.here
                 if let active = orb.tab(nav.tab) ?? orb.defaults[peer], !active.models.isEmpty {
