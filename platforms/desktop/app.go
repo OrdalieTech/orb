@@ -974,6 +974,12 @@ func (a *app) send(t *Tab, text string) {
 	a.sendFrom(t, nil, text)
 }
 
+// steerable is whether text sent during a run steers it: words for the model do, the default
+// (owner, 2026-12-21); a command or shell line is sent, so its answer (a screen, a copy) comes back.
+func steerable(text string) bool {
+	return text != "" && !strings.HasPrefix(text, "/") && !strings.HasPrefix(text, "!")
+}
+
 // steer sends text into the run under way, to land after its current step.
 func (a *app) steer(id, text string) {
 	a.sentFrom(id)

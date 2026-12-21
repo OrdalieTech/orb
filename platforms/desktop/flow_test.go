@@ -115,11 +115,11 @@ func TestAWholeConversation(t *testing.T) {
 	shot("long-run")
 
 	// 4. Queue a follow-up and steer.
-	must("focus while running", tt.Focus("Queue a message, or ⌘⏎ to steer") == nil)
+	must("focus while running", tt.Focus("Steer the run, or ⌘⏎ to queue for its end") == nil)
 	tt.Type("Then open a PR with the numbers.")
-	tt.Key(0, ui.KeyEnter)
-	tt.Type("Use 128 tenants for the benchmark instead.")
 	tt.Key(cmd, ui.KeyEnter)
+	tt.Type("Use 128 tenants for the benchmark instead.")
+	tt.Key(0, ui.KeyEnter)
 	must("queued and steered", slices.Contains(did("send"), "Then open a PR with the numbers.") && slices.Contains(did("steer"), "Use 128 tenants for the benchmark instead."))
 	update(func(t *Tab) {
 		t.Queued = []Queued{{Text: "Then open a PR with the numbers."}, {Text: "Use 128 tenants for the benchmark instead.", Steer: true}}
@@ -167,9 +167,9 @@ func TestAWholeConversation(t *testing.T) {
 		tt.Scroll(ui.Point{X: 800, Y: 400}, 0, -800)
 	}
 	frames(tt, o)
-	must("focus while waiting", tt.Focus("Queue a message, or ⌘⏎ to steer") == nil)
+	must("focus while waiting", tt.Focus("Steer the run, or ⌘⏎ to queue for its end") == nil)
 	tt.Type("Also note the allocations.")
-	tt.Key(cmd, ui.KeyEnter)
+	tt.Key(0, ui.KeyEnter)
 	o.rows["g"] = append(o.rows["g"], Row{Key: "u-s", Kind: "you", Text: "Also note the allocations."})
 	update(func(*Tab) {})
 	sentRow, shown := tt.Find("Also note the allocations.")

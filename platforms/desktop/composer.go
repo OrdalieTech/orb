@@ -16,7 +16,7 @@ import (
 
 // composerFoot is the composer's foot: attach and where the conversation runs at left; at right
 // the model with its level bars, the context mini dial, the plan mini orbits (which open Usage)
-// and the square send button (stop while it runs, queue once something is written; ⌘⏎ steers).
+// and the square send button (stop while it runs, steer once something is written; ⌘⏎ queues).
 // A new conversation's foot keeps attach, the ⇥ hint for the route's stops, the plan and send.
 func (a *app) composerFoot(t *Tab, id string, tilePtr *tile, empty bool, sendNow func()) {
 	foot := ui.Row().Key("composer-foot").Style(s.Width(s.Fill), s.Margin(10, 0, 0, -6), s.Gap(4), s.Align(s.Center))
@@ -134,10 +134,10 @@ func (a *app) composerFootIn(t *Tab, id string, tilePtr *tile, empty bool, sendN
 				stop := sendButton("stop", pal.fg, pal.panel).Tooltip("Stop  esc")
 				onPress(stop, func() { o.send("abort", "tab", id) })
 			case busy:
-				queue := chipButton(func() {
-					ui.Text("queue").Style(s.FontSize(13), s.TextColor(pal.fg), s.SingleLine(true))
-				}).Tooltip("Queue for when the run ends  ⏎ · steer it now  ⌘⏎")
-				onPress(queue, sendNow)
+				steer := chipButton(func() {
+					ui.Text("steer").Style(s.FontSize(13), s.TextColor(pal.fg), s.SingleLine(true))
+				}).Tooltip("Steer it now  ⏎ · queue for when the run ends  ⌘⏎")
+				onPress(steer, sendNow)
 			default:
 				b := sendButton("up", pal.fg, pal.panel).Tooltip("Send  ⏎ · new line  ⇧⏎")
 				if empty {

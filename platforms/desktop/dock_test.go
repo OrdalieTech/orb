@@ -154,17 +154,17 @@ func TestQueuedMessagesWaitOverTheComposer(t *testing.T) {
 	if tt.HasText("and tag it") || tt.HasText("and ping me") {
 		t.Fatalf("a queued row shows more than its first line, or a fourth row: %q", tt.Texts())
 	}
-	if err := tt.Focus("Queue a message, or ⌘⏎ to steer"); err != nil {
+	if err := tt.Focus("Steer the run, or ⌘⏎ to queue for its end"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Type("later")
 	frames(tt, o)
-	if !tt.HasExactText("queue") {
-		t.Fatalf("with a draft during a run, the send key does not read queue: %q", tt.Texts())
+	if !tt.HasExactText("steer") {
+		t.Fatalf("with a draft during a run, the send key does not read steer: %q", tt.Texts())
 	}
-	tt.Key(0, ui.KeyEnter)
-	tt.Type("now")
 	tt.Key(cmd, ui.KeyEnter)
+	tt.Type("now")
+	tt.Key(0, ui.KeyEnter)
 	var did []string
 	for _, m := range sent() {
 		if m["do"] == "send" || m["do"] == "steer" {
@@ -172,7 +172,7 @@ func TestQueuedMessagesWaitOverTheComposer(t *testing.T) {
 		}
 	}
 	if !slices.Equal(did, []string{"send:later", "steer:now"}) {
-		t.Fatalf("⏎ and ⌘⏎ sent %q, want a queued send then a steer", did)
+		t.Fatalf("⌘⏎ and ⏎ sent %q, want a queued send then a steer", did)
 	}
 }
 
@@ -304,7 +304,7 @@ func TestLogEndsAtTheDock(t *testing.T) {
 			if !ok {
 				t.Fatalf("%v: no last line: %q", width, tt.Texts())
 			}
-			below, _ := tt.Find("Queue a message, or ⌘⏎ to steer")
+			below, _ := tt.Find("Steer the run, or ⌘⏎ to queue for its end")
 			if waiting {
 				// The process list over the pill: its row's stamp.
 				below, _ = tt.Find("作業中")

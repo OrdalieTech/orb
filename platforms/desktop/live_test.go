@@ -313,10 +313,10 @@ func (l *live) save(dir, name string) {
 	}
 }
 
-// say types text into the composer and sends it with mods (0 sends or queues, cmd steers).
+// say types text into the composer and sends it with mods (0 sends or steers, cmd queues).
 func (l *live) say(text string, mods ui.Modifiers) {
 	l.t.Helper()
-	for _, hint := range []string{"Message, or / for commands", "Queue a message, or ⌘⏎ to steer"} {
+	for _, hint := range []string{"Message, or / for commands", "Steer the run, or ⌘⏎ to queue for its end"} {
 		if l.tt.Focus(hint) == nil {
 			l.tt.Type(text)
 			l.tt.Key(mods, ui.KeyEnter)
@@ -377,7 +377,7 @@ func (l *live) gapAboveDock(lastLine string) float32 {
 		l.t.Fatalf("no %q on screen: %q", lastLine, l.tt.Texts())
 	}
 	top := float32(1e9)
-	for _, label := range []string{"作業中", "待機", "queued", "steering", "Message, or / for commands", "Queue a message, or ⌘⏎ to steer"} {
+	for _, label := range []string{"作業中", "待機", "queued", "steering", "Message, or / for commands", "Steer the run, or ⌘⏎ to queue for its end"} {
 		if r, ok := l.tt.Find(label); ok && r.Y > last.Y {
 			top = min(top, r.Y)
 		}
@@ -607,8 +607,8 @@ func TestLiveQueueAndSteer(t *testing.T) {
 	l.open()
 	l.say("Run the migration.", 0)
 	l.until("the migration runs", func() bool { return l.tt.HasText("running sleep 5") })
-	l.say("Then add it to the changelog.", 0)
-	l.say("Use the staging database, not the default one.", cmd)
+	l.say("Then add it to the changelog.", cmd)
+	l.say("Use the staging database, not the default one.", 0)
 	l.until("both wait over the composer", func() bool {
 		return l.tt.HasExactText("queued") && l.tt.HasExactText("steering")
 	})
@@ -757,7 +757,7 @@ func TestLiveConversationKeepsItsShape(t *testing.T) {
 	}
 
 	const queued = "Then add it to the changelog."
-	l.say(queued, 0)
+	l.say(queued, cmd)
 	l.until("the message waits over the composer", func() bool { return l.tt.HasExactText("queued") })
 	if gap := l.gapAboveDock("Checking the build first."); gap < 0 || gap > 60 {
 		t.Fatalf("a %.0fpx band between the log and the dock with a queued row", gap)

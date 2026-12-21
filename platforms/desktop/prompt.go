@@ -344,7 +344,7 @@ func (a *app) promptBox(t *Tab) {
 					return "Start a conversation, or / for commands"
 				}
 				if current := o.tab(id); current != nil && current.Busy {
-					return "Queue a message, or ⌘⏎ to steer"
+					return "Steer the run, or ⌘⏎ to queue for its end"
 				}
 				return "Message, or / for commands"
 			}
@@ -364,7 +364,7 @@ func (a *app) promptBox(t *Tab) {
 			in.TextRanges(func() []ui.TextRange {
 				return promptTextRanges(draftSig.Get(), *pal)
 			})
-			// Enter sends (queues behind a run under way, as its key says; ⌘Enter steers it),
+			// Enter sends (steers a run under way, as its key says; ⌘Enter queues for its end),
 			// Shift+Enter breaks the line; Tab takes the first choice; Shift+Left/Right switches
 			// tabs when the draft is empty.
 			in.OnTextKey(func(k ui.TextKey) bool {
@@ -449,7 +449,7 @@ func (a *app) promptBox(t *Tab) {
 					text := a.composeMessage(id, curText)
 					k.SetText("")
 					setDraft("")
-					if curBusy && text != "" && k.Mods == cmd {
+					if curBusy && k.Mods != cmd && steerable(text) {
 						a.steer(id, text)
 					} else {
 						send(text)
@@ -547,7 +547,14 @@ func (a *app) promptBox(t *Tab) {
 				if id != "" {
 					curTab = o.tab(id)
 				}
-				a.composerFoot(curTab, id, tilePtr, strings.TrimSpace(draftSig.Peek()) == "" && len(a.readyAttachments(id)) == 0, func() { send(take()) })
+				a.composerFoot(curTab, id, tilePtr, strings.TrimSpace(draftSig.Peek()) == "" && len(a.readyAttachments(id)) == 0, func() {
+					text := take()
+					if live := o.tab(id); live != nil && live.Busy && steerable(text) {
+						a.steer(id, text)
+						return
+					}
+					send(text)
+				})
 			})
 		})
 	})
