@@ -1,7 +1,7 @@
 <script>
   import { onDestroy, onMount, tick } from "svelte";
   import { orb } from "../lib/store.svelte.js";
-  import { clock, entryState, fieldTraces, money, STATE_RANK, traceTone } from "../lib/instrument.js";
+  import { clock, entryState, fieldTraces, finishedDot, money, STATE_RANK, traceTone } from "../lib/instrument.js";
   import { flip } from "svelte/animate";
   import { easeOut, firstThisSession, reduced } from "../lib/motion.js";
   import { createOrderHold, touchFirst } from "../lib/orderHold.js";
@@ -194,10 +194,12 @@
       {@const since = r.t.since || r.e?.since || 0}
       {@const elapsed = r.state === "asking" ? "now" : r.state === "working" && since > 0 ? clock(Math.max(0, now - since)) : ""}
       {@const pct = r.t.context > 0 ? Math.round(r.t.context * 100) : null}
+      {@const dot = finishedDot(r.e, r.t)}
       <div
         class="rr press {r.state}"
         animate:flip={{ duration: moveMs, easing: easeOut }}
         class:sel={i === selected}
+        class:strong={dot}
         class:rise={stagger}
         style:animation-delay={stagger ? `${i * 20}ms` : undefined}
         role="option"
@@ -220,7 +222,7 @@
             <Trace trace={r.t.trace} w={orb.wide ? traceW : paneW < 380 ? 52 : 76} h={orb.wide ? 24 : 18} tone={traceTone(r.state)} live={r.state === "working"} />
           </span>
         {/if}
-        <span class="lt n el" class:run={r.state === "working"} class:ask={r.state === "asking"}>{elapsed}</span>
+        <span class="lt n el" class:run={r.state === "working"} class:ask={r.state === "asking"}>{elapsed}{#if dot}<i class="dot" aria-label="New answer"></i>{/if}</span>
         {#if showCost && orb.wide}<span class="lt n cost">{money(r.t.cost)}</span>{/if}
         {#if showCtx || !orb.wide}<span class="x n">{#if pct !== null}<Dial value={r.t.context} size={18} />{pct}{/if}</span>{/if}
       </div>
@@ -241,6 +243,7 @@
 </section>
 
 <style>
+  .dot { display: inline-block; width: 7px; height: 7px; margin-left: 6px; border-radius: 50%; background: var(--active); vertical-align: 1px; }
   .overview {
     flex: 1;
     min-height: 0;
@@ -335,6 +338,9 @@
   .asking .s { color: var(--rupture-ink); }
   .failed .s { color: var(--fail-ink); }
   .done .t, .idle .t { font-weight: 500; color: var(--mute); }
+  /* A finished answer not seen yet: the title semibold, the elapsed column in ink with its dot. */
+  .rr.strong .t { font-weight: 600; color: var(--fg); }
+  .rr.strong .el { color: var(--fg); }
   .w {
     display: inline-flex;
     align-items: center;
