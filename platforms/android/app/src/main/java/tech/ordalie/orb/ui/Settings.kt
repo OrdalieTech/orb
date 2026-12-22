@@ -43,7 +43,7 @@ fun ColumnScope.SettingsScreen(c: Ctx) {
                 val waiting = mcp.orEmpty().count { it.enabled && it.oauth && !it.signedIn }
                 val (count, ink) = when (s) {
                     Section.Providers -> readyProviders(self)?.toString().orEmpty() to p.faint
-                    Section.Usage -> homeUsage(v)?.second?.let(::headline)?.let { "${(100 - it.left).roundToInt()}%" }.orEmpty() to p.faint
+                    Section.Usage -> routeMeter(c)?.word().orEmpty() to p.faint
                     Section.Plugins -> pluginsOn?.toString().orEmpty() to p.faint
                     // Servers waiting for a sign-in, in red ink: they need you.
                     Section.Mcp -> if (waiting > 0) "$waiting" to p.ruptureInk else mcp?.size?.takeIf { it > 0 }?.toString().orEmpty() to p.faint

@@ -7,7 +7,7 @@
   import Icon from "./Icon.svelte";
   import Dial from "./Dial.svelte";
   import Orbits from "./Orbits.svelte";
-  import { contextOf, levelBars, planShare, shortModel, usageOf } from "../lib/conversation.js";
+  import { contextOf, instrumentOf, levelBars, planShare, shortModel } from "../lib/conversation.js";
 
   let {
     tab = null, // null = Home prompt
@@ -279,7 +279,8 @@
     clearAttachments();
     histIdx = -1;
     dismissed = null;
-    onSent();
+    // A queued message waits in the dock, so the log stays where it is read.
+    onSent(tab?.busy && mode === "queue" ? "queue" : "send");
     try {
       await orb.submitMessage(tab?.id || "", payload, mode, tileId);
     } catch (err) {
@@ -501,7 +502,13 @@
   let modelName = $derived(tab ? shortModel(tab.model) : "");
   let bars = $derived(tab ? levelBars(tab.levels, tab.thinking) : { count: 0, lit: 0 });
   let ctx = $derived(contextOf(tab));
-  let usage = $derived(usageOf(orb, tab));
+  // The model's provider's plan, else its week's spend (docs/DESIGN.md, Plan or spend).
+  let inst = $derived.by(() => {
+    void orb.aimVersion;
+    void orb.defaultsByPeer;
+    return instrumentOf(orb, tab);
+  });
+  let usage = $derived(inst?.usage || null);
   let plan = $derived(planShare(usage));
 
 </script>
@@ -619,6 +626,10 @@
         <button type="button" class="chip plan press" onclick={() => orb.toggleUsage(true)} title="Usage">
           <Orbits windows={usage.windows} w={26} h={14} />
           <span class="num">{plan.pct}%</span>
+        </button>
+      {:else if inst?.spend}
+        <button type="button" class="chip spend press" onclick={() => orb.toggleUsage(true)} title={inst.label} aria-label={inst.label}>
+          <span class="num">{inst.text}</span>
         </button>
       {/if}
       {#if busy && canSend && touch}
@@ -764,7 +775,8 @@
   }
   .chip:hover { background: var(--float-hover); color: var(--fg); }
   .chip .num { font-size: 12.5px; }
-  .chip.ctx, .chip.plan { color: var(--meta); }
+  .chip.ctx, .chip.plan, .chip.spend { color: var(--meta); }
+  .chip.spend .num { font-weight: 300; }
   .where { flex-shrink: 1; }
   .ctext, .mname { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .mname { max-width: 220px; }

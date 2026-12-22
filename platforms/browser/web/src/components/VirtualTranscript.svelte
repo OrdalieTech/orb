@@ -56,8 +56,11 @@
   let pinned = $state(true);
   // The end of the log is out of view: only then is there a latest to jump to.
   let behind = $state(false);
+  let under = $state(false); // any of the log lies below the end: it fades under the dock
   function measureBehind() {
-    behind = !!scroller && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > 24;
+    const below = scroller ? scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight : 0;
+    behind = below > 24;
+    under = below > 1;
   }
 
   // Height cache keyed by row.k, persisted while this component stays mounted for the tab.
@@ -734,6 +737,8 @@
   <div
     class="transcript scroll"
     class:scrolled={scrollTop > 0}
+    class:below={under}
+    style:--dock="{dockSpace}px"
     role="log"
     aria-live="off"
     aria-label="Messages"
@@ -856,12 +861,16 @@
     overflow-wrap: anywhere;
     contain: layout style;
     padding: 0 24px;
+    /* It fades under the header and into the dock's top edge, each only while more lies that way,
+       and stops there: no text shows beside or below the composer. */
+    --ft: 0px;
+    --fb: 0px;
+    --fades: linear-gradient(180deg, transparent 0, #000 var(--ft), #000 calc(100% - var(--dock) - var(--fb)), transparent calc(100% - var(--dock)));
+    -webkit-mask-image: var(--fades);
+    mask-image: var(--fades);
   }
-  /* Fades under the header only while there is more above. */
-  .transcript.scrolled {
-    -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 48px);
-    mask-image: linear-gradient(180deg, transparent 0, #000 48px);
-  }
+  .transcript.scrolled { --ft: 48px; }
+  .transcript.below { --fb: 32px; }
   .transcript:focus-visible { outline: 0; }
   .chat-col {
     width: 100%;
@@ -983,7 +992,7 @@
     border: 0;
     border-radius: var(--round);
     background: var(--float);
-    box-shadow: var(--lift);
+    box-shadow: var(--float-ring), var(--lift);
     color: var(--fg);
     font: 400 15px/1 var(--font-mono);
     cursor: pointer;

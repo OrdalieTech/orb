@@ -268,10 +268,20 @@ func (a *app) conversation(t *Tab) {
 					a.watchSeen(tabID, list, chatScroll)
 				}
 				list.Key("list:"+key).Style(style.Grow(1), style.Basis(0), style.Width(style.Fill), style.Justify(style.End))
-				// The log fades into the header over its first 48px, as the column scrolls under it.
+				// The log fades into the header over its first 48px and into the panel over its last 32
+				// above the composer, each while more of it lies that way, so its ends read whole.
 				fadeInk := pal.panel
 				list.DrawOver(func(pt *ui.Painter, r ui.Rect) {
-					pt.FillGradient(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 48}, ui.LinearGradient{From: fadeInk, To: fadeInk.Alpha(0), Angle: 180}, 0)
+					if isNeighbor {
+						pt.FillGradient(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 48}, ui.LinearGradient{From: fadeInk, To: fadeInk.Alpha(0), Angle: 180}, 0)
+						return
+					}
+					if k := min(chatScroll.Y(), 48) / 48; k > 0 {
+						pt.FillGradient(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 48}, ui.LinearGradient{From: fadeInk.Alpha(k), To: fadeInk.Alpha(0), Angle: 180}, 0)
+					}
+					if k := min(chatScroll.MaxY()-chatScroll.Y(), 32) / 32; k > 0 {
+						pt.FillGradient(ui.Rect{X: r.X, Y: r.Y + r.H - 32, W: r.W, H: 32}, ui.LinearGradient{From: fadeInk.Alpha(0), To: fadeInk.Alpha(k), Angle: 180}, 0)
+					}
 				})
 				if !isNeighbor {
 					a.lastMessageBand(tabID, list)
@@ -284,10 +294,8 @@ func (a *app) conversation(t *Tab) {
 			if cur == nil {
 				return
 			}
-			defer beginClickScope(c, "chat:"+tabID)()
-			rows := o.rows[tabID]
 			switch {
-			case len(rows) > 0 || cur.Sync != "" || cur.Status != "" && !cur.Loaded:
+			case len(o.rows[tabID]) > 0 || cur.Sync != "" || cur.Status != "" && !cur.Loaded:
 			case !cur.Loaded:
 				a.pending()
 			case cur.Busy:

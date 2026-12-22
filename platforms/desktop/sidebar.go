@@ -819,7 +819,7 @@ func (a *app) sidebarFoot() {
 			s.Height(32), s.Padding(0, 8), s.Gap(8), s.Radius(rowR), s.Align(s.Center), s.Shrink(1), s.MinWidth(0),
 			s.Cursor(s.CursorPointer), s.Hover(s.Background(pal.sunk)), ui.Animate(&ui.Transition{Animation: hovering, Colors: true}),
 		).Children(func() {
-			ui.Text(device).Style(s.Shrink(1), s.MinWidth(0), s.FontSize(small), s.TextColor(pal.mute), s.SingleLine(true), s.Ellipsis("…"))
+			ui.Text(device).Style(s.NoShrink(true), s.FontSize(small), s.TextColor(pal.mute), s.SingleLine(true), s.Ellipsis("…"))
 			count := "pair a device"
 			switch n {
 			case 0:
@@ -830,7 +830,7 @@ func (a *app) sidebarFoot() {
 			}
 			// A narrow sidebar keeps "this computer" whole and leaves the count to the tooltip.
 			if a.sidebarEffectiveWidth() >= 240 {
-				ui.Text(count).Style(s.Font(machine), s.FontSize(small), s.TextColor(pal.faint), s.SingleLine(true), s.NoShrink(true))
+				ui.Text(count).Style(s.Font(machine), s.FontSize(labelSize), s.TextColor(pal.faint), s.SingleLine(true), s.Shrink(1), s.MinWidth(0), s.Ellipsis("…")) // this computer stays whole
 			}
 		}).Tooltip(cmp.Or(o.state.Summary, fmt.Sprintf("Devices · %d", n)))
 		devices.Menu(panelMenu(func(m *ui.Menu) { a.deviceMenu(m) }))

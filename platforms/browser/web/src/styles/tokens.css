@@ -84,6 +84,10 @@
   /* Floating surfaces separate by tone; only floating controls lift, the same in both themes.
      The composer, menus, sheets and every content surface cast no shadow. */
   --lift: 0 2px 8px rgba(0, 0, 0, 0.06);
+  /* What floats over the log keeps a faint 1px edge, 6% ink (5% in light), so it holds over a
+     code block of the same fill. */
+  --ring-ink: 6%;
+  --float-ring: 0 0 0 1px color-mix(in srgb, var(--fg) var(--ring-ink), transparent);
 
   /* Older names, so every screen draws from the same palette. Lines between panes are gone:
      the old rule colours are transparent and panes separate by tone. */
@@ -144,6 +148,7 @@
 }
 
 :root[data-theme="light"] {
+  --ring-ink: 5%;
   color-scheme: light;
   --side: #DADAD8;
   --panel: #E7E7E5;
@@ -196,6 +201,7 @@
 
 @media (prefers-color-scheme: light) {
   :root[data-theme="auto"] {
+    --ring-ink: 5%;
     color-scheme: light;
     --side: #DADAD8;
     --panel: #E7E7E5;

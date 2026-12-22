@@ -540,8 +540,7 @@ fun AnimatedVisibilityScope.MenuSheet(c: Ctx, t: Tab?, dismiss: () -> Unit) = Sh
         Spacer(Modifier.height(6.dp))
         val loaded = v.state.tabs.size
         Item("Overview", if (loaded > 0) "$loaded" else "") { c.nav.overview = true }
-        val usage = homeUsage(v)
-        Item("Usage", usage?.second?.let(::headline)?.let { "${kotlin.math.round(100 - it.left).toInt()}%" }.orEmpty()) { c.nav.usage = usage?.first?.id.orEmpty() }
+        Item("Usage", routeMeter(c)?.word().orEmpty()) { c.nav.usage = "" }
         Item("Settings") { c.nav.go(Screen.Settings) }
         val others = v.home.machines.count { !it.self }
         Item("Devices", if (others == 0) "pair one" else "$others paired") { c.nav.go(Screen.Mitosis) }

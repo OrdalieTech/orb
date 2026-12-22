@@ -111,8 +111,12 @@ func (pl *palette) float() style.Color {
 	return pl.raised
 }
 
-// floatShadow is a floating control's one soft shadow (the jump to latest key): 6%.
-var floatShadow = style.Shadow(style.BoxShadow{Y: 2, Blur: 8, Color: style.RGBA(0, 0, 0, 0.06)})
+// floatShadow is a floating control's one soft shadow (the jump to latest key): 6%, with a faint
+// 1px edge, so the key still reads as over a code block of its own fill.
+var floatShadow = style.Shadow(
+	style.BoxShadow{Spread: 1, Color: style.LightDark(style.RGBA(0, 0, 0, 0.05), style.RGBA(255, 255, 255, 0.06))},
+	style.BoxShadow{Y: 2, Blur: 8, Color: style.RGBA(0, 0, 0, 0.06)},
+)
 
 // A panel or window over content (the model panel, menus, pickers, the Settings window) has a
 // hairline edge, 1px black at 9% in light and white at 8% in dark, drawn as a shadow so it follows
