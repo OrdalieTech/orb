@@ -202,7 +202,18 @@ model selector) keep 24 of margin to the window edge and scroll inside. Checked 
   (`sunk`, 72% max). The machine's work sits between them as quiet work lines, never in a
   bubble: bubbles change nothing about the work line, its opened step list, the aligned step
   rows or the run timeline, which keep their place, width and alignment in the column. The dock floats over the bottom of the log: the running pill when the agent
-  works, then the composer (its model chip hidden when a bot's model is fixed). When the
+  works, then the composer (its model chip hidden when a bot's model is fixed). Floating means
+  no band of its own (owner, 2026-12-21, "not even able to float the new message button ?"):
+  the log runs down to the composer's top edge and scrolls under the process list, the pill,
+  the new message chip and the queued rows, which cast their soft shadow over the text behind
+  them, with a faint 1px edge (5% ink in light, 6% in dark) so they hold over a code block of
+  the same fill; nothing draws a fill or a straight cut behind them. The log's bottom padding is the
+  dock's measured height plus 12, so at rest its last line clears the dock; while more of the
+  log lies below, it fades into the panel from 24 above the dock's top edge to 16 below it and
+  stays under the panel from there to the composer, so text never peeks in fragments between
+  the dock's rows (with no dock, the last 32 above the composer fade). The process rows and
+  the queued rows share one width and the same edges; the pill and the chip are centred over
+  them, and the chip takes the pill's place, never both at once. When the
   assistant offers choices, they sit under its message as `recessed` reply chips.
 - **Work line.** Consecutive steps fold into one quiet line where they happened in the turn, so a
   turn that alternates prose and tools keeps its order. The line is one readable sentence in
@@ -250,7 +261,9 @@ model selector) keep 24 of margin to the window edge and scroll inside. Checked 
   `>` quote in the composer, focused), `Share…` where the platform shares. Your message: `Copy`,
   `Edit and branch` (opens it for editing; sending it branches the conversation through `edit`),
   `Copy into the composer`, `Share…`. A code block: `Copy code`, `Share…`; a table: `Copy table`
-  (tab-separated, so it pastes into a sheet), `Share…`. Copying says `copied` in place for 1.2 s.
+  (tab-separated, so it pastes into a sheet), `Share…`. Under the latest answer (under any answer on hover) one quiet key says
+  `copy answer`, never a bare `copy`, which a code block's header already shows for its code.
+  Copying says `copied` in place for 1.2 s.
   On desktop and web the text stays selectable with the pointer; on phones a long press opens
   the menu instead of selecting a word, `Select text` in it makes the bubble selectable, and
   links open on a tap.
@@ -264,8 +277,9 @@ model selector) keep 24 of margin to the window edge and scroll inside. Checked 
   steers; `⌘⏎` (`Ctrl+Enter` off the Mac) queues for when the run ends, and touch screens put a
   quiet `queue` key beside send. A command or a `!` line is sent as it is, never steered.
 - **Your last message.** While the user's latest message is scrolled above the log's top edge, a
-  thin band sits under the header: 28 tall, the full column width, the pill's fill at 92% with
-  a hairline under it, `↑` and the message's first line in Orb Sans 12.5 `meta`, cut with an
+  thin band sits under the header: 28 tall, the full column width, the pill's fill, opaque (at
+  92% the text scrolling under it showed through its words), with a hairline under it and the
+  log fading under it over 12, `↑` and the message's first line in Orb Sans 12.5 `meta`, cut with an
   ellipsis. A click scrolls (eased 240 ms) to that message under the header. It fades in and out
   in 120 ms and never shows while the message is on screen.
 - **New message chip.** When the agent finishes (a run ends, or it answers and waits) while the

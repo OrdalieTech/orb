@@ -5,6 +5,8 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+In a conversation, the running pill, the new message chip, the process list and queued messages float over the bottom of the log instead of sitting in a band that cut it off: the log scrolls under them and fades out behind them, the chip takes the pill's place, and the band recalling your last message is opaque. On the desktop, a queued message sent just before a steer no longer reaches the conversation after it. On the web, the copy key under an answer says `copy answer`, apart from a code block's own `copy`.
+
 The composer shows usage for the provider the model runs on, never another account's plan: a model paid by API key shows what that device spent on its provider over the last 7 days (`$4.21`), and Usage lists that spend under the accounts. Each device totals its conversations' costs (`host.spend`, read every 10 minutes at most).
 
 A Mitosis daemon that updates itself in place now collects the conversations' runtimes its earlier version started as they end, instead of leaving them as defunct processes (a Mac had a dozen after a week).
