@@ -63,7 +63,7 @@ var descriptions = map[string]string{
 	"subagents":       "Single or parallel child agents, including configured external CLIs",
 	"jobs":            "Background bash jobs that report when they end, monitored output, stop_job",
 	"permissions":     "Tool-call permissions, explicit approvals and optional audit mode",
-	"persistent":      "Autonomous multi-round persistent mode with budgets, operator verify gate, waits, and read-only team",
+	"persistent":      "Autonomous multi-round persistent mode with budgets and operator verify gate",
 	"wake":            "Wake yourself later, once or on a schedule, and hold approvals until the user answers",
 	"memory":          "OptChat summary tree and curated user profile with one unified memory tool",
 	"claude-sessions": "Claude models and accounts through Claude Code and the official Agent SDK",

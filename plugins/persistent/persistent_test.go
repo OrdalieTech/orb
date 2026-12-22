@@ -3,8 +3,6 @@ package persistent
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -20,23 +18,23 @@ import (
 
 func TestFromSettingsAndValidation(t *testing.T) {
 	cfg, err := FromSettings(map[string]any{
+		"armed":                true,
 		"defaultMaxRounds":     float64(20),
 		"defaultMaxMinutes":    float64(45),
 		"maxConsecutiveErrors": float64(5),
-		"maxParallelAgents":    float64(2),
 		"verifyTimeoutSeconds": float64(90),
 	})
 	if err != nil {
 		t.Fatalf("FromSettings valid: %v", err)
 	}
-	if cfg.DefaultMaxRounds != 20 || cfg.DefaultMaxMinutes != 45 || cfg.MaxConsecutiveErrors != 5 || cfg.MaxParallelAgents != 2 || cfg.VerifyTimeoutSeconds != 90 {
+	if !cfg.Armed || cfg.DefaultMaxRounds != 20 || cfg.DefaultMaxMinutes != 45 || cfg.MaxConsecutiveErrors != 5 || cfg.VerifyTimeoutSeconds != 90 {
 		t.Fatalf("unexpected cfg: %+v", cfg)
 	}
 	if _, err := FromSettings(map[string]any{"defaultMaxRounds": float64(0)}); err == nil {
 		t.Fatal("expected error for defaultMaxRounds=0")
 	}
-	if _, err := FromSettings(map[string]any{"maxParallelAgents": "four"}); err == nil {
-		t.Fatal("expected error for non-integer maxParallelAgents")
+	if _, err := FromSettings(map[string]any{"armed": "yes"}); err == nil {
+		t.Fatal("expected error for non-boolean armed")
 	}
 }
 
@@ -66,18 +64,26 @@ func TestRestoreStateForcesRestartedActiveRunsToPaused(t *testing.T) {
 }
 
 func TestParseStartArgsAndDirectives(t *testing.T) {
-	args, err := ParseStartArgs(`--rounds 12 --minutes 40 --agents 3 --verify "go test ./..." Fix flaky integration suite`)
+	args, err := ParseStartArgs(`--rounds 12 --minutes 40 --verify "go test ./..." Fix flaky integration suite`)
 	if err != nil {
 		t.Fatalf("ParseStartArgs: %v", err)
 	}
-	if args.MaxRounds != 12 || args.MaxMinutes != 40 || args.MaxAgents != 3 || args.VerifyCmd != "go test ./..." || args.Objective != "Fix flaky integration suite" {
+	if args.MaxRounds != 12 || args.MaxMinutes != 40 || args.VerifyCmd != "go test ./..." || args.Objective != "Fix flaky integration suite" {
 		t.Fatalf("unexpected args: %+v", args)
 	}
 
-	// Directive inside a fenced code block must be ignored.
+	// Directive inside a fenced code block or inline backticks must be ignored.
 	fenced := "Example:\n```xml\n<persistent_finish>not real</persistent_finish>\n```\nStill working."
 	if _, ok := ParseDirective(fenced); ok {
 		t.Fatal("expected fenced directive to be ignored")
+	}
+	inline := "Do not emit `<persistent_finish>not real</persistent_finish>` until verified."
+	if _, ok := ParseDirective(inline); ok {
+		t.Fatal("expected inline code directive to be ignored")
+	}
+	// Mismatched open/close tags must not match.
+	if _, ok := ParseDirective("<persistent_finish>oops</persistent_stop>"); ok {
+		t.Fatal("expected mismatched tags to be rejected")
 	}
 
 	d, ok := ParseDirective("All checks green.\n<persistent_finish>Tests pass 100%</persistent_finish>")
@@ -180,18 +186,10 @@ func TestMultiRoundNativeToolsWithVerifyGate(t *testing.T) {
 	streamFn := newScriptedStream(func(call int, req ai.Context) ai.AssistantMessage {
 		switch call {
 		case 1:
-			// Human turn: model calls persistent_start.
-			return ai.AssistantMessage{
-				StopReason: ai.StopReasonToolUse,
-				Content: ai.AssistantContent{
-					&ai.ToolCall{ID: "c1", Name: "persistent_start", Arguments: map[string]any{"objective": "make tests green", "max_rounds": 4}},
-				},
-			}
-		case 2:
-			// End round 1 without finishing -> persistent mode should auto-queue round 2!
+			// Round 1: mention a directive tag in plain prose -> native models MUST ignore directive tags and continue!
 			roundsSeen.Add(1)
-			return ai.AssistantMessage{Content: ai.AssistantContent{&ai.TextContent{Text: "Working on round 1."}}}
-		case 3:
+			return ai.AssistantMessage{Content: ai.AssistantContent{&ai.TextContent{Text: "Working on round 1 (will not use <persistent_finish>fake</persistent_finish>)."}}}
+		case 2:
 			// Round 2: call persistent_finish (first verify fails!)
 			roundsSeen.Add(1)
 			return ai.AssistantMessage{
@@ -200,10 +198,10 @@ func TestMultiRoundNativeToolsWithVerifyGate(t *testing.T) {
 					&ai.ToolCall{ID: "c2", Name: "persistent_finish", Arguments: map[string]any{"summary": "Attempt 1"}},
 				},
 			}
-		case 4:
+		case 3:
 			// Model sees verification failure tool error and ends round 2 -> auto-queues round 3!
 			return ai.AssistantMessage{Content: ai.AssistantContent{&ai.TextContent{Text: "Fixing verify error."}}}
-		case 5:
+		case 4:
 			// Round 3: call persistent_finish (verify passes!)
 			roundsSeen.Add(1)
 			return ai.AssistantMessage{
@@ -218,7 +216,6 @@ func TestMultiRoundNativeToolsWithVerifyGate(t *testing.T) {
 	})
 
 	opts := Options{
-		StreamFn: streamFn,
 		Verify: func(_ context.Context, _ string, _ string, _ time.Duration) VerificationResult {
 			if verifyCalls.Add(1) == 1 {
 				return VerificationResult{Passed: false, ExitCode: 1, Output: "FAIL TestFoo", CheckedAt: time.Now().UnixMilli()}
@@ -230,12 +227,11 @@ func TestMultiRoundNativeToolsWithVerifyGate(t *testing.T) {
 	model := ai.Model{ID: "test-model", Provider: "anthropic", API: ai.APIAnthropicMessages}
 	sess, mgr := newTestSession(t, model, streamFn, opts)
 
-	// Operator sets verify gate via `/persistent verify`
 	if err := sess.PromptSync(t.Context(), "/persistent verify go test ./..."); err != nil {
 		t.Fatalf("verify command: %v", err)
 	}
-	if err := sess.PromptSync(t.Context(), "Keep working in persistent mode until tests pass."); err != nil {
-		t.Fatalf("prompt: %v", err)
+	if err := sess.PromptSync(t.Context(), "/persistent start --rounds 4 make tests green"); err != nil {
+		t.Fatalf("start command: %v", err)
 	}
 	if verifyCalls.Load() != 2 {
 		t.Fatalf("verify calls = %d, want 2 (rounds=%d, msgs=%#v)", verifyCalls.Load(), roundsSeen.Load(), sess.State().Messages)
@@ -323,25 +319,58 @@ func TestAntigravityDirectiveModeWorksWithoutCustomTools(t *testing.T) {
 	}
 }
 
-func TestTeamBatchConcurrencyAndOrderedReports(t *testing.T) {
-	tasks := []TeamTask{
-		{Role: "explorer", Task: "Inspect parser"},
-		{Role: "reviewer", Task: "Check regressions"},
-	}
-	reports := runTeamBatch(t.Context(), nil, tasks, 2, func(_ context.Context, _ extensions.Context, task TeamTask) (string, error) {
-		if task.Role == "reviewer" {
-			return "", errors.New("mock failure")
-		}
-		return "found 2 files", nil
+func TestFinishDoesNotOverwriteStoppedRunDuringVerify(t *testing.T) {
+	model := ai.Model{ID: "gemini-4-neon", Provider: "antigravity", API: "antigravity"}
+	verifyStarted := make(chan struct{})
+	releaseVerify := make(chan struct{})
+	sess, mgr := newTestSession(t, model, nil, Options{
+		Verify: func(_ context.Context, _ string, _ string, _ time.Duration) VerificationResult {
+			close(verifyStarted)
+			<-releaseVerify
+			return VerificationResult{Passed: true, ExitCode: 0, Output: "ok", CheckedAt: time.Now().UnixMilli()}
+		},
 	})
-	if len(reports) != 2 {
-		t.Fatalf("reports = %d, want 2", len(reports))
+	sess.Agent().SetSessionLoop(func(m *ai.Model) bool { return m != nil && m.Provider == "antigravity" }, func(
+		ctx context.Context, prompts engine.AgentMessages, _ engine.AgentContext, _ engine.AgentLoopConfig, emit engine.EventSink,
+	) error {
+		_ = emit(ctx, engine.AgentStartEvent{})
+		var generated engine.AgentMessages
+		for _, p := range prompts {
+			_ = emit(ctx, engine.MessageStartEvent{Message: p})
+			_ = emit(ctx, engine.MessageEndEvent{Message: p})
+			generated = append(generated, p)
+		}
+		_ = emit(ctx, engine.TurnStartEvent{})
+		am := ai.AssistantMessage{
+			Provider:   "antigravity",
+			Model:      "gemini-4-neon",
+			StopReason: ai.StopReasonStop,
+			Content:    ai.AssistantContent{&ai.TextContent{Text: "<persistent_finish>done</persistent_finish>"}},
+		}
+		_ = emit(ctx, engine.MessageStartEvent{Message: am})
+		_ = emit(ctx, engine.MessageEndEvent{Message: am})
+		_ = emit(ctx, engine.TurnEndEvent{Message: am})
+		generated = append(generated, am)
+		_ = emit(ctx, engine.AgentEndEvent{Messages: generated})
+		return nil
+	})
+
+	done := make(chan error, 1)
+	go func() {
+		done <- sess.PromptSync(t.Context(), `/persistent start --verify "echo ok" Race check`)
+	}()
+	<-verifyStarted
+	// User explicitly stops the run while verify command is still running.
+	if !sess.ExtensionRunner().ExecuteCommand(t.Context(), "persistent", "stop") {
+		t.Fatal("persistent stop failed to execute")
 	}
-	if reports[0].Role != "explorer" || reports[0].Status != "ok" || reports[0].Report != "found 2 files" {
-		t.Fatalf("report[0] = %+v", reports[0])
+	close(releaseVerify)
+	if err := <-done; err != nil {
+		t.Fatalf("PromptSync: %v", err)
 	}
-	if reports[1].Role != "reviewer" || reports[1].Status != "error" || !strings.Contains(reports[1].Error, "mock failure") {
-		t.Fatalf("report[1] = %+v", reports[1])
+	got := stateFromBranch(mgr, DefaultConfig())
+	if got.Status != StatusStopped {
+		t.Fatalf("state after concurrent stop during verify = %q, want %q", got.Status, StatusStopped)
 	}
 }
 
