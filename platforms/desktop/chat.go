@@ -2210,3 +2210,5 @@ func table(rows [][][]Span, size, indent float32, rec *copyRecorder, quoteDepth 
 
 // The full red field is reserved for an interruption. Keep the choices reachable
 // even when a tool supplies pages of arguments.
+// reasoning says each level in words.
+var reasoning = map[string]string{"off": "no thinking", "minimal": "barely", "low": "light", "medium": "balanced", "high": "thorough", "xhigh": "very thorough", "max": "as long as it takes", "persistent": "multi-round until verified"}

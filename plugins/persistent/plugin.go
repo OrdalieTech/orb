@@ -118,12 +118,67 @@ func (c *controller) isDirectiveModel(ctx extensions.Context) bool {
 	return m != nil && m.Provider == "antigravity"
 }
 
+// IsArmedSetting reports whether settings enable persistent mode and arm it by default for new sessions.
+func IsArmedSetting(settings *config.SettingsManager) bool {
+	if settings == nil || !settings.GetPlugins()["persistent"] {
+		return false
+	}
+	armed, _ := settings.GetPluginSettings("persistent")["armed"].(bool)
+	return armed
+}
+
+// IsSelected reports whether the Reasoning picker for this session should highlight "persistent".
+func IsSelected(manager extensions.ReadonlySessionManager) bool {
+	if manager == nil {
+		return false
+	}
+	branch := manager.GetBranch()
+	for i := len(branch) - 1; i >= 0; i-- {
+		entry := branch[i]
+		if entry.Type != "custom" || entry.CustomType != StateEntryType || len(entry.Data) == 0 {
+			continue
+		}
+		var snap struct {
+			Version   int    `json:"version"`
+			Status    Status `json:"status"`
+			AutoRearm bool   `json:"autoRearm"`
+		}
+		if json.Unmarshal(entry.Data, &snap) != nil || snap.Version != 1 {
+			return false
+		}
+		return IsSelectedState(RunState{Status: snap.Status, AutoRearm: snap.AutoRearm})
+	}
+	return false
+}
+
 func (c *controller) restoreFromBranch(ctx extensions.Context) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.state = stateFromBranch(ctx.SessionManager(), c.cfg)
+	mgr := ctx.SessionManager()
+	hasState, hasMsg := branchPersistentOrMessages(mgr)
+	if !hasState && !hasMsg && c.cfg.Armed {
+		c.state = NewArmedState(c.cfg)
+		c.persistLocked(context.Background())
+	} else {
+		c.state = stateFromBranch(mgr, c.cfg)
+	}
 	c.humanTurn = false
 	c.updateUILocked(ctx)
+}
+
+func branchPersistentOrMessages(manager extensions.ReadonlySessionManager) (hasState, hasMsg bool) {
+	if manager == nil {
+		return false, false
+	}
+	for _, entry := range manager.GetBranch() {
+		if entry.Type == "custom" && entry.CustomType == StateEntryType && len(entry.Data) > 0 {
+			hasState = true
+		}
+		if entry.Type == "message" {
+			hasMsg = true
+		}
+	}
+	return hasState, hasMsg
 }
 
 func stateFromBranch(manager extensions.ReadonlySessionManager, cfg Config) RunState {
@@ -169,6 +224,7 @@ func (c *controller) startLocked(ctx context.Context, extCtx extensions.Context,
 	}
 	next.VerifyCommand = verifyCmd
 	next.VerifyCwd = verifyCwd
+	next.AutoRearm = c.state.AutoRearm
 	c.state = next
 	c.persistLocked(ctx)
 	c.updateUILocked(extCtx)
@@ -258,15 +314,59 @@ func (c *controller) registerHooks() {
 	c.api.On(extensions.EventSessionStart, restore)
 	c.api.On(extensions.EventSessionTree, restore)
 
-	c.api.On(extensions.EventInput, func(_ context.Context, raw extensions.Event, _ extensions.Context) (any, error) {
+	c.api.On(extensions.EventInput, func(ctx context.Context, raw extensions.Event, extCtx extensions.Context) (any, error) {
 		ev, ok := raw.(extensions.InputEvent)
 		if !ok {
 			return nil, nil
 		}
 		c.mu.Lock()
+		defer c.mu.Unlock()
 		c.humanTurn = ev.Source != extensions.InputExtension
-		c.mu.Unlock()
+		if !c.humanTurn {
+			return nil, nil
+		}
+		trimmed := strings.TrimSpace(ev.Text)
+		if trimmed == "" || strings.HasPrefix(trimmed, "/") {
+			return nil, nil
+		}
+		if c.state.Status == StatusArmed || (c.state.AutoRearm && (c.state.Status == StatusDone || c.state.Status == StatusStopped || c.state.Status == StatusPaused)) {
+			objective := trimmed
+			if (c.state.Status == StatusStopped || c.state.Status == StatusPaused) && c.state.Objective != "" && len(trimmed) < 160 {
+				objective = c.state.Objective + " — " + trimmed
+			}
+			verifyCmd := c.state.VerifyCommand
+			verifyCwd := c.state.VerifyCwd
+			next := NewIdleState(c.cfg)
+			next.Objective = objective
+			next.Status = StatusActive
+			next.Rounds = 1
+			next.StartedAt = c.now().UnixMilli()
+			next.VerifyCommand = verifyCmd
+			next.VerifyCwd = verifyCwd
+			next.AutoRearm = true
+			c.state = next
+			c.persistLocked(ctx)
+			c.updateUILocked(extCtx)
+		}
 		return nil, nil
+	})
+
+	c.api.On(extensions.EventBeforeAgentStart, func(_ context.Context, raw extensions.Event, extCtx extensions.Context) (any, error) {
+		ev, ok := raw.(extensions.BeforeAgentStartEvent)
+		if !ok {
+			return nil, nil
+		}
+		c.mu.Lock()
+		active := c.state.Status == StatusActive
+		st := c.state
+		c.mu.Unlock()
+		if !active || c.isDirectiveModel(extCtx) {
+			return nil, nil
+		}
+		note := fmt.Sprintf("\n\n<persistent_mode>\nAutonomous persistent mode is active (round %d/%d, objective: %q). Keep working until the entire objective is achieved and verified, then call persistent_finish with a short summary. If blocked on a user decision, call persistent_stop. Otherwise end your turn normally and the next round will start automatically.\n</persistent_mode>",
+			st.Rounds, st.MaxRounds, st.Objective)
+		augmented := ev.SystemPrompt + note
+		return extensions.BeforeAgentStartResult{SystemPrompt: &augmented}, nil
 	})
 
 	c.api.On(extensions.EventAgentEnd, func(ctx context.Context, raw extensions.Event, extCtx extensions.Context) (any, error) {
@@ -413,6 +513,8 @@ func (c *controller) registerHooks() {
 func (c *controller) registerCommand() {
 	subs := []extensions.AutocompleteItem{
 		{Value: "start ", Label: "start", Description: "Start persistent mode: /persistent start [--rounds N] [--minutes M] [--agents K] [--verify \"cmd\"] <objective>"},
+		{Value: "arm", Label: "arm", Description: "Arm persistent mode so your next normal prompt runs autonomously"},
+		{Value: "disarm", Label: "disarm", Description: "Disarm persistent mode and return to normal single-turn reasoning"},
 		{Value: "status", Label: "status", Description: "Show persistent run status and remaining budget"},
 		{Value: "pause", Label: "pause", Description: "Pause automatic rounds"},
 		{Value: "resume", Label: "resume", Description: "Resume a paused run and trigger the next round"},
@@ -469,6 +571,40 @@ func (c *controller) registerCommand() {
 					DeliverAs: extensions.DeliverFollowUp,
 				})
 
+			case "arm":
+				c.mu.Lock()
+				c.state.AutoRearm = true
+				if c.state.Status != StatusActive {
+					verifyCmd := c.state.VerifyCommand
+					verifyCwd := c.state.VerifyCwd
+					c.state = NewArmedState(c.cfg)
+					c.state.VerifyCommand = verifyCmd
+					c.state.VerifyCwd = verifyCwd
+				}
+				c.persistLocked(ctx)
+				c.updateUILocked(command)
+				c.mu.Unlock()
+				return nil
+
+			case "disarm":
+				c.mu.Lock()
+				changed := c.state.AutoRearm || c.state.Status == StatusArmed || c.state.Status == StatusActive
+				c.state.AutoRearm = false
+				switch c.state.Status {
+				case StatusArmed:
+					c.state.Status = StatusIdle
+					c.state.Reason = ""
+				case StatusActive:
+					c.state.Status = StatusPaused
+					c.state.Reason = "reasoning-changed"
+				}
+				if changed {
+					c.persistLocked(ctx)
+					c.updateUILocked(command)
+				}
+				c.mu.Unlock()
+				return nil
+
 			case "pause":
 				c.mu.Lock()
 				if c.state.Status != StatusActive {
@@ -477,6 +613,7 @@ func (c *controller) registerCommand() {
 					return nil
 				}
 				c.state.Status = StatusPaused
+				c.state.AutoRearm = false
 				if rest != "" {
 					c.state.Reason = rest
 				} else {
@@ -526,6 +663,7 @@ func (c *controller) registerCommand() {
 					return nil
 				}
 				c.state.Status = StatusStopped
+				c.state.AutoRearm = false
 				if rest != "" {
 					c.state.Reason = rest
 				} else {

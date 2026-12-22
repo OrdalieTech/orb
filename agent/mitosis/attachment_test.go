@@ -10,6 +10,7 @@ import (
 	"image/png"
 	"regexp"
 	goruntime "runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,11 +21,14 @@ import (
 	"github.com/OrdalieTech/orb/internal/document"
 
 	runtime "github.com/OrdalieTech/orb/agent"
+	"github.com/OrdalieTech/orb/agent/config"
+	"github.com/OrdalieTech/orb/agent/extensions"
 	"github.com/OrdalieTech/orb/agent/session"
 	"github.com/OrdalieTech/orb/ai/providers/faux"
 	"github.com/OrdalieTech/orb/engine"
 	"github.com/OrdalieTech/orb/mitosis"
 	"github.com/OrdalieTech/orb/mitosis/protocol"
+	"github.com/OrdalieTech/orb/plugins/persistent"
 	"github.com/OrdalieTech/orb/plugins/usage"
 )
 
@@ -730,5 +734,110 @@ func TestAFollowerReadsBeforeACompaction(t *testing.T) {
 	}
 	if page, all := read(map[string]any{"past": 2}); all != "one two " || page.From != 0 {
 		t.Fatalf("the first ones: %q from %d", all, page.From)
+	}
+}
+
+func TestPersistentVirtualReasoningLevelInMitosis(t *testing.T) {
+	ctx := t.Context()
+	cwd := t.TempDir()
+	manager, _ := session.InMemory(cwd)
+	thinkName := "Think Model"
+	provider := faux.New(faux.Options{
+		Models: []faux.ModelDefinition{{ID: "think-model", Name: &thinkName, Reasoning: true}},
+	})
+	agentDir := t.TempDir()
+	model := provider.GetModel()
+	registry, err := config.NewModelRegistry(agentDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.RegisterProviderConfig(string(model.Provider), extensions.ProviderConfig{
+		APIKey:  "test-key",
+		BaseURL: "https://faux.invalid/v1",
+		API:     model.API,
+		Models: []extensions.ProviderModelConfig{{
+			ID:        model.ID,
+			Name:      model.Name,
+			Reasoning: true,
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reg := extensions.NewRegistry(cwd)
+	if err := reg.Register("builtin:persistent", persistent.Extension(provider.StreamSimple, nil)); err != nil {
+		t.Fatal(err)
+	}
+	host, err := runtime.NewAgentSessionRuntime(ctx, runtime.AgentSessionOptions{
+		CWD:               cwd,
+		AgentDir:          agentDir,
+		SessionManager:    manager,
+		ModelRegistry:     registry,
+		Model:             model,
+		StreamFn:          provider.StreamSimple,
+		ExtensionRegistry: reg,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { host.Dispose(context.Background()) })
+	a, err := Attach(ctx, host, Options{
+		InstanceID: protocol.NewID(),
+		Store:      &document.Memory{},
+		Authorize:  func(mitosis.Request) bool { return true },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = a.Close() })
+	if err := a.SetGeneration("1"); err != nil {
+		t.Fatal(err)
+	}
+
+	inspect := func() Descriptor {
+		var d Descriptor
+		if err := json.Unmarshal(a.inspect(""), &d); err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+
+	d := inspect()
+	if len(d.Models) == 0 || !slices.Contains(d.Models[0].Thinking, persistent.LevelName) {
+		t.Fatalf("expected persistent in model thinking levels, got %+v", d.Models)
+	}
+	receipt, code := call(t, a, "session.model", map[string]any{
+		"provider": string(model.Provider),
+		"model":    model.ID,
+		"thinking": persistent.LevelName,
+	})
+	if code != "" || receipt.Status != "succeeded" {
+		t.Fatalf("session.model persistent failed: code=%q receipt=%+v", code, receipt)
+	}
+
+	d = inspect()
+	if d.Thinking != persistent.LevelName {
+		t.Fatalf("descriptor thinking = %q, want %q", d.Thinking, persistent.LevelName)
+	}
+	// Verify pi-compat kernel thinking level is a real valid level, never "persistent".
+	realLevel := host.Session().Agent().StateWithoutMessages().ThinkingLevel
+	if string(realLevel) == persistent.LevelName || !slices.Contains(ai.SupportedThinkingLevels(model), realLevel) {
+		t.Fatalf("real underlying thinking level = %q, want valid pi level", realLevel)
+	}
+
+	// Switching back to a standard level disarms persistent mode cleanly.
+	receipt, code = call(t, a, "session.model", map[string]any{
+		"provider": string(model.Provider),
+		"model":    model.ID,
+		"thinking": "low",
+	})
+	if code != "" || receipt.Status != "succeeded" {
+		t.Fatalf("session.model low failed: code=%q receipt=%+v", code, receipt)
+	}
+	d = inspect()
+	if d.Thinking != "low" {
+		t.Fatalf("descriptor thinking after switch = %q, want low", d.Thinking)
+	}
+	if persistent.IsSelected(host.Session().Manager()) {
+		t.Fatal("expected persistent mode to be disarmed after switching back to low")
 	}
 }

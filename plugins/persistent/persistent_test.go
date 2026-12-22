@@ -344,3 +344,116 @@ func TestTeamBatchConcurrencyAndOrderedReports(t *testing.T) {
 		t.Fatalf("report[1] = %+v", reports[1])
 	}
 }
+
+func TestArmedModeAutoStartsOnNormalPromptAndRearms(t *testing.T) {
+	model := ai.Model{
+		ID:       "gemini-4-neon",
+		Name:     "Gemini 4 Neon",
+		Provider: "antigravity",
+		API:      "antigravity",
+	}
+	var turns atomic.Int32
+	var firstPrompt string
+	sess, mgr := newTestSession(t, model, nil, Options{})
+	sess.Agent().SetSessionLoop(func(m *ai.Model) bool { return m != nil && m.Provider == "antigravity" }, func(ctx context.Context, prompts engine.AgentMessages, _ engine.AgentContext, _ engine.AgentLoopConfig, emit engine.EventSink) error {
+		n := turns.Add(1)
+		_ = emit(ctx, engine.AgentStartEvent{})
+		var generated engine.AgentMessages
+		for _, p := range prompts {
+			if n == 1 {
+				var content ai.UserContent
+				if um, ok := p.(ai.UserMessage); ok {
+					content = um.Content
+				} else if um, ok := p.(*ai.UserMessage); ok {
+					content = um.Content
+				}
+				if content.Text != nil {
+					firstPrompt = *content.Text
+				} else {
+					for _, blk := range content.Blocks {
+						if tc, ok := blk.(*ai.TextContent); ok {
+							firstPrompt += tc.Text
+						}
+					}
+				}
+			}
+			_ = emit(ctx, engine.MessageStartEvent{Message: p})
+			_ = emit(ctx, engine.MessageEndEvent{Message: p})
+			generated = append(generated, p)
+		}
+		_ = emit(ctx, engine.TurnStartEvent{})
+		reply := "Implemented first pass of auth refactor."
+		if n >= 2 {
+			reply = "Verified everything.\n<persistent_finish>Auth refactor complete and tested</persistent_finish>"
+		}
+		am := ai.AssistantMessage{
+			Provider:   "antigravity",
+			Model:      "gemini-4-neon",
+			StopReason: ai.StopReasonStop,
+			Content:    ai.AssistantContent{&ai.TextContent{Text: reply}},
+		}
+		_ = emit(ctx, engine.MessageStartEvent{Message: am})
+		_ = emit(ctx, engine.MessageEndEvent{Message: am})
+		_ = emit(ctx, engine.TurnEndEvent{Message: am})
+		generated = append(generated, am)
+		_ = emit(ctx, engine.AgentEndEvent{Messages: generated})
+		return nil
+	})
+
+	if IsSelected(mgr) {
+		t.Fatal("expected IsSelected=false initially")
+	}
+	if !sess.ExtensionRunner().ExecuteCommand(t.Context(), "persistent", "arm") {
+		t.Fatal("persistent arm command did not run")
+	}
+	if !IsSelected(mgr) {
+		t.Fatal("expected IsSelected=true after arm")
+	}
+
+	// Normal prompt without /persistent start should auto-run multiple rounds while preserving user text.
+	if err := sess.PromptSync(t.Context(), "Refactor auth middleware"); err != nil {
+		t.Fatalf("armed prompt: %v", err)
+	}
+	if firstPrompt != "Refactor auth middleware" {
+		t.Fatalf("round 1 user prompt was mutated: %q", firstPrompt)
+	}
+	if turns.Load() != 2 {
+		t.Fatalf("armed turns = %d, want 2", turns.Load())
+	}
+	got := stateFromBranch(mgr, DefaultConfig())
+	if got.Status != StatusDone || !got.AutoRearm || got.Objective != "Refactor auth middleware" {
+		t.Fatalf("post-run state = %+v", got)
+	}
+	if !IsSelected(mgr) {
+		t.Fatal("expected IsSelected=true to persist after AutoRearm completion")
+	}
+
+	// Disarming (e.g. switching Reasoning away from persistent) clears selection.
+	if !sess.ExtensionRunner().ExecuteCommand(t.Context(), "persistent", "disarm") {
+		t.Fatal("persistent disarm command did not run")
+	}
+	if IsSelected(mgr) {
+		t.Fatal("expected IsSelected=false after disarm")
+	}
+}
+
+func TestArmedSettingAutoArmsNewEmptySession(t *testing.T) {
+	settings, err := config.NewSettingsManager(t.TempDir(), config.WithAgentDir(t.TempDir()))
+	if err != nil {
+		t.Fatalf("NewSettingsManager: %v", err)
+	}
+	settings.SetPluginEnabled("persistent", true)
+	settings.SetPluginSetting("persistent", "armed", true)
+	if !IsArmedSetting(settings) {
+		t.Fatal("expected IsArmedSetting=true")
+	}
+	model := ai.Model{ID: "gemini-4-neon", Name: "Gemini 4 Neon", Provider: "antigravity", API: "antigravity"}
+	_, mgr := newTestSession(t, model, nil, Options{Settings: settings})
+	if !IsSelected(mgr) {
+		t.Fatal("expected new empty session to auto-arm when settings.plugins.persistent.armed=true")
+	}
+	got := stateFromBranch(mgr, DefaultConfig())
+	if got.Status != StatusArmed || !got.AutoRearm {
+		t.Fatalf("auto-armed state = %+v", got)
+	}
+}

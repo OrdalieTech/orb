@@ -1020,6 +1020,35 @@ func TestRunCLIModelsListsAndSetsTheDefault(t *testing.T) {
 	if code := use("nope", "x"); code == 0 {
 		t.Fatal("models use accepted a model that is not signed in")
 	}
+	// Enabling persistent plugin exposes "persistent" as a virtual reasoning level while keeping settings.json pi-compatible.
+	if code := use(provider, id, "persistent"); code == 0 {
+		t.Fatal("models use accepted persistent while plugin is disabled")
+	}
+	if code := runCLI(context.Background(), []string{"plugins", "enable", "persistent"}, cliStreams{Stdin: strings.NewReader(""), Stdout: io.Discard, Stderr: io.Discard}); code != 0 {
+		t.Fatalf("plugins enable persistent: code %d", code)
+	}
+	if _, now := models(); !slices.Contains(now.Levels, "persistent") {
+		t.Fatalf("expected persistent in levels after enabling plugin: %+v", now.Levels)
+	}
+	if code := use(provider, id, "persistent"); code != 0 {
+		t.Fatalf("models use persistent: code %d", code)
+	}
+	if _, now := models(); now.Thinking != "persistent" {
+		t.Fatalf("default thinking after models use persistent = %q, want persistent", now.Thinking)
+	}
+	var rawSettings map[string]any
+	if raw, err := os.ReadFile(filepath.Join(agentDir, "settings.json")); err != nil || json.Unmarshal(raw, &rawSettings) != nil {
+		t.Fatalf("read settings.json: %v", err)
+	}
+	if got, _ := rawSettings["defaultThinkingLevel"].(string); got == "persistent" || got == "" {
+		t.Fatalf("settings.json defaultThinkingLevel must stay pi-compatible, got %q", got)
+	}
+	if code := use(provider, id, "low"); code != 0 {
+		t.Fatalf("models use low after persistent: code %d", code)
+	}
+	if _, now := models(); now.Thinking != "low" {
+		t.Fatalf("default thinking after switching back to low = %q, want low", now.Thinking)
+	}
 }
 
 func TestUpstreamPinMatchesVersionConstants(t *testing.T) {

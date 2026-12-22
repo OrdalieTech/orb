@@ -27,6 +27,7 @@ import (
 	"github.com/OrdalieTech/orb/internal/jsonwire"
 	"github.com/OrdalieTech/orb/mitosis"
 	"github.com/OrdalieTech/orb/mitosis/protocol"
+	"github.com/OrdalieTech/orb/plugins/persistent"
 	"github.com/OrdalieTech/orb/plugins/usage"
 )
 
@@ -624,6 +625,10 @@ func (a *Attachment) inspect(known string) json.RawMessage {
 			d.Model, d.Provider = state.Model.Name, string(state.Model.Provider)
 		}
 		d.Thinking = string(state.ThinkingLevel)
+		persistentOn := hasPersistentCommand(session)
+		if persistentOn && persistent.IsSelected(session.Manager()) {
+			d.Thinking = persistent.LevelName
+		}
 		stats := session.GetSessionStats()
 		d.Stats = &stats
 		if a.options.Usage != nil {
@@ -636,6 +641,9 @@ func (a *Attachment) inspect(known string) json.RawMessage {
 			row := mitosis.Model{ID: model.ID, Provider: string(model.Provider), Name: model.Name, Score: model.Score, Older: model.Older}
 			for _, level := range ai.SupportedThinkingLevels(&model.Model) {
 				row.Thinking = append(row.Thinking, string(level))
+			}
+			if persistentOn && len(row.Thinking) > 0 {
+				row.Thinking = append(row.Thinking, persistent.LevelName)
 			}
 			d.Models = append(d.Models, row)
 		}
@@ -906,11 +914,29 @@ func (a *Attachment) dispatch(r mitosis.Request) {
 				if model.ID != p.Model || string(model.Provider) != p.Provider {
 					continue
 				}
-				if p.Thinking != nil && !slices.Contains(ai.SupportedThinkingLevels(&model), *p.Thinking) {
+				supported := ai.SupportedThinkingLevels(&model)
+				if p.Thinking != nil && string(*p.Thinking) == persistent.LevelName {
+					if !hasPersistentCommand(s) || len(supported) == 0 {
+						err = mitosis.Fail("invalid_params")
+						break
+					}
+					top := supported[len(supported)-1]
+					if err = s.SetModelAndThinking(ctx, model, &top); err == nil {
+						if runner := s.ExtensionRunner(); runner != nil {
+							runner.ExecuteCommand(ctx, "persistent", "arm")
+						}
+					}
+					break
+				}
+				if p.Thinking != nil && !slices.Contains(supported, *p.Thinking) {
 					err = mitosis.Fail("invalid_params")
 					break
 				}
-				err = s.SetModelAndThinking(ctx, model, p.Thinking)
+				if err = s.SetModelAndThinking(ctx, model, p.Thinking); err == nil && p.Thinking != nil && hasPersistentCommand(s) && persistent.IsSelected(s.Manager()) {
+					if runner := s.ExtensionRunner(); runner != nil {
+						runner.ExecuteCommand(ctx, "persistent", "disarm")
+					}
+				}
 				break
 			}
 		}
@@ -1391,6 +1417,18 @@ func (a *Attachment) pulse() string {
 	}
 	sum := sha256.Sum256([]byte(strings.Join([]string{t.SessionID, t.Revision, t.ExecutionID, leaf, input, name, model, string(state.ThinkingLevel), limits, strconv.FormatUint(s.ModelRevision(), 10), string(mitosis.JSON(s.Slots()))}, "\x00")))
 	return base64.RawURLEncoding.EncodeToString(sum[:12])
+}
+
+func hasPersistentCommand(s *runtime.AgentSession) bool {
+	if s == nil {
+		return false
+	}
+	for _, c := range s.Commands() {
+		if c.Name == "persistent" {
+			return true
+		}
+	}
+	return false
 }
 
 // isUserMessageEntry reads the entry's decoded message, made once: reading the role from its JSON

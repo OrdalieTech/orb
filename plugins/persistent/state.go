@@ -13,16 +13,18 @@ import (
 const (
 	// StateEntryType is the session custom entry type used to persist durable run snapshots.
 	StateEntryType = "persistent:state"
+	// LevelName is the virtual reasoning level exposed in Reasoning pickers when this plugin is enabled.
+	LevelName = "persistent"
 
-	DefaultMaxRounds          = 50
-	DefaultMaxMinutes         = 120
-	DefaultMaxErrors          = 3
-	DefaultMaxParallelAgents  = 4
-	DefaultVerifyTimeoutSecs  = 180
-	maxAllowedRounds          = 500
-	maxAllowedMinutes         = 1440
-	maxAllowedParallelAgents  = 8
-	verifyOutputLimitBytes    = 8 * 1024
+	DefaultMaxRounds         = 50
+	DefaultMaxMinutes        = 120
+	DefaultMaxErrors         = 3
+	DefaultMaxParallelAgents = 4
+	DefaultVerifyTimeoutSecs = 180
+	maxAllowedRounds         = 500
+	maxAllowedMinutes        = 1440
+	maxAllowedParallelAgents = 8
+	verifyOutputLimitBytes   = 8 * 1024
 )
 
 // Status describes the lifecycle state of a persistent run.
@@ -30,6 +32,7 @@ type Status string
 
 const (
 	StatusIdle    Status = "idle"
+	StatusArmed   Status = "armed"
 	StatusActive  Status = "active"
 	StatusPaused  Status = "paused"
 	StatusDone    Status = "done"
@@ -38,6 +41,7 @@ const (
 
 // Config holds plugin defaults parsed from settings.plugins.persistent.
 type Config struct {
+	Armed                bool
 	DefaultMaxRounds     int
 	DefaultMaxMinutes    int
 	MaxConsecutiveErrors int
@@ -80,6 +84,13 @@ func FromSettings(raw map[string]any) (Config, error) {
 		}
 		*dst = int(f)
 		return nil
+	}
+	if v, ok := raw["armed"]; ok && v != nil {
+		b, okBool := v.(bool)
+		if !okBool {
+			return Config{}, fmt.Errorf("persistent.armed must be a boolean")
+		}
+		cfg.Armed = b
 	}
 	if err := intSetting("defaultMaxRounds", 1, maxAllowedRounds, &cfg.DefaultMaxRounds); err != nil {
 		return Config{}, err
@@ -134,6 +145,7 @@ type RunState struct {
 	LastVerification     *VerificationResult `json:"lastVerification,omitempty"`
 	StartedAt            int64               `json:"startedAt"`
 	ConsecutiveErrors    int                 `json:"consecutiveErrors"`
+	AutoRearm            bool                `json:"autoRearm,omitempty"`
 	Reason               string              `json:"reason,omitempty"`
 	Summary              string              `json:"summary,omitempty"`
 }
@@ -147,6 +159,26 @@ func NewIdleState(cfg Config) RunState {
 		MaxMinutes:           cfg.DefaultMaxMinutes,
 		MaxConsecutiveErrors: cfg.MaxConsecutiveErrors,
 		MaxParallelAgents:    cfg.MaxParallelAgents,
+	}
+}
+
+// NewArmedState returns an armed state ready to start a persistent run on the next user message.
+func NewArmedState(cfg Config) RunState {
+	s := NewIdleState(cfg)
+	s.Status = StatusArmed
+	s.AutoRearm = true
+	return s
+}
+
+// IsSelectedState reports whether the Reasoning picker should show "persistent" as selected.
+func IsSelectedState(s RunState) bool {
+	switch s.Status {
+	case StatusArmed, StatusActive:
+		return true
+	case StatusDone, StatusStopped, StatusPaused:
+		return s.AutoRearm
+	default:
+		return false
 	}
 }
 
@@ -194,7 +226,7 @@ func RestoreState(raw json.RawMessage, cfg Config) RunState {
 		return base
 	}
 	switch snap.Status {
-	case StatusIdle, StatusActive, StatusPaused, StatusDone, StatusStopped:
+	case StatusIdle, StatusArmed, StatusActive, StatusPaused, StatusDone, StatusStopped:
 	default:
 		return base
 	}
@@ -204,6 +236,12 @@ func RestoreState(raw json.RawMessage, cfg Config) RunState {
 		base.VerifyCommand = snap.VerifyCommand
 		base.VerifyCwd = snap.VerifyCwd
 		return base
+	}
+	if snap.Status == StatusArmed {
+		armed := NewArmedState(cfg)
+		armed.VerifyCommand = snap.VerifyCommand
+		armed.VerifyCwd = snap.VerifyCwd
+		return armed
 	}
 	if snap.MaxRounds < 1 {
 		snap.MaxRounds = cfg.DefaultMaxRounds
@@ -310,6 +348,12 @@ func (s RunState) FormatStatusLine(now time.Time) string {
 			return fmt.Sprintf("persistent: idle (verify: %s)", truncate(s.VerifyCommand, 40))
 		}
 		return ""
+	case StatusArmed:
+		line := "persistent: ready"
+		if s.VerifyCommand != "" {
+			line += " · verify gate"
+		}
+		return line
 	case StatusActive:
 		rem := int(math.Ceil(s.RemainingTime(now).Minutes()))
 		line := fmt.Sprintf("persistent: active · round %d/%d · %dm left", s.Rounds, s.MaxRounds, max(0, rem))

@@ -294,22 +294,54 @@ func (a *app) modelSheet() {
 				if t == nil || len(t.Levels) == 0 {
 					return
 				}
-				ui.Row().Style(s.Width(s.Fill), s.Padding(4, 8), s.Gap(2), s.Align(s.Center)).Children(func() {
-					ui.Text("reasoning").Style(s.Grow(1), s.FontSize(secondary), s.TextColor(pal.faint), s.SingleLine(true))
+				renderPills := func() {
+					compact := len(t.Levels) > 5
+					padH := float32(7)
+					if compact {
+						padH = 5
+					}
 					for _, l := range t.Levels {
+						l := l
 						on := l == t.Thinking
-						key := ui.Row().Key("lv:"+l).Role(ui.RoleButton).Label(l).Style(s.Padding(2, 7), s.Radius(keyR), s.Align(s.Center))
+						lbl := l
+						if compact {
+							lbl = strings.NewReplacer("minimal", "min", "medium", "med", "persistent", "persist").Replace(l)
+						}
+						key := ui.Row().Key("lv:"+l).Role(ui.RoleButton).Label(l).Style(s.Padding(2, padH), s.Radius(keyR), s.Align(s.Center))
+						ink := pal.meta
 						if on {
-							key.Style(s.Background(pal.fg))
+							if l == "persistent" {
+								key.Style(s.Background(s.Hex("#3B6CF6")))
+								ink = s.Hex("#FFFFFF")
+							} else {
+								key.Style(s.Background(pal.fg))
+								ink = s.LightDark(light.raised, dark.sunk)
+							}
 						} else {
 							hover(key, s.LightDark(light.recessed, dark.track))
 						}
 						key.Children(func() {
-							ui.Text(l).Style(s.Font(machine), s.FontSize(12), s.TextColor(map[bool]s.Color{true: s.LightDark(light.raised, dark.sunk), false: pal.meta}[on]), s.SingleLine(true))
+							ui.Text(lbl).Style(s.Font(machine), s.FontSize(12), s.TextColor(ink), s.SingleLine(true))
 						})
 						onPress(key, func() { setLevel(l) })
 					}
-				})
+				}
+				if len(t.Levels) > 4 {
+					ui.Column().Style(s.Width(s.Fill), s.Padding(4, 8), s.Gap(4)).Children(func() {
+						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
+							ui.Text("reasoning").Style(s.Grow(1), s.FontSize(secondary), s.TextColor(pal.faint), s.SingleLine(true))
+							if desc := reasoning[t.Thinking]; desc != "" {
+								ui.Text(desc).Style(s.FontSize(11.5), s.TextColor(pal.faint), s.SingleLine(true))
+							}
+						})
+						ui.Row().Style(s.Width(s.Fill), s.Gap(2), s.Align(s.Center)).Children(renderPills)
+					})
+				} else {
+					ui.Row().Style(s.Width(s.Fill), s.Padding(4, 8), s.Gap(2), s.Align(s.Center)).Children(func() {
+						ui.Text("reasoning").Style(s.Grow(1), s.FontSize(secondary), s.TextColor(pal.faint), s.SingleLine(true))
+						renderPills()
+					})
+				}
 			})
 			// The account the model's provider uses, and the providers.
 			ui.DynamicOn(func() string {
