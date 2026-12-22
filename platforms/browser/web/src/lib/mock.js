@@ -1658,7 +1658,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
           job.started = started;
           t.processes.unshift(job);
         }
-        runEntry(t, { detail: a.target });
+        runEntry(t, { detail: `${a.doing} ${a.target}` });
         patch(run);
         emitState();
         emitHome();

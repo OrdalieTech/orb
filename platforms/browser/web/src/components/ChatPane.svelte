@@ -17,6 +17,10 @@
   let dismissedActing = $state(false);
   let assetsOpen = $state(false);
   let dockH = $state(0);
+  let composerH = $state(0);
+  let colH = $state(0);
+  // The log's new message chip, drawn in the dock in the pill's place.
+  let chip = $state(null);
 
   $effect(() => {
     if (!tab.acting) dismissedActing = false;
@@ -93,6 +97,7 @@
 
   <VirtualTranscript
     bind:this={transcriptRef}
+    bind:chip
     tabId={tab.id}
     {rows}
     earlier={!!tab.earlier}
@@ -104,15 +109,15 @@
     status={tab.status || ""}
     sync={tab.sync || ""}
     dockSpace={dockH}
+    composerSpace={composerH}
+    pieces={colH - composerH > 2}
     waiting={!!tab.waiting}
-    remote={!machine?.self}
-    {hue}
     onEarlier={() => orb.send({ do: "earlier", tab: tab.id })}
   />
 
   <!-- The dock floats over the bottom of the log: the running pill, then the composer. -->
   <div class="dock" bind:clientHeight={dockH}>
-    <div class="dock-col">
+    <div class="dock-col" bind:clientHeight={colH}>
     {#if visibleSlots.length > 0}
       <div class="slots">
         {#each visibleSlots as s (s.key)}
@@ -132,15 +137,17 @@
       <ChatAssets {tab} {assets} onClose={() => (assetsOpen = false)} />
     {/if}
 
-    <LiveActivityBar {tab} {activity} {rows} {entry} />
+    <LiveActivityBar {tab} {activity} {rows} {entry} {chip} remote={!machine?.self} {hue} onChip={() => transcriptRef?.openChip()} />
 
-    <PromptBox
-      {tab}
-      assetsCount={assets.total}
-      {assetsOpen}
-      onToggleAssets={() => (assetsOpen = !assetsOpen)}
-      onSent={() => transcriptRef?.scrollToBottom()}
-    />
+    <div bind:clientHeight={composerH}>
+      <PromptBox
+        {tab}
+        assetsCount={assets.total}
+        {assetsOpen}
+        onToggleAssets={() => (assetsOpen = !assetsOpen)}
+        onSent={how => { if (how !== "queue") transcriptRef?.scrollToBottom(); }}
+      />
+    </div>
     </div>
   </div>
 </div>
@@ -155,6 +162,8 @@
     position: relative;
     overflow: hidden;
     background: var(--panel);
+    /* Under the composer: the log stops at its top edge, so this strip stays the panel's. */
+    --dock-pad: 18px;
   }
   .head {
     display: flex;
@@ -248,7 +257,7 @@
     left: 0;
     right: 0;
     bottom: 0;
-    padding: 0 24px 18px;
+    padding: 0 24px var(--dock-pad);
     z-index: 3;
     pointer-events: none;
   }
@@ -260,8 +269,10 @@
     width: 100%;
     max-width: var(--col);
     margin: 0 auto;
-    pointer-events: auto;
+    pointer-events: none;
   }
+  /* Only what floats takes the pointer: between and beside them the log stays selectable. */
+  .dock-col > :global(*) { pointer-events: auto; }
   .slots { display: flex; flex-direction: column; gap: 2px; }
   .slot-line {
     display: block;
@@ -270,6 +281,7 @@
     border: 0;
     border-radius: var(--r-row);
     background: var(--float);
+    box-shadow: var(--lift-pill);
     text-align: left;
     font: var(--caption)/1.5 var(--font-mono);
     color: var(--mute);
@@ -291,7 +303,8 @@
     .right { gap: 12px; }
     .fig .lt { font-size: 17px; margin-right: 0; }
     .fig .cap { display: none; }
-    .dock { padding: 0 10px calc(10px + var(--sab)); }
+    .chat-pane { --dock-pad: calc(10px + var(--sab)); }
+    .dock { padding: 0 10px var(--dock-pad); }
   }
   /* The narrowest phones give the title the room: the run's clock stays, the cost goes. */
   @media (max-width: 419px) {

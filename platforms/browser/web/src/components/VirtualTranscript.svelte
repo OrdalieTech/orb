@@ -23,7 +23,7 @@
   import MessageMenu from "./MessageMenu.svelte";
   import { actionEffect, messageActions, messageTarget } from "../lib/actions.js";
   import { bubbleRuns, bubbleSpace } from "../lib/bubbles.js";
-  import { answerStart, arrivals, chipLabel, lastYouIndex, newMessageStart, silentRow } from "../lib/log.js";
+  import { answerStart, arrivals, lastYouIndex, newMessageStart, silentRow } from "../lib/log.js";
   import { blocksToMarkdown } from "../lib/markdownCopy.js";
   import { firstLine } from "../lib/pill.js";
   import { easeOut, reduced } from "../lib/motion.js";
@@ -40,9 +40,10 @@
     status = "",
     sync = "",
     dockSpace = 0, // the floating dock's height: the log scrolls under it
+    composerSpace = 0, // the composer's height: the log runs down to its top edge
+    pieces = false, // the dock floats more than the composer (process rows, pill, chip, queued)
+    chip = $bindable(null), // the new message chip, drawn by the dock in the pill's place
     waiting = false, // the run answered and its turn waits on background work
-    remote = false, // not this computer's conversation: the chip carries its device diamond
-    hue = 0,
     onEarlier = () => {},
   } = $props();
 
@@ -55,8 +56,11 @@
   let pinned = $state(true);
   // The end of the log is out of view: only then is there a latest to jump to.
   let behind = $state(false);
+  let under = $state(false); // any of the log lies below the end: it fades under the dock
   function measureBehind() {
-    behind = !!scroller && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > 24;
+    const below = scroller ? scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight : 0;
+    behind = below > 24;
+    under = below > 1;
   }
 
   // Height cache keyed by row.k, persisted while this component stays mounted for the tab.
@@ -619,8 +623,10 @@
   const seenBottom = () => scrollTop + viewportHeight - dockSpace;
   const startSeen = i => rowTop(i) >= scrollTop - 1 && rowTop(i) + 18 <= seenBottom();
 
-  // Scroll so row i's first line sits just under the header: eased 240 ms (cut under reduced
-  // motion), then held there while the rows around it are measured.
+  // Scroll so row i's first line sits just under the header, where the log's top fade ends so
+  // it reads whole: eased 240 ms (cut under reduced motion), then held there while the rows
+  // around it are measured.
+  const UNDER = 32;
   let easing = 0;
   function bringToTop(i) {
     if (!scroller || i < 0 || i >= rows.length) return;
@@ -628,9 +634,9 @@
     letGo();
     pinned = false;
     const key = rows[i].k;
-    const to = () => Math.max(0, Math.min(scroller.scrollHeight - scroller.clientHeight, rowTop(i) - 12));
+    const to = () => Math.max(0, Math.min(scroller.scrollHeight - scroller.clientHeight, rowTop(i) - UNDER));
     const settle = () => {
-      anchor = { key, offset: 12 };
+      anchor = { key, offset: UNDER };
       holdAnchor();
     };
     if (reduced()) {
@@ -648,6 +654,11 @@
     easing = requestAnimationFrame(frame);
   }
 
+  // The dock's chip: to where the new message starts.
+  export function openChip() {
+    if (chip) bringToTop(rows.findIndex(r => r.k === chip.key));
+  }
+
   // Your last message: a band under the header while it is scrolled above the log's top edge.
   let youAt = $derived(lastYouIndex(rows));
   let youLine = $derived(youAt >= 0 ? firstLine(rows[youAt].text || (rows[youAt].images?.length ? "Images" : "")) : "");
@@ -655,7 +666,6 @@
 
   // New message: when the agent finishes while the start of its new message is not on screen, or
   // messages arrive from elsewhere while scrolled up. It goes once that start is seen.
-  let chip = $state(null); // { key, count }
   let wasWorking = untrack(() => busy && !waiting);
   $effect(() => {
     const working = busy && !waiting;
@@ -718,6 +728,12 @@
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <div
     class="transcript scroll"
+    class:above={scrollTop > 1}
+    class:banded={band}
+    class:below={under}
+    class:pieces
+    style:--composer="{composerSpace}px"
+    style:--dock="{dockSpace}px"
     role="log"
     aria-live="off"
     aria-label="Messages"
@@ -777,7 +793,7 @@
               {#if from >= 0}
                 <!-- The whole answer, as markdown; shown under the latest answer, on hover for the rest. -->
                 <div class="answer-acts" class:latest={!busy && visibleRange.start + i === lastAnswer} data-no-copy>
-                  <button type="button" class="act" onclick={() => copyAnswer(from, visibleRange.start + i)}>{copied === row.k ? "copied" : "copy"}</button>
+                  <button type="button" class="act" onclick={() => copyAnswer(from, visibleRange.start + i)}>{copied === row.k ? "copied" : "copy answer"}</button>
                 </div>
               {/if}
             </div>
@@ -785,7 +801,7 @@
         </div>
       {/if}
 
-      <div class="tail-space" style:padding-bottom="{dockSpace + 14 + slack}px">
+      <div class="tail-space" style:padding-bottom="{dockSpace + 12 + slack}px">
         {#if streaming}
           <span class="caret" aria-hidden="true"></span>
         {:else if showingTailWorking && (!hasLiveActivity || status === 'reconnecting')}
@@ -816,14 +832,8 @@
     </button>
   {/if}
 
-  {#if chip}
-    <button class="new-chip press" type="button" style:bottom="{dockSpace + 10}px" transition:bandT
-      onclick={() => bringToTop(rows.findIndex(r => r.k === chip.key))}>
-      {#if remote}<i class="dev" style:--u={hue ? `var(--hue${hue})` : undefined} aria-hidden="true"></i>{/if}
-      <span aria-hidden="true">↓</span>{chipLabel(chip.count)}
-    </button>
-  {:else if !pinned && behind && rows.length > 0}
-    <button class="jump-live press" type="button" style:bottom="{dockSpace + 10}px" onclick={scrollToBottom} title="Jump to the end (End)">
+  {#if !chip && !pinned && behind && rows.length > 0}
+    <button class="jump-live press" type="button" style:bottom="{dockSpace + 6}px" onclick={scrollToBottom} title="Jump to the end (End)">
       <span class="key">end</span>latest
     </button>
   {/if}
@@ -845,9 +855,24 @@
     overflow-wrap: anywhere;
     contain: layout style;
     padding: 0 24px;
-    -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 48px);
-    mask-image: linear-gradient(180deg, transparent 0, #000 48px);
+    /* The log fades under the header over 32 while more of it lies above, and runs down to the
+       composer's top edge (docs/DESIGN.md, Conversation). While more lies below it fades into
+       the panel from 24 above the dock's top edge to 16 below it and stays under the panel from
+       there down, so no fragment of text peeks between the dock's rows; with nothing over the
+       composer, its last 32 fade. --solid and --clear are measured up from the pane's bottom. */
+    --edge: calc(var(--composer, 0px) + var(--dock-pad, 0px));
+    --fs: 0px;
+    --ft: 0px;
+    --solid: var(--edge);
+    --clear: var(--edge);
+    -webkit-mask-image: linear-gradient(180deg, transparent 0, transparent var(--fs), #000 var(--ft), #000 calc(100% - var(--solid)), transparent calc(100% - var(--clear)));
+    mask-image: linear-gradient(180deg, transparent 0, transparent var(--fs), #000 var(--ft), #000 calc(100% - var(--solid)), transparent calc(100% - var(--clear)));
   }
+  .transcript.above { --ft: 32px; }
+  /* Under your last message's band the log fades in over 12 from its edge. */
+  .transcript.banded { --fs: 28px; --ft: 40px; }
+  .transcript.below { --solid: calc(var(--edge) + 32px); }
+  .transcript.below.pieces { --solid: calc(var(--dock) + 24px); --clear: calc(var(--dock) - 16px); }
   .transcript:focus-visible { outline: 0; }
   .chat-col {
     width: 100%;
@@ -921,9 +946,9 @@
     font: 400 12px var(--font-human);
     pointer-events: none;
   }
-  .tail-space {
-    padding-top: 8px;
-  }
+  /* What the tail shows (the caret, a status) sits 8 under the last row; an empty tail adds
+     nothing, so at rest the last line clears the dock by its 12. */
+  .tail-space > :first-child { margin-top: 8px; }
   .caret {
     display: block;
     width: 8px;
@@ -955,9 +980,10 @@
     text-align: left;
     white-space: pre-wrap;
   }
+  /* The jump to latest key: at the column's right edge, the chip's height. */
   .jump-live {
     position: absolute;
-    right: 24px;
+    right: max(24px, calc((100% - var(--col)) / 2));
     bottom: 10px;
     display: inline-flex;
     align-items: center;
@@ -985,12 +1011,15 @@
     cursor: pointer;
   }
   .act:hover { color: var(--fg); }
+  /* The whole answer's copy shows under the latest answer only, on hover for the rest; a touch
+     screen has no hover, so there the rest stay hidden (the held message's menu copies them). */
+  .answer-acts:not(.latest) { opacity: 0; transition: opacity var(--t-fast) var(--ease-out); }
+  .answer-acts:not(.latest):focus-within { opacity: 1; }
   @media (hover: hover) {
-    .answer-acts:not(.latest) { opacity: 0; transition: opacity var(--t-fast) var(--ease-out); }
-    .virt-row:hover .answer-acts, .answer-acts:focus-within { opacity: 1; }
+    .virt-row:hover .answer-acts { opacity: 1; }
   }
-  /* Your last message: 28 tall under the header, the column's width, the pill's fill at 92% with
-     a hairline under it. */
+  /* Your last message: 28 tall under the header, the column's width, on the pill's fill, opaque
+     (at 92% the text scrolling under it showed through its words), with a hairline under it. */
   .you-band {
     position: absolute;
     top: 0;
@@ -1004,7 +1033,7 @@
     border: 0;
     border-bottom: 1px solid var(--track);
     border-radius: 0 0 var(--r-row) var(--r-row);
-    background: color-mix(in srgb, var(--float) 92%, transparent);
+    background: var(--float);
     color: var(--meta);
     font: 400 12.5px var(--font-human);
     text-align: left;
@@ -1014,29 +1043,6 @@
   .you-band .arr { flex-shrink: 0; color: var(--faint); }
   .you-text { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .you-band:hover .you-text { color: var(--fg); }
-  /* New message: in the pill's place, a capsule on the pill's fill. */
-  .new-chip {
-    position: absolute;
-    left: 0;
-    right: 0;
-    z-index: 4;
-    width: max-content;
-    max-width: calc(100% - 32px);
-    height: 32px;
-    margin: 0 auto;
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    padding: 0 14px;
-    border: 0;
-    border-radius: var(--round);
-    background: var(--float);
-    box-shadow: var(--lift-pill);
-    color: var(--fg);
-    font: 400 13px var(--font-human);
-    cursor: pointer;
-  }
-  .new-chip .dev { width: 7px; height: 7px; transform: rotate(45deg); background: var(--u, var(--fg)); flex-shrink: 0; }
   @media (max-width: 799px) {
     .transcript { padding: 0 16px; }
     .you-band { width: calc(100% - 32px); }

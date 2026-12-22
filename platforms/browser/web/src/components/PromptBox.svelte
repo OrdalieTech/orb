@@ -279,7 +279,8 @@
     clearAttachments();
     histIdx = -1;
     dismissed = null;
-    onSent();
+    // A queued message waits in the dock, so the log stays where it is read.
+    onSent(tab?.busy && mode === "queue" ? "queue" : "send");
     try {
       await orb.submitMessage(tab?.id || "", payload, mode, tileId);
     } catch (err) {
@@ -569,7 +570,7 @@
       onkeyup={onKeyUp}
       onkeydown={onKeyDown}
       onpaste={onPaste}
-      placeholder={tab ? (busy ? (touchFirst() ? "Queue a message, or steer" : `Queue a message, or ${modKey("⏎")} to steer`) : "Message, or / for commands") : homePlaceholder}
+      placeholder={tab ? (busy ? (touchFirst() ? "Steer the run, or queue for its end" : `Steer the run, or ${modKey("⏎")} to queue for its end`) : "Message, or / for commands") : homePlaceholder}
       aria-label="Message"
     ></textarea>
   </div>

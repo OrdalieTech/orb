@@ -3,6 +3,7 @@
   import { orb } from "../lib/store.svelte.js";
   import { clock, liveStep } from "../lib/instrument.js";
   import { capRows, LINGER_MS, listRows, listWanted, pillSlot, pillState, queuedRows, rowStamp } from "../lib/pill.js";
+  import { chipLabel } from "../lib/log.js";
   import Stamp from "./Stamp.svelte";
   import Trace from "./Trace.svelte";
   import { easeOut, reduced } from "../lib/motion.js";
@@ -11,8 +12,9 @@
   // list, Queued messages): 作業中 and the step in the present with `+N`, the live trace, the run's
   // time and esc. A turn left open on background work says 待機 and `waiting on` its newest job.
   // Over it, the process list of everything else the turn runs; under it, what was sent during
-  // the run and has not landed.
-  let { tab, activity, rows = [], entry = null } = $props();
+  // the run and has not landed. chip: the log's new message chip, which takes the pill's place
+  // (never both, docs/DESIGN.md, New message chip); remote and hue give it the device diamond.
+  let { tab, activity, rows = [], entry = null, chip = null, remote = false, hue = 0, onChip = () => {} } = $props();
 
   let tabKey = $derived(tab?.id || "");
   // The view reports a turn left open on background work as waiting, not busy: the pill stays.
@@ -145,7 +147,12 @@
   </div>
 {/if}
 
-{#if deferred}
+{#if chip}
+  <button type="button" class="new-chip press" in:pillIn out:fadeOut onclick={onChip}>
+    {#if remote}<span class="dev" style:--u={hue ? `var(--hue${hue})` : undefined} aria-hidden="true"></span>{/if}
+    <span aria-hidden="true">↓</span>{chipLabel(chip.count)}
+  </button>
+{:else if deferred}
   <button type="button" class="pill ask press" in:pillIn out:fadeOut onclick={() => orb.openAsk(tab.id)}>
     <Stamp state="asking" />
     <span class="what">{tab.ask.title || tab.ask.message || "A question waits"}</span>
@@ -206,7 +213,7 @@
     border-radius: var(--round);
     background: var(--float);
     /* Lighter than the other floating controls (owner on the Duo: "too big shadow"). */
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+    box-shadow: var(--float-ring), 0 1px 3px rgba(0, 0, 0, 0.05);
     font-size: var(--ui);
     color: var(--mute);
     min-width: 0;
@@ -253,13 +260,16 @@
   .stop .key { background: var(--float-hover); }
   .stop:hover .key { color: var(--fg); }
 
-  /* The process list: one quiet line per process on the pill's fill, newest last. */
-  .procs {
+  /* The process list: one quiet line per process on the pill's fill, newest last. It shares
+     its width and edges with the queued rows; the pill and the chip centre over them. */
+  .procs, .queued {
     align-self: center;
+    width: min(600px, 100%);
+  }
+  .procs {
     display: flex;
     flex-direction: column;
     gap: 2px;
-    width: min(600px, 100%);
     max-height: min(40dvh, 300px);
     overflow-y: auto;
   }
@@ -274,7 +284,7 @@
     border: 0;
     border-radius: var(--r-box);
     background: var(--float);
-    box-shadow: var(--lift-pill);
+    box-shadow: var(--float-ring), var(--lift-pill);
     color: var(--fg);
     font-size: var(--secondary);
     text-align: left;
@@ -291,6 +301,7 @@
     padding: 8px 12px;
     border-radius: var(--r-box);
     background: var(--float);
+    box-shadow: var(--float-ring), var(--lift-pill);
     max-height: 160px;
     overflow: auto;
   }
@@ -308,10 +319,29 @@
     padding: 6px 12px;
     border-radius: var(--r-box);
     background: var(--float);
+    box-shadow: var(--float-ring), var(--lift-pill);
   }
   .qtag { flex-shrink: 0; font: 400 12px var(--font-mono); color: var(--faint); }
   .qtext { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; color: var(--fg); }
-  .qmore { padding: 2px 12px; font: 400 12px var(--font-mono); color: var(--faint); }
+  /* Over the log it needs a fill of its own to stay readable: a small capsule like the rows. */
+  .qmore { align-self: flex-start; padding: 2px 10px; border-radius: var(--round); background: var(--float); box-shadow: var(--float-ring), var(--lift-pill); font: 400 12px var(--font-mono); color: var(--faint); }
+  /* New message: in the pill's place, a capsule on the pill's fill. */
+  .new-chip {
+    align-self: center;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    max-width: 100%;
+    height: 32px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: var(--round);
+    background: var(--float);
+    box-shadow: var(--float-ring), var(--lift-pill);
+    color: var(--fg);
+    font: 400 13px var(--font-human);
+    cursor: pointer;
+  }
 
   @media (max-width: 799px) {
     .tr { display: none; }
