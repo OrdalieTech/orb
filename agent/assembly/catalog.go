@@ -178,7 +178,7 @@ func Catalog(options CatalogOptions) map[string]extensions.Factory {
 		"jobs":           jobs.Extension(options.Bash),
 		"activity":       activity.Extension(newActivityView),
 		"permissions":    permissions.Extension(policy, options.Settings, nil),
-		"persistent":     persistent.Extension(options.StreamFn, options.Settings),
+		"persistent":     persistent.Extension(persistent.Bash(options.Bash), options.Settings),
 		"memory":         memoryExtension(options),
 		"wake":           wakeRow,
 		"provider-usage": footer.Extension(usage.Client{HTTPClient: options.HTTPClient, Cache: options.UsageCache}, options.Accounts),

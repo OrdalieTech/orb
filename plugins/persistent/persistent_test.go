@@ -561,3 +561,197 @@ func TestArmedModeActivatesOnSkillPrompt(t *testing.T) {
 		t.Fatalf("state after armed /skill = %+v, want done", got)
 	}
 }
+
+func TestVerificationRoutesThroughConfiguredHostBash(t *testing.T) {
+	var calledWith string
+	fakeBash := func(cwd string) (engine.AgentTool, error) {
+		return engine.AgentToolFunc{
+			AgentToolSpec: engine.AgentToolSpec{Name: "bash", Parameters: ai.JSONSchema(`{"type":"object"}`)},
+			Run: func(_ context.Context, _ string, params any, _ engine.AgentToolUpdateCallback) (engine.AgentToolResult, error) {
+				m, _ := params.(map[string]any)
+				calledWith, _ = m["command"].(string)
+				return engine.AgentToolResult{
+					Content:           ai.ToolResultContent{&ai.TextContent{Text: "sandboxed ok"}},
+					StructuredContent: map[string]any{"exit_code": 0},
+				}, nil
+			},
+		}, nil
+	}
+	res := runVerifyWithBash(t.Context(), fakeBash, "go test ./...", t.TempDir(), 5*time.Second, time.Now)
+	if !res.Passed || res.ExitCode != 0 || calledWith != "go test ./..." || res.Output != "sandboxed ok" {
+		t.Fatalf("unexpected sandboxed bash verify result: %+v (cmd=%q)", res, calledWith)
+	}
+}
+
+func TestFinishToolSerializesAfterPrecedingMutationTool(t *testing.T) {
+	var mutated atomic.Bool
+	var verifySawMutation atomic.Bool
+
+	streamFn := newScriptedStream(func(call int, _ ai.Context) ai.AssistantMessage {
+		if call == 1 {
+			// Batch a slow mutating tool and persistent_finish in the same assistant response.
+			return ai.AssistantMessage{
+				StopReason: ai.StopReasonToolUse,
+				Content: ai.AssistantContent{
+					&ai.ToolCall{ID: "m1", Name: "slow_mutate", Arguments: map[string]any{}},
+					&ai.ToolCall{ID: "f1", Name: "persistent_finish", Arguments: map[string]any{"summary": "verified after write"}},
+				},
+			}
+		}
+		return ai.AssistantMessage{Content: ai.AssistantContent{&ai.TextContent{Text: "All done."}}}
+	})
+
+	dir := t.TempDir()
+	settings, err := config.NewSettingsManager(dir, config.WithGlobalDocument(&document.Memory{}), config.WithProjectTrusted(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := extensions.NewRegistry(dir)
+	if err := reg.Register("builtin:persistent", ExtensionWithOptions(Options{
+		Verify: func(_ context.Context, _ string, _ string, _ time.Duration) VerificationResult {
+			verifySawMutation.Store(mutated.Load())
+			return VerificationResult{Passed: mutated.Load(), ExitCode: 0, Output: "ok", CheckedAt: time.Now().UnixMilli()}
+		},
+	})); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Register("test:mutator", func(api extensions.API) error {
+		api.RegisterTool(extensions.ToolDefinition{
+			Name:       "slow_mutate",
+			Parameters: ai.JSONSchema(`{"type":"object"}`),
+			Execute: func(_ context.Context, _ string, _ any, _ engine.AgentToolUpdateCallback, _ extensions.Context) (engine.AgentToolResult, error) {
+				time.Sleep(40 * time.Millisecond)
+				mutated.Store(true)
+				return engine.AgentToolResult{Content: ai.ToolResultContent{&ai.TextContent{Text: "mutated"}}}, nil
+			},
+		})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mgr, err := sessionstore.InMemory(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := ai.Model{ID: "test-model", Provider: "anthropic", API: ai.APIAnthropicMessages}
+	created, err := agent.NewAgentSession(agent.AgentSessionOptions{
+		CWD: dir, Model: &model, StreamFn: streamFn, SessionManager: mgr, Settings: settings, ExtensionRegistry: reg,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { created.Session.Dispose() })
+
+	if err := created.Session.PromptSync(t.Context(), "/persistent verify echo ok"); err != nil {
+		t.Fatal(err)
+	}
+	if err := created.Session.PromptSync(t.Context(), "/persistent start Ship fix"); err != nil {
+		t.Fatal(err)
+	}
+	if !verifySawMutation.Load() {
+		t.Fatal("persistent_finish ran before preceding slow_mutate finished")
+	}
+	if got := stateFromBranch(mgr, DefaultConfig()); got.Status != StatusDone {
+		t.Fatalf("expected done after serialized finish, got %+v", got)
+	}
+}
+
+func TestPauseBlocksInFlightReplacementAndStaleFinish(t *testing.T) {
+	inTurn := make(chan struct{})
+	releaseTurn := make(chan struct{})
+	streamFn := newScriptedStream(func(call int, _ ai.Context) ai.AssistantMessage {
+		if call == 1 {
+			close(inTurn)
+			<-releaseTurn
+			return ai.AssistantMessage{
+				StopReason: ai.StopReasonToolUse,
+				Content: ai.AssistantContent{
+					&ai.ToolCall{ID: "f1", Name: "persistent_finish", Arguments: map[string]any{"summary": "stale finish"}},
+				},
+			}
+		}
+		return ai.AssistantMessage{Content: ai.AssistantContent{&ai.TextContent{Text: "settled"}}}
+	})
+
+	model := ai.Model{ID: "test-model", Provider: "anthropic", API: ai.APIAnthropicMessages}
+	sess, mgr := newTestSession(t, model, streamFn, Options{})
+
+	done := make(chan error, 1)
+	go func() {
+		done <- sess.PromptSync(t.Context(), "/persistent start Objective A")
+	}()
+	<-inTurn
+
+	// Pause while round 1 is still in-flight, then attempt to replace with Objective B.
+	if !sess.ExtensionRunner().ExecuteCommand(t.Context(), "persistent", "pause") {
+		t.Fatal("pause did not run")
+	}
+	if !sess.ExtensionRunner().ExecuteCommand(t.Context(), "persistent", "start Objective B") {
+		t.Fatal("start did not run")
+	}
+	close(releaseTurn)
+	if err := <-done; err != nil {
+		t.Fatalf("PromptSync: %v", err)
+	}
+	got := stateFromBranch(mgr, DefaultConfig())
+	if got.Objective != "Objective A" || got.Status != StatusPaused {
+		t.Fatalf("in-flight replacement or stale finish mutated state: %+v", got)
+	}
+}
+
+func TestArmedModeActivatesForQueuedUserPromptWhileStreaming(t *testing.T) {
+	inFirstTurn := make(chan struct{})
+	releaseFirstTurn := make(chan struct{})
+	var turns atomic.Int32
+
+	streamFn := newScriptedStream(func(call int, _ ai.Context) ai.AssistantMessage {
+		n := turns.Add(1)
+		switch n {
+		case 1:
+			close(inFirstTurn)
+			<-releaseFirstTurn
+			return ai.AssistantMessage{Content: ai.AssistantContent{&ai.TextContent{Text: "First normal turn done."}}}
+		case 2:
+			// Queued user prompt runs here (Round 1 of persistent run) without calling persistent_finish -> must auto-continue to Round 2!
+			return ai.AssistantMessage{Content: ai.AssistantContent{&ai.TextContent{Text: "Started queued persistent task."}}}
+		case 3:
+			// Round 2 finishes!
+			return ai.AssistantMessage{
+				StopReason: ai.StopReasonToolUse,
+				Content: ai.AssistantContent{
+					&ai.ToolCall{ID: "f2", Name: "persistent_finish", Arguments: map[string]any{"summary": "Queued task completed"}},
+				},
+			}
+		default:
+			return ai.AssistantMessage{Content: ai.AssistantContent{&ai.TextContent{Text: "Done."}}}
+		}
+	})
+
+	model := ai.Model{ID: "test-model", Provider: "anthropic", API: ai.APIAnthropicMessages}
+	sess, mgr := newTestSession(t, model, streamFn, Options{})
+
+	done := make(chan error, 1)
+	go func() {
+		done <- sess.PromptSync(t.Context(), "Normal turn first")
+	}()
+	<-inFirstTurn
+
+	// Arm persistent mode mid-stream and queue a follow-up user prompt.
+	if !sess.ExtensionRunner().ExecuteCommand(t.Context(), "persistent", "arm") {
+		t.Fatal("arm did not run")
+	}
+	if err := sess.QueueInteractive(t.Context(), "Queued persistent task", nil, extensions.DeliverFollowUp); err != nil {
+		t.Fatalf("QueueInteractive: %v", err)
+	}
+	close(releaseFirstTurn)
+	if err := <-done; err != nil {
+		t.Fatalf("PromptSync: %v", err)
+	}
+	if turns.Load() < 3 {
+		t.Fatalf("expected queued armed prompt to run multiple rounds, got turns=%d", turns.Load())
+	}
+	got := stateFromBranch(mgr, DefaultConfig())
+	if got.Status != StatusDone || got.Objective != "Queued persistent task" {
+		t.Fatalf("state after queued armed prompt = %+v", got)
+	}
+}

@@ -18,8 +18,13 @@ import (
 
 const widgetKey = "persistent"
 
-// Options allows tests to inject clock and verification runner without real I/O.
+// Bash builds the host's configured bash tool (sandbox, shell, toolenv, and proctree),
+// matching plugins/jobs.Bash.
+type Bash func(cwd string) (engine.AgentTool, error)
+
+// Options allows hosts and tests to inject the sandboxed bash tool, clock, and verification runner.
 type Options struct {
+	Bash     Bash
 	Settings *config.SettingsManager
 	Now      func() time.Time
 	Verify   func(ctx context.Context, command, cwd string, timeout time.Duration) VerificationResult
@@ -27,8 +32,8 @@ type Options struct {
 }
 
 // Extension returns the first-party persistent-mode plugin factory.
-func Extension(_ engine.StreamFn, settings *config.SettingsManager) extensions.Factory {
-	return ExtensionWithOptions(Options{Settings: settings})
+func Extension(bash Bash, settings *config.SettingsManager) extensions.Factory {
+	return ExtensionWithOptions(Options{Bash: bash, Settings: settings})
 }
 
 // ExtensionWithOptions returns a persistent-mode plugin factory with injectable hooks for tests.
@@ -46,7 +51,13 @@ func ExtensionWithOptions(opts Options) extensions.Factory {
 		}
 		verifyFn := opts.Verify
 		if verifyFn == nil {
-			verifyFn = RunVerification
+			if opts.Bash != nil {
+				verifyFn = func(ctx context.Context, command, cwd string, timeout time.Duration) VerificationResult {
+					return runVerifyWithBash(ctx, opts.Bash, command, cwd, timeout, nowFn)
+				}
+			} else {
+				verifyFn = RunVerification
+			}
 		}
 		pollStep := opts.PollStep
 		if pollStep <= 0 {
@@ -56,15 +67,66 @@ func ExtensionWithOptions(opts Options) extensions.Factory {
 		c := &controller{
 			api:      api,
 			cfg:      cfg,
-			state:    NewIdleState(cfg),
 			now:      nowFn,
 			verify:   verifyFn,
 			pollStep: pollStep,
+			state:    NewIdleState(cfg),
 		}
 		c.registerHooks()
 		c.registerCommand()
 		c.registerTools()
 		return nil
+	}
+}
+
+func runVerifyWithBash(ctx context.Context, bash Bash, command, cwd string, timeout time.Duration, now func() time.Time) VerificationResult {
+	checkedAt := now().UnixMilli()
+	if timeout <= 0 {
+		timeout = DefaultVerifyTimeoutSecs * time.Second
+	}
+	if cwd == "" {
+		cwd = "."
+	}
+	tool, err := bash(cwd)
+	if err != nil {
+		return VerificationResult{ExitCode: -1, Error: err.Error(), CheckedAt: checkedAt}
+	}
+	res, err := tool.Execute(ctx, "persistent-verify", map[string]any{
+		"command": command,
+		"timeout": timeout.Seconds(),
+	}, nil)
+	if err != nil {
+		msg := strings.TrimSpace(err.Error())
+		return VerificationResult{
+			ExitCode:  -1,
+			TimedOut:  strings.Contains(msg, "Command timed out"),
+			Error:     msg,
+			CheckedAt: checkedAt,
+		}
+	}
+	var out strings.Builder
+	for _, blk := range res.Content {
+		if tc, ok := blk.(*ai.TextContent); ok {
+			out.WriteString(tc.Text)
+		}
+	}
+	exitCode := 0
+	if res.IsError {
+		exitCode = 1
+	}
+	if structured, ok := res.StructuredContent.(map[string]any); ok {
+		switch v := structured["exit_code"].(type) {
+		case int:
+			exitCode = v
+		case float64:
+			exitCode = int(v)
+		}
+	}
+	return VerificationResult{
+		Passed:    !res.IsError && exitCode == 0,
+		ExitCode:  exitCode,
+		Output:    truncate(out.String(), verifyOutputLimitBytes),
+		CheckedAt: checkedAt,
 	}
 }
 
@@ -75,9 +137,11 @@ type controller struct {
 	verify   func(ctx context.Context, command, cwd string, timeout time.Duration) VerificationResult
 	pollStep time.Duration
 
-	mu     sync.Mutex
-	state  RunState
-	runGen uint64 // incremented on every lifecycle transition to guard unlocked verify calls
+	mu       sync.Mutex
+	state    RunState
+	runGen   uint64 // incremented on every lifecycle transition
+	roundGen uint64 // runGen active when the current in-flight round began
+	inFlight bool
 }
 
 func (c *controller) persistLocked(ctx context.Context) {
@@ -192,6 +256,9 @@ func (c *controller) startLocked(ctx context.Context, extCtx extensions.Context,
 	if c.state.Status == StatusActive {
 		return "", errors.New("persistent: a run is already active; stop or pause it first")
 	}
+	if c.inFlight {
+		return "", errors.New("persistent: wait for the current round to finish before starting a new objective")
+	}
 	verifyCmd, verifyCwd := c.state.VerifyCommand, c.state.VerifyCwd
 	if args.VerifyCmd != "" {
 		verifyCmd, verifyCwd = args.VerifyCmd, extCtx.CWD()
@@ -219,6 +286,9 @@ func (c *controller) startLocked(ctx context.Context, extCtx extensions.Context,
 func (c *controller) finishLocked(ctx context.Context, extCtx extensions.Context, summary string) (passed bool, jsonOut string, err error) {
 	if c.state.Status != StatusActive && c.state.Status != StatusPaused {
 		return false, "", errors.New("persistent_finish: no active persistent run")
+	}
+	if c.inFlight && c.roundGen != c.runGen {
+		return false, "", errors.New("persistent_finish: run changed since this round started")
 	}
 	summary = strings.TrimSpace(summary)
 	if summary == "" {
@@ -289,6 +359,58 @@ func (c *controller) interruptibleWait(ctx context.Context, extCtx extensions.Co
 	}
 }
 
+func (c *controller) maybeActivateArmedLocked(ctx context.Context, extCtx extensions.Context, text string) {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" || strings.HasPrefix(trimmed, "<persistent_round>") {
+		return
+	}
+	if c.state.Status != StatusArmed && !(c.state.AutoRearm && (c.state.Status == StatusDone || c.state.Status == StatusStopped || c.state.Status == StatusPaused)) {
+		return
+	}
+	objective := truncate(trimmed, 600)
+	if (c.state.Status == StatusStopped || c.state.Status == StatusPaused) && c.state.Objective != "" && len(trimmed) < 160 {
+		objective = c.state.Objective + " — " + trimmed
+	}
+	verifyCmd, verifyCwd := c.state.VerifyCommand, c.state.VerifyCwd
+	next := NewIdleState(c.cfg)
+	next.Objective = objective
+	next.Status = StatusActive
+	next.Rounds = 1
+	next.StartedAt = c.now().UnixMilli()
+	next.VerifyCommand, next.VerifyCwd = verifyCmd, verifyCwd
+	next.AutoRearm = true
+	c.runGen++
+	c.roundGen = c.runGen
+	c.state = next
+	c.persistLocked(ctx)
+	c.updateUILocked(extCtx)
+}
+
+func userMessageText(msg engine.AgentMessage) (string, bool) {
+	var content ai.UserContent
+	switch m := msg.(type) {
+	case ai.UserMessage:
+		content = m.Content
+	case *ai.UserMessage:
+		if m == nil {
+			return "", false
+		}
+		content = m.Content
+	default:
+		return "", false
+	}
+	if content.Text != nil {
+		return *content.Text, true
+	}
+	var b strings.Builder
+	for _, blk := range content.Blocks {
+		if tc, ok := blk.(*ai.TextContent); ok {
+			b.WriteString(tc.Text)
+		}
+	}
+	return b.String(), true
+}
+
 func (c *controller) registerHooks() {
 	restore := func(_ context.Context, _ extensions.Event, ctx extensions.Context) (any, error) {
 		c.restoreFromBranch(ctx)
@@ -296,6 +418,31 @@ func (c *controller) registerHooks() {
 	}
 	c.api.On(extensions.EventSessionStart, restore)
 	c.api.On(extensions.EventSessionTree, restore)
+
+	c.api.On(extensions.EventAgentStart, func(_ context.Context, _ extensions.Event, _ extensions.Context) (any, error) {
+		c.mu.Lock()
+		c.inFlight = true
+		c.roundGen = c.runGen
+		c.mu.Unlock()
+		return nil, nil
+	})
+
+	// Queued steering/follow-up user messages inside an already-running loop bypass
+	// EventBeforeAgentStart; activate armed mode when they start their turn.
+	c.api.On(extensions.EventMessageStart, func(ctx context.Context, raw extensions.Event, extCtx extensions.Context) (any, error) {
+		ev, ok := raw.(extensions.MessageStartEvent)
+		if !ok {
+			return nil, nil
+		}
+		text, isUser := userMessageText(ev.Message)
+		if !isUser {
+			return nil, nil
+		}
+		c.mu.Lock()
+		c.maybeActivateArmedLocked(ctx, extCtx, text)
+		c.mu.Unlock()
+		return nil, nil
+	})
 
 	c.api.On(extensions.EventBeforeAgentStart, func(ctx context.Context, raw extensions.Event, extCtx extensions.Context) (any, error) {
 		ev, ok := raw.(extensions.BeforeAgentStartEvent)
@@ -306,26 +453,7 @@ func (c *controller) registerHooks() {
 		// Activate armed/auto-rearm runs here (after SlashResolver.Expand) so /skill: and prompt
 		// templates trigger persistent mode while control slash commands never reach this hook.
 		if ev.MessageType == "user" {
-			if trimmed := strings.TrimSpace(ev.Prompt); trimmed != "" && !strings.HasPrefix(trimmed, "<persistent_round>") {
-				if c.state.Status == StatusArmed || (c.state.AutoRearm && (c.state.Status == StatusDone || c.state.Status == StatusStopped || c.state.Status == StatusPaused)) {
-					objective := truncate(trimmed, 600)
-					if (c.state.Status == StatusStopped || c.state.Status == StatusPaused) && c.state.Objective != "" && len(trimmed) < 160 {
-						objective = c.state.Objective + " — " + trimmed
-					}
-					verifyCmd, verifyCwd := c.state.VerifyCommand, c.state.VerifyCwd
-					next := NewIdleState(c.cfg)
-					next.Objective = objective
-					next.Status = StatusActive
-					next.Rounds = 1
-					next.StartedAt = c.now().UnixMilli()
-					next.VerifyCommand, next.VerifyCwd = verifyCmd, verifyCwd
-					next.AutoRearm = true
-					c.runGen++
-					c.state = next
-					c.persistLocked(ctx)
-					c.updateUILocked(extCtx)
-				}
-			}
+			c.maybeActivateArmedLocked(ctx, extCtx, ev.Prompt)
 		}
 		active, st := c.state.Status == StatusActive, c.state
 		c.mu.Unlock()
@@ -341,6 +469,7 @@ func (c *controller) registerHooks() {
 	c.api.On(extensions.EventAgentEnd, func(ctx context.Context, raw extensions.Event, extCtx extensions.Context) (any, error) {
 		ev, _ := raw.(extensions.AgentEndEvent)
 		c.mu.Lock()
+		c.inFlight = false
 		if c.state.Status != StatusActive {
 			c.mu.Unlock()
 			return nil, nil
@@ -593,6 +722,11 @@ func (c *controller) registerCommand() {
 					command.UI().Notify("No paused persistent run to resume.", extensions.NotifyInfo)
 					return nil
 				}
+				if c.inFlight {
+					c.mu.Unlock()
+					command.UI().Notify("Wait for the current round to finish before resuming.", extensions.NotifyWarning)
+					return nil
+				}
 				c.runGen++
 				c.state.Status = StatusActive
 				c.state.Reason = ""
@@ -688,10 +822,11 @@ var (
 
 func (c *controller) registerTools() {
 	c.api.RegisterTool(extensions.ToolDefinition{
-		Name:        "persistent_finish",
-		Label:       "Persistent Finish",
-		Description: "Complete the persistent run with verified evidence. Runs the operator verification gate if configured.",
-		Parameters:  finishSchema,
+		Name:          "persistent_finish",
+		Label:         "Persistent Finish",
+		Description:   "Complete the persistent run with verified evidence. Runs the operator verification gate if configured.",
+		Parameters:    finishSchema,
+		ExecutionMode: engine.ToolExecutionSequential,
 		Execute: func(ctx context.Context, _ string, raw any, _ engine.AgentToolUpdateCallback, extCtx extensions.Context) (engine.AgentToolResult, error) {
 			var in struct {
 				Summary string `json:"summary"`
@@ -713,10 +848,11 @@ func (c *controller) registerTools() {
 	})
 
 	c.api.RegisterTool(extensions.ToolDefinition{
-		Name:        "persistent_stop",
-		Label:       "Persistent Stop",
-		Description: "Stop the persistent run early and hand control back to the user.",
-		Parameters:  stopSchema,
+		Name:          "persistent_stop",
+		Label:         "Persistent Stop",
+		Description:   "Stop the persistent run early and hand control back to the user.",
+		Parameters:    stopSchema,
+		ExecutionMode: engine.ToolExecutionSequential,
 		Execute: func(ctx context.Context, _ string, raw any, _ engine.AgentToolUpdateCallback, extCtx extensions.Context) (engine.AgentToolResult, error) {
 			var in struct {
 				Reason string `json:"reason"`
@@ -728,6 +864,9 @@ func (c *controller) registerTools() {
 			defer c.mu.Unlock()
 			if c.state.Status == StatusIdle {
 				return engine.AgentToolResult{}, errors.New("persistent_stop: no active run")
+			}
+			if c.inFlight && c.roundGen != c.runGen {
+				return engine.AgentToolResult{}, errors.New("persistent_stop: run changed since this round started")
 			}
 			c.runGen++
 			c.state.Status = StatusStopped

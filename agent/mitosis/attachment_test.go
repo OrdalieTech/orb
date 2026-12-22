@@ -764,7 +764,7 @@ func TestPersistentVirtualReasoningLevelInMitosis(t *testing.T) {
 		t.Fatal(err)
 	}
 	reg := extensions.NewRegistry(cwd)
-	if err := reg.Register("builtin:persistent", persistent.Extension(provider.StreamSimple, nil)); err != nil {
+	if err := reg.Register("builtin:persistent", persistent.Extension(nil, nil)); err != nil {
 		t.Fatal(err)
 	}
 	host, err := runtime.NewAgentSessionRuntime(ctx, runtime.AgentSessionOptions{
