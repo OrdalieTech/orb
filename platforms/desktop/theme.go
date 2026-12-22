@@ -116,13 +116,20 @@ func (pl *palette) float() style.Color {
 	return pl.raised
 }
 
-// pillShadow is the one soft shadow the running pill lifts with, the same in both themes: 0 1px
-// 3px, black at 5%, lighter than other floating controls'. Content surfaces never cast one.
-var pillShadow = style.Shadow(style.BoxShadow{Y: 1, Blur: 3, Color: style.RGBA(0, 0, 0, 0.05)})
+// pillShadow is the one soft shadow the running pill and the new message chip lift with, the
+// same in both themes: 0 1px 3px, black at 5%, lighter than other floating controls'. Floating over
+// the log, over a code block of their own fill too, they keep a faint edge (floatEdge). Content
+// surfaces never cast one.
+var pillShadow = style.Shadow(floatEdge, style.BoxShadow{Y: 1, Blur: 3, Color: style.RGBA(0, 0, 0, 0.05)})
 
 // floatShadow is a floating control's one soft shadow (the jump to latest key): 6%, lighter than
-// the running pill's.
-var floatShadow = style.Shadow(style.BoxShadow{Y: 2, Blur: 8, Color: style.RGBA(0, 0, 0, 0.06)})
+// the running pill's, with the same faint edge.
+var floatShadow = style.Shadow(floatEdge, style.BoxShadow{Y: 2, Blur: 8, Color: style.RGBA(0, 0, 0, 0.06)})
+
+// floatEdge is a floating control's edge over the log: 1px, black at 5% in light and white at 6% in
+// dark, fainter than a panel's hairline, so a pill over a code block of the same fill still reads
+// as over it.
+var floatEdge = style.BoxShadow{Spread: 1, Color: style.LightDark(style.RGBA(0, 0, 0, 0.05), style.RGBA(255, 255, 255, 0.06))}
 
 // A panel or window over content (the model panel, menus, pickers, the Settings window) has a
 // hairline edge, 1px black at 9% in light and white at 8% in dark, drawn as a shadow so it follows

@@ -16,15 +16,16 @@ import (
 func TestSidebarRowsAreOneLine(t *testing.T) {
 	now := time.Now()
 	ms := func(d time.Duration) int64 { return now.Add(-d).UnixMilli() }
+	// Every row last active now, so no date label falls between them, even at midnight.
 	peer := machines(1)[1].ID
 	o := testOrb(State{Self: self, Up: true}, Home{Machines: machines(1), Entries: []Entry{
-		{Key: "t:" + self + "|w", Title: "Working one", Machine: self, Folder: "orb", Modified: ms(time.Minute), State: "working", Live: true, Since: ms(2 * time.Minute), Detail: "running go test ./..."},
-		{Key: "t:" + self + "|a", Title: "Asking one", Machine: self, Folder: "orb", Modified: ms(2 * time.Minute), State: "asking", Asks: true, Detail: "Which database first?"},
-		{Key: "t:" + self + "|f", Title: "Failed one", Machine: self, Folder: "orb", Modified: ms(3 * time.Minute), State: "failed", Detail: "exit status 1"},
-		{Key: "t:" + self + "|i", Title: "Idle here", Machine: self, Folder: "orb", Modified: ms(4 * time.Minute)},
-		{Key: "t:" + peer + "|p", Title: "Idle there", Machine: peer, Where: "MacBook Pro", Folder: "site", Modified: ms(5 * time.Minute)},
-		{Key: "t:" + self + "|z", Title: "Last one", Machine: self, Folder: "orb", Modified: ms(6 * time.Minute)},
-		{Key: "t:" + peer + "|q", Title: "Far one", Machine: peer, Where: "Baudouin's studio workstation upstairs", Modified: ms(7 * time.Minute)},
+		{Key: "t:" + self + "|w", Title: "Working one", Machine: self, Folder: "orb", Modified: ms(0), State: "working", Live: true, Since: ms(2 * time.Minute), Detail: "running go test ./..."},
+		{Key: "t:" + self + "|a", Title: "Asking one", Machine: self, Folder: "orb", Modified: ms(0), State: "asking", Asks: true, Detail: "Which database first?"},
+		{Key: "t:" + self + "|f", Title: "Failed one", Machine: self, Folder: "orb", Modified: ms(0), State: "failed", Detail: "exit status 1"},
+		{Key: "t:" + self + "|i", Title: "Idle here", Machine: self, Folder: "orb", Modified: ms(0)},
+		{Key: "t:" + peer + "|p", Title: "Idle there", Machine: peer, Where: "MacBook Pro", Folder: "site", Modified: ms(0)},
+		{Key: "t:" + self + "|z", Title: "Last one", Machine: self, Folder: "orb", Modified: ms(0)},
+		{Key: "t:" + peer + "|q", Title: "Far one", Machine: peer, Where: "Baudouin's studio workstation upstairs", Modified: ms(0)},
 	}}, nil)
 	a := testApp(t, o)
 	a.navMode, a.onboardDismissed = "sidebar", true

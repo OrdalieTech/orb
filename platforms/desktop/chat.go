@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
@@ -66,6 +65,9 @@ func turns(rows []Row, earlier, neighbor bool) []turnSpan {
 var ansi = regexp.MustCompile("\x1b\\[[0-9;?]*[ -/]*[@-~]|\\[[0-9;]+m")
 
 // reading is the reading column, centred in the pane: 740 wide at most, inside its side padding.
+// dockOver is how far above the composer (or the assets tray over it) the dock floats.
+const dockOver = 6
+
 func reading() ui.Element {
 	return ui.Column().Style(style.Width(style.Fill), style.MaxWidth(column+2*logPad), style.Margin(0, style.AutoMargin), style.Padding(0, logPad))
 }
@@ -214,6 +216,16 @@ func (a *app) conversation(t *Tab) {
 			// The log and, over its top under the header, the person's last message while it is
 			// scrolled above.
 			ui.Column().Key("log:"+key).Style(style.Position(style.Relative), style.Grow(1), style.Basis(0), style.Width(style.Fill), style.MinHeight(0)).Children(func() {
+				// The dock floats over the log's bottom (dockAt, below); the log's last row leaves its
+				// measured height plus 12 under it, so at rest its last line clears it.
+				var dockSize ui.Reader[ui.Size]
+				clearDock := func() style.Length {
+					h := float32(0)
+					if dockSize != nil {
+						h = dockSize.Get().Height
+					}
+					return style.Px(h + dockOver + 12)
+				}
 				list.ListElement = ui.List(func() []turnSpan {
 					_ = transcript.Get()
 					cur := o.tab(tabID)
@@ -251,12 +263,12 @@ func (a *app) conversation(t *Tab) {
 							rows := o.rows[tabID]
 							lastLive := len(rows) > 0 && rows[len(rows)-1].Live
 							hasLiveAct := !activity.Get().empty()
-							// The caret shows while text streams; otherwise the row takes no room.
+							// The caret shows while text streams; under it, room for the dock floating over
+							// the log's bottom.
 							if cur.Streaming && !hasLiveAct && !lastLive {
 								reading().Style(style.Height(18), style.Padding(0, logPad, 0, logPad)).Children(caret)
-							} else {
-								ui.Box().Style(style.Height(8))
 							}
+							ui.Box().Key("clear-dock").Style(style.Height(clearDock))
 						})
 					}
 				})
@@ -285,14 +297,58 @@ func (a *app) conversation(t *Tab) {
 					a.watchSeen(tabID, list, chatScroll)
 				}
 				list.Key("list:"+key).Style(style.Grow(1), style.Basis(0), style.Width(style.Fill), style.Justify(style.End))
-				// The log fades into the header over its first 48px, as the column scrolls under it.
+				// The log fades into the header over its first 48px while more of it lies above, so its
+				// first message reads whole at the top, and, while more of it lies below, into the panel
+				// over its last 32 above the composer, or under a dock from just above the dock down.
 				fadeInk := pal.panel
 				list.DrawOver(func(pt *ui.Painter, r ui.Rect) {
-					pt.FillGradient(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 48}, ui.LinearGradient{From: fadeInk, To: fadeInk.Alpha(0), Angle: 180}, 0)
+					if isNeighbor {
+						pt.FillGradient(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 48}, ui.LinearGradient{From: fadeInk, To: fadeInk.Alpha(0), Angle: 180}, 0)
+						return
+					}
+					if k := min(chatScroll.Y(), 48) / 48; k > 0 {
+						pt.FillGradient(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 48}, ui.LinearGradient{From: fadeInk.Alpha(k), To: fadeInk.Alpha(0), Angle: 180}, 0)
+					}
+					k := min(chatScroll.MaxY()-chatScroll.Y(), 32) / 32
+					if k <= 0 {
+						return
+					}
+					h := float32(0)
+					if dockSize != nil {
+						h = dockSize.Get().Height
+					}
+					if h <= 0 {
+						pt.FillGradient(ui.Rect{X: r.X, Y: r.Y + r.H - 32, W: r.W, H: 32}, ui.LinearGradient{From: fadeInk.Alpha(0), To: fadeInk.Alpha(k), Angle: 180}, 0)
+						return
+					}
+					// Under a dock, the log fades into the panel from 24 above the dock's top edge to 16
+					// below it, and stays under the panel from there to the composer: no fragment of text
+					// peeks between the dock's rows.
+					top := r.Y + r.H - dockOver - h
+					pt.FillGradient(ui.Rect{X: r.X, Y: top - 24, W: r.W, H: 40}, ui.LinearGradient{From: fadeInk.Alpha(0), To: fadeInk.Alpha(k), Angle: 180}, 0)
+					pt.Fill(ui.Rect{X: r.X, Y: top + 16, W: r.W, H: max(r.Y+r.H-top-16, 0)}, fadeInk.Alpha(k), 0)
 				})
+				// The dock floats over the bottom of the log, 6 above the composer, centred in the
+				// reading column: no band of its own, the log scrolling under it. The pointer passes
+				// through what it leaves empty to the log.
+				dockAt := ui.Column().Key("dock-at:"+key).Style(style.Attach(style.AnchorBottom, style.AnchorBottom), style.Bottom(dockOver), style.Width(style.Fill)).PassThrough(true)
+				dockAt.Children(func() {
+					ui.DynamicOn(transcript.Get, func(string) {
+						cur := o.tab(tabID)
+						if cur == nil {
+							return
+						}
+						defer beginClickScope(c, "chat:"+tabID)()
+						reading().Style(style.Gap(6)).PassThrough(true).Children(func() {
+							a.dockLines(cur)
+							a.dock(cur, *activity.Get())
+						})
+					})
+				})
+				dockSize = dockAt.Size()
 				if !isNeighbor {
 					a.lastMessageBand(tabID, list)
-					a.jumpToLatest(tabID, list)
+					a.jumpToLatest(tabID, list, func() float32 { return dockSize.Get().Height })
 				}
 			})
 		})
@@ -301,10 +357,8 @@ func (a *app) conversation(t *Tab) {
 			if cur == nil {
 				return
 			}
-			defer beginClickScope(c, "chat:"+tabID)()
-			rows := o.rows[tabID]
 			switch {
-			case len(rows) > 0 || cur.Sync != "" || cur.Status != "" && !cur.Loaded:
+			case len(o.rows[tabID]) > 0 || cur.Sync != "" || cur.Status != "" && !cur.Loaded:
 			case !cur.Loaded:
 				a.pending()
 			case cur.Busy:
@@ -313,31 +367,6 @@ func (a *app) conversation(t *Tab) {
 			default:
 				ui.Text("ready").Style(style.FontSize(labelSize), style.TextColor(pal.faint), style.Attach(style.AnchorCenter, style.AnchorCenter))
 			}
-			var visibleSlots []Slot
-			for _, s := range cur.Slots {
-				if strings.ContainsFunc(ansi.ReplaceAllString(strings.Join(s.Lines, ""), ""), func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) {
-					visibleSlots = append(visibleSlots, s)
-				}
-			}
-			if cur.Status != "" || cur.Sync != "" || len(visibleSlots) > 0 {
-				reading().Style(style.Padding(0, logPad, 6, logPad), style.Gap(2)).Children(func() {
-					if cur.Sync != "" {
-						ui.Text(cur.Sync).Style(style.Padding(2, 0), style.FontSize(labelSize), style.TextColor(pal.meta))
-					}
-					if cur.Status != "" && !cur.Busy {
-						ui.Text(cur.Status).Style(style.Padding(2, 0), style.FontSize(labelSize), style.TextColor(pal.meta))
-					}
-					for _, s := range visibleSlots {
-						ink := pal.meta
-						if s.Alarm {
-							ink = pal.ruptureInk
-						}
-						a.folded(strings.Join(s.Lines, "\n"), ink)
-					}
-				})
-			}
-			// The dock sits 6 above the composer.
-			reading().Style(style.Padding(0, logPad, 6, logPad)).Children(func() { a.dock(cur, *activity.Get()) })
 		})
 		ui.DynamicOn(func() string {
 			_ = a.bothRev()
