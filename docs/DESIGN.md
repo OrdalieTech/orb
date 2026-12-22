@@ -259,8 +259,8 @@ model selector) keep 24 of margin to the window edge and scroll inside. Checked 
   under it. When it lands, that bubble leaves as the real one appears in its place in the log, so
   nothing shows twice. Sending during a run steers it by default
   (owner, 2026-12-21, "by default it should be steering"): the send key reads `steer` and Enter
-  steers; `⌘⏎` (`Ctrl+Enter` off the Mac) queues for when the run ends, and touch screens put a
-  quiet `queue` key beside send. A command or a `!` line is sent as it is, never steered.
+  steers; `⌘⏎` (`Ctrl+Enter` off the Mac) queues for when the run ends, and touch screens put
+  quiet stop and `queue` keys beside send, in the room of the context and usage instruments. A command or a `!` line is sent as it is, never steered.
 - **Your last message.** While the user's latest message is scrolled above the log's top edge, a
   row sits under the header: 28 tall, the full column width, solid on the composer's fill at
   radius 8, `↑` and the message's first line in Orb Sans 12.5 `meta`, cut with an

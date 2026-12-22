@@ -327,6 +327,8 @@ struct PromptBox: View {
         let peer = activeTarget.machine
         let meter = orb.meter(orb.usageTab(tab?.id ?? nav.tab, on: peer))
         let orbits = Orbit.windows(meter?.plan)
+        // A draft typed during a run: its keys (stop, queue, steer) take the instruments' room on a phone.
+        let steering = busy && hasInput
         return HStack(spacing: 2) {
             attachControl
             if let tab, !phone {
@@ -339,19 +341,27 @@ struct PromptBox: View {
             if let t = tab, !t.modelName.isEmpty {
                 modelChip(t)
             }
-            if let t = tab {
+            if let t = tab, !(phone && steering) {
                 chip(label: t.context > 0 ? percent(t.context) : "", accessibility: "Context, open usage") {
                     ContextDial(value: t.context > 0 ? t.context : nil, size: 15)
                 }
             }
-            if let inner = orbits.first {
+            if phone && steering {
+            } else if let inner = orbits.first {
                 chip(label: percent(inner.used), accessibility: "Plan limits, open usage") {
                     PlanOrbits(orbits: orbits, width: 26, height: 14)
                 }
             } else if let meter, meter.spent > 0 {
                 chip(label: dollars(meter.spent), accessibility: "\(dollars(meter.spent)) on \(meter.provider) this week, on \(orb.spentWhere(peer)), open usage") { EmptyView() }
             }
-            if busy && hasInput {
+            if steering, let tab {
+                Button { stop(tab) } label: {
+                    StopIcon(color: Ink.meta, size: 12)
+                        .frame(width: 34, height: 34)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.press)
+                .accessibilityLabel("Stop")
                 Button { submit(steer: false) } label: {
                     Text("queue")
                         .font(.sans(13))
@@ -431,12 +441,14 @@ struct PromptBox: View {
         .accessibilityLabel(accessibility)
     }
 
+    private func stop(_ tab: Tab) {
+        haptic(.light)
+        orb.send("abort", ["tab": tab.id])
+    }
+
     @ViewBuilder private func sendButton(busy: Bool, hasInput: Bool) -> some View {
         if busy && !hasInput, let tab {
-            Button {
-                haptic(.light)
-                orb.send("abort", ["tab": tab.id])
-            } label: {
+            Button { stop(tab) } label: {
                 StopIcon(color: Ink.panel, size: 12)
                     .frame(width: 34, height: 34)
                     .background(Ink.fg, in: RoundedRectangle(cornerRadius: Metric.row))

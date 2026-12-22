@@ -373,6 +373,10 @@ class ScreensStabilityTest {
         compose.onAllNodes(hasSetTextAction())[0].performTextInput("also run lint")
         compose.waitForIdle()
         assertTrue(shown("queue"))
+        // The run still stops with a draft typed, which stays.
+        compose.onNodeWithContentDescription("stop").performClick()
+        until("the stop never went") { sent("abort").isNotEmpty() }
+        assertTrue(shown("also run lint"))
         compose.onNodeWithContentDescription("steer").performClick()
         until("the steer never went") { sent("steer").isNotEmpty() }
         assertEquals("also run lint", sent("steer").single().optString("text"))

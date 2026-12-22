@@ -183,6 +183,7 @@ fun PromptBox(
             }
         }
         val typed = value.text.isNotBlank() || cites.isNotEmpty()
+        fun abort() { session?.let { c.v.send("abort", "tab" to it.id) } }
         Column(Modifier.fillMaxWidth().clip(Card).background(p.float).padding(start = 16.dp, end = 10.dp, top = 14.dp, bottom = 10.dp)) {
             Box(
                 Modifier.fillMaxWidth().heightIn(min = 24.dp, max = (148 + extra).dp).verticalScroll(rememberScrollState())
@@ -217,13 +218,16 @@ fun PromptBox(
                 }
                 // Right-aligned; on a narrow phone only the model's name gives way, never the send button.
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.End)) {
-                if (session != null) Instruments(session, c)
+                // A draft typed during a run: its keys (stop, queue, steer) take the instruments' room.
+                val steering = busy && typed
+                if (session != null) Instruments(session, c, steering)
                 else routeMeter(c)?.let { m -> MeterChip(m, deviceWords(c.v, routePeer(c))) { c.nav.usage = "" } }
-                if (busy && typed) Box(Modifier.clip(Pane).press { take()?.let(onSend) }.padding(horizontal = 8.dp, vertical = 8.dp)) { T("queue", size = Size.Caption, color = p.meta, lines = 1) }
+                if (steering) IconButton("stop", Modifier.size(34.dp), onClick = { abort() }) { StopIcon(p.meta, size = 12.dp) }
+                if (steering) Box(Modifier.clip(Pane).press { take()?.let(onSend) }.padding(horizontal = 8.dp, vertical = 8.dp)) { T("queue", size = Size.Caption, color = p.meta, lines = 1) }
                 val stop = busy && !typed
                 Box(
                     Modifier.padding(start = 6.dp).size(36.dp).clip(Pane).background(p.fg.copy(alpha = if (typed || stop) 1f else 0.3f))
-                        .press { if (stop) session?.let { c.v.send("abort", "tab" to it.id) } else send() }
+                        .press { if (stop) abort() else send() }
                         .semantics { contentDescription = if (stop) "stop" else if (busy) "steer" else "send" },
                     contentAlignment = Alignment.Center,
                 ) { if (stop) StopIcon(pal.panel, size = 12.dp) else SendIcon(pal.panel, size = 14.dp) }
@@ -259,11 +263,12 @@ fun MeterChip(m: Meter, device: String, onClick: () -> Unit) {
 
 /** A conversation's instruments in the composer foot: its model and reasoning, its context, its plan or spend. */
 @Composable
-private fun RowScope.Instruments(t: Tab, c: Ctx) {
+private fun RowScope.Instruments(t: Tab, c: Ctx, modelOnly: Boolean = false) {
     FootChip("model", { c.chooseModel(t) }, Modifier.weight(1f, fill = false)) {
         T(t.modelName.ifEmpty { if (t.loaded && !t.asleep && t.models.isEmpty()) "connect" else "model" }, Modifier.weight(1f, fill = false).widthIn(max = 140.dp), size = Size.Secondary, color = p.mute, lines = 1)
         Levels(t.levels, t.thinking)
     }
+    if (modelOnly) return
     if (t.context != null || t.contextWindow > 0) FootChip("context", { c.usage(t) }) {
         Dial(t.context, 15.dp)
         t.context?.let { T("${(it * 100).roundToInt()}%", size = Size.Caption, color = p.meta, lines = 1, mono = true) }
