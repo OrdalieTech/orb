@@ -1,0 +1,346 @@
+package persistent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/OrdalieTech/orb/agent"
+	"github.com/OrdalieTech/orb/agent/config"
+	"github.com/OrdalieTech/orb/agent/extensions"
+	sessionstore "github.com/OrdalieTech/orb/agent/session"
+	"github.com/OrdalieTech/orb/ai"
+	"github.com/OrdalieTech/orb/engine"
+	"github.com/OrdalieTech/orb/internal/document"
+)
+
+func TestFromSettingsAndValidation(t *testing.T) {
+	cfg, err := FromSettings(map[string]any{
+		"defaultMaxRounds":     float64(20),
+		"defaultMaxMinutes":    float64(45),
+		"maxConsecutiveErrors": float64(5),
+		"maxParallelAgents":    float64(2),
+		"verifyTimeoutSeconds": float64(90),
+	})
+	if err != nil {
+		t.Fatalf("FromSettings valid: %v", err)
+	}
+	if cfg.DefaultMaxRounds != 20 || cfg.DefaultMaxMinutes != 45 || cfg.MaxConsecutiveErrors != 5 || cfg.MaxParallelAgents != 2 || cfg.VerifyTimeoutSeconds != 90 {
+		t.Fatalf("unexpected cfg: %+v", cfg)
+	}
+	if _, err := FromSettings(map[string]any{"defaultMaxRounds": float64(0)}); err == nil {
+		t.Fatal("expected error for defaultMaxRounds=0")
+	}
+	if _, err := FromSettings(map[string]any{"maxParallelAgents": "four"}); err == nil {
+		t.Fatal("expected error for non-integer maxParallelAgents")
+	}
+}
+
+func TestRestoreStateForcesRestartedActiveRunsToPaused(t *testing.T) {
+	cfg := DefaultConfig()
+	active := RunState{
+		Version:       1,
+		Objective:     "Fix all tests",
+		Status:        StatusActive,
+		Rounds:        3,
+		MaxRounds:     10,
+		MaxMinutes:    30,
+		VerifyCommand: "go test ./...",
+		StartedAt:     time.Now().UnixMilli(),
+	}
+	raw, _ := json.Marshal(active)
+	restored := RestoreState(raw, cfg)
+	if restored.Status != StatusPaused {
+		t.Fatalf("restored status = %q, want %q", restored.Status, StatusPaused)
+	}
+	if restored.Reason != "restarted" {
+		t.Fatalf("restored reason = %q, want restarted", restored.Reason)
+	}
+	if restored.VerifyCommand != "go test ./..." || restored.Rounds != 3 {
+		t.Fatalf("restored fields lost: %+v", restored)
+	}
+}
+
+func TestParseStartArgsAndDirectives(t *testing.T) {
+	args, err := ParseStartArgs(`--rounds 12 --minutes 40 --agents 3 --verify "go test ./..." Fix flaky integration suite`)
+	if err != nil {
+		t.Fatalf("ParseStartArgs: %v", err)
+	}
+	if args.MaxRounds != 12 || args.MaxMinutes != 40 || args.MaxAgents != 3 || args.VerifyCmd != "go test ./..." || args.Objective != "Fix flaky integration suite" {
+		t.Fatalf("unexpected args: %+v", args)
+	}
+
+	// Directive inside a fenced code block must be ignored.
+	fenced := "Example:\n```xml\n<persistent_finish>not real</persistent_finish>\n```\nStill working."
+	if _, ok := ParseDirective(fenced); ok {
+		t.Fatal("expected fenced directive to be ignored")
+	}
+
+	d, ok := ParseDirective("All checks green.\n<persistent_finish>Tests pass 100%</persistent_finish>")
+	if !ok || d.Kind != "finish" || d.Body != "Tests pass 100%" {
+		t.Fatalf("unexpected directive: %+v ok=%v", d, ok)
+	}
+
+	dw, ok := ParseDirective(`Waiting for CI. <persistent_wait seconds="45">CI running</persistent_wait>`)
+	if !ok || dw.Kind != "wait" || dw.Seconds != 45 || dw.Body != "CI running" {
+		t.Fatalf("unexpected wait directive: %+v ok=%v", dw, ok)
+	}
+}
+
+func TestNextRoundDecisionBudgets(t *testing.T) {
+	t0 := time.Unix(1_700_000_000, 0)
+	s := RunState{
+		Status:               StatusActive,
+		MaxRounds:            3,
+		MaxMinutes:           10,
+		MaxConsecutiveErrors: 3,
+		StartedAt:            t0.UnixMilli(),
+	}
+	if got := s.NextRoundDecision(2, t0.Add(5*time.Minute)); got != "" {
+		t.Fatalf("round 2 within budget got %q", got)
+	}
+	if got := s.NextRoundDecision(4, t0.Add(5*time.Minute)); got != "round-limit" {
+		t.Fatalf("round 4 got %q, want round-limit", got)
+	}
+	if got := s.NextRoundDecision(2, t0.Add(11*time.Minute)); got != "time-limit" {
+		t.Fatalf("11m elapsed got %q, want time-limit", got)
+	}
+	s.ConsecutiveErrors = 3
+	if got := s.NextRoundDecision(2, t0.Add(1*time.Minute)); got != "error" {
+		t.Fatalf("3 errors got %q, want error", got)
+	}
+}
+
+func newScriptedStream(turns func(call int, req ai.Context) ai.AssistantMessage) engine.StreamFn {
+	var calls atomic.Int32
+	return func(_ context.Context, model *ai.Model, req ai.Context, _ *ai.SimpleStreamOptions) (ai.AssistantMessageEventStream, error) {
+		idx := int(calls.Add(1))
+		msg := turns(idx, req)
+		if model != nil {
+			if msg.API == "" {
+				msg.API = model.API
+			}
+			if msg.Provider == "" {
+				msg.Provider = model.Provider
+			}
+			if msg.Model == "" {
+				msg.Model = model.ID
+			}
+		}
+		if msg.StopReason == "" {
+			msg.StopReason = ai.StopReasonStop
+		}
+		return func(yield func(ai.AssistantMessageEvent, error) bool) {
+			if !yield(ai.StartEvent{Partial: &msg}, nil) {
+				return
+			}
+			yield(ai.DoneEvent{Reason: msg.StopReason, Message: &msg}, nil)
+		}, nil
+	}
+}
+
+func newTestSession(t *testing.T, model ai.Model, streamFn engine.StreamFn, opts Options) (*agent.AgentSession, *sessionstore.SessionManager) {
+	t.Helper()
+	dir := t.TempDir()
+	settings, err := config.NewSettingsManager(dir, config.WithGlobalDocument(&document.Memory{}), config.WithProjectTrusted(false))
+	if err != nil {
+		t.Fatalf("settings: %v", err)
+	}
+	reg := extensions.NewRegistry(dir)
+	if err := reg.Register("builtin:persistent", ExtensionWithOptions(opts)); err != nil {
+		t.Fatalf("register persistent: %v", err)
+	}
+	manager, err := sessionstore.InMemory(dir)
+	if err != nil {
+		t.Fatalf("sessionstore.InMemory: %v", err)
+	}
+	created, err := agent.NewAgentSession(agent.AgentSessionOptions{
+		CWD:               dir,
+		Model:             &model,
+		StreamFn:          streamFn,
+		SessionManager:    manager,
+		Settings:          settings,
+		ExtensionRegistry: reg,
+	})
+	if err != nil {
+		t.Fatalf("NewAgentSession: %v", err)
+	}
+	t.Cleanup(func() { created.Session.Dispose() })
+	return created.Session, manager
+}
+
+func TestMultiRoundNativeToolsWithVerifyGate(t *testing.T) {
+	var verifyCalls atomic.Int32
+	var roundsSeen atomic.Int32
+
+	streamFn := newScriptedStream(func(call int, req ai.Context) ai.AssistantMessage {
+		switch call {
+		case 1:
+			// Human turn: model calls persistent_start.
+			return ai.AssistantMessage{
+				StopReason: ai.StopReasonToolUse,
+				Content: ai.AssistantContent{
+					&ai.ToolCall{ID: "c1", Name: "persistent_start", Arguments: map[string]any{"objective": "make tests green", "max_rounds": 4}},
+				},
+			}
+		case 2:
+			// End round 1 without finishing -> persistent mode should auto-queue round 2!
+			roundsSeen.Add(1)
+			return ai.AssistantMessage{Content: ai.AssistantContent{&ai.TextContent{Text: "Working on round 1."}}}
+		case 3:
+			// Round 2: call persistent_finish (first verify fails!)
+			roundsSeen.Add(1)
+			return ai.AssistantMessage{
+				StopReason: ai.StopReasonToolUse,
+				Content: ai.AssistantContent{
+					&ai.ToolCall{ID: "c2", Name: "persistent_finish", Arguments: map[string]any{"summary": "Attempt 1"}},
+				},
+			}
+		case 4:
+			// Model sees verification failure tool error and ends round 2 -> auto-queues round 3!
+			return ai.AssistantMessage{Content: ai.AssistantContent{&ai.TextContent{Text: "Fixing verify error."}}}
+		case 5:
+			// Round 3: call persistent_finish (verify passes!)
+			roundsSeen.Add(1)
+			return ai.AssistantMessage{
+				StopReason: ai.StopReasonToolUse,
+				Content: ai.AssistantContent{
+					&ai.ToolCall{ID: "c3", Name: "persistent_finish", Arguments: map[string]any{"summary": "All tests pass"}},
+				},
+			}
+		default:
+			return ai.AssistantMessage{Content: ai.AssistantContent{&ai.TextContent{Text: "Done!"}}}
+		}
+	})
+
+	opts := Options{
+		StreamFn: streamFn,
+		Verify: func(_ context.Context, _ string, _ string, _ time.Duration) VerificationResult {
+			if verifyCalls.Add(1) == 1 {
+				return VerificationResult{Passed: false, ExitCode: 1, Output: "FAIL TestFoo", CheckedAt: time.Now().UnixMilli()}
+			}
+			return VerificationResult{Passed: true, ExitCode: 0, Output: "PASS", CheckedAt: time.Now().UnixMilli()}
+		},
+	}
+
+	model := ai.Model{ID: "test-model", Provider: "anthropic", API: ai.APIAnthropicMessages}
+	sess, mgr := newTestSession(t, model, streamFn, opts)
+
+	// Operator sets verify gate via `/persistent verify`
+	if err := sess.PromptSync(t.Context(), "/persistent verify go test ./..."); err != nil {
+		t.Fatalf("verify command: %v", err)
+	}
+	if err := sess.PromptSync(t.Context(), "Keep working in persistent mode until tests pass."); err != nil {
+		t.Fatalf("prompt: %v", err)
+	}
+	if verifyCalls.Load() != 2 {
+		t.Fatalf("verify calls = %d, want 2 (rounds=%d, msgs=%#v)", verifyCalls.Load(), roundsSeen.Load(), sess.State().Messages)
+	}
+	if roundsSeen.Load() != 3 {
+		t.Fatalf("rounds seen = %d, want 3", roundsSeen.Load())
+	}
+	// Persisted state on branch must be Done.
+	got := stateFromBranch(mgr, DefaultConfig())
+	if got.Status != StatusDone || got.Summary != "All tests pass" {
+		t.Fatalf("final persisted state = %+v", got)
+	}
+}
+
+func TestAntigravityDirectiveModeWorksWithoutCustomTools(t *testing.T) {
+	var turns atomic.Int32
+	var verifyCalls atomic.Int32
+
+	// Simulate an Antigravity (`agy acp`) model session loop that never sees Orb's custom tools,
+	// driving continuation strictly via `<persistent_round>` prompts and closing XML directives.
+	model := ai.Model{ID: "gemini-4-neon", Provider: "antigravity", API: ai.APIAnthropicMessages}
+	sess, mgr := newTestSession(t, model, nil, Options{
+		Verify: func(_ context.Context, _ string, _ string, _ time.Duration) VerificationResult {
+			if verifyCalls.Add(1) == 1 {
+				return VerificationResult{Passed: false, ExitCode: 1, Output: "lint error on foo.go", CheckedAt: time.Now().UnixMilli()}
+			}
+			return VerificationResult{Passed: true, ExitCode: 0, Output: "ok", CheckedAt: time.Now().UnixMilli()}
+		},
+	})
+
+	sess.Agent().SetSessionLoop(func(m *ai.Model) bool { return m != nil && m.Provider == "antigravity" }, func(
+		ctx context.Context,
+		prompts engine.AgentMessages,
+		_ engine.AgentContext,
+		_ engine.AgentLoopConfig,
+		emit engine.EventSink,
+	) error {
+		_ = emit(ctx, engine.AgentStartEvent{})
+		var generated engine.AgentMessages
+		for _, p := range prompts {
+			_ = emit(ctx, engine.MessageStartEvent{Message: p})
+			_ = emit(ctx, engine.MessageEndEvent{Message: p})
+			generated = append(generated, p)
+		}
+		_ = emit(ctx, engine.TurnStartEvent{})
+		n := turns.Add(1)
+		var reply string
+		switch n {
+		case 1:
+			// Round 1: emits no directive -> must auto-continue to round 2!
+			reply = "Investigated the failure and applied first edit."
+		case 2:
+			// Round 2: claims finish -> verify gate fails -> must auto-continue to round 3 with failure details!
+			reply = "Fixed it.\n<persistent_finish>First fix</persistent_finish>"
+		default:
+			// Round 3: verify gate passes -> finishes cleanly!
+			reply = "Fixed lint too.\n<persistent_finish>Clean build and lint pass</persistent_finish>"
+		}
+		am := ai.AssistantMessage{
+			Provider:   "antigravity",
+			Model:      "gemini-4-neon",
+			StopReason: ai.StopReasonStop,
+			Content:    ai.AssistantContent{&ai.TextContent{Text: reply}},
+		}
+		_ = emit(ctx, engine.MessageStartEvent{Message: am})
+		_ = emit(ctx, engine.MessageEndEvent{Message: am})
+		_ = emit(ctx, engine.TurnEndEvent{Message: am})
+		generated = append(generated, am)
+		_ = emit(ctx, engine.AgentEndEvent{Messages: generated})
+		return nil
+	})
+
+	if err := sess.PromptSync(t.Context(), `/persistent start --rounds 5 --verify "make check" Ship feature X`); err != nil {
+		t.Fatalf("persistent start on antigravity: %v", err)
+	}
+	if turns.Load() != 3 {
+		t.Fatalf("antigravity turns = %d, want 3", turns.Load())
+	}
+	if verifyCalls.Load() != 2 {
+		t.Fatalf("verify calls = %d, want 2", verifyCalls.Load())
+	}
+	got := stateFromBranch(mgr, DefaultConfig())
+	if got.Status != StatusDone || got.Summary != "Clean build and lint pass" {
+		t.Fatalf("final antigravity persistent state = %+v", got)
+	}
+}
+
+func TestTeamBatchConcurrencyAndOrderedReports(t *testing.T) {
+	tasks := []TeamTask{
+		{Role: "explorer", Task: "Inspect parser"},
+		{Role: "reviewer", Task: "Check regressions"},
+	}
+	reports := runTeamBatch(t.Context(), nil, tasks, 2, func(_ context.Context, _ extensions.Context, task TeamTask) (string, error) {
+		if task.Role == "reviewer" {
+			return "", errors.New("mock failure")
+		}
+		return "found 2 files", nil
+	})
+	if len(reports) != 2 {
+		t.Fatalf("reports = %d, want 2", len(reports))
+	}
+	if reports[0].Role != "explorer" || reports[0].Status != "ok" || reports[0].Report != "found 2 files" {
+		t.Fatalf("report[0] = %+v", reports[0])
+	}
+	if reports[1].Role != "reviewer" || reports[1].Status != "error" || !strings.Contains(reports[1].Error, "mock failure") {
+		t.Fatalf("report[1] = %+v", reports[1])
+	}
+}

@@ -78,6 +78,8 @@ func shortDescription(name string) string {
 		return "child agents and external CLIs"
 	case "permissions":
 		return "rules, audit, and sandbox"
+	case "persistent":
+		return "multi-round persistent mode"
 	case "memory":
 		return "persistent memory tools"
 	case "wake":
