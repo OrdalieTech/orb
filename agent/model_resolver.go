@@ -845,7 +845,7 @@ func DefaultModelIDForProvider(provider string) (string, bool) {
 }
 
 var defaultModelPerProvider = map[string]string{
-	"amazon-bedrock": "us.anthropic.claude-opus-5-5", "ant-ling": "Ling-3.1-flash", "anthropic": "claude-opus-5-5",
+	"amazon-bedrock": "us.anthropic.claude-opus-5-5", "ant-ling": "Ling-3.1-flash", "anthropic": "claude-opus-5-6",
 	"openai": "gpt-6.2-sol", "azure": "gpt-6.2-sol", "openai-codex": "gpt-6.2-sol", "nvidia": "nvidia/nemotron-3.5-super-vl-120b-a12b",
 	"deepseek": "deepseek-v4-pro", "google": "gemini-4-argon", "google-vertex": "gemini-4-argon", "github-copilot": "gpt-6.1-sol",
 	"openrouter": "moonshotai/kimi-k2.7-code", "vercel-ai-gateway": "zai/glm-5.3", "xai": "grok-4.7", "groq": "openai/gpt-oss-120b",

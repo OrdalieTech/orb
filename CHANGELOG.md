@@ -11,11 +11,13 @@ Model lists show the newest good model of each family under its name, best first
 
 New models show up by themselves: a running conversation and Mitosis refresh the lists every four hours, `orb update --models` asks every signed-in account, and Claude Code sessions follow new releases of Claude's SDK, each tried before it replaces the last. Claude's models are named with their version ("Claude Opus 5.6") instead of `opus`.
 
+With an Anthropic API key, Claude Opus 5.6 is the default, and it and Claude Sonnet 5.6 follow the rules of 5.5: no "off" reasoning level, which they refuse, and a conversation goes on after its tools or instructions change instead of failing with "bound to a different conversation".
+
 The terminal shows images the way the apps do, in Ghostty, kitty and Herdr: framed thumbnails that scroll with the text, in your messages and under the step that read them, the draft's own above the composer, and one click to see any of them large. Pressing Enter right after pasting an image sends the message with it; it used to do nothing.
 
 Work in the terminal draws its timeline in pixels, a node per step and an amber line that grows with the one under way, with a clock on whatever runs. The spinner is now the 作業中 stamp, and tables are open instead of boxed.
 
-On a phone the browser page shows one conversation even after a split on a wide window, tables keep their words whole, and narrow panes leave the title and the send key their room. The iPhone and iPad model panel shows every reasoning level and its older models.
+On a phone the browser page shows one conversation even after a split on a wide window, tables keep their words whole, and narrow panes leave the title and the send key their room. On touch screens a run can be stopped while a draft is typed, beside `queue` and steer. The iPhone and iPad model panel shows every reasoning level and its older models.
 
 ## [0.37.0] - 2026-12-21
 
