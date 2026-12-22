@@ -83,18 +83,17 @@ public struct DemoBundle: Sendable {
 
         let models = """
         [
-          {"id": "anthropic/claude-opus-5-5", "name": "Claude Opus 5.5", "score": 55},
-          {"id": "anthropic/claude-sonnet-4-6", "name": "Claude Sonnet 4.6"},
-          {"id": "anthropic/claude-haiku-4-5", "name": "Claude Haiku 4.5"},
+          {"id": "anthropic/claude-fable-5-2", "name": "Claude Fable 5.2", "score": 62},
+          {"id": "anthropic/claude-opus-5-6", "name": "Claude Opus 5.6"},
+          {"id": "anthropic/claude-sonnet-5-6", "name": "Claude Sonnet 5.6"},
+          {"id": "anthropic/claude-haiku-5-5", "name": "Claude Haiku 5.5", "score": 34},
+          {"id": "anthropic/claude-opus-5-5", "name": "Claude Opus 5.5", "score": 55, "older": true},
           {"id": "anthropic/claude-opus-4-8", "name": "Claude Opus 4.8", "older": true},
           {"id": "google/gemini-4-neon", "name": "Gemini 4 Neon", "score": 59},
-          {"id": "google/gemini-4-argon", "name": "Gemini 4 Argon"},
-          {"id": "google/gemini-3.5-pro", "name": "Gemini 3.5 Pro", "older": true},
+          {"id": "google/gemini-2.5-pro", "name": "Gemini 2.5 Pro", "older": true},
           {"id": "openai-codex/gpt-6.3-astra", "name": "GPT-6.3 Astra", "score": 61},
-          {"id": "openai-codex/gpt-6.1-sol", "name": "GPT-6.1 Sol"},
-          {"id": "openai-codex/gpt-5.6-luna", "name": "GPT-5.6 Luna", "older": true},
-          {"id": "openrouter/deepseek-r2", "name": "DeepSeek R2"},
-          {"id": "openrouter/qwen3-coder-480b", "name": "Qwen3 Coder 480B", "older": true}
+          {"id": "openai-codex/gpt-6.2-sol", "name": "GPT-6.2 Sol", "score": 54},
+          {"id": "openai-codex/gpt-6-luna", "name": "GPT-6 Luna", "score": 24, "older": true}
         ]
         """
 
@@ -126,7 +125,7 @@ public struct DemoBundle: Sendable {
               "loaded": true,
               "earlier": true,
               "streaming": true,
-              "model": "anthropic/claude-opus-5-5",
+              "model": "anthropic/claude-opus-5-6",
               "thinking": "high",
               "levels": ["off", "low", "medium", "high"],
               "context": 0.42,
@@ -205,7 +204,7 @@ public struct DemoBundle: Sendable {
               "trace": {"at": \(traceAt), "cps": \(ints(series(60, seed: 11, peak: 160, flatFrom: 0.62)))},
               "online": true,
               "loaded": true,
-              "model": "anthropic/claude-sonnet-4-6",
+              "model": "anthropic/claude-sonnet-5-6",
               "thinking": "medium",
               "levels": ["off", "low", "medium", "high"],
               "context": 0.31,
@@ -232,7 +231,7 @@ public struct DemoBundle: Sendable {
               "busy": false,
               "online": true,
               "loaded": true,
-              "model": "anthropic/claude-sonnet-4-6",
+              "model": "anthropic/claude-sonnet-5-6",
               "thinking": "low",
               "levels": ["off", "low", "medium", "high"],
               "context": 0.24,
@@ -252,7 +251,7 @@ public struct DemoBundle: Sendable {
               "trace": {"at": \(traceAt), "cps": \(ints(series(60, seed: 23, peak: 140, flatFrom: 0.7)))},
               "online": true,
               "loaded": true,
-              "model": "google/gemini-4-argon",
+              "model": "google/gemini-4-neon",
               "thinking": "medium",
               "levels": ["low", "medium", "high"],
               "context": 0.53,
@@ -580,7 +579,7 @@ public struct DemoBundle: Sendable {
             "demo-tab-6": (try? decoder.decode([Row].self, from: Data(tab6RowsJSON.utf8))) ?? [],
         ]
         let modelsReply = (try? decoder.decode(ModelsReply.self, from: Data("""
-        {"models":\(models),"default":"anthropic/claude-opus-5-5","thinking":"high","levels":["off","low","medium","high"]}
+        {"models":\(models),"default":"anthropic/claude-opus-5-6","thinking":"high","levels":["off","low","medium","high"]}
         """.utf8))) ?? .zero
         let accounts = (try? decoder.decode([Account].self, from: Data(accountsJSON.utf8))) ?? []
         let providers = (try? decoder.decode([Provider].self, from: Data("""

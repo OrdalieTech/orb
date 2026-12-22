@@ -592,7 +592,7 @@ struct SegmentedKeys: View {
     }
 
     private var keys: some View {
-        HStack(spacing: bare ? 2 : 0) {
+        HStack(spacing: 0) {
             ForEach(options, id: \.self) { option in
                 let on = option == selected
                 Button {
@@ -604,7 +604,7 @@ struct SegmentedKeys: View {
                         .foregroundStyle(on ? Ink.panel : Ink.meta)
                         .lineLimit(1)
                         .fixedSize()
-                        .padding(.horizontal, 9)
+                        .padding(.horizontal, bare ? 8 : 9)
                         .frame(minHeight: 26)
                         .background(on ? Ink.fg : .clear, in: RoundedRectangle(cornerRadius: Metric.choice))
                         .frame(minHeight: 36)

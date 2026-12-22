@@ -24,9 +24,9 @@ const NAVIGATION = {
 // The models the mock's Orbs run, as the view describes them; the scores are the Artificial Analysis
 // Intelligence Index of 2026-12-21.
 const MODELS = {
-  "anthropic/claude-opus-5-5": { name: "Claude Opus 5.5", score: 55 },
-  "anthropic/claude-sonnet-4-6": { name: "Claude Sonnet 4.6" },
-  "anthropic/claude-opus-4-6": { name: "Claude Opus 4.6", older: true },
+  "anthropic/claude-opus-5-6": { name: "Claude Opus 5.6" },
+  "anthropic/claude-sonnet-5-6": { name: "Claude Sonnet 5.6" },
+  "anthropic/claude-opus-5-5": { name: "Claude Opus 5.5", score: 55, older: true },
   "openai/gpt-5.4": { name: "GPT-5.4" },
   "openai/gpt-5.4-mini": { name: "GPT-5.4 mini" },
   "openai-codex/gpt-6.3-astra": { name: "GPT-6.3 Astra", score: 61 },
@@ -37,7 +37,7 @@ const MODELS = {
   "google/gemini-2.5-pro": { name: "Gemini 2.5 Pro" },
   "google/gemini-2.5-flash": { name: "Gemini 2.5 Flash", older: true },
   "mistral/mistral-large-latest": { name: "Mistral Large" },
-  "openrouter/anthropic/claude-sonnet-4-6": { name: "Claude Sonnet 4.6" },
+  "openrouter/anthropic/claude-sonnet-5-6": { name: "Claude Sonnet 5.6" },
 };
 const listed = ids => ids.map(id => ({ id, name: id.slice(id.indexOf("/") + 1), ...MODELS[id] }));
 
@@ -326,7 +326,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
       earlier: true,
       streaming: false,
       status: "",
-      model: "anthropic/claude-sonnet-4-6",
+      model: "anthropic/claude-sonnet-5-6",
       thinking: "high",
       levels: ["off", "low", "medium", "high", "max"],
       context: 0.64,
@@ -345,8 +345,8 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
       unread: 0,
       commands: [{ name: "review", hint: "code review current diff" }],
       models: listed([
-        "anthropic/claude-sonnet-4-6",
-        "anthropic/claude-opus-4-6",
+        "anthropic/claude-sonnet-5-6",
+        "anthropic/claude-opus-5-5",
         "openai/gpt-5.4",
         "openai-codex/gpt-5.3-codex",
         "google/gemini-3-pro",
@@ -382,7 +382,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
       slots: [],
       unread: 2,
       commands: [],
-      models: listed(["openai-codex/gpt-5.3-codex", "anthropic/claude-sonnet-4-6"]),
+      models: listed(["openai-codex/gpt-5.3-codex", "anthropic/claude-sonnet-5-6"]),
     },
   ];
 
@@ -431,8 +431,8 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
       "terminal pty",
     ];
     const models = listed([
-      "anthropic/claude-sonnet-4-6",
-      "anthropic/claude-opus-4-6",
+      "anthropic/claude-sonnet-5-6",
+      "anthropic/claude-opus-5-5",
       "openai/gpt-5.4",
       "openai-codex/gpt-5.3-codex",
       "google/gemini-3-pro",
@@ -519,7 +519,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
       slots: [],
       unread: opts.unread || 0,
       commands: [],
-      models: listed(["google/gemini-4-neon", "anthropic/claude-opus-5-5"]),
+      models: listed(["google/gemini-4-neon", "anthropic/claude-opus-5-6"]),
     });
 
     machines.push(
@@ -697,7 +697,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
       earlier: false,
       streaming: false,
       status: "3 subagents · 2 running, 1 done",
-      model: "anthropic/claude-sonnet-4-6",
+      model: "anthropic/claude-sonnet-5-6",
       thinking: "high",
       levels: ["off", "low", "medium", "high", "max"],
       context: 0.36,
@@ -713,7 +713,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
       unread: 0,
       processes: subProcesses,
       commands: [],
-      models: listed(["anthropic/claude-sonnet-4-6"]),
+      models: listed(["anthropic/claude-sonnet-5-6"]),
     });
 
     entries.push({
@@ -801,8 +801,8 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
     rowMap.clear();
     const cwd = "/Users/alex/code/acme-api";
     const showcaseModels = listed([
-      "anthropic/claude-opus-5-5",
-      "anthropic/claude-sonnet-4-6",
+      "anthropic/claude-opus-5-6",
+      "anthropic/claude-sonnet-5-6",
       "google/gemini-4-neon",
       "google/gemini-4-argon",
       "openai-codex/gpt-6.3-astra",
@@ -834,7 +834,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
       {
         id: "demo-tab-1", title: "Rate limiter refactor", peer: macId, where: "MacBook Pro", remote: true, cwd,
         busy: false, acting: false, online: true, asleep: false, loaded: true, earlier: true, streaming: false, status: "",
-        model: "anthropic/claude-opus-5-5", thinking: "high", levels: ["off", "low", "medium", "high"],
+        model: "anthropic/claude-opus-5-6", thinking: "high", levels: ["off", "low", "medium", "high"],
         context: 0.42, tokens: 54200, cost: 1.84,
         usage: { plan: "Max", at: now - 120000, windows: [{ name: "5h", left: 84, resets: now + 3 * 3600000 }, { name: "7d", left: 91, resets: now + 4 * 86400000 }] },
         ask: null, slots: [], unread: 0, commands: [], models: showcaseModels,
@@ -858,13 +858,13 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
       {
         id: "demo-tab-4", title: "Postgres index migration", peer: macId, where: "MacBook Pro", remote: true, cwd,
         busy: false, acting: false, online: true, asleep: true, loaded: true, earlier: false, streaming: false, status: "",
-        model: "anthropic/claude-sonnet-4-6", thinking: "medium", levels: ["off", "low", "medium", "high"],
+        model: "anthropic/claude-sonnet-5-6", thinking: "medium", levels: ["off", "low", "medium", "high"],
         context: 0.31, tokens: 39800, cost: 0.96, usage: null, ask: null, slots: [], unread: 0, commands: [], models: showcaseModels,
       },
       {
         id: "demo-tab-5", title: "OAuth PKCE rotation", peer: macId, where: "MacBook Pro", remote: true, cwd: "/Users/alex/code/web-studio",
         busy: false, acting: false, online: true, asleep: true, loaded: true, earlier: false, streaming: false, status: "",
-        model: "anthropic/claude-sonnet-4-6", thinking: "low", levels: ["off", "low", "medium", "high"],
+        model: "anthropic/claude-sonnet-5-6", thinking: "low", levels: ["off", "low", "medium", "high"],
         context: 0.24, tokens: 31200, cost: 0.68, usage: null, ask: null, slots: [], unread: 0, commands: [], models: showcaseModels,
       },
       {
@@ -1032,7 +1032,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         earlier: false,
         streaming: false,
         status: "",
-        model: "anthropic/claude-sonnet-4-6",
+        model: "anthropic/claude-sonnet-5-6",
         thinking: "high",
         levels: ["off", "low", "medium", "high", "max"],
         context: 0.42,
@@ -1047,7 +1047,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         slots: [],
         unread: 0,
         commands: [],
-        models: listed(["anthropic/claude-sonnet-4-6", "anthropic/claude-opus-4-6"]),
+        models: listed(["anthropic/claude-sonnet-5-6", "anthropic/claude-opus-5-5"]),
       },
       {
         id: "tab-bg",
@@ -1075,7 +1075,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         slots: [],
         unread: 1,
         commands: [],
-        models: listed(["openai-codex/gpt-5.3-codex", "anthropic/claude-sonnet-4-6"]),
+        models: listed(["openai-codex/gpt-5.3-codex", "anthropic/claude-sonnet-5-6"]),
       },
       {
         id: "tab-ask",
@@ -1092,7 +1092,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         earlier: false,
         streaming: false,
         status: "",
-        model: "anthropic/claude-sonnet-4-6",
+        model: "anthropic/claude-sonnet-5-6",
         thinking: "medium",
         levels: ["off", "low", "medium", "high"],
         context: 0.24,
@@ -1110,7 +1110,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         slots: [],
         unread: 1,
         commands: [],
-        models: listed(["anthropic/claude-sonnet-4-6"]),
+        models: listed(["anthropic/claude-sonnet-5-6"]),
       },
       {
         id: "tab-idle",
@@ -1127,7 +1127,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         earlier: false,
         streaming: false,
         status: "",
-        model: "anthropic/claude-sonnet-4-6",
+        model: "anthropic/claude-sonnet-5-6",
         thinking: "medium",
         levels: ["off", "low", "medium", "high"],
         context: 0.18,
@@ -1138,7 +1138,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         slots: [],
         unread: 0,
         commands: [],
-        models: listed(["anthropic/claude-sonnet-4-6"]),
+        models: listed(["anthropic/claude-sonnet-5-6"]),
       },
     );
 
@@ -1265,10 +1265,10 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         { name: "7d", left: 77, resets: nextThursday, span: 604800000 },
       ],
     };
-    const models = listed(["anthropic/claude-opus-5-5", "anthropic/claude-sonnet-4-6", "google/gemini-4-neon", "openai-codex/gpt-6.3-astra"]);
+    const models = listed(["anthropic/claude-opus-5-6", "anthropic/claude-sonnet-5-6", "google/gemini-4-neon", "openai-codex/gpt-6.3-astra"]);
     const base = {
       remote: true, acting: false, online: true, asleep: false, loaded: true, earlier: false, streaming: false, status: "",
-      model: "anthropic/claude-opus-5-5", thinking: "high", levels: ["off", "low", "medium", "high", "max"],
+      model: "anthropic/claude-opus-5-6", thinking: "high", levels: ["off", "low", "medium", "high", "max"],
       context_window: 200000, usage: plan, ask: null, slots: [], unread: 0, commands: [], models,
     };
     machines.push(
@@ -1279,7 +1279,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
     );
     tabs.push(
       { ...base, id: "demo-pg", title: "Postgres index migration", peer: macId, where: "MacBook Pro", cwd: acme, busy: true, since: now - (3 * 60 + 51) * 1000,
-        context: 0.31, tokens: 62000, cost: 0.96, model: "anthropic/claude-sonnet-4-6", thinking: "medium",
+        context: 0.31, tokens: 62000, cost: 0.96, model: "anthropic/claude-sonnet-5-6", thinking: "medium",
         trace: { at: nowAt, cps: series(40, 11, "flat") },
         ask: { id: "ask-pg", owner: "questions", title: "Run the migration on staging now?", message: "CREATE INDEX CONCURRENTLY invoices_paid_idx ON invoices (paid_at) WHERE status = 'paid'; about 4.2M rows, no table lock.", choices: ["Run it on staging", "Show me the plan first", "Not now"], free: true } },
       { ...base, id: "demo-pay", title: "Payments latency spike on EU webhook deliveries after the 09:10 deploy", peer: boxId, where: "ordalie-prod-eu-west-1", cwd: "/srv/payments", busy: true, since: now - (12 * 60 + 40) * 1000,
@@ -1300,7 +1300,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         ] },
       // The run answered, but its turn stays open on background jobs: waiting, not working.
       { ...base, id: "demo-rel", title: "Cut the 0.36 release", peer: selfId, where: "this computer", remote: false, cwd: "/home/alex/orb-main", busy: true, waiting: true, since: now - (9 * 60 + 30) * 1000,
-        context: 0.24, tokens: 48000, cost: 0.66, model: "anthropic/claude-sonnet-4-6", thinking: "medium",
+        context: 0.24, tokens: 48000, cost: 0.66, model: "anthropic/claude-sonnet-5-6", thinking: "medium",
         processes: [
           { id: "act:jobs:rel1", kind: "job", verb: "job", target: "make release-artifacts", detail: "linking orb-darwin-arm64", state: "running", started: now - (4 * 60 + 12) * 1000 },
           { id: "act:jobs:rel2", kind: "job", verb: "job", target: "upload the artifacts to the CDN", state: "queued" },
@@ -1314,7 +1314,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
       // A chat-gateway bot's conversation: the view serves no bot name or seal, so it reads like
       // any other, by its title, device and folder.
       { ...base, id: "demo-cos", title: "Chief of staff", peer: selfId, where: "this computer", remote: false, cwd: "/home/alex/personal", busy: false,
-        context: 0.12, tokens: 24000, cost: 0.08, model: "anthropic/claude-sonnet-4-6", thinking: "medium",
+        context: 0.12, tokens: 24000, cost: 0.08, model: "anthropic/claude-sonnet-5-6", thinking: "medium",
         trace: { at: nowAt, cps: series(60, 9, "flat", 0.93) } },
     );
     const entry = (t, folder, state, modified, detail, extra = {}) => {
@@ -1496,7 +1496,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
     }]);
     parked.push([`t:${macId}|s-oauth`, {
       ...base, id: "demo-oauth", title: "OAuth PKCE rotation", peer: macId, where: "MacBook Pro", cwd: "/Users/alex/code/web-studio",
-      busy: false, earlier: true, context: 0.38, tokens: 76000, cost: 1.12, model: "anthropic/claude-opus-5-5", thinking: "high",
+      busy: false, earlier: true, context: 0.38, tokens: 76000, cost: 1.12, model: "anthropic/claude-opus-5-6", thinking: "high",
     }]);
     rowMap.set("demo-oauth", [
       { k: "oa-1", kind: "you", text: "Make sure OAuth refresh token rotation cancels duplicate concurrent refreshes cleanly." },
@@ -2272,7 +2272,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         }
         const d = machineDefaults.get(m.machine) || {};
         reply({
-          default: d.default || "anthropic/claude-sonnet-4-6",
+          default: d.default || "anthropic/claude-sonnet-5-6",
           thinking: d.thinking || "high",
           levels: ["off", "low", "medium", "high", "max"],
           models: tabs[0]?.models || [],
@@ -2885,11 +2885,11 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         }
         const first = [...localKeys.keys()][0];
         const sample = {
-          anthropic: ["anthropic/claude-sonnet-4-6", "anthropic/claude-opus-4-6"],
+          anthropic: ["anthropic/claude-sonnet-5-6", "anthropic/claude-opus-5-5"],
           openai: ["openai/gpt-5.4", "openai/gpt-5.4-mini"],
           google: ["google/gemini-2.5-pro", "google/gemini-2.5-flash"],
           mistral: ["mistral/mistral-large-latest"],
-          openrouter: ["openrouter/anthropic/claude-sonnet-4-6"],
+          openrouter: ["openrouter/anthropic/claude-sonnet-5-6"],
         };
         const list = [...localKeys.keys()].flatMap(k => sample[k] || [`${k}/default`]);
         return JSON.stringify({
@@ -2903,10 +2903,10 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         return JSON.stringify({ default: "", thinking: "off", levels: [], models: [] });
       }
       return JSON.stringify({
-        default: "anthropic/claude-sonnet-4-6",
+        default: "anthropic/claude-sonnet-5-6",
         thinking: "high",
         levels: ["off", "low", "medium", "high", "max"],
-        models: tabs[0]?.models || listed(["anthropic/claude-sonnet-4-6"]),
+        models: tabs[0]?.models || listed(["anthropic/claude-sonnet-5-6"]),
       });
     },
     async providers() {
@@ -2946,7 +2946,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         id: f.id,
         success: true,
         data: hasLocal
-          ? { models: [{ provider: "anthropic", id: "claude-sonnet-4-6" }], model: { provider: "anthropic", id: "claude-sonnet-4-6" } }
+          ? { models: [{ provider: "anthropic", id: "claude-sonnet-5-6" }], model: { provider: "anthropic", id: "claude-sonnet-5-6" } }
           : { models: [], model: null },
       }));
       return null;

@@ -39,7 +39,7 @@ private struct ModelPopover: ViewModifier {
             set: { if !$0 { nav.modelDeck = nil } }
         )) {
             if let tab = nav.modelDeck {
-                ModelPanel(session: tab, maxHeight: 360)
+                ModelPanel(session: tab, maxHeight: 500)
                     .frame(width: 280)
                     .presentationCompactAdaptation(.popover)
                     .presentationBackground(Ink.float)
@@ -141,13 +141,19 @@ struct ModelPanel: View {
                         }
                         ForEach(g.models) { row($0, in: s, best: best, filtered: !q.isEmpty) }
                     }
-                    if q.isEmpty, behind > 0 { olderRow(behind) }
-                    if best > 0 {
-                        Text("scores: Artificial Analysis")
-                            .font(.sans(12))
-                            .foregroundStyle(Ink.faint)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 4)
+                    HStack(spacing: 0) {
+                        if q.isEmpty, behind > 0 { olderRow(behind) }
+                        Spacer(minLength: 0)
+                        if best > 0 {
+                            Text("scores: Artificial Analysis")
+                                .font(.sans(12))
+                                .foregroundStyle(Ink.faint)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                                .padding(.trailing, 14)
+                                .padding(.leading, behind > 0 && q.isEmpty ? 0 : 14)
+                                .padding(.vertical, 4)
+                        }
                     }
                 }
                 .padding(.bottom, 6)
@@ -229,8 +235,8 @@ struct ModelPanel: View {
             HStack(spacing: 6) {
                 Text("\(count) older model\(count == 1 ? "" : "s")").font(.sans(12.5)).foregroundStyle(Ink.meta)
                 ChevronIcon(dir: older ? .up : .down, color: Ink.faint, size: 9)
-                Spacer(minLength: 0)
             }
+            .fixedSize()
             .padding(.horizontal, 14)
             .frame(height: 33)
             .contentShape(Rectangle())
