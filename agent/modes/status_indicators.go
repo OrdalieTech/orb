@@ -227,7 +227,9 @@ func (si *StatusIndicator) Dispose() {
 	si.Stop()
 }
 
-func NewWorkingStatusIndicator(ui tui.RenderRequester, message string, options ...*extensions.WorkingIndicatorOptions) *StatusIndicator {
+// NewWorkingStatusIndicator says the run started at started is under way: the seal, what it does and
+// its clock, or an extension's own indicator and message.
+func NewWorkingStatusIndicator(ui tui.RenderRequester, message string, started time.Time, options ...*extensions.WorkingIndicatorOptions) *StatusIndicator {
 	var indicator *tui.LoaderIndicatorOptions
 	if len(options) > 0 {
 		indicator = loaderIndicatorOptions(options[0])
@@ -235,12 +237,22 @@ func NewWorkingStatusIndicator(ui tui.RenderRequester, message string, options .
 	// The message shimmers, on the spinner's ticks, while the terminal has focus.
 	start := time.Now()
 	focus, _ := ui.(interface{ TerminalFocused() bool })
-	return newStatusIndicator(ui, StatusWorking, "accent", message, indicator, func(s string) string {
+	text := func(s string) string {
 		if focus != nil && !focus.TerminalFocused() {
 			return theme.FG("muted", s)
 		}
 		return theme.Shimmer(s, time.Since(start))
-	})
+	}
+	if indicator != nil {
+		return newStatusIndicator(ui, StatusWorking, "accent", message, indicator, text)
+	}
+	if started.IsZero() {
+		started = start
+	}
+	return &StatusIndicator{Kind: StatusWorking, Loader: tui.NewLoader(ui,
+		func(string) string { return theme.Stamp(runningColor, "作業中") },
+		func(s string) string { return text(s) + " " + theme.FG(runningColor, clock(time.Since(started))) },
+		message, nil)}
 }
 
 // newStatusIndicator draws the animated spinner in color and the message muted (or custom).

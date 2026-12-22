@@ -345,7 +345,7 @@ func cloneWorkingIndicatorOptions(value *extensions.WorkingIndicatorOptions) *ex
 
 func workingMessage(value *string) string {
 	if value == nil {
-		return "Working..."
+		return "working"
 	}
 	return *value
 }
@@ -393,7 +393,7 @@ func (ui *InteractiveUI) showWorkingIndicator() {
 	isWorking = isWorking && current.Kind == StatusWorking
 	ui.mode.mu.Unlock()
 	if streaming && !isWorking {
-		ui.mode.setStatus(NewWorkingStatusIndicator(ui.mode.ui, workingMessage(message), options))
+		ui.mode.setStatus(NewWorkingStatusIndicator(ui.mode.ui, workingMessage(message), ui.mode.runStart(), options))
 	}
 	ui.mode.ui.RequestRender()
 }

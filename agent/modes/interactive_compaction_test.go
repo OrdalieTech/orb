@@ -36,7 +36,7 @@ func TestAutoCompactionRestoresWorkingIndicator(t *testing.T) {
 			}
 			mode.interactiveUI.SetWorkingMessage(nil)
 			lane.Render(36)
-			if rendered := strings.Join(mode.editor.Render(36), "\n"); !strings.Contains(rendered, "Working...") {
+			if rendered := strings.Join(mode.editor.Render(36), "\n"); !strings.Contains(rendered, "working") {
 				t.Fatalf("stock working indicator missing from editor border: %q", rendered)
 			}
 			mode.handleEvent(agent.AgentSettledEvent{})

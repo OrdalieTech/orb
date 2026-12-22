@@ -477,6 +477,12 @@ goldmark AST → own ANSI renderer (upstream: marked + own renderer); code highl
 (upstream: highlight.js). Native addons (darwin modifier keys, win32 console) are NOT ported —
 kitty keyboard protocol covers modifier reporting where the terminal supports it (ledger gap).
 
+Images are text where the terminal has Kitty's Unicode placeholders (Ghostty, kitty, Herdr): a
+`Picture`'s pixels go to the terminal once under an id, and its cells, colored with that id, scroll,
+clip and sit under overlays like any other line. The renderer sends a picture's pixels before the
+first frame that shows it and again only when they change, loads photos off the render path, and
+frees what is off screen past 48. Other terminals keep the image drawn at the cursor, or its text.
+
 `Render(width) []string` is pure → TUI components are golden-testable (F12) and host-proxyable.
 
 ## 5. `agent/` — the product

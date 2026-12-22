@@ -223,7 +223,8 @@ func TestToolActivityBatchesLiveAndReplay(t *testing.T) {
 			if got := render(); !strings.Contains(got, "│  read") || !strings.Contains(got, "│  Grep") || strings.Contains(got, "first file") || strings.Contains(got, "search result") {
 				t.Fatalf("batch expansion should list actions behind a hairline rail without dumping their output: %q", got)
 			}
-			group.HandleMouse(tui.MouseEvent{Type: tui.MouseRelease, Button: 0, Row: 2})
+			// A batch that was watched has its timeline between the header and the tools.
+			group.HandleMouse(tui.MouseEvent{Type: tui.MouseRelease, Button: 0, Row: lineIndexContaining(t, group.Render(80), "│  read")})
 			if got := render(); !strings.Contains(got, "beginning") {
 				t.Fatalf("clicking a grouped tool did not expand its output: %q", got)
 			}
@@ -275,7 +276,7 @@ func TestToolActivityBatchesLiveAndReplay(t *testing.T) {
 			finish("web_search", "w1", "results", false)
 			reasoning := &ai.AssistantMessage{Content: ai.AssistantContent{&ai.ThinkingContent{Thinking: "**Locating official docs**"}, &ai.ToolCall{Name: "fetch_content", ID: "w2"}}, StopReason: "toolUse"}
 			startWith(reasoning, "fetch_content", "w2")
-			if got := render(); !strings.Contains(got, "exploring · 1 read · 1 web search · 1 page · Locating official docs") {
+			if got := render(); !strings.Contains(got, "exploring · Locating official docs · ") {
 				t.Fatalf("a working batch should say its current step: %q", got)
 			}
 			finish("fetch_content", "w2", "page", false)

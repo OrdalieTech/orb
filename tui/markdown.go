@@ -35,6 +35,8 @@ type MarkdownTheme struct {
 	Quote           StyleFunc
 	QuoteBorder     StyleFunc
 	HorizontalRule  StyleFunc
+	// TableRule draws a table open, with one hairline under its header; without it every cell is boxed.
+	TableRule       StyleFunc
 	ListBullet      StyleFunc
 	Bold            StyleFunc
 	Italic          StyleFunc

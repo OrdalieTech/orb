@@ -33,10 +33,12 @@ const (
 )
 
 type TerminalCapabilities struct {
-	Images     ImageProtocol
-	TrueColor  bool
-	Hyperlinks bool
-	Notify     NotifyProtocol
+	Images ImageProtocol
+	// Placeholders: Kitty images can show in text cells (U+10EEEE), so they scroll and clip as text.
+	Placeholders bool
+	TrueColor    bool
+	Hyperlinks   bool
+	Notify       NotifyProtocol
 }
 
 // ponytail: the detection cache is process-global on purpose — a process has
@@ -87,17 +89,17 @@ func Detect(tmuxForwardsHyperlink func() bool) TerminalCapabilities {
 	// KITTY_WINDOW_ID) leak into its panes, so it is checked first (upstream 1.2.0).
 	// Herdr turns the state Orb reports to it into its own notifications.
 	if termProgram == "herdr" {
-		return TerminalCapabilities{Images: ImageProtocolKitty, TrueColor: trueColorHint, Hyperlinks: true, Notify: NotifyNone}
+		return TerminalCapabilities{Images: ImageProtocolKitty, Placeholders: true, TrueColor: trueColorHint, Hyperlinks: true, Notify: NotifyNone}
 	}
 	// Rex implements enough of the Kitty graphics protocol for Orb (pi 1.4.0).
 	if termProgram == "rex" {
 		return TerminalCapabilities{Images: ImageProtocolKitty, TrueColor: true, Hyperlinks: true}
 	}
 	if env("KITTY_WINDOW_ID") != "" || termProgram == "kitty" {
-		return TerminalCapabilities{Images: ImageProtocolKitty, TrueColor: true, Hyperlinks: true, Notify: NotifyOSC99}
+		return TerminalCapabilities{Images: ImageProtocolKitty, Placeholders: true, TrueColor: true, Hyperlinks: true, Notify: NotifyOSC99}
 	}
 	if termProgram == "ghostty" || strings.Contains(term, "ghostty") || env("GHOSTTY_RESOURCES_DIR") != "" {
-		return TerminalCapabilities{Images: ImageProtocolKitty, TrueColor: true, Hyperlinks: true, Notify: NotifyOSC777}
+		return TerminalCapabilities{Images: ImageProtocolKitty, Placeholders: true, TrueColor: true, Hyperlinks: true, Notify: NotifyOSC777}
 	}
 	if env("WEZTERM_PANE") != "" || termProgram == "wezterm" {
 		return TerminalCapabilities{Images: ImageProtocolKitty, TrueColor: true, Hyperlinks: true, Notify: NotifyOSC777}

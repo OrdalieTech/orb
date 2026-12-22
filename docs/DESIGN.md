@@ -493,6 +493,24 @@ moves through the gallery. Zoom eases in 160 ms, without easing under reduced mo
 - **Keys.** Radius-2 `recessed` blocks with the key glyph in Term Curly (`⌘N`, `/`, `esc`, `⏎`).
 - **Title card.** Kanji (squeezed) with a plain sentence-case word beside it, baseline aligned.
 
+## Terminal
+
+The terminal shows one conversation with the same instruments, in the user's own terminal colours.
+
+- **Running is amber**, as everywhere: the pulsing dot, the clock at the end of the row under way
+  and the stamp. The composer's top border carries 作業中, what goes on and the run's clock; an
+  extension's own indicator replaces the stamp.
+- **Run timeline.** Drawn in pixels where the terminal can (Ghostty, kitty, Herdr), in line
+  characters elsewhere. A working batch carries it at the right of its row, up to 28 cells, before
+  its clock; an opened batch across its width under the header. Its nodes, climb and last-10 rule are
+  the apps', and nodes glide to their new place.
+- **Images** are thumbnails with rounded corners and a hairline: 44 by 10 cells at most in a
+  message or an opened step, 30 by 6 under a closed batch, 24 by 5 for those the draft carries, at the
+  right edge above the composer for as long as their `[Image #N]` is in the text. They scroll with
+  the text. A click shows one as large as the terminal allows, over the page, with its size below;
+  the arrows go to its neighbours and esc or a click closes it.
+- **Tables** are open: a hairline under the header and space between the columns.
+
 ## Motion
 
 Easing: out `cubic-bezier(0.23, 1, 0.32, 1)`, in-out `cubic-bezier(0.77, 0, 0.175, 1)`, drawer

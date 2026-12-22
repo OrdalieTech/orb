@@ -14,6 +14,8 @@ type ImageOptions struct {
 	MaxHeightCells *int
 	Filename       string
 	ImageID        *uint32
+	// OnClick runs when the image is clicked.
+	OnClick func()
 }
 
 type Image struct {
@@ -23,6 +25,7 @@ type Image struct {
 	theme      ImageTheme
 	options    ImageOptions
 	imageID    *uint32
+	picture    *Picture
 	cached     []string
 	cacheWidth int
 }
@@ -55,6 +58,21 @@ func (image *Image) Invalidate() {
 	image.cacheWidth = -1
 }
 
+// HandleMouse opens the image on a click of its own cells.
+func (image *Image) HandleMouse(event MouseEvent) bool {
+	if image.options.OnClick == nil || event.Row < 0 || len(image.cached) == 0 || event.Column >= VisibleWidth(image.cached[0]) {
+		return false
+	}
+	switch event.Type {
+	case MousePress:
+		return event.Button == 0
+	case MouseRelease:
+		image.options.OnClick()
+		return true
+	}
+	return false
+}
+
 func (image *Image) Render(width int) []string {
 	if image.cached != nil && image.cacheWidth == width {
 		return append([]string(nil), image.cached...)
@@ -72,7 +90,15 @@ func (image *Image) Render(width int) []string {
 	}
 	capabilities := GetCapabilities()
 	var lines []string
-	if capabilities.Images != "" {
+	if capabilities.Images != "" && capabilities.Placeholders {
+		// An icon stays an icon: nothing is drawn larger than its own pixels.
+		natural := (image.dimensions.WidthPx + cell.WidthPx - 1) / max(1, cell.WidthPx)
+		size := CalculateImageCellSize(image.dimensions, max(1, min(maxWidth, natural)), maxHeight, cell)
+		if image.picture == nil || image.picture.size != size {
+			image.picture = NewPicture(size, photo(image.base64Data))
+		}
+		lines = image.picture.Lines()
+	} else if capabilities.Images != "" {
 		if capabilities.Images == ImageProtocolKitty && image.imageID == nil {
 			allocated := AllocateImageID()
 			image.imageID = &allocated

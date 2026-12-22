@@ -700,11 +700,11 @@
       ],
       "defaultMessageLines": [
         "",
-        " B \u001b[38;5;244mWorking...\u001b[39m                                   "
+        " B \u001b[38;5;244mworking\u001b[39m                                      "
       ],
       "hiddenIndicatorLines": [
         "",
-        " \u001b[38;5;244mWorking...\u001b[39m                                     "
+        " \u001b[38;5;244mworking\u001b[39m                                        "
       ],
       "emptyMessageLines": [
         "",

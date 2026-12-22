@@ -107,7 +107,8 @@ type TUI struct {
 	previousViewportTop int
 	fullRedraws         int
 	previousImageIDs    []uint32
-	frame               []string // the last composited frame, before selection highlight
+	heldPictures        map[uint32]int // the version of each picture the terminal holds
+	frame               []string       // the last composited frame, before selection highlight
 	clearOnShrink       bool
 	showHardwareCursor  bool
 	viewportBody        Component
@@ -398,7 +399,11 @@ func (ui *TUI) Stop() error {
 	ui.stopSelectionScrollLocked()
 	ui.mouseCapture = nil
 	lines, row, viewport := len(ui.previousLines), ui.hardwareCursorRow, ui.viewportBody != nil
+	pixels := ui.dropPictures()
 	ui.renderMu.Unlock()
+	if pixels != "" {
+		ui.terminal.Write(pixels)
+	}
 	if lines > 0 && !viewport {
 		ui.terminal.Write(" ")
 		if difference := lines - row; difference != 0 {
@@ -1143,7 +1148,7 @@ func selectionColumnStart(line string, column int) int {
 }
 
 func plainTerminalText(text string) string {
-	text = NormalizeTerminalOutput(text)
+	text = NormalizeTerminalOutput(blankPictures(text))
 	var result strings.Builder
 	for pos := 0; pos < len(text); {
 		if _, next, ok := extractANSI(text, pos); ok {
@@ -1558,12 +1563,16 @@ func (ui *TUI) RenderNow() {
 	}
 	fullRender := func(clear bool) {
 		ui.fullRedraws++
+		if clear {
+			ui.heldPictures = nil // clearing the screen frees them in some terminals
+		}
 		var output strings.Builder
 		output.WriteString("\x1b[?2026h")
 		if clear {
 			output.WriteString(deleteKittyImages(ui.previousImageIDs))
 			output.WriteString("\x1b[2J\x1b[H\x1b[3J")
 		}
+		output.WriteString(ui.sendPictures(newLines))
 		for index := 0; index < len(newLines); index++ {
 			if index > 0 {
 				output.WriteString("\r\n")
@@ -1638,6 +1647,10 @@ func (ui *TUI) RenderNow() {
 		lastChanged = len(newLines) - 1
 	}
 	if firstChanged < 0 {
+		// A drawing changes under the same cells.
+		if pixels := ui.sendPictures(newLines); pixels != "" {
+			ui.terminal.Write("\x1b[?2026h" + pixels + "\x1b[?2026l")
+		}
 		ui.positionCursor(cursorRow, cursorColumn, hasCursor, len(newLines))
 		ui.previousViewportTop, ui.previousHeight = previousViewportTop, height
 		settleRenderedHeight()
@@ -1693,6 +1706,7 @@ func (ui *TUI) RenderNow() {
 	}
 	var output strings.Builder
 	output.WriteString("\x1b[?2026h")
+	output.WriteString(ui.sendPictures(newLines))
 	output.WriteString(deleteKittyImages(changedKittyImageIDs(ui.previousLines, firstChanged, lastChanged)))
 	previousViewportBottom := previousViewportTop + height - 1
 	moveTarget := firstChanged
@@ -1815,7 +1829,7 @@ func (ui *TUI) renderViewport(width, height int) []string {
 	lines = append(lines, make([]string, bodyHeight-len(lines))...)
 	ui.jumpButtonShown = end < bodyLines && bodyHeight > 0 && bodyWidth > jumpButtonWidth+2
 	if ui.jumpButtonShown {
-		lines[bodyHeight-1] = compositeLineAt(lines[bodyHeight-1], "\x1b[7m"+jumpButtonLabel+"\x1b[27m", bodyWidth-jumpButtonWidth-1, jumpButtonWidth, bodyWidth)
+		lines[bodyHeight-1] = compositeLineAt(lines[bodyHeight-1], "\x1b[2;7m"+jumpButtonLabel+"\x1b[22;27m", bodyWidth-jumpButtonWidth-1, jumpButtonWidth, bodyWidth)
 	}
 	if top, size := scrollbar(bodyLines, bodyHeight, end); width > 1 && size > 0 {
 		// Rows a Kitty image covers stay blank: a thumb would make the renderer write them after the image,
@@ -1832,7 +1846,7 @@ func (ui *TUI) renderViewport(width, height int) []string {
 }
 
 // Reverse video keeps the pill legible under any theme without a new theme color.
-const jumpButtonLabel = " ↓ Jump to bottom "
+const jumpButtonLabel = " ↓ latest "
 
 var jumpButtonWidth = VisibleWidth(jumpButtonLabel)
 
