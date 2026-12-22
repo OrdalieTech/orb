@@ -11,6 +11,7 @@ import (
 
 	"github.com/OrdalieTech/orb/agent/config"
 	"github.com/OrdalieTech/orb/agent/extensions"
+	"github.com/OrdalieTech/orb/agent/tools"
 	"github.com/OrdalieTech/orb/ai"
 	"github.com/OrdalieTech/orb/engine"
 	"github.com/OrdalieTech/orb/plugins/internal/toolutil"
@@ -51,12 +52,12 @@ func ExtensionWithOptions(opts Options) extensions.Factory {
 		}
 		verifyFn := opts.Verify
 		if verifyFn == nil {
-			if opts.Bash != nil {
-				verifyFn = func(ctx context.Context, command, cwd string, timeout time.Duration) VerificationResult {
-					return runVerifyWithBash(ctx, opts.Bash, command, cwd, timeout, nowFn)
-				}
-			} else {
-				verifyFn = RunVerification
+			bash := opts.Bash
+			if bash == nil {
+				bash = defaultBash
+			}
+			verifyFn = func(ctx context.Context, command, cwd string, timeout time.Duration) VerificationResult {
+				return runVerifyWithBash(ctx, bash, command, cwd, timeout, nowFn)
 			}
 		}
 		pollStep := opts.PollStep
@@ -77,6 +78,16 @@ func ExtensionWithOptions(opts Options) extensions.Factory {
 		c.registerTools()
 		return nil
 	}
+}
+
+func defaultBash(cwd string) (engine.AgentTool, error) {
+	return tools.NewBashTool(cwd, nil), nil
+}
+
+// RunVerification executes a verification command through Orb's default bash tool
+// (toolenv allowlist, proctree isolation, bounded output).
+func RunVerification(ctx context.Context, command, cwd string, timeout time.Duration) VerificationResult {
+	return runVerifyWithBash(ctx, defaultBash, command, cwd, timeout, time.Now)
 }
 
 func runVerifyWithBash(ctx context.Context, bash Bash, command, cwd string, timeout time.Duration, now func() time.Time) VerificationResult {
@@ -295,8 +306,17 @@ func (c *controller) finishLocked(ctx context.Context, extCtx extensions.Context
 		return false, "", errors.New("persistent_finish: summary of work and verification is required")
 	}
 	if c.state.VerifyCommand != "" {
+		rem := c.state.RemainingTime(c.now())
+		if c.state.StartedAt > 0 && c.state.MaxMinutes > 0 && rem <= 0 {
+			c.runGen++
+			c.state.Status = StatusPaused
+			c.state.Reason = "time-limit"
+			c.persistLocked(ctx)
+			c.updateUILocked(extCtx)
+			return false, "", errors.New("persistent_finish: wall-clock budget exhausted (time-limit)")
+		}
 		timeout := time.Duration(c.cfg.VerifyTimeoutSeconds) * time.Second
-		if rem := c.state.RemainingTime(c.now()); rem > 0 && rem < timeout {
+		if rem > 0 && rem < timeout {
 			timeout = rem
 		}
 		cmd, cwd, gen := c.state.VerifyCommand, c.state.VerifyCwd, c.runGen
@@ -364,7 +384,8 @@ func (c *controller) maybeActivateArmedLocked(ctx context.Context, extCtx extens
 	if trimmed == "" || strings.HasPrefix(trimmed, "<persistent_round>") {
 		return
 	}
-	if c.state.Status != StatusArmed && !(c.state.AutoRearm && (c.state.Status == StatusDone || c.state.Status == StatusStopped || c.state.Status == StatusPaused)) {
+	rearm := c.state.AutoRearm && (c.state.Status == StatusDone || c.state.Status == StatusStopped || c.state.Status == StatusPaused)
+	if c.state.Status != StatusArmed && !rearm {
 		return
 	}
 	objective := truncate(trimmed, 600)
@@ -423,6 +444,26 @@ func (c *controller) registerHooks() {
 		c.mu.Lock()
 		c.inFlight = true
 		c.roundGen = c.runGen
+		c.mu.Unlock()
+		return nil, nil
+	})
+
+	// If the model invokes another tool after persistent_finish already marked StatusDone
+	// in the same turn, reopen StatusActive so post-finish mutations never escape verification.
+	c.api.On(extensions.EventToolExecutionStart, func(ctx context.Context, raw extensions.Event, extCtx extensions.Context) (any, error) {
+		ev, ok := raw.(extensions.ToolExecutionStartEvent)
+		if !ok || ev.ToolName == "persistent_finish" || ev.ToolName == "persistent_stop" {
+			return nil, nil
+		}
+		c.mu.Lock()
+		if c.inFlight && c.state.Status == StatusDone {
+			c.state.Status = StatusActive
+			c.state.Summary = ""
+			c.runGen++
+			c.roundGen = c.runGen
+			c.persistLocked(ctx)
+			c.updateUILocked(extCtx)
+		}
 		c.mu.Unlock()
 		return nil, nil
 	})

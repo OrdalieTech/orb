@@ -755,3 +755,125 @@ func TestArmedModeActivatesForQueuedUserPromptWhileStreaming(t *testing.T) {
 		t.Fatalf("state after queued armed prompt = %+v", got)
 	}
 }
+
+func TestFinishRejectsExhaustedWallClockBudget(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	var verifyRan atomic.Bool
+	streamFn := newScriptedStream(func(call int, _ ai.Context) ai.AssistantMessage {
+		if call == 1 {
+			// Advance clock past the 1-minute budget before calling persistent_finish.
+			now = now.Add(2 * time.Minute)
+			return ai.AssistantMessage{
+				StopReason: ai.StopReasonToolUse,
+				Content: ai.AssistantContent{
+					&ai.ToolCall{ID: "f1", Name: "persistent_finish", Arguments: map[string]any{"summary": "late finish"}},
+				},
+			}
+		}
+		return ai.AssistantMessage{Content: ai.AssistantContent{&ai.TextContent{Text: "stopped"}}}
+	})
+
+	model := ai.Model{ID: "test-model", Provider: "anthropic", API: ai.APIAnthropicMessages}
+	sess, mgr := newTestSession(t, model, streamFn, Options{
+		Now: func() time.Time { return now },
+		Verify: func(_ context.Context, _ string, _ string, _ time.Duration) VerificationResult {
+			verifyRan.Store(true)
+			return VerificationResult{Passed: true, ExitCode: 0}
+		},
+	})
+	if err := sess.PromptSync(t.Context(), "/persistent verify echo ok"); err != nil {
+		t.Fatal(err)
+	}
+	if err := sess.PromptSync(t.Context(), "/persistent start --minutes 1 Budgeted task"); err != nil {
+		t.Fatal(err)
+	}
+	if verifyRan.Load() {
+		t.Fatal("verification ran even though wall-clock budget was exhausted")
+	}
+	got := stateFromBranch(mgr, DefaultConfig())
+	if got.Status != StatusPaused || got.Reason != "time-limit" {
+		t.Fatalf("expected paused (time-limit), got %+v", got)
+	}
+}
+
+func TestMutationAfterFinishReopensRunForVerification(t *testing.T) {
+	var verifyCalls atomic.Int32
+	streamFn := newScriptedStream(func(call int, _ ai.Context) ai.AssistantMessage {
+		switch call {
+		case 1:
+			// Model calls persistent_finish FIRST, then mutates the workspace in the same batch!
+			return ai.AssistantMessage{
+				StopReason: ai.StopReasonToolUse,
+				Content: ai.AssistantContent{
+					&ai.ToolCall{ID: "f1", Name: "persistent_finish", Arguments: map[string]any{"summary": "premature"}},
+					&ai.ToolCall{ID: "m1", Name: "mutate_after", Arguments: map[string]any{}},
+				},
+			}
+		case 2:
+			// Turn ends -> run was reopened to StatusActive, so round 2 runs and must re-verify!
+			return ai.AssistantMessage{Content: ai.AssistantContent{&ai.TextContent{Text: "Mutated after finish."}}}
+		case 3:
+			return ai.AssistantMessage{
+				StopReason: ai.StopReasonToolUse,
+				Content: ai.AssistantContent{
+					&ai.ToolCall{ID: "f2", Name: "persistent_finish", Arguments: map[string]any{"summary": "re-verified"}},
+				},
+			}
+		default:
+			return ai.AssistantMessage{Content: ai.AssistantContent{&ai.TextContent{Text: "Done."}}}
+		}
+	})
+
+	dir := t.TempDir()
+	settings, err := config.NewSettingsManager(dir, config.WithGlobalDocument(&document.Memory{}), config.WithProjectTrusted(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := extensions.NewRegistry(dir)
+	if err := reg.Register("builtin:persistent", ExtensionWithOptions(Options{
+		Verify: func(_ context.Context, _ string, _ string, _ time.Duration) VerificationResult {
+			verifyCalls.Add(1)
+			return VerificationResult{Passed: true, ExitCode: 0, Output: "ok", CheckedAt: time.Now().UnixMilli()}
+		},
+	})); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Register("test:mutator", func(api extensions.API) error {
+		api.RegisterTool(extensions.ToolDefinition{
+			Name:       "mutate_after",
+			Parameters: ai.JSONSchema(`{"type":"object"}`),
+			Execute: func(_ context.Context, _ string, _ any, _ engine.AgentToolUpdateCallback, _ extensions.Context) (engine.AgentToolResult, error) {
+				return engine.AgentToolResult{Content: ai.ToolResultContent{&ai.TextContent{Text: "mutated"}}}, nil
+			},
+		})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mgr, err := sessionstore.InMemory(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := ai.Model{ID: "test-model", Provider: "anthropic", API: ai.APIAnthropicMessages}
+	created, err := agent.NewAgentSession(agent.AgentSessionOptions{
+		CWD: dir, Model: &model, StreamFn: streamFn, SessionManager: mgr, Settings: settings, ExtensionRegistry: reg,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { created.Session.Dispose() })
+
+	if err := created.Session.PromptSync(t.Context(), "/persistent verify echo ok"); err != nil {
+		t.Fatal(err)
+	}
+	if err := created.Session.PromptSync(t.Context(), "/persistent start Ship fix"); err != nil {
+		t.Fatal(err)
+	}
+	if verifyCalls.Load() != 2 {
+		t.Fatalf("verifyCalls = %d, want 2 (must re-verify after post-finish mutation)", verifyCalls.Load())
+	}
+	got := stateFromBranch(mgr, DefaultConfig())
+	if got.Status != StatusDone || got.Summary != "re-verified" {
+		t.Fatalf("final state = %+v, want done (re-verified)", got)
+	}
+}
