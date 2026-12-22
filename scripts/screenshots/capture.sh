@@ -66,7 +66,19 @@ capture_ios_sim_device() {
             fi
             local out="$dir/${appearance}-0${idx}-${scene}.png"
             xcrun simctl io "$udid" screenshot "$out" >/dev/null
-            echo "  Captured $out"
+            # A slow simulator still shows the launch screen, one flat colour that compresses to
+            # half the smallest scene: wait for the app to draw, and fail if it never does.
+            local tries=0
+            while [ "$(stat -f %z "$out")" -lt 200000 ]; do
+                tries=$((tries + 1))
+                if [ "$tries" -gt 20 ]; then
+                    echo "$label $appearance $scene never drew" >&2
+                    return 1
+                fi
+                sleep 3
+                xcrun simctl io "$udid" screenshot "$out" >/dev/null
+            done
+            echo "  Captured $out${tries:+ after $tries retries}"
             idx=$((idx + 1))
         done
     done
