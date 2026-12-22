@@ -1933,9 +1933,13 @@ func (mode *InteractiveMode) attachImage(load func() ([]byte, string, error)) {
 	version := mode.imageDraftVersion
 	mode.mu.Unlock()
 	go func() {
+		failed := true // until there is an image, or text in its place: a draft without it is not sent
 		defer func() {
 			mode.mu.Lock()
 			mode.attachingImages--
+			if failed {
+				mode.sendOnceAttached = ""
+			}
 			send := ""
 			if mode.attachingImages == 0 {
 				send, mode.sendOnceAttached = mode.sendOnceAttached, ""
@@ -1952,6 +1956,7 @@ func (mode *InteractiveMode) attachImage(load func() ([]byte, string, error)) {
 			return
 		}
 		if data == nil {
+			failed = false
 			return // the load pasted text instead
 		}
 		if len(data) > maxImageInputBytes {
@@ -1978,8 +1983,7 @@ func (mode *InteractiveMode) attachImage(load func() ([]byte, string, error)) {
 		current := version == mode.imageDraftVersion
 		if current && processed.OK {
 			mode.pendingImages[index-1] = &ai.ImageContent{Data: processed.Data, MimeType: processed.MimeType}
-		} else {
-			mode.sendOnceAttached = ""
+			failed = false
 		}
 		mode.mu.Unlock()
 		if current && !processed.OK {

@@ -334,6 +334,22 @@ func sdkModule(dir string) string {
 	return filepath.Join(dir, "node_modules", "@anthropic-ai", "claude-agent-sdk", "sdk.mjs")
 }
 
+// runnableSDK is module, or the newest installed SDK once an update has removed the one a long-open
+// conversation started with.
+func runnableSDK(module string) string {
+	if _, err := os.Stat(module); err == nil {
+		return module
+	}
+	root := filepath.Dir(module)
+	for range 4 { // the package, its scope, node_modules and sdk-<version>
+		root = filepath.Dir(root)
+	}
+	if version := newestSDK(root); version != "" {
+		return sdkModule(filepath.Join(root, "sdk-"+version))
+	}
+	return module
+}
+
 // sdkIn is the version of the SDK installed whole in dir, "" without one.
 func sdkIn(dir string) string {
 	module := sdkModule(dir)
@@ -478,7 +494,7 @@ func isolate(cmd *exec.Cmd) func() error {
 
 // oneShot runs the host for one request that needs no session, tools or approvals.
 func oneShot(ctx context.Context, options Options, cwd string, request map[string]any, response any) error {
-	request["type"], request["sdk"], request["claude"], request["cwd"] = "start", options.SDK, options.Claude, cwd
+	request["type"], request["sdk"], request["claude"], request["cwd"] = "start", runnableSDK(options.SDK), options.Claude, cwd
 	data, err := json.Marshal(request)
 	if err != nil {
 		return err

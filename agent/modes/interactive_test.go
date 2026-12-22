@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"image"
 	"image/png"
 	"os"
@@ -106,7 +107,15 @@ func TestEnterWaitsForTheImage(t *testing.T) {
 		t.Fatalf("the message left without its image: %#v", entry)
 	case <-time.After(20 * time.Millisecond):
 	}
+	mode.attachImage(func() ([]byte, string, error) { return nil, "", errors.New("unreadable") })
+	waitUntil(t, "the failed image", func() bool { mode.mu.Lock(); defer mode.mu.Unlock(); return mode.attachingImages == 1 })
 	close(read)
+	waitUntil(t, "the image", func() bool { return len(mode.imagesIn(mode.editor.GetText())) == 1 })
+	time.Sleep(5 * time.Millisecond)
+	if len(mode.inputCh) != 0 {
+		t.Fatal("sent although an image could not be read")
+	}
+	mode.editor.HandleInput(tui.KeyEvent{Raw: "\r"})
 	select {
 	case entry := <-mode.inputCh:
 		if len(entry.images) != 1 || !strings.Contains(entry.text, "[Image #1]") || mode.editor.GetText() != "" {

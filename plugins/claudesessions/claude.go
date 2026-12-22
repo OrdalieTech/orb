@@ -361,7 +361,7 @@ func (d *Driver) turn(ctx context.Context, prompts engine.AgentMessages, config 
 	if err != nil {
 		return err
 	}
-	start := map[string]any{"type": "start", "sdk": d.options.SDK, "claude": d.options.Claude, "cwd": d.options.Manager.GetCWD(), "model": model.ID, "permissionMode": nativeMode(d.options.Manager), "append": d.options.Context}
+	start := map[string]any{"type": "start", "sdk": runnableSDK(d.options.SDK), "claude": d.options.Claude, "cwd": d.options.Manager.GetCWD(), "model": model.ID, "permissionMode": nativeMode(d.options.Manager), "append": d.options.Context}
 	var info modelInfo
 	_ = json.Unmarshal(model.Compat, &info)
 	level := ai.ModelThinkingOff

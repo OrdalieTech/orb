@@ -1970,6 +1970,9 @@ func TestTheSDKFollowsCompatibleReleases(t *testing.T) {
 	if _, err := os.Stat(pinned); !os.IsNotExist(err) {
 		t.Fatal("a version unused for a month is still there")
 	}
+	if sdk := runnableSDK(pinned); sdk != running() {
+		t.Fatalf("a conversation opened on the removed version would start %s", sdk)
+	}
 	release("0.4.0")
 	if err := updateSDK(t.Context(), dir, env, works); err != nil || !strings.Contains(running(), "sdk-0.3.9998") {
 		t.Fatalf("followed an incompatible release: %v", err)

@@ -216,7 +216,11 @@ func refresh(ctx context.Context, options RefreshOptions, endpoint string) (*Cat
 		if !options.Force && storeFreshAt(options.StorePath, now(), options.StoreDocument) {
 			return current, nil
 		}
-		validator, hasStoredCatalog = storeValidator(options.StorePath, options.StoreDocument)
+		// OpenRouter's models and scores change without models.dev, whose whole answer is what they are
+		// merged into, so with both there is no revalidating one alone.
+		if options.OpenRouterURL == "" {
+			validator, hasStoredCatalog = storeValidator(options.StorePath, options.StoreDocument)
+		}
 	}
 	client := options.Client
 	if client == nil {
