@@ -297,44 +297,36 @@ func (c *controller) registerHooks() {
 	c.api.On(extensions.EventSessionStart, restore)
 	c.api.On(extensions.EventSessionTree, restore)
 
-	c.api.On(extensions.EventInput, func(ctx context.Context, raw extensions.Event, extCtx extensions.Context) (any, error) {
-		ev, ok := raw.(extensions.InputEvent)
-		if !ok || ev.Source == extensions.InputExtension {
-			return nil, nil
-		}
-		trimmed := strings.TrimSpace(ev.Text)
-		if trimmed == "" || strings.HasPrefix(trimmed, "/") {
-			return nil, nil
-		}
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		if c.state.Status == StatusArmed || (c.state.AutoRearm && (c.state.Status == StatusDone || c.state.Status == StatusStopped || c.state.Status == StatusPaused)) {
-			objective := trimmed
-			if (c.state.Status == StatusStopped || c.state.Status == StatusPaused) && c.state.Objective != "" && len(trimmed) < 160 {
-				objective = c.state.Objective + " — " + trimmed
-			}
-			verifyCmd, verifyCwd := c.state.VerifyCommand, c.state.VerifyCwd
-			next := NewIdleState(c.cfg)
-			next.Objective = objective
-			next.Status = StatusActive
-			next.Rounds = 1
-			next.StartedAt = c.now().UnixMilli()
-			next.VerifyCommand, next.VerifyCwd = verifyCmd, verifyCwd
-			next.AutoRearm = true
-			c.runGen++
-			c.state = next
-			c.persistLocked(ctx)
-			c.updateUILocked(extCtx)
-		}
-		return nil, nil
-	})
-
-	c.api.On(extensions.EventBeforeAgentStart, func(_ context.Context, raw extensions.Event, extCtx extensions.Context) (any, error) {
+	c.api.On(extensions.EventBeforeAgentStart, func(ctx context.Context, raw extensions.Event, extCtx extensions.Context) (any, error) {
 		ev, ok := raw.(extensions.BeforeAgentStartEvent)
 		if !ok {
 			return nil, nil
 		}
 		c.mu.Lock()
+		// Activate armed/auto-rearm runs here (after SlashResolver.Expand) so /skill: and prompt
+		// templates trigger persistent mode while control slash commands never reach this hook.
+		if ev.MessageType == "user" {
+			if trimmed := strings.TrimSpace(ev.Prompt); trimmed != "" && !strings.HasPrefix(trimmed, "<persistent_round>") {
+				if c.state.Status == StatusArmed || (c.state.AutoRearm && (c.state.Status == StatusDone || c.state.Status == StatusStopped || c.state.Status == StatusPaused)) {
+					objective := truncate(trimmed, 600)
+					if (c.state.Status == StatusStopped || c.state.Status == StatusPaused) && c.state.Objective != "" && len(trimmed) < 160 {
+						objective = c.state.Objective + " — " + trimmed
+					}
+					verifyCmd, verifyCwd := c.state.VerifyCommand, c.state.VerifyCwd
+					next := NewIdleState(c.cfg)
+					next.Objective = objective
+					next.Status = StatusActive
+					next.Rounds = 1
+					next.StartedAt = c.now().UnixMilli()
+					next.VerifyCommand, next.VerifyCwd = verifyCmd, verifyCwd
+					next.AutoRearm = true
+					c.runGen++
+					c.state = next
+					c.persistLocked(ctx)
+					c.updateUILocked(extCtx)
+				}
+			}
+		}
 		active, st := c.state.Status == StatusActive, c.state
 		c.mu.Unlock()
 		if !active || c.isDirectiveModel(extCtx) {

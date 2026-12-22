@@ -486,3 +486,78 @@ func TestArmedSettingAutoArmsNewEmptySession(t *testing.T) {
 		t.Fatalf("auto-armed state = %+v", got)
 	}
 }
+
+func TestArmedModeActivatesOnSkillPrompt(t *testing.T) {
+	dir := t.TempDir()
+	settings, err := config.NewSettingsManager(dir, config.WithGlobalDocument(&document.Memory{}), config.WithProjectTrusted(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := extensions.NewRegistry(dir)
+	if err := reg.Register("builtin:persistent", ExtensionWithOptions(Options{})); err != nil {
+		t.Fatal(err)
+	}
+	mgr, err := sessionstore.InMemory(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := ai.Model{ID: "gemini-4-neon", Provider: "antigravity", API: "antigravity"}
+	created, err := agent.NewAgentSession(agent.AgentSessionOptions{
+		CWD:               dir,
+		Model:             &model,
+		SessionManager:    mgr,
+		Settings:          settings,
+		ExtensionRegistry: reg,
+		Resources: &agent.Resources{
+			Skills: []agent.Skill{{Name: "fix", Description: "Fix bugs", Content: "Fix the reported bug thoroughly.", FilePath: "/virtual/SKILL.md"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { created.Session.Dispose() })
+
+	var turns atomic.Int32
+	created.Session.Agent().SetSessionLoop(func(m *ai.Model) bool { return m != nil && m.Provider == "antigravity" }, func(
+		ctx context.Context, prompts engine.AgentMessages, _ engine.AgentContext, _ engine.AgentLoopConfig, emit engine.EventSink,
+	) error {
+		n := turns.Add(1)
+		_ = emit(ctx, engine.AgentStartEvent{})
+		var generated engine.AgentMessages
+		for _, p := range prompts {
+			_ = emit(ctx, engine.MessageStartEvent{Message: p})
+			_ = emit(ctx, engine.MessageEndEvent{Message: p})
+			generated = append(generated, p)
+		}
+		_ = emit(ctx, engine.TurnStartEvent{})
+		reply := "Working on skill task."
+		if n >= 2 {
+			reply = "<persistent_finish>Skill task verified</persistent_finish>"
+		}
+		am := ai.AssistantMessage{
+			Provider:   "antigravity",
+			Model:      "gemini-4-neon",
+			StopReason: ai.StopReasonStop,
+			Content:    ai.AssistantContent{&ai.TextContent{Text: reply}},
+		}
+		_ = emit(ctx, engine.MessageStartEvent{Message: am})
+		_ = emit(ctx, engine.MessageEndEvent{Message: am})
+		_ = emit(ctx, engine.TurnEndEvent{Message: am})
+		generated = append(generated, am)
+		_ = emit(ctx, engine.AgentEndEvent{Messages: generated})
+		return nil
+	})
+
+	if !created.Session.ExtensionRunner().ExecuteCommand(t.Context(), "persistent", "arm") {
+		t.Fatal("persistent arm did not run")
+	}
+	if err := created.Session.PromptSync(t.Context(), "/skill:fix auth middleware"); err != nil {
+		t.Fatalf("skill prompt: %v", err)
+	}
+	if turns.Load() != 2 {
+		t.Fatalf("armed /skill turns = %d, want 2", turns.Load())
+	}
+	if got := stateFromBranch(mgr, DefaultConfig()); got.Status != StatusDone {
+		t.Fatalf("state after armed /skill = %+v, want done", got)
+	}
+}

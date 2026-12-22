@@ -6,67 +6,61 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"os/exec"
-	"runtime"
+	"os"
 	"strings"
 	"time"
 
 	"github.com/OrdalieTech/orb/internal/proctree"
+	"github.com/OrdalieTech/orb/internal/toolenv"
 )
 
-// RunVerification executes the operator-configured verification command in a dedicated process tree,
-// bounded by timeout and ctx cancellation.
+// RunVerification executes the operator-configured verification command in an isolated process tree
+// with the tool env allowlist, bounded output, and full descendant cleanup on timeout or cancel.
 func RunVerification(ctx context.Context, command, cwd string, timeout time.Duration) VerificationResult {
 	checkedAt := time.Now().UnixMilli()
 	if timeout <= 0 {
 		timeout = DefaultVerifyTimeoutSecs * time.Second
 	}
-	runCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
-	var cmd *exec.Cmd
-	if runtime.GOOS == "windows" {
-		cmd = exec.CommandContext(runCtx, "cmd", "/C", command)
-	} else {
-		cmd = exec.CommandContext(runCtx, "sh", "-c", command)
+	if cwd == "" {
+		cwd = "."
 	}
-	if cwd != "" {
-		cmd.Dir = cwd
-	}
-	proctree.Isolate(cmd)
-
+	timeoutSecs := timeout.Seconds()
 	var out cappedBuffer
 	out.limit = verifyOutputLimitBytes
-	cmd.Stdout = &out
-	cmd.Stderr = &out
 
-	err := cmd.Run()
+	code, err := proctree.Run(ctx, proctree.Command{
+		Script:  command,
+		Dir:     cwd,
+		Env:     toolenv.Environ(),
+		Timeout: &timeoutSecs,
+		Shell:   func() (proctree.Shell, error) { return proctree.FindShell("", os.Getenv) },
+		OnData: func(_ bool, chunk []byte) error {
+			_, _ = out.Write(chunk)
+			return nil
+		},
+	})
 	res := VerificationResult{
 		CheckedAt: checkedAt,
 		Output:    strings.TrimSpace(out.String()),
 	}
 	if err == nil {
-		res.Passed = true
-		res.ExitCode = 0
-		return res
-	}
-	if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
-		res.TimedOut = true
-		res.ExitCode = -1
-		res.Error = "verification timed out"
-		return res
-	}
-	if ctx.Err() != nil {
-		res.ExitCode = -1
-		res.Error = "verification cancelled"
-		return res
-	}
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
-		res.ExitCode = exitErr.ExitCode()
+		res.ExitCode = code
+		res.Passed = code == 0
 		return res
 	}
 	res.ExitCode = -1
+	var pErr *proctree.Error
+	if errors.As(err, &pErr) {
+		switch pErr.Kind {
+		case proctree.Timeout:
+			res.TimedOut = true
+			res.Error = "verification timed out"
+			return res
+		case proctree.Aborted:
+			res.Error = "verification cancelled"
+			return res
+		}
+	}
 	res.Error = err.Error()
 	return res
 }
