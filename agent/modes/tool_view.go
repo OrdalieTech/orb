@@ -1284,7 +1284,11 @@ func (group *toolActivityGroup) timelineLocked(steps []timelineStep, columns int
 	line, moving := group.timeline.render(steps, columns)
 	if running := len(steps) > 0 && steps[len(steps)-1].running; (moving || running) && !group.waking && group.ui != nil {
 		group.waking = true
-		time.AfterFunc(timelineFrame, func() {
+		frame := growFrame
+		if moving {
+			frame = glideFrame
+		}
+		time.AfterFunc(frame, func() {
 			group.mu.Lock()
 			group.waking = false
 			group.mu.Unlock()
@@ -1294,8 +1298,12 @@ func (group *toolActivityGroup) timelineLocked(steps []timelineStep, columns int
 	return line
 }
 
-// timelineFrame paces a moving timeline; one drawn in characters only changes by the cell.
-const timelineFrame = 33 * time.Millisecond
+// A timeline is redrawn at glideFrame while its nodes move, and at growFrame, the working status's own
+// pace, while only the step under way grows.
+const (
+	glideFrame = 33 * time.Millisecond
+	growFrame  = 80 * time.Millisecond
+)
 
 // groupIndent sets a group's actions in under its header (" │  " = 4 cells).
 const groupIndent = 4
