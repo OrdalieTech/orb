@@ -196,7 +196,8 @@ private fun ProcessRow(proc: LiveProcess, now: Long, open: Boolean, toggle: () -
         if (proc.detail.isNotBlank()) withStyle(SpanStyle(color = meta)) { append(" · " + proc.detail) }
     }
     Column(
-        Modifier.fillMaxWidth().clip(Bubble).background(p.float).press(onClick = toggle)
+        // Floating over the log, it casts the floating controls' soft shadow on the text behind it.
+        Modifier.fillMaxWidth().lift(Bubble).clip(Bubble).background(p.float).edge(Bubble).press(onClick = toggle)
             .semantics(mergeDescendants = true) { contentDescription = "${proc.verb} ${proc.title}, ${stampOf(proc.state).word}" }
             .padding(start = 8.dp, end = 12.dp),
     ) {
@@ -224,7 +225,7 @@ fun QueuedMessages(queued: List<Queued>, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
         queued.take(3).forEach { q ->
             Row(
-                Modifier.fillMaxWidth().clip(Bubble).background(p.float).padding(horizontal = 12.dp, vertical = 7.dp),
+                Modifier.fillMaxWidth().lift(Bubble).clip(Bubble).background(p.float).edge(Bubble).padding(horizontal = 12.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 T(if (q.steer) "steering" else "queued", size = Size.Caption, color = p.faint, lines = 1, mono = true)
