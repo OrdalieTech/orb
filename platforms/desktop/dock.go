@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -40,7 +41,7 @@ func (a *app) dock(t *Tab, snap tabActivitySnapshot) {
 	}
 	a.wasWorking[t.ID] = working
 	chip := a.newMsg[t.ID] != ""
-	ui.Column().Key("dock:"+t.ID).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Unselectable().Children(func() {
+	ui.Column().Key("dock:"+t.ID).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Unselectable().PassThrough(true).Children(func() {
 		if len(listed) > 0 && a.processesShown(t.ID, listed) {
 			a.processList(t, listed)
 		}
@@ -51,6 +52,38 @@ func (a *app) dock(t *Tab, snap tabActivitySnapshot) {
 			a.runningPill(t, pill, listed)
 		}
 		a.queuedRows(t)
+	})
+}
+
+// dockLines are what a conversation says over its dock, folded into it: its sync, its status when
+// it rests, and its plugins' widget lines, on the dock rows' fill, so nothing reads as a band of
+// its own over the log.
+func (a *app) dockLines(t *Tab) {
+	var slots []Slot
+	for _, sl := range t.Slots {
+		if strings.ContainsFunc(ansi.ReplaceAllString(strings.Join(sl.Lines, ""), ""), func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) {
+			slots = append(slots, sl)
+		}
+	}
+	status := t.Status
+	if t.Busy {
+		status = ""
+	}
+	if t.Sync == "" && status == "" && len(slots) == 0 {
+		return
+	}
+	pal := p()
+	ui.Column().Key("dock-lines").Style(s.Width(s.Fill), s.MaxWidth(dockWidth), s.Margin(0, s.AutoMargin), s.Padding(6, 12), s.Gap(2), s.Radius(rowR), s.Background(pal.float())).Children(func() {
+		for _, line := range nonEmpty(t.Sync, status) {
+			ui.Text(line).Style(s.Padding(2, 0), s.FontSize(labelSize), s.TextColor(pal.meta))
+		}
+		for _, sl := range slots {
+			ink := pal.meta
+			if sl.Alarm {
+				ink = pal.ruptureInk
+			}
+			a.folded(strings.Join(sl.Lines, "\n"), ink)
+		}
 	})
 }
 
@@ -565,7 +598,7 @@ func (a *app) jumpToEnd(tabID string) {
 // jumpToLatest is the round key over the foot of the log while it is scrolled up from its end and
 // no new message chip shows: ↓ on the floating fill with one soft shadow. A click glides to the
 // end, where the key goes.
-func (a *app) jumpToLatest(tabID string, l *transcriptList) {
+func (a *app) jumpToLatest(tabID string, l *transcriptList, dockH func() float32) {
 	pal := p()
 	ui.Show(func() bool { _ = a.rev.Get(); return !l.AtEnd() && a.newMsg[tabID] == "" }, func() {
 		fade := s.Of(s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0)), ui.Animate(&ui.Transition{Animation: fadeQuick, Opacity: true, ExitDuration: 120 * time.Millisecond}))
@@ -573,7 +606,7 @@ func (a *app) jumpToLatest(tabID string, l *transcriptList) {
 			fade = s.Of()
 		}
 		key := ui.Row().Key("jump").Label("Jump to latest").Style(
-			s.Attach(s.AnchorBottom, s.AnchorBottom), s.Bottom(12), s.Width(32), s.Height(32), s.Radius(16),
+			s.Attach(s.AnchorBottom, s.AnchorBottom), s.Bottom(func() s.Length { return s.Px(dockH() + dockOver + 8) }), s.Width(32), s.Height(32), s.Radius(16),
 			s.Background(pal.float()), floatShadow, s.Justify(s.Center), s.Align(s.Center), fade,
 		).Children(func() { icon("below", 14, pal.mute) }).Tooltip("Jump to latest")
 		onPress(key, func() { a.jumpToEnd(tabID) })
@@ -622,12 +655,15 @@ func (a *app) aboveView(tabID, key string) bool {
 func (a *app) lastMessageBand(tabID string, l *transcriptList) {
 	pal := p()
 	ui.Show(func() bool { return l.band.Get() != "" }, func() {
-		fade := s.Of(s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0)), ui.Animate(&ui.Transition{Animation: fadeQuick, Opacity: true, ExitDuration: 120 * time.Millisecond}))
+		// It fades in and out in 120 ms.
+		fade := s.Of(s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0)), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: easeOut}, Opacity: true}))
 		if stillNow() {
 			fade = s.Of()
 		}
 		{
 			// Attached to the log's top, its own width: the column's, so the log's edges stay reachable.
+			// Opaque on the pill's fill, so the text scrolling under it never shows through its words,
+			// a hairline under it, and the log fading under it over 12.
 			band := ui.Row().Key("last-message").Label("Your last message").Style(
 				s.Attach(s.AnchorTop, s.AnchorTop), fade,
 				s.Width(func() s.Length {
@@ -638,12 +674,15 @@ func (a *app) lastMessageBand(tabID string, l *transcriptList) {
 					return s.Px(min(column, w-2*logPad))
 				}),
 				s.Height(28), s.Padding(0, 12), s.Gap(8), s.Align(s.Center),
-				s.Background(pal.float().Alpha(0.92)), s.Cursor(s.CursorPointer),
+				s.Background(pal.float()), s.Cursor(s.CursorPointer),
 			).Draw(func(pt *ui.Painter, r ui.Rect) {
 				pt.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 1, W: r.W, H: 1}, pal.rule, 0)
 			}).Children(func() {
 				ui.Text("↑").Style(s.FontSize(secondary), s.TextColor(pal.meta), s.SingleLine(true), s.NoShrink(true))
 				ui.Text(func() string { return l.band.Get() }).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.FontSize(secondary), s.TextColor(pal.meta), s.SingleLine(true), s.Ellipsis("…"))
+				ui.Box().Style(s.Attach(s.AnchorBottomLeft, s.AnchorTopLeft), s.Width(s.Percent(100)), s.Height(12)).PassThrough(true).Draw(func(pt *ui.Painter, r ui.Rect) {
+					pt.FillGradient(r, ui.LinearGradient{From: pal.panel, To: pal.panel.Alpha(0), Angle: 180}, 0)
+				})
 			})
 			onPress(band, func() {
 				if t := a.o.tab(tabID); t != nil {
