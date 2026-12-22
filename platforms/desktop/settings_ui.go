@@ -265,7 +265,7 @@ func (a *app) navCount(kind string) (string, bool) {
 			return fmt.Sprint(n), false
 		}
 	case "usage":
-		if used, ok := fiveHourUsed(a.usageFor(a.statusTab())); ok {
+		if used, ok := fiveHourUsed(a.planFor(a.statusTab())); ok {
 			return fmt.Sprintf("%.0f%%", used), false
 		}
 	case "plugins":

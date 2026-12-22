@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
@@ -137,8 +138,10 @@ class ScreenshotsTest {
 
     // The prototype's world: four devices, six conversations and one from yesterday, then older ones.
 
+    // Each device's plan for anthropic, as the view reads it from the conversations there.
     private fun machine(id: String, name: String, hue: Int, self: Boolean = false) =
         JSONObject().put("id", id).put("name", name).put("self", self).put("connected", true).put("launch", !self).put("hue", hue).put("version", "0.35.1")
+            .put("plans", JSONObject().put("anthropic", usage))
             .put("folders", JSONArray().put(JSONObject().put("cwd", "/Users/dev/acme-api").put("threads", 4).put("modified", NOW - 720_000)))
 
     /** A Home row as the view sends it: [tab] while it keeps the conversation loaded, [unread] the answers that finished out of sight. */
@@ -446,7 +449,7 @@ class ScreenshotsTest {
     /** The nav: each section with its icon, and its count or state (the MCP server waiting for a sign-in in red ink). */
     @Test fun settingsNav() {
         settingsWorld()
-        draw { SettingsScreen(it) }
+        draw(fresh) { SettingsScreen(it) }
         // Every count it checks comes on its own (the MCP one with the servers' answer): wait for all of them.
         until("the counts never came") { listOf("14", "2", "1").all { compose.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() } }
         compose.onNodeWithText("58%").assertIsDisplayed()
@@ -870,6 +873,47 @@ class ScreenshotsTest {
         compose.onAllNodesWithContentDescription("jump to latest").assertCountEquals(0)
     }
 
+    /** A long answer to scroll: the work line, then thirty paragraphs. */
+    private fun story() = JSONArray().put(you("u1", "Wire the bucket into the gateway, then tell me what changed and why."))
+        .put(run("run:1", words("Read ", "`middleware.go`", ", edited ", "`limits.go`"),
+            act("g1", "read", "read", "internal/gateway/middleware.go", "212 ln", 400),
+            act("g2", "edit", "edited", "internal/gateway/limits.go", "+9 -2", 1_200), ms = 1_600))
+        .apply { (1..30).forEach { i -> put(md("m$i", para(span("Change $i: the tenant key travels with the request, so the bucket for that tenant is found in one lookup and refilled on read, never on a timer.")))) } }
+
+    /** Drags the log back by about [by] dp as a reader's finger would, held still before lifting so nothing flings. */
+    private fun back(by: Float) {
+        compose.onNode(hasScrollToIndexAction()).performTouchInput {
+            down(center)
+            // Past the touch slop first, which a scroll does not count.
+            moveBy(Offset(0f, viewConfiguration.touchSlop))
+            repeat(10) { moveBy(Offset(0f, with(compose.density) { by.dp.toPx() } / 10)) }
+            advanceEventTime(500)
+            up()
+        }
+        compose.mainClock.advanceTimeBy(600)
+        compose.waitForIdle()
+    }
+
+    /**
+     * The top of the log: with your last message scrolled above it, the opaque band of it under the
+     * header; a tap brings the message under the
+     * header and the band fades out in 120 ms, leaving the header alone.
+     */
+    @Test fun band() {
+        gatewayWorld(gateway { put("busy", false) }, story())
+        draw { Chat(it, rt.view.tab("t-gw")!!) }
+        val band = compose.onNodeWithContentDescription("your last message")
+        band.assertIsDisplayed()
+        back(40f)
+        shoot("band")
+        band.performClick()
+        compose.mainClock.advanceTimeBy(240 + 200)
+        compose.waitForIdle()
+        compose.onAllNodesWithContentDescription("your last message").assertCountEquals(0)
+        compose.onNodeWithText("Wire the bucket into the gateway, then tell me what changed and why.").assertIsDisplayed()
+        shoot("band-off")
+    }
+
     /** A long press on the message words that say [text] (never a text field, which may hold them too). */
     private fun hold(text: String, substring: Boolean = true) {
         compose.onNode(hasText(text, substring) and !hasSetTextAction()).performScrollTo().performTouchInput { longClick() }
@@ -1109,6 +1153,73 @@ class ScreenshotsTest {
         compose.waitForIdle()
         compose.onNodeWithText("Google · AI Pro", useUnmergedTree = true).assertExists()
         compose.onNodeWithText("5 accounts on 3 providers", substring = true, useUnmergedTree = true).assertExists()
+    }
+
+    /**
+     * A conversation on Google by API key (DESIGN.md, "Plan or spend"), beside one on an Anthropic
+     * plan: its device spent $4.21 on google this week, $128.40 on openrouter, $31.20 on anthropic
+     * and under a cent on groq.
+     */
+    private fun gemini() {
+        val gem = tab("t-gem", "Gateway load test", "me", "This phone", "acme-api").put("model", "google/gemini-4-neon")
+            .put("models", JSONArray(listOf("google/gemini-4-neon"))).put("context", 0.18).put("tokens", 36_000).apply { remove("usage") }
+        world(JSONArray().put(chief).put(gem))
+        val h = home.put("t", "home")
+        h.getJSONArray("machines").getJSONObject(0).put("spend", JSONObject().put("since", NOW - 7 * DAY).put("at", NOW - 60_000)
+            .put("providers", JSONObject().put("google", 4.213).put("openrouter", 128.4).put("anthropic", 31.2).put("groq", 0.004)))
+        say(h)
+        val rows = JSONArray().put(you("u1", "Load test the gateway at 64 tenants.")).put(md("m1", para(span("Done: p99 0.21 ms at 64 tenants, no errors over 10 minutes."))))
+        say(JSONObject().put("t", "rows").put("tab", "t-gem").put("at", 0).put("rows", rows))
+        until("the spend and the rows never came") { rt.view.machine("me")?.spend != null && rt.view.rows["t-gem"]?.size == 2 }
+    }
+
+    private val spentOnGoogle = "$4.21 on google this week, on this phone"
+
+    /** On an API key the composer says the week's spend, not another provider's plan. */
+    @Test fun spend() {
+        gemini()
+        draw { Chat(it, rt.view.tab("t-gem")!!) }
+        compose.onNodeWithContentDescription(spentOnGoogle).assertIsDisplayed()
+        compose.onAllNodesWithText("58%").assertCountEquals(0)
+        shoot("spend")
+    }
+
+    /** Home's route on the same model: the same spend, never the plan of the conversation that read one last. */
+    @Test fun spendHome() {
+        gemini()
+        draw(fresh.copy(model = "google/gemini-4-neon", models = listOf(Model("google/gemini-4-neon", "Gemini 4 Neon")))) { Home(it) }
+        compose.onNodeWithContentDescription(spentOnGoogle).assertIsDisplayed()
+        compose.onAllNodesWithText("58%").assertCountEquals(0)
+        shoot("spend-home")
+    }
+
+    /**
+     * Usage shows spend on the account it belongs to, in place of `no limits reported`: the
+     * conversation's own in Thin numerals with no orbits, another's as `$128 this week`; only a
+     * provider with spend and no account listed gets its own `groq · API key` row. Anthropic has a
+     * plan, so its spend shows nowhere; no provider shows twice.
+     */
+    @Test fun spendUsage() {
+        gemini()
+        answer("accounts", JSONArray()
+            .put(account("google", "Google", "g1", "alex@acme.dev", true, ""))
+            .put(account("anthropic", "Anthropic", "a1", "alex@acme.dev", true, "max", window("5h", 58, 18_000_000), window("7d", 23, 604_800_000)))
+            .put(account("openrouter", "OpenRouter", "r1", "keys@acme.dev", true, ""))
+            .put(account("openai-codex", "OpenAI Codex", "o1", "alex@acme.dev", true, "pro", window("5h", 67, 18_000_000))))
+        draw { c -> UsageOverChat(c, rt.view.tab("t-gem")!!) }
+        // Accounts listings outlive a test (Usage opens on what was read last): wait for this one's own.
+        until("the accounts never came") { compose.onAllNodesWithText("keys@acme.dev", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        // The sheet's numeral, and the composer's under the sheet.
+        compose.onAllNodesWithText("$4.21", useUnmergedTree = true).assertCountEquals(2)
+        compose.onNodeWithText("spent on google this week, on this phone", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("$128 this week", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("groq · API key", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("<$0.01 this week", useUnmergedTree = true).assertExists()
+        listOf("google", "openrouter", "anthropic").forEach { compose.onAllNodesWithText("$it · API key", useUnmergedTree = true).assertCountEquals(0) }
+        compose.onAllNodesWithText("no limits reported", useUnmergedTree = true).assertCountEquals(0)
+        shoot("spend-usage")
+        compose.onNodeWithText("groq · API key", useUnmergedTree = true).performScrollTo()
+        shoot("spend-usage-accounts")
     }
 
     /** Keeps a picture of what shows in the light theme only, as [scene].png. */

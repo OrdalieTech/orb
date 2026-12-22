@@ -163,13 +163,14 @@ fun ColumnScope.Chat(c: Ctx, t: Tab) {
     MessageMenuHost(Modifier.weight(1f).fillMaxWidth(), { c.nav.held = it }) {
         Box(
             Modifier.fillMaxSize()
-                // The log fades out under the header rather than meeting it at a line.
+                // The log fades out under the header and into the composer's top edge rather than
+                // meeting them at a line; at its end it reads whole.
                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                 .drawWithContent {
                     drawContent()
                     val f = (24.dp.toPx() / size.height).coerceIn(0f, 0.5f)
-                    val g = (16.dp.toPx() / size.height).coerceIn(0f, 0.5f)
-                    drawRect(Brush.verticalGradient(0f to Color.Transparent, f to Color.Black, 1f - g to Color.Black, 1f to Color.Transparent), blendMode = BlendMode.DstIn)
+                    val g = if (list.canScrollForward) (32.dp.toPx() / size.height).coerceIn(0f, 0.5f) else 0f
+                    drawRect(Brush.verticalGradient(0f to Color.Transparent, f to Color.Black, 1f - g to Color.Black, 1f to if (g > 0f) Color.Transparent else Color.Black), blendMode = BlendMode.DstIn)
                 },
         ) {
             // A thread still coming says so at once; a loaded one only once its rows had time to come,
@@ -218,7 +219,7 @@ fun ColumnScope.Chat(c: Ctx, t: Tab) {
         // Up from the end, the way back to it: the start of what is new, else the end.
         androidx.compose.animation.AnimatedVisibility(!follow && list.canScrollForward, Modifier.align(Alignment.BottomEnd).padding(16.dp), enter = fadeIn(motion(120)), exit = fadeOut(motion(120))) {
             Box(
-                Modifier.size(40.dp).lift().clip(Capsule).background(if (p.dark) p.sunk else p.float).press { fresh?.let(::reveal) ?: end() }
+                Modifier.size(40.dp).lift().clip(Capsule).background(if (p.dark) p.sunk else p.float).edge(Capsule).press { fresh?.let(::reveal) ?: end() }
                     .semantics { contentDescription = if (fresh != null) "jump to what is new" else "jump to latest" },
                 contentAlignment = Alignment.Center,
             ) {

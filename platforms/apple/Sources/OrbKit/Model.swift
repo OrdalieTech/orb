@@ -15,6 +15,7 @@ extension Int: Empty { public static var zero: Int { 0 } }
 extension Int64: Empty { public static var zero: Int64 { 0 } }
 extension Double: Empty { public static var zero: Double { 0 } }
 extension Array: Empty { public static var zero: [Element] { [] } }
+extension Dictionary: Empty { public static var zero: [Key: Value] { [:] } }
 
 @propertyWrapper public struct D<T: Decodable & Empty & Equatable>: Decodable, Equatable {
     public var wrappedValue: T
@@ -339,10 +340,55 @@ public struct Machine: Decodable, Equatable, Identifiable, Sendable {
     @D public var hue: Int
     @D public var running: [Running]
     @D public var folders: [Folder]
+    /// Each provider's plan windows on this device, as its conversations read them last.
+    @D public var plans: [String: Usage]
+    public var spend: Spend?
 }
 
 public extension Machine {
     var here: Bool { self.`self` }
+
+    /// Providers paid by API key that no account of `accounts` lists, the dearest first.
+    func spendOnly(_ accounts: [Account]) -> [(provider: String, spent: Double)] {
+        (spend?.providers ?? [:])
+            .filter { p, n in n > 0 && plans[p]?.windows.isEmpty != false && !accounts.contains { $0.provider == p } }
+            .sorted { ($0.value, $1.key) > ($1.value, $0.key) }
+            .map { ($0.key, $0.value) }
+    }
+}
+
+/// What a device's conversations of the last 7 days cost, in US dollars by provider.
+public struct Spend: Decodable, Equatable, Sendable {
+    @D public var providers: [String: Double]
+}
+
+/// The usage of the provider a model runs on, never another's (docs/DESIGN.md, Plan or spend): the
+/// conversation's own windows, else that provider's plan on the device, else what the device spent
+/// on it this week; nil with none of them.
+public struct Meter: Equatable, Sendable {
+    public let provider: String
+    public var plan: Usage?
+    public var spent = 0.0
+
+    public init?(_ tab: Tab?, on machine: Machine?) {
+        guard let tab else { return nil }
+        provider = tab.providerID
+        if let own = tab.usage, !own.windows.isEmpty {
+            plan = own
+        } else if let known = machine?.plans[provider], !known.windows.isEmpty {
+            plan = known
+        } else {
+            spent = machine?.spend?.providers[provider] ?? 0
+            if spent <= 0 { return nil }
+        }
+    }
+}
+
+/// `$4.21` under $100, `$128` from there, `<$0.01` below a cent.
+public func dollars(_ n: Double) -> String {
+    if n < 0.01 { return "<$0.01" }
+    let cents = (n * 100).rounded() / 100
+    return cents < 100 ? String(format: "$%.2f", cents) : "$\(Int(n.rounded()))"
 }
 
 public struct Entry: Decodable, Equatable, Identifiable, Sendable {

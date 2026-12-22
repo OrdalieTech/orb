@@ -324,7 +324,9 @@ struct PromptBox: View {
     // MARK: Foot
 
     private func foot(busy: Bool, hasInput: Bool) -> some View {
-        let orbits = Orbit.windows(orb.usageTab(tab?.id ?? nav.tab)?.usage)
+        let peer = activeTarget.machine
+        let meter = orb.meter(orb.usageTab(tab?.id ?? nav.tab, on: peer))
+        let orbits = Orbit.windows(meter?.plan)
         return HStack(spacing: 2) {
             attachControl
             if let tab, !phone {
@@ -346,6 +348,8 @@ struct PromptBox: View {
                 chip(label: percent(inner.used), accessibility: "Plan limits, open usage") {
                     PlanOrbits(orbits: orbits, width: 26, height: 14)
                 }
+            } else if let meter, meter.spent > 0 {
+                chip(label: dollars(meter.spent), accessibility: "\(dollars(meter.spent)) on \(meter.provider) this week, on \(orb.spentWhere(peer)), open usage") { EmptyView() }
             }
             if busy && hasInput {
                 Button { submit(steer: false) } label: {

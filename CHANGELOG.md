@@ -35,6 +35,10 @@ A new conversation's messages and description load together, in one round trip t
 
 Menus, popovers, windows, composers, rows and buttons share one rounder scale in every app, closer to the iOS app's.
 
+The composer shows usage for the provider the model runs on, never another account's plan: a model paid by API key shows what that device spent on its provider over the last 7 days (`$4.21`), and Usage lists that spend under the accounts. Each device totals its conversations' costs (`host.spend`, read every 10 minutes at most).
+
+A message queued just before another is sent reaches the conversation first, and queueing one no longer scrolls you away from what you are reading.
+
 On iOS a left swipe archives (with undo) or deletes a conversation, `⌘⏎` queues a message for the end of the run, and Usage opens at once on its last reading.
 
 A Mitosis daemon that updates itself in place now collects the conversations' runtimes its earlier version started as they end, instead of leaving them as defunct processes (a Mac had a dozen after a week).

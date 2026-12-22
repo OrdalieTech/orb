@@ -723,3 +723,36 @@ func boolInt(value bool) int {
 	}
 	return 0
 }
+
+// Spend is what the assistant's messages written since since cost, by provider, as each message's
+// usage priced it (the provider's billed cost where it gave one, else the catalog's estimate).
+// Only conversations active since then are read, and only their assistant messages are parsed.
+func (r *Sessions) Spend(ctx context.Context, since time.Time, excludeLocalOnly bool) (map[string]float64, error) {
+	query := `SELECT coalesce(json_extract(e.payload,'$.message.provider'),''), coalesce(sum(json_extract(e.payload,'$.message.usage.cost.total')),0)
+FROM sessions s JOIN entries e ON e.namespace=s.namespace AND e.session_id=s.id
+WHERE s.namespace=? AND s.modified>=?`
+	if excludeLocalOnly {
+		query += " AND s.local_only=0"
+	}
+	query += ` AND instr(e.payload,'assistant')>0 AND json_extract(e.payload,'$.type')='message'
+AND json_extract(e.payload,'$.message.role')='assistant' AND json_extract(e.payload,'$.message.timestamp')>=?
+GROUP BY 1`
+	type row struct {
+		provider string
+		cost     float64
+	}
+	rows, err := queryRows(ctx, r.db, query, func(rows *sql.Rows) (row, error) {
+		var x row
+		return x, rows.Scan(&x.provider, &x.cost)
+	}, r.namespace, since.UTC().Format(time.RFC3339Nano), since.UnixMilli())
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]float64{}
+	for _, x := range rows {
+		if x.provider != "" && x.cost > 0 {
+			out[x.provider] = x.cost
+		}
+	}
+	return out, nil
+}

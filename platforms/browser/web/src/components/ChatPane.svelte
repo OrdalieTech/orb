@@ -122,7 +122,7 @@
       assetsCount={assets.total}
       {assetsOpen}
       onToggleAssets={() => (assetsOpen = !assetsOpen)}
-      onSent={() => transcriptRef?.scrollToBottom()}
+      onSent={how => { if (how !== "queue") transcriptRef?.scrollToBottom(); }}
     />
     </div>
   </div>
@@ -243,8 +243,10 @@
     width: 100%;
     max-width: var(--col);
     margin: 0 auto;
-    pointer-events: auto;
+    pointer-events: none;
   }
+  /* Only what floats takes the pointer: between and beside them the log stays selectable. */
+  .dock-col > :global(*) { pointer-events: auto; }
   .slots { display: flex; flex-direction: column; gap: 2px; }
   .slot-line {
     display: block;
@@ -253,6 +255,7 @@
     border: 0;
     border-radius: var(--r-row);
     background: var(--float);
+    box-shadow: var(--lift-pill);
     text-align: left;
     font: var(--caption)/1.5 var(--font-mono);
     color: var(--mute);

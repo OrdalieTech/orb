@@ -286,6 +286,11 @@ public struct DemoBundle: Sendable {
               "launch": true,
               "hue": 1,
               "version": "0.35.1",
+              "plans": {"anthropic": {"plan": "max", "at": \(nowMillis - 120_000), "windows": [
+                {"name": "5h", "left": 42, "resets": \(nowMillis + 3 * hour + 42 * 60_000), "span": 18000000},
+                {"name": "7d", "left": 77, "resets": \(nowMillis + 4 * day + 2 * hour), "span": 604800000}
+              ]}},
+              "spend": {"providers": {"openrouter": 4.21}},
               "folders": [
                 {"cwd": "\(cwd)", "threads": 18, "modified": \(nowMillis - 6_000), "live": true},
                 {"cwd": "/Users/alex/code/web-studio", "threads": 9, "modified": \(nowMillis - hour), "live": false},

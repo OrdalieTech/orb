@@ -116,6 +116,29 @@ func (s *Service) host(ctx context.Context, p mitosis.Principal, method string, 
 			out.Items = append(out.Items, item{e.ID, e.Name, e.CWD, modified.UnixMilli(), e.MessageCount, string(first[:min(len(first), 160)])})
 		}
 		return mitosis.JSON(out), nil
+	case "host.spend":
+		// What the last 7 days of conversations here cost, by provider: an API-key provider has no
+		// plan windows, so apps show this instead. Read at most every 10 minutes.
+		remote := s.remote(p)
+		which := 0
+		if remote {
+			which = 1
+		}
+		s.mu.Lock()
+		last := s.spent[which]
+		s.mu.Unlock()
+		if last.providers == nil || time.Since(last.at) > 10*time.Minute {
+			at := time.Now()
+			providers, err := s.state.Sessions().Spend(ctx, at.Add(-7*24*time.Hour), remote)
+			if err != nil {
+				return nil, err
+			}
+			last = spend{at, providers}
+			s.mu.Lock()
+			s.spent[which] = last
+			s.mu.Unlock()
+		}
+		return mitosis.JSON(map[string]any{"since": last.at.Add(-7 * 24 * time.Hour).UnixMilli(), "at": last.at.UnixMilli(), "providers": last.providers}), nil
 	case "host.session.archive":
 		var q struct {
 			ID        string `json:"id,omitempty"`

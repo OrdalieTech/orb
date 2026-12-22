@@ -30,6 +30,20 @@ type Machine struct {
 	Hue       int       `json:"hue,omitempty"`      // 1 to 8 for a peer (or pinned self), its own while hues last; 0 for default this machine
 	Running   []Running `json:"running,omitempty"`
 	Folders   []Folder  `json:"folders,omitempty"`
+	// Plans is each provider's plan windows on this machine, as its conversations read them last:
+	// what a composer shows for a model of that provider, never another provider's.
+	Plans map[string]Usage `json:"plans,omitempty"`
+	// Spend is what its conversations of the last 7 days cost, by provider: what a composer shows
+	// for a provider without plan windows, one paid by API key.
+	Spend *Spend `json:"spend,omitempty"`
+}
+
+// Spend is a machine's cost over a window, by provider, in US dollars: each message priced as its
+// provider billed it, else at the catalog's list prices.
+type Spend struct {
+	Since     int64              `json:"since"` // ms
+	At        int64              `json:"at"`    // ms, when it was read
+	Providers map[string]float64 `json:"providers"`
 }
 
 // Running is a conversation an Orb runs on a machine, labelled for a picker; Instance is its
@@ -114,6 +128,9 @@ type machine struct {
 	launch, fetching, read, loadDone bool      // read: its running Orbs were read; loadDone: host.sessions answered or refused
 	member, outdated                 bool      // in this app's sync group; outdated: a member refusing it all the same
 	retryAt                          time.Time // backoff for offline/unreachable machines on background refresh
+	spend                            *Spend    // host.spend's last answer; nil before it, or from an Orb without it
+	spendAt                          time.Time // when host.spend was last asked
+	spending                         bool
 }
 
 type instance struct {
@@ -534,6 +551,32 @@ func (a *App) loadThreads(m *machine, prevDigest string) {
 			m.retryAt = time.Now().Add(30 * time.Second)
 		}
 	}
+	if err == nil && a.visible && !m.spending && time.Since(m.spendAt) > spendEvery {
+		m.spending, m.spendAt = true, time.Now()
+		go a.loadSpend(m)
+	}
+	a.flush()
+}
+
+// spendEvery is how often a machine's spend is read while the app shows; the machine keeps it as long.
+const spendEvery = 10 * time.Minute
+
+// loadSpend reads what a machine's conversations of the last 7 days cost, by provider.
+func (a *App) loadSpend(m *machine) {
+	ctx, cancel := context.WithTimeout(a.ctx, time.Minute)
+	defer cancel()
+	var s Spend
+	err := a.remote(ctx, m.id, "host.spend", struct{}{}, &s)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	m.spending = false
+	if err != nil {
+		return // an Orb without host.spend, or unreachable: asked again in ten minutes
+	}
+	if s.Providers == nil {
+		s.Providers = map[string]float64{}
+	}
+	m.spend = &s
 	a.flush()
 }
 
@@ -543,7 +586,19 @@ func (a *App) machinesState() ([]Machine, []Entry) {
 	hues := hues(a.machines, a.self, a.hues)
 	for _, m := range a.machines {
 		name := a.name(m)
-		out := Machine{ID: m.id, Name: name, Self: m.id == a.self, Connected: m.state == "connected", Reading: m.loading && !m.loadDone, Stale: m.stale, Version: m.version, Launch: m.launch, Outdated: m.outdated, Hue: hues[m.id]}
+		out := Machine{ID: m.id, Name: name, Self: m.id == a.self, Connected: m.state == "connected", Reading: m.loading && !m.loadDone, Stale: m.stale, Version: m.version, Launch: m.launch, Outdated: m.outdated, Hue: hues[m.id], Spend: m.spend}
+		for _, t := range a.tabs {
+			provider, _, ok := strings.Cut(t.Model, "/")
+			if !ok || t.Usage == nil || len(t.Usage.Windows) == 0 || cmp.Or(t.Peer, a.self) != m.id {
+				continue
+			}
+			if out.Plans == nil {
+				out.Plans = map[string]Usage{}
+			}
+			if was, ok := out.Plans[provider]; !ok || t.Usage.At > was.At {
+				out.Plans[provider] = *t.Usage
+			}
+		}
 		for _, i := range m.instances {
 			what := cmp.Or(a.tabTitle(m.id, i.session), i.title)
 			for _, th := range m.threads {

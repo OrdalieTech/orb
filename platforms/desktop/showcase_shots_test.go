@@ -75,9 +75,12 @@ func TestDesktopShowcaseScreenshots(t *testing.T) {
 	home := Home{
 		Machines: []Machine{
 			{ID: macID, Name: "MacBook Pro", Self: true, Connected: true, Launch: true, Version: "0.34.8",
-				Folders: []Folder{{CWD: cwd, Threads: 18, Modified: now - 60_000, Live: true}, {CWD: "/Users/alex/code/web-studio", Threads: 9, Modified: now - 3600_000}}},
+				Folders: []Folder{{CWD: cwd, Threads: 18, Modified: now - 60_000, Live: true}, {CWD: "/Users/alex/code/web-studio", Threads: 9, Modified: now - 3600_000}},
+				Plans:   map[string]Usage{"anthropic": *tabs[0].Usage}},
+			// The Gemini conversation runs on an API key: its composer says what it cost this week.
 			{ID: srvID, Name: "prod-eu-1", Connected: true, Launch: true, Hue: 2, Version: "0.34.8",
-				Folders: []Folder{{CWD: "/srv/payments", Threads: 11, Modified: now - 20_000, Live: true}}},
+				Folders: []Folder{{CWD: "/srv/payments", Threads: 11, Modified: now - 20_000, Live: true}},
+				Spend:   &Spend{Since: now - 7*24*3600_000, At: now - 60_000, Providers: map[string]float64{"google": 4.21}}},
 			{ID: phoneID, Name: "iPhone Duo", Connected: true, Launch: true, Hue: 1, Version: "0.34.8",
 				Folders: []Folder{{CWD: "/workspace", Threads: 4, Modified: now - 240_000}}},
 			{ID: pixelID, Name: "Pixel 9", Connected: true, Hue: 3, Version: "0.34.8"},

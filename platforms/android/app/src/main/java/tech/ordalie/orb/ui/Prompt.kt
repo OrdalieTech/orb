@@ -218,7 +218,7 @@ fun PromptBox(
                 // Right-aligned; on a narrow phone only the model's name gives way, never the send button.
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.End)) {
                 if (session != null) Instruments(session, c)
-                else homeUsage(c.v)?.let { (t, u) -> PlanChip(u) { c.nav.usage = t.id } }
+                else routeMeter(c)?.let { m -> MeterChip(m, deviceWords(c.v, routePeer(c))) { c.nav.usage = "" } }
                 if (busy && typed) Box(Modifier.clip(Pane).press { take()?.let(onSend) }.padding(horizontal = 8.dp, vertical = 8.dp)) { T("queue", size = Size.Caption, color = p.meta, lines = 1) }
                 val stop = busy && !typed
                 Box(
@@ -246,7 +246,18 @@ fun PlanChip(u: Usage, onClick: () -> Unit) = FootChip("usage", onClick) {
     headline(u)?.let { w -> T("${(100 - w.left).roundToInt()}%", size = Size.Caption, color = p.meta, lines = 1, mono = true) }
 }
 
-/** A conversation's instruments in the composer foot: its model and reasoning, its context, its plan. */
+/**
+ * The usage instrument (DESIGN.md, "Plan or spend"): its provider's plan as mini orbits, or with no
+ * plan, the week's spend on [device] in Light numerals `meta` with no orbit; a tap opens Usage.
+ */
+@Composable
+fun MeterChip(m: Meter, device: String, onClick: () -> Unit) {
+    val plan = m.plan
+    if (plan != null) PlanChip(plan, onClick)
+    else FootChip("${dollars(m.spent)} on ${m.provider} this week, on $device", onClick) { BasicTextLight(dollars(m.spent), p.meta, Size.Caption) }
+}
+
+/** A conversation's instruments in the composer foot: its model and reasoning, its context, its plan or spend. */
 @Composable
 private fun RowScope.Instruments(t: Tab, c: Ctx) {
     FootChip("model", { c.chooseModel(t) }, Modifier.weight(1f, fill = false)) {
@@ -257,5 +268,5 @@ private fun RowScope.Instruments(t: Tab, c: Ctx) {
         Dial(t.context, 15.dp)
         t.context?.let { T("${(it * 100).roundToInt()}%", size = Size.Caption, color = p.meta, lines = 1, mono = true) }
     }
-    t.usage?.takeIf { it.windows.isNotEmpty() }?.let { u -> PlanChip(u) { c.usage(t) } }
+    meter(t.usage, t.model, c.v.machine(t.peer.ifEmpty { c.v.state.self }))?.let { m -> MeterChip(m, deviceWords(c.v, t.peer)) { c.usage(t) } }
 }

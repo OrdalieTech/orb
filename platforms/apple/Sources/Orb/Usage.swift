@@ -2,15 +2,20 @@ import OrbKit
 import SwiftUI
 
 extension Orb {
-    /// The conversation whose plan limits Usage shows: the open one when its Orb read them, else
-    /// the first conversation that did.
-    func usageTab(_ current: String?) -> Tab? {
-        if let t = tab(current), t.usage != nil { return t }
-        return state.tabs.first { $0.usage != nil }
+    /// The conversation whose usage shows: the open one, else the new one on `peer`.
+    func usageTab(_ current: String?, on peer: String) -> Tab? { tab(current) ?? defaults[peer.isEmpty ? state.here : peer] }
+
+    /// Its provider's plan or spend.
+    func meter(_ t: Tab?) -> Meter? { Meter(t, on: t.flatMap { machine($0.peer) }) }
+
+    /// `this iPhone`, or the device's name.
+    func spentWhere(_ peer: String) -> String {
+        guard let m = machine(peer), !m.here else { return "this \(device)" }
+        return m.name
     }
 }
 
-/// Usage (活動限界): provider quota only, for every account the conversation's machine holds. The
+/// Usage (活動限界): provider quota, or the week's spend where an API key pays, for every account the conversation's machine holds. The
 /// account the current conversation runs on comes first, its plan orbits beside a Thin numeral for
 /// each window's used percent with plain sentences; every other account follows as a row, its
 /// windows as short bars. Context belongs to a
@@ -50,21 +55,33 @@ struct UsageView: View {
         // beside them (tabletop's upper page); narrower panes stack them (book's trailing page).
         let phone = sheet || duo.mode.isCompact || duo.stageWidth < 860
         let beside = !sheet && !duo.mode.isCompact && duo.stageWidth >= 640 && duo.stageWidth < 860
-        let source = orb.usageTab(nav.tab)
+        let source = orb.usageTab(nav.tab, on: peer)
         let current = currentAccount(source)
-        let windows = source?.usage?.windows ?? current?.windows ?? []
-        let orbits = Orbit.windows(windows)
-        let others = accounts.filter { $0 != current }
+        let meter = orb.meter(source)
+        let orbits = Orbit.windows(meter?.plan?.windows ?? current?.windows ?? [])
+        let spent = orbits.isEmpty ? meter?.spent ?? 0 : 0
+        let shown = !orbits.isEmpty || spent > 0
+        let others = accounts.filter { !shown || $0 != current }
+        let machine = orb.machine(peer)
+        let unlisted = (machine?.spendOnly(accounts) ?? []).filter { !shown || $0.provider != source?.providerID }
         ScrollView {
             VStack(alignment: .leading, spacing: phone ? 24 : 32) {
-                header(source?.usage, phone: phone)
-                if orbits.isEmpty && accounts.isEmpty {
+                header(meter?.plan, phone: phone)
+                if !shown && accounts.isEmpty && unlisted.isEmpty {
                     Text("No plan limits read yet")
                         .font(.sans(14))
                         .foregroundStyle(Ink.faint)
+                } else if spent > 0 {
+                    VStack(alignment: .leading, spacing: phone ? 16 : 22) {
+                        heading(current, source: source, plan: "")
+                        numeral(dollars(spent), Ink.fg, phone: phone) {
+                            Text("spent on \(source?.providerID ?? "") this week").font(.sans(phone ? 14 : 14.5)).foregroundStyle(Ink.fg)
+                            Text("on \(orb.spentWhere(peer))").font(.sans(13)).foregroundStyle(Ink.meta)
+                        }
+                    }
                 } else if !orbits.isEmpty {
                     let said = VStack(alignment: .leading, spacing: phone ? 16 : 22) {
-                        heading(current, source: source)
+                        heading(current, source: source, plan: meter?.plan?.plan ?? current?.plan ?? "")
                         numerals(orbits, phone: phone || beside)
                     }
                     if beside {
@@ -86,10 +103,19 @@ struct UsageView: View {
                         }
                     }
                 }
-                if !others.isEmpty {
-                    SettingsGroup(orbits.isEmpty ? "accounts" : "other accounts") {
+                if !others.isEmpty || !unlisted.isEmpty {
+                    SettingsGroup(shown ? "other accounts" : "accounts") {
                         ForEach(Array(others.enumerated()), id: \.offset) { _, a in
-                            AccountQuotaRow(account: a, wide: !phone)
+                            AccountQuotaRow(account: a, spent: machine?.spend?.providers[a.provider] ?? 0, wide: !phone)
+                        }
+                        ForEach(unlisted, id: \.provider) { s in
+                            HStack(spacing: 16) {
+                                Text("\(s.provider) · API key").font(.sans(14)).foregroundStyle(Ink.fg).lineLimit(1)
+                                Spacer(minLength: 0)
+                                WeekSpend(spent: s.spent)
+                            }
+                            .settingsRow()
+                            .accessibilityElement(children: .combine)
                         }
                     }
                 }
@@ -156,12 +182,11 @@ struct UsageView: View {
     }
 
     /// `Anthropic · Max` over `alex@acme.dev · this conversation's provider`.
-    private func heading(_ a: Account?, source: Tab?) -> some View {
+    private func heading(_ a: Account?, source: Tab?, plan: String) -> some View {
         let provider = a.map { String($0.provider_name.prefix { $0 != "(" }).trimmingCharacters(in: .whitespaces) } ?? source?.providerID ?? ""
-        let plan = namedTitle(source?.usage?.plan ?? a?.plan ?? "")
         return VStack(alignment: .leading, spacing: 3) {
-            Text(dotted(provider, plan)).font(.sans(15, .medium)).foregroundStyle(Ink.fg).lineLimit(1)
-            Text(dotted(a?.name ?? "", source == nil ? "" : "this conversation's provider"))
+            Text(dotted(provider, plan.isEmpty ? "" : namedTitle(plan))).font(.sans(15, .medium)).foregroundStyle(Ink.fg).lineLimit(1)
+            Text(dotted(a?.name ?? "", source == nil ? "" : orb.tab(nav.tab) == nil ? "the new conversation's provider" : "this conversation's provider"))
                 .font(.sans(13)).foregroundStyle(Ink.meta).lineLimit(1)
         }
     }
@@ -169,25 +194,30 @@ struct UsageView: View {
     private func numerals(_ orbits: [Orbit], phone: Bool) -> some View {
         VStack(alignment: .leading, spacing: phone ? 16 : 22) {
             ForEach(Array(orbits.enumerated()), id: \.offset) { _, o in
-                HStack(alignment: .lastTextBaseline, spacing: 14) {
-                    Text("\(Int((o.used * 100).rounded()))")
-                        .font(.mono(phone ? 52 : 70, .thin))
-                        .foregroundStyle(QuotaInk.tint(o.used))
-                        .monospacedDigit()
-                        .contentTransition(.numericText())
-                        .fixedSize()
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("% of the \(o.phrase) window used")
-                            .font(.sans(phone ? 14 : 14.5))
-                            .foregroundStyle(Ink.fg)
-                        if o.resets > 0 {
-                            Text(o.resets.resetSentence)
-                                .font(.sans(13))
-                                .foregroundStyle(Ink.meta)
-                        }
+                numeral("\(Int((o.used * 100).rounded()))", QuotaInk.tint(o.used), phone: phone) {
+                    Text("% of the \(o.phrase) window used")
+                        .font(.sans(phone ? 14 : 14.5))
+                        .foregroundStyle(Ink.fg)
+                    if o.resets > 0 {
+                        Text(o.resets.resetSentence)
+                            .font(.sans(13))
+                            .foregroundStyle(Ink.meta)
                     }
                 }
             }
+        }
+    }
+
+    /// A Thin numeral with its sentences beside it.
+    private func numeral<Words: View>(_ figure: String, _ tint: Color, phone: Bool, @ViewBuilder words: () -> Words) -> some View {
+        HStack(alignment: .lastTextBaseline, spacing: 14) {
+            Text(figure)
+                .font(.mono(phone ? 52 : 70, .thin))
+                .foregroundStyle(tint)
+                .monospacedDigit()
+                .contentTransition(.numericText())
+                .fixedSize()
+            VStack(alignment: .leading, spacing: 3, content: words)
         }
     }
 }
@@ -199,10 +229,21 @@ enum QuotaInk {
     }
 }
 
+/// `$4.21 this week`, at the right of a row paid by API key.
+private struct WeekSpend: View {
+    let spent: Double
+
+    var body: some View {
+        Text("\(dollars(spent)) this week").font(.mono(12.5, .light)).foregroundStyle(Ink.meta).monospacedDigit().fixedSize()
+    }
+}
+
 /// Another account: provider and plan over the account, then each window as a short bar (the track, the used share) with its percent and reset. Wide panes
 /// put the windows beside the name; phones under it.
 private struct AccountQuotaRow: View {
     let account: Account
+    /// What the device spent on its provider this week.
+    let spent: Double
     let wide: Bool
 
     var body: some View {
@@ -214,7 +255,9 @@ private struct AccountQuotaRow: View {
                 Text(account.name).font(.sans(13)).foregroundStyle(Ink.meta).lineLimit(1)
             }
             .frame(width: wide ? 200 : nil, alignment: .leading)
-            if account.windows.isEmpty {
+            if account.windows.isEmpty, spent > 0 {
+                WeekSpend(spent: spent).frame(maxWidth: .infinity, alignment: wide ? .trailing : .leading)
+            } else if account.windows.isEmpty {
                 Text("no limits reported").font(.sans(13)).foregroundStyle(Ink.faint)
             }
             ForEach(Array(account.windows.enumerated()), id: \.offset) { _, w in

@@ -71,7 +71,16 @@ data class State(
 /** An Orb running on a machine; `open` with `i:<instance>` shows it, loading it when the view had not. */
 data class Running(val instance: String, val label: String, val busy: Boolean)
 data class Folder(val cwd: String, val threads: Int, val modified: Long, val live: Boolean)
-data class Machine(val id: String, val name: String, val self: Boolean, val connected: Boolean, val version: String, val launch: Boolean, val hue: Int, val running: List<Running>, val folders: List<Folder>)
+/**
+ * A device. [plans] is each provider's plan windows there, as its conversations read them last;
+ * [spend] what its conversations of the last 7 days cost, by provider (DESIGN.md, "Plan or spend").
+ */
+data class Machine(
+    val id: String, val name: String, val self: Boolean, val connected: Boolean, val version: String, val launch: Boolean, val hue: Int, val running: List<Running>, val folders: List<Folder>,
+    val plans: Map<String, Usage> = emptyMap(), val spend: Spend? = null,
+)
+/** What a device's conversations cost from [since] (read at [at], both Unix ms), in US dollars by provider. */
+data class Spend(val since: Long, val at: Long, val providers: Map<String, Double>)
 /**
  * A Home row: one conversation on some machine, in the one list ordered by latest activity. [state]
  * is asking, working, failed, done or idle; [since] (working only) when its run began and [detail]
@@ -151,6 +160,8 @@ private fun JSONObject.obj(name: String) = optJSONObject(name)
 private fun command(o: JSONObject) = Command(o.optString("name"), o.optString("hint"), o.optBoolean("now"))
 private fun model(o: JSONObject) = Model(o.optString("id"), o.optString("name"), o.optDouble("score", 0.0), o.optBoolean("older"))
 private fun window(o: JSONObject) = Window(o.optString("name"), o.optDouble("left"), o.optLong("resets"), o.optLong("span"))
+private fun usage(o: JSONObject) = Usage(o.optString("plan"), o.optLong("at"), o.list("windows", ::window))
+private fun <T> JSONObject?.byKey(f: (JSONObject, String) -> T?): Map<String, T> = this?.let { o -> o.keys().asSequence().mapNotNull { k -> f(o, k)?.let { k to it } }.toMap() }.orEmpty()
 private fun trace(o: JSONObject) = Trace(o.optLong("at"), o.optJSONArray("cps")?.let { a -> (0 until a.length()).map { a.optInt(it) } }.orEmpty())
 private fun liveProc(o: JSONObject) = LiveProc(
     o.optString("id"),
@@ -164,7 +175,7 @@ private fun liveProc(o: JSONObject) = LiveProc(
 private fun tab(o: JSONObject) = Tab(
     o.optString("id"), o.optString("title"), o.optString("peer"), o.optString("where"), o.optBoolean("remote"), o.optString("cwd"), o.optBoolean("busy"), o.optBoolean("online"),
     o.optBoolean("loaded"), o.optBoolean("earlier"), o.optBoolean("streaming"), o.optString("status"), o.optString("model"), o.optString("thinking"), o.strings("levels"),
-    o.optDouble("context", Double.NaN).takeUnless { it.isNaN() }, o.optLong("tokens"), o.optLong("context_window"), o.optDouble("cost", 0.0), o.obj("usage")?.let { Usage(it.optString("plan"), it.optLong("at"), it.list("windows", ::window)) },
+    o.optDouble("context", Double.NaN).takeUnless { it.isNaN() }, o.optLong("tokens"), o.optLong("context_window"), o.optDouble("cost", 0.0), o.obj("usage")?.let(::usage),
     o.obj("ask")?.let { Ask(it.optString("id"), it.optString("owner"), it.optString("title"), it.optString("message"), it.strings("choices"), it.optBoolean("free")) },
     o.optInt("unread"), o.list("commands", ::command), o.list("models", ::model),
     o.list("slots") { PluginSlot(it.optString("key"), it.strings("lines"), it.optBoolean("alarm")) }, o.optBoolean("asleep"), o.optBoolean("acting"),
@@ -172,6 +183,7 @@ private fun tab(o: JSONObject) = Tab(
     o.list("queued") { Queued(it.optString("text"), it.optBoolean("steer")) },
 )
 fun parseTab(o: JSONObject): Tab = tab(o)
+fun parseHome(o: JSONObject): Home = home(o)
 private fun state(o: JSONObject) = State(
     o.optString("self"), o.optBoolean("up"), o.list("tabs", ::tab), o.obj("claim")?.let { Claim(it.optString("invitation"), it.optString("claimant")) },
     o.obj("invitation")?.let { Invitation(it.optString("code"), it.optLong("expires")) }, o.optString("joining"), o.optString("launching"),
@@ -191,7 +203,9 @@ private fun home(o: JSONObject) = Home(
     o.list("machines") { m ->
         Machine(m.optString("id"), m.optString("name"), m.optBoolean("self"), m.optBoolean("connected"), m.optString("version"), m.optBoolean("launch"), m.optInt("hue"),
             m.list("running") { Running(it.optString("instance"), it.optString("label"), it.optBoolean("busy")) },
-            m.list("folders") { Folder(it.optString("cwd"), it.optInt("threads"), it.optLong("modified"), it.optBoolean("live")) })
+            m.list("folders") { Folder(it.optString("cwd"), it.optInt("threads"), it.optLong("modified"), it.optBoolean("live")) },
+            m.obj("plans").byKey { o, k -> o.optJSONObject(k)?.let(::usage) },
+            m.obj("spend")?.let { s -> Spend(s.optLong("since"), s.optLong("at"), s.obj("providers").byKey { o, k -> o.optDouble(k).takeUnless(Double::isNaN) }) })
     },
     o.list("entries", ::entry),
     o.optInt("older"),

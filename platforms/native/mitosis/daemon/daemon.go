@@ -191,6 +191,15 @@ type Service struct {
 	// restart ends the service so its process can exec the binary at path (host.update).
 	restart func(path string)
 	ctx     context.Context
+	// spent is the last week's spend by provider, as host.spend last read it: [0] as this machine
+	// sees it, [1] as a peer may (without local-only conversations).
+	spent [2]spend
+}
+
+// spend is a reading of what the week's conversations cost, by provider.
+type spend struct {
+	at        time.Time
+	providers map[string]float64
 }
 
 // New serves b's peers over Tailcat (node) and, for ws:// and wss:// locators,

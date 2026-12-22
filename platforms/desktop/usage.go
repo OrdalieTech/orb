@@ -20,30 +20,55 @@ func (a *app) statusTab() *Tab {
 	return a.o.tab(a.tab)
 }
 
-// usageFor is the plan reading for a conversation: its own, else the latest one a conversation on
-// the same device has, else the latest anywhere.
-func (a *app) usageFor(t *Tab) *Usage {
+// planFor is the plan windows to show for a conversation, or for the route of a new one: its own
+// reading, else the newest its device's conversations of the same provider read; never another
+// provider's (DESIGN.md, Plan or spend).
+func (a *app) planFor(t *Tab) *Usage {
 	if t != nil && t.Usage != nil && len(t.Usage.Windows) > 0 {
 		return t.Usage
 	}
-	peer := a.o.state.Self
+	peer, provider := a.planOf(t)
+	if m := a.o.machine(peer); m != nil && provider != "" {
+		if u, ok := m.Plans[provider]; ok && len(u.Windows) > 0 {
+			return &u
+		}
+	}
+	return nil
+}
+
+// planOf is the device a conversation or a route runs on, and the provider of its model: the part
+// before the "/".
+func (a *app) planOf(t *Tab) (peer, provider string) {
+	peer = a.o.state.Self
 	if t != nil {
-		peer = t.Peer
+		peer = cmp.Or(t.Peer, peer)
+		provider, _, _ = strings.Cut(t.Model, "/")
 	} else if a.target[0] != "" {
 		peer = a.target[0]
 	}
-	var best *Usage
-	for i := range a.o.state.Tabs {
-		x := &a.o.state.Tabs[i]
-		if x.Usage == nil || len(x.Usage.Windows) == 0 {
-			continue
-		}
-		mine := cmp.Or(x.Peer, a.o.state.Self) == peer
-		if best == nil || mine && x.Usage.At > best.At {
-			best = x.Usage
-		}
+	return peer, provider
+}
+
+// spendFor is what the device of a conversation or a route spent on its model's provider over the
+// last 7 days, in dollars (0 for nothing, or not read), with that provider.
+func (a *app) spendFor(t *Tab) (float64, string) {
+	peer, provider := a.planOf(t)
+	if m := a.o.machine(peer); m != nil && m.Spend != nil && provider != "" {
+		return m.Spend.Providers[provider], provider
 	}
-	return best
+	return 0, provider
+}
+
+// money is dollars as the composer and Usage say them: cents under $100, whole dollars from
+// there, <$0.01 below a cent.
+func money(d float64) string {
+	switch c := fmt.Sprintf("$%.2f", d); {
+	case d < 0.005:
+		return "<$0.01"
+	case d < 100 && c != "$100.00":
+		return c
+	}
+	return fmt.Sprintf("$%.0f", d)
 }
 
 // modelName is a model as the composer names it, without its provider.
@@ -222,6 +247,8 @@ type usageAccount struct {
 	provider, plan, name string
 	windows              []Window
 	note                 string // what its row says without windows: no limits reported, not read yet
+	spend                string // what its provider cost this week on the device, for one without windows
+	spent                string // beside the current account's spend: spent on google this week, on this computer
 }
 
 // usageAccounts is what Usage shows for a conversation: the account it runs on (its provider's
@@ -233,7 +260,17 @@ func (a *app) usageAccounts(t *Tab) (cur *usageAccount, others []usageAccount, s
 		peer = cmp.Or(t.Peer, peer)
 	}
 	pg := a.providerPage(peer)
-	u := a.usageFor(t)
+	u := a.planFor(t)
+	// What the device spent this week on providers without plan windows, those paid by API key.
+	spent := map[string]float64{}
+	if m := a.o.machine(peer); m != nil && m.Spend != nil {
+		for p, d := range m.Spend.Providers {
+			if _, planned := m.Plans[p]; d > 0 && !planned {
+				spent[p] = d
+			}
+		}
+	}
+	week := func(p string) string { return money(spent[p]) + " this week" }
 	prov := ""
 	if t != nil {
 		prov, _, _ = strings.Cut(t.Model, "/")
@@ -274,17 +311,37 @@ func (a *app) usageAccounts(t *Tab) (cur *usageAccount, others []usageAccount, s
 	}
 	if cur != nil && len(cur.windows) == 0 {
 		cur.note = note
+		if spent[prov] > 0 {
+			// Its spend in place of `no limits reported`, in Thin numerals, and no orbits.
+			cur.note, cur.spend = "", money(spent[prov])
+			cur.spent = fmt.Sprintf("spent on %s this week, on %s", prov, a.deviceName(peer))
+		}
 	}
 	providers := map[string]bool{}
 	for i, ac := range pg.accounts {
 		providers[ac.Provider] = true
 		if i != in {
-			ua := usageAccount{name(ac), title(ac.Plan), cmp.Or(ac.Name, ac.ID), ac.Windows, ""}
+			ua := usageAccount{name(ac), title(ac.Plan), cmp.Or(ac.Name, ac.ID), ac.Windows, "", "", ""}
 			if len(ua.windows) == 0 {
 				ua.note = note
+				if spent[ac.Provider] > 0 {
+					ua.note, ua.spend = "", week(ac.Provider)
+				}
 			}
 			others = append(others, ua)
 		}
+	}
+	// Only a provider the device spent on with no account listed has a row of its own, google · API
+	// key, then $4.21 this week: no provider shows twice.
+	var unlisted []string
+	for p := range spent {
+		if !providers[p] {
+			unlisted = append(unlisted, p)
+		}
+	}
+	slices.SortFunc(unlisted, func(x, y string) int { return cmp.Or(cmp.Compare(spent[y], spent[x]), cmp.Compare(x, y)) })
+	for _, p := range unlisted {
+		others = append(others, usageAccount{provider: p, plan: "API key", spend: week(p)})
 	}
 	var parts []string
 	if n := len(pg.accounts); n > 0 {
@@ -360,6 +417,12 @@ func (a *app) usageBody(t *Tab, width float32, compact bool) {
 			if cur.note != "" {
 				ui.Text(cur.note).Style(s.FontSize(13), s.TextColor(pal.faint))
 			}
+			if cur.spend != "" {
+				ui.Row().Style(s.Gap(14), s.Align(s.End)).Children(func() {
+					ui.Text(cur.spend).Style(s.Font(machine), s.FontWeight(s.Thin), s.FontSize(big), s.LineHeight(1), s.TextColor(pal.fg), s.SingleLine(true), s.NoShrink(true))
+					ui.Text(cur.spent).Style(s.Shrink(1), s.MinWidth(0), s.Margin(0, 0, 4, 0), s.FontSize(13.5), s.TextColor(pal.fg), s.MaxLines(2))
+				})
+			}
 			for _, w := range cur.windows {
 				used := windowUsed(w)
 				ui.Row().Key(w.Name).Style(s.Gap(14), s.Align(s.End)).Children(func() {
@@ -428,6 +491,10 @@ func (a *app) usageBody(t *Tab, width float32, compact bool) {
 					ui.Text(strings.Join(nonEmpty(ac.provider, ac.plan), " · ")).Style(s.FontSize(14), s.TextColor(pal.fg), s.MaxLines(2), s.Ellipsis("…"))
 					ui.Text(ac.name).Style(s.FontSize(12.5), s.TextColor(pal.meta), s.MaxLines(2), s.Ellipsis("…")).Tooltip(ac.name)
 				})
+				if ac.spend != "" {
+					ui.Text(ac.spend).Style(s.Font(machine), s.FontWeight(s.Light), s.FontSize(13), s.TextColor(pal.meta), s.SingleLine(true), s.NoShrink(true))
+					return
+				}
 				if ac.note != "" {
 					ui.Text(ac.note).Style(s.FontSize(12.5), s.TextColor(pal.faint), s.SingleLine(true), s.NoShrink(true))
 					return

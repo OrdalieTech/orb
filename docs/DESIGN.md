@@ -203,7 +203,8 @@ model selector) keep 24 of margin to the window edge and scroll inside. Checked 
   answer stack 4px apart. The user's message is a right-aligned bubble one step darker still
   (`sunk`, 72% max). The machine's work sits between them as quiet work lines, never in a
   bubble: bubbles change nothing about the work line, its opened step list, the aligned step
-  rows or the run timeline, which keep their place, width and alignment in the column. Under the log comes the composer and nothing
+  rows or the run timeline, which keep their place, width and alignment in the column. The log runs down to the composer and
+  fades into it over its last 32 while more lies below. Under the log comes the composer and nothing
   between them (its model chip hidden when a bot's model is fixed). When the
   assistant offers choices, they sit under its message as `recessed` reply chips.
 - **Work line.** Consecutive steps fold into one quiet line where they happened in the turn, so a
@@ -464,6 +465,22 @@ moves through the gallery. Zoom eases in 160 ms, without easing under reduced mo
 - **Context dial.** 270° arc open at the bottom. Large: 31 ticks, every fifth longer, ticks up
   to the value in the arc colour, a needle and centre dot in `fg`. Small (15 to 18px): a thin
   track arc, the value arc and a needle.
+- **Plan or spend.** The composer's usage instrument belongs to the provider the model runs on,
+  never another's (owner, 2026-12-21, "it shows 84% even though i'm on an api key gemini 4 neon
+  !! ... maybe it should show the total cost of the week in api key"). Its source, in order: the
+  conversation's own `tabs[].usage` windows; else `machines[].plans[<provider>]` of the
+  conversation's or the route's device, `<provider>` being the part of the model before `/`.
+  A provider with no plan windows, one paid by API key, shows instead what that device spent on
+  it over the last 7 days, `machines[].spend.providers[<provider>]`: `$4.21` in Light numerals
+  `meta`, cents under $100 and whole dollars from there (`$128`), `<$0.01` below a cent, with no
+  orbit. Its tooltip and accessible label say `$4.21 on google this week, on this computer`,
+  and it opens Usage as the orbits do. Spend counts each message at its provider's billed cost,
+  else at list prices. With neither windows nor spend above zero, the instrument is absent.
+  Usage shows the same spend on the account it belongs to, in place of `no limits reported`: on
+  the current account, `$4.21` in Thin numerals with `spent on google this week, on this
+  computer` beside it and no orbits; on another account's row, `$4.21 this week` on the right.
+  Only a provider with spend and no account listed gets a row of its own, `google · API key`,
+  so no provider shows twice.
 - **Plan orbits.** One ellipse per usage window (inner 5-hour, outer weekly). Track ellipse, a
   bright arc from the top clockwise for the share used ending in a dot, a short tick at the top
   marking the window start with the window name beside it, and a hollow ring where now sits in

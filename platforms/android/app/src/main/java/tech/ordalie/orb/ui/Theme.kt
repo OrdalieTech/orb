@@ -2,6 +2,7 @@ package tech.ordalie.orb.ui
 
 import android.provider.Settings
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -159,6 +160,10 @@ val Capsule = RoundedCornerShape(50)
  */
 fun Modifier.lift(shape: Shape = Capsule, alpha: Float = 0.06f) =
     dropShadow(shape, Shadow(radius = 8.dp, color = Color.Black, offset = DpOffset(0.dp, 2.dp), alpha = alpha))
+
+/** What floats over the log keeps a faint 1px edge, ink at 5% (6% in dark), so it holds over a code block of its own fill. */
+@Composable
+fun Modifier.edge(shape: Shape): Modifier = border(1.dp, p.fg.copy(alpha = if (p.dark) 0.06f else 0.05f), shape)
 
 /** A phone's edge. */
 val Margin = 16.dp
