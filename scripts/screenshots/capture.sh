@@ -70,7 +70,8 @@ capture_ios_sim_device() {
             idx=$((idx + 1))
         done
     done
-    xcrun simctl terminate "$udid" tech.ordalie.orb 2>/dev/null || true
+    # The next one boots far slower beside it.
+    xcrun simctl shutdown "$udid" 2>/dev/null || true
 }
 
 run_ios_sim() {
