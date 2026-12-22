@@ -236,7 +236,8 @@ struct SettingsWindow: View {
     private func count(_ s: SettingsSection) -> Count? {
         switch s {
         case .usage:
-            guard let o = Orbit.windows(orb.usageTab(nav.tab)?.usage).first else { return nil }
+            guard let meter = orb.meter(orb.usageTab(nav.tab, on: peer)) else { return nil }
+            guard let o = Orbit.windows(meter.plan).first else { return Count(text: dollars(meter.spent)) }
             return Count(text: "\(Int((o.used * 100).rounded()))%")
         case .mitosis:
             // The devices, red while one is behind; `off` while Mitosis is down.

@@ -751,4 +751,21 @@ struct OrbKitTests {
         #expect(h.wait(now: 64.5) == nil)
         #expect(HeldOrder.keep(["b", "c", "a"], ["a", "d", "b"]) == ["b", "a", "d"])
     }
+
+    @Test("Usage belongs to the model's provider: its plan, else the week's spend, never another's plan")
+    func planOrSpend() throws {
+        let machine = try JSONDecoder().decode(Machine.self, from: Data("""
+        {"plans":{"anthropic":{"plan":"max","windows":[{"name":"5h","left":42}]}},
+         "spend":{"providers":{"google":4.213,"openrouter":128.4,"groq":0.004,"anthropic":31.2}}}
+        """.utf8))
+        func on(_ model: String) -> OrbKit.Tab { var t = OrbKit.Tab.blank; t.model = model; return t }
+        #expect(Meter(on("anthropic/claude-opus-5-6"), on: machine)?.plan?.plan == "max")
+        let google = Meter(on("google/gemini-4-neon"), on: machine)
+        #expect(google?.plan == nil && google?.spent == 4.213)
+        #expect(Meter(on("mistral/mistral-large"), on: machine) == nil)
+        #expect(Meter(on("google/gemini-4-neon"), on: nil) == nil)
+        #expect([4.213, 128.4, 0.004, 99.999].map(dollars) == ["$4.21", "$128", "<$0.01", "$100"])
+        let listed = try JSONDecoder().decode([Account].self, from: Data(#"[{"provider":"google"}]"#.utf8))
+        #expect(machine.spendOnly(listed).map(\.provider) == ["openrouter", "groq"])
+    }
 }
