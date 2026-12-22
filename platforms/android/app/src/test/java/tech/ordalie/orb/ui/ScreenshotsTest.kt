@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
@@ -779,6 +780,169 @@ class ScreenshotsTest {
         compose.waitForIdle()
         compose.onNodeWithText("Read middleware.go, edited limits.go", substring = true).assertIsDisplayed()
         compose.onAllNodesWithText(chipWords(1)).assertCountEquals(0)
+    }
+
+    // The dock floats over the log's bottom (DESIGN.md, "Conversation"): no band of its own.
+
+    /** A long answer to scroll under the dock: the work line, thirty paragraphs, then with [code] a code block last. */
+    private fun story(code: Boolean = false) = JSONArray().put(you("u1", "Wire the bucket into the gateway, then tell me what changed and why."))
+        .put(run("run:1", words("Read ", "`middleware.go`", ", edited ", "`limits.go`"),
+            act("g1", "read", "read", "internal/gateway/middleware.go", "212 ln", 400),
+            act("g2", "edit", "edited", "internal/gateway/limits.go", "+9 -2", 1_200), ms = 1_600))
+        .apply {
+            (1..30).forEach { i -> put(md("m$i", para(span("Change $i: the tenant key travels with the request, so the bucket for that tenant is found in one lookup and refilled on read, never on a timer.")))) }
+            if (code) put(md("code", JSONObject().put("type", "code").put("lang", "go").put("text", CODE)))
+        }
+
+    private val logList get() = compose.onNode(hasScrollToIndexAction())
+    private fun top(m: SemanticsNodeInteraction) = m.fetchSemanticsNode().boundsInRoot.top
+    private fun bottom(m: SemanticsNodeInteraction) = m.fetchSemanticsNode().boundsInRoot.bottom
+    private fun px(dp: Float) = with(compose.density) { dp.dp.toPx() }
+
+    /**
+     * Drags the log back by about [by] dp as a reader's finger would (so it stops following), held
+     * still before lifting so nothing flings: what was above the dock slides under it.
+     */
+    private fun back(by: Float) {
+        logList.performTouchInput {
+            down(center)
+            // Past the touch slop first, which a scroll does not count.
+            moveBy(Offset(0f, viewConfiguration.touchSlop))
+            repeat(10) { moveBy(Offset(0f, px(by) / 10)) }
+            advanceEventTime(500)
+            up()
+        }
+        compose.mainClock.advanceTimeBy(600)
+        compose.waitForIdle()
+    }
+
+    /** Drags the log until the middle of the words saying [text] sits under the middle of [over]. */
+    private fun under(text: String, over: SemanticsNodeInteraction) {
+        val by = over.fetchSemanticsNode().boundsInRoot.center.y - compose.onNodeWithText(text, substring = true).fetchSemanticsNode().boundsInRoot.center.y
+        back(with(compose.density) { by.toDp().value })
+    }
+
+    /** At rest at the end, the last line clears what floats by 12; the log itself runs on under it, to the composer. */
+    private fun clears(last: String, floating: SemanticsNodeInteraction) {
+        assertTrue("the last line hides under the dock", bottom(compose.onNodeWithText(last, substring = true)) + px(12f) <= top(floating) + 1f)
+        assertTrue("the log stops above the dock, in a band", bottom(logList) > bottom(floating))
+    }
+
+    /** The new message chip floats over a code block, then over text, casting its shadow; no band, no straight cut. */
+    private fun floatChip(scene: String) {
+        gatewayWorld(gateway {}, story(code = true))
+        draw { Chat(it, rt.view.tab("t-gw")!!) }
+        say(JSONObject().put("t", "state").put("self", "me").put("up", true).put("summary", "3 devices").put("tabs", JSONArray().put(gateway { put("busy", false) })))
+        until("the run never ended") { rt.view.tab("t-gw")?.busy == false }
+        val chip = compose.onNodeWithText(chipWords(1))
+        chip.assertIsDisplayed()
+        assertTrue("the log stops above the chip, in a band", bottom(logList) > bottom(chip))
+        // Never both: the chip has taken the pill's place.
+        compose.onAllNodesWithContentDescription("processes").assertCountEquals(0)
+        under("tryConsume(now, n int64)", chip)
+        chip.assertIsDisplayed()
+        shoot("$scene-code")
+        under("Change 29:", chip)
+        chip.assertIsDisplayed()
+        shoot("$scene-text")
+    }
+
+    @Test fun floatChip() = floatChip("float-chip")
+
+    @Config(qualifiers = WIDE)
+    @Test fun floatChipWide() = floatChip("float-chip-wide")
+
+    /**
+     * The pill while the answer streams: at rest the last line clears it, and the log runs on under
+     * it. Opening the list at the end keeps the end in view; opened while reading up, it moves nothing.
+     */
+    private fun floatPill(scene: String) {
+        gatewayWorld(gateway {
+            put("streaming", true)
+            put("processes", JSONArray()
+                .put(proc("t1", "tool", "running", "go test -race ./internal/gateway", NOW - 40_000))
+                .put(proc("t2", "tool", "editing", "internal/gateway/limits.go", NOW - 6_000)))
+        }, story())
+        draw { Chat(it, rt.view.tab("t-gw")!!) }
+        val pill = compose.onNodeWithContentDescription("processes")
+        clears("Change 30:", pill)
+        // The dock grows under a reader at the end: the end stays in view, clear of it.
+        pill.performClick()
+        compose.mainClock.advanceTimeBy(600)
+        compose.waitForIdle()
+        val row = compose.onNodeWithContentDescription("running go test -race ./internal/gateway, working")
+        row.assertIsDisplayed()
+        clears("Change 30:", row)
+        shoot("$scene-list")
+        // Read up, the dock folds without moving what is read.
+        back(120f)
+        val read = compose.onNodeWithText("Change 28:", substring = true)
+        val at = top(read)
+        pill.performClick()
+        compose.mainClock.advanceTimeBy(600)
+        compose.waitForIdle()
+        assertEquals("the log moved as the dock folded", at, top(read), 1f)
+        shoot(scene)
+    }
+
+    @Test fun floatPill() = floatPill("float-pill")
+
+    @Config(qualifiers = WIDE)
+    @Test fun floatPillWide() = floatPill("float-pill-wide")
+
+    /** The process list and the queued rows over the log while the turn waits on its background work, each with its shadow. */
+    private fun floatQueued(scene: String) {
+        gatewayWorld(gateway {
+            put("waiting", true)
+            put("processes", JSONArray()
+                .put(proc("j1", "job", "job", "go test -race -count=50 ./...", NOW - 95_000, detail = "ok internal/ratelimit 41.2s"))
+                .put(proc("s1", "subagent", "scout", "inspect the desktop gateway", NOW - 40_000, detail = "reading middleware.go")))
+            put("queued", JSONArray()
+                .put(JSONObject().put("text", "Then bench the mutex version for comparison."))
+                .put(JSONObject().put("text", "Use 64 tenants, not 16.").put("steer", true)))
+        }, story())
+        draw { Chat(it, rt.view.tab("t-gw")!!) }
+        val first = compose.onNodeWithContentDescription("job go test -race -count=50 ./..., working")
+        first.assertIsDisplayed()
+        clears("Change 30:", first)
+        back(140f)
+        compose.onNodeWithText("steering").assertIsDisplayed()
+        shoot(scene)
+    }
+
+    @Test fun floatQueued() = floatQueued("float-queued")
+
+    @Config(qualifiers = WIDE)
+    @Test fun floatQueuedWide() = floatQueued("float-queued-wide")
+
+    /** The keyboard open (its room taken under the composer): the pill still floats 6 over the composer, the last line still clears it. */
+    @Test fun floatKeyboard() {
+        gatewayWorld(gateway { put("streaming", true) }, story())
+        draw { c -> Chat(c, rt.view.tab("t-gw")!!); Box(Modifier.fillMaxWidth().height(280.dp).background(p.recessed)) }
+        val pill = compose.onNodeWithContentDescription("processes")
+        clears("Change 30:", pill)
+        back(90f)
+        shoot("float-keyboard")
+    }
+
+    /**
+     * The top of the log: with your last message scrolled above it, the opaque band of it under the
+     * header, its hairline, the log fading under it over 12; a tap brings the message under the
+     * header and the band fades out in 120 ms, leaving the header alone.
+     */
+    @Test fun band() {
+        gatewayWorld(gateway { put("busy", false) }, story())
+        draw { Chat(it, rt.view.tab("t-gw")!!) }
+        val band = compose.onNodeWithContentDescription("your last message")
+        band.assertIsDisplayed()
+        back(40f)
+        shoot("band")
+        band.performClick()
+        compose.mainClock.advanceTimeBy(240 + 200)
+        compose.waitForIdle()
+        compose.onAllNodesWithContentDescription("your last message").assertCountEquals(0)
+        compose.onNodeWithText("Wire the bucket into the gateway, then tell me what changed and why.").assertIsDisplayed()
+        shoot("band-off")
     }
 
     /** A long press on the message words that say [text] (never a text field, which may hold them too). */

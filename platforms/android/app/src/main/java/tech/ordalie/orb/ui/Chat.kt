@@ -22,6 +22,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -56,7 +57,12 @@ private class Earlier(val first: String?, val anchor: Any?, val offset: Int)
 /** The log's side margin. */
 private val Side = 18.dp
 
-/** A conversation: its header, the log in one column, and the dock (the running pill, then the composer). */
+/**
+ * A conversation: its header, the log in one column, and the dock floating over the log's bottom
+ * (DESIGN.md, "Conversation"): the log runs down to the composer's top edge and scrolls under the
+ * process list, the running pill or new message chip and the queued rows, which cast their soft
+ * shadow over it with no band or fill of their own.
+ */
 @Composable
 fun ColumnScope.Chat(c: Ctx, t: Tab) {
     val v = c.v
@@ -146,16 +152,41 @@ fun ColumnScope.Chat(c: Ctx, t: Tab) {
             if (info != null) info.offset + info.size <= li.viewportStartOffset else (li.visibleItemsInfo.firstOrNull()?.index ?: -1) > at
         }
     }
+    // Under the band, opaque with its hairline, the log fades over 12 instead of 24 under the header; eased with its 120 ms.
+    val banded = mineAbove && mineText.isNotEmpty()
+    val band by animateFloatAsState(if (banded) 1f else 0f, motion(120), label = "band")
+    // What floats over the log's bottom, measured: the log's bottom padding is its height plus 12, so
+    // at rest the last line clears it; eased as it changes, so the log glides rather than jumps.
+    var floating by remember(t.id) { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+    val pad by animateDpAsState(with(density) { if (floating > 0) floating.toDp() + DockGap + 12.dp else 12.dp }, motion(160), label = "dock")
     MessageMenuHost(Modifier.weight(1f).fillMaxWidth()) {
         Box(
             Modifier.fillMaxSize()
-                // The log fades out under the header rather than meeting it at a line.
+                // The log fades out under the header rather than meeting it at a line (under the band, from
+                // its hairline over 12). While more of it
+                // lies below, it fades into the panel from 24 above the dock's top edge to 16 below it
+                // and stays under the panel down to the composer, so no text peeks between the dock's
+                // rows; with no dock, its last 32 fade.
                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                 .drawWithContent {
                     drawContent()
-                    val f = (24.dp.toPx() / size.height).coerceIn(0f, 0.5f)
-                    val g = (16.dp.toPx() / size.height).coerceIn(0f, 0.5f)
-                    drawRect(Brush.verticalGradient(0f to Color.Transparent, f to Color.Black, 1f - g to Color.Black, 1f to Color.Transparent), blendMode = BlendMode.DstIn)
+                    val h = size.height
+                    val under = BandHeight.toPx() * band
+                    val e = (under / h).coerceIn(0f, 0.5f)
+                    val f = ((under + (24.dp.toPx() + (12.dp.toPx() - 24.dp.toPx()) * band)) / h).coerceIn(e, 0.5f)
+                    val top = arrayOf(0f to Color.Transparent, e to Color.Transparent, f to Color.Black)
+                    val mask = when {
+                        !list.canScrollForward -> top + (1f to Color.Black)
+                        floating > 0 -> {
+                            val edge = h - floating - DockGap.toPx()
+                            val a = ((edge - 24.dp.toPx()) / h).coerceIn(f, 1f)
+                            val b = ((edge + 16.dp.toPx()) / h).coerceIn(a, 1f)
+                            top + arrayOf(a to Color.Black, b to Color.Transparent, 1f to Color.Transparent)
+                        }
+                        else -> top + arrayOf((1f - 32.dp.toPx() / h).coerceIn(f, 1f) to Color.Black, 1f to Color.Transparent)
+                    }
+                    drawRect(Brush.verticalGradient(*mask), blendMode = BlendMode.DstIn)
                 },
         ) {
             // A thread still coming says so at once; a loaded one only once its rows had time to come,
@@ -167,7 +198,7 @@ fun ColumnScope.Chat(c: Ctx, t: Tab) {
                 T(if (t.busy) t.status.ifBlank { "Working" } else t.empty, size = Size.Secondary, color = p.faint)
             }
             // Items never slide: a streamed line would set every row around it moving.
-            LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(top = 12.dp)) {
+            LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(top = 12.dp, bottom = pad)) {
                 if (t.earlier) item(key = "earlier") {
                     val loading = earlier != null
                     Row(
@@ -199,19 +230,30 @@ fun ColumnScope.Chat(c: Ctx, t: Tab) {
                 }
             }
         }
-        androidx.compose.animation.AnimatedVisibility(mineAbove && mineText.isNotEmpty(), Modifier.align(Alignment.TopCenter), enter = fadeIn(motion(120)), exit = fadeOut(motion(120))) {
+        androidx.compose.animation.AnimatedVisibility(banded, Modifier.align(Alignment.TopCenter), enter = fadeIn(motion(120)), exit = fadeOut(motion(120))) {
             Column(Modifier.fillMaxWidth()) {
+                // Opaque on the pill's fill: translucent, the text scrolling under it showed through its words.
                 Row(
-                    Modifier.fillMaxWidth().height(28.dp).background(p.float.copy(alpha = 0.92f)).press { turns.getOrNull(mine ?: -1)?.first()?.key?.let(::reveal) }
+                    Modifier.fillMaxWidth().height(BandHeight - 1.dp).background(p.float).press { turns.getOrNull(mine ?: -1)?.first()?.key?.let(::reveal) }
                         .semantics { contentDescription = "your last message" }.padding(horizontal = Side),
                     verticalAlignment = Alignment.CenterVertically,
                 ) { T("↑  $mineText", size = Size.Secondary, color = p.meta, lines = 1) }
                 Box(Modifier.fillMaxWidth().height(1.dp).background(p.track))
             }
         }
+        Floating(c, t, rows, entry, fresh, Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = DockGap).onSizeChanged { floating = it.height }) { fresh?.first?.let(::reveal) }
     }
-    Dock(c, t, rows, entry, fresh, jump = { fresh?.first?.let(::reveal) }) { follow = true; fresh = null }
+    Dock(c, t) { follow = true; fresh = null }
 }
+
+/** The band of your last message under the header: 28, then its hairline. */
+private val BandHeight = 29.dp
+
+/** How far the floating dock sits above the composer: the running pill's 6. */
+private val DockGap = 6.dp
+
+/** What the dock's one centred place shows: the new message chip or the running pill. */
+private enum class Place { Chip, Pill }
 
 /** The new message chip's count: [first] the earliest message not seen yet (its turn's key) and how many came. */
 data class NewMessages(val first: String, val count: Int)
@@ -278,19 +320,34 @@ private fun ChatHeader(c: Ctx, t: Tab, entry: Entry?) = Column(Modifier.fillMaxW
 }
 
 /**
- * The dock under the log, from the top: the run's status and its plugins' lines; the process list
- * (DESIGN.md, "Process list"); the running pill, or in its place the new message chip; the
- * messages waiting to land; the composer. The log ends at its top edge in every state, so nothing
- * in it ever hides the log's last line.
+ * The dock's ground under the log: the run's status and its plugins' lines when there are any
+ * (words, so on the panel, not floating), then the composer, whose top edge the log runs down to.
  */
 @Composable
-private fun Dock(c: Ctx, t: Tab, rows: List<Row>, entry: Entry?, fresh: NewMessages?, jump: () -> Unit, sent: () -> Unit) = Column(Modifier.fillMaxWidth().padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+private fun Dock(c: Ctx, t: Tab, sent: () -> Unit) {
     val open = (t.busy || t.waiting) && t.ask == null
+    val said = (t.status.isNotBlank() && !open) || t.slots.isNotEmpty() || t.ask != null
+    Column(Modifier.fillMaxWidth().padding(top = if (said) 6.dp else 0.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { DockLines(t, open); PromptBox(t, c, c.palette(t)) { sent(); c.send(t, it) } }
+}
+
+@Composable
+private fun DockLines(t: Tab, open: Boolean) {
     if (t.status.isNotBlank() && !open) T(t.status, Modifier.padding(horizontal = Side), size = Size.Caption, color = p.faint, lines = 1)
     // What its plugins show beside it: the task list, a status, the last notice.
     t.slots.forEach { s -> Box(Modifier.padding(horizontal = Side)) { Folded(s.lines.joinToString("\n"), if (s.alarm) failInk() else p.meta) } }
     // Asked something, it says so first, in red.
     t.ask?.let { a -> T("input · " + a.title.ifBlank { a.message }.ifBlank { "waiting for input" }, Modifier.padding(horizontal = Side), size = Size.Secondary, color = p.ruptureInk, lines = 2) }
+}
+
+/**
+ * What floats over the log's bottom, from the top: the process list (DESIGN.md, "Process list");
+ * the running pill, or in its place the new message chip; the messages waiting to land. Each casts
+ * its soft shadow over the text behind it; nothing draws a band behind them, and between them the
+ * log stays live to a finger.
+ */
+@Composable
+private fun Floating(c: Ctx, t: Tab, rows: List<Row>, entry: Entry?, fresh: NewMessages?, modifier: Modifier, jump: () -> Unit) = Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val open = (t.busy || t.waiting) && t.ask == null
     val processes = processesOf(t, rows)
     val run = rows.lastOrNull { it.kind == "run" && it.live }
     val step = if (t.waiting) waitStep(processes) else pillStep(t, processes, run?.now?.ifEmpty { null } ?: entry?.detail?.ifEmpty { null })
@@ -315,28 +372,34 @@ private fun Dock(c: Ctx, t: Tab, rows: List<Row>, entry: Entry?, fresh: NewMessa
     AnimatedVisibility(listed, Modifier.fillMaxWidth(), enter = fadeIn(motion(160)), exit = fadeOut(motion(120, Motion.In))) {
         ProcessList(rows2, Modifier.padding(horizontal = 12.dp))
     }
+    // One place, centred over the rows: the chip takes the pill's, never both at once (the one
+    // leaves before the other comes).
     val rise = with(LocalDensity.current) { 6.dp.roundToPx() }
+    val place = when { fresh != null -> Place.Chip; open -> Place.Pill; else -> null }
+    var count by remember(t.id) { mutableIntStateOf(1) }
+    if (fresh != null) count = fresh.count
     AnimatedVisibility(
-        fresh != null, Modifier.fillMaxWidth(),
+        place != null, Modifier.fillMaxWidth(),
         enter = fadeIn(motion(160)) + slideInVertically(motion(160)) { rise },
         exit = fadeOut(motion(120, Motion.In)),
     ) {
-        var last by remember { mutableStateOf(fresh ?: NewMessages("", 1)) }
-        if (fresh != null) last = fresh
-        Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp), contentAlignment = Alignment.Center) { NewMessageChip(c, t, last.count, jump) }
-    }
-    AnimatedVisibility(
-        open && fresh == null, Modifier.fillMaxWidth(),
-        enter = fadeIn(motion(160)) + slideInVertically(motion(160)) { rise },
-        exit = fadeOut(motion(120, Motion.In)),
-    ) {
-        // A narrow phone gives the step the trace's room.
-        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
-            RunningPill(c, t, step, trace = maxWidth >= 376.dp, slot = if (maxWidth >= 600.dp) 260.dp else 150.dp) { chosen = !listed }
+        var held by remember { mutableStateOf(place ?: Place.Pill) }
+        if (place != null) held = place
+        val comes = motion<Float>(160, delay = 120)
+        val goes = motion<Float>(120, Motion.In)
+        AnimatedContent(
+            held, Modifier.fillMaxWidth(),
+            transitionSpec = { fadeIn(comes) togetherWith fadeOut(goes) using SizeTransform(clip = false) },
+            contentAlignment = Alignment.Center, label = "place",
+        ) { shown ->
+            // A narrow phone gives the step the trace's room.
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+                if (shown == Place.Chip) NewMessageChip(c, t, count, jump)
+                else RunningPill(c, t, step, trace = maxWidth >= 376.dp, slot = if (maxWidth >= 600.dp) 260.dp else 150.dp) { chosen = !listed }
+            }
         }
     }
     QueuedMessages(t.queued, Modifier.padding(horizontal = 12.dp))
-    PromptBox(t, c, c.palette(t)) { sent(); c.send(t, it) }
 }
 
 /**
@@ -355,7 +418,7 @@ private fun RunningPill(c: Ctx, t: Tab, step: PillStep, trace: Boolean, slot: Dp
     val now by rememberNow(1000)
     Row(
         // The round ends need more room than square ones: the stamp and the key keep clear of the curve.
-        Modifier.height(30.dp).pillLift().clip(Capsule).background(p.float).press(onClick = toggle)
+        Modifier.height(30.dp).pillLift().clip(Capsule).background(p.float).edge(Capsule).press(onClick = toggle)
             .semantics { contentDescription = "processes" }.padding(start = 6.dp, end = 5.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -386,7 +449,7 @@ private fun RunningPill(c: Ctx, t: Tab, step: PillStep, trace: Boolean, slot: Dp
  */
 @Composable
 private fun NewMessageChip(c: Ctx, t: Tab, count: Int, jump: () -> Unit) = Row(
-    Modifier.height(30.dp).lift().clip(Capsule).background(p.float).press(onClick = jump).padding(horizontal = 16.dp),
+    Modifier.height(30.dp).lift().clip(Capsule).background(p.float).edge(Capsule).press(onClick = jump).padding(horizontal = 16.dp),
     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
 ) {
     if (t.peer.isNotEmpty() && t.peer != c.v.state.self) Diamond(hue(c.v.hue(t.peer)), 8.dp)
