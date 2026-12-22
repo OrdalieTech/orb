@@ -15,6 +15,8 @@ The terminal shows images the way the apps do, in Ghostty, kitty and Herdr: fram
 
 Work in the terminal draws its timeline in pixels, a node per step and an amber line that grows with the one under way, with a clock on whatever runs. The spinner is now the 作業中 stamp, and tables are open instead of boxed.
 
+On a phone the browser page shows one conversation even after a split on a wide window, tables keep their words whole, and narrow panes leave the title and the send key their room. The iPhone and iPad model panel shows every reasoning level and its older models.
+
 ## [0.37.0] - 2026-12-21
 
 Opening a conversation is faster everywhere: one whose Orb is not running shows its saved messages at once while its Orb starts, instead of waiting for it, and a long one is read from its end back to the latest compaction instead of whole.

@@ -109,7 +109,7 @@
   }
   .line:hover:enabled, .live .line { color: var(--meta); }
   .line:disabled { cursor: default; opacity: 1; }
-  .now { display: inline-flex; align-items: center; gap: 9px; max-width: 100%; vertical-align: bottom; }
+  .now { display: inline-flex; align-items: center; gap: 9px; max-width: calc(100% - 20px); vertical-align: bottom; }
   .what { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .line > * + * { margin-left: 10px; }
   .top { display: flex; align-items: center; justify-content: space-between; gap: 14px; align-self: stretch; min-width: 0; }

@@ -385,7 +385,8 @@
     font-size: var(--ui);
     line-height: 1.5;
   }
-  .md-table th, .md-table td { text-align: left; vertical-align: baseline; }
+  /* A column is never narrower than its longest word: a table wider than its pane scrolls. */
+  .md-table th, .md-table td { text-align: left; vertical-align: baseline; overflow-wrap: break-word; }
   .md-table th { padding: 0 12px 2px 0; font-size: var(--secondary); font-weight: 500; color: var(--faint); }
   .md-table td { padding: 6px 12px 6px 0; color: var(--mute); }
   .md-table td:first-child { color: var(--fg); }

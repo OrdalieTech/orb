@@ -879,6 +879,13 @@
     .right { gap: 0; }
     .send { margin-left: 4px; }
   }
+  /* The dials and rings still tell the level without their figures. */
+  @container (max-width: 350px) {
+    .chip .num { display: none; }
+  }
+  @container (max-width: 280px) {
+    .chip.plan { display: none; }
+  }
   @media (max-width: 799px) {
     .composer { padding: 12px 10px 8px 14px; }
   }
