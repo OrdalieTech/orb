@@ -148,11 +148,14 @@ type controller struct {
 	verify   func(ctx context.Context, command, cwd string, timeout time.Duration) VerificationResult
 	pollStep time.Duration
 
-	mu       sync.Mutex
-	state    RunState
-	runGen   uint64 // incremented on every lifecycle transition
-	roundGen uint64 // runGen active when the current in-flight round began
-	inFlight bool
+	mu               sync.Mutex
+	state            RunState
+	runGen           uint64 // incremented on every lifecycle transition
+	roundGen         uint64 // runGen active when the current in-flight round began
+	inFlight         bool
+	pendingRound     int    // next round deferred from EventAgentEnd to EventAgentSettled (0 = none)
+	pendingGen       uint64 // runGen when pendingRound was scheduled
+	pendingDirective bool   // directiveMode captured for pendingRound
 }
 
 func (c *controller) persistLocked(ctx context.Context) {
@@ -220,13 +223,19 @@ func (c *controller) restoreFromBranch(ctx extensions.Context) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.runGen++
+	c.pendingRound = 0
 	mgr := ctx.SessionManager()
 	hasState, hasMsg := branchPersistentOrMessages(mgr)
 	if !hasState && !hasMsg && c.cfg.Armed {
 		c.state = NewArmedState(c.cfg)
 		c.persistLocked(context.Background())
 	} else {
-		c.state = stateFromBranch(mgr, c.cfg)
+		var wasActive bool
+		c.state, wasActive = restoreBranchState(mgr, c.cfg)
+		if wasActive {
+			// Persist the restarted->paused transition so IsSelected reflects the restored state.
+			c.persistLocked(context.Background())
+		}
 	}
 	c.updateUILocked(ctx)
 }
@@ -246,18 +255,27 @@ func branchPersistentOrMessages(manager extensions.ReadonlySessionManager) (hasS
 	return hasState, hasMsg
 }
 
-func stateFromBranch(manager extensions.ReadonlySessionManager, cfg Config) RunState {
+func restoreBranchState(manager extensions.ReadonlySessionManager, cfg Config) (RunState, bool) {
 	if manager == nil {
-		return NewIdleState(cfg)
+		return NewIdleState(cfg), false
 	}
 	branch := manager.GetBranch()
 	for i := len(branch) - 1; i >= 0; i-- {
 		entry := branch[i]
 		if entry.Type == "custom" && entry.CustomType == StateEntryType && len(entry.Data) > 0 {
-			return RestoreState(entry.Data, cfg)
+			var raw struct {
+				Status Status `json:"status"`
+			}
+			_ = json.Unmarshal(entry.Data, &raw)
+			return RestoreState(entry.Data, cfg), raw.Status == StatusActive
 		}
 	}
-	return NewIdleState(cfg)
+	return NewIdleState(cfg), false
+}
+
+func stateFromBranch(manager extensions.ReadonlySessionManager, cfg Config) RunState {
+	st, _ := restoreBranchState(manager, cfg)
+	return st
 }
 
 func (c *controller) startLocked(ctx context.Context, extCtx extensions.Context, args StartArgs) (string, error) {
@@ -639,15 +657,45 @@ func (c *controller) registerHooks() {
 			return nil, nil
 		}
 
+		// Defer round dispatch to EventAgentSettled so stop/pause/disarm arriving before the
+		// run settles cancels the next round without leaving a stale message in followUpQueue.
+		c.pendingRound = nextRound
+		c.pendingGen = c.runGen
+		c.pendingDirective = directiveMode
+		c.mu.Unlock()
+		return nil, nil
+	})
+
+	c.api.On(extensions.EventAgentSettled, func(ctx context.Context, raw extensions.Event, extCtx extensions.Context) (any, error) {
+		ev, _ := raw.(extensions.AgentSettledEvent)
+		c.mu.Lock()
+		nextRound := c.pendingRound
+		gen := c.pendingGen
+		directiveMode := c.pendingDirective
+		c.pendingRound = 0
+		if nextRound == 0 || ev.Aborted || c.state.Status != StatusActive || gen != c.runGen || extCtx.HasPendingMessages() {
+			c.mu.Unlock()
+			return nil, nil
+		}
+		if stopReason := c.state.NextRoundDecision(nextRound, c.now()); stopReason != "" {
+			c.runGen++
+			c.state.Status = StatusPaused
+			c.state.Reason = stopReason
+			c.persistLocked(ctx)
+			c.updateUILocked(extCtx)
+			c.mu.Unlock()
+			if extCtx.UI() != nil {
+				extCtx.UI().Notify("Persistent mode paused ("+stopReason+")", extensions.NotifyWarning)
+			}
+			return nil, nil
+		}
 		c.state.Rounds = nextRound
 		c.persistLocked(ctx)
 		c.updateUILocked(extCtx)
 		prompt := c.state.RenderRoundPrompt(nextRound, c.now(), directiveMode)
 		c.mu.Unlock()
 
-		_ = c.api.SendUserMessage(ctx, ai.NewUserText(prompt), &extensions.SendUserMessageOptions{
-			DeliverAs: extensions.DeliverFollowUp,
-		})
+		_ = c.api.SendUserMessage(ctx, ai.NewUserText(prompt), nil)
 		return nil, nil
 	})
 }
@@ -728,6 +776,7 @@ func (c *controller) registerCommand() {
 			case "disarm":
 				c.mu.Lock()
 				changed := c.state.AutoRearm || c.state.Status == StatusArmed || c.state.Status == StatusActive
+				c.pendingRound = 0
 				c.state.AutoRearm = false
 				switch c.state.Status {
 				case StatusArmed:
@@ -752,6 +801,7 @@ func (c *controller) registerCommand() {
 					command.UI().Notify("No active persistent run to pause.", extensions.NotifyInfo)
 					return nil
 				}
+				c.pendingRound = 0
 				c.runGen++
 				c.state.Status = StatusPaused
 				c.state.AutoRearm = false
@@ -808,6 +858,7 @@ func (c *controller) registerCommand() {
 					command.UI().Notify("No persistent run is active.", extensions.NotifyInfo)
 					return nil
 				}
+				c.pendingRound = 0
 				c.runGen++
 				c.state.Status = StatusStopped
 				c.state.AutoRearm = false

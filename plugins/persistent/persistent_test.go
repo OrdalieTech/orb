@@ -943,3 +943,110 @@ func TestArmedModeActivatesForImageOnlyPrompt(t *testing.T) {
 		t.Fatalf("state after image-only armed prompt = %+v", got)
 	}
 }
+
+func TestRestorePersistsPausedSnapshotForExplicitRun(t *testing.T) {
+	dir := t.TempDir()
+	mgr, err := sessionstore.InMemory(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	active := RunState{
+		Version:   1,
+		Objective: "Explicit run before crash",
+		Status:    StatusActive,
+		Rounds:    2,
+		MaxRounds: 10,
+		AutoRearm: false,
+	}
+	if _, err := mgr.AppendCustomEntry(StateEntryType, active); err != nil {
+		t.Fatal(err)
+	}
+	if !IsSelected(mgr) {
+		t.Fatal("expected IsSelected=true while active entry is latest")
+	}
+
+	settings, err := config.NewSettingsManager(dir, config.WithGlobalDocument(&document.Memory{}), config.WithProjectTrusted(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := extensions.NewRegistry(dir)
+	if err := reg.Register("builtin:persistent", ExtensionWithOptions(Options{})); err != nil {
+		t.Fatal(err)
+	}
+	model := ai.Model{ID: "test-model", Provider: "anthropic", API: ai.APIAnthropicMessages}
+	created, err := agent.NewAgentSession(agent.AgentSessionOptions{
+		CWD: dir, Model: &model, SessionManager: mgr, Settings: settings, ExtensionRegistry: reg,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { created.Session.Dispose() })
+
+	// After restart restore, the persisted paused snapshot must make IsSelected false.
+	if IsSelected(mgr) {
+		t.Fatal("expected IsSelected=false after restoring explicit active run as paused")
+	}
+}
+
+func TestStopCancelsQueuedPersistentRound(t *testing.T) {
+	var streamCalls atomic.Int32
+	var sess *agent.AgentSession
+
+	streamFn := newScriptedStream(func(call int, _ ai.Context) ai.AssistantMessage {
+		streamCalls.Add(1)
+		return ai.AssistantMessage{Content: ai.AssistantContent{&ai.TextContent{Text: "Round 1 done."}}}
+	})
+
+	dir := t.TempDir()
+	settings, err := config.NewSettingsManager(dir, config.WithGlobalDocument(&document.Memory{}), config.WithProjectTrusted(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := extensions.NewRegistry(dir)
+	if err := reg.Register("builtin:persistent", ExtensionWithOptions(Options{})); err != nil {
+		t.Fatal(err)
+	}
+	// Register a second hook that runs AFTER persistent's EventAgentEnd queues round 2,
+	// simulating `/persistent stop` arriving before the engine consumes the queued round.
+	if err := reg.Register("test:stopper", func(api extensions.API) error {
+		api.On(extensions.EventAgentEnd, func(ctx context.Context, _ extensions.Event, _ extensions.Context) (any, error) {
+			if streamCalls.Load() == 1 && sess != nil {
+				sess.ExtensionRunner().ExecuteCommand(ctx, "persistent", "stop")
+			}
+			return nil, nil
+		})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mgr, err := sessionstore.InMemory(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := ai.Model{ID: "test-model", Provider: "anthropic", API: ai.APIAnthropicMessages}
+	created, err := agent.NewAgentSession(agent.AgentSessionOptions{
+		CWD: dir, Model: &model, StreamFn: streamFn, SessionManager: mgr, Settings: settings, ExtensionRegistry: reg,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { created.Session.Dispose() })
+	sess = created.Session
+
+	if err := sess.PromptSync(t.Context(), "/persistent start Should stop before round 2"); err != nil {
+		t.Fatalf("PromptSync: %v", err)
+	}
+	if streamCalls.Load() != 1 {
+		t.Fatalf("expected queued round 2 to be cancelled after stop, got streamCalls=%d", streamCalls.Load())
+	}
+	if got := stateFromBranch(mgr, DefaultConfig()); got.Status != StatusStopped {
+		t.Fatalf("state after stop = %+v, want stopped", got)
+	}
+	// A subsequent normal prompt must not let the stale queued round 2 run either.
+	if err := sess.PromptSync(t.Context(), "One normal follow-up"); err != nil {
+		t.Fatalf("PromptSync normal follow-up: %v", err)
+	}
+	if streamCalls.Load() != 2 {
+		t.Fatalf("expected only normal prompt to call model after stop, got streamCalls=%d", streamCalls.Load())
+	}
+}
