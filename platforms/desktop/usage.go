@@ -309,7 +309,13 @@ func (a *app) usageAccounts(t *Tab) (cur *usageAccount, others []usageAccount, s
 	if read == 0 {
 		note = "not read yet"
 	}
-	if cur != nil && len(cur.windows) == 0 {
+	// The last windows read say nothing about a login that no longer works.
+	paused := func(ac Account, windows []Window) bool {
+		return ac.Paused == "refused" || ac.Paused != "" && len(windows) == 0
+	}
+	if in >= 0 && paused(pg.accounts[in], cur.windows) {
+		cur.windows, cur.note = nil, pauseWords(pg.accounts[in])
+	} else if cur != nil && len(cur.windows) == 0 {
 		cur.note = note
 		if spent[prov] > 0 {
 			// Its spend in place of `no limits reported`, in Thin numerals, and no orbits.
@@ -322,7 +328,9 @@ func (a *app) usageAccounts(t *Tab) (cur *usageAccount, others []usageAccount, s
 		providers[ac.Provider] = true
 		if i != in {
 			ua := usageAccount{name(ac), title(ac.Plan), cmp.Or(ac.Name, ac.ID), ac.Windows, "", "", ""}
-			if len(ua.windows) == 0 {
+			if paused(ac, ua.windows) {
+				ua.windows, ua.note = nil, pauseWords(ac)
+			} else if len(ua.windows) == 0 {
 				ua.note = note
 				if spent[ac.Provider] > 0 {
 					ua.note, ua.spend = "", week(ac.Provider)

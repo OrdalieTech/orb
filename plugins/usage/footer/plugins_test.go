@@ -119,6 +119,7 @@ func (*limitBook) List(context.Context) ([]accounts.Account, error) {
 		{Provider: "opencode-go", ID: "spent", Name: "Spent"},
 		{Provider: "opencode-go", ID: "low", Name: "Low"},
 		{Provider: "opencode-go", ID: "full", Name: "Full"},
+		{Provider: "opencode-go", ID: "refused", Name: "Refused", Pause: &accounts.Pause{Reason: accounts.PauseRefused}},
 		{Provider: "other", ID: "elsewhere", Name: "Elsewhere"},
 	}, nil
 }

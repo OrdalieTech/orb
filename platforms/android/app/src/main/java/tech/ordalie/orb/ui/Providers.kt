@@ -95,6 +95,7 @@ fun ColumnScope.ProvidersScreen(c: Ctx, peer: String) {
         if (accounts.isNotEmpty()) SetGroup("accounts", note = note) {
             accounts.forEach { a ->
                 AccountRow(a, switching == a) {
+                    if (a.reconnects) return@AccountRow c.nav.go(Screen.Vendor(a.provider, peer))
                     switching = a
                     note = ""
                     scope.launch {
@@ -126,22 +127,23 @@ private fun ProviderRow(pr: Provider, open: () -> Unit) = SetRow(
 /**
  * An account: its provider and plan, and each plan window's used share (amber from half). A tap makes
  * it the one its provider uses (the one in use too: sessions rotate across accounts, a tap pins them
- * back to it).
+ * back to it). A tap on one whose login was refused opens its sign-in.
  */
 @Composable
 private fun AccountRow(a: Account, busy: Boolean, use: () -> Unit) {
     val amber = p.amber
     val line = buildAnnotatedString {
         append(listOf(a.providerName.substringBefore(" ("), a.plan.replaceFirstChar(Char::uppercase)).filter(String::isNotEmpty).joinToString(" · "))
-        a.windows.forEachIndexed { i, w ->
+        a.drawn.forEachIndexed { i, w ->
             val used = (100 - w.left).roundToInt()
             append(if (i == 0) " · " else ", ")
             if (used >= 50) withStyle(SpanStyle(color = amber)) { append("${w.name} $used%") } else append("${w.name} $used%")
         }
-        if (a.windows.isNotEmpty()) append(" used")
+        if (a.drawn.isNotEmpty()) append(" used")
+        pauseWords(a, Clock.now()).ifEmpty { null }?.let { append(" · $it") }
     }
     SetRow(a.name, rich = line, strong = a.active, onClick = { if (!busy) use() }) {
-        SetValue(when { busy -> "switching…"; a.active -> "in use"; else -> "use ›" }, if (a.active) p.fg else p.faint)
+        SetValue(when { busy -> "switching…"; a.reconnects -> "reconnect ›"; a.active -> "in use"; else -> "use ›" }, if (a.active) p.fg else p.faint)
     }
 }
 

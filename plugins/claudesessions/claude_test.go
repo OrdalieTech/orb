@@ -88,6 +88,17 @@ export function query({prompt,options:o}) {
   if(done) return;
   idle=JSON.stringify(p.message.content).includes('idle-fixture');
   yield {type:'system',subtype:'init',session_id:id,claude_code_version:'2.1.280'};
+  // Like the CLI on an account the API turns down: a synthetic record and a failed result, the
+  // prompt and the error left in the transcript. "after" answers something first.
+  const refusal=process.env.CLAUDE_CONFIG_DIR+'/refusal';
+  if(existsSync(refusal)) {
+   const {error,text,limits,after}=JSON.parse(readFileSync(refusal,'utf8'));
+   if(after) yield {type:'assistant',uuid:id+'-before'+turn,session_id:id,message:{model:o.model,content:[{type:'text',text:after}],usage:{input_tokens:1,output_tokens:1}}};
+   if(limits) yield {type:'rate_limit_event',rate_limit_info:limits};
+   record({type:'user',uuid:id+'-u'+turn,message:{role:'user',content:p.message.content}},{type:'assistant',uuid:id+'-e'+turn,isApiErrorMessage:true,error,message:{role:'assistant',content:[{type:'text',text}]}});
+   yield {type:'assistant',uuid:id+'-e'+turn,session_id:id,error,message:{model:'<synthetic>',content:[{type:'text',text}],usage:{input_tokens:0,output_tokens:0}}};
+   yield {type:'result',subtype:'success',is_error:true,result:text,session_id:id,user_message_uuids:[p.uuid]};continue;
+  }
   // Like a resumed session's orphaned task: the CLI runs a turn of its own first.
   if(JSON.stringify(p.message.content).includes('stray-fixture')) {
    yield {type:'assistant',uuid:id+'-stray',session_id:id,message:{model:o.model,content:[{type:'text',text:'No response requested.'}],usage:{input_tokens:1,output_tokens:1}}};

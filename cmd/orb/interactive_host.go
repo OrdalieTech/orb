@@ -498,6 +498,9 @@ func (host *interactiveSessionHost) Login(ctx context.Context, providerID string
 	if err != nil {
 		return err
 	}
+	if store, err := host.accountStore(); err == nil {
+		_ = store.Resume(ctx, providerID, accounts.DefaultID, time.Now())
+	}
 	return host.refreshAuthState(ctx, providerID)
 }
 
@@ -626,12 +629,18 @@ func (host *interactiveSessionHost) LoginAccount(ctx context.Context, provider s
 	}
 	var replaced *aiauth.Credential
 	if id == "" {
-		_, err = store.Add(ctx, provider, name, credential)
+		var book accountBook
+		if book, err = host.book(); err == nil {
+			err = book.signIn(ctx, provider, name, credential)
+		}
 	} else {
 		_, err = store.View(provider, id).Modify(ctx, provider, func(previous *aiauth.Credential) (*aiauth.Credential, error) {
 			replaced = previous
 			return credential, nil
 		})
+		if err == nil {
+			err = store.Resume(ctx, provider, id, time.Now())
+		}
 	}
 	if err != nil {
 		return err

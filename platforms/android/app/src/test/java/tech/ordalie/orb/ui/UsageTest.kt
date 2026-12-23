@@ -14,6 +14,19 @@ class UsageTest {
         assertEquals(null, accountOf("google", listed))
     }
 
+    /** An account Orb left out says why and when it is tried again; a refused one draws no window and signs in again, unless it is the machine's own. */
+    @Test fun aPausedAccountSaysWhy() {
+        val now = System.currentTimeMillis()
+        fun account(id: String, paused: String) = accounts(org.json.JSONArray("""[{"provider":"claude-sessions","id":"$id","paused":"$paused","due":${now + 3_600_000},"refusal":"login expired","windows":[{"name":"5h","left":42}]}]""")).single()
+        val refused = account("dead", "refused")
+        assertEquals(true, Regex("not connected, next try \\d\\d:\\d\\d").matches(pauseWords(refused, now)))
+        assertEquals(true, Regex("limit reached, next try \\d\\d:\\d\\d").matches(pauseWords(account("spent", "limit"), now)))
+        assertEquals("", pauseWords(account("fine", ""), now))
+        assertEquals("login expired", refused.refusal)
+        assertEquals(listOf(true, false, false), listOf(refused, account("ambient", "refused"), account("spent", "limit")).map { it.reconnects })
+        assertEquals(listOf(0, 1), listOf(refused, account("spent", "limit")).map { it.drawn.size })
+    }
+
     /** The composer's instrument belongs to the model's provider (DESIGN.md, "Plan or spend"): its own windows, its device's plan, else its device's spend. */
     @Test fun theInstrumentIsTheModelsProvidersPlanElseItsSpendNeverAnothers() {
         val plan = Usage("max", 1, listOf(Window("5h", 42.0, 0)))

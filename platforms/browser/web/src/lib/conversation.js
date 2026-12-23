@@ -1,7 +1,7 @@
 // What a conversation's chrome reads from the view: its model and reasoning, its context, its
 // plan. Shared by the status line, the phone's compact row, the Usage page and the route.
 import { tokens } from "./instrument.js";
-import { named } from "./utils.js";
+import { named, resetsAt } from "./utils.js";
 
 export function shortModel(raw) {
   if (!raw) return "";
@@ -91,13 +91,13 @@ export function usageAccounts(accounts, tab) {
   const cur = mine.find(a => a.active) || mine[0];
   const windows = tab?.usage?.windows?.length ? tab.usage.windows : cur?.windows || [];
   const current = cur || windows.length || (!read && provider)
-    ? { provider, provider_name: cur?.provider_name || provider, name: cur?.name || "", plan: cur?.plan || tab?.usage?.plan || "", windows }
+    ? { provider, provider_name: cur?.provider_name || provider, name: cur?.name || "", plan: cur?.plan || tab?.usage?.plan || "", windows: cur?.paused === "refused" ? [] : windows, paused: cur?.paused, due: cur?.due }
     : null;
   const providers = new Set(list.map(a => a.provider));
   if (current) providers.add(provider);
   return {
     current,
-    others: list.filter(a => a !== cur),
+    others: list.filter(a => a !== cur).map(a => (a.paused === "refused" ? { ...a, windows: [] } : a)),
     accounts: list.length + (current && !cur ? 1 : 0),
     providers: providers.size,
     read,
@@ -108,7 +108,13 @@ export function usageAccounts(accounts, tab) {
 // windows were read and are empty, or its device's accounts have not been read yet.
 export function usageNote(account, read) {
   if ((account?.windows || []).some(w => Number.isFinite(w?.left))) return "";
-  return read ? "no limits reported" : "not read yet";
+  return pauseWords(account) || (read ? "no limits reported" : "not read yet");
+}
+
+// Why Orb leaves an account out and when it tries it again; empty while it uses it.
+export function pauseWords(account) {
+  const why = { refused: "not connected", limit: "limit reached" }[account?.paused];
+  return why ? `${why}, next try ${resetsAt(account.due)}` : "";
 }
 
 // An account name (an email, mostly) in the pieces it may wrap between when it has to: before

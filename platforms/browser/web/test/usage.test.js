@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { nameParts, shareStep, usageAccounts, usageNote } from "../src/lib/conversation.js";
+import { nameParts, pauseWords, shareStep, usageAccounts, usageNote } from "../src/lib/conversation.js";
 
 test("an account with no window read says why, never an empty row", () => {
   const read = { provider: "mistral", windows: [] };
@@ -14,6 +14,19 @@ test("an account with no window read says why, never an empty row", () => {
   assert.equal(usageNote(null, false), "not read yet");
   // A window the view could not measure draws nothing, so it counts as none.
   assert.equal(usageNote({ windows: [{ name: "5h" }] }, true), "no limits reported");
+});
+
+test("a paused account says why and when it is tried again", () => {
+  const due = Date.now() + 3600000;
+  const refused = { provider: "claude-sessions", active: true, paused: "refused", due, windows: [{ name: "5h", left: 42 }] };
+  const spent = { provider: "claude-sessions", paused: "limit", due, windows: [] };
+  assert.match(pauseWords(refused), /^not connected, next try \S+/);
+  assert.match(pauseWords(spent), /^limit reached, next try \S+/);
+  assert.equal(pauseWords({ windows: [] }), "");
+  // The last windows read say nothing about a login that no longer works.
+  const page = usageAccounts([refused, spent], { model: "claude-sessions/opus" });
+  assert.equal(usageNote(page.current, true), pauseWords(refused));
+  assert.equal(usageNote(page.others[0], true), pauseWords(spent));
 });
 
 test("before the first read the conversation's provider still leads Usage", () => {

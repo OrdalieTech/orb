@@ -191,7 +191,7 @@ async function run(config) {
       open = false;
       await send({ type: 'settled', session });
       // ponytail: an idle host exits after 10 minutes; the next prompt resumes it.
-      idle = setTimeout(() => lines.close(), 10 * 60 * 1000);
+      if (!ended) idle = setTimeout(() => lines.close(), 10 * 60 * 1000);
     }
   }
 }

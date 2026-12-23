@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -40,7 +41,7 @@ func (d *testMemDoc) Update(_ context.Context, fn func([]byte) ([]byte, error)) 
 
 func strPtr(s string) *string { return &s }
 
-func TestWrapStreamAuthFailoverRecoversFromServer401(t *testing.T) {
+func TestAccountFailoverRecoversFromServer401(t *testing.T) {
 	ctx := context.Background()
 	future := time.Now().Add(time.Hour).UnixMilli()
 	mem := aiauth.NewMemoryStore(map[string]*aiauth.Credential{
@@ -88,9 +89,10 @@ func TestWrapStreamAuthFailoverRecoversFromServer401(t *testing.T) {
 		}, nil
 	}
 
-	wrapped := WrapStreamAuthFailover(base, registry, store, func(p, id string) {
-		selectedProvider, selectedID = p, id
-	})
+	wrapped := AccountFailover{
+		Store: store, Current: func(context.Context, string) string { return accounts.DefaultID },
+		Select: func(p, id string) { selectedProvider, selectedID = p, id },
+	}.Stream(base, registry)
 	model := &ai.Model{ID: "gpt-6-luna", Provider: "openai-codex"}
 	stream, err := wrapped(ctx, model, ai.Context{}, &ai.SimpleStreamOptions{StreamOptions: ai.StreamOptions{APIKey: strPtr("dead-token")}})
 	if err != nil {
@@ -120,7 +122,7 @@ func TestWrapStreamAuthFailoverRecoversFromServer401(t *testing.T) {
 	}
 }
 
-func TestWrapStreamAuthFailoverDoesNotRetryAfterContentOrNonAuthError(t *testing.T) {
+func TestAccountFailoverDoesNotRetryAfterContentOrNonAuthError(t *testing.T) {
 	ctx := context.Background()
 	mem := aiauth.NewMemoryStore(map[string]*aiauth.Credential{
 		"openai-codex": aiauth.APIKeyCredential("first-token"),
@@ -144,7 +146,7 @@ func TestWrapStreamAuthFailoverDoesNotRetryAfterContentOrNonAuthError(t *testing
 			}, nil)
 		}, nil
 	}
-	wrapped := WrapStreamAuthFailover(nonAuthBase, registry, store, nil)
+	wrapped := AccountFailover{Store: store}.Stream(nonAuthBase, registry)
 	stream, err := wrapped(ctx, &ai.Model{ID: "gpt-6-luna", Provider: "openai-codex"}, ai.Context{}, &ai.SimpleStreamOptions{StreamOptions: ai.StreamOptions{APIKey: strPtr("first-token")}})
 	if err != nil {
 		t.Fatalf("wrapped err: %v", err)
@@ -175,11 +177,100 @@ func TestWrapStreamAuthFailoverDoesNotRetryAfterContentOrNonAuthError(t *testing
 			}, nil)
 		}, nil
 	}
-	wrapped2 := WrapStreamAuthFailover(midStreamBase, registry, store, nil)
+	wrapped2 := AccountFailover{Store: store}.Stream(midStreamBase, registry)
 	stream2, _ := wrapped2(ctx, &ai.Model{ID: "gpt-6-luna", Provider: "openai-codex"}, ai.Context{}, &ai.SimpleStreamOptions{StreamOptions: ai.StreamOptions{APIKey: strPtr("first-token")}})
 	for range stream2 {
 	}
 	if calls != 1 {
 		t.Fatalf("mid-stream error after content should not retry: calls=%d", calls)
+	}
+}
+
+// Each account answers as its key says; the session starts on the default one.
+func TestAccountFailoverPausesWhatTheProviderRefuses(t *testing.T) {
+	const expired, spent = "Failed to authenticate: this login reached its time limit", "You have hit your ChatGPT usage limit (plus plan). Try again in ~90 min."
+	for _, test := range []struct {
+		name          string
+		first, second string // the error each account answers with, or ""
+		offered       bool
+		answered      bool
+		message       []string
+		paused        [2]accounts.PauseReason
+	}{
+		{name: "expired", first: expired, answered: true, paused: [2]accounts.PauseReason{accounts.PauseRefused, ""}},
+		{name: "spent with nobody to ask", first: spent, answered: true, paused: [2]accounts.PauseReason{accounts.PauseLimit, ""}},
+		{name: "spent with a user to ask", first: spent, offered: true, message: []string{spent}, paused: [2]accounts.PauseReason{accounts.PauseLimit, ""}},
+		{name: "all refused", first: expired, second: spent, message: []string{spent, "mine is not connected", "spare is at its limit until"}, paused: [2]accounts.PauseReason{accounts.PauseRefused, accounts.PauseLimit}},
+		{name: "overloaded", first: "529 overloaded", message: []string{"529 overloaded"}},
+		{name: "network", first: "dial tcp: no route to host", message: []string{"no route to host"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, future := t.Context(), time.Now().Add(time.Hour).UnixMilli()
+			store := accounts.NewStoreWithDocument(&testMemDoc{}, aiauth.NewMemoryStore(map[string]*aiauth.Credential{"openai-codex": aiauth.OAuthCredential("one", "first", future)}))
+			spare, err := store.Add(ctx, "openai-codex", "spare", aiauth.OAuthCredential("two", "second", future))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := store.Rename(ctx, "openai-codex", accounts.DefaultID, "mine"); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.Select(ctx, "openai-codex", accounts.DefaultID); err != nil {
+				t.Fatal(err)
+			}
+			registry, err := config.NewModelRegistryWithCredentials(t.TempDir(), store)
+			if err != nil {
+				t.Fatal(err)
+			}
+			base := func(_ context.Context, _ *ai.Model, _ ai.Context, opts *ai.SimpleStreamOptions) (ai.AssistantMessageEventStream, error) {
+				failure := map[string]string{"first": test.first, "second": test.second}[*opts.APIKey]
+				return func(yield func(ai.AssistantMessageEvent, error) bool) {
+					if failure != "" {
+						yield(ai.ErrorEvent{Reason: ai.StopReasonError, Error: &ai.AssistantMessage{StopReason: ai.StopReasonError, ErrorMessage: &failure}}, nil)
+						return
+					}
+					yield(ai.TextDeltaEvent{Delta: "ok"}, nil)
+				}, nil
+			}
+			stream, err := AccountFailover{Store: store, Offered: test.offered}.Stream(base, registry)(ctx, &ai.Model{ID: "m", Provider: "openai-codex"}, ai.Context{}, &ai.SimpleStreamOptions{StreamOptions: ai.StreamOptions{APIKey: strPtr("first")}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			answered, message := false, ""
+			for event, err := range stream {
+				if err != nil {
+					t.Fatal(err)
+				}
+				switch event := event.(type) {
+				case ai.TextDeltaEvent:
+					answered = true
+				case ai.ErrorEvent:
+					message = *event.Error.ErrorMessage
+				}
+			}
+			if answered != test.answered {
+				t.Fatalf("answered = %v, message %q", answered, message)
+			}
+			for _, want := range test.message {
+				if !strings.Contains(message, want) {
+					t.Errorf("message %q lacks %q", message, want)
+				}
+			}
+			for i, id := range []string{accounts.DefaultID, spare.ID} {
+				paused, err := store.Paused("openai-codex", id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				reason := accounts.PauseReason("")
+				if paused != nil {
+					reason = paused.Reason
+					if reason == accounts.PauseLimit && time.Until(paused.Until).Round(time.Minute) != 90*time.Minute {
+						t.Errorf("paused until %s, not when the plan resets", paused.Until)
+					}
+				}
+				if reason != test.paused[i] {
+					t.Errorf("account %d paused as %q, want %q", i, reason, test.paused[i])
+				}
+			}
+		})
 	}
 }

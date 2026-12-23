@@ -5,6 +5,12 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+An account that stops working no longer stops a conversation: when a login expired or a plan is spent, Orb sends the message again on the provider's next account, Claude Code accounts included, as long as no part of the answer was shown. It leaves the refused account out for a while (15 minutes, then 1 hour, then 6 hours; a spent plan until it resets), then gives it another chance. In the terminal with quotas on, a spent plan still asks before switching.
+
+Every app and the terminal show which accounts are not connected or at their limit and when Orb tries them again, with a way to reconnect; `orb accounts --json` says it in `pause`. When no account can answer, the error names each one and why.
+
+Signing in again to a Claude account whose login expired renews it, where Orb refused it as already connected.
+
 ## [0.37.0] - 2026-12-21
 
 Opening a conversation is faster everywhere: one whose Orb is not running shows its saved messages at once while its Orb starts, instead of waiting for it, and a long one is read from its end back to the latest compaction instead of whole.
