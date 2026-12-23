@@ -217,7 +217,7 @@ func TestLimitOffersOtherAccountsMostQuotaFirstAndContinuesOnTheChosenOne(t *tes
 		}},
 		ContextActions: extensions.ContextActions{GetModel: func() *ai.Model { return &ai.Model{Provider: "opencode-go"} }},
 	})
-	reason := "GoUsageLimitError: usage limit reached"
+	reason := "You've hit your 5-hour limit · resets 2:20pm (Europe/Paris)"
 	runner.Emit(t.Context(), extensions.AgentEndEvent{Messages: engine.AgentMessages{&ai.AssistantMessage{StopReason: ai.StopReasonError, ErrorMessage: &reason}}})
 	runner.Emit(t.Context(), extensions.AgentSettledEvent{})
 	select {

@@ -199,7 +199,7 @@ func tightest(snapshot usage.Snapshot) (usage.Window, bool) {
 	return result, found
 }
 
-var limitPattern = regexp.MustCompile(`(?i)usage.?limit|rate.?limit|limit reached|hit your limit|too many requests|\b429\b|quota|ResourceExhausted`)
+var limitPattern = regexp.MustCompile(`(?i)usage.?limit|rate.?limit|limit reached|hit your .*limit|too many requests|\b429\b|quota|ResourceExhausted`)
 
 // hitLimit reports whether a turn failed on an account limit rather than on the request or network.
 func hitLimit(message any) bool {

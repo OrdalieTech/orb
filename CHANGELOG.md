@@ -19,7 +19,7 @@ Work in the terminal draws its timeline in pixels, a node per step and an amber 
 
 On a phone the browser page shows one conversation even after a split on a wide window, tables keep their words whole, and narrow panes leave the title and the send key their room. On touch screens a run can be stopped while a draft is typed, beside `queue` and steer. The iPhone and iPad model panel shows every reasoning level and its older models.
 
-An account that stops working no longer stops a conversation: when a login expired or a plan is spent, Orb sends the message again on the provider's next account, Claude Code accounts included, as long as no part of the answer was shown. It leaves the refused account out for a while (15 minutes, then 1 hour, then 6 hours; a spent plan until it resets), then gives it another chance. In the terminal with quotas on, a spent plan still asks before switching.
+An account that stops working no longer stops a conversation: when a login expired or a plan is spent, Orb sends the message again on the provider's next account, Claude Code accounts included, as long as no part of the answer was shown. It leaves the refused account out for a while (15 minutes, then 1 hour, then 6 hours; a spent plan until it resets), then gives it another chance. In the terminal with quotas on, a spent plan still asks before switching, a Claude plan's too, which it never did.
 
 Every app and the terminal show which accounts are not connected or at their limit and when Orb tries them again, with a way to reconnect; `orb accounts --json` says it in `pause`. When no account can answer, the error names each one and why.
 
