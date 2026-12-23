@@ -398,6 +398,24 @@ func TestPollPublishesMentionsWithTheirThread(t *testing.T) {
 	waitFor(t, func() bool { return subscriptions() > before })
 }
 
+// Windows refuses to replace a file something else has open: the cursor is
+// saved once that reader is done, since no later event may come to save it.
+func TestCursorSavedWhileItIsRead(t *testing.T) {
+	cursor := filepath.Join(t.TempDir(), "cursor")
+	if err := os.WriteFile(cursor, []byte("1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := os.Open(cursor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(200*time.Millisecond, func() { _ = reader.Close() })
+	newRelay(t).adapter(t, Options{Cursor: cursor}).save(2)
+	if data, _ := os.ReadFile(cursor); strings.TrimSpace(string(data)) != "2" {
+		t.Fatalf("cursor %q, want 2", data)
+	}
+}
+
 // Automatic replies stay at the thread's first level; Solo chats stay flat.
 func TestDeliveryRepliesInTheThread(t *testing.T) {
 	r := newRelay(t)
