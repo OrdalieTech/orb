@@ -45,5 +45,5 @@ Go and, off macOS, `rsvg-convert` (librsvg) for the icon:
 
 Each app carries the orb it runs (`resources/<os>-<arch>/bin/orb`, built from this checkout),
 Iosevka Term Curly and Orb Sans (embedded in the binary), and libghostty-vt. On macOS `mygo build` signs the app
-(ad hoc unless `macos.signingIdentity` is set in `mygo.json`) and makes a disk image; on Linux an
+(with the certificate `ORB_SIGN_IDENTITY` names, else ad hoc) and makes a disk image; on Linux an
 archive, a Debian package and a PKGBUILD; on Windows the executable, and an installer with NSIS.

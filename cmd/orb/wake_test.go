@@ -26,11 +26,13 @@ func TestWakePluginDefaultsOnWhenHostWiresItAndRespectsDisable(t *testing.T) {
 		name     string
 		settings string
 		noExt    bool
+		noHost   bool
 		wantWake bool
 	}{
 		{name: "default on", settings: `{}`, wantWake: true},
 		{name: "disabled in settings", settings: `{"plugins":{"wake":false}}`, wantWake: false},
 		{name: "disabled by --no-extensions", settings: `{}`, noExt: true, wantWake: false},
+		{name: "on in settings, run nothing can wake", settings: `{"plugins":{"wake":true}}`, noHost: true, wantWake: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cwd, agentDir := t.TempDir(), t.TempDir()
@@ -41,7 +43,10 @@ func TestWakePluginDefaultsOnWhenHostWiresItAndRespectsDisable(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			args := CLIArgs{NoExtensions: tc.noExt, wake: newLocalWake(nil, agentDir)}
+			args := CLIArgs{NoExtensions: tc.noExt}
+			if !tc.noHost {
+				args.wake = newLocalWake(nil, agentDir)
+			}
 			registry, diagnostics := loadCompiledExtensions(cwd, agentDir, args, settings, nil)
 			if len(diagnostics) != 0 {
 				t.Fatalf("diagnostics = %v", diagnostics)

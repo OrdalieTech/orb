@@ -86,6 +86,26 @@ func TestClaudeRunsWithTheToolEnvironment(t *testing.T) {
 	}
 }
 
+func TestNamedClaudePluginLoadsWithoutOtherExtensions(t *testing.T) {
+	agentDir := t.TempDir()
+	t.Setenv(config.EnvAgentDir, agentDir)
+	// Without Node, the background refresh of the catalog installs no SDK in agentDir.
+	if err := os.WriteFile(filepath.Join(agentDir, "settings.json"), []byte(`{"plugins":{"claude-sessions":{"enabled":true,"node":"/no/node"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	provider, model := "claude-sessions", "haiku"
+	inputs, err := createRuntimeInputs(t.TempDir(), CLIArgs{NoExtensions: true, Extensions: []string{"builtin:claude-sessions"}, Provider: &provider, Model: &model}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := inputs.Agent.Model(); got == nil || got.Provider != "claude-sessions" || got.ID != "haiku" {
+		t.Fatalf("model = %+v, want claude-sessions/haiku", got)
+	}
+	if inputs.RuntimeAuth.ambient == nil {
+		t.Fatal("the user's own Claude login is left out of the accounts")
+	}
+}
+
 type testAccountsDoc struct {
 	mu     sync.Mutex
 	data   []byte

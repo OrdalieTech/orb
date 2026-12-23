@@ -124,3 +124,33 @@ func TestGrepAbortAfterSpawnStopsChild(t *testing.T) {
 		t.Fatal("grep did not stop its spawned child after abort")
 	}
 }
+
+// abortingGrepOperations aborts the call while grep looks at its path, before rg starts.
+type abortingGrepOperations struct {
+	localGrepOperations
+	abort context.CancelFunc
+}
+
+func (operations abortingGrepOperations) IsDirectory(ctx context.Context, path string) (bool, error) {
+	operations.abort()
+	return operations.localGrepOperations.IsDirectory(ctx, path)
+}
+
+func TestGrepAbortBeforeSpawnStopsChild(t *testing.T) {
+	requireUnixSearchTest(t)
+	agentDir := t.TempDir()
+	binDir := filepath.Join(agentDir, "bin")
+	if err := os.MkdirAll(binDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeSearchExecutable(t, filepath.Join(binDir, "rg"), "#!/bin/sh\nexec sleep 5\n")
+	t.Setenv("ORB_AGENT_DIR", agentDir)
+	t.Setenv("ORB_OFFLINE", "1")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	tool := NewGrepTool(t.TempDir(), &GrepToolOptions{Operations: abortingGrepOperations{abort: cancel}})
+	if _, err := tool.Execute(ctx, "call", map[string]any{"pattern": "x"}, nil); !errors.Is(err, errOperationAborted) {
+		t.Fatalf("error = %v, want an aborted operation", err)
+	}
+}

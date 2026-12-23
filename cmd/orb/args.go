@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/OrdalieTech/orb/agent"
@@ -103,6 +104,12 @@ type CLIArgs struct {
 	mcpServers []mcp.Entry
 	// ephemeral marks an in-process launched Mitosis instance so it retires on exit without mutating env.
 	ephemeral bool
+}
+
+// namesBuiltin reports whether -e builtin:<name> loads that bundled plugin, even with
+// --no-extensions.
+func (args CLIArgs) namesBuiltin(name string) bool {
+	return slices.Contains(args.Extensions, extensions.BuiltinPathPrefix+name)
 }
 
 var sessionIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)

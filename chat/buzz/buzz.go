@@ -37,6 +37,7 @@ import (
 	"github.com/OrdalieTech/orb/chat/internal/typing"
 	"github.com/OrdalieTech/orb/engine"
 	"github.com/OrdalieTech/orb/internal/ctxsleep"
+	"github.com/OrdalieTech/orb/internal/filelock"
 	"github.com/OrdalieTech/orb/internal/truncate"
 )
 
@@ -461,13 +462,9 @@ func (a *Adapter) save(seconds int64) {
 	if a.last = seconds; a.cursor == "" {
 		return
 	}
-	temporary := a.cursor + ".tmp"
 	err := os.MkdirAll(filepath.Dir(a.cursor), 0o700)
 	if err == nil {
-		err = os.WriteFile(temporary, []byte(strconv.FormatInt(seconds, 10)+"\n"), 0o600)
-	}
-	if err == nil {
-		err = os.Rename(temporary, a.cursor)
+		err = filelock.WriteFile(a.cursor, []byte(strconv.FormatInt(seconds, 10)+"\n"), 0o600)
 	}
 	if err != nil {
 		a.logger.Warn("buzz: cursor not saved", "error", err)
