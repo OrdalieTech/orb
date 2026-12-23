@@ -71,6 +71,16 @@ func TestParseStartArgsAndDirectives(t *testing.T) {
 	if args.MaxRounds != 12 || args.MaxMinutes != 40 || args.VerifyCmd != "go test ./..." || args.Objective != "Fix flaky integration suite" {
 		t.Fatalf("unexpected args: %+v", args)
 	}
+	escaped, err := ParseStartArgs(`--verify "go test -run \"Foo Bar\"" Fix quoted check`)
+	if err != nil {
+		t.Fatalf("ParseStartArgs escaped quotes: %v", err)
+	}
+	if escaped.VerifyCmd != `go test -run "Foo Bar"` || escaped.Objective != "Fix quoted check" {
+		t.Fatalf("escaped quotes misparsed: %+v", escaped)
+	}
+	if _, err := ParseStartArgs(`--verify "unclosed`); err == nil {
+		t.Fatal("expected error for unclosed quote")
+	}
 
 	// Directive inside a fenced code block or inline backticks must be ignored.
 	fenced := "Example:\n```xml\n<persistent_finish>not real</persistent_finish>\n```\nStill working."
@@ -875,5 +885,53 @@ func TestMutationAfterFinishReopensRunForVerification(t *testing.T) {
 	got := stateFromBranch(mgr, DefaultConfig())
 	if got.Status != StatusDone || got.Summary != "re-verified" {
 		t.Fatalf("final state = %+v, want done (re-verified)", got)
+	}
+}
+
+func TestArmedModeActivatesForImageOnlyPrompt(t *testing.T) {
+	model := ai.Model{ID: "gemini-4-neon", Provider: "antigravity", API: "antigravity"}
+	var turns atomic.Int32
+	sess, mgr := newTestSession(t, model, nil, Options{})
+	sess.Agent().SetSessionLoop(func(m *ai.Model) bool { return m != nil && m.Provider == "antigravity" }, func(
+		ctx context.Context, prompts engine.AgentMessages, _ engine.AgentContext, _ engine.AgentLoopConfig, emit engine.EventSink,
+	) error {
+		n := turns.Add(1)
+		_ = emit(ctx, engine.AgentStartEvent{})
+		var generated engine.AgentMessages
+		for _, p := range prompts {
+			_ = emit(ctx, engine.MessageStartEvent{Message: p})
+			_ = emit(ctx, engine.MessageEndEvent{Message: p})
+			generated = append(generated, p)
+		}
+		_ = emit(ctx, engine.TurnStartEvent{})
+		reply := "Inspecting screenshot."
+		if n >= 2 {
+			reply = "<persistent_finish>Fixed UI from screenshot</persistent_finish>"
+		}
+		am := ai.AssistantMessage{
+			Provider:   "antigravity",
+			Model:      "gemini-4-neon",
+			StopReason: ai.StopReasonStop,
+			Content:    ai.AssistantContent{&ai.TextContent{Text: reply}},
+		}
+		_ = emit(ctx, engine.MessageStartEvent{Message: am})
+		_ = emit(ctx, engine.MessageEndEvent{Message: am})
+		_ = emit(ctx, engine.TurnEndEvent{Message: am})
+		generated = append(generated, am)
+		_ = emit(ctx, engine.AgentEndEvent{Messages: generated})
+		return nil
+	})
+	if !sess.ExtensionRunner().ExecuteCommand(t.Context(), "persistent", "arm") {
+		t.Fatal("arm failed")
+	}
+	img := &ai.ImageContent{MimeType: "image/png", Data: "iVBORw0KGgo="}
+	if err := sess.Prompt(t.Context(), "", img); err != nil {
+		t.Fatalf("image-only prompt: %v", err)
+	}
+	if turns.Load() != 2 {
+		t.Fatalf("image-only armed turns = %d, want 2", turns.Load())
+	}
+	if got := stateFromBranch(mgr, DefaultConfig()); got.Status != StatusDone {
+		t.Fatalf("state after image-only armed prompt = %+v", got)
 	}
 }

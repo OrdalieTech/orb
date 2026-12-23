@@ -395,7 +395,10 @@ type StartArgs struct {
 
 // ParseStartArgs parses `/persistent start [--rounds N] [--minutes M] [--verify <cmd>] <objective>`.
 func ParseStartArgs(raw string) (StartArgs, error) {
-	tokens := splitShellArgs(raw)
+	tokens, err := splitShellArgs(raw)
+	if err != nil {
+		return StartArgs{}, err
+	}
 	var out StartArgs
 	var rest []string
 	for i := 0; i < len(tokens); i++ {
@@ -442,19 +445,41 @@ func ParseStartArgs(raw string) (StartArgs, error) {
 	return out, nil
 }
 
-func splitShellArgs(s string) []string {
+func splitShellArgs(s string) ([]string, error) {
 	var out []string
 	var cur strings.Builder
 	var quote rune
 	inTok := false
+	escaped := false
 	for _, r := range s {
+		if escaped {
+			if quote == '"' && r != '"' && r != '\\' {
+				cur.WriteRune('\\')
+			}
+			cur.WriteRune(r)
+			escaped = false
+			inTok = true
+			continue
+		}
 		switch {
-		case quote != 0:
-			if r == quote {
+		case quote == '"':
+			switch r {
+			case '\\':
+				escaped = true
+			case '"':
+				quote = 0
+			default:
+				cur.WriteRune(r)
+			}
+		case quote == '\'':
+			if r == '\'' {
 				quote = 0
 			} else {
 				cur.WriteRune(r)
 			}
+		case r == '\\':
+			escaped = true
+			inTok = true
 		case r == '"' || r == '\'':
 			quote = r
 			inTok = true
@@ -469,10 +494,16 @@ func splitShellArgs(s string) []string {
 			inTok = true
 		}
 	}
+	if escaped {
+		cur.WriteRune('\\')
+	}
+	if quote != 0 {
+		return nil, fmt.Errorf("unclosed %c quote", quote)
+	}
 	if inTok {
 		out = append(out, cur.String())
 	}
-	return out
+	return out, nil
 }
 
 func nonEmpty(values ...string) []string {

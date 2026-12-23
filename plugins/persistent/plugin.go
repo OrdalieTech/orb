@@ -379,10 +379,16 @@ func (c *controller) interruptibleWait(ctx context.Context, extCtx extensions.Co
 	}
 }
 
-func (c *controller) maybeActivateArmedLocked(ctx context.Context, extCtx extensions.Context, text string) {
+func (c *controller) maybeActivateArmedLocked(ctx context.Context, extCtx extensions.Context, text string, hasImages bool) {
 	trimmed := strings.TrimSpace(text)
-	if trimmed == "" || strings.HasPrefix(trimmed, "<persistent_round>") {
+	if strings.HasPrefix(trimmed, "<persistent_round>") {
 		return
+	}
+	if trimmed == "" {
+		if !hasImages {
+			return
+		}
+		trimmed = "(image prompt)"
 	}
 	rearm := c.state.AutoRearm && (c.state.Status == StatusDone || c.state.Status == StatusStopped || c.state.Status == StatusPaused)
 	if c.state.Status != StatusArmed && !rearm {
@@ -407,29 +413,32 @@ func (c *controller) maybeActivateArmedLocked(ctx context.Context, extCtx extens
 	c.updateUILocked(extCtx)
 }
 
-func userMessageText(msg engine.AgentMessage) (string, bool) {
+func userMessageInput(msg engine.AgentMessage) (text string, hasImages, isUser bool) {
 	var content ai.UserContent
 	switch m := msg.(type) {
 	case ai.UserMessage:
 		content = m.Content
 	case *ai.UserMessage:
 		if m == nil {
-			return "", false
+			return "", false, false
 		}
 		content = m.Content
 	default:
-		return "", false
+		return "", false, false
 	}
 	if content.Text != nil {
-		return *content.Text, true
+		return *content.Text, false, true
 	}
 	var b strings.Builder
 	for _, blk := range content.Blocks {
-		if tc, ok := blk.(*ai.TextContent); ok {
-			b.WriteString(tc.Text)
+		switch v := blk.(type) {
+		case *ai.TextContent:
+			b.WriteString(v.Text)
+		case *ai.ImageContent:
+			hasImages = true
 		}
 	}
-	return b.String(), true
+	return b.String(), hasImages, true
 }
 
 func (c *controller) registerHooks() {
@@ -475,12 +484,12 @@ func (c *controller) registerHooks() {
 		if !ok {
 			return nil, nil
 		}
-		text, isUser := userMessageText(ev.Message)
+		text, hasImages, isUser := userMessageInput(ev.Message)
 		if !isUser {
 			return nil, nil
 		}
 		c.mu.Lock()
-		c.maybeActivateArmedLocked(ctx, extCtx, text)
+		c.maybeActivateArmedLocked(ctx, extCtx, text, hasImages)
 		c.mu.Unlock()
 		return nil, nil
 	})
@@ -494,7 +503,7 @@ func (c *controller) registerHooks() {
 		// Activate armed/auto-rearm runs here (after SlashResolver.Expand) so /skill: and prompt
 		// templates trigger persistent mode while control slash commands never reach this hook.
 		if ev.MessageType == "user" {
-			c.maybeActivateArmedLocked(ctx, extCtx, ev.Prompt)
+			c.maybeActivateArmedLocked(ctx, extCtx, ev.Prompt, len(ev.Images) > 0)
 		}
 		active, st := c.state.Status == StatusActive, c.state
 		c.mu.Unlock()
@@ -830,6 +839,7 @@ func (c *controller) registerCommand() {
 					return nil
 				}
 				if strings.EqualFold(rest, "clear") || strings.EqualFold(rest, "off") {
+					c.runGen++
 					c.state.VerifyCommand = ""
 					c.state.VerifyCwd = ""
 					c.state.LastVerification = nil
@@ -839,6 +849,7 @@ func (c *controller) registerCommand() {
 					command.UI().Notify("Verification gate cleared.", extensions.NotifyInfo)
 					return nil
 				}
+				c.runGen++
 				c.state.VerifyCommand = rest
 				c.state.VerifyCwd = command.CWD()
 				c.state.LastVerification = nil
