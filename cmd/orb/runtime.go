@@ -548,7 +548,8 @@ func createRuntimeInputs(cwd string, args CLIArgs, priorMessages engine.AgentMes
 
 	accountStore := args.native.Accounts(agentDir, authStorage)
 	runtimeAuth := newRuntimeCredentials(accountStore)
-	if !args.NoExtensions {
+	claudeLoads := !args.NoExtensions || args.namesBuiltin(claudesessions.Name)
+	if claudeLoads {
 		runtimeAuth.ambient = claudeAmbientLogin(settings)
 	}
 	registry, err := args.native.Models(agentDir, runtimeAuth, os.Getenv("ORB_OFFLINE") != "")
@@ -566,11 +567,11 @@ func createRuntimeInputs(cwd string, args CLIArgs, priorMessages engine.AgentMes
 	var scopedThinking *ai.ModelThinkingLevel
 	var scopedModels []agent.ScopedModel
 	var modelDiagnostics []string
-	if !args.NoExtensions {
+	if claudeLoads {
 		model = claudesessions.Model(args.Provider, args.Model, settings)
-		if model == nil {
-			model = antigravity.Model(args.Provider, args.Model, settings)
-		}
+	}
+	if model == nil && (!args.NoExtensions || args.namesBuiltin(antigravity.Name)) {
+		model = antigravity.Model(args.Provider, args.Model, settings)
 	}
 	if model == nil && args.Provider != nil && *args.Provider == claudesessions.Name {
 		return runtimeInputs{}, errors.New("claude sessions are disabled; run `orb plugins enable claude-sessions` (and drop --no-extensions)")

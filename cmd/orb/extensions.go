@@ -107,8 +107,11 @@ func loadCompiledExtensions(cwd, agentDir string, args CLIArgs, settings *config
 		if args.Auto && !args.NoExtensions && resolved[i].ID == "permissions" {
 			resolved[i].Enabled, resolved[i].DecidedBy = true, "--auto"
 		}
-		// -e builtin:<name> loads that bundled plugin, even with --no-extensions.
-		if slices.Contains(args.Extensions, extensions.BuiltinPathPrefix+resolved[i].ID) {
+		// A run nothing can wake later, such as --list-models, goes without wake.
+		if resolved[i].ID == "wake" && args.wake == nil {
+			resolved[i].Enabled = false
+		}
+		if args.namesBuiltin(resolved[i].ID) {
 			resolved[i].Enabled, resolved[i].DecidedBy = true, "-e"
 		}
 	}
