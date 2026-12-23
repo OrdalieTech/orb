@@ -1308,3 +1308,129 @@ func TestArmedAntigravityReceivesDirectiveGuidanceOnFirstRound(t *testing.T) {
 		t.Fatalf("state = %+v, want done", got)
 	}
 }
+
+func TestArmDuringActiveRunPreservesContinuation(t *testing.T) {
+	var streamCalls atomic.Int32
+	var sess *agent.AgentSession
+	streamFn := newScriptedStream(func(call int, _ ai.Context) ai.AssistantMessage {
+		streamCalls.Add(1)
+		if call == 1 {
+			return ai.AssistantMessage{Content: ai.AssistantContent{&ai.TextContent{Text: "Round 1 done."}}}
+		}
+		return ai.AssistantMessage{Content: ai.AssistantContent{&ai.TextContent{
+			Text: "Round 2 done.\n<persistent_finish>Finished after arming.</persistent_finish>",
+		}}}
+	})
+
+	dir := t.TempDir()
+	settings, err := config.NewSettingsManager(dir, config.WithGlobalDocument(&document.Memory{}), config.WithProjectTrusted(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := extensions.NewRegistry(dir)
+	if err := reg.Register("builtin:persistent", ExtensionWithOptions(Options{})); err != nil {
+		t.Fatal(err)
+	}
+	// Run `/persistent arm` right after persistent's EventAgentEnd stages round 2.
+	if err := reg.Register("test:armer", func(api extensions.API) error {
+		api.On(extensions.EventAgentEnd, func(ctx context.Context, _ extensions.Event, _ extensions.Context) (any, error) {
+			if streamCalls.Load() == 1 && sess != nil {
+				sess.ExtensionRunner().ExecuteCommand(ctx, "persistent", "arm")
+			}
+			return nil, nil
+		})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mgr, err := sessionstore.InMemory(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := ai.Model{ID: "antigravity-model", Provider: "antigravity", API: ai.APIAnthropicMessages}
+	created, err := agent.NewAgentSession(agent.AgentSessionOptions{
+		CWD: dir, Model: &model, StreamFn: streamFn, SessionManager: mgr, Settings: settings, ExtensionRegistry: reg,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { created.Session.Dispose() })
+	sess = created.Session
+
+	if err := sess.PromptSync(t.Context(), "/persistent start Keep going when armed"); err != nil {
+		t.Fatalf("PromptSync: %v", err)
+	}
+	if streamCalls.Load() != 2 {
+		t.Fatalf("expected round 2 to still run after /persistent arm, got streamCalls=%d", streamCalls.Load())
+	}
+	if got := stateFromBranch(mgr, DefaultConfig()); got.Status != StatusDone || !got.AutoRearm {
+		t.Fatalf("state after arm + finish = %+v, want done with AutoRearm=true", got)
+	}
+}
+
+func TestArmedToolModeReceivesGuidanceMessageOnFirstRound(t *testing.T) {
+	var sawMessageGuidance bool
+	streamFn := newScriptedStream(func(call int, req ai.Context) ai.AssistantMessage {
+		if call == 1 {
+			for _, m := range req.Messages {
+				if u, ok := m.(*ai.UserMessage); ok {
+					text := ""
+					if u.Content.Text != nil {
+						text = *u.Content.Text
+					} else {
+						for _, b := range u.Content.Blocks {
+							if tc, ok := b.(*ai.TextContent); ok && tc != nil {
+								text += tc.Text
+							}
+						}
+					}
+					if strings.Contains(text, "<persistent_mode>") && strings.Contains(text, "persistent_finish") {
+						sawMessageGuidance = true
+					}
+				}
+			}
+			return ai.AssistantMessage{
+				Content: ai.AssistantContent{
+					&ai.ToolCall{ID: "tc-1", Name: "persistent_finish", Arguments: map[string]any{"summary": "Done on round 1"}},
+				},
+				StopReason: ai.StopReasonToolUse,
+			}
+		}
+		return ai.AssistantMessage{Content: ai.AssistantContent{&ai.TextContent{Text: "All done."}}}
+	})
+
+	dir := t.TempDir()
+	settings, err := config.NewSettingsManager(dir, config.WithGlobalDocument(&document.Memory{}), config.WithProjectTrusted(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.SetPluginSetting("persistent", "armed", true)
+	settings.SetPluginSetting("persistent", "defaultMaxRounds", 1)
+	reg := extensions.NewRegistry(dir)
+	if err := reg.Register("builtin:persistent", ExtensionWithOptions(Options{Settings: settings})); err != nil {
+		t.Fatal(err)
+	}
+	mgr, err := sessionstore.InMemory(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulates a tool-mode session executor like claude-sessions that reads converted prompt messages.
+	model := ai.Model{ID: "claude-sonnet", Provider: "claude-sessions", API: ai.APIAnthropicMessages}
+	created, err := agent.NewAgentSession(agent.AgentSessionOptions{
+		CWD: dir, Model: &model, StreamFn: streamFn, SessionManager: mgr, Settings: settings, ExtensionRegistry: reg,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { created.Session.Dispose() })
+
+	if err := created.Session.PromptSync(t.Context(), "Quick task on armed Claude Sessions"); err != nil {
+		t.Fatalf("PromptSync: %v", err)
+	}
+	if !sawMessageGuidance {
+		t.Fatal("expected first armed tool-mode round to receive <persistent_mode> guidance via prompt message")
+	}
+	if got := stateFromBranch(mgr, DefaultConfig()); got.Status != StatusDone {
+		t.Fatalf("state = %+v, want done", got)
+	}
+}

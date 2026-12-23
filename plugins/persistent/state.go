@@ -279,10 +279,10 @@ func (s RunState) RenderRoundPrompt(round int, now time.Time, directiveMode bool
 	return b.String()
 }
 
-// RenderDirectiveGuidance builds the directive-protocol note injected on the first armed round
-// of runtimes without Orb custom tools (e.g. Antigravity), so round 1 can finish, stop, pause,
-// or wait with the same XML tags used on continuation rounds.
-func (s RunState) RenderDirectiveGuidance(now time.Time) string {
+// RenderModeGuidance builds the active-mode guidance injected on round 1 (and follow-up user
+// prompts) as a hidden custom message, so every executor — native, Claude Sessions, and
+// Antigravity — receives the finish/stop protocol and verification gate before its first reply.
+func (s RunState) RenderModeGuidance(now time.Time, directiveMode bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "<persistent_mode>\nAutonomous persistent mode is active (round %d/%d, %dm budget).\n",
 		max(1, s.Rounds), s.MaxRounds, max(0, int(math.Round(s.RemainingTime(now).Minutes()))))
@@ -290,11 +290,17 @@ func (s RunState) RenderDirectiveGuidance(now time.Time) string {
 		fmt.Fprintf(&b, "Operator verification gate: %q\nFinishing runs this operator command and only completes if it exits 0. You cannot change or bypass it.\n", s.VerifyCommand)
 	}
 	b.WriteString("End your response in one of these ways:\n")
-	b.WriteString("- Objective achieved and verified: end your message with `<persistent_finish>short summary of what was done and verified</persistent_finish>`.\n")
-	b.WriteString("- Blocked on a user decision: ask the question and end with `<persistent_stop>reason</persistent_stop>`.\n")
-	b.WriteString("- Waiting on an external job (CI, build, deploy): end with `<persistent_wait seconds=\"60\">reason</persistent_wait>`.\n")
-	b.WriteString("- Need to pause for the user: end with `<persistent_pause>reason</persistent_pause>`.\n")
-	b.WriteString("- Otherwise: end normally without any `<persistent_*>` tag and the next round starts automatically.\n")
+	if directiveMode {
+		b.WriteString("- Objective achieved and verified: end your message with `<persistent_finish>short summary of what was done and verified</persistent_finish>`.\n")
+		b.WriteString("- Blocked on a user decision: ask the question and end with `<persistent_stop>reason</persistent_stop>`.\n")
+		b.WriteString("- Waiting on an external job (CI, build, deploy): end with `<persistent_wait seconds=\"60\">reason</persistent_wait>`.\n")
+		b.WriteString("- Need to pause for the user: end with `<persistent_pause>reason</persistent_pause>`.\n")
+		b.WriteString("- Otherwise: end normally without any `<persistent_*>` tag and the next round starts automatically.\n")
+	} else {
+		b.WriteString("- Objective achieved and verified: call `persistent_finish` with a short summary of what was done and how it was verified.\n")
+		b.WriteString("- Blocked on a user decision: call `persistent_stop` with the reason and ask the user.\n")
+		b.WriteString("- Otherwise: end your turn normally and the next round will start automatically.\n")
+	}
 	b.WriteString("</persistent_mode>")
 	return b.String()
 }

@@ -550,25 +550,16 @@ func (c *controller) registerHooks() {
 		}
 		active, st := c.state.Status == StatusActive, c.state
 		c.mu.Unlock()
-		if !active {
+		if !active || strings.HasPrefix(strings.TrimSpace(ev.Prompt), "<persistent_round>") {
 			return nil, nil
 		}
-		if c.isDirectiveModel(extCtx) {
-			if strings.HasPrefix(strings.TrimSpace(ev.Prompt), "<persistent_round>") {
-				return nil, nil
-			}
-			return extensions.BeforeAgentStartResult{
-				Message: &extensions.CustomMessage{
-					CustomType: "persistent:mode",
-					Content:    st.RenderDirectiveGuidance(c.now()),
-					Display:    false,
-				},
-			}, nil
-		}
-		note := fmt.Sprintf("\n\n<persistent_mode>\nAutonomous persistent mode is active (round %d/%d, objective: %q). Keep working until the entire objective is achieved and verified, then call persistent_finish with a short summary. If blocked on a user decision, call persistent_stop. Otherwise end your turn normally and the next round will start automatically.\n</persistent_mode>",
-			st.Rounds, st.MaxRounds, st.Objective)
-		augmented := ev.SystemPrompt + note
-		return extensions.BeforeAgentStartResult{SystemPrompt: &augmented}, nil
+		return extensions.BeforeAgentStartResult{
+			Message: &extensions.CustomMessage{
+				CustomType: "persistent:mode",
+				Content:    st.RenderModeGuidance(c.now(), c.isDirectiveModel(extCtx)),
+				Display:    false,
+			},
+		}, nil
 	})
 
 	c.api.On(extensions.EventAgentEnd, func(ctx context.Context, raw extensions.Event, extCtx extensions.Context) (any, error) {
@@ -803,9 +794,9 @@ func (c *controller) registerCommand() {
 
 			case "arm":
 				c.mu.Lock()
-				c.bumpGenLocked()
 				c.state.AutoRearm = true
 				if c.state.Status != StatusActive {
+					c.bumpGenLocked()
 					verifyCmd, verifyCwd := c.state.VerifyCommand, c.state.VerifyCwd
 					c.state = NewArmedState(c.cfg)
 					c.state.VerifyCommand, c.state.VerifyCwd = verifyCmd, verifyCwd
