@@ -22,14 +22,44 @@ test("a provider's 5-hour window used comes from its account in use, amber from 
   assert.equal(windowUsed([{ provider: "x", windows: [{ name: "5h", left: 50 }] }], "x").amber, true);
 });
 
-test("the model panel groups by provider, the current one first, and typing filters at once", () => {
-  const models = ["openai/gpt-6-mini", "anthropic/claude-opus-5-5", "anthropic/claude-sonnet-4-6", "google/gemini-3-pro", "openai/gpt-6.3-astra"];
-  const all = modelGroups(models, "", "anthropic/claude-opus-5-5");
-  assert.deepEqual(all.map(g => g.provider), ["anthropic", "openai", "google"]);
-  assert.deepEqual(all[1].models, ["openai/gpt-6-mini", "openai/gpt-6.3-astra"]);
-  const typed = modelGroups(models, "sonnet", "openai/gpt-6-mini");
-  assert.deepEqual(typed, [{ provider: "anthropic", models: ["anthropic/claude-sonnet-4-6"] }]);
-  assert.deepEqual(modelGroups(models, "zzz"), []);
-  assert.equal(modelName("anthropic/claude-opus-5-5"), "claude-opus-5-5");
+const MODELS = [
+  { id: "openai/gpt-6.3-astra", name: "GPT-6.3 Astra", score: 53 },
+  { id: "openai/gpt-5.4", name: "GPT-5.4", score: 48, older: true },
+  { id: "anthropic/claude-opus-5-6", name: "Claude Opus 5.6", score: 55 },
+  { id: "anthropic/claude-opus-4-8", name: "Claude Opus 4.8", score: 47, older: true },
+  { id: "google/gemini-3-pro", name: "Gemini 3 Pro", score: 40, older: true },
+];
+const ids = list => list.groups.map(g => [g.provider, ...g.models.map(m => m.id.split("/")[1])]);
+
+test("the model panel lists current models, the conversation's provider first, and counts the older ones", () => {
+  const list = modelGroups(MODELS, { current: "anthropic/claude-opus-5-6" });
+  assert.deepEqual(ids(list), [["anthropic", "claude-opus-5-6"], ["openai", "gpt-6.3-astra"]]);
+  assert.equal(list.hidden, 3);
+});
+
+test("the current and the default model stay listed when older", () => {
+  const list = modelGroups(MODELS, { current: "anthropic/claude-opus-4-8", def: "openai/gpt-5.4" });
+  assert.deepEqual(ids(list), [["anthropic", "claude-opus-5-6", "claude-opus-4-8"], ["openai", "gpt-6.3-astra", "gpt-5.4"]]);
+  assert.equal(list.hidden, 1);
+});
+
+test("unfolding puts the older models in their provider's group", () => {
+  const list = modelGroups(MODELS, { older: true });
+  assert.deepEqual(ids(list), [["openai", "gpt-6.3-astra", "gpt-5.4"], ["anthropic", "claude-opus-5-6", "claude-opus-4-8"], ["google", "gemini-3-pro"]]);
+  assert.equal(list.hidden, 0);
+});
+
+test("typing searches the older models too", () => {
+  const list = modelGroups(MODELS, { query: "opus 4.8" });
+  assert.deepEqual(ids(list), [["anthropic", "claude-opus-4-8"]]);
+  assert.equal(list.hidden, 0);
+  assert.deepEqual(modelGroups(MODELS, { query: "zzz" }).groups, []);
+});
+
+test("a model is written by its name, or its id without the provider when unknown", () => {
+  assert.equal(modelName("anthropic/claude-opus-5-6", MODELS), "Claude Opus 5.6");
+  assert.equal(modelName("anthropic/claude-opus-5-5", MODELS), "claude-opus-5-5");
   assert.equal(modelName("openrouter/anthropic/claude"), "anthropic/claude");
+  assert.equal(modelName("gpt-5.4"), "gpt-5.4");
+  assert.equal(modelName(""), "");
 });

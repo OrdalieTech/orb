@@ -39,7 +39,7 @@ private struct ModelPopover: ViewModifier {
             set: { if !$0 { nav.modelDeck = nil } }
         )) {
             if let tab = nav.modelDeck {
-                ModelPanel(session: tab, maxHeight: 360)
+                ModelPanel(session: tab, maxHeight: 500)
                     .frame(width: 280)
                     .presentationCompactAdaptation(.popover)
                     .presentationBackground(Ink.float)
@@ -70,8 +70,8 @@ private struct ModelSheet: ViewModifier {
 
 /// The model selector, a popover beside its control or a sheet: type to filter, models grouped by
 /// provider with the plan window used (amber from half), the current one ticked and the default
-/// named, reasoning keys, and the account with a way to the providers. Long-press a model to start
-/// new conversations on it.
+/// named, the older ones folded behind the last row, reasoning keys, and the account with a way to
+/// the providers. Long-press a model to start new conversations on it.
 struct ModelPanel: View {
     @Environment(Orb.self) private var orb
     @Environment(Nav.self) private var nav
@@ -80,6 +80,7 @@ struct ModelPanel: View {
     var maxHeight: CGFloat = 480
 
     @State private var query = ""
+    @State private var older = false
     @State private var accounts: [Account] = []
     @State private var note = ""
     @State private var listHeight: CGFloat = 240
@@ -96,8 +97,11 @@ struct ModelPanel: View {
         let s = activeTab
         let q = query.trimmingCharacters(in: .whitespaces)
         // The current model's provider first: what you are likely to pick is at hand.
-        let catalog = s.catalog.filter { $0.provider == s.providerID } + s.catalog.filter { $0.provider != s.providerID }
-        let groups: [(provider: String, models: [String])] = q.isEmpty ? catalog : [("", fuzzyFilterModels(s.models, query: q))]
+        let listed = s.catalog(fallback: defaultModel, older: older)
+        let catalog = listed.filter { $0.provider == s.providerID } + listed.filter { $0.provider != s.providerID }
+        let groups: [(provider: String, models: [Model])] = q.isEmpty ? catalog : [("", fuzzyFilterModels(s.models, query: q))]
+        let behind = s.models.count - s.catalog(fallback: defaultModel).reduce(0) { $0 + $1.models.count }
+        let best = s.models.map(\.score).max() ?? 0
         let room = max(120, maxHeight - 132)
 
         VStack(alignment: .leading, spacing: 0) {
@@ -110,7 +114,7 @@ struct ModelPanel: View {
                     .textInputAutocapitalization(.never)
                     .submitLabel(.done)
                     .onSubmit {
-                        if !q.isEmpty, let first = groups.first?.models.first { pick(first, in: s) }
+                        if !q.isEmpty, let first = groups.first?.models.first { pick(first.id, in: s) }
                     }
             }
             .padding(.horizontal, 14)
@@ -135,7 +139,21 @@ struct ModelPanel: View {
                         if !g.provider.isEmpty, !g.models.isEmpty {
                             providerHead(g.provider)
                         }
-                        ForEach(g.models, id: \.self) { row($0, in: s, filtered: !q.isEmpty) }
+                        ForEach(g.models) { row($0, in: s, best: best, filtered: !q.isEmpty) }
+                    }
+                    HStack(spacing: 0) {
+                        if q.isEmpty, behind > 0 { olderRow(behind) }
+                        Spacer(minLength: 0)
+                        if best > 0 {
+                            Text("scores: Artificial Analysis")
+                                .font(.sans(12))
+                                .foregroundStyle(Ink.faint)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                                .padding(.trailing, 14)
+                                .padding(.leading, behind > 0 && q.isEmpty ? 0 : 14)
+                                .padding(.vertical, 4)
+                        }
                     }
                 }
                 .padding(.bottom, 6)
@@ -212,19 +230,34 @@ struct ModelPanel: View {
         .padding(.bottom, 3)
     }
 
-    private func row(_ id: String, in s: Tab, filtered: Bool) -> some View {
+    private func olderRow(_ count: Int) -> some View {
+        Button { older.toggle() } label: {
+            HStack(spacing: 6) {
+                Text("\(count) older model\(count == 1 ? "" : "s")").font(.sans(12.5)).foregroundStyle(Ink.meta)
+                ChevronIcon(dir: older ? .up : .down, color: Ink.faint, size: 9)
+            }
+            .fixedSize()
+            .padding(.horizontal, 14)
+            .frame(height: 33)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.press)
+        .accessibilityValue(older ? "shown" : "hidden")
+    }
+
+    private func row(_ m: Model, in s: Tab, best: Double, filtered: Bool) -> some View {
+        let id = m.id
         let on = id == s.model
-        let provider = String(id.prefix { $0 != "/" })
-        let short = id.contains("/") ? String(id.drop { $0 != "/" }.dropFirst()) : id
+        let score = m.score > 0 ? "\(Int(m.score.rounded()))" : ""
         return Button { pick(id, in: s) } label: {
             HStack(spacing: 8) {
-                Text(short)
-                    .font(.mono(13))
+                Text(m.name)
+                    .font(.sans(13.5))
                     .foregroundStyle(on ? Ink.fg : Ink.mute)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                if filtered && !provider.isEmpty {
-                    Text(shortProviderName(provider)).font(.mono(12)).foregroundStyle(Ink.faint).lineLimit(1)
+                if filtered {
+                    Text(shortProviderName(m.provider)).font(.mono(12)).foregroundStyle(Ink.faint).lineLimit(1)
                 }
                 Spacer(minLength: 8)
                 if id == defaultModel {
@@ -232,6 +265,16 @@ struct ModelPanel: View {
                 }
                 if on {
                     Tick(color: Ink.fg).frame(width: 12, height: 12)
+                }
+                if m.score > 0 {
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text(score).font(.mono(12)).foregroundStyle(Ink.faint)
+                        ZStack(alignment: .leading) {
+                            Rectangle().fill(Ink.track)
+                            Rectangle().fill(Ink.fg).frame(width: 28 * m.score / best)
+                        }
+                        .frame(width: 28, height: 2)
+                    }
                 }
             }
             .padding(.horizontal, 14)
@@ -251,7 +294,7 @@ struct ModelPanel: View {
                 }
             }
         }
-        .accessibilityLabel(dotted(short, on ? "current" : "", id == defaultModel ? "default" : ""))
+        .accessibilityLabel(dotted(m.name, on ? "current" : "", id == defaultModel ? "default" : "", score.isEmpty ? "" : "score \(score)"))
     }
 
     private func footer(_ s: Tab) -> some View {

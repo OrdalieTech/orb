@@ -199,7 +199,7 @@ func tightest(snapshot usage.Snapshot) (usage.Window, bool) {
 	return result, found
 }
 
-var limitPattern = regexp.MustCompile(`(?i)usage.?limit|rate.?limit|limit reached|hit your limit|too many requests|\b429\b|quota|ResourceExhausted`)
+var limitPattern = regexp.MustCompile(`(?i)usage.?limit|rate.?limit|limit reached|hit your .*limit|too many requests|\b429\b|quota|ResourceExhausted`)
 
 // hitLimit reports whether a turn failed on an account limit rather than on the request or network.
 func hitLimit(message any) bool {
@@ -234,6 +234,7 @@ func offer(ended context.Context, api extensions.API, book usage.Accounts, sessi
 		case row.Provider != provider || row.ID == "runtime":
 		case row.Active:
 			current = row.Name
+		case row.Pause != nil:
 		default:
 			option := candidate{account: row, left: -1, label: row.Name + " · quota unknown"}
 			if snapshot, err := book.Usage(ctx, row.Provider, row.ID); err == nil {

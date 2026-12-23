@@ -81,19 +81,21 @@ public struct DemoBundle: Sendable {
         let day: Int64 = 24 * hour
         let traceAt = nowMillis / 10_000 * 10_000
 
-        let models = [
-            "anthropic/claude-opus-5-5",
-            "anthropic/claude-sonnet-4-6",
-            "anthropic/claude-haiku-4-5",
-            "google/gemini-4-neon",
-            "google/gemini-4-argon",
-            "google/gemini-3.5-pro",
-            "openai-codex/gpt-6.3-astra",
-            "openai-codex/gpt-6.1-sol",
-            "openai-codex/gpt-5.6-luna",
-            "openrouter/qwen3-coder-480b",
-            "openrouter/deepseek-r2",
+        let models = """
+        [
+          {"id": "anthropic/claude-fable-5-2", "name": "Claude Fable 5.2", "score": 62},
+          {"id": "anthropic/claude-opus-5-6", "name": "Claude Opus 5.6"},
+          {"id": "anthropic/claude-sonnet-5-6", "name": "Claude Sonnet 5.6"},
+          {"id": "anthropic/claude-haiku-5-5", "name": "Claude Haiku 5.5", "score": 34},
+          {"id": "anthropic/claude-opus-5-5", "name": "Claude Opus 5.5", "score": 55, "older": true},
+          {"id": "anthropic/claude-opus-4-8", "name": "Claude Opus 4.8", "older": true},
+          {"id": "google/gemini-4-neon", "name": "Gemini 4 Neon", "score": 59},
+          {"id": "google/gemini-2.5-pro", "name": "Gemini 2.5 Pro", "older": true},
+          {"id": "openai-codex/gpt-6.3-astra", "name": "GPT-6.3 Astra", "score": 61},
+          {"id": "openai-codex/gpt-6.2-sol", "name": "GPT-6.2 Sol", "score": 54},
+          {"id": "openai-codex/gpt-6-luna", "name": "GPT-6 Luna", "score": 24, "older": true}
         ]
+        """
 
         let decoder = JSONDecoder()
 
@@ -123,7 +125,7 @@ public struct DemoBundle: Sendable {
               "loaded": true,
               "earlier": true,
               "streaming": true,
-              "model": "anthropic/claude-opus-5-5",
+              "model": "anthropic/claude-opus-5-6",
               "thinking": "high",
               "levels": ["off", "low", "medium", "high"],
               "context": 0.42,
@@ -143,7 +145,7 @@ public struct DemoBundle: Sendable {
                 {"id": "p2", "kind": "subagent", "verb": "reviewer", "target": "check the refill maths", "detail": "reading bucket.go", "state": "running", "started": \(nowMillis - 31_000)}
               ],
               "queued": [{"text": "Then add a benchmark with 64 tenants", "steer": true}],
-              "models": \(jsonArray(models))
+              "models": \(models)
             },
             {
               "id": "demo-tab-2",
@@ -169,7 +171,7 @@ public struct DemoBundle: Sendable {
                 {"id": "p1", "kind": "subagent", "verb": "reviewer", "target": "read transport.go"},
                 {"id": "tool:a11", "kind": "tool", "verb": "running", "target": "go test -race ./internal/payments"}
               ],
-              "models": \(jsonArray(models))
+              "models": \(models)
             },
             {
               "id": "demo-tab-3",
@@ -188,7 +190,7 @@ public struct DemoBundle: Sendable {
               "tokens": 23400,
               "context_window": 128000,
               "cost": 0.32,
-              "models": \(jsonArray(models))
+              "models": \(models)
             },
             {
               "id": "demo-tab-4",
@@ -202,7 +204,7 @@ public struct DemoBundle: Sendable {
               "trace": {"at": \(traceAt), "cps": \(ints(series(60, seed: 11, peak: 160, flatFrom: 0.62)))},
               "online": true,
               "loaded": true,
-              "model": "anthropic/claude-sonnet-4-6",
+              "model": "anthropic/claude-sonnet-5-6",
               "thinking": "medium",
               "levels": ["off", "low", "medium", "high"],
               "context": 0.31,
@@ -217,7 +219,7 @@ public struct DemoBundle: Sendable {
                 "choices": ["Run it on staging", "Show me the plan first", "Not now"],
                 "free": true
               },
-              "models": \(jsonArray(models))
+              "models": \(models)
             },
             {
               "id": "demo-tab-5",
@@ -229,14 +231,14 @@ public struct DemoBundle: Sendable {
               "busy": false,
               "online": true,
               "loaded": true,
-              "model": "anthropic/claude-sonnet-4-6",
+              "model": "anthropic/claude-sonnet-5-6",
               "thinking": "low",
               "levels": ["off", "low", "medium", "high"],
               "context": 0.24,
               "tokens": 31200,
               "context_window": 128000,
               "cost": 0.68,
-              "models": \(jsonArray(models))
+              "models": \(models)
             },
             {
               "id": "demo-tab-6",
@@ -249,14 +251,14 @@ public struct DemoBundle: Sendable {
               "trace": {"at": \(traceAt), "cps": \(ints(series(60, seed: 23, peak: 140, flatFrom: 0.7)))},
               "online": true,
               "loaded": true,
-              "model": "google/gemini-4-argon",
+              "model": "google/gemini-4-neon",
               "thinking": "medium",
               "levels": ["low", "medium", "high"],
               "context": 0.53,
               "tokens": 68100,
               "context_window": 128000,
               "cost": 1.15,
-              "models": \(jsonArray(models))
+              "models": \(models)
             }
           ]
         }
@@ -582,7 +584,7 @@ public struct DemoBundle: Sendable {
             "demo-tab-6": (try? decoder.decode([Row].self, from: Data(tab6RowsJSON.utf8))) ?? [],
         ]
         let modelsReply = (try? decoder.decode(ModelsReply.self, from: Data("""
-        {"models":\(jsonArray(models)),"default":"anthropic/claude-opus-5-5","thinking":"high","levels":["off","low","medium","high"]}
+        {"models":\(models),"default":"anthropic/claude-opus-5-6","thinking":"high","levels":["off","low","medium","high"]}
         """.utf8))) ?? .zero
         let accounts = (try? decoder.decode([Account].self, from: Data(accountsJSON.utf8))) ?? []
         let providers = (try? decoder.decode([Provider].self, from: Data("""
@@ -679,10 +681,5 @@ public struct DemoBundle: Sendable {
 
     private static func ints(_ items: [Int]) -> String {
         "[" + items.map { String($0) }.joined(separator: ",") + "]"
-    }
-
-    private static func jsonArray(_ items: [String]) -> String {
-        let escaped = items.map { "\"\($0)\"" }.joined(separator: ",")
-        return "[\(escaped)]"
     }
 }

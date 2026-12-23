@@ -156,3 +156,47 @@ func TestAChoiceBeforeTheFirstTurnIsHonoured(t *testing.T) {
 		}
 	}
 }
+
+// Signing in again as an account whose login expired renews that account: the same one, in use
+// again, without the directory it replaces.
+func TestSigningInAgainRenewsAnExpiredClaudeAccount(t *testing.T) {
+	settings := claudeOnPath(t)
+	agentDir := t.TempDir()
+	store := accounts.NewStoreWithDocument(&testAccountsDoc{}, aiauth.NewMemoryStore(nil))
+	book := accountBook{store: store, settings: settings, agentDir: agentDir}
+	signIn := func(name string) string {
+		t.Helper()
+		dir := filepath.Join(agentDir, "plugins", claudesessions.Name, "accounts", name)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		credential := &aiauth.Credential{Type: aiauth.CredentialOAuth, Expires: time.Now().Add(time.Hour).UnixMilli()}
+		for key, value := range map[string]string{"claudeConfigDir": dir, "email": "work@example.com"} {
+			encoded, _ := json.Marshal(value)
+			credential.SetExtra(key, encoded)
+		}
+		if err := book.signIn(t.Context(), claudesessions.Name, "", credential); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	old := signIn("old")
+	before, err := store.Accounts(t.Context())
+	if err != nil || len(before) != 1 {
+		t.Fatalf("accounts = %#v, %v", before, err)
+	}
+	if err := store.Pause(t.Context(), claudesessions.Name, before[0].ID, accounts.Refusal{Reason: accounts.PauseRefused, Message: "login expired"}); err != nil {
+		t.Fatal(err)
+	}
+	renewed := signIn("renewed")
+	after, err := store.Accounts(t.Context())
+	if err != nil || len(after) != 1 || after[0].ID != before[0].ID || after[0].Pause != nil {
+		t.Fatalf("after signing in again: %#v, %v", after, err)
+	}
+	if got := claudeDir(t, newRuntimeCredentials(store)); got != renewed {
+		t.Fatalf("sessions run on %q, want %q", got, renewed)
+	}
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Fatalf("the replaced directory is still there: %v", err)
+	}
+}

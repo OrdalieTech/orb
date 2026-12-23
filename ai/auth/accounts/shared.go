@@ -167,6 +167,8 @@ func (s *Store) MergeShared(ctx context.Context, incoming []map[string]json.RawM
 						delete(d.Active, have.Provider)
 					}
 					d.Accounts[i] = record{ID: key, Provider: next.Provider, Name: name, Credential: next.Credential.Clone()}
+					// The other device may have signed in again.
+					d.resume(next.Provider, key)
 					changed = append(changed, key)
 					wrote = true
 					continue

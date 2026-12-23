@@ -19,6 +19,11 @@ func TestMain(m *testing.M) {
 	if helper := os.Getenv(modesTestHelperEnv); helper != "" {
 		os.Exit(runModesTestHelper(helper, os.Args[1:]))
 	}
+	// The terminal the tests run in decides nothing.
+	for _, name := range []string{"TERM_PROGRAM", "GHOSTTY_RESOURCES_DIR", "KITTY_WINDOW_ID", "WEZTERM_PANE", "WARP_SESSION_ID", "WARP_TERMINAL_SESSION_UUID", "ITERM_SESSION_ID"} {
+		_ = os.Unsetenv(name)
+	}
+	_ = os.Setenv("TERM", "xterm-256color")
 	os.Exit(m.Run())
 }
 

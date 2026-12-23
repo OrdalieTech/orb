@@ -1,6 +1,7 @@
 package theme
 
 import (
+	"image/color"
 	"math"
 	"strconv"
 	"strings"
@@ -55,6 +56,20 @@ func Rail() string {
 // Faint draws quiet secondary metadata (chevrons, line/token counts, hints).
 func Faint(text string) string {
 	return BlendFG("toolTitle", 0.36, text)
+}
+
+// Stamp prints text as a seal: the page's color on role's.
+func Stamp(role, text string) string {
+	return FG(role, "\x1b[7m "+text+" \x1b[27m")
+}
+
+// Pixel is role's color for what is drawn in pixels, a mid gray when the theme leaves it to the terminal.
+func Pixel(role string) color.NRGBA {
+	value, err := Current().Palette().resolved[role].Hex("")
+	if rgb, ok := hexRGB(value); err == nil && ok {
+		return color.NRGBA{uint8(rgb[0]), uint8(rgb[1]), uint8(rgb[2]), 255}
+	}
+	return color.NRGBA{128, 128, 128, 255}
 }
 
 // PulseDot draws a subtle breathing status dot for active work. At elapsed == 0

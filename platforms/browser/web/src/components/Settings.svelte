@@ -2,7 +2,7 @@
   import { onMount, untrack } from "svelte";
   import { orb } from "../lib/store.svelte.js";
   import { fadeT, reduced } from "../lib/motion.js";
-  import { nameParts, planShare, usageOf } from "../lib/conversation.js";
+  import { nameParts, pauseWords, planShare, usageOf } from "../lib/conversation.js";
   import { ICONS, modelName, SECTIONS } from "../lib/settings.js";
   import {
     allowsEmptyLoginAnswer,
@@ -858,7 +858,7 @@
             <div class="row">
               <span class="l">Model</span>
               {#if generalDefault?.machine}
-                {@render drop(def?.default ? modelName(def.default) : "pick one", e => orb.openModelDeck(null, { anchor: e.currentTarget, peer: generalDefault.machine.id }))}
+                {@render drop(def?.default ? modelName(def.default, def.models) : "pick one", e => orb.openModelDeck(null, { anchor: e.currentTarget, peer: generalDefault.machine.id }))}
               {:else}
                 <small class="v">no device yet</small>
               {/if}
@@ -919,7 +919,7 @@
               <div class="grp">
                 <div class="row">
                   <span class="l">Model<small>For new conversations on {where(activeMachine)}.</small></span>
-                  {@render drop(`${modelName(peerDefault.default)}${peerDefault.thinking ? ` · ${peerDefault.thinking}` : ""}`, e => orb.openModelDeck(null, { anchor: e.currentTarget, peer: peerId }))}
+                  {@render drop(`${modelName(peerDefault.default, peerDefault.models)}${peerDefault.thinking ? ` · ${peerDefault.thinking}` : ""}`, e => orb.openModelDeck(null, { anchor: e.currentTarget, peer: peerId }))}
                 </div>
               </div>
             {/if}
@@ -932,7 +932,7 @@
                   {#each filteredAccounts as a (a.provider + "/" + a.id)}
                     {@const cnt = selfModelCounts.get(a.provider)}
                     <div class="row">
-                      <span class="l">{@render nm(a.name)}<small>{[providerLabel(a), a.auth === "oauth" ? "account" : "api key", cnt ? plural(cnt, "model") : ""].filter(Boolean).join(" · ")}</small></span>
+                      <span class="l">{@render nm(a.name)}<small>{[providerLabel(a), a.auth === "oauth" ? "account" : "api key", cnt ? plural(cnt, "model") : "", pauseWords(a)].filter(Boolean).join(" · ")}</small></span>
                       {#if a.active}<small class="v">in use</small>{:else}<button type="button" class="kb" onclick={() => orb.switchAccount(orb.state.self, a.provider, a.id)}>use</button>{/if}
                       {#if a.auth === "api_key"}<button type="button" class="kb" onclick={() => removeTabAccount(a.provider, a.id)}>remove</button>{/if}
                     </div>
@@ -969,8 +969,8 @@
                 <div class="grp">
                   {#each filteredAccounts as a (a.provider + "/" + a.id)}
                     <div class="row">
-                      <span class="l">{@render nm(a.name)}<small>{[providerLabel(a), a.plan].filter(Boolean).join(" · ")}{#if a.windows?.length}<br />{windowsText(a)}{/if}</small></span>
-                      {#if a.active}<small class="v">in use</small>{:else}<button type="button" class="kb" onclick={() => orb.switchAccount(peerId, a.provider, a.id)}>use</button>{/if}
+                      <span class="l">{@render nm(a.name)}<small title={a.refusal || undefined}>{[providerLabel(a), a.plan, pauseWords(a)].filter(Boolean).join(" · ")}{#if a.windows?.length}<br />{windowsText(a)}{/if}</small></span>
+                      {#if a.paused === "refused" && a.id !== "ambient"}<button type="button" class="kb" onclick={() => orb.openSettings("providers", peerId, a.provider)}>reconnect</button>{:else if a.active}<small class="v">in use</small>{:else}<button type="button" class="kb" onclick={() => orb.switchAccount(peerId, a.provider, a.id)}>use</button>{/if}
                     </div>
                   {:else}
                     <div class="row"><small class="ex">reading accounts and quotas…</small></div>

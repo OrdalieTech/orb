@@ -121,6 +121,14 @@ func IsRetryableAssistantError(message *AssistantMessage) bool {
 	return !nonRetryableProviderLimitPatterns().MatchString(text) && retryableProviderPatterns().MatchString(text)
 }
 
+var accountLimitPattern = lazyregexp.New(`(?i)usage[ _]limit`)
+
+// IsAccountLimitError reports whether a provider error is a spent plan, quota or balance, which
+// waiting a few seconds does not lift.
+func IsAccountLimitError(message string) bool {
+	return nonRetryableProviderLimitPatterns().MatchString(message) || accountLimitPattern().MatchString(message)
+}
+
 // RetryAssistantCall runs produce once and retries transient assistant errors
 // according to policy. Cancellation during backoff is returned as a shallow
 // copy of the last response with an aborted stop reason and no error message.

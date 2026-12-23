@@ -7,7 +7,8 @@
   import Icon from "./Icon.svelte";
   import Dial from "./Dial.svelte";
   import Orbits from "./Orbits.svelte";
-  import { contextOf, instrumentOf, levelBars, planShare, shortModel } from "../lib/conversation.js";
+  import { contextOf, instrumentOf, levelBars, planShare } from "../lib/conversation.js";
+  import { modelName } from "../lib/settings.js";
 
   let {
     tab = null, // null = Home prompt
@@ -258,6 +259,8 @@
     };
   });
 
+  const stopRun = () => orb.send({ do: "abort", tab: tab.id });
+
   async function submit(mode = "send") {
     if (unavailable) return orb.showToast("Choose an online device to send this draft.");
     const raw = textarea?.value ?? draft;
@@ -266,7 +269,7 @@
     const hasReady = ready.length > 0;
     // The send key on an empty box stops a running turn; an empty Enter has nothing to do.
     if (tab?.busy && !text && !hasReady && mode === "stop") {
-      orb.send({ do: "abort", tab: tab.id });
+      stopRun();
       return;
     }
     if (!text && !hasReady) return;
@@ -488,6 +491,8 @@
   // Nothing typed while the agent works, or its turn waits on background work: the key stops it.
   let stops = $derived(tab?.busy && !canSend);
   const touch = touchFirst();
+  // A draft typed during a run on a touch screen: its keys (stop, queue, steer) take the instruments' room.
+  let steering = $derived(touch && busy && canSend);
   let hasText = $derived(draft.trim().length > 0);
   let hasReadyAttachments = $derived(attachments.some(a => a.path && !a.uploading && !a.error));
   let canSend = $derived(hasText || hasReadyAttachments);
@@ -499,7 +504,6 @@
   let whereName = $derived(whereEntry?.where || (whereMachine?.self ? whereMachine.name || "this tab" : whereMachine?.name || tab?.where || ""));
   let whereHue = $derived(whereEntry?.hue ?? whereMachine?.hue ?? 0);
   let whereFolder = $derived(whereEntry?.folder || (tab?.cwd || "").split(/[\\/]/).filter(Boolean).pop() || "");
-  let modelName = $derived(tab ? shortModel(tab.model) : "");
   let bars = $derived(tab ? levelBars(tab.levels, tab.thinking) : { count: 0, lit: 0 });
   let ctx = $derived(contextOf(tab));
   // The model's provider's plan, else its week's spend (docs/DESIGN.md, Plan or spend).
@@ -610,19 +614,25 @@
     <div class="right">
       {#if tab}
         <button type="button" class="chip model press" onclick={e => orb.openModelDeck(tab, { anchor: e.currentTarget })} title="Model and reasoning">
-          <span class="mname">{modelName || "model"}</span>
+          <span class="mname">{modelName(tab.model, tab.models) || "model"}</span>
           {#if bars.count > 0}
             <span class="lvl" aria-label="reasoning {tab.thinking || ''}">
               {#each Array(bars.count) as _, i}<i class:on={i < bars.lit} style:height="{4 + i * (bars.count > 1 ? 9 / (bars.count - 1) : 0)}px"></i>{/each}
             </span>
           {/if}
         </button>
+        {#if !steering}
         <button type="button" class="chip ctx press" onclick={() => orb.toggleUsage(true)} title={ctx ? `Context ${Math.round(ctx.value * 100)}%${ctx.used && ctx.of ? `, ${ctx.used} of ${ctx.of} tokens` : ""}` : "Context"}>
           <Dial value={ctx ? ctx.value : null} size={15} />
           {#if ctx}<span class="num">{Math.round(ctx.value * 100)}%</span>{/if}
         </button>
+        {/if}
       {/if}
-      {#if plan}
+      {#if steering}
+        <button type="button" class="ico press" onclick={stopRun} title="Stop" aria-label="Stop"><svg width="11" height="11" viewBox="0 0 10 10" aria-hidden="true"><rect width="10" height="10" rx="1.5" fill="currentColor" /></svg></button>
+        <!-- No ⌘ on a touch screen: queueing gets its own key there. -->
+        <button type="button" class="chip press" onclick={() => submit("queue")} title="Queue: sends when this run ends">queue</button>
+      {:else if plan}
         <button type="button" class="chip plan press" onclick={() => orb.toggleUsage(true)} title="Usage">
           <Orbits windows={usage.windows} w={26} h={14} />
           <span class="num">{plan.pct}%</span>
@@ -631,10 +641,6 @@
         <button type="button" class="chip spend press" onclick={() => orb.toggleUsage(true)} title={inst.label} aria-label={inst.label}>
           <span class="num">{inst.text}</span>
         </button>
-      {/if}
-      {#if busy && canSend && touch}
-        <!-- No ⌘ on a touch screen: queueing gets its own key there. -->
-        <button type="button" class="chip press" onclick={() => submit("queue")} title="Queue: sends when this run ends">queue</button>
       {/if}
       <button
         type="submit"
@@ -890,6 +896,13 @@
     .mname { max-width: 110px; }
     .right { gap: 0; }
     .send { margin-left: 4px; }
+  }
+  /* The dials and rings still tell the level without their figures. */
+  @container (max-width: 350px) {
+    .chip:not(.spend) .num { display: none; }
+  }
+  @container (max-width: 280px) {
+    .chip.plan, .chip.spend { display: none; }
   }
   @media (max-width: 799px) {
     .composer { padding: 12px 10px 8px 14px; }

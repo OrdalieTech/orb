@@ -59,7 +59,8 @@ func (b accountBook) list(ctx context.Context) ([]accounts.Account, error) {
 	if b.settings != nil && b.settings.GetPlugins()[claudesessions.Name] {
 		if label, _, ok := claudesessions.AmbientAccount(ctx, b.settings, os.Environ()); ok {
 			active := !slices.ContainsFunc(rows, func(row accounts.Account) bool { return row.Provider == claudesessions.Name && row.Active })
-			claudeLogin = &accounts.Account{ID: "ambient", Provider: claudesessions.Name, Name: label, Type: aiauth.CredentialOAuth, Active: active}
+			paused, _ := b.store.Paused(claudesessions.Name, accounts.DefaultID)
+			claudeLogin = &accounts.Account{ID: "ambient", Provider: claudesessions.Name, Name: label, Type: aiauth.CredentialOAuth, Active: active, Pause: paused}
 		}
 	}
 	for _, option := range options.Login {
@@ -154,7 +155,51 @@ func (b accountBook) remove(ctx context.Context, provider, id string) error {
 	return nil
 }
 
+// signIn stores a sign-in as a new account, or as the account it signs in to again, whose previous
+// Claude directory is then signed out.
+func (b accountBook) signIn(ctx context.Context, provider, name string, credential *aiauth.Credential) error {
+	previous := map[string]*aiauth.Credential{}
+	if provider == claudesessions.Name {
+		rows, err := b.store.Accounts(ctx)
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			if row.Provider == provider {
+				previous[row.ID], _ = b.store.View(provider, row.ID).Read(ctx, provider)
+			}
+		}
+	}
+	signed, err := b.store.Add(ctx, provider, name, credential)
+	if err == nil && previous[signed.ID] != nil {
+		claudesessions.ForgetAccount(b.settings, b.agentDir, os.Environ(), previous[signed.ID])
+	}
+	return err
+}
+
+// usage reads an account's plan limits. A sign-in the reading finds dead pauses the account before
+// a conversation meets it.
 func (b accountBook) usage(ctx context.Context, provider, id string) (usage.Snapshot, error) {
+	snapshot, err := b.readUsage(ctx, provider, id)
+	if err == nil || id == "ambient" || id == "runtime" {
+		return snapshot, err
+	}
+	refusal := err.Error()
+	if provider == claudesessions.Name && b.settings != nil {
+		credential, _ := b.store.View(provider, id).Read(ctx, provider)
+		if claudesessions.SignedOut(ctx, b.settings, os.Environ(), credential) {
+			refusal = claudesessions.SignedOutMessage
+		}
+	}
+	if refusal == claudesessions.SignedOutMessage || agent.IsAuthRejectionError(refusal) {
+		if paused, _ := b.store.Paused(provider, id); paused == nil {
+			_ = b.store.Pause(ctx, provider, id, accounts.Refusal{Reason: accounts.PauseRefused, Message: refusal})
+		}
+	}
+	return snapshot, err
+}
+
+func (b accountBook) readUsage(ctx context.Context, provider, id string) (usage.Snapshot, error) {
 	if provider == claudesessions.Name {
 		if b.settings == nil || !b.settings.GetPlugins()[claudesessions.Name] {
 			return usage.Snapshot{}, usage.ErrUnavailable
@@ -213,6 +258,9 @@ func (b accountBook) usage(ctx context.Context, provider, id string) (usage.Snap
 type hostAccounts struct {
 	host atomic.Pointer[interactiveSessionHost]
 }
+
+// asks reports whether a user is there to choose the next account.
+func (h *hostAccounts) asks() bool { return h != nil && h.host.Load() != nil }
 
 func (h *hostAccounts) List(ctx context.Context) ([]accounts.Account, error) {
 	if host := h.host.Load(); host != nil {
@@ -277,10 +325,21 @@ func openBook(ctx context.Context) (accountBook, error) {
 	return accountBook{store: store, credentials: storage, registry: registry, settings: settings, agentDir: agentDir}, nil
 }
 
+// refreshAccountModels refreshes the models that come from the accounts signed in here: ChatGPT's,
+// Claude's, Antigravity's.
+func refreshAccountModels(ctx context.Context, agentDir string) error {
+	book, err := openBook(ctx)
+	if err != nil {
+		return err
+	}
+	return errors.Join(refreshCodexModels(ctx, agentDir, book.registry), book.registry.RefreshProviders(ctx))
+}
+
 // runModels is the model choice for apps that draw their own screens, before any session runs.
 //
-//	orb models --json                       one JSON line per model a new session can use: its
-//	                                        reasoning levels, the one it starts at, the default marked
+//	orb models --json                       one JSON line per model a new session can use, best first:
+//	                                        its name, score, whether a newer or better one stands before
+//	                                        it, its reasoning levels, the one it starts at, the default marked
 //	orb models use <provider> <id> [level]  makes that model, at that level, the one new sessions start on
 func runModels(ctx context.Context, args []string, streams cliStreams) int {
 	if slices.Contains(args, "--help") || slices.Contains(args, "-h") {
@@ -323,11 +382,11 @@ func runModels(ctx context.Context, args []string, streams cliStreams) int {
 		return 0
 	}
 	def := agent.DefaultModel(book.registry, book.settings)
-	for _, m := range book.registry.Available(nil) {
+	for _, m := range book.registry.Shelve(book.registry.Available(nil)) {
 		// As a new session picks it: the model's own level, else the default, else medium.
 		level := cmp.Or(book.settings.GetModelThinkingLevel(string(m.Provider), m.ID), book.settings.GetDefaultThinkingLevel(), ai.ModelThinkingMedium)
-		out.Emit(map[string]any{"model": string(m.Provider) + "/" + m.ID, "default": def != nil && def.Provider == m.Provider && def.ID == m.ID,
-			"levels": ai.SupportedThinkingLevels(&m), "thinking": ai.ClampThinkingLevel(&m, level)})
+		out.Emit(map[string]any{"model": string(m.Provider) + "/" + m.ID, "name": m.Name, "score": m.Score, "older": m.Older, "default": def != nil && def.Provider == m.Provider && def.ID == m.ID,
+			"levels": ai.SupportedThinkingLevels(&m.Model), "thinking": ai.ClampThinkingLevel(&m.Model, level)})
 	}
 	return 0
 }
@@ -378,6 +437,14 @@ func runAccounts(ctx context.Context, args []string, streams cliStreams) int {
 		line := map[string]any{"provider": row.Provider, "provider_name": book.name(row.Provider), "id": row.ID, "name": row.Name, "auth": row.Type, "active": row.Active}
 		if readings[i] != nil {
 			line["usage"] = readings[i]
+		}
+		id := row.ID
+		if id == "ambient" {
+			id = accounts.DefaultID
+		}
+		// Read last: reading the limits may have found the sign-in dead.
+		if paused, _ := book.store.Paused(row.Provider, id); paused != nil {
+			line["pause"] = paused
 		}
 		out.Emit(line)
 	}

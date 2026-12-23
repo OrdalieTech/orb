@@ -1,13 +1,7 @@
 // What a conversation's chrome reads from the view: its model and reasoning, its context, its
 // plan. Shared by the status line, the phone's compact row, the Usage page and the route.
 import { tokens } from "./instrument.js";
-import { named } from "./utils.js";
-
-export function shortModel(raw) {
-  if (!raw) return "";
-  const i = raw.indexOf("/");
-  return i >= 0 ? raw.slice(i + 1) : raw;
-}
+import { named, resetsAt } from "./utils.js";
 
 // Reasoning as lit bars: the levels the model takes, "off" left out.
 export function levelBars(levels, thinking) {
@@ -17,10 +11,10 @@ export function levelBars(levels, thinking) {
 
 // The model and reasoning a message would go to: the conversation's, or on New the aim's default.
 export function modelOf(orb, tab) {
-  if (tab) return { model: tab.model || "", thinking: tab.thinking || "", levels: tab.levels || [] };
+  if (tab) return { model: tab.model || "", models: tab.models || [], thinking: tab.thinking || "", levels: tab.levels || [] };
   const aim = orb.getAim();
   const d = aim.machine ? orb.defaultsByPeer[aim.machine.id] : null;
-  return { model: d?.default || "", thinking: d?.thinking || "", levels: d?.levels || [] };
+  return { model: d?.default || "", models: d?.models || [], thinking: d?.thinking || "", levels: d?.levels || [] };
 }
 
 export function contextOf(tab) {
@@ -91,13 +85,13 @@ export function usageAccounts(accounts, tab) {
   const cur = mine.find(a => a.active) || mine[0];
   const windows = tab?.usage?.windows?.length ? tab.usage.windows : cur?.windows || [];
   const current = cur || windows.length || (!read && provider)
-    ? { provider, provider_name: cur?.provider_name || provider, name: cur?.name || "", plan: cur?.plan || tab?.usage?.plan || "", windows }
+    ? { provider, provider_name: cur?.provider_name || provider, name: cur?.name || "", plan: cur?.plan || tab?.usage?.plan || "", windows: cur?.paused === "refused" ? [] : windows, paused: cur?.paused, due: cur?.due }
     : null;
   const providers = new Set(list.map(a => a.provider));
   if (current) providers.add(provider);
   return {
     current,
-    others: list.filter(a => a !== cur),
+    others: list.filter(a => a !== cur).map(a => (a.paused === "refused" ? { ...a, windows: [] } : a)),
     accounts: list.length + (current && !cur ? 1 : 0),
     providers: providers.size,
     read,
@@ -108,7 +102,13 @@ export function usageAccounts(accounts, tab) {
 // windows were read and are empty, or its device's accounts have not been read yet.
 export function usageNote(account, read) {
   if ((account?.windows || []).some(w => Number.isFinite(w?.left))) return "";
-  return read ? "no limits reported" : "not read yet";
+  return pauseWords(account) || (read ? "no limits reported" : "not read yet");
+}
+
+// Why Orb leaves an account out and when it tries it again; empty while it uses it.
+export function pauseWords(account) {
+  const why = { refused: "not connected", limit: "limit reached" }[account?.paused];
+  return why ? `${why}, next try ${resetsAt(account.due)}` : "";
 }
 
 // An account name (an email, mostly) in the pieces it may wrap between when it has to: before

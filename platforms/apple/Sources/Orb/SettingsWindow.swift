@@ -299,7 +299,7 @@ private struct GeneralPage: View {
                             Button {
                                 if let def, !def.models.isEmpty { nav.openModel(def, from: .general) } else { nav.openSetting(.providers(peer: peer)) }
                             } label: {
-                                DropdownKey(value: def?.shortModel.isEmpty == false ? def!.shortModel : "none")
+                                DropdownKey(value: def?.modelName.isEmpty == false ? def!.modelName : "none")
                             }
                             .buttonStyle(.press)
                             .modelPopover(.general)
@@ -584,12 +584,16 @@ struct SegmentedKeys: View {
     var body: some View {
         ViewThatFits(in: .horizontal) {
             keys
-            ScrollView(.horizontal, showsIndicators: false) { keys }
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) { keys }
+                    .onAppear { proxy.scrollTo(selected, anchor: .center) }
+                    .onChange(of: selected) { withAnimation(.snappy) { proxy.scrollTo(selected, anchor: .center) } }
+            }
         }
     }
 
     private var keys: some View {
-        HStack(spacing: bare ? 2 : 0) {
+        HStack(spacing: 0) {
             ForEach(options, id: \.self) { option in
                 let on = option == selected
                 Button {
@@ -601,7 +605,7 @@ struct SegmentedKeys: View {
                         .foregroundStyle(on ? Ink.panel : Ink.meta)
                         .lineLimit(1)
                         .fixedSize()
-                        .padding(.horizontal, 9)
+                        .padding(.horizontal, bare ? 8 : 9)
                         .frame(minHeight: 26)
                         .background(on ? Ink.fg : .clear, in: RoundedRectangle(cornerRadius: Metric.choice))
                         .frame(minHeight: 36)

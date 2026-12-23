@@ -328,7 +328,9 @@ stream → `AssistantMessageEvent`s. Implementation per D10: official SDK where 
 **Providers & catalog.** A provider = metadata (id, api shape, baseURL, auth kind, compat flags,
 models). Generated from models.dev by `go:generate` into `ai/models/generated.go` + hand-maintained
 corrections (mirroring upstream `scripts/generate-models.ts` structure); runtime refresh writes
-per-provider catalogs under `~/.orb/agent/` as upstream's models-store does. `models.json` overlay:
+per-provider catalogs under `~/.orb/agent/` as upstream's models-store does: at startup and every four
+hours, in a running conversation and in Mitosis. The scores in it, and the version numbers in the names,
+decide which models the pickers show first (`ai/models/shelf.go`, D12). `models.json` overlay:
 same semantics as upstream `docs/models.md`, including `$ENV` / `!command` apiKey interpolation and
 compat flags (`supportsDeveloperRole`, `supportsCacheControlOnTools`, `supportsToolReferences`, …).
 
@@ -395,7 +397,7 @@ existing context APIs and standard footer. Parsing native metadata remains the p
 
 `plugins/claudesessions/` owns the official SDK host, the transcript mirror, event translation,
 Claude accounts and configuration. Only CLI assembly imports it. Its embedded JavaScript runs
-on user-provided Node with `@anthropic-ai/claude-agent-sdk@0.3.280` and a user-installed, unmodified
+on user-provided Node with `@anthropic-ai/claude-agent-sdk` (0.3.354 or a later compatible release) and a user-installed, unmodified
 Claude executable. No Go dependency, vendor binary, SDK bundle or credential is embedded in Orb.
 Importing the package performs no I/O. The CLI supplies it as the default-off `claude-sessions`
 catalog row: the Claude provider, its footer and the executor exist only once that plugin is enabled.
@@ -474,6 +476,12 @@ keyboard protocol (incl. key-release); East-Asian width via grapheme-aware width
 goldmark AST → own ANSI renderer (upstream: marked + own renderer); code highlighting via chroma
 (upstream: highlight.js). Native addons (darwin modifier keys, win32 console) are NOT ported —
 kitty keyboard protocol covers modifier reporting where the terminal supports it (ledger gap).
+
+Images are text where the terminal has Kitty's Unicode placeholders (Ghostty, kitty, Herdr): a
+`Picture`'s pixels go to the terminal once under an id, and its cells, colored with that id, scroll,
+clip and sit under overlays like any other line. The renderer sends a picture's pixels before the
+first frame that shows it and again only when they change, loads photos off the render path, and
+frees what is off screen past 48. Other terminals keep the image drawn at the cursor, or its text.
 
 `Render(width) []string` is pure → TUI components are golden-testable (F12) and host-proxyable.
 
@@ -598,7 +606,22 @@ selection in an atomic, locked, 0600 `accounts.json` sidecar (`platforms/native/
 engine or auth package alone does not pull it in. `BindCredentialStore` pins one account through
 OAuth read/refresh/write, and `NewModelRegistryWithCredentials` supplies the same source to model
 availability and request resolution. Explicit CLI keys retain precedence; switching that provider
-requires restarting without the override. No account file is created until an account action.
+requires restarting without the override. No account file is created until an account action or a
+refused account.
+
+An account its provider refuses is paused in the same sidecar, on this machine only: a refused login
+for 15 minutes, then 1 hour, then 6 hours while it keeps being refused; a spent plan until the reset
+its provider names (at most an hour when only one model's window is spent), else the same steps. A
+paused account is left out of the rotation and of the footer's offer, then tried again, so a
+provider's own fault never costs an account for good. An answer from it, signing in again or
+choosing it ends the pause; when every account is paused, the one due first is tried. Overload,
+network errors and passing rate limits pause nothing. `agent.AccountFailover` moves a refused
+request to the provider's next account, each tried once, as long as nothing of the answer was shown:
+around the provider stream for models Orb calls itself, around the native turn in Claude Sessions,
+where a prompt Claude began to answer never goes out twice. In the TUI with quotas on, a spent plan
+asks instead of switching. The session records each account it runs on and why it left the last one
+(an `account` custom entry), and `orb accounts --json` carries each account's `pause`, from which
+every app shows it.
 
 The independent `usage.Client` reads Codex's `backend-api/wham/usage` and OpenCode Go's
 `zen/go/v1/usage` endpoints with bounded requests and no credential-bearing redirects. It reports
@@ -1071,7 +1094,7 @@ dependency; a well-maintained official SDK beats reinventing a provider.
 | creack/pty | `platforms/native/mitosis/daemon` | the pseudo-terminal behind a terminal opened on a paired machine |
 | dlclark/regexp2/v2 | `internal/chromalexers` | the regexp engine chroma's lexers are written for; already in the build through chroma |
 | gofrs/flock | memory, native mitosis storage | file locking for the JSONL memory store (session/config use internal/filelock) |
-| @anthropic-ai/claude-agent-sdk 0.3.280 | optional `plugins/claudesessions` Node host | Official native session, permission and cancellation API; installed automatically on first Claude session, outside Go module and release binary |
+| @anthropic-ai/claude-agent-sdk ^0.3.354 | optional `plugins/claudesessions` Node host | Official native session, permission and cancellation API; installed automatically on first Claude session, outside Go module and release binary |
 | egoist/mygo v0.7.4 | `platforms/desktop` (its own module) | native UI, windows and packaging for the desktop app in pure Go (purego, no cgo); its terminal plugin loads libghostty-vt, pinned and bundled by `mygo build`. Never imported by Orb's module |
 | modernc.org/sqlite v1.59.0 | native CLI / opt-in SDK `platforms/native/sqlite` adapter | CGo-free SQLite 3.53.4; WAL/FULL durability, transactional documents, indexed session journals and FTS5 catalogs, memory, chat spool and bounded foreign previews; CLI explicitly owns the database lifetime |
 

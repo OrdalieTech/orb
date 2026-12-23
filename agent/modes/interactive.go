@@ -130,11 +130,13 @@ type InteractiveMode struct {
 	inputCh                    chan inputEntry
 	pendingImages              []*ai.ImageContent
 	attachingImages            int
-	imageDraftVersion          uint64
-	currentStreaming           *AssistantMessageComponent
-	toolComponents             map[string]*ToolExecutionComponent
-	toolActivity               *toolActivityGroup
-	toolActivityTail           tui.Component
+	// sendOnceAttached is the draft Enter was pressed on while an image was still being read.
+	sendOnceAttached  string
+	imageDraftVersion uint64
+	currentStreaming  *AssistantMessageComponent
+	toolComponents    map[string]*ToolExecutionComponent
+	toolActivity      *toolActivityGroup
+	toolActivityTail  tui.Component
 	// lastReasoning is reasoning shown for the tools that follow it.
 	lastReasoning          tui.Component
 	statusIndicator        tui.Component
@@ -239,6 +241,7 @@ func (mode *InteractiveMode) newToolExecutionComponent(name, id string, args any
 	mode.ui.SetViewportMouseMotion(true)
 	requester := &chatRenderRequester{mode: mode}
 	component := NewToolExecutionComponent(name, id, args, mode.showImages(), mode.toolDefinition(name), requester, mode.cwd)
+	component.openImage = mode.openImage
 	requester.Bind(component)
 	return component
 }
@@ -277,13 +280,15 @@ func (mode *InteractiveMode) addToolComponent(component *ToolExecutionComponent)
 	component.SetExpanded(mode.toolsExpanded)
 	headed := mode.chatEndsWithWorkLocked()
 	if toolActivityKind(component.toolName) == "" {
+		mode.settleActivityLocked()
 		component.headed = headed
 		mode.chat.AddChild(component)
 		return
 	}
 	group := mode.toolActivity
 	if group == nil || !mode.chat.EndsWith(mode.toolActivityTail) {
-		group = &toolActivityGroup{expanded: mode.toolsExpanded, ui: component.ui, headed: headed}
+		mode.settleActivityLocked()
+		group = &toolActivityGroup{expanded: mode.toolsExpanded, ui: component.ui, headed: headed, live: mode.streaming}
 		mode.toolActivity = group
 		mode.toolActivityTail = group
 		mode.chat.AddChild(group)
@@ -291,6 +296,20 @@ func (mode *InteractiveMode) addToolComponent(component *ToolExecutionComponent)
 	component.ui.(*chatRenderRequester).Bind(group)
 	group.add(component)
 	mode.chat.ChildChanged(group)
+}
+
+// runStart is when the run under way started, zero when none is.
+func (mode *InteractiveMode) runStart() time.Time {
+	mode.mu.Lock()
+	defer mode.mu.Unlock()
+	return mode.turnStart
+}
+
+// settleActivityLocked ends the timeline of the work group: the run is over, or went on to something else.
+func (mode *InteractiveMode) settleActivityLocked() {
+	if group := mode.toolActivity; group != nil {
+		group.settle()
+	}
 }
 
 // foldIntoActivityLocked moves reasoning that only leads to more quiet tools
@@ -501,8 +520,17 @@ func (mode *InteractiveMode) run(ctx context.Context) int {
 	mode.setupExtensionShortcuts()
 	if mode.options.StartupModelRefresh != nil {
 		go func() {
-			if mode.options.StartupModelRefresh(ctx) == nil {
-				mode.ui.RequestRender()
+			tick := time.NewTicker(4 * time.Hour)
+			defer tick.Stop()
+			for {
+				if mode.options.StartupModelRefresh(ctx) == nil {
+					mode.ui.RequestRender()
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-tick.C:
+				}
 			}
 		}()
 	}
@@ -659,7 +687,7 @@ func (mode *InteractiveMode) init() error {
 		body.AddChild(component)
 	}
 	body.AddChild(tui.NewSpacer(1))
-	for _, component := range []tui.Component{compactStatus{Component: mode.status, Inline: mode.statusInEditor, Notice: mode.animatedStatusNoticeText}, mode.widgetAbove, mode.editorContainer, mode.widgetBelow, mode.footer, mode.overlay} {
+	for _, component := range []tui.Component{compactStatus{Component: mode.status, Inline: mode.statusInEditor, Notice: mode.animatedStatusNoticeText}, mode.widgetAbove, &draftImages{mode: mode}, mode.editorContainer, mode.widgetBelow, mode.footer, mode.overlay} {
 		chrome.AddChild(component)
 	}
 	mode.ui.AddChild(body)
@@ -1788,10 +1816,12 @@ func (mode *InteractiveMode) setupEditorSubmitHandler() {
 		}
 		mode.mu.Lock()
 		attaching := mode.attachingImages > 0
+		if attaching {
+			mode.sendOnceAttached = text
+		}
 		mode.mu.Unlock()
 		if attaching {
 			mode.editor.SetText(text)
-			mode.showStatusMessage("Attaching image…")
 			return
 		}
 		// Sending is an explicit request to watch what happens next, so a
@@ -1843,12 +1873,7 @@ func (mode *InteractiveMode) submitPrompt(text string, followUp bool) {
 		prompt = exporthtml.SkillSubmission(text, skills.known)
 	}
 	mode.mu.Lock()
-	images := make([]*ai.ImageContent, 0, len(mode.pendingImages))
-	for index, image := range mode.pendingImages {
-		if strings.Contains(text, fmt.Sprintf("[Image #%d]", index+1)) {
-			images = append(images, image)
-		}
-	}
+	images := mode.imagesInLocked(text)
 	mode.pendingImages = nil
 	mode.imageDraftVersion++
 	mode.mu.Unlock()
@@ -1908,10 +1933,22 @@ func (mode *InteractiveMode) attachImage(load func() ([]byte, string, error)) {
 	version := mode.imageDraftVersion
 	mode.mu.Unlock()
 	go func() {
+		failed := true // until there is an image, or text in its place: a draft without it is not sent
 		defer func() {
 			mode.mu.Lock()
 			mode.attachingImages--
+			if failed {
+				mode.sendOnceAttached = ""
+			}
+			send := ""
+			if mode.attachingImages == 0 {
+				send, mode.sendOnceAttached = mode.sendOnceAttached, ""
+			}
 			mode.mu.Unlock()
+			if draft := mode.editor.GetText(); send != "" && strings.HasPrefix(draft, send) {
+				mode.editor.SetText("")
+				mode.editor.OnSubmit(draft)
+			}
 		}()
 		data, mimeType, err := load()
 		if err != nil {
@@ -1919,26 +1956,40 @@ func (mode *InteractiveMode) attachImage(load func() ([]byte, string, error)) {
 			return
 		}
 		if data == nil {
+			failed = false
 			return // the load pasted text instead
 		}
 		if len(data) > maxImageInputBytes {
 			mode.showStatusMessage("Image exceeds 20 MB")
 			return
 		}
-		processed := tools.ProcessImage(data, mimeType, nil)
-		if !processed.OK {
-			mode.showStatusMessage(processed.Message)
-			return
-		}
+		// The marker takes its place in the text before the slow part, scaling the image.
 		mode.mu.Lock()
 		if version != mode.imageDraftVersion {
 			mode.mu.Unlock()
 			return
 		}
-		mode.pendingImages = append(mode.pendingImages, &ai.ImageContent{Data: processed.Data, MimeType: processed.MimeType})
+		mode.pendingImages = append(mode.pendingImages, nil)
 		index := len(mode.pendingImages)
 		mode.mu.Unlock()
-		mode.editor.InsertTextAtCursor(fmt.Sprintf("[Image #%d]", index))
+		marker := fmt.Sprintf("[Image #%d]", index)
+		if draft := mode.editor.GetText(); draft != "" && !strings.HasSuffix(draft, " ") && !strings.HasSuffix(draft, "\n") {
+			mode.editor.InsertTextAtCursor(" ")
+		}
+		mode.editor.InsertTextAtCursor(marker)
+		mode.ui.RequestRender()
+		processed := tools.ProcessImage(data, mimeType, nil)
+		mode.mu.Lock()
+		current := version == mode.imageDraftVersion
+		if current && processed.OK {
+			mode.pendingImages[index-1] = &ai.ImageContent{Data: processed.Data, MimeType: processed.MimeType}
+			failed = false
+		}
+		mode.mu.Unlock()
+		if current && !processed.OK {
+			mode.editor.SetText(strings.Replace(mode.editor.GetText(), marker, "", 1))
+			mode.showStatusMessage(processed.Message)
+		}
 		mode.ui.RequestRender()
 	}()
 }
@@ -2375,7 +2426,7 @@ func (mode *InteractiveMode) showModelSelector(initialSearch string) {
 			}
 			mode.mu.Unlock()
 		}()
-		result := mode.selectModelSearchable(ctx, current, defaultModel, models, scoped, initialSearch)
+		result := mode.selectModelSearchable(ctx, current, defaultModel, mode.session.ModelChoices(), scoped, initialSearch)
 		if result.openAccounts {
 			mode.authenticateProvider("", false)
 			return
@@ -4426,7 +4477,7 @@ func (mode *InteractiveMode) handleEvent(event any) {
 		if mode.interactiveUI != nil {
 			mode.interactiveUI.showWorkingIndicator()
 		} else {
-			mode.setStatus(NewWorkingStatusIndicator(mode.ui, "Working..."))
+			mode.setStatus(NewWorkingStatusIndicator(mode.ui, workingMessage(nil), mode.runStart()))
 		}
 		if mode.session.InteractiveModeSettings().ShowTerminalProgress {
 			mode.ui.Terminal().SetProgress(true)
@@ -4505,6 +4556,7 @@ func (mode *InteractiveMode) handleEvent(event any) {
 		mode.mu.Unlock()
 		tc := mode.newToolExecutionComponent(ev.ToolName, ev.ToolCallID, ev.Args)
 		tc.SetArgsComplete()
+		tc.MarkExecutionStarted()
 		mode.addToolComponent(tc)
 		mode.ui.RequestRender()
 
@@ -4532,6 +4584,7 @@ func (mode *InteractiveMode) handleEvent(event any) {
 	case agent.AgentSettledEvent:
 		mode.mu.Lock()
 		mode.streaming = false
+		mode.settleActivityLocked()
 		start, model := mode.turnStart, mode.turnModel
 		mode.turnStart = time.Time{}
 		mode.mu.Unlock()
@@ -4562,7 +4615,7 @@ func (mode *InteractiveMode) handleEvent(event any) {
 			if mode.interactiveUI != nil {
 				mode.interactiveUI.showWorkingIndicator()
 			} else {
-				mode.setStatus(NewWorkingStatusIndicator(mode.ui, "Working..."))
+				mode.setStatus(NewWorkingStatusIndicator(mode.ui, workingMessage(nil), mode.runStart()))
 			}
 		}
 		if ev.ErrorMessage != nil && !ev.Aborted {
@@ -5111,12 +5164,9 @@ func (mode *InteractiveMode) renderUserMessage(message *ai.UserMessage) {
 	if maxWidth <= 0 {
 		maxWidth = 60
 	}
-	for _, block := range message.Content.Blocks {
-		image, ok := block.(*ai.ImageContent)
-		if !ok || image == nil {
-			continue
-		}
-		mode.chat.AddChild(tui.NewImage(image.Data, image.MimeType, tui.ImageTheme{}, &tui.ImageOptions{MaxWidthCells: &maxWidth}, tui.GetImageDimensions(image.Data, image.MimeType)))
+	if images := imagesOf(message.Content.Blocks); len(images) > 0 {
+		mode.chat.AddChild(tui.NewSpacer(1))
+		mode.chat.AddChild(newImageStrip(images, min(maxWidth, 44), 10, mode.currentOutputPad()+2, mode.openImage))
 	}
 }
 

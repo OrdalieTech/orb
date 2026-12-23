@@ -139,6 +139,10 @@ type ToolExecutionComponent struct {
 	headed bool
 	// nested marks a tool rendered inside an expanded toolActivityGroup.
 	nested bool
+	// images are the thumbnails of what the tool returned, drawn from imagesRow down.
+	images    *imageStrip
+	imagesRow int
+	openImage func(content []*ai.ImageContent, index int)
 	// moreRow is the rendered row index of the "click to show all" hint, or -1.
 	moreRow int
 }
@@ -235,6 +239,11 @@ func (c *ToolExecutionComponent) SetExpanded(expanded bool) {
 
 func (c *ToolExecutionComponent) HandleMouse(event tui.MouseEvent) bool {
 	c.mu.Lock()
+	if images := c.images; images != nil && event.Row >= c.imagesRow && event.Type != tui.MouseMove {
+		event.Row -= c.imagesRow
+		c.mu.Unlock()
+		return images.HandleMouse(event)
+	}
 	changed := false
 	switch event.Type {
 	case tui.MouseMove:
@@ -753,7 +762,42 @@ func (c *ToolExecutionComponent) renderNested(width int) []string {
 	if c.expanded && !c.showAll && len(lines) > 1 && strings.Contains(tui.StripANSI(lines[len(lines)-1]), "click to show all") {
 		c.moreRow = len(lines) - 1
 	}
-	return lines
+	return c.addImagesLocked(lines, width, 0)
+}
+
+// addImagesLocked puts the thumbnails of what the tool returned under its lines.
+func (c *ToolExecutionComponent) addImagesLocked(lines []string, width, left int) []string {
+	c.imagesRow = len(lines)
+	if !c.showImages || c.result == nil {
+		return lines
+	}
+	content := imagesOf(c.result.Content)
+	if len(content) == 0 {
+		c.images = nil
+		return lines
+	}
+	if c.images == nil || !slices.Equal(c.images.content, content) {
+		c.images = newImageStrip(content, 44, 10, left, c.openImage)
+	}
+	c.images.left = left
+	return append(append(lines, c.images.Render(width)...), "")
+}
+
+// clockLocked is how long the tool has run, once that says something.
+func (c *ToolExecutionComponent) clockLocked() string {
+	if !c.isPartial || c.startedAt.IsZero() || time.Since(c.startedAt) < time.Second {
+		return ""
+	}
+	return theme.FG(runningColor, clock(time.Since(c.startedAt)))
+}
+
+// clock is a time that is running: 00:48, 1:02:10.
+func clock(elapsed time.Duration) string {
+	seconds := int(elapsed.Seconds())
+	if seconds >= 3600 {
+		return fmt.Sprintf("%d:%02d:%02d", seconds/3600, seconds/60%60, seconds%60)
+	}
+	return fmt.Sprintf("%02d:%02d", seconds/60, seconds%60)
 }
 
 func (c *ToolExecutionComponent) alignNestedHeaderLocked(line string, width int) string {
@@ -764,9 +808,9 @@ func (c *ToolExecutionComponent) alignNestedHeaderLocked(line string, width int)
 		}
 		dot := theme.FG("muted", "◌")
 		if c.execStarted || c.argsComplete {
-			dot = theme.PulseDot("accent", elapsed)
+			dot = theme.PulseDot(runningColor, elapsed)
 		}
-		return tui.TruncateToWidth(dot+" "+line, width, "…", false)
+		return formatRowWithRight(dot+" "+strings.TrimRight(line, " "), c.clockLocked(), width, 0)
 	}
 	if c.result != nil && c.result.IsError {
 		return tui.TruncateToWidth(theme.FG("error", "×")+" "+line, width, "…", false)
@@ -795,7 +839,7 @@ func (c *ToolExecutionComponent) Render(width int) []string {
 			if !c.startedAt.IsZero() {
 				elapsed = time.Since(c.startedAt)
 			}
-			marker = theme.PulseDot("accent", elapsed)
+			marker = theme.PulseDot(runningColor, elapsed)
 		} else {
 			marker = theme.FG("muted", "◌")
 		}
@@ -818,7 +862,9 @@ func (c *ToolExecutionComponent) Render(width int) []string {
 		if i == 0 {
 			rendered := child.Render(bodyWidth)
 			for j, row := range rendered {
-				if j == 0 && width > 2 {
+				if clock := c.clockLocked(); j == 0 && clock != "" {
+					lines = append(lines, formatRowWithRight(" "+marker+" "+strings.TrimRight(row, " "), clock, width, 0))
+				} else if j == 0 && width > 2 {
 					lines = append(lines, " "+marker+" "+row)
 				} else if width > 3 {
 					lines = append(lines, " "+theme.Rail()+" "+row)
@@ -855,7 +901,7 @@ func (c *ToolExecutionComponent) Render(width int) []string {
 	if c.expanded && !c.showAll && len(lines) > offset+1 && strings.Contains(tui.StripANSI(lines[len(lines)-1]), "click to show all") {
 		c.moreRow = len(lines) - 1
 	}
-	return lines
+	return c.addImagesLocked(lines, width, headerPad)
 }
 
 type toolActivityGroup struct {
@@ -873,6 +919,52 @@ type toolActivityGroup struct {
 	fadedFrom, faded []string
 	// headed sits right under the reasoning that led to it.
 	headed bool
+	// live is until the run ends or goes on to something else: its timeline grows between tools too.
+	live     bool
+	timeline stepTimeline
+	waking   bool // a frame of the timeline is due
+	// images are the thumbnails a closed group shows of what its tools returned, from imagesRow down.
+	images    *imageStrip
+	imagesRow int
+}
+
+// settle ends the group's timeline.
+func (group *toolActivityGroup) settle() {
+	group.mu.Lock()
+	group.live = false
+	group.mu.Unlock()
+}
+
+// stepsLocked are the group's steps as its timeline spaces them: from one tool's end to the next's,
+// so the line is the time the work took, thinking included. None for a group read back from history.
+func (group *toolActivityGroup) stepsLocked(now time.Time) []timelineStep {
+	type ending struct {
+		at     time.Time
+		failed bool
+	}
+	var ends []ending
+	running := group.live
+	start := group.startedAt
+	for _, tool := range group.tools {
+		tool.mu.Lock()
+		switch {
+		case tool.isPartial:
+			running = true
+		case tool.duration > 0:
+			ends = append(ends, ending{tool.startedAt.Add(tool.duration), tool.result != nil && tool.result.IsError})
+		}
+		tool.mu.Unlock()
+	}
+	slices.SortStableFunc(ends, func(left, right ending) int { return left.at.Compare(right.at) })
+	var steps []timelineStep
+	for _, end := range ends {
+		steps = append(steps, timelineStep{length: max(end.at.Sub(start), 0), failed: end.failed})
+		start = end.at
+	}
+	if running {
+		steps = append(steps, timelineStep{length: max(now.Sub(start), 0), running: true})
+	}
+	return steps
 }
 
 type toolActivityRow struct {
@@ -1052,6 +1144,7 @@ func (group *toolActivityGroup) Render(width int) []string {
 				labels = append(labels, fmt.Sprintf("%d %s", count, kind.plural))
 			}
 		}
+		active = active || group.live
 		verbText := activityVerb(counts, len(group.tools), active)
 		var elapsed time.Duration
 		if !group.startedAt.IsZero() {
@@ -1060,7 +1153,7 @@ func (group *toolActivityGroup) Render(width int) []string {
 		var prefix string
 		switch {
 		case active:
-			prefix = " " + theme.PulseDot("accent", elapsed) + " " + theme.Bold(theme.Shimmer(verbText, elapsed))
+			prefix = " " + theme.PulseDot(runningColor, elapsed) + " " + theme.Bold(theme.Shimmer(verbText, elapsed))
 		case group.expanded:
 			prefix = " " + theme.FG("muted", "⌄") + " " + theme.FG("toolTitle", theme.Bold(verbText))
 		case group.hovered:
@@ -1068,16 +1161,24 @@ func (group *toolActivityGroup) Render(width int) []string {
 		default:
 			prefix = " " + theme.Faint("›") + " " + theme.FG("muted", theme.Bold(verbText))
 		}
-		header := prefix + theme.FG("muted", " · "+strings.Join(labels, " · "))
+		header := prefix
 		// While it works, the header says what it is doing now: a closed group keeps its height
 		// instead of showing each running tool below and then swallowing it.
 		if step := cmp.Or(group.stepLocked(), running); active && !group.expanded && step != "" {
 			header += theme.FG("muted", " · "+theme.Italic(step))
 		}
+		header += theme.FG("muted", " · "+strings.Join(labels, " · "))
 		right := ""
+		steps := group.stepsLocked(time.Now())
 		if failed > 0 {
 			right = theme.FG("error", fmt.Sprintf("%d failed", failed))
-		} else if !active {
+		}
+		if active && !group.startedAt.IsZero() {
+			right = strings.TrimSpace(right + " " + theme.FG(runningColor, clock(elapsed)))
+			if columns := min(width/3, 28); !group.expanded && columns >= 16 {
+				right = group.timelineLocked(steps, columns) + " " + right
+			}
+		} else if failed == 0 {
 			if dur := formatDurationShort(totalDuration); dur != "" {
 				right = theme.Faint(dur)
 			}
@@ -1089,6 +1190,9 @@ func (group *toolActivityGroup) Render(width int) []string {
 		lines = row
 		if !group.headed {
 			lines = append([]string{""}, row...)
+		}
+		if group.expanded && len(steps) > 1 && width > 2*groupIndent {
+			lines = append(lines, " "+theme.Rail()+"  "+group.timelineLocked(steps, min(width-2*groupIndent, 72)))
 		}
 	}
 	// Under an expanded group header, every nested row sits behind a hairline left rail.
@@ -1147,8 +1251,59 @@ func (group *toolActivityGroup) Render(width int) []string {
 			}
 		}
 	}
-	return lines
+	return group.addImagesLocked(lines, width)
 }
+
+// addImagesLocked puts the latest images its tools returned under a closed group.
+func (group *toolActivityGroup) addImagesLocked(lines []string, width int) []string {
+	group.imagesRow = len(lines)
+	var content []*ai.ImageContent
+	var open func([]*ai.ImageContent, int)
+	if len(group.tools) > 1 && !group.expanded {
+		for _, tool := range group.tools {
+			tool.mu.Lock()
+			if tool.showImages && tool.result != nil && !tool.result.IsError {
+				content, open = append(content, imagesOf(tool.result.Content)...), tool.openImage
+			}
+			tool.mu.Unlock()
+		}
+	}
+	if len(content) == 0 {
+		group.images = nil
+		return lines
+	}
+	if group.images == nil || !slices.Equal(group.images.content, content) {
+		group.images = newImageStrip(content, 30, 6, 3, open)
+		group.images.oneRow = true
+	}
+	return append(append(lines, group.images.Render(width)...), "")
+}
+
+// timelineLocked draws the group's timeline and keeps it moving: a running step grows, and nodes glide.
+func (group *toolActivityGroup) timelineLocked(steps []timelineStep, columns int) string {
+	line, moving := group.timeline.render(steps, columns)
+	if running := len(steps) > 0 && steps[len(steps)-1].running; (moving || running) && !group.waking && group.ui != nil {
+		group.waking = true
+		frame := growFrame
+		if moving {
+			frame = glideFrame
+		}
+		time.AfterFunc(frame, func() {
+			group.mu.Lock()
+			group.waking = false
+			group.mu.Unlock()
+			group.ui.RequestRender()
+		})
+	}
+	return line
+}
+
+// A timeline is redrawn at glideFrame while its nodes move, and at growFrame, the working status's own
+// pace, while only the step under way grows.
+const (
+	glideFrame = 33 * time.Millisecond
+	growFrame  = 80 * time.Millisecond
+)
 
 // groupIndent sets a group's actions in under its header (" │  " = 4 cells).
 const groupIndent = 4
@@ -1173,6 +1328,11 @@ func (group *toolActivityGroup) stepLocked() string {
 
 func (group *toolActivityGroup) HandleMouse(event tui.MouseEvent) bool {
 	group.mu.Lock()
+	if images := group.images; images != nil && event.Row >= group.imagesRow && event.Type != tui.MouseMove {
+		event.Row -= group.imagesRow
+		group.mu.Unlock()
+		return images.HandleMouse(event)
+	}
 	var target *ToolExecutionComponent
 	local := event
 	for _, row := range group.rows {

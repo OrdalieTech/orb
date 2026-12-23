@@ -732,7 +732,7 @@ func (ui *TUI) compositeOverlays(lines []string, termWidth, termHeight int) []st
 			if IsImageLine(line) {
 				continue
 			}
-			result[index] = backdrop(TruncateToWidth(StripANSI(line), termWidth, "", true))
+			result[index] = backdrop(TruncateToWidth(StripANSI(blankPictures(line)), termWidth, "", true))
 		}
 	}
 	ui.mouseOverlays = make([]mouseOverlayBox, len(rendered))

@@ -636,7 +636,10 @@ func handlePackageCommand(ctx context.Context, argv []string, streams cliStreams
 	if options.command == "update" && options.updateTarget != nil && options.updateTarget.kind == "models" {
 		agentDir, err := migrateStartupAuth()
 		if err == nil {
-			err = dependencies.refreshModels(ctx, agentDir)
+			err = dependencies.refreshModels(context.WithValue(ctx, forceRefreshKey{}, true), agentDir)
+		}
+		if err == nil && stateFromContext(ctx) != nil {
+			err = refreshAccountModels(ctx, agentDir)
 		}
 		if err != nil {
 			return true, reportCLIError(streams.Stderr, err)

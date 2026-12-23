@@ -132,7 +132,7 @@ func (a *app) providersScreen(peer string) {
 			if d := a.defaults[peer]; d != nil && len(d.Models) > 0 && q == "" {
 				setGroup("new conversations on "+a.machineName(peer), func() {
 					setRow("Model", "", func() {
-						key := dropKey(strings.Trim(modelName(d.Model)+" · "+d.Thinking, " ·"), nil).Label("Default model")
+						key := dropKey(strings.Trim(d.modelTitle()+" · "+d.Thinking, " ·"), nil).Label("Default model")
 						onPress(key, func() { a.chooseModelAt(d, key) })
 					})
 				})
@@ -213,8 +213,20 @@ func rowHover() style.Color {
 	return style.LightDark(light.raised.Mix(light.fg, 0.04), dark.recessed.Mix(dark.fg, 0.05))
 }
 
+// pauseWords say why Orb leaves an account out and when it tries it again.
+func pauseWords(ac Account) string {
+	switch ac.Paused {
+	case "refused":
+		return "not connected, next try " + resetsAt(ac.Due)
+	case "limit":
+		return "limit reached, next try " + resetsAt(ac.Due)
+	}
+	return ""
+}
+
 // accountRow is an account: its provider and plan, each plan window's share used (amber from
-// half), and in use, or a click making it the one its provider uses.
+// half), and in use, or a click making it the one its provider uses. A click on one whose login
+// was refused opens the sign-in instead.
 func (a *app) accountRow(peer string, ac Account) {
 	pal, pg := p(), a.providerPage(peer)
 	key := ac.Provider + "/" + ac.ID
@@ -224,7 +236,9 @@ func (a *app) accountRow(peer string, ac Account) {
 	if plan != "" {
 		plan = strings.ToUpper(plan[:1]) + plan[1:]
 	}
-	row := setRow(ac.Name, strings.Trim(cmp.Or(provider, ac.Provider)+" · "+plan, " ·"), func() {
+	// The machine's own login is renewed where it was made, not here.
+	reconnect := ac.Paused == "refused" && ac.ID != "ambient"
+	row := setRow(ac.Name, strings.Join(nonEmpty(cmp.Or(provider, ac.Provider), plan, pauseWords(ac)), " · "), func() {
 		for _, w := range ac.Windows {
 			used := windowUsed(w)
 			ink := pal.meta
@@ -238,6 +252,8 @@ func (a *app) accountRow(peer string, ac Account) {
 			switch {
 			case busy:
 				ui.Text("switching…").Style(style.Font(machine), style.FontSize(secondary), style.TextColor(pal.meta))
+			case reconnect:
+				actionKey("reconnect").Tooltip(ac.Refusal)
 			case ac.Active:
 				ui.Text("in use").Style(style.Font(machine), style.FontSize(secondary), style.TextColor(pal.fg))
 			default:
@@ -245,10 +261,14 @@ func (a *app) accountRow(peer string, ac Account) {
 			}
 		})
 	}).Key("acc:" + key)
-	if ac.Active || busy {
+	if ac.Active && !reconnect || busy {
 		return
 	}
 	hover(row, rowHover())
+	if reconnect {
+		onPress(row, func() { a.push(screen{kind: "vendor", peer: peer, arg: ac.Provider}) })
+		return
+	}
 	onPress(row, func() {
 		pg.switching, pg.note = key, ""
 		then(a.o, func(_ struct{}, err error) {

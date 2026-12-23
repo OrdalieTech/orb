@@ -1,7 +1,8 @@
 <script>
   import { orb } from "../lib/store.svelte.js";
   import { base, tidy } from "../lib/utils.js";
-  import { modelOf, shortModel } from "../lib/conversation.js";
+  import { modelOf } from "../lib/conversation.js";
+  import { modelName } from "../lib/settings.js";
   import PromptBox from "./PromptBox.svelte";
   import ActivityList from "./ActivityList.svelte";
   import GridMenu from "./GridMenu.svelte";
@@ -34,7 +35,7 @@
   let stops = $derived([
     { key: "device", value: deviceName, caption: "device" },
     { key: "folder", value: aim.cwd ? base(aim.cwd) : "home", caption: "folder" },
-    { key: "model", value: shortModel(m.model) || (aim.machine?.self ? "add a key" : "model"), caption: "model" },
+    { key: "model", value: modelName(m.model, m.models) || (aim.machine?.self ? "add a key" : "model"), caption: "model" },
     ...(m.levels?.length ? [{ key: "reasoning", value: m.thinking || "default", caption: "reasoning" }] : []),
   ]);
   let focus = $derived(keyed ? Math.min(stop, stops.length - 1) : -1);

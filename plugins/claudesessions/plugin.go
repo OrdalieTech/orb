@@ -2,6 +2,7 @@ package claudesessions
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -23,6 +24,7 @@ import (
 	"github.com/OrdalieTech/orb/engine/harness"
 	"github.com/OrdalieTech/orb/internal/filelock"
 	"github.com/OrdalieTech/orb/internal/proctree"
+	"github.com/OrdalieTech/orb/internal/semver"
 	"github.com/OrdalieTech/orb/internal/toolenv"
 	work "github.com/OrdalieTech/orb/plugins/activity"
 	"github.com/OrdalieTech/orb/plugins/permissions"
@@ -47,7 +49,7 @@ func Model(provider, model *string, settings *config.SettingsManager) *ai.Model 
 	if model := selectedModel(cachedCatalog(settings), id); model.Compat != nil {
 		return model
 	}
-	return &ai.Model{ID: id, Name: "Claude · " + id, API: Name, Provider: Name, Input: ai.InputModalities{"text", "image"}}
+	return &ai.Model{ID: id, Name: modelTitle(modelInfo{Value: id, Display: id}), API: Name, Provider: Name, Input: ai.InputModalities{"text", "image"}}
 }
 
 // cachedCatalog is the model catalog Claude last returned, as the provider keeps it.
@@ -165,7 +167,7 @@ func Configure(cfg *agent.SessionRuntimeConfig, agentDir string, env []string) (
 	}
 	options.Manager = cfg.SessionManager
 	options.Context = orbContext(cfg.SystemPromptOptions)
-	options.Account = accountResolver(cfg.GetRequestAuth)
+	options.Account, options.Failover = accountResolver(cfg.GetRequestAuth), cfg.Failover
 	var runtime *agent.SessionRuntime
 	options.Activity = nativeActivity(func() *agent.SessionRuntime { return runtime }, options.Manager.GetSessionID())
 	// As Orb's own approvals: a print or JSON run asks no one unless its turn
@@ -304,14 +306,13 @@ func configuredOptions(ctx context.Context, settingsManager *config.SettingsMana
 	if err != nil {
 		return Options{}, errors.New("install the official Claude Code CLI on this host, then run claude auth login")
 	}
-	defaultSDK := filepath.Join(agentDir, "plugins", Name, "sdk-"+SDKVersion, "node_modules", "@anthropic-ai", "claude-agent-sdk", "sdk.mjs")
-	sdk := option("sdk", defaultSDK)
-	if sdk != defaultSDK {
-		if _, err = os.Stat(sdk); err != nil {
-			return Options{}, errors.New("the configured Claude SDK is unavailable; check the SDK path in Claude settings")
+	sdk := option("sdk", "")
+	if sdk == "" {
+		if sdk, err = installSDK(ctx, agentDir, env); err != nil {
+			return Options{}, err
 		}
-	} else if err = installSDK(ctx, agentDir, env); err != nil {
-		return Options{}, err
+	} else if _, err = os.Stat(sdk); err != nil {
+		return Options{}, errors.New("the configured Claude SDK is unavailable; check the SDK path in Claude settings")
 	}
 	// A subscription session must not silently bill a key exported for Orb's own providers.
 	if inherit, _ := settings["inheritApiKey"].(bool); !inherit {
@@ -324,31 +325,119 @@ func configuredOptions(ctx context.Context, settingsManager *config.SettingsMana
 	return Options{Node: node, Claude: claude, SDK: sdk, Env: env, Sandbox: mode, Headless: headless, Unasked: !settingsManager.GetPlugins()["permissions"]}, nil
 }
 
-// Published versions live at immutable paths so upgrades cannot break active sessions.
-func installSDK(ctx context.Context, agentDir string, env []string) error {
-	root := filepath.Join(agentDir, "plugins", Name)
+// Published versions live at immutable paths so upgrades cannot break active sessions. SDKVersion
+// is the oldest Orb runs; updateSDK adds the newer ones it follows.
+
+func sdkRoot(agentDir string) string { return filepath.Join(agentDir, "plugins", Name) }
+
+func sdkModule(dir string) string {
+	return filepath.Join(dir, "node_modules", "@anthropic-ai", "claude-agent-sdk", "sdk.mjs")
+}
+
+// runnableSDK is module, or the newest installed SDK once an update has removed the one a long-open
+// conversation started with.
+func runnableSDK(module string) string {
+	if _, err := os.Stat(module); err == nil {
+		return module
+	}
+	root := filepath.Dir(module)
+	for range 4 { // the package, its scope, node_modules and sdk-<version>
+		root = filepath.Dir(root)
+	}
+	if version := newestSDK(root); version != "" {
+		return sdkModule(filepath.Join(root, "sdk-"+version))
+	}
+	return module
+}
+
+// sdkIn is the version of the SDK installed whole in dir, "" without one.
+func sdkIn(dir string) string {
+	module := sdkModule(dir)
+	data, err := os.ReadFile(filepath.Join(filepath.Dir(module), "package.json"))
+	var info struct{ Version string }
+	if err != nil || json.Unmarshal(data, &info) != nil {
+		return ""
+	}
+	if stat, err := os.Stat(module); err != nil || !stat.Mode().IsRegular() {
+		return ""
+	}
+	return info.Version
+}
+
+// newestSDK is the newest installed version this Orb runs: SDKVersion or a compatible later one.
+func newestSDK(root string) string {
+	dirs, _ := filepath.Glob(filepath.Join(root, "sdk-*"))
+	var versions []string
+	for _, dir := range dirs {
+		if version := sdkIn(dir); version != "" && filepath.Base(dir) == "sdk-"+version {
+			versions = append(versions, version)
+		}
+	}
+	return semver.MaxSatisfying(versions, "^"+SDKVersion)
+}
+
+func lockSDK(root string) (func() error, error) {
 	if err := os.MkdirAll(root, 0700); err != nil {
-		return err
+		return nil, err
 	}
 	unlock, err := filelock.Acquire(root)
 	if err != nil {
-		return errors.New("claude setup is already running; try again shortly")
+		return nil, errors.New("claude setup is already running; try again shortly")
+	}
+	return unlock, nil
+}
+
+// installSDK returns the SDK to run, installing SDKVersion when there is none.
+func installSDK(ctx context.Context, agentDir string, env []string) (string, error) {
+	root := sdkRoot(agentDir)
+	unlock, err := lockSDK(root)
+	if err != nil {
+		return "", err
 	}
 	defer func() { _ = unlock() }()
-	dir := filepath.Join(root, "sdk-"+SDKVersion)
-	valid := func(dir string) bool {
-		pkg := filepath.Join(dir, "node_modules", "@anthropic-ai", "claude-agent-sdk")
-		data, err := os.ReadFile(filepath.Join(pkg, "package.json"))
-		var info struct{ Version string }
-		if err != nil || json.Unmarshal(data, &info) != nil || info.Version != SDKVersion {
-			return false
+	version := newestSDK(root)
+	if version == "" {
+		version = SDKVersion
+		if err := fetchSDK(ctx, root, version, env, nil); err != nil {
+			return "", err
 		}
-		stat, err := os.Stat(filepath.Join(pkg, "sdk.mjs"))
-		return err == nil && stat.Mode().IsRegular()
 	}
-	if valid(dir) {
-		return nil
+	return sdkModule(filepath.Join(root, "sdk-"+version)), nil
+}
+
+// updateSDK installs the newest compatible SDK once it answers works, so a broken release never
+// replaces the one in use, and drops versions no session can still be running.
+func updateSDK(ctx context.Context, agentDir string, env []string, works func(sdk string) error) error {
+	npm, err := executable("npm", env)
+	if err != nil {
+		return err
 	}
+	view := exec.CommandContext(ctx, npm, "view", "@anthropic-ai/claude-agent-sdk", "version")
+	view.Env = env
+	out, err := view.Output()
+	latest := strings.TrimSpace(string(out))
+	root := sdkRoot(agentDir)
+	if err != nil || !semver.Satisfies(latest, "^"+SDKVersion) || latest == newestSDK(root) {
+		return err
+	}
+	unlock, err := lockSDK(root)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = unlock() }()
+	if err := fetchSDK(ctx, root, latest, env, works); err != nil {
+		return err
+	}
+	dirs, _ := filepath.Glob(filepath.Join(root, "sdk-*"))
+	for _, dir := range dirs {
+		if info, err := os.Stat(dir); err == nil && dir != filepath.Join(root, "sdk-"+latest) && time.Since(info.ModTime()) > 14*24*time.Hour {
+			_ = os.RemoveAll(dir)
+		}
+	}
+	return nil
+}
+
+func fetchSDK(ctx context.Context, root, version string, env []string, works func(sdk string) error) error {
 	npm, err := executable("npm", env)
 	if err != nil {
 		return errors.New("claude needs Node.js with npm installed on this host")
@@ -359,16 +448,22 @@ func installSDK(ctx context.Context, agentDir string, env []string) error {
 	}
 	defer func() { _ = os.RemoveAll(staging) }()
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	// The SDK's optional per-platform CLI builds are unused: Orb runs the user's own claude.
 	defer cancel()
-	install := exec.CommandContext(ctx, npm, "install", "--prefix", staging, "--ignore-scripts", "--omit=optional", "--no-audit", "--no-fund", "@anthropic-ai/claude-agent-sdk@"+SDKVersion)
+	// The SDK's optional per-platform CLI builds are unused: Orb runs the user's own claude.
+	install := exec.CommandContext(ctx, npm, "install", "--prefix", staging, "--ignore-scripts", "--omit=optional", "--no-audit", "--no-fund", "@anthropic-ai/claude-agent-sdk@"+version)
 	install.Env = env
 	if err = install.Run(); err != nil {
 		return errors.New("could not finish Claude setup; check your connection and try again")
 	}
-	if !valid(staging) {
+	if sdkIn(staging) != version {
 		return errors.New("claude setup did not provide the required SDK version; try again")
 	}
+	if works != nil {
+		if err := works(sdkModule(staging)); err != nil {
+			return err
+		}
+	}
+	dir := filepath.Join(root, "sdk-"+version)
 	if err = os.RemoveAll(dir); err != nil {
 		return err
 	}
@@ -399,7 +494,7 @@ func isolate(cmd *exec.Cmd) func() error {
 
 // oneShot runs the host for one request that needs no session, tools or approvals.
 func oneShot(ctx context.Context, options Options, cwd string, request map[string]any, response any) error {
-	request["type"], request["sdk"], request["claude"], request["cwd"] = "start", options.SDK, options.Claude, cwd
+	request["type"], request["sdk"], request["claude"], request["cwd"] = "start", runnableSDK(options.SDK), options.Claude, cwd
 	data, err := json.Marshal(request)
 	if err != nil {
 		return err
@@ -434,10 +529,7 @@ func discoverModels(ctx context.Context, options Options, cwd string) ([]ai.Mode
 		if info.Value == "" {
 			continue
 		}
-		name := "Claude · " + info.Display
-		if info.Resolved != "" {
-			name += " · " + info.Resolved
-		}
+		name := modelTitle(info)
 		levels := map[ai.ModelThinkingLevel]*string{}
 		for _, level := range []ai.ModelThinkingLevel{ai.ModelThinkingMinimal, ai.ModelThinkingLow, ai.ModelThinkingMedium, ai.ModelThinkingHigh, ai.ModelThinkingXHigh, ai.ModelThinkingMax} {
 			levels[level] = nil
@@ -460,6 +552,33 @@ func discoverModels(ctx context.Context, options Options, cwd string) ([]ai.Mode
 		return nil, errors.New("claude returned no usable models")
 	}
 	return models, nil
+}
+
+// modelTitle names a model as people do: what `opus` or `default` runs is Claude Opus 5.6.
+func modelTitle(info modelInfo) string {
+	id, long := strings.CutSuffix(cmp.Or(info.Resolved, info.Value), "[1m]")
+	if !strings.HasPrefix(id, "claude-") {
+		return "Claude " + info.Display
+	}
+	var words []string
+	for part := range strings.SplitSeq(id, "-") {
+		number := strings.Trim(part, "0123456789") == ""
+		switch last := len(words) - 1; {
+		case number && len(part) >= 6: // a release date
+		case number && last > 0 && strings.Trim(words[last], "0123456789.") == "":
+			words[last] += "." + part
+		case part != "":
+			words = append(words, strings.ToUpper(part[:1])+part[1:])
+		}
+	}
+	title := strings.Join(words, " ")
+	if long {
+		title += " (1M)"
+	}
+	if info.Value == "default" {
+		title += " (default)"
+	}
+	return title
 }
 
 func selectedModel(models []ai.Model, id string) *ai.Model {

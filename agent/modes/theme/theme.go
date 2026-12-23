@@ -341,7 +341,7 @@ func markdownTheme(current func() *Theme, codeBlockIndent string) tui.MarkdownTh
 	result := tui.MarkdownTheme{
 		Heading: style("mdHeading"), Link: style("mdLink"), LinkURL: style("mdLinkUrl"), Code: style("mdCode"),
 		CodeBlock: style("mdCodeBlock"), CodeBlockBorder: style("mdCodeBlockBorder"), Quote: style("mdQuote"),
-		QuoteBorder: style("mdQuoteBorder"), HorizontalRule: style("mdHr"), ListBullet: style("mdListBullet"),
+		QuoteBorder: style("mdQuoteBorder"), HorizontalRule: style("mdHr"), TableRule: style("mdHr"), ListBullet: style("mdListBullet"),
 		Bold: Bold, Italic: Italic, Underline: Underline, Strikethrough: Strikethrough,
 		HighlightCode: func(code, language string) []string { return Highlight(code, language, current()) },
 		CodeBlockBackground: func(value string) string {

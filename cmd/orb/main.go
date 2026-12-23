@@ -721,10 +721,15 @@ func catalogRefreshOptions(ctx context.Context, agentDir string) aimodels.Refres
 	return options
 }
 
+// forceRefreshKey marks a refresh asked for by hand or by Mitosis, which asks no more than it needs.
+type forceRefreshKey struct{}
+
 func refreshModelCatalogs(ctx context.Context, agentDir string) error {
 	timeoutContext, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	_, err := aimodels.Refresh(timeoutContext, catalogRefreshOptions(ctx, agentDir))
+	options := catalogRefreshOptions(ctx, agentDir)
+	options.Force = ctx.Value(forceRefreshKey{}) != nil
+	_, err := aimodels.Refresh(timeoutContext, options)
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(timeoutContext.Err(), context.DeadlineExceeded) {
 		return errors.New("model catalog refresh timed out")
 	}
@@ -769,9 +774,22 @@ func startStartupModelRefresh(ctx context.Context, mode string, offline, allowNe
 	if !startupModelRefreshEnabled(mode, offline, allowNetwork) || registry == nil {
 		return
 	}
-	go func() {
-		_ = refreshStartupModels(ctx, allowNetwork, agentDir, registry, refresh)
-	}()
+	go keepStartupModels(ctx, func() error { return refreshStartupModels(ctx, allowNetwork, agentDir, registry, refresh) })
+}
+
+// keepStartupModels refreshes a running conversation's models now and as they age: it can stay open
+// for days, and must offer what came out since.
+func keepStartupModels(ctx context.Context, refresh func() error) {
+	tick := time.NewTicker(4 * time.Hour)
+	defer tick.Stop()
+	for {
+		_ = refresh()
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
 }
 
 func refreshStartupModels(ctx context.Context, allowNetwork bool, agentDir string, registry *config.ModelRegistry, refresh func(context.Context, string) error) error {

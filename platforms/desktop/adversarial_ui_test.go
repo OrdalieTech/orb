@@ -46,7 +46,7 @@ func makeAdversarialApp(t *testing.T, numWS int) *app {
 			Where:  "macbook",
 			CWD:    "~/orb-main",
 			Model:  "claude-opus-4-6",
-			Models: []string{"claude-opus-4-6", "claude-sonnet-4-5", "gpt-5.4"},
+			Models: listed("claude-opus-4-6", "claude-sonnet-4-5", "gpt-5.4"),
 			Loaded: true,
 			Busy:   i%3 == 0,
 		})

@@ -460,6 +460,9 @@ func Render(sources Sources) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := Score(catalog, sources.OpenRouter); err != nil {
+		return nil, err
+	}
 	if err := validateCatalog(catalog); err != nil {
 		return nil, err
 	}

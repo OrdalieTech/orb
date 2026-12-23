@@ -41,6 +41,7 @@ import org.robolectric.shadows.ShadowEnvironment
 import org.robolectric.shadows.ShadowLooper
 import tech.ordalie.orb.OrbApp
 import tech.ordalie.orb.core.Ask
+import tech.ordalie.orb.core.Model
 import tech.ordalie.orb.core.Tab
 
 /**
@@ -222,7 +223,7 @@ class ScreenshotsTest {
         dir.deleteRecursively()
     }
 
-    private val fresh = Tab(peer = "me", where = "This phone", model = "anthropic/claude-opus-5-5", thinking = "high", levels = listOf("low", "medium", "high", "xhigh"), models = listOf("anthropic/claude-opus-5-5"))
+    private val fresh = Tab(peer = "me", where = "This phone", model = "anthropic/claude-opus-5-5", thinking = "high", levels = listOf("low", "medium", "high", "xhigh"), models = listOf(Model("anthropic/claude-opus-5-5", "Claude Opus 5.5", 52.0)))
 
     /** Lists say how a conversation stands in words and ink: no stamp in front of any row. */
     private fun noStamps() = Mark.entries.forEach { compose.onAllNodesWithContentDescription(it.word).assertCountEquals(0) }
@@ -463,7 +464,7 @@ class ScreenshotsTest {
     @Test fun settingsGeneral() {
         settingsWorld()
         draw { SettingsSectionScreen(it, Section.General) }
-        until("the default model never came") { compose.onAllNodesWithText("claude-sonnet-5").fetchSemanticsNodes().isNotEmpty() }
+        until("the default model never came") { compose.onAllNodesWithText("Claude Sonnet 5").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("high").assertIsDisplayed()
         shoot("settings-general")
     }
@@ -506,8 +507,9 @@ class ScreenshotsTest {
         until("the rows never came") { rt.view.rows["t-rl"]?.size == rows.length() }
         draw { c -> ModelOverChat(c, rt.view.tab("t-rl")!!) }
         until("the windows never came") { compose.onAllNodesWithText("5h 67%").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("filter 6 models").assertIsDisplayed()
+        compose.onNodeWithText("filter 8 models").assertIsDisplayed()
         compose.onNodeWithText("5h 42%").assertIsDisplayed()
+        compose.onAllNodesWithText("Claude Opus 4.8").assertCountEquals(0)
         compose.onNodeWithText("default").assertIsDisplayed()
         compose.onNodeWithText("providers ›").assertIsDisplayed()
         shoot("model-sheet")
@@ -1185,7 +1187,7 @@ class ScreenshotsTest {
     /** Home's route on the same model: the same spend, never the plan of the conversation that read one last. */
     @Test fun spendHome() {
         gemini()
-        draw(fresh.copy(model = "google/gemini-4-neon", models = listOf("google/gemini-4-neon"))) { Home(it) }
+        draw(fresh.copy(model = "google/gemini-4-neon", models = listOf(Model("google/gemini-4-neon", "Gemini 4 Neon")))) { Home(it) }
         compose.onNodeWithContentDescription(spentOnGoogle).assertIsDisplayed()
         compose.onAllNodesWithText("58%").assertCountEquals(0)
         shoot("spend-home")
@@ -1356,7 +1358,14 @@ class ScreenshotsTest {
         const val WIDE = "w1280dp-h800dp-xhdpi"
         const val QUESTION = "Run the migration on staging now?\nCREATE INDEX CONCURRENTLY invoices_paid_idx ON invoices (paid_at) WHERE status = 'paid'; about 4.2M rows, no table lock."
         val CHOICES = listOf("Run it on staging", "Show me the plan first", "Not now")
-        val MODELS = listOf("anthropic/claude-opus-5-5", "anthropic/claude-sonnet-5", "anthropic/claude-haiku-5", "openai-codex/gpt-5.5", "openai-codex/gpt-5.5-mini", "google/gemini-3-pro")
+        private fun model(id: String, name: String, score: Int = 0, older: Boolean = false) =
+            JSONObject().put("id", id).put("name", name).apply { if (score > 0) put("score", score); if (older) put("older", true) }
+        val MODELS = listOf(
+            model("anthropic/claude-opus-5-5", "Claude Opus 5.5", 52), model("anthropic/claude-sonnet-5", "Claude Sonnet 5", 45), model("anthropic/claude-haiku-5", "Claude Haiku 5"),
+            model("anthropic/claude-opus-4-8", "Claude Opus 4.8", 41, older = true),
+            model("openai-codex/gpt-5.5", "GPT-5.5", 50), model("openai-codex/gpt-5.5-mini", "GPT-5.5 mini", 33), model("openai-codex/gpt-5.1", "GPT-5.1", 36, older = true),
+            model("google/gemini-3-pro", "Gemini 3 Pro", 41),
+        )
         val CODE = """
             func (b *Bucket) tryConsume(now, n int64) bool {
                 for {

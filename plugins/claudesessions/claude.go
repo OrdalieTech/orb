@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -25,9 +26,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/OrdalieTech/orb/agent"
 	"github.com/OrdalieTech/orb/agent/extensions"
 	"github.com/OrdalieTech/orb/agent/session"
 	"github.com/OrdalieTech/orb/ai"
+	"github.com/OrdalieTech/orb/ai/auth/accounts"
 	"github.com/OrdalieTech/orb/engine"
 	"github.com/OrdalieTech/orb/engine/harness"
 	"github.com/OrdalieTech/orb/internal/jsonschema"
@@ -41,7 +44,7 @@ import (
 )
 
 const Name = "claude-sessions"
-const SDKVersion = "0.3.280"
+const SDKVersion = "0.3.354"
 
 //go:embed host.mjs
 var hostSource string
@@ -64,6 +67,8 @@ type Options struct {
 	// Account resolves the selected Claude account's directory through Orb's
 	// auth pipeline; empty runs with the user's own Claude Code login.
 	Account func(context.Context) string
+	// Failover, with a Store, pauses an account Claude refuses and sends the prompt on another.
+	Failover agent.AccountFailover
 	// Activity observes native tasks independently of tool-call and turn completion.
 	Activity func(work.Record)
 }
@@ -209,6 +214,8 @@ type host struct {
 	mcp      *serve.Pipe
 	// tasks outlives a turn: a background task may finish while a later one runs.
 	tasks map[string]*nativeTask
+	// limits is the last subscription reading, which Claude sends only as it changes.
+	limits subscriptionLimits
 }
 
 // nativeTask is a native task Orb may announce; shown once it is a subagent or in the background.
@@ -355,13 +362,27 @@ func (d *Driver) Close() {
 	}
 }
 
+// errRefused ends an attempt whose account Claude refused before it answered anything.
+var errRefused = errors.New("claude refused the account")
+
 func (d *Driver) turn(ctx context.Context, prompts engine.AgentMessages, config engine.AgentLoopConfig, emit engine.EventSink) error {
+	tried := map[string]bool{}
+	for {
+		if err := d.attempt(ctx, prompts, config, emit, tried); !errors.Is(err, errRefused) {
+			return err
+		}
+	}
+}
+
+// attempt runs one native turn on the account Orb's auth resolves now. A refusal ends it with
+// errRefused only the first time the turn tries that account.
+func (d *Driver) attempt(ctx context.Context, prompts engine.AgentMessages, config engine.AgentLoopConfig, emit engine.EventSink, tried map[string]bool) error {
 	model := config.Model
 	content, err := nativeContent(ctx, prompts, config.ConvertToLLM)
 	if err != nil {
 		return err
 	}
-	start := map[string]any{"type": "start", "sdk": d.options.SDK, "claude": d.options.Claude, "cwd": d.options.Manager.GetCWD(), "model": model.ID, "permissionMode": nativeMode(d.options.Manager), "append": d.options.Context}
+	start := map[string]any{"type": "start", "sdk": runnableSDK(d.options.SDK), "claude": d.options.Claude, "cwd": d.options.Manager.GetCWD(), "model": model.ID, "permissionMode": nativeMode(d.options.Manager), "append": d.options.Context}
 	var info modelInfo
 	_ = json.Unmarshal(model.Compat, &info)
 	level := ai.ModelThinkingOff
@@ -377,7 +398,7 @@ func (d *Driver) turn(ctx context.Context, prompts engine.AgentMessages, config 
 	if slices.Contains(info.Levels, string(level)) {
 		start["effort"] = level
 	}
-	env := d.options.Env
+	env, account, sent := d.options.Env, "", time.Now()
 	if d.options.Account != nil {
 		if dir := d.options.Account(ctx); dir != "" {
 			if err := prepareAccount(dir, env); err != nil {
@@ -386,6 +407,9 @@ func (d *Driver) turn(ctx context.Context, prompts engine.AgentMessages, config 
 			env = withConfigDir(env, dir)
 			// An account change restarts the host, which resumes the same conversation.
 			start["account"] = dir
+		}
+		if d.options.Failover.Store != nil {
+			account = d.options.Failover.Account(ctx, Name)
 		}
 	}
 	key, _ := json.Marshal(start)
@@ -452,7 +476,8 @@ func (d *Driver) turn(ctx context.Context, prompts engine.AgentMessages, config 
 		return err
 	}
 
-	translator := translation{driver: d, ctx: ctx, emit: emit, model: model.ID, tools: map[string]string{}, tasks: h.tasks}
+	translator := translation{driver: d, ctx: ctx, emit: emit, model: model.ID, tools: map[string]string{}, tasks: h.tasks, account: account, finalTry: tried[account], limits: &h.limits}
+	tried[account] = true
 	// An unacknowledged task is unknown, never successful merely because its parent ended.
 	defer func() {
 		for _, task := range translator.tasks {
@@ -488,6 +513,9 @@ func (d *Driver) turn(ctx context.Context, prompts engine.AgentMessages, config 
 				h.last = lastMessage(d.options.Manager, 0)
 				if ctx.Err() != nil {
 					return translator.abort()
+				}
+				if translator.spoke && !translator.errored {
+					d.options.Failover.Answered(ctx, Name, account, sent)
 				}
 				return nil
 			}
@@ -709,6 +737,10 @@ type translation struct {
 	idle            bool // Claude's reply ended; the turn waits on native tasks
 	progress        map[string]int
 	tasks           map[string]*nativeTask
+	account         string              // the account the turn runs on, "" when Orb has no say in it
+	finalTry        bool                // the turn already ran on it, so no other account is left
+	limits          *subscriptionLimits // the last reading of its plan
+	spoke           bool                // Claude answered something, so the prompt never goes out again
 }
 
 type nativeUsage struct {
@@ -795,6 +827,9 @@ func (t *translation) event(raw json.RawMessage) error {
 			return nil
 		}
 		event.Limits.ObservedAt = time.Now()
+		if t.limits != nil {
+			*t.limits = event.Limits
+		}
 		for key := range event.Limits.UnifiedWindows {
 			if limitLabel(key) == "" {
 				delete(event.Limits.UnifiedWindows, key)
@@ -958,6 +993,13 @@ func (t *translation) event(raw json.RawMessage) error {
 				return nil
 			}
 		}
+		advice := ""
+		if refusal := t.refusal(e.Error, m); refusal != nil && !t.spoke && t.account != "" {
+			var again bool
+			if again, advice = t.driver.options.Failover.Refused(t.ctx, Name, t.account, *refusal); again && !t.finalTry {
+				return errors.Join(t.notice("Claude refused this account, trying the next one: "+refusal.Message), errRefused)
+			}
+		}
 		// Synthetic records (API errors, notices) arrive without a stream.
 		if err := t.begin(t.message(m), ""); err != nil {
 			return err
@@ -968,6 +1010,9 @@ func (t *translation) event(raw json.RawMessage) error {
 				if content, ok := block.(*ai.TextContent); ok {
 					text = append(text, content.Text)
 				}
+			}
+			if advice != "" {
+				text = append(text, advice)
 			}
 			reason := strings.Join(text, "\n")
 			t.partial.Content, t.partial.StopReason, t.partial.ErrorMessage, t.errored = ai.AssistantContent{}, ai.StopReasonError, &reason, true
@@ -1031,6 +1076,40 @@ func (t *translation) event(raw json.RawMessage) error {
 		return t.endTurn()
 	}
 	return nil
+}
+
+var limitText = regexp.MustCompile(`(?i)hit your .*limit|usage limit`)
+
+// refusal reads the error of a synthetic record as the account's own, or nil for one another
+// account would meet too: an overload, a passing rate limit, the network, the request.
+func (t *translation) refusal(kind string, m nativeMessage) *accounts.Refusal {
+	var text []string
+	for _, block := range m.Content {
+		if block.Type == "text" {
+			text = append(text, block.Text)
+		}
+	}
+	refusal := &accounts.Refusal{Reason: accounts.PauseLimit, Message: strings.Join(text, " ")}
+	switch kind {
+	case "authentication_failed", "oauth_org_not_allowed", "account_on_hold", "verification_required":
+		refusal.Reason = accounts.PauseRefused
+	case "billing_error":
+	case "rate_limit":
+		spent := t.limits != nil && t.limits.Status == "rejected"
+		if !spent && !limitText.MatchString(refusal.Message) {
+			return nil
+		}
+		if spent && t.limits.ResetsAt > 0 {
+			refusal.Until = time.Unix(t.limits.ResetsAt, 0)
+			// One model's week leaves the account its other models: look again soon.
+			if soon := time.Now().Add(time.Hour); (t.limits.RateLimitType == "seven_day_opus" || t.limits.RateLimitType == "seven_day_sonnet") && refusal.Until.After(soon) {
+				refusal.Until = soon
+			}
+		}
+	default:
+		return nil
+	}
+	return refusal
 }
 
 func toolResultContent(raw json.RawMessage) (ai.ToolResultContent, error) {
@@ -1152,6 +1231,7 @@ func (t *translation) begin(m *ai.AssistantMessage, id string) error {
 			return err
 		}
 	}
+	t.spoke = true
 	t.partial, t.partialID, t.blocks, t.args = m, id, map[int]int{}, map[int]*strings.Builder{}
 	return t.emit(t.ctx, engine.MessageStartEvent{Message: m})
 }

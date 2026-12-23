@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"image"
 	"image/png"
 	"os"
@@ -74,28 +75,54 @@ func TestDroppedImageAttachesBytes(t *testing.T) {
 		data, err := os.ReadFile(dropped)
 		return data, mimeType, err
 	})
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		mode.mu.Lock()
-		busy := mode.attachingImages != 0
-		mode.mu.Unlock()
-		if !busy {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("image attachment did not finish")
-		}
-		time.Sleep(time.Millisecond)
-	}
-	if got := mode.editor.GetText(); got != "[Image #1]" {
-		t.Fatalf("image marker = %q", got)
-	}
+	waitUntil(t, "image marker", func() bool { return mode.editor.GetText() == "[Image #1]" })
+	waitUntil(t, "attached image", func() bool { return len(mode.imagesIn("[Image #1]")) == 1 })
 	mode.inputCh = make(chan inputEntry, 1)
 	mode.setupEditorSubmitHandler()
 	mode.editor.OnSubmit(mode.editor.GetText())
 	entry := <-mode.inputCh
 	if entry.text != "[Image #1]" || len(entry.images) != 1 || entry.images[0].MimeType != "image/png" || entry.images[0].Data != base64.StdEncoding.EncodeToString(encoded.Bytes()) {
 		t.Fatal("dropped image bytes were not attached")
+	}
+}
+
+// Enter pressed while an image is still being read sends the message with the image once it is there.
+func TestEnterWaitsForTheImage(t *testing.T) {
+	mode := &InteractiveMode{ui: tui.NewTUI(newFakeTerminal(80, 24)), inputCh: make(chan inputEntry, 1)}
+	mode.editor = NewCustomEditor(mode.ui, tui.EditorTheme{}, NewAppKeybindings(nil))
+	mode.setupEditorSubmitHandler()
+	var encoded bytes.Buffer
+	if err := png.Encode(&encoded, image.NewRGBA(image.Rect(0, 0, 8, 8))); err != nil {
+		t.Fatal(err)
+	}
+	read := make(chan struct{})
+	mode.attachImage(func() ([]byte, string, error) {
+		<-read
+		return encoded.Bytes(), "image/png", nil
+	})
+	mode.editor.SetText("match this ")
+	mode.editor.HandleInput(tui.KeyEvent{Raw: "\r"})
+	select {
+	case entry := <-mode.inputCh:
+		t.Fatalf("the message left without its image: %#v", entry)
+	case <-time.After(20 * time.Millisecond):
+	}
+	mode.attachImage(func() ([]byte, string, error) { return nil, "", errors.New("unreadable") })
+	waitUntil(t, "the failed image", func() bool { mode.mu.Lock(); defer mode.mu.Unlock(); return mode.attachingImages == 1 })
+	close(read)
+	waitUntil(t, "the image", func() bool { return len(mode.imagesIn(mode.editor.GetText())) == 1 })
+	time.Sleep(5 * time.Millisecond)
+	if len(mode.inputCh) != 0 {
+		t.Fatal("sent although an image could not be read")
+	}
+	mode.editor.HandleInput(tui.KeyEvent{Raw: "\r"})
+	select {
+	case entry := <-mode.inputCh:
+		if len(entry.images) != 1 || !strings.Contains(entry.text, "[Image #1]") || mode.editor.GetText() != "" {
+			t.Fatalf("sent %q with %d images, draft %q", entry.text, len(entry.images), mode.editor.GetText())
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the message was never sent")
 	}
 }
 

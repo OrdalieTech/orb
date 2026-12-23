@@ -259,8 +259,8 @@ model selector) keep 24 of margin to the window edge and scroll inside. Checked 
   under it. When it lands, that bubble leaves as the real one appears in its place in the log, so
   nothing shows twice. Sending during a run steers it by default
   (owner, 2026-12-21, "by default it should be steering"): the send key reads `steer` and Enter
-  steers; `⌘⏎` (`Ctrl+Enter` off the Mac) queues for when the run ends, and touch screens put a
-  quiet `queue` key beside send. A command or a `!` line is sent as it is, never steered.
+  steers; `⌘⏎` (`Ctrl+Enter` off the Mac) queues for when the run ends, and touch screens put
+  quiet stop and `queue` keys beside send, in the room of the context and usage instruments. A command or a `!` line is sent as it is, never steered.
 - **Your last message.** While the user's latest message is scrolled above the log's top edge, a
   row sits under the header: 28 tall, the full column width, solid on the composer's fill at
   radius 8, `↑` and the message's first line in Orb Sans 12.5 `meta`, cut with an
@@ -307,7 +307,11 @@ model selector) keep 24 of margin to the window edge and scroll inside. Checked 
   last (the summary says how long ago), refreshing in place: a 2px `faint` read line under the
   summary while it reads, numbers easing to their new values, never a blank or loading screen.
   An account with no window read says so in `faint` on its row (`no limits reported`, or
-  `not read yet` before its first read), never an empty row. Narrow panes (under 720) stack the
+  `not read yet` before its first read), never an empty row. One Orb left out says why and when
+  it is tried again (`not connected, next try 16:04`, `limit reached, next try 16:04`), and a
+  refused login draws no window: its last reading no longer means anything. In Settings the same
+  words follow its provider and plan, and a refused login's action is `reconnect`, which opens its
+  provider's sign-in; the machine's own login, renewed outside Orb, has none. Narrow panes (under 720) stack the
   current account: its name and numbers first, then the orbits at most 300 wide, centred; names
   and accounts wrap to two lines rather than cut. Phone width puts each other account's bars
   under its name.
@@ -381,9 +385,19 @@ another agent started names its starter in its header and in search (`<device> �
 **Model selector.** A small panel anchored to the composer's model chip (300 wide; a short
 bottom sheet on phones), one fill step up, flat: typing filters at once (no search box, a
 `filter 11 models` hint); models grouped by provider with the provider's 5-hour window used on
-the right (amber from 50%); a row per model in Term Curly 13, a tick on the current one,
-`default` on the default one (settable from the row); one row of reasoning keys; a footer with
-the account and `providers ›`. Prototype `v19-model-*`.
+the right (amber from 50%); a row per model, its name as people say it (`Claude Opus 5.6`, never
+the alias it runs under) in Orb Sans 13.5, a tick on the current one, `default` on the default one
+(settable from the row); one row of reasoning keys; a footer with the account and `providers ›`.
+Prototype `v19-model-*`.
+Only good, current models are in sight (owner, 2026-12-22): the newest of each family, scoring at
+least half of the best on the Artificial Analysis Intelligence Index, best first, plus the current
+and the default one whatever they are. The rest wait behind one quiet `147 older models` line at
+the end of the list, which unfolds them in their provider's group; typing always searches them
+all. The view decides (`score`, `older` on each model); apps only draw it. A measured model shows
+its score at the right end of its row, Term Curly 12 in `faint`, with a 28-wide bar under it on
+`track` (score out of the best one listed) in `fg`; one not measured yet shows nothing there.
+The scores' source is named once, beside the older line: `scores: Artificial Analysis`. The
+composer's chip and Settings write the model's name too.
 
 **Files and the editor.** Writing a file is as quick as writing a note:
 
@@ -499,6 +513,24 @@ moves through the gallery. Zoom eases in 160 ms, without easing under reduced mo
   circles, value in Orb Sans 14.5 above a lowercase caption.
 - **Keys.** Radius-2 `recessed` blocks with the key glyph in Term Curly (`⌘N`, `/`, `esc`, `⏎`).
 - **Title card.** Kanji (squeezed) with a plain sentence-case word beside it, baseline aligned.
+
+## Terminal
+
+The terminal shows one conversation with the same instruments, in the user's own terminal colours.
+
+- **Running is amber**, as everywhere: the pulsing dot, the clock at the end of the row under way
+  and the stamp. The composer's top border carries 作業中, what goes on and the run's clock; an
+  extension's own indicator replaces the stamp.
+- **Run timeline.** Drawn in pixels where the terminal can (Ghostty, kitty, Herdr), in line
+  characters elsewhere. A working batch carries it at the right of its row, up to 28 cells, before
+  its clock; an opened batch across its width under the header. Its nodes, climb and last-10 rule are
+  the apps', and nodes glide to their new place.
+- **Images** are thumbnails with rounded corners and a hairline: 44 by 10 cells at most in a
+  message or an opened step, 30 by 6 under a closed batch, 24 by 5 for those the draft carries, at the
+  right edge above the composer for as long as their `[Image #N]` is in the text. They scroll with
+  the text. A click shows one as large as the terminal allows, over the page, with its size below;
+  the arrows go to its neighbours and esc or a click closes it.
+- **Tables** are open: a hairline under the header and space between the columns.
 
 ## Motion
 

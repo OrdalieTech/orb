@@ -640,9 +640,9 @@ func providerLabel(host any, provider string) string {
 }
 
 // showProviders lists every connected account, the provider in use first, with its plan limits
-// while the provider-usage plugin is on. Enter switches to the selected account, keeping the
+// while the provider-usage plugin is on, and why one is paused. Enter switches to the selected account, keeping the
 // model, and the cursor starts on the current provider's other account with the most quota left;
-// Tab, or Enter on the account in use, manages an account.
+// Tab, or Enter on the account in use or one the provider refused, manages an account.
 func (mode *InteractiveMode) showProviders(host InteractiveProviderHost) {
 	mode.mu.Lock()
 	if mode.providersOpen {
@@ -734,6 +734,16 @@ func (mode *InteractiveMode) showProviders(host InteractiveProviderHost) {
 			default:
 				cells = append(cells, theme.FG("dim", "…"))
 			}
+			if account.Pause != nil {
+				status := "not connected"
+				if account.Pause.Reason == accounts.PauseLimit {
+					status = "limit reached"
+				}
+				if account.Pause.Reason == accounts.PauseRefused || len(cells) == 2 && (readings[i] == nil || len(readings[i].Windows) == 0) {
+					cells = cells[:1]
+				}
+				cells, detail = append(cells, theme.FG("error", status)), []string{strings.Join(append([]string{pauseDetail(account)}, detail...), " · ")}
+			}
 			result = append(result, tui.GridRow{Value: strconv.Itoa(i), Cells: cells, Search: account.Provider + " " + account.Name, Detail: detail})
 			if i+1 == len(connected) || connected[i+1].Provider != account.Provider {
 				result = append(result, tui.GridRow{Value: "add:" + account.Provider, Cells: []string{"+ Add account"}, Search: account.Provider + " add account"})
@@ -760,7 +770,7 @@ func (mode *InteractiveMode) showProviders(host InteractiveProviderHost) {
 	}
 	target := -1
 	for i, account := range connected {
-		if account.Provider == current && !account.Active && (target < 0 || left(i) > left(target)) {
+		if account.Provider == current && !account.Active && account.Pause == nil && (target < 0 || left(i) > left(target)) {
 			target = i
 		}
 	}
@@ -860,12 +870,24 @@ func (mode *InteractiveMode) chooseProvider(host InteractiveProviderHost, connec
 		if err != nil || index < 0 || index >= len(connected) {
 			return
 		}
-		if manage || connected[index].Active {
+		if pause := connected[index].Pause; manage || connected[index].Active || pause != nil && pause.Reason == accounts.PauseRefused {
 			mode.manageProviderAccount(ctx, host, connected[index])
 		} else {
 			mode.switchProviderAccount(ctx, host, connected[index])
 		}
 	}
+}
+
+// pauseDetail is when Orb tries a paused account again, then what its provider said.
+func pauseDetail(account accounts.Account) string {
+	parts := []string{"tried again at " + resetTime(account.Pause.Until)}
+	if account.ID == "ambient" && account.Pause.Reason == accounts.PauseRefused {
+		parts = append(parts, "signed in outside Orb, renew it there")
+	}
+	if said := strings.Join(strings.Fields(account.Pause.Message), " "); said != "" {
+		parts = append(parts, said)
+	}
+	return strings.Join(parts, " · ")
 }
 
 // quotaCell is a window's name, an eight-step bar and the share left, colored as it runs low.
@@ -988,9 +1010,14 @@ func (mode *InteractiveMode) manageProviderAccount(ctx context.Context, host Int
 	add := func(value, label string) {
 		rows = append(rows, tui.GridRow{Value: value, Cells: []string{label}, Search: label})
 	}
-	add("rename", "Rename account")
 	if mutable {
 		add("reconnect", "Reconnect")
+	}
+	if account.Pause != nil {
+		add("select", "Try again now")
+	}
+	add("rename", "Rename account")
+	if mutable {
 		add("remove", "Disconnect")
 	}
 	action, ok := mode.providerMenu(ctx, providerLabel(host, account.Provider)+" · "+account.Name, rows)
@@ -999,6 +1026,10 @@ func (mode *InteractiveMode) manageProviderAccount(ctx context.Context, host Int
 	}
 	if action == "reconnect" {
 		mode.connectProviderAccount(ctx, account.Provider, &account)
+		return
+	}
+	if action == "select" {
+		mode.switchProviderAccount(ctx, host, account)
 		return
 	}
 	name := ""

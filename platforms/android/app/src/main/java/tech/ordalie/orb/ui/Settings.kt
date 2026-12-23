@@ -128,7 +128,7 @@ private fun ColumnScope.GeneralPage(c: Ctx) {
         }
         SetGroup("new conversations") {
             SetRow("Model", "For conversations started here.") {
-                DropdownKey(def?.model?.substringAfter('/')?.ifEmpty { null } ?: "none") { if (def != null && def.models.isNotEmpty()) c.deck(def) else c.nav.go(Screen.Providers(self)) }
+                DropdownKey(def?.modelName?.ifEmpty { null } ?: "none") { if (def != null && def.models.isNotEmpty()) c.deck(def) else c.nav.go(Screen.Providers(self)) }
             }
             if (def != null && def.levels.isNotEmpty()) SetRow("Reasoning") {
                 fun pick(level: String) { c.rt.scope.launch { v.makeDefault(self, def.model, level) } }

@@ -618,7 +618,9 @@ function createOrbStore() {
 
   function displayTree() {
     const tree = currentTree();
-    return (zoomedTileId && findLeaf(tree, zoomedTileId)) || tree;
+    // A phone has room for one pane: a split opened on a wide window shows the one in use.
+    const only = wide ? zoomedTileId : currentActiveTileId();
+    return (only && findLeaf(tree, only)) || tree;
   }
 
   function currentActiveTileId() {
@@ -1923,7 +1925,7 @@ function createOrbStore() {
     get tileTree() { return currentTree(); },
     get activeTileId() { return currentActiveTileId(); },
     get zoomedTileId() { return zoomedTileId; },
-    get isSplit() { return isSplit(); },
+    get isSplit() { return wide && isSplit(); },
     get displayTree() { return displayTree(); },
     get visibleTabs() { return overview || mitosisMap || (usageOpen && wide) ? [] : visibleTabIds(displayTree()); },
     get shown() { return activeTabId(); },

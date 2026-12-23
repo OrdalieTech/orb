@@ -140,6 +140,7 @@
     background: var(--panel);
   }
   .head {
+    container-type: inline-size;
     display: flex;
     align-items: center;
     gap: 12px;
@@ -278,8 +279,8 @@
     .fig .cap { display: none; }
     .dock { padding: 0 10px calc(10px + var(--sab)); }
   }
-  /* The narrowest phones give the title the room: the run's clock stays, the cost goes. */
-  @media (max-width: 419px) {
+  /* The narrowest panes and phones give the title the room: the run's clock stays, the cost goes. */
+  @container (max-width: 419px) {
     .fig.cost { display: none; }
   }
 </style>

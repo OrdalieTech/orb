@@ -127,7 +127,7 @@ func providers() []provider {
 				return addMissing(ctx.modelsDevModels("anthropic", devOptions{
 					api: ai.APIAnthropicMessages, baseURL: "https://api.anthropic.com",
 					mapModel: func(m *model, _ sourceModel) *model {
-						if slices.Contains([]string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"}, m.ID) {
+						if claude55Pattern().MatchString(m.ID) {
 							m.mergeThinking(claude55ThinkingLevels(m.ID))
 						}
 						if m.ID == "claude-opus-4-6" || m.ID == "claude-sonnet-4-6" {
@@ -139,6 +139,13 @@ func providers() []provider {
 					// Released 2026-11-09; models.dev does not list it for Anthropic yet.
 					&model{Model: ai.Model{ID: "claude-fable-5-2", Name: "Claude Fable 5.2", API: ai.APIAnthropicMessages, BaseURL: "https://api.anthropic.com",
 						Provider: "anthropic", Reasoning: true, Input: ai.InputModalities{ai.InputText, ai.InputImage}, Cost: rates(8, 40, .2, 10),
+						ContextWindow: 1000000, MaxTokens: 128000}},
+					// Released 2026-12-21, after the pinned models.dev snapshot.
+					&model{Model: ai.Model{ID: "claude-opus-5-6", Name: "Claude Opus 5.6", API: ai.APIAnthropicMessages, BaseURL: "https://api.anthropic.com",
+						Provider: "anthropic", Reasoning: true, Input: ai.InputModalities{ai.InputText, ai.InputImage}, Cost: rates(4, 20, .2, 5),
+						ContextWindow: 1000000, MaxTokens: 128000}},
+					&model{Model: ai.Model{ID: "claude-sonnet-5-6", Name: "Claude Sonnet 5.6", API: ai.APIAnthropicMessages, BaseURL: "https://api.anthropic.com",
+						Provider: "anthropic", Reasoning: true, Input: ai.InputModalities{ai.InputText, ai.InputImage}, Cost: rates(2, 10, .1, 2.5),
 						ContextWindow: 1000000, MaxTokens: 128000}})
 			},
 			finalize: func(m *model, _ *buildContext) {
@@ -552,7 +559,7 @@ func githubCopilot() provider {
 					default:
 						m.compat = compat("supportsStore", false, "supportsReasoningEffort", false)
 					}
-					if m.ID == "claude-opus-5.5" {
+					if strings.HasPrefix(m.ID, "claude-opus-") && claude55Pattern().MatchString(m.ID) {
 						m.mergeThinking(claude55ThinkingLevels(m.ID))
 					}
 					return m

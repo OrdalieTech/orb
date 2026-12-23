@@ -158,6 +158,29 @@ func TestCatalogTakesPiProviderFixes(t *testing.T) {
 	}
 }
 
+// Opus and Sonnet 5.6 reject thinking disabled and a changed prefix, as 5.5 does: no "off", and
+// the managed effort that sends drop_block.
+func TestCatalogKeepsClaude55RulesOn56(t *testing.T) {
+	catalog, err := Generate(pinnedSources(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"claude-opus-5-6", "claude-sonnet-5-6"} {
+		m, ok := catalog["anthropic"][id]
+		if !ok || m.ThinkingLevelMap == nil {
+			t.Fatalf("anthropic/%s: found %v, levels %v", id, ok, m.ThinkingLevelMap)
+		}
+		if off, listed := (*m.ThinkingLevelMap)[ai.ModelThinkingOff]; !listed || off != nil {
+			t.Errorf("%s still offers off", id)
+		}
+		for _, want := range []string{"supportsMidConvoEffort", "supportsMidConvoSystemMessages", "supportsMidConvoToolChanges"} {
+			if !strings.Contains(string(m.Compat), `"`+want+`":true`) {
+				t.Errorf("%s compat = %s, want %s", id, m.Compat, want)
+			}
+		}
+	}
+}
+
 // pi 1.5.1 catalog changes the F2 compat fixture does not cover.
 func TestCatalogTakesPi151Changes(t *testing.T) {
 	catalog, err := Generate(pinnedSources(t))

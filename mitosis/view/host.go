@@ -62,6 +62,11 @@ type Account struct {
 	Active       bool     `json:"active,omitempty"`
 	Plan         string   `json:"plan,omitempty"`
 	Windows      []Window `json:"windows,omitempty"`
+	// Paused is why the provider's last refusal keeps the account out of use: "refused", its
+	// sign-in or access, or "limit". Due is when it gets another try, Refusal what the provider said.
+	Paused  string `json:"paused,omitempty"`
+	Due     int64  `json:"due,omitempty"`
+	Refusal string `json:"refusal,omitempty"`
 }
 
 // Login is a sign-in a machine runs for this app, as the TUI's /login runs it.
@@ -362,23 +367,25 @@ func (a *App) slow(in intent) func() (any, error) {
 		return call(func() (any, error) {
 			var r struct {
 				Models []struct {
-					Model, Thinking string
-					Default         bool
-					Levels          []string
+					Model, Name, Thinking string
+					Score                 float64
+					Default, Older        bool
+					Levels                []string
 				}
 			}
 			if err := host("host.models", "list its models", struct{}{}, &r); err != nil {
 				return nil, err
 			}
 			out := struct {
-				Models   []string `json:"models"`
+				Models   []Model  `json:"models"`
 				Default  string   `json:"default"`
 				Thinking string   `json:"thinking,omitempty"`
 				Levels   []string `json:"levels,omitempty"`
-			}{Models: []string{}}
+			}{Models: []Model{}}
 			for _, m := range r.Models {
 				if m.Model != "" {
-					out.Models = append(out.Models, m.Model)
+					_, id, _ := strings.Cut(m.Model, "/")
+					out.Models = append(out.Models, Model{ID: m.Model, Name: cmp.Or(m.Name, id), Score: m.Score, Older: m.Older})
 				}
 				if m.Default {
 					out.Default, out.Thinking, out.Levels = m.Model, m.Thinking, m.Levels
@@ -827,6 +834,10 @@ func accounts(rows []json.RawMessage) []Account {
 	for _, raw := range rows {
 		var r struct {
 			Account
+			Pause *struct {
+				Reason, Message string
+				Until           time.Time
+			}
 			Usage *struct {
 				Plan    string
 				Windows []struct {
@@ -844,6 +855,9 @@ func accounts(rows []json.RawMessage) []Account {
 			for _, w := range u.Windows {
 				r.Windows = append(r.Windows, Window{w.Name, w.Remaining, max(0, w.ResetsAt.UnixMilli()), span(w.Name)})
 			}
+		}
+		if r.Pause != nil {
+			r.Paused, r.Due, r.Refusal = r.Pause.Reason, r.Pause.Until.UnixMilli(), r.Pause.Message
 		}
 		out = append(out, r.Account)
 	}

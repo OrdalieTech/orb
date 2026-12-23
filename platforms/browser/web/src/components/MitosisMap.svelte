@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { orb } from "../lib/store.svelte.js";
   import { base, named, word } from "../lib/utils.js";
+  import { modelName } from "../lib/settings.js";
 
   let filter = $state("all"); // "all" | "live"
   let hoveredKey = $state(""); // machine id or session id
@@ -116,7 +117,7 @@
           entryKey: entry?.key || "",
           peer: m.id,
           title: named(t.title),
-          meta: t.ask ? (t.ask.title || "approval required") : base(t.cwd) || t.model?.split("/").slice(1).join("/") || "",
+          meta: t.ask ? (t.ask.title || "approval required") : base(t.cwd) || modelName(t.model, t.models),
           status: t.ask ? "needs you" : t.busy ? "working" : t.asleep ? "asleep" : "idle",
           busy: !!t.busy,
           asks: !!t.ask,

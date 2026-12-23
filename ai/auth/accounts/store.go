@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -28,6 +29,8 @@ type Account struct {
 	ID, Provider, Name string
 	Type               auth.CredentialType
 	Active             bool
+	// Pause is set while the provider's last refusal keeps the account out of use on this device.
+	Pause *Pause
 }
 
 type record struct {
@@ -47,6 +50,8 @@ type document struct {
 	Rotation map[string]int    `json:"rotation,omitempty"`
 	// Chosen counts each provider's explicit choices of an account on this device.
 	Chosen map[string]int `json:"chosen,omitempty"`
+	// Paused holds this device's refused accounts, by pauseKey, until an answer or a new sign-in.
+	Paused map[string]Pause `json:"paused,omitempty"`
 }
 
 type Store struct {
@@ -131,7 +136,7 @@ func (s *Store) Accounts(ctx context.Context) ([]Account, error) {
 		if name == "" {
 			name = credentialName(credential)
 		}
-		rows = append(rows, Account{ID: DefaultID, Provider: a.ProviderID, Name: name, Type: a.Type, Active: d.Active[a.ProviderID] == ""})
+		rows = append(rows, Account{ID: DefaultID, Provider: a.ProviderID, Name: name, Type: a.Type, Active: d.Active[a.ProviderID] == "", Pause: d.pause(a.ProviderID, DefaultID)})
 	}
 	autoActive := map[string]bool{}
 	for _, a := range d.Accounts {
@@ -140,9 +145,23 @@ func (s *Store) Accounts(ctx context.Context) ([]Account, error) {
 		if selected == "" && !d.Ambient[a.Provider] && !hasBase[a.Provider] && !autoActive[a.Provider] {
 			active, autoActive[a.Provider] = true, true
 		}
-		rows = append(rows, Account{ID: a.ID, Provider: a.Provider, Name: a.Name, Type: a.Credential.Type, Active: active})
+		rows = append(rows, Account{ID: a.ID, Provider: a.Provider, Name: a.Name, Type: a.Credential.Type, Active: active, Pause: d.pause(a.Provider, a.ID)})
 	}
+	numberUnnamed(rows)
 	return rows, nil
+}
+
+// numberUnnamed tells a provider's accounts that nothing names apart: Default, Default 2.
+func numberUnnamed(rows []Account) {
+	seen := map[string]int{}
+	for i, row := range rows {
+		if row.Name != unnamed {
+			continue
+		}
+		if seen[row.Provider]++; seen[row.Provider] > 1 {
+			rows[i].Name = fmt.Sprintf("%s %d", unnamed, seen[row.Provider])
+		}
+	}
 }
 
 func (s *Store) Add(ctx context.Context, provider, name string, credential *auth.Credential) (Account, error) {
@@ -193,6 +212,7 @@ func (s *Store) Add(ctx context.Context, provider, name string, credential *auth
 				result.Name = existing
 			}
 			delete(d.Active, provider)
+			d.resume(provider, DefaultID)
 			return nil
 		}
 		for i, a := range d.Accounts {
@@ -206,6 +226,7 @@ func (s *Store) Add(ctx context.Context, provider, name string, credential *auth
 				result.Name = d.Accounts[i].Name
 				d.Active[provider] = a.ID
 				delete(d.Removed, a.ID)
+				d.resume(provider, a.ID)
 				return nil
 			}
 		}
@@ -315,6 +336,7 @@ func (s *Store) Rename(ctx context.Context, provider, id, name string) error {
 
 func (s *Store) Select(ctx context.Context, provider, id string) error {
 	return s.update(ctx, func(d *document) error {
+		d.resume(provider, id)
 		if id == DefaultID {
 			credential, err := s.base.Read(ctx, provider)
 			if err != nil {
@@ -356,6 +378,7 @@ func (s *Store) Deselect(ctx context.Context, provider string) error {
 			d.Ambient = map[string]bool{}
 		}
 		d.Ambient[provider] = true
+		d.resume(provider, DefaultID)
 		choose(d, provider)
 		return nil
 	})
@@ -383,6 +406,7 @@ func (s *Store) Remove(ctx context.Context, provider, id string) error {
 		if d.Active[provider] == id {
 			delete(d.Active, provider)
 		}
+		d.resume(provider, id)
 		return nil
 	})
 }
@@ -464,11 +488,17 @@ func (s *Store) providerAccounts(ctx context.Context, d *document, provider, amb
 			Name:     name,
 			Type:     base.Type,
 			Active:   d.Active[provider] == "",
+			Pause:    d.pause(provider, DefaultID),
 		})
 	} else if ambient != "" && !slices.ContainsFunc(d.Accounts, func(a record) bool {
-		return a.Provider == provider && strings.EqualFold(extraString(a.Credential, "email"), ambient)
+		if a.Provider != provider || !strings.EqualFold(extraString(a.Credential, "email"), ambient) {
+			return false
+		}
+		// The same subscription through a sign-in that no longer works leaves the ambient one its turn.
+		paused := d.pause(provider, a.ID)
+		return paused == nil || paused.Reason != PauseRefused
 	}) {
-		list = append(list, Account{ID: DefaultID, Provider: provider, Name: ambient, Type: auth.CredentialOAuth, Active: d.Active[provider] == ""})
+		list = append(list, Account{ID: DefaultID, Provider: provider, Name: ambient, Type: auth.CredentialOAuth, Active: d.Active[provider] == "", Pause: d.pause(provider, DefaultID)})
 	}
 	for _, a := range d.Accounts {
 		if a.Provider == provider {
@@ -478,15 +508,18 @@ func (s *Store) providerAccounts(ctx context.Context, d *document, provider, amb
 				Name:     a.Name,
 				Type:     a.Credential.Type,
 				Active:   d.Active[provider] == a.ID,
+				Pause:    d.pause(provider, a.ID),
 			})
 		}
 	}
+	numberUnnamed(list)
 	return list, nil
 }
 
 // NextAccount advances the local round-robin cursor for provider and returns
 // the chosen account. When fewer than two accounts exist for provider, it
-// returns (Account{}, false, nil) without writing to the accounts document.
+// returns (Account{}, false, nil) without writing to the accounts document. Paused accounts miss
+// their turn; when all are, the one due first takes it.
 //
 // ambient is the email of a login the provider's default source holds outside Orb, such as the
 // user's own Claude Code sign-in, or "". With no default credential stored, that login takes
@@ -518,6 +551,18 @@ func (s *Store) NextAccount(ctx context.Context, provider, ambient string) (Acco
 		if idx < 0 {
 			idx = 0
 		}
+		first := idx
+		for i := range list {
+			at := (idx + i) % len(list)
+			if list[at].Pause == nil {
+				first = at
+				break
+			}
+			if list[first].Pause != nil && list[at].Pause.Until.Before(list[first].Pause.Until) {
+				first = at
+			}
+		}
+		idx = first
 		chosen = list[idx]
 		rotated = true
 		if d.Rotation == nil {
@@ -683,6 +728,10 @@ func credentialClaims(c *auth.Credential) map[string]any {
 	_ = json.Unmarshal(raw, &claims)
 	return claims
 }
+
+// unnamed is what an account is called when neither the user nor its credential names it.
+const unnamed = "Default"
+
 func credentialName(c *auth.Credential) string {
 	claims := credentialClaims(c)
 	if email, ok := claims["email"].(string); ok && email != "" {
@@ -700,7 +749,7 @@ func credentialName(c *auth.Credential) string {
 			return value
 		}
 	}
-	return "Default"
+	return unnamed
 }
 
 func extraString(c *auth.Credential, name string) string {
@@ -712,8 +761,11 @@ func extraString(c *auth.Credential, name string) string {
 }
 
 // loginIdentity is the account and organization an opaque OAuth token (a Claude login) signed in
-// as, or "" when its login recorded none.
+// as, or "" when its login recorded none. A login Claude Code keeps in a directory is its email.
 func loginIdentity(c *auth.Credential) string {
+	if extraString(c, "claudeConfigDir") != "" {
+		return strings.ToLower(extraString(c, "email"))
+	}
 	account := extraString(c, "accountUuid")
 	if account == "" {
 		return ""

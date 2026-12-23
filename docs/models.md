@@ -11,6 +11,11 @@ orb --list-models anthropic  # filter by provider or substring
 Select a model with `--model` on the command line or `/model` in the interactive TUI. Once a
 provider is authenticated (see [providers.md](providers.md)), its models appear in the list.
 
+The pickers show the newest model of each family, best first by the Artificial Analysis Intelligence
+Index, and keep older and weaker ones behind the last row; typing searches them all. The catalog refreshes at
+startup and every four hours; `orb update --models` refreshes it now, with every signed-in account's
+own list.
+
 ## Adding models
 
 For the native CLI, import a model configuration into the database:

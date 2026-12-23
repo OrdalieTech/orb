@@ -49,17 +49,17 @@ func TestJumpToBottomButton(t *testing.T) {
 	ui := NewTUI(newFakeTerminal(30, 6))
 	ui.SetViewport(body, &mutableLines{lines: []string{"editor"}})
 	lastBodyRow := func() string { return plainTerminalText(ui.renderViewport(30, 6)[4]) }
-	if strings.Contains(lastBodyRow(), "Jump to bottom") {
+	if strings.Contains(lastBodyRow(), "↓ latest") {
 		t.Fatal("pill shown while following")
 	}
 	ui.renderMu.Lock()
 	ui.scrollViewportLocked(-2)
 	ui.renderMu.Unlock()
-	if row := lastBodyRow(); !strings.Contains(row, "Jump to bottom") {
+	if row := lastBodyRow(); !strings.Contains(row, "↓ latest") {
 		t.Fatalf("pill missing after scrolling up: %q", row)
 	}
-	ui.handleMouse("\x1b[<0;16;5M")
-	if !ui.viewportFollow || strings.Contains(lastBodyRow(), "Jump to bottom") {
+	ui.handleMouse("\x1b[<0;22;5M")
+	if !ui.viewportFollow || strings.Contains(lastBodyRow(), "↓ latest") {
 		t.Fatal("clicking the pill did not jump to bottom")
 	}
 }

@@ -12,12 +12,6 @@ function blockText(block) {
   return "";
 }
 
-export function shortModel(raw) {
-  if (!raw) return "";
-  const idx = raw.indexOf("/");
-  return idx >= 0 ? raw.slice(idx + 1) : raw;
-}
-
 export function overviewFolder(cwd) {
   const clean = (cwd || "").trim().replace(/\/+$/, "");
   if (!clean || clean === "/") return "";

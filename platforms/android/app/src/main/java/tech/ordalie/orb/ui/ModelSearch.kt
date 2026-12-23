@@ -1,5 +1,7 @@
 package tech.ordalie.orb.ui
 
+import tech.ordalie.orb.core.Model
+
 private val MODEL_SEARCH_ALIASES = mapOf(
     "oai" to listOf("openai"),
     "anth" to listOf("anthropic"),
@@ -88,59 +90,66 @@ private fun scoreTokenVariant(
 }
 
 /**
- * Ranked fuzzy filter for LLM model IDs (`provider/model`).
+ * What the selector lists: a search looks through every model; with none, the older ones wait
+ * until they are [unfolded], except those to [keep] (the current one, the default one).
+ */
+internal fun listedModels(models: List<Model>, query: String, unfolded: Boolean, vararg keep: String?): List<Model> =
+    if (query.isNotBlank()) fuzzyFilterModels(models, query) else models.filter { unfolded || !it.older || it.id in keep }
+
+/**
+ * Ranked fuzzy filter for LLM models, by id (`provider/model`) and name; equal matches keep their order.
  *
  * Splits [query] on whitespace with AND semantics (every token must match, in any order),
  * matching both raw `provider/model` + optional provider display name and a separator-normalized
  * form, with shorthand aliases (`oai`, `anth`, `gem`, `ds`).
  */
 fun fuzzyFilterModels(
-    models: List<String>,
+    models: List<Model>,
     query: String,
     providerNames: Map<String, String> = emptyMap(),
-): List<String> {
+): List<Model> {
     val trimmed = query.trim().lowercase()
     if (trimmed.isEmpty()) return models
     val tokens = trimmed.split(Regex("\\s+")).filter { it.isNotEmpty() }
     if (tokens.isEmpty()) return models
     val fullQueryNorm = normalizeModelText(trimmed)
 
-    val scored = ArrayList<Pair<String, Int>>(models.size)
-    for (id in models) {
+    val scored = ArrayList<Pair<Model, Int>>(models.size)
+    for (model in models) {
+        val id = model.id
         val provider = id.substringBefore('/', "")
-        val short = id.substringAfter('/', id)
         val providerName = providerNames[provider].orEmpty()
-        val shortLower = short.lowercase()
-        val shortNorm = normalizeModelText(shortLower)
+        // Its id and its name each count as its short name.
+        val shorts = listOf(id.substringAfter('/'), model.name).map { it.lowercase() }.map { it to normalizeModelText(it) }
         val fullLower = if (providerName.isNotEmpty()) "$id $providerName".lowercase() else id.lowercase()
         val fullNorm = normalizeModelText(fullLower)
+
+        fun best(token: String) = shorts.mapNotNull { (lower, norm) -> scoreTokenVariant(token, lower, norm, fullLower, fullNorm) }.maxOrNull()
 
         var total = 0
         var matchedAll = true
         for (tok in tokens) {
-            var best: Int? = scoreTokenVariant(tok, shortLower, shortNorm, fullLower, fullNorm)
+            var top: Int? = best(tok)
             MODEL_SEARCH_ALIASES[tok]?.forEach { alias ->
-                val aliasScore = scoreTokenVariant(alias, shortLower, shortNorm, fullLower, fullNorm)
-                if (aliasScore != null && (best == null || aliasScore > best)) {
-                    best = aliasScore
+                val aliasScore = best(alias)
+                if (aliasScore != null && (top == null || aliasScore > top)) {
+                    top = aliasScore
                 }
             }
-            if (best == null) {
+            if (top == null) {
                 matchedAll = false
                 break
             }
-            total += best
+            total += top
         }
         if (!matchedAll) continue
 
         // Bonus when the full query itself is an exact or prefix match on the short model name.
-        if (shortLower == trimmed || shortNorm == fullQueryNorm) total += 500
-        else if (shortLower.startsWith(trimmed) || shortNorm.startsWith(fullQueryNorm)) total += 200
+        if (shorts.any { (lower, norm) -> lower == trimmed || norm == fullQueryNorm }) total += 500
+        else if (shorts.any { (lower, norm) -> lower.startsWith(trimmed) || norm.startsWith(fullQueryNorm) }) total += 200
 
-        scored += id to total
+        scored += model to total
     }
 
-    return scored
-        .sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenBy { it.first.length }.thenBy { it.first })
-        .map { it.first }
+    return scored.sortedByDescending { it.second }.map { it.first }
 }

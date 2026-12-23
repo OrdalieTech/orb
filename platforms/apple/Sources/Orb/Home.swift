@@ -277,7 +277,7 @@ struct RouteBar: View {
     private var defaults: Tab? { orb.defaults[target.machine] }
     private var folderValue: String { base(target.cwd).isEmpty ? "default" : base(target.cwd) }
     private var modelValue: String {
-        if let m = defaults?.shortModel, !m.isEmpty { return m }
+        if let m = defaults?.modelName, !m.isEmpty { return m }
         return defaults != nil ? "connect" : "model"
     }
     private var reasoningValue: String { (defaults?.thinking ?? "").isEmpty ? "default" : defaults!.thinking }

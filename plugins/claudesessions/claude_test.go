@@ -88,6 +88,17 @@ export function query({prompt,options:o}) {
   if(done) return;
   idle=JSON.stringify(p.message.content).includes('idle-fixture');
   yield {type:'system',subtype:'init',session_id:id,claude_code_version:'2.1.280'};
+  // Like the CLI on an account the API turns down: a synthetic record and a failed result, the
+  // prompt and the error left in the transcript. "after" answers something first.
+  const refusal=process.env.CLAUDE_CONFIG_DIR+'/refusal';
+  if(existsSync(refusal)) {
+   const {error,text,limits,after}=JSON.parse(readFileSync(refusal,'utf8'));
+   if(after) yield {type:'assistant',uuid:id+'-before'+turn,session_id:id,message:{model:o.model,content:[{type:'text',text:after}],usage:{input_tokens:1,output_tokens:1}}};
+   if(limits) yield {type:'rate_limit_event',rate_limit_info:limits};
+   record({type:'user',uuid:id+'-u'+turn,message:{role:'user',content:p.message.content}},{type:'assistant',uuid:id+'-e'+turn,isApiErrorMessage:true,error,message:{role:'assistant',content:[{type:'text',text}]}});
+   yield {type:'assistant',uuid:id+'-e'+turn,session_id:id,error,message:{model:'<synthetic>',content:[{type:'text',text}],usage:{input_tokens:0,output_tokens:0}}};
+   yield {type:'result',subtype:'success',is_error:true,result:text,session_id:id,user_message_uuids:[p.uuid]};continue;
+  }
   // Like a resumed session's orphaned task: the CLI runs a turn of its own first.
   if(JSON.stringify(p.message.content).includes('stray-fixture')) {
    yield {type:'assistant',uuid:id+'-stray',session_id:id,message:{model:o.model,content:[{type:'text',text:'No response requested.'}],usage:{input_tokens:1,output_tokens:1}}};
@@ -289,7 +300,7 @@ func TestSDKSessionResumeEventsAndApprovalIsolation(t *testing.T) {
 	}
 	s := host.Session()
 	models := s.AvailableModels()
-	if len(models) != 3 || models[0].ID != "default" || !strings.Contains(models[2].Name, "claude-opus-current") {
+	if len(models) != 3 || models[0].ID != "default" || models[2].Name != "Claude Opus Current" {
 		t.Fatalf("native catalog: %+v", models)
 	}
 	if err := s.SetModel(t.Context(), models[2]); err != nil {
@@ -1069,11 +1080,11 @@ func TestAutomaticSDKSetup(t *testing.T) {
 	if err := os.WriteFile(old, []byte("old installed SDK"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := installSDK(t.Context(), dir, env); err == nil {
+	if _, err := installSDK(t.Context(), dir, env); err == nil {
 		t.Fatal("failed installation accepted")
 	}
 	for range 2 {
-		if err := installSDK(t.Context(), dir, env); err != nil {
+		if _, err := installSDK(t.Context(), dir, env); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1924,5 +1935,57 @@ func TestAnAllowedNativeCallIsNotAskedAgain(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("an allowed call was asked again")
+	}
+}
+
+func TestTheSDKFollowsCompatibleReleases(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeFakeNPM(t, filepath.Join(bin, "npm"))
+	env := []string{"PATH=" + bin + string(os.PathListSeparator) + systemSearchPath, "TRACE_DIR=" + dir}
+	release := func(version string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, "latest"), []byte(version+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	works := func(string) error { return nil }
+	running := func() string {
+		t.Helper()
+		sdk, err := installSDK(t.Context(), dir, env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sdk
+	}
+	_, _ = installSDK(t.Context(), dir, env) // the fake npm's first install fails
+	pinned := running()
+
+	release("0.3.9998")
+	if err := updateSDK(t.Context(), dir, env, func(string) error { return errors.New("no models") }); err == nil || running() != pinned {
+		t.Fatalf("a release that does not work replaced the one in use: %v", err)
+	}
+	month := time.Now().Add(-30 * 24 * time.Hour)
+	if err := os.Chtimes(filepath.Join(sdkRoot(dir), "sdk-"+SDKVersion), month, month); err != nil {
+		t.Fatal(err)
+	}
+	if err := updateSDK(t.Context(), dir, env, works); err != nil {
+		t.Fatal(err)
+	}
+	if sdk := running(); !strings.Contains(sdk, "sdk-0.3.9998") {
+		t.Fatalf("runs %s after the update", sdk)
+	}
+	if _, err := os.Stat(pinned); !os.IsNotExist(err) {
+		t.Fatal("a version unused for a month is still there")
+	}
+	if sdk := runnableSDK(pinned); sdk != running() {
+		t.Fatalf("a conversation opened on the removed version would start %s", sdk)
+	}
+	release("0.4.0")
+	if err := updateSDK(t.Context(), dir, env, works); err != nil || !strings.Contains(running(), "sdk-0.3.9998") {
+		t.Fatalf("followed an incompatible release: %v", err)
 	}
 }

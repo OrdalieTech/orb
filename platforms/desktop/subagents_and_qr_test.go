@@ -365,7 +365,7 @@ func TestDesktopHomeOnboardingCard(t *testing.T) {
 	frames(tt, o)
 
 	// Once a model becomes available, onboarding disappears automatically.
-	a.fresh.Models = []string{"anthropic/claude-opus-4-6"}
+	a.fresh.Models = listed("anthropic/claude-opus-4-6")
 	a.bump()
 	frames(tt, o)
 	if tt.HasText("Welcome to Orb") {

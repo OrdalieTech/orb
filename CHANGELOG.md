@@ -5,6 +5,30 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-23
+
+Model lists show the newest good model of each family under its name, best first, with its Artificial Analysis Intelligence Index, and keep the older ones behind one row, in every app and in the terminal: 204 models become 42. Typing still searches them all.
+
+New models show up by themselves: a running conversation and Mitosis refresh the lists every four hours, `orb update --models` asks every signed-in account, and Claude Code sessions follow new releases of Claude's SDK, each tried before it replaces the last. Claude's models are named with their version ("Claude Opus 5.6") instead of `opus`.
+
+With an Anthropic API key, Claude Opus 5.6 is the default, and it and Claude Sonnet 5.6 follow the rules of 5.5: no "off" reasoning level, which they refuse, and a conversation goes on after its tools or instructions change instead of failing with "bound to a different conversation".
+
+The terminal shows images the way the apps do, in Ghostty, kitty and Herdr: framed thumbnails that scroll with the text, in your messages and under the step that read them, the draft's own above the composer, and one click to see any of them large. Pressing Enter right after pasting an image sends the message with it; it used to do nothing.
+
+Work in the terminal draws its timeline in pixels, a node per step and an amber line that grows with the one under way, with a clock on whatever runs. The spinner is now the 作業中 stamp, and tables are open instead of boxed.
+
+On a phone the browser page shows one conversation even after a split on a wide window, tables keep their words whole, and narrow panes leave the title and the send key their room. On touch screens a run can be stopped while a draft is typed, beside `queue` and steer. The iPhone and iPad model panel shows every reasoning level and its older models.
+
+An account that stops working no longer stops a conversation: when a login expired or a plan is spent, Orb sends the message again on the provider's next account, Claude Code accounts included, as long as no part of the answer was shown. It leaves the refused account out for a while (15 minutes, then 1 hour, then 6 hours; a spent plan until it resets), then gives it another chance. In the terminal with quotas on, a spent plan still asks before switching, a Claude plan's too, which it never did.
+
+Every app and the terminal show which accounts are not connected or at their limit and when Orb tries them again, with a way to reconnect; `orb accounts --json` says it in `pause`. When no account can answer, the error names each one and why.
+
+Signing in again to a Claude account whose login expired renews it, where Orb refused it as already connected.
+
+A conversation an ACP client reopens (Buzz after 15 idle minutes or a restart) lists its models and reasoning levels again: Buzz found none and refused every message of an agent with a chosen model.
+
+Accounts added without a name are told apart: `Default`, `Default 2`, where several API keys of one provider were all `Default`.
+
 ## [0.37.0] - 2026-12-21
 
 Opening a conversation is faster everywhere: one whose Orb is not running shows its saved messages at once while its Orb starts, instead of waiting for it, and a long one is read from its end back to the latest compaction instead of whole.

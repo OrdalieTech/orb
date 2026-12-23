@@ -60,7 +60,15 @@ type Tab struct {
 	Queued   []Queued  `json:"queued,omitempty"`
 	Unread   int       `json:"unread,omitempty"` // answers that finished out of sight since it was last shown
 	Commands []Command `json:"commands,omitempty"`
-	Models   []string  `json:"models,omitempty"`
+	Models   []Model   `json:"models,omitempty"`
+}
+
+// Model is one a conversation can run on, best first within its provider.
+type Model struct {
+	ID    string  `json:"id"` // provider/model
+	Name  string  `json:"name"`
+	Score float64 `json:"score,omitempty"` // Artificial Analysis Intelligence Index, once measured
+	Older bool    `json:"older,omitempty"` // listed only by a search or under "older models"
 }
 
 // Usage is the plan limits of a conversation's provider account, as its Orb last read them;
@@ -134,6 +142,8 @@ type descriptor struct {
 	Models []struct {
 		ID, Provider, Name string
 		Thinking           []string
+		Score              float64
+		Older              bool
 	}
 	Commands []struct{ Name, Description string }
 	Stats    *struct {
@@ -475,7 +485,7 @@ func (t *tab) describe() bool {
 	t.Model, t.Levels, t.Models = d.Model, nil, nil
 	known := false
 	for _, m := range d.Models {
-		t.Models = append(t.Models, m.Provider+"/"+m.ID)
+		t.Models = append(t.Models, Model{ID: m.Provider + "/" + m.ID, Name: cmp.Or(m.Name, m.ID), Score: m.Score, Older: m.Older})
 		if !known && m.Name == d.Model && (d.Provider == "" || m.Provider == d.Provider) {
 			t.Model, t.Levels, known = m.Provider+"/"+m.ID, m.Thinking, true
 		}

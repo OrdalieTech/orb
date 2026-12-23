@@ -98,19 +98,26 @@ echo '{"loggedIn":true,"email":"u@example.com","subscriptionType":"max"}'
 	}
 
 	// 4. AccountHealthy: missing dir -> false; signed-out dir -> false; signed-in dir -> true!
-	if AccountHealthy(t.Context(), settings, minEnv, filepath.Join(dir, "nonexistent")) {
-		t.Fatal("AccountHealthy returned true for nonexistent directory")
+	if healthy, known := AccountHealthy(t.Context(), settings, minEnv, filepath.Join(dir, "nonexistent")); healthy || !known {
+		t.Fatal("a missing directory is not known to be signed out")
 	}
 	accDir := filepath.Join(dir, "acc1")
 	_ = os.MkdirAll(accDir, 0o700)
-	if AccountHealthy(t.Context(), settings, minEnv, accDir) {
-		t.Fatal("AccountHealthy returned true for signed-out directory")
+	if healthy, known := AccountHealthy(t.Context(), settings, minEnv, accDir); healthy || !known {
+		t.Fatal("a signed-out directory is not known to be signed out")
+	}
+	dirCache.Lock()
+	delete(dirCache.entries, accDir)
+	dirCache.Unlock()
+	_ = os.WriteFile(modeFile, []byte("fail"), 0o644)
+	if healthy, known := AccountHealthy(t.Context(), settings, minEnv, accDir); healthy || known {
+		t.Fatal("a CLI that failed to answer says the account is signed out")
 	}
 	dirCache.Lock()
 	delete(dirCache.entries, accDir)
 	dirCache.Unlock()
 	_ = os.WriteFile(modeFile, []byte("ok"), 0o644)
-	if !AccountHealthy(t.Context(), settings, minEnv, accDir) {
+	if healthy, _ := AccountHealthy(t.Context(), settings, minEnv, accDir); !healthy {
 		t.Fatal("AccountHealthy returned false for signed-in directory")
 	}
 }

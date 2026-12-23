@@ -153,9 +153,9 @@ func TestLauncherKeyboardNavigationAndSharedCreate(t *testing.T) {
 }
 
 func TestModelSheetSelectionClampAndFuzzy(t *testing.T) {
-	models := []string{"anthropic/claude-sonnet-4", "openai/gpt-4o", "google/gemini-2.5-pro"}
+	models := listed("anthropic/claude-sonnet-4", "openai/gpt-4o", "google/gemini-2.5-pro")
 	filtered := fuzzyFilterModels(models, "sonnet")
-	if len(filtered) != 1 || filtered[0] != "anthropic/claude-sonnet-4" {
+	if len(filtered) != 1 || filtered[0].ID != "anthropic/claude-sonnet-4" {
 		t.Fatalf("fuzzyFilterModels = %v", filtered)
 	}
 	if clampIndex(-1, 3) != 0 || clampIndex(5, 3) != 2 || clampIndex(1, 0) != 0 {

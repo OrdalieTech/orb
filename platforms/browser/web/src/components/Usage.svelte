@@ -166,7 +166,7 @@
               <span class="lbl"><b>% of the {windowWords(w)} used</b>{resetSentence(w.resets, now)}</span>
             </div>
           {:else}
-            {#if spentIf(cur)}
+            {#if spentIf(cur) && !cur.paused}
               <div class="ro">
                 <span class="th big-num">{dollars(spentIf(cur))}</span>
                 <span class="lbl"><span><b>spent on {cur.provider} this week</b>, on {machine?.name || "this computer"}</span></span>
@@ -188,7 +188,7 @@
       <div class="grp">
         {#each u.others as a (keyOf(a))}
           {@const ws = orbitWindows(a.windows, now)}
-          <div class="row" class:sp={!ws.length && !!spentIf(a)}>
+          <div class="row" class:sp={!ws.length && !!spentIf(a) && !a.paused}>
             <p class="n">
               <span class="clamp" title={label(a)}>{label(a)}</span>
               {#if a.name}<small class="clamp" title={a.name}>{@render nm(a.name)}</small>{/if}
@@ -203,7 +203,7 @@
                   <small>{resetSentence(w.resets, now, true)}</small>
                 </div>
               {:else}
-                {#if spentIf(a)}
+                {#if spentIf(a) && !a.paused}
                   <span class="sv num">{dollars(spentIf(a))} this week</span>
                 {:else}
                   <span class="none">{usageNote(a, u.read)}</span>

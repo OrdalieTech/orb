@@ -57,7 +57,25 @@ type Tab struct {
 	Queued   []Queued  `json:"queued"`
 	Unread   int       `json:"unread"`
 	Commands []Command `json:"commands"`
-	Models   []string  `json:"models"`
+	Models   []Model   `json:"models"`
+}
+
+// Model is one a conversation can run on, best first within its provider (mitosis/view.Model).
+type Model struct {
+	ID    string  `json:"id"` // provider/model
+	Name  string  `json:"name"`
+	Score float64 `json:"score"`
+	Older bool    `json:"older"`
+}
+
+// modelTitle is the name of the model it runs on, as people say it.
+func (t *Tab) modelTitle() string {
+	for _, m := range t.Models {
+		if m.ID == t.Model {
+			return m.Name
+		}
+	}
+	return modelName(t.Model)
 }
 
 // Queued is a message sent while a run was under way: a steer lands after the current step, a
@@ -421,6 +439,9 @@ type Account struct {
 	Active       bool     `json:"active"`
 	Plan         string   `json:"plan"`
 	Windows      []Window `json:"windows"`
+	Paused       string   `json:"paused"`  // refused · limit; empty while Orb uses it
+	Due          int64    `json:"due"`     // when Orb tries it again
+	Refusal      string   `json:"refusal"` // what its provider said
 }
 
 // Plugin is a machine's plugin as `orb plugins list --json` lists it.

@@ -552,7 +552,7 @@ func TestWorkingIndicatorMutationCannotResurrectDetachedTicker(t *testing.T) {
 	options := &extensions.WorkingIndicatorOptions{Frames: []string{"a", "b"}, IntervalMS: 1}
 	indicators := make([]*StatusIndicator, 0, 4000)
 	for range 4000 {
-		indicator := NewWorkingStatusIndicator(modeUI, "working", options)
+		indicator := NewWorkingStatusIndicator(modeUI, "working", time.Time{}, options)
 		indicators = append(indicators, indicator)
 		mode.setStatus(indicator)
 		start := make(chan struct{})
@@ -591,7 +591,7 @@ func TestClearOnShrinkKeepsStatusHeightWhenLoadingFinishes(t *testing.T) {
 	modeUI.SetClearOnShrink(true)
 	status := &tui.Container{}
 	mode := &InteractiveMode{ui: modeUI, status: status}
-	mode.setStatus(NewWorkingStatusIndicator(modeUI, "Working...", &extensions.WorkingIndicatorOptions{Frames: []string{"*"}}))
+	mode.setStatus(NewWorkingStatusIndicator(modeUI, "Working...", time.Time{}, &extensions.WorkingIndicatorOptions{Frames: []string{"*"}}))
 	modeUI.AddChild(status)
 	if err := modeUI.Start(); err != nil {
 		t.Fatal(err)

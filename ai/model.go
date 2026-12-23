@@ -111,6 +111,8 @@ type Model struct {
 	Compat         json.RawMessage    `json:"compat,omitempty"`
 	// Type is the catalog operation; chat models may omit it.
 	Type string `json:"type,omitempty"`
+	// Intelligence is the model's Artificial Analysis Intelligence Index, 0 until it is measured.
+	Intelligence float64 `json:"intelligence,omitempty"`
 }
 
 // Clone returns a copy of model that shares no mutable input, cost-tier,

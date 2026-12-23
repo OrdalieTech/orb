@@ -1,10 +1,12 @@
 package modes
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/OrdalieTech/orb/agent"
 	"github.com/OrdalieTech/orb/ai"
+	aimodels "github.com/OrdalieTech/orb/ai/models"
 	"github.com/OrdalieTech/orb/tui"
 )
 
@@ -19,7 +21,7 @@ func TestModelSelectorSearchAndKeyboardParity(t *testing.T) {
 
 	var selected ai.Model
 	cancelled := false
-	selector := NewModelSelectorComponent(&alpha1, nil, models, scoped, func(model ai.Model) {
+	selector := NewModelSelectorComponent(&alpha1, nil, modelChoices(models), scoped, func(model ai.Model) {
 		selected = model
 	}, func() {
 		cancelled = true
@@ -67,7 +69,7 @@ func TestModelSelectorSearchAndKeyboardParity(t *testing.T) {
 		t.Fatalf("selected model = %#v, want actual direct model", selected)
 	}
 
-	cancelSelector := NewModelSelectorComponent(&alpha1, nil, models, scoped, nil, func() {
+	cancelSelector := NewModelSelectorComponent(&alpha1, nil, modelChoices(models), scoped, nil, func() {
 		cancelled = true
 	}, "")
 	cancelSelector.HandleInput(tui.KeyEvent{Raw: "\x1b"})
@@ -80,7 +82,7 @@ func TestModelSelectorSaveDefaultUsesHighlightedFilteredModel(t *testing.T) {
 	initTestTheme(t)
 	models := []ai.Model{{Provider: "groq", ID: "first"}, {Provider: "groq", ID: "second"}}
 	chosen, saved := "", ""
-	selector := NewModelSelectorComponent(&models[0], nil, models, nil, func(model ai.Model) { chosen = model.ID }, func() {}, "second")
+	selector := NewModelSelectorComponent(&models[0], nil, modelChoices(models), nil, func(model ai.Model) { chosen = model.ID }, func() {}, "second")
 	selector.onSaveDefault = func(model ai.Model) { saved = model.ID }
 	selector.HandleInput(tui.KeyEvent{Raw: "\x13"})
 	if saved != "second" || chosen != "" {
@@ -107,7 +109,7 @@ func TestModelSelectorFuzzyAliasesAndAccountsShortcut(t *testing.T) {
 		{Provider: "deepseek", ID: "deepseek-r1", Name: "DeepSeek R1"},
 	}
 
-	selector := NewModelSelectorComponent(&models[0], nil, models, nil, nil, nil, "")
+	selector := NewModelSelectorComponent(&models[0], nil, modelChoices(models), nil, nil, nil, "")
 
 	cases := []struct {
 		query  string
@@ -133,5 +135,43 @@ func TestModelSelectorFuzzyAliasesAndAccountsShortcut(t *testing.T) {
 	selector.HandleInput(tui.KeyEvent{Raw: "\x0c"}) // ctrl+l
 	if !accountsOpened {
 		t.Fatal("ctrl+l did not invoke onManageAccounts")
+	}
+}
+
+func modelChoices(models []ai.Model) []aimodels.Choice {
+	choices := make([]aimodels.Choice, len(models))
+	for index, model := range models {
+		choices[index].Model = model
+	}
+	return choices
+}
+
+func TestModelSelectorKeepsOlderModelsBehindTheLastRow(t *testing.T) {
+	initTestTheme(t)
+	choice := func(id, name string, score float64, older bool) aimodels.Choice {
+		return aimodels.Choice{Model: ai.Model{Provider: "anthropic", ID: id, Name: name}, Score: score, Older: older}
+	}
+	models := []aimodels.Choice{
+		choice("fable", "Claude Fable 5.2", 62, false), choice("opus", "Claude Opus 5.6", 0, false),
+		choice("claude-opus-5-5", "Claude Opus 5.5", 55, true), choice("claude-opus-4-8", "Claude Opus 4.8", 0, true),
+	}
+	chosen := ""
+	selector := NewModelSelectorComponent(&models[1].Model, nil, models, nil, func(model ai.Model) { chosen = model.ID }, nil, "")
+	text := selectorANSI.ReplaceAllString(strings.Join(selector.Render(72), "\n"), "")
+	if !strings.Contains(text, "2 older models") || strings.Contains(text, "Opus 5.5") || !strings.Contains(text, "━━━━ 62") {
+		t.Fatalf("folded list:\n%s", text)
+	}
+	selector.HandleInput(tui.KeyEvent{Raw: "\x1b[A"}) // up from the first row wraps to the last
+	selector.HandleInput(tui.KeyEvent{Raw: "\r"})
+	if chosen != "" {
+		t.Fatalf("the older models' row chose %q", chosen)
+	}
+	selector.HandleInput(tui.KeyEvent{Raw: "\r"})
+	if chosen != "claude-opus-5-5" {
+		t.Fatalf("chose %q after unfolding, want the first older model", chosen)
+	}
+	folded := NewModelSelectorComponent(&models[1].Model, nil, models, nil, nil, nil, "opus 4.8")
+	if len(folded.filteredModels) == 0 || folded.filteredModels[0].model.ID != "claude-opus-4-8" {
+		t.Fatalf("a search does not reach the older models: %#v", folded.filteredModels)
 	}
 }

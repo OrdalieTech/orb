@@ -392,6 +392,9 @@ func RunWith(ctx context.Context, state *native.State, profile, version string, 
 	if exe, err := os.Executable(); err == nil && runtime.GOOS != "windows" && runtime.GOOS != "ios" {
 		go service.follow(exe, time.Minute)
 	}
+	if _, offline := os.LookupEnv("ORB_OFFLINE"); !offline && agentDir != "" {
+		go service.keepModels(4 * time.Hour)
+	}
 	admin := func(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error) {
 		if method == "stop" {
 			var p struct{}

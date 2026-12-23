@@ -149,10 +149,13 @@ func TestRenameEveryAccountAndClearName(t *testing.T) {
 	if err != nil || len(rows) != 2 {
 		t.Fatalf("accounts = %v, %v", rows, err)
 	}
-	for _, row := range rows {
-		if row.Name != "Default" {
-			t.Fatalf("cleared name = %q", row.Name)
+	for i, want := range []string{"Default", "Default 2"} {
+		if rows[i].Name != want {
+			t.Fatalf("cleared name = %q, want %q", rows[i].Name, want)
 		}
+	}
+	if candidates, err := store.Candidates(ctx, "provider", ""); err != nil || len(candidates) != 2 || candidates[0].Name != "Default 2" {
+		t.Fatalf("candidates = %v, %v", candidates, err)
 	}
 	credential, err := store.Read(ctx, "provider")
 	if err != nil || credential == nil || credential.Key == nil || *credential.Key != "work-key" {

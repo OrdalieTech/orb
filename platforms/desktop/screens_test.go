@@ -185,7 +185,7 @@ func TestScreensRenderAdversarialState(t *testing.T) {
 			setup: func(a *app) { a.openPalette(); a.showArchived = true; a.archived = []Entry{{Key: "z"}} }},
 		{name: "model sheet, no models", state: State{Self: self, Up: true, Tabs: []Tab{{ID: "x", Peer: self, Loaded: true}}}, setup: func(a *app) { a.show("x"); a.chooseModel(a.o.tab("x"), true) }},
 		{name: "model sheet, default", state: State{Self: self, Up: true}, setup: func(a *app) {
-			a.fresh = &Tab{Peer: self, Models: []string{"a/b", "c/d", "nos"}, Levels: []string{"off"}, Loaded: true}
+			a.fresh = &Tab{Peer: self, Models: listed("a/b", "c/d", "nos"), Levels: []string{"off"}, Loaded: true}
 			a.chooseModel(nil, true)
 		}},
 		{name: "explorer on a vanished peer", state: State{Self: self, Up: true}, setup: func(a *app) { a.explore("orb:GONE") }},
@@ -267,7 +267,7 @@ func TestScreensRenderAdversarialState(t *testing.T) {
 				{ID: "openai", Name: "OpenAI", Methods: []Method{{Auth: "api_key"}}}, {ID: "x", Name: long, Methods: []Method{{Account: true}}}},
 				accounts: []Account{{Provider: "anthropic", ProviderName: "Anthropic (Claude)", ID: "1", Name: "me", Active: true, Plan: "max", Windows: []Window{{Name: "5h", Left: 4, Resets: now.Add(time.Hour).UnixMilli()}, {Name: "7d", Left: 140, Resets: now.Add(-time.Hour).UnixMilli()}}},
 					{Provider: "anthropic", ID: "2", Name: long, Plan: "é"}}}
-			a.defaults[self] = &Tab{Peer: self, Model: "anthropic/opus", Models: []string{"anthropic/opus"}, Thinking: "high", Loaded: true}
+			a.defaults[self] = &Tab{Peer: self, Model: "anthropic/opus", Models: listed("anthropic/opus"), Thinking: "high", Loaded: true}
 		}},
 		{name: "vendor ready", state: State{Self: self, Up: true}, setup: func(a *app) {
 			a.stack = []screen{{kind: "providers", peer: self}, {kind: "vendor", peer: self, arg: "anthropic"}}
@@ -335,9 +335,9 @@ func TestSpreadHostsWithAPort(t *testing.T) {
 func TestHomeModelIsTheTargetMachines(t *testing.T) {
 	const peer = "orb:PEER000"
 	a := testApp(t, testOrb(State{Self: self, Up: true}, Home{Machines: machines(1)}, nil))
-	a.fresh = &Tab{Peer: self, Where: device, Model: "local/lab-model", Models: []string{"local/lab-model"}, Loaded: true}
+	a.fresh = &Tab{Peer: self, Where: device, Model: "local/lab-model", Models: listed("local/lab-model"), Loaded: true}
 	a.defaults[self] = a.fresh
-	a.defaults[peer] = &Tab{Peer: peer, Where: "peer 0", Model: "remote/there-model", Models: []string{"remote/there-model"}, Loaded: true}
+	a.defaults[peer] = &Tab{Peer: peer, Where: "peer 0", Model: "remote/there-model", Models: listed("remote/there-model"), Loaded: true}
 	a.target = [2]string{peer, ""} // as aimHome leaves it
 	tt := ui.NewTester(a.view, 1080, 760)
 	if !tt.HasText("there-model") || tt.HasText("lab-model") {
@@ -419,7 +419,7 @@ func TestStartOnTellsSameNamedMachinesApart(t *testing.T) {
 // The model sheet reads its machine's accounts each time it opens: their quotas move, and a new
 // one signed in from Providers shows.
 func TestModelSheetReadsAccountsAsItOpens(t *testing.T) {
-	st := State{Self: self, Up: true, Tabs: []Tab{{ID: "x", Peer: self, Loaded: true, Model: "anthropic/opus", Models: []string{"anthropic/opus"}}}}
+	st := State{Self: self, Up: true, Tabs: []Tab{{ID: "x", Peer: self, Loaded: true, Model: "anthropic/opus", Models: listed("anthropic/opus")}}}
 	o := testOrb(st, Home{Machines: machines(0)}, nil)
 	var mu sync.Mutex
 	accounts := []Account{{Provider: "anthropic", ID: "1", Name: "first", Active: true}}
@@ -752,7 +752,7 @@ func TestModelSelectorNoDuplicateInUse(t *testing.T) {
 		Model:    "anthropic/claude-sonnet-4",
 		Thinking: "medium",
 		Levels:   []string{"off", "low", "medium", "high"},
-		Models:   []string{"anthropic/claude-sonnet-4", "anthropic/claude-opus-4", "openai/gpt-5"},
+		Models:   listed("anthropic/claude-sonnet-4", "anthropic/claude-opus-4", "openai/gpt-5"),
 	}
 	st := State{Self: self, Up: true, Tabs: []Tab{tab}}
 	a := testApp(t, testOrb(st, Home{Machines: machines(0)}, nil))

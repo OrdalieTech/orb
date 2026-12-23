@@ -18,6 +18,7 @@ import (
 	sessionstore "github.com/OrdalieTech/orb/agent/session"
 	"github.com/OrdalieTech/orb/agent/session/exporthtml"
 	"github.com/OrdalieTech/orb/ai"
+	aimodels "github.com/OrdalieTech/orb/ai/models"
 	"github.com/OrdalieTech/orb/engine"
 	"github.com/OrdalieTech/orb/engine/harness"
 	"github.com/OrdalieTech/orb/internal/jsonwire"
@@ -233,6 +234,17 @@ func (runtime *SessionRuntime) AvailableModels() []ai.Model {
 	}
 	models := runtime.availableModels()
 	return append(make([]ai.Model, 0, len(models)), models...)
+}
+
+// ModelChoices are the available models as pickers list them: current ones first, best first.
+func (runtime *SessionRuntime) ModelChoices() []aimodels.Choice {
+	models := runtime.AvailableModels()
+	if registry, ok := runtime.modelRegistry.(interface {
+		Shelve([]ai.Model) []aimodels.Choice
+	}); ok {
+		return registry.Shelve(models)
+	}
+	return aimodels.NewIndex(models).Shelve(models)
 }
 
 // ModelRevision returns the underlying model registry's revision so followers notice catalog refreshes.

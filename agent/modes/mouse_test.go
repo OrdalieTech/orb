@@ -194,13 +194,13 @@ func modelSelectorMouseFixture(t *testing.T, count int, onSelect func(ai.Model))
 			Provider: "prov",
 		}
 	}
-	return NewModelSelectorComponent(nil, nil, models, nil, onSelect, nil, "")
+	return NewModelSelectorComponent(nil, nil, modelChoices(models), nil, onSelect, nil, "")
 }
 
 func TestModelSelectorClickWheelHoverAndDoubleClick(t *testing.T) {
 	confirmed := ""
 	component := modelSelectorMouseFixture(t, 5, func(model ai.Model) { confirmed = model.ID })
-	row := lineIndexContaining(t, component.Render(80), "model-02")
+	row := lineIndexContaining(t, component.Render(80), "Model 02")
 
 	if !click(component, row, 1) {
 		t.Fatal("model click was not consumed")
@@ -208,7 +208,7 @@ func TestModelSelectorClickWheelHoverAndDoubleClick(t *testing.T) {
 	if confirmed != "model-02" {
 		t.Fatalf("single click confirmed %q, want model-02", confirmed)
 	}
-	if index := lineIndexContaining(t, component.Render(80), "› model-02"); index != row {
+	if index := lineIndexContaining(t, component.Render(80), "› Model 02"); index != row {
 		t.Fatalf("cursor moved to row %d, want %d", index, row)
 	}
 	click(component, row, 2)
@@ -222,13 +222,13 @@ func TestModelSelectorClickWheelHoverAndDoubleClick(t *testing.T) {
 	if !component.HandleMouse(tui.MouseEvent{Type: tui.MouseWheelDown}) {
 		t.Fatal("wheel was not consumed")
 	}
-	lineIndexContaining(t, component.Render(80), "› model-03")
+	lineIndexContaining(t, component.Render(80), "› Model 03")
 
-	hoverRow := lineIndexContaining(t, component.Render(80), "model-01")
+	hoverRow := lineIndexContaining(t, component.Render(80), "Model 01")
 	if !component.HandleMouse(tui.MouseEvent{Type: tui.MouseMove, Row: hoverRow}) {
 		t.Fatal("hover was not consumed")
 	}
-	if index := lineIndexContaining(t, component.Render(80), "› model-01"); index != hoverRow {
+	if index := lineIndexContaining(t, component.Render(80), "› Model 01"); index != hoverRow {
 		t.Fatalf("hover highlight on row %d, want %d", index, hoverRow)
 	}
 	if confirmed != "model-02" {
@@ -253,7 +253,7 @@ func visibleRowTokens(lines []string, prefix string, tokenLen int) []string {
 
 // visibleModelIDs is the ordered set of model rows the last render showed.
 func visibleModelIDs(component *ModelSelectorComponent, width int) []string {
-	return visibleRowTokens(component.Render(width), "model-", len("model-00"))
+	return visibleRowTokens(component.Render(width), "Model ", len("Model 00"))
 }
 
 func TestModelSelectorHoverPreservesWindowOnScrollableList(t *testing.T) {
@@ -267,11 +267,11 @@ func TestModelSelectorHoverPreservesWindowOnScrollableList(t *testing.T) {
 	}
 
 	// Hovering the last visible row must not scroll the window.
-	lastRow := lineIndexContaining(t, component.Render(80), "model-09")
+	lastRow := lineIndexContaining(t, component.Render(80), "Model 09")
 	if !component.HandleMouse(tui.MouseEvent{Type: tui.MouseMove, Row: lastRow}) {
 		t.Fatal("hover on a scrollable list was not consumed")
 	}
-	if index := lineIndexContaining(t, component.Render(80), "› model-09"); index != lastRow {
+	if index := lineIndexContaining(t, component.Render(80), "› Model 09"); index != lastRow {
 		t.Fatalf("hover highlight on row %d, want %d", index, lastRow)
 	}
 	if after := visibleModelIDs(component, 80); !slices.Equal(before, after) {
@@ -279,7 +279,7 @@ func TestModelSelectorHoverPreservesWindowOnScrollableList(t *testing.T) {
 	}
 
 	// The first visible row behaves the same at the other edge.
-	firstRow := lineIndexContaining(t, component.Render(80), "model-00")
+	firstRow := lineIndexContaining(t, component.Render(80), "Model 00")
 	if !component.HandleMouse(tui.MouseEvent{Type: tui.MouseMove, Row: firstRow}) {
 		t.Fatal("hover on the first visible row was not consumed")
 	}
@@ -296,11 +296,11 @@ func TestModelSelectorHoverPreservesWindowOnScrollableList(t *testing.T) {
 	if slices.Equal(before, scrolled) {
 		t.Fatal("wheel did not scroll the window")
 	}
-	hoverRow := lineIndexContaining(t, component.Render(80), "model-04")
+	hoverRow := lineIndexContaining(t, component.Render(80), "Model 04")
 	if !component.HandleMouse(tui.MouseEvent{Type: tui.MouseMove, Row: hoverRow}) {
 		t.Fatal("hover after wheel was not consumed")
 	}
-	if index := lineIndexContaining(t, component.Render(80), "› model-04"); index != hoverRow {
+	if index := lineIndexContaining(t, component.Render(80), "› Model 04"); index != hoverRow {
 		t.Fatalf("hover after wheel highlighted row %d, want %d", index, hoverRow)
 	}
 	if after := visibleModelIDs(component, 80); !slices.Equal(scrolled, after) {
@@ -316,7 +316,7 @@ func TestModelSelectorHoverPreservesWindowOnScrollableList(t *testing.T) {
 	// A hover-selected row scrolled away by the wheel: the wheel moves the
 	// selection itself, so the selection stays valid and visible.
 	component.HandleMouse(tui.MouseEvent{Type: tui.MouseWheelDown})
-	lineIndexContaining(t, component.Render(80), "› model-05")
+	lineIndexContaining(t, component.Render(80), "› Model 05")
 }
 
 func TestOAuthSelectorHoverPreservesWindowOnScrollableList(t *testing.T) {

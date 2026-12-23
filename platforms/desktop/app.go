@@ -155,7 +155,7 @@ type app struct {
 	loading         map[string]bool            // pictures asked for
 
 	query            string                     // the model sheet's search
-	modelProvider    string                     // selected provider filter inside modelSheet
+	modelOlder       bool                       // the model selector lists the older models too
 	modelScroll      *ui.ScrollState            // persistent ScrollState for modelSheet list (never resets on updates/hover)
 	modelAnchor      ui.Rect                    // frozen screen rect of the trigger when modelSheet opened (never jumps!)
 	modelFilterRev   *ui.Signal[int]            // bumped on search/provider/reasoning changes inside persistent modelSheet
@@ -300,7 +300,8 @@ func (a *app) readDefault(peer string) {
 	t := &Tab{Peer: peer, Where: device}
 	a.reading[peer] = t
 	then(a.o, func(r struct {
-		Models, Levels    []string
+		Models            []Model
+		Levels            []string
 		Default, Thinking string
 	}, err error) {
 		if a.reading[peer] != t {
@@ -1137,7 +1138,7 @@ func (a *app) chooseModel(t *Tab, keyed bool) {
 		t = a.nextOn(cmp.Or(a.target[0], a.o.state.Self))
 	}
 	a.model, a.defaultOf = cmp.Or(t.ID, next), t.Peer
-	a.query, a.modelProvider, a.modelPick = "", "", 0
+	a.query, a.modelOlder, a.modelPick = "", false, 0
 	a.modelScroll = ui.NewScrollState()
 	a.modelAnchor = ui.Rect{}
 	anchor := ui.Element{}

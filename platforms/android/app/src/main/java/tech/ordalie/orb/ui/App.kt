@@ -530,7 +530,7 @@ fun AnimatedVisibilityScope.MenuSheet(c: Ctx, t: Tab?, dismiss: () -> Unit) = Sh
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Diamond(hue(v.hue(t.peer)), 8.dp)
                 Spacer(Modifier.width(8.dp))
-                T(listOf(t.where.ifEmpty { "This phone" }, t.model.substringAfter('/')).filter(String::isNotEmpty).joinToString(" · "), size = Size.Secondary, color = p.meta, lines = 1)
+                T(listOf(t.where.ifEmpty { "This phone" }, t.modelName).filter(String::isNotEmpty).joinToString(" · "), size = Size.Secondary, color = p.meta, lines = 1)
             }
         }
         Item("Rename") { c.rename(Rename(t.title) { name -> v.send("rename", "tab" to t.id, "name" to name) }) }

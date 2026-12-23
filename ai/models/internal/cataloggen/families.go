@@ -20,9 +20,11 @@ func containsAny(value string, needles ...string) bool {
 // prefixed (anthropic/claude-opus-4.8) and dated (claude-opus-5-20260723).
 
 var (
-	claudePrefixPattern         = lazyregexp.New(`^~?anthropic/`)
-	claudeMidConvoEffortPattern = lazyregexp.New(`^(?:claude-opus-(?:5|5[.-]5)|claude-(?:sonnet|haiku)-5[.-]5|claude-(?:fable|mythos)-5[.-][12])(?:-\d{8})?$`)
-	claudeMidConvoSystemPattern = lazyregexp.New(`^(?:claude-opus-(?:4[.-]8|5(?:[.-]5)?)|claude-(?:sonnet|haiku)-5[.-]5|claude-(?:fable|mythos)-5(?:[.-][12])?)(?:-\d{8})?$`)
+	claudePrefixPattern = lazyregexp.New(`^~?anthropic/`)
+	// A new 5.x keeps the rules of the one before it, so 5.6 and later match with 5.5.
+	claude55Pattern             = lazyregexp.New(`^claude-(?:opus|sonnet|haiku)-5[.-][5-9](?:-\d{8})?$`)
+	claudeMidConvoEffortPattern = lazyregexp.New(`^(?:claude-opus-5|claude-(?:opus|sonnet|haiku)-5[.-][5-9]|claude-(?:fable|mythos)-5[.-][12])(?:-\d{8})?$`)
+	claudeMidConvoSystemPattern = lazyregexp.New(`^(?:claude-opus-(?:4[.-]8|5)|claude-(?:opus|sonnet|haiku)-5[.-][5-9]|claude-(?:fable|mythos)-5(?:[.-][12])?)(?:-\d{8})?$`)
 	claudeDatedSuffixPattern    = lazyregexp.New(`-\d{8}$`)
 	claudeLatestAliasPattern    = lazyregexp.New(`^~anthropic/claude-[a-z]+-latest$`)
 	gptMajorPattern             = lazyregexp.New(`^gpt-(\d+)`)
@@ -46,7 +48,7 @@ func supportsClaudeMidConvoSystemMessages(id string) bool {
 }
 
 // enableClaudeMidConvoEffort enables per-message effort changes; models that
-// cannot disable thinking with it lose "off". Opus 5.5, Sonnet 5.5, Fable 5.1/5.2
+// cannot disable thinking with it lose "off". Opus and Sonnet 5.5/5.6, Fable 5.1/5.2
 // and Mythos 5.1/5.2 reject thinking disabled.
 func enableClaudeMidConvoEffort(m *model) {
 	m.mergeCompat(compat("supportsMidConvoEffort", true))
@@ -82,7 +84,7 @@ func applyClaudeFamilyRules(m *model) {
 	}
 }
 
-// claude55ThinkingLevels covers Opus, Sonnet and Haiku 5.5 before models.dev
+// claude55ThinkingLevels covers Opus, Sonnet and Haiku 5.5 and later before models.dev
 // lists their effort metadata; only Haiku 5.5 accepts disabled thinking.
 func claude55ThinkingLevels(id string) thinking {
 	result := levels("minimal", "", "low", "low", "medium", "medium", "high", "high", "xhigh", "xhigh", "max", "max")

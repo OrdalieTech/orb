@@ -646,12 +646,12 @@ func TestLOGM4ResolveDefaultModelSelectionDiagnostics(t *testing.T) {
 		t.Fatalf("no-models message = %q", message)
 	}
 	other := []ai.Model{{Provider: "anthropic", ID: "claude-elsewhere"}}
-	if _, message := resolveDefaultModelSelection(label, "anthropic", other); message != `Logged in to Anthropic, but its default model "claude-opus-5-5" is not available. Use /model to select a model.` {
+	if _, message := resolveDefaultModelSelection(label, "anthropic", other); message != `Logged in to Anthropic, but its default model "claude-opus-5-6" is not available. Use /model to select a model.` {
 		t.Fatalf("default-unavailable message = %q", message)
 	}
-	available := []ai.Model{{Provider: "openai", ID: "gpt-5.5"}, {Provider: "anthropic", ID: "claude-opus-5-5"}}
+	available := []ai.Model{{Provider: "openai", ID: "gpt-5.5"}, {Provider: "anthropic", ID: "claude-opus-5-6"}}
 	selected, message := resolveDefaultModelSelection(label, "anthropic", available)
-	if message != "" || selected == nil || selected.ID != "claude-opus-5-5" || selected.Provider != "anthropic" {
+	if message != "" || selected == nil || selected.ID != "claude-opus-5-6" || selected.Provider != "anthropic" {
 		t.Fatalf("selection = %#v, message = %q", selected, message)
 	}
 }
@@ -815,6 +815,44 @@ func TestAccountMenuOffersRenameForEveryIdentity(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+type accountsHost struct {
+	InteractiveProviderHost
+	rows []accounts.Account
+}
+
+func (host *accountsHost) ProviderAccounts(context.Context) ([]accounts.Account, error) {
+	return host.rows, nil
+}
+func (*accountsHost) UsageEnabled() bool { return false }
+
+// The Providers view says which accounts Orb has stopped using, why, and when it tries them again.
+func TestProvidersShowsPausedAccounts(t *testing.T) {
+	initTestTheme(t)
+	mode := newAuthFlowTestMode(&authFlowHost{})
+	until := time.Now().Add(time.Hour)
+	host := &accountsHost{rows: []accounts.Account{
+		{ID: "dead", Provider: "claude-sessions", Name: "dead@example.com", Type: aiauth.CredentialOAuth, Pause: &accounts.Pause{Reason: accounts.PauseRefused, Message: "this login reached its time limit", Until: until}},
+		{ID: "spent", Provider: "claude-sessions", Name: "spent@example.com", Type: aiauth.CredentialOAuth, Pause: &accounts.Pause{Reason: accounts.PauseLimit, Until: until}},
+		{ID: "fine", Provider: "claude-sessions", Name: "fine@example.com", Type: aiauth.CredentialOAuth, Active: true},
+	}}
+	ctx, cancel := context.WithCancel(t.Context())
+	mode.authContext = ctx
+	done := make(chan struct{})
+	go func() { defer close(done); mode.showProviders(host) }()
+	t.Cleanup(func() { cancel(); <-done })
+	text := ""
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline) && text == ""; time.Sleep(time.Millisecond) {
+		if overlays := mode.ui.VisibleOverlayComponents(); len(overlays) != 0 {
+			text = renderPlain(t, overlays[0], 100)
+		}
+	}
+	for _, want := range []string{"not connected", "limit reached", "this login reached its time limit", "tried again at " + until.Local().Format("15:04")} {
+		if !strings.Contains(text, want) {
+			t.Errorf("%q missing:\n%s", want, text)
+		}
 	}
 }
 

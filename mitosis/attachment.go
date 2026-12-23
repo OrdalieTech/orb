@@ -23,6 +23,8 @@ type Model struct {
 	Provider string   `json:"provider"`
 	Name     string   `json:"name"`
 	Thinking []string `json:"thinking,omitempty"`
+	Score    float64  `json:"score,omitempty"` // its Artificial Analysis Intelligence Index, once measured
+	Older    bool     `json:"older,omitempty"` // pickers keep it behind "older models"
 }
 
 // Endpoint is implemented by in-process attachments and native IPC clients.

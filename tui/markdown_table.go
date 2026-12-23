@@ -103,6 +103,13 @@ func (markdown *Markdown) renderTable(table *extast.Table, source []byte, availa
 		}
 	}
 
+	if rule := markdown.theme.TableRule; rule != nil {
+		lines := append(markdown.renderTableRow(header, source, widths, true, context), rule(strings.Repeat("─", intSum(widths)+3*(len(widths)-1))))
+		for _, row := range rows {
+			lines = append(lines, markdown.renderTableRow(row, source, widths, false, context)...)
+		}
+		return lines
+	}
 	lines := []string{"┌─" + repeatWidths(widths, "─┬─") + "─┐"}
 	lines = append(lines, markdown.renderTableRow(header, source, widths, true, context)...)
 	separator := "├─" + repeatWidths(widths, "─┼─") + "─┤"
@@ -160,6 +167,10 @@ func (markdown *Markdown) renderTableRow(cells []*extast.TableCell, source []byt
 				value = markdown.theme.Bold(value)
 			}
 			parts[column] = value
+		}
+		if markdown.theme.TableRule != nil {
+			lines = append(lines, strings.TrimRight(strings.Join(parts, "   "), " "))
+			continue
 		}
 		lines = append(lines, "│ "+strings.Join(parts, " │ ")+" │")
 	}

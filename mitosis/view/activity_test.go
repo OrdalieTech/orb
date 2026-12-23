@@ -449,3 +449,15 @@ func TestATurnEndsDoneWithItsStepsTimed(t *testing.T) {
 		return false
 	})
 }
+
+// An account Orb stopped using says why and until when; one in use says nothing.
+func TestAccountsSayWhyTheyArePaused(t *testing.T) {
+	until := time.Now().Add(time.Hour).Truncate(time.Second)
+	got := accounts([]json.RawMessage{
+		json.RawMessage(`{"provider":"claude-sessions","id":"dead","name":"a@example.com","pause":{"reason":"refused","message":"login expired","until":"` + until.UTC().Format(time.RFC3339) + `","failures":2}}`),
+		json.RawMessage(`{"provider":"claude-sessions","id":"fine","name":"b@example.com","active":true}`),
+	})
+	if len(got) != 2 || got[0].Paused != "refused" || got[0].Refusal != "login expired" || got[0].Due != until.UnixMilli() || got[1].Paused != "" || got[1].Due != 0 {
+		t.Fatalf("accounts = %+v", got)
+	}
+}

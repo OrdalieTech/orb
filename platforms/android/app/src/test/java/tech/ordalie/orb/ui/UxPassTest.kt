@@ -40,6 +40,7 @@ import org.robolectric.shadows.ShadowLooper
 import tech.ordalie.orb.OrbApp
 import tech.ordalie.orb.core.Block
 import tech.ordalie.orb.core.Span
+import tech.ordalie.orb.core.Model
 import tech.ordalie.orb.core.Tab
 
 @RunWith(AndroidJUnit4::class)
@@ -298,7 +299,7 @@ class UxPassTest {
             peer = "me",
             model = "anthropic/claude-sonnet-4",
             thinking = "medium",
-            models = listOf("anthropic/claude-sonnet-4", "openai/gpt-5"),
+            models = listOf(Model("anthropic/claude-sonnet-4", "Claude Sonnet 4", older = true), Model("openai/gpt-5", "GPT-5", 55.0), Model("openai/gpt-4o", "GPT-4o", older = true)),
             levels = listOf("off", "low", "medium", "high", "max"),
         )
         launch {
@@ -312,13 +313,17 @@ class UxPassTest {
 
         // The panel's content: typing filters (no search box), models by provider, the current one ticked, reasoning keys, providers ›.
         compose.onNodeWithText("providers ›").assertIsDisplayed()
-        compose.onNodeWithText("filter 2 models").assertIsDisplayed()
-        compose.onNodeWithText("claude-sonnet-4").assertIsDisplayed()
+        compose.onNodeWithText("filter 3 models").assertIsDisplayed()
+        compose.onNodeWithText("Claude Sonnet 4").assertIsDisplayed()
+        compose.onAllNodesWithText("GPT-4o").assertCountEquals(0)
+        compose.onNodeWithText("scores: Artificial Analysis").assertExists()
+        compose.onNodeWithText("1 older model").performScrollTo().performClick()
+        compose.onNodeWithText("GPT-4o").assertExists()
         compose.onAllNodesWithText("in use").assertCountEquals(0)
         listOf("off", "low", "medium", "high", "max").forEach { compose.onNodeWithText(it).assertExists() }
         compose.onNodeWithContentDescription("filter models").performTextInput("gpt")
         compose.waitForIdle()
-        compose.onAllNodesWithText("claude-sonnet-4").assertCountEquals(0)
-        compose.onNodeWithText("gpt-5").assertIsDisplayed()
+        compose.onAllNodesWithText("Claude Sonnet 4").assertCountEquals(0)
+        compose.onNodeWithText("GPT-5").assertIsDisplayed()
     }
 }

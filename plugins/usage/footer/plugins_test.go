@@ -119,6 +119,7 @@ func (*limitBook) List(context.Context) ([]accounts.Account, error) {
 		{Provider: "opencode-go", ID: "spent", Name: "Spent"},
 		{Provider: "opencode-go", ID: "low", Name: "Low"},
 		{Provider: "opencode-go", ID: "full", Name: "Full"},
+		{Provider: "opencode-go", ID: "refused", Name: "Refused", Pause: &accounts.Pause{Reason: accounts.PauseRefused}},
 		{Provider: "other", ID: "elsewhere", Name: "Elsewhere"},
 	}, nil
 }
@@ -216,7 +217,7 @@ func TestLimitOffersOtherAccountsMostQuotaFirstAndContinuesOnTheChosenOne(t *tes
 		}},
 		ContextActions: extensions.ContextActions{GetModel: func() *ai.Model { return &ai.Model{Provider: "opencode-go"} }},
 	})
-	reason := "GoUsageLimitError: usage limit reached"
+	reason := "You've hit your 5-hour limit · resets 2:20pm (Europe/Paris)"
 	runner.Emit(t.Context(), extensions.AgentEndEvent{Messages: engine.AgentMessages{&ai.AssistantMessage{StopReason: ai.StopReasonError, ErrorMessage: &reason}}})
 	runner.Emit(t.Context(), extensions.AgentSettledEvent{})
 	select {

@@ -52,18 +52,27 @@ func (a *app) modelSheet() {
 		}, "accounts", "machine", peer)
 	}
 	// What the panel lists, in the order it shows them: grouped by provider, filtered by typing.
-	shown := func(t *Tab) []string {
+	shown := func(t *Tab) []Model {
 		if t == nil {
 			return nil
 		}
-		return modelGroups(t.Models, strings.TrimSpace(a.query))
+		def := ""
+		if d := a.defaults[t.Peer]; d != nil {
+			def = d.Model
+		}
+		return listModels(t.Models, strings.TrimSpace(a.query), t.Model, def, a.modelOlder)
 	}
 	closeModel := func() {
-		a.model, a.query, a.modelProvider = "", "", ""
+		a.model, a.query, a.modelOlder = "", "", false
 		a.restorePromptFocus()
 	}
 	pickModel := func(t *Tab, id string) {
 		if t == nil {
+			return
+		}
+		if id == "" { // the older models' row
+			a.modelOlder = true
+			bumpFilter()
 			return
 		}
 		if t.ID == "" {
@@ -104,12 +113,12 @@ func (a *app) modelSheet() {
 	}
 	kb := newKBList(&a.modelPick, true)
 	a.modelPickSig = kb.pickSig
-	chosen := func() string {
+	chosen := func() (string, bool) {
 		vis := shown(currentTab())
 		if len(vis) == 0 {
-			return ""
+			return "", false
 		}
-		return vis[clampIndex(a.modelPick, len(vis))]
+		return vis[clampIndex(a.modelPick, len(vis))].ID, true
 	}
 
 	open := true
@@ -119,12 +128,12 @@ func (a *app) modelSheet() {
 		ui.Shortcut(ui.Ctrl, ui.KeyN, func() { kb.move(1, len(shown(currentTab()))) })
 		ui.Shortcut(ui.Ctrl, ui.KeyP, func() { kb.move(-1, len(shown(currentTab()))) })
 		ui.Shortcut(0, ui.KeyEnter, func() {
-			if id := chosen(); id != "" {
+			if id, ok := chosen(); ok {
 				pickModel(currentTab(), id)
 			}
 		})
 		ui.Shortcut(ui.Alt, ui.KeyEnter, func() {
-			if id := chosen(); id != "" {
+			if id, _ := chosen(); id != "" {
 				setDefault(currentTab(), id)
 			}
 		})
@@ -164,7 +173,7 @@ func (a *app) modelSheet() {
 					bumpFilter()
 				})
 				in.OnSubmit(func() {
-					if id := chosen(); id != "" {
+					if id, ok := chosen(); ok {
 						pickModel(currentTab(), id)
 					}
 				})
@@ -200,10 +209,25 @@ func (a *app) modelSheet() {
 					kb.resetRows()
 					kb.clamp(len(vis))
 					last := "\x00"
-					for i, id := range vis {
-						prov, name, ok := strings.Cut(id, "/")
-						if !ok {
-							prov, name = "", id
+					best := 0.0
+					for _, m := range vis {
+						best = max(best, m.Score)
+					}
+					for i, m := range vis {
+						id, name, prov := m.ID, m.Name, modelProvider(m.ID)
+						if id == "" {
+							row := ui.Row().Key("older").Role(ui.RoleButton).Label(name).Style(s.Width(s.Fill), s.Height(28), s.Margin(6, 0, 0), s.Padding(0, 8), s.Gap(6), s.Radius(rowR), s.Align(s.Center))
+							kb.bindRow(i, row, s.LightDark(light.recessed, dark.track))
+							row.Children(func() {
+								ui.Text(name).Style(s.FontSize(secondary), s.TextColor(pal.meta), s.SingleLine(true))
+								chevronDown(pal.faint)
+								ui.Spacer()
+								if best > 0 {
+									ui.Text("scores: Artificial Analysis").Style(s.FontSize(12), s.TextColor(pal.faint), s.SingleLine(true))
+								}
+							})
+							onPress(row, func() { pickModel(currentTab(), "") })
+							continue
 						}
 						if prov != last {
 							last = prov
@@ -226,7 +250,7 @@ func (a *app) modelSheet() {
 							if isCur {
 								ink = pal.fg
 							}
-							ui.Text(name).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Font(machine), s.FontSize(13), s.TextColor(ink), s.SingleLine(true), s.Ellipsis("…")).Tooltip(id)
+							ui.Text(name).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.FontSize(13.5), s.TextColor(ink), s.SingleLine(true), s.Ellipsis("…")).Tooltip(id)
 							switch {
 							case isDef:
 								ui.Text("default").Style(s.FontSize(12), s.TextColor(pal.faint), s.SingleLine(true))
@@ -236,6 +260,9 @@ func (a *app) modelSheet() {
 							}
 							if isCur {
 								tick(pal.fg)
+							}
+							if m.Score > 0 {
+								scoreBar(m.Score, best)
 							}
 						})
 						onPress(row, func() { pickModel(currentTab(), id) })
@@ -339,29 +366,55 @@ func (a *app) modelSheet() {
 	}
 }
 
-// modelGroups are a machine's models as the selector lists them: grouped by provider in the
-// order the providers first come, each group in its own order; typing keeps those that match.
-func modelGroups(models []string, query string) []string {
+// listModels are a machine's models as the selector lists them, grouped by provider in the order
+// the providers first come: the current ones, the two in use whatever they are, then one row
+// without an id for the older models left out, unless older shows them. Typing searches them all.
+func listModels(models []Model, query, current, def string, older bool) []Model {
+	left := 0
 	if query != "" {
 		models = fuzzyFilterModels(models, query)
-	}
-	var provs []string
-	by := map[string][]string{}
-	for _, id := range models {
-		prov, _, _ := strings.Cut(id, "/")
-		if !strings.Contains(id, "/") {
-			prov = ""
+	} else if !older {
+		var kept []Model
+		for _, m := range models {
+			if !m.Older || m.ID == current || m.ID == def {
+				kept = append(kept, m)
+			}
 		}
-		if _, ok := by[prov]; !ok {
-			provs = append(provs, prov)
+		models, left = kept, len(models)-len(kept)
+	}
+	order := map[string]int{}
+	for _, m := range models {
+		if prov := modelProvider(m.ID); order[prov] == 0 {
+			order[prov] = len(order) + 1
 		}
-		by[prov] = append(by[prov], id)
 	}
-	out := make([]string, 0, len(models))
-	for _, p := range provs {
-		out = append(out, by[p]...)
+	models = slices.Clone(models)
+	slices.SortStableFunc(models, func(a, b Model) int {
+		return order[modelProvider(a.ID)] - order[modelProvider(b.ID)]
+	})
+	if left > 0 {
+		models = append(models, Model{Name: fmt.Sprintf("%d older model%s", left, map[bool]string{true: "", false: "s"}[left == 1])})
 	}
-	return out
+	return models
+}
+
+func modelProvider(id string) string {
+	prov, _, ok := strings.Cut(id, "/")
+	if !ok {
+		return ""
+	}
+	return prov
+}
+
+// scoreBar is a model's score over its share of the best one listed.
+func scoreBar(score, best float64) {
+	pal := p()
+	ui.Column().Style(s.Width(28), s.Gap(2), s.Align(s.End)).Tooltip("Artificial Analysis Intelligence Index").Children(func() {
+		ui.Text(fmt.Sprintf("%.0f", score)).Style(s.Font(machine), s.FontSize(12), s.LineHeight(1), s.TextColor(pal.faint), s.SingleLine(true))
+		ui.Row().Style(s.Width(28), s.Height(2), s.Background(pal.track)).Children(func() {
+			ui.Box().Style(s.Width(float32(28*score/best)), s.Height(2), s.Background(pal.fg))
+		})
+	})
 }
 
 // providerUsed is how much of a provider's 5-hour window its account in use has used: as the

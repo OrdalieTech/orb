@@ -334,9 +334,10 @@ Advanced settings use `plugins.claude-sessions`: `model`, `node`, `claude`, and 
 (the absolute path to the official package's `sdk.mjs`). `ANTHROPIC_API_KEY` and
 `ANTHROPIC_AUTH_TOKEN` are removed from the Claude process so a key exported for Orb's own providers
 never bills a subscription session; set `inheritApiKey: true` to pass them through. The standard install goes into
-`<agent-dir>/plugins/claude-sessions/sdk-0.3.280`, pinned to SDK 0.3.280. Setup validates the
-installed version, stages replacements before publishing them, and preserves older installations
-used by running sessions. A failed download can be retried. Custom SDK paths remain host-owned.
+`<agent-dir>/plugins/claude-sessions/sdk-<version>` and follows the SDK's compatible releases from
+0.3.354 on: each model refresh installs the newest one, and it takes over for new sessions only once it has
+listed Claude's models. Older installations stay two weeks for the sessions still running them. A
+failed download can be retried. Custom SDK paths remain host-owned.
 The SDK and native executable are not bundled in Orb's static binary. Installation happens when
 starting a Claude session; opening settings installs nothing.
 

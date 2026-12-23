@@ -1,6 +1,7 @@
 package models
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,6 +22,9 @@ import (
 )
 
 const ModelsDevURL = "https://models.dev/experimental/v2.0/api.json"
+
+// OpenRouterURL lists OpenRouter's models, with every measured model's Artificial Analysis scores.
+const OpenRouterURL = "https://openrouter.ai/api/v1/models"
 
 // remoteCatalogRefreshInterval mirrors upstream
 // REMOTE_CATALOG_REFRESH_INTERVAL_MS (remote-catalog-provider.ts).
@@ -109,6 +113,8 @@ var builtinProviderIDs = sync.OnceValue(func() map[string]bool {
 type RefreshOptions struct {
 	StoreDocument document.Document
 	URL           string
+	// OpenRouterURL is read beside models.dev; empty with a custom URL, nothing is.
+	OpenRouterURL string
 	StorePath     string
 	Client        *http.Client
 	Now           func() time.Time
@@ -179,6 +185,7 @@ func Refresh(ctx context.Context, options RefreshOptions) (*Catalog, error) {
 	endpoint := options.URL
 	if endpoint == "" {
 		endpoint = ModelsDevURL
+		options.OpenRouterURL = cmp.Or(options.OpenRouterURL, OpenRouterURL)
 	}
 	key := "url:" + endpoint
 	if options.StorePath != "" {
@@ -209,7 +216,11 @@ func refresh(ctx context.Context, options RefreshOptions, endpoint string) (*Cat
 		if !options.Force && storeFreshAt(options.StorePath, now(), options.StoreDocument) {
 			return current, nil
 		}
-		validator, hasStoredCatalog = storeValidator(options.StorePath, options.StoreDocument)
+		// OpenRouter's models and scores change without models.dev, whose whole answer is what they are
+		// merged into, so with both there is no revalidating one alone.
+		if options.OpenRouterURL == "" {
+			validator, hasStoredCatalog = storeValidator(options.StorePath, options.StoreDocument)
+		}
 	}
 	client := options.Client
 	if client == nil {
@@ -257,9 +268,15 @@ func refresh(ctx context.Context, options RefreshOptions, endpoint string) (*Cat
 	if err != nil {
 		return nil, err
 	}
-	providers, err := cataloggen.Generate(cataloggen.Sources{ModelsDev: data})
+	openRouter := openRouterListing(ctx, client, options)
+	providers, err := cataloggen.Generate(cataloggen.Sources{ModelsDev: data, OpenRouter: openRouter})
 	if err != nil {
 		return nil, err
+	}
+	if len(openRouter) > 0 {
+		if err := cataloggen.Score(providers, openRouter); err != nil {
+			return nil, err
+		}
 	}
 	if ctx.Err() != nil {
 		return current, nil
@@ -276,6 +293,31 @@ func refresh(ctx context.Context, options RefreshOptions, endpoint string) (*Cat
 		return loadStore(options.StorePath, options.StoreDocument)
 	}
 	return catalog, nil
+}
+
+// openRouterListing is empty when OpenRouter does not answer: its models and the scores are then
+// those already known, and the rest of the refresh goes on.
+func openRouterListing(ctx context.Context, client *http.Client, options RefreshOptions) []byte {
+	if options.OpenRouterURL == "" {
+		return nil
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, options.OpenRouterURL, nil)
+	if err != nil {
+		return nil
+	}
+	if options.UserAgent != "" {
+		request.Header.Set("User-Agent", options.UserAgent)
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = response.Body.Close() }()
+	data, err := io.ReadAll(response.Body)
+	if err != nil || response.StatusCode != http.StatusOK || !json.Valid(data) {
+		return nil
+	}
+	return data
 }
 
 func storeValidator(path string, documents ...document.Document) (string, bool) {

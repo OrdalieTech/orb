@@ -133,8 +133,11 @@ changes outside the kernel are cherry-picked on merit, never ported by obligatio
 - **D12 — Model catalog from direct authoritative sources.** Build-time generation uses
   models.dev's v2 catalog (`models.dev/experimental/v2.0/api.json`) for the baseline, intersects
   NVIDIA's manifest with the live NIM listing, and uses the live OpenRouter and Vercel AI Gateway APIs for those catalogs. Runtime refresh is a
-  direct models.dev fetch into the `~/.orb` cache, never a pi.dev endpoint, keeping upstream's
-  `checkedAt`/`lastModified` freshness semantics. With a ChatGPT login, startup also stores the
+  direct models.dev and OpenRouter fetch into the `~/.orb` cache, never a pi.dev endpoint, keeping upstream's
+  `checkedAt`/`lastModified` freshness semantics. OpenRouter's listing carries the Artificial Analysis
+  Intelligence Index, matched to every provider's copy of a model by its normalized id. Pickers show the
+  newest model of each family that scores at least half of the best one, and keep the rest behind one row:
+  a provider lists dozens of superseded models nobody picks. With a ChatGPT login, startup also stores the
   account's `openai-codex` models from the ChatGPT backend list Codex CLI reads. `models.json` user
   overrides behave exactly as upstream (`docs/models.md`). The image catalog is checked in as
   deterministic Go data pinned by digest; generation-time validation plus full-catalog tests stand
@@ -515,12 +518,13 @@ changes outside the kernel are cherry-picked on merit, never ported by obligatio
 | External Agent Skills discovery | compatibility addition | standard skill roots from Claude Code, Codex, OpenCode, Gemini CLI, Cursor and GitHub Copilot are imported. Pi-native and `.agents` roots keep precedence, project roots require trust, canonical files load once, first-name-wins diagnostics apply, and plugin/cache directories (including Claude Code's `skills/synced`) are never scanned. Interactive `@` completion offers badged skills at any token and inserts the canonical `/skill:name` token, drawn as an atomic `◆ name` chip. A message starting with one token keeps upstream's expansion; otherwise interactive mode prepends `/skill:name ` per distinct skill, and the kernel expands a leading run of distinct tokens into consecutive skill blocks before the message, so one message can invoke several skills. The transcript shows the chips inline and an expandable `◆ name · description` footer per skill; the HTML export template stays upstream-pinned (F6) |
 | `/share` | neutralized | local HTML export instead of pi.dev upload |
 | `/changelog`, `/arminsayshi`, `/dementedelves` | product identity | `/changelog` shows Orb's CHANGELOG.md; pi's easter eggs and the Earendil announcement image are removed |
-| Model catalog runtime refresh | neutralized | models.dev directly, not pi.dev overlays; `openai-codex` models come from the signed-in ChatGPT account (D12) |
+| Model catalog runtime refresh | neutralized | models.dev and OpenRouter directly, not pi.dev overlays; `openai-codex` models come from the signed-in ChatGPT account (D12) |
 | darwin modifier-key native addon | gap | kitty keyboard protocol where possible |
 | win32 console native addon | replaced | pure-Go console-mode calls (P2) |
 | Bundled llama.cpp extension, `packages/storage/sqlite-node` | excluded | native Node integrations cannot satisfy P2 |
 | `orb login` / `orb logout` subcommands | addition | headless auth lifecycle; bare `orb logout` lists stored credentials and requires an explicit provider |
 | `orb models` subcommand | addition | the apps' model choice before any session runs: `--json` lists the models a new session can use with its default marked, `use` sets `defaultProvider`/`defaultModel`; `orb models …` is no longer a prompt |
+| Claude 5.6 | addition | ahead of the pinned pi: Opus 5.6 is the Anthropic default, and `claude-{opus,sonnet,haiku}-5.x` from 5.5 on share the 5.5 rules (per-message effort with `drop_block`, mid-conversation system and tool changes, no "off" on Opus and Sonnet) |
 | NVIDIA `qwen/qwen3.5-122b-a10b` denylist | addition | the live NIM endpoint advertises it, but its metadata cannot satisfy orb's chat-model contract |
 | `CompleteSimple` and common simple tool choice | Go API adaptation | Go exposes the collection directly and the portable `auto`/`none`/`required` intersection; a named choice is one advertised tool plus `required`, so no provider shape leaks into embedders |
 | No process-wide default stream | Go API adaptation | P10 forbids process globals: `engine.NewAgent` takes its stream explicitly, `NewAgentSession` defaults to `ai/api/all`, light assemblies build an `api.Registry` with only their providers, and `orb_nodefaultproviders` empties the default |
@@ -528,6 +532,7 @@ changes outside the kernel are cherry-picked on merit, never ported by obligatio
 | Single Ctrl-C exit at an empty prompt | usability adaptation | a nonempty draft still clears without exiting; focused selectors keep their cancel binding |
 | Interrupting an unanswered turn takes the prompt back | usability adaptation | when the interrupted turn has shown nothing yet, orb rewinds the branch to before its prompt and returns the text to the editor, so an edited resend replaces it. Once any text, thinking or tool call has appeared, escape aborts exactly as upstream; the abandoned attempt stays in the tree |
 | Compact built-in editor chrome | usability adaptation | a fitting one-line transient status moves into the editor's top border and the session name appears as a badge; dialogs, narrow statuses, scrolled drafts and extension editors keep upstream's status lane |
+| Terminal instruments | product identity | the working status is a 作業中 stamp with the run's clock instead of a spinner and `Working...`, a batch of tools draws its timeline, tables are open instead of boxed, and images are framed thumbnails that scroll with the text and open large on a click; Enter pressed while an image is still being read sends once it is ready (DESIGN, Terminal) |
 | Compact task and queue surfaces | usability adaptation | the tasks plugin keeps its schema and details but condenses rendering, adds a click-expandable widget and an unbound `/tasks` command; the queue adds a count to upstream's one-row truncation |
 | `chat/` gateway and platforms | addition | D27/D28; kept out of core, one-way dependency on the SDK |
 | ACP mode (`orb --mode acp`) and team agents (`orb chat buzz …`) | addition | pi has no ACP server (pi-acp is a separate Node adapter over `pi --mode rpc`, one process per session); Orb serves ACP itself, every session in one process. RPC frames are unchanged |

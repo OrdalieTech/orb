@@ -17,15 +17,18 @@ var systemSearchPath = filepath.Join(os.Getenv("SystemRoot"), "System32")
 func writeFakeNPM(t *testing.T, path string) {
 	t.Helper()
 	script := `@echo off
+if "%1"=="view" type "%TRACE_DIR%\latest" & exit /b 0
+for %%a in (%*) do set "spec=%%~a"
+for /f "tokens=2 delims=@" %%v in ("%spec%") do set "version=%%v"
 >>"%TRACE_DIR%\attempts" echo attempt
 mkdir "%~3\node_modules\@anthropic-ai\claude-agent-sdk"
 >"%~3\node_modules\@anthropic-ai\claude-agent-sdk\sdk.mjs" echo fixture
->"%~3\node_modules\@anthropic-ai\claude-agent-sdk\package.json" echo {"version":"SDK_VERSION"}
+>"%~3\node_modules\@anthropic-ai\claude-agent-sdk\package.json" echo {"version":"%version%"}
 if exist "%TRACE_DIR%\retry" exit /b 0
 type nul > "%TRACE_DIR%\retry"
 exit /b 1
 `
-	script = strings.ReplaceAll(strings.ReplaceAll(script, "SDK_VERSION", SDKVersion), "\n", "\r\n")
+	script = strings.ReplaceAll(script, "\n", "\r\n")
 	if err := os.WriteFile(path+".cmd", []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}

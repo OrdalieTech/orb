@@ -502,7 +502,7 @@ fun routeStops(c: Ctx): List<Stop> {
     val cwd = c.nav.target?.second.orEmpty()
     val folder = cwd.replace('\\', '/').trimEnd('/').substringAfterLast('/').ifEmpty { if (cwd.isEmpty()) "default" else cwd }
     val on = c.fresh
-    val model = on?.model?.substringAfter('/')?.ifEmpty { null } ?: if (on != null && on.models.isEmpty()) "connect" else "model"
+    val model = on?.modelName?.ifEmpty { null } ?: if (on != null && on.models.isEmpty()) "connect" else "model"
     // The device's dot: the ink for this phone, a peer's own hue.
     val dot = if (m == null || m.self) p.fg else hue(v.hue(peer))
     return buildList {

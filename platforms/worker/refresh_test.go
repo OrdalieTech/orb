@@ -94,10 +94,10 @@ func TestRefreshModelsPopulatesLiveModelsAndCodex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(got.Models, "openai/gpt-6.2-sol") {
+	if !slices.ContainsFunc(got.Models, func(m Model) bool { return m.ID == "openai/gpt-6.2-sol" }) {
 		t.Fatalf("missing openai/gpt-6.2-sol in DefaultModels: %v", got.Models)
 	}
-	if !slices.Contains(got.Models, "openai-codex/gpt-6.2-sol") {
+	if !slices.ContainsFunc(got.Models, func(m Model) bool { return m.ID == "openai-codex/gpt-6.2-sol" }) {
 		t.Fatalf("missing openai-codex/gpt-6.2-sol in DefaultModels: %v", got.Models)
 	}
 }

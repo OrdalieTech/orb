@@ -3,6 +3,7 @@ package modes
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"math"
 	"slices"
 	"strconv"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/OrdalieTech/orb/agent"
 	"github.com/OrdalieTech/orb/ai"
+	aimodels "github.com/OrdalieTech/orb/ai/models"
 	"github.com/OrdalieTech/orb/tui"
 
 	theme "github.com/OrdalieTech/orb/agent/modes/theme"
@@ -24,7 +26,12 @@ const (
 	modelScopeScoped modelSelectorScope = "scoped"
 )
 
-type modelSelectorItem struct{ model ai.Model }
+// modelSelectorItem is a model, or the row that stands for the older ones when it has no id.
+type modelSelectorItem struct {
+	model ai.Model
+	score float64
+	older bool
+}
 
 // ModelSelectorComponent is the searchable picker used only by /model.
 type ModelSelectorComponent struct {
@@ -33,6 +40,8 @@ type ModelSelectorComponent struct {
 	listContainer    *tui.Container
 	scopeText        *tui.Text
 	allModels        []modelSelectorItem
+	best             float64 // the best score listed, which the bars measure against
+	older            bool    // the older models are listed too
 	scopedModels     []modelSelectorItem
 	activeModels     []modelSelectorItem
 	filteredModels   []modelSelectorItem
@@ -50,7 +59,7 @@ type ModelSelectorComponent struct {
 
 func NewModelSelectorComponent(
 	currentModel, defaultModel *ai.Model,
-	models []ai.Model,
+	models []aimodels.Choice,
 	scoped []agent.ScopedModel,
 	onSelect func(ai.Model),
 	onCancel func(),
@@ -99,33 +108,37 @@ func NewModelSelectorComponent(
 	return component
 }
 
-func (component *ModelSelectorComponent) loadModels(models []ai.Model, scoped []agent.ScopedModel) {
+func (component *ModelSelectorComponent) loadModels(models []aimodels.Choice, scoped []agent.ScopedModel) {
 	component.allModels = make([]modelSelectorItem, len(models))
-	refreshed := make(map[string]ai.Model, len(models))
-	for index, model := range models {
-		component.allModels[index] = modelSelectorItem{model: model}
-		refreshed[modelSelectorKey(model)] = model
+	refreshed := make(map[string]modelSelectorItem, len(models))
+	for index, choice := range models {
+		item := modelSelectorItem{model: choice.Model, score: choice.Score, older: choice.Older}
+		component.allModels[index] = item
+		refreshed[modelSelectorKey(choice.Model)] = item
+		component.best = max(component.best, choice.Score)
 	}
-	// The models in use first: the current one, then the default (pi 1.5's order).
-	rank := func(model *ai.Model) int {
+	// The models in use first: the current one, then the default (pi 1.5's order). The older ones last.
+	rank := func(item *modelSelectorItem) int {
 		switch {
-		case modelSelectorModelsEqual(component.currentModel, model):
+		case modelSelectorModelsEqual(component.currentModel, &item.model):
 			return 0
-		case modelSelectorModelsEqual(component.defaultModel, model):
+		case modelSelectorModelsEqual(component.defaultModel, &item.model):
 			return 1
+		case item.older:
+			return 3
 		}
 		return 2
 	}
 	slices.SortStableFunc(component.allModels, func(left, right modelSelectorItem) int {
-		return cmp.Or(cmp.Compare(rank(&left.model), rank(&right.model)), strings.Compare(string(left.model.Provider), string(right.model.Provider)))
+		return cmp.Or(cmp.Compare(rank(&left), rank(&right)), strings.Compare(string(left.model.Provider), string(right.model.Provider)))
 	})
 	component.scopedModels = make([]modelSelectorItem, len(scoped))
 	for index, entry := range scoped {
-		model := entry.Model
-		if current, ok := refreshed[modelSelectorKey(model)]; ok {
-			model = current
+		item := modelSelectorItem{model: entry.Model}
+		if current, ok := refreshed[modelSelectorKey(entry.Model)]; ok {
+			item = current
 		}
-		component.scopedModels[index] = modelSelectorItem{model: model}
+		component.scopedModels[index] = item
 	}
 }
 
@@ -252,7 +265,7 @@ func (component *ModelSelectorComponent) setScope(scope modelSelectorScope) {
 
 func (component *ModelSelectorComponent) filterModels(query string) {
 	if query == "" {
-		component.filteredModels = component.activeModels
+		component.filteredModels = component.foldOlder(component.activeModels)
 		component.selectedIndex = min(component.selectedIndex, max(0, len(component.filteredModels)-1))
 	} else {
 		component.filteredModels = tui.FuzzyFilter(component.activeModels, query, func(item modelSelectorItem) string {
@@ -264,6 +277,25 @@ func (component *ModelSelectorComponent) filterModels(query string) {
 		component.selectedIndex = 0
 	}
 	component.updateList()
+}
+
+// foldOlder leaves the older models out behind one last row, until it is chosen. The scoped list is
+// the user's own pick and shows whole, as do the two models in use.
+func (component *ModelSelectorComponent) foldOlder(models []modelSelectorItem) []modelSelectorItem {
+	if component.older || component.scope == modelScopeScoped {
+		return models
+	}
+	first := slices.IndexFunc(models, func(item modelSelectorItem) bool {
+		return item.older && !modelSelectorModelsEqual(component.currentModel, &item.model) && !modelSelectorModelsEqual(component.defaultModel, &item.model)
+	})
+	if first < 0 {
+		return models
+	}
+	name := strconv.Itoa(len(models)-first) + " older models"
+	if len(models)-first == 1 {
+		name = "1 older model"
+	}
+	return append(slices.Clone(models[:first]), modelSelectorItem{model: ai.Model{Name: name}})
 }
 
 func modelSelectorTokens(count float64) string {
@@ -309,8 +341,9 @@ func (component *ModelSelectorComponent) updateList() {
 	end := min(start+modelSelectorMaxVisible, len(component.filteredModels))
 	component.rows.setWindow(start, end-start)
 	for index := start; index < end; index++ {
-		model := component.filteredModels[index].model
-		component.listContainer.AddChild(modelSelectorRow{model: model, selected: index == component.selectedIndex, current: modelSelectorModelsEqual(component.currentModel, &model), isDefault: modelSelectorModelsEqual(component.defaultModel, &model)})
+		item := component.filteredModels[index]
+		model := item.model
+		component.listContainer.AddChild(modelSelectorRow{model: model, score: item.score, best: component.best, selected: index == component.selectedIndex, current: modelSelectorModelsEqual(component.currentModel, &model), isDefault: modelSelectorModelsEqual(component.defaultModel, &model)})
 	}
 	// Fixed geometry: the floating window must not grow, shrink, or
 	// re-center while filtering, so the row region, the counter slot, and the
@@ -330,19 +363,18 @@ func (component *ModelSelectorComponent) updateList() {
 	component.listContainer.AddChild(tui.NewText(counter, 0, 0, nil))
 	component.listContainer.AddChild(tui.NewSpacer(1))
 	name, details := " ", " "
-	if len(component.filteredModels) > 0 {
-		model := component.filteredModels[component.selectedIndex].model
-		label := model.Name
-		if label == "" {
-			label = model.ID
-		}
-		name = theme.FG("text", string(model.Provider)+" · "+label)
+	if model, ok := component.selected(); ok {
+		name = theme.FG("text", string(model.Provider)+" · "+model.ID)
 		parts := []string{modelSelectorTokens(model.ContextWindow) + " context"}
 		// A subscription model has no per-token price to show.
 		if model.Cost.Input != 0 || model.Cost.Output != 0 {
 			parts = append(parts, modelSelectorCost(model.Cost)+" /Mtok")
 		}
-		details = theme.FG("muted", strings.Join(append(parts, modelSelectorFlags(model)), " · "))
+		parts = append(parts, modelSelectorFlags(model))
+		if score := component.filteredModels[component.selectedIndex].score; score > 0 {
+			parts = append(parts, fmt.Sprintf("Artificial Analysis %.0f", score))
+		}
+		details = theme.FG("muted", strings.Join(parts, " · "))
 	}
 	component.listContainer.AddChild(tui.NewTruncatedText(name, 0, 0))
 	component.listContainer.AddChild(tui.NewTruncatedText(details, 0, 0))
@@ -352,7 +384,19 @@ func (component *ModelSelectorComponent) updateList() {
 // Each option occupies one row; metadata belongs to the selected-model detail.
 type modelSelectorRow struct {
 	model                        ai.Model
+	score, best                  float64
 	selected, current, isDefault bool
+}
+
+// modelScoreBar draws a score as a line over its share of the best, on a track.
+func modelScoreBar(score, best float64) string {
+	const cells = 4
+	halves := int(math.Round(2 * cells * score / best))
+	bar := strings.Repeat("━", halves/2)
+	if halves%2 == 1 {
+		bar += "╸"
+	}
+	return theme.FG("text", bar) + theme.FG("borderMuted", strings.Repeat("━", cells-tui.VisibleWidth(bar)))
 }
 
 func (row modelSelectorRow) Render(width int) []string {
@@ -367,21 +411,32 @@ func (row modelSelectorRow) Render(width int) []string {
 	if row.isDefault {
 		mark += theme.FG("muted", " default")
 	}
-	// The provider is a right-aligned column so same-id models from different
-	// providers stay distinguishable.
-	provider := ""
+	// The provider and the score are right-aligned columns: same-id models from different
+	// providers stay distinguishable, and the scores compare down the list.
+	provider, score := "", ""
 	if width >= 32 {
 		provider = tui.TruncateToWidth(string(row.model.Provider), min(20, width/3), "…", false)
+	}
+	if width >= 48 && row.best > 0 {
+		score = strings.Repeat(" ", 9)
+		if row.score > 0 {
+			score = "  " + modelScoreBar(row.score, row.best) + theme.FG("muted", fmt.Sprintf("%3.0f", row.score))
+		}
 	}
 	gap := 0
 	if provider != "" {
 		gap = 2
 	}
-	available := max(0, width-2-tui.VisibleWidth(mark)-gap-tui.VisibleWidth(provider))
-	line := prefix + theme.FG("text", tui.TruncateToWidth(row.model.ID, available, "…", true)) + mark
-	if provider != "" {
-		line += strings.Repeat(" ", max(gap, width-tui.VisibleWidth(line)-tui.VisibleWidth(provider))) + theme.FG("muted", provider)
+	available := max(0, width-2-tui.VisibleWidth(mark)-gap-tui.VisibleWidth(provider)-tui.VisibleWidth(score))
+	name, color := cmp.Or(row.model.Name, row.model.ID), "text"
+	if row.model.ID == "" {
+		name, color, score = name+" ⌄", "muted", ""
 	}
+	line := prefix + theme.FG(color, tui.TruncateToWidth(name, available, "…", true)) + mark
+	if provider != "" {
+		line += strings.Repeat(" ", max(gap, width-tui.VisibleWidth(line)-tui.VisibleWidth(provider)-tui.VisibleWidth(score))) + theme.FG("muted", provider)
+	}
+	line += score
 	line = tui.TruncateToWidth(line, width, "…", true)
 	if row.selected {
 		line = tui.ApplyBackgroundToLine(line, width, func(text string) string { return menuSelectedBackground(text) })
@@ -389,9 +444,24 @@ func (row modelSelectorRow) Render(width int) []string {
 	return []string{line}
 }
 
+// selected is the highlighted model; the older models' row is none.
+func (component *ModelSelectorComponent) selected() (ai.Model, bool) {
+	if component.selectedIndex < 0 || component.selectedIndex >= len(component.filteredModels) {
+		return ai.Model{}, false
+	}
+	model := component.filteredModels[component.selectedIndex].model
+	return model, model.ID != ""
+}
+
 func (component *ModelSelectorComponent) confirmSelection() {
-	if component.selectedIndex < len(component.filteredModels) && component.onSelect != nil {
-		component.onSelect(component.filteredModels[component.selectedIndex].model)
+	model, ok := component.selected()
+	switch {
+	case ok && component.onSelect != nil:
+		component.onSelect(model)
+	case !ok && len(component.filteredModels) > 0:
+		// The first of them takes the row's place, highlighted.
+		component.older = true
+		component.filterModels(component.searchInput.GetValue())
 	}
 }
 
@@ -402,8 +472,8 @@ func (component *ModelSelectorComponent) HandleInput(event tui.KeyEvent) {
 	bindings := tui.GetKeybindings()
 	switch {
 	case tui.MatchesKey(event.Raw, "ctrl+s"):
-		if component.onSaveDefault != nil && component.selectedIndex >= 0 && component.selectedIndex < len(component.filteredModels) {
-			component.onSaveDefault(component.filteredModels[component.selectedIndex].model)
+		if model, ok := component.selected(); ok && component.onSaveDefault != nil {
+			component.onSaveDefault(model)
 		}
 	case tui.MatchesKey(event.Raw, "ctrl+l"):
 		if component.onManageAccounts != nil {
@@ -498,7 +568,7 @@ type modelSelectionResult struct {
 func (mode *InteractiveMode) selectModelSearchable(
 	ctx context.Context,
 	current, defaultModel *ai.Model,
-	models []ai.Model,
+	models []aimodels.Choice,
 	scoped []agent.ScopedModel,
 	initialSearch string,
 ) modelSelectionResult {

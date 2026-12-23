@@ -141,6 +141,10 @@ func EncodeKitty(base64Data string, columns, rows int, imageID uint32, moveCurso
 	if imageID != 0 {
 		params = append(params, "i="+strconv.FormatUint(uint64(imageID), 10))
 	}
+	return encodeKitty(base64Data, params...)
+}
+
+func encodeKitty(base64Data string, params ...string) string {
 	const chunkSize = 4096
 	if len(base64Data) <= chunkSize {
 		return "\x1b_G" + strings.Join(params, ",") + ";" + base64Data + "\x1b\\"

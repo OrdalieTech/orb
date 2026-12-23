@@ -412,7 +412,7 @@ const chrome = spawn(chromePath, [
 ], { stdio: ["ignore", "pipe", "pipe"] });
 
 const wsUrl = await new Promise((resolve, reject) => {
-  const timeout = setTimeout(() => reject(new Error("Chrome DevTools timeout")), 20000);
+  const timeout = setTimeout(() => reject(new Error("Chrome DevTools timeout")), 60000);
   let stderr = "";
   chrome.stderr.on("data", chunk => {
     stderr += chunk.toString();

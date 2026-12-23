@@ -37,6 +37,7 @@ type runtimeInputs struct {
 	ScopedModels     []agent.ScopedModel
 	GetAPIKey        engine.GetAPIKeyFunc
 	GetRequestAuth   engine.GetRequestAuthFunc
+	Failover         agent.AccountFailover
 	GetModelHeaders  engine.GetModelHeadersFunc
 	SlashResolver    *agent.SlashResolver
 	ModelRegistry    *config.ModelRegistry
@@ -73,6 +74,9 @@ type runtimeCredentials struct {
 	// ambient is the email of the login provider's default source holds outside Orb (the user's
 	// own Claude Code sign-in), or "": it takes a turn in the rotation as the default account.
 	ambient func(ctx context.Context, provider string) string
+	// note writes an accountNote in the session; noted is the account last noted, by provider.
+	note  func(accountNote)
+	noted map[string]string
 }
 
 func (credentials *runtimeCredentials) ambientLogin(ctx context.Context, provider string) string {
@@ -143,86 +147,102 @@ func (credentials *runtimeCredentials) pinAccount(ctx context.Context, accStore 
 	credentials.mu.Unlock()
 }
 
-// withAccountFailover wraps request auth resolution so that when a pinned or round-robined
-// account is signed out (e.g. a stale Claude account directory) or fails OAuth refresh (e.g.
-// a rotated OpenAI Codex refresh token), Orb automatically fails over to any healthy account
-// (or ambient Claude login) on this host and pins it for the session.
+// account is the store's account provider's requests use in this session, or "" when their
+// credential is none of its accounts.
+func (credentials *runtimeCredentials) account(ctx context.Context, accStore *accounts.Store, provider string) string {
+	if credentials.HasRuntimeAPIKey(provider) {
+		return ""
+	}
+	if id, pinned := credentials.pinnedAccount(provider); pinned {
+		return id
+	}
+	id, _ := accStore.ActiveID(ctx, provider)
+	if id == "" && credentials.ambientLogin(ctx, provider) != "" {
+		return accounts.DefaultID
+	}
+	return id
+}
+
+// accountFailover is how this session's requests leave an account their provider refuses: the
+// session is pinned to the next one, which its record names.
+func (credentials *runtimeCredentials) accountFailover(accStore *accounts.Store, offered bool) agent.AccountFailover {
+	return agent.AccountFailover{
+		Store: accStore, Ambient: credentials.ambientLogin, Offered: offered,
+		Current: func(ctx context.Context, provider string) string { return credentials.account(ctx, accStore, provider) },
+		Select: func(provider, id string) {
+			credentials.pinAccount(context.Background(), accStore, provider, id)
+			credentials.noteAccount(context.Background(), accStore, provider)
+		},
+	}
+}
+
+// withAccountFailover resolves the session's request auth through failover, asking Claude Code
+// whether the directory a Claude account runs with is still signed in.
 func withAccountFailover(
 	registry *config.ModelRegistry,
 	runtimeAuth *runtimeCredentials,
-	accStore *accounts.Store,
+	failover agent.AccountFailover,
 	settings *config.SettingsManager,
 	env []string,
 	base engine.GetRequestAuthFunc,
 ) engine.GetRequestAuthFunc {
-	if base == nil {
-		return nil
-	}
-	isHealthy := func(ctx context.Context, provider ai.ProviderID, res *engine.RequestAuth) bool {
-		if res == nil {
-			return false
+	resolve := failover.Auth(base, registry, func(ctx context.Context, provider ai.ProviderID, auth *engine.RequestAuth) string {
+		dir := auth.Headers[claudesessions.AccountDirHeader]
+		if provider != claudesessions.Name || dir == nil || *dir == "" {
+			return ""
 		}
-		if provider == claudesessions.Name {
-			if dirPtr := res.Headers[claudesessions.AccountDirHeader]; dirPtr != nil && *dirPtr != "" {
-				return claudesessions.AccountHealthy(ctx, settings, env, *dirPtr)
-			}
+		// A CLI too slow to say leaves the account in use: its next turn finds out.
+		if healthy, known := claudesessions.AccountHealthy(ctx, settings, env, *dir); !healthy && known {
+			return claudesessions.SignedOutMessage
 		}
-		return true
-	}
+		return ""
+	})
 	return func(ctx context.Context, provider ai.ProviderID) (*engine.RequestAuth, error) {
-		res, err := base(ctx, provider)
-		if err == nil && isHealthy(ctx, provider, res) {
-			return res, nil
+		auth, err := resolve(ctx, provider)
+		if err == nil && auth != nil && failover.Store != nil {
+			runtimeAuth.noteAccount(ctx, failover.Store, string(provider))
 		}
-		if accStore == nil || runtimeAuth == nil || runtimeAuth.HasRuntimeAPIKey(string(provider)) {
-			if err != nil {
-				return nil, err
-			}
-			if !isHealthy(ctx, provider, res) {
-				return nil, nil
-			}
-			return res, nil
-		}
-		// Gather all other accounts for this provider (active account first, then remaining stored accounts, then ambient default).
-		all, listErr := accStore.Accounts(ctx)
-		if listErr != nil {
-			return res, err
-		}
-		pinnedID, _ := runtimeAuth.pinnedAccount(string(provider))
-		var candidates []string
-		// Active account first (when different from the one that just failed).
-		for _, a := range all {
-			if a.Provider == string(provider) && a.Active && a.ID != pinnedID {
-				candidates = append(candidates, a.ID)
-			}
-		}
-		for _, a := range all {
-			if a.Provider == string(provider) && !a.Active && a.ID != pinnedID && !slices.Contains(candidates, a.ID) {
-				candidates = append(candidates, a.ID)
-			}
-		}
-		if provider == claudesessions.Name && pinnedID != accounts.DefaultID && !slices.Contains(candidates, accounts.DefaultID) {
-			if runtimeAuth.ambientLogin(ctx, string(provider)) != "" {
-				candidates = append(candidates, accounts.DefaultID)
-			}
-		}
-		for _, candID := range candidates {
-			view := accStore.View(string(provider), candID)
-			candResolve, _ := agent.RequestAuthResolvers(registry, view)
-			candRes, candErr := candResolve(ctx, provider)
-			if candErr == nil && isHealthy(ctx, provider, candRes) {
-				runtimeAuth.pinAccount(ctx, accStore, string(provider), candID)
-				return candRes, nil
-			}
-		}
-		if err != nil {
-			return nil, err
-		}
-		if !isHealthy(ctx, provider, res) {
-			return nil, nil
-		}
-		return res, nil
+		return auth, err
 	}
+}
+
+// accountNote is the session entry naming the account a provider's requests use, written each
+// time it changes, with the refusal that took the session off the last one.
+type accountNote struct {
+	Provider string          `json:"provider"`
+	Account  string          `json:"account"`
+	Name     string          `json:"name,omitempty"`
+	Left     string          `json:"left,omitempty"`
+	Refusal  *accounts.Pause `json:"refusal,omitempty"`
+}
+
+// noteAccount records which of a provider's several accounts the session uses.
+func (credentials *runtimeCredentials) noteAccount(ctx context.Context, accStore *accounts.Store, provider string) {
+	id := credentials.account(ctx, accStore, provider)
+	credentials.mu.Lock()
+	note, last := credentials.note, credentials.noted[provider]
+	if credentials.noted == nil {
+		credentials.noted = map[string]string{}
+	}
+	credentials.noted[provider] = id
+	credentials.mu.Unlock()
+	if note == nil || id == "" || id == last {
+		return
+	}
+	rows, err := accStore.Candidates(ctx, provider, credentials.ambientLogin(ctx, provider))
+	if err != nil || len(rows) < 2 {
+		return
+	}
+	entry := accountNote{Provider: provider, Account: id, Left: last}
+	for _, row := range rows {
+		switch row.ID {
+		case id:
+			entry.Name = row.Name
+		case last:
+			entry.Refusal = row.Pause
+		}
+	}
+	note(entry)
 }
 
 // pinnedAccount is the account the round-robin gave this session for provider.
@@ -604,7 +624,8 @@ func createRuntimeInputs(cwd string, args CLIArgs, priorMessages engine.AgentMes
 		runtimeAuth.SetRuntimeAPIKey(string(provider), *args.APIKey)
 	}
 	baseResolveRequestAuth, _ := agent.RequestAuthResolvers(registry, runtimeAuth)
-	resolveRequestAuth := withAccountFailover(registry, runtimeAuth, accountStore, settings, os.Environ(), baseResolveRequestAuth)
+	failover := runtimeAuth.accountFailover(accountStore, args.accounts.asks() && settings.GetPlugins()["provider-usage"])
+	resolveRequestAuth := withAccountFailover(registry, runtimeAuth, failover, settings, os.Environ(), baseResolveRequestAuth)
 	resolveAPIKey := func(ctx context.Context, provider ai.ProviderID) (*string, error) {
 		resolved, err := resolveRequestAuth(ctx, provider)
 		if err != nil || resolved == nil {
@@ -627,9 +648,7 @@ func createRuntimeInputs(cwd string, args CLIArgs, priorMessages engine.AgentMes
 		}
 		return result
 	}
-	streamFn := agent.WrapStreamAuthFailover(registry.StreamSimple, registry, accountStore, func(provider, accountID string) {
-		runtimeAuth.pinAccount(context.Background(), accountStore, provider, accountID)
-	})
+	streamFn := failover.Stream(registry.StreamSimple, registry)
 	created := engine.NewAgent(
 		streamFn, engine.WithInitialState(state),
 		engine.WithConvertToLLM(agent.ConvertToLLMWithBlockImages(settings.GetBlockImages)),
@@ -649,6 +668,7 @@ func createRuntimeInputs(cwd string, args CLIArgs, priorMessages engine.AgentMes
 	return runtimeInputs{
 		Agent: created, Settings: settings, StreamFn: streamFn, AvailableModels: availableModels, ScopedModels: scopedModels, GetAPIKey: resolveAPIKey,
 		GetRequestAuth:  resolveRequestAuth,
+		Failover:        failover,
 		GetModelHeaders: resolveModelHeaders,
 		SlashResolver:   &agent.SlashResolver{Skills: resources.Skills, PromptTemplates: resources.PromptTemplates},
 		ModelRegistry:   registry,
