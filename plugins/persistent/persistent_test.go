@@ -81,11 +81,19 @@ func TestParseStartArgsAndDirectives(t *testing.T) {
 	if _, err := ParseStartArgs(`--verify "unclosed`); err == nil {
 		t.Fatal("expected error for unclosed quote")
 	}
+	prose, err := ParseStartArgs(`--rounds 5 Fix the user's login and don't retry failed payments`)
+	if err != nil || prose.MaxRounds != 5 || prose.Objective != "Fix the user's login and don't retry failed payments" {
+		t.Fatalf("apostrophe objective misparsed: %+v err=%v", prose, err)
+	}
 
-	// Directive inside a fenced code block or inline backticks must be ignored.
+	// Directive inside backtick/tilde fenced code blocks or inline backticks must be ignored.
 	fenced := "Example:\n```xml\n<persistent_finish>not real</persistent_finish>\n```\nStill working."
 	if _, ok := ParseDirective(fenced); ok {
 		t.Fatal("expected fenced directive to be ignored")
+	}
+	tildeFenced := "Example:\n~~~xml\n<persistent_finish>not real</persistent_finish>\n~~~\nStill working."
+	if _, ok := ParseDirective(tildeFenced); ok {
+		t.Fatal("expected tilde-fenced directive to be ignored")
 	}
 	inline := "Do not emit `<persistent_finish>not real</persistent_finish>` until verified."
 	if _, ok := ParseDirective(inline); ok {

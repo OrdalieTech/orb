@@ -358,14 +358,17 @@ type Directive struct {
 }
 
 var (
-	fencedCodeRE = regexp.MustCompile("(?s)```.*?```")
-	inlineCodeRE = regexp.MustCompile("`[^`\n]+`")
-	directiveRE  = regexp.MustCompile(`(?is)<persistent_(finish|stop|pause|wait)(?:\s+seconds\s*=\s*"?(\d+)"?)?\s*>(.*?)</persistent_(finish|stop|pause|wait)>`)
+	fencedCodeRE      = regexp.MustCompile("(?s)```.*?```")
+	tildeFencedCodeRE = regexp.MustCompile("(?s)~~~.*?~~~")
+	inlineCodeRE      = regexp.MustCompile("`[^`\n]+`")
+	directiveRE       = regexp.MustCompile(`(?is)<persistent_(finish|stop|pause|wait)(?:\s+seconds\s*=\s*"?(\d+)"?)?\s*>(.*?)</persistent_(finish|stop|pause|wait)>`)
 )
 
 // ParseDirective extracts the final matching `<persistent_*>` control tag outside fenced and inline code spans.
 func ParseDirective(text string) (Directive, bool) {
-	cleaned := inlineCodeRE.ReplaceAllString(fencedCodeRE.ReplaceAllString(text, ""), "")
+	cleaned := fencedCodeRE.ReplaceAllString(text, "")
+	cleaned = tildeFencedCodeRE.ReplaceAllString(cleaned, "")
+	cleaned = inlineCodeRE.ReplaceAllString(cleaned, "")
 	matches := directiveRE.FindAllStringSubmatch(cleaned, -1)
 	for i := len(matches) - 1; i >= 0; i-- {
 		m := matches[i]
@@ -394,25 +397,27 @@ type StartArgs struct {
 }
 
 // ParseStartArgs parses `/persistent start [--rounds N] [--minutes M] [--verify <cmd>] <objective>`.
+// Only leading flags and their values are shell-tokenized; the objective stays raw prose so
+// apostrophes and quotes (e.g. "Fix the user's login") never require shell escaping.
 func ParseStartArgs(raw string) (StartArgs, error) {
-	tokens, err := splitShellArgs(raw)
-	if err != nil {
-		return StartArgs{}, err
-	}
 	var out StartArgs
-	var rest []string
-	for i := 0; i < len(tokens); i++ {
-		tok := tokens[i]
-		needVal := func(flag string) (string, error) {
-			if i+1 >= len(tokens) {
-				return "", fmt.Errorf("missing value for %s", flag)
+	rem := strings.TrimSpace(raw)
+	for rem != "" {
+		flag, after, _ := cutSpace(rem)
+		needVal := func(name string) (string, error) {
+			val, rest, ok, err := nextShellToken(after)
+			if err != nil {
+				return "", err
 			}
-			i++
-			return tokens[i], nil
+			if !ok {
+				return "", fmt.Errorf("missing value for %s", name)
+			}
+			rem = strings.TrimLeft(rest, " \t\n")
+			return val, nil
 		}
-		switch tok {
+		switch flag {
 		case "--rounds", "-r":
-			val, err := needVal(tok)
+			val, err := needVal(flag)
 			if err != nil {
 				return StartArgs{}, err
 			}
@@ -422,7 +427,7 @@ func ParseStartArgs(raw string) (StartArgs, error) {
 			}
 			out.MaxRounds = n
 		case "--minutes", "-m":
-			val, err := needVal(tok)
+			val, err := needVal(flag)
 			if err != nil {
 				return StartArgs{}, err
 			}
@@ -432,33 +437,45 @@ func ParseStartArgs(raw string) (StartArgs, error) {
 			}
 			out.MaxMinutes = n
 		case "--verify", "-v":
-			val, err := needVal(tok)
+			val, err := needVal(flag)
 			if err != nil {
 				return StartArgs{}, err
 			}
 			out.VerifyCmd = strings.TrimSpace(val)
+		case "--":
+			rem = strings.TrimLeft(after, " \t\n")
+			out.Objective = strings.TrimSpace(rem)
+			return out, nil
 		default:
-			rest = append(rest, tok)
+			out.Objective = strings.TrimSpace(rem)
+			return out, nil
 		}
 	}
-	out.Objective = strings.TrimSpace(strings.Join(rest, " "))
 	return out, nil
 }
 
-func splitShellArgs(s string) ([]string, error) {
-	var out []string
+func cutSpace(s string) (word, rest string, found bool) {
+	if i := strings.IndexAny(s, " \t\n"); i >= 0 {
+		return s[:i], strings.TrimLeft(s[i+1:], " \t\n"), true
+	}
+	return s, "", false
+}
+
+func nextShellToken(s string) (tok, rest string, ok bool, err error) {
+	s = strings.TrimLeft(s, " \t\n")
+	if s == "" {
+		return "", "", false, nil
+	}
 	var cur strings.Builder
 	var quote rune
-	inTok := false
 	escaped := false
-	for _, r := range s {
+	for i, r := range s {
 		if escaped {
 			if quote == '"' && r != '"' && r != '\\' {
 				cur.WriteRune('\\')
 			}
 			cur.WriteRune(r)
 			escaped = false
-			inTok = true
 			continue
 		}
 		switch {
@@ -479,31 +496,21 @@ func splitShellArgs(s string) ([]string, error) {
 			}
 		case r == '\\':
 			escaped = true
-			inTok = true
 		case r == '"' || r == '\'':
 			quote = r
-			inTok = true
 		case r == ' ' || r == '\t' || r == '\n':
-			if inTok {
-				out = append(out, cur.String())
-				cur.Reset()
-				inTok = false
-			}
+			return cur.String(), s[i:], true, nil
 		default:
 			cur.WriteRune(r)
-			inTok = true
 		}
 	}
 	if escaped {
 		cur.WriteRune('\\')
 	}
 	if quote != 0 {
-		return nil, fmt.Errorf("unclosed %c quote", quote)
+		return "", "", false, fmt.Errorf("unclosed %c quote", quote)
 	}
-	if inTok {
-		out = append(out, cur.String())
-	}
-	return out, nil
+	return cur.String(), "", true, nil
 }
 
 func nonEmpty(values ...string) []string {
