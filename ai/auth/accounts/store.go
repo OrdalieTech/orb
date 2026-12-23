@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -146,7 +147,21 @@ func (s *Store) Accounts(ctx context.Context) ([]Account, error) {
 		}
 		rows = append(rows, Account{ID: a.ID, Provider: a.Provider, Name: a.Name, Type: a.Credential.Type, Active: active, Pause: d.pause(a.Provider, a.ID)})
 	}
+	numberUnnamed(rows)
 	return rows, nil
+}
+
+// numberUnnamed tells a provider's accounts that nothing names apart: Default, Default 2.
+func numberUnnamed(rows []Account) {
+	seen := map[string]int{}
+	for i, row := range rows {
+		if row.Name != unnamed {
+			continue
+		}
+		if seen[row.Provider]++; seen[row.Provider] > 1 {
+			rows[i].Name = fmt.Sprintf("%s %d", unnamed, seen[row.Provider])
+		}
+	}
 }
 
 func (s *Store) Add(ctx context.Context, provider, name string, credential *auth.Credential) (Account, error) {
@@ -497,6 +512,7 @@ func (s *Store) providerAccounts(ctx context.Context, d *document, provider, amb
 			})
 		}
 	}
+	numberUnnamed(list)
 	return list, nil
 }
 
@@ -712,6 +728,10 @@ func credentialClaims(c *auth.Credential) map[string]any {
 	_ = json.Unmarshal(raw, &claims)
 	return claims
 }
+
+// unnamed is what an account is called when neither the user nor its credential names it.
+const unnamed = "Default"
+
 func credentialName(c *auth.Credential) string {
 	claims := credentialClaims(c)
 	if email, ok := claims["email"].(string); ok && email != "" {
@@ -729,7 +749,7 @@ func credentialName(c *auth.Credential) string {
 			return value
 		}
 	}
-	return "Default"
+	return unnamed
 }
 
 func extraString(c *auth.Credential, name string) string {
