@@ -11,6 +11,8 @@ Every app and the terminal show which accounts are not connected or at their lim
 
 Signing in again to a Claude account whose login expired renews it, where Orb refused it as already connected.
 
+A conversation an ACP client reopens (Buzz after 15 idle minutes or a restart) lists its models and reasoning levels again: Buzz found none and refused every message of an agent with a chosen model.
+
 ## [0.37.0] - 2026-12-21
 
 Opening a conversation is faster everywhere: one whose Orb is not running shows its saved messages at once while its Orb starts, instead of waiting for it, and a long one is read from its end back to the latest compaction instead of whole.

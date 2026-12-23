@@ -237,7 +237,7 @@ func (s *server) request(method string, params json.RawMessage) (any, error) {
 		}
 		if method == "session/load" {
 			s.replay(session)
-			return nil, nil
+			return map[string]any{"configOptions": configOptions(runtime)}, nil
 		}
 		// Notifications for a session the client has not seen yet are dropped
 		// by some clients, so the commands follow the response.

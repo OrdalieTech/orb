@@ -210,6 +210,10 @@ func TestACPClientRunsAndReopensAnOrbSession(t *testing.T) {
 	if loaded["error"] != nil {
 		t.Fatalf("session/load = %v", loaded)
 	}
+	// A client that resumes a conversation picks its model from these, as after session/new.
+	if options, _ := loaded["result"].(map[string]any)["configOptions"].([]any); len(options) == 0 || options[0].(map[string]any)["id"] != "model" {
+		t.Fatalf("session/load config options = %v", loaded)
+	}
 	users, replies := updates(history, "user_message_chunk"), updates(history, "agent_message_chunk")
 	if len(users) != 2 || users[0]["content"].(map[string]any)["text"] != "When is the launch?" ||
 		len(replies) != 1 || replies[0]["content"].(map[string]any)["text"] != "Tuesday." {
