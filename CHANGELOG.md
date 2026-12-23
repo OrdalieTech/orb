@@ -5,6 +5,8 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-12-23
+
 The macOS app can be signed with a certificate (`ORB_SIGN_IDENTITY` for `platforms/desktop/build.sh`): the access you give it, such as to Documents, then outlasts updates, where macOS asked again after each one and held what agents ran there until you answered.
 
 On Windows, an agent on Buzz keeps its place in what it has read when another program is reading the file that holds it: it could lose it, and hear old messages again after a restart.
