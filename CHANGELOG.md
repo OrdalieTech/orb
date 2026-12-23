@@ -5,6 +5,10 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+The macOS app can be signed with a certificate (`ORB_SIGN_IDENTITY` for `platforms/desktop/build.sh`): the access you give it, such as to Documents, then outlasts updates, where macOS asked again after each one and held what agents ran there until you answered.
+
+On Windows, an agent on Buzz keeps its place in what it has read when another program is reading the file that holds it: it could lose it, and hear old messages again after a restart.
+
 ## [0.38.0] - 2026-12-23
 
 Model lists show the newest good model of each family under its name, best first, with its Artificial Analysis Intelligence Index, and keep the older ones behind one row, in every app and in the terminal: 204 models become 42. Typing still searches them all.
