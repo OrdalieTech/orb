@@ -134,14 +134,13 @@ func TestClaudeAccountSignsInThroughTheCLIAndSharesConfiguration(t *testing.T) {
 	}
 
 	// A further account shows the link rather than letting a signed-in browser
-	// approve the first account, and the same account is refused.
-	second, err := claudeLogin{p}.Login(t.Context(), &fakeInteraction{code: "good-code"})
-	if err == nil || !strings.Contains(err.Error(), "already connected") || second != nil {
-		t.Fatalf("duplicate account = %#v, %v", second, err)
+	// approve the first account. The same account signs in again, as one that expired must.
+	again, err := claudeLogin{p}.Login(t.Context(), &fakeInteraction{code: "good-code"})
+	if err != nil || accountDir(again) == dir || credentialLabel(again) != credentialLabel(credential) {
+		t.Fatalf("signing in again = %#v, %v", again, err)
 	}
-	entries, _ := os.ReadDir(accountsDir(p.agentDir))
-	if len(entries) != 1 {
-		t.Fatalf("refused account left %d directories", len(entries))
+	if browser, _ := os.ReadFile(filepath.Join(accountDir(again), "browser")); strings.TrimSpace(string(browser)) != "true" {
+		t.Fatalf("a further sign-in ran with BROWSER=%q", browser)
 	}
 
 	// Removing the account signs it out and deletes only its own directory.
@@ -170,6 +169,14 @@ func TestFurtherClaudeAccountShowsTheLinkInsteadOfOpeningTheBrowser(t *testing.T
 	}
 	if status := p.ambientStatus(t.Context()); !status.LoggedIn || status.label() != "main@example.com · Max" {
 		t.Fatalf("ambient login = %#v", status)
+	}
+	// The user's own login is not added a second time.
+	p.env = append(p.env, "FAKE_EMAIL=main@example.com")
+	if same, err := (claudeLogin{p}).Login(t.Context(), &fakeInteraction{code: "good-code"}); err == nil || !strings.Contains(err.Error(), "own Claude Code login") {
+		t.Fatalf("own login added = %#v, %v", same, err)
+	}
+	if entries, _ := os.ReadDir(accountsDir(p.agentDir)); len(entries) != 1 {
+		t.Fatalf("refused account left %d directories", len(entries))
 	}
 }
 

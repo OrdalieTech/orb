@@ -439,6 +439,9 @@ type Account struct {
 	Active       bool     `json:"active"`
 	Plan         string   `json:"plan"`
 	Windows      []Window `json:"windows"`
+	Paused       string   `json:"paused"`  // refused · limit; empty while Orb uses it
+	Due          int64    `json:"due"`     // when Orb tries it again
+	Refusal      string   `json:"refusal"` // what its provider said
 }
 
 // Plugin is a machine's plugin as `orb plugins list --json` lists it.

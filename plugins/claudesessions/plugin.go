@@ -167,7 +167,7 @@ func Configure(cfg *agent.SessionRuntimeConfig, agentDir string, env []string) (
 	}
 	options.Manager = cfg.SessionManager
 	options.Context = orbContext(cfg.SystemPromptOptions)
-	options.Account = accountResolver(cfg.GetRequestAuth)
+	options.Account, options.Failover = accountResolver(cfg.GetRequestAuth), cfg.Failover
 	var runtime *agent.SessionRuntime
 	options.Activity = nativeActivity(func() *agent.SessionRuntime { return runtime }, options.Manager.GetSessionID())
 	// As Orb's own approvals: a print or JSON run asks no one unless its turn

@@ -123,6 +123,7 @@ struct ProvidersScreenView: View {
         return Button {
                 guard !busy else { return }
                 haptic(.light)
+                if a.reconnects { return nav.openSetting(.vendor(id: a.provider, peer: targetPeer)) }
                 switching = key
                 note = ""
                 Task {
@@ -139,13 +140,16 @@ struct ProvidersScreenView: View {
                         Text(a.name).font(.sans(14)).foregroundStyle(a.active ? Ink.fg : Ink.mute).lineLimit(1)
                         Text(dotted(String(a.provider_name.prefix { $0 != "(" }).trimmingCharacters(in: .whitespaces), a.plan.capitalized))
                             .font(.sans(12.5)).foregroundStyle(Ink.meta).lineLimit(1)
+                        if !a.pauseWords.isEmpty {
+                            Text(a.pauseWords).font(.sans(12.5)).foregroundStyle(Ink.meta).lineLimit(1)
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    Text(busy ? "switching…" : (a.active ? "in use" : "use ›"))
+                    Text(busy ? "switching…" : a.reconnects ? "reconnect ›" : (a.active ? "in use" : "use ›"))
                         .font(.mono(12.5))
                         .foregroundStyle(a.active ? Ink.fg : Ink.meta)
                 }
-                ForEach(a.windows, id: \.self) { QuotaRow(w: $0) }
+                ForEach(a.drawn, id: \.self) { QuotaRow(w: $0) }
             }
             .settingsRow()
             .contentShape(Rectangle())
@@ -159,6 +163,17 @@ struct ProvidersScreenView: View {
         async let accts = try? orb.ask("accounts", ["machine": p], as: [Account].self)
         if let res = await provs { providers = res }
         if let res = await accts { accounts = res }
+    }
+}
+
+extension Account {
+    /// Why Orb leaves it out and when it tries it again; empty while it uses it.
+    var pauseWords: String {
+        switch paused {
+        case "refused": "not connected, next try \(due.resetClock)"
+        case "limit": "limit reached, next try \(due.resetClock)"
+        default: ""
+        }
     }
 }
 

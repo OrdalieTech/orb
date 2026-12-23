@@ -190,7 +190,7 @@ func (instance *Instance) start(ctx context.Context, journal *harness.Session) (
 	}
 	if instance.streamFn == nil && instance.registry != nil && instance.accounts != nil {
 		baseReqAuth, _ := agent.RequestAuthResolvers(instance.registry, instance.accounts)
-		wrappedReqAuth := instance.withAccountFailover(baseReqAuth)
+		wrappedReqAuth := instance.accountFailover().Auth(baseReqAuth, instance.registry, nil)
 		options.GetRequestAuth = wrappedReqAuth
 		options.GetAPIKey = func(ctx context.Context, provider ai.ProviderID) (*string, error) {
 			resolved, err := wrappedReqAuth(ctx, provider)
@@ -235,9 +235,7 @@ func (instance *Instance) start(ctx context.Context, journal *harness.Session) (
 			}
 			return baseStream(ctx, model, llmCtx, opts)
 		}
-		options.StreamFn = agent.WrapStreamAuthFailover(sseStream, instance.registry, instance.accounts, func(provider, accountID string) {
-			_ = instance.accounts.Select(context.Background(), provider, accountID)
-		})
+		options.StreamFn = instance.accountFailover().Stream(sseStream, instance.registry)
 	}
 	result, err := agent.NewAgentSession(options)
 	if err != nil {

@@ -606,7 +606,22 @@ selection in an atomic, locked, 0600 `accounts.json` sidecar (`platforms/native/
 engine or auth package alone does not pull it in. `BindCredentialStore` pins one account through
 OAuth read/refresh/write, and `NewModelRegistryWithCredentials` supplies the same source to model
 availability and request resolution. Explicit CLI keys retain precedence; switching that provider
-requires restarting without the override. No account file is created until an account action.
+requires restarting without the override. No account file is created until an account action or a
+refused account.
+
+An account its provider refuses is paused in the same sidecar, on this machine only: a refused login
+for 15 minutes, then 1 hour, then 6 hours while it keeps being refused; a spent plan until the reset
+its provider names (at most an hour when only one model's window is spent), else the same steps. A
+paused account is left out of the rotation and of the footer's offer, then tried again, so a
+provider's own fault never costs an account for good. An answer from it, signing in again or
+choosing it ends the pause; when every account is paused, the one due first is tried. Overload,
+network errors and passing rate limits pause nothing. `agent.AccountFailover` moves a refused
+request to the provider's next account, each tried once, as long as nothing of the answer was shown:
+around the provider stream for models Orb calls itself, around the native turn in Claude Sessions,
+where a prompt Claude began to answer never goes out twice. In the TUI with quotas on, a spent plan
+asks instead of switching. The session records each account it runs on and why it left the last one
+(an `account` custom entry), and `orb accounts --json` carries each account's `pause`, from which
+every app shows it.
 
 The independent `usage.Client` reads Codex's `backend-api/wham/usage` and OpenCode Go's
 `zen/go/v1/usage` endpoints with bounded requests and no credential-bearing redirects. It reports

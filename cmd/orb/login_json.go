@@ -66,7 +66,7 @@ func runLoginJSON(ctx context.Context, args []string, streams cliStreams) int {
 	if err == nil {
 		// A Claude account is a directory on this machine; it never goes to auth.json.
 		if provider == claudesessions.Name {
-			_, err = book.store.Add(ctx, provider, "", credential)
+			err = book.signIn(ctx, provider, "", credential)
 		} else {
 			_, err = book.store.Login(ctx, provider, credential)
 		}

@@ -58,8 +58,10 @@ struct UsageView: View {
         let source = orb.usageTab(nav.tab, on: peer)
         let current = currentAccount(source)
         let meter = orb.meter(source)
-        let orbits = Orbit.windows(meter?.plan?.windows ?? current?.windows ?? [])
-        let spent = orbits.isEmpty ? meter?.spent ?? 0 : 0
+        // A login that no longer works has nothing to draw: its row says so instead.
+        let refused = current?.paused == "refused"
+        let orbits = refused ? [] : Orbit.windows(meter?.plan?.windows ?? current?.windows ?? [])
+        let spent = orbits.isEmpty && !refused ? meter?.spent ?? 0 : 0
         let shown = !orbits.isEmpty || spent > 0
         let others = accounts.filter { !shown || $0 != current }
         let machine = orb.machine(peer)
@@ -255,12 +257,14 @@ private struct AccountQuotaRow: View {
                 Text(account.name).font(.sans(13)).foregroundStyle(Ink.meta).lineLimit(1)
             }
             .frame(width: wide ? 200 : nil, alignment: .leading)
-            if account.windows.isEmpty, spent > 0 {
+            if account.drawn.isEmpty, !account.pauseWords.isEmpty {
+                Text(account.pauseWords).font(.sans(13)).foregroundStyle(Ink.faint)
+            } else if account.windows.isEmpty, spent > 0 {
                 WeekSpend(spent: spent).frame(maxWidth: .infinity, alignment: wide ? .trailing : .leading)
             } else if account.windows.isEmpty {
                 Text("no limits reported").font(.sans(13)).foregroundStyle(Ink.faint)
             }
-            ForEach(Array(account.windows.enumerated()), id: \.offset) { _, w in
+            ForEach(Array(account.drawn.enumerated()), id: \.offset) { _, w in
                 window(w)
             }
         }

@@ -46,6 +46,13 @@ fun resetWords(resets: Long, now: Long): String {
     else "resets " + at.getDisplayName(Calendar.DAY_OF_WEEK, Calendar.LONG, Locale.ENGLISH) + " at " + clock
 }
 
+/** Why Orb leaves an account out and when it tries it again; empty while it uses it. */
+fun pauseWords(a: Account, now: Long): String {
+    val why = when (a.paused) { "refused" -> "not connected"; "limit" -> "limit reached"; else -> return "" }
+    val at = resetWords(a.due, now)
+    return why + if (at.isEmpty()) ", next try now" else ", next try " + if (", at " in at) at.substringAfter(", at ") else at.removePrefix("resets ").replace(" at ", " ")
+}
+
 /** How long ago the limits were read: just now, 2 min ago, 1 h ago. */
 fun readWords(at: Long, now: Long): String {
     if (at <= 0) return ""
@@ -149,7 +156,8 @@ fun UsageContent(c: Ctx, t: Tab?) {
             )
             T(sub.joinToString(" · "), Modifier.padding(top = 6.dp), size = Size.Secondary, color = p.meta, lines = 2)
             ReadLine(reading, Modifier.padding(top = 6.dp, bottom = 4.dp))
-            val ws = orbitOrder(usage?.windows ?: mine?.windows.orEmpty())
+            val out = mine?.let { pauseWords(it, now) }.orEmpty()
+            val ws = orbitOrder(if (mine?.paused == "refused") emptyList() else usage?.windows ?: mine?.windows.orEmpty())
             val title = mine?.title() ?: listOf(provider.replaceFirstChar(Char::uppercaseChar), usage?.plan.orEmpty().replaceFirstChar(Char::uppercaseChar)).filter(String::isNotEmpty).joinToString(" · ")
             if (usage != null || mine != null) {
                 val names: @Composable () -> Unit = {
@@ -159,7 +167,8 @@ fun UsageContent(c: Ctx, t: Tab?) {
                 }
                 val numbers: @Composable () -> Unit = {
                     val spent = spentOn(mine)
-                    if (ws.isEmpty() && spent != null) Measure(dollars(spent), "spent on $provider this week, on ${deviceWords(c.v, peer)}", "")
+                    if (ws.isEmpty() && out.isNotEmpty()) T(out, size = Size.Ui, color = p.faint)
+                    else if (ws.isEmpty() && spent != null) Measure(dollars(spent), "spent on $provider this week, on ${deviceWords(c.v, peer)}", "")
                     else if (ws.isEmpty()) T(if (known == null) "not read yet" else "no limits reported", size = Size.Ui, color = p.faint)
                     else Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         eased(ws).forEach { w -> Measure("${(100 - w.left).roundToInt()}", "% of the ${windowWords(w.name)} window used", resetWords(w.resets, now)) }
@@ -229,7 +238,9 @@ private fun AccountUsage(a: Account, now: Long, wide: Boolean, spent: Double? = 
         T(a.name, Modifier.padding(top = 1.dp), size = Size.Secondary, color = p.meta, lines = 2)
     }
     val bars: @Composable () -> Unit = {
-        if (a.windows.isEmpty() && spent != null) BasicTextLight("${dollars(spent)} this week", p.meta, modifier = Modifier.padding(top = if (wide) 0.dp else 8.dp))
+        val paused = pauseWords(a, now)
+        if (a.drawn.isEmpty() && paused.isNotEmpty()) T(paused, Modifier.padding(top = if (wide) 0.dp else 8.dp), size = Size.Secondary, color = p.faint, lines = 1)
+        else if (a.windows.isEmpty() && spent != null) BasicTextLight("${dollars(spent)} this week", p.meta, modifier = Modifier.padding(top = if (wide) 0.dp else 8.dp))
         else if (a.windows.isEmpty()) T("no limits reported", Modifier.padding(top = if (wide) 0.dp else 8.dp), size = Size.Secondary, color = p.faint, lines = 1)
         else eased(orbitOrder(a.windows)).forEachIndexed { i, w -> WindowBar(w, now, Modifier.padding(top = if (wide && i == 0) 0.dp else if (wide) 8.dp else 10.dp)) }
     }

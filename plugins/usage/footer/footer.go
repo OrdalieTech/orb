@@ -234,6 +234,7 @@ func offer(ended context.Context, api extensions.API, book usage.Accounts, sessi
 		case row.Provider != provider || row.ID == "runtime":
 		case row.Active:
 			current = row.Name
+		case row.Pause != nil:
 		default:
 			option := candidate{account: row, left: -1, label: row.Name + " · quota unknown"}
 			if snapshot, err := book.Usage(ctx, row.Provider, row.ID); err == nil {

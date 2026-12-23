@@ -307,7 +307,11 @@ model selector) keep 24 of margin to the window edge and scroll inside. Checked 
   last (the summary says how long ago), refreshing in place: a 2px `faint` read line under the
   summary while it reads, numbers easing to their new values, never a blank or loading screen.
   An account with no window read says so in `faint` on its row (`no limits reported`, or
-  `not read yet` before its first read), never an empty row. Narrow panes (under 720) stack the
+  `not read yet` before its first read), never an empty row. One Orb left out says why and when
+  it is tried again (`not connected, next try 16:04`, `limit reached, next try 16:04`), and a
+  refused login draws no window: its last reading no longer means anything. In Settings the same
+  words follow its provider and plan, and a refused login's action is `reconnect`, which opens its
+  provider's sign-in; the machine's own login, renewed outside Orb, has none. Narrow panes (under 720) stack the
   current account: its name and numbers first, then the orbits at most 300 wide, centred; names
   and accounts wrap to two lines rather than cut. Phone width puts each other account's bars
   under its name.

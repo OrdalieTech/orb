@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -435,6 +436,32 @@ func TestLoginFlowCancelFailedAndMCPOAuth(t *testing.T) {
 	}
 	if !foundCancel {
 		t.Fatalf("expected login.cancel message, got %v", sent)
+	}
+}
+
+// An account Orb left out says why and when it is tried again; a refused login offers its sign-in,
+// the machine's own login does not.
+func TestSettingsAccountsSayWhyTheyArePaused(t *testing.T) {
+	a := testApp(t, testOrb(State{Self: "local"}, Home{}, nil))
+	due := time.Now().Add(time.Hour)
+	dead := Account{Provider: "claude-sessions", ProviderName: "Claude", ID: "dead", Name: "dead@example.com", Active: true, Paused: "refused", Due: due.UnixMilli(), Refusal: "login expired"}
+	own := dead
+	own.ID, own.Name, own.Active = "ambient", "own@example.com", false
+	spent := Account{Provider: "claude-sessions", ProviderName: "Claude", ID: "spent", Name: "spent@example.com", Paused: "limit", Due: due.UnixMilli()}
+	tt := ui.NewTester(func() {
+		for _, ac := range []Account{own, spent, dead} {
+			a.accountRow("local", ac)
+		}
+	}, 900, 700)
+	tt.Frame()
+	for _, want := range []string{"Claude · not connected, next try " + resetsAt(dead.Due), "Claude · limit reached, next try " + resetsAt(dead.Due), "reconnect"} {
+		if !tt.HasText(want) {
+			t.Fatalf("%q missing; texts=%q", want, tt.Texts())
+		}
+	}
+	tt.Click("reconnect")
+	if n := len(a.stack); n == 0 || a.stack[n-1].kind != "vendor" || a.stack[n-1].arg != "claude-sessions" {
+		t.Fatalf("reconnect opened %+v", a.stack)
 	}
 }
 

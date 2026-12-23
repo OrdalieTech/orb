@@ -27,13 +27,15 @@ import (
 )
 
 type SessionRuntimeConfig struct {
-	ContextUsage           func() *harness.ContextUsage
-	Agent                  *engine.Agent
-	SessionManager         *sessionstore.SessionManager
-	Settings               *config.SettingsManager
-	StreamFn               engine.StreamFn
-	GetAPIKey              engine.GetAPIKeyFunc
-	GetRequestAuth         engine.GetRequestAuthFunc
+	ContextUsage   func() *harness.ContextUsage
+	Agent          *engine.Agent
+	SessionManager *sessionstore.SessionManager
+	Settings       *config.SettingsManager
+	StreamFn       engine.StreamFn
+	GetAPIKey      engine.GetAPIKeyFunc
+	GetRequestAuth engine.GetRequestAuthFunc
+	// Failover is how the session leaves an account its provider refuses.
+	Failover               AccountFailover
 	GetModelHeaders        engine.GetModelHeadersFunc
 	AvailableModels        func() []ai.Model
 	ScopedModels           []ScopedModel

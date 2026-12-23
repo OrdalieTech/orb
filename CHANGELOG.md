@@ -5,7 +5,7 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
-## [0.38.0] - 2026-12-22
+## [0.38.0] - 2026-12-23
 
 Model lists show the newest good model of each family under its name, best first, with its Artificial Analysis Intelligence Index, and keep the older ones behind one row, in every app and in the terminal: 204 models become 42. Typing still searches them all.
 
@@ -18,6 +18,16 @@ The terminal shows images the way the apps do, in Ghostty, kitty and Herdr: fram
 Work in the terminal draws its timeline in pixels, a node per step and an amber line that grows with the one under way, with a clock on whatever runs. The spinner is now the 作業中 stamp, and tables are open instead of boxed.
 
 On a phone the browser page shows one conversation even after a split on a wide window, tables keep their words whole, and narrow panes leave the title and the send key their room. On touch screens a run can be stopped while a draft is typed, beside `queue` and steer. The iPhone and iPad model panel shows every reasoning level and its older models.
+
+An account that stops working no longer stops a conversation: when a login expired or a plan is spent, Orb sends the message again on the provider's next account, Claude Code accounts included, as long as no part of the answer was shown. It leaves the refused account out for a while (15 minutes, then 1 hour, then 6 hours; a spent plan until it resets), then gives it another chance. In the terminal with quotas on, a spent plan still asks before switching.
+
+Every app and the terminal show which accounts are not connected or at their limit and when Orb tries them again, with a way to reconnect; `orb accounts --json` says it in `pause`. When no account can answer, the error names each one and why.
+
+Signing in again to a Claude account whose login expired renews it, where Orb refused it as already connected.
+
+A conversation an ACP client reopens (Buzz after 15 idle minutes or a restart) lists its models and reasoning levels again: Buzz found none and refused every message of an agent with a chosen model.
+
+Accounts added without a name are told apart: `Default`, `Default 2`, where several API keys of one provider were all `Default`.
 
 ## [0.37.0] - 2026-12-21
 

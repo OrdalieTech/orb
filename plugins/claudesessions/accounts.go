@@ -357,15 +357,15 @@ var dirCache struct {
 }
 
 // AccountHealthy reports whether a stored Claude account directory exists on this host
-// and is currently logged in. Results are cached for 30s and preserve a previously
-// confirmed LoggedIn state across transient CLI errors/timeouts.
-func AccountHealthy(ctx context.Context, settings *config.SettingsManager, env []string, dir string) bool {
+// and is currently logged in; known is false when the CLI could not say. Results are cached
+// for 30s and preserve a previously confirmed LoggedIn state across transient CLI errors/timeouts.
+func AccountHealthy(ctx context.Context, settings *config.SettingsManager, env []string, dir string) (healthy, known bool) {
 	if dir == "" {
-		return false
+		return false, false
 	}
 	st, err := os.Stat(dir)
 	if err != nil || !st.IsDir() {
-		return false
+		return false, true
 	}
 	dirCache.Lock()
 	if dirCache.entries == nil {
@@ -374,15 +374,12 @@ func AccountHealthy(ctx context.Context, settings *config.SettingsManager, env [
 	cached, ok := dirCache.entries[dir]
 	dirCache.Unlock()
 	if ok && time.Since(cached.checked) < 30*time.Second {
-		return cached.status.LoggedIn
+		return cached.status.LoggedIn, true
 	}
 	p := newProvider(settings, "", env)
 	claude, err := p.claude()
 	if err != nil {
-		if ok {
-			return cached.status.LoggedIn
-		}
-		return false
+		return ok && cached.status.LoggedIn, false
 	}
 	status, err := authStatus(ctx, claude, withConfigDir(env, dir))
 	dirCache.Lock()
@@ -392,16 +389,25 @@ func AccountHealthy(ctx context.Context, settings *config.SettingsManager, env [
 	if err == nil {
 		dirCache.entries[dir] = dirStatusEntry{status: status, checked: time.Now()}
 		dirCache.Unlock()
-		return status.LoggedIn
+		return status.LoggedIn, true
 	}
 	// Transient CLI error: preserve prior confirmed login and retry in 10s.
 	if ok && cached.status.LoggedIn {
 		dirCache.entries[dir] = dirStatusEntry{status: cached.status, checked: time.Now().Add(-20 * time.Second)}
 		dirCache.Unlock()
-		return true
+		return true, false
 	}
 	dirCache.Unlock()
-	return false
+	return false, false
+}
+
+// SignedOutMessage is what an account is paused with when its Claude Code says it is signed out.
+const SignedOutMessage = "Claude Code is signed out"
+
+// SignedOut reports whether Claude Code says a stored account is signed out; not knowing is false.
+func SignedOut(ctx context.Context, settings *config.SettingsManager, env []string, credential *aiauth.Credential) bool {
+	healthy, known := AccountHealthy(ctx, settings, env, accountDir(credential))
+	return known && !healthy
 }
 
 func (p *provider) registration() extensions.Provider {
@@ -498,8 +504,9 @@ func (method claudeLogin) Login(ctx context.Context, interaction aiauth.AuthInte
 		return nil, err
 	}
 	env := withConfigDir(method.p.env, dir)
-	known := method.p.signedIn(ctx, claude, dir)
-	if err := login(ctx, claude, env, len(known) > 0, interaction); err != nil {
+	own := method.p.ambientStatus(ctx)
+	entries, _ := os.ReadDir(accountsDir(method.p.agentDir))
+	if err := login(ctx, claude, env, own.LoggedIn || len(entries) > 1, interaction); err != nil {
 		_ = os.RemoveAll(dir)
 		return nil, err
 	}
@@ -508,9 +515,9 @@ func (method claudeLogin) Login(ctx context.Context, interaction aiauth.AuthInte
 		_ = os.RemoveAll(dir)
 		return nil, errors.New("claude did not finish signing in")
 	}
-	if slices.Contains(known, status.Email) {
+	if own.LoggedIn && own.Email == status.Email {
 		logout(claude, method.p.env, method.p.agentDir, dir)
-		return nil, errors.New(status.Email + " is already connected; sign in with another Claude account")
+		return nil, errors.New(status.Email + " is this machine's own Claude Code login; sign in with another account, or run claude auth login to renew it")
 	}
 	credential := &aiauth.Credential{Type: aiauth.CredentialOAuth, Expires: time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()}
 	for key, value := range map[string]string{"claudeConfigDir": dir, "email": status.Email, "label": status.label()} {
@@ -518,26 +525,6 @@ func (method claudeLogin) Login(ctx context.Context, interaction aiauth.AuthInte
 		credential.SetExtra(key, raw)
 	}
 	return credential, nil
-}
-
-// signedIn lists the emails Claude is already signed in with: the user's own
-// login and every account directory but except.
-func (p *provider) signedIn(ctx context.Context, claude, except string) []string {
-	var emails []string
-	if status := p.ambientStatus(ctx); status.LoggedIn {
-		emails = append(emails, status.Email)
-	}
-	entries, _ := os.ReadDir(accountsDir(p.agentDir))
-	for _, entry := range entries {
-		dir := filepath.Join(accountsDir(p.agentDir), entry.Name())
-		if dir == except || !entry.IsDir() {
-			continue
-		}
-		if status, err := authStatus(ctx, claude, withConfigDir(p.env, dir)); err == nil && status.LoggedIn {
-			emails = append(emails, status.Email)
-		}
-	}
-	return emails
 }
 
 // Refresh keeps the credential as is: the CLI refreshes its own sign-in.

@@ -17,7 +17,6 @@ import (
 	"github.com/OrdalieTech/orb/ai/auth/oauth"
 	aimodels "github.com/OrdalieTech/orb/ai/models"
 	"github.com/OrdalieTech/orb/ai/providers"
-	"github.com/OrdalieTech/orb/engine"
 )
 
 // ToolsFunc supplies extra tools for each session the object starts, decided
@@ -389,32 +388,9 @@ func (instance *Instance) resolveCodexToken(ctx context.Context) string {
 	return ""
 }
 
-// withAccountFailover wraps request auth so a browser/Worker runtime with multiple synced accounts
-// (e.g. an expired default openai-codex token alongside a valid named Pro account) automatically
-// fails over to the first healthy account and selects it.
-func (instance *Instance) withAccountFailover(base engine.GetRequestAuthFunc) engine.GetRequestAuthFunc {
-	if base == nil || instance.accounts == nil || instance.registry == nil {
-		return base
-	}
-	return func(ctx context.Context, provider ai.ProviderID) (*engine.RequestAuth, error) {
-		res, err := base(ctx, provider)
-		if err == nil && res != nil {
-			return res, nil
-		}
-		all, listErr := instance.accounts.Accounts(ctx)
-		if listErr != nil {
-			return res, err
-		}
-		for _, a := range all {
-			if a.Provider != string(provider) || a.Active {
-				continue
-			}
-			candResolve, _ := agent.RequestAuthResolvers(instance.registry, instance.accounts.View(string(provider), a.ID))
-			if candRes, candErr := candResolve(ctx, provider); candErr == nil && candRes != nil {
-				_ = instance.accounts.Select(ctx, string(provider), a.ID)
-				return candRes, nil
-			}
-		}
-		return res, err
-	}
+// accountFailover moves this instance's requests to a provider's next account by selecting it.
+func (instance *Instance) accountFailover() agent.AccountFailover {
+	return agent.AccountFailover{Store: instance.accounts, Select: func(provider, id string) {
+		_ = instance.accounts.Select(context.Background(), provider, id)
+	}}
 }

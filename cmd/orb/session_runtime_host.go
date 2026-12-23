@@ -147,7 +147,7 @@ func newCLISessionRuntimeHost(ctx context.Context, options cliSessionRuntimeHost
 		}
 		sessionConfig := agent.SessionRuntimeConfig{
 			Agent: inputs.Agent, SessionManager: manager, Settings: settings, StreamFn: inputs.StreamFn,
-			GetAPIKey: inputs.GetAPIKey, GetRequestAuth: inputs.GetRequestAuth, GetModelHeaders: inputs.GetModelHeaders,
+			GetAPIKey: inputs.GetAPIKey, GetRequestAuth: inputs.GetRequestAuth, Failover: inputs.Failover, GetModelHeaders: inputs.GetModelHeaders,
 			AvailableModels: inputs.AvailableModels, ScopedModels: inputs.ScopedModels, SlashResolver: inputs.SlashResolver,
 			ExtensionRegistry: inputs.Extensions, ExtensionMode: options.ExtensionMode,
 			ExtensionErrorHandler: func(extensionError extensions.ExtensionError) {
@@ -166,6 +166,9 @@ func newCLISessionRuntimeHost(ctx context.Context, options cliSessionRuntimeHost
 		// Providers key affinity and prompt caches on the session id; upstream
 		// createAgentSession passes sessionId into the Agent at construction.
 		inputs.Agent.SetStreamSessionID(manager.GetSessionID())
+		if inputs.RuntimeAuth != nil {
+			inputs.RuntimeAuth.note = func(note accountNote) { _, _ = manager.AppendCustomEntry("account", note) }
+		}
 		created, err := newSessionRuntime(sessionConfig)
 		if err != nil {
 			return nil, err

@@ -134,7 +134,14 @@ data class FsFile(val path: String, val name: String, val size: Long, val modTim
 data class FsMatch(val path: String, val rel: String, val name: String, val dir: Boolean, val size: Long, val modTime: Long)
 data class Method(val auth: String, val label: String, val about: String, val account: Boolean)
 data class Provider(val id: String, val name: String, val methods: List<Method>, val models: Int, val ready: Boolean, val holds: String, val status: String, val source: String)
-data class Account(val provider: String, val providerName: String, val id: String, val name: String, val active: Boolean, val plan: String, val windows: List<Window>)
+data class Account(val provider: String, val providerName: String, val id: String, val name: String, val active: Boolean, val plan: String, val windows: List<Window>,
+    /** `refused` or `limit` while Orb leaves it out, when it tries it again, and what its provider said. */
+    val paused: String = "", val due: Long = 0, val refusal: String = "") {
+    /** A refused login signs in again here; the machine's own is renewed where it was made. */
+    val reconnects get() = paused == "refused" && id != "ambient"
+    /** The windows worth drawing: the last ones read say nothing about a login that no longer works. */
+    val drawn get() = if (paused == "refused") emptyList() else windows
+}
 data class Plugin(val name: String, val on: Boolean, val about: String, val choices: List<Choice>)
 /** A plugin setting that takes one of a few values. */
 data class Choice(val key: String, val values: List<String>, val value: String)
@@ -276,7 +283,7 @@ fun providers(a: JSONArray?) = a.map { p ->
     Provider(p.optString("id"), p.optString("name"), p.list("methods") { Method(it.optString("auth"), it.optString("label"), it.optString("about"), it.optBoolean("account")) },
         p.optInt("models"), p.optBoolean("ready"), p.optString("holds"), p.optString("status"), p.optString("source"))
 }
-fun accounts(a: JSONArray?) = a.map { Account(it.optString("provider"), it.optString("provider_name"), it.optString("id"), it.optString("name"), it.optBoolean("active"), it.optString("plan"), it.list("windows", ::window)) }
+fun accounts(a: JSONArray?) = a.map { Account(it.optString("provider"), it.optString("provider_name"), it.optString("id"), it.optString("name"), it.optBoolean("active"), it.optString("plan"), it.list("windows", ::window), it.optString("paused"), it.optLong("due"), it.optString("refusal")) }
 fun plugins(a: JSONArray?) = a.map { Plugin(it.optString("name"), it.optBoolean("on"), it.optString("about"), it.list("choices") { c -> Choice(c.optString("key"), c.strings("values"), c.optString("value")) }) }
 fun completions(a: JSONArray?) = a.map { Completion(it.optString("text"), it.optString("label"), it.optString("detail")) }
 fun parseMCPServers(r: Reply): Pair<List<MCPServer>, List<String>> {

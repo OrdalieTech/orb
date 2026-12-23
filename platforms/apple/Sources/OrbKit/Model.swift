@@ -586,6 +586,15 @@ public struct Account: Decodable, Equatable, Sendable {
     @D public var active: Bool
     @D public var plan: String
     @D public var windows: [Window]
+    /// `refused` or `limit` while Orb leaves it out, when it tries it again, and what its provider said.
+    @D public var paused: String
+    @D public var due: Int64
+    @D public var refusal: String
+
+    /// A refused login signs in again here; the machine's own is renewed where it was made.
+    public var reconnects: Bool { paused == "refused" && id != "ambient" }
+    /// The windows worth drawing: the last ones read say nothing about a login that no longer works.
+    public var drawn: [Window] { paused == "refused" ? [] : windows }
 }
 
 public struct Plugin: Decodable, Equatable, Identifiable, Sendable {

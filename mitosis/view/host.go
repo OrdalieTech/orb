@@ -62,6 +62,11 @@ type Account struct {
 	Active       bool     `json:"active,omitempty"`
 	Plan         string   `json:"plan,omitempty"`
 	Windows      []Window `json:"windows,omitempty"`
+	// Paused is why the provider's last refusal keeps the account out of use: "refused", its
+	// sign-in or access, or "limit". Due is when it gets another try, Refusal what the provider said.
+	Paused  string `json:"paused,omitempty"`
+	Due     int64  `json:"due,omitempty"`
+	Refusal string `json:"refusal,omitempty"`
 }
 
 // Login is a sign-in a machine runs for this app, as the TUI's /login runs it.
@@ -829,6 +834,10 @@ func accounts(rows []json.RawMessage) []Account {
 	for _, raw := range rows {
 		var r struct {
 			Account
+			Pause *struct {
+				Reason, Message string
+				Until           time.Time
+			}
 			Usage *struct {
 				Plan    string
 				Windows []struct {
@@ -846,6 +855,9 @@ func accounts(rows []json.RawMessage) []Account {
 			for _, w := range u.Windows {
 				r.Windows = append(r.Windows, Window{w.Name, w.Remaining, max(0, w.ResetsAt.UnixMilli()), span(w.Name)})
 			}
+		}
+		if r.Pause != nil {
+			r.Paused, r.Due, r.Refusal = r.Pause.Reason, r.Pause.Until.UnixMilli(), r.Pause.Message
 		}
 		out = append(out, r.Account)
 	}

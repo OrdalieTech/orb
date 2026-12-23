@@ -778,6 +778,17 @@ struct OrbKitTests {
         #expect(HeldOrder.keep(["b", "c", "a"], ["a", "d", "b"]) == ["b", "a", "d"])
     }
 
+    @Test("A refused login draws no window and signs in again, unless it is the machine's own")
+    func pausedAccounts() throws {
+        let read = try JSONDecoder().decode([Account].self, from: Data("""
+        [{"id":"dead","paused":"refused","due":1000,"refusal":"login expired","windows":[{"name":"5h","left":42}]},
+         {"id":"ambient","paused":"refused"},{"id":"spent","paused":"limit","windows":[{"name":"5h","left":0}]},{"id":"fine"}]
+        """.utf8))
+        #expect(read.map(\.reconnects) == [true, false, false, false])
+        #expect(read.map(\.drawn.count) == [0, 0, 1, 0])
+        #expect(read[0].due == 1000 && read[0].refusal == "login expired" && read[3].paused.isEmpty)
+    }
+
     @Test("Usage belongs to the model's provider: its plan, else the week's spend, never another's plan")
     func planOrSpend() throws {
         let machine = try JSONDecoder().decode(Machine.self, from: Data("""

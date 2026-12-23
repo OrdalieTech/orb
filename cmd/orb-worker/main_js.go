@@ -244,6 +244,9 @@ func open(object js.Value) js.Value {
 				Name         string `json:"name"`
 				Auth         string `json:"auth"`
 				Active       bool   `json:"active"`
+				Paused       string `json:"paused,omitempty"`
+				Due          int64  `json:"due,omitempty"`
+				Refusal      string `json:"refusal,omitempty"`
 			}
 			out := make([]item, 0, len(rows))
 			for _, r := range rows {
@@ -251,7 +254,11 @@ func open(object js.Value) js.Value {
 				if def, ok := providers.Get(ai.ProviderID(r.Provider)); ok && def.Name != "" {
 					pName = def.Name
 				}
-				out = append(out, item{ID: r.ID, Provider: r.Provider, ProviderName: pName, Name: r.Name, Auth: string(r.Type), Active: r.Active})
+				row := item{ID: r.ID, Provider: r.Provider, ProviderName: pName, Name: r.Name, Auth: string(r.Type), Active: r.Active}
+				if r.Pause != nil {
+					row.Paused, row.Due, row.Refusal = string(r.Pause.Reason), r.Pause.Until.UnixMilli(), r.Pause.Message
+				}
+				out = append(out, row)
 			}
 			raw, err := json.Marshal(out)
 			return string(raw), err

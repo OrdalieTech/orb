@@ -225,7 +225,7 @@ explicitly and in two separate kinds:
   access signs the machine in to providers (`host.login.*`): its sign-in link, device code and
   questions come to the controller (the Android app's device → providers), and answers go back, so a
   headless Orb is signed in from the phone, with copy-code login or a pasted redirect URL. The
-  machine's accounts and their plan limits come the same way (`host.accounts`, `orb accounts
+  machine's accounts, their plan limits and which ones are paused come the same way (`host.accounts`, `orb accounts
   --json` there), and `host.accounts.use` switches the account a provider uses; `host.models`
   (`orb models --json`) lists the models a new session there can use with their reasoning levels
   and its default, and `host.models.use` changes that default and the level it starts at. It
