@@ -89,7 +89,8 @@ func TestClaudeRunsWithTheToolEnvironment(t *testing.T) {
 func TestNamedClaudePluginLoadsWithoutOtherExtensions(t *testing.T) {
 	agentDir := t.TempDir()
 	t.Setenv(config.EnvAgentDir, agentDir)
-	if err := os.WriteFile(filepath.Join(agentDir, "settings.json"), []byte(`{"plugins":{"claude-sessions":true}}`), 0o600); err != nil {
+	// Without Node, the background refresh of the catalog installs no SDK in agentDir.
+	if err := os.WriteFile(filepath.Join(agentDir, "settings.json"), []byte(`{"plugins":{"claude-sessions":{"enabled":true,"node":"/no/node"}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	provider, model := "claude-sessions", "haiku"

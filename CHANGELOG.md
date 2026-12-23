@@ -15,6 +15,8 @@ On Windows, an agent on Buzz keeps its place in what it has read when another pr
 
 `--list-models` and one-shot runs with `--no-session` no longer warn that wake needs a host when the plugin is turned on in settings.
 
+Stopping an agent as its `grep` starts now stops the search too: it could run to its end.
+
 ## [0.38.0] - 2026-12-23
 
 Model lists show the newest good model of each family under its name, best first, with its Artificial Analysis Intelligence Index, and keep the older ones behind one row, in every app and in the terminal: 204 models become 42. Typing still searches them all.

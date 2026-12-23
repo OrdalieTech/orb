@@ -109,19 +109,16 @@ func (tool *grepTool) Execute(
 	}
 	executionDone := make(chan struct{})
 	var aborted atomic.Bool
-	var cancelWatcherDone chan struct{}
-	if ctx.Err() == nil {
-		cancelWatcherDone = make(chan struct{})
-		go func() {
-			defer close(cancelWatcherDone)
-			select {
-			case <-ctx.Done():
-				aborted.Store(true)
-				_ = command.Process.Kill()
-			case <-executionDone:
-			}
-		}()
-	}
+	cancelWatcherDone := make(chan struct{})
+	go func() {
+		defer close(cancelWatcherDone)
+		select {
+		case <-ctx.Done():
+			aborted.Store(true)
+			_ = command.Process.Kill()
+		case <-executionDone:
+		}
+	}()
 
 	formatPath := func(file string) string {
 		if isDirectory {
@@ -203,9 +200,7 @@ read:
 	}
 	waitErr := command.Wait()
 	close(executionDone)
-	if cancelWatcherDone != nil {
-		<-cancelWatcherDone
-	}
+	<-cancelWatcherDone
 	if aborted.Load() {
 		return engine.AgentToolResult{}, errOperationAborted
 	}
