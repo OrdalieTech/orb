@@ -3,6 +3,7 @@ package persistent
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1177,6 +1178,131 @@ func TestPassiveNextTurnMessageDoesNotStallPersistentRun(t *testing.T) {
 	}
 	if streamCalls.Load() != 2 {
 		t.Fatalf("expected 2 rounds despite passive nextTurn message, got streamCalls=%d", streamCalls.Load())
+	}
+	if got := stateFromBranch(mgr, DefaultConfig()); got.Status != StatusDone {
+		t.Fatalf("state = %+v, want done", got)
+	}
+}
+
+func TestAbortedSettlementPausesActiveRun(t *testing.T) {
+	var sess *agent.AgentSession
+	var streamCalls atomic.Int32
+	streamFn := newScriptedStream(func(_ int, _ ai.Context) ai.AssistantMessage {
+		streamCalls.Add(1)
+		return ai.AssistantMessage{Content: ai.AssistantContent{&ai.TextContent{Text: "Round 1 done."}}}
+	})
+
+	dir := t.TempDir()
+	settings, err := config.NewSettingsManager(dir, config.WithGlobalDocument(&document.Memory{}), config.WithProjectTrusted(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := extensions.NewRegistry(dir)
+	if err := reg.Register("builtin:persistent", ExtensionWithOptions(Options{})); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate an abort arriving after persistent's EventAgentEnd staged round 2, before settlement.
+	if err := reg.Register("test:aborter", func(api extensions.API) error {
+		api.On(extensions.EventAgentEnd, func(_ context.Context, _ extensions.Event, extCtx extensions.Context) (any, error) {
+			if streamCalls.Load() == 1 && extCtx != nil {
+				extCtx.Abort()
+			}
+			return nil, nil
+		})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mgr, err := sessionstore.InMemory(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := ai.Model{ID: "test-model", Provider: "anthropic", API: ai.APIAnthropicMessages}
+	created, err := agent.NewAgentSession(agent.AgentSessionOptions{
+		CWD: dir, Model: &model, StreamFn: streamFn, SessionManager: mgr, Settings: settings, ExtensionRegistry: reg,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { created.Session.Dispose() })
+	sess = created.Session
+
+	if err := sess.PromptSync(t.Context(), "/persistent start Abort before settlement"); err != nil {
+		t.Fatalf("PromptSync: %v", err)
+	}
+	if streamCalls.Load() != 1 {
+		t.Fatalf("expected round 2 to be cancelled on abort, got streamCalls=%d", streamCalls.Load())
+	}
+	if got := stateFromBranch(mgr, DefaultConfig()); got.Status != StatusPaused || got.Reason != "cancelled" {
+		t.Fatalf("state after aborted settlement = %+v, want paused (cancelled)", got)
+	}
+	if IsSelected(mgr) {
+		t.Fatal("expected IsSelected=false after explicit run paused on abort")
+	}
+}
+
+func TestArmedAntigravityReceivesDirectiveGuidanceOnFirstRound(t *testing.T) {
+	var sawGuidance bool
+	var streamCalls atomic.Int32
+	streamFn := newScriptedStream(func(call int, req ai.Context) ai.AssistantMessage {
+		streamCalls.Add(1)
+		if call == 1 {
+			for _, m := range req.Messages {
+				if u, ok := m.(*ai.UserMessage); ok {
+					text := ""
+					if u.Content.Text != nil {
+						text = *u.Content.Text
+					} else {
+						for _, b := range u.Content.Blocks {
+							if tc, ok := b.(*ai.TextContent); ok && tc != nil {
+								text += tc.Text
+							}
+						}
+					}
+					if strings.Contains(text, "<persistent_finish>") && strings.Contains(text, "<persistent_mode>") {
+						sawGuidance = true
+					}
+				}
+			}
+			return ai.AssistantMessage{Content: ai.AssistantContent{&ai.TextContent{
+				Text: "All done on round 1.\n<persistent_finish>Finished in first armed round.</persistent_finish>",
+			}}}
+		}
+		return ai.AssistantMessage{Content: ai.AssistantContent{&ai.TextContent{Text: "unexpected round 2"}}}
+	})
+
+	dir := t.TempDir()
+	settings, err := config.NewSettingsManager(dir, config.WithGlobalDocument(&document.Memory{}), config.WithProjectTrusted(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.SetPluginSetting("persistent", "armed", true)
+	settings.SetPluginSetting("persistent", "defaultMaxRounds", 1)
+	reg := extensions.NewRegistry(dir)
+	if err := reg.Register("builtin:persistent", ExtensionWithOptions(Options{Settings: settings})); err != nil {
+		t.Fatal(err)
+	}
+	mgr, err := sessionstore.InMemory(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := ai.Model{ID: "antigravity-model", Provider: "antigravity", API: ai.APIAnthropicMessages}
+	created, err := agent.NewAgentSession(agent.AgentSessionOptions{
+		CWD: dir, Model: &model, StreamFn: streamFn, SessionManager: mgr, Settings: settings, ExtensionRegistry: reg,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { created.Session.Dispose() })
+
+	if err := created.Session.PromptSync(t.Context(), "Quick task on armed Antigravity"); err != nil {
+		t.Fatalf("PromptSync: %v", err)
+	}
+	if !sawGuidance {
+		t.Fatal("expected first armed Antigravity round to receive <persistent_mode> directive guidance")
+	}
+	if streamCalls.Load() != 1 {
+		t.Fatalf("expected completion on round 1, got streamCalls=%d", streamCalls.Load())
 	}
 	if got := stateFromBranch(mgr, DefaultConfig()); got.Status != StatusDone {
 		t.Fatalf("state = %+v, want done", got)

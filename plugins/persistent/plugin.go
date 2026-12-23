@@ -550,8 +550,20 @@ func (c *controller) registerHooks() {
 		}
 		active, st := c.state.Status == StatusActive, c.state
 		c.mu.Unlock()
-		if !active || c.isDirectiveModel(extCtx) {
+		if !active {
 			return nil, nil
+		}
+		if c.isDirectiveModel(extCtx) {
+			if strings.HasPrefix(strings.TrimSpace(ev.Prompt), "<persistent_round>") {
+				return nil, nil
+			}
+			return extensions.BeforeAgentStartResult{
+				Message: &extensions.CustomMessage{
+					CustomType: "persistent:mode",
+					Content:    st.RenderDirectiveGuidance(c.now()),
+					Display:    false,
+				},
+			}, nil
 		}
 		note := fmt.Sprintf("\n\n<persistent_mode>\nAutonomous persistent mode is active (round %d/%d, objective: %q). Keep working until the entire objective is achieved and verified, then call persistent_finish with a short summary. If blocked on a user decision, call persistent_stop. Otherwise end your turn normally and the next round will start automatically.\n</persistent_mode>",
 			st.Rounds, st.MaxRounds, st.Objective)
@@ -694,6 +706,15 @@ func (c *controller) registerHooks() {
 		gen := c.pendingGen
 		directiveMode := c.pendingDirective
 		c.pendingRound = 0
+		if ev.Aborted && c.state.Status == StatusActive {
+			c.bumpGenLocked()
+			c.state.Status = StatusPaused
+			c.state.Reason = "cancelled"
+			c.persistLocked(ctx)
+			c.updateUILocked(extCtx)
+			c.mu.Unlock()
+			return nil, nil
+		}
 		if nextRound == 0 || ev.Aborted || c.state.Status != StatusActive || gen != c.runGen {
 			c.mu.Unlock()
 			return nil, nil
