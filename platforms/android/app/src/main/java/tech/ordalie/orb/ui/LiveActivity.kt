@@ -1,13 +1,11 @@
 package tech.ordalie.orb.ui
 
-import androidx.compose.animation.*
-import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.foundation.background
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -15,10 +13,9 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.*
-import kotlinx.coroutines.delay
 import tech.ordalie.orb.core.*
 
-/** Something a turn runs, as the dock shows it; [started] Unix ms, 0 when unknown. */
+/** Something a turn runs, as its live step list shows it; [started] Unix ms, 0 when unknown. */
 data class LiveProcess(
     val id: String = "",
     val kind: String = "",
@@ -73,68 +70,47 @@ fun processesOf(t: Tab, rows: List<Row>): List<LiveProcess> {
     }
 }
 
-/** What the pill says: [text], [more] other processes beside it (`+N`), the process it names ([named]) and when that began. */
-data class PillStep(val text: String, val more: Int, val named: String?, val started: Long)
+/** What a turn does now: [text] in the present, when that began, and the [tool] it names, if any. */
+data class LiveStep(val text: String, val started: Long = 0L, val tool: LiveProcess? = null)
 
 /** The newest of [list]: the latest started, the last listed among equals. */
 private fun newest(list: List<LiveProcess>) = list.withIndex().maxWithOrNull(compareBy({ it.value.started }, { it.index }))?.value
 
 /**
- * The running pill's step, always in the present: the newest live tool (`editing sidebar.go`),
- * else `writing` while the answer streams, else [legacy] (an older Orb's step) or `thinking`; with
- * how many other processes run beside it. It never counts verbs.
+ * The step under way, always in the present: the newest live tool (`editing sidebar.go`), else
+ * `writing` while the answer streams, else `thinking`; or, when only background work is left, what the turn is `waiting on`. It never counts verbs.
  */
-fun pillStep(t: Tab, processes: List<LiveProcess>, legacy: String? = null): PillStep {
+fun liveStep(t: Tab, processes: List<LiveProcess>): LiveStep {
     val live = processes.filter { it.live }
+    if (t.waiting) return newest(live.filter { it.background }).let { LiveStep("waiting on " + (it?.title ?: "background work"), it?.started ?: 0L) }
     val tool = newest(live.filter { !it.background })
     val text = when {
         tool != null -> tool.phrase
         t.streaming -> "writing"
-        live.isEmpty() && !legacy.isNullOrBlank() -> legacy
         else -> "thinking"
     }
-    return PillStep(text, live.count { it !== tool }, tool?.key, tool?.started ?: 0L)
+    return LiveStep(text, tool?.started ?: 0L, tool)
 }
-
-/** While the turn waits on its background work: `waiting on` the newest background task, `+N` for the rest. */
-fun waitStep(processes: List<LiveProcess>): PillStep {
-    val bg = processes.filter { it.live && it.background }
-    val job = newest(bg)
-    return PillStep("waiting on " + (job?.title ?: "background work"), (bg.size - 1).coerceAtLeast(0), job?.key, job?.started ?: 0L)
-}
-
-/** Whether the process list shows by itself: a subagent, a job or a peer is live (parallel tools alone keep it folded). */
-fun listOpensItself(processes: List<LiveProcess>) = processes.any { it.live && it.background }
 
 /**
- * The process list's rows over time, newest last: every live process, and each that finished (it
- * left the view's list, or says completed or failed) kept [keep] ms longer, as completed when it
- * just left, so it can show 完了 and fade before it goes.
+ * A turn under way as the log's end shows it (DESIGN.md, "Under way"): its [step], what runs
+ * [beside] it, and the work line it continues, [group]; null when prose, a message or nothing is
+ * last, and the live line stands on its own.
  */
-class Lingering(private val keep: Long = 2_000) {
-    private val order = mutableListOf<String>()
-    private val last = HashMap<String, LiveProcess>()
-    private val ended = HashMap<String, Long>()
-    /** Finished ones that have left while the view still lists them: they never come back. */
-    private val retired = HashSet<String>()
+class Live(val step: LiveStep, val beside: List<LiveProcess>, val waiting: Boolean, val since: Long, val group: String?)
 
-    fun update(current: List<LiveProcess>, now: Long): List<LiveProcess> {
-        val byKey = current.associateBy { it.key }
-        retired.retainAll(byKey.keys)
-        for (p in current) {
-            if (p.key in retired) { if (p.live) retired -= p.key else continue }
-            if (p.key !in last) order += p.key
-            last[p.key] = p
-            if (p.live) ended -= p.key else ended.putIfAbsent(p.key, now)
-        }
-        for (k in order) if (k !in byKey && k !in ended) {
-            ended[k] = now
-            last[k] = last.getValue(k).copy(state = "completed")
-        }
-        val due = ended.filterValues { now - it >= keep }.keys
-        for (k in due) { ended -= k; order -= k; last -= k; if (k in byKey) retired += k }
-        return order.mapNotNull { last[it] }
-    }
+/** A live subagent's exchange: a row of the live step list, not a card of its own as well. */
+internal fun listed(r: Row) = r.kind == "peer" && r.exchange?.let { it.live && it.scope == "subagent" } == true
+
+/** The turn under way in [t], null when none is. */
+fun liveOf(t: Tab, rows: List<Row>): Live? {
+    if (!t.busy && !t.waiting) return null
+    val processes = processesOf(t, rows)
+    val step = liveStep(t, processes)
+    val group = rows.lastOrNull { !listed(it) }?.takeIf { it.kind == "run" && !t.waiting }?.key
+    // The view keeps what ended: only what this run started shows, before what still runs.
+    val beside = processes.filter { it.key != step.tool?.key && (it.live || t.since > 0 && it.started >= t.since) }.sortedBy { it.live }
+    return Live(step, beside, t.waiting, if (t.waiting) step.started else t.since.takeIf { it > 0 } ?: step.started, group)
 }
 
 /** A process's state as its stamp: 作業中 running, 待機 queued or waiting, 完了 done, 失敗 failed. */
@@ -157,81 +133,52 @@ internal fun ProcessStateBadge(state: String) {
 }
 
 /**
- * The process list stacked over the pill, newest last: one 32-tall row each on the pill's fill,
- * radius 6, its state stamp, the verb in Orb Sans `faint`, the command or title in Term Curly, the
- * latest progress after a ` · ` while there is room, and the elapsed time at the right. At most 4
- * rows, `+N more` opening the rest; a tap on a row opens what it was given and returned. A row
- * that finished stays 1.5 s with 完了, then fades in 120 ms.
+ * What runs beside the step, rows of the same list, newest last: the state stamp, the verb in Orb
+ * Sans `faint`, the title in Term Curly, the latest progress after a ` · ` while there is room, the
+ * time at the right. The newest 4, then `+N more`; a tap on a row opens what it was given and returned.
  */
 @Composable
-fun ProcessList(rows: List<LiveProcess>, modifier: Modifier = Modifier) {
-    if (rows.isEmpty()) return
-    val now by rememberNow(1000)
+fun ProcessList(rows: List<LiveProcess>, t: Tab, c: Ctx, now: Long) {
     var all by remember { mutableStateOf(false) }
-    var opened by remember { mutableStateOf<String?>(null) }
-    val reduced = LocalReducedMotion.current
-    val shown = if (all || rows.size <= 4) rows else rows.takeLast(4)
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        if (shown.size < rows.size) T(
-            "+${rows.size - shown.size} more", Modifier.clip(Soft).press { all = true }.padding(horizontal = 10.dp, vertical = 4.dp),
-            size = Size.Caption, color = p.faint, lines = 1, mono = true,
-        )
-        shown.forEach { proc ->
-            key(proc.key) {
-                val visible = remember { MutableTransitionState(true) }
-                if (!proc.live) LaunchedEffect(Unit) { delay(1_500); visible.targetState = false }
-                AnimatedVisibility(visible, enter = EnterTransition.None, exit = if (reduced) ExitTransition.None else fadeOut(motion(120, Motion.In))) {
-                    ProcessRow(proc, now, open = opened == proc.key) { opened = if (opened == proc.key) null else proc.key }
-                }
-            }
-        }
-    }
+    val shown = if (all) rows else rows.takeLast(4)
+    shown.forEach { proc -> key(proc.key) { Arriving { ProcessRow(proc, t, c, now) } } }
+    if (shown.size < rows.size) T("+${rows.size - shown.size} more", Modifier.press { all = true }.padding(vertical = 4.dp), size = Size.Caption, color = p.faint, lines = 1, mono = true)
+}
+
+/** A row that joins a live list fades in over 120 ms. */
+@Composable
+internal fun Arriving(content: @Composable () -> Unit) {
+    val alpha = remember { Animatable(0f) }
+    val spec = motion<Float>(120)
+    LaunchedEffect(Unit) { alpha.animateTo(1f, spec) }
+    Box(Modifier.graphicsLayer { this.alpha = alpha.value }) { content() }
 }
 
 @Composable
-private fun ProcessRow(proc: LiveProcess, now: Long, open: Boolean, toggle: () -> Unit) {
-    val faint = p.faint; val meta = p.meta; val ink = p.mute
+private fun ProcessRow(proc: LiveProcess, t: Tab, c: Ctx, now: Long) = Column(Modifier.fillMaxWidth()) {
+    var open by remember { mutableStateOf(false) }
+    val meta = p.meta; val ink = p.mute
     val words = buildAnnotatedString {
         withStyle(SpanStyle(fontFamily = Mono, color = ink)) { append(proc.title.takeIf { it != proc.verb }.orEmpty()) }
         if (proc.detail.isNotBlank()) withStyle(SpanStyle(color = meta)) { append(" · " + proc.detail) }
     }
-    Column(
-        // Floating over the log, it casts the floating controls' soft shadow on the text behind it.
-        Modifier.fillMaxWidth().lift(Bubble).clip(Bubble).background(p.float).edge(Bubble).press(onClick = toggle)
-            .semantics(mergeDescendants = true) { contentDescription = "${proc.verb} ${proc.title}, ${stampOf(proc.state).word}" }
-            .padding(start = 8.dp, end = 12.dp),
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 26.dp).press { open = !open }
+            .semantics(mergeDescendants = true) { contentDescription = "${proc.verb} ${proc.title}, ${stampOf(proc.state).word}" },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(Modifier.fillMaxWidth().height(32.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Stamp(stampOf(proc.state), height = 18.dp)
-            T(proc.verb, size = Size.Step, color = faint, lines = 1)
-            BasicText(words, Modifier.weight(1f), style = type(Size.Step), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (proc.started > 0) BasicTextLight(clock(now - proc.started), meta, Size.Step)
-        }
-        if (open) Column(Modifier.padding(start = 2.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            if (proc.target.isNotBlank()) BasicText(proc.target, style = mono(Size.Step, ink))
-            if (proc.detail.isNotBlank()) T(proc.detail, size = Size.Step, color = meta)
-        }
+        Stamp(stampOf(proc.state), height = 18.dp)
+        T(proc.verb, size = Size.Step, color = p.faint, lines = 1)
+        BasicText(words, Modifier.weight(1f), style = type(Size.Step), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (proc.live && proc.started > 0) BasicTextLight(clock(now - proc.started), meta, Size.Step)
     }
-}
-
-/**
- * Messages sent during the run that wait to land, oldest first, over the composer: one compact row
- * each on the pill's fill, radius 6, `queued` (lands when the run ends) or `steering` (after the
- * current step) in Term Curly `faint`, then the message's first line. At most 3, then `+N queued`.
- */
-@Composable
-fun QueuedMessages(queued: List<Queued>, modifier: Modifier = Modifier) {
-    if (queued.isEmpty()) return
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        queued.take(3).forEach { q ->
-            Row(
-                Modifier.fillMaxWidth().lift(Bubble).clip(Bubble).background(p.float).edge(Bubble).padding(horizontal = 12.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                T(if (q.steer) "steering" else "queued", size = Size.Caption, color = p.faint, lines = 1, mono = true)
-                T(q.text.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty().trim(), Modifier.weight(1f), size = 13.sp, color = p.fg, lines = 1)
-            }
+    if (open) {
+        // The view names a tool's process after its step, which has the whole of it.
+        val (kind, step) = proc.id.split(':').let { it[0] to it.getOrElse(1) { "" } }
+        if (kind == "tool" || kind == "sub" || kind == "peer") StepDetail(step, t, c, proc.detail)
+        else Panel {
+            BasicText(proc.title, style = mono(Size.Caption, ink))
+            if (proc.detail.isNotBlank()) T(proc.detail, size = Size.Caption, color = meta)
         }
-        if (queued.size > 3) T("+${queued.size - 3} queued", Modifier.padding(horizontal = 12.dp), size = Size.Caption, color = p.faint, lines = 1, mono = true)
     }
 }

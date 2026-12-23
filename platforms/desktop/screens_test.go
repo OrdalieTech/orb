@@ -500,15 +500,12 @@ func TestImageGalleryViewerAndNavigation(t *testing.T) {
 			{Key: "2", Kind: "run", Images: []string{"img3"}},
 		},
 	}
-	all := conversationImages(rows["x"])
-	if len(all) != 3 || all[0] != "img1" || all[1] != "img2" || all[2] != "img3" {
-		t.Fatalf("conversationImages = %v", all)
-	}
 	st := State{Self: self, Up: true, Tabs: []Tab{{ID: "x", Peer: self, Loaded: true}}}
 	o := testOrb(st, Home{Machines: machines(0)}, rows)
 	a := testApp(t, o)
 	a.show("x")
 	a.viewing = [2]string{"img2", "x"}
+	all := []string{"img1", "img2", "img3"}
 	a.viewRefs = all
 	a.viewIndex = 1
 	tt := ui.NewTester(a.view, 1080, 760)
@@ -969,17 +966,16 @@ func TestCollectTabActivityDecomposedProcesses(t *testing.T) {
 			{ID: "p3", Kind: "job", Verb: "bash", Target: "go test ./...", Detail: "running", State: "running"},
 		},
 	}
-	snap := collectTabActivity(tab, nil)
-	if len(snap.Processes) != 3 {
-		t.Fatalf("len(Processes) = %d, want 3", len(snap.Processes))
+	procs := collectTabActivity(tab, nil)
+	if len(procs) != 3 {
+		t.Fatalf("len(Processes) = %d, want 3", len(procs))
 	}
-	if snap.Processes[0].Target != "inspect Ghostty" || snap.Processes[1].Target != "inspect Desktop" || snap.Processes[2].Kind != "job" {
-		t.Fatalf("unexpected decomposed processes: %+v", snap.Processes)
+	if procs[0].Target != "inspect Ghostty" || procs[1].Target != "inspect Desktop" || procs[2].Kind != "job" {
+		t.Fatalf("unexpected decomposed processes: %+v", procs)
 	}
-	// No step of the turn's own runs: the pill thinks and counts the three beside it, never "2
-	// scouts".
-	if got := pillOf(tab, snap); got.text != "thinking" || got.more != 3 || got.current != "" {
-		t.Fatalf("pill %+v, want thinking +3", got)
+	// No step of the turn's own runs: the live line thinks, the three beside it.
+	if got := liveOf(tab, procs); got.text != "thinking" || len(got.beside) != 3 || got.current.Key != "" {
+		t.Fatalf("live line %+v, want thinking and three beside", got)
 	}
 }
 

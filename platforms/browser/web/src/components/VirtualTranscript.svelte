@@ -20,32 +20,32 @@
   import { orb } from "../lib/store.svelte.js";
   import { selectionToMarkdown } from "../lib/markdownCopy.js";
   import TranscriptRow from "./TranscriptRow.svelte";
+  import WorkLine from "./WorkLine.svelte";
+  import Stamp from "./Stamp.svelte";
   import MessageMenu from "./MessageMenu.svelte";
   import { actionEffect, messageActions, messageTarget } from "../lib/actions.js";
   import { bubbleRuns, bubbleSpace } from "../lib/bubbles.js";
-  import { answerStart, arrivals, lastYouIndex, newMessageStart, silentRow } from "../lib/log.js";
-  import { blocksToMarkdown } from "../lib/markdownCopy.js";
-  import { firstLine } from "../lib/pill.js";
+  import { arrivals, firstLine, lastYouIndex, newMessageStart } from "../lib/log.js";
+  import { isWorking, liveRowKey, liveState, logRows, queuedRows } from "../lib/live.js";
   import { easeOut, reduced } from "../lib/motion.js";
 
-  let {
-    tabId,
-    rows = [],
-    earlier = false,
-    loaded = false,
-    asleep = false,
-    busy = false,
-    streaming = false,
-    hasLiveActivity = false,
-    status = "",
-    sync = "",
-    dockSpace = 0, // the floating dock's height: the log scrolls under it
-    composerSpace = 0, // the composer's height: the log runs down to its top edge
-    pieces = false, // the dock floats more than the composer (process rows, pill, chip, queued)
-    chip = $bindable(null), // the new message chip, drawn by the dock in the pill's place
-    waiting = false, // the run answered and its turn waits on background work
-    onEarlier = () => {},
-  } = $props();
+  // dockSpace: the floating dock's height, the log scrolls under it.
+  let { tab, rows: served = [], dockSpace = 0 } = $props();
+
+  let tabId = $derived(tab.id);
+  let earlier = $derived(!!tab.earlier);
+  let status = $derived(tab.status || "");
+  let sync = $derived(tab.sync || "");
+  let working = $derived(isWorking(tab));
+  let rows = $derived(logRows(served, tab));
+
+  // The live work line: the last group of steps, or a line of its own under the log. Only the row
+  // it is on is given its state, so a run redraws nothing else.
+  let held = "";
+  let liveKey = $derived.by(() => (held = liveRowKey(rows, tab, held)));
+  let live = $derived(working ? liveState(tab, rows, liveKey ? rows[rows.length - 1].actions : []) : null);
+  let question = $derived(tab.ask && orb.isAskDeferred(tab) ? tab.ask : null);
+  let queued = $derived(queuedRows(tab.queued));
 
   const OVERSCAN_ABOVE = 6;
   const OVERSCAN_BELOW = 8;
@@ -169,7 +169,6 @@
   // a bubble the space is the bubble's own (inner), and two bubbles in a row stack 4px apart.
   let runs = $derived(bubbleRuns(rows));
   function spaceAt(i) {
-    if (silentRow(rows[i])) return { gap: 0, inner: 0 };
     const base = i === 0 ? 0 : rows[i]?.kind === "md" && rows[i - 1]?.kind === "md" ? 14 : 18;
     return bubbleSpace(rows, runs, i, base);
   }
@@ -204,13 +203,29 @@
   // (the first row has none): the anchor is the content, where the eye is.
   const contentTop = el => el.getBoundingClientRect().top + (+el.dataset.gap || 0);
 
+  // The first row whose start is on screen, else the one that fills it.
   function rowOnScreen() {
-    const top = scroller.getBoundingClientRect().top;
+    const { top, bottom } = scroller.getBoundingClientRect();
+    let filling = null;
     for (const el of scroller.querySelectorAll(".virt-row")) {
-      if (el.getBoundingClientRect().bottom > top + 1) return { key: el.dataset.k, offset: contentTop(el) - top };
+      const box = el.getBoundingClientRect();
+      if (box.bottom <= top + 1 || box.top >= bottom) continue;
+      const row = { key: el.dataset.k, offset: contentTop(el) - top };
+      if (row.offset >= 0) return row;
+      filling ??= row;
     }
-    return null;
+    return filling;
   }
+
+  // A group of steps folds when prose follows it: scrolled up, what is being read stays put.
+  let wasLive = "";
+  $effect.pre(() => {
+    const key = liveKey;
+    untrack(() => {
+      if (wasLive && key !== wasLive && !pinned && !anchor && scroller) anchor = rowOnScreen();
+      wasLive = key;
+    });
+  });
 
   function setTop(v) {
     scroller.scrollTop = v;
@@ -254,6 +269,7 @@
 
   // The person scrolls: the anchor has done its job.
   function letGo() {
+    cancelAnimationFrame(easing);
     anchor = null;
   }
 
@@ -264,7 +280,7 @@
     loadingEarlier = true;
     clearTimeout(earlierTimer);
     earlierTimer = setTimeout(() => (loadingEarlier = false), 10_000);
-    onEarlier();
+    orb.send({ do: "earlier", tab: tabId });
   }
 
   function scheduleMeasureFlush() {
@@ -314,9 +330,14 @@
         tick().then(() => holdAnchor());
         return;
       }
+      // Pinned, the end stays in view in the same frame the live list grows or folds.
+      if (pinned && scroller) setTop(scroller.scrollHeight);
       pendingHeightChanges = true;
       scheduleMeasureFlush();
     });
+
+    // The first rows are drawn before the observer exists.
+    for (const el of observedEls.keys()) rowObserver.observe(el);
 
     vpObserver = new ResizeObserver(entries => {
       const h = entries[0]?.contentRect.height;
@@ -439,16 +460,14 @@
     }
   });
 
-  // The dock grows and shrinks (the running pill comes and goes): stay on the end when pinned.
+  // What is under the rows grows and shrinks (the live line, queued messages, the dock's height):
+  // stay on the end when pinned.
+  let tailH = $state(0);
   $effect(() => {
-    void dockSpace;
-    if (!pinned) return;
-    tick().then(() => {
-      if (scroller && pinned) {
-        scroller.scrollTop = scroller.scrollHeight;
-        scrollTop = scroller.scrollTop;
-      }
-    });
+    void tailH;
+    if (!scroller) return;
+    if (untrack(() => pinned)) setTop(scroller.scrollHeight);
+    measureBehind();
   });
 
   // The control going away when nothing earlier is left moves the rows up: hold them too.
@@ -503,29 +522,13 @@
 
   export function scrollToBottom() {
     letGo();
-    cancelAnimationFrame(easing);
-    chip = null;
+    fresh = "";
     slack = 0;
     pinned = true;
     if (scroller) {
       scroller.scrollTop = scroller.scrollHeight;
       scrollTop = scroller.scrollTop;
     }
-  }
-
-  // Copying an answer takes its blocks from first to last.
-  let copied = $state("");
-  let lastAnswer = $derived.by(() => {
-    for (let i = rows.length - 1; i >= 0; i--) if (answerStart(rows, i, streaming) >= 0) return i;
-    return -1;
-  });
-  function copyAnswer(from, to) {
-    const md = blocksToMarkdown(rows.slice(from, to + 1).map(r => r.block).filter(Boolean));
-    const key = rows[to].k;
-    navigator.clipboard?.writeText(md).then(() => {
-      copied = key;
-      setTimeout(() => { if (copied === key) copied = ""; }, 1200);
-    }).catch(() => orb.showToast("Copying needs clipboard access."));
   }
 
   // Message actions: a right-click, the `⋯` on hover, or on touch a long press opens the menu
@@ -588,7 +591,7 @@
     if (fx.select) selectable = fx.select;
   }
 
-  // The band and the chip fade in and out in 120 ms.
+  // The band and the jump key fade in and out in 120 ms.
   function bandT() {
     if (reduced()) return { duration: 0 };
     return { duration: 120, easing: easeOut, css: t => `opacity: ${t}` };
@@ -623,22 +626,11 @@
   const seenBottom = () => scrollTop + viewportHeight - dockSpace;
   const startSeen = i => rowTop(i) >= scrollTop - 1 && rowTop(i) + 18 <= seenBottom();
 
-  // Scroll so row i's first line sits just under the header, where the log's top fade ends so
-  // it reads whole: eased 240 ms (cut under reduced motion), then held there while the rows
-  // around it are measured.
-  const UNDER = 32;
+  // Scroll to where `to` says, eased 240 ms (cut under reduced motion), then `settle`.
   let easing = 0;
-  function bringToTop(i) {
-    if (!scroller || i < 0 || i >= rows.length) return;
-    cancelAnimationFrame(easing);
+  function glide(to, settle) {
     letGo();
     pinned = false;
-    const key = rows[i].k;
-    const to = () => Math.max(0, Math.min(scroller.scrollHeight - scroller.clientHeight, rowTop(i) - UNDER));
-    const settle = () => {
-      anchor = { key, offset: UNDER };
-      holdAnchor();
-    };
     if (reduced()) {
       setTop(to());
       tick().then(settle);
@@ -646,17 +638,32 @@
     }
     const from = scroller.scrollTop, t0 = performance.now();
     const frame = t => {
-      const k = Math.min(1, (t - t0) / 240);
+      const k = Math.max(0, Math.min(1, (t - t0) / 240));
       setTop(from + (to() - from) * easeOut(k));
       if (k < 1) easing = requestAnimationFrame(frame);
       else tick().then(settle);
     };
     easing = requestAnimationFrame(frame);
   }
+  const lastTop = () => scroller.scrollHeight - scroller.clientHeight;
 
-  // The dock's chip: to where the new message starts.
-  export function openChip() {
-    if (chip) bringToTop(rows.findIndex(r => r.k === chip.key));
+  // Row i's first line just under the header, clear of the band and the fade, then held there
+  // while the rows around it are measured.
+  const UNDER_HEADER = 44;
+  function bringToTop(i) {
+    if (!scroller || i < 0 || i >= rows.length) return;
+    const key = rows[i].k;
+    glide(() => Math.max(0, Math.min(lastTop(), rowTop(i) - UNDER_HEADER)), () => {
+      anchor = { key, offset: UNDER_HEADER };
+      holdAnchor();
+    });
+  }
+
+  // To the start of what is new, or to the end when nothing is.
+  function jump() {
+    const i = fresh ? rows.findIndex(r => r.k === fresh) : -1;
+    if (i >= 0) bringToTop(i);
+    else glide(lastTop, scrollToBottom);
   }
 
   // Your last message: a band under the header while it is scrolled above the log's top edge.
@@ -664,18 +671,21 @@
   let youLine = $derived(youAt >= 0 ? firstLine(rows[youAt].text || (rows[youAt].images?.length ? "Images" : "")) : "");
   let band = $derived(!!youLine && youAt >= 0 && rowBottom(youAt) <= scrollTop + 1);
 
-  // New message: when the agent finishes while the start of its new message is not on screen, or
-  // messages arrive from elsewhere while scrolled up. It goes once that start is seen.
-  let wasWorking = untrack(() => busy && !waiting);
+  // What arrived below while scrolled up (the key of its first row): the agent's new message once
+  // it finishes, or messages from elsewhere. It goes once that start is seen.
+  let fresh = $state("");
+  let wasWorking = untrack(() => !!tab.busy && !tab.waiting);
   $effect(() => {
-    const working = busy && !waiting;
-    const done = wasWorking && !working;
-    wasWorking = working;
+    const running = !!tab.busy && !tab.waiting;
+    // The live line at the log's end has one key for every run: each opens anew.
+    if (running !== wasWorking) for (const k of ["live", "live:more", "live:all"]) untrack(() => expandedMap.delete(k));
+    const done = wasWorking && !running;
+    wasWorking = running;
     if (!done) return;
     untrack(() => tick().then(() => {
       measureList();
       const i = newMessageStart(rows);
-      if (i >= 0 && !startSeen(i)) chip = { key: rows[i].k, count: 1 };
+      if (!pinned && i >= 0 && !startSeen(i)) fresh = rows[i].k;
     }));
   });
   let lastKeySeen = "";
@@ -686,16 +696,16 @@
       const last = list[list.length - 1]?.k || "";
       if (tabId !== lastTabSeen) {
         lastTabSeen = tabId;
-        chip = null;
+        fresh = "";
       } else {
-        // A newer message of yours makes a chip about an older answer moot.
+        // A newer message of yours makes an older answer old news.
         const you = lastYouIndex(list);
-        if (chip && you >= 0 && list.findIndex(r => r.k === chip.key) < you) chip = null;
+        if (fresh && you >= 0 && list.findIndex(r => r.k === fresh) < you) fresh = "";
       }
       if (tabId === lastTabSeen && !pinned) {
         const sent = new Set(orb.getHistory());
-        const fresh = arrivals(list, lastKeySeen, text => sent.has(text));
-        if (fresh.length) chip = { key: chip?.key || list[fresh[0]].k, count: (chip?.count || 0) + fresh.length };
+        const came = arrivals(list, lastKeySeen, text => sent.has(text));
+        if (came.length) fresh ||= list[came[0]].k;
       }
       lastKeySeen = last;
     });
@@ -704,35 +714,30 @@
   $effect(() => {
     void scrollTop;
     void viewportHeight;
-    if (!chip) return;
-    const i = rows.findIndex(r => r.k === chip.key);
-    if (i < 0 || startSeen(i)) chip = null;
+    if (!fresh) return;
+    const i = rows.findIndex(r => r.k === fresh);
+    if (i < 0 || startSeen(i)) fresh = "";
   });
 
   let statusWorking = $derived(
     status === "sending…" ||
       status === "opening the thread…" ||
       status === "reconnecting" ||
-      (busy && !!status && !status.startsWith("error") && !status.startsWith("failed") && !status.startsWith("refused")),
+      (working && !!status && !status.startsWith("error") && !status.startsWith("failed") && !status.startsWith("refused")),
   );
   let statusAlarm = $derived(
     !!status && !statusWorking && !status.startsWith("asleep") && !status.startsWith("offline"),
   );
-  let lastRowLive = $derived(rows.length > 0 && !!rows[rows.length - 1]?.live);
-  let showingTailWorking = $derived(
-    !streaming && rows.length > 0 && (statusWorking || (busy && !lastRowLive)),
-  );
+  // The live line says what a run does; the status speaks for the rest.
+  let statusSaid = $derived(!!status && (!working || !statusWorking || status === "reconnecting"));
 </script>
 
 <div class="transcript-shell">
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <div
     class="transcript scroll"
-    class:above={scrollTop > 1}
-    class:banded={band}
+    class:scrolled={scrollTop > 0}
     class:below={under}
-    class:pieces
-    style:--composer="{composerSpace}px"
     style:--dock="{dockSpace}px"
     role="log"
     aria-live="off"
@@ -758,18 +763,16 @@
         </button>
       {/if}
 
-      {#if rows.length === 0}
+      {#if rows.length === 0 && (!working || statusAlarm)}
         <div class="empty-state">
           {#if statusAlarm || status.startsWith("offline") || sync.includes("interrupted")}
             <p class="status-banner" class:alarm={statusAlarm} role="alert">{status || sync}</p>
             <button type="button" class="btn subtle" onclick={() => orb.send({ do: "tab.sync", tab: tabId })}>Refresh conversation</button>
-          {:else if !loaded && !statusWorking}
+          {:else if !tab.loaded && !statusWorking}
             <span>loading…</span>
           {:else if statusWorking}
             <span>{status}</span>
-          {:else if busy}
-            <span class="empty-working">{status || "working…"}</span>
-          {:else if asleep}
+          {:else if tab.asleep}
             <span>asleep, a message wakes it</span>
           {:else}
             <span>ready</span>
@@ -779,39 +782,41 @@
         <div class="virt-list" style="padding-top:{visibleRange.padTop}px;padding-bottom:{visibleRange.padBottom}px;">
           {#each visibleRows as row, i (row.k)}
             {@const space = spaceAt(visibleRange.start + i)}
-            {@const from = answerStart(rows, visibleRange.start + i, streaming)}
             {@const holdable = row.kind === "you" || (row.kind === "md" && !!row.block)}
             <!-- svelte-ignore a11y_no_static_element_interactions -->
-            <div class="virt-row" class:answer-end={from >= 0} class:selectable={selectable === row.k} data-k={row.k} data-gap={space.gap} use:observeRow={row.k}
+            <div class="virt-row" class:selectable={selectable === row.k} data-k={row.k} data-gap={space.gap} use:observeRow={row.k}
               oncontextmenu={e => onContext(e, visibleRange.start + i)}
               onpointerdown={e => holdStart(e, visibleRange.start + i)} onpointermove={holdMove} onpointerup={holdEnd} onpointercancel={holdEnd}>
-              <TranscriptRow {row} {tabId} {expandedMap} onToggle={handleToggle} gap={space.gap} bubble={runs[visibleRange.start + i]} inner={space.inner} />
+              <TranscriptRow {row} {tabId} {expandedMap} onToggle={handleToggle} gap={space.gap} bubble={runs[visibleRange.start + i]} inner={space.inner} live={row.k === liveKey ? live : null} />
               {#if holdable}
                 <button type="button" class="msg-more" class:you={row.kind === "you"} style:top="{space.gap + 2}px" aria-label="Message actions" title="Actions"
                   onclick={e => { const r = e.currentTarget.getBoundingClientRect(); openMenu(visibleRange.start + i, r.left, r.bottom + 4); }}>⋯</button>
-              {/if}
-              {#if from >= 0}
-                <!-- The whole answer, as markdown; shown under the latest answer, on hover for the rest. -->
-                <div class="answer-acts" class:latest={!busy && visibleRange.start + i === lastAnswer} data-no-copy>
-                  <button type="button" class="act" onclick={() => copyAnswer(from, visibleRange.start + i)}>{copied === row.k ? "copied" : "copy answer"}</button>
-                </div>
               {/if}
             </div>
           {/each}
         </div>
       {/if}
 
-      <div class="tail-space" style:padding-bottom="{dockSpace + 12 + slack}px">
-        {#if streaming}
-          <span class="caret" aria-hidden="true"></span>
-        {:else if showingTailWorking && (!hasLiveActivity || status === 'reconnecting')}
-          <div class="working-line">{status || "working…"}</div>
+      <div class="tail-space" bind:offsetHeight={tailH} style:padding-bottom="{dockSpace + 14 + slack}px">
+        {#if question}
+          <button type="button" class="question press" onclick={() => orb.openAsk(tabId)}>
+            <Stamp state="asking" /><span>{question.title || question.message || "A question waits"}</span>
+          </button>
+        {:else if live && !liveKey}
+          <div class="live-line"><WorkLine row={{ k: "live" }} {live} {tabId} {expandedMap} onToggle={handleToggle} /></div>
         {/if}
+        <!-- Each leaves as its message lands in the log, so nothing shows twice. -->
+        {#each queued as q (q.k)}
+          <div class="queued">
+            <TranscriptRow row={q} {tabId} {expandedMap} onToggle={handleToggle} gap={0} />
+            <small>{q.steer ? "steering" : "queued"}</small>
+          </div>
+        {/each}
         {#if sync && rows.length > 0}
           <p class="status-line">{sync}</p>
         {/if}
-        {#if status && !statusWorking && !showingTailWorking && rows.length > 0}
-          <p class="status-line" class:alarm={statusAlarm}>{status}</p>
+        {#if statusSaid && rows.length > 0}
+          <p class="status-line" class:alarm={statusAlarm} class:amber={statusWorking}>{status}</p>
         {/if}
       </div>
     </div>
@@ -832,9 +837,10 @@
     </button>
   {/if}
 
-  {#if !chip && !pinned && behind && rows.length > 0}
-    <button class="jump-live press" type="button" style:bottom="{dockSpace + 6}px" onclick={scrollToBottom} title="Jump to the end (End)">
-      <span class="key">end</span>latest
+  {#if !pinned && behind && rows.length > 0}
+    <button class="jump press" type="button" style:bottom="{dockSpace + 16}px" transition:bandT onclick={jump}
+      aria-label={fresh ? "Jump to what is new" : "Jump to the end"} title={fresh ? "Jump to what is new" : "Jump to the end (End)"}>
+      <span aria-hidden="true">↓</span>{#if fresh}<i class="dot"></i>{/if}
     </button>
   {/if}
 </div>
@@ -855,24 +861,16 @@
     overflow-wrap: anywhere;
     contain: layout style;
     padding: 0 24px;
-    /* The log fades under the header over 32 while more of it lies above, and runs down to the
-       composer's top edge (docs/DESIGN.md, Conversation). While more lies below it fades into
-       the panel from 24 above the dock's top edge to 16 below it and stays under the panel from
-       there down, so no fragment of text peeks between the dock's rows; with nothing over the
-       composer, its last 32 fade. --solid and --clear are measured up from the pane's bottom. */
-    --edge: calc(var(--composer, 0px) + var(--dock-pad, 0px));
-    --fs: 0px;
+    /* It fades under the header and into the dock's top edge, each only while more lies that way,
+       and stops there: no text shows beside or below the composer. */
     --ft: 0px;
-    --solid: var(--edge);
-    --clear: var(--edge);
-    -webkit-mask-image: linear-gradient(180deg, transparent 0, transparent var(--fs), #000 var(--ft), #000 calc(100% - var(--solid)), transparent calc(100% - var(--clear)));
-    mask-image: linear-gradient(180deg, transparent 0, transparent var(--fs), #000 var(--ft), #000 calc(100% - var(--solid)), transparent calc(100% - var(--clear)));
+    --fb: 0px;
+    --fades: linear-gradient(180deg, transparent 0, #000 var(--ft), #000 calc(100% - var(--dock) - var(--fb)), transparent calc(100% - var(--dock)));
+    -webkit-mask-image: var(--fades);
+    mask-image: var(--fades);
   }
-  .transcript.above { --ft: 32px; }
-  /* Under your last message's band the log fades in over 12 from its edge. */
-  .transcript.banded { --fs: 28px; --ft: 40px; }
-  .transcript.below { --solid: calc(var(--edge) + 32px); }
-  .transcript.below.pieces { --solid: calc(var(--dock) + 24px); --clear: calc(var(--dock) - 16px); }
+  .transcript.scrolled { --ft: 48px; }
+  .transcript.below { --fb: 32px; }
   .transcript:focus-visible { outline: 0; }
   .chat-col {
     width: 100%;
@@ -941,33 +939,35 @@
     padding: 3px 8px;
     border-radius: var(--round);
     background: var(--float);
-    box-shadow: var(--lift-pill);
+    box-shadow: var(--lift);
     color: var(--fg);
     font: 400 12px var(--font-human);
     pointer-events: none;
   }
-  /* What the tail shows (the caret, a status) sits 8 under the last row; an empty tail adds
-     nothing, so at rest the last line clears the dock by its 12. */
-  .tail-space > :first-child { margin-top: 8px; }
-  .caret {
-    display: block;
-    width: 8px;
-    height: 17px;
-    background: var(--amber);
-    animation: led-step 0.9s steps(1) infinite;
+  .live-line, .question { margin-top: 18px; }
+  .question {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    max-width: 100%;
+    padding: 2px 0;
+    border: 0;
+    background: none;
+    color: var(--rupture-ink);
+    font: 400 13px/1.6 var(--font-human);
+    text-align: left;
+    cursor: pointer;
   }
-  .empty-working { color: var(--amber); }
-  .working-line {
-    padding-top: 6px;
-    font-size: var(--caption);
-    color: var(--amber);
-  }
+  .queued { margin-top: 14px; text-align: right; }
+  .queued > :global(.rec) { opacity: 0.6; text-align: left; }
+  .queued small { font: 400 12px var(--font-mono); color: var(--faint); }
   .status-line {
     font-size: var(--caption);
     color: var(--meta);
     padding-top: 6px;
     white-space: pre-wrap;
   }
+  .status-line.amber { color: var(--amber); }
   .status-line.alarm { color: var(--rupture-ink); }
   .status-banner {
     max-width: 540px;
@@ -980,46 +980,25 @@
     text-align: left;
     white-space: pre-wrap;
   }
-  /* The jump to latest key: at the column's right edge, the chip's height. */
-  .jump-live {
+  .jump {
     position: absolute;
-    right: max(24px, calc((100% - var(--col)) / 2));
-    bottom: 10px;
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    height: 30px;
-    padding: 0 12px 0 7px;
+    right: 16px;
+    z-index: 2;
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    padding: 0;
     border: 0;
     border-radius: var(--round);
     background: var(--float);
-    box-shadow: var(--lift);
+    box-shadow: var(--float-ring), var(--lift);
     color: var(--fg);
-    font-size: var(--caption);
-    cursor: pointer;
-    z-index: 2;
-    animation: menu-in 160ms var(--ease-out);
-  }
-  .jump-live .key { background: var(--float-hover); }
-  .answer-acts { display: flex; gap: 12px; padding: 4px 0 0 2px; }
-  .act {
-    padding: 2px 0;
-    border: 0;
-    background: none;
-    color: var(--faint);
-    font: 400 12px var(--font-human);
+    font: 400 15px/1 var(--font-mono);
     cursor: pointer;
   }
-  .act:hover { color: var(--fg); }
-  /* The whole answer's copy shows under the latest answer only, on hover for the rest; a touch
-     screen has no hover, so there the rest stay hidden (the held message's menu copies them). */
-  .answer-acts:not(.latest) { opacity: 0; transition: opacity var(--t-fast) var(--ease-out); }
-  .answer-acts:not(.latest):focus-within { opacity: 1; }
-  @media (hover: hover) {
-    .virt-row:hover .answer-acts { opacity: 1; }
-  }
-  /* Your last message: 28 tall under the header, the column's width, on the pill's fill, opaque
-     (at 92% the text scrolling under it showed through its words), with a hairline under it. */
+  .jump .dot { position: absolute; top: 2px; right: 2px; width: 8px; height: 8px; border-radius: var(--round); background: var(--active); }
+  /* Your last message: 28 tall under the header, the column's width, on the composer's fill. */
   .you-band {
     position: absolute;
     top: 0;
@@ -1031,8 +1010,7 @@
     margin: 0 auto;
     padding: 0 12px;
     border: 0;
-    border-bottom: 1px solid var(--track);
-    border-radius: 0 0 var(--r-row) var(--r-row);
+    border-radius: var(--r-row);
     background: var(--float);
     color: var(--meta);
     font: 400 12.5px var(--font-human);

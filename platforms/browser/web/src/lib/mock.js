@@ -650,8 +650,8 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
       {
         key: "sub-worker-2",
         verb: "worker",
-        target: "Implement stacked multi-subagent rows in LiveActivityBar and TranscriptRow",
-        detail: "edit · src/components/LiveActivityBar.svelte",
+        target: "Implement stacked multi-subagent rows in WorkLine and TranscriptRow",
+        detail: "edit · src/components/WorkLine.svelte",
         kind: "subagent",
         state: "running",
       },
@@ -756,8 +756,8 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
             {
               key: "sub-worker-2",
               who: "worker",
-              text: "Implement stacked multi-subagent rows in LiveActivityBar and TranscriptRow",
-              steps: "edit · src/components/LiveActivityBar.svelte",
+              text: "Implement stacked multi-subagent rows in WorkLine and TranscriptRow",
+              steps: "edit · src/components/WorkLine.svelte",
               state: "running",
               live: true,
             },
@@ -1280,7 +1280,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
         ] },
       { ...base, id: "demo-csm", title: "CSM", peer: selfId, where: "this computer", remote: false, cwd: "/home/alex/orb-main", busy: true, since: now - (4 * 60 + 2) * 1000,
         context: 0.18, tokens: 36000, cost: 0.31, trace: { at: nowAt, cps: series(25, 7) },
-        // Parallel tool calls alone: the pill names the newest and folds the other behind +1.
+        // Parallel tool calls alone: the live line's current step is the newest, the other sits beside it.
         processes: [
           { id: "tool:csm-a4", kind: "tool", verb: "reading", target: "platforms/desktop/icons.go", state: "running", started: now - 6000 },
           { id: "tool:csm-a3", kind: "tool", verb: "reading", target: "platforms/desktop/fonts.py", state: "running", started: now - 4000 },
@@ -1316,7 +1316,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
     entries.push(
       entry(cos, "personal", "done", now - 8000, "Here are the rules you set for yourself."),
       entry(pg, "acme-api", "asking", now - 15000, "Run the migration on staging now?"),
-      // A working row's step is worded like the pill: the verb in lowercase, then its target.
+      // A working row's step is worded like the live line's: the verb in lowercase, then its target.
       entry(pay, "payments", "working", now - 30000, "running go test -race ./internal/payments"),
       entry(csm, "orb-main", "working", now - 50000, "reading platforms/desktop/icons.go"),
       entry(rel, "orb-main", "working", now - 70000, "waiting on make release-artifacts"),
@@ -1625,13 +1625,16 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
     const steers = () => {
       const keep = [];
       for (const q of t.queued || []) (q.steer ? landYou(t, q.text) : keep.push(q));
+      const landed = keep.length < (t.queued || []).length;
       t.queued = keep;
+      return landed;
     };
     Object.assign(t, { busy: true, waiting: false, streaming: false, since: at, processes: [], queued: t.queued || [] });
     runEntry(t, { state: "working", live: true, since: at, modified: at, detail: "thinking" });
     emitState();
     emitHome();
-    const run = { k: `run:sim-${seq}`, kind: "run", live: true, say: [], ms: 0, now: "", actions: [] };
+    const group = n => ({ k: `run:sim-${seq}-${n}`, kind: "run", live: true, say: [], ms: 0, now: "", actions: [] });
+    let run = group(0);
     const step = (verb, did, doing, target, ms, result) => ({ verb, did, doing, target, ms, result });
     const plan = [
       step("read", "read", "reading", "internal/gateway/limiter.go", 1100, "212 ln"),
@@ -1645,7 +1648,12 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
     });
     plan.forEach((a, n) => {
       later(clock, () => {
-        if (n > 0) steers();
+        // A steer lands between two steps: what follows it is a group of its own.
+        if (n > 0 && steers()) {
+          run.live = false;
+          patch(run);
+          list.push((run = group(n)));
+        }
         const started = Date.now();
         const act = { k: `sim-${seq}-a${n}`, verb: a.verb, did: a.did, target: a.target, live: true, started };
         run.actions = [...run.actions.map(x => ({ ...x, live: false })), act];
@@ -1667,7 +1675,8 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
       later(clock, () => {
         const last = run.actions[run.actions.length - 1];
         Object.assign(last, { live: false, ms: a.ms, result: a.result });
-        run.say = [{ t: n === 0 ? "Read " : "Read 1 file, " }, ...(n > 0 ? [{ t: n === 1 ? "ran " : "ran the tests, edited " }] : []), { t: a.target.split("/").pop(), c: true }];
+        run.ms += a.ms;
+        run.say = run.actions.flatMap((x, i) => [{ t: i ? `, ${x.did} ` : `${x.did[0].toUpperCase()}${x.did.slice(1)} ` }, { t: x.target.split("/").pop(), c: true }]);
         patch(run);
       });
     });
@@ -1681,8 +1690,6 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
     ];
     later(clock + 200, () => {
       run.live = false;
-      run.ms = clock - 900;
-      run.say = [{ t: "Read 1 file, ran the tests, edited " }, { t: "limiter.go", c: true }];
       run.passed = 42;
       t.processes = [job];
       t.streaming = true;
@@ -1765,6 +1772,7 @@ export function createMockPeer({ emit, rowCount = 2000, tabCount = 0, demo = "" 
       const bot = tabId === "demo-cos";
       t.busy = true;
       t.since = at - (bot ? 4000 : 42000);
+      if (!bot) t.processes = [{ id: "tool:rl-c6", kind: "tool", verb: "running", target: "go test -race ./internal/gateway", state: "running", started: at - 38000 }];
       t.trace = { at: Math.floor(at / 10000) * 10000, cps: (instrument?.series || (() => []))(bot ? 30 : 52, bot ? 9 : 5) };
       const next = bot
         ? [{ k: "cos-9", kind: "you", text: "What's on my plate today?" }]

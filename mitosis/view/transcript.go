@@ -115,6 +115,7 @@ func (it *item) face() face {
 // messages, or the same ones again, keeps the keys of the rows already drawn.
 type transcript struct {
 	items               []*item
+	past                int // how many items, the first ones, a compaction left out of the context
 	said, retry         *item
 	tools               map[string]*item
 	msg, seq            int      // the message items are keyed under, and the next item's place in it
@@ -334,6 +335,10 @@ func (t *transcript) apply(raw json.RawMessage) bool {
 		if it := t.tools[e.ToolCallID]; it != nil {
 			it.finish(result(e.Result), e.IsError)
 			it.ms = cmp.Or(e.DurationMS, it.ms)
+			// An Orb that does not say how long it took: as seen here, unless both ends came at once.
+			if seen := time.Now().UnixMilli() - it.started; it.ms == nil && it.started > 0 && seen >= 100 {
+				it.ms = &seen
+			}
 		}
 	case "agent_end":
 		if t.said != nil {
@@ -396,7 +401,7 @@ func (t *transcript) begin() {
 // load replays whole messages, the first at place from in the session: a snapshot's, or a page
 // of history.
 func (t *transcript) load(messages []json.RawMessage, from int) {
-	t.replaying, t.last, t.next = true, len(messages)-1, max(from, 0)
+	t.replaying, t.last, t.next = true, len(messages)-1, from
 	for i, raw := range messages {
 		var m wireMessage
 		t.begin()
@@ -408,6 +413,18 @@ func (t *transcript) load(messages []json.RawMessage, from int) {
 	t.replaying = false
 	// Only align the snapshot tail once. A describe may add IDs before their events arrive.
 	t.userBase = max(len(t.entryIDs)-t.users, 0)
+}
+
+// before puts the messages a compaction left out over the ones the conversation goes on with. They
+// count back from it, so reading older ones keeps the keys of the rows already drawn.
+func (t *transcript) before(messages []json.RawMessage) {
+	var p transcript
+	p.load(messages, -len(messages))
+	for _, it := range p.items {
+		it.live = false
+		it.userIndex -= p.users
+	}
+	t.items, t.past = append(p.items, t.items[t.past:]...), len(p.items)
 }
 
 func (t *transcript) message(m wireMessage, final bool) {
@@ -753,7 +770,7 @@ func (t *transcript) rows() (rows []Row, last []int) {
 		case "y":
 			flush()
 			row := Row{Key: it.key, Kind: "you", Text: it.text, Via: it.via, Images: it.images}
-			if pos := t.userBase + it.userIndex; pos < len(t.entryIDs) {
+			if pos := t.userBase + it.userIndex; pos >= 0 && pos < len(t.entryIDs) {
 				row.EntryID = t.entryIDs[pos]
 				if b, ok := t.branches[row.EntryID]; ok && len(b.Siblings) > 1 {
 					row.Branch = b.Index

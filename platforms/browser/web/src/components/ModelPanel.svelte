@@ -243,7 +243,7 @@
     max-height: 62dvh;
     margin: 0 auto;
     padding: 8px 8px calc(10px + var(--sab));
-    border-radius: var(--r-box) var(--r-box) 0 0;
+    border-radius: var(--r-win) var(--r-win) 0 0;
   }
   .filter {
     display: flex;
@@ -323,7 +323,7 @@
   .o {
     padding: 2px 7px;
     border: 0;
-    border-radius: var(--r);
+    border-radius: var(--r-seg);
     background: transparent;
     color: var(--meta);
     font: 12px var(--font-mono);

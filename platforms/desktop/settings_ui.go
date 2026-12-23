@@ -88,14 +88,6 @@ func (a *app) openSection(kind string) {
 	a.bump()
 }
 
-// up is a page's way back: the page it was opened from, none for a section of Settings.
-func (a *app) up() func() {
-	if len(a.stack) > 1 {
-		return a.back
-	}
-	return nil
-}
-
 // settingsOpen says Settings shows.
 func (a *app) settingsOpen() bool { return len(a.stack) > 0 }
 
@@ -125,7 +117,7 @@ func (a *app) screen(top screen) {
 	}
 }
 
-// settingsModal is the Settings window over a dim scrim: up to 880 by 620, radius 6, its nav and
+// settingsModal is the Settings window over a dim scrim: up to 880 by 620, radius 16, its nav and
 // the page. esc goes back from a page opened from another, else closes it; ↑↓ move through the
 // sections.
 func (a *app) settingsModal() {
@@ -150,15 +142,8 @@ func (a *app) settingsModal() {
 		}
 		ui.Shortcut(0, ui.KeyUp, func() { step(-1) })
 		ui.Shortcut(0, ui.KeyDown, func() { step(1) })
-		// MyGo has no backdrop blur: the app itself blurs while the window shows (a.veil), and
-		// the veil lightens (light) or darkens (dark) it. ponytail: no saturation .85, MyGo has
-		// no filter for it.
-		a.veil()
-		backdrop.Style(s.Background(s.LightDark(s.RGBA(231, 231, 229, 0.35), s.RGBA(0, 0, 0, 0.40))))
-		panel.Style(
-			s.Direction(s.Vertical), s.Width(w), s.Height(h), s.Radius(composerR),
-			s.Background(s.LightDark(s.Hex("#EDEDEB"), s.Hex("#1C1D1B"))), windowShadow, s.Overflow(s.Clip), sheetMotion(),
-		)
+		a.window(backdrop, panel)
+		panel.Style(s.Width(w), s.Height(h))
 		ui.DynamicOn(func() settingsContentSig { return a.settingsContentKey(c) }, func(key settingsContentSig) {
 			defer beginClickScope(c, "settings")()
 			top := a.top()
@@ -374,13 +359,13 @@ func settingsPage(kanjiText, name string, right func(), body func()) {
 }
 
 // setGroup is a group of rows under a lowercase caption in faint: rows on a tonal fill, 2px
-// apart, the group radius 6.
+// apart, the group radius 12.
 func setGroup(caption string, rows func()) {
 	pal := p()
 	if caption != "" {
 		ui.Text(caption).Style(s.FontSize(secondary), s.TextColor(pal.faint), s.Margin(16, 0, 6, 2), s.SingleLine(true))
 	}
-	ui.Column().Key("group:"+caption).Style(s.Width(s.Fill), s.Gap(2), s.Radius(composerR), s.Overflow(s.Clip)).Children(rows)
+	ui.Column().Key("group:"+caption).Style(s.Width(s.Fill), s.Gap(2), s.Radius(panelR), s.Overflow(s.Clip)).Children(rows)
 }
 
 // groupFill is a row's tonal fill: raised on light, recessed on dark.
@@ -414,7 +399,7 @@ func segKeys(name string, labels []string, index *ui.Signal[int], choose func(in
 	group.Label(name).OnChange(func() { choose(index.Peek()) })
 	group.Style(s.Padding(2), s.Gap(2), s.Radius(rowR), s.Background(keyFill()), s.BorderWidth(0), s.NoShrink(true))
 	for i := range labels {
-		group.Choice(i).Style(s.Padding(3, 10), s.Radius(soft), s.Font(machine), s.FontSize(secondary), s.TextColor(pal.meta),
+		group.Choice(i).Style(s.Padding(3, 10), s.Radius(keyR), s.Font(machine), s.FontSize(secondary), s.TextColor(pal.meta),
 			s.Background(s.Transparent), s.BorderWidth(0), s.Cursor(s.CursorPointer),
 			s.Checked(s.Background(pal.fg), s.TextColor(groupFill())))
 	}
@@ -444,16 +429,16 @@ func chevronDown(ink s.Color) {
 	})
 }
 
-// squareSwitch is a square switch for on and off: 34 by 18, radius 3, a 12px radius-2 knob; on
+// onSwitch is a switch for on and off: a 34 by 18 capsule with a round 12px knob; on
 // is fg.
-func squareSwitch(name string, on bool) ui.Element {
+func onSwitch(name string, on bool) ui.Element {
 	pal := p()
 	track, knob, x := keyFill(), pal.meta, float32(3)
 	if on {
 		track, knob, x = pal.fg, groupFill(), 19
 	}
-	return ui.Box().Role(ui.RoleSwitch).Label(name).Checked(on).Style(s.Width(34), s.Height(18), s.Radius(3), s.Background(track), s.NoShrink(true), s.Cursor(s.CursorPointer)).Children(func() {
-		ui.Box().Style(s.Position(s.Absolute), s.Left(x), s.Top(3), s.Width(12), s.Height(12), s.Radius(soft), s.Background(knob))
+	return ui.Box().Role(ui.RoleSwitch).Label(name).Checked(on).Style(s.Width(34), s.Height(18), s.Radius(9), s.Background(track), s.NoShrink(true), s.Cursor(s.CursorPointer)).Children(func() {
+		ui.Box().Style(s.Position(s.Absolute), s.Left(x), s.Top(3), s.Width(12), s.Height(12), s.Radius(6), s.Background(knob))
 	})
 }
 
@@ -547,7 +532,7 @@ func (a *app) generalScreen() {
 				})
 				on := a.showSidebarRecent()
 				setRow("Earlier threads in the sidebar", "Threads no conversation keeps loaded, under the others.", func() {
-					onPress(squareSwitch("Earlier threads in the sidebar", on), func() { a.setSidebarRecent(!on); a.bump() })
+					onPress(onSwitch("Earlier threads in the sidebar", on), func() { a.setSidebarRecent(!on); a.bump() })
 				})
 			}
 			setRow("Text size", "", func() {
@@ -612,7 +597,7 @@ func (a *app) generalScreen() {
 			})
 			on := a.upd.prefs.AutoUpdate
 			setRow("Update on startup", "Updates the Orb on this computer when it is idle.", func() {
-				onPress(squareSwitch("Update on startup", on), func() { a.setAutoUpdate(!on); a.bump() })
+				onPress(onSwitch("Update on startup", on), func() { a.setAutoUpdate(!on); a.bump() })
 			})
 		})
 	})

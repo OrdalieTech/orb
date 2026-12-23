@@ -170,7 +170,6 @@
 
 <style>
   .item { position: relative; overflow: hidden; border-radius: var(--r-row); }
-  .item:has(> .one) { border-radius: 8px; }
   .row {
     display: flex;
     flex-direction: column;
@@ -228,7 +227,7 @@
   .row.moving { transition: none; }
 
   /* List rows are one line, 34 tall (52 with a second line), 48 and 66 for a finger. */
-  .row.one { gap: 0; padding: 7px 10px; border-radius: 8px; }
+  .row.one { gap: 0; padding: 7px 10px; }
   .row.one.phone { padding: 14px 12px; }
   /* Line one is 20 tall whatever its fonts: the age's mono baseline or a fallback glyph (an
      ellipsis in a title) would otherwise grow it by a pixel or more. */
@@ -257,7 +256,7 @@
     height: 24px;
     padding: 0;
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--r-seg);
     background: transparent;
     color: var(--faint);
     cursor: pointer;
@@ -267,7 +266,7 @@
     height: 24px;
     padding: 0 8px;
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--r-seg);
     background: transparent;
     color: var(--meta);
     font-size: var(--secondary);

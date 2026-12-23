@@ -15,6 +15,7 @@ extension Int: Empty { public static var zero: Int { 0 } }
 extension Int64: Empty { public static var zero: Int64 { 0 } }
 extension Double: Empty { public static var zero: Double { 0 } }
 extension Array: Empty { public static var zero: [Element] { [] } }
+extension Dictionary: Empty { public static var zero: [Key: Value] { [:] } }
 
 @propertyWrapper public struct D<T: Decodable & Empty & Equatable>: Decodable, Equatable {
     public var wrappedValue: T
@@ -77,12 +78,13 @@ public struct LiveProc: Decodable, Equatable, Hashable, Identifiable, Sendable {
     @D public var target: String
     @D public var detail: String
     @D public var state: String
-    /// When it began, Unix ms on this device's clock; 0 when unknown.
+    /// When it began, Unix ms; 0 when unknown.
     @D public var started: Int64
+
+    public var ended: Bool { state == "completed" || state == "failed" }
 }
 
-/// A message sent while a run is under way, waiting to land: after the run (`queued`), or after
-/// the current step (`steer`).
+/// A message sent during a run that has not landed yet: a steer lands after the current step.
 public struct Queued: Decodable, Equatable, Hashable, Sendable {
     @D public var text: String
     @D public var steer: Bool
@@ -139,9 +141,8 @@ public struct Tab: Decodable, Equatable, Identifiable, Sendable {
     public var ask: Ask?
     @D public var slots: [PluginSlot]
     @D public var processes: [LiveProc]
-    /// The run has answered but its turn stays open on background work.
+    /// The run has answered, but its turn stays open on background work.
     @D public var waiting: Bool
-    /// Messages sent during the run, oldest first, until each lands in the log.
     @D public var queued: [Queued]
     @D public var unread: Int
     @D public var commands: [Command]
@@ -150,6 +151,41 @@ public struct Tab: Decodable, Equatable, Identifiable, Sendable {
 
 public extension Tab {
     var displayName: String { namedTitle(title) }
+
+    /// What runs now: the newest tool under way or, waiting, the newest background task.
+    var current: LiveProc? {
+        processes.reversed().filter { !$0.ended && (waiting ? $0.kind != "tool" : $0.kind == "tool") }.max { $0.started < $1.started }
+    }
+
+    /// What the live line says, in the present: `running go test ./...`, `writing` while the answer
+    /// streams, `thinking` before any tool, `waiting on review the diff`.
+    var step: String {
+        guard let p = current else { return waiting ? "waiting" : streaming ? "writing" : "thinking" }
+        return waiting ? "waiting on " + (p.target.isEmpty ? p.verb : p.target) : p.target.isEmpty ? p.verb : p.verb + " " + p.target
+    }
+
+    /// The work group under way among `rows`: the last turn's newest one with a step running, else
+    /// the one the turn ends on, between two steps. Nil when the live line stands alone.
+    func liveGroup(in rows: [Row]) -> String? {
+        guard !waiting else { return nil }
+        let turn = rows.lastIndex { $0.kind == "you" }.map { rows[($0 + 1)...] } ?? rows[...]
+        return (turn.last { $0.kind == "run" && $0.live } ?? turn.last.flatMap { $0.kind == "run" ? $0 : nil })?.k
+    }
+
+    /// A step under way as the view words its process: `running go test ./...`.
+    func doing(_ a: Action) -> String {
+        if a.verb == "thought" { return "thinking" }
+        let p = processes.first { $0.id == "tool:" + a.k }
+        return [p?.verb ?? a.did, p?.target ?? a.target].filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
+    /// Every process that is not already a step of `rows`: subagents, jobs, peers. The view keeps
+    /// what ended: only this run's is listed, before what still runs.
+    func beside(_ rows: [Row]) -> [LiveProc] {
+        let steps = Set(rows.flatMap(\.actions).map { "tool:" + $0.k })
+        let others = processes.filter { !steps.contains($0.id) }
+        return others.filter { $0.ended && since > 0 && $0.started >= since } + others.filter { !$0.ended }
+    }
 
     var emptyLabel: String {
         if asleep { return "asleep · a message wakes it" }
@@ -289,10 +325,55 @@ public struct Machine: Decodable, Equatable, Identifiable, Sendable {
     @D public var hue: Int
     @D public var running: [Running]
     @D public var folders: [Folder]
+    /// Each provider's plan windows on this device, as its conversations read them last.
+    @D public var plans: [String: Usage]
+    public var spend: Spend?
 }
 
 public extension Machine {
     var here: Bool { self.`self` }
+
+    /// Providers paid by API key that no account of `accounts` lists, the dearest first.
+    func spendOnly(_ accounts: [Account]) -> [(provider: String, spent: Double)] {
+        (spend?.providers ?? [:])
+            .filter { p, n in n > 0 && plans[p]?.windows.isEmpty != false && !accounts.contains { $0.provider == p } }
+            .sorted { ($0.value, $1.key) > ($1.value, $0.key) }
+            .map { ($0.key, $0.value) }
+    }
+}
+
+/// What a device's conversations of the last 7 days cost, in US dollars by provider.
+public struct Spend: Decodable, Equatable, Sendable {
+    @D public var providers: [String: Double]
+}
+
+/// The usage of the provider a model runs on, never another's (docs/DESIGN.md, Plan or spend): the
+/// conversation's own windows, else that provider's plan on the device, else what the device spent
+/// on it this week; nil with none of them.
+public struct Meter: Equatable, Sendable {
+    public let provider: String
+    public var plan: Usage?
+    public var spent = 0.0
+
+    public init?(_ tab: Tab?, on machine: Machine?) {
+        guard let tab else { return nil }
+        provider = tab.providerID
+        if let own = tab.usage, !own.windows.isEmpty {
+            plan = own
+        } else if let known = machine?.plans[provider], !known.windows.isEmpty {
+            plan = known
+        } else {
+            spent = machine?.spend?.providers[provider] ?? 0
+            if spent <= 0 { return nil }
+        }
+    }
+}
+
+/// `$4.21` under $100, `$128` from there, `<$0.01` below a cent.
+public func dollars(_ n: Double) -> String {
+    if n < 0.01 { return "<$0.01" }
+    let cents = (n * 100).rounded() / 100
+    return cents < 100 ? String(format: "$%.2f", cents) : "$\(Int(n.rounded()))"
 }
 
 public struct Entry: Decodable, Equatable, Identifiable, Sendable {
@@ -337,7 +418,7 @@ public struct Origin: Decodable, Equatable, Hashable, Sendable {
 public struct Home: Decodable, Equatable, Sendable {
     @D public var machines: [Machine]
     @D public var entries: [Entry]
-    /// Conversations older than Home's month, not sent; `older` asks for the next ones.
+    /// How many conversations past Home's month are not listed; `older` asks for the next ones.
     @D public var older: Int
 }
 
@@ -445,12 +526,19 @@ public extension Row {
     var approved: Bool { !live && passed > 0 && failed == 0 }
 
     /// The collapsed line has something to say: the finished steps, or once done, an outcome.
-    /// While nothing has finished the running pill carries the group alone.
     var hasWorkLine: Bool { !say.isEmpty || (!live && (passed > 0 || failed > 0)) }
 
-    /// Whether the step list shows: the person's own choice once they made one, else the view's
-    /// `open`, so a group where a step failed opens by itself until someone closes it.
-    func stepsOpen(chosen: Bool?) -> Bool { chosen ?? open }
+    /// Whether the step list shows: the person's own choice once they made one, else while the group
+    /// is `live`, where a step failed (the view's `open`), or while it is `held` open.
+    func stepsOpen(chosen: Bool?, live: Bool, held: Bool = false) -> Bool { chosen ?? (open || live || held) }
+
+    /// The last `n` steps, those under way at the end and never left out. One step alone is never
+    /// left out: its row takes the room of the words that would hide it.
+    func lastSteps(_ n: Int) -> [Action] {
+        guard actions.count > n + 1 else { return actions.filter { !$0.live } + actions.filter(\.live) }
+        let running = actions.filter(\.live)
+        return actions.filter { !$0.live }.suffix(max(0, n - running.count)) + running
+    }
 }
 
 public struct Method: Decodable, Equatable, Hashable, Sendable {

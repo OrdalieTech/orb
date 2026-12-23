@@ -421,7 +421,7 @@
   <div out:fadeT={{ duration: 120 }} bind:this={pickBackdrop} class="backdrop" role="dialog" aria-modal="true" aria-label={pk.title} tabindex="-1" onclick={e => { if (e.target === e.currentTarget) pk.resolve(null); }} onkeydown={onPickKey}>
     <div class="sheet">
       <div class="sheet-head">
-        <span class="hud-label"><span class="idx">·</span><span>{pk.title}</span></span>
+        <span class="hud-label"><span>{pk.title}</span></span>
         <kbd>Esc</kbd>
       </div>
       {#if pk.field || (pk.options || []).length >= 8}
@@ -527,8 +527,7 @@
     display: flex;
     flex-direction: column;
     padding: 12px;
-    border: 1px solid var(--rule);
-    border-radius: var(--radius-md);
+    border-radius: var(--r-box);
     background: var(--raised);
     box-shadow: var(--shadow-panel);
     animation: sheet-in 160ms var(--ease-out);
@@ -573,7 +572,7 @@
     max-height: min(560px, calc(80dvh - var(--margin)));
     padding: 0 8px 8px;
     border: 0;
-    border-radius: var(--r-box);
+    border-radius: var(--r-win);
     background: var(--win);
     box-shadow: var(--shadow-win);
     animation: menu-in 160ms var(--ease-out);
@@ -678,7 +677,7 @@
   }
   .launcher .sheet-row {
     height: 36px;
-    border-radius: var(--radius-sm);
+    border-radius: var(--r-row);
     transition: none;
   }
   .launcher .sr-lbl { flex-shrink: 1; max-width: none; }
@@ -694,11 +693,9 @@
     width: 100%;
     margin-bottom: 8px;
     padding: 8px 10px;
-    border: 1px solid var(--rule);
-    border-radius: var(--radius-sm);
+    border-radius: var(--r-row);
     background: var(--bg);
     font-size: var(--small);
-    transition: border-color var(--t-fast) var(--ease);
   }
   .sheet-in:focus-visible { outline: 0; }
   .result { flex: 1; min-width: 0; }
@@ -727,8 +724,7 @@
     width: 100%;
     padding: 7px 9px;
     border: 0;
-    border-bottom: 1px solid var(--rule-soft);
-    border-radius: 0;
+    border-radius: var(--r-row);
     background: none;
     text-align: left;
     font-size: var(--small);
@@ -759,15 +755,14 @@
   .sr-act {
     flex-shrink: 0;
     padding: 2px 7px;
-    border: 1px solid var(--rule-soft);
-    border-radius: var(--radius-sm);
+    border-radius: var(--r-row);
     background: transparent;
     color: var(--meta);
     font-size: var(--caption);
     font-weight: 500;
     cursor: pointer;
     opacity: 0;
-    transition: opacity var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+    transition: opacity var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
   }
   .sheet-row:focus-within .sr-act,
   .sheet-row.on .sr-act {
@@ -793,7 +788,6 @@
     align-items: center;
     gap: 8px;
     padding: 2px 2px 10px;
-    border-bottom: 1px solid var(--rule);
     margin-bottom: 10px;
     color: var(--meta);
   }
@@ -834,7 +828,6 @@
     justify-content: space-between;
     gap: 10px;
     padding: 5px 0;
-    border-bottom: 1px solid var(--rule-soft);
     font-size: 12px;
     color: var(--mute);
   }

@@ -218,13 +218,11 @@
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div out:fadeT={{ duration: 120 }} class="spread-backdrop" onclick={e => { if (e.target === e.currentTarget) close(); }}>
-    <div class="spread-panel" role="dialog" aria-modal="true" aria-label="Spread and pair Mitosis">
+    <div class="spread-panel" role="dialog" aria-modal="true" aria-label="Pair a device">
       <div class="spread-head">
-        <div class="spread-title-wrap">
-          <h2>Spread &amp; Pair</h2>
-          {#if info?.machine_name}
-            <span class="spread-from">from {info.machine_name}</span>
-          {/if}
+        <div class="title-card">
+          <span class="kanji">同期</span>
+          <h1>Pair a device</h1>
         </div>
         <div class="spread-tabs" role="tablist">
           <button
@@ -237,7 +235,7 @@
               mode = "spread";
               if (!code && !browserCode && !loading) loadSpreadData();
             }}
-          >Spread</button>
+          >invite</button>
           <button
             type="button"
             role="tab"
@@ -245,7 +243,7 @@
             class="spread-tab"
             class:on={mode === "join"}
             onclick={() => (mode = "join")}
-          >Join</button>
+          >join</button>
         </div>
         <button type="button" class="spread-close" onclick={close} aria-label="Close">×</button>
       </div>
@@ -256,11 +254,10 @@
             <p class="spread-err">{loadError}</p>
           {/if}
 
-          <!-- 01 · SSH Spread -->
+          <!-- SSH Spread -->
           <section class="spread-sec">
             <div class="hud-label">
-              <span class="idx">01</span>
-              <span>ssh spread</span>
+              <span>over SSH</span>
               {#if sshBusy}<span class="tail">running…</span>{/if}
             </div>
             <form class="ssh-row" onsubmit={runSshSpread}>
@@ -278,7 +275,7 @@
                 class="btn inverted spread-go"
                 disabled={sshBusy || !sshTarget.trim()}
               >
-                {sshBusy ? "spreading…" : "spread"}
+                {sshBusy ? "installing…" : "install"}
               </button>
             </form>
 
@@ -303,11 +300,10 @@
             {/if}
           </section>
 
-          <!-- 02 · Any Surface Quick Copy & QR -->
+          <!-- Any Surface Quick Copy & QR -->
           <section class="spread-sec">
             <div class="hud-label">
-              <span class="idx">02</span>
-              <span>any surface</span>
+              <span>link or QR code</span>
               {#if loading && !activeCode}<span class="tail">minting code…</span>{/if}
               <div class="invite-mode-toggle" role="tablist" aria-label="QR target">
                 <button
@@ -317,7 +313,7 @@
                   class="invite-mode-btn"
                   class:on={inviteMode === "browser"}
                   onclick={() => switchInviteMode("browser")}
-                >Browser</button>
+                >browser</button>
                 <button
                   type="button"
                   role="tab"
@@ -325,7 +321,7 @@
                   class="invite-mode-btn"
                   class:on={inviteMode === "app"}
                   onclick={() => switchInviteMode("app")}
-                >App</button>
+                >app</button>
               </div>
             </div>
 
@@ -350,47 +346,46 @@
             <div class="copy-row">
               <button
                 type="button"
-                class="copy-btn"
+                class="btn subtle copy-btn"
                 disabled={!code}
                 onclick={() => copyText("install", installJoinCmd(), "install + join")}
               >
-                {copiedKey === "install" ? "copied ✓" : "copy install + join"}
+                {copiedKey === "install" ? "copied" : "copy install + join"}
               </button>
               <button
                 type="button"
-                class="copy-btn"
+                class="btn subtle copy-btn"
                 disabled={!browserLink()}
                 onclick={() => copyText("link", browserLink(), "browser link")}
               >
-                {copiedKey === "link" ? "copied ✓" : "copy browser link"}
+                {copiedKey === "link" ? "copied" : "copy browser link"}
               </button>
               <button
                 type="button"
-                class="copy-btn"
+                class="btn subtle copy-btn"
                 disabled={!activeCode}
                 onclick={() => copyText("code", activeCode, "code")}
               >
-                {copiedKey === "code" ? "copied ✓" : "copy code"}
+                {copiedKey === "code" ? "copied" : "copy code"}
               </button>
             </div>
           </section>
 
-          <!-- 03 · Detected LLM Clients -->
+          <!-- Detected LLM Clients -->
           {#if clients.length > 0}
             <section class="spread-sec">
               <div class="hud-label">
-                <span class="idx">03</span>
-                <span>detected llm clients</span>
+                <span>ask an agent on this computer</span>
               </div>
               <div class="chip-row">
                 {#each clients as c (c.id)}
                   <button
                     type="button"
-                    class="chip quiet"
+                    class="chip"
                     disabled={!code}
                     onclick={() => copyText(`client-${c.id}`, clientPrompt(c.name), `prompt for ${c.name}`)}
                   >
-                    {copiedKey === `client-${c.id}` ? `copied for ${c.name} ✓` : `copy for ${c.name}`}
+                    {copiedKey === `client-${c.id}` ? `copied for ${c.name}` : `copy for ${c.name}`}
                   </button>
                 {/each}
               </div>
@@ -400,7 +395,6 @@
           <!-- Join an existing device -->
           <section class="spread-sec">
             <div class="hud-label">
-              <span class="idx">01</span>
               <span>join an existing device</span>
             </div>
             <p class="spread-hint">
@@ -412,7 +406,7 @@
                 type="button"
                 class="btn subtle cmd-copy-btn"
                 onclick={() => copyText("browser-cmd", "orb mitosis --browser", "command")}
-              >{copiedKey === "browser-cmd" ? "copied ✓" : "copy"}</button>
+              >{copiedKey === "browser-cmd" ? "copied" : "copy"}</button>
             </div>
             <form class="ssh-row" onsubmit={runJoin}>
               <input
@@ -450,8 +444,9 @@
     display: grid;
     place-items: center;
     padding: 16px;
-    background: color-mix(in srgb, var(--bg) 72%, transparent);
-    backdrop-filter: blur(4px);
+    background: var(--veil);
+    -webkit-backdrop-filter: blur(10px) saturate(0.85);
+    backdrop-filter: blur(10px) saturate(0.85);
     animation: backdrop-in 160ms var(--ease-out);
   }
   .spread-panel {
@@ -460,9 +455,9 @@
     max-height: min(86vh, 640px);
     display: flex;
     flex-direction: column;
-    background: var(--bg);
-    border: 0;
-    border-radius: var(--r-box);
+    background: var(--win);
+    box-shadow: var(--shadow-win);
+    border-radius: var(--r-win);
     overflow: hidden;
     animation: drop-in 160ms var(--ease-out);
   }
@@ -470,56 +465,31 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    padding: 12px 14px;
-    border-bottom: 1px solid var(--rule-soft);
-    background: var(--raised);
+    padding: 18px 16px 10px 20px;
   }
-  .spread-title-wrap {
-    display: flex;
-    align-items: baseline;
-    gap: 8px;
-    min-width: 0;
-  }
-  .spread-head h2 {
-    margin: 0;
-    font-size: 14px;
-    font-weight: 700;
-  }
-  .spread-from {
-    font-size: var(--caption);
-    color: var(--meta);
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-  .spread-tabs {
+  .spread-head .title-card { flex: 1; }
+  .spread-tabs, .invite-mode-toggle {
     margin-left: auto;
     display: inline-flex;
+    flex-shrink: 0;
     gap: 2px;
     padding: 2px;
-    border: 1px solid var(--rule-soft);
-    border-radius: var(--radius-sm);
-    background: var(--bg);
+    border-radius: var(--r-row);
+    background: var(--ctl);
   }
-  .spread-tab {
+  .spread-tab, .invite-mode-btn {
     padding: 3px 9px;
-    border: 0;
-    border-radius: 4px;
+    border-radius: var(--r-seg);
     background: transparent;
     color: var(--meta);
-    font-size: var(--caption);
-    font-weight: 600;
+    font: 400 12.5px var(--font-mono);
     cursor: pointer;
-    transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
   }
-  .spread-tab.on {
-    background: var(--sunk);
-    color: var(--fg);
-  }
+  .spread-tab.on, .invite-mode-btn.on { background: var(--fg); color: var(--win); }
   .spread-close {
     padding: 2px 6px;
     border: 0;
-    border-radius: var(--radius-sm);
+    border-radius: var(--r-row);
     background: none;
     color: var(--meta);
     font-size: 17px;
@@ -532,7 +502,7 @@
   }
 
   .spread-body {
-    padding: 14px 16px 18px;
+    padding: 10px 20px 20px;
     overflow-y: auto;
     display: flex;
     flex-direction: column;
@@ -551,16 +521,14 @@
     flex: 1;
     min-width: 0;
     padding: 7px 10px;
-    border: 1px solid var(--rule);
-    border-radius: var(--radius-sm);
-    background: var(--raised);
+    border-radius: var(--r-row);
+    background: var(--group);
     color: var(--fg);
     font-size: 12.5px;
     font-family: var(--mono);
   }
   .spread-input:focus-visible {
     outline: 0;
-    border-color: transparent;
   }
   .spread-go {
     flex-shrink: 0;
@@ -576,27 +544,21 @@
   }
   .chip {
     padding: 4px 9px;
-    border: 1px solid var(--rule-soft);
-    border-radius: var(--radius-sm);
-    background: var(--raised);
+    border-radius: var(--r-row);
+    background: var(--group);
     color: var(--mute);
     font-size: var(--caption);
     font-weight: 500;
     cursor: pointer;
-    transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+    transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
   }
   .chip:hover:not(:disabled) {
     background: var(--hover);
-    border-color: var(--rule);
     color: var(--fg);
   }
   .chip.on {
     background: var(--recessed);
-    border-color: transparent;
     color: var(--fg);
-  }
-  .chip.quiet {
-    background: transparent;
   }
   .chip:disabled {
     opacity: 0.5;
@@ -608,67 +570,22 @@
     flex-wrap: wrap;
     gap: 6px;
   }
-  .copy-btn {
-    flex: 1 1 130px;
-    padding: 7px 10px;
-    border: 1px solid var(--rule);
-    border-radius: var(--radius-sm);
-    background: var(--raised);
-    color: var(--fg);
-    font-size: 12px;
-    font-weight: 600;
-    cursor: pointer;
-    transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
-  }
-  .copy-btn:hover:not(:disabled) {
-    background: var(--hover);
-    border-color: transparent;
-  }
-  .copy-btn:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-
-  .invite-mode-toggle {
-    margin-left: auto;
-    display: inline-flex;
-    padding: 2px;
-    border: 1px solid var(--rule);
-    border-radius: var(--radius-sm);
-    background: var(--bg);
-    gap: 2px;
-  }
-  .invite-mode-btn {
-    padding: 2px 8px;
-    border: 0;
-    border-radius: calc(var(--radius-sm) - 2px);
-    background: transparent;
-    color: var(--meta);
-    font-size: var(--caption);
-    font-weight: 600;
-    text-transform: none;
-    cursor: pointer;
-  }
-  .invite-mode-btn.on {
-    background: var(--sunk);
-    color: var(--fg);
-  }
+  .copy-btn { flex: 1 1 130px; }
 
   .qr-card {
     display: flex;
     align-items: center;
     gap: 14px;
     padding: 10px 12px;
-    border: 1px solid var(--rule-soft);
-    border-radius: var(--radius-sm);
-    background: var(--bg);
+    border-radius: var(--r-box);
+    background: var(--group);
   }
   .qr-frame {
     flex-shrink: 0;
     width: 124px;
     height: 124px;
     padding: 6px;
-    border-radius: var(--radius-sm);
+    border-radius: var(--r-row);
     background: #ffffff;
     display: grid;
     place-items: center;
@@ -717,9 +634,8 @@
     justify-content: space-between;
     gap: 8px;
     padding: 6px 8px 6px 10px;
-    border: 1px solid var(--rule-soft);
-    border-radius: var(--radius-sm);
-    background: var(--raised);
+    border-radius: var(--r-row);
+    background: var(--group);
   }
   .cmd-copy code {
     font-family: var(--mono);
@@ -740,6 +656,6 @@
   .spread-err {
     margin: 0;
     font-size: 12px;
-    color: var(--rupture);
+    color: var(--rupture-ink);
   }
 </style>

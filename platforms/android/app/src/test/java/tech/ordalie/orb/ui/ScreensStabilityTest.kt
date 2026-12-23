@@ -91,7 +91,7 @@ class ScreensStabilityTest {
             "#!/bin/sh",
             "export PATH=/usr/bin:/bin",
             "d='${dir.path}'",
-            "tail -f --pid=\$\$ \"\$d/feed\" &",
+            "tail -f \"\$d/feed\" &",
             "while IFS= read -r line; do",
             "  printf '%s\\n' \"\$line\" >> \"\$d/asked\"",
             "  id=\$(printf '%s\\n' \"\$line\" | sed -n 's/.*\"id\":\"\\([^\"]*\\)\".*/\\1/p')",
@@ -356,17 +356,18 @@ class ScreensStabilityTest {
         var tab by mutableStateOf(rt.view.tab("t")!!)
         screen { Chat(it, tab) }
         picture("chat-streaming")
-        // The running pill says the step under way, in the present; the composer steers and stops.
-        assertTrue(shown("running make test"))
+        // The log's last line lists what is done, its open list the step under way, in the present; the composer steers and stops.
+        assertTrue(shown("Read go.mod", substring = true))
+        compose.onNodeWithText("running make test").assertIsDisplayed()
         assertTrue(shown("Steer, or / for commands"))
         compose.onAllNodesWithContentDescription("stop")[0].assertIsDisplayed()
         // Everything the composer's foot says fits a phone, the menu above included.
         compose.onNodeWithContentDescription("menu").assertIsDisplayed()
         assertTrue(shown("42%"))
-        compose.onNodeWithContentDescription("open steps").performClick()
+        // Folded by hand, the line still says the step.
+        compose.onNodeWithContentDescription("close steps").performClick()
         compose.waitForIdle()
-        // Opened, the step list has the step too.
-        assertTrue(compose.onAllNodesWithText("make test").fetchSemanticsNodes().isNotEmpty())
+        compose.onNodeWithText("running make test").assertIsDisplayed()
 
         // Typed while it works, a message steers it.
         compose.onAllNodes(hasSetTextAction())[0].performTextInput("also run lint")
@@ -376,12 +377,12 @@ class ScreensStabilityTest {
         until("the steer never went") { sent("steer").isNotEmpty() }
         assertEquals("also run lint", sent("steer").single().optString("text"))
 
-        // Asked something, the activity says it first, in red.
+        // A question put off waits at the log's end.
         say(JSONObject().put("t", "state").put("self", "me").put("up", true).put("tabs", JSONArray().put(JSONObject().put("id", "t").put("peer", "me").put("online", true).put("loaded", true)
             .put("busy", true).put("ask", JSONObject().put("id", "a").put("owner", "permissions").put("title", "Permission requested for bash")))))
         until("the ask never came") { rt.view.tab("t")?.ask != null }
         tab = rt.view.tab("t")!!
         compose.waitForIdle()
-        assertTrue(shown("input · Permission requested for bash", substring = true))
+        assertTrue(shown("Permission requested for bash"))
     }
 }

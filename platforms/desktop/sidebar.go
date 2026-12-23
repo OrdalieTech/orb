@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -180,6 +181,11 @@ func (a *app) sbList(hideIdle bool) []sbItem {
 	o := a.o
 	listed := map[string]bool{}
 	var out []sbItem
+	// Once Home leaves a row out it says it all: one brought back later, from search or another
+	// device, shows.
+	maps.DeleteFunc(a.tidied, func(key string, _ bool) bool {
+		return !slices.ContainsFunc(o.home.Entries, func(e Entry) bool { return e.Key == key })
+	})
 	for _, e := range o.home.Entries {
 		if a.hiddenPeers[e.Machine] || a.tidied[e.Key] {
 			continue
@@ -196,7 +202,7 @@ func (a *app) sbList(hideIdle bool) []sbItem {
 	out = a.withRestored(out)
 	var lead []sbItem
 	for _, t := range o.state.Tabs {
-		if listed[t.ID] {
+		if listed[t.ID] || t.Archived {
 			continue
 		}
 		it := sbItem{
@@ -418,7 +424,7 @@ func (a *app) sbRow(item *ui.Store[sbItem], active s.Color) {
 	pal := p()
 	{
 		row := ui.Row().Group().Style(
-			s.Width(s.Fill), s.Padding(0, 10), s.Radius(8), s.Align(s.Start),
+			s.Width(s.Fill), s.Padding(0, 10), s.Radius(rowR), s.Align(s.Start),
 			s.Dynamic(func() s.Attr {
 				_ = a.rev.Get()
 				if a.sbActive(item.Get()) {

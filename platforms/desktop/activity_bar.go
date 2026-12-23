@@ -3,9 +3,7 @@ package main
 import (
 	"cmp"
 	"fmt"
-	"slices"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -16,20 +14,6 @@ type liveProcess struct {
 	Kind                      string // "tool", "action", "subagent", "job", "peer"
 	State                     string // "running", "queued", "waiting", "completed", "failed"
 	Started                   int64  // when it began, Unix ms; 0 when unknown
-	Ended                     int64  // when a lingering finished row ended, Unix ms
-}
-
-type liveInput struct {
-	Prompt string
-}
-
-type tabActivitySnapshot struct {
-	Input     *liveInput
-	Processes []liveProcess
-}
-
-func (s tabActivitySnapshot) empty() bool {
-	return s.Input == nil && len(s.Processes) == 0
 }
 
 // running says a process still runs: queued, running or waiting.
@@ -45,7 +29,7 @@ func (pr liveProcess) running() bool {
 // beside it: a subagent, a background job or a peer.
 func (pr liveProcess) step() bool { return pr.Kind == "tool" || pr.Kind == "action" }
 
-// line is a process as the pill and the roster say it: the verb and what it acts on,
+// line is a process as the live work line and the roster say it: the verb and what it acts on,
 // `running go test ./...`.
 func (pr liveProcess) line() string { return strings.Join(nonEmpty(pr.Verb, pr.Target), " ") }
 
@@ -70,19 +54,11 @@ func presentVerb(verb string) string {
 	return verb
 }
 
-// collectTabActivity gathers ONLY the tab's pending input and live child processes (tool calls,
-// subagents, background jobs, peer exchanges), as the view lists them or, from a view that does
+// collectTabActivity gathers ONLY the tab's live child processes (tool calls, subagents, background jobs, peer exchanges), as the view lists them or, from a view that does
 // not, as its live rows say. It never adds a fallback "working…" entry for the main thread.
-func collectTabActivity(tab *Tab, rows []Row) tabActivitySnapshot {
-	var snap tabActivitySnapshot
+func collectTabActivity(tab *Tab, rows []Row) (procs []liveProcess) {
 	if tab == nil {
-		return snap
-	}
-
-	if tab.Ask != nil {
-		snap.Input = &liveInput{
-			Prompt: cmp.Or(strings.TrimSpace(tab.Ask.Title), strings.TrimSpace(tab.Ask.Message), "waiting for input"),
-		}
+		return nil
 	}
 
 	if len(tab.Processes) > 0 {
@@ -92,8 +68,9 @@ func collectTabActivity(tab *Tab, rows []Row) tabActivitySnapshot {
 			if kind == "tool" || kind == "action" {
 				verb = presentVerb(verb)
 			}
-			snap.Processes = append(snap.Processes, liveProcess{
-				Key:     cmp.Or(strings.TrimSpace(pr.ID), fmt.Sprintf("proc-%d", i)),
+			procs = append(procs, liveProcess{
+				// A tool's process is its step: the same key opens the same detail.
+				Key:     cmp.Or(strings.TrimPrefix(strings.TrimSpace(pr.ID), "tool:"), fmt.Sprintf("proc-%d", i)),
 				Verb:    verb,
 				Target:  strings.TrimSpace(pr.Target),
 				Detail:  strings.TrimSpace(pr.Detail),
@@ -109,7 +86,7 @@ func collectTabActivity(tab *Tab, rows []Row) tabActivitySnapshot {
 			case r.Kind == "run" && r.Live:
 				for _, act := range r.Actions {
 					if act.Live {
-						snap.Processes = append(snap.Processes, liveProcess{
+						procs = append(procs, liveProcess{
 							Key:     act.Key,
 							Verb:    presentVerb(cmp.Or(act.Verb, act.Did)),
 							Target:  strings.TrimSpace(act.Target),
@@ -136,7 +113,7 @@ func collectTabActivity(tab *Tab, rows []Row) tabActivitySnapshot {
 								st = "running"
 							}
 						}
-						snap.Processes = append(snap.Processes, liveProcess{
+						procs = append(procs, liveProcess{
 							Key:    fmt.Sprintf("%s:%d", r.Key, ci),
 							Verb:   cmp.Or(strings.TrimSpace(ch.Agent), "subagent"),
 							Target: strings.TrimSpace(ch.Prompt),
@@ -146,7 +123,7 @@ func collectTabActivity(tab *Tab, rows []Row) tabActivitySnapshot {
 						})
 					}
 				} else {
-					snap.Processes = append(snap.Processes, liveProcess{
+					procs = append(procs, liveProcess{
 						Key:    r.Key,
 						Verb:   cmp.Or(strings.TrimSpace(ex.Who), strings.TrimSpace(ex.Scope), "subagent"),
 						Target: firstNonEmptyLine(ex.Text),
@@ -159,120 +136,72 @@ func collectTabActivity(tab *Tab, rows []Row) tabActivitySnapshot {
 		}
 	}
 
-	return snap
+	return procs
 }
 
-// pillLine is what the running pill says: its stamp, the step in the present, how many others
-// run besides it, and when its clock started (0 for none).
-type pillLine struct {
-	stamp   string // working, or idle (待機) while the run waits on background work
-	text    string
-	more    int
-	since   int64
-	waiting bool
-	current string // the key of the process the pill names, which the process list leaves out
+// liveEnd is the key of the live work line when it stands at the end of the log by itself.
+const liveEnd = "live"
+
+// liveRun is the key of the work line that is live: the turn's last run of steps while nothing
+// follows it, else liveEnd; "" when nothing is under way. Waiting on background work, the answer
+// is given and its steps are done, so the line stands by itself.
+func (a *app) liveRun(t *Tab) string {
+	if !t.Busy && !t.Streaming && !t.Waiting {
+		return ""
+	}
+	if rows := a.o.rows[t.ID]; len(rows) > 0 && rows[len(rows)-1].Kind == "run" && !t.Waiting {
+		return rows[len(rows)-1].Key
+	}
+	return liveEnd
 }
 
-// pillOf words the running pill. Working, it names the newest step under way (`running go test
-// ./...`), else `writing` while the answer streams, else the tab's status or `thinking`, and
-// counts every other process; its clock is the run's. Waiting (the run answered, its turn open
-// on background work), it says `waiting on` the newest background task, counts the rest, and its
-// clock is that task's. It never counts verbs.
-func pillOf(t *Tab, snap tabActivitySnapshot) pillLine {
-	var live []liveProcess
-	for _, pr := range snap.Processes {
-		if pr.running() {
-			live = append(live, pr)
-		}
-	}
-	if t.Waiting {
-		var bg []liveProcess
-		for _, pr := range live {
-			if !pr.step() {
-				bg = append(bg, pr)
-			}
-		}
-		if len(bg) == 0 {
-			bg = live
-		}
-		p := pillLine{stamp: "idle", text: "waiting", waiting: true}
-		if n := len(bg); n > 0 {
-			newest := bg[n-1]
-			p.text = "waiting on " + cmp.Or(newest.Target, newest.Verb)
-			p.more, p.since = n-1, newest.Started
-		}
-		return p
-	}
-	p := pillLine{stamp: "working", text: cmp.Or(strings.TrimSpace(t.Status), "thinking"), since: t.Since}
+// underWay is what the live work line and its step list say is under way.
+type underWay struct {
+	stamp   string        // working, or idle (待機) while the run waits on background work
+	text    string        // what goes on when no step does: thinking, writing, waiting on…; "" with a question put off
+	since   int64         // when its clock started, 0 for none
+	current liveProcess   // the newest step under way, its Key "" for none
+	beside  []liveProcess // what else runs, or ended during this run, those that ended first
+}
+
+// liveOf words what is under way. Working, its step is the newest one that runs, else it is
+// `writing` while the answer streams, else the tab's status or `thinking`; its clock is the run's.
+// Waiting (the run answered, its turn open on background work), it says `waiting on` the newest
+// background task, whose clock it shows. The view keeps what ended: only this run's is listed.
+func liveOf(t *Tab, procs []liveProcess) underWay {
+	l := underWay{stamp: "working", text: cmp.Or(strings.TrimSpace(t.Status), "thinking"), since: t.Since}
 	if t.Streaming {
-		p.text = "writing"
+		l.text = "writing"
 	}
-	for i := len(live) - 1; i >= 0; i-- {
-		if live[i].step() {
-			p.text, p.current = live[i].line(), live[i].Key
-			if p.since == 0 {
-				p.since = live[i].Started
+	var running []liveProcess
+	for _, pr := range procs {
+		switch {
+		case !pr.running():
+			if t.Since > 0 && pr.Started >= t.Since {
+				l.beside = append(l.beside, pr)
 			}
-			break
-		}
-	}
-	p.more = len(live)
-	if p.current != "" {
-		p.more--
-	}
-	return p
-}
-
-// lingerFor is how long a finished row stays in the process list with 完了 before it leaves.
-const lingerFor = 1500 * time.Millisecond
-
-// lingering keeps the rows that finished in the last lingerFor in a tab's process list: one seen
-// running before that is gone now, or now says it ended, stays (completed, or failed) until
-// lingerFor after it ended; one already ended when first seen never shows. ended remembers each
-// ended one until the view drops it. It returns the rows to show, those that just ended first and
-// then the running ones in the view's order, and when the next ended one leaves (zero for none).
-func lingering(prev []liveProcess, now []liveProcess, ended map[string]liveProcess, at time.Time) (rows []liveProcess, next time.Time) {
-	wasRunning := map[string]bool{}
-	for _, pr := range prev {
-		wasRunning[pr.Key] = pr.running()
-	}
-	listed := map[string]bool{}
-	for _, pr := range now {
-		listed[pr.Key] = true
-		if _, ok := ended[pr.Key]; !ok && !pr.running() {
-			if wasRunning[pr.Key] {
-				pr.Ended = at.UnixMilli()
+		case pr.step():
+			if l.current.Key != "" {
+				running = append(running, l.current)
 			}
-			ended[pr.Key] = pr
+			l.current = pr
+		default:
+			running = append(running, pr)
 		}
 	}
-	for _, pr := range prev {
-		if _, ok := ended[pr.Key]; !ok && !listed[pr.Key] && pr.running() {
-			pr.State, pr.Ended = "completed", at.UnixMilli()
-			ended[pr.Key] = pr
+	l.beside = append(l.beside, running...)
+	switch n := len(running); {
+	case t.Waiting:
+		l.stamp, l.text, l.since = "idle", "waiting", 0
+		if n > 0 {
+			l.text, l.since = "waiting on "+cmp.Or(running[n-1].Target, running[n-1].Verb), running[n-1].Started
 		}
+	case t.Ask != nil:
+		l.text = ""
+	case l.since == 0:
+		l.since = l.current.Started
 	}
-	var done []liveProcess
-	for key, pr := range ended {
-		leaves := time.UnixMilli(pr.Ended).Add(lingerFor)
-		if pr.Ended == 0 || !at.Before(leaves) {
-			if !listed[key] {
-				delete(ended, key)
-			}
-			continue
-		}
-		if next.IsZero() || leaves.Before(next) {
-			next = leaves
-		}
-		done = append(done, pr)
-	}
-	slices.SortFunc(done, func(x, y liveProcess) int { return cmp.Or(cmp.Compare(x.Ended, y.Ended), cmp.Compare(x.Key, y.Key)) })
-	for _, pr := range now {
-		if pr.running() {
-			rows = append(rows, pr)
-		}
-	}
-	return append(done, rows...), next
+	return l
 }
 
 func agentCue(state string, pal *palette) {

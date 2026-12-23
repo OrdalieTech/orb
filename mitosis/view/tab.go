@@ -34,8 +34,9 @@ type Tab struct {
 	Trace         *Trace    `json:"trace,omitempty"`  // its streamed output over the last ten minutes, absent without any
 	Acting        bool      `json:"acting,omitempty"` // a peer's prompt is running in it, on this machine
 	Online        bool      `json:"online"`
-	Asleep        bool      `json:"asleep,omitempty"` // its Orb ended (or never started since a restart): a message wakes it
-	Loaded        bool      `json:"loaded,omitempty"` // an empty conversation is ready, not still coming
+	Archived      bool      `json:"archived,omitempty"` // off Home, though still open here
+	Asleep        bool      `json:"asleep,omitempty"`   // its Orb ended (or never started since a restart): a message wakes it
+	Loaded        bool      `json:"loaded,omitempty"`   // an empty conversation is ready, not still coming
 	Earlier       bool      `json:"earlier,omitempty"`
 	Streaming     bool      `json:"streaming,omitempty"`
 	Status        string    `json:"status,omitempty"`
@@ -181,6 +182,7 @@ type tab struct {
 	a                         *App
 	Tab                              // what the app draws
 	running                   bool   // an Orb was found running its thread
+	restored                  bool   // open when the app last closed, so not new, until its machine's catalog is read
 	named                     bool   // its Orb has a name for it, which no first message replaces
 	session                   string // the thread, kept across the Orbs that serve it
 	info                      descriptor
@@ -204,13 +206,25 @@ type tab struct {
 	queued, queuedFrom        string    // a message waiting for the Orb (a new or reopened thread) to hold another session
 	nextTry                   time.Time
 	tr                        transcript
+	past                      past
 	streamed                  output            // what its answers streamed, per sample period, since it was followed
+	listed                    listing           // as Home last showed it
 	rows                      []json.RawMessage // what the app last received
 	drawn                     []*item           // the items those rows showed
 	wake                      chan struct{}
 	done                      chan struct{}
 	cancelPoll                context.CancelFunc
 }
+
+// past is what a conversation's latest compaction left out of its context, read back from its Orb.
+type past struct {
+	of       string            // the summary that stands for them
+	count    int               // how many there are
+	messages []json.RawMessage // the last ones, read so far
+	wanted   bool              // more are to be read on the next step
+}
+
+func (p *past) more() bool { return p.count > len(p.messages) }
 
 // tail is how many messages a conversation opens with; earlier ones load on demand.
 const tail = 80
@@ -295,9 +309,10 @@ func (t *tab) step() time.Duration {
 	idle := !t.running || t.gone
 	busyOrWaiting := t.Busy || len(t.tr.sent) > 0
 	live, waits := t.watched || t.follows || busyOrWaiting, t.info.Waits
-	describe := t.stale || !waits || !live
+	describe, fresh := t.stale || !waits || !live, t.cursor == ""
 	session := t.session
 	unread := idle && live && !t.threadRead && session != ""
+	past := !idle && t.past.wanted && t.cursor != ""
 	a.mu.Unlock()
 	// A tab whose Orb is not running (restored, or ended there) shows its thread as it was, and
 	// starts one once shown. When neither reading nor reopening, park cleanly until woken.
@@ -324,20 +339,40 @@ func (t *tab) step() time.Duration {
 	if !live && !visible {
 		return 10 * time.Minute
 	}
-	if describe && !t.describe() {
+	if past {
+		t.readPast()
+		return 0
+	}
+	// A conversation not streamed yet asks for its messages along with its description: one round
+	// trip to its machine, not two.
+	var loading chan bool
+	if describe && live && fresh {
+		loading = make(chan bool, 1)
+		go func() { loading <- t.snapshot() }()
+	}
+	described := !describe || t.describe()
+	loaded := loading != nil && <-loading
+	if !described {
 		return 2 * time.Second
 	}
 	a.mu.Lock()
+	if loaded && t.cursor != "" {
+		// Read in either order: the messages end where the entry ids do.
+		t.tr.userBase, t.drawn = max(len(t.tr.entryIDs)-t.tr.users, 0), nil
+		a.flushWith(false)
+	}
 	live, waits = t.watched || t.follows || t.Busy || len(t.tr.sent) > 0, t.info.Waits
 	cursor := t.cursor
 	a.mu.Unlock()
 	if !live {
 		return 20 * time.Second
 	}
-	var streamed bool
-	if cursor == "" {
+	streamed := loaded
+	switch {
+	case loading != nil:
+	case cursor == "":
 		streamed = t.snapshot()
-	} else {
+	default:
 		streamed = t.events(waits)
 	}
 	// An Orb that describes the conversation but does not stream it (its snapshots all taken,
@@ -381,7 +416,7 @@ func (t *tab) describe() bool {
 	err := t.remote("conversation.describe", params, &d)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	defer a.flush()
+	defer t.flush()
 	if t.session != session {
 		return false
 	}
@@ -550,7 +585,7 @@ func (t *tab) question() *Ask {
 func (t *tab) snapshot() bool {
 	a := t.a
 	a.mu.Lock()
-	session, asked, waits := t.session, t.from, t.info.Waits
+	session, asked, waits := t.session, t.from, t.info.Waits || t.info.Target.Session == ""
 	a.mu.Unlock()
 	offset := ""
 	if asked > 0 {
@@ -559,7 +594,7 @@ func (t *tab) snapshot() bool {
 	var snap, cursor string
 	var messages []json.RawMessage
 	var partial json.RawMessage
-	from := -1
+	from, count := -1, 0
 	defer func() {
 		if snap != "" && offset != "" {
 			_ = t.remote("events.unsubscribe", map[string]string{"session_id": session, "snapshot_id": snap}, nil)
@@ -578,6 +613,7 @@ func (t *tab) snapshot() bool {
 			Cursor     string            `json:"cursor"`
 			Offset     string            `json:"offset"`
 			From       int               `json:"from"`
+			Past       int               `json:"past"`
 		}
 		if err := t.remote("events.subscribe", params, &r); err != nil {
 			a.mu.Lock()
@@ -585,13 +621,16 @@ func (t *tab) snapshot() bool {
 				a.mu.Unlock()
 				return true
 			}
-			t.from, t.stale, t.Sync = -1, true, "sync interrupted · retrying" // a compacted conversation may be shorter now
+			t.from, t.stale = -1, true // a compacted conversation may be shorter now
+			if t.Online {
+				t.Sync = "sync interrupted · retrying"
+			}
 			a.flush()
 			a.mu.Unlock()
 			return mitosis.Code(err) == "cursor_expired"
 		}
 		if snap == "" {
-			from = r.From
+			from, count = r.From, r.Past
 		}
 		if r.Offset != "" && (r.Offset == offset || len(r.Messages) == 0) {
 			snap, offset = r.SnapshotID, r.Offset
@@ -612,6 +651,22 @@ func (t *tab) snapshot() bool {
 		a.mu.Unlock()
 		return false
 	}
+	// What a compaction left out goes over the messages once the first of them shows.
+	var older past
+	if from == 0 && count > 0 && len(messages) > 0 {
+		a.mu.Lock()
+		older = t.past
+		onScreen := t.Loaded
+		a.mu.Unlock()
+		if of := string(messages[0]); older.of != of || older.count != count {
+			older = past{of: of, count: count, wanted: len(messages) < tail}
+			// Compacted while it shows: its messages stay, in one swap.
+			if older.wanted && onScreen {
+				older.messages, _ = t.pastPage(session, count)
+				older.wanted = false
+			}
+		}
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	defer a.flush()
@@ -629,12 +684,48 @@ func (t *tab) snapshot() bool {
 	t.from, t.Earlier, t.inRun = from, from > 0 && (asked < 0 || from <= asked), false
 	t.tr.clear()
 	t.tr.load(messages, from)
+	if older.count > 0 {
+		t.past, t.Earlier = older, older.more()
+		t.tr.before(older.messages)
+	}
 	if partial != nil {
 		t.Busy = true
 		t.tr.apply(json.RawMessage(`{"type":"message_update","message":` + string(partial) + `}`))
 	}
 	t.cursor, t.Loaded, t.catchUp, t.rested = cursor, true, false, [2]string{}
 	return true
+}
+
+func (t *tab) pastPage(session string, end int) ([]json.RawMessage, error) {
+	var r struct {
+		Messages []json.RawMessage `json:"messages"`
+	}
+	err := t.remote("events.subscribe", map[string]any{"session_id": session, "past": end}, &r)
+	return r.Messages, err
+}
+
+// readPast reads a page more of what the compaction left out, over what already shows.
+func (t *tab) readPast() {
+	a := t.a
+	a.mu.Lock()
+	session, of, end := t.session, t.past.of, t.past.count-len(t.past.messages)
+	t.past.wanted = false
+	a.mu.Unlock()
+	page, err := t.pastPage(session, end)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	defer a.flush()
+	t.Sync = ""
+	if t.session != session || t.past.of != of || t.from != 0 || t.cursor == "" {
+		return
+	}
+	if err != nil {
+		t.past.count, t.Earlier = len(t.past.messages), false // the next snapshot says again how many there are
+		return
+	}
+	t.past.messages = append(page, t.past.messages...)
+	t.Earlier = t.past.more()
+	t.tr.before(t.past.messages)
 }
 
 // readThread reads the thread's last messages from its machine, which keeps them (host.read);
@@ -653,7 +744,7 @@ func (t *tab) readThread(session string, waking bool) {
 	}
 	t.threadRead = true
 	if err == nil && (!t.running || t.gone) {
-		if len(t.tr.items) == 0 || (len(r.Messages) > 0 && (r.From+len(r.Messages) > max(t.from, 0)+len(t.tr.items) || r.From != t.from)) {
+		if len(t.tr.items) == 0 || (len(r.Messages) > 0 && (r.From+len(r.Messages) > max(t.from, 0)+len(t.tr.items)-t.tr.past || r.From != t.from)) {
 			t.tr.clear()
 			t.tr.load(r.Messages, r.From)
 			t.from = r.From
@@ -687,8 +778,7 @@ func (t *tab) events(waits bool) bool {
 	err := a.remote(ctx, t.Peer, "events.subscribe", params, &r)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	homeChanged := true
-	defer func() { a.flushWith(homeChanged) }()
+	defer t.flush()
 	t.cancelPoll = nil
 	if session != t.session || cursor != t.cursor {
 		return true
@@ -714,12 +804,15 @@ func (t *tab) events(waits bool) bool {
 		return true
 	}
 	t.Sync = ""
-	listed, prevEnded, out := t.listing(), t.ended, t.tr.out
+	out := t.tr.out
 	if len(r.Events) > 0 && t.Status == "sending…" {
 		t.Status = ""
 	}
 	for _, e := range r.Events {
-		var info struct{ Type, Name string }
+		var info struct {
+			Type, Name, ErrorMessage string
+			Aborted                  bool
+		}
 		if json.Unmarshal(e.Data, &info) == nil {
 			switch info.Type {
 			case "session_info_changed":
@@ -729,6 +822,10 @@ func (t *tab) events(waits bool) bool {
 			case "agent_start", "turn_start", "message_start", "message_update", "tool_execution_start", "tool_execution_update", "auto_retry_start", "compaction_start":
 				t.Busy = true
 				t.inRun = t.inRun || info.Type == "agent_start"
+			case "compaction_end":
+				if info.ErrorMessage == "" && !info.Aborted {
+					t.from = -1 // it goes on with fewer messages, counted anew
+				}
 			case "agent_end":
 				t.Busy, t.inRun = false, false
 				t.ended = true
@@ -746,22 +843,42 @@ func (t *tab) events(waits bool) bool {
 	if n > 0 {
 		a.tick()
 	}
-	if t.listing() == listed && t.ended == prevEnded && a.home != nil {
-		homeChanged = false
-	}
 	return true
 }
 
-// listing is what Home shows of the conversation, besides where it is: the rows' order and
-// faces change only when it does.
+// listing is what Home shows of the conversation: the rows' order and faces change only when it
+// does.
 type listing struct {
-	title, state, detail string
-	latest, since        int64
+	session, title, state, detail string
+	latest, since                 int64
+	busy                          bool
 }
+
+// flush sends what changed. Home holds every row, so a run's steps wait for one another there; how
+// the conversation stands never does. Called with the lock held.
+func (t *tab) flush() {
+	a, is, step := t.a, t.listing(), t.listed
+	step.detail, step.latest = is.detail, is.latest
+	stepped := is != t.listed && is == step && is.state == "working" && !t.ended
+	if stepped && !a.homeDue {
+		a.homeDue = true
+		time.AfterFunc(homePause, func() {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			if a.homeDue = false; a.ctx.Err() == nil {
+				a.flush()
+			}
+		})
+	}
+	a.flushWith(t.ended || is != t.listed && !stepped)
+}
+
+// homePause is how long Home gathers the steps of runs under way.
+const homePause = 500 * time.Millisecond
 
 func (t *tab) listing() listing {
 	state, detail := t.standing()
-	return listing{t.Title, state, detail, t.tr.latest, t.since()}
+	return listing{t.session, t.Title, state, detail, t.tr.latest, t.since(), t.Busy}
 }
 
 // standing is how the conversation stands, as a list shows it: asking with its question, working
@@ -1125,9 +1242,14 @@ func (t *tab) rename(name string) {
 	}()
 }
 
-// earlier shows a hundred more of the older messages.
+// earlier shows a hundred more of the older messages, on past the last compaction.
 func (t *tab) earlier() {
-	t.from, t.cursor, t.Sync = max(0, t.from-100), "", "loading earlier messages…"
+	t.Sync = "loading earlier messages…"
+	if t.from == 0 && t.past.more() {
+		t.past.wanted = true
+	} else {
+		t.from, t.cursor = max(0, t.from-100), ""
+	}
 	if t.cancelPoll != nil {
 		t.cancelPoll()
 	}

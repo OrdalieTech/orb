@@ -36,7 +36,7 @@ data class Palette(
     /** Code: keywords, strings, function names; and the code block's own ground. */
     val kw: Color, val str: Color, val fn: Color, val code: Color,
 ) {
-    /** What floats over content (composer, running pill, menus, sheets): one fill step up. Only floating controls add a shadow ([lift]). */
+    /** What floats over content (composer, menus, sheets): one fill step up. Only floating controls add a shadow ([lift]). */
     val float: Color get() = if (dark) recessed else raised
 }
 
@@ -114,7 +114,7 @@ object Size {
     val Caption = 12.sp
     /** Previews, labels, device names. */
     val Secondary = 12.5.sp
-    /** Step lines: the work line, the step list, the running pill's step. */
+    /** Step lines: the work line and the step list. */
     val Step = 12.5.sp
     /** UI. */
     val Ui = 13.5.sp
@@ -138,24 +138,28 @@ val Regular = FontWeight.Normal
 val Medium = FontWeight.Medium
 val Strong = FontWeight.SemiBold
 
-/** Radius 2 for stamps and keys. */
+// One scale (DESIGN.md, "Shape and space"); what sits inset in a panel takes the next step down.
+/** Stamps and key glyphs. */
 val Soft = RoundedCornerShape(2.dp)
-/** Radius 4 for rows, chips, code, buttons and the send button. */
-val Pane = RoundedCornerShape(4.dp)
-/** Radius 6 for message bubbles, choices, the composer and sheets. */
-val Bubble = RoundedCornerShape(6.dp)
-/** Fully round, for floating controls only: the running pill is a capsule, a floating icon button a circle. */
+/** A choice inside segmented keys. */
+val Inset = RoundedCornerShape(6.dp)
+/** Rows, chips, code, step lists, buttons and the send button. */
+val Pane = RoundedCornerShape(8.dp)
+/** Message bubbles and choices. */
+val Bubble = RoundedCornerShape(10.dp)
+/** The composer, menus and grouped cards. */
+val Card = RoundedCornerShape(12.dp)
+/** Windows and sheets the app draws itself. */
+val Frame = RoundedCornerShape(16.dp)
+/** Fully round, for floating controls: a floating icon button is a circle. */
 val Capsule = RoundedCornerShape(50)
 
 /**
- * A floating control's one soft shadow, CSS `0 2px 8px` black at 6%, the same in both themes;
- * the running pill a lighter `0 1px 3px` at 5% ([pillLift]). Content surfaces never cast one.
+ * A floating control's one soft shadow, CSS `0 2px 8px` black at 6%, the same in both themes.
+ * Content surfaces never cast one.
  */
 fun Modifier.lift(shape: Shape = Capsule, alpha: Float = 0.06f) =
     dropShadow(shape, Shadow(radius = 8.dp, color = Color.Black, offset = DpOffset(0.dp, 2.dp), alpha = alpha))
-
-/** The running pill's shadow, lighter than other floating controls': `0 1px 3px` black at 5%. */
-fun Modifier.pillLift() = dropShadow(Capsule, Shadow(radius = 3.dp, color = Color.Black, offset = DpOffset(0.dp, 1.dp), alpha = 0.05f))
 
 /** What floats over the log keeps a faint 1px edge, ink at 5% (6% in dark), so it holds over a code block of its own fill. */
 @Composable

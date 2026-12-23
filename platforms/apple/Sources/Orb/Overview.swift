@@ -276,25 +276,29 @@ private struct RosterDetail: View {
 }
 
 /// The time on the right of a roster row: `now` in red ink when it needs you, else the running
-/// time since the turn began, amber while working; nothing when unknown.
+/// time since the turn began, amber while working; nothing when unknown. Then the
+/// dot of an unread answer.
 private struct RosterTime: View {
     let item: OverviewView.Item
     var size: CGFloat = 14
 
     var body: some View {
         let start = since(item)
-        if item.kind == .asking {
-            Text("now")
-                .font(.sans(size))
-                .foregroundStyle(Ink.ruptureInk)
-                .fixedSize()
-        } else if start > 0 {
-            TimelineView(.periodic(from: .now, by: 1)) { tl in
-                Text(clock(Int64(tl.date.timeIntervalSince1970 * 1000) - start))
-                    .font(.numerals(size))
-                    .foregroundStyle(item.kind == .working ? Ink.amber : Ink.mute)
+        HStack(spacing: 8) {
+            if item.kind == .asking {
+                Text("now")
+                    .font(.sans(size))
+                    .foregroundStyle(Ink.ruptureInk)
                     .fixedSize()
+            } else if start > 0 {
+                TimelineView(.periodic(from: .now, by: 1)) { tl in
+                    Text(clock(Int64(tl.date.timeIntervalSince1970 * 1000) - start))
+                        .font(.numerals(size))
+                        .foregroundStyle(item.kind == .working ? Ink.amber : Ink.mute)
+                        .fixedSize()
+                }
             }
+            if item.t.unread > 0 && item.kind != .asking { UnreadDot() }
         }
     }
 }

@@ -186,17 +186,17 @@ export function ago(ms) {
   if (m < 7 * 1440) return `${(m / 1440) | 0}d`;
   const d = new Date(ms);
   return d.getFullYear() === new Date().getFullYear()
-    ? d.toLocaleDateString([], { month: "short", day: "numeric" })
-    : d.toLocaleDateString([], { month: "short", year: "numeric" });
+    ? d.toLocaleDateString("en-GB", { month: "short", day: "numeric" })
+    : d.toLocaleDateString("en-GB", { month: "short", year: "numeric" });
 }
 
 export function resetsAt(ms) {
   if (!ms || ms <= 0) return "";
   const at = new Date(ms);
   const hours = (ms - Date.now()) / 3600000;
-  if (hours < 20) return at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
-  if (hours < 6 * 24) return at.toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false });
-  return at.toLocaleDateString([], { day: "numeric", month: "short" });
+  if (hours < 20) return at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false });
+  if (hours < 6 * 24) return at.toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false });
+  return at.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 }
 
 export function word(t) {
@@ -242,144 +242,6 @@ export function busyActivity(tab, rows = []) {
   }
   if (tab.status) return tab.status;
   return "working";
-}
-
-function clipText(str, max = 48) {
-  const s = (str || "").replace(/\s+/g, " ").trim();
-  if (!s || s.length <= max) return s;
-  return s.slice(0, max - 1) + "…";
-}
-
-function pluralizeVerb(verb) {
-  if (!verb) return "tasks";
-  if (/(s|x|z|ch|sh)$/i.test(verb)) return `${verb}es`;
-  return `${verb}s`;
-}
-
-export function activitySummary(input, processes = []) {
-  const parts = [];
-  if (input) parts.push(`input · ${clipText(input.prompt, 48)}`);
-  if (processes.length === 0) return parts.join(" · ");
-
-  if (processes.length === 1) {
-    const p = processes[0];
-    if (!input) {
-      const target = clipText(p.target, 48);
-      parts.push(target ? `${p.verb} · ${target}` : p.verb);
-    } else {
-      parts.push(p.verb);
-    }
-    return parts.join(" · ");
-  }
-
-  // Group by verb to avoid "scout · scout" duplication when parallel processes run.
-  const counts = new Map();
-  for (const p of processes) {
-    const v = p.verb || p.kind || "task";
-    counts.set(v, (counts.get(v) || 0) + 1);
-  }
-  const hasGrouped = [...counts.values()].some(c => c > 1);
-  if (hasGrouped) {
-    for (const [verb, count] of counts) {
-      parts.push(count > 1 ? `${count} ${pluralizeVerb(verb)}` : `1 ${verb}`);
-    }
-    return parts.join(" · ");
-  }
-
-  for (let i = 0; i < processes.length; i++) {
-    const p = processes[i];
-    if (i === 0 && !input) {
-      const target = clipText(p.target, 48);
-      parts.push(target ? `${p.verb}: ${target}` : p.verb);
-    } else {
-      parts.push(p.verb);
-    }
-  }
-  return parts.join(" · ");
-}
-
-export function collectTabActivity(tab, rows = []) {
-  if (!tab) return { input: null, processes: [], summary: "" };
-
-  const input = tab.ask
-    ? { prompt: tab.ask.title || tab.ask.question || tab.ask.text || "needs input" }
-    : null;
-
-  const processes = [];
-  if (Array.isArray(tab.processes) && tab.processes.length > 0) {
-    for (let i = 0; i < tab.processes.length; i++) {
-      const p = tab.processes[i];
-      if (!p) continue;
-      processes.push({
-        key: p.key || p.id || `proc-${i}`,
-        verb: p.verb || p.who || p.kind || "task",
-        target: p.target || p.title || p.text || "",
-        detail: p.detail || p.status || p.steps || "",
-        kind: p.kind || "task",
-        state: p.state || "running",
-      });
-    }
-  } else if (tab.busy || tab.streaming) {
-    for (const r of rows || []) {
-      if (!r) continue;
-      if (r.kind === "run" && r.live) {
-        for (const a of r.actions || []) {
-          if (a?.live) {
-            processes.push({
-              key: a.k || "",
-              verb: a.did,
-              target: a.target || "",
-              detail: a.result || "",
-              kind: "action",
-              state: "running",
-            });
-          }
-        }
-      } else if (r.kind === "action" && r.action?.live) {
-        const a = r.action;
-        processes.push({
-          key: a.k || r.k || "",
-          verb: a.did,
-          target: a.target || "",
-          detail: a.result || "",
-          kind: "action",
-          state: "running",
-        });
-      } else if (r.kind === "peer" && r.exchange) {
-        const ex = r.exchange;
-        const children = Array.isArray(ex.children) ? ex.children : [];
-        if (children.length > 0 && (ex.live || children.some(c => c?.live || c?.state === "running" || c?.state === "queued" || c?.state === "waiting"))) {
-          for (let ci = 0; ci < children.length; ci++) {
-            const c = children[ci];
-            if (!c) continue;
-            processes.push({
-              key: c.key || c.id || `${r.k || "peer"}-${ci}`,
-              verb: c.who || c.role || ex.who || (ex.scope === "subagent" ? "subagent" : "peer"),
-              target: c.text || c.prompt || c.title || c.status || "",
-              detail: c.steps || c.detail || c.status || "",
-              kind: c.kind || (ex.scope === "subagent" ? "subagent" : "peer"),
-              state: c.state || (c.failed ? "failed" : c.live === false ? "completed" : "running"),
-            });
-          }
-        } else if (ex.live) {
-          processes.push({
-            key: r.k || "",
-            verb: ex.who || (ex.scope === "subagent" ? "subagent" : "peer"),
-            target: ex.text || ex.status || "",
-            detail: ex.steps || "",
-            kind: ex.scope === "subagent" ? "subagent" : "peer",
-            state: ex.state || (ex.failed ? "failed" : "running"),
-          });
-        }
-      }
-    }
-  }
-
-  return {
-    input,
-    processes,
-    summary: activitySummary(input, processes),
-  };
 }
 
 export function tightestWindow(usage) {

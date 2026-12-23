@@ -281,7 +281,7 @@ struct FilesBrowserView: View {
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 10)
-            .background(Ink.recessed, in: RoundedRectangle(cornerRadius: Metric.paneRadius, style: .continuous))
+            .background(Ink.recessed, in: RoundedRectangle(cornerRadius: Metric.row, style: .continuous))
             .padding(.horizontal, hPad)
             .padding(.top, 10)
             .padding(.bottom, 6)

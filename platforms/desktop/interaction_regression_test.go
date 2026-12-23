@@ -110,6 +110,8 @@ func TestModelPopoverNeverJumpsScrollsAndClicksUnderBackgroundUpdates(t *testing
 	if !tt.HasText("claude-model-02") {
 		t.Fatalf("model sheet did not render models; texts=%q", tt.Texts())
 	}
+	tt.Advance(300 * time.Millisecond) // the panel has opened
+	tt.Frame()
 	r0, ok := tt.Find("Filter models")
 	if !ok {
 		t.Fatalf("Filter models input not found")
@@ -608,6 +610,8 @@ func TestExplorerPopoverNeverJumpsAndScrollsUnderStreaming(t *testing.T) {
 	a.bump()
 	until(t, tt, o, "explorer loaded", func() bool { return tt.HasText("project-01/") })
 
+	tt.Advance(300 * time.Millisecond) // the panel has opened
+	tt.Frame()
 	r0, ok := tt.Find("filter · or a path, ↩")
 	if !ok {
 		t.Fatalf("Explorer filter input not found")

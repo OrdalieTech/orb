@@ -131,16 +131,17 @@ fun Modifier.held(actions: () -> List<MessageAction>): Modifier {
 
 /**
  * Where a conversation's log offers its message menus: a long press on a message opens a panel at
- * the finger (one fill step up, radius 6, the panels' hairline edge and two-layer shadow), its
+ * the finger (one fill step up, the panels' hairline edge and two-layer shadow), its
  * actions one per row. It opens in 160 ms from its anchor (scale 0.98 and fade, cut under reduced
  * motion); a tap elsewhere or back closes it. An action that copies says `copied` there for 1.2 s.
  */
 @Composable
-fun MessageMenuHost(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
+fun MessageMenuHost(modifier: Modifier = Modifier, open: (Boolean) -> Unit = {}, content: @Composable BoxScope.() -> Unit) {
     var held by remember { mutableStateOf<Held?>(null) }
     var copied by remember { mutableStateOf<Offset?>(null) }
     var origin by remember { mutableStateOf(Offset.Zero) }
     BackHandler(held != null) { held = null }
+    DisposableEffect(held != null) { open(held != null); onDispose { open(false) } }
     Box(modifier.onGloballyPositioned { origin = it.positionInRoot() }) {
         CompositionLocalProvider(LocalMessageMenu provides { h -> copied = null; held = h }) { content() }
         held?.let { h ->
@@ -166,10 +167,10 @@ private fun MenuPanel(h: Held, pick: (MessageAction) -> Unit) {
     Column(
         Modifier.width(232.dp)
             .graphicsLayer { alpha = shown.value; val k = 0.98f + 0.02f * shown.value; scaleX = k; scaleY = k; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f) }
-            .dropShadow(Bubble, Shadow(radius = 6.dp, color = Color.Black, offset = DpOffset(0.dp, 2.dp), alpha = if (dark) 0.4f else 0.06f))
-            .dropShadow(Bubble, Shadow(radius = 24.dp, color = Color.Black, offset = DpOffset(0.dp, 8.dp), alpha = if (dark) 0.5f else 0.10f))
-            .clip(Bubble).background(p.float)
-            .border(1.dp, if (dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.09f), Bubble)
+            .dropShadow(Card, Shadow(radius = 6.dp, color = Color.Black, offset = DpOffset(0.dp, 2.dp), alpha = if (dark) 0.4f else 0.06f))
+            .dropShadow(Card, Shadow(radius = 24.dp, color = Color.Black, offset = DpOffset(0.dp, 8.dp), alpha = if (dark) 0.5f else 0.10f))
+            .clip(Card).background(p.float)
+            .border(1.dp, if (dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.09f), Card)
             .semantics { contentDescription = "message actions" }
             .padding(vertical = 4.dp),
     ) {

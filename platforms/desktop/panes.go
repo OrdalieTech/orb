@@ -389,7 +389,7 @@ func (a *app) filePane(id string, x *tile) {
 				feather(fileKindIcon(st.name, false), 32, pal.meta)
 				ui.Text(st.name).Style(style.FontSize(15), style.FontWeight(style.Weight(strong)), style.TextColor(pal.fg))
 				ui.Textf("%s · %s", cmp.Or(st.mime, "application/octet-stream"), formatBytes(st.size)).Style(style.FontSize(12), style.TextColor(pal.meta))
-				openBtn := hover(ui.Row().Key("open-ext:"+id).Style(style.Padding(6, 12), style.Gap(6), style.Radius(8), style.Background(pal.raised), style.Align(style.Center)), pal.hover).Children(func() {
+				openBtn := hover(ui.Row().Key("open-ext:"+id).Style(style.Padding(6, 12), style.Gap(6), style.Radius(rowR), style.Background(pal.raised), style.Align(style.Center)), pal.hover).Children(func() {
 					feather(icExternal, 13, pal.fg)
 					ui.Text("Open externally").Style(style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(pal.fg))
 				})
@@ -486,7 +486,7 @@ func (a *app) imagePaneBody(id string, st *filePaneState) {
 				{"100%", func() { st.zoom = 1 }},
 				{"+", func() { st.zoom = min(st.zoom*1.25, 4) }},
 			} {
-				b := hover(ui.Row().Key("z:"+z.label).Style(style.Padding(2, 8), style.Radius(5)), pal.hover).Children(func() {
+				b := hover(ui.Row().Key("z:"+z.label).Style(style.Padding(2, 8), style.Radius(rowR)), pal.hover).Children(func() {
 					ui.Text(z.label).Style(style.FontSize(12), style.TextColor(pal.fg))
 				})
 				if press(b) {
@@ -501,11 +501,11 @@ func (a *app) imagePaneBody(id string, st *filePaneState) {
 func (a *app) videoPaneBody(st *filePaneState) {
 	pal := p()
 	ui.Column().Style(style.Grow(1), style.Width(style.Fill), style.Justify(style.Center), style.Align(style.Center), style.Padding(24)).Children(func() {
-		ui.Column().Style(style.Width(360), style.Padding(20), style.Gap(10), style.Radius(12), style.Background(pal.recessed), style.Align(style.Center)).Children(func() {
+		ui.Column().Style(style.Width(360), style.Padding(20), style.Gap(10), style.Radius(panelR), style.Background(pal.recessed), style.Align(style.Center)).Children(func() {
 			ui.Text("▶").Style(style.FontSize(22), style.TextColor(pal.fg))
 			ui.Text(st.name).Style(style.FontSize(15), style.FontWeight(style.Weight(strong)), style.TextColor(pal.fg), style.SingleLine(true))
 			ui.Textf("%s · %s", cmp.Or(st.mime, "video"), formatBytes(st.size)).Style(style.FontSize(12), style.TextColor(pal.meta))
-			btn := hover(ui.Row().Key("open-video").Style(style.Margin(6, 0, 0, 0), style.Padding(7, 14), style.Radius(8), style.Background(pal.fg)), pal.fg.Alpha(0.85)).Children(func() {
+			btn := hover(ui.Row().Key("open-video").Style(style.Margin(6, 0, 0, 0), style.Padding(7, 14), style.Radius(rowR), style.Background(pal.fg)), pal.fg.Alpha(0.85)).Children(func() {
 				ui.Text("Open in player").Style(style.FontSize(small), style.FontWeight(style.Weight(medium)), style.TextColor(pal.bg))
 			})
 			onPress(btn, func() { a.openExternally(st) })

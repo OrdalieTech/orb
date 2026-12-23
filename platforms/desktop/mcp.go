@@ -141,7 +141,7 @@ func (a *app) mcpScreen(peer string) {
 }
 
 // mcpToggle is a server's switch: the square switch of Settings.
-func mcpToggle(on bool) ui.Element { return squareSwitch("Enabled", on) }
+func mcpToggle(on bool) ui.Element { return onSwitch("Enabled", on) }
 
 // mcpServerRow is a server: its name, where it is and its state (red ink when it waits for a
 // sign-in), sign in when it does, its switch, and sign out or remove in its menu.

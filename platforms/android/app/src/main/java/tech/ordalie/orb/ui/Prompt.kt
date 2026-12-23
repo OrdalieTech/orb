@@ -5,7 +5,6 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -72,7 +71,7 @@ internal class Tokens(val fg: Color, val bg: Color, val meta: Color, val recesse
 }
 
 /**
- * The composer: a floating box one fill step up, no shadow, radius 6, what you write (`Message, or
+ * The composer: a floating box one fill step up, no shadow, what you write (`Message, or
  * / for commands`), then a foot: attach, then right-aligned the model with its level bars, the
  * context mini dial and the plan mini orbits (each opens its control), and the square send button,
  * stop while a run goes.
@@ -161,7 +160,7 @@ fun PromptBox(
         }
         // The palette floats over the log, as a menu does.
         if (rows.isNotEmpty()) Column(
-            Modifier.fillMaxWidth().heightIn(max = 240.dp).clip(Bubble).background(p.float).verticalScroll(rememberScrollState()).padding(6.dp),
+            Modifier.fillMaxWidth().heightIn(max = 240.dp).clip(Card).background(p.float).verticalScroll(rememberScrollState()).padding(6.dp),
             verticalArrangement = Arrangement.spacedBy(Gap),
         ) {
             rows.forEach { (row, pick) ->
@@ -184,7 +183,7 @@ fun PromptBox(
             }
         }
         val typed = value.text.isNotBlank() || cites.isNotEmpty()
-        Column(Modifier.fillMaxWidth().clip(Bubble).background(p.float).padding(start = 16.dp, end = 10.dp, top = 14.dp, bottom = 10.dp)) {
+        Column(Modifier.fillMaxWidth().clip(Card).background(p.float).padding(start = 16.dp, end = 10.dp, top = 14.dp, bottom = 10.dp)) {
             Box(
                 Modifier.fillMaxWidth().heightIn(min = 24.dp, max = (148 + extra).dp).verticalScroll(rememberScrollState())
                     // The top of the box is a handle, unmarked: drag it to give the draft more room.

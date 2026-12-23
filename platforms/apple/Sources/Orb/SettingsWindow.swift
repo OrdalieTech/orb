@@ -236,7 +236,8 @@ struct SettingsWindow: View {
     private func count(_ s: SettingsSection) -> Count? {
         switch s {
         case .usage:
-            guard let o = Orbit.windows(orb.usageTab(nav.tab)?.usage).first else { return nil }
+            guard let meter = orb.meter(orb.usageTab(nav.tab, on: peer)) else { return nil }
+            guard let o = Orbit.windows(meter.plan).first else { return Count(text: dollars(meter.spent)) }
             return Count(text: "\(Int((o.used * 100).rounded()))%")
         case .mitosis:
             // The devices, red while one is behind; `off` while Mitosis is down.
@@ -602,7 +603,7 @@ struct SegmentedKeys: View {
                         .fixedSize()
                         .padding(.horizontal, 9)
                         .frame(minHeight: 26)
-                        .background(on ? Ink.fg : .clear, in: RoundedRectangle(cornerRadius: 3))
+                        .background(on ? Ink.fg : .clear, in: RoundedRectangle(cornerRadius: Metric.choice))
                         .frame(minHeight: 36)
                         .contentShape(Rectangle())
                 }
@@ -611,7 +612,7 @@ struct SegmentedKeys: View {
             }
         }
         .padding(.horizontal, bare ? 0 : 2)
-        .background(bare ? .clear : Ink.settingsKey, in: RoundedRectangle(cornerRadius: Metric.row).inset(by: 0))
+        .background(bare ? .clear : Ink.settingsKey, in: RoundedRectangle(cornerRadius: Metric.row))
         .frame(minHeight: 30)
     }
 }

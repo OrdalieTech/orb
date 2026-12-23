@@ -3,16 +3,12 @@ package main
 import (
 	"cmp"
 	"fmt"
-	"path"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
-
-// overviewAnim is the crisp ease-out curve shared by the Overview grid and workspace handoff.
-var overviewAnim = ui.Animation{Duration: 220 * time.Millisecond, Ease: easeOut}
 
 // onPinch handles continuous macOS/Wayland trackpad magnification.
 // Pinching inward shrinks the workspace 1:1 into the Agent Overview grid; pinching outward in
@@ -71,18 +67,6 @@ func (a *app) settlePinch() float32 {
 		}
 	}
 	return a.pinchScale
-}
-
-// overviewCardHeight scales tile height adaptively as the number of open tabs grows.
-func overviewCardHeight(count int) float32 {
-	switch {
-	case count <= 4:
-		return 220
-	case count <= 8:
-		return 176
-	default:
-		return 148
-	}
 }
 
 // formatTokens formats a token count compactly: 850, 14.2k, 1.2M.
@@ -165,11 +149,11 @@ func overviewTurn(t Tab, rows []Row) overviewTurnInfo {
 	}
 	if t.Busy || t.Streaming {
 		if info.liveStep == "" {
-			if act := collectTabActivity(&t, rows); len(act.Processes) > 0 {
-				if len(act.Processes) > 1 {
-					info.liveStep = fmt.Sprintf("%d running · %s", len(act.Processes), cmp.Or(act.Processes[0].Target, act.Processes[0].Verb))
+			if act := collectTabActivity(&t, rows); len(act) > 0 {
+				if len(act) > 1 {
+					info.liveStep = fmt.Sprintf("%d running · %s", len(act), cmp.Or(act[0].Target, act[0].Verb))
 				} else {
-					p0 := act.Processes[0]
+					p0 := act[0]
 					info.liveStep = strings.Join(nonEmpty(p0.Verb, p0.Target), " · ")
 				}
 			} else if s := strings.TrimSpace(t.Status); s != "" {
@@ -178,24 +162,6 @@ func overviewTurn(t Tab, rows []Row) overviewTurnInfo {
 		}
 	}
 	return info
-}
-
-func shortOverviewModel(raw string) string {
-	if raw == "" {
-		return ""
-	}
-	if _, id, ok := strings.Cut(raw, "/"); ok {
-		return id
-	}
-	return raw
-}
-
-func overviewFolder(cwd string) string {
-	clean := strings.TrimRight(strings.TrimSpace(cwd), "/")
-	if clean == "" || clean == "/" {
-		return ""
-	}
-	return path.Base(clean)
 }
 
 func overviewState(t Tab) string {
@@ -234,39 +200,6 @@ func overviewCountsWithRows(tabs []Tab, rowsByTab map[string][]Row) map[string]i
 	return counts
 }
 
-// overviewTail builds a multi-line excerpt of the latest activity in a conversation.
-func overviewTail(rows []Row) string {
-	start := max(0, len(rows)-8)
-	var out []string
-	for _, r := range rows[start:] {
-		switch r.Kind {
-		case "you":
-			if s := strings.TrimSpace(r.Text); s != "" {
-				line, _, _ := strings.Cut(s, "\n")
-				out = append(out, "› "+excerptText(line, 160))
-			}
-		case "md":
-			if r.Block != nil {
-				if s := strings.TrimSpace(blockToMarkdown(*r.Block)); s != "" {
-					out = append(out, excerptText(s, 420))
-				}
-			}
-		case "run":
-			if say := said(r.Say); say != "" {
-				out = append(out, say)
-			} else if len(r.Actions) == 1 {
-				a := r.Actions[0]
-				out = append(out, excerptText(strings.TrimSpace(a.Did+" "+a.Target), 140))
-			}
-		case "note":
-			if s := strings.TrimSpace(r.Text); s != "" {
-				out = append(out, excerptText(s, 200))
-			}
-		}
-	}
-	return strings.Join(out, "\n")
-}
-
 func excerptText(s string, maxRunes int) string {
 	s = strings.TrimSpace(s)
 	if r := []rune(s); len(r) > maxRunes {
@@ -280,7 +213,7 @@ func (a *app) overviewButton() {
 	pal := p()
 	counts := overviewCounts(a.o.state.Tabs)
 	waiting, running := counts["Needs you"], counts["Running"]
-	btn := hover(ui.Row().Style(style.Width(28), style.Height(28), style.Radius(6), style.Justify(style.Center), style.Align(style.Center)), pal.hover)
+	btn := hover(ui.Row().Style(style.Width(28), style.Height(28), style.Radius(rowR), style.Justify(style.Center), style.Align(style.Center)), pal.hover)
 	if a.overview {
 		btn.Style(style.Background(pal.recessed))
 	}

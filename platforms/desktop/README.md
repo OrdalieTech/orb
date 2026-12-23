@@ -7,8 +7,8 @@ its own; the view, shared with the Android and iOS apps, does. It is Go, drawn b
 (`docs/DESIGN.md`): a sidebar of every conversation ordered by activity (search and new
 conversation at its top, a grid button at its foot for Overview, Usage and Settings) beside the main pane, which
 shows a conversation (one centred reading column, each run of steps folded in place into a quiet
-line the view words, opening to its timeline and steps, the running pill and the composer at its
-foot), the new conversation's route, the overview's roster (⌘O on
+line the view words, opening to its timeline and steps, the live one open at its end while the
+agent works, the composer at its foot), the new conversation's route, the overview's roster (⌘O on
 macOS, Ctrl+G elsewhere), Usage, and the full-vermilion question when the agent needs you. ⌘K goes
 to any conversation or thread; ⌘, opens Settings. The top bar of tabs remains a choice in
 Settings, Appearance.

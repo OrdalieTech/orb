@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/OrdalieTech/orb/mitosis"
 )
@@ -13,6 +14,15 @@ import (
 // A conversation its device still has loaded leaves Home when archived: it is stored, so the
 // device's running copy is not a new, unstored conversation to list again at the top.
 func TestArchivingALoadedConversationTakesItOffHome(t *testing.T) {
+	t.Run("after its Orbs are read", func(t *testing.T) { archiveLoaded(t, false) })
+	t.Run("before", func(t *testing.T) { archiveLoaded(t, true) })
+}
+
+func archiveLoaded(t *testing.T, early bool) {
+	described := make(chan struct{})
+	if !early {
+		close(described)
+	}
 	host := &fakeArchiveHost{archived: map[string]bool{}}
 	host.sessions = append(host.sessions, struct {
 		ID       string `json:"session_id"`
@@ -35,6 +45,11 @@ func TestArchivingALoadedConversationTakesItOffHome(t *testing.T) {
 		}
 		_ = json.Unmarshal(raw, &p)
 		if method == "remote" && p.Peer == "p0" && p.Method == "agent.describe" {
+			select {
+			case <-described:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
 			return json.Unmarshal([]byte(`{"items":[{"session_id":"s1","title":"Old one","cwd":"/work/a","state":"idle"}]}`), result)
 		}
 		return host.call(ctx, method, params, result)
@@ -45,8 +60,23 @@ func TestArchivingALoadedConversationTakesItOffHome(t *testing.T) {
 		return slices.ContainsFunc(c.home, func(e Entry) bool { return e.Key == "t:p0|s1" }) &&
 			slices.ContainsFunc(c.home, func(e Entry) bool { return e.Key == "t:p0|s2" })
 	})
+	read := func() {
+		c.until(t, "its Orbs read", func() bool {
+			app.mu.Lock()
+			defer app.mu.Unlock()
+			m := app.machine("p0")
+			return m != nil && len(m.instances) == 1
+		})
+	}
+	if !early {
+		read()
+	}
 	app.Do(mitosis.JSON(map[string]any{"id": "a1", "do": "archive", "key": "t:p0|s1"}))
 	c.until(t, "the archive reply", func() bool { _, ok := c.replies["a1"]; return ok })
+	if early {
+		close(described)
+		read()
+	}
 	app.Do(mitosis.JSON(map[string]any{"id": "r", "do": "probe"}))
 	c.until(t, "s1 gone from Home", func() bool {
 		return !slices.ContainsFunc(c.home, func(e Entry) bool { return strings.HasSuffix(e.Key, "s1") })
@@ -98,5 +128,49 @@ func TestHomeLeavesOutHeldConversationsArchivedFromHere(t *testing.T) {
 	slices.Sort(keys)
 	if want := []string{"i:archived-asks", "i:fresh", "i:undated"}; !slices.Equal(keys, want) {
 		t.Fatalf("home = %v, want %v", keys, want)
+	}
+}
+
+// An open conversation missing from its machine's list is archived, not new, when it was open
+// before the app closed or the list held it before: archived here, on another device, or while the
+// app was closed. One just started is neither, and one brought back is listed again.
+func TestAnOpenConversationKnowsItIsArchived(t *testing.T) {
+	stored := `[{"session_id":"kept"},{"session_id":"elsewhere"}]`
+	a := &App{ctx: t.Context(), self: "me", asked: map[*tab]bool{}}
+	a.o.Emit, a.o.SaveTabs = func(any) {}, func([]byte) {}
+	a.o.Call = func(_ context.Context, _ string, params, result any) error {
+		if params.(map[string]any)["method"] != "host.sessions" {
+			return json.Unmarshal([]byte(`{"items":[]}`), result)
+		}
+		return json.Unmarshal([]byte(`{"items":`+stored+`}`), result)
+	}
+	m := &machine{id: "me", state: "connected"}
+	a.machines = []*machine{m}
+	for _, id := range []string{"kept", "elsewhere", "closed", "new"} {
+		a.tabs = append(a.tabs, &tab{a: a, Tab: Tab{ID: id, Peer: "me"}, session: id, restored: id != "new"})
+	}
+	archived := func() (out []string) {
+		m.loading, m.threadsAt = true, time.Now()
+		a.loadThreads(m, "")
+		m.fetching = true
+		a.fetch(m)
+		for _, t := range a.state().Tabs {
+			if t.Archived {
+				out = append(out, t.ID)
+			}
+		}
+		slices.Sort(out)
+		return out
+	}
+	if got := archived(); !slices.Equal(got, []string{"closed"}) {
+		t.Fatalf("after launch: %v", got)
+	}
+	stored = `[{"session_id":"kept"}]`
+	if got := archived(); !slices.Equal(got, []string{"closed", "elsewhere"}) {
+		t.Fatalf("archived elsewhere: %v", got)
+	}
+	stored = `[{"session_id":"kept"},{"session_id":"closed"}]`
+	if got := archived(); !slices.Equal(got, []string{"elsewhere"}) {
+		t.Fatalf("one brought back: %v", got)
 	}
 }

@@ -661,3 +661,74 @@ func TestSessionEditAndBranchRotation(t *testing.T) {
 		t.Fatalf("root edit did not start clean root branch: %s", rawMsgs)
 	}
 }
+
+// What compactions left out is still served, a page at a time from its end, as it was said; the
+// messages the conversation goes on with stay in its snapshot alone.
+func TestAFollowerReadsBeforeACompaction(t *testing.T) {
+	a, host := attached(t)
+	b, err := mitosis.Open(&document.Memory{}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	enrolled, token, err := b.Enroll("test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.options.InstanceID = enrolled.ID
+	generation, err := b.Attach(enrolled.ID, token, protocol.NewID(), mitosis.NewLocal(a.Invoke))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = a.SetGeneration(generation); err != nil {
+		t.Fatal(err)
+	}
+	m := host.Session().Manager()
+	say := func(text string) string {
+		id, err := m.AppendMessage(&ai.UserMessage{Content: ai.NewUserText(text), Timestamp: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	compact := func(kept string) {
+		if _, err := m.AppendCompaction("sum", kept, 1000); err != nil {
+			t.Fatal(err)
+		}
+		host.Session().RefreshContext()
+		a.bind(host.Session())
+	}
+	say("one")
+	kept := say("two")
+	compact(kept)
+	say("three")
+	last := say("four")
+	compact(last)
+	read := func(params map[string]any) (got struct {
+		Messages []json.RawMessage `json:"messages"`
+		From     int               `json:"from"`
+		Past     int               `json:"past"`
+	}, all string) {
+		params["session_id"] = m.GetSessionID()
+		raw, err := b.Handle(t.Context(), b.PeerID(), "events.subscribe", mitosis.JSON(params))
+		if err != nil || json.Unmarshal(raw, &got) != nil {
+			t.Fatalf("%v %s", err, raw)
+		}
+		for _, raw := range got.Messages {
+			for _, word := range []string{"compactionSummary", "one", "two", "three", "four"} {
+				if strings.Contains(string(raw), word) {
+					all += word + " "
+				}
+			}
+		}
+		return got, all
+	}
+	if now, all := read(map[string]any{}); all != "compactionSummary four " || now.Past != 4 {
+		t.Fatalf("snapshot: %q, %d before it", all, now.Past)
+	}
+	if page, all := read(map[string]any{"past": 4}); all != "one two compactionSummary three " || page.From != 0 {
+		t.Fatalf("before it: %q from %d", all, page.From)
+	}
+	if page, all := read(map[string]any{"past": 2}); all != "one two " || page.From != 0 {
+		t.Fatalf("the first ones: %q from %d", all, page.From)
+	}
+}

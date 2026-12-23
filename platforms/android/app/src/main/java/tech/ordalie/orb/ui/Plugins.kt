@@ -39,7 +39,7 @@ fun ColumnScope.PluginsScreen(c: Ctx, peer: String) {
         if (list.isNotEmpty()) SetGroup(note = note.ifEmpty { "An Orb reads its plugins when it starts: those open here reopen with a change at their next message." }) {
             list.forEach { pl ->
                 SetRow(pl.name, pl.about, labelInk = if (pl.on) p.fg else p.mute, onClick = { change("name" to pl.name, "on" to !pl.on) }) {
-                    SquareSwitch(pl.on, description = pl.name) { change("name" to pl.name, "on" to !pl.on) }
+                    Switch(pl.on, description = pl.name) { change("name" to pl.name, "on" to !pl.on) }
                 }
                 if (pl.on) pl.choices.forEach { ch ->
                     SetRow(ch.key, labelInk = p.meta) {

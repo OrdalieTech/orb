@@ -56,7 +56,7 @@ enum Ink {
     static let active = tone(0x0F6B5C, 0x5ABDAC)
     static let plus = tone(0x1E7E5B, 0x5CC48F)
     static let minus = tone(0xB23A1E, 0xFF7A5C)
-    /// What floats over content (composer, running pill, toasts): one fill step brighter than the
+    /// What floats over content (composer, menus, toasts): one fill step brighter than the
     /// pane under it, `raised` in light and `recessed` in dark, with no shadow.
     static let float = tone(0xF3F3F2, 0x1F201D)
     /// Keys and fields drawn on `side`: recessed is too close to side in the light theme.
@@ -157,20 +157,19 @@ enum Size {
 enum Metric {
     static let margin: CGFloat = 16
     static let duoMargin: CGFloat = 24
-    /// Stamps and keys.
+    /// One shape scale on every app; floating controls (the jump key, the rail) are capsules and
+    /// circles instead. Stamps and key glyphs.
     static let radius: CGFloat = 2
-    /// Rows, chips, code, buttons, the running pill and the send button.
-    static let row: CGFloat = 4
-    /// Message bubbles and choices.
-    static let bubble: CGFloat = 6
+    /// The choice inside segmented keys.
+    static let choice: CGFloat = 6
+    /// Rows, chips, code, step lists, buttons and the send button.
+    static let row: CGFloat = 8
+    /// Message bubbles, choices.
+    static let bubble: CGFloat = 10
     /// The composer.
-    static let composer: CGFloat = 6
-    static let paneRadius: CGFloat = 4
-    /// Grouped settings rows and cards, rounded as iOS rounds its grouped lists.
+    static let composer: CGFloat = 12
+    /// Grouped settings rows and cards.
     static let group: CGFloat = 12
-    static let cardRadius: CGFloat = 6
-    static let softRadius: CGFloat = 4
-    static let promptRadius: CGFloat = 6
     /// Filled rows stack with this gap; the pane colour showing through it is the separator.
     static let gap: CGFloat = 2
     static let sidebarWidth: CGFloat = 272
@@ -325,7 +324,7 @@ enum StampKind: String, Hashable {
 }
 
 /// Kanji on a filled 2px-radius block, 20 tall: 作業中 amber, 問 rupture, 失敗 crimson, 承認
-/// active, 完了 and 待機 quiet on sunk. Stamps live in the running pill, an opened step list (承認
+/// active, 完了 and 待機 quiet on sunk. Stamps live in the live line, an opened step list (承認
 /// on a passing test run, 失敗 on a failed step) and the question takeover; never in a collapsed
 /// work line, and never in front of a conversation in any list or chip.
 struct Stamp: View {
@@ -486,15 +485,6 @@ struct TelemetryLoader: View {
 
     var body: some View {
         Text("…").font(.mono(12)).foregroundStyle(Ink.faint).frame(minWidth: width, minHeight: height)
-    }
-}
-
-/// Quiet inline note while an agent works before text or steps stream in.
-struct WorkingCue: View {
-    var text: String = "Working…"
-
-    var body: some View {
-        Text(text).font(.sans(13.5)).foregroundStyle(Ink.meta).lineLimit(1)
     }
 }
 

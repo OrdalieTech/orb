@@ -497,7 +497,7 @@ struct MainView: View {
     }
 
     private var waitingBadgeCount: Int {
-        orb.state.tabs.reduce(0) { $0 + $1.unread + ($1.ask == nil ? 0 : 1) }
+        orb.state.tabs.count { $0.unread > 0 || $0.ask != nil }
     }
 
     private func syncSubscriptions() {

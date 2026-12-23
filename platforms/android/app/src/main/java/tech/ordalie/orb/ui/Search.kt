@@ -189,10 +189,10 @@ fun SearchWindow(c: Ctx, close: () -> Unit) = BoxWithConstraints(Modifier.fillMa
     Search(
         c, close,
         Modifier.align(Alignment.TopCenter).padding(top = maxHeight / 5).width(minOf(640.dp, maxWidth - 32.dp)).heightIn(max = 560.dp)
-            .dropShadow(Bubble, Shadow(radius = 6.dp, color = Color.Black, offset = DpOffset(0.dp, 2.dp), alpha = if (dark) 0.4f else 0.06f))
-            .dropShadow(Bubble, Shadow(radius = 50.dp, color = Color.Black, offset = DpOffset(0.dp, 18.dp), alpha = if (dark) 0.6f else 0.16f))
-            .clip(Bubble).background(if (dark) Color(0xFF1C1D1B) else Color(0xFFEDEDEB))
-            .border(1.dp, if (dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.09f), Bubble)
+            .dropShadow(Frame, Shadow(radius = 6.dp, color = Color.Black, offset = DpOffset(0.dp, 2.dp), alpha = if (dark) 0.4f else 0.06f))
+            .dropShadow(Frame, Shadow(radius = 50.dp, color = Color.Black, offset = DpOffset(0.dp, 18.dp), alpha = if (dark) 0.6f else 0.16f))
+            .clip(Frame).background(if (dark) Color(0xFF1C1D1B) else Color(0xFFEDEDEB))
+            .border(1.dp, if (dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.09f), Frame)
             // Taps inside the window stay in it.
             .pointerInput(Unit) { detectTapGestures {} },
         page = false,

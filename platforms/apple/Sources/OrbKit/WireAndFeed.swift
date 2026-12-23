@@ -162,6 +162,12 @@ public enum Message: Sendable {
         return true
     }
 
+    /// The first message that came after the row `seen`; nil when only steps did, or nothing.
+    public func firstNew(after seen: String) -> Row? {
+        guard let i = rows.lastIndex(where: { $0.k == seen }) else { return nil }
+        return rows[(i + 1)...].first { $0.kind != "run" }
+    }
+
     private static func computeTailLines(_ rows: [Row]) -> String {
         let chunks: [String] = rows.suffix(8).compactMap { r in
             let raw: String

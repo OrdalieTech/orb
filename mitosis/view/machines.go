@@ -353,8 +353,8 @@ func (a *App) fetch(m *machine) {
 				observe(m.instances, found, m.read, time.Now().UnixMilli())
 				m.instances, m.read, m.retryAt = found, true, time.Time{}
 				for key := range a.archived {
-					if peer, session, _ := strings.Cut(key, "|"); peer == m.id && !slices.ContainsFunc(found, func(i instance) bool { return i.session == session }) {
-						delete(a.archived, key) // no Orb holds it any more: the catalog alone speaks for it
+					if peer, session, _ := strings.Cut(key, "|"); peer == m.id && !a.holds(m, session) {
+						delete(a.archived, key) // nothing holds it any more: the catalog alone speaks for it
 					}
 				}
 				if len(found) > 0 || peer != a.self {
@@ -426,6 +426,23 @@ func observe(was, found []instance, read bool, now int64) {
 	}
 }
 
+// holds is whether one of m's Orbs or a tab here has session, which its catalog may not list. Until
+// its Orbs are first read, any may.
+func (a *App) holds(m *machine, session string) bool {
+	return !m.read || a.threadTab(m.id, session) != nil || slices.ContainsFunc(m.instances, func(i instance) bool { return i.session == session })
+}
+
+// markArchived remembers that session is archived, not new, for as long as something holds it.
+func (a *App) markArchived(m *machine, session string) {
+	if !a.holds(m, session) {
+		return
+	}
+	if a.archived == nil {
+		a.archived = map[string]bool{}
+	}
+	a.archived[m.id+"|"+session] = true
+}
+
 // readCatalog runs under a.mu. An invalidation during pagination supersedes the whole read.
 func (a *App) readCatalog(m *machine) {
 	if m.loading {
@@ -465,17 +482,14 @@ func (a *App) loadThreads(m *machine, prevDigest string) {
 		if err = a.remote(ctx, peer, "host.sessions", params, &page); err != nil {
 			break
 		}
-		if cursor == "" && page.Unchanged {
-			unchanged = true
-			if page.Digest != "" {
-				newDigest = page.Digest
-			} else {
-				newDigest = prevDigest
-			}
-			break
-		}
-		if cursor == "" && page.Cursor == "" {
+		// Every page gives the digest of the whole list; a list that changed while it was read has none.
+		if cursor == "" {
 			newDigest = page.Digest
+		} else if page.Digest != newDigest {
+			newDigest = ""
+		}
+		if unchanged = page.Unchanged; unchanged {
+			break
 		}
 		host, version = page.Host, page.Version
 		for _, it := range page.Items {
@@ -506,6 +520,21 @@ func (a *App) loadThreads(m *machine, prevDigest string) {
 	case err == nil && unchanged:
 		m.threadsDigest, m.launch, m.loadDone, m.outdated, m.retryAt = newDigest, true, true, false, time.Time{}
 	case err == nil:
+		// Archived or brought back from another device, what is held here follows.
+		for _, th := range found {
+			delete(a.archived, peer+"|"+th.id)
+		}
+		known := slices.Clone(m.threads)
+		for _, t := range a.tabs {
+			if t.Peer == peer && t.restored {
+				known, t.restored = append(known, thread{id: t.session}), false
+			}
+		}
+		for _, th := range known {
+			if cursor == "" && !slices.ContainsFunc(found, func(f thread) bool { return f.id == th.id }) {
+				a.markArchived(m, th.id)
+			}
+		}
 		m.threads, m.threadsDigest, m.launch, m.version, m.loadDone, m.outdated, m.retryAt = found, newDigest, true, version, true, false, time.Time{}
 		if peer != a.self {
 			m.state = "connected"
@@ -738,19 +767,15 @@ func (a *App) tabTitle(peer, session string) string {
 	return ""
 }
 
-// launch starts Orb on a machine, in a folder (the home folder when none) on a new thread or on a
-// stored thread, and returns the thread as soon as its Orb is on Mitosis.
-func (a *App) launch(peer, cwd, session string) (string, error) {
-	params := map[string]string{"cwd": cmp.Or(cwd, "~")}
-	if session != "" {
-		params = map[string]string{"session_id": session}
-	}
+// launch starts Orb on a machine, in a folder (the home folder when none) on a new thread, and
+// returns the thread as soon as its Orb is on Mitosis.
+func (a *App) launch(peer, cwd string) (string, error) {
 	var r struct {
 		ID string `json:"session_id"`
 	}
 	ctx, cancel := context.WithTimeout(a.ctx, time.Minute)
 	defer cancel()
-	err := a.launchError(a.remote(ctx, peer, "host.launch", params, &r))
+	err := a.launchError(a.remote(ctx, peer, "host.launch", map[string]string{"cwd": cmp.Or(cwd, "~")}, &r))
 	return r.ID, err
 }
 
@@ -774,7 +799,8 @@ func (a *App) launchError(err error) error {
 }
 
 // open loads a row of Home or a picker ("t:<machine>|<thread>", "i:<thread>" for one an Orb runs)
-// as the conversation seen last: its tab if loaded, the Orb that has it open, or one started on it.
+// as the conversation seen last: its tab if loaded, the Orb that has it open, or the thread as its
+// machine keeps it while an Orb starts on it (tab.step), so opening never waits for that Orb.
 func (a *App) open(key string) (any, error) {
 	kind, rest, _ := strings.Cut(key, ":")
 	a.mu.Lock()
@@ -796,8 +822,8 @@ func (a *App) open(key string) (any, error) {
 	}
 	m := a.machine(peer)
 	t := a.threadTab(peer, session)
-	if t == nil && m != nil && running {
-		t = a.load(m, session)
+	if t == nil && m != nil && session != "" {
+		t = a.load(m, session, running)
 	}
 	if t != nil {
 		t.seen = time.Now()
@@ -805,19 +831,16 @@ func (a *App) open(key string) (any, error) {
 		a.flush()
 	}
 	a.mu.Unlock()
-	if t != nil {
-		return map[string]string{"tab": t.ID}, nil
-	}
-	if m == nil || session == "" {
+	if t == nil {
 		return nil, errors.New("nothing to open there")
 	}
-	return a.start(peer, "", session, "")
+	return map[string]string{"tab": t.ID}, nil
 }
 
-// load loads a conversation an Orb runs on m, titled from the start, as start does, so it never
-// shows its folder's name meanwhile. Called with the lock held.
-func (a *App) load(m *machine, session string) *tab {
-	t := a.newTab(m.id, a.name(m), session, true)
+// load loads a conversation of m, one an Orb runs there or not, titled from the start, as start
+// does, so it never shows its folder's name meanwhile. Called with the lock held.
+func (a *App) load(m *machine, session string, running bool) *tab {
+	t := a.newTab(m.id, a.name(m), session, running)
 	for _, i := range m.instances {
 		if i.session == session {
 			t.Title, t.Busy = i.title, i.busy
@@ -831,9 +854,9 @@ func (a *App) load(m *machine, session string) *tab {
 	return t
 }
 
-// start starts Orb on a machine, in a folder or on a thread, opens it in a tab and sends [text]
+// start starts Orb on a machine, in a folder, opens it in a tab and sends [text]
 // once it is ready; Launching says how it goes.
-func (a *App) start(peer, cwd, session, text string) (any, error) {
+func (a *App) start(peer, cwd, text string) (any, error) {
 	a.mu.Lock()
 	m := a.machine(peer)
 	if m == nil {
@@ -844,7 +867,7 @@ func (a *App) start(peer, cwd, session, text string) (any, error) {
 	a.launching = "starting Orb on " + where + "…"
 	a.flush()
 	a.mu.Unlock()
-	session, err := a.launch(peer, cwd, session)
+	session, err := a.launch(peer, cwd)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	defer a.flush()
@@ -857,11 +880,6 @@ func (a *App) start(peer, cwd, session, text string) (any, error) {
 	t.seen = time.Now() // the app shows it next: it stays loaded until then
 	// Titled from the start, so it never shows its folder's name while its Orb describes itself.
 	t.Title = headline(text, 48)
-	for _, th := range m.threads {
-		if th.id == session {
-			t.Title = th.title
-		}
-	}
 	if text != "" {
 		t.prompt(text)
 	}
@@ -883,7 +901,7 @@ func (a *App) sendHome(text string) (any, error) {
 	a.mu.Lock()
 	self := a.self
 	a.mu.Unlock()
-	return a.start(self, a.o.CWD, "", text)
+	return a.start(self, a.o.CWD, text)
 }
 
 // renameThread names a thread from Home through the Orb that has it open, its machine starting one

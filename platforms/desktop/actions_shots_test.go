@@ -15,7 +15,7 @@ import (
 func TestActionsShots(t *testing.T) {
 	dir := os.Getenv("ORB_ACTIONS_SHOT_DIR")
 	if dir == "" {
-		t.Skip("set ORB_ACTIONS_SHOT_DIR to draw the message menus and the pill")
+		t.Skip("set ORB_ACTIONS_SHOT_DIR to draw the message menus")
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -67,21 +67,5 @@ func TestActionsShots(t *testing.T) {
 			frames(tt, o)
 			savePNG(t, filepath.Join(dir, c.name+"-"+theme+".png"), tt.Image())
 		}
-
-		// The pill: one step, then the next flying in, caught half-way.
-		now := time.Now().UnixMilli()
-		a, tt, o := open(dark)
-		o.state.Tabs[0].Busy, o.state.Tabs[0].Since = true, now-42_000
-		o.state.Tabs[0].Trace = &Trace{At: now, CPS: []int{0, 0, 40, 180, 260, 210, 90, 30, 0, 0, 120, 240, 300, 220, 60, 0, 0, 0, 80, 140}}
-		o.state.Tabs[0].Processes = []Process{{ID: "t1", Kind: "tool", Verb: "running", Target: "go test ./limiter/...", State: "running", Started: now - 3000}}
-		a.bumpData()
-		frames(tt, o)
-		savePNG(t, filepath.Join(dir, "pill-step-"+theme+".png"), tt.Image())
-		o.state.Tabs[0].Processes = []Process{{ID: "t2", Kind: "tool", Verb: "editing", Target: "limiter/bucket.go", State: "running", Started: now}}
-		a.bumpData()
-		tt.Frame()
-		tt.Advance(8 * time.Millisecond)
-		tt.Frame()
-		savePNG(t, filepath.Join(dir, "pill-flying-"+theme+".png"), tt.Image())
 	}
 }

@@ -7,7 +7,6 @@ import (
 	"math"
 	"runtime"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -29,16 +28,13 @@ func illustration(name string) *ui.SVG {
 }
 
 var (
-	ordalie      = illustration("ordalie.svg")
-	fieldArt     = illustration("field.svg")
-	intervention = illustration("intervention.svg")
+	fieldArt = illustration("field.svg")
 )
 
 var (
 	texte = style.Hex("#FFFFFF")
 	// rupture is the needs-you fill (stamp, question takeover); text on panes takes pal.ruptureInk.
 	rupture  = style.LightDark(style.Hex("#EC401A"), style.Hex("#FF4E26"))
-	blue     = style.Hex("#0044CC")
 	charcoal = style.Hex("#161614")
 )
 
@@ -95,18 +91,17 @@ const (
 	secondary, navSize, prose     = 12.5, 14, 15.5
 	medium, strong                = 500, 600
 	margin                        = 16
-	// Radius 2 for stamps and keys, 4 for rows, chips, code, buttons and the send button, 6 for
-	// bubbles, choices and the composer. Floating controls are fully round: the running pill is a
-	// capsule, its radius half its height. Nothing else is round.
-	soft, pane, rowR, bubbleR, composerR = 2, 4, 4, 6, 6
-	pillH                                = 30
+	// Radius 2 for stamps and key glyphs, 6 for a choice inside segmented keys, 8 for rows, chips, code, buttons and the send button, 10 for
+	// bubbles and choices, 12 for the composer, menus, panels and grouped cards, 16 for windows, so
+	// a row inset in a panel or window curves with it. Floating controls are fully round.
+	soft, keyR, pane, rowR, bubbleR, composerR, panelR, windowR = 2, 6, 8, 8, 10, 12, 12, 16
 	// Two voices: Orb Sans for what people read and write, Term Curly for what machines produce.
 	sans, mono = "Orb Sans", "Iosevka Term Curly"
 	human      = sans + ", " + mono + ", sans-serif"
 	machine    = mono + ", monospace"
 )
 
-// float is the fill of what floats over content (composer, running pill, menus, sheets): one
+// float is the fill of what floats over content (composer, menus, sheets): one
 // step brighter than what is under it, raised in light and recessed in dark. The composer, menus
 // and sheets stay flat; only floating controls add a shadow.
 func (pl *palette) float() style.Color {
@@ -116,20 +111,12 @@ func (pl *palette) float() style.Color {
 	return pl.raised
 }
 
-// pillShadow is the one soft shadow the running pill and the new message chip lift with, the
-// same in both themes: 0 1px 3px, black at 5%, lighter than other floating controls'. Floating over
-// the log, over a code block of their own fill too, they keep a faint edge (floatEdge). Content
-// surfaces never cast one.
-var pillShadow = style.Shadow(floatEdge, style.BoxShadow{Y: 1, Blur: 3, Color: style.RGBA(0, 0, 0, 0.05)})
-
-// floatShadow is a floating control's one soft shadow (the jump to latest key): 6%, lighter than
-// the running pill's, with the same faint edge.
-var floatShadow = style.Shadow(floatEdge, style.BoxShadow{Y: 2, Blur: 8, Color: style.RGBA(0, 0, 0, 0.06)})
-
-// floatEdge is a floating control's edge over the log: 1px, black at 5% in light and white at 6% in
-// dark, fainter than a panel's hairline, so a pill over a code block of the same fill still reads
-// as over it.
-var floatEdge = style.BoxShadow{Spread: 1, Color: style.LightDark(style.RGBA(0, 0, 0, 0.05), style.RGBA(255, 255, 255, 0.06))}
+// floatShadow is a floating control's one soft shadow (the jump to latest key): 6%, with a faint
+// 1px edge, so the key still reads as over a code block of its own fill.
+var floatShadow = style.Shadow(
+	style.BoxShadow{Spread: 1, Color: style.LightDark(style.RGBA(0, 0, 0, 0.05), style.RGBA(255, 255, 255, 0.06))},
+	style.BoxShadow{Y: 2, Blur: 8, Color: style.RGBA(0, 0, 0, 0.06)},
+)
 
 // A panel or window over content (the model panel, menus, pickers, the Settings window) has a
 // hairline edge, 1px black at 9% in light and white at 8% in dark, drawn as a shadow so it follows
@@ -146,7 +133,8 @@ var (
 // border; the system's menus take no style.
 func panelMenu(fill func(*ui.Menu)) func(*ui.Menu) {
 	return func(m *ui.Menu) {
-		m.Style(style.BorderWidth(0), panelShadow)
+		m.Style(style.BorderWidth(0), style.Radius(panelR), panelShadow)
+		m.ItemStyle(style.Radius(rowR))
 		fill(m)
 	}
 }
@@ -169,24 +157,17 @@ func (pl *palette) failInk() style.Color {
 	return pl.crimson
 }
 
-// code sets text in the machine voice.
-func code() style.Attr { return style.Font(machine) }
-
 // Motion, in Emil Kowalski's terms: strong curves rather than the built-in ones, and UI under 300 ms.
 // Entering and pressing ease out; what moves on screen eases in and out. Nothing a key does animates.
 var (
-	easeOut   = ui.CubicBezier(0.23, 1, 0.32, 1)
-	easeInOut = ui.CubicBezier(0.77, 0, 0.175, 1)
-	drawer    = ui.CubicBezier(0.32, 0.72, 0, 1)
+	easeOut = ui.CubicBezier(0.23, 1, 0.32, 1)
+	drawer  = ui.CubicBezier(0.32, 0.72, 0, 1)
 
 	pressing = ui.Animation{Duration: 100 * time.Millisecond, Ease: easeOut}                            // a press gives way
 	hovering = ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.CubicBezier(0.25, 0.1, 0.25, 1)} // a colour, eased both ways
 	opening  = ui.Animation{Duration: 160 * time.Millisecond, Ease: easeOut}                            // menus, pickers, folds
-	// A tab's content coming in under its bar, by pointer only: quick and short.
-	switching = ui.Animation{Duration: 180 * time.Millisecond, Ease: easeOut}
 	// A passing note rises and sinks, softer than the rest.
 	passing = ui.Animation{Duration: 400 * time.Millisecond, Ease: ui.CubicBezier(0.25, 0.1, 0.25, 1)}
-	showing = ui.Animation{Duration: 250 * time.Millisecond, Ease: easeOut} // dialogs
 	// Tiles taking new places, and a transcript following what streams in: a spring keeps its pace
 	// when more comes on the way.
 	moving = ui.Animation{Spring: ui.SpringOptions{Duration: 300 * time.Millisecond}}
@@ -493,64 +474,6 @@ func fieldInput(sig *ui.Signal[string]) *ui.TextInputElement {
 // at as at the display's: something works for minutes, and the window draws only the dot meanwhile.
 const beat, beatRate = 1400 * time.Millisecond, 20
 
-// peerActivityLabel summarizes a peer's running processes, separating actively working agents
-// from idle open sessions.
-func peerActivityLabel(running []Running) (text string, working int) {
-	for _, r := range running {
-		if r.Busy {
-			working++
-		}
-	}
-	idle := len(running) - working
-	switch {
-	case len(running) == 0:
-		return "0 open", 0
-	case working == 0:
-		return fmt.Sprintf("%d open", idle), 0
-	case idle == 0:
-		return fmt.Sprintf("%d working", working), working
-	default:
-		return fmt.Sprintf("%d working · %d open", working, idle), working
-	}
-}
-
-// tabBusyLabel returns a concise active step label for a busy conversation (e.g., "ran · running"
-// or "working"), or "" when the conversation is idle.
-func tabBusyLabel(t Tab, rows []Row) string {
-	if !t.Busy {
-		return ""
-	}
-	for i := len(rows) - 1; i >= 0; i-- {
-		r := rows[i]
-		if !r.Live {
-			continue
-		}
-		if r.Kind == "run" {
-			for j := len(r.Actions) - 1; j >= 0; j-- {
-				if r.Actions[j].Live {
-					return r.Actions[j].Did + " · running"
-				}
-			}
-			if len(r.Actions) == 1 {
-				return r.Actions[0].Did + " · running"
-			}
-			if s := strings.TrimSpace(r.Now); s != "" {
-				return s
-			}
-			if s := strings.TrimSpace(said(r.Say)); s != "" {
-				return s
-			}
-		}
-		if r.Kind == "peer" && r.Exchange != nil && r.Exchange.Who != "" {
-			return r.Exchange.Who + " · running"
-		}
-	}
-	if s := strings.TrimSpace(t.Status); s != "" {
-		return s
-	}
-	return "working"
-}
-
 // quietAnim pauses continuous per-frame loader/pulse repaints inside off-center desaturated
 // carousel cards so GPU shader layers never re-rasterize 20–120 times/sec while resting on the side.
 var quietAnim bool
@@ -616,15 +539,6 @@ func agentSignal(live, waiting bool) {
 	})
 }
 
-func dotLeader() {
-	ink := p().meta.Alpha(0.6)
-	ui.Box().Style(style.Grow(1), style.Height(2)).Draw(func(pt *ui.Painter, r ui.Rect) {
-		for x := float32(4); x < r.W-4; x += 6 {
-			pt.Fill(ui.Rect{X: r.X + x, Y: r.Y, W: 2, H: 2}, ink, 1)
-		}
-	})
-}
-
 // dot marks what lives: round, or square for where a session runs; it pulses while it works.
 func dot(color style.Color, size float32, pulse, square bool) ui.Element {
 	c := ui.Current()
@@ -649,13 +563,6 @@ func dot(color style.Color, size float32, pulse, square bool) ui.Element {
 // monoRender desaturates unfocused parallel panes (carousel neighbors and unfocused splits)
 // to 0% saturation so full color returns smoothly only on the focused pane.
 var monoRender bool
-
-func signalInk(c style.Color) style.Color {
-	if monoRender {
-		return p().mute
-	}
-	return c
-}
 
 // where is where a session runs, as its device diamond: the ink for this computer, a paired
 // device's own hue, amber when input is needed.
@@ -749,35 +656,3 @@ func ago(ms int64) string {
 }
 
 func abs(x float32) float32 { return max(x, -x) }
-
-// Context usage, in tenths of a full window.
-func gauge(value float64, alarm float64) ui.Element {
-	pal := p()
-	const segments = 10
-	lit := int(value*segments + 0.5)
-	return ui.Row().Style(style.Gap(1), style.NoShrink(true)).Children(func() {
-		for i := range segments {
-			ink := pal.rule
-			switch {
-			case i < lit && value > alarm:
-				ink = rupture
-			case i < lit:
-				ink = pal.fg
-			}
-			// A change runs along the segments, 15 ms apart, as a reading climbs on a NERV screen.
-			ui.Box().Key(i).Style(style.Width(3), style.Height(8), style.Background(ink), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: easeOut, Delay: time.Duration(i) * 15 * time.Millisecond}, Colors: true}))
-		}
-	})
-}
-
-// hudLabel is a plain normal-case section heading with an optional trailing state.
-func hudLabel(_ int, name, state string) ui.Element {
-	pal := p()
-	return ui.Row().Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
-		ui.Text(name).Style(style.FontSize(small), style.FontWeight(style.Weight(strong)), style.TextColor(pal.fg), style.Shrink(1), style.MinWidth(0))
-		ui.Spacer()
-		if state != "" {
-			ui.Text(state).Style(style.FontSize(small), style.TextColor(pal.meta), style.NoShrink(true))
-		}
-	})
-}

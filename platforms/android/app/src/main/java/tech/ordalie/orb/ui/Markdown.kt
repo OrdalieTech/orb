@@ -216,7 +216,7 @@ private fun Figure(b: Block, modifier: Modifier, figures: Figures?, onFile: ((St
     }
 }
 
-/** Code on its own ground, radius 4, its language and copy above it, coloured as the desktop colours it.
+/** Code on its own ground, its language and copy above it, coloured as the desktop colours it.
  *  It wraps, so a long line reads without sideways scrolling (a swipe to the right over it goes
  *  back), and a line that wraps goes on under its own indent; a drawing scrolls, its lines flush. */
 @Composable

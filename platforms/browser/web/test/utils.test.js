@@ -9,7 +9,6 @@ import {
   tidy,
   peerActivity,
   busyActivity,
-  collectTabActivity,
   isSafeHref,
   tokenizeText,
   createImageCache,
@@ -94,104 +93,6 @@ test("busyActivity returns active tool verb, live run now, tab status, or workin
     ]),
     "ran · running",
   );
-});
-
-test("collectTabActivity returns empty when idle or plain thinking with no child processes", () => {
-  assert.deepEqual(collectTabActivity(null, []), { input: null, processes: [], summary: "" });
-
-  const idle = collectTabActivity(
-    { id: "t1", title: "idle", busy: false, ask: null },
-    [{ k: "r1", kind: "run", live: true, actions: [{ k: "a1", verb: "bash", did: "ran", target: "go test", live: true }] }],
-  );
-  assert.equal(idle.input, null);
-  assert.deepEqual(idle.processes, []);
-  assert.equal(idle.summary, "");
-
-  const thinking = collectTabActivity(
-    { id: "t-bg", title: "audit SQL", busy: true, streaming: true, ask: null, status: "analyzing diff…" },
-    [{ k: "r1", kind: "run", live: true, actions: [{ k: "a1", verb: "read", did: "read", target: "a.go", live: false }] }],
-  );
-  assert.equal(thinking.input, null);
-  assert.deepEqual(thinking.processes, []);
-  assert.equal(thinking.summary, "");
-});
-
-test("collectTabActivity collects live tools, live subagents, and pending input for a single tab", () => {
-  const tab = { id: "t-run", title: "refactor auth", busy: true, ask: null, status: "" };
-  const rows = [
-    {
-      k: "r1",
-      kind: "run",
-      live: true,
-      actions: [
-        { k: "a1", verb: "read", did: "read", target: "auth.go", live: false },
-        { k: "a2", verb: "bash", did: "ran", target: "go test -race ./internal/auth/...", live: true },
-      ],
-    },
-    {
-      k: "r2",
-      kind: "peer",
-      live: true,
-      exchange: { scope: "subagent", who: "scout", text: "inspect locks", steps: "read auth.go", live: true },
-    },
-  ];
-
-  const res = collectTabActivity(tab, rows);
-  assert.equal(res.input, null);
-  assert.equal(res.processes.length, 2);
-  assert.equal(res.processes[0].verb, "ran");
-  assert.equal(res.processes[0].target, "go test -race ./internal/auth/...");
-  assert.equal(res.processes[0].kind, "action");
-  assert.equal(res.processes[1].kind, "subagent");
-  assert.equal(res.processes[1].verb, "scout");
-  assert.equal(res.summary, "ran: go test -race ./internal/auth/... · scout");
-
-  const askRes = collectTabActivity(
-    { id: "t-ask", title: "release preflight", busy: false, ask: { title: "Approve migration lock check?" } },
-    [],
-  );
-  assert.deepEqual(askRes.input, { prompt: "Approve migration lock check?" });
-  assert.deepEqual(askRes.processes, []);
-  assert.equal(askRes.summary, "input · Approve migration lock check?");
-});
-
-test("collectTabActivity decomposes tab.processes directly without collapsing parallel scouts", () => {
-  const tab = {
-    id: "t-decomp",
-    title: "polish pass",
-    busy: true,
-    ask: null,
-    processes: [
-      { key: "p1", kind: "subagent", verb: "scout", target: "inspect Ghostty", detail: "reading tile CSS", state: "running" },
-      { key: "p2", kind: "subagent", verb: "scout", target: "audit shortcuts", detail: "checking actions", state: "running" },
-      { key: "p3", kind: "job", verb: "job", target: "npm run build", detail: "bundling web", state: "running" },
-    ],
-  };
-
-  const res = collectTabActivity(tab, []);
-  assert.equal(res.input, null);
-  assert.equal(res.processes.length, 3);
-  assert.deepEqual(
-    res.processes.map(p => [p.key, p.verb, p.target, p.detail, p.kind, p.state]),
-    [
-      ["p1", "scout", "inspect Ghostty", "reading tile CSS", "subagent", "running"],
-      ["p2", "scout", "audit shortcuts", "checking actions", "subagent", "running"],
-      ["p3", "job", "npm run build", "bundling web", "job", "running"],
-    ],
-  );
-  assert.equal(res.summary, "2 scouts · 1 job");
-  assert.ok(!res.summary.includes("scout, scout"));
-
-  const single = collectTabActivity(
-    {
-      id: "t-one",
-      busy: true,
-      processes: [{ key: "s1", kind: "subagent", verb: "scout", target: "inspect Ghostty", state: "running" }],
-    },
-    [],
-  );
-  assert.equal(single.processes.length, 1);
-  assert.equal(single.summary, "scout · inspect Ghostty");
 });
 
 test("isSafeHref allows http, https, and mailto and rejects unsafe schemes", () => {
@@ -409,38 +310,6 @@ test("extractInvitationFromURL supports #join=, #orb-mitosis:v1:, ?join=, and ig
   assert.equal(extractInvitationFromURL({ hash: "", search: `?mock=1&join=${encodeURIComponent(token)}` }), token);
   assert.equal(extractInvitationFromURL({ hash: "#section-1", search: "?foo=bar" }), "");
   assert.equal(extractInvitationFromURL({ hash: "", search: "" }), "");
-});
-
-test("collectTabActivity decomposes stacked peer ex.children and preserves state", () => {
-  const act = collectTabActivity(
-    { id: "t1", busy: true },
-    [
-      {
-        k: "peer-batch",
-        kind: "peer",
-        live: true,
-        exchange: {
-          scope: "subagent",
-          who: "3 subagents",
-          live: true,
-          children: [
-            { key: "c1", who: "scout", text: "Map URL hash handlers", steps: "grep store.svelte.js", state: "completed", live: false },
-            { key: "c2", who: "worker", text: "Build stacked UI rows", steps: "edit LiveActivityBar.svelte", state: "running", live: true },
-            { key: "c3", who: "reviewer", text: "Verify mobile Safari", steps: "npm test", state: "queued", live: false },
-          ],
-        },
-      },
-    ],
-  );
-  assert.equal(act.processes.length, 3);
-  assert.deepEqual(
-    act.processes.map(p => [p.verb, p.state, p.target]),
-    [
-      ["scout", "completed", "Map URL hash handlers"],
-      ["worker", "running", "Build stacked UI rows"],
-      ["reviewer", "queued", "Verify mobile Safari"],
-    ],
-  );
 });
 
 test("qrToSvg generates a valid SVG QR code for pairing URLs", () => {

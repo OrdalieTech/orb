@@ -319,7 +319,7 @@ func (a *app) promptBox(t *Tab) {
 							chip := ui.Row().Key("att:"+att.id).Style(s.Padding(3, 6, 3, 4), s.Gap(6), s.Radius(rowR), s.Background(pal.onFloat()), s.Align(s.Center))
 							chip.Children(func() {
 								if att.thumb != nil {
-									ui.Image(att.thumb).Style(s.Width(24), s.Height(24), s.Radius(4))
+									ui.Image(att.thumb).Style(s.Width(24), s.Height(24), s.Radius(keyR))
 								}
 								ui.Text(att.name).Style(s.Font(machine), s.MaxWidth(150), s.FontSize(12), s.TextColor(pal.fg), s.SingleLine(true))
 								if att.uploading {
@@ -575,48 +575,6 @@ func quotePath(p string) string {
 	return p
 }
 
-// The box reaches past the reading column by overhang a side, and sets its text at inset, so the
-// text lines up with the column's and the controls' marks with the text.
-const overhang, inset = 8, overhang + margin
-
-// control is a quiet button in the prompt box: its content on no ground until the pointer is over it.
-func control(body func()) ui.Element {
-	return hover(ui.Row().Style(s.Height(30), s.Padding(0, 9), s.Gap(7), s.Radius(pane)), p().bg).Children(body)
-}
-
-// round is the prompt box's one action: a filled circle with its painted mark.
-func round(mark string, fill, ink s.Color) ui.Element {
-	return ui.Row().Style(s.Width(30), s.Height(30), s.Radius(rowR), s.Background(fill), s.Justify(s.Center), s.Align(s.Center)).Children(func() {
-		ui.Box().Style(s.Width(16), s.Height(16)).Draw(func(pt *ui.Painter, r ui.Rect) {
-			cx, cy := r.X+r.W/2, r.Y+r.H/2
-			switch mark {
-			case "■":
-				pt.Fill(ui.Rect{X: cx - 5.25, Y: cy - 5.25, W: 10.5, H: 10.5}, ink, 2.2)
-			case "↑":
-				pt.Line(cx, cy+5, cx, cy-4.5, 2.2, ink)
-				pt.StrokePolyline([][2]float32{
-					{cx - 4.5, cy - 0.5},
-					{cx, cy - 5},
-					{cx + 4.5, cy - 0.5},
-				}, 2.2, ink)
-			}
-		})
-	})
-}
-
-// caretDown says a control opens a list.
-func caretDown() {
-	ink := p().meta
-	ui.Box().Style(s.Width(10), s.Height(10)).Draw(func(pt *ui.Painter, r ui.Rect) {
-		cx, cy := r.X+r.W/2, r.Y+r.H/2
-		pt.StrokePolyline([][2]float32{
-			{cx - 3.2, cy - 1.4},
-			{cx, cy + 1.8},
-			{cx + 3.2, cy - 1.4},
-		}, 1.4, ink)
-	})
-}
-
 // isImageFile reports whether name has a common image extension that can be thumbnailed.
 func isImageFile(name string) bool {
 	switch strings.ToLower(filepath.Ext(name)) {
@@ -825,7 +783,7 @@ func (a *app) dropOverlay(pane ui.Element) {
 			s.Right(8),
 			s.Bottom(8),
 			s.Left(8),
-			s.Radius(12),
+			s.Radius(composerR),
 			s.Background(pal.bg.Alpha(0.84)),
 			s.Justify(s.Center),
 			s.Align(s.Center),
@@ -834,7 +792,7 @@ func (a *app) dropOverlay(pane ui.Element) {
 		}).Children(func() {
 			ui.Row().Style(
 				s.Padding(8, 16),
-				s.Radius(8),
+				s.Radius(rowR),
 				s.Background(pal.raised),
 				s.Gap(8),
 				s.Align(s.Center),

@@ -381,6 +381,47 @@ func TestAnAsleepTabShowsItsThreadWhileItsOrbStarts(t *testing.T) {
 	}
 }
 
+// Opening a stored thread that no Orb has open answers at once and shows it as it was, however long
+// its Orb takes to start.
+func TestOpeningASleepingThreadDoesNotWaitForItsOrb(t *testing.T) {
+	c := newClient()
+	started := make(chan struct{})
+	a := New(t.Context(), Options{Name: "this phone", Emit: func(m any) { c.out <- mitosis.JSON(m) }, Call: func(ctx context.Context, method string, params, result any) error {
+		reply := `{"peer_id":"me"}`
+		if method == "remote" {
+			reply = `{}`
+			switch params.(map[string]any)["method"] {
+			case "agent.call", "host.launch":
+				select {
+				case <-started:
+				case <-ctx.Done():
+				}
+				return ctx.Err()
+			case "conversation.describe":
+				reply = `{"target":{"session_id":"s"}}`
+			case "host.read":
+				reply = `{"messages":[{"role":"user","content":"tides?","timestamp":1}],"from":0}`
+			case "events.subscribe":
+				reply = `{"messages":[{"role":"user","content":"tides?","timestamp":1}],"from":0,"cursor":"c"}`
+			}
+		}
+		return json.Unmarshal([]byte(reply), result)
+	}})
+	a.Do([]byte(`{"do":"hello","budget":4}`))
+	a.Do([]byte(`{"do":"visible","on":true}`))
+	c.until(t, "this machine", func() bool { return c.state.Self == "me" })
+	a.Do([]byte(`{"id":"1","do":"open","key":"t:me|s"}`))
+	c.until(t, "the tab before its Orb started", func() bool { return c.replies["1"] != nil })
+	var opened struct{ Tab string }
+	_ = json.Unmarshal(c.replies["1"], &opened)
+	a.Do([]byte(`{"do":"show","tabs":["` + opened.Tab + `"]}`))
+	c.until(t, "the thread while its Orb starts", func() bool {
+		return len(c.rows[opened.Tab]) == 1 && c.tab(opened.Tab).Status == "opening the thread…"
+	})
+	close(started)
+	c.until(t, "its Orb", func() bool { return !c.tab(opened.Tab).Asleep })
+}
+
 // Earlier messages loaded above keep the keys of the rows already drawn, so an app keeps its place.
 func TestEarlierMessagesKeepTheRowsKeys(t *testing.T) {
 	var msgs []json.RawMessage
@@ -1057,7 +1098,6 @@ func TestTabBusyTracksEventsSnapshotAndOpen(t *testing.T) {
 			}
 			return nil
 		}},
-		machines: []*machine{{id: "peer1", host: "lab", state: "connected", instances: []instance{{session: "sess1", title: "Build", busy: true}}}},
 	}
 	tab := &tab{a: a, Tab: Tab{ID: "t1", Peer: "peer1"}, session: "sess1", running: true, pulse: "p1", wake: make(chan struct{}, 1), done: make(chan struct{})}
 	tab.snapshot()
@@ -1073,6 +1113,8 @@ func TestTabBusyTracksEventsSnapshotAndOpen(t *testing.T) {
 	if tab.Busy {
 		t.Fatal("agent_end event did not clear tab busy")
 	}
+	// Known only now: a working set holding it would follow it and take the answers above.
+	a.machines = []*machine{{id: "peer1", host: "lab", state: "connected", instances: []instance{{session: "sess1", title: "Build", busy: true}}}}
 	res, err := a.open("i:sess1")
 	if err != nil {
 		t.Fatalf("open: %v", err)

@@ -503,6 +503,7 @@ func (a *Attachment) Invoke(ctx context.Context, method string, params json.RawM
 			Wait        bool   `json:"wait,omitempty"`
 			State       string `json:"state,omitempty"`
 			Tail        int    `json:"tail,omitempty"`
+			Past        int    `json:"past,omitempty"`
 			Catalog     string `json:"catalog,omitempty"`
 		} `json:"params"`
 	}
@@ -525,6 +526,9 @@ func (a *Attachment) Invoke(ctx context.Context, method string, params json.RawM
 		receipt, err := a.ledger.Get(p.Principal, p.Params.InstanceID, p.Params.OperationID)
 		return mitosis.JSON(receipt), err
 	case "events.subscribe":
+		if p.Params.Past > 0 {
+			return a.past(p.Params.Past, positivePage(p.Limit))
+		}
 		if p.Params.Wait && p.Params.Cursor != "" {
 			return a.await(ctx, p.Params.Cursor, p.Params.State, positivePage(p.Limit))
 		}
@@ -1122,6 +1126,37 @@ func (a *Attachment) list(ctx context.Context, args json.RawMessage) (json.RawMe
 // observe pages a snapshot of the conversation, from offset or, for a new one, its last tail
 // messages (all of them without one: a follower on a phone asks for the end and pages back),
 // or replays the stream after cursor.
+// compacted is what the conversation's latest compaction left out of the messages it goes on with.
+func (a *Attachment) compacted() []session.SessionEntry {
+	s := a.host.Session()
+	if s == nil || s.Manager() == nil {
+		return nil
+	}
+	return session.Compacted(s.Manager().GetBranch())
+}
+
+// past is a page of the compacted messages, the last ones before index end.
+func (a *Attachment) past(end, limit int) (json.RawMessage, error) {
+	entries := a.compacted()
+	from, size := min(end, len(entries)), 0
+	out := struct {
+		Messages []json.RawMessage `json:"messages"`
+		From     int               `json:"from"`
+	}{Messages: []json.RawMessage{}}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for from > 0 && len(out.Messages) < limit {
+		m := json.RawMessage(a.swapImages(session.ReaderMessage(entries[from-1])))
+		if size += len(m); size > protocol.MaxFrame/2 && len(out.Messages) > 0 {
+			break
+		}
+		out.Messages, from = append(out.Messages, m), from-1
+	}
+	slices.Reverse(out.Messages)
+	out.From = from
+	return mitosis.JSON(out), nil
+}
+
 func (a *Attachment) observe(cursor, id, offset string, tail int, limits ...int) (json.RawMessage, error) {
 	limit := protocol.MaxPage
 	if len(limits) > 0 {
@@ -1133,6 +1168,10 @@ func (a *Attachment) observe(cursor, id, offset string, tail int, limits ...int)
 			return nil, err
 		}
 		return mitosis.JSON(out), nil
+	}
+	past := 0
+	if id == "" {
+		past = len(a.compacted())
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -1176,7 +1215,8 @@ func (a *Attachment) observe(cursor, id, offset string, tail int, limits ...int)
 		Cursor     string            `json:"cursor"`
 		Offset     string            `json:"offset,omitempty"`
 		From       uint64            `json:"from,omitempty"` // the index of the first message here
-	}{SnapshotID: id, Partial: snap.partial, Messages: []json.RawMessage{}, Cursor: snap.cursor, From: n}
+		Past       int               `json:"past,omitempty"` // how many messages a compaction left out before the first; past reads them
+	}{SnapshotID: id, Past: past, Partial: snap.partial, Messages: []json.RawMessage{}, Cursor: snap.cursor, From: n}
 	size := 0
 	for n < end && len(out.Messages) < limit {
 		m := snap.messages[int(n)-snap.first]
@@ -1353,14 +1393,18 @@ func (a *Attachment) pulse() string {
 	return base64.RawURLEncoding.EncodeToString(sum[:12])
 }
 
+// isUserMessageEntry reads the entry's decoded message, made once: reading the role from its JSON
+// made every describe of a long thread O(its bytes).
 func isUserMessageEntry(e session.SessionEntry) bool {
-	if e.Type != "message" || len(e.Message) == 0 {
+	if e.Type != "message" {
 		return false
 	}
-	var env struct {
-		Role string `json:"role"`
+	message, err := e.DecodedMessage()
+	if err != nil {
+		return jsonwire.MessageRole(e.Message) == "user"
 	}
-	return json.Unmarshal(e.Message, &env) == nil && env.Role == "user"
+	_, user := message.(*ai.UserMessage)
+	return user
 }
 
 func branchMetadata(mgr *session.SessionManager) ([]string, map[string]BranchInfo) {

@@ -101,7 +101,7 @@ type App struct {
 	machines   []*machine
 	tabs       []*tab              // the working set (keep), in Home's order
 	unloaded   map[string]unloaded // what the conversations unloaded since the app started had, by peer|session
-	archived   map[string]bool     // by peer|session: archived from here while one of its Orbs holds it, kept with the working set
+	archived   map[string]bool     // by peer|session: archived while one of its Orbs or a tab holds it, kept with the working set
 	visible    bool
 	budget     int
 	claim      *Claim
@@ -118,6 +118,7 @@ type App struct {
 	prefs      ClientPrefs       // flat portable UI preferences
 	saved      []byte            // the tabs last kept
 	asked      map[*tab]bool     // whether each tab had a question pending at the last flush
+	homeDue    bool              // Home is sent shortly (tab.flush)
 	ticking    bool              // the traces' samples move on with time (tick)
 	refreshNow chan struct{}
 }
@@ -143,6 +144,7 @@ func New(ctx context.Context, o Options) *App {
 			continue
 		}
 		t := a.newTab(s.Peer, s.Where, s.Session, false)
+		t.restored = true
 		t.ID, t.Title, t.Unread, t.failed = cmp.Or(s.ID, t.ID), s.Title, max(s.Unread, 0), s.Failed
 		if s.Seen > 0 {
 			t.seen = time.UnixMilli(s.Seen)
@@ -598,7 +600,7 @@ func (a *App) keep() bool {
 			t := a.threadTab(m.id, i.session)
 			switch {
 			case t == nil:
-				t, changed = a.load(m, i.session), true
+				t, changed = a.load(m, i.session, true), true
 			case !t.running || t.gone:
 				// Restored, or its Orb ended there: the one that runs it now is followed.
 				t.running, t.gone, t.cursor, t.from, t.stale, t.Busy = true, false, "", -1, true, t.Busy || i.busy
@@ -651,7 +653,7 @@ func (a *App) unload(t *tab) {
 		a.unloaded = map[string]unloaded{}
 	}
 	a.unloaded[t.Peer+"|"+t.session] = u
-	t.tr, t.rows, t.drawn, t.streamed = transcript{}, nil, nil, output{}
+	t.tr, t.past, t.rows, t.drawn, t.streamed = transcript{}, past{}, nil, nil, output{}
 }
 
 // order puts the working set in Home's order, by latest activity; a conversation Home does not
@@ -683,6 +685,9 @@ func (a *App) flushWith(rebuildHome bool) {
 		machines, entries := a.machinesState()
 		a.order(entries)
 		a.allHome = entries
+		for _, t := range a.tabs {
+			t.listed = t.listing()
+		}
 		shown, hidden := homeWindow(entries, time.Now(), a.older)
 		if b := mitosis.JSON(map[string]any{"t": "home", "machines": machines, "entries": shown, "older": hidden}); !bytes.Equal(b, a.home) {
 			a.home = b
@@ -722,7 +727,7 @@ func (a *App) state() State {
 		n := len(t.tr.items)
 		t.Streaming = n > 0 && t.tr.items[n-1].kind == "s" && t.tr.items[n-1].live
 		t.Remote = t.Peer != a.self
-		t.Asleep = t.gone || !t.running
+		t.Asleep, t.Archived = t.gone || !t.running, a.archived[t.Peer+"|"+t.session]
 		t.Since, t.Trace = t.since(), t.streamed.trace(now)
 		you := lastYou(&t.tr)
 		t.Acting = !t.Remote && t.Busy && you != nil && you.via != ""
@@ -842,7 +847,7 @@ type savedTab struct {
 	Unread                          int   `json:",omitempty"`
 	Seen                            int64 `json:",omitempty"` // when it last showed, Unix ms
 	Failed                          bool  `json:",omitempty"` // its last run failed and it has not shown since
-	// Archived marks no tab: a conversation archived from here while one of its Orbs still held it,
+	// Archived marks no tab: a conversation archived while one of its Orbs or a tab still held it,
 	// kept so it stays off Home after the app restarts, until no Orb holds it.
 	Archived bool `json:",omitempty"`
 }

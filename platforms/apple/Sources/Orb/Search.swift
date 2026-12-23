@@ -14,10 +14,10 @@ struct ConversationSearch: View {
     let sheet: Bool
 
     @State private var query = ""
+    /// Matches the view found that Home does not list.
+    @State private var older: [Entry] = []
     /// The picked row: 0 is New conversation, then the matches in order.
     @State private var picked = 0
-    /// What the view found that Home does not hold (`search` reaches every conversation).
-    @State private var older: [Entry] = []
     @FocusState private var focused: Bool
 
     private var typed: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -42,9 +42,10 @@ struct ConversationSearch: View {
     }
 
     var body: some View {
-        let rows = matches + older
+        let listed = matches
+        let rows = listed + older
         // Typed, the matches stand alone, best first; empty, the list under its date labels.
-        let sections = typed.isEmpty ? dateSections(rows) : [(label: "", rows: matches), (label: "Older", rows: older)].filter { !$0.rows.isEmpty }
+        let sections = typed.isEmpty ? dateSections(rows) : [(label: "", rows: listed), (label: "Older", rows: older)].filter { !$0.rows.isEmpty }
         VStack(spacing: 0) {
             field
             ScrollViewReader { proxy in
@@ -76,7 +77,7 @@ struct ConversationSearch: View {
                             ForEach(section.rows) { e in
                                 let at = (rows.firstIndex { $0.key == e.key } ?? 0) + 1
                                 Button { open(e) } label: {
-                                    ActivityRow(e: e, selected: picked == at, onSide: false)
+                                    ActivityRow(e: e, selected: picked == at, detailed: true)
                                 }
                                 .buttonStyle(.press)
                                 .id(at)
@@ -94,13 +95,12 @@ struct ConversationSearch: View {
         .background(Ink.panel)
         .background(keys(count: rows.count))
         .onChange(of: query) { _, _ in picked = typed.isEmpty || matches.isEmpty ? 0 : 1 }
-        // Home holds a month: the view searches every conversation, and what Home lacks comes after.
         .task(id: typed) {
-            guard !typed.isEmpty else { older = []; return }
-            do { try await Task.sleep(for: .milliseconds(220)) } catch { return }
-            let found = (try? await orb.ask("search", ["text": typed], as: [Entry].self)) ?? []
-            let shown = Set(orb.home.entries.map(\.key))
-            older = found.filter { !shown.contains($0.key) }
+            older = []
+            guard !typed.isEmpty, (try? await Task.sleep(for: .milliseconds(150))) != nil,
+                  let found = try? await orb.ask("search", ["text": typed], as: [Entry].self), !Task.isCancelled else { return }
+            let known = Set(orb.home.entries.map(\.key))
+            older = found.filter { !known.contains($0.key) }
         }
         .onAppear {
             nav.sideSearching = true

@@ -16,7 +16,7 @@ Compose UI ── core/View ── orb app (mitosis/view) ── this phone's Mi
 - `ui/` draws `docs/DESIGN.md` in its two voices, Orb Sans for what people read and Term Curly
   for what machines produce (fonts shared with Desktop via `platforms/desktop/assets`). Home is
   one list of every conversation by activity, search and new above it, the grid button (overview,
-  usage, settings) below; a conversation is its header, log and dock, a swipe away from Home;
+  usage, settings) below; a conversation is its header, log and composer, a swipe away from Home;
   the overview, Usage and the question takeover sit above.
 
 The Gradle task `orbCore` cross-compiles `./cmd/orb` (`GOOS=android GOARCH=arm64 CGO_ENABLED=0`)

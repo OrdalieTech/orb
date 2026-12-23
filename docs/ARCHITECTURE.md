@@ -922,7 +922,7 @@ IDs use 16 random bytes encoded as unpadded base64url. Session/entry IDs remain 
 | `conversation.describe` | `session_id`, optional `catalog` → the holding runtime's generation, session/revision/execution target, optional name/workspace/input request and provider plan limits (`usage`), permitted methods, and models and commands with their `catalog` digest, left out when the request's matches |
 | `agent.call` | optional `session_id` (absent: the default conversation), `method`, `args`, optional `expected` and `operation_id` (filled from the holding runtime when absent) → inspection/list result or durable receipt, with the `session_id` the runtime holds after the call |
 | `operations.get` | `session_id`, `operation_id` → caller-scoped receipt |
-| `events.subscribe` | optional `session_id` (absent means catalog); either replay `cursor`, or optional `snapshot_id` and page `offset` → replay events or frozen transcript page plus cursor and partial message |
+| `events.subscribe` | optional `session_id` (absent means catalog); either replay `cursor`, optional `snapshot_id` and page `offset`, or `past` → replay events; or frozen transcript page plus cursor, partial message and `past`, how many messages a compaction left out before the first; or the page of those ending before index `past` |
 | `events.unsubscribe` | `session_id`, `snapshot_id` → release retained snapshot |
 | `peers.list` | `scope_id`, `have` (the caller's revision by record peer), optional `cursor` → the scoped signed records newer than `have`, and `behind`, the record peers the caller holds newer or alone |
 | `peers.publish` | bounded `records` array → validated, durably merged revisions |

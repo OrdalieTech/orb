@@ -347,8 +347,48 @@ func applyContextEdit(messages []json.RawMessage, replacement json.RawMessage) [
 	return edited
 }
 
+// Compacted is what the path's latest compaction left out of its context, oldest first: the
+// entries a reader can still see as messages and the model no longer does.
+func Compacted(path []SessionEntry) []SessionEntry {
+	kept, compacted := "", false
+	for index := len(path) - 1; index >= 0 && !compacted; index-- {
+		if path[index].Type == "compaction" {
+			kept, compacted, path = path[index].FirstKeptEntryID, true, path[:index]
+		}
+	}
+	if !compacted {
+		return nil
+	}
+	var out []SessionEntry
+	for _, entry := range path {
+		if entry.ID == kept {
+			break
+		}
+		switch entry.Type {
+		case "message", "custom_message", "compaction", "branch_summary":
+			if !isSystemMessageEntry(entry) && (entry.Type != "branch_summary" || entry.Summary != "") {
+				out = append(out, entry)
+			}
+		}
+	}
+	return out
+}
+
+// ReaderMessage is a Compacted entry as the message it was.
+func ReaderMessage(entry SessionEntry) json.RawMessage {
+	messages := entryContextMessages(entry)
+	return messages[len(messages)-1]
+}
+
 func isSystemMessageEntry(entry SessionEntry) bool {
-	return entry.Type == "message" && jsonwire.MessageRole(entry.Message) == "system"
+	if entry.Type != "message" {
+		return false
+	}
+	if entry.decoded != nil {
+		_, system := entry.decoded.(*ai.SystemMessage)
+		return system
+	}
+	return jsonwire.MessageRole(entry.Message) == "system"
 }
 
 // normalizeMessageContent gives a message without content an empty one. An

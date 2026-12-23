@@ -1,43 +1,58 @@
 import OrbKit
 import SwiftUI
 
-/// One conversation in the activity list: two lines and no prefix of any kind (no stamp, trace or
-/// diamond in front). Line one is the title and, right-aligned, the age, or the running time in
-/// amber Light numerals while working, or `now` in red ink when it needs you. Line two is a plain
-/// subtitle: the device name, then the question in red ink, the current step while working, or
-/// `Failed: …`; the folder when nothing else is said. The list is never grouped by device.
+/// One conversation in the activity list, with no prefix of any kind: the title and, right-aligned,
+/// another device's name, then the age, the running time in amber Light numerals while working or
+/// `now` in red ink when it needs you, then the dot of an unread answer. A second line opens only
+/// for the question, the current step or a failure; search (`detailed`) always says the device and
+/// folder there.
 struct ActivityRow: View {
     @Environment(Orb.self) private var orb
     @Environment(\.duo) private var duo
     @Environment(\.accessibilityReduceMotion) private var still
     let e: Entry
     var selected = false
-    var onSide = true
+    var detailed = false
     @State private var hovering = false
 
     var body: some View {
         let kind = StampKind(state: e.state)
+        let second = detailed ? subtitle(kind) : said(kind)
         VStack(alignment: .leading, spacing: 2) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(namedTitle(e.title))
-                    .font(.sans(duo.uiSize, selected || kind == .asking || e.unread > 0 ? .semibold : .regular))
-                    .foregroundStyle(Ink.fg)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                trailing(kind)
+            HStack(spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(namedTitle(e.title))
+                        .font(.sans(duo.uiSize, selected || kind == .asking || e.unread > 0 ? .semibold : .regular))
+                        .foregroundStyle(Ink.fg)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if !detailed && !e.machine.isEmpty && e.machine != orb.state.here && !whereName.isEmpty {
+                        Capped(width: 84) {
+                            Text(whereName).font(.sans(12)).foregroundStyle(Ink.faint).lineLimit(1)
+                        }
+                    }
+                    trailing(kind)
+                }
+                if e.unread > 0 && kind != .asking { UnreadDot() }
             }
-            subtitle(kind)
+            if let second {
+                second
+                    .font(.sans(duo.smallSize))
+                    .lineLimit(1)
+                    .contentTransition(.opacity)
+            }
         }
         .padding(.horizontal, 10)
-        .padding(.top, 7)
-        .padding(.bottom, 8)
+        .padding(.vertical, 7)
+        .frame(minHeight: (duo.mode.isCompact ? 48 : 34) + (second == nil ? 0 : 18))
         .background(selected || hovering ? Ink.sunk : .clear, in: RoundedRectangle(cornerRadius: Metric.row))
         .contentShape(Rectangle())
+        .animation(still ? nil : Motion.out(0.15), value: e.state + "|" + e.detail)
         .onHover { inside in
             withAnimation(still ? nil : Motion.out(0.12)) { hovering = inside }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityValue(kind.word)
+        .accessibilityValue(e.unread > 0 ? "new answer" : kind.word)
     }
 
     private var whereName: String {
@@ -46,7 +61,7 @@ struct ActivityRow: View {
         return orb.machine(e.machine)?.name ?? ""
     }
 
-    /// What the row says after the device: the question, the step or the failure; nil at rest.
+    /// What the conversation says: the question, the step or the failure; nil at rest.
     private func said(_ kind: StampKind) -> Text? {
         guard !e.detail.isEmpty else { return nil }
         switch kind {
@@ -57,26 +72,13 @@ struct ActivityRow: View {
         }
     }
 
-    /// The device name, then what the conversation says; at rest, who started it when another
-    /// agent did (`from mac · Better-orb`), else its folder. The line cross-fades in 150 ms when it
-    /// changes.
-    private func subtitle(_ kind: StampKind) -> some View {
-        let name = whereName
-        let sep = name.isEmpty ? "" : " · "
-        var line = Text(verbatim: name).foregroundStyle(Ink.meta)
-        if let what = said(kind) {
-            line = line + Text(verbatim: sep).foregroundStyle(Ink.meta) + what
-        } else if let from = e.from, !from.who.isEmpty {
-            line = line + Text(verbatim: sep + "from " + from.who).foregroundStyle(Ink.meta)
-        } else if !e.folder.isEmpty {
-            line = line + Text(verbatim: sep + e.folder).foregroundStyle(Ink.meta)
-        }
-        return line
-            .font(.sans(duo.smallSize))
-            .lineLimit(1)
-            .truncationMode(.tail)
-            .contentTransition(.opacity)
-            .animation(still ? nil : Motion.out(0.15), value: e.state + "|" + e.detail)
+    /// The device name, then what the conversation says; at rest, who started it when another agent
+    /// did (`from mac · Better-orb`), else its folder.
+    private func subtitle(_ kind: StampKind) -> Text {
+        let name = Text(verbatim: whereName).foregroundStyle(Ink.meta)
+        let rest = e.from.map { $0.who.isEmpty ? "" : "from " + $0.who } ?? ""
+        let what = said(kind) ?? Text(verbatim: rest.isEmpty ? e.folder : rest).foregroundStyle(Ink.meta)
+        return whereName.isEmpty ? what : name + Text(verbatim: " · ").foregroundStyle(Ink.meta) + what
     }
 
     @ViewBuilder private func trailing(_ kind: StampKind) -> some View {
@@ -97,10 +99,35 @@ struct ActivityRow: View {
         } else if !e.modified.ago.isEmpty {
             Text(e.modified.ago)
                 .font(.sans(size))
-                .foregroundStyle(Ink.faint)
+                .foregroundStyle(e.unread > 0 ? Ink.fg : Ink.faint)
                 .lineLimit(1)
                 .fixedSize()
         }
+    }
+}
+
+/// As wide as its content, up to `width`.
+private struct Capped: Layout {
+    let width: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let ideal = subviews[0].sizeThatFits(.unspecified)
+        return CGSize(width: min(ideal.width, width), height: ideal.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews[0].place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
+
+    func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGFloat? {
+        subviews[0].dimensions(in: ProposedViewSize(bounds.size))[explicit: guide].map { bounds.minY + $0 }
+    }
+}
+
+/// An answer that finished out of sight: a 7px dot at the right end of its conversation's row.
+struct UnreadDot: View {
+    var body: some View {
+        Circle().fill(Ink.active).frame(width: 7, height: 7).accessibilityLabel("New answer")
     }
 }
 
@@ -123,7 +150,6 @@ struct ActivityList: View {
     @Environment(Orb.self) private var orb
     @Environment(Nav.self) private var nav
     @Environment(\.accessibilityReduceMotion) private var still
-    var onSide = true
     var hovering = false
     var bottomInset: CGFloat = 0
 
@@ -134,8 +160,6 @@ struct ActivityList: View {
     @State private var swiped: String? = nil
     /// Just archived, for `Archived · undo` at the foot for 5 s.
     @State private var archived: Entry? = nil
-    /// The `older` count last asked for, so reaching the end asks once per batch.
-    @State private var askedOlder = -1
 
     private var holding: Bool { handsDown || hovering }
 
@@ -143,7 +167,7 @@ struct ActivityList: View {
         let rows = hold.arrange(orb.home.entries, key: \.key)
         let sections = dateSections(rows)
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 1) {
+            LazyVStack(alignment: .leading, spacing: Metric.gap) {
                 if orb.home.machines.isEmpty {
                     Text("Reading conversations…")
                         .font(.sans(13))
@@ -159,7 +183,7 @@ struct ActivityList: View {
                             Button {
                                 if swiped != nil { swiped = nil } else { nav.openEntry(e, orb: orb) }
                             } label: {
-                                ActivityRow(e: e, selected: isSelected(e), onSide: onSide)
+                                ActivityRow(e: e, selected: isSelected(e))
                             }
                             .buttonStyle(.press)
                         }
@@ -167,19 +191,16 @@ struct ActivityList: View {
                         .transition(.opacity.animation(still ? nil : Motion.out(0.15)))
                     }
                 }
-                // Home holds a month; the rest comes a hundred at a time as the end is reached.
                 if orb.home.older > 0 {
-                    Button { askOlder() } label: {
-                        Text("Older conversations · \(orb.home.older)")
-                            .font(.sans(12.5))
-                            .foregroundStyle(Ink.faint)
-                            .padding(.horizontal, 8)
-                            .padding(.top, 14)
-                            .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                    // Reaching it asks for the next ones; each batch is a new row to reach.
+                    Button { orb.send("older") } label: {
+                        DateLabel(text: "Older conversations · \(orb.home.older)", first: false)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.press)
-                    .onAppear { askOlder() }
+                    .id(orb.home.older)
+                    .onAppear { orb.send("older") }
                 }
                 Color.clear.frame(height: max(bottomInset, 22))
             }
@@ -212,7 +233,7 @@ struct ActivityList: View {
                 }
                 .padding(.horizontal, 12)
                 .frame(minHeight: 36)
-                .floating(6)
+                .floating(Metric.row)
                 .padding(.bottom, 10)
                 .transition(.opacity)
                 .task(id: a.key) {
@@ -244,12 +265,6 @@ struct ActivityList: View {
         swiped = nil
         archived = e
         Task { _ = try? await orb.ask("archive", ["key": e.key, "archived": true]) }
-    }
-
-    private func askOlder() {
-        guard askedOlder != orb.home.older else { return }
-        askedOlder = orb.home.older
-        orb.send("older")
     }
 
     private func isSelected(_ e: Entry) -> Bool {
@@ -407,7 +422,7 @@ struct DuoSidebar: View {
                     .padding(.bottom, 6)
             }
 
-            ActivityList(onSide: true, hovering: hovering)
+            ActivityList(hovering: hovering)
 
             // On the unfolded Duo the footer drops into the bottom inset so its grid key sits on the
             // composer's and the rail's bottom line, 22 above the glass: 12 below the 52 row, whose
@@ -460,6 +475,7 @@ struct TabletopWindowStrip: View {
                                 .lineLimit(1)
                                 .frame(maxWidth: 160)
                             chipState(t, kind: kind)
+                            if t.unread > 0 && kind != .asking { UnreadDot() }
                         }
                         .padding(.horizontal, 10)
                         .frame(minHeight: 32)

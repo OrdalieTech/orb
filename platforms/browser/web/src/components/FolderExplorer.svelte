@@ -102,7 +102,6 @@
     <div class="panel">
       <div class="exp-head">
         <div class="hud-label">
-          <span class="idx">DIR</span>
           <i class="led" style="--hue: var(--hue{machine.hue || 0})"></i>
           <span>{machine.name}</span>
         </div>
@@ -163,7 +162,7 @@
         {/if}
 
         {#if !filter && tidy(dir.path) === "~" && (machine.folders || []).length > 0}
-          <div class="hud-label rec-hdr"><span class="idx">·</span><span>recent folders</span></div>
+          <div class="hud-label rec-hdr"><span>recent folders</span></div>
           {#each machine.folders.slice(0, 5) as f (f.cwd)}
             <button type="button" class="dir-row" onclick={() => selectFolder(f.cwd)}>
               <span class="dir-name">{tidy(f.cwd)}</span>
@@ -191,7 +190,9 @@
     display: grid;
     place-items: center;
     padding: var(--margin);
-    background: var(--backdrop);
+    background: var(--veil);
+    -webkit-backdrop-filter: blur(10px) saturate(0.85);
+    backdrop-filter: blur(10px) saturate(0.85);
     animation: backdrop-in 160ms var(--ease-out);
   }
   .panel {
@@ -199,10 +200,9 @@
     max-height: min(580px, 82dvh);
     display: flex;
     flex-direction: column;
-    border: 1px solid var(--rule);
-    border-radius: var(--radius-md);
-    background: var(--raised);
-    box-shadow: var(--shadow-panel);
+    border-radius: var(--r-win);
+    background: var(--win);
+    box-shadow: var(--shadow-win);
     overflow: hidden;
     animation: sheet-in 160ms var(--ease-out);
   }
@@ -224,7 +224,7 @@
   .crumb {
     padding: 2px 6px;
     border: 0;
-    border-radius: 0;
+    border-radius: var(--r-row);
     background: none;
     font-size: 12px;
     color: var(--mute);
@@ -238,13 +238,11 @@
   .exp-input {
     margin: 0 14px 10px;
     padding: 8px 10px;
-    border: 1px solid var(--rule);
-    border-radius: var(--radius-sm);
+    border-radius: var(--r-row);
     background: var(--bg);
     font-size: var(--small);
-    transition: border-color var(--t-fast) var(--ease);
   }
-  .exp-input:focus-visible { outline: 0; border-color: transparent; }
+  .exp-input:focus-visible { outline: 0; }
 
   .exp-list {
     flex: 1;
@@ -259,8 +257,7 @@
     width: 100%;
     padding: 7px 9px;
     border: 0;
-    border-bottom: 1px solid var(--rule-soft);
-    border-radius: 0;
+    border-radius: var(--r-row);
     background: none;
     text-align: left;
     font-size: 12.5px;
@@ -273,8 +270,7 @@
   .dir-row small { color: var(--meta); font-size: var(--caption); flex-shrink: 0; }
   .git-pill {
     padding: 0 5px;
-    border: 1px solid var(--rule);
-    border-radius: 0;
+    border-radius: var(--r);
     font-size: var(--caption);
     font-weight: 700;
     color: var(--amber);
@@ -289,7 +285,5 @@
     justify-content: space-between;
     gap: 10px;
     padding: 10px 14px;
-    border-top: 1px solid var(--rule);
-    background: var(--bg);
   }
 </style>

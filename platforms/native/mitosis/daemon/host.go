@@ -25,7 +25,6 @@ import (
 	"time"
 
 	"github.com/OrdalieTech/orb/agent/config"
-	"github.com/OrdalieTech/orb/engine/harness"
 	"github.com/OrdalieTech/orb/internal/lazyregexp"
 	"github.com/OrdalieTech/orb/mitosis"
 	"github.com/OrdalieTech/orb/mitosis/protocol"
@@ -75,6 +74,15 @@ func (s *Service) host(ctx context.Context, p mitosis.Principal, method string, 
 		if err := protocol.Decode(params, &q); err != nil {
 			return nil, err
 		}
+		info, ok := debug.ReadBuildInfo()
+		host, version := machineName(), selfupdate.Plain(selfupdate.BuildVersion(s.version, info, ok))
+		digest, err := s.catalogDigest(ctx, q.Archived, s.remote(p), host, version)
+		if err != nil {
+			return nil, err
+		}
+		if q.Cursor == "" && q.Digest == digest {
+			return mitosis.JSON(map[string]any{"unchanged": true, "digest": digest}), nil
+		}
 		page, err := s.state.Sessions().Catalog(ctx, sqlite.CatalogQuery{
 			Cursor:           q.Cursor,
 			Limit:            min(max(protocol.PageLimit(ctx), 1), 128),
@@ -92,14 +100,13 @@ func (s *Service) host(ctx context.Context, p mitosis.Principal, method string, 
 			Messages int    `json:"messages"`
 			First    string `json:"first"`
 		}
-		info, ok := debug.ReadBuildInfo()
 		out := struct {
 			Host    string `json:"host,omitempty"` // what the machine calls itself: peers have no names on the wire
 			Version string `json:"version"`        // its Orb, so a peer can offer host.update
 			Items   []item `json:"items"`
 			Cursor  string `json:"cursor,omitempty"`
-			Digest  string `json:"digest,omitempty"`
-		}{machineName(), selfupdate.Plain(selfupdate.BuildVersion(s.version, info, ok)), []item{}, page.Next, ""}
+			Digest  string `json:"digest"` // of the whole list, on every page: one that changes meanwhile tells the reader so
+		}{host, version, []item{}, page.Next, digest}
 		for _, e := range page.Sessions {
 			if e.MessageCount == 0 {
 				continue // a thread nobody wrote in is not worth reopening
@@ -107,14 +114,6 @@ func (s *Service) host(ctx context.Context, p mitosis.Principal, method string, 
 			modified, _ := time.Parse(time.RFC3339Nano, e.Modified)
 			first := []rune(e.Preview)
 			out.Items = append(out.Items, item{e.ID, e.Name, e.CWD, modified.UnixMilli(), e.MessageCount, string(first[:min(len(first), 160)])})
-		}
-		if q.Cursor == "" {
-			sum := sha256.Sum256(mitosis.JSON(out))
-			curDigest := hex.EncodeToString(sum[:16])
-			if q.Digest != "" && q.Digest == curDigest {
-				return mitosis.JSON(map[string]any{"unchanged": true, "digest": curDigest}), nil
-			}
-			out.Digest = curDigest
 		}
 		return mitosis.JSON(out), nil
 	case "host.spend":
@@ -180,11 +179,10 @@ func (s *Service) host(ctx context.Context, p mitosis.Principal, method string, 
 		if s.private(ctx, p, q.SessionID) {
 			return nil, mitosis.Fail("not_found")
 		}
-		thread, err := s.state.Sessions().Open(ctx, harness.SessionMetadata{ID: q.SessionID})
-		if err != nil {
+		state, err := s.state.Sessions().Context(ctx, q.SessionID)
+		if errors.Is(err, sql.ErrNoRows) {
 			return nil, mitosis.Fail("not_found")
 		}
-		state, err := thread.Context()
 		if err != nil {
 			return nil, err
 		}
@@ -332,6 +330,17 @@ func (s *Service) host(ctx context.Context, p mitosis.Principal, method string, 
 		return s.relay.Handle(ctx, method, params)
 	}
 	return nil, mitosis.Fail("method_not_found")
+}
+
+// catalogDigest identifies all host.sessions lists across its pages, and what it says of the machine.
+func (s *Service) catalogDigest(ctx context.Context, archived, remote bool, host, version string) (string, error) {
+	threads, err := s.state.Sessions().MatchSessions(ctx, sqlite.SessionFilter{Archived: &archived})
+	if err != nil {
+		return "", err
+	}
+	threads = slices.DeleteFunc(threads, func(t sqlite.CatalogEntry) bool { return t.MessageCount == 0 || remote && t.LocalOnly })
+	sum := sha256.Sum256(mitosis.JSON([]any{host, version, threads}))
+	return hex.EncodeToString(sum[:16]), nil
 }
 
 // remote reports whether p is a peer, not this machine's owner reaching its own machine.

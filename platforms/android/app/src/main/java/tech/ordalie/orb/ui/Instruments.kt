@@ -84,7 +84,7 @@ fun span(ms: Long): String {
 }
 
 /**
- * How a conversation stands, as its stamp says it. Stamps live in the log, the running pill and the
+ * How a conversation stands, as its stamp says it. Stamps live in the log's live work and the
  * question takeover, never in front of a conversation in a list: lists say the state in words and ink.
  */
 enum class Mark(val kanji: String, val word: String) {

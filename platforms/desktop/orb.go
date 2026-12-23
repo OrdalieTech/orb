@@ -334,14 +334,11 @@ func (o *Orb) write(m map[string]any) error {
 func (o *Orb) send(name string, args ...any) { _ = o.write(intent(name, args)) }
 
 // ask asks the view something and waits for its reply; never on the main thread.
-func (o *Orb) ask(name string, args ...any) (json.RawMessage, error) {
-	return o.request(name, args...)()
-}
+func (o *Orb) ask(name string, args ...any) (json.RawMessage, error) { return o.asking(name, args)() }
 
-// request sends an ask at once, in order with every intent sent before and after it, and returns
-// the wait for its reply: an ask written from a goroutine of its own could land after a send that
-// followed it (a queued message after the steer typed next).
-func (o *Orb) request(name string, args ...any) func() (json.RawMessage, error) {
+// asking sends the ask before it returns, so asks reach the view in the order they are made; what
+// it returns waits for the reply.
+func (o *Orb) asking(name string, args []any) func() (json.RawMessage, error) {
 	o.mu.Lock()
 	o.asked++
 	id := strconv.Itoa(o.asked)
@@ -384,9 +381,9 @@ func askLimit(name string) time.Duration {
 	return 2 * time.Minute
 }
 
-// then asks on a goroutine of its own and hands the reply, decoded into a T, to done on the main thread.
+// then asks, waits on a goroutine of its own and hands the reply, decoded into a T, to done on the main thread.
 func then[T any](o *Orb, done func(T, error), name string, args ...any) {
-	wait := o.request(name, args...)
+	wait := o.asking(name, args)
 	go func() {
 		var v T
 		raw, err := wait()

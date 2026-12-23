@@ -289,19 +289,19 @@ func TestStepListFoldsEarlierSteps(t *testing.T) {
 		}
 		return out
 	}
-	if got := foldedSteps(steps(8), false); len(got) != 8 {
+	if got := foldedSteps(steps(8), false, false); len(got) != 8 {
 		t.Fatalf("8 steps fold to %d", len(got))
 	}
 	all := steps(36)
-	if got := foldedSteps(all, false); len(got) != 8 || got[0].Key != "s28" {
+	if got := foldedSteps(all, false, false); len(got) != 8 || got[0].Key != "s28" {
 		t.Fatalf("36 steps show %d from %s", len(got), got[0].Key)
 	}
-	if got := foldedSteps(all, true); len(got) != 36 {
+	if got := foldedSteps(all, false, true); len(got) != 36 {
 		t.Fatal("unfolded, the list does not show every step")
 	}
 	failed := steps(36)
 	failed[3].Failed = true
-	if got := foldedSteps(failed, false); len(got) != 36 {
+	if got := foldedSteps(failed, false, false); len(got) != 36 {
 		t.Fatal("a failed step hid behind the fold")
 	}
 

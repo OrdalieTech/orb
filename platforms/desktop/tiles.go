@@ -35,7 +35,6 @@ type tile struct {
 	listAt   ui.Element         // its transcript or Home, for wheel routing in split panes
 	draft    *ui.Signal[string] // an empty split must not share Home's editor
 	starting string             // peer supplying this pane's first tab
-	tabsW    float32            // the room its tabs had, as last drawn
 	over     string             // the side a drag over it would drop on
 	shown    string             // the side its drop preview shows, as it fades
 	width    float32            // as last drawn
@@ -351,20 +350,6 @@ func (a *app) inLine(y, x *tile, below bool) bool {
 
 // newSession shows Home in the focused tile, as a browser's new tab: its tabs stay open.
 func (a *app) newSession() { a.show("") }
-
-// tabsTile is the tile that takes a conversation opened without one: the focused tile, or the
-// first that is not a terminal.
-func (a *app) tabsTile() *tile {
-	if !a.active.shell {
-		return a.active
-	}
-	for _, t := range a.root.tiles(nil) {
-		if !t.shell {
-			return t
-		}
-	}
-	return a.active
-}
 
 // own makes tab one of x's tabs, and the one it shows; a tab is in one tile only, and a tile it
 // leaves without tabs goes, as a group whose last tab is dragged out.
@@ -858,16 +843,6 @@ func (a *app) terminalOf(tab string) {
 	a.activate(s.b)
 }
 
-// hasTerminal reports whether tab's terminal shows in a tile.
-func (a *app) hasTerminal(tab string) bool {
-	for _, t := range a.root.tiles(nil) {
-		if t.tab == tab && t.shell {
-			return true
-		}
-	}
-	return false
-}
-
 // cycle moves the focus to the next tile, or the previous one.
 func (a *app) cycle(by int) {
 	all := a.root.tiles(nil)
@@ -1121,40 +1096,6 @@ func (a *app) appendTileLayoutItems(m *ui.Menu, x *tile, many bool) {
 			a.bump()
 		})
 	}
-}
-
-// tileTools is one compact split/layout button in a tile's bar opening a menu of all split and
-// tile actions with their keyboard shortcuts, keeping the tab strip spacious.
-func (a *app) tileTools() {
-	x, pal := a.building, p()
-	if x == nil || a.tools {
-		return
-	}
-	a.tools = true
-	many := !a.root.leaf()
-	btn := hover(ui.Row().Key("tile-menu").Style(style.Width(28), style.Height(28), style.Radius(6), style.NoShrink(true), style.Justify(style.Center), style.Align(style.Center)), pal.hover)
-	btn.Children(func() {
-		ui.Box().Style(style.Width(12), style.Height(10)).Draw(func(pt *ui.Painter, r ui.Rect) {
-			ink := pal.meta
-			if many && a.zoomed == x {
-				ink = pal.fg
-			}
-			pt.Border(r, ink, 1.2, 1.5)
-			pt.Fill(ui.Rect{X: r.X + r.W/2 - 0.6, Y: r.Y, W: 1.2, H: r.H}, ink, 0)
-		})
-	})
-	btn.Tooltip("Split & layout  " + keys("D")).Menu(panelMenu(func(m *ui.Menu) {
-		a.activate(x)
-		a.appendTileLayoutItems(m, x, many)
-		if len(a.o.state.Tabs) > 0 {
-			m.Separator()
-			m.Item("Overview").Shortcut(cmd, ui.KeyG).OnClick(func() {
-				a.overview = !a.overview
-				a.pinchScale = 1
-				a.bump()
-			})
-		}
-	}))
 }
 
 // tileMenu is the rest on its bar's menu: its conversation's terminal, the layout, closing the

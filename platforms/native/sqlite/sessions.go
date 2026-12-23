@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -127,6 +128,65 @@ func (r *Sessions) Open(ctx context.Context, metadata harness.SessionMetadata) (
 		return nil, err
 	}
 	return harness.NewSession(storage), nil
+}
+
+// Context is what Open(id).Context() gives, read from the journal's end back to the latest
+// compaction: showing a long conversation costs what it shows, not its whole history. An entry
+// always follows its parent, so one pass finds the path.
+func (r *Sessions) Context(ctx context.Context, id string) (harness.SessionContext, error) {
+	if _, err := r.CWD(ctx, id); err != nil {
+		return harness.SessionContext{}, err
+	}
+	rows, err := r.db.QueryContext(ctx, "SELECT id,payload FROM entries WHERE namespace=? AND session_id=? ORDER BY seq DESC", r.namespace, id)
+	if err != nil {
+		return harness.SessionContext{}, err
+	}
+	defer func() { _ = rows.Close() }()
+	var path []harness.SessionTreeEntry
+	next, last, first := "", "", true // the entry the path goes on to, and the one a compaction keeps from
+	for (first || next != "") && rows.Next() {
+		var entryID string
+		var data sql.RawBytes
+		if err = rows.Scan(&entryID, &data); err != nil {
+			return harness.SessionContext{}, err
+		}
+		if !first && entryID != next {
+			continue
+		}
+		entry, err := harness.ParseSessionTreeEntry(bytes.Clone(data))
+		if err != nil {
+			return harness.SessionContext{}, err
+		}
+		if first && entry.Type == "leaf" {
+			first, next = false, deref(entry.TargetID)
+			continue
+		}
+		first, next = false, deref(entry.ParentID)
+		path = append(path, entry)
+		if entryID == last {
+			next = ""
+		} else if entry.Type == "compaction" {
+			if entry.RetainedTail != nil {
+				next = ""
+			}
+			last = entry.FirstKeptEntryID
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return harness.SessionContext{}, err
+	}
+	if next != "" {
+		return harness.SessionContext{}, fmt.Errorf("session %s: entry %s not found", id, next)
+	}
+	slices.Reverse(path)
+	return harness.BuildSessionContext(path), nil
+}
+
+func deref(id *string) string {
+	if id == nil {
+		return ""
+	}
+	return *id
 }
 
 // CWD is the folder session id runs in.

@@ -5,13 +5,31 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
-In a conversation, the running pill, the new message chip, the process list and queued messages float over the bottom of the log instead of sitting in a band that cut it off: the log scrolls under them and fades out behind them, the chip takes the pill's place, and the band recalling your last message is opaque. On the desktop, a queued message sent just before a steer no longer reaches the conversation after it. On the web, the copy key under an answer says `copy answer`, apart from a code block's own `copy`.
+## [0.37.0] - 2026-12-21
+
+Opening a conversation is faster everywhere: one whose Orb is not running shows its saved messages at once while its Orb starts, instead of waiting for it, and a long one is read from its end back to the latest compaction instead of whole.
+
+An Orb with a long conversation no longer rereads its whole history each time the apps follow a change: on one of 6,000 entries that took 0.1 s of processor time per update, now 2 ms.
+
+Earlier messages go on past a compaction, in every app: scroll back to the first message of a conversation, with what came before each compaction reading, opening and editing like the rest. A conversation compacted while you look at it keeps its messages on screen.
+
+Nothing sits above the composer any more, in any app: what the agent does now is the conversation's last work line, with its live output trace, open on its timeline and its latest steps, with subagents and background jobs as rows of the same list. Messages sent meanwhile wait at the end of the conversation, and one round `↓` key leads back to what is new.
+
+Conversations on Claude Code draw their step timeline: each step now says how long it ran, and the apps time the steps of an Orb that does not say.
+
+Archiving a conversation that is open takes it off the desktop sidebar for good: it used to come back at the top as a new one, with no way to archive it. One archived or brought back on another device follows here too.
+
+A new conversation's messages and description load together, in one round trip to its device, and a run's steps no longer redraw the whole conversation list each time.
+
+Menus, popovers, windows, composers, rows and buttons share one rounder scale in every app, closer to the iOS app's.
 
 The composer shows usage for the provider the model runs on, never another account's plan: a model paid by API key shows what that device spent on its provider over the last 7 days (`$4.21`), and Usage lists that spend under the accounts. Each device totals its conversations' costs (`host.spend`, read every 10 minutes at most).
 
-A Mitosis daemon that updates itself in place now collects the conversations' runtimes its earlier version started as they end, instead of leaving them as defunct processes (a Mac had a dozen after a week).
+A message queued just before another is sent reaches the conversation first, and queueing one no longer scrolls you away from what you are reading.
 
-The iOS app catches up with the others: the running pill names the step under way and says when a run waits on background work, subagents and jobs are listed over it, queued messages wait over the composer, a band recalls your last message, a chip says when there is a new message, and Usage opens at once on its last reading. Home holds a month with older conversations on request, search reaches every conversation, and a left swipe archives (with undo) or deletes a conversation.
+On iOS a left swipe archives (with undo) or deletes a conversation, `⌘⏎` queues a message for the end of the run, and Usage opens at once on its last reading.
+
+A Mitosis daemon that updates itself in place now collects the conversations' runtimes its earlier version started as they end, instead of leaving them as defunct processes (a Mac had a dozen after a week).
 
 A conversation already running when an app opens shows how long it has run, from the moment the run began on its device, where it used to show no time until it was seen starting; going back from a conversation to the list reads every device at once instead of at the next poll.
 

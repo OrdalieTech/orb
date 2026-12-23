@@ -447,8 +447,13 @@ func TestEarlyToolResultKeepsLaterCalls(t *testing.T) {
 	_, driver := fixture(t)
 	var started []string
 	tr := translation{driver: driver, ctx: t.Context(), tools: map[string]string{}, emit: func(_ context.Context, event engine.AgentEvent) error {
-		if start, ok := event.(engine.ToolExecutionStartEvent); ok {
-			started = append(started, start.ToolCallID)
+		switch e := event.(type) {
+		case engine.ToolExecutionStartEvent:
+			started = append(started, e.ToolCallID)
+		case engine.MessageEndEvent:
+			if r, ok := e.Message.(*ai.ToolResultMessage); ok && r.DurationMS == nil {
+				t.Errorf("%s does not say how long it ran", r.ToolCallID)
+			}
 		}
 		return nil
 	}}

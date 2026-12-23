@@ -31,6 +31,7 @@ type Tab struct {
 	Busy          bool      `json:"busy"`
 	Acting        bool      `json:"acting"`
 	Online        bool      `json:"online"`
+	Archived      bool      `json:"archived"` // off Home, though still open
 	Asleep        bool      `json:"asleep"`
 	Loaded        bool      `json:"loaded"`
 	Sync          string    `json:"sync"`

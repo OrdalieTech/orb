@@ -3,10 +3,9 @@
   import { collectConversationAssets } from "../lib/assets.js";
   import { clock, money } from "../lib/instrument.js";
   import { starterName } from "../lib/conversation.js";
-  import { collectTabActivity, hasVisibleText, named, stripAnsi } from "../lib/utils.js";
+  import { hasVisibleText, named, stripAnsi } from "../lib/utils.js";
   import VirtualTranscript from "./VirtualTranscript.svelte";
   import PromptBox from "./PromptBox.svelte";
-  import LiveActivityBar from "./LiveActivityBar.svelte";
   import ChatAssets from "./ChatAssets.svelte";
   import Icon from "./Icon.svelte";
 
@@ -17,10 +16,6 @@
   let dismissedActing = $state(false);
   let assetsOpen = $state(false);
   let dockH = $state(0);
-  let composerH = $state(0);
-  let colH = $state(0);
-  // The log's new message chip, drawn in the dock in the pill's place.
-  let chip = $state(null);
 
   $effect(() => {
     if (!tab.acting) dismissedActing = false;
@@ -29,8 +24,6 @@
   let rows = $derived(orb.rowsByTab[tab.id] || []);
   let assets = $derived(collectConversationAssets(rows, tab.cwd || ""));
   let visibleSlots = $derived((tab.slots || []).filter(s => hasVisibleText(s.lines)));
-  let activity = $derived(collectTabActivity(tab, rows));
-  let hasLiveActivity = $derived(!!activity.input || activity.processes.length > 0 || !!tab.busy);
   let entry = $derived((orb.home.entries || []).find(e => e.tab === tab.id) || null);
   let machine = $derived(orb.getMachine(tab.peer));
   let where = $derived(entry?.where || (machine?.self ? "this tab" : machine?.name || tab.where || ""));
@@ -97,27 +90,14 @@
 
   <VirtualTranscript
     bind:this={transcriptRef}
-    bind:chip
-    tabId={tab.id}
+    {tab}
     {rows}
-    earlier={!!tab.earlier}
-    loaded={!!tab.loaded}
-    asleep={!!tab.asleep}
-    busy={!!tab.busy}
-    streaming={!!tab.streaming}
-    {hasLiveActivity}
-    status={tab.status || ""}
-    sync={tab.sync || ""}
     dockSpace={dockH}
-    composerSpace={composerH}
-    pieces={colH - composerH > 2}
-    waiting={!!tab.waiting}
-    onEarlier={() => orb.send({ do: "earlier", tab: tab.id })}
   />
 
-  <!-- The dock floats over the bottom of the log: the running pill, then the composer. -->
+  <!-- The dock floats over the bottom of the log. -->
   <div class="dock" bind:clientHeight={dockH}>
-    <div class="dock-col" bind:clientHeight={colH}>
+    <div class="dock-col">
     {#if visibleSlots.length > 0}
       <div class="slots">
         {#each visibleSlots as s (s.key)}
@@ -137,17 +117,13 @@
       <ChatAssets {tab} {assets} onClose={() => (assetsOpen = false)} />
     {/if}
 
-    <LiveActivityBar {tab} {activity} {rows} {entry} {chip} remote={!machine?.self} {hue} onChip={() => transcriptRef?.openChip()} />
-
-    <div bind:clientHeight={composerH}>
-      <PromptBox
-        {tab}
-        assetsCount={assets.total}
-        {assetsOpen}
-        onToggleAssets={() => (assetsOpen = !assetsOpen)}
-        onSent={how => { if (how !== "queue") transcriptRef?.scrollToBottom(); }}
-      />
-    </div>
+    <PromptBox
+      {tab}
+      assetsCount={assets.total}
+      {assetsOpen}
+      onToggleAssets={() => (assetsOpen = !assetsOpen)}
+      onSent={how => { if (how !== "queue") transcriptRef?.scrollToBottom(); }}
+    />
     </div>
   </div>
 </div>
@@ -162,8 +138,6 @@
     position: relative;
     overflow: hidden;
     background: var(--panel);
-    /* Under the composer: the log stops at its top edge, so this strip stays the panel's. */
-    --dock-pad: 18px;
   }
   .head {
     display: flex;
@@ -257,14 +231,13 @@
     left: 0;
     right: 0;
     bottom: 0;
-    padding: 0 24px var(--dock-pad);
+    padding: 0 24px 18px;
     z-index: 3;
     pointer-events: none;
   }
   .dock-col {
     display: flex;
     flex-direction: column;
-    /* The running pill sits 6 above the composer. */
     gap: 6px;
     width: 100%;
     max-width: var(--col);
@@ -303,8 +276,7 @@
     .right { gap: 12px; }
     .fig .lt { font-size: 17px; margin-right: 0; }
     .fig .cap { display: none; }
-    .chat-pane { --dock-pad: calc(10px + var(--sab)); }
-    .dock { padding: 0 10px var(--dock-pad); }
+    .dock { padding: 0 10px calc(10px + var(--sab)); }
   }
   /* The narrowest phones give the title the room: the run's clock stays, the cost goes. */
   @media (max-width: 419px) {
