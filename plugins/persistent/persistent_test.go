@@ -1050,3 +1050,135 @@ func TestStopCancelsQueuedPersistentRound(t *testing.T) {
 		t.Fatalf("expected only normal prompt to call model after stop, got streamCalls=%d", streamCalls.Load())
 	}
 }
+
+func TestStopAndPauseWakeDirectiveWaitImmediately(t *testing.T) {
+	for _, tc := range []struct {
+		cmd        string
+		wantStatus Status
+	}{
+		{cmd: "stop", wantStatus: StatusStopped},
+		{cmd: "pause", wantStatus: StatusPaused},
+	} {
+		t.Run(tc.cmd, func(t *testing.T) {
+			enteredWait := make(chan struct{})
+			streamFn := newScriptedStream(func(call int, _ ai.Context) ai.AssistantMessage {
+				if call == 1 {
+					close(enteredWait)
+					return ai.AssistantMessage{Content: ai.AssistantContent{&ai.TextContent{
+						Text: "CI running.\n<persistent_wait seconds=\"300\">waiting for CI</persistent_wait>",
+					}}}
+				}
+				return ai.AssistantMessage{Content: ai.AssistantContent{&ai.TextContent{
+					Text: "<persistent_finish>should not reach round 2</persistent_finish>",
+				}}}
+			})
+
+			dir := t.TempDir()
+			settings, err := config.NewSettingsManager(dir, config.WithGlobalDocument(&document.Memory{}), config.WithProjectTrusted(false))
+			if err != nil {
+				t.Fatal(err)
+			}
+			reg := extensions.NewRegistry(dir)
+			if err := reg.Register("builtin:persistent", ExtensionWithOptions(Options{PollStep: 20 * time.Millisecond})); err != nil {
+				t.Fatal(err)
+			}
+			mgr, err := sessionstore.InMemory(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			model := ai.Model{ID: "antigravity-model", Provider: "antigravity", API: ai.APIAnthropicMessages}
+			created, err := agent.NewAgentSession(agent.AgentSessionOptions{
+				CWD: dir, Model: &model, StreamFn: streamFn, SessionManager: mgr, Settings: settings, ExtensionRegistry: reg,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { created.Session.Dispose() })
+
+			done := make(chan error, 1)
+			start := time.Now()
+			go func() {
+				done <- created.Session.PromptSync(t.Context(), "/persistent start Wait for CI")
+			}()
+
+			<-enteredWait
+			time.Sleep(30 * time.Millisecond)
+			created.Session.ExtensionRunner().ExecuteCommand(t.Context(), "persistent", tc.cmd)
+
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatalf("PromptSync: %v", err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatalf("/persistent %s did not wake <persistent_wait> promptly", tc.cmd)
+			}
+			if elapsed := time.Since(start); elapsed > 2*time.Second {
+				t.Fatalf("wait took %v after /persistent %s", elapsed, tc.cmd)
+			}
+			if got := stateFromBranch(mgr, DefaultConfig()); got.Status != tc.wantStatus {
+				t.Fatalf("state after %s = %+v, want %q", tc.cmd, got, tc.wantStatus)
+			}
+		})
+	}
+}
+
+func TestPassiveNextTurnMessageDoesNotStallPersistentRun(t *testing.T) {
+	var streamCalls atomic.Int32
+	streamFn := newScriptedStream(func(call int, _ ai.Context) ai.AssistantMessage {
+		streamCalls.Add(1)
+		if call == 1 {
+			return ai.AssistantMessage{Content: ai.AssistantContent{&ai.TextContent{Text: "Round 1 progress."}}}
+		}
+		return ai.AssistantMessage{Content: ai.AssistantContent{&ai.TextContent{
+			Text: "Done.\n<persistent_finish>Completed after nextTurn message.</persistent_finish>",
+		}}}
+	})
+
+	dir := t.TempDir()
+	settings, err := config.NewSettingsManager(dir, config.WithGlobalDocument(&document.Memory{}), config.WithProjectTrusted(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := extensions.NewRegistry(dir)
+	// Register an extension that buffers a passive deliverAs:"nextTurn" custom message during round 1.
+	if err := reg.Register("test:passive-next-turn", func(api extensions.API) error {
+		api.On(extensions.EventTurnEnd, func(ctx context.Context, _ extensions.Event, _ extensions.Context) (any, error) {
+			if streamCalls.Load() == 1 {
+				_ = api.SendMessage(ctx, extensions.CustomMessage{
+					CustomType: "test:note",
+					Content:    []any{map[string]any{"type": "text", "text": "passive note"}},
+				}, &extensions.SendMessageOptions{DeliverAs: extensions.DeliverNextTurn})
+			}
+			return nil, nil
+		})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Register("builtin:persistent", ExtensionWithOptions(Options{})); err != nil {
+		t.Fatal(err)
+	}
+	mgr, err := sessionstore.InMemory(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := ai.Model{ID: "antigravity-model", Provider: "antigravity", API: ai.APIAnthropicMessages}
+	created, err := agent.NewAgentSession(agent.AgentSessionOptions{
+		CWD: dir, Model: &model, StreamFn: streamFn, SessionManager: mgr, Settings: settings, ExtensionRegistry: reg,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { created.Session.Dispose() })
+
+	if err := created.Session.PromptSync(t.Context(), "/persistent start Continue past nextTurn"); err != nil {
+		t.Fatalf("PromptSync: %v", err)
+	}
+	if streamCalls.Load() != 2 {
+		t.Fatalf("expected 2 rounds despite passive nextTurn message, got streamCalls=%d", streamCalls.Load())
+	}
+	if got := stateFromBranch(mgr, DefaultConfig()); got.Status != StatusDone {
+		t.Fatalf("state = %+v, want done", got)
+	}
+}

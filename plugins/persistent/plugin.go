@@ -153,9 +153,18 @@ type controller struct {
 	runGen           uint64 // incremented on every lifecycle transition
 	roundGen         uint64 // runGen active when the current in-flight round began
 	inFlight         bool
-	pendingRound     int    // next round deferred from EventAgentEnd to EventAgentSettled (0 = none)
-	pendingGen       uint64 // runGen when pendingRound was scheduled
-	pendingDirective bool   // directiveMode captured for pendingRound
+	pendingRound     int           // next round deferred from EventAgentEnd to EventAgentSettled (0 = none)
+	pendingGen       uint64        // runGen when pendingRound was scheduled
+	pendingDirective bool          // directiveMode captured for pendingRound
+	waitWake         chan struct{} // closed on lifecycle transitions to wake <persistent_wait>
+}
+
+func (c *controller) bumpGenLocked() {
+	c.runGen++
+	if c.waitWake != nil {
+		close(c.waitWake)
+		c.waitWake = nil
+	}
 }
 
 func (c *controller) persistLocked(ctx context.Context) {
@@ -222,7 +231,7 @@ func IsSelected(manager extensions.ReadonlySessionManager) bool {
 func (c *controller) restoreFromBranch(ctx extensions.Context) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.runGen++
+	c.bumpGenLocked()
 	c.pendingRound = 0
 	mgr := ctx.SessionManager()
 	hasState, hasMsg := branchPersistentOrMessages(mgr)
@@ -305,7 +314,7 @@ func (c *controller) startLocked(ctx context.Context, extCtx extensions.Context,
 	}
 	next.VerifyCommand, next.VerifyCwd = verifyCmd, verifyCwd
 	next.AutoRearm = c.state.AutoRearm
-	c.runGen++
+	c.bumpGenLocked()
 	c.state = next
 	c.persistLocked(ctx)
 	c.updateUILocked(extCtx)
@@ -326,7 +335,7 @@ func (c *controller) finishLocked(ctx context.Context, extCtx extensions.Context
 	if c.state.VerifyCommand != "" {
 		rem := c.state.RemainingTime(c.now())
 		if c.state.StartedAt > 0 && c.state.MaxMinutes > 0 && rem <= 0 {
-			c.runGen++
+			c.bumpGenLocked()
 			c.state.Status = StatusPaused
 			c.state.Reason = "time-limit"
 			c.persistLocked(ctx)
@@ -355,7 +364,7 @@ func (c *controller) finishLocked(ctx context.Context, extCtx extensions.Context
 			return false, c.state.RenderStatusJSON(c.now()), nil
 		}
 	}
-	c.runGen++
+	c.bumpGenLocked()
 	c.state.Status = StatusDone
 	c.state.Summary = summary
 	c.state.Reason = ""
@@ -364,12 +373,20 @@ func (c *controller) finishLocked(ctx context.Context, extCtx extensions.Context
 	return true, c.state.RenderStatusJSON(c.now()), nil
 }
 
-func (c *controller) interruptibleWait(ctx context.Context, extCtx extensions.Context, seconds int) string {
+func (c *controller) interruptibleWait(ctx context.Context, extCtx extensions.Context, seconds int, gen uint64) string {
 	if seconds < 1 {
 		seconds = 1
 	}
 	c.mu.Lock()
+	if c.runGen != gen || c.state.Status != StatusActive {
+		c.mu.Unlock()
+		return "stopped"
+	}
 	rem := c.state.RemainingTime(c.now())
+	if c.waitWake == nil {
+		c.waitWake = make(chan struct{})
+	}
+	wake := c.waitWake
 	c.mu.Unlock()
 	if rem <= 0 {
 		return "time-limit"
@@ -384,12 +401,19 @@ func (c *controller) interruptibleWait(ctx context.Context, extCtx extensions.Co
 		if ctx.Err() != nil {
 			return "cancelled"
 		}
+		select {
+		case <-wake:
+			return "stopped"
+		default:
+		}
 		if extCtx != nil && extCtx.HasPendingMessages() {
 			return "user-input"
 		}
 		select {
 		case <-ctx.Done():
 			return "cancelled"
+		case <-wake:
+			return "stopped"
 		case <-timer.C:
 			return "timer"
 		case <-ticker.C:
@@ -424,7 +448,7 @@ func (c *controller) maybeActivateArmedLocked(ctx context.Context, extCtx extens
 	next.StartedAt = c.now().UnixMilli()
 	next.VerifyCommand, next.VerifyCwd = verifyCmd, verifyCwd
 	next.AutoRearm = true
-	c.runGen++
+	c.bumpGenLocked()
 	c.roundGen = c.runGen
 	c.state = next
 	c.persistLocked(ctx)
@@ -471,6 +495,7 @@ func (c *controller) registerHooks() {
 		c.mu.Lock()
 		c.inFlight = true
 		c.roundGen = c.runGen
+		c.pendingRound = 0
 		c.mu.Unlock()
 		return nil, nil
 	})
@@ -486,7 +511,7 @@ func (c *controller) registerHooks() {
 		if c.inFlight && c.state.Status == StatusDone {
 			c.state.Status = StatusActive
 			c.state.Summary = ""
-			c.runGen++
+			c.bumpGenLocked()
 			c.roundGen = c.runGen
 			c.persistLocked(ctx)
 			c.updateUILocked(extCtx)
@@ -558,7 +583,7 @@ func (c *controller) registerHooks() {
 		}
 
 		pauseAndReturn := func(reason string) {
-			c.runGen++
+			c.bumpGenLocked()
 			c.state.Status = StatusPaused
 			c.state.Reason = reason
 			c.persistLocked(ctx)
@@ -608,7 +633,7 @@ func (c *controller) registerHooks() {
 					}
 					// Verification failed: fall through to queue next round with failure output.
 				case "stop":
-					c.runGen++
+					c.bumpGenLocked()
 					c.state.Status = StatusStopped
 					c.state.Reason = dir.Body
 					c.persistLocked(ctx)
@@ -625,7 +650,7 @@ func (c *controller) registerHooks() {
 					}
 					gen := c.runGen
 					c.mu.Unlock()
-					woke := c.interruptibleWait(ctx, extCtx, secs)
+					woke := c.interruptibleWait(ctx, extCtx, secs, gen)
 					c.mu.Lock()
 					if c.runGen != gen || c.state.Status != StatusActive {
 						c.mu.Unlock()
@@ -635,17 +660,11 @@ func (c *controller) registerHooks() {
 						pauseAndReturn("cancelled")
 						return nil, nil
 					}
-					if woke == "user-input" {
-						c.mu.Unlock()
-						return nil, nil
-					}
+					// For "user-input", fall through and defer to EventAgentSettled: runnable queued
+					// input runs before settled (clearing pendingRound in EventAgentStart), whereas a
+					// passive deliverAs:"nextTurn" message settles cleanly into the next round.
 				}
 			}
-		}
-
-		if extCtx.HasPendingMessages() {
-			c.mu.Unlock()
-			return nil, nil
 		}
 
 		nextRound := c.state.Rounds + 1
@@ -658,7 +677,9 @@ func (c *controller) registerHooks() {
 		}
 
 		// Defer round dispatch to EventAgentSettled so stop/pause/disarm arriving before the
-		// run settles cancels the next round without leaving a stale message in followUpQueue.
+		// run settles cancels the next round without leaving a stale message in followUpQueue,
+		// and runnable queued input preempts before EventAgentSettled fires (without letting
+		// passive deliverAs:"nextTurn" messages stall the loop).
 		c.pendingRound = nextRound
 		c.pendingGen = c.runGen
 		c.pendingDirective = directiveMode
@@ -673,12 +694,12 @@ func (c *controller) registerHooks() {
 		gen := c.pendingGen
 		directiveMode := c.pendingDirective
 		c.pendingRound = 0
-		if nextRound == 0 || ev.Aborted || c.state.Status != StatusActive || gen != c.runGen || extCtx.HasPendingMessages() {
+		if nextRound == 0 || ev.Aborted || c.state.Status != StatusActive || gen != c.runGen {
 			c.mu.Unlock()
 			return nil, nil
 		}
 		if stopReason := c.state.NextRoundDecision(nextRound, c.now()); stopReason != "" {
-			c.runGen++
+			c.bumpGenLocked()
 			c.state.Status = StatusPaused
 			c.state.Reason = stopReason
 			c.persistLocked(ctx)
@@ -761,7 +782,7 @@ func (c *controller) registerCommand() {
 
 			case "arm":
 				c.mu.Lock()
-				c.runGen++
+				c.bumpGenLocked()
 				c.state.AutoRearm = true
 				if c.state.Status != StatusActive {
 					verifyCmd, verifyCwd := c.state.VerifyCommand, c.state.VerifyCwd
@@ -787,7 +808,7 @@ func (c *controller) registerCommand() {
 					c.state.Reason = "reasoning-changed"
 				}
 				if changed {
-					c.runGen++
+					c.bumpGenLocked()
 					c.persistLocked(ctx)
 					c.updateUILocked(command)
 				}
@@ -802,7 +823,7 @@ func (c *controller) registerCommand() {
 					return nil
 				}
 				c.pendingRound = 0
-				c.runGen++
+				c.bumpGenLocked()
 				c.state.Status = StatusPaused
 				c.state.AutoRearm = false
 				c.state.Reason = rest
@@ -827,7 +848,7 @@ func (c *controller) registerCommand() {
 					command.UI().Notify("Wait for the current round to finish before resuming.", extensions.NotifyWarning)
 					return nil
 				}
-				c.runGen++
+				c.bumpGenLocked()
 				c.state.Status = StatusActive
 				c.state.Reason = ""
 				c.state.ConsecutiveErrors = 0
@@ -859,7 +880,7 @@ func (c *controller) registerCommand() {
 					return nil
 				}
 				c.pendingRound = 0
-				c.runGen++
+				c.bumpGenLocked()
 				c.state.Status = StatusStopped
 				c.state.AutoRearm = false
 				c.state.Reason = rest
@@ -890,7 +911,7 @@ func (c *controller) registerCommand() {
 					return nil
 				}
 				if strings.EqualFold(rest, "clear") || strings.EqualFold(rest, "off") {
-					c.runGen++
+					c.bumpGenLocked()
 					c.state.VerifyCommand = ""
 					c.state.VerifyCwd = ""
 					c.state.LastVerification = nil
@@ -900,7 +921,7 @@ func (c *controller) registerCommand() {
 					command.UI().Notify("Verification gate cleared.", extensions.NotifyInfo)
 					return nil
 				}
-				c.runGen++
+				c.bumpGenLocked()
 				c.state.VerifyCommand = rest
 				c.state.VerifyCwd = command.CWD()
 				c.state.LastVerification = nil
@@ -971,7 +992,7 @@ func (c *controller) registerTools() {
 			if c.inFlight && c.roundGen != c.runGen {
 				return engine.AgentToolResult{}, errors.New("persistent_stop: run changed since this round started")
 			}
-			c.runGen++
+			c.bumpGenLocked()
 			c.state.Status = StatusStopped
 			c.state.Reason = strings.TrimSpace(in.Reason)
 			c.persistLocked(ctx)
