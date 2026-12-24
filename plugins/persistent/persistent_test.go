@@ -1115,3 +1115,143 @@ func TestPersistentResumeWaitAndStatusTools(t *testing.T) {
 		t.Fatalf("final state = %+v, want stopped", got)
 	}
 }
+
+func TestLaterPromptToolCallDoesNotReviveFinishedRun(t *testing.T) {
+	var streamCalls atomic.Int32
+	streamFn := newScriptedStream(func(call int, _ ai.Context) ai.AssistantMessage {
+		streamCalls.Add(1)
+		switch call {
+		case 1:
+			return ai.AssistantMessage{
+				StopReason: ai.StopReasonToolUse,
+				Content: ai.AssistantContent{
+					&ai.ToolCall{ID: "f1", Name: "persistent_finish", Arguments: map[string]any{"summary": "All tests green"}},
+				},
+			}
+		case 2:
+			return ai.AssistantMessage{Content: ai.AssistantContent{&ai.TextContent{Text: "Finished."}}}
+		case 3:
+			// Unrelated follow-up prompt invokes a non-persistent tool; must NOT revive the finished run.
+			return ai.AssistantMessage{
+				StopReason: ai.StopReasonToolUse,
+				Content: ai.AssistantContent{
+					&ai.ToolCall{ID: "m1", Name: "dummy_tool", Arguments: map[string]any{}},
+				},
+			}
+		default:
+			return ai.AssistantMessage{Content: ai.AssistantContent{&ai.TextContent{Text: "Unrelated reply."}}}
+		}
+	})
+
+	dir := t.TempDir()
+	settings, err := config.NewSettingsManager(dir, config.WithGlobalDocument(&document.Memory{}), config.WithProjectTrusted(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := extensions.NewRegistry(dir)
+	if err := reg.Register("builtin:persistent", ExtensionWithOptions(Options{})); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Register("test:dummy", func(api extensions.API) error {
+		api.RegisterTool(extensions.ToolDefinition{
+			Name: "dummy_tool", Description: "dummy", Parameters: ai.JSONSchema(`{"type":"object"}`),
+			Execute: func(context.Context, string, any, engine.AgentToolUpdateCallback, extensions.Context) (engine.AgentToolResult, error) {
+				return engine.AgentToolResult{Content: ai.ToolResultContent{&ai.TextContent{Text: "ok"}}}, nil
+			},
+		})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mgr, err := sessionstore.InMemory(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := ai.Model{ID: "test-model", Provider: "anthropic", API: ai.APIAnthropicMessages}
+	created, err := agent.NewAgentSession(agent.AgentSessionOptions{
+		CWD: dir, Model: &model, StreamFn: streamFn, SessionManager: mgr, Settings: settings, ExtensionRegistry: reg,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { created.Session.Dispose() })
+
+	if err := created.Session.PromptSync(t.Context(), "/persistent start Ship feature"); err != nil {
+		t.Fatalf("PromptSync 1: %v", err)
+	}
+	if err := created.Session.PromptSync(t.Context(), "Check something unrelated"); err != nil {
+		t.Fatalf("PromptSync 2: %v", err)
+	}
+	if streamCalls.Load() != 4 {
+		t.Fatalf("expected no persistent continuation after unrelated prompt, got streamCalls=%d", streamCalls.Load())
+	}
+	if got := stateFromBranch(mgr, DefaultConfig()); got.Status != StatusDone || got.Summary != "All tests green" {
+		t.Fatalf("finished state was modified by later prompt: %+v", got)
+	}
+}
+
+func TestOperatorPauseAndStopRevokeHumanTurnAuthorization(t *testing.T) {
+	for _, tc := range []struct {
+		opCmd      string
+		toolName   string
+		toolArgs   map[string]any
+		wantStatus Status
+	}{
+		{opCmd: "pause", toolName: "persistent_resume", toolArgs: map[string]any{}, wantStatus: StatusPaused},
+		{opCmd: "stop", toolName: "persistent_start", toolArgs: map[string]any{"objective": "Unauthorized restart"}, wantStatus: StatusStopped},
+	} {
+		t.Run(tc.opCmd, func(t *testing.T) {
+			inTurn := make(chan struct{})
+			release := make(chan struct{})
+			var toolErrText string
+			streamFn := newScriptedStream(func(call int, req ai.Context) ai.AssistantMessage {
+				switch call {
+				case 1:
+					return ai.AssistantMessage{
+						StopReason: ai.StopReasonToolUse,
+						Content: ai.AssistantContent{
+							&ai.ToolCall{ID: "s1", Name: "persistent_start", Arguments: map[string]any{"objective": "Initial task"}},
+						},
+					}
+				case 2:
+					// Model pauses cleanly after start? No, return text to leave active; wait in call 2 while operator pauses/stops.
+					close(inTurn)
+					<-release
+					return ai.AssistantMessage{
+						StopReason: ai.StopReasonToolUse,
+						Content: ai.AssistantContent{
+							&ai.ToolCall{ID: "x1", Name: tc.toolName, Arguments: tc.toolArgs},
+						},
+					}
+				default:
+					for _, m := range req.Messages {
+						if tr, ok := m.(*ai.ToolResultMessage); ok && tr.ToolCallID == "x1" {
+							toolErrText = ai.ContentText(tr.Content)
+						}
+					}
+					return ai.AssistantMessage{Content: ai.AssistantContent{&ai.TextContent{Text: "Done."}}}
+				}
+			})
+
+			model := ai.Model{ID: "test-model", Provider: "anthropic", API: ai.APIAnthropicMessages}
+			sess, mgr := newTestSession(t, model, streamFn, Options{})
+
+			done := make(chan error, 1)
+			go func() {
+				done <- sess.PromptSync(t.Context(), "Start working in persistent mode")
+			}()
+			<-inTurn
+			sess.ExtensionRunner().ExecuteCommand(t.Context(), "persistent", tc.opCmd)
+			close(release)
+			if err := <-done; err != nil {
+				t.Fatalf("PromptSync: %v", err)
+			}
+			if !strings.Contains(toolErrText, "direct human turn") {
+				t.Fatalf("expected %s to fail after /persistent %s, got: %q", tc.toolName, tc.opCmd, toolErrText)
+			}
+			if got := stateFromBranch(mgr, DefaultConfig()); got.Status != tc.wantStatus {
+				t.Fatalf("state after /persistent %s = %+v, want %q", tc.opCmd, got, tc.wantStatus)
+			}
+		})
+	}
+}

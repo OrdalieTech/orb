@@ -154,6 +154,7 @@ type controller struct {
 	roundGen         uint64 // runGen active when the current in-flight round began
 	inFlight         bool
 	humanTurn        bool          // true only on a direct human prompt (never on <persistent_round>)
+	finishedInRound  bool          // true only when persistent_finish marked StatusDone during the current round
 	pendingRound     int           // next round deferred from EventAgentEnd to EventAgentSettled (0 = none)
 	pendingGen       uint64        // runGen when pendingRound was scheduled
 	pendingDirective bool          // directiveMode captured for pendingRound
@@ -162,6 +163,8 @@ type controller struct {
 
 func (c *controller) bumpGenLocked() {
 	c.runGen++
+	c.humanTurn = false
+	c.finishedInRound = false
 	if c.waitWake != nil {
 		close(c.waitWake)
 		c.waitWake = nil
@@ -312,6 +315,7 @@ func (c *controller) finishLocked(ctx context.Context, extCtx extensions.Context
 		}
 	}
 	c.bumpGenLocked()
+	c.finishedInRound = c.inFlight
 	c.state.Status = StatusDone
 	c.state.Summary = summary
 	c.state.Reason = ""
@@ -404,6 +408,7 @@ func (c *controller) registerHooks() {
 	c.api.On(extensions.EventAgentStart, func(_ context.Context, _ extensions.Event, _ extensions.Context) (any, error) {
 		c.mu.Lock()
 		c.inFlight = true
+		c.finishedInRound = false
 		c.roundGen = c.runGen
 		c.pendingRound = 0
 		c.mu.Unlock()
@@ -418,7 +423,7 @@ func (c *controller) registerHooks() {
 			return nil, nil
 		}
 		c.mu.Lock()
-		if c.inFlight && c.state.Status == StatusDone {
+		if c.inFlight && c.finishedInRound && c.state.Status == StatusDone {
 			c.state.Status = StatusActive
 			c.state.Summary = ""
 			c.bumpGenLocked()
@@ -474,6 +479,7 @@ func (c *controller) registerHooks() {
 		c.mu.Lock()
 		c.inFlight = false
 		c.humanTurn = false
+		c.finishedInRound = false
 		if c.state.Status != StatusActive {
 			c.mu.Unlock()
 			return nil, nil
