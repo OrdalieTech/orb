@@ -19,7 +19,6 @@ import (
 
 func TestFromSettingsAndValidation(t *testing.T) {
 	cfg, err := FromSettings(map[string]any{
-		"armed":                true,
 		"defaultMaxRounds":     float64(20),
 		"defaultMaxMinutes":    float64(45),
 		"maxConsecutiveErrors": float64(5),
@@ -28,14 +27,11 @@ func TestFromSettingsAndValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FromSettings valid: %v", err)
 	}
-	if !cfg.Armed || cfg.DefaultMaxRounds != 20 || cfg.DefaultMaxMinutes != 45 || cfg.MaxConsecutiveErrors != 5 || cfg.VerifyTimeoutSeconds != 90 {
+	if cfg.DefaultMaxRounds != 20 || cfg.DefaultMaxMinutes != 45 || cfg.MaxConsecutiveErrors != 5 || cfg.VerifyTimeoutSeconds != 90 {
 		t.Fatalf("unexpected cfg: %+v", cfg)
 	}
 	if _, err := FromSettings(map[string]any{"defaultMaxRounds": float64(0)}); err == nil {
 		t.Fatal("expected error for defaultMaxRounds=0")
-	}
-	if _, err := FromSettings(map[string]any{"armed": "yes"}); err == nil {
-		t.Fatal("expected error for non-boolean armed")
 	}
 }
 
@@ -393,194 +389,6 @@ func TestFinishDoesNotOverwriteStoppedRunDuringVerify(t *testing.T) {
 	}
 }
 
-func TestArmedModeAutoStartsOnNormalPromptAndRearms(t *testing.T) {
-	model := ai.Model{
-		ID:       "gemini-4-neon",
-		Name:     "Gemini 4 Neon",
-		Provider: "antigravity",
-		API:      "antigravity",
-	}
-	var turns atomic.Int32
-	var firstPrompt string
-	sess, mgr := newTestSession(t, model, nil, Options{})
-	sess.Agent().SetSessionLoop(func(m *ai.Model) bool { return m != nil && m.Provider == "antigravity" }, func(ctx context.Context, prompts engine.AgentMessages, _ engine.AgentContext, _ engine.AgentLoopConfig, emit engine.EventSink) error {
-		n := turns.Add(1)
-		_ = emit(ctx, engine.AgentStartEvent{})
-		var generated engine.AgentMessages
-		for _, p := range prompts {
-			if n == 1 {
-				var content ai.UserContent
-				if um, ok := p.(ai.UserMessage); ok {
-					content = um.Content
-				} else if um, ok := p.(*ai.UserMessage); ok {
-					content = um.Content
-				}
-				if content.Text != nil {
-					firstPrompt = *content.Text
-				} else {
-					for _, blk := range content.Blocks {
-						if tc, ok := blk.(*ai.TextContent); ok {
-							firstPrompt += tc.Text
-						}
-					}
-				}
-			}
-			_ = emit(ctx, engine.MessageStartEvent{Message: p})
-			_ = emit(ctx, engine.MessageEndEvent{Message: p})
-			generated = append(generated, p)
-		}
-		_ = emit(ctx, engine.TurnStartEvent{})
-		reply := "Implemented first pass of auth refactor."
-		if n >= 2 {
-			reply = "Verified everything.\n<persistent_finish>Auth refactor complete and tested</persistent_finish>"
-		}
-		am := ai.AssistantMessage{
-			Provider:   "antigravity",
-			Model:      "gemini-4-neon",
-			StopReason: ai.StopReasonStop,
-			Content:    ai.AssistantContent{&ai.TextContent{Text: reply}},
-		}
-		_ = emit(ctx, engine.MessageStartEvent{Message: am})
-		_ = emit(ctx, engine.MessageEndEvent{Message: am})
-		_ = emit(ctx, engine.TurnEndEvent{Message: am})
-		generated = append(generated, am)
-		_ = emit(ctx, engine.AgentEndEvent{Messages: generated})
-		return nil
-	})
-
-	if IsSelected(mgr) {
-		t.Fatal("expected IsSelected=false initially")
-	}
-	if !sess.ExtensionRunner().ExecuteCommand(t.Context(), "persistent", "arm") {
-		t.Fatal("persistent arm command did not run")
-	}
-	if !IsSelected(mgr) {
-		t.Fatal("expected IsSelected=true after arm")
-	}
-
-	// Normal prompt without /persistent start should auto-run multiple rounds while preserving user text.
-	if err := sess.PromptSync(t.Context(), "Refactor auth middleware"); err != nil {
-		t.Fatalf("armed prompt: %v", err)
-	}
-	if firstPrompt != "Refactor auth middleware" {
-		t.Fatalf("round 1 user prompt was mutated: %q", firstPrompt)
-	}
-	if turns.Load() != 2 {
-		t.Fatalf("armed turns = %d, want 2", turns.Load())
-	}
-	got := stateFromBranch(mgr, DefaultConfig())
-	if got.Status != StatusDone || !got.AutoRearm || got.Objective != "Refactor auth middleware" {
-		t.Fatalf("post-run state = %+v", got)
-	}
-	if !IsSelected(mgr) {
-		t.Fatal("expected IsSelected=true to persist after AutoRearm completion")
-	}
-
-	// Disarming (e.g. switching Reasoning away from persistent) clears selection.
-	if !sess.ExtensionRunner().ExecuteCommand(t.Context(), "persistent", "disarm") {
-		t.Fatal("persistent disarm command did not run")
-	}
-	if IsSelected(mgr) {
-		t.Fatal("expected IsSelected=false after disarm")
-	}
-}
-
-func TestArmedSettingAutoArmsNewEmptySession(t *testing.T) {
-	settings, err := config.NewSettingsManager(t.TempDir(), config.WithAgentDir(t.TempDir()))
-	if err != nil {
-		t.Fatalf("NewSettingsManager: %v", err)
-	}
-	settings.SetPluginEnabled("persistent", true)
-	settings.SetPluginSetting("persistent", "armed", true)
-	if !IsArmedSetting(settings) {
-		t.Fatal("expected IsArmedSetting=true")
-	}
-	model := ai.Model{ID: "gemini-4-neon", Name: "Gemini 4 Neon", Provider: "antigravity", API: "antigravity"}
-	_, mgr := newTestSession(t, model, nil, Options{Settings: settings})
-	if !IsSelected(mgr) {
-		t.Fatal("expected new empty session to auto-arm when settings.plugins.persistent.armed=true")
-	}
-	got := stateFromBranch(mgr, DefaultConfig())
-	if got.Status != StatusArmed || !got.AutoRearm {
-		t.Fatalf("auto-armed state = %+v", got)
-	}
-}
-
-func TestArmedModeActivatesOnSkillPrompt(t *testing.T) {
-	dir := t.TempDir()
-	settings, err := config.NewSettingsManager(dir, config.WithGlobalDocument(&document.Memory{}), config.WithProjectTrusted(false))
-	if err != nil {
-		t.Fatal(err)
-	}
-	reg := extensions.NewRegistry(dir)
-	if err := reg.Register("builtin:persistent", ExtensionWithOptions(Options{})); err != nil {
-		t.Fatal(err)
-	}
-	mgr, err := sessionstore.InMemory(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	model := ai.Model{ID: "gemini-4-neon", Provider: "antigravity", API: "antigravity"}
-	created, err := agent.NewAgentSession(agent.AgentSessionOptions{
-		CWD:               dir,
-		Model:             &model,
-		SessionManager:    mgr,
-		Settings:          settings,
-		ExtensionRegistry: reg,
-		Resources: &agent.Resources{
-			Skills: []agent.Skill{{Name: "fix", Description: "Fix bugs", Content: "Fix the reported bug thoroughly.", FilePath: "/virtual/SKILL.md"}},
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { created.Session.Dispose() })
-
-	var turns atomic.Int32
-	created.Session.Agent().SetSessionLoop(func(m *ai.Model) bool { return m != nil && m.Provider == "antigravity" }, func(
-		ctx context.Context, prompts engine.AgentMessages, _ engine.AgentContext, _ engine.AgentLoopConfig, emit engine.EventSink,
-	) error {
-		n := turns.Add(1)
-		_ = emit(ctx, engine.AgentStartEvent{})
-		var generated engine.AgentMessages
-		for _, p := range prompts {
-			_ = emit(ctx, engine.MessageStartEvent{Message: p})
-			_ = emit(ctx, engine.MessageEndEvent{Message: p})
-			generated = append(generated, p)
-		}
-		_ = emit(ctx, engine.TurnStartEvent{})
-		reply := "Working on skill task."
-		if n >= 2 {
-			reply = "<persistent_finish>Skill task verified</persistent_finish>"
-		}
-		am := ai.AssistantMessage{
-			Provider:   "antigravity",
-			Model:      "gemini-4-neon",
-			StopReason: ai.StopReasonStop,
-			Content:    ai.AssistantContent{&ai.TextContent{Text: reply}},
-		}
-		_ = emit(ctx, engine.MessageStartEvent{Message: am})
-		_ = emit(ctx, engine.MessageEndEvent{Message: am})
-		_ = emit(ctx, engine.TurnEndEvent{Message: am})
-		generated = append(generated, am)
-		_ = emit(ctx, engine.AgentEndEvent{Messages: generated})
-		return nil
-	})
-
-	if !created.Session.ExtensionRunner().ExecuteCommand(t.Context(), "persistent", "arm") {
-		t.Fatal("persistent arm did not run")
-	}
-	if err := created.Session.PromptSync(t.Context(), "/skill:fix auth middleware"); err != nil {
-		t.Fatalf("skill prompt: %v", err)
-	}
-	if turns.Load() != 2 {
-		t.Fatalf("armed /skill turns = %d, want 2", turns.Load())
-	}
-	if got := stateFromBranch(mgr, DefaultConfig()); got.Status != StatusDone {
-		t.Fatalf("state after armed /skill = %+v, want done", got)
-	}
-}
-
 func TestVerificationRoutesThroughConfiguredHostBash(t *testing.T) {
 	var calledWith string
 	fakeBash := func(cwd string) (engine.AgentTool, error) {
@@ -718,63 +526,6 @@ func TestPauseBlocksInFlightReplacementAndStaleFinish(t *testing.T) {
 	}
 }
 
-func TestArmedModeActivatesForQueuedUserPromptWhileStreaming(t *testing.T) {
-	inFirstTurn := make(chan struct{})
-	releaseFirstTurn := make(chan struct{})
-	var turns atomic.Int32
-
-	streamFn := newScriptedStream(func(call int, _ ai.Context) ai.AssistantMessage {
-		n := turns.Add(1)
-		switch n {
-		case 1:
-			close(inFirstTurn)
-			<-releaseFirstTurn
-			return ai.AssistantMessage{Content: ai.AssistantContent{&ai.TextContent{Text: "First normal turn done."}}}
-		case 2:
-			// Queued user prompt runs here (Round 1 of persistent run) without calling persistent_finish -> must auto-continue to Round 2!
-			return ai.AssistantMessage{Content: ai.AssistantContent{&ai.TextContent{Text: "Started queued persistent task."}}}
-		case 3:
-			// Round 2 finishes!
-			return ai.AssistantMessage{
-				StopReason: ai.StopReasonToolUse,
-				Content: ai.AssistantContent{
-					&ai.ToolCall{ID: "f2", Name: "persistent_finish", Arguments: map[string]any{"summary": "Queued task completed"}},
-				},
-			}
-		default:
-			return ai.AssistantMessage{Content: ai.AssistantContent{&ai.TextContent{Text: "Done."}}}
-		}
-	})
-
-	model := ai.Model{ID: "test-model", Provider: "anthropic", API: ai.APIAnthropicMessages}
-	sess, mgr := newTestSession(t, model, streamFn, Options{})
-
-	done := make(chan error, 1)
-	go func() {
-		done <- sess.PromptSync(t.Context(), "Normal turn first")
-	}()
-	<-inFirstTurn
-
-	// Arm persistent mode mid-stream and queue a follow-up user prompt.
-	if !sess.ExtensionRunner().ExecuteCommand(t.Context(), "persistent", "arm") {
-		t.Fatal("arm did not run")
-	}
-	if err := sess.QueueInteractive(t.Context(), "Queued persistent task", nil, extensions.DeliverFollowUp); err != nil {
-		t.Fatalf("QueueInteractive: %v", err)
-	}
-	close(releaseFirstTurn)
-	if err := <-done; err != nil {
-		t.Fatalf("PromptSync: %v", err)
-	}
-	if turns.Load() < 3 {
-		t.Fatalf("expected queued armed prompt to run multiple rounds, got turns=%d", turns.Load())
-	}
-	got := stateFromBranch(mgr, DefaultConfig())
-	if got.Status != StatusDone || got.Objective != "Queued persistent task" {
-		t.Fatalf("state after queued armed prompt = %+v", got)
-	}
-}
-
 func TestFinishRejectsExhaustedWallClockBudget(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	var verifyRan atomic.Bool
@@ -897,55 +648,7 @@ func TestMutationAfterFinishReopensRunForVerification(t *testing.T) {
 	}
 }
 
-func TestArmedModeActivatesForImageOnlyPrompt(t *testing.T) {
-	model := ai.Model{ID: "gemini-4-neon", Provider: "antigravity", API: "antigravity"}
-	var turns atomic.Int32
-	sess, mgr := newTestSession(t, model, nil, Options{})
-	sess.Agent().SetSessionLoop(func(m *ai.Model) bool { return m != nil && m.Provider == "antigravity" }, func(
-		ctx context.Context, prompts engine.AgentMessages, _ engine.AgentContext, _ engine.AgentLoopConfig, emit engine.EventSink,
-	) error {
-		n := turns.Add(1)
-		_ = emit(ctx, engine.AgentStartEvent{})
-		var generated engine.AgentMessages
-		for _, p := range prompts {
-			_ = emit(ctx, engine.MessageStartEvent{Message: p})
-			_ = emit(ctx, engine.MessageEndEvent{Message: p})
-			generated = append(generated, p)
-		}
-		_ = emit(ctx, engine.TurnStartEvent{})
-		reply := "Inspecting screenshot."
-		if n >= 2 {
-			reply = "<persistent_finish>Fixed UI from screenshot</persistent_finish>"
-		}
-		am := ai.AssistantMessage{
-			Provider:   "antigravity",
-			Model:      "gemini-4-neon",
-			StopReason: ai.StopReasonStop,
-			Content:    ai.AssistantContent{&ai.TextContent{Text: reply}},
-		}
-		_ = emit(ctx, engine.MessageStartEvent{Message: am})
-		_ = emit(ctx, engine.MessageEndEvent{Message: am})
-		_ = emit(ctx, engine.TurnEndEvent{Message: am})
-		generated = append(generated, am)
-		_ = emit(ctx, engine.AgentEndEvent{Messages: generated})
-		return nil
-	})
-	if !sess.ExtensionRunner().ExecuteCommand(t.Context(), "persistent", "arm") {
-		t.Fatal("arm failed")
-	}
-	img := &ai.ImageContent{MimeType: "image/png", Data: "iVBORw0KGgo="}
-	if err := sess.Prompt(t.Context(), "", img); err != nil {
-		t.Fatalf("image-only prompt: %v", err)
-	}
-	if turns.Load() != 2 {
-		t.Fatalf("image-only armed turns = %d, want 2", turns.Load())
-	}
-	if got := stateFromBranch(mgr, DefaultConfig()); got.Status != StatusDone {
-		t.Fatalf("state after image-only armed prompt = %+v", got)
-	}
-}
-
-func TestRestorePersistsPausedSnapshotForExplicitRun(t *testing.T) {
+func TestRestorePersistsPausedSnapshotForActiveRun(t *testing.T) {
 	dir := t.TempDir()
 	mgr, err := sessionstore.InMemory(dir)
 	if err != nil {
@@ -957,13 +660,9 @@ func TestRestorePersistsPausedSnapshotForExplicitRun(t *testing.T) {
 		Status:    StatusActive,
 		Rounds:    2,
 		MaxRounds: 10,
-		AutoRearm: false,
 	}
 	if _, err := mgr.AppendCustomEntry(StateEntryType, active); err != nil {
 		t.Fatal(err)
-	}
-	if !IsSelected(mgr) {
-		t.Fatal("expected IsSelected=true while active entry is latest")
 	}
 
 	settings, err := config.NewSettingsManager(dir, config.WithGlobalDocument(&document.Memory{}), config.WithProjectTrusted(false))
@@ -983,9 +682,19 @@ func TestRestorePersistsPausedSnapshotForExplicitRun(t *testing.T) {
 	}
 	t.Cleanup(func() { created.Session.Dispose() })
 
-	// After restart restore, the persisted paused snapshot must make IsSelected false.
-	if IsSelected(mgr) {
-		t.Fatal("expected IsSelected=false after restoring explicit active run as paused")
+	// After restart restore, the latest persisted entry on the branch must be paused ("restarted").
+	branch := mgr.GetBranch()
+	var last RunState
+	for i := len(branch) - 1; i >= 0; i-- {
+		if branch[i].Type == "custom" && branch[i].CustomType == StateEntryType {
+			if err := json.Unmarshal(branch[i].Data, &last); err != nil {
+				t.Fatal(err)
+			}
+			break
+		}
+	}
+	if last.Status != StatusPaused || last.Reason != "restarted" {
+		t.Fatalf("latest persisted snapshot = %+v, want paused (restarted)", last)
 	}
 }
 
@@ -1236,167 +945,49 @@ func TestAbortedSettlementPausesActiveRun(t *testing.T) {
 	if got := stateFromBranch(mgr, DefaultConfig()); got.Status != StatusPaused || got.Reason != "cancelled" {
 		t.Fatalf("state after aborted settlement = %+v, want paused (cancelled)", got)
 	}
-	if IsSelected(mgr) {
-		t.Fatal("expected IsSelected=false after explicit run paused on abort")
-	}
 }
 
-func TestArmedAntigravityReceivesDirectiveGuidanceOnFirstRound(t *testing.T) {
-	var sawGuidance bool
-	var streamCalls atomic.Int32
+func TestPersistentStartToolHumanTurnOnlyAndBudgetClamping(t *testing.T) {
+	var startResult string
+	var secondStartErr string
 	streamFn := newScriptedStream(func(call int, req ai.Context) ai.AssistantMessage {
-		streamCalls.Add(1)
-		if call == 1 {
-			for _, m := range req.Messages {
-				if u, ok := m.(*ai.UserMessage); ok {
-					text := ""
-					if u.Content.Text != nil {
-						text = *u.Content.Text
-					} else {
-						for _, b := range u.Content.Blocks {
-							if tc, ok := b.(*ai.TextContent); ok && tc != nil {
-								text += tc.Text
-							}
-						}
-					}
-					if strings.Contains(text, "<persistent_finish>") && strings.Contains(text, "<persistent_mode>") {
-						sawGuidance = true
-					}
-				}
-			}
-			return ai.AssistantMessage{Content: ai.AssistantContent{&ai.TextContent{
-				Text: "All done on round 1.\n<persistent_finish>Finished in first armed round.</persistent_finish>",
-			}}}
-		}
-		return ai.AssistantMessage{Content: ai.AssistantContent{&ai.TextContent{Text: "unexpected round 2"}}}
-	})
-
-	dir := t.TempDir()
-	settings, err := config.NewSettingsManager(dir, config.WithGlobalDocument(&document.Memory{}), config.WithProjectTrusted(false))
-	if err != nil {
-		t.Fatal(err)
-	}
-	settings.SetPluginSetting("persistent", "armed", true)
-	settings.SetPluginSetting("persistent", "defaultMaxRounds", 1)
-	reg := extensions.NewRegistry(dir)
-	if err := reg.Register("builtin:persistent", ExtensionWithOptions(Options{Settings: settings})); err != nil {
-		t.Fatal(err)
-	}
-	mgr, err := sessionstore.InMemory(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	model := ai.Model{ID: "antigravity-model", Provider: "antigravity", API: ai.APIAnthropicMessages}
-	created, err := agent.NewAgentSession(agent.AgentSessionOptions{
-		CWD: dir, Model: &model, StreamFn: streamFn, SessionManager: mgr, Settings: settings, ExtensionRegistry: reg,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { created.Session.Dispose() })
-
-	if err := created.Session.PromptSync(t.Context(), "Quick task on armed Antigravity"); err != nil {
-		t.Fatalf("PromptSync: %v", err)
-	}
-	if !sawGuidance {
-		t.Fatal("expected first armed Antigravity round to receive <persistent_mode> directive guidance")
-	}
-	if streamCalls.Load() != 1 {
-		t.Fatalf("expected completion on round 1, got streamCalls=%d", streamCalls.Load())
-	}
-	if got := stateFromBranch(mgr, DefaultConfig()); got.Status != StatusDone {
-		t.Fatalf("state = %+v, want done", got)
-	}
-}
-
-func TestArmDuringActiveRunPreservesContinuation(t *testing.T) {
-	var streamCalls atomic.Int32
-	var sess *agent.AgentSession
-	streamFn := newScriptedStream(func(call int, _ ai.Context) ai.AssistantMessage {
-		streamCalls.Add(1)
-		if call == 1 {
-			return ai.AssistantMessage{Content: ai.AssistantContent{&ai.TextContent{Text: "Round 1 done."}}}
-		}
-		return ai.AssistantMessage{Content: ai.AssistantContent{&ai.TextContent{
-			Text: "Round 2 done.\n<persistent_finish>Finished after arming.</persistent_finish>",
-		}}}
-	})
-
-	dir := t.TempDir()
-	settings, err := config.NewSettingsManager(dir, config.WithGlobalDocument(&document.Memory{}), config.WithProjectTrusted(false))
-	if err != nil {
-		t.Fatal(err)
-	}
-	reg := extensions.NewRegistry(dir)
-	if err := reg.Register("builtin:persistent", ExtensionWithOptions(Options{})); err != nil {
-		t.Fatal(err)
-	}
-	// Run `/persistent arm` right after persistent's EventAgentEnd stages round 2.
-	if err := reg.Register("test:armer", func(api extensions.API) error {
-		api.On(extensions.EventAgentEnd, func(ctx context.Context, _ extensions.Event, _ extensions.Context) (any, error) {
-			if streamCalls.Load() == 1 && sess != nil {
-				sess.ExtensionRunner().ExecuteCommand(ctx, "persistent", "arm")
-			}
-			return nil, nil
-		})
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	mgr, err := sessionstore.InMemory(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	model := ai.Model{ID: "antigravity-model", Provider: "antigravity", API: ai.APIAnthropicMessages}
-	created, err := agent.NewAgentSession(agent.AgentSessionOptions{
-		CWD: dir, Model: &model, StreamFn: streamFn, SessionManager: mgr, Settings: settings, ExtensionRegistry: reg,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { created.Session.Dispose() })
-	sess = created.Session
-
-	if err := sess.PromptSync(t.Context(), "/persistent start Keep going when armed"); err != nil {
-		t.Fatalf("PromptSync: %v", err)
-	}
-	if streamCalls.Load() != 2 {
-		t.Fatalf("expected round 2 to still run after /persistent arm, got streamCalls=%d", streamCalls.Load())
-	}
-	if got := stateFromBranch(mgr, DefaultConfig()); got.Status != StatusDone || !got.AutoRearm {
-		t.Fatalf("state after arm + finish = %+v, want done with AutoRearm=true", got)
-	}
-}
-
-func TestArmedToolModeReceivesGuidanceMessageOnFirstRound(t *testing.T) {
-	var sawMessageGuidance bool
-	streamFn := newScriptedStream(func(call int, req ai.Context) ai.AssistantMessage {
-		if call == 1 {
-			for _, m := range req.Messages {
-				if u, ok := m.(*ai.UserMessage); ok {
-					text := ""
-					if u.Content.Text != nil {
-						text = *u.Content.Text
-					} else {
-						for _, b := range u.Content.Blocks {
-							if tc, ok := b.(*ai.TextContent); ok && tc != nil {
-								text += tc.Text
-							}
-						}
-					}
-					if strings.Contains(text, "<persistent_mode>") && strings.Contains(text, "persistent_finish") {
-						sawMessageGuidance = true
-					}
-				}
-			}
+		switch call {
+		case 1:
+			// Human turn: model calls persistent_start with over-limit budgets -> must succeed & clamp.
 			return ai.AssistantMessage{
-				Content: ai.AssistantContent{
-					&ai.ToolCall{ID: "tc-1", Name: "persistent_finish", Arguments: map[string]any{"summary": "Done on round 1"}},
-				},
 				StopReason: ai.StopReasonToolUse,
+				Content: ai.AssistantContent{
+					&ai.ToolCall{ID: "s1", Name: "persistent_start", Arguments: map[string]any{
+						"objective":   "Fix flaky tests",
+						"max_rounds":  999,
+						"max_minutes": 999,
+					}},
+				},
 			}
+		case 2:
+			for _, m := range req.Messages {
+				if tr, ok := m.(*ai.ToolResultMessage); ok && tr.ToolCallID == "s1" {
+					startResult = ai.ContentText(tr.Content)
+				}
+			}
+			return ai.AssistantMessage{Content: ai.AssistantContent{&ai.TextContent{Text: "Round 1 progress."}}}
+		case 3:
+			// Round 2 (<persistent_round>): model attempts to call persistent_pause, then persistent_start (not human turn).
+			return ai.AssistantMessage{
+				StopReason: ai.StopReasonToolUse,
+				Content: ai.AssistantContent{
+					&ai.ToolCall{ID: "p1", Name: "persistent_pause", Arguments: map[string]any{"reason": "testing"}},
+					&ai.ToolCall{ID: "s2", Name: "persistent_start", Arguments: map[string]any{"objective": "Hijack run"}},
+				},
+			}
+		default:
+			for _, m := range req.Messages {
+				if tr, ok := m.(*ai.ToolResultMessage); ok && tr.ToolCallID == "s2" {
+					secondStartErr = ai.ContentText(tr.Content)
+				}
+			}
+			return ai.AssistantMessage{Content: ai.AssistantContent{&ai.TextContent{Text: "Paused."}}}
 		}
-		return ai.AssistantMessage{Content: ai.AssistantContent{&ai.TextContent{Text: "All done."}}}
 	})
 
 	dir := t.TempDir()
@@ -1404,8 +995,8 @@ func TestArmedToolModeReceivesGuidanceMessageOnFirstRound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	settings.SetPluginSetting("persistent", "armed", true)
-	settings.SetPluginSetting("persistent", "defaultMaxRounds", 1)
+	settings.SetPluginSetting("persistent", "defaultMaxRounds", 5)
+	settings.SetPluginSetting("persistent", "defaultMaxMinutes", 15)
 	reg := extensions.NewRegistry(dir)
 	if err := reg.Register("builtin:persistent", ExtensionWithOptions(Options{Settings: settings})); err != nil {
 		t.Fatal(err)
@@ -1414,8 +1005,7 @@ func TestArmedToolModeReceivesGuidanceMessageOnFirstRound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Simulates a tool-mode session executor like claude-sessions that reads converted prompt messages.
-	model := ai.Model{ID: "claude-sonnet", Provider: "claude-sessions", API: ai.APIAnthropicMessages}
+	model := ai.Model{ID: "test-model", Provider: "anthropic", API: ai.APIAnthropicMessages}
 	created, err := agent.NewAgentSession(agent.AgentSessionOptions{
 		CWD: dir, Model: &model, StreamFn: streamFn, SessionManager: mgr, Settings: settings, ExtensionRegistry: reg,
 	})
@@ -1424,13 +1014,104 @@ func TestArmedToolModeReceivesGuidanceMessageOnFirstRound(t *testing.T) {
 	}
 	t.Cleanup(func() { created.Session.Dispose() })
 
-	if err := created.Session.PromptSync(t.Context(), "Quick task on armed Claude Sessions"); err != nil {
+	if err := created.Session.PromptSync(t.Context(), "Keep going in persistent mode until tests pass"); err != nil {
 		t.Fatalf("PromptSync: %v", err)
 	}
-	if !sawMessageGuidance {
-		t.Fatal("expected first armed tool-mode round to receive <persistent_mode> guidance via prompt message")
+	if !strings.Contains(startResult, `"budget_clamped": true`) || !strings.Contains(startResult, `"max_rounds": 5,`) {
+		t.Fatalf("expected clamped budget in persistent_start result, got: %s", startResult)
 	}
-	if got := stateFromBranch(mgr, DefaultConfig()); got.Status != StatusDone {
-		t.Fatalf("state = %+v, want done", got)
+	if !strings.Contains(secondStartErr, "direct human turn") {
+		t.Fatalf("expected persistent_start on automated round to fail with direct human turn error, got: %q", secondStartErr)
+	}
+	got := stateFromBranch(mgr, DefaultConfig())
+	if got.Status != StatusPaused || got.Objective != "Fix flaky tests" || got.MaxRounds != 5 || got.MaxMinutes != 15 {
+		t.Fatalf("unexpected state = %+v", got)
+	}
+}
+
+func TestPersistentResumeWaitAndStatusTools(t *testing.T) {
+	var statusOut, waitOut string
+	enteredWait := make(chan struct{})
+	streamFn := newScriptedStream(func(call int, req ai.Context) ai.AssistantMessage {
+		switch call {
+		case 1:
+			return ai.AssistantMessage{
+				StopReason: ai.StopReasonToolUse,
+				Content: ai.AssistantContent{
+					&ai.ToolCall{ID: "st1", Name: "persistent_start", Arguments: map[string]any{"objective": "Watch CI"}},
+					&ai.ToolCall{ID: "ps1", Name: "persistent_pause", Arguments: map[string]any{"reason": "break"}},
+				},
+			}
+		case 2:
+			return ai.AssistantMessage{Content: ai.AssistantContent{&ai.TextContent{Text: "Paused after start."}}}
+		case 3:
+			// Human turn resumes via persistent_resume, checks persistent_status, then waits.
+			return ai.AssistantMessage{
+				StopReason: ai.StopReasonToolUse,
+				Content: ai.AssistantContent{
+					&ai.ToolCall{ID: "rs1", Name: "persistent_resume", Arguments: map[string]any{}},
+					&ai.ToolCall{ID: "q1", Name: "persistent_status", Arguments: map[string]any{}},
+					&ai.ToolCall{ID: "w1", Name: "persistent_wait", Arguments: map[string]any{"seconds": 300, "reason": "CI build"}},
+				},
+			}
+		default:
+			for _, m := range req.Messages {
+				if tr, ok := m.(*ai.ToolResultMessage); ok {
+					switch tr.ToolCallID {
+					case "q1":
+						statusOut = ai.ContentText(tr.Content)
+					case "w1":
+						waitOut = ai.ContentText(tr.Content)
+					}
+				}
+			}
+			return ai.AssistantMessage{Content: ai.AssistantContent{&ai.TextContent{Text: "Stopped cleanly."}}}
+		}
+	})
+
+	model := ai.Model{ID: "test-model", Provider: "anthropic", API: ai.APIAnthropicMessages}
+	sess, mgr := newTestSession(t, model, streamFn, Options{PollStep: 20 * time.Millisecond})
+
+	if err := sess.PromptSync(t.Context(), "Start watching CI and pause"); err != nil {
+		t.Fatalf("PromptSync 1: %v", err)
+	}
+	if got := stateFromBranch(mgr, DefaultConfig()); got.Status != StatusPaused {
+		t.Fatalf("state after pause = %+v, want paused", got)
+	}
+
+	// Resume on a human turn and stop while persistent_wait is sleeping.
+	sess.Subscribe(func(ev any) {
+		if ts, ok := ev.(engine.ToolExecutionStartEvent); ok && ts.ToolName == "persistent_wait" {
+			select {
+			case <-enteredWait:
+			default:
+				close(enteredWait)
+			}
+		}
+	})
+	done := make(chan error, 1)
+	go func() {
+		done <- sess.PromptSync(t.Context(), "Resume and wait for CI")
+	}()
+	<-enteredWait
+	time.Sleep(30 * time.Millisecond)
+	sess.ExtensionRunner().ExecuteCommand(t.Context(), "persistent", "stop done-early")
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("PromptSync 2: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("persistent_wait tool did not wake on /persistent stop")
+	}
+	if !strings.Contains(statusOut, `"status": "active"`) {
+		t.Fatalf("expected active status from persistent_status, got: %s", statusOut)
+	}
+	if !strings.Contains(waitOut, `"woke": "stopped"`) {
+		t.Fatalf("expected persistent_wait to wake with stopped, got: %s", waitOut)
+	}
+	if got := stateFromBranch(mgr, DefaultConfig()); got.Status != StatusStopped {
+		t.Fatalf("final state = %+v, want stopped", got)
 	}
 }

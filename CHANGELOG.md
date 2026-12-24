@@ -71,7 +71,7 @@ A conversation already running when an app opens shows how long it has run, from
 
 The Orb plugin for the Buzz app starts its agents on `opus`, the newest Opus the computer's Claude Code knows (Claude Opus 5.6 from Claude Code 2.1.354), instead of pinning Claude Opus 5.5.
 
-An opt-in bundled `persistent` plugin (`orb plugins enable persistent`) adds autonomous multi-round runs with budgets, an operator verification gate (`/persistent`), and a `persistent` option in the Reasoning picker across Desktop, Web, Mitosis, and `orb models` (supporting both native models and Antigravity directive tags while keeping `settings.json` and session JSONL pi-compatible).
+An opt-in bundled `persistent` plugin (`orb plugins enable persistent`) adds autonomous multi-round runs with round/time budgets, an operator-only verification gate, `/persistent` commands, lifecycle tools (`persistent_start`, `persistent_status`, `persistent_wait`, `persistent_pause`, `persistent_resume`, `persistent_finish`, `persistent_stop`), and Antigravity XML directives while keeping session JSONL pi-compatible.
 
 ## [0.36.0] - 2026-12-21
 

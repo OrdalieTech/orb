@@ -15,7 +15,6 @@ import (
 	"github.com/OrdalieTech/orb/agent/session"
 	"github.com/OrdalieTech/orb/ai"
 	"github.com/OrdalieTech/orb/engine"
-	"github.com/OrdalieTech/orb/engine/harness"
 	work "github.com/OrdalieTech/orb/plugins/activity"
 )
 
@@ -557,17 +556,4 @@ func TestLiveAgyACP(t *testing.T) {
 		t.Fatalf("expected real context usage from live agy acp, got %+v", cu)
 	}
 	t.Logf("LIVE agy acp verified: reply=%q tokens=%d window=%.0f (%.2f%%)", gotText, *cu.Tokens, cu.ContextWindow, *cu.Percent)
-}
-
-func TestBuildPromptBlocksForwardsCustomMessages(t *testing.T) {
-	blocks := buildPromptBlocks(engine.AgentMessages{
-		&ai.UserMessage{Content: ai.NewUserText("Fix the tests")},
-		&harness.CustomMessage{Role: "custom", CustomType: "persistent:mode", Content: "<persistent_mode>Use <persistent_finish></persistent_mode>"},
-	}, "")
-	if len(blocks) != 2 {
-		t.Fatalf("expected 2 prompt blocks, got %+v", blocks)
-	}
-	if blocks[0].Text != "Fix the tests" || !strings.Contains(blocks[1].Text, "<persistent_finish>") {
-		t.Fatalf("unexpected blocks: %+v", blocks)
-	}
 }

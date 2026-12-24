@@ -6,7 +6,6 @@ import (
 
 	"github.com/OrdalieTech/orb/ai"
 	"github.com/OrdalieTech/orb/engine"
-	"github.com/OrdalieTech/orb/engine/harness"
 )
 
 const (
@@ -100,12 +99,6 @@ func buildPromptBlocks(prompts engine.AgentMessages, handoff string) []acpPrompt
 		blocks = append(blocks, acpPromptBlock{Type: "text", Text: handoff})
 	}
 	for _, msg := range prompts {
-		if cm, ok := msg.(*harness.CustomMessage); ok && cm != nil {
-			if s := extractCustomText(cm.Content); s != "" {
-				blocks = append(blocks, acpPromptBlock{Type: "text", Text: s})
-			}
-			continue
-		}
 		u, _ := msg.(*ai.UserMessage)
 		if u == nil {
 			continue
@@ -133,34 +126,6 @@ func buildPromptBlocks(prompts engine.AgentMessages, handoff string) []acpPrompt
 		blocks = append(blocks, acpPromptBlock{Type: "text", Text: "Continue."})
 	}
 	return blocks
-}
-
-func extractCustomText(content any) string {
-	switch c := content.(type) {
-	case string:
-		return strings.TrimSpace(c)
-	case []any:
-		var parts []string
-		for _, item := range c {
-			switch p := item.(type) {
-			case map[string]any:
-				if t, ok := p["text"].(string); ok && strings.TrimSpace(t) != "" {
-					parts = append(parts, t)
-				}
-			case *ai.TextContent:
-				if p != nil && strings.TrimSpace(p.Text) != "" {
-					parts = append(parts, p.Text)
-				}
-			case ai.TextContent:
-				if strings.TrimSpace(p.Text) != "" {
-					parts = append(parts, p.Text)
-				}
-			}
-		}
-		return strings.TrimSpace(strings.Join(parts, "\n"))
-	default:
-		return ""
-	}
 }
 
 func extractUserText(u ai.UserMessage) string {

@@ -13,8 +13,6 @@ import (
 const (
 	// StateEntryType is the session custom entry type used to persist durable run snapshots.
 	StateEntryType = "persistent:state"
-	// LevelName is the virtual reasoning level exposed in Reasoning pickers when this plugin is enabled.
-	LevelName = "persistent"
 
 	DefaultMaxRounds         = 50
 	DefaultMaxMinutes        = 120
@@ -30,7 +28,6 @@ type Status string
 
 const (
 	StatusIdle    Status = "idle"
-	StatusArmed   Status = "armed"
 	StatusActive  Status = "active"
 	StatusPaused  Status = "paused"
 	StatusDone    Status = "done"
@@ -39,7 +36,6 @@ const (
 
 // Config holds plugin defaults parsed from settings.plugins.persistent.
 type Config struct {
-	Armed                bool
 	DefaultMaxRounds     int
 	DefaultMaxMinutes    int
 	MaxConsecutiveErrors int
@@ -62,13 +58,6 @@ func FromSettings(raw map[string]any) (Config, error) {
 	if len(raw) == 0 {
 		return cfg, nil
 	}
-	if v, ok := raw["armed"]; ok && v != nil {
-		b, okBool := v.(bool)
-		if !okBool {
-			return Config{}, fmt.Errorf("persistent.armed must be a boolean")
-		}
-		cfg.Armed = b
-	}
 	intSetting := func(key string, minVal, maxVal int, dst *int) error {
 		v, ok := raw[key]
 		if !ok || v == nil {
@@ -80,6 +69,14 @@ func FromSettings(raw map[string]any) (Config, error) {
 			f = n
 		case int:
 			f = float64(n)
+		case int64:
+			f = float64(n)
+		case json.Number:
+			parsed, err := n.Float64()
+			if err != nil {
+				return fmt.Errorf("persistent.%s must be an integer", key)
+			}
+			f = parsed
 		default:
 			return fmt.Errorf("persistent.%s must be an integer", key)
 		}
@@ -128,7 +125,6 @@ type RunState struct {
 	LastVerification     *VerificationResult `json:"lastVerification,omitempty"`
 	StartedAt            int64               `json:"startedAt"`
 	ConsecutiveErrors    int                 `json:"consecutiveErrors"`
-	AutoRearm            bool                `json:"autoRearm,omitempty"`
 	Reason               string              `json:"reason,omitempty"`
 	Summary              string              `json:"summary,omitempty"`
 }
@@ -141,26 +137,6 @@ func NewIdleState(cfg Config) RunState {
 		MaxRounds:            cfg.DefaultMaxRounds,
 		MaxMinutes:           cfg.DefaultMaxMinutes,
 		MaxConsecutiveErrors: cfg.MaxConsecutiveErrors,
-	}
-}
-
-// NewArmedState returns an armed state ready to start a persistent run on the next user message.
-func NewArmedState(cfg Config) RunState {
-	s := NewIdleState(cfg)
-	s.Status = StatusArmed
-	s.AutoRearm = true
-	return s
-}
-
-// IsSelectedState reports whether the Reasoning picker should show "persistent" as selected.
-func IsSelectedState(s RunState) bool {
-	switch s.Status {
-	case StatusArmed, StatusActive:
-		return true
-	case StatusDone, StatusStopped, StatusPaused:
-		return s.AutoRearm
-	default:
-		return false
 	}
 }
 
@@ -205,7 +181,7 @@ func RestoreState(raw json.RawMessage, cfg Config) RunState {
 		return base
 	}
 	switch snap.Status {
-	case StatusIdle, StatusArmed, StatusActive, StatusPaused, StatusDone, StatusStopped:
+	case StatusIdle, StatusActive, StatusPaused, StatusDone, StatusStopped:
 	default:
 		return base
 	}
@@ -214,11 +190,6 @@ func RestoreState(raw json.RawMessage, cfg Config) RunState {
 	if snap.Status == StatusIdle {
 		base.VerifyCommand, base.VerifyCwd = snap.VerifyCommand, snap.VerifyCwd
 		return base
-	}
-	if snap.Status == StatusArmed {
-		armed := NewArmedState(cfg)
-		armed.VerifyCommand, armed.VerifyCwd = snap.VerifyCommand, snap.VerifyCwd
-		return armed
 	}
 	if snap.MaxRounds < 1 {
 		snap.MaxRounds = cfg.DefaultMaxRounds
@@ -273,16 +244,18 @@ func (s RunState) RenderRoundPrompt(round int, now time.Time, directiveMode bool
 	} else {
 		b.WriteString("- Objective achieved and verified: call `persistent_finish` with a short summary of what was done and how it was verified.\n")
 		b.WriteString("- Blocked on a user decision: call `persistent_stop` with the reason and ask the user.\n")
+		b.WriteString("- Waiting on an external job (CI, build, deploy): call `persistent_wait` with seconds and reason.\n")
+		b.WriteString("- Need to pause for the user: call `persistent_pause` with the reason.\n")
 		b.WriteString("- Otherwise: end normally and the next round starts automatically.\n")
 	}
 	b.WriteString("</persistent_round>")
 	return b.String()
 }
 
-// RenderModeGuidance builds the active-mode guidance injected on round 1 (and follow-up user
-// prompts) as a hidden custom message, so every executor — native, Claude Sessions, and
-// Antigravity — receives the finish/stop protocol and verification gate before its first reply.
-func (s RunState) RenderModeGuidance(now time.Time, directiveMode bool) string {
+// RenderModeGuidance builds the active-mode guidance injected on human turns while a run is
+// active so every tool-mode executor (native and Claude Sessions) sees the lifecycle tools
+// and verification gate.
+func (s RunState) RenderModeGuidance(now time.Time) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "<persistent_mode>\nAutonomous persistent mode is active (round %d/%d, %dm budget).\n",
 		max(1, s.Rounds), s.MaxRounds, max(0, int(math.Round(s.RemainingTime(now).Minutes()))))
@@ -290,17 +263,11 @@ func (s RunState) RenderModeGuidance(now time.Time, directiveMode bool) string {
 		fmt.Fprintf(&b, "Operator verification gate: %q\nFinishing runs this operator command and only completes if it exits 0. You cannot change or bypass it.\n", s.VerifyCommand)
 	}
 	b.WriteString("End your response in one of these ways:\n")
-	if directiveMode {
-		b.WriteString("- Objective achieved and verified: end your message with `<persistent_finish>short summary of what was done and verified</persistent_finish>`.\n")
-		b.WriteString("- Blocked on a user decision: ask the question and end with `<persistent_stop>reason</persistent_stop>`.\n")
-		b.WriteString("- Waiting on an external job (CI, build, deploy): end with `<persistent_wait seconds=\"60\">reason</persistent_wait>`.\n")
-		b.WriteString("- Need to pause for the user: end with `<persistent_pause>reason</persistent_pause>`.\n")
-		b.WriteString("- Otherwise: end normally without any `<persistent_*>` tag and the next round starts automatically.\n")
-	} else {
-		b.WriteString("- Objective achieved and verified: call `persistent_finish` with a short summary of what was done and how it was verified.\n")
-		b.WriteString("- Blocked on a user decision: call `persistent_stop` with the reason and ask the user.\n")
-		b.WriteString("- Otherwise: end your turn normally and the next round will start automatically.\n")
-	}
+	b.WriteString("- Objective achieved and verified: call `persistent_finish` with a short summary of what was done and how it was verified.\n")
+	b.WriteString("- Blocked on a user decision: call `persistent_stop` with the reason and ask the user.\n")
+	b.WriteString("- Waiting on an external job (CI, build, deploy): call `persistent_wait` with seconds and reason.\n")
+	b.WriteString("- Need to pause for the user: call `persistent_pause` with the reason.\n")
+	b.WriteString("- Otherwise: end your turn normally and the next round will start automatically.\n")
 	b.WriteString("</persistent_mode>")
 	return b.String()
 }
@@ -313,11 +280,6 @@ func (s RunState) FormatStatusLine(now time.Time) string {
 			return fmt.Sprintf("persistent: idle (verify: %s)", truncate(s.VerifyCommand, 40))
 		}
 		return ""
-	case StatusArmed:
-		if s.VerifyCommand != "" {
-			return "persistent: ready · verify gate"
-		}
-		return "persistent: ready"
 	case StatusActive:
 		rem := int(math.Ceil(s.RemainingTime(now).Minutes()))
 		line := fmt.Sprintf("persistent: active · round %d/%d · %dm left", s.Rounds, s.MaxRounds, max(0, rem))

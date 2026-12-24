@@ -232,13 +232,10 @@
     </div>
 
     {#if levels.length > 1}
-      {@const compact = levels.length > 5}
-      <div class="lv" class:many={levels.length > 4} role="group" aria-label="Reasoning">
+      <div class="lv" role="group" aria-label="Reasoning">
         <span class="k">reasoning</span>
         {#each levels as l (l)}
-          <button type="button" class="o" class:on={l === source.thinking} class:persistent={l === "persistent"} aria-pressed={l === source.thinking} onclick={() => level(l)}>
-            {compact ? l.replace("minimal", "min").replace("medium", "med").replace("persistent", "persist") : l}
-          </button>
+          <button type="button" class="o" class:on={l === source.thinking} aria-pressed={l === source.thinking} onclick={() => level(l)}>{l}</button>
         {/each}
       </div>
     {/if}
@@ -371,16 +368,14 @@
   .lv {
     display: flex;
     align-items: center;
-    flex-wrap: wrap;
     gap: 2px;
     margin-top: 6px;
     padding: 4px 8px;
     flex-shrink: 0;
   }
   .lv .k { flex: 1; font-size: 12.5px; color: var(--faint); }
-  .lv.many .k { flex: 1 0 100%; margin-bottom: 2px; }
   .o {
-    padding: 2px 6px;
+    padding: 2px 7px;
     border: 0;
     border-radius: var(--r-seg);
     background: transparent;
@@ -390,7 +385,6 @@
   }
   .o:hover { color: var(--fg); }
   .o.on { background: var(--fg); color: var(--pop); }
-  .o.persistent.on { background: #3B6CF6; color: #FFFFFF; }
   .pf {
     display: flex;
     justify-content: space-between;

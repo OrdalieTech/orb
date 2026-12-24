@@ -20,7 +20,6 @@ import (
 	"github.com/OrdalieTech/orb/ai/auth/accounts"
 	"github.com/OrdalieTech/orb/plugins/antigravity"
 	"github.com/OrdalieTech/orb/plugins/claudesessions"
-	"github.com/OrdalieTech/orb/plugins/persistent"
 	"github.com/OrdalieTech/orb/plugins/usage"
 )
 
@@ -356,29 +355,15 @@ func runModels(ctx context.Context, args []string, streams cliStreams) int {
 	if err != nil {
 		return fail(err)
 	}
-	persistentEnabled := book.settings.GetPlugins()["persistent"]
 	if args[0] == "use" {
 		m, ok := book.registry.Find(args[1], args[2])
 		if !ok || !book.registry.HasConfiguredAuth(args[1], nil) {
 			return fail(errors.New("no signed-in model " + args[1] + "/" + args[2]))
 		}
 		var level ai.ModelThinkingLevel
-		armPersistent := false
-		disarmPersistent := false
 		if len(args) == 4 {
-			supported := ai.SupportedThinkingLevels(&m)
-			if args[3] == persistent.LevelName {
-				if !persistentEnabled || len(supported) == 0 {
-					return fail(errors.New(args[1] + "/" + args[2] + " has no reasoning level " + args[3]))
-				}
-				// Keep settings.json defaultThinkingLevel pi-compatible (highest real level) while arming persistent.
-				level = supported[len(supported)-1]
-				armPersistent = true
-			} else {
-				if level = ai.ModelThinkingLevel(args[3]); !slices.Contains(supported, level) {
-					return fail(errors.New(args[1] + "/" + args[2] + " has no reasoning level " + args[3]))
-				}
-				disarmPersistent = true
+			if level = ai.ModelThinkingLevel(args[3]); !slices.Contains(ai.SupportedThinkingLevels(&m), level) {
+				return fail(errors.New(args[1] + "/" + args[2] + " has no reasoning level " + args[3]))
 			}
 		}
 		book.settings.SetDefaultModelAndProvider(args[1], args[2])
@@ -390,11 +375,6 @@ func runModels(ctx context.Context, args []string, streams cliStreams) int {
 		default:
 			book.settings.SetDefaultThinkingLevel(level)
 		}
-		if armPersistent {
-			book.settings.SetPluginSetting("persistent", "armed", true)
-		} else if disarmPersistent && persistent.IsArmedSetting(book.settings) {
-			book.settings.SetPluginSetting("persistent", "armed", false)
-		}
 		if errs := book.settings.DrainErrors(); len(errs) > 0 {
 			return fail(errs[0].Err)
 		}
@@ -402,24 +382,11 @@ func runModels(ctx context.Context, args []string, streams cliStreams) int {
 		return 0
 	}
 	def := agent.DefaultModel(book.registry, book.settings)
-	armed := persistent.IsArmedSetting(book.settings)
 	for _, m := range book.registry.Shelve(book.registry.Available(nil)) {
 		// As a new session picks it: the model's own level, else the default, else medium.
 		level := cmp.Or(book.settings.GetModelThinkingLevel(string(m.Provider), m.ID), book.settings.GetDefaultThinkingLevel(), ai.ModelThinkingMedium)
-		supported := ai.SupportedThinkingLevels(&m.Model)
-		levels := make([]string, 0, len(supported)+1)
-		for _, l := range supported {
-			levels = append(levels, string(l))
-		}
-		thinking := string(ai.ClampThinkingLevel(&m.Model, level))
-		if persistentEnabled && len(levels) > 0 {
-			levels = append(levels, persistent.LevelName)
-			if armed {
-				thinking = persistent.LevelName
-			}
-		}
 		out.Emit(map[string]any{"model": string(m.Provider) + "/" + m.ID, "name": m.Name, "score": m.Score, "older": m.Older, "default": def != nil && def.Provider == m.Provider && def.ID == m.ID,
-			"levels": levels, "thinking": thinking})
+			"levels": ai.SupportedThinkingLevels(&m.Model), "thinking": ai.ClampThinkingLevel(&m.Model, level)})
 	}
 	return 0
 }
