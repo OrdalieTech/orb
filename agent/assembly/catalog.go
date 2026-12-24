@@ -14,6 +14,7 @@ import (
 	"github.com/OrdalieTech/orb/plugins/jobs"
 	memorysdk "github.com/OrdalieTech/orb/plugins/memory"
 	"github.com/OrdalieTech/orb/plugins/permissions"
+	"github.com/OrdalieTech/orb/plugins/persistent"
 	"github.com/OrdalieTech/orb/plugins/questions"
 	"github.com/OrdalieTech/orb/plugins/questions/panel"
 	"github.com/OrdalieTech/orb/plugins/subagents"
@@ -49,7 +50,7 @@ type CatalogOptions struct {
 	Wake *wake.Scheduler
 }
 
-var names = []string{"tasks", "titles", "questions", "websearch", "subagents", "jobs", "activity", "permissions", "memory", "claude-sessions", "antigravity", "provider-usage", "mitosis", "wake"}
+var names = []string{"tasks", "titles", "questions", "websearch", "subagents", "jobs", "activity", "permissions", "memory", "claude-sessions", "antigravity", "provider-usage", "mitosis", "wake", "persistent"}
 
 var descriptions = map[string]string{
 	"activity":        "Compact, expandable statuses for agents and background processes",
@@ -62,6 +63,7 @@ var descriptions = map[string]string{
 	"subagents":       "Single or parallel child agents, including configured external CLIs",
 	"jobs":            "Background bash jobs that report when they end, monitored output, stop_job",
 	"permissions":     "Tool-call permissions, explicit approvals and optional audit mode",
+	"persistent":      "Autonomous multi-round persistent mode with budgets and operator verify gate",
 	"wake":            "Wake yourself later, once or on a schedule, and hold approvals until the user answers",
 	"memory":          "OptChat summary tree and curated user profile with one unified memory tool",
 	"claude-sessions": "Claude models and accounts through Claude Code and the official Agent SDK",
@@ -126,6 +128,8 @@ func Check(name string, configured map[string]any) error {
 	switch name {
 	case "permissions":
 		_, err = permissions.FromSettings(configured)
+	case "persistent":
+		_, err = persistent.FromSettings(configured)
 	case "subagents":
 		_, err = subagents.ParseExternalEntries(configured)
 	}
@@ -174,6 +178,7 @@ func Catalog(options CatalogOptions) map[string]extensions.Factory {
 		"jobs":           jobs.Extension(options.Bash),
 		"activity":       activity.Extension(newActivityView),
 		"permissions":    permissions.Extension(policy, options.Settings, nil),
+		"persistent":     persistent.Extension(persistent.Bash(options.Bash), options.Settings),
 		"memory":         memoryExtension(options),
 		"wake":           wakeRow,
 		"provider-usage": footer.Extension(usage.Client{HTTPClient: options.HTTPClient, Cache: options.UsageCache}, options.Accounts),

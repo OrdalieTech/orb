@@ -5,6 +5,8 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+An opt-in bundled `persistent` plugin (`orb plugins enable persistent`) adds autonomous multi-round runs with round/time budgets, an operator-only verification gate, `/persistent` commands, lifecycle tools (`persistent_start`, `persistent_status`, `persistent_wait`, `persistent_pause`, `persistent_resume`, `persistent_finish`, `persistent_stop`), and Antigravity XML directives while keeping session JSONL pi-compatible.
+
 ## [0.39.0] - 2026-12-23
 
 The macOS app can be signed with a certificate (`ORB_SIGN_IDENTITY` for `platforms/desktop/build.sh`): the access you give it, such as to Documents, then outlasts updates, where macOS asked again after each one and held what agents ran there until you answered.
