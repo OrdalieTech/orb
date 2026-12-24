@@ -5,6 +5,8 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+An opt-in bundled `persistent` plugin (`orb plugins enable persistent`) adds autonomous multi-round runs with round/time budgets, an operator-only verification gate, `/persistent` commands, lifecycle tools (`persistent_start`, `persistent_status`, `persistent_wait`, `persistent_pause`, `persistent_resume`, `persistent_finish`, `persistent_stop`), and Antigravity XML directives while keeping session JSONL pi-compatible.
+
 ## [0.39.0] - 2026-12-23
 
 The macOS app can be signed with a certificate (`ORB_SIGN_IDENTITY` for `platforms/desktop/build.sh`): the access you give it, such as to Documents, then outlasts updates, where macOS asked again after each one and held what agents ran there until you answered.
@@ -70,8 +72,6 @@ A Mitosis daemon that updates itself in place now collects the conversations' ru
 A conversation already running when an app opens shows how long it has run, from the moment the run began on its device, where it used to show no time until it was seen starting; going back from a conversation to the list reads every device at once instead of at the next poll.
 
 The Orb plugin for the Buzz app starts its agents on `opus`, the newest Opus the computer's Claude Code knows (Claude Opus 5.6 from Claude Code 2.1.354), instead of pinning Claude Opus 5.5.
-
-An opt-in bundled `persistent` plugin (`orb plugins enable persistent`) adds autonomous multi-round runs with round/time budgets, an operator-only verification gate, `/persistent` commands, lifecycle tools (`persistent_start`, `persistent_status`, `persistent_wait`, `persistent_pause`, `persistent_resume`, `persistent_finish`, `persistent_stop`), and Antigravity XML directives while keeping session JSONL pi-compatible.
 
 ## [0.36.0] - 2026-12-21
 
