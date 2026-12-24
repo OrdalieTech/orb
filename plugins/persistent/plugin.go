@@ -478,7 +478,6 @@ func (c *controller) registerHooks() {
 		ev, _ := raw.(extensions.AgentEndEvent)
 		c.mu.Lock()
 		c.inFlight = false
-		c.humanTurn = false
 		c.finishedInRound = false
 		if c.state.Status != StatusActive {
 			c.mu.Unlock()
@@ -607,6 +606,7 @@ func (c *controller) registerHooks() {
 	c.api.On(extensions.EventAgentSettled, func(ctx context.Context, raw extensions.Event, extCtx extensions.Context) (any, error) {
 		ev, _ := raw.(extensions.AgentSettledEvent)
 		c.mu.Lock()
+		c.humanTurn = false
 		nextRound := c.pendingRound
 		gen := c.pendingGen
 		directiveMode := c.pendingDirective
