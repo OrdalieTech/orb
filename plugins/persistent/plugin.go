@@ -290,7 +290,11 @@ func (c *controller) registerHooks() {
 		c.mu.Lock()
 		c.countLocked()
 		active, state := c.state.Status == StatusActive, c.state
-		c.stale = start.Message != nil && start.Message.CustomType == roundType && (!active || start.Message.Content != c.round)
+		if start.Message != nil {
+			c.stale = start.Message.CustomType == roundType && (!active || start.Message.Content != c.round)
+		} else { // the objective, sent as the first round's prompt, unless the user typed another one
+			c.stale = c.opening && !active && state.Rounds == 1 && c.typed == 0
+		}
 		stale := c.stale
 		c.mu.Unlock()
 		if stale {
@@ -354,12 +358,12 @@ func (c *controller) hear(message engine.AgentMessage) {
 	defer c.mu.Unlock()
 	switch message := message.(type) {
 	case *ai.UserMessage:
-		c.opening = c.opening && c.state.Rounds > 1 // the first round is the objective, as a user message
 		// Input handlers and image notes change a text on its way: one nobody knows may be an extension's
 		// while one of theirs is awaited and none of the user's is.
 		text := userText(message)
 		written := c.sent[text] || c.typed == 0 && len(c.sent) != 0
 		c.human, c.replied = byUser(text) && !written, false
+		c.opening = c.opening && (c.human || c.state.Rounds > 1) // the first round is the objective, as a user message
 		delete(c.sent, text)
 		if c.human {
 			c.typed = max(0, c.typed-1)

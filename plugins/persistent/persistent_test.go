@@ -829,6 +829,74 @@ func TestStartAsAStoppedTurnSettles(t *testing.T) {
 	}
 }
 
+// A run stopped before its first round began never sends its objective; what the user writes instead goes.
+func TestStopBeforeTheFirstRound(t *testing.T) {
+	for _, steps := range [][]string{{"stop"}, {"pause", "stop"}, {"stop", "a message"}, {"a message"}} {
+		t.Run(strings.Join(steps, ", then "), func(t *testing.T) {
+			var f *fixture
+			var once sync.Once
+			var asked []string
+			f = open(t, setup{
+				others: []extensions.Factory{func(api extensions.API) error {
+					api.On(extensions.EventAgentSettled, func(context.Context, extensions.Event, extensions.Context) (any, error) {
+						once.Do(func() {
+							f.command(t, "start --rounds 1 Delete the old branches")
+							for _, step := range steps {
+								if step == "a message" {
+									f.say(t, step)
+								} else {
+									f.command(t, step)
+								}
+							}
+						})
+						return nil, nil
+					})
+					return nil
+				}},
+				reply: func(_ int, request ai.Context) ai.AssistantMessage {
+					for _, message := range slices.Backward(request.Messages) {
+						if user, ok := message.(*ai.UserMessage); ok && !strings.HasPrefix(userText(user), "<persistent_mode>") {
+							asked = append(asked, userText(user))
+							break
+						}
+					}
+					return text("Step.")
+				},
+			})
+			f.prompt(t, "A question")
+			want := []string{"A question"}
+			if steps[len(steps)-1] == "a message" {
+				want = append(want, "a message")
+			}
+			if len(steps) == 1 && steps[0] == "a message" {
+				want = append(want, "Delete the old branches")
+			}
+			if !slices.Equal(asked, want) || f.saved().Rounds != 1 {
+				t.Fatalf("the model was asked %q, want %q; run %+v", asked, want, f.saved())
+			}
+		})
+	}
+	t.Run("as another plugin reads the objective", func(t *testing.T) {
+		var f *fixture
+		f = open(t, setup{
+			others: []extensions.Factory{func(api extensions.API) error {
+				api.On(extensions.EventInput, func(_ context.Context, event extensions.Event, _ extensions.Context) (any, error) {
+					if event.(extensions.InputEvent).Source == extensions.InputExtension {
+						f.command(t, "stop")
+					}
+					return nil, nil
+				})
+				return nil
+			}},
+			reply: func(int, ai.Context) ai.AssistantMessage { return text("Step.") },
+		})
+		f.prompt(t, "/persistent start Delete the old branches")
+		if f.wantStatus(t, StatusStopped, ""); f.calls.Load() != 0 {
+			t.Fatal("the objective went to the model")
+		}
+	})
+}
+
 // Resuming as the turn of a round paused before it began ends goes on with the next one.
 func TestResumeAsAPausedRoundEnds(t *testing.T) {
 	var f *fixture
