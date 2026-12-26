@@ -5,6 +5,20 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+## [0.40.0] - 2026-12-27
+
+Persistent mode (`orb plugins enable persistent`, off by default) keeps a conversation working on an objective, round after round, until it is done, with any model, those run by Claude Code and Antigravity included. `/persistent start <objective>` opens a run, or ask the model to keep going until the work is finished.
+
+A run has three budgets, `--rounds`, `--minutes` and `--tokens` (50 rounds, 120 minutes and 5M tokens by default, those read from the provider's cache aside): a spent one pauses it, even in the middle of a round. With `--verify "make check"`, it is done only once your command passes, and the model reads what failed. A command that comes from a session file runs only after you confirm it.
+
+`/persistent pause`, `resume`, `stop` and `status` control it, and the status line shows the round and the time left. A run also pauses on Escape, after three errors or three rounds without work, and when Orb closes; `resume` continues it, with new budgets if one was spent.
+
+From the apps and RPC, a command sent during a run works, where it was refused, and a run that a command opened can be written to and stopped: messages waited for its end.
+
+Between two runs that a plugin chains, Escape stops the next one, where it was lost, and a message or a compaction goes before it.
+
+In the terminal, Enter sends a command whose argument is typed in full while suggestions are open: it took two.
+
 ## [0.39.1] - 2026-12-26
 
 A conversation with Claude no longer fails with "No message found with message.uuid" on the first message after a pause. When a turn was stopped, or Orb closed, while a background task was still running, Orb lost Claude's own record of that turn; once Claude had also compacted, it could not find where to resume. Orb now keeps the record as soon as Claude answers, and conversations already in that state resume.

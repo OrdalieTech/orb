@@ -222,6 +222,33 @@ freezes a bounded `USER PROFILE` and OptChat `<memory_view>` into the system pro
 single `memory` tool with three actions (`search`, `zoom`, `profile`). Mitosis syncs bounded memory
 records across the agent's sync group.
 
+### persistent
+
+```json
+"persistent": {
+  "enabled": true,
+  "defaultMaxRounds": 50,
+  "defaultMaxMinutes": 120,
+  "defaultMaxTokens": 5000000,
+  "maxConsecutiveErrors": 3,
+  "verifyTimeoutSeconds": 180
+}
+```
+
+Off by default. `/persistent start [--rounds N] [--minutes M] [--tokens T] [--verify "cmd"] <objective>`
+works on the objective round after round: a round is a turn, and the next one opens when it ends,
+until the model calls `persistent_finish`. The model can open a run itself (`persistent_start`), only
+in answer to what the user typed, once per message, and within the defaults above.
+
+- **Budgets** count active time and the conversation's tokens, those read from the provider's cache and
+  those of its sub-agents aside. Time and tokens end even a round under way. `/persistent resume` gives a spent run the same budgets again.
+- **Verification**, `--verify` or `/persistent verify <cmd>`, runs in the host's bash, sandbox
+  included, when the model finishes; the run is done only if it exits 0, and its output goes to the
+  next round otherwise. A command read from a session file runs only once the user confirmed it.
+- **Pauses:** a spent budget, Escape, an answer cut at the model's output limit, as many failed
+  rounds in a row as `maxConsecutiveErrors`, three rounds in a row without a tool call, and Orb
+  closing. `/persistent stop` ends the round under way too; `/persistent pause` lets it end.
+
 ### tasks, websearch
 
 Boolean gates. `tasks` adds the todo tool and live task widget; `websearch` adds web search and

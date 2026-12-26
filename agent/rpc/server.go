@@ -79,7 +79,7 @@ type server struct {
 	prompting         bool
 	promptSession     *agent.SessionRuntime
 	promptPreflight   chan struct{}
-	promptDone        chan struct{} // closed when the running prompt returns
+	promptDone        chan struct{} // closed when the running prompt returns, or goes on with another run
 	promptEnded       bool          // its run sent agent_end and is only returning
 	// inputTail is closed once the last prompt, steer or follow_up read is
 	// dispatched: queued, handled, refused, or its run has begun. Each waits
@@ -90,6 +90,8 @@ type server struct {
 	// agent_start calls it, so input sent behind it is queued into the run
 	// instead of racing it to start one.
 	startingInput func()
+	// commandInput does so for the command under way when it asks the user something in a dialog.
+	commandInput func()
 }
 
 // requestExtensionShutdown is the RPC shutdownHandler for extension
@@ -137,6 +139,7 @@ func Serve(ctx context.Context, host SessionHost, options Options) int {
 	rpcContext, cancel := context.WithCancel(ctx)
 	mode := &server{ctx: rpcContext, cancel: cancel, host: host, options: options, output: NewFrameWriter(options.Output)}
 	mode.ui = newExtensionUI(mode.writeObject)
+	mode.ui.asking = mode.commandAsks
 	if rebindHost, ok := host.(rebindHost); ok {
 		rebindHost.SetRebindSession(mode.bindReplacement)
 	}
@@ -228,6 +231,7 @@ func (mode *server) bindReplacement(session *agent.SessionRuntime) error {
 			if dispatched != nil {
 				dispatched()
 			}
+			mode.promptGoesOn() // with another run, such as one an agent_settled handler asked for
 		}
 		// Marked before the client can hear it: a prompt sent on agent_end waits for the run to return.
 		if end, ok := event.(agent.SessionAgentEndEvent); ok && !end.WillRetry {
@@ -430,7 +434,7 @@ func (mode *server) answer(session *agent.SessionRuntime, command Command) *Resp
 		return success(dispositionData{disposition})
 	case "abort":
 		session.Abort()
-		_ = session.WaitForIdle(mode.ctx)
+		_ = session.WaitForAborted(mode.ctx)
 		return success()
 	case "clear_queue":
 		cleared := session.ClearQueue()
@@ -671,74 +675,103 @@ func (mode *server) prompt(session *agent.SessionRuntime, command Command) *Resp
 	if strings.TrimSpace(command.Message) == "" && len(command.Images) == 0 {
 		return failure(errors.New("prompt requires a message"))
 	}
-	mode.promptMu.Lock()
 	// A run past agent_end is only returning: wait for it, as JS drains it before reading the next
 	// line, instead of refusing a prompt sent the moment the client saw the end.
-	for mode.prompting && mode.promptEnded {
-		done := mode.promptDone
-		mode.promptMu.Unlock()
-		select {
-		case <-done:
-		case <-mode.ctx.Done():
-			return failure(mode.ctx.Err())
-		}
-		mode.promptMu.Lock()
+	if err := mode.runReturned(); err != nil {
+		return failure(err)
 	}
-	if session.IsStreaming() || mode.prompting {
-		switch command.StreamingBehavior {
-		case "steer":
-			if err := session.SteerImages(command.Message, command.Images); err != nil {
-				mode.promptMu.Unlock()
-				return failure(err)
-			}
-		case "followUp":
-			if err := session.FollowUpImages(command.Message, command.Images); err != nil {
-				mode.promptMu.Unlock()
-				return failure(err)
-			}
-		default:
+	mode.promptMu.Lock()
+	finishPreflight := func() {}
+	if !session.IsStreaming() && !mode.prompting {
+		mode.prompting, mode.promptEnded = true, false
+		mode.promptSession = session
+		preflight := make(chan struct{})
+		mode.promptPreflight, mode.promptDone = preflight, make(chan struct{})
+		finishPreflight = sync.OnceFunc(func() { close(preflight) })
+		defer func() {
+			finishPreflight()
+			mode.promptMu.Lock()
+			close(mode.promptDone)
+			mode.prompting = false
+			mode.promptSession = nil
+			mode.promptPreflight, mode.promptDone = nil, nil
 			mode.promptMu.Unlock()
-			return failure(errors.New("Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message.")) //nolint:staticcheck // Upstream RPC error text.
-		}
-		mode.promptMu.Unlock()
-		return success(dispositionData{agent.DispositionQueued})
+		}()
 	}
-	mode.prompting, mode.promptEnded = true, false
-	mode.promptSession = session
-	preflight, done := make(chan struct{}), make(chan struct{})
-	mode.promptPreflight, mode.promptDone = preflight, done
 	mode.promptMu.Unlock()
-	finishPreflight := sync.OnceFunc(func() { close(preflight) })
-	defer func() {
-		finishPreflight()
-		mode.promptMu.Lock()
-		mode.prompting = false
-		mode.promptSession = nil
-		mode.promptPreflight, mode.promptDone = nil, nil
-		mode.promptMu.Unlock()
-		close(done)
-	}()
 	// Upstream dispatches extension commands before any model/API-key
-	// validation and emits the authoritative response from preflightResult
-	// so a handled command never needs a model.
-	responded := false
+	// validation, even during a run, and emits the authoritative response from
+	// preflightResult so a handled command never needs a model.
+	var once sync.Once
+	respond := func(response *Response) {
+		once.Do(func() { _ = mode.writeObject(*response) })
+		finishPreflight()
+	}
+	name, isCommand := strings.CutPrefix(command.Message, "/")
+	name, _, _ = strings.Cut(name, " ")
+	if runner := session.ExtensionRunner(); isCommand && runner != nil && runner.Command(name) != nil {
+		// The run its handler opens, which returns only with it, is one the client may steer or stop.
+		mode.mu.Lock()
+		mode.commandInput = command.dispatched
+		mode.startingInput = func() {
+			respond(success(dispositionData{agent.DispositionHandled}))
+			command.dispatched()
+		}
+		mode.mu.Unlock()
+	}
 	err := session.PromptWithOptions(mode.ctx, command.Message, &agent.PromptOptions{
-		Images: command.Images,
-		Source: extensions.InputRPC,
-		// A run an extension is starting is not streaming yet; the runtime queues into it.
+		Images:            command.Images,
+		Source:            extensions.InputRPC,
 		StreamingBehavior: extensions.DeliveryMode(command.StreamingBehavior),
 		PreflightResult: func(disposition agent.InputDisposition) {
-			responded = true
-			_ = mode.writeObject(*success(dispositionData{disposition}))
-			finishPreflight()
+			respond(success(dispositionData{disposition}))
 			mode.inputDispatched(command, disposition)
 		},
 	})
-	if err != nil && !responded {
-		_ = mode.writeObject(*failure(err))
-		finishPreflight()
+	if err != nil {
+		respond(failure(err))
 	}
 	return nil
+}
+
+// runReturned waits for a prompt whose run sent agent_end to return, or to go on with another run.
+func (mode *server) runReturned() error {
+	for {
+		mode.promptMu.Lock()
+		done, ended := mode.promptDone, mode.prompting && mode.promptEnded
+		mode.promptMu.Unlock()
+		if !ended {
+			return nil
+		}
+		select {
+		case <-done:
+		case <-mode.ctx.Done():
+			return mode.ctx.Err()
+		}
+	}
+}
+
+// promptGoesOn says that the prompt whose run ended is not only returning: nothing waits for it.
+func (mode *server) promptGoesOn() {
+	mode.promptMu.Lock()
+	defer mode.promptMu.Unlock()
+	if mode.prompting && mode.promptEnded {
+		mode.promptEnded = false
+		close(mode.promptDone)
+		mode.promptDone = make(chan struct{})
+	}
+}
+
+// commandAsks lets the input after the command under way through as it opens a dialog.
+func (mode *server) commandAsks() {
+	mode.promptGoesOn()
+	mode.mu.Lock()
+	dispatched := mode.commandInput
+	mode.commandInput = nil
+	mode.mu.Unlock()
+	if dispatched != nil {
+		dispatched()
+	}
 }
 
 // inputDispatched lets the input command after command through once a run

@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"sync"
@@ -16,6 +17,9 @@ import (
 
 var ErrControlStale = errors.New("stale_target")
 var ErrControlBusy = errors.New("busy")
+
+// errControlChanging is stale for who sent the target, but the session may yet stay.
+var errControlChanging = fmt.Errorf("%w", ErrControlStale)
 
 // InputRequest is an execution-bound question. Replies are single-use; an empty
 // Choices list accepts free text. Cancellation removes the request immediately.
@@ -285,6 +289,9 @@ func (c *SessionControl) beginTransition(ctx context.Context) (func(), error) {
 			}
 			c.changing = false
 			c.mu.Unlock()
+			if previous != nil {
+				previous.free()
+			}
 		})
 	}, nil
 }
@@ -295,8 +302,11 @@ func (s *SessionRuntime) beginControlRun(ctx context.Context) (func(), error) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.session() != s || c.changing {
+	if c.session() != s {
 		return nil, ErrControlStale
+	}
+	if c.changing {
+		return nil, errControlChanging
 	}
 	if owner, _ := ctx.Value(controlReservationKey{}).(string); owner != "" && owner == c.execution {
 		return func() {}, nil
@@ -442,7 +452,10 @@ func (s *SessionRuntime) reserveControl(ctx context.Context) (context.Context, f
 	c.mu.Lock()
 	id := c.execution
 	c.mu.Unlock()
-	return context.WithValue(ctx, controlReservationKey{}, id), finish, nil
+	return context.WithValue(ctx, controlReservationKey{}, id), func() {
+		finish()
+		s.free()
+	}, nil
 }
 
 func controlLeaf(s *SessionRuntime) string {

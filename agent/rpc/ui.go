@@ -127,6 +127,7 @@ type ExtensionUI struct {
 	mu      sync.Mutex
 	pending map[string]chan uiDialogResult
 	output  func(any) error
+	asking  func() // called as a dialog opens
 	closed  bool
 }
 
@@ -223,6 +224,9 @@ func (ui *ExtensionUI) dialog(
 	}
 	ui.pending[id] = result
 	ui.mu.Unlock()
+	if ui.asking != nil {
+		ui.asking()
+	}
 	if err := ui.output(request); err != nil {
 		ui.remove(id)
 		return ExtensionUIResponse{}, false, err

@@ -2545,8 +2545,8 @@ func (editor *Editor) cancelAutocomplete() {
 
 // ConfirmAutocomplete applies the currently selected autocomplete suggestion.
 // It returns "none" if no completion was applied, "applied" if inserted without
-// submitting, or "submit" if a slash command name was completed and should be
-// submitted.
+// submitting, or "submit" if a slash command name was completed, or the text was
+// already whole, and should be submitted.
 func (editor *Editor) ConfirmAutocomplete() string {
 	editor.mu.Lock()
 	result := editor.confirmAutocompleteLocked()
@@ -2578,11 +2578,13 @@ func (editor *Editor) confirmAutocompleteLocked() string {
 	}
 	editor.pushUndoSnapshot()
 	editor.lastAction = ""
+	typed := editor.getTextLocked()
 	if !editor.applyCompletionResult(item) {
 		return "rejected"
 	}
 	editor.cancelAutocomplete()
-	if submitSlash {
+	// With nothing left to complete, the key is for the text itself.
+	if submitSlash || editor.getTextLocked() == typed {
 		return "submit"
 	}
 	editor.emitChange()
