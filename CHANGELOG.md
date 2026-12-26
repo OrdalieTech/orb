@@ -5,6 +5,8 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+An opt-in bundled `persistent` plugin (`orb plugins enable persistent`) adds autonomous multi-round runs with round/time budgets, an operator-only verification gate, `/persistent` commands, lifecycle tools (`persistent_start`, `persistent_status`, `persistent_wait`, `persistent_pause`, `persistent_resume`, `persistent_finish`, `persistent_stop`), and Antigravity XML directives while keeping session JSONL pi-compatible.
+
 ## [0.39.1] - 2026-12-26
 
 A conversation with Claude no longer fails with "No message found with message.uuid" on the first message after a pause. When a turn was stopped, or Orb closed, while a background task was still running, Orb lost Claude's own record of that turn; once Claude had also compacted, it could not find where to resume. Orb now keeps the record as soon as Claude answers, and conversations already in that state resume.
