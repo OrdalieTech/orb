@@ -234,8 +234,10 @@ type hostFrame struct {
 	Questions   json.RawMessage `json:"questions"`
 	Elicitation json.RawMessage `json:"elicitation"`
 	MCP         json.RawMessage `json:"mcp"`
-	// Session is the native session an answered or settled turn wrote to.
+	// Session is the native session a settled turn wrote to, or one whose answer, the
+	// record Answer, its background tasks outlast.
 	Session string `json:"session"`
+	Answer  string `json:"answer"`
 }
 
 func (h *host) write(value any) error {
@@ -500,12 +502,9 @@ func (d *Driver) attempt(ctx context.Context, prompts engine.AgentMessages, conf
 				}
 				return errors.New("claude SDK exited without a result; execution outcome is unknown")
 			}
-			if frame.Type == "answered" || frame.Type == "settled" {
-				if err := mirror(d.options.Manager, h.projects, frame.Session, h.mirrored, h.read, &d.boundaries); err != nil {
+			if frame.Type == "settled" {
+				if err := mirror(d.options.Manager, h.projects, frame.Session, "", h.mirrored, h.read, &d.boundaries); err != nil {
 					return err
-				}
-				if frame.Type == "answered" {
-					continue
 				}
 				h.last = lastMessage(d.options.Manager, 0)
 				if ctx.Err() != nil {
@@ -516,7 +515,11 @@ func (d *Driver) attempt(ctx context.Context, prompts engine.AgentMessages, conf
 				}
 				return nil
 			}
-			if err = d.handle(ctx, frame, &translator, h, prompts, config); err == nil && translator.answered && ctx.Err() == nil {
+			err = d.handle(ctx, frame, &translator, h, prompts, config)
+			if err == nil && frame.Answer != "" {
+				err = mirror(d.options.Manager, h.projects, frame.Session, frame.Answer, h.mirrored, h.read, &d.boundaries)
+			}
+			if err == nil && translator.answered && ctx.Err() == nil {
 				translator.answered = false
 				err = d.steer(ctx, &translator, h, config)
 			}

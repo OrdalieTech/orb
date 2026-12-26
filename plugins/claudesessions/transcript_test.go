@@ -107,6 +107,14 @@ func TestRebuildKeepsATurnClaudeReadAsOrbs(t *testing.T) {
 	if records := rebuild(manager, 0); len(records) != 8 || records[5].Parent != "next system" {
 		t.Fatalf("%d records", len(records))
 	}
+	if _, err := manager.AppendCompaction("summary", "", 1, session.OptionalEntryFields{}); err != nil {
+		t.Fatal(err)
+	}
+	turn("later", "a record Orb never kept")
+	records := rebuild(manager, 0)
+	if summary, _ := json.Marshal(records[0].orb); len(records) != 4 || bytes.Contains(summary, []byte("later")) {
+		t.Fatalf("%d records after the summary %s", len(records), summary)
+	}
 }
 
 // A Claude Code session opens in Orb with its messages to read and its own
@@ -366,7 +374,7 @@ func TestMirrorReadsOnlyTheNewTail(t *testing.T) {
 	}
 	step := func(want string) {
 		t.Helper()
-		if err := mirror(manager, dir, "s", mirrored, read, new([]string)); err != nil {
+		if err := mirror(manager, dir, "s", "", mirrored, read, new([]string)); err != nil {
 			t.Fatal(err)
 		}
 		if got := strings.Join(uuids(), " "); got != want {
@@ -417,6 +425,12 @@ func TestSyncTranscriptAppendsWhatTheSessionLacks(t *testing.T) {
 	_ = file.Close()
 	if at, _, err = syncTranscript([]*record{line("sum", ""), line("r2", "sum"), line("r3", "r2"), line("x", "r3")}, "s", dir, &known); err != nil || len(lines()) != 9 || lines()[8] != `{"leafUuid":"x","sessionId":"s","type":"last-prompt"}` || at != "x" {
 		t.Fatalf("sync after Claude Code wrote: %q %v %v", at, err, lines())
+	}
+	// The pointer names a message, whatever record the branch ends at.
+	stop := line("stop", "x")
+	stop.orb["type"] = "system"
+	if at, _, err = syncTranscript([]*record{line("sum", ""), line("r2", "sum"), line("r3", "r2"), line("x", "r3"), stop}, "s", dir, &known); err != nil || at != "stop" || lines()[len(lines())-1] != lines()[8] {
+		t.Fatalf("sync up to a system record: %q %v %v", at, err, lines())
 	}
 }
 

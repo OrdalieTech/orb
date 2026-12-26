@@ -543,7 +543,9 @@ func planTranscript(records []*record, parents map[string]string, sessionID stri
 // mirror copies the conversation records Claude wrote to session since the
 // last copy into the Orb journal, so Orb can rebuild them later. read holds how
 // far each native transcript was read: it only grows, so a turn reads its own tail.
-func mirror(manager *session.SessionManager, projects, sessionID string, mirrored map[string]bool, read map[string]int64, boundaries *[]string) error {
+// It stops at the record answer, if any: Claude may be ahead of the messages Orb has
+// kept, and records stand for the messages before them.
+func mirror(manager *session.SessionManager, projects, sessionID, answer string, mirrored map[string]bool, read map[string]int64, boundaries *[]string) error {
 	file, err := os.Open(filepath.Join(projects, sessionID+".jsonl"))
 	if err != nil || sessionID == "" {
 		return nil //nolint:nilerr // ponytail: a turn Claude did not record has nothing to mirror.
@@ -559,6 +561,13 @@ func mirror(manager *session.SessionManager, projects, sessionID string, mirrore
 	}
 	// A line Claude is still writing waits for the next turn.
 	data = data[:bytes.LastIndexByte(data, '\n')+1]
+	if answer != "" {
+		at := bytes.Index(data, []byte(`"uuid":"`+answer+`"`))
+		if at < 0 {
+			return nil
+		}
+		data = data[:at+bytes.IndexByte(data[at:], '\n')+1]
+	}
 	read[sessionID] += int64(len(data))
 	var records []json.RawMessage
 	for line := range bytes.SplitSeq(data, []byte("\n")) {

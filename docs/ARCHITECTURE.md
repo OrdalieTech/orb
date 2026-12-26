@@ -404,7 +404,7 @@ Importing the package performs no I/O. The CLI supplies it as the default-off `c
 catalog row: the Claude provider, its footer and the executor exist only once that plugin is enabled.
 
 Orb holds the transcript. Each time Claude answers, even with background tasks still running, the
-plugin copies Claude's conversation records from its local transcript into plugin-owned
+plugin copies Claude's conversation records up to that answer from its local transcript into plugin-owned
 `claude-sessions.transcript` entries of the normal session journal. Whenever a native session must start (another model answered, a tree move, a
 withdrawn prompt, an account change, an exited host), it rebuilds the transcript from the branch:
 Claude's own records, and every other turn rewritten as plain messages with UUIDs derived from Orb
