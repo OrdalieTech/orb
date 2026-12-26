@@ -5,7 +5,19 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
-An opt-in bundled `persistent` plugin (`orb plugins enable persistent`) adds autonomous multi-round runs with round/time budgets, an operator-only verification gate, `/persistent` commands, lifecycle tools (`persistent_start`, `persistent_status`, `persistent_wait`, `persistent_pause`, `persistent_resume`, `persistent_finish`, `persistent_stop`), and Antigravity XML directives while keeping session JSONL pi-compatible.
+## [0.40.0] - 2026-12-26
+
+Persistent mode (`orb plugins enable persistent`, off by default) keeps a conversation working on an objective, round after round, until it is done, with any model, those run by Claude Code and Antigravity included. `/persistent start <objective>` opens a run, or ask the model to keep going until the work is finished.
+
+A run has three budgets, `--rounds`, `--minutes` and `--tokens` (50 rounds, 120 minutes and 5M tokens by default, those read from the provider's cache aside): a spent one pauses it, even in the middle of a round. With `--verify "make check"`, it is done only once your command passes, and the model reads what failed. A command that comes from a session file runs only after you confirm it.
+
+`/persistent pause`, `resume`, `stop` and `status` control it, and the status line shows the round and the time left. A run also pauses on Escape, after three errors or three rounds without work, and when Orb closes; `resume` continues it, with new budgets if one was spent.
+
+From the apps and RPC, a command sent during a run works, where it was refused, and a run that a command opened can be written to and stopped: messages waited for its end.
+
+Between two runs that a plugin chains, Escape stops the next one, where it was lost, and a message goes before it.
+
+In the terminal, Enter sends a command whose argument is typed in full while suggestions are open: it took two.
 
 ## [0.39.1] - 2026-12-26
 
