@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"github.com/OrdalieTech/orb/ai"
+	"github.com/OrdalieTech/orb/internal/nodepath"
 	work "github.com/OrdalieTech/orb/plugins/activity"
 	"github.com/OrdalieTech/orb/plugins/subagents"
 )
@@ -230,9 +230,7 @@ func (b *background) pollSession(session string, t *translation) (answered bool)
 					command, isCommand := j.call.Arguments["command"].(string)
 					return j.log == "" && j.record.Kind == work.Process && (!isCommand || strings.TrimSpace(command) == strings.TrimSpace(found[1]))
 				}); j != nil {
-					if link, err := url.Parse(found[2]); err == nil {
-						j.log = filepath.FromSlash(link.Path)
-					}
+					j.log = nodepath.Normalize(found[2])
 				}
 			} else if found := childLaunch.FindStringSubmatch(entry.Content); found != nil {
 				if j := next(func(j *job) bool { return j.child == "" && j.record.Kind == work.Agent }); j != nil {

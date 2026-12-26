@@ -3297,8 +3297,12 @@ func (mode *InteractiveMode) handleClearCommand() {
 func (mode *InteractiveMode) handleCompactCommand(instructions string) {
 	mode.clearStatusIndicator()
 	go func() {
-		// Orb's own compaction reports its failure as an event; a session executor's has only this.
-		if _, err := mode.session.Compact(context.Background(), instructions); err != nil && !errors.Is(err, agent.ErrCompactionCancelled) && mode.session.Agent().UsesSessionLoop() {
+		if !mode.session.Agent().UsesSessionLoop() {
+			_, _ = mode.session.Compact(context.Background(), instructions)
+			return
+		}
+		// A session executor owns its context; its own /compact does the work.
+		if err := mode.session.SendUserMessage(context.Background(), ai.NewUserText(strings.TrimSpace("/compact "+instructions)), nil); err != nil {
 			mode.showError(err)
 		}
 	}()

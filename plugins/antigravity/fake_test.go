@@ -299,8 +299,8 @@ type conversation struct {
 
 func converse(t *testing.T, f *fakeAgy, manager *session.SessionManager, options ...func(*Options, *[]engine.AgentOption)) *conversation {
 	t.Helper()
-	c := &conversation{t: t, manager: manager}
-	config := Options{Manager: manager, Env: []string{"HOME=" + t.TempDir()}, spawn: f.spawn, Activity: func(record work.Record) {
+	c, home := &conversation{t: t, manager: manager}, t.TempDir()
+	config := Options{Manager: manager, Env: []string{"HOME=" + home, "USERPROFILE=" + home}, spawn: f.spawn, Activity: func(record work.Record) {
 		c.mu.Lock()
 		c.jobs = append(c.jobs, record)
 		c.mu.Unlock()

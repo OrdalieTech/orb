@@ -198,7 +198,8 @@ func (a *answer[T]) get(ctx context.Context, fresh time.Duration, current bool, 
 	defer a.mu.Unlock()
 	if a.pending == nil && !time.Now().Before(a.next) {
 		done := make(chan struct{})
-		a.pending = done
+		// From when it is asked: what expires meanwhile stays to be asked again.
+		a.pending, a.next = done, time.Now().Add(fresh)
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
@@ -206,7 +207,7 @@ func (a *answer[T]) get(ctx context.Context, fresh time.Duration, current bool, 
 			a.mu.Lock()
 			defer a.mu.Unlock()
 			if a.err = err; err == nil {
-				a.value, a.known, a.next = value, true, time.Now().Add(fresh)
+				a.value, a.known = value, true
 			} else {
 				a.next = time.Now().Add(10 * time.Second)
 			}

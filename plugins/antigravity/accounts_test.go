@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/OrdalieTech/orb/agent/extensions"
 	aiauth "github.com/OrdalieTech/orb/ai/auth"
@@ -234,6 +235,18 @@ func TestUsageAndCatalog(t *testing.T) {
 	}
 	if models := loadCatalog(login.p.agentDir); len(models) != 2 || models[0].Name != "Gemini 4 Neon" {
 		t.Errorf("the next start would list %+v", models)
+	}
+}
+
+// A turn that ends while agy still answers about the one before has the quota asked again.
+func TestAnswerExpiresWhileAsked(t *testing.T) {
+	var quota answer[int]
+	_, _ = quota.get(t.Context(), time.Hour, true, func(context.Context) (int, error) {
+		quota.expire()
+		return 10, nil
+	})
+	if left, err := quota.get(t.Context(), time.Hour, true, func(context.Context) (int, error) { return 20, nil }); err != nil || left != 20 {
+		t.Errorf("%d left, %v", left, err)
 	}
 }
 

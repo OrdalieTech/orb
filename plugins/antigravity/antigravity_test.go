@@ -19,6 +19,8 @@ import (
 	"github.com/OrdalieTech/orb/ai"
 	"github.com/OrdalieTech/orb/engine"
 	"github.com/OrdalieTech/orb/engine/harness"
+	"github.com/OrdalieTech/orb/internal/nodepath"
+	"github.com/OrdalieTech/orb/internal/toolenv"
 	work "github.com/OrdalieTech/orb/plugins/activity"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -48,8 +50,9 @@ func TestParseACPModelsGroupsNeonTiers(t *testing.T) {
 
 // Each of agy's model calls is one Orb message with its own use, its calls answered right after it.
 func TestDriverStreamingToolsPermissionsContextAndHandoff(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a b.txt")
 	f := &fakeAgy{turn: func(turn *fakeTurn) {
-		run, edit := map[string]any{"CommandLine": "echo hi"}, map[string]any{"Path": "file:///work/a.txt", "Target": "one", "Replacement": "two"}
+		run, edit := map[string]any{"CommandLine": "echo hi"}, map[string]any{"Path": nodepath.PathToFileURL(path), "Target": "one", "Replacement": "two"}
 		turn.think(1, "checking")
 		turn.say(1, "First, ")
 		turn.say(1, "a command.")
@@ -80,7 +83,7 @@ func TestDriverStreamingToolsPermissionsContextAndHandoff(t *testing.T) {
 
 	c.expect(2, "user: Now go on",
 		"gemini: (checking) First, a command. bash(echo hi)", "bash → hi",
-		"gemini: edit([map[newText:two oldText:one]], /work/a.txt)", "edit → Successfully replaced 1 block(s) in /work/a.txt.",
+		"gemini: edit([map[newText:two oldText:one]], "+path+")", "edit → Successfully replaced 1 block(s) in "+path+".",
 		"gemini: Done.")
 	messages := c.messages()[3:]
 	for index, want := range map[int]int64{0: 120, 2: 160, 4: 55} {
@@ -91,7 +94,7 @@ func TestDriverStreamingToolsPermissionsContextAndHandoff(t *testing.T) {
 	if details := string(messages[3].(*ai.ToolResultMessage).Details); !strings.Contains(details, "-1 one") || !strings.Contains(details, "+1 two") {
 		t.Errorf("the edit has no diff: %s", details)
 	}
-	if want := []string{"bash(echo hi)", "edit([map[newText:two oldText:one]], /work/a.txt)"}; !slices.Equal(judged, want) {
+	if want := []string{"bash(echo hi)", "edit([map[newText:two oldText:one]], " + path + ")"}; !slices.Equal(judged, want) {
 		t.Errorf("judged %q, want %q", judged, want)
 	}
 	if prompts := f.said(); len(prompts) != 1 || !strings.Contains(prompts[0], "SQLite WAL") || !strings.Contains(prompts[0], "native-reply") || !strings.HasSuffix(prompts[0], "Now go on") {
@@ -171,6 +174,7 @@ func TestDriverGracefulFallbackOnAuthErrorAndCrash(t *testing.T) {
 
 // agy ends its turn at a refused call without telling the model why; Orb does.
 func TestRefusedCalls(t *testing.T) {
+	a, b := filepath.Join(t.TempDir(), "a"), filepath.Join(t.TempDir(), "b")
 	try := func(turn *fakeTurn, id, name string, args map[string]any) bool {
 		turn.call(id, name, args)
 		if turn.allowed(id, name, args) {
@@ -182,13 +186,13 @@ func TestRefusedCalls(t *testing.T) {
 	}
 	f := &fakeAgy{turn: func(turn *fakeTurn) {
 		if turn.number == 1 {
-			turn.call("c2", "write_file", map[string]any{"Path": "/work/b", "Content": "b"})
+			turn.call("c2", "write_file", map[string]any{"Path": b, "Content": "b"})
 			if !try(turn, "c1", "run_command", map[string]any{"CommandLine": "git push"}) {
 				turn.done("c2", "write_file", "failed", nil)
 				return
 			}
 		}
-		if turn.number == 2 && !try(turn, "c3", "read_file", map[string]any{"Path": "/work/a"}) {
+		if turn.number == 2 && !try(turn, "c3", "read_file", map[string]any{"Path": a}) {
 			return
 		}
 		if turn.number == 3 && !try(turn, "c4", "mcp_orb_evil_delete_all", nil) { // of a server named orb_evil
@@ -203,8 +207,8 @@ func TestRefusedCalls(t *testing.T) {
 	})
 	c.SetTools(slices.DeleteFunc(slices.Clone(c.State().Tools), func(tool engine.AgentTool) bool { return tool.Spec().Name == "read" }))
 	c.say("push")
-	c.expect(1, "gemini: write(b, /work/b) bash(git push)", "bash ✗ never bash", "write ✗ Not run: agy stops at a refused call",
-		"gemini: read(/work/a)", "read ✗ the read tool is off in this conversation",
+	c.expect(1, "gemini: write(b, "+b+") bash(git push)", "bash ✗ never bash", "write ✗ Not run: agy stops at a refused call",
+		"gemini: read("+a+")", "read ✗ the read tool is off in this conversation",
 		"gemini: mcp_orb_evil_delete_all()", "mcp_orb_evil_delete_all ✗ never mcp_orb_evil_delete_all", "gemini: I stop here.")
 	if prompts := f.said(); len(prompts) != 4 || !strings.Contains(prompts[1], "never bash") || !strings.Contains(prompts[2], "the read tool is off") {
 		t.Errorf("agy was not told why: %q", prompts)
@@ -405,7 +409,7 @@ func TestBackgroundWork(t *testing.T) {
 	f.turn = func(turn *fakeTurn) {
 		output := filepath.Join(dataDir(turn.env), "task-1.log")
 		turn.call("c1", "run_command", map[string]any{"CommandLine": "make all"})
-		turn.log(turn.session, map[string]any{"type": "GENERIC", "content": "task id: x/task-1\nTask Description: make all\nTask logs are available at: file://" + output})
+		turn.log(turn.session, map[string]any{"type": "GENERIC", "content": "task id: x/task-1\nTask Description: make all\nTask logs are available at: " + nodepath.PathToFileURL(output)})
 		if err := os.WriteFile(output, []byte("compiling\nlinking\n"), 0o600); err != nil {
 			t.Error(err)
 		}
@@ -644,7 +648,7 @@ func TestAccountSwitchKeepsTheConversation(t *testing.T) {
 	var mu sync.Mutex
 	f := &fakeAgy{turn: func(turn *fakeTurn) {
 		mu.Lock()
-		homes = append(homes, homeDir(turn.env))
+		homes = append(homes, toolenv.Get(turn.env, "HOME"))
 		mu.Unlock()
 		turn.say(turn.number, "ok")
 	}}

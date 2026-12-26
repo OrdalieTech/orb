@@ -38,9 +38,9 @@ var covered = map[string]bool{
 func orbCall(u sessionUpdate, cwd string) (name string, args map[string]any, served bool) {
 	text := func(key string) string { value, _ := u.Args[key].(string); return value }
 	path := func() string {
-		value := strings.TrimPrefix(text("Path"), "file://")
+		value := text("Path") // or a link, which agy decodes
 		if value == "" || cwd == "" {
-			return value
+			return nodepath.Normalize(value)
 		}
 		return nodepath.Resolve(value, cwd)
 	}
