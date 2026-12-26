@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -50,6 +51,69 @@ func TestRebuildRewritesOtherModelsTurns(t *testing.T) {
 	}
 	if again := rebuild(manager, 1); again[3].UUID != records[3].UUID || records[3].Parent != records[2].UUID {
 		t.Fatal("rebuilt records are not chained identically")
+	}
+}
+
+// A Claude turn that ended before Orb kept Claude's records stands as Orb's own;
+// once Claude read it so, a later turn's records follow it there and the session
+// file needs nothing again. Claude resumes past a trailing system record (a Stop
+// hook's trace) by the last message.
+func TestRebuildKeepsATurnClaudeReadAsOrbs(t *testing.T) {
+	manager, err := session.InMemory(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := func(messages ...ai.Message) {
+		for _, message := range messages {
+			if _, err := manager.AppendMessage(message); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	turn := func(name, parent string) {
+		add(&ai.UserMessage{Content: ai.NewUserText(name)}, &ai.AssistantMessage{Provider: Name, Content: ai.AssistantContent{&ai.TextContent{Text: name + " answer"}}})
+		if parent == "" {
+			return
+		}
+		var records []json.RawMessage
+		for _, kind := range []string{"user", "assistant", "system"} {
+			records = append(records, json.RawMessage(fmt.Sprintf(`{"type":%q,"uuid":%q,"parentUuid":%q}`, kind, name+" "+kind, parent)))
+			parent = name + " " + kind
+		}
+		if _, err := manager.AppendCustomEntry(transcriptEntry, records); err != nil {
+			t.Fatal(err)
+		}
+	}
+	parents := map[string]string{}
+	sync := func() (int, string, string) {
+		missing, at, leaf, err := planTranscript(rebuild(manager, 0), parents, "s")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return bytes.Count(missing, []byte("\n")), at, leaf
+	}
+	turn("unkept", "")
+	lines, at, _ := sync()
+	if lines != 2 {
+		t.Fatalf("the unkept turn is %d records", lines)
+	}
+	turn("next", at)
+	parents["next user"], parents["next assistant"], parents["next system"] = at, "next user", "next assistant"
+	if lines, at, leaf := sync(); lines != 0 || at != "next system" || leaf != "next assistant" {
+		t.Fatalf("%d records written again, resuming at %q by %q", lines, at, leaf)
+	}
+	// Records that follow none of the turn's messages stand for them all.
+	turn("last", "a record Orb never kept")
+	if records := rebuild(manager, 0); len(records) != 8 || records[5].Parent != "next system" {
+		t.Fatalf("%d records", len(records))
+	}
+	if _, err := manager.AppendCompaction("summary", "", 1, session.OptionalEntryFields{}); err != nil {
+		t.Fatal(err)
+	}
+	turn("later", "a record Orb never kept")
+	records := rebuild(manager, 0)
+	if summary, _ := json.Marshal(records[0].orb); len(records) != 4 || bytes.Contains(summary, []byte("later")) {
+		t.Fatalf("%d records after the summary %s", len(records), summary)
 	}
 }
 
@@ -111,7 +175,7 @@ func TestImportClaudeCodeSession(t *testing.T) {
 			t.Fatalf("kept Claude Code's display copy: %s", entry.Data)
 		}
 	}
-	if missing, at, err := planTranscript(rebuild(manager, 0), parentsIn(file), "0b7a4a1e-1111-4222-8333-444455556666"); err != nil || len(missing) > 0 || at != "a4" {
+	if missing, at, _, err := planTranscript(rebuild(manager, 0), parentsIn(file), "0b7a4a1e-1111-4222-8333-444455556666"); err != nil || len(missing) > 0 || at != "a4" {
 		t.Fatalf("resuming the imported session rewrites it: %q at %q, %v", missing, at, err)
 	}
 	if raw, _ := json.Marshal(messages); strings.Contains(string(raw), "abandoned") {
@@ -310,7 +374,7 @@ func TestMirrorReadsOnlyTheNewTail(t *testing.T) {
 	}
 	step := func(want string) {
 		t.Helper()
-		if err := mirror(manager, dir, "s", mirrored, read, new([]string)); err != nil {
+		if err := mirror(manager, dir, "s", "", mirrored, read, new([]string)); err != nil {
 			t.Fatal(err)
 		}
 		if got := strings.Join(uuids(), " "); got != want {
@@ -361,6 +425,12 @@ func TestSyncTranscriptAppendsWhatTheSessionLacks(t *testing.T) {
 	_ = file.Close()
 	if at, _, err = syncTranscript([]*record{line("sum", ""), line("r2", "sum"), line("r3", "r2"), line("x", "r3")}, "s", dir, &known); err != nil || len(lines()) != 9 || lines()[8] != `{"leafUuid":"x","sessionId":"s","type":"last-prompt"}` || at != "x" {
 		t.Fatalf("sync after Claude Code wrote: %q %v %v", at, err, lines())
+	}
+	// The pointer names a message, whatever record the branch ends at.
+	stop := line("stop", "x")
+	stop.orb["type"] = "system"
+	if at, _, err = syncTranscript([]*record{line("sum", ""), line("r2", "sum"), line("r3", "r2"), line("x", "r3"), stop}, "s", dir, &known); err != nil || at != "stop" || lines()[len(lines())-1] != lines()[8] {
+		t.Fatalf("sync up to a system record: %q %v %v", at, err, lines())
 	}
 }
 

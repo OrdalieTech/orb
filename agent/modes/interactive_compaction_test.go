@@ -1,12 +1,17 @@
 package modes
 
 import (
+	"context"
+	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/OrdalieTech/orb/agent"
+	"github.com/OrdalieTech/orb/agent/config"
 	"github.com/OrdalieTech/orb/agent/extensions"
 	"github.com/OrdalieTech/orb/agent/modes/theme"
+	"github.com/OrdalieTech/orb/ai"
 	"github.com/OrdalieTech/orb/engine"
 	"github.com/OrdalieTech/orb/tui"
 )
@@ -66,6 +71,65 @@ func TestCompactionIndicatorRespectsHiddenAndIdle(t *testing.T) {
 				t.Fatalf("unexpected status: %q", rendered)
 			}
 		})
+	}
+}
+
+func TestBranchSummaryShowsItselfAndEscapeCancelsIt(t *testing.T) {
+	mode := compactionIndicatorMode(t)
+	manager := mode.session.Manager()
+	first, err := manager.AppendMessage(json.RawMessage(`{"role":"user","content":"first"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.AppendMessage(json.RawMessage(`{"role":"user","content":"second"}`)); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := config.NewSettingsManager(manager.GetCWD(), config.WithAgentDir(t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, asked := cacheStatsModels[0], make(chan struct{})
+	mode.session.Dispose()
+	mode.session, err = agent.NewSessionRuntime(agent.SessionRuntimeConfig{
+		Agent: engine.NewAgent(nil, engine.WithInitialState(engine.AgentState{Model: &model})), SessionManager: manager, Settings: settings,
+		Complete: func(ctx context.Context, _ *ai.Model, _ ai.Context, _ *ai.SimpleStreamOptions) (*ai.AssistantMessage, error) {
+			close(asked)
+			<-ctx.Done()
+			return nil, ctx.Err()
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mode.setupKeyHandlers()
+	mode.setupEditorSubmitHandler()
+
+	done := make(chan struct{})
+	go func() { defer close(done); mode.navigateFromTree(first) }()
+	waitUntil(t, "the summary question", func() bool { return len(mode.ui.VisibleOverlayComponents()) > 0 })
+	dialog := mode.ui.VisibleOverlayComponents()[0].(tui.InputHandler)
+	dialog.HandleInput(tui.KeyEvent{Raw: "\x1b[B"})
+	dialog.HandleInput(tui.KeyEvent{Raw: "\r"})
+	<-asked
+	mode.mu.Lock()
+	status, ok := mode.statusIndicator.(*StatusIndicator)
+	mode.mu.Unlock()
+	if !ok || status.Kind != StatusBranchSummary {
+		t.Fatalf("status = %#v, want the branch summary's", status)
+	}
+	for key, send := range map[string]func(string){"enter": mode.editor.OnSubmit, "follow-up": func(text string) { mode.submitPrompt(text, true) }} {
+		if send(key); mode.editor.GetText() != key {
+			t.Fatalf("a message sent meanwhile with %s left the editor with %q", key, mode.editor.GetText())
+		}
+	}
+	mode.editor.OnEscape()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Escape did not cancel the summary")
+	}
+	if notice := mode.statusNoticeText(); !strings.Contains(notice, "cancelled") {
+		t.Fatalf("notice = %q", notice)
 	}
 }
 

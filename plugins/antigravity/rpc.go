@@ -7,11 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"sync"
 	"sync/atomic"
 )
 
-const maxRPCFrameBytes = 16 << 20
+// maxRPCFrameBytes bounds one message: an edit's update holds its file twice. A longer one is
+// skipped, so a huge file loses its diff and never the turn.
+const maxRPCFrameBytes = 64 << 20
 
 // RPCError represents a structured JSON-RPC 2.0 error returned by `agy acp`.
 type RPCError struct {
@@ -49,46 +52,56 @@ type rpcResult struct {
 
 // rpcClient speaks newline-delimited JSON-RPC 2.0 bidirectionally over stdio.
 type rpcClient struct {
-	w        io.Writer
-	wmu      sync.Mutex
+	out      chan []byte // a peer that stops reading holds up the writer, never a turn or its cancel
 	nextID   atomic.Int64
 	mu       sync.Mutex
 	pending  map[string]chan rpcResult
 	onNotify func(method string, params json.RawMessage)
-	onReq    func(ctx context.Context, method string, params json.RawMessage) (any, error)
+	onReq    func(method string, params json.RawMessage) (any, error)
 	closed   chan struct{}
 	closeErr error
 	once     sync.Once
 }
 
 func newRPCClient(
-	ctx context.Context,
 	r io.Reader,
 	w io.Writer,
 	onNotify func(method string, params json.RawMessage),
-	onReq func(ctx context.Context, method string, params json.RawMessage) (any, error),
+	onReq func(method string, params json.RawMessage) (any, error),
 ) *rpcClient {
 	c := &rpcClient{
-		w:        w,
+		out:      make(chan []byte, 64),
 		pending:  make(map[string]chan rpcResult),
 		onNotify: onNotify,
 		onReq:    onReq,
 		closed:   make(chan struct{}),
 	}
-	go c.readLoop(ctx, r)
+	go c.readLoop(r)
+	go c.writeLoop(w)
 	return c
 }
 
-func (c *rpcClient) readLoop(ctx context.Context, r io.Reader) {
+func (c *rpcClient) writeLoop(w io.Writer) {
+	for {
+		select {
+		case frame := <-c.out:
+			if _, err := w.Write(frame); err != nil {
+				c.fail(err)
+				return
+			}
+		case <-c.closed:
+			return
+		}
+	}
+}
+
+func (c *rpcClient) readLoop(r io.Reader) {
 	br := bufio.NewReaderSize(r, 64<<10)
 	for {
-		line, err := readBoundedLine(br, maxRPCFrameBytes)
+		line, err := readFrame(br, maxRPCFrameBytes)
 		if err != nil {
 			c.fail(err)
 			return
-		}
-		if len(line) == 0 {
-			continue
 		}
 		var msg rpcMessage
 		if json.Unmarshal(line, &msg) != nil {
@@ -98,7 +111,7 @@ func (c *rpcClient) readLoop(ctx context.Context, r io.Reader) {
 		switch {
 		case msg.Method != "" && hasID:
 			// Bidirectional server->client request (e.g. session/request_permission).
-			go c.handleServerRequest(ctx, msg.ID, msg.Method, msg.Params)
+			go c.handleServerRequest(msg.ID, msg.Method, msg.Params)
 		case msg.Method != "":
 			if c.onNotify != nil {
 				c.onNotify(msg.Method, msg.Params)
@@ -120,11 +133,11 @@ func (c *rpcClient) readLoop(ctx context.Context, r io.Reader) {
 	}
 }
 
-func (c *rpcClient) handleServerRequest(ctx context.Context, id json.RawMessage, method string, params json.RawMessage) {
+func (c *rpcClient) handleServerRequest(id json.RawMessage, method string, params json.RawMessage) {
 	var res any
 	var err error
 	if c.onReq != nil {
-		res, err = c.onReq(ctx, method, params)
+		res, err = c.onReq(method, params)
 	} else {
 		err = &RPCError{Code: -32601, Message: "method not handled: " + method}
 	}
@@ -145,55 +158,47 @@ func (c *rpcClient) handleServerRequest(ctx context.Context, id json.RawMessage,
 	_ = c.writeJSON(reply)
 }
 
-func (c *rpcClient) Call(ctx context.Context, method string, params any, out any) error {
+// Start sends a request and returns where its answer arrives, once.
+func (c *rpcClient) Start(method string, params any) (key string, answer <-chan rpcResult, err error) {
 	id := c.nextID.Add(1)
-	key := fmt.Sprintf("%d", id)
+	key = strconv.FormatInt(id, 10)
 	ch := make(chan rpcResult, 1)
-
 	c.mu.Lock()
 	select {
 	case <-c.closed:
-		err := c.closeErr
 		c.mu.Unlock()
-		return err
+		return key, nil, c.closeErr
 	default:
 		c.pending[key] = ch
 	}
 	c.mu.Unlock()
-
-	req := map[string]any{"jsonrpc": "2.0", "id": id, "method": method}
-	if params != nil {
-		req["params"] = params
+	if err := c.writeJSON(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params}); err != nil {
+		c.forget(key)
+		return key, nil, err
 	}
-	if err := c.writeJSON(req); err != nil {
-		c.mu.Lock()
-		delete(c.pending, key)
-		c.mu.Unlock()
+	return key, ch, nil
+}
+
+func (c *rpcClient) forget(key string) {
+	c.mu.Lock()
+	delete(c.pending, key)
+	c.mu.Unlock()
+}
+
+func (c *rpcClient) Call(ctx context.Context, method string, params any, out any) error {
+	key, answer, err := c.Start(method, params)
+	if err != nil {
 		return err
 	}
-
 	select {
-	case res := <-ch:
-		if res.err != nil {
-			return res.err
+	case result := <-answer:
+		if result.err != nil || out == nil || len(result.raw) == 0 {
+			return result.err
 		}
-		if out != nil && len(res.raw) > 0 {
-			return json.Unmarshal(res.raw, out)
-		}
-		return nil
+		return json.Unmarshal(result.raw, out)
 	case <-ctx.Done():
-		c.mu.Lock()
-		delete(c.pending, key)
-		c.mu.Unlock()
+		c.forget(key)
 		return ctx.Err()
-	case <-c.closed:
-		c.mu.Lock()
-		err := c.closeErr
-		c.mu.Unlock()
-		if err == nil {
-			err = io.EOF
-		}
-		return err
 	}
 }
 
@@ -210,11 +215,12 @@ func (c *rpcClient) writeJSON(v any) error {
 	if err != nil {
 		return err
 	}
-	b = append(b, '\n')
-	c.wmu.Lock()
-	defer c.wmu.Unlock()
-	_, err = c.w.Write(b)
-	return err
+	select {
+	case c.out <- append(b, '\n'):
+		return nil
+	case <-c.closed:
+		return c.closeErr
+	}
 }
 
 func (c *rpcClient) fail(err error) {
@@ -235,22 +241,21 @@ func (c *rpcClient) fail(err error) {
 
 func (c *rpcClient) Done() <-chan struct{} { return c.closed }
 
-func readBoundedLine(br *bufio.Reader, limit int) ([]byte, error) {
-	var buf []byte
-	for {
-		chunk, isPrefix, err := br.ReadLine()
+// readFrame returns the next line, or nothing for one longer than limit.
+func readFrame(br *bufio.Reader, limit int) ([]byte, error) {
+	var frame []byte
+	for skipped := false; ; {
+		chunk, more, err := br.ReadLine()
 		if err != nil {
-			if len(buf) > 0 && errors.Is(err, io.EOF) {
-				return buf, nil
-			}
 			return nil, err
 		}
-		if len(buf)+len(chunk) > limit {
-			return nil, fmt.Errorf("acp frame exceeded %d bytes", limit)
+		if skipped = skipped || len(frame)+len(chunk) > limit; skipped {
+			frame = nil
+		} else {
+			frame = append(frame, chunk...)
 		}
-		buf = append(buf, chunk...)
-		if !isPrefix {
-			return buf, nil
+		if !more {
+			return frame, nil
 		}
 	}
 }

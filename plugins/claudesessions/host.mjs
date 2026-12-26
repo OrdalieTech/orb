@@ -146,9 +146,10 @@ async function run(config) {
   // Claude answered its prompts, no native turn is due and no background task runs.
   active = query({ prompt: input(), options });
   const tasks = new Set();
-  let session = config.resume ?? config.session, echoes = false, due = false;
+  let session = config.resume ?? config.session, answer = '', echoes = false, due = false;
   for await (const event of active) {
     if (event.session_id && !event.parent_tool_use_id) session = event.session_id;
+    if (event.type === 'assistant' && !event.parent_tool_use_id) answer = event.uuid;
     if (event.type === 'system') {
       if (event.permissionMode) permissionMode = event.permissionMode;
       // ponytail: 2.1.280 is the oldest CLI verified to echo prompt uuids; older ones settle on any result.
@@ -186,7 +187,10 @@ async function run(config) {
       } catch { /* Context telemetry must not fail a completed turn. */ }
       finally { clearTimeout(timeout); }
     }
-    await send({ type: 'sdk', event });
+    // Claude answered but background tasks hold the turn open: Orb keeps what it wrote up to
+    // that answer, since a stop or an exit ends the turn before it settles.
+    const held = open && !settled && event.type === 'result' && !due && awaited.size === 0;
+    await send({ type: 'sdk', event, ...(held && { session, answer }) });
     if (settled) {
       open = false;
       await send({ type: 'settled', session });

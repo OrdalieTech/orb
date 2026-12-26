@@ -38,11 +38,18 @@ import (
 // subscription, model/thinking management, compaction, and tree navigation.
 type AgentSession = SessionRuntime
 
+// NativeSession attaches a native session executor to a runtime about to be made.
+type NativeSession func(*SessionRuntimeConfig) (bind func(*SessionRuntime), err error)
+
 // AgentSessionOptions configures [NewAgentSession]. Fields mirror upstream
 // createAgentSession options; zero values select sensible defaults.
 type AgentSessionOptions struct {
 	// SessionLoop optionally delegates complete turns to a session executor.
 	SessionLoop engine.SessionLoop
+
+	// Native optionally lets a native session executor take over the runtime of the models it runs. It
+	// gets the runtime's configuration before anything observes it; bind then gets the runtime.
+	Native NativeSession
 
 	// ContextUsage optionally supplies executor-owned context telemetry.
 	// It must be concurrency-safe; nil keeps Orb’s normal token estimate.
@@ -433,10 +440,17 @@ func NewAgentSession(opts AgentSessionOptions) (*AgentSessionResult, error) {
 		DeferExtensionStart: opts.DeferExtensionStart,
 	}
 
+	bind := func(*SessionRuntime) {}
+	if opts.Native != nil {
+		if bind, err = opts.Native(&runtimeCfg); err != nil {
+			return nil, err
+		}
+	}
 	runtime, err := NewSessionRuntime(runtimeCfg)
 	if err != nil {
 		return nil, err
 	}
+	bind(runtime)
 
 	diagnostics := append(resourceRuntimeDiagnostics(resources), providerDiagnostics...)
 	return &AgentSessionResult{

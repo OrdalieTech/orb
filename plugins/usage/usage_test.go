@@ -85,6 +85,17 @@ func TestCanceledUsageFetchCanRetryImmediately(t *testing.T) {
 	}
 }
 
+func TestAProvidersOwnCLIReportsItsUsage(t *testing.T) {
+	client := Client{Native: map[string]Reader{"native": func(_ context.Context, credential auth.ModelAuth) (Snapshot, error) {
+		return Snapshot{Windows: []Window{{Name: *credential.APIKey, Remaining: 40}}}, nil
+	}}}
+	account := "second"
+	snapshot, err := client.Fetch(t.Context(), "native", auth.ModelAuth{APIKey: &account})
+	if err != nil || len(snapshot.Windows) != 1 || snapshot.Windows[0].Name != "second" || !client.Reads("native") || client.Reads("unknown") {
+		t.Fatalf("%+v, %v", snapshot, err)
+	}
+}
+
 func TestClientsShareQuotaCacheAndSeparateCredentials(t *testing.T) {
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

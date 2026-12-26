@@ -27,7 +27,6 @@ import (
 	"github.com/OrdalieTech/orb/internal/uuidv7"
 	"github.com/OrdalieTech/orb/platforms/native"
 	"github.com/OrdalieTech/orb/platforms/native/sqlite"
-	"github.com/OrdalieTech/orb/plugins/claudesessions"
 	"github.com/OrdalieTech/orb/plugins/usage"
 )
 
@@ -395,9 +394,9 @@ func authOptions(ctx context.Context, credentials aiauth.CredentialStore, regist
 		if runtimeAuth != nil && runtimeAuth.HasRuntimeAPIKey(id) {
 			status = &modes.InteractiveAuthStatus{Type: aiauth.AuthTypeAPIKey, Source: "runtime"}
 		}
-		if id == claudesessions.Name {
-			// Claude signs in only through its subscription; the Claude Code login
-			// it already has is the same kind of account, not an API key.
+		if _, native := nativeLogins[id]; native {
+			// It signs in only through its CLI; the login that CLI already has is the
+			// same kind of account, not an API key.
 			if status != nil {
 				status.Type = aiauth.AuthTypeOAuth
 			}
@@ -563,15 +562,6 @@ func (host *interactiveSessionHost) ProviderName(id string) string {
 	return registry.ProviderDisplayName(id)
 }
 
-// forgetClaudeAccount signs out the Claude directory an account ran with once
-// it is removed or replaced; other providers keep nothing outside the store.
-func (host *interactiveSessionHost) forgetClaudeAccount(credential *aiauth.Credential) {
-	settings := host.currentInputs().Settings
-	if settings != nil && credential != nil {
-		claudesessions.ForgetAccount(settings, host.agentDir, os.Environ(), credential)
-	}
-}
-
 func (host *interactiveSessionHost) accountChangeAllowed() error {
 	if host.Session().State().IsStreaming {
 		return errors.New("wait for the current response before changing accounts")
@@ -645,8 +635,11 @@ func (host *interactiveSessionHost) LoginAccount(ctx context.Context, provider s
 	if err != nil {
 		return err
 	}
-	if provider == claudesessions.Name {
-		host.forgetClaudeAccount(replaced)
+	// The directory a replaced sign-in ran with goes with it; other providers keep nothing outside the store.
+	if login, native := nativeLogins[provider]; native && replaced != nil {
+		if settings := host.currentInputs().Settings; settings != nil {
+			login.forget(settings, host.agentDir, replaced)
+		}
 	}
 	go notifyMitosis(context.Background(), host.args.native, host.args.MitosisProfile)
 	return host.refreshAuthState(ctx, provider)

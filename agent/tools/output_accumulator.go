@@ -105,7 +105,7 @@ func (output *OutputAccumulator) Append(data []byte) error {
 func (output *OutputAccumulator) AppendSanitized(data []byte) (string, error) {
 	output.mu.Lock()
 	defer output.mu.Unlock()
-	text := sanitizeBashOutput(output.decoder.Decode(data, false))
+	text := SanitizeBashOutput(output.decoder.Decode(data, false))
 	return text, output.append(len(data), []byte(text), text)
 }
 

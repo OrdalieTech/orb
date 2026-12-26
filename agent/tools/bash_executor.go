@@ -16,7 +16,8 @@ type BashResult struct {
 
 var rpcANSISequence = lazyregexp.New(`(?:\x1b\][\s\S]*?(?:\x07|\x1b\\|\x{009c}))|(?:(?:\x1b\[|\x{009b})[<=>]|[\x1b\x{009b}][[\]()#;?]*)(?:[0-9]{1,4}(?:[;:][0-9]{0,4})*)?[0-9A-PR-TZcf-nq-uy=><~]`)
 
-func sanitizeBashOutput(value string) string {
+// SanitizeBashOutput is a command's output as text, without ANSI escapes or control characters.
+func SanitizeBashOutput(value string) string {
 	value = rpcANSISequence().ReplaceAllString(value, "")
 	value = strings.ReplaceAll(value, "\r", "")
 	return strings.Map(func(character rune) rune {

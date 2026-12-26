@@ -332,7 +332,8 @@ func NewSessionRuntime(runtimeConfig SessionRuntimeConfig) (*SessionRuntime, err
 		}
 		model := runtime.agent.Model()
 		settings := runtime.settings.GetCompactionSettingsForModel(model)
-		if turn.Context != nil && model != nil && model.ContextWindow > 0 && harness.ShouldCompact(harness.EstimateContextTokens(turn.Context.Messages).Tokens, model.ContextWindow, harness.CompactionSettings{Enabled: runtime.autoCompactionEnabled(), ReserveTokens: settings.ReserveTokens, KeepRecentTokens: settings.KeepRecentTokens}) {
+		// A session executor compacts its own context.
+		if turn.Context != nil && model != nil && model.ContextWindow > 0 && !runtime.agent.UsesSessionLoop() && harness.ShouldCompact(harness.EstimateContextTokens(turn.Context.Messages).Tokens, model.ContextWindow, harness.CompactionSettings{Enabled: runtime.autoCompactionEnabled(), ReserveTokens: settings.ReserveTokens, KeepRecentTokens: settings.KeepRecentTokens}) {
 			if _, err := runtime.runAutoCompaction(ctx, "threshold", false); err != nil {
 				return nil, err
 			}
@@ -1623,13 +1624,43 @@ func (runtime *SessionRuntime) runAutoCompaction(ctx context.Context, reason str
 	return runtime.agent.HasQueuedMessages(), nil
 }
 
+// ErrCompactionCancelled is what a compaction the user or an extension stopped returns.
+var ErrCompactionCancelled = errors.New("Compaction cancelled") //nolint:staticcheck // Matches upstream capitalization.
+
+// compactNative has the session executor compact: it owns its context, so its own /compact does the
+// work. The result is empty when the executor keeps the summary to itself.
+func (runtime *SessionRuntime) compactNative(ctx context.Context, instructions string) (*sessionstore.CompactionResult, error) {
+	before := runtime.manager.GetBranch()
+	if err := runtime.SendUserMessage(ctx, ai.NewUserText(strings.TrimSpace("/compact "+instructions)), nil); err != nil {
+		return nil, err
+	}
+	branch := runtime.manager.GetBranch()
+	for index := len(branch) - 1; index >= len(before); index-- { // only what this compaction added
+		message, _ := branch[index].DecodedMessage()
+		if reply := asAssistant(message); reply != nil {
+			if reply.StopReason == ai.StopReasonAborted {
+				return nil, ErrCompactionCancelled
+			}
+			if reply.StopReason == ai.StopReasonError && reply.ErrorMessage != nil {
+				return nil, errors.New(*reply.ErrorMessage)
+			}
+			break
+		}
+	}
+	previous, latest := sessionstore.GetLatestCompactionEntry(before), sessionstore.GetLatestCompactionEntry(branch)
+	if latest == nil || previous != nil && previous.ID == latest.ID {
+		return &sessionstore.CompactionResult{}, nil
+	}
+	return &sessionstore.CompactionResult{Summary: latest.Summary, FirstKeptEntryID: latest.FirstKeptEntryID, TokensBefore: int64(latest.TokensBefore), Details: latest.Details}, nil
+}
+
 //nolint:staticcheck // User-visible compaction errors match upstream capitalization.
 func (runtime *SessionRuntime) Compact(ctx context.Context, customInstructions string) (*sessionstore.CompactionResult, error) {
-	if runtime.agent.UsesSessionLoop() {
-		return nil, errors.New("compaction is managed by the session executor")
-	}
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if runtime.agent.UsesSessionLoop() {
+		return runtime.compactNative(ctx, customInstructions)
 	}
 	if control := runtime.control.Load(); control != nil {
 		finish, err := control.BeginTransition(ctx)
@@ -1698,7 +1729,7 @@ func (runtime *SessionRuntime) Compact(ctx context.Context, customInstructions s
 		compactionContext, preparation, branch, customInstructionsValue, extensions.CompactionManual, false,
 	)
 	if extensionCancelled {
-		err = errors.New("Compaction cancelled")
+		err = ErrCompactionCancelled
 	} else if result == nil {
 		var harnessResult *harness.CompactionResult
 		harnessResult, err = harness.CompactProduct(compactionContext, preparation, model, runtime.summarizationComplete("compaction", "manual"), customInstructions, runtime.agent.StateWithoutMessages().ThinkingLevel, nil)
@@ -1706,10 +1737,10 @@ func (runtime *SessionRuntime) Compact(ctx context.Context, customInstructions s
 	}
 	if err == nil && compactionContext.Err() != nil {
 		runtime.emitCompactionEnd(ctx, CompactionEndEvent{Reason: "manual", Aborted: true}, fromExtension)
-		return nil, errors.New("Compaction cancelled")
+		return nil, ErrCompactionCancelled
 	}
 	if err != nil {
-		if errors.Is(err, context.Canceled) || compactionContext.Err() != nil || err.Error() == "Compaction cancelled" {
+		if errors.Is(err, context.Canceled) || compactionContext.Err() != nil || errors.Is(err, ErrCompactionCancelled) {
 			runtime.emitCompactionEnd(ctx, CompactionEndEvent{Reason: "manual", Aborted: true}, fromExtension)
 			return nil, err
 		}

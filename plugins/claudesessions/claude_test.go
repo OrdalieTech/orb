@@ -28,6 +28,7 @@ import (
 	"github.com/OrdalieTech/orb/platforms/native/sandbox"
 	plugins "github.com/OrdalieTech/orb/plugins/permissions"
 	"github.com/OrdalieTech/orb/plugins/questions"
+	"github.com/OrdalieTech/orb/plugins/questions/panel"
 	"github.com/OrdalieTech/orb/plugins/usage"
 )
 
@@ -143,13 +144,22 @@ export function query({prompt,options:o}) {
    record({type:'user',uuid:id+'-u'+turn,message:{role:'user',content:p.message.content}},{type:'assistant',uuid:id+'-a'+turn,message:{role:'assistant',content:[{type:'text',text:'mcp'}]}});
    yield {type:'result',subtype:'success',session_id:id,user_message_uuids:[p.uuid]};continue;
   }
-  // Like the CLI interrupted while a background task runs: the turn ends, the task does not.
+  // Like the CLI answering while a background task runs, its file ahead of its events or late:
+  // an interrupt ends the turn, not the task.
   if(JSON.stringify(p.message.content).includes('linger-fixture')) {
+   const late=JSON.stringify(p.message.content).includes('late');
+   const answer=(u,text)=>({type:'assistant',uuid:id+u+turn,message:{role:'assistant',content:[{type:'text',text}]}});
+   const say=(u,text)=>({type:'assistant',uuid:id+u+turn+'-'+host,session_id:id,message:{model:o.model,content:[{type:'text',text}],usage:{input_tokens:1,output_tokens:1}}});
+   const first=answer('-l','lingering'),second=answer('-m','longer');
    writeFileSync(o.cwd+'/lingering','');
    yield {type:'system',subtype:'task_started',task_id:'linger',is_backgrounded:true,session_id:id};
-   yield {type:'assistant',uuid:id+'-l'+turn,session_id:id,message:{model:o.model,content:[{type:'text',text:'lingering'}],usage:{input_tokens:1,output_tokens:1}}};
-   record({type:'user',uuid:id+'-u'+turn,message:{role:'user',content:p.message.content}},{type:'assistant',uuid:id+'-l'+turn,message:{role:'assistant',content:[{type:'text',text:'lingering'}]}});
+   yield say('-l','lingering');
+   record({type:'user',uuid:id+'-u'+turn,message:{role:'user',content:p.message.content}},...(late?[]:[first,second]));
+   yield {type:'result',subtype:'success',session_id:id,user_message_uuids:[p.uuid]};
+   yield say('-m','longer');
+   if(late){await new Promise(r=>setTimeout(r,60));record(first,second);}
    await new Promise(r=>abort.signal.aborted?r():abort.signal.addEventListener('abort',r));
+   if(late) process.exit(0);
    yield {type:'result',subtype:'error_during_execution',is_error:true,session_id:id};continue;
   }
   // Like the CLI compacting mid-turn: the boundary, then the summary it writes.
@@ -1540,7 +1550,7 @@ func TestSDKElicitationURLAndCancellation(t *testing.T) {
 			return string(data), nil
 		}}}
 		raw, _ := json.Marshal(map[string]any{"mode": "url", "url": test.url, "serverName": "MCP", "message": "Authenticate"})
-		if got := d.elicit(t.Context(), raw)["action"]; got != test.want {
+		if got := questions.Elicit(t.Context(), raw, d.options.Ask, panel.Draw)["action"]; got != test.want {
 			t.Fatalf("%s: %v", test.url, got)
 		}
 		if strings.HasPrefix(test.url, "javascript:") && called {
@@ -1826,36 +1836,52 @@ func TestReplyFinishingAfterEscEndsAborted(t *testing.T) {
 // and its host ends the native session as it exits; the next prompt resumes
 // Orb's branch all the same.
 func TestPromptAfterCancelledLingeringTurnResumes(t *testing.T) {
-	host, _ := fixture(t)
-	s := host.Session()
-	if err := s.Prompt(t.Context(), "plain-fixture remember ZEBRA"); err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan error, 1)
-	go func() { done <- s.Prompt(context.Background(), "linger-fixture") }()
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if raw, _ := json.Marshal(s.State().Messages); strings.Contains(string(raw), "lingering") {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("Claude never answered")
-		}
-	}
-	s.Abort()
-	select {
-	case <-done:
-	case <-time.After(15 * time.Second):
-		t.Fatal("cancelled turn never ended")
-	}
-	if err := s.Prompt(t.Context(), "plain-fixture again"); err != nil {
-		t.Fatal(err)
-	}
-	if msg := s.State().ErrorMessage; msg != nil {
-		t.Fatal(*msg)
-	}
-	messages := s.State().Messages
-	if raw, _ := json.Marshal(messages[len(messages)-1]); !strings.Contains(string(raw), "ZEBRA") || !strings.Contains(string(raw), "lingering") {
-		t.Fatalf("resumed without the conversation: %s", raw)
+	// kept counts Claude's own records of the cancelled turn's two answers.
+	for prompt, kept := range map[string]int{"linger-fixture": 2, "linger-fixture late": 0} {
+		t.Run(prompt, func(t *testing.T) {
+			host, _ := fixture(t)
+			s := host.Session()
+			if err := s.Prompt(t.Context(), "plain-fixture remember ZEBRA"); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() { done <- s.Prompt(context.Background(), prompt) }()
+			for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+				if raw, _ := json.Marshal(s.State().Messages); strings.Contains(string(raw), "longer") {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("Claude never answered")
+				}
+			}
+			s.Abort()
+			select {
+			case <-done:
+			case <-time.After(15 * time.Second):
+				t.Fatal("cancelled turn never ended")
+			}
+			if err := s.Prompt(t.Context(), "plain-fixture again"); err != nil {
+				t.Fatal(err)
+			}
+			if msg := s.State().ErrorMessage; msg != nil {
+				t.Fatal(*msg)
+			}
+			messages := s.State().Messages
+			raw, _ := json.Marshal(messages[len(messages)-1])
+			for _, once := range []string{"ZEBRA", "assistant:lingering", "longer"} {
+				if got := strings.Count(string(raw), once); got != 1 {
+					t.Errorf("Claude reads %q %d times: %s", once, got, raw)
+				}
+			}
+			for _, r := range rebuild(s.Manager(), 0) {
+				if text := string(r.raw); strings.Contains(text, `"lingering"`) || strings.Contains(text, `"longer"`) {
+					kept--
+				}
+			}
+			if kept != 0 {
+				t.Errorf("%d more of Claude's records of the cancelled turn than Orb kept", kept)
+			}
+		})
 	}
 }
 

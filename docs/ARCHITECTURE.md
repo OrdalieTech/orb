@@ -390,8 +390,9 @@ executors. The existing Agent still owns admission,
 execution identity, cancellation, queue storage, ordered subscriptions and state snapshots. The
 callback owns model/tool iteration and emits existing engine events. SessionRuntime skips its
 provider-auth preflight, retry and automatic compaction for these sessions; explicit Orb compaction
-refuses rather than rewriting a foreign engine's context. Default constructors and event shapes
-remain unchanged. This seam has two real implementations: Orb's existing loop and Claude Sessions.
+becomes the executor's own `/compact` rather than rewriting a foreign engine's context. Default constructors and event shapes
+remain unchanged. This seam has three real implementations: Orb's existing loop, Claude Sessions and
+Google Antigravity.
 The optional `ContextUsage` callback on session options/config supplies executor telemetry to the
 existing context APIs and standard footer. Parsing native metadata remains the plugin’s job.
 
@@ -402,15 +403,16 @@ Claude executable. No Go dependency, vendor binary, SDK bundle or credential is 
 Importing the package performs no I/O. The CLI supplies it as the default-off `claude-sessions`
 catalog row: the Claude provider, its footer and the executor exist only once that plugin is enabled.
 
-Orb holds the transcript. After each Claude turn the plugin copies Claude's conversation records
-from its local transcript into plugin-owned `claude-sessions.transcript` entries of the normal
-session journal. Whenever a native session must start (another model answered, a tree move, a
+Orb holds the transcript. Each time Claude answers, even with background tasks still running, the
+plugin copies Claude's conversation records up to that answer from its local transcript into plugin-owned
+`claude-sessions.transcript` entries of the normal session journal. Whenever a native session must start (another model answered, a tree move, a
 withdrawn prompt, an account change, an exited host), it rebuilds the transcript from the branch:
 Claude's own records, and every other turn rewritten as plain messages with UUIDs derived from Orb
 entry IDs, so rebuilds chain identically. Each Orb conversation is one Claude Code session under the
 same ID, in the directory where the CLI keeps transcripts, so Claude keeps its configuration and
 credentials. Orb appends only what that session lacks and resumes it at the branch's last record
-(`resumeSessionAt`); a record whose parent moved (Orb compacted or repaired the branch) is
+(`resumeSessionAt`), with the file's last pointer on the branch's last message, since Claude can
+ignore one that names a system record; a record whose parent moved (Orb compacted or repaired the branch) is
 appended as a copy under a derived UUID, and branches Orb left stay in the file as Claude Code's
 own rewinds do. Native compaction lives in Claude's records; Orb's own compaction becomes a summary
 message. A Claude Code session opens in Orb under its own ID, imported as the messages and records
@@ -431,6 +433,19 @@ prompts are appended to Claude's preset prompt; context files are Claude's own d
 tools are not injected, and Claude's own tools, skills, settings and MCP remain native. Headless
 native approvals follow Orb: they run when Orb's permission policy would not prompt, except asks a
 user's own Claude ask rule forces.
+
+`plugins/antigravity/` owns the `agy acp` process, its JSON-RPC, event translation, Google accounts
+and the handoff between executors. It runs a user-installed, unmodified `agy`; only CLI assembly
+imports it, as the default-off `antigravity` catalog row. One goroutine reads agy and applies each
+notification under the driver's lock, so events keep agy's order. Each model reply is one Orb message;
+agy's own tools are translated to Orb's names and details, and a call agy makes to a tool Orb serves it
+(`plugins/mcp/serve`) keeps the outcome of Orb's own run. After each turn an `antigravity.state` entry
+names the agy session, its last step and the conversation that owns it. The next turn walks the branch
+to that entry: at its end it resumes, elsewhere it forks at the step, and without one it opens a new
+session with the conversation as text. agy's summary at a checkpoint becomes a normal compaction entry.
+Background commands and sub-agents have no ACP events: they are followed in agy's own session logs and
+reach the activity list as records, never as messages. An account is a home directory agy runs in;
+credentials stay in it, unread.
 
 `SessionRuntime.RequestInput` is the small, vendor-neutral approval/input seam. A question has an
 unguessable, single-use ID, bounded title and choices, and a cancellation context. The owning TUI

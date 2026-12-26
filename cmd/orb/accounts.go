@@ -53,18 +53,22 @@ func (b accountBook) list(ctx context.Context) ([]accounts.Account, error) {
 	for _, row := range rows {
 		seen[row.Provider] = true
 	}
-	// The user's own Claude Code login stays listed beside added accounts, since selecting it is
-	// how Claude returns to that login.
-	var claudeLogin *accounts.Account
-	if b.settings != nil && b.settings.GetPlugins()[claudesessions.Name] {
-		if label, _, ok := claudesessions.AmbientAccount(ctx, b.settings, os.Environ()); ok {
-			active := !slices.ContainsFunc(rows, func(row accounts.Account) bool { return row.Provider == claudesessions.Name && row.Active })
-			paused, _ := b.store.Paused(claudesessions.Name, accounts.DefaultID)
-			claudeLogin = &accounts.Account{ID: "ambient", Provider: claudesessions.Name, Name: label, Type: aiauth.CredentialOAuth, Active: active, Pause: paused}
+	// The login the user has in a provider's own CLI stays listed beside added accounts, since
+	// selecting it is how that provider returns to it.
+	for provider := range nativeLogins {
+		login, enabled := enabledLogin(b.settings, provider)
+		if !enabled {
+			continue
+		}
+		if label, _, ok := login.ambient(ctx, b.settings); ok {
+			active := !slices.ContainsFunc(rows, func(row accounts.Account) bool { return row.Provider == provider && row.Active })
+			paused, _ := b.store.Paused(provider, accounts.DefaultID)
+			rows = append(rows, accounts.Account{ID: "ambient", Provider: provider, Name: label, Type: aiauth.CredentialOAuth, Active: active, Pause: paused})
+			seen[provider] = true
 		}
 	}
 	for _, option := range options.Login {
-		if option.ID == claudesessions.Name || option.Status == nil || seen[option.ID] {
+		if _, native := nativeLogins[option.ID]; native || option.Status == nil || seen[option.ID] {
 			continue
 		}
 		seen[option.ID] = true
@@ -72,9 +76,6 @@ func (b accountBook) list(ctx context.Context) ([]accounts.Account, error) {
 			continue
 		}
 		rows = append(rows, accounts.Account{ID: "ambient", Provider: option.ID, Name: option.Status.Source, Type: aiauth.CredentialType(option.Status.Type), Active: true})
-	}
-	if claudeLogin != nil {
-		rows = append(rows, *claudeLogin)
 	}
 	// A session shows the account the round-robin gave it, which is the one it uses.
 	for provider := range seen {
@@ -102,11 +103,11 @@ func (b accountBook) list(ctx context.Context) ([]accounts.Account, error) {
 	return rows, b.store.ApplyNames(rows)
 }
 
-// pinnedRow is the row of the account the round-robin gave this session: Claude's default
-// account is the user's own Claude Code login, listed as "ambient".
+// pinnedRow is the row of the account the round-robin gave this session: the default account of a
+// provider with a native login is that login, listed as "ambient".
 func (b accountBook) pinnedRow(provider string) (string, bool) {
 	pinned, ok := b.runtime.pinnedAccount(provider)
-	if ok && provider == claudesessions.Name && pinned == accounts.DefaultID {
+	if _, native := nativeLogins[provider]; ok && native && pinned == accounts.DefaultID {
 		pinned = "ambient"
 	}
 	return pinned, ok
@@ -129,7 +130,7 @@ func (b accountBook) use(ctx context.Context, provider, id string) error {
 		return errors.New("restart without --api-key to switch this provider account")
 	}
 	var err error
-	if provider == claudesessions.Name && id == "ambient" {
+	if _, native := nativeLogins[provider]; native && id == "ambient" {
 		err = b.store.Deselect(ctx, provider)
 	} else {
 		err = b.store.Select(ctx, provider, id)
@@ -143,23 +144,25 @@ func (b accountBook) use(ctx context.Context, provider, id string) error {
 
 func (b accountBook) remove(ctx context.Context, provider, id string) error {
 	var removed *aiauth.Credential
-	if provider == claudesessions.Name {
+	login, native := nativeLogins[provider]
+	if native {
 		removed, _ = b.store.View(provider, id).Read(ctx, provider)
 	}
 	if err := b.store.Remove(ctx, provider, id); err != nil {
 		return err
 	}
 	if b.settings != nil && removed != nil {
-		claudesessions.ForgetAccount(b.settings, b.agentDir, os.Environ(), removed)
+		login.forget(b.settings, b.agentDir, removed)
 	}
 	return nil
 }
 
 // signIn stores a sign-in as a new account, or as the account it signs in to again, whose previous
-// Claude directory is then signed out.
+// directory of a provider with a native login is then signed out.
 func (b accountBook) signIn(ctx context.Context, provider, name string, credential *aiauth.Credential) error {
 	previous := map[string]*aiauth.Credential{}
-	if provider == claudesessions.Name {
+	login, native := nativeLogins[provider]
+	if native {
 		rows, err := b.store.Accounts(ctx)
 		if err != nil {
 			return err
@@ -172,7 +175,7 @@ func (b accountBook) signIn(ctx context.Context, provider, name string, credenti
 	}
 	signed, err := b.store.Add(ctx, provider, name, credential)
 	if err == nil && previous[signed.ID] != nil {
-		claudesessions.ForgetAccount(b.settings, b.agentDir, os.Environ(), previous[signed.ID])
+		login.forget(b.settings, b.agentDir, previous[signed.ID])
 	}
 	return err
 }
@@ -184,14 +187,14 @@ func (b accountBook) usage(ctx context.Context, provider, id string) (usage.Snap
 	if err == nil || id == "ambient" || id == "runtime" {
 		return snapshot, err
 	}
-	refusal := err.Error()
-	if provider == claudesessions.Name && b.settings != nil {
+	refusal, signedOut := err.Error(), false
+	if login, native := nativeLogins[provider]; native && b.settings != nil {
 		credential, _ := b.store.View(provider, id).Read(ctx, provider)
-		if claudesessions.SignedOut(ctx, b.settings, os.Environ(), credential) {
-			refusal = claudesessions.SignedOutMessage
+		if signedOut = login.signedOut(ctx, b.settings, credential); signedOut {
+			refusal = login.signedOutMessage
 		}
 	}
-	if refusal == claudesessions.SignedOutMessage || agent.IsAuthRejectionError(refusal) {
+	if signedOut || agent.IsAuthRejectionError(refusal) {
 		if paused, _ := b.store.Paused(provider, id); paused == nil {
 			_ = b.store.Pause(ctx, provider, id, accounts.Refusal{Reason: accounts.PauseRefused, Message: refusal})
 		}
@@ -231,17 +234,21 @@ func (b accountBook) readUsage(ctx context.Context, provider, id string) (usage.
 	}
 	client := b.quota
 	client.Cache = cmp.Or(client.Cache, b.requests)
+	if client.Native == nil {
+		client.Native = nativeUsage()
+	}
 	if b.registry == nil || !client.Reads(provider) {
 		return usage.Snapshot{}, usage.ErrUnavailable
 	}
 	credentials := aiauth.CredentialStore(b.store.View(provider, id))
 	if id == "ambient" || id == "runtime" {
 		credentials = aiauth.NewMemoryStore(nil)
-		if b.runtime != nil {
+		// A native login is itself while another account is the selected one.
+		if _, native := nativeLogins[provider]; b.runtime != nil && !native {
 			credentials = b.runtime
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, usage.ReadTimeout)
 	defer cancel()
 	result, err := aiauth.ResolveProviderAuth(ctx, provider, b.registry.ProviderAuth(provider), credentials, aiauth.EnvironmentContext{}, nil)
 	if err != nil {

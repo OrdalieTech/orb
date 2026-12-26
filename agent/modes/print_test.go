@@ -20,7 +20,18 @@ import (
 	"github.com/OrdalieTech/orb/ai"
 	"github.com/OrdalieTech/orb/ai/providers/faux"
 	"github.com/OrdalieTech/orb/engine"
+	"github.com/OrdalieTech/orb/engine/harness"
 )
+
+func TestRunPrintModeTextPrintsTheReplyBeforeATrailingNote(t *testing.T) {
+	reply := faux.AssistantMessage(ai.AssistantContent{&ai.TextContent{Text: "the answer"}}, faux.AssistantMessageOptions{StopReason: ai.StopReasonStop})
+	note := &harness.CustomMessage{Role: "custom", CustomType: "job", Content: "make finished", Display: true}
+	session := &jsonPrintSession{state: engine.AgentState{Messages: engine.AgentMessages{reply, note}}}
+	var stdout, stderr bytes.Buffer
+	if code := RunPrintMode(context.Background(), session, PrintModeOptions{Mode: PrintOutputText, InitialMessage: "hello", Stdout: &stdout, Stderr: &stderr}); code != 0 || stdout.String() != "the answer\n" {
+		t.Fatalf("exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+}
 
 func TestRunPrintModeJSONWritesHeaderAndKeepsAssistantFailuresInStream(t *testing.T) {
 	for _, stopReason := range []ai.StopReason{ai.StopReasonError, ai.StopReasonAborted} {

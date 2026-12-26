@@ -454,7 +454,7 @@ func (u *providerUsage) read(s *agent.AgentSession) *usage.Snapshot {
 }
 
 func (u *providerUsage) refresh(s *agent.AgentSession, provider string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), usage.ReadTimeout)
 	defer cancel()
 	runner := s.ExtensionRunner()
 	if runner == nil || runner.ModelRegistry() == nil {
@@ -464,7 +464,7 @@ func (u *providerUsage) refresh(s *agent.AgentSession, provider string) {
 	if err != nil || resolved == nil {
 		return
 	}
-	reading, err := usage.Client{Cache: u.cache}.Fetch(ctx, provider, resolved.Auth)
+	reading, err := usage.Client{Cache: u.cache, Native: nativeUsage()}.Fetch(ctx, provider, resolved.Auth)
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if err == nil && provider == u.provider {

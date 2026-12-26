@@ -171,9 +171,9 @@ changes outside the kernel are cherry-picked on merit, never ported by obligatio
   only through generic seams: `SessionLoop` and `ContextUsage` on session options/config,
   `SessionRuntime.RequestInput`, `NewSessionOptions.Prepare` and Mitosis `attach.Options.Status`.
   Core names no executor; the TUI routes typed `/compact` to an executor as its own `/compact`
-  prompt and renders tools case-insensitively. Claude Sessions is the one implementation: a
-  default-off `claude-sessions` catalog row wired in `cmd/orb`. No executor-registration extension
-  API is cut until a second executor exists (P3).
+  prompt and renders tools case-insensitively. Claude Sessions and Google Antigravity are the two
+  implementations: default-off `claude-sessions` and `antigravity` catalog rows wired in `cmd/orb`.
+  Both fit the same seams, so there is still no executor-registration extension API (P3).
 - **Permissions.** The policy plugin is optional and enforces rules when enabled. `auto` is the
   default approval mode (including the workspace-write preset): `ask` resolves to one-call consent
   without AI, while denials and guards stay enforced. Explicit `enforce` keeps manual approval;

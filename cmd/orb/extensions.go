@@ -16,6 +16,7 @@ import (
 	extensionhost "github.com/OrdalieTech/orb/agent/extensions/host"
 	"github.com/OrdalieTech/orb/agent/modes"
 	"github.com/OrdalieTech/orb/engine"
+	"github.com/OrdalieTech/orb/internal/toolenv"
 	"github.com/OrdalieTech/orb/plugins/antigravity"
 	"github.com/OrdalieTech/orb/plugins/claudesessions"
 	herdrext "github.com/OrdalieTech/orb/plugins/herdr"
@@ -76,6 +77,7 @@ func loadCompiledExtensions(cwd, agentDir string, args CLIArgs, settings *config
 	}
 	rows := assembly.Rows(assembly.Options{
 		UsageCache:    args.usageCache,
+		NativeUsage:   nativeUsage(),
 		Accounts:      args.accounts,
 		Memory:        args.native.Memory(),
 		OnMemoryWrite: debouncedMitosisNotify(args.native, args.MitosisProfile),
@@ -84,6 +86,9 @@ func loadCompiledExtensions(cwd, agentDir string, args CLIArgs, settings *config
 		Mitosis: mitosisExtension(args, settings), MitosisManagement: true,
 		ClaudeSessions: claudesessions.Management(settings, agentDir, os.Environ()),
 		Antigravity:    antigravity.Management(settings, agentDir, os.Environ()),
+		NativeSession: func(cfg *agent.SessionRuntimeConfig) (func(*agent.SessionRuntime), error) {
+			return antigravity.Configure(cfg, settings, toolenv.Environ())
+		},
 		// Background jobs run through the same bash as the built-in: sandbox, shell and prefix.
 		Bash: func(cwd string) (engine.AgentTool, error) {
 			mode, err := permissions.SandboxMode(settings)

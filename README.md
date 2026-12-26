@@ -123,8 +123,8 @@ go test ./mitosis -run '^(TestSyncOwnersLiveWithoutEachOther|TestStressMultiPeer
 
 Ask Claude Code to investigate a failing test. Switch to Antigravity in the model picker
 for a second opinion, then use a native Orb model to draft the pull request.
-Orb keeps a single conversation history. The context passed to the next model can be
-[a summary](plugins/antigravity/handoff.go).
+Orb keeps a single conversation history. A model that takes over is told what the others said;
+[long tool results are shortened](plugins/antigravity/handoff.go) when it would not fit.
 
 Install and sign in to the CLI you want on the machine running the session.
 Enable either plugin or both.
@@ -132,7 +132,7 @@ Enable either plugin or both.
 | Integration | Requirements | Enable in Orb |
 | --- | --- | --- |
 | [Claude Code](plugins/claudesessions) | The `claude` CLI and Node.js with npm. Orb uses the official Claude Agent SDK. | `orb plugins enable claude-sessions` |
-| [Google Antigravity](plugins/antigravity) | The `agy` CLI. Orb communicates with it through `agy acp`. | `orb plugins enable antigravity` |
+| [Google Antigravity](plugins/antigravity) | The `agy` CLI, signed in to a Google account. Orb communicates with it through `agy acp`. | `orb plugins enable antigravity` |
 
 Each CLI handles its own sign-in. Syncing Orb’s settings does not install these tools or sign you in on another machine.
 
