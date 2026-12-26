@@ -6,6 +6,7 @@ package titles
 import (
 	"cmp"
 	"context"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -98,7 +99,9 @@ func ask(ctx context.Context, registry extensions.ModelRegistry, model *ai.Model
 		return title
 	}
 	others := slices.DeleteFunc(registry.Available(nil), func(m ai.Model) bool { return m.Provider == model.Provider })
-	slices.SortStableFunc(others, func(a, b ai.Model) int { return cmp.Compare(a.Cost.Input+a.Cost.Output, b.Cost.Input+b.Cost.Output) })
+	// A model without a price runs in a native session, which starts a process to answer, or refuses.
+	price := func(m ai.Model) float64 { return cmp.Or(m.Cost.Input+m.Cost.Output, math.Inf(1)) }
+	slices.SortStableFunc(others, func(a, b ai.Model) int { return cmp.Compare(price(a), price(b)) })
 	for _, other := range others[:min(len(others), 3)] {
 		if title, ok := askWith(ctx, registry, &other, exchange); ok {
 			return title

@@ -7,12 +7,14 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 
 	"github.com/OrdalieTech/orb/agent/rpc"
 	"github.com/OrdalieTech/orb/agent/session"
 	"github.com/OrdalieTech/orb/agent/tools"
 	"github.com/OrdalieTech/orb/ai"
 	"github.com/OrdalieTech/orb/engine"
+	"github.com/OrdalieTech/orb/engine/harness"
 )
 
 type PrintOutputMode string
@@ -241,17 +243,18 @@ func executePrintMode(ctx context.Context, session printSession, options PrintMo
 }
 
 func lastAssistant(state engine.AgentState) *ai.AssistantMessage {
-	if len(state.Messages) == 0 {
-		return nil
+	for _, last := range slices.Backward(state.Messages) {
+		switch message := last.(type) {
+		case *harness.CustomMessage, harness.CustomMessage:
+			continue // a note beside the conversation, such as a background job's end
+		case *ai.AssistantMessage:
+			return message
+		case ai.AssistantMessage:
+			return &message
+		}
+		break
 	}
-	switch message := state.Messages[len(state.Messages)-1].(type) {
-	case *ai.AssistantMessage:
-		return message
-	case ai.AssistantMessage:
-		return &message
-	default:
-		return nil
-	}
+	return nil
 }
 
 func lastMessageIsUser(state engine.AgentState) bool {

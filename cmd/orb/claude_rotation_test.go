@@ -78,7 +78,7 @@ func TestRuntimeRotationTakesTurnsOnTheAmbientClaudeLogin(t *testing.T) {
 	ids := addedClaudeAccounts(t, store, "work@example.com", "spare@example.com")
 	newSession := func() *runtimeCredentials {
 		session := newRuntimeCredentials(store)
-		session.ambient = claudeAmbientLogin(settings)
+		session.ambient = ambientEmail(settings)
 		return session
 	}
 	sessions := []*runtimeCredentials{newSession(), newSession(), newSession(), newSession()}
@@ -123,7 +123,7 @@ func TestRuntimeRotationTakesTurnsOnTheAmbientClaudeLogin(t *testing.T) {
 	addedClaudeAccounts(t, same, "me@example.com", "spare@example.com")
 	for range 4 {
 		session := newRuntimeCredentials(same)
-		session.ambient = claudeAmbientLogin(settings)
+		session.ambient = ambientEmail(settings)
 		if got := claudeDir(t, session); got == "ambient" {
 			t.Fatal("the Claude Code login took a turn as well as the account it is")
 		}
@@ -138,7 +138,7 @@ func TestAChoiceBeforeTheFirstTurnIsHonoured(t *testing.T) {
 	ids := addedClaudeAccounts(t, store, "work@example.com", "spare@example.com")
 	newSession := func() *runtimeCredentials {
 		session := newRuntimeCredentials(store)
-		session.ambient = claudeAmbientLogin(settings)
+		session.ambient = ambientEmail(settings)
 		return session
 	}
 	// The Claude Code login takes the first turn; the next is an added account.

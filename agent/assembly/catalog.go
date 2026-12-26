@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/OrdalieTech/orb/agent"
 	"github.com/OrdalieTech/orb/agent/config"
 	"github.com/OrdalieTech/orb/agent/extensions"
 	"github.com/OrdalieTech/orb/engine"
@@ -28,12 +29,16 @@ import (
 // CatalogOptions supplies explicit runtime seams so bundled plugins remain instance-scoped.
 type CatalogOptions struct {
 	UsageCache *usage.Cache
+	// NativeUsage reads the plan limits of providers whose own CLI reports them.
+	NativeUsage map[string]usage.Reader
 	// Accounts is host-supplied: provider-usage switches accounts through it.
 	Accounts      usage.Accounts
 	Memory        memorysdk.Store
 	OnMemoryWrite func()
 	Mitosis       extensions.Factory
 	StreamFn      engine.StreamFn
+	// NativeSession lets child agents run on the models a native session executor runs.
+	NativeSession agent.NativeSession
 	HTTPClient    *http.Client
 	Settings      *config.SettingsManager
 	Policy        *permissions.Policy
@@ -170,13 +175,13 @@ func Catalog(options CatalogOptions) map[string]extensions.Factory {
 		"tasks":          tasks.Extension(tasks.Draw{Widget: newTaskWidget, Text: text}),
 		"titles":         titles.Extension(),
 		"websearch":      websearch.Extension(options.HTTPClient),
-		"subagents":      subagents.Extension(options.StreamFn, inheritPolicy, options.Settings),
+		"subagents":      subagents.Extension(options.StreamFn, inheritPolicy, options.Settings, options.NativeSession),
 		"jobs":           jobs.Extension(options.Bash),
 		"activity":       activity.Extension(newActivityView),
 		"permissions":    permissions.Extension(policy, options.Settings, nil),
 		"memory":         memoryExtension(options),
 		"wake":           wakeRow,
-		"provider-usage": footer.Extension(usage.Client{HTTPClient: options.HTTPClient, Cache: options.UsageCache}, options.Accounts),
+		"provider-usage": footer.Extension(usage.Client{HTTPClient: options.HTTPClient, Cache: options.UsageCache, Native: options.NativeUsage}, options.Accounts),
 	}
 }
 

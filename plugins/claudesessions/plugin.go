@@ -753,9 +753,7 @@ func Management(settings *config.SettingsManager, agentDir string, env []string)
 			}
 			return extensions.SessionBeforeTreeResult{Summary: &extensions.TreeSummary{Summary: summary}}, nil
 		})
-		api.RegisterMessageRenderer(Name+".activity", func(message extensions.CustomMessage, _ extensions.MessageRenderOptions, theme extensions.Theme) extensions.Component {
-			return notice{fmt.Sprint(message.Content), theme}
-		})
+		api.RegisterMessageRenderer(Name+".activity", work.Notice)
 		return nil
 	}
 }
@@ -811,20 +809,6 @@ func summarizeBranch(ctx context.Context, options Options, cwd, model string, pr
 		return "", fmt.Errorf("claude could not summarize the branch: %s", response.Message)
 	}
 	return response.Text, nil
-}
-
-// notice renders native lifecycle activity as one dim line, like Orb's own status notes.
-type notice struct {
-	text  string
-	theme extensions.Theme
-}
-
-func (n notice) Render(width int) []string {
-	text := []rune(n.text)
-	if budget := width - 3; budget > 1 && len(text) > budget {
-		text = append(text[:budget-1], '…')
-	}
-	return []string{"", "   " + n.theme.FG("dim", string(text))}
 }
 
 func limitLabel(kind string) string {

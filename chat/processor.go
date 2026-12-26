@@ -546,6 +546,8 @@ func (p *Processor) runCommand(ctx context.Context, adapter Adapter, conv *Conve
 			notice = "compaction failed: " + err.Error()
 		case result == nil:
 			notice = "compaction did not run"
+		case result.EstimatedTokensAfter == 0: // a session executor compacted and keeps its own count
+			notice = "compacted the conversation"
 		default:
 			notice = fmt.Sprintf("compacted: %d → ~%d tokens", result.TokensBefore, result.EstimatedTokensAfter)
 		}

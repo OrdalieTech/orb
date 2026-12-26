@@ -49,15 +49,26 @@ type Snapshot struct {
 	CheckedAt time.Time `json:"checked_at,omitzero"`
 }
 
+// ReadTimeout bounds one reading: a provider's own CLI takes a cold start to answer.
+const ReadTimeout = 30 * time.Second
+
+// Reader reads the plan limits of the account a resolved auth names.
+type Reader func(context.Context, auth.ModelAuth) (Snapshot, error)
+
 // Client reads provider-reported quota only. URLs are injectable for tests
 // and private deployments; credentials never follow redirects.
 type Client struct {
+	// Native reads, and keeps for as long as it holds, what a provider's own CLI reports, by provider.
+	Native                                map[string]Reader
 	Cache                                 *Cache
 	HTTPClient                            *http.Client
 	CodexURL, OpenCodeGoURL, AnthropicURL string
 }
 
 func (c Client) Fetch(ctx context.Context, provider string, credential auth.ModelAuth) (Snapshot, error) {
+	if read := c.Native[provider]; read != nil {
+		return read(ctx, credential)
+	}
 	if c.Cache != nil && credential.APIKey != nil {
 		// Credentials can change without changing the selected account ID.
 		key := fmt.Sprintf("quota/%s/%s/%s/%s/%x", provider, c.CodexURL, c.OpenCodeGoURL, c.AnthropicURL, sha256.Sum256([]byte(*credential.APIKey)))
@@ -68,8 +79,10 @@ func (c Client) Fetch(ctx context.Context, provider string, credential auth.Mode
 	return c.fetch(ctx, provider, credential)
 }
 
-// Reads reports whether the client knows the provider's usage endpoint.
-func (c Client) Reads(provider string) bool { return c.endpoint(provider) != "" }
+// Reads reports whether the client knows where the provider's usage is.
+func (c Client) Reads(provider string) bool {
+	return c.Native[provider] != nil || c.endpoint(provider) != ""
+}
 
 func (c Client) endpoint(provider string) string {
 	switch provider {

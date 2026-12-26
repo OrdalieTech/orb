@@ -390,3 +390,39 @@ fork or copied session resumes on any host with the plugin. Interrupted operatio
 automatically replayed.
 Headless runs without a local UI or an attached controller deny interactive permission requests;
 native settings may already authorize individual actions.
+
+## Google Antigravity
+
+Enable **antigravity** in `/plugins` (or `orb plugins enable antigravity`) and pick a Gemini model in
+`/model`. The executing host needs the official `agy` CLI (tested with 1.6.4). Orb drives it through
+`agy acp`, one process per conversation, closed after ten idle minutes and resumed on the next turn.
+
+`/login` lists **Google Antigravity** with its accounts: the sign-in `agy` already has on the machine,
+and any Google account added with **+ Add account**, which runs `agy login` and takes the code Google
+shows. `agy` keeps one sign-in per home directory, so each added account has its own under
+`<agent-dir>/plugins/antigravity/accounts`; the commands Gemini runs there still see your real home.
+Orb never reads a credential, and refuses to add an account where `agy` would replace the sign-in you
+already have (Windows, or a build that ignores the separate home). You change account by hand, even in
+the middle of a conversation; Orb never rotates between Google accounts. Each shows its 5-hour and
+7-day limits under **Usage and reset times** and in the footer.
+
+One conversation moves freely between Gemini and the other models. Orb holds the transcript. Gemini
+resumes its own `agy` session and is told what other models said since; after `/tree` or `/fork` it
+continues a copy of that session up to the point you went back to; and where `agy` no longer has the
+session, or another account takes over, a new one opens with the whole conversation as text.
+`/compact` and automatic compaction of a Gemini conversation are `agy`'s own; its summary becomes the
+conversation's compaction, so other models continue from it too.
+
+What Gemini does appears as Orb's own work: file edits as diffs, commands as `bash`, plans in the task
+list, native sub-agents as sub-agent rows with their steps, background commands and sub-agents in the
+activity list until they end. `agy` shows the output of a command only once it ends or, after about ten
+seconds, moves to the background. Gemini also gets the session's Orb tools it has no counterpart of,
+MCP tools included, from a local server named `orb`; `agy` reads its tool list once per session, so a
+tool loaded in the middle of a turn is called through `call_loaded_tool` and shown under its own name.
+
+Orb's permission rules judge each action `agy` asks about, and a tool turned off in Orb is refused.
+`agy` stops its turn at a refused action. Its processes are outside Orb's sandbox, so Gemini does not
+start under a restricted sandbox mode. `complete`-style requests such as titles, and Orb sub-agents on
+a Gemini model, run in `agy` sessions of their own.
+
+For headless use: `orb --provider antigravity --model gemini-4-neon -p "your task"`.

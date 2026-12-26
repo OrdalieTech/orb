@@ -113,6 +113,8 @@ type InteractiveMode struct {
 	// turnAnswered reports whether the running turn has shown anything yet;
 	// until it does, interrupting takes the prompt back (see abortAndRestore).
 	turnAnswered bool
+	// summarizingBranch: /tree is having the branch left behind summarized.
+	summarizingBranch bool
 	// userBash counts the user's ! commands still running; escape cancels them.
 	userBash int
 	// turnStart and turnModel feed the footer that closes each turn.
@@ -1646,6 +1648,11 @@ func (mode *InteractiveMode) setupKeyHandlers() {
 			mode.abortAndRestore(answered)
 			return
 		}
+		if mode.session.IsCompacting() {
+			mode.session.AbortCompaction()
+			mode.session.AbortBranchSummary()
+			return
+		}
 		mode.mu.Lock()
 		bashRunning := mode.userBash > 0
 		mode.mu.Unlock()
@@ -1868,6 +1875,13 @@ func (mode *InteractiveMode) setupEditorSubmitHandler() {
 // submitPrompt sends a message with the images its markers reference, as a
 // follow-up when asked.
 func (mode *InteractiveMode) submitPrompt(text string, followUp bool) {
+	mode.mu.Lock()
+	summarizing := mode.summarizingBranch
+	mode.mu.Unlock()
+	if summarizing {
+		mode.editor.SetText(text) // it has no branch to join until the summary is done
+		return
+	}
 	prompt := text
 	if skills, ok := mode.autocomplete().(*skillAutocompleteProvider); ok {
 		prompt = exporthtml.SkillSubmission(text, skills.known)
@@ -2861,6 +2875,12 @@ func (mode *InteractiveMode) forkFromTree(entryID string, before bool) {
 	}()
 }
 
+func (mode *InteractiveMode) setSummarizingBranch(on bool) {
+	mode.mu.Lock()
+	mode.summarizingBranch = on
+	mode.mu.Unlock()
+}
+
 func (mode *InteractiveMode) navigateFromTree(selectedID string) {
 	var summarize bool
 	var customInstructions string
@@ -2898,9 +2918,15 @@ func (mode *InteractiveMode) navigateFromTree(selectedID string) {
 			return
 		}
 	}
+	if summarize {
+		mode.setSummarizingBranch(true)
+		mode.setStatus(NewBranchSummaryStatusIndicator(mode.ui))
+	}
 	result, err := mode.session.NavigateTree(context.Background(), selectedID, agent.NavigateTreeOptions{
 		Summarize: summarize, CustomInstructions: customInstructions,
 	})
+	mode.setSummarizingBranch(false)
+	mode.clearStatusIndicatorKind(StatusBranchSummary)
 	if err != nil {
 		mode.showError(err)
 		return
@@ -3271,12 +3297,8 @@ func (mode *InteractiveMode) handleClearCommand() {
 func (mode *InteractiveMode) handleCompactCommand(instructions string) {
 	mode.clearStatusIndicator()
 	go func() {
-		if !mode.session.Agent().UsesSessionLoop() {
-			_, _ = mode.session.Compact(context.Background(), instructions)
-			return
-		}
-		// A session executor owns its context; its own /compact does the work.
-		if err := mode.session.SendUserMessage(context.Background(), ai.NewUserText(strings.TrimSpace("/compact "+instructions)), nil); err != nil {
+		// Orb's own compaction reports its failure as an event; a session executor's has only this.
+		if _, err := mode.session.Compact(context.Background(), instructions); err != nil && !errors.Is(err, agent.ErrCompactionCancelled) && mode.session.Agent().UsesSessionLoop() {
 			mode.showError(err)
 		}
 	}()

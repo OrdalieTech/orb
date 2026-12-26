@@ -14,13 +14,11 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -33,7 +31,6 @@ import (
 	"github.com/OrdalieTech/orb/ai/auth/accounts"
 	"github.com/OrdalieTech/orb/engine"
 	"github.com/OrdalieTech/orb/engine/harness"
-	"github.com/OrdalieTech/orb/internal/jsonschema"
 	"github.com/OrdalieTech/orb/internal/nodepath"
 	"github.com/OrdalieTech/orb/internal/uuidv7"
 	"github.com/OrdalieTech/orb/platforms/native/sandbox"
@@ -188,10 +185,7 @@ func (d *Driver) Loop(ctx context.Context, prompts engine.AgentMessages, agentCo
 // each run as Orb's own loop runs it, within the Orb run.
 func (d *Driver) offer(ctx context.Context, agentContext engine.AgentContext, config engine.AgentLoopConfig) {
 	covered := slices.AppendSeq(slices.Clone(nativeToolNames), maps.Values(orbNames))
-	tools := slices.DeleteFunc(slices.Clone(agentContext.Tools), func(tool engine.AgentTool) bool {
-		return slices.Contains(covered, tool.Spec().Name)
-	})
-	d.tools.Offer(ctx, engine.RunToolCallOptions{Tools: tools, Context: agentContext, Model: config.Model, BeforeToolCall: config.BeforeToolCall, AfterToolCall: config.AfterToolCall})
+	d.tools.OfferSession(ctx, agentContext, config, func(name string) bool { return slices.Contains(covered, name) })
 }
 
 // host is one live native session. It serves every turn while the start
@@ -589,7 +583,7 @@ func (d *Driver) handle(ctx context.Context, frame hostFrame, translator *transl
 		decision, reason := d.approve(ctx, frame.Tool, frame.ToolID, frame.CWD, frame.Args, prompts, config.BeforeToolCall)
 		return h.write(map[string]any{"type": "reply", "id": frame.ID, "value": map[string]string{"decision": decision, "reason": reason}})
 	case "elicitation":
-		return h.write(map[string]any{"type": "reply", "id": frame.ID, "value": d.elicit(ctx, frame.Elicitation)})
+		return h.write(map[string]any{"type": "reply", "id": frame.ID, "value": questions.Elicit(ctx, frame.Elicitation, d.options.Ask, panel.Draw)})
 	case "questions":
 		request, err := nativeQuestions(frame.Questions)
 		result := questions.Result{Cancelled: true}
@@ -1499,132 +1493,6 @@ func compactNotice(pre int64, post *int64) string {
 		text += fmt.Sprintf(" to %d", *post)
 	}
 	return text
-}
-
-// Elicitation answers stay on the request pipe, never in Orb's transcript metadata.
-func (d *Driver) elicit(ctx context.Context, raw json.RawMessage) map[string]any {
-	cancel := map[string]any{"action": "cancel"}
-	var request struct {
-		ServerName, Message, Mode, URL string
-		Schema                         json.RawMessage `json:"requestedSchema"`
-	}
-	if len(raw) > 64<<10 || json.Unmarshal(raw, &request) != nil {
-		return cancel
-	}
-	if request.Mode == "url" {
-		link, err := url.Parse(request.URL)
-		if err != nil || (link.Scheme != "https" && link.Scheme != "http") || link.Host == "" || link.User != nil {
-			return cancel
-		}
-		answer, err := questions.Ask(ctx, questions.Request{Questions: []questions.Question{{ID: "url", Header: fmt.Sprintf("%.128s", request.ServerName), Question: fmt.Sprintf("%.1500s\n\nOpen this link in your browser, complete the request, then continue:\n%s", request.Message, request.URL), Options: []questions.Option{{Label: "Continue"}, {Label: "Decline"}}}}}, d.options.Ask, panel.Draw)
-		if err != nil || answer.Cancelled {
-			return cancel
-		}
-		if slices.Equal(answer.Answers[0].Selected, []string{"Continue"}) {
-			return map[string]any{"action": "accept"}
-		}
-		return map[string]any{"action": "decline"}
-	}
-	if request.Mode != "" && request.Mode != "form" {
-		return cancel
-	}
-	var schema struct {
-		Type       string
-		Properties map[string]json.RawMessage
-		Required   []string
-	}
-	if json.Unmarshal(request.Schema, &schema) != nil || schema.Type != "object" || len(schema.Properties) > 32 {
-		return cancel
-	}
-	if len(schema.Properties) == 0 {
-		answer, err := questions.Ask(ctx, questions.Request{Questions: []questions.Question{{ID: "confirm", Header: fmt.Sprintf("%.128s", request.ServerName), Question: fmt.Sprintf("%.4000s", request.Message), Options: []questions.Option{{Label: "Continue"}, {Label: "Decline"}}}}}, d.options.Ask, panel.Draw)
-		if err != nil || answer.Cancelled {
-			return cancel
-		}
-		if slices.Equal(answer.Answers[0].Selected, []string{"Continue"}) {
-			return map[string]any{"action": "accept", "content": map[string]any{}}
-		}
-		return map[string]any{"action": "decline"}
-	}
-	keys := make([]string, 0, len(schema.Properties))
-	for key := range schema.Properties {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	content := map[string]any{}
-	for _, key := range keys {
-		var field struct {
-			Type, Title, Description string
-			Enum                     []string
-			Items                    struct{ Enum []string }
-		}
-		if json.Unmarshal(schema.Properties[key], &field) != nil {
-			return cancel
-		}
-		label := field.Title
-		if label == "" {
-			label = key
-		}
-		q := questions.Question{ID: "field", Header: fmt.Sprintf("%.128s", request.ServerName), Question: fmt.Sprintf("%.800s\n\n%.256s\n%.1500s", request.Message, label, field.Description)}
-		enum := field.Enum
-		if field.Type == "boolean" {
-			enum = []string{"true", "false"}
-		}
-		if field.Type == "array" && len(field.Items.Enum) > 0 && len(field.Items.Enum) <= 7 {
-			enum = field.Items.Enum
-			q.MultiSelect = true
-		}
-		if len(enum) <= 7 {
-			for _, option := range enum {
-				q.Options = append(q.Options, questions.Option{Label: option})
-			}
-		}
-		skip := "Skip this field"
-		for slices.Contains(enum, skip) {
-			skip += " ·"
-		}
-		optional := !slices.Contains(schema.Required, key)
-		if optional {
-			q.Options = append(q.Options, questions.Option{Label: skip})
-		}
-		if field.Type == "array" || field.Type == "object" {
-			q.Question += "\nFor a custom answer, enter JSON."
-		}
-		base := q.Question
-		for {
-			if ctx.Err() != nil {
-				return cancel
-			}
-			answer, err := questions.Ask(ctx, questions.Request{Questions: []questions.Question{q}}, d.options.Ask, panel.Draw)
-			if err != nil || answer.Cancelled {
-				return cancel
-			}
-			a := answer.Answers[0]
-			if optional && slices.Equal(a.Selected, []string{skip}) {
-				break
-			}
-			var value any = a.Custom
-			if q.MultiSelect && a.Custom == "" {
-				value = a.Selected
-			} else if len(a.Selected) == 1 {
-				value = a.Selected[0]
-			} else if field.Type == "array" || field.Type == "object" {
-				_ = json.Unmarshal([]byte(a.Custom), &value)
-			}
-			validated, err := jsonschema.Validate(jsonschema.Schema(schema.Properties[key]), value)
-			if err != nil {
-				q.Question = base + "\n\nInvalid answer: " + fmt.Sprintf("%.256s", err.Error())
-				continue
-			}
-			content[key] = validated
-			break
-		}
-	}
-	validated, err := jsonschema.Validate(jsonschema.Schema(request.Schema), content)
-	if err != nil {
-		return cancel
-	}
-	return map[string]any{"action": "accept", "content": validated}
 }
 
 // toolPatch reads an Edit's structuredPatch from tool_use_result, which is a

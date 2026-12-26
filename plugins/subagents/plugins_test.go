@@ -86,7 +86,7 @@ func TestSubagentExternalCLIConfigSchemaAndExecution(t *testing.T) {
 			root := t.TempDir()
 			settings := must(config.NewSettingsManager(root, config.WithAgentDir(filepath.Join(root, "agent"))))
 			settings.SetPluginSetting("subagents", invalid.key, invalid.value)
-			err := extensions.NewRegistry(root).Register("builtin:subagents", Extension(nil, nil, settings))
+			err := extensions.NewRegistry(root).Register("builtin:subagents", Extension(nil, nil, settings, nil))
 			require(t, err != nil && strings.Contains(err.Error(), invalid.want), "setting %s=%#v error = %v, want %q", invalid.key, invalid.value, err, invalid.want)
 		})
 	}
@@ -130,7 +130,7 @@ func externalSubagentTool(t *testing.T, commands map[string]any) engine.AgentToo
 	root := t.TempDir()
 	settings := must(config.NewSettingsManager(root, config.WithAgentDir(filepath.Join(root, "agent"))))
 	settings.SetPluginSetting("subagents", "external", commands)
-	return pluginTool(t, "subagents", "subagent", Extension(nil, nil, settings), extensions.RunnerOptions{})
+	return pluginTool(t, "subagents", "subagent", Extension(nil, nil, settings, nil), extensions.RunnerOptions{})
 }
 
 func TestSubagentThinkingAtDispatch(t *testing.T) {
@@ -149,7 +149,7 @@ func TestSubagentThinkingAtDispatch(t *testing.T) {
 		p.SetResponses([]faux.ResponseStep{faux.AssistantMessage(m.ID + ":" + effort)})
 		return p.StreamSimple(ctx, m, request, opts)
 	}
-	tool := pluginTool(t, "subagents", "subagent", Extension(stream, nil, settings), extensions.RunnerOptions{
+	tool := pluginTool(t, "subagents", "subagent", Extension(stream, nil, settings, nil), extensions.RunnerOptions{
 		CWD: root, ModelRegistry: must(config.NewModelRegistry(root + "/agent")),
 		ContextActions: extensions.ContextActions{GetModel: func() *ai.Model { return model }},
 		Actions:        extensions.Actions{GetThinkingLevel: func() (engine.ThinkingLevel, error) { return parent, nil }},
@@ -278,7 +278,7 @@ func TestSubagentPublishesTerminalStatusesForFailedParallelRuns(t *testing.T) {
 			}
 			return nil
 		})
-		return Extension(nil, nil, nil)(api)
+		return Extension(nil, nil, nil, nil)(api)
 	}
 	tool := pluginTool(t, "subagents", "subagent", factory, extensions.RunnerOptions{})
 	// No parent model registry: every child must settle as failed, not remain running.
@@ -322,7 +322,7 @@ func newPermissionsSession(t *testing.T, provider *faux.Provider, policy *permis
 	settings := must(config.NewSettingsManager(root, config.WithAgentDir(filepath.Join(root, "agent"))))
 	manager := must(sessionstore.InMemory(root))
 	registry := extensions.NewRegistry(root)
-	catalog := map[string]extensions.Factory{"permissions": permissions.Extension(policy, nil, nil), "subagents": Extension(provider.StreamSimple, policy, nil)}
+	catalog := map[string]extensions.Factory{"permissions": permissions.Extension(policy, nil, nil), "subagents": Extension(provider.StreamSimple, policy, nil, nil)}
 	for _, name := range append([]string{"permissions"}, enabled...) {
 		mustOK(registry.Register("<inline:"+name+">", catalog[name]))
 	}
@@ -342,7 +342,7 @@ func newSubagentParent(t *testing.T, provider *faux.Provider) *agent.AgentSessio
 	settings := must(config.NewSettingsManager(root, config.WithAgentDir(root+"/agent")))
 	manager := must(sessionstore.InMemory(root))
 	registry := extensions.NewRegistry(root)
-	mustOK(registry.Register("builtin:subagents", Extension(provider.StreamSimple, nil, nil)))
+	mustOK(registry.Register("builtin:subagents", Extension(provider.StreamSimple, nil, nil, nil)))
 	prompt := "parent"
 	result := must(agent.NewAgentSession(agent.AgentSessionOptions{
 		CWD: root, AgentDir: root + "/agent", Settings: settings, SessionManager: manager,
@@ -422,7 +422,7 @@ func TestSubagentParallelWidthIsCapped(t *testing.T) {
 	provider := faux.New(faux.Options{TokenSize: faux.FixedTokenSize(10)})
 	root := t.TempDir()
 	registry := extensions.NewRegistry(root)
-	mustOK(registry.Register("builtin:subagents", Extension(provider.StreamSimple, nil, nil)))
+	mustOK(registry.Register("builtin:subagents", Extension(provider.StreamSimple, nil, nil, nil)))
 	runner := extensions.NewRunner(registry, extensions.RunnerOptions{Mode: extensions.ModeTUI})
 	definition := runner.ToolDefinition("subagent")
 	require(t, definition != nil, "subagent tool missing")
@@ -497,7 +497,7 @@ func TestSubagentRunsOnAnOfferedModel(t *testing.T) {
 		}),
 	})
 	registry := extensions.NewRegistry(root)
-	mustOK(registry.Register("builtin:subagents", Extension(provider.StreamSimple, nil, settings)))
+	mustOK(registry.Register("builtin:subagents", Extension(provider.StreamSimple, nil, settings, nil)))
 	prompt := "parent"
 	result := must(agent.NewAgentSession(agent.AgentSessionOptions{
 		CWD: root, AgentDir: root + "/agent", Settings: settings, SessionManager: must(sessionstore.InMemory(root)),

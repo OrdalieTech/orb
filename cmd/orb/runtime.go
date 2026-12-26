@@ -168,7 +168,12 @@ func (credentials *runtimeCredentials) account(ctx context.Context, accStore *ac
 func (credentials *runtimeCredentials) accountFailover(accStore *accounts.Store, offered bool) agent.AccountFailover {
 	return agent.AccountFailover{
 		Store: accStore, Ambient: credentials.ambientLogin, Offered: offered,
-		Current: func(ctx context.Context, provider string) string { return credentials.account(ctx, accStore, provider) },
+		Current: func(ctx context.Context, provider string) string {
+			if !rotates(provider) {
+				return ""
+			}
+			return credentials.account(ctx, accStore, provider)
+		},
 		Select: func(provider, id string) {
 			credentials.pinAccount(context.Background(), accStore, provider, id)
 			credentials.noteAccount(context.Background(), accStore, provider)
@@ -320,7 +325,7 @@ func (credentials *runtimeCredentials) ForProvider(ctx context.Context, provider
 		decided := isPinned || credentials.checked[provider]
 		credentials.mu.RUnlock()
 		ambient := ""
-		if !decided {
+		if !decided && rotates(provider) {
 			// Asking who is signed in outside Orb can take a CLI start; no lock is held meanwhile.
 			ambient = credentials.ambientLogin(ctx, provider)
 		}
@@ -344,7 +349,7 @@ func (credentials *runtimeCredentials) ForProvider(ctx context.Context, provider
 			credentials.unpin(provider)
 			return aiauth.BindCredentialStore(ctx, credentials.store, provider)
 		}
-		if !credentials.checked[provider] {
+		if !credentials.checked[provider] && rotates(provider) {
 			chosen, rotated, err := accStore.NextAccount(ctx, provider, ambient)
 			if err == nil {
 				if credentials.checked == nil {
@@ -548,9 +553,12 @@ func createRuntimeInputs(cwd string, args CLIArgs, priorMessages engine.AgentMes
 
 	accountStore := args.native.Accounts(agentDir, authStorage)
 	runtimeAuth := newRuntimeCredentials(accountStore)
-	claudeLoads := !args.NoExtensions || args.namesBuiltin(claudesessions.Name)
-	if claudeLoads {
-		runtimeAuth.ambient = claudeAmbientLogin(settings)
+	loads := func(plugin string) bool { return !args.NoExtensions || args.namesBuiltin(plugin) }
+	runtimeAuth.ambient = func(ctx context.Context, provider string) string {
+		if !loads(provider) {
+			return ""
+		}
+		return ambientEmail(settings)(ctx, provider)
 	}
 	registry, err := args.native.Models(agentDir, runtimeAuth, os.Getenv("ORB_OFFLINE") != "")
 	if err != nil {
@@ -567,16 +575,13 @@ func createRuntimeInputs(cwd string, args CLIArgs, priorMessages engine.AgentMes
 	var scopedThinking *ai.ModelThinkingLevel
 	var scopedModels []agent.ScopedModel
 	var modelDiagnostics []string
-	if claudeLoads {
+	if loads(claudesessions.Name) {
 		model = claudesessions.Model(args.Provider, args.Model, settings)
-	}
-	if model == nil && (!args.NoExtensions || args.namesBuiltin(antigravity.Name)) {
-		model = antigravity.Model(args.Provider, args.Model, settings)
 	}
 	if model == nil && args.Provider != nil && *args.Provider == claudesessions.Name {
 		return runtimeInputs{}, errors.New("claude sessions are disabled; run `orb plugins enable claude-sessions` (and drop --no-extensions)")
 	}
-	if model == nil && args.Provider != nil && *args.Provider == antigravity.Name {
+	if _, enabled := enabledLogin(settings, antigravity.Name); args.Provider != nil && *args.Provider == antigravity.Name && (!enabled || !loads(antigravity.Name)) {
 		return runtimeInputs{}, errors.New("antigravity is disabled; run `orb plugins enable antigravity` (and drop --no-extensions)")
 	}
 	if model == nil {
@@ -691,18 +696,6 @@ func createRuntimeInputs(cwd string, args CLIArgs, priorMessages engine.AgentMes
 		ResourceDiagnostics: resourceDiagnostics,
 		ResourceLoader:      resourceLoader,
 	}, nil
-}
-
-// claudeAmbientLogin is the email of the user's own Claude Code login while Claude sessions are
-// on: the login Claude's default account stands for in the rotation.
-func claudeAmbientLogin(settings *config.SettingsManager) func(context.Context, string) string {
-	return func(ctx context.Context, provider string) string {
-		if provider != claudesessions.Name || settings == nil || !settings.GetPlugins()[claudesessions.Name] {
-			return ""
-		}
-		_, email, _ := claudesessions.AmbientAccount(ctx, settings, os.Environ())
-		return email
-	}
 }
 
 // startupResourceDiagnostic keeps the structure a resource diagnostic is born
@@ -888,7 +881,7 @@ func newSessionRuntime(cfg agent.SessionRuntimeConfig) (*agent.SessionRuntime, e
 	if err != nil {
 		return nil, err
 	}
-	bindAgy, err := antigravity.Configure(&cfg, agentDir, toolenv.Environ())
+	bindAgy, err := antigravity.Configure(&cfg, cfg.Settings, toolenv.Environ())
 	if err != nil {
 		return nil, err
 	}

@@ -138,6 +138,7 @@ func TestAConversationOnlyModelIsNamedByTheCheapestOther(t *testing.T) {
 	registry := &fakeRegistry{reply: "Saluer en français", refuse: "claude-sessions", available: []ai.Model{
 		{ID: "big", Provider: "openai", Cost: ai.ModelCost{Input: 5, Output: 20}},
 		{ID: "sonnet", Provider: "claude-sessions"},
+		{ID: "gemini-4-neon", Provider: "antigravity"}, // no price is not the lowest price
 		{ID: "small", Provider: "opencode", Cost: ai.ModelCost{Input: 0.1, Output: 0.4}},
 	}}
 	title := ask(t.Context(), registry, &ai.Model{ID: "sonnet", Provider: "claude-sessions"}, "Request:\nhi")

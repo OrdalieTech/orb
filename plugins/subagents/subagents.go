@@ -233,7 +233,9 @@ func offeredModels(settings *config.SettingsManager) []string {
 	return models
 }
 
-func Extension(injected engine.StreamFn, policy *permissions.Policy, settings *config.SettingsManager) extensions.Factory {
+// Extension registers the subagent tool. native, when set, lets a child on a model that a native session
+// executor runs have its turns run there.
+func Extension(injected engine.StreamFn, policy *permissions.Policy, settings *config.SettingsManager, native agent.NativeSession) extensions.Factory {
 	return func(api extensions.API) error {
 		external, err := externalSubagents(settings)
 		if err != nil {
@@ -371,7 +373,7 @@ func Extension(injected engine.StreamFn, policy *permissions.Policy, settings *c
 						}
 						defer func() { <-semaphore }()
 						updateProgress(index, activity.Running)
-						results[index], errorsByChild[index] = runChildGuarded(ctx, extensionContext, injected, policy, sandboxMode, external, task, stepOf(index))
+						results[index], errorsByChild[index] = runChildGuarded(ctx, extensionContext, injected, native, policy, sandboxMode, external, task, stepOf(index))
 						if ctx.Err() != nil {
 							updateProgress(index, activity.Cancelled)
 						} else if errorsByChild[index] != nil {
@@ -435,7 +437,7 @@ func childOptions(parentRegistry extensions.ModelRegistry, injected engine.Strea
 // ponytail: recover because extensions.Context exposes no way to ask whether it
 // is still live; drop it once the interface can be checked before the call.
 func runChildGuarded(
-	ctx context.Context, parent extensions.Context, injected engine.StreamFn, policy *permissions.Policy, mode sandbox.Mode, external map[string]string, task subagentTask, step func(string),
+	ctx context.Context, parent extensions.Context, injected engine.StreamFn, native agent.NativeSession, policy *permissions.Policy, mode sandbox.Mode, external map[string]string, task subagentTask, step func(string),
 ) (result string, err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
@@ -446,7 +448,7 @@ func runChildGuarded(
 		// External CLIs keep their own tool policy but inherit host containment.
 		return runExternalChild(ctx, parent.CWD(), task.Agent, command, task.Task, mode)
 	}
-	return runChild(ctx, parent, injected, policy, mode, task, step)
+	return runChild(ctx, parent, injected, native, policy, mode, task, step)
 }
 
 func runExternalChild(ctx context.Context, cwd, name, command, task string, mode sandbox.Mode) (string, error) {
@@ -520,7 +522,7 @@ func excerpt(text string) string {
 	return text
 }
 
-func runChild(ctx context.Context, parent extensions.Context, injected engine.StreamFn, policy *permissions.Policy, mode sandbox.Mode, task subagentTask, step func(string)) (string, error) {
+func runChild(ctx context.Context, parent extensions.Context, injected engine.StreamFn, native agent.NativeSession, policy *permissions.Policy, mode sandbox.Mode, task subagentTask, step func(string)) (string, error) {
 	role := archetypes[task.Agent]
 	options, err := childOptions(parent.ModelRegistry(), injected, agent.AgentSessionOptions{})
 	if err != nil {
@@ -565,7 +567,7 @@ func runChild(ctx context.Context, parent extensions.Context, injected engine.St
 	options.ThinkingLevel, options.Tools = task.Thinking, tools
 	options.SessionManager, options.Settings = manager, settings
 	options.Resources = &agent.Resources{SystemPrompt: &prompt}
-	options.ExtensionRegistry = extensionRegistry
+	options.ExtensionRegistry, options.Native = extensionRegistry, native
 	options.ToolOptions = permissionnative.ToolOptions(mode, parent.CWD(), "")
 	result, err := agent.NewAgentSession(options)
 	if err != nil {
@@ -574,7 +576,7 @@ func runChild(ctx context.Context, parent extensions.Context, injected engine.St
 	defer result.Session.Dispose()
 	defer result.Session.Subscribe(func(event any) {
 		if call, ok := event.(engine.ToolExecutionStartEvent); ok {
-			step(task.Agent + " · " + call.ToolName + " " + stepTarget(call.Args))
+			step(Step(task.Agent, call.ToolName, call.Args))
 		}
 	})()
 	if err := result.Session.PromptSync(ctx, strings.TrimSpace(task.Task)); err != nil {
@@ -598,8 +600,13 @@ func runChild(ctx context.Context, parent extensions.Context, injected engine.St
 	return *text, nil
 }
 
-// stepTarget is what a child's tool call works on, on one short line.
-func stepTarget(args map[string]any) string {
+// Step is the line that tells of a child's tool call.
+func Step(agent, tool string, args map[string]any) string {
+	return strings.TrimSpace(agent + " · " + tool + " " + Target(args))
+}
+
+// Target is what a tool call works on, on one short line.
+func Target(args map[string]any) string {
 	for _, key := range []string{"path", "command", "pattern", "query", "url"} {
 		if value, _ := args[key].(string); strings.TrimSpace(value) != "" {
 			line, _, _ := strings.Cut(strings.TrimSpace(value), "\n")

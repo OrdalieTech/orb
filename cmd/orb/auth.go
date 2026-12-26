@@ -19,7 +19,6 @@ import (
 	"github.com/OrdalieTech/orb/ai/auth/accounts"
 	"github.com/OrdalieTech/orb/ai/providers"
 	"github.com/OrdalieTech/orb/platforms/native"
-	"github.com/OrdalieTech/orb/plugins/claudesessions"
 )
 
 type credentialPrintKind string
@@ -388,7 +387,7 @@ func runAuthCommand(ctx context.Context, args CLIArgs, streams cliStreams) int {
 		for _, row := range rows {
 			if row.Provider == provider && row.Active {
 				book := accountBook{store: accountStore, agentDir: agentDir}
-				if provider == claudesessions.Name {
+				if _, native := nativeLogins[provider]; native {
 					book.settings, _ = stateFromContext(ctx).Settings(agentDir, agentDir)
 				}
 				if err := book.remove(ctx, provider, row.ID); err != nil {

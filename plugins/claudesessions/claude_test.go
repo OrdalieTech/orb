@@ -28,6 +28,7 @@ import (
 	"github.com/OrdalieTech/orb/platforms/native/sandbox"
 	plugins "github.com/OrdalieTech/orb/plugins/permissions"
 	"github.com/OrdalieTech/orb/plugins/questions"
+	"github.com/OrdalieTech/orb/plugins/questions/panel"
 	"github.com/OrdalieTech/orb/plugins/usage"
 )
 
@@ -1540,7 +1541,7 @@ func TestSDKElicitationURLAndCancellation(t *testing.T) {
 			return string(data), nil
 		}}}
 		raw, _ := json.Marshal(map[string]any{"mode": "url", "url": test.url, "serverName": "MCP", "message": "Authenticate"})
-		if got := d.elicit(t.Context(), raw)["action"]; got != test.want {
+		if got := questions.Elicit(t.Context(), raw, d.options.Ask, panel.Draw)["action"]; got != test.want {
 			t.Fatalf("%s: %v", test.url, got)
 		}
 		if strings.HasPrefix(test.url, "javascript:") && called {

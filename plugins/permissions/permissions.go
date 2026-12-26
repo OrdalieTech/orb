@@ -112,6 +112,12 @@ func SandboxMode(settings *config.SettingsManager) (sandbox.Mode, error) {
 	return policy.Sandbox, nil
 }
 
+// Contained reports whether tools are held in a sandbox, which an executor outside Orb cannot honour.
+func Contained(settings *config.SettingsManager) (bool, error) {
+	mode, err := SandboxMode(settings)
+	return mode != sandbox.ModeDangerFullAccess, err
+}
+
 func FromSettings(value map[string]any) (*Policy, error) {
 	policy := &Policy{Mode: "auto"}
 	for key, configured := range value {

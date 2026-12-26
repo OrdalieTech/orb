@@ -145,7 +145,7 @@ func Extension(client usage.Client, book usage.Accounts) extensions.Factory {
 					return
 				}
 				provider := string(model.Provider)
-				requestCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+				requestCtx, cancel := context.WithTimeout(ctx, usage.ReadTimeout)
 				defer cancel()
 				mu.Lock()
 				requestCancel = cancel
