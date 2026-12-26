@@ -5,6 +5,24 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+## [0.39.1] - 2026-12-26
+
+A conversation with Claude no longer fails with "No message found with message.uuid" on the first message after a pause. When a turn was stopped, or Orb closed, while a background task was still running, Orb lost Claude's own record of that turn; once Claude had also compacted, it could not find where to resume. Orb now keeps the record as soon as Claude answers, and conversations already in that state resume.
+
+Google Antigravity (`orb plugins enable antigravity`) is rebuilt, and Gemini now works in Orb like the other models. What Gemini does shows as Orb's own steps: diffs, commands, its plan in the task list, its sub-agents with their steps, and the background commands and sub-agents still running in the activity list. Text, thinking and tools keep the order in which they happened.
+
+Gemini gets Orb's tools, MCP servers included, with their live progress, images and errors, and asks its questions in Orb's panel. Orb's permission rules and turned-off tools now apply to it.
+
+Changing model in the middle, `/compact`, `/tree`, `/fork`, resuming, stopping and sending a message during a turn keep a Gemini conversation whole. Titles, `-p` runs, and Orb sub-agents on a Gemini model work.
+
+`/login` lists Antigravity's Google accounts: the one `agy` uses and those you add, with their 5-hour and 7-day limits, also in the footer. You switch by hand, even in the middle of a conversation.
+
+`/compact` works from the apps and RPC in conversations run by Claude Code or Antigravity: it was refused outside the terminal.
+
+In the terminal, summarizing a branch from `/tree` says so while it works, a message sent meanwhile stays in the composer instead of being lost, and Escape stops it, as it now stops a compaction: the screen promised it, and nothing happened.
+
+`orb -p` prints the answer when a note, such as the end of a background job, comes after it: it printed nothing.
+
 ## [0.39.0] - 2026-12-23
 
 The macOS app can be signed with a certificate (`ORB_SIGN_IDENTITY` for `platforms/desktop/build.sh`): the access you give it, such as to Documents, then outlasts updates, where macOS asked again after each one and held what agents ran there until you answered.
