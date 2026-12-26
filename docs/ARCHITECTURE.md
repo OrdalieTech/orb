@@ -403,15 +403,16 @@ Claude executable. No Go dependency, vendor binary, SDK bundle or credential is 
 Importing the package performs no I/O. The CLI supplies it as the default-off `claude-sessions`
 catalog row: the Claude provider, its footer and the executor exist only once that plugin is enabled.
 
-Orb holds the transcript. After each Claude turn the plugin copies Claude's conversation records
-from its local transcript into plugin-owned `claude-sessions.transcript` entries of the normal
-session journal. Whenever a native session must start (another model answered, a tree move, a
+Orb holds the transcript. Each time Claude answers, even with background tasks still running, the
+plugin copies Claude's conversation records from its local transcript into plugin-owned
+`claude-sessions.transcript` entries of the normal session journal. Whenever a native session must start (another model answered, a tree move, a
 withdrawn prompt, an account change, an exited host), it rebuilds the transcript from the branch:
 Claude's own records, and every other turn rewritten as plain messages with UUIDs derived from Orb
 entry IDs, so rebuilds chain identically. Each Orb conversation is one Claude Code session under the
 same ID, in the directory where the CLI keeps transcripts, so Claude keeps its configuration and
 credentials. Orb appends only what that session lacks and resumes it at the branch's last record
-(`resumeSessionAt`); a record whose parent moved (Orb compacted or repaired the branch) is
+(`resumeSessionAt`), with the file's last pointer on the branch's last message, since Claude can
+ignore one that names a system record; a record whose parent moved (Orb compacted or repaired the branch) is
 appended as a copy under a derived UUID, and branches Orb left stay in the file as Claude Code's
 own rewinds do. Native compaction lives in Claude's records; Orb's own compaction becomes a summary
 message. A Claude Code session opens in Orb under its own ID, imported as the messages and records

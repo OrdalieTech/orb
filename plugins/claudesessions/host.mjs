@@ -187,6 +187,9 @@ async function run(config) {
       finally { clearTimeout(timeout); }
     }
     await send({ type: 'sdk', event });
+    // Claude answered but background tasks hold the turn open: Orb keeps what it wrote
+    // now, since a stop or an exit ends the turn before it settles.
+    if (open && !settled && event.type === 'result' && !due && awaited.size === 0) await send({ type: 'answered', session });
     if (settled) {
       open = false;
       await send({ type: 'settled', session });

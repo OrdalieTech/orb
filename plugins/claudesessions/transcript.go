@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -68,6 +69,13 @@ type record struct {
 	orb    map[string]any
 	// images resolves the images a kept record refers to (imageRef).
 	images func(hash string) (string, bool)
+}
+
+func (r *record) kind() string {
+	if kind, ok := r.orb["type"].(string); ok {
+		return kind
+	}
+	return readLinks(r.raw).Type
 }
 
 // line encodes r as the session file holds it, under id after parent.
@@ -161,8 +169,12 @@ func rebuild(manager extensions.ReadonlySessionManager, skip int) []*record {
 	for i, entry := range branch {
 		switch {
 		case entry.CustomType == transcriptEntry:
+			lines := jsonwire.Elements(entry.Data)
+			if len(lines) > 0 {
+				t.until(readLinks(lines[0]).Parent, pending)
+			}
 			pending = nil
-			for _, line := range jsonwire.Elements(entry.Data) {
+			for _, line := range lines {
 				t.native(line)
 			}
 		case entry.Type == "message" && native[i]:
@@ -204,6 +216,23 @@ func (t *transcript) native(line json.RawMessage) {
 	}
 	t.seen[r.UUID] = true
 	t.records, t.merged = append(t.records, r), false
+}
+
+// until writes the pending messages Claude read as Orb's own records, up to the
+// one its next record follows: those of a turn that ended before Orb kept
+// Claude's records of it.
+func (t *transcript) until(parent string, pending []session.SessionEntry) {
+	at := func() bool { return len(t.records) > 0 && t.records[len(t.records)-1].UUID == parent }
+	if parent == "" || t.seen[parent] || at() {
+		return
+	}
+	held, merged := slices.Clone(t.records), t.merged
+	for _, entry := range pending {
+		if t.message(entry); at() {
+			return
+		}
+	}
+	t.records, t.merged = held, merged
 }
 
 // message rewrites an Orb message as Claude reads another model's turn: its
@@ -267,10 +296,13 @@ func (t *transcript) write(entry session.SessionEntry, role string, blocks []map
 		return
 	}
 	if last := len(t.records) - 1; t.merged && t.records[last].orb["type"] == role {
-		message := t.records[last].orb["message"].(map[string]any)
-		message["content"] = append(message["content"].([]map[string]any), blocks...)
 		// A record that took more content is another record: a synced session holds the shorter one.
-		t.records[last].UUID = uuidFor(t.records[last].UUID + " " + entry.ID)
+		joined := *t.records[last]
+		joined.UUID, joined.orb = uuidFor(joined.UUID+" "+entry.ID), maps.Clone(joined.orb)
+		message := maps.Clone(joined.orb["message"].(map[string]any))
+		message["content"] = slices.Concat(message["content"].([]map[string]any), blocks)
+		joined.orb["message"] = message
+		t.records[last] = &joined
 		return
 	}
 	id, parent := uuidFor(entry.ID), ""
@@ -361,13 +393,13 @@ func syncTranscript(records []*record, sessionID, projects string, known *fileLi
 	size = known.size
 	// planTranscript records what it plans in known; a failure leaves it to read again.
 	known.size = -1
-	missing, at, err := planTranscript(records, known.parents, sessionID)
-	if err == nil && len(missing) == 0 && at != "" && known.leaf != at {
+	missing, at, leaf, err := planTranscript(records, known.parents, sessionID)
+	if err == nil && leaf != "" && (len(missing) > 0 || known.leaf != leaf) {
 		// Claude resumes only within the branch the file's last pointer names, and a
 		// native session that ended on its own (an interrupted turn, a host that
 		// exited after Orb's rewrite) leaves it on a branch Orb has left.
-		missing, err = json.Marshal(map[string]any{"type": "last-prompt", "leafUuid": at, "sessionId": sessionID})
-		missing = append(missing, '\n')
+		pointer, _ := json.Marshal(map[string]any{"type": "last-prompt", "leafUuid": leaf, "sessionId": sessionID})
+		missing = append(append(missing, pointer...), '\n')
 	}
 	if err != nil || len(missing) == 0 {
 		if err == nil {
@@ -387,7 +419,7 @@ func syncTranscript(records []*record, sessionID, projects string, known *fileLi
 		err = closeErr
 	}
 	if err == nil {
-		known.size, known.leaf = size+int64(len(missing)), at
+		known.size, known.leaf = size+int64(len(missing)), leaf
 	}
 	return at, size + int64(len(missing)), err
 }
@@ -474,9 +506,10 @@ func readLinks(line []byte) (l links) {
 }
 
 // planTranscript is what a session file lacks of records, as lines to append,
-// and the UUID the branch ends at once they are. parents maps each record
-// the file holds to its parent.
-func planTranscript(records []*record, parents map[string]string, sessionID string) (missing []byte, at string, err error) {
+// the UUID the branch ends at once they are, and its last message's: past a
+// compaction, Claude ignores a pointer that names a system record. parents maps
+// each record the file holds to its parent.
+func planTranscript(records []*record, parents map[string]string, sessionID string) (missing []byte, at, leaf string, err error) {
 	renamed := map[string]string{}
 	var buffer bytes.Buffer
 	for _, r := range records {
@@ -493,17 +526,18 @@ func planTranscript(records []*record, parents map[string]string, sessionID stri
 		}
 		line, err := r.line(id, parent, sessionID)
 		if err != nil {
-			return nil, "", err
+			return nil, "", "", err
 		}
 		buffer.Write(append(line, '\n'))
 		parents[id] = parent
 	}
-	// Claude Code resumes the branch its last pointer names, as after a rewind.
-	if buffer.Len() > 0 {
-		pointer, _ := json.Marshal(map[string]any{"type": "last-prompt", "leafUuid": at, "sessionId": sessionID})
-		buffer.Write(append(pointer, '\n'))
+	for _, r := range slices.Backward(records) {
+		if kind := r.kind(); kind == "user" || kind == "assistant" {
+			leaf = cmp.Or(renamed[r.UUID], r.UUID)
+			break
+		}
 	}
-	return buffer.Bytes(), at, nil
+	return buffer.Bytes(), at, leaf, nil
 }
 
 // mirror copies the conversation records Claude wrote to session since the
@@ -1016,7 +1050,7 @@ func catchUp(manager *session.SessionManager, env []string) (added bool, err err
 			err = markSynced(manager, size)
 		}
 	}()
-	missing, at, err := planTranscript(rebuild(manager, 0), parents, id)
+	missing, at, _, err := planTranscript(rebuild(manager, 0), parents, id)
 	if err != nil || len(missing) > 0 || at == "" {
 		return false, err
 	}

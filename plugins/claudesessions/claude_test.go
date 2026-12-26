@@ -1858,6 +1858,16 @@ func TestPromptAfterCancelledLingeringTurnResumes(t *testing.T) {
 	if raw, _ := json.Marshal(messages[len(messages)-1]); !strings.Contains(string(raw), "ZEBRA") || !strings.Contains(string(raw), "lingering") {
 		t.Fatalf("resumed without the conversation: %s", raw)
 	}
+	// Orb kept Claude's own records of the cancelled turn.
+	kept := 0
+	for _, r := range rebuild(s.Manager(), 0) {
+		if strings.Contains(string(r.raw), `"lingering"`) {
+			kept++
+		}
+	}
+	if kept != 1 {
+		t.Fatalf("%d of Claude's records of the cancelled turn", kept)
+	}
 }
 
 // A native turn Orb did not send (a resumed session's orphaned task) ends
