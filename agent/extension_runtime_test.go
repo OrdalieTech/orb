@@ -1620,21 +1620,35 @@ func TestAbortAsARunSettles(t *testing.T) {
 	}
 }
 
-// A run asked for by an agent_settled handler outlasts a prompt from an attached device that holds the
-// session as it is prepared, even one that opens no run.
+// A run asked for by an agent_settled handler outlasts what holds the session of an attached device: a
+// prompt being prepared, even one that opens no run, or a change of session that an extension cancels.
 func TestWaitingRunOutlastsAReservation(t *testing.T) {
+	for _, holder := range []string{"prompt", "change"} {
+		t.Run(holder, func(t *testing.T) { waitingRunOutlasts(t, holder == "change") })
+	}
+}
+
+func waitingRunOutlasts(t *testing.T, change bool) {
+	t.Helper()
 	cwd := t.TempDir()
 	manager, settings := extensionRuntimeDependencies(t, cwd)
 	registry := extensions.NewRegistry(cwd)
 	var runtime *SessionRuntime
+	var control *SessionControl
 	settles, held, prompted := 0, make(chan struct{}), make(chan error, 1)
 	if err := registry.Register("<inline:reserved>", func(api extensions.API) error {
 		api.On(extensions.EventAgentSettled, func(ctx context.Context, _ extensions.Event, _ extensions.Context) (any, error) {
 			if settles++; settles > 1 {
 				return nil, nil
 			}
-			go func() { prompted <- runtime.PromptControlled(context.Background(), "from the phone") }()
-			<-held
+			if change {
+				finish, err := control.BeginTransition(context.Background())
+				time.AfterFunc(50*time.Millisecond, finish)
+				prompted <- err
+			} else {
+				go func() { prompted <- runtime.PromptControlled(context.Background(), "from the phone") }()
+				<-held
+			}
 			trigger := true
 			return nil, api.SendMessage(ctx, extensions.CustomMessage{CustomType: "next", Content: "next"}, &extensions.SendMessageOptions{TriggerTurn: &trigger})
 		})
@@ -1665,7 +1679,7 @@ func TestWaitingRunOutlastsAReservation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer runtime.Dispose()
-	if _, err := NewSessionControl(func() *SessionRuntime { return runtime }); err != nil {
+	if control, err = NewSessionControl(func() *SessionRuntime { return runtime }); err != nil {
 		t.Fatal(err)
 	}
 	if err := errors.Join(runtime.Prompt(context.Background(), "hi"), <-prompted); err != nil {

@@ -441,9 +441,7 @@ func (mode *server) answer(session *agent.SessionRuntime, command Command) *Resp
 		return success(dispositionData{disposition})
 	case "abort":
 		session.Abort()
-		// Sent between two runs, it is over once the second one, which it stops as it starts, is.
-		_ = mode.runReturned()
-		_ = session.WaitForIdle(mode.ctx)
+		_ = session.WaitForSettled(mode.ctx) // sent between two runs, it stops the second one as it starts
 		return success()
 	case "clear_queue":
 		cleared := session.ClearQueue()

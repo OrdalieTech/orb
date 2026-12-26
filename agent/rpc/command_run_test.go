@@ -67,6 +67,65 @@ func TestRPCSteersPastACommandsDialog(t *testing.T) {
 	}
 }
 
+// An abort is answered once the run and those asked for as it ended are over, whatever the command that
+// opened them still does: the client's next prompt then runs.
+func TestRPCAnswersAnAbortOnceTheRunsAreOver(t *testing.T) {
+	for _, name := range []string{"between runs", "in a dialog"} {
+		t.Run(name, func(t *testing.T) {
+			var opened, ended int
+			provider := faux.New(faux.Options{API: "faux", Provider: "faux"})
+			provider.SetResponses([]faux.ResponseStep{faux.AssistantMessage("one"), faux.AssistantMessage("two"), faux.AssistantMessage("three")})
+			send, frames := serve(t, provider, func(api extensions.API) error {
+				open := func(ctx context.Context) error {
+					opened++
+					return api.SendUserMessage(ctx, ai.NewUserText(fmt.Sprint("run ", opened)), nil)
+				}
+				api.RegisterCommand("go", extensions.Command{Handler: func(ctx context.Context, _ string, session extensions.CommandContext) error {
+					err := open(ctx)
+					if name == "in a dialog" {
+						_, _ = session.UI().Confirm(ctx, "Apply?", "Apply?", nil)
+					}
+					return err
+				}})
+				api.On(extensions.EventAgentSettled, func(ctx context.Context, _ extensions.Event, _ extensions.Context) (any, error) {
+					if name == "in a dialog" || opened == 2 {
+						return nil, nil
+					}
+					time.Sleep(20 * time.Millisecond)
+					return nil, open(ctx)
+				})
+				return nil
+			})
+			send(`{"id":"go","type":"prompt","message":"/go"}`)
+			for {
+				select {
+				case line := <-frames:
+					switch {
+					case strings.Contains(line, `"type":"agent_end"`):
+						if ended++; ended == 1 && name == "between runs" {
+							send(`{"id":"abort","type":"abort"}`)
+						}
+					case strings.Contains(line, `"method":"confirm"`):
+						send(`{"id":"abort","type":"abort"}`)
+					case strings.Contains(line, `"id":"abort"`):
+						if name == "in a dialog" {
+							return
+						}
+						send(`{"id":"after","type":"prompt","message":"after"}`)
+					case strings.Contains(line, `"after"`) && strings.Contains(line, `"message_end"`):
+						if ended != 2 {
+							t.Fatalf("the prompt sent after the abort was answered ran after %d runs", ended)
+						}
+						return
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatalf("nothing more came after %d runs", ended)
+				}
+			}
+		})
+	}
+}
+
 // serve runs an RPC server on provider with plugin until the test ends; frames are its output lines.
 func serve(t *testing.T, provider *faux.Provider, plugin extensions.Factory) (send func(string), frames <-chan string) {
 	t.Helper()

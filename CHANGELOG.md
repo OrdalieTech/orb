@@ -15,7 +15,7 @@ A run has three budgets, `--rounds`, `--minutes` and `--tokens` (50 rounds, 120 
 
 From the apps and RPC, a command sent during a run works, where it was refused, and a run that a command opened can be written to and stopped: messages waited for its end.
 
-Between two runs that a plugin chains, Escape stops the next one, where it was lost, and a message goes before it.
+Between two runs that a plugin chains, Escape stops the next one, where it was lost, and a message or a compaction goes before it.
 
 In the terminal, Enter sends a command whose argument is typed in full while suggestions are open: it took two.
 

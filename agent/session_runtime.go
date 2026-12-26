@@ -133,7 +133,8 @@ type SessionRuntime struct {
 	settling             *sessionRun   // set while agent_settled handlers run: the run whose end starts what they ask for
 	settlingAborted      bool          // an abort came meanwhile: what they ask for starts aborted
 	waitingRuns          []*sessionRun // asked for meanwhile, in order
-	freed                chan struct{} // closed when a run ends or a reservation is given back, for waitingRuns
+	held                 int           // compactions under way or about to be: waitingRuns begin after them
+	freed                chan struct{} // closed when what keeps waitingRuns from beginning may be over
 	idleWait             chan struct{}
 	extensionState       *extensionRuntimeState
 	beginReload          func() error
@@ -1004,7 +1005,12 @@ func (runtime *SessionRuntime) IsStreaming() bool {
 	return runtime != nil && runtime.agent != nil && runtime.agent.StateWithoutMessages().IsStreaming
 }
 
+// Abort stops the run that goes or, between two, those about to begin.
 func (runtime *SessionRuntime) Abort() {
+	runtime.abort(true)
+}
+
+func (runtime *SessionRuntime) abort(waiting bool) {
 	if runtime == nil {
 		return
 	}
@@ -1014,8 +1020,10 @@ func (runtime *SessionRuntime) Abort() {
 	retryCancel := runtime.retryCancel
 	runtime.retryCancel = nil
 	runtime.runAborted = runtime.activeRuns != 0
-	runtime.settlingAborted = runtime.settling != nil
-	if !runtime.runAborted { // between two runs, it is for those about to start
+	if waiting {
+		runtime.settlingAborted = runtime.settling != nil
+	}
+	if waiting && !runtime.runAborted {
 		for _, run := range runtime.waitingRuns {
 			run.aborted = true
 		}
@@ -1094,6 +1102,27 @@ func (runtime *SessionRuntime) WaitForIdle(ctx context.Context) error {
 	return runtime.agent.WaitForIdle(ctx)
 }
 
+// WaitForSettled waits for the run that goes, its agent_settled handlers and the runs they ask for: it is
+// not for them to call.
+func (runtime *SessionRuntime) WaitForSettled(ctx context.Context) error {
+	for {
+		if err := runtime.WaitForIdle(ctx); err != nil {
+			return err
+		}
+		runtime.mu.Lock()
+		settled, freed := runtime.settling == nil && len(runtime.waitingRuns) == 0, runtime.freedLocked()
+		runtime.mu.Unlock()
+		if settled {
+			return nil
+		}
+		select {
+		case <-freed:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
 // recordThinkingLevel records the live thinking level on the current branch
 // when the branch implies another one: tree navigation can leave the latest
 // thinking_level_change on another branch (upstream #11451). The recorded level
@@ -1138,6 +1167,8 @@ func (runtime *SessionRuntime) schedule(run *sessionRun) error {
 	runtime.mu.Lock()
 	if runtime.settling != nil {
 		run.after, run.aborted = runtime.settling, runtime.settlingAborted
+		// A device's target admitted what it sent; a compaction may change the session before this begins.
+		run.ctx = context.WithValue(run.ctx, controlTargetKey{}, nil)
 		index := len(runtime.waitingRuns)
 		if run.user {
 			if other := slices.IndexFunc(runtime.waitingRuns, func(other *sessionRun) bool { return !other.user && !other.aborted }); other >= 0 {
@@ -1171,45 +1202,62 @@ func (runtime *SessionRuntime) waitingAfter(run *sessionRun) *sessionRun {
 }
 
 // admit begins run, which ends its control with finish. One that waited begins as soon as no other
-// goes, such as a prompt that came first, and no prompt being prepared holds the session.
+// goes, such as a prompt that came first, no compaction is under way and no prompt being prepared
+// holds the session.
 func (runtime *SessionRuntime) admit(run *sessionRun) (finish func(), err error) {
 	for {
 		runtime.mu.Lock()
-		if runtime.freed == nil {
-			runtime.freed = make(chan struct{})
-		}
-		freed := runtime.freed
+		blocked, freed := run.after != nil && runtime.blockedLocked(run), runtime.freedLocked()
 		runtime.mu.Unlock()
-		if finish, err = runtime.beginControlRun(run.ctx); err == nil {
-			// Every turn — Prompt, Continue, extension and interactive submissions —
-			// funnels through here, so this is the one place a disposed session has to
-			// refuse before the model is called and the turn is persisted.
-			if err = runtime.checkLive(); err == nil && runtime.beginRun(run) {
-				return finish, nil
+		if !blocked {
+			if finish, err = runtime.beginControlRun(run.ctx); err == nil {
+				// Every turn — Prompt, Continue, extension and interactive submissions —
+				// funnels through here, so this is the one place a disposed session has to
+				// refuse before the model is called and the turn is persisted.
+				if err = runtime.checkLive(); err == nil && runtime.beginRun(run) {
+					return finish, nil
+				}
+				finish()
+				if err == nil && run.after != nil {
+					runtime.free() // another one may have found the control taken
+					continue
+				}
+				err = cmp.Or(err, errRunActive)
 			}
-			finish()
-			err = cmp.Or(err, errRunActive)
-		}
-		if run.after == nil {
-			return nil, err
-		}
-		if errors.Is(err, errRunActive) || errors.Is(err, ErrControlBusy) {
-			select {
-			case <-freed:
-				continue
-			case <-run.ctx.Done():
-				err = run.ctx.Err()
+			changing := errors.Is(err, errControlChanging) && runtime.checkLive() == nil
+			if run.after == nil || !changing && !errors.Is(err, ErrControlBusy) {
+				break
 			}
 		}
-		runtime.mu.Lock()
-		runtime.forgetWaitingLocked(run)
-		runtime.mu.Unlock()
-		return nil, err
+		select {
+		case <-freed:
+			continue
+		case <-run.ctx.Done():
+			err = run.ctx.Err()
+		}
+		break
 	}
+	runtime.mu.Lock()
+	runtime.forgetWaitingLocked(run)
+	runtime.freeLocked()
+	runtime.mu.Unlock()
+	return nil, err
 }
 
 func (runtime *SessionRuntime) forgetWaitingLocked(run *sessionRun) {
 	runtime.waitingRuns = slices.DeleteFunc(runtime.waitingRuns, func(waiting *sessionRun) bool { return waiting == run })
+}
+
+// blockedLocked says that run cannot begin yet.
+func (runtime *SessionRuntime) blockedLocked(run *sessionRun) bool {
+	return runtime.activeRuns != 0 || run.after != nil && (runtime.settling != nil || runtime.held != 0)
+}
+
+func (runtime *SessionRuntime) freedLocked() <-chan struct{} {
+	if runtime.freed == nil {
+		runtime.freed = make(chan struct{})
+	}
+	return runtime.freed
 }
 
 // freeLocked lets the waiting runs try again.
@@ -1218,6 +1266,25 @@ func (runtime *SessionRuntime) freeLocked() {
 		close(runtime.freed)
 		runtime.freed = nil
 	}
+}
+
+func (runtime *SessionRuntime) free() {
+	runtime.mu.Lock()
+	defer runtime.mu.Unlock()
+	runtime.freeLocked()
+}
+
+// hold keeps the waiting runs from beginning until release.
+func (runtime *SessionRuntime) hold() (release func()) {
+	runtime.mu.Lock()
+	defer runtime.mu.Unlock()
+	runtime.held++
+	return sync.OnceFunc(func() {
+		runtime.mu.Lock()
+		defer runtime.mu.Unlock()
+		runtime.held--
+		runtime.freeLocked()
+	})
 }
 
 func (runtime *SessionRuntime) run(run *sessionRun) (err error) {
@@ -1747,6 +1814,7 @@ func (runtime *SessionRuntime) Compact(ctx context.Context, customInstructions s
 	if runtime.agent.UsesSessionLoop() {
 		return runtime.compactNative(ctx, customInstructions)
 	}
+	defer runtime.hold()()
 	if control := runtime.control.Load(); control != nil {
 		finish, err := control.BeginTransition(ctx)
 		if err != nil {
@@ -1762,7 +1830,7 @@ func (runtime *SessionRuntime) Compact(ctx context.Context, customInstructions s
 	}
 	runtime.disconnectFromAgent()
 	defer runtime.reconnectToAgent()
-	runtime.Abort()
+	runtime.abort(false)
 	if err := runtime.WaitForIdle(ctx); err != nil {
 		return nil, err
 	}
@@ -2208,7 +2276,7 @@ func (runtime *SessionRuntime) reconnectToAgent() {
 func (runtime *SessionRuntime) beginRun(run *sessionRun) bool {
 	runtime.mu.Lock()
 	defer runtime.mu.Unlock()
-	if runtime.activeRuns != 0 || run.after != nil && runtime.settling != nil {
+	if runtime.blockedLocked(run) {
 		return false
 	}
 	runtime.forgetWaitingLocked(run)

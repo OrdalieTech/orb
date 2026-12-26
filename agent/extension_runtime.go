@@ -169,12 +169,14 @@ func (runtime *SessionRuntime) bindExtensions(runtimeConfig SessionRuntimeConfig
 			return &extensions.ContextUsage{Tokens: usage.Tokens, ContextWindow: int64(usage.ContextWindow), Percent: usage.Percent}
 		},
 		Compact: func(options *extensions.CompactOptions) {
+			release := runtime.hold() // from now on: a run may be about to begin
 			go func() {
 				instructions := ""
 				if options != nil {
 					instructions = options.CustomInstructions
 				}
 				result, err := runtime.Compact(context.Background(), instructions)
+				release()
 				if err != nil {
 					if options != nil && options.OnError != nil {
 						options.OnError(err)
