@@ -56,6 +56,7 @@ orb/
 │   │   └── footer/           optional extension status display
 │   ├── tasks/                task tool and its optional TUI rendering
 │   ├── titles/               names a session after its first exchange, once
+│   ├── persistent/           works on an objective round after round, within budgets and a verification command
 │   ├── websearch/            HTTP search/fetch, native credential and DNS defaults
 │   ├── subagents/            child agents and native CLI execution
 │   ├── mitosisagents/         agents tool: list, read and message the owner's other conversations

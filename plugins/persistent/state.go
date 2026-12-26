@@ -2,25 +2,31 @@ package persistent
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
 )
 
 const (
-	// StateEntryType is the session custom entry type used to persist durable run snapshots.
+	// StateEntryType is the session custom entry type holding a snapshot of the run.
 	StateEntryType = "persistent:state"
 
-	DefaultMaxRounds         = 50
-	DefaultMaxMinutes        = 120
-	DefaultMaxErrors         = 3
-	DefaultVerifyTimeoutSecs = 180
+	defaultMaxRounds         = 50
+	defaultMaxMinutes        = 120
+	defaultMaxTokens         = 5_000_000
+	defaultMaxErrors         = 3
+	defaultVerifyTimeoutSecs = 180
 	maxAllowedRounds         = 500
 	maxAllowedMinutes        = 1440
-	verifyOutputLimitBytes   = 8 * 1024
+	minAllowedTokens         = 1_000
+	maxAllowedTokens         = 1_000_000_000
+
+	roundLimit = "round-limit"
+	timeLimit  = "time-limit"
+	tokenLimit = "token-limit"
 )
 
 // Status describes the lifecycle state of a persistent run.
@@ -34,460 +40,305 @@ const (
 	StatusStopped Status = "stopped"
 )
 
-// Config holds plugin defaults parsed from settings.plugins.persistent.
+// Config holds the defaults of settings.plugins.persistent.
 type Config struct {
 	DefaultMaxRounds     int
 	DefaultMaxMinutes    int
+	DefaultMaxTokens     int
 	MaxConsecutiveErrors int
 	VerifyTimeoutSeconds int
 }
 
-// DefaultConfig returns the standing defaults for persistent runs.
-func DefaultConfig() Config {
-	return Config{
-		DefaultMaxRounds:     DefaultMaxRounds,
-		DefaultMaxMinutes:    DefaultMaxMinutes,
-		MaxConsecutiveErrors: DefaultMaxErrors,
-		VerifyTimeoutSeconds: DefaultVerifyTimeoutSecs,
-	}
-}
-
-// FromSettings validates and decodes plugin settings from settings.plugins.persistent.
+// FromSettings reads settings.plugins.persistent. A value it cannot take is reported and keeps its
+// default; the others still apply.
 func FromSettings(raw map[string]any) (Config, error) {
-	cfg := DefaultConfig()
-	if len(raw) == 0 {
-		return cfg, nil
-	}
-	intSetting := func(key string, minVal, maxVal int, dst *int) error {
-		v, ok := raw[key]
-		if !ok || v == nil {
-			return nil
+	cfg := Config{defaultMaxRounds, defaultMaxMinutes, defaultMaxTokens, defaultMaxErrors, defaultVerifyTimeoutSecs}
+	var problems []error
+	for _, setting := range []struct {
+		key      string
+		min, max int
+		value    *int
+	}{
+		{"defaultMaxRounds", 1, maxAllowedRounds, &cfg.DefaultMaxRounds},
+		{"defaultMaxMinutes", 1, maxAllowedMinutes, &cfg.DefaultMaxMinutes},
+		{"defaultMaxTokens", minAllowedTokens, maxAllowedTokens, &cfg.DefaultMaxTokens},
+		{"maxConsecutiveErrors", 1, 20, &cfg.MaxConsecutiveErrors},
+		{"verifyTimeoutSeconds", 5, 1800, &cfg.VerifyTimeoutSeconds},
+	} {
+		value := raw[setting.key]
+		if value == nil {
+			continue
 		}
-		var f float64
-		switch n := v.(type) {
-		case float64:
-			f = n
-		case int:
-			f = float64(n)
-		case int64:
-			f = float64(n)
-		case json.Number:
-			parsed, err := n.Float64()
-			if err != nil {
-				return fmt.Errorf("persistent.%s must be an integer", key)
-			}
-			f = parsed
-		default:
-			return fmt.Errorf("persistent.%s must be an integer", key)
+		var n int
+		encoded, err := json.Marshal(value)
+		if err == nil {
+			err = json.Unmarshal(encoded, &n)
 		}
-		if math.Trunc(f) != f || int(f) < minVal || int(f) > maxVal {
-			return fmt.Errorf("persistent.%s must be an integer between %d and %d", key, minVal, maxVal)
+		if err != nil || n < setting.min || n > setting.max {
+			problems = append(problems, fmt.Errorf("persistent.%s is an integer between %d and %d", setting.key, setting.min, setting.max))
+			continue
 		}
-		*dst = int(f)
-		return nil
+		*setting.value = n
 	}
-	if err := intSetting("defaultMaxRounds", 1, maxAllowedRounds, &cfg.DefaultMaxRounds); err != nil {
-		return Config{}, err
-	}
-	if err := intSetting("defaultMaxMinutes", 1, maxAllowedMinutes, &cfg.DefaultMaxMinutes); err != nil {
-		return Config{}, err
-	}
-	if err := intSetting("maxConsecutiveErrors", 1, 20, &cfg.MaxConsecutiveErrors); err != nil {
-		return Config{}, err
-	}
-	if err := intSetting("verifyTimeoutSeconds", 5, 1800, &cfg.VerifyTimeoutSeconds); err != nil {
-		return Config{}, err
-	}
-	return cfg, nil
+	return cfg, errors.Join(problems...)
 }
 
-// VerificationResult records the outcome of the operator-configured verification gate.
+// VerificationResult records the outcome of the operator's verification command.
 type VerificationResult struct {
-	Passed    bool   `json:"passed"`
-	ExitCode  int    `json:"exit_code"`
-	Output    string `json:"output"`
-	CheckedAt int64  `json:"checked_at"`
-	TimedOut  bool   `json:"timed_out,omitempty"`
-	Error     string `json:"error,omitempty"`
+	Passed   bool   `json:"passed"`
+	ExitCode int    `json:"exit_code"`
+	Output   string `json:"output"`
 }
 
-// RunState holds the complete durable state of a session's persistent run.
+// RunState is a session's persistent run, saved whole in its journal.
 type RunState struct {
-	Version              int                 `json:"version"`
-	Objective            string              `json:"objective"`
-	Status               Status              `json:"status"`
-	Rounds               int                 `json:"rounds"`
-	MaxRounds            int                 `json:"maxRounds"`
-	MaxMinutes           int                 `json:"maxMinutes"`
-	MaxConsecutiveErrors int                 `json:"maxConsecutiveErrors"`
-	VerifyCommand        string              `json:"verifyCommand,omitempty"`
-	VerifyCwd            string              `json:"verifyCwd,omitempty"`
-	LastVerification     *VerificationResult `json:"lastVerification,omitempty"`
-	StartedAt            int64               `json:"startedAt"`
-	ConsecutiveErrors    int                 `json:"consecutiveErrors"`
-	Reason               string              `json:"reason,omitempty"`
-	Summary              string              `json:"summary,omitempty"`
+	Version          int                 `json:"version"`
+	Objective        string              `json:"objective"`
+	Status           Status              `json:"status"`
+	Reason           string              `json:"reason,omitempty"`
+	Summary          string              `json:"summary,omitempty"`
+	Rounds           int                 `json:"rounds"`
+	MaxRounds        int                 `json:"maxRounds"`
+	Elapsed          time.Duration       `json:"elapsed"` // time spent active: a paused run spends none
+	MaxMinutes       int                 `json:"maxMinutes"`
+	Tokens           int64               `json:"tokens"` // tokens used, those read from the provider's cache aside
+	MaxTokens        int64               `json:"maxTokens"`
+	VerifyCommand    string              `json:"verifyCommand,omitempty"`
+	VerifyCwd        string              `json:"verifyCwd,omitempty"`
+	LastVerification *VerificationResult `json:"lastVerification,omitempty"`
 }
 
-// NewIdleState returns a fresh idle state seeded from config defaults.
-func NewIdleState(cfg Config) RunState {
-	return RunState{
-		Version:              1,
-		Status:               StatusIdle,
-		MaxRounds:            cfg.DefaultMaxRounds,
-		MaxMinutes:           cfg.DefaultMaxMinutes,
-		MaxConsecutiveErrors: cfg.MaxConsecutiveErrors,
-	}
+func newState(cfg Config) RunState {
+	return RunState{Version: 1, Status: StatusIdle, MaxRounds: cfg.DefaultMaxRounds, MaxMinutes: cfg.DefaultMaxMinutes, MaxTokens: int64(cfg.DefaultMaxTokens)}
 }
 
-// RemainingTime returns the remaining wall-clock budget for an active/paused run.
-func (s RunState) RemainingTime(now time.Time) time.Duration {
-	if s.StartedAt <= 0 || s.MaxMinutes <= 0 {
-		return time.Duration(s.MaxMinutes) * time.Minute
+// restoreState reads a saved run. One that was active belongs to a process that is gone: it comes
+// back paused, for the user to resume.
+func restoreState(raw json.RawMessage, cfg Config) RunState {
+	state := newState(cfg)
+	if json.Unmarshal(raw, &state) != nil || state.Version != 1 {
+		return newState(cfg)
 	}
-	rem := time.Duration(s.MaxMinutes)*time.Minute - now.Sub(time.UnixMilli(s.StartedAt))
-	if rem < 0 {
-		return 0
+	state.Rounds, state.Elapsed, state.Tokens = max(0, state.Rounds), max(0, state.Elapsed), max(0, state.Tokens)
+	state.MaxRounds = min(max(1, state.MaxRounds), maxAllowedRounds)
+	state.MaxMinutes = min(max(1, state.MaxMinutes), maxAllowedMinutes)
+	state.MaxTokens = min(max(1, state.MaxTokens), maxAllowedTokens)
+	if state.Status == StatusActive {
+		state.Status, state.Reason = StatusPaused, "restarted"
 	}
-	return rem
+	return state
 }
 
-// NextRoundDecision evaluates budgets before starting round nextRound.
-func (s RunState) NextRoundDecision(nextRound int, now time.Time) string {
-	if s.Status != StatusActive {
-		return "inactive"
-	}
-	if nextRound > s.MaxRounds {
-		return "round-limit"
-	}
-	if s.StartedAt > 0 && now.Sub(time.UnixMilli(s.StartedAt)) >= time.Duration(s.MaxMinutes)*time.Minute {
-		return "time-limit"
-	}
-	if s.ConsecutiveErrors >= s.MaxConsecutiveErrors {
-		return "error"
+type gate struct{ command, cwd string }
+
+func (s RunState) gate() gate { return gate{s.VerifyCommand, s.VerifyCwd} }
+
+func (s RunState) timeLeft() time.Duration {
+	return max(0, time.Duration(s.MaxMinutes)*time.Minute-s.Elapsed)
+}
+
+// overBudget names the budget that ends even a round under way, if one is spent.
+func (s RunState) overBudget() string {
+	switch {
+	case s.timeLeft() == 0:
+		return timeLimit
+	case s.Tokens >= s.MaxTokens:
+		return tokenLimit
 	}
 	return ""
 }
 
-// RestoreState decodes a persisted session snapshot.
-// Safety rule: an active run from a prior process restores as paused ("restarted").
-func RestoreState(raw json.RawMessage, cfg Config) RunState {
-	base := NewIdleState(cfg)
-	if len(raw) == 0 {
-		return base
+// spent names the budget that leaves no room for another round, if one is.
+func (s RunState) spent() string {
+	if s.Rounds >= s.MaxRounds {
+		return roundLimit
 	}
-	var snap RunState
-	if err := json.Unmarshal(raw, &snap); err != nil || snap.Version != 1 {
-		return base
-	}
-	switch snap.Status {
-	case StatusIdle, StatusActive, StatusPaused, StatusDone, StatusStopped:
-	default:
-		return base
-	}
-	snap.VerifyCommand = strings.TrimSpace(snap.VerifyCommand)
-	snap.VerifyCwd = strings.TrimSpace(snap.VerifyCwd)
-	if snap.Status == StatusIdle {
-		base.VerifyCommand, base.VerifyCwd = snap.VerifyCommand, snap.VerifyCwd
-		return base
-	}
-	if snap.MaxRounds < 1 {
-		snap.MaxRounds = cfg.DefaultMaxRounds
-	}
-	if snap.MaxMinutes < 1 {
-		snap.MaxMinutes = cfg.DefaultMaxMinutes
-	}
-	if snap.MaxConsecutiveErrors < 1 {
-		snap.MaxConsecutiveErrors = cfg.MaxConsecutiveErrors
-	}
-	if snap.Rounds < 0 {
-		snap.Rounds = 0
-	}
-	if snap.ConsecutiveErrors < 0 {
-		snap.ConsecutiveErrors = 0
-	}
-	if snap.Status == StatusActive {
-		snap.Status = StatusPaused
-		snap.Reason = "restarted"
-	}
-	return snap
+	return s.overBudget()
 }
 
-// RenderRoundPrompt builds the model-visible continuation prompt for one round.
-func (s RunState) RenderRoundPrompt(round int, now time.Time, directiveMode bool) string {
-	elapsedMin := 0
-	if s.StartedAt > 0 {
-		elapsedMin = max(0, int(math.Round(now.Sub(time.UnixMilli(s.StartedAt)).Minutes())))
-	}
-	remMin := max(0, s.MaxMinutes-elapsedMin)
+const endings = "- Objective achieved and verified: call `persistent_finish` with a short summary of what was done and how it was verified. Make it your last action: the run is over once it succeeds.\n" +
+	"- Blocked on a user decision: call `persistent_stop` with the reason and ask the user.\n" +
+	"- Waiting on an external job (CI, build, deploy): call `persistent_wait` with seconds and reason.\n" +
+	"- Need to pause for the user: call `persistent_pause` with the reason.\n" +
+	"- Otherwise: end normally and the next round starts automatically.\n"
 
-	var b strings.Builder
-	fmt.Fprintf(&b, "<persistent_round>\nObjective: %q\nRound: %d/%d\nElapsed: %dm of a %dm budget (%dm left)\n",
-		s.Objective, round, s.MaxRounds, elapsedMin, s.MaxMinutes, remMin)
-	if s.VerifyCommand != "" {
-		fmt.Fprintf(&b, "Operator verification gate: %q\nFinishing runs this operator command and only completes if it exits 0. You cannot change or bypass it.\n", s.VerifyCommand)
-		if s.LastVerification != nil && !s.LastVerification.Passed {
-			detail := strings.TrimSpace(strings.Join(nonEmpty(s.LastVerification.Error, s.LastVerification.Output), "\n"))
-			if detail == "" {
-				detail = "(no output)"
-			}
-			fmt.Fprintf(&b, "Last verification failed (exit %d):\n%s\n", s.LastVerification.ExitCode, detail)
-		}
-	}
-	b.WriteString("\nContinue working toward the objective in this same session. Inspect the workspace, run checks, and make concrete verifiable progress.\n\nEnd the round in one of these ways:\n")
-	if directiveMode {
-		b.WriteString("- Objective achieved and verified: end your message with `<persistent_finish>short summary of what was done and verified</persistent_finish>`.\n")
-		b.WriteString("- Blocked on a user decision: ask the question and end with `<persistent_stop>reason</persistent_stop>`.\n")
-		b.WriteString("- Waiting on an external job (CI, build, deploy): end with `<persistent_wait seconds=\"60\">reason</persistent_wait>`.\n")
-		b.WriteString("- Need to pause for the user: end with `<persistent_pause>reason</persistent_pause>`.\n")
-		b.WriteString("- Otherwise: end normally without any `<persistent_*>` tag and the next round starts automatically.\n")
-	} else {
-		b.WriteString("- Objective achieved and verified: call `persistent_finish` with a short summary of what was done and how it was verified.\n")
-		b.WriteString("- Blocked on a user decision: call `persistent_stop` with the reason and ask the user.\n")
-		b.WriteString("- Waiting on an external job (CI, build, deploy): call `persistent_wait` with seconds and reason.\n")
-		b.WriteString("- Need to pause for the user: call `persistent_pause` with the reason.\n")
-		b.WriteString("- Otherwise: end normally and the next round starts automatically.\n")
-	}
-	b.WriteString("</persistent_round>")
-	return b.String()
+// round is what the transcript shows of a round the run opens.
+func (s RunState) round() string {
+	return fmt.Sprintf("Persistent mode: round %d of %d", s.Rounds, s.MaxRounds)
 }
 
-// RenderModeGuidance builds the active-mode guidance injected on human turns while a run is
-// active so every tool-mode executor (native and Claude Sessions) sees the lifecycle tools
-// and verification gate.
-func (s RunState) RenderModeGuidance(now time.Time) string {
+// guidance goes, hidden, with whatever opens a turn while the run is active.
+func (s RunState) guidance() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "<persistent_mode>\nAutonomous persistent mode is active (round %d/%d, %dm budget).\n",
-		max(1, s.Rounds), s.MaxRounds, max(0, int(math.Round(s.RemainingTime(now).Minutes()))))
+	fmt.Fprintf(&b, "<persistent_mode>\nYou work autonomously, round after round, on this objective: %q\nRound: %d/%d\nElapsed: %dm of a %dm budget\n", s.Objective, s.Rounds, s.MaxRounds, int(s.Elapsed.Minutes()), s.MaxMinutes)
 	if s.VerifyCommand != "" {
 		fmt.Fprintf(&b, "Operator verification gate: %q\nFinishing runs this operator command and only completes if it exits 0. You cannot change or bypass it.\n", s.VerifyCommand)
 	}
-	b.WriteString("End your response in one of these ways:\n")
-	b.WriteString("- Objective achieved and verified: call `persistent_finish` with a short summary of what was done and how it was verified.\n")
-	b.WriteString("- Blocked on a user decision: call `persistent_stop` with the reason and ask the user.\n")
-	b.WriteString("- Waiting on an external job (CI, build, deploy): call `persistent_wait` with seconds and reason.\n")
-	b.WriteString("- Need to pause for the user: call `persistent_pause` with the reason.\n")
-	b.WriteString("- Otherwise: end your turn normally and the next round will start automatically.\n")
-	b.WriteString("</persistent_mode>")
+	if last := s.LastVerification; last != nil && !last.Passed {
+		fmt.Fprintf(&b, "Last verification failed (exit %d):\n%s\n", last.ExitCode, last.Output)
+	}
+	b.WriteString("\nContinue working toward the objective in this same session. Inspect the workspace, run checks, and make concrete verifiable progress.\n\nEnd the round in one of these ways:\n" + endings + "</persistent_mode>")
 	return b.String()
 }
 
-// FormatStatusLine returns a compact one-line status for the HUD widget / status bar.
-func (s RunState) FormatStatusLine(now time.Time) string {
+func minutesLeft(s RunState) int { return int(math.Ceil(s.timeLeft().Minutes())) }
+
+// statusLine is empty when there is nothing under way to show.
+func (s RunState) statusLine() string {
 	switch s.Status {
-	case StatusIdle:
-		if s.VerifyCommand != "" {
-			return fmt.Sprintf("persistent: idle (verify: %s)", truncate(s.VerifyCommand, 40))
-		}
-		return ""
 	case StatusActive:
-		rem := int(math.Ceil(s.RemainingTime(now).Minutes()))
-		line := fmt.Sprintf("persistent: active · round %d/%d · %dm left", s.Rounds, s.MaxRounds, max(0, rem))
-		if s.VerifyCommand != "" {
-			line += " · verify gate"
-		}
-		return line
+		return fmt.Sprintf("persistent: round %d/%d · %dm left", s.Rounds, s.MaxRounds, minutesLeft(s))
 	case StatusPaused:
-		why := s.Reason
-		if why == "" {
-			why = "paused"
-		}
-		return fmt.Sprintf("persistent: paused (%s) · round %d/%d", why, s.Rounds, s.MaxRounds)
-	case StatusDone:
-		return fmt.Sprintf("persistent: done · %d rounds", s.Rounds)
-	case StatusStopped:
-		why := s.Reason
-		if why == "" {
-			why = "stopped"
-		}
-		return fmt.Sprintf("persistent: stopped (%s) · round %d/%d", why, s.Rounds, s.MaxRounds)
-	default:
-		return ""
+		return fmt.Sprintf("persistent: paused (%s) · round %d/%d", truncate(s.Reason, 60), s.Rounds, s.MaxRounds)
 	}
+	return ""
 }
 
-// RenderStatusJSON returns the structured JSON status snapshot for `/persistent status` and tool outputs.
-func (s RunState) RenderStatusJSON(now time.Time) string {
-	elapsedMin := 0
-	if s.StartedAt > 0 {
-		elapsedMin = max(0, int(math.Round(now.Sub(time.UnixMilli(s.StartedAt)).Minutes())))
-	}
-	payload := map[string]any{
-		"status":             s.Status,
-		"objective":          s.Objective,
-		"rounds":             s.Rounds,
-		"max_rounds":         s.MaxRounds,
-		"elapsed_minutes":    elapsedMin,
-		"max_minutes":        s.MaxMinutes,
-		"remaining_minutes":  max(0, s.MaxMinutes-elapsedMin),
-		"consecutive_errors": s.ConsecutiveErrors,
-	}
-	if s.VerifyCommand != "" {
-		payload["verify_command"] = s.VerifyCommand
-	}
-	if s.LastVerification != nil {
-		payload["last_verification"] = s.LastVerification
-	}
+// describe tells the user where the run stands.
+func (s RunState) describe() string {
+	lines := []string{"Persistent mode: " + string(s.Status)}
 	if s.Reason != "" {
-		payload["reason"] = s.Reason
+		lines[0] += " (" + s.Reason + ")"
+	}
+	if s.Objective != "" {
+		lines[0] += fmt.Sprintf(" · %d of %d rounds, %d of %d minutes, %s of %s tokens", s.Rounds, s.MaxRounds, int(s.Elapsed.Minutes()), s.MaxMinutes, count(s.Tokens), count(s.MaxTokens))
+		lines = append(lines, "Objective: "+s.Objective)
 	}
 	if s.Summary != "" {
-		payload["summary"] = s.Summary
+		lines = append(lines, "Summary: "+s.Summary)
 	}
-	data, _ := json.MarshalIndent(payload, "", "  ")
-	return string(data)
-}
-
-// Directive represents a closing control tag parsed from an assistant message in directive mode.
-type Directive struct {
-	Kind    string // "finish", "stop", "pause", "wait"
-	Body    string
-	Seconds int
-}
-
-var (
-	fencedCodeRE      = regexp.MustCompile("(?s)```.*?```")
-	tildeFencedCodeRE = regexp.MustCompile("(?s)~~~.*?~~~")
-	inlineCodeRE      = regexp.MustCompile("`[^`\n]+`")
-	directiveRE       = regexp.MustCompile(`(?is)<persistent_(finish|stop|pause|wait)(?:\s+seconds\s*=\s*"?(\d+)"?)?\s*>(.*?)</persistent_(finish|stop|pause|wait)>`)
-)
-
-// ParseDirective extracts the final matching `<persistent_*>` control tag outside fenced and inline code spans.
-func ParseDirective(text string) (Directive, bool) {
-	cleaned := fencedCodeRE.ReplaceAllString(text, "")
-	cleaned = tildeFencedCodeRE.ReplaceAllString(cleaned, "")
-	cleaned = inlineCodeRE.ReplaceAllString(cleaned, "")
-	matches := directiveRE.FindAllStringSubmatch(cleaned, -1)
-	for i := len(matches) - 1; i >= 0; i-- {
-		m := matches[i]
-		if !strings.EqualFold(m[1], m[4]) {
-			continue
+	if s.VerifyCommand != "" {
+		line := "Verification: " + s.VerifyCommand
+		if last := s.LastVerification; last != nil {
+			line += map[bool]string{true: " (passed)", false: fmt.Sprintf(" (failed, exit %d)", last.ExitCode)}[last.Passed]
 		}
-		secs := 0
-		if m[2] != "" {
-			secs, _ = strconv.Atoi(m[2])
-		}
-		return Directive{
-			Kind:    strings.ToLower(m[1]),
-			Body:    strings.TrimSpace(m[3]),
-			Seconds: secs,
-		}, true
+		lines = append(lines, line)
 	}
-	return Directive{}, false
+	return strings.Join(lines, "\n")
 }
 
-// StartArgs holds parsed flags for `/persistent start`.
-type StartArgs struct {
-	Objective  string
-	MaxRounds  int
-	MaxMinutes int
-	VerifyCmd  string
+func count(tokens int64) string {
+	switch {
+	case tokens >= 1_000_000:
+		return strconv.FormatFloat(math.Floor(float64(tokens)/100_000)/10, 'f', -1, 64) + "M"
+	case tokens >= 1_000:
+		return strconv.FormatInt(tokens/1_000, 10) + "k"
+	}
+	return strconv.FormatInt(tokens, 10)
 }
 
-// ParseStartArgs parses `/persistent start [--rounds N] [--minutes M] [--verify <cmd>] <objective>`.
-// Only leading flags and their values are shell-tokenized; the objective stays raw prose so
-// apostrophes and quotes (e.g. "Fix the user's login") never require shell escaping.
-func ParseStartArgs(raw string) (StartArgs, error) {
-	var out StartArgs
-	rem := strings.TrimSpace(raw)
-	for rem != "" {
-		flag, after, _ := cutSpace(rem)
-		needVal := func(name string) (string, error) {
-			val, rest, ok, err := nextShellToken(after)
-			if err != nil {
-				return "", err
-			}
-			if !ok {
-				return "", fmt.Errorf("missing value for %s", name)
-			}
-			rem = strings.TrimLeft(rest, " \t\n")
-			return val, nil
-		}
+// report is the run as the model's tools give it.
+func (s RunState) report() map[string]any {
+	report := map[string]any{
+		"status": s.Status, "objective": s.Objective,
+		"rounds": s.Rounds, "max_rounds": s.MaxRounds,
+		"elapsed_minutes": int(s.Elapsed.Minutes()), "max_minutes": s.MaxMinutes, "remaining_minutes": minutesLeft(s),
+		"tokens": s.Tokens, "max_tokens": s.MaxTokens,
+	}
+	if s.VerifyCommand != "" {
+		report["verify_command"] = s.VerifyCommand
+	}
+	if s.LastVerification != nil {
+		report["last_verification"] = s.LastVerification
+	}
+	if s.Reason != "" {
+		report["reason"] = s.Reason
+	}
+	if s.Summary != "" {
+		report["summary"] = s.Summary
+	}
+	return report
+}
+
+type startArgs struct {
+	objective string
+	rounds    int
+	minutes   int
+	tokens    int
+	verify    string
+}
+
+// parseStartArgs reads `[--rounds N] [--minutes M] [--tokens T] [--verify <cmd>] <objective>`. Only the
+// leading flags and their values are split as a shell would; the objective stays raw prose, so
+// apostrophes and quotes ("Fix the user's login") need no escaping.
+func parseStartArgs(raw string) (startArgs, error) {
+	var out startArgs
+	rest := strings.TrimSpace(raw)
+	for {
+		flag, after, _ := strings.Cut(strings.NewReplacer("\t", " ", "\n", " ").Replace(rest), " ")
+		after = rest[len(rest)-len(after):]
+		var number *int
+		var limit int
 		switch flag {
 		case "--rounds", "-r":
-			val, err := needVal(flag)
-			if err != nil {
-				return StartArgs{}, err
-			}
-			n, err := strconv.Atoi(val)
-			if err != nil || n < 1 || n > maxAllowedRounds {
-				return StartArgs{}, fmt.Errorf("invalid --rounds %q (1..%d)", val, maxAllowedRounds)
-			}
-			out.MaxRounds = n
+			number, limit = &out.rounds, maxAllowedRounds
 		case "--minutes", "-m":
-			val, err := needVal(flag)
-			if err != nil {
-				return StartArgs{}, err
-			}
-			n, err := strconv.Atoi(val)
-			if err != nil || n < 1 || n > maxAllowedMinutes {
-				return StartArgs{}, fmt.Errorf("invalid --minutes %q (1..%d)", val, maxAllowedMinutes)
-			}
-			out.MaxMinutes = n
+			number, limit = &out.minutes, maxAllowedMinutes
+		case "--tokens", "-t":
+			number, limit = &out.tokens, maxAllowedTokens
 		case "--verify", "-v":
-			val, err := needVal(flag)
-			if err != nil {
-				return StartArgs{}, err
-			}
-			out.VerifyCmd = strings.TrimSpace(val)
 		case "--":
-			rem = strings.TrimLeft(after, " \t\n")
-			out.Objective = strings.TrimSpace(rem)
+			out.objective = strings.TrimSpace(after)
 			return out, nil
 		default:
-			out.Objective = strings.TrimSpace(rem)
+			out.objective = rest
 			return out, nil
 		}
+		value, remaining, err := nextShellToken(after)
+		if err != nil {
+			return startArgs{}, err
+		}
+		if value == "" {
+			return startArgs{}, fmt.Errorf("missing value for %s", flag)
+		}
+		if number == nil {
+			out.verify = strings.TrimSpace(value)
+		} else if *number, err = parseCount(value); err != nil || *number < 1 || *number > limit {
+			return startArgs{}, fmt.Errorf("invalid %s %q (1..%d)", flag, value, limit)
+		}
+		rest = strings.TrimSpace(remaining)
 	}
-	return out, nil
 }
 
-func cutSpace(s string) (word, rest string, found bool) {
-	if i := strings.IndexAny(s, " \t\n"); i >= 0 {
-		return s[:i], strings.TrimLeft(s[i+1:], " \t\n"), true
+// parseCount reads a whole number, with an optional k or M.
+func parseCount(value string) (int, error) {
+	scale := 1
+	switch {
+	case strings.HasSuffix(value, "k"), strings.HasSuffix(value, "K"):
+		scale = 1_000
+	case strings.HasSuffix(value, "m"), strings.HasSuffix(value, "M"):
+		scale = 1_000_000
 	}
-	return s, "", false
+	if scale > 1 {
+		value = value[:len(value)-1]
+	}
+	n, err := strconv.ParseInt(value, 10, 32)
+	return int(n) * scale, err
 }
 
-func nextShellToken(s string) (tok, rest string, ok bool, err error) {
+func nextShellToken(s string) (token, rest string, err error) {
 	s = strings.TrimLeft(s, " \t\n")
-	if s == "" {
-		return "", "", false, nil
-	}
 	var cur strings.Builder
 	var quote rune
 	escaped := false
 	for i, r := range s {
-		if escaped {
+		switch {
+		case escaped:
 			if quote == '"' && r != '"' && r != '\\' {
 				cur.WriteRune('\\')
 			}
 			cur.WriteRune(r)
 			escaped = false
-			continue
-		}
-		switch {
-		case quote == '"':
-			switch r {
-			case '\\':
-				escaped = true
-			case '"':
-				quote = 0
-			default:
-				cur.WriteRune(r)
-			}
-		case quote == '\'':
-			if r == '\'' {
-				quote = 0
-			} else {
-				cur.WriteRune(r)
-			}
-		case r == '\\':
+		case r == '\\' && quote != '\'':
 			escaped = true
+		case quote != 0 && r == quote:
+			quote = 0
+		case quote != 0:
+			cur.WriteRune(r)
 		case r == '"' || r == '\'':
 			quote = r
 		case r == ' ' || r == '\t' || r == '\n':
-			return cur.String(), s[i:], true, nil
+			return cur.String(), s[i:], nil
 		default:
 			cur.WriteRune(r)
 		}
@@ -496,25 +347,15 @@ func nextShellToken(s string) (tok, rest string, ok bool, err error) {
 		cur.WriteRune('\\')
 	}
 	if quote != 0 {
-		return "", "", false, fmt.Errorf("unclosed %c quote", quote)
+		return "", "", fmt.Errorf("unclosed %c quote", quote)
 	}
-	return cur.String(), "", true, nil
+	return cur.String(), "", nil
 }
 
-func nonEmpty(values ...string) []string {
-	var out []string
-	for _, v := range values {
-		if strings.TrimSpace(v) != "" {
-			out = append(out, v)
-		}
-	}
-	return out
-}
-
-func truncate(s string, maxRunes int) string {
+func truncate(s string, limit int) string {
 	r := []rune(strings.TrimSpace(s))
-	if len(r) <= maxRunes {
+	if len(r) <= limit {
 		return string(r)
 	}
-	return string(r[:maxRunes]) + "…"
+	return string(r[:limit]) + "…"
 }

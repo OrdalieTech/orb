@@ -1,78 +1,70 @@
+// Package persistent keeps a session working on an objective round after round, within budgets, until
+// the model finishes it, the operator's verification command agreeing, or someone stops it.
 package persistent
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/OrdalieTech/orb/agent/config"
+	"github.com/OrdalieTech/orb/agent/exchange"
 	"github.com/OrdalieTech/orb/agent/extensions"
 	"github.com/OrdalieTech/orb/agent/tools"
 	"github.com/OrdalieTech/orb/ai"
 	"github.com/OrdalieTech/orb/engine"
+	"github.com/OrdalieTech/orb/engine/harness"
+	"github.com/OrdalieTech/orb/plugins/activity"
 	"github.com/OrdalieTech/orb/plugins/internal/toolutil"
+	"github.com/OrdalieTech/orb/plugins/wake"
 )
 
-const widgetKey = "persistent"
+const (
+	statusKey         = "persistent"
+	roundType         = "persistent:round"
+	maxIdleRounds     = 3 // rounds in a row without a tool call: the model has nothing left to do
+	verifyOutputLimit = 8 * 1024
+	waitPoll          = 500 * time.Millisecond
+)
 
-// Bash builds the host's configured bash tool (sandbox, shell, toolenv, and proctree),
-// matching plugins/jobs.Bash.
+// Bash builds the host's bash tool for a directory, sandbox and environment included.
 type Bash func(cwd string) (engine.AgentTool, error)
 
-// Options allows hosts and tests to inject the sandboxed bash tool, clock, and verification runner.
+// Options are what the host and tests supply.
 type Options struct {
+	// Bash runs the verification command; nil runs plain local bash.
 	Bash     Bash
 	Settings *config.SettingsManager
-	Now      func() time.Time
-	Verify   func(ctx context.Context, command, cwd string, timeout time.Duration) VerificationResult
-	PollStep time.Duration
+	// Verify replaces running the command through Bash.
+	Verify func(ctx context.Context, command, cwd string, timeout time.Duration) VerificationResult
 }
 
-// Extension returns the first-party persistent-mode plugin factory.
-func Extension(bash Bash, settings *config.SettingsManager) extensions.Factory {
-	return ExtensionWithOptions(Options{Bash: bash, Settings: settings})
-}
-
-// ExtensionWithOptions returns a persistent-mode plugin factory with injectable hooks for tests.
-func ExtensionWithOptions(opts Options) extensions.Factory {
+// Extension returns the persistent-mode plugin.
+func Extension(options Options) extensions.Factory {
 	return func(api extensions.API) error {
-		cfg := DefaultConfig()
-		if opts.Settings != nil {
-			if parsed, err := FromSettings(opts.Settings.GetPluginSettings("persistent")); err == nil {
-				cfg = parsed
-			}
+		var settings map[string]any
+		if options.Settings != nil {
+			settings = options.Settings.GetPluginSettings("persistent")
 		}
-		nowFn := opts.Now
-		if nowFn == nil {
-			nowFn = time.Now
-		}
-		verifyFn := opts.Verify
-		if verifyFn == nil {
-			bash := opts.Bash
+		c := &controller{api: api, verify: options.Verify, sent: map[string]bool{}}
+		c.cfg, c.problem = FromSettings(settings)
+		c.state = newState(c.cfg)
+		if c.verify == nil {
+			bash := options.Bash
 			if bash == nil {
-				bash = defaultBash
+				bash = func(cwd string) (engine.AgentTool, error) { return tools.NewBashTool(cwd, nil), nil }
 			}
-			verifyFn = func(ctx context.Context, command, cwd string, timeout time.Duration) VerificationResult {
-				return runVerifyWithBash(ctx, bash, command, cwd, timeout, nowFn)
+			c.verify = func(ctx context.Context, command, cwd string, timeout time.Duration) VerificationResult {
+				return runVerification(ctx, bash, command, cwd, timeout)
 			}
 		}
-		pollStep := opts.PollStep
-		if pollStep <= 0 {
-			pollStep = 500 * time.Millisecond
-		}
-
-		c := &controller{
-			api:      api,
-			cfg:      cfg,
-			now:      nowFn,
-			verify:   verifyFn,
-			pollStep: pollStep,
-			state:    NewIdleState(cfg),
-		}
+		api.RegisterMessageRenderer(roundType, activity.Notice)
 		c.registerHooks()
 		c.registerCommand()
 		c.registerTools()
@@ -80,1018 +72,814 @@ func ExtensionWithOptions(opts Options) extensions.Factory {
 	}
 }
 
-func defaultBash(cwd string) (engine.AgentTool, error) {
-	return tools.NewBashTool(cwd, nil), nil
-}
-
-// RunVerification executes a verification command through Orb's default bash tool
-// (toolenv allowlist, proctree isolation, bounded output).
-func RunVerification(ctx context.Context, command, cwd string, timeout time.Duration) VerificationResult {
-	return runVerifyWithBash(ctx, defaultBash, command, cwd, timeout, time.Now)
-}
-
-func runVerifyWithBash(ctx context.Context, bash Bash, command, cwd string, timeout time.Duration, now func() time.Time) VerificationResult {
-	checkedAt := now().UnixMilli()
-	if timeout <= 0 {
-		timeout = DefaultVerifyTimeoutSecs * time.Second
-	}
-	if cwd == "" {
-		cwd = "."
-	}
+func runVerification(ctx context.Context, bash Bash, command, cwd string, timeout time.Duration) VerificationResult {
 	tool, err := bash(cwd)
+	var result engine.AgentToolResult
+	if err == nil {
+		result, err = tool.Execute(ctx, "persistent-verify", map[string]any{"command": command, "timeout": timeout.Seconds()}, nil)
+	}
 	if err != nil {
-		return VerificationResult{ExitCode: -1, Error: err.Error(), CheckedAt: checkedAt}
+		return VerificationResult{ExitCode: -1, Output: tail(err.Error())}
 	}
-	res, err := tool.Execute(ctx, "persistent-verify", map[string]any{
-		"command": command,
-		"timeout": timeout.Seconds(),
-	}, nil)
-	if err != nil {
-		msg := strings.TrimSpace(err.Error())
-		return VerificationResult{
-			ExitCode:  -1,
-			TimedOut:  strings.Contains(msg, "Command timed out"),
-			Error:     msg,
-			CheckedAt: checkedAt,
+	verified := VerificationResult{Passed: !result.IsError, Output: tail(ai.ContentText(result.Content))}
+	if result.IsError {
+		verified.ExitCode = 1
+	}
+	if structured, ok := result.StructuredContent.(map[string]any); ok {
+		if code, ok := structured["exit_code"].(int); ok {
+			verified.ExitCode, verified.Passed = code, verified.Passed && code == 0
 		}
 	}
-	var out strings.Builder
-	for _, blk := range res.Content {
-		if tc, ok := blk.(*ai.TextContent); ok {
-			out.WriteString(tc.Text)
-		}
+	return verified
+}
+
+// tail keeps the end of a command's output, where failures are summed up.
+func tail(output string) string {
+	output = strings.TrimSpace(output)
+	if len(output) > verifyOutputLimit {
+		output = "…" + strings.ToValidUTF8(output[len(output)-verifyOutputLimit:], "")
 	}
-	exitCode := 0
-	if res.IsError {
-		exitCode = 1
-	}
-	if structured, ok := res.StructuredContent.(map[string]any); ok {
-		switch v := structured["exit_code"].(type) {
-		case int:
-			exitCode = v
-		case float64:
-			exitCode = int(v)
-		}
-	}
-	return VerificationResult{
-		Passed:    !res.IsError && exitCode == 0,
-		ExitCode:  exitCode,
-		Output:    truncate(out.String(), verifyOutputLimitBytes),
-		CheckedAt: checkedAt,
-	}
+	return output
 }
 
 type controller struct {
-	api      extensions.API
-	cfg      Config
-	now      func() time.Time
-	verify   func(ctx context.Context, command, cwd string, timeout time.Duration) VerificationResult
-	pollStep time.Duration
+	api     extensions.API
+	cfg     Config
+	problem error
+	verify  func(ctx context.Context, command, cwd string, timeout time.Duration) VerificationResult
 
-	mu               sync.Mutex
-	state            RunState
-	runGen           uint64 // incremented on every lifecycle transition
-	roundGen         uint64 // runGen active when the current in-flight round began
-	inFlight         bool
-	humanTurn        bool          // true only on a direct human prompt (never on <persistent_round>)
-	finishedInRound  bool          // true only when persistent_finish marked StatusDone during the current round
-	pendingRound     int           // next round deferred from EventAgentEnd to EventAgentSettled (0 = none)
-	pendingGen       uint64        // runGen when pendingRound was scheduled
-	pendingDirective bool          // directiveMode captured for pendingRound
-	waitWake         chan struct{} // closed on lifecycle transitions to wake <persistent_wait>
+	mu     sync.Mutex
+	closed bool
+	state  RunState
+	since  time.Time   // when the active run's time was last counted
+	expiry *time.Timer // fires when that run's time is spent
+	// trusted is the verification command the operator set or confirmed in this process. One read from a
+	// session file may be someone else's: it runs nothing before that.
+	trusted gate
+
+	round   string // the last round opened; an older one's message starts no work
+	opening bool   // it has yet to begin: its turn, and no other, opens the next
+	failed  int    // rounds in a row that ended in an error
+	idle    int    // rounds in a row without a tool call
+
+	// User messages on their way to the model.
+	typed int             // the user's
+	sent  map[string]bool // those extensions wrote
+
+	// The turn under way.
+	going   bool // until it settles
+	stale   bool // it opened on an older round's message
+	human   bool // it answers what the user typed, and has opened no run yet
+	replied bool // the model has spoken since
+	last    *ai.AssistantMessage
+	worked  bool // it called a tool
 }
 
-func (c *controller) bumpGenLocked() {
-	c.runGen++
-	c.humanTurn = false
-	c.finishedInRound = false
-	if c.waitWake != nil {
-		close(c.waitWake)
-		c.waitWake = nil
+// countLocked adds the active run's time since it was last counted.
+func (c *controller) countLocked() {
+	now := time.Now()
+	if c.state.Status == StatusActive {
+		c.state.Elapsed += now.Sub(c.since)
 	}
+	c.since = now
 }
 
-func (c *controller) persistLocked(ctx context.Context) {
-	snap := c.state
-	snap.Version = 1
-	_ = c.api.AppendEntry(ctx, StateEntryType, snap)
+func (c *controller) saveLocked(ctx context.Context, session extensions.Context) {
+	if c.closed {
+		return // the session's context panics from then on
+	}
+	c.countLocked()
+	_ = c.api.AppendEntry(ctx, StateEntryType, c.state)
+	c.showLocked(session)
 }
 
-func (c *controller) updateUILocked(ctx extensions.Context) {
-	if ctx == nil || ctx.UI() == nil {
+func (c *controller) showLocked(session extensions.Context) {
+	if c.closed {
 		return
 	}
-	line := c.state.FormatStatusLine(c.now())
-	if line == "" {
-		ctx.UI().SetWidget(widgetKey, nil, nil)
-		ctx.UI().SetStatus(widgetKey, nil)
-		return
+	var line *string
+	if text := c.state.statusLine(); text != "" {
+		line = &text
 	}
-	ctx.UI().SetWidget(widgetKey, &extensions.Widget{Lines: []string{line}}, nil)
-	ctx.UI().SetStatus(widgetKey, &line)
+	session.UI().SetStatus(statusKey, line)
 }
 
-func (c *controller) isDirectiveModel(ctx extensions.Context) bool {
-	if ctx == nil {
-		return false
+// moveLocked takes the run to status and saves it. An active one is stopped when its time is spent.
+func (c *controller) moveLocked(ctx context.Context, session extensions.Context, status Status, reason string) {
+	c.countLocked()
+	c.state.Status, c.state.Reason = status, reason
+	if c.expiry != nil {
+		c.expiry.Stop()
+		c.expiry = nil
 	}
-	m := ctx.Model()
-	return m != nil && m.Provider == "antigravity"
+	if status == StatusActive {
+		c.failed, c.idle = 0, 0
+		c.expiry = time.AfterFunc(c.state.timeLeft(), func() { c.enforce(session) })
+	}
+	c.saveLocked(ctx, session)
 }
 
-func (c *controller) restoreFromBranch(ctx extensions.Context) {
+// enforce pauses a run whose time or tokens are spent and ends the round under way.
+func (c *controller) enforce(session extensions.Context) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.bumpGenLocked()
-	c.pendingRound = 0
-	c.humanTurn = false
-	mgr := ctx.SessionManager()
-	var wasActive bool
-	c.state, wasActive = restoreBranchState(mgr, c.cfg)
-	if wasActive {
-		// Persist the restarted->paused transition so the session history reflects the paused state.
-		c.persistLocked(context.Background())
+	c.countLocked()
+	spent := c.state.overBudget()
+	if c.closed || c.state.Status != StatusActive || spent == "" {
+		return
 	}
-	c.updateUILocked(ctx)
+	c.moveLocked(context.Background(), session, StatusPaused, spent)
+	session.Abort()
+	notifyPaused(session, spent)
 }
 
-func restoreBranchState(manager extensions.ReadonlySessionManager, cfg Config) (RunState, bool) {
-	if manager == nil {
-		return NewIdleState(cfg), false
+func notifyPaused(session extensions.Context, reason string) {
+	next := "/persistent resume continues it."
+	switch reason {
+	case roundLimit, timeLimit, tokenLimit:
+		next = "/persistent resume gives it the same budget again."
 	}
-	branch := manager.GetBranch()
-	for i := len(branch) - 1; i >= 0; i-- {
-		entry := branch[i]
-		if entry.Type == "custom" && entry.CustomType == StateEntryType && len(entry.Data) > 0 {
-			var raw struct {
-				Status Status `json:"status"`
-			}
-			_ = json.Unmarshal(entry.Data, &raw)
-			return RestoreState(entry.Data, cfg), raw.Status == StatusActive
-		}
-	}
-	return NewIdleState(cfg), false
+	session.UI().Notify(fmt.Sprintf("Persistent mode paused (%s). %s", truncate(reason, 300), next), extensions.NotifyWarning)
 }
 
-func stateFromBranch(manager extensions.ReadonlySessionManager, cfg Config) RunState {
-	st, _ := restoreBranchState(manager, cfg)
-	return st
-}
-
-func (c *controller) startLocked(ctx context.Context, extCtx extensions.Context, args StartArgs) (string, error) {
-	if strings.TrimSpace(args.Objective) == "" {
-		return "", errors.New("persistent: objective is required")
-	}
-	if c.state.Status == StatusActive {
-		return "", errors.New("persistent: a run is already active; stop or pause it first")
-	}
-	if c.inFlight {
-		return "", errors.New("persistent: wait for the current round to finish before starting a new objective")
-	}
-	verifyCmd, verifyCwd := c.state.VerifyCommand, c.state.VerifyCwd
-	if args.VerifyCmd != "" {
-		verifyCmd, verifyCwd = args.VerifyCmd, extCtx.CWD()
-	}
-	next := NewIdleState(c.cfg)
-	next.Objective = strings.TrimSpace(args.Objective)
-	next.Status = StatusActive
-	next.Rounds = 1
-	next.StartedAt = c.now().UnixMilli()
-	if args.MaxRounds > 0 {
-		next.MaxRounds = args.MaxRounds
-	}
-	if args.MaxMinutes > 0 {
-		next.MaxMinutes = args.MaxMinutes
-	}
-	next.VerifyCommand, next.VerifyCwd = verifyCmd, verifyCwd
-	c.bumpGenLocked()
-	c.state = next
-	c.persistLocked(ctx)
-	c.updateUILocked(extCtx)
-	return c.state.RenderStatusJSON(c.now()), nil
-}
-
-func (c *controller) finishLocked(ctx context.Context, extCtx extensions.Context, summary string) (passed bool, jsonOut string, err error) {
-	if c.state.Status != StatusActive && c.state.Status != StatusPaused {
-		return false, "", errors.New("persistent_finish: no active persistent run")
-	}
-	if c.inFlight && c.roundGen != c.runGen {
-		return false, "", errors.New("persistent_finish: run changed since this round started")
-	}
-	summary = strings.TrimSpace(summary)
-	if summary == "" {
-		return false, "", errors.New("persistent_finish: summary of work and verification is required")
-	}
-	if c.state.VerifyCommand != "" {
-		rem := c.state.RemainingTime(c.now())
-		if c.state.StartedAt > 0 && c.state.MaxMinutes > 0 && rem <= 0 {
-			c.bumpGenLocked()
-			c.state.Status = StatusPaused
-			c.state.Reason = "time-limit"
-			c.persistLocked(ctx)
-			c.updateUILocked(extCtx)
-			return false, "", errors.New("persistent_finish: wall-clock budget exhausted (time-limit)")
-		}
-		timeout := time.Duration(c.cfg.VerifyTimeoutSeconds) * time.Second
-		if rem > 0 && rem < timeout {
-			timeout = rem
-		}
-		cmd, cwd, gen := c.state.VerifyCommand, c.state.VerifyCwd, c.runGen
-		if cwd == "" && extCtx != nil {
-			cwd = extCtx.CWD()
-		}
-		// Release lock while running external verification command; re-check runGen on return.
-		c.mu.Unlock()
-		res := c.verify(ctx, cmd, cwd, timeout)
-		c.mu.Lock()
-		if c.runGen != gen || (c.state.Status != StatusActive && c.state.Status != StatusPaused) {
-			return false, "", errors.New("persistent_finish: run changed while verification was executing")
-		}
-		c.state.LastVerification = &res
-		if !res.Passed {
-			c.persistLocked(ctx)
-			c.updateUILocked(extCtx)
-			return false, c.state.RenderStatusJSON(c.now()), nil
-		}
-	}
-	c.bumpGenLocked()
-	c.finishedInRound = c.inFlight
-	c.state.Status = StatusDone
-	c.state.Summary = summary
-	c.state.Reason = ""
-	c.persistLocked(ctx)
-	c.updateUILocked(extCtx)
-	return true, c.state.RenderStatusJSON(c.now()), nil
-}
-
-func (c *controller) interruptibleWait(ctx context.Context, extCtx extensions.Context, seconds int, gen uint64) string {
-	if seconds < 1 {
-		seconds = 1
+// open starts the next round, once the agent_settled handlers are through. The first one, first, is the
+// objective as the user wrote it. A round that cannot open pauses the run.
+func (c *controller) open(ctx context.Context, session extensions.Context, first bool) {
+	c.mu.Lock()
+	c.state.Rounds++
+	c.saveLocked(ctx, session)
+	c.round, c.opening = c.state.round(), true
+	round, objective := c.round, c.state.Objective
+	c.mu.Unlock()
+	var err error
+	if first {
+		err = c.api.SendUserMessage(ctx, ai.NewUserText(objective), nil)
+	} else {
+		trigger := true
+		err = c.api.SendMessage(ctx, extensions.CustomMessage{CustomType: roundType, Content: round, Display: true}, &extensions.SendMessageOptions{TriggerTurn: &trigger})
 	}
 	c.mu.Lock()
-	if c.runGen != gen || c.state.Status != StatusActive {
-		c.mu.Unlock()
-		return "stopped"
+	defer c.mu.Unlock()
+	if err == nil && c.opening && session.IsIdle() {
+		err = errors.New("another plugin took the round's message")
 	}
-	rem := c.state.RemainingTime(c.now())
-	if c.waitWake == nil {
-		c.waitWake = make(chan struct{})
+	if err == nil {
+		return
 	}
-	wake := c.waitWake
-	c.mu.Unlock()
-	if rem <= 0 {
-		return "time-limit"
-	}
-	target := min(time.Duration(seconds)*time.Second, rem)
-	timer := time.NewTimer(target)
-	defer timer.Stop()
-	ticker := time.NewTicker(c.pollStep)
-	defer ticker.Stop()
-
-	for {
-		if ctx.Err() != nil {
-			return "cancelled"
-		}
-		select {
-		case <-wake:
-			return "stopped"
-		default:
-		}
-		if extCtx != nil && extCtx.HasPendingMessages() {
-			return "user-input"
-		}
-		select {
-		case <-ctx.Done():
-			return "cancelled"
-		case <-wake:
-			return "stopped"
-		case <-timer.C:
-			return "timer"
-		case <-ticker.C:
-		}
+	c.opening = false
+	if c.state.Status == StatusActive {
+		c.state.Rounds--
+		c.moveLocked(ctx, session, StatusPaused, err.Error())
+		notifyPaused(session, err.Error())
 	}
 }
 
-func userMessageInput(msg engine.AgentMessage) (text string, isUser bool) {
-	var content ai.UserContent
-	switch m := msg.(type) {
-	case ai.UserMessage:
-		content = m.Content
-	case *ai.UserMessage:
-		if m == nil {
-			return "", false
-		}
-		content = m.Content
-	default:
-		return "", false
-	}
-	if content.Text != nil {
-		return *content.Text, true
-	}
-	var b strings.Builder
-	for _, blk := range content.Blocks {
-		if v, ok := blk.(*ai.TextContent); ok && v != nil {
-			b.WriteString(v.Text)
+func (c *controller) restore(session extensions.Context) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.state, c.opening = newState(c.cfg), false
+	for _, entry := range slices.Backward(session.SessionManager().GetBranch()) {
+		if entry.Type == "custom" && entry.CustomType == StateEntryType {
+			c.state = restoreState(entry.Data, c.cfg)
+			break
 		}
 	}
-	return b.String(), true
+	c.showLocked(session)
 }
 
 func (c *controller) registerHooks() {
-	restore := func(_ context.Context, _ extensions.Event, ctx extensions.Context) (any, error) {
-		c.restoreFromBranch(ctx)
-		return nil, nil
+	on := func(event extensions.EventType, handle func(context.Context, extensions.Event, extensions.Context) any) {
+		c.api.On(event, func(ctx context.Context, event extensions.Event, session extensions.Context) (any, error) {
+			return handle(ctx, event, session), nil
+		})
 	}
-	c.api.On(extensions.EventSessionStart, restore)
-	c.api.On(extensions.EventSessionTree, restore)
-
-	c.api.On(extensions.EventAgentStart, func(_ context.Context, _ extensions.Event, _ extensions.Context) (any, error) {
-		c.mu.Lock()
-		c.inFlight = true
-		c.finishedInRound = false
-		c.roundGen = c.runGen
-		c.pendingRound = 0
-		c.mu.Unlock()
-		return nil, nil
+	on(extensions.EventSessionStart, func(_ context.Context, _ extensions.Event, session extensions.Context) any {
+		c.restore(session)
+		if c.problem != nil {
+			session.UI().Notify("Persistent mode ignores settings it cannot read:\n"+c.problem.Error(), extensions.NotifyWarning)
+		}
+		return nil
 	})
-
-	// If the model invokes another mutating tool after persistent_finish already marked StatusDone
-	// in the same turn, reopen StatusActive so post-finish mutations never escape verification.
-	c.api.On(extensions.EventToolExecutionStart, func(ctx context.Context, raw extensions.Event, extCtx extensions.Context) (any, error) {
-		ev, ok := raw.(extensions.ToolExecutionStartEvent)
-		if !ok || ev.ToolName == "persistent_finish" || ev.ToolName == "persistent_stop" || ev.ToolName == "persistent_status" {
-			return nil, nil
+	on(extensions.EventSessionTree, func(_ context.Context, _ extensions.Event, session extensions.Context) any {
+		c.restore(session)
+		return nil
+	})
+	on(extensions.EventSessionShutdown, func(context.Context, extensions.Event, extensions.Context) any {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.closed = true
+		if c.expiry != nil {
+			c.expiry.Stop()
+		}
+		return nil
+	})
+	on(extensions.EventInput, func(_ context.Context, event extensions.Event, _ extensions.Context) any {
+		input, _ := event.(extensions.InputEvent)
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if input.Source == extensions.InputExtension {
+			c.sent[input.Text] = true
+		} else if byUser(input.Text) {
+			c.typed++
+		}
+		return nil
+	})
+	on(extensions.EventBeforeAgentStart, func(_ context.Context, event extensions.Event, session extensions.Context) any {
+		start, _ := event.(extensions.BeforeAgentStartEvent)
+		c.mu.Lock()
+		c.countLocked()
+		active, state := c.state.Status == StatusActive, c.state
+		c.stale = start.Message != nil && start.Message.CustomType == roundType && (!active || start.Message.Content != c.round)
+		stale := c.stale
+		c.mu.Unlock()
+		if stale {
+			session.Abort()
+		}
+		if stale || !active {
+			return nil
+		}
+		return extensions.BeforeAgentStartResult{Message: &extensions.CustomMessage{CustomType: "persistent:mode", Content: state.guidance()}}
+	})
+	on(extensions.EventAgentStart, func(context.Context, extensions.Event, extensions.Context) any {
+		c.mu.Lock()
+		c.going = true
+		c.mu.Unlock()
+		return nil
+	})
+	on(extensions.EventMessageStart, func(_ context.Context, event extensions.Event, _ extensions.Context) any {
+		if start, ok := event.(extensions.MessageStartEvent); ok {
+			c.hear(start.Message)
+		}
+		return nil
+	})
+	on(extensions.EventMessageEnd, func(_ context.Context, event extensions.Event, session extensions.Context) any {
+		end, _ := event.(extensions.MessageEndEvent)
+		message := assistant(end.Message)
+		if message == nil {
+			return nil
 		}
 		c.mu.Lock()
-		if c.inFlight && c.finishedInRound && c.state.Status == StatusDone {
-			c.state.Status = StatusActive
-			c.state.Summary = ""
-			c.bumpGenLocked()
-			c.roundGen = c.runGen
-			c.persistLocked(ctx)
-			c.updateUILocked(extCtx)
+		c.last = message
+		active := c.state.Status == StatusActive
+		if active {
+			c.state.Tokens += message.Usage.TotalTokens - message.Usage.CacheRead
+			c.countLocked()
+			c.showLocked(session)
 		}
 		c.mu.Unlock()
-		return nil, nil
+		if active {
+			c.enforce(session)
+		}
+		return nil
 	})
-
-	// Queued steering/follow-up user messages inside an already-running loop bypass
-	// EventBeforeAgentStart; update humanTurn when they start their turn.
-	c.api.On(extensions.EventMessageStart, func(_ context.Context, raw extensions.Event, _ extensions.Context) (any, error) {
-		ev, ok := raw.(extensions.MessageStartEvent)
-		if !ok {
-			return nil, nil
-		}
-		text, isUser := userMessageInput(ev.Message)
-		if !isUser {
-			return nil, nil
-		}
+	on(extensions.EventToolExecutionStart, func(context.Context, extensions.Event, extensions.Context) any {
 		c.mu.Lock()
-		c.humanTurn = !strings.HasPrefix(strings.TrimSpace(text), "<persistent_round>")
+		c.worked = true
 		c.mu.Unlock()
-		return nil, nil
+		return nil
 	})
-
-	c.api.On(extensions.EventBeforeAgentStart, func(_ context.Context, raw extensions.Event, extCtx extensions.Context) (any, error) {
-		ev, ok := raw.(extensions.BeforeAgentStartEvent)
-		if !ok {
-			return nil, nil
-		}
-		isInternalRound := strings.HasPrefix(strings.TrimSpace(ev.Prompt), "<persistent_round>")
-		c.mu.Lock()
-		c.humanTurn = ev.MessageType == "user" && !isInternalRound
-		active, st := c.state.Status == StatusActive, c.state
-		c.mu.Unlock()
-		if !active || isInternalRound || c.isDirectiveModel(extCtx) {
-			return nil, nil
-		}
-		return extensions.BeforeAgentStartResult{
-			Message: &extensions.CustomMessage{
-				CustomType: "persistent:mode",
-				Content:    st.RenderModeGuidance(c.now()),
-				Display:    false,
-			},
-		}, nil
+	on(extensions.EventAgentSettled, func(ctx context.Context, event extensions.Event, session extensions.Context) any {
+		settled, _ := event.(extensions.AgentSettledEvent)
+		c.settle(ctx, settled.Aborted, session)
+		return nil
 	})
+}
 
-	c.api.On(extensions.EventAgentEnd, func(ctx context.Context, raw extensions.Event, extCtx extensions.Context) (any, error) {
-		ev, _ := raw.(extensions.AgentEndEvent)
-		c.mu.Lock()
-		c.inFlight = false
-		c.finishedInRound = false
-		if c.state.Status != StatusActive {
-			c.mu.Unlock()
-			return nil, nil
-		}
-
-		var lastAssistant *ai.AssistantMessage
-		for i := len(ev.Messages) - 1; i >= 0; i-- {
-			switch m := ev.Messages[i].(type) {
-			case *ai.AssistantMessage:
-				lastAssistant = m
-			case ai.AssistantMessage:
-				cp := m
-				lastAssistant = &cp
-			}
-			if lastAssistant != nil {
+// hear tells whose word the turn follows. Only the user's typed one lets the model start or resume a
+// run: neither a round, a wake, another conversation's or extension's message nor a background job's
+// report does. Custom messages that come with the user's, before the model answers, take nothing from it.
+func (c *controller) hear(message engine.AgentMessage) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	switch message := message.(type) {
+	case *ai.UserMessage:
+		c.opening = c.opening && c.state.Rounds > 1 // the first round is the objective, as a user message
+		// Input handlers and image notes change a text on its way: one nobody knows is an extension's
+		// while one of theirs is awaited and none of the user's is.
+		text := userText(message)
+		if !c.sent[text] && c.typed == 0 {
+			for other := range c.sent {
+				text = other
 				break
 			}
 		}
-
-		pauseAndReturn := func(reason string) {
-			c.bumpGenLocked()
-			c.state.Status = StatusPaused
-			c.state.Reason = reason
-			c.persistLocked(ctx)
-			c.updateUILocked(extCtx)
-			c.mu.Unlock()
+		c.human, c.replied = byUser(text) && !c.sent[text], false
+		delete(c.sent, text)
+		if c.human {
+			c.typed = max(0, c.typed-1)
 		}
-
-		if ctx.Err() != nil || (lastAssistant != nil && lastAssistant.StopReason == ai.StopReasonAborted) {
-			pauseAndReturn("cancelled")
-			return nil, nil
-		}
-		if lastAssistant != nil && lastAssistant.StopReason == ai.StopReasonLength {
-			pauseAndReturn("max-tokens")
-			return nil, nil
-		}
-		if lastAssistant != nil && lastAssistant.StopReason == ai.StopReasonError {
-			c.state.ConsecutiveErrors++
-			if c.state.ConsecutiveErrors >= c.state.MaxConsecutiveErrors {
-				pauseAndReturn("error")
-				return nil, nil
-			}
-		} else {
-			c.state.ConsecutiveErrors = 0
-		}
-
-		// Parse closing XML control tags only for runtimes without Orb custom tools (e.g. Antigravity).
-		directiveMode := c.isDirectiveModel(extCtx)
-		if directiveMode && lastAssistant != nil {
-			if dir, ok := ParseDirective(ai.ContentText(lastAssistant.Content)); ok {
-				switch dir.Kind {
-				case "finish":
-					summary := dir.Body
-					if summary == "" {
-						summary = "Objective achieved."
-					}
-					passed, _, err := c.finishLocked(ctx, extCtx, summary)
-					if err == nil && passed {
-						c.mu.Unlock()
-						if extCtx.UI() != nil {
-							extCtx.UI().Notify("Persistent mode finished: "+truncate(summary, 120), extensions.NotifyInfo)
-						}
-						return nil, nil
-					}
-					if err != nil {
-						c.mu.Unlock()
-						return nil, nil
-					}
-					// Verification failed: fall through to queue next round with failure output.
-				case "stop":
-					c.bumpGenLocked()
-					c.state.Status = StatusStopped
-					c.state.Reason = dir.Body
-					c.persistLocked(ctx)
-					c.updateUILocked(extCtx)
-					c.mu.Unlock()
-					return nil, nil
-				case "pause":
-					pauseAndReturn(dir.Body)
-					return nil, nil
-				case "wait":
-					secs := dir.Seconds
-					if secs <= 0 {
-						secs = 30
-					}
-					gen := c.runGen
-					c.mu.Unlock()
-					woke := c.interruptibleWait(ctx, extCtx, secs, gen)
-					c.mu.Lock()
-					if c.runGen != gen || c.state.Status != StatusActive {
-						c.mu.Unlock()
-						return nil, nil
-					}
-					if woke == "cancelled" {
-						pauseAndReturn("cancelled")
-						return nil, nil
-					}
-					// For "user-input", fall through and defer to EventAgentSettled: runnable queued
-					// input runs before settled (clearing pendingRound in EventAgentStart), whereas a
-					// passive deliverAs:"nextTurn" message settles cleanly into the next round.
-				}
-			}
-		}
-
-		nextRound := c.state.Rounds + 1
-		if stopReason := c.state.NextRoundDecision(nextRound, c.now()); stopReason != "" {
-			pauseAndReturn(stopReason)
-			if extCtx.UI() != nil {
-				extCtx.UI().Notify("Persistent mode paused ("+stopReason+")", extensions.NotifyWarning)
-			}
-			return nil, nil
-		}
-
-		// Defer round dispatch to EventAgentSettled so stop/pause/disarm arriving before the
-		// run settles cancels the next round without leaving a stale message in followUpQueue,
-		// and runnable queued input preempts before EventAgentSettled fires (without letting
-		// passive deliverAs:"nextTurn" messages stall the loop).
-		c.pendingRound = nextRound
-		c.pendingGen = c.runGen
-		c.pendingDirective = directiveMode
-		c.mu.Unlock()
-		return nil, nil
-	})
-
-	c.api.On(extensions.EventAgentSettled, func(ctx context.Context, raw extensions.Event, extCtx extensions.Context) (any, error) {
-		ev, _ := raw.(extensions.AgentSettledEvent)
-		c.mu.Lock()
-		c.humanTurn = false
-		nextRound := c.pendingRound
-		gen := c.pendingGen
-		directiveMode := c.pendingDirective
-		c.pendingRound = 0
-		if ev.Aborted && c.state.Status == StatusActive {
-			c.bumpGenLocked()
-			c.state.Status = StatusPaused
-			c.state.Reason = "cancelled"
-			c.persistLocked(ctx)
-			c.updateUILocked(extCtx)
-			c.mu.Unlock()
-			return nil, nil
-		}
-		if nextRound == 0 || ev.Aborted || c.state.Status != StatusActive || gen != c.runGen {
-			c.mu.Unlock()
-			return nil, nil
-		}
-		if stopReason := c.state.NextRoundDecision(nextRound, c.now()); stopReason != "" {
-			c.bumpGenLocked()
-			c.state.Status = StatusPaused
-			c.state.Reason = stopReason
-			c.persistLocked(ctx)
-			c.updateUILocked(extCtx)
-			c.mu.Unlock()
-			if extCtx.UI() != nil {
-				extCtx.UI().Notify("Persistent mode paused ("+stopReason+")", extensions.NotifyWarning)
-			}
-			return nil, nil
-		}
-		c.state.Rounds = nextRound
-		c.persistLocked(ctx)
-		c.updateUILocked(extCtx)
-		prompt := c.state.RenderRoundPrompt(nextRound, c.now(), directiveMode)
-		c.mu.Unlock()
-
-		_ = c.api.SendUserMessage(ctx, ai.NewUserText(prompt), nil)
-		return nil, nil
-	})
+	case *ai.AssistantMessage, ai.AssistantMessage:
+		c.replied = true
+	case *harness.CustomMessage:
+		c.human = c.human && !c.replied
+		c.opening = c.opening && (message.CustomType != roundType || message.Content != c.round)
+	}
 }
+
+// byUser reports that a typed message is not one Orb delivers as typed: a wake, or what another
+// conversation's agent wrote.
+func byUser(text string) bool {
+	_, peer := exchange.ParseIncoming(text)
+	return !peer && !strings.Contains(text, wake.Marker)
+}
+
+func userText(message *ai.UserMessage) string {
+	if message.Content.Text != nil {
+		return *message.Content.Text
+	}
+	return ai.ContentText(message.Content.Blocks)
+}
+
+func assistant(message engine.AgentMessage) *ai.AssistantMessage {
+	switch message := message.(type) {
+	case *ai.AssistantMessage:
+		return message
+	case ai.AssistantMessage:
+		return &message
+	}
+	return nil
+}
+
+// settle ends a round once Orb's own retries and the queued messages are through, and opens the next
+// one unless something says to pause.
+func (c *controller) settle(ctx context.Context, aborted bool, session extensions.Context) {
+	c.mu.Lock()
+	last, worked, stale := c.last, c.worked, c.stale
+	c.going, c.human, c.replied, c.last, c.worked, c.stale = false, false, false, nil, false, false
+	cancelled := !stale && (aborted || last != nil && last.StopReason == ai.StopReasonAborted)
+	if session.IsIdle() {
+		c.opening = false // it was lost, as when the session moved in its tree
+		if !session.HasPendingMessages() {
+			c.typed = 0
+			clear(c.sent)
+		}
+	}
+	if c.state.Status != StatusActive || c.opening && !cancelled {
+		c.mu.Unlock()
+		return
+	}
+	reason := ""
+	switch {
+	case stale: // its run was paused, then resumed: it says nothing of this one
+	case cancelled:
+		reason = "cancelled"
+	case last != nil && last.StopReason == ai.StopReasonLength:
+		reason = "the answer reached the model's output limit"
+	case last == nil || last.StopReason == ai.StopReasonError:
+		if c.failed++; c.failed >= c.cfg.MaxConsecutiveErrors {
+			reason = "error"
+			if last != nil && last.ErrorMessage != nil {
+				reason += ": " + *last.ErrorMessage
+			}
+		}
+	case worked:
+		c.failed, c.idle = 0, 0
+	default:
+		c.failed = 0
+		if c.idle++; c.idle >= maxIdleRounds {
+			reason = fmt.Sprintf("%d rounds in a row did no work", c.idle)
+		}
+	}
+	c.countLocked()
+	if reason = cmp.Or(reason, c.state.spent()); reason != "" {
+		c.moveLocked(ctx, session, StatusPaused, reason)
+	}
+	c.mu.Unlock()
+	if reason != "" {
+		notifyPaused(session, reason)
+		return
+	}
+	c.open(ctx, session, false)
+}
+
+const startUsage = `/persistent start [--rounds N] [--minutes M] [--tokens T] [--verify "cmd"] <objective>`
 
 func (c *controller) registerCommand() {
-	subs := []extensions.AutocompleteItem{
-		{Value: "start ", Label: "start", Description: "Start persistent mode: /persistent start [--rounds N] [--minutes M] [--verify \"cmd\"] <objective>"},
-		{Value: "status", Label: "status", Description: "Show persistent run status and remaining budget"},
-		{Value: "pause", Label: "pause", Description: "Pause automatic rounds"},
-		{Value: "resume", Label: "resume", Description: "Resume a paused run and trigger the next round"},
-		{Value: "stop", Label: "stop", Description: "Stop the current persistent run"},
-		{Value: "verify ", Label: "verify", Description: "Set or clear the operator-only verification command"},
+	subcommands := []extensions.AutocompleteItem{
+		{Value: "start ", Label: "start", Description: "Work on an objective round after round: " + startUsage},
+		{Value: "status", Label: "status", Description: "Show the run and what it used of its budgets"},
+		{Value: "pause", Label: "pause", Description: "Let the round under way end and open no other"},
+		{Value: "resume", Label: "resume", Description: "Continue a paused run, with new budgets if one was spent"},
+		{Value: "stop", Label: "stop", Description: "End the run and the round under way"},
+		{Value: "verify ", Label: "verify", Description: "Set, show or clear (off) the command that must pass before the run is done"},
 	}
 	c.api.RegisterCommand("persistent", extensions.Command{
-		Description: "Control autonomous multi-round persistent mode (start|status|pause|resume|stop|verify)",
+		Description: "Work on an objective round after round (start|status|pause|resume|stop|verify)",
 		GetArgumentCompletions: func(_ context.Context, prefix string) ([]extensions.AutocompleteItem, error) {
-			p := strings.ToLower(strings.TrimSpace(prefix))
-			var matches []extensions.AutocompleteItem
-			for _, item := range subs {
-				if p == "" || strings.HasPrefix(item.Label, p) {
-					matches = append(matches, item)
-				}
-			}
-			return matches, nil
+			prefix = strings.ToLower(strings.TrimSpace(prefix))
+			return slices.DeleteFunc(slices.Clone(subcommands), func(item extensions.AutocompleteItem) bool {
+				return !strings.HasPrefix(item.Label, prefix)
+			}), nil
 		},
-		Handler: func(ctx context.Context, rawArgs string, command extensions.CommandContext) error {
-			sub, rest, _ := strings.Cut(strings.TrimSpace(rawArgs), " ")
-			sub = strings.ToLower(strings.TrimSpace(sub))
+		Handler: func(ctx context.Context, args string, session extensions.CommandContext) error {
+			name, rest, _ := strings.Cut(strings.TrimSpace(args), " ")
 			rest = strings.TrimSpace(rest)
-
-			switch sub {
+			var said string
+			var err error
+			switch strings.ToLower(name) {
 			case "", "status":
 				c.mu.Lock()
-				out := c.state.RenderStatusJSON(c.now())
+				c.countLocked()
+				said = c.state.describe()
 				c.mu.Unlock()
-				command.UI().Notify(out, extensions.NotifyInfo)
-				return nil
-
 			case "start":
-				parsed, err := ParseStartArgs(rest)
-				if err != nil {
-					command.UI().Notify("persistent start: "+err.Error(), extensions.NotifyError)
-					return nil
-				}
-				if parsed.Objective == "" {
-					command.UI().Notify("Usage: /persistent start [--rounds N] [--minutes M] [--verify \"cmd\"] <objective>", extensions.NotifyInfo)
-					return nil
-				}
-				c.mu.Lock()
-				if _, err = c.startLocked(ctx, command, parsed); err != nil {
-					c.mu.Unlock()
-					command.UI().Notify(err.Error(), extensions.NotifyError)
-					return nil
-				}
-				prompt := c.state.RenderRoundPrompt(1, c.now(), c.isDirectiveModel(command))
-				c.mu.Unlock()
-				command.UI().Notify("Persistent mode started: "+truncate(parsed.Objective, 80), extensions.NotifyInfo)
-				return c.api.SendUserMessage(ctx, ai.NewUserText(prompt), &extensions.SendUserMessageOptions{
-					DeliverAs: extensions.DeliverFollowUp,
-				})
-
+				err = c.start(ctx, session, rest)
 			case "pause":
-				c.mu.Lock()
-				if c.state.Status != StatusActive {
-					c.mu.Unlock()
-					command.UI().Notify("No active persistent run to pause.", extensions.NotifyInfo)
-					return nil
-				}
-				c.pendingRound = 0
-				c.bumpGenLocked()
-				c.state.Status = StatusPaused
-				c.state.Reason = rest
-				if c.state.Reason == "" {
-					c.state.Reason = "user-paused"
-				}
-				c.persistLocked(ctx)
-				c.updateUILocked(command)
-				c.mu.Unlock()
-				command.UI().Notify("Persistent mode paused.", extensions.NotifyInfo)
-				return nil
-
+				said, err = c.pause(ctx, session, rest)
 			case "resume":
-				c.mu.Lock()
-				if c.state.Status != StatusPaused {
-					c.mu.Unlock()
-					command.UI().Notify("No paused persistent run to resume.", extensions.NotifyInfo)
-					return nil
-				}
-				if c.inFlight {
-					c.mu.Unlock()
-					command.UI().Notify("Wait for the current round to finish before resuming.", extensions.NotifyWarning)
-					return nil
-				}
-				c.bumpGenLocked()
-				c.state.Status = StatusActive
-				c.state.Reason = ""
-				c.state.ConsecutiveErrors = 0
-				nextRound := c.state.Rounds + 1
-				if stopReason := c.state.NextRoundDecision(nextRound, c.now()); stopReason != "" {
-					c.state.Status = StatusPaused
-					c.state.Reason = stopReason
-					c.persistLocked(ctx)
-					c.updateUILocked(command)
-					c.mu.Unlock()
-					command.UI().Notify("Cannot resume: "+stopReason, extensions.NotifyWarning)
-					return nil
-				}
-				c.state.Rounds = nextRound
-				c.persistLocked(ctx)
-				c.updateUILocked(command)
-				prompt := c.state.RenderRoundPrompt(nextRound, c.now(), c.isDirectiveModel(command))
-				c.mu.Unlock()
-				command.UI().Notify(fmt.Sprintf("Persistent mode resumed (round %d/%d).", nextRound, c.state.MaxRounds), extensions.NotifyInfo)
-				return c.api.SendUserMessage(ctx, ai.NewUserText(prompt), &extensions.SendUserMessageOptions{
-					DeliverAs: extensions.DeliverFollowUp,
-				})
-
+				err = c.resume(ctx, session)
 			case "stop":
-				c.mu.Lock()
-				if c.state.Status == StatusIdle {
-					c.mu.Unlock()
-					command.UI().Notify("No persistent run is active.", extensions.NotifyInfo)
-					return nil
-				}
-				c.pendingRound = 0
-				c.bumpGenLocked()
-				c.state.Status = StatusStopped
-				c.state.Reason = rest
-				if c.state.Reason == "" {
-					c.state.Reason = "user-stopped"
-				}
-				c.persistLocked(ctx)
-				c.updateUILocked(command)
-				c.mu.Unlock()
-				command.UI().Notify("Persistent mode stopped.", extensions.NotifyInfo)
-				return nil
-
+				said, err = c.stop(ctx, session, rest)
 			case "verify":
-				c.mu.Lock()
-				if c.state.Status == StatusActive {
-					c.mu.Unlock()
-					command.UI().Notify("Pause the active persistent run before changing the verification gate.", extensions.NotifyWarning)
-					return nil
-				}
-				if rest == "" {
-					cur := c.state.VerifyCommand
-					c.mu.Unlock()
-					if cur == "" {
-						command.UI().Notify("No verification gate set. Usage: /persistent verify <command> | /persistent verify off", extensions.NotifyInfo)
-					} else {
-						command.UI().Notify("Verification gate: "+cur, extensions.NotifyInfo)
-					}
-					return nil
-				}
-				if strings.EqualFold(rest, "clear") || strings.EqualFold(rest, "off") {
-					c.bumpGenLocked()
-					c.state.VerifyCommand = ""
-					c.state.VerifyCwd = ""
-					c.state.LastVerification = nil
-					c.persistLocked(ctx)
-					c.updateUILocked(command)
-					c.mu.Unlock()
-					command.UI().Notify("Verification gate cleared.", extensions.NotifyInfo)
-					return nil
-				}
-				c.bumpGenLocked()
-				c.state.VerifyCommand = rest
-				c.state.VerifyCwd = command.CWD()
-				c.state.LastVerification = nil
-				c.persistLocked(ctx)
-				c.updateUILocked(command)
-				c.mu.Unlock()
-				command.UI().Notify("Verification gate set: "+rest, extensions.NotifyInfo)
-				return nil
-
+				said, err = c.setGate(ctx, session, rest)
 			default:
-				command.UI().Notify("Usage: /persistent <start|status|pause|resume|stop|verify>", extensions.NotifyInfo)
-				return nil
+				said = "Usage: /persistent <start|status|pause|resume|stop|verify>"
 			}
+			if err != nil {
+				session.UI().Notify(err.Error(), extensions.NotifyError)
+			} else if said != "" {
+				session.UI().Notify(said, extensions.NotifyInfo)
+			}
+			return nil
 		},
 	})
 }
 
-var (
-	startSchema  = ai.JSONSchema(`{"type":"object","required":["objective"],"properties":{"objective":{"type":"string","description":"Concrete objective to keep working toward across autonomous rounds."},"max_rounds":{"type":"integer","minimum":1,"description":"Optional round cap (clamped to plugin defaultMaxRounds)."},"max_minutes":{"type":"integer","minimum":1,"description":"Optional wall-clock budget in minutes (clamped to plugin defaultMaxMinutes)."}}}`)
-	statusSchema = ai.JSONSchema(`{"type":"object","properties":{}}`)
-	waitSchema   = ai.JSONSchema(`{"type":"object","required":["seconds","reason"],"properties":{"seconds":{"type":"integer","minimum":1,"description":"Seconds to wait before checking the external job again."},"reason":{"type":"string","description":"What external job or event you are waiting on."}}}`)
-	pauseSchema  = ai.JSONSchema(`{"type":"object","required":["reason"],"properties":{"reason":{"type":"string","description":"Reason automatic rounds are being paused."}}}`)
-	resumeSchema = ai.JSONSchema(`{"type":"object","properties":{}}`)
-	finishSchema = ai.JSONSchema(`{"type":"object","required":["summary"],"properties":{"summary":{"type":"string","description":"Short summary of what was done and how it was verified."}}}`)
-	stopSchema   = ai.JSONSchema(`{"type":"object","required":["reason"],"properties":{"reason":{"type":"string","description":"Reason the run is stopping and what decision is needed from the user."}}}`)
-)
+func (c *controller) start(ctx context.Context, session extensions.CommandContext, args string) error {
+	in, err := parseStartArgs(args)
+	if err != nil {
+		return err
+	}
+	if in.objective == "" {
+		return errors.New("Usage: " + startUsage) //nolint:staticcheck // Shown as is.
+	}
+	next := newState(c.cfg)
+	next.Objective = in.objective
+	next.MaxRounds, next.MaxMinutes = cmp.Or(in.rounds, next.MaxRounds), cmp.Or(in.minutes, next.MaxMinutes)
+	next.MaxTokens = cmp.Or(int64(in.tokens), next.MaxTokens)
+	if in.verify != "" {
+		next.VerifyCommand, next.VerifyCwd = in.verify, session.CWD()
+	} else if err := c.confirmGate(ctx, session); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	switch {
+	case c.state.Status == StatusActive:
+		err = errors.New("a persistent run is already active; stop it first")
+	case !session.IsIdle():
+		err = errors.New("wait for the turn under way to end, or stop it, before starting a persistent run")
+	case in.verify == "" && !c.trustedLocked():
+		err = errGateChanged
+	default:
+		if in.verify != "" {
+			c.trusted = next.gate()
+		} else {
+			next.VerifyCommand, next.VerifyCwd = c.state.VerifyCommand, c.state.VerifyCwd
+		}
+		c.state = next
+		c.moveLocked(ctx, session, StatusActive, "")
+	}
+	c.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	session.UI().Notify("Persistent mode started: "+truncate(in.objective, 80), extensions.NotifyInfo)
+	c.open(ctx, session, true)
+	return nil
+}
+
+func (c *controller) pause(ctx context.Context, session extensions.Context, reason string) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.state.Status != StatusActive {
+		return "", errors.New("no persistent run is active")
+	}
+	c.human = false
+	c.moveLocked(ctx, session, StatusPaused, cmp.Or(reason, "by the user"))
+	return "Persistent mode paused: no other round opens.", nil
+}
+
+func (c *controller) resume(ctx context.Context, session extensions.CommandContext) error {
+	if err := c.confirmGate(ctx, session); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	idle := session.IsIdle()
+	var err error
+	switch {
+	case c.state.Status != StatusPaused:
+		err = errors.New("no persistent run is paused")
+	case !c.trustedLocked():
+		err = errGateChanged
+	case !idle && !c.going && !c.opening:
+		err = errors.New("wait for the compaction under way to end before resuming the persistent run")
+	}
+	if err != nil {
+		c.mu.Unlock()
+		return err
+	}
+	opening := c.opening
+	if spent := c.state.spent(); spent != "" && (!opening || spent != roundLimit) { // the round on its way is counted
+		c.state.Rounds, c.state.Elapsed, c.state.Tokens = 0, 0, 0
+	}
+	c.moveLocked(ctx, session, StatusActive, "")
+	c.mu.Unlock()
+	if !idle && !opening {
+		session.UI().Notify("Persistent mode resumed: the next round opens when this turn ends.", extensions.NotifyInfo)
+		return nil
+	}
+	session.UI().Notify("Persistent mode resumed.", extensions.NotifyInfo)
+	if !opening {
+		c.open(ctx, session, false)
+	}
+	return nil
+}
+
+func (c *controller) stop(ctx context.Context, session extensions.Context, reason string) (string, error) {
+	c.mu.Lock()
+	active := c.state.Status == StatusActive
+	if !active && c.state.Status != StatusPaused {
+		c.mu.Unlock()
+		return "", errors.New("no persistent run is active")
+	}
+	c.human = false
+	c.moveLocked(ctx, session, StatusStopped, cmp.Or(reason, "by the user"))
+	c.mu.Unlock()
+	if active {
+		session.Abort()
+	}
+	return "Persistent mode stopped.", nil
+}
+
+func (c *controller) setGate(ctx context.Context, session extensions.Context, command string) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	switch {
+	case command == "" && c.state.VerifyCommand == "":
+		return "No verification command is set. Usage: /persistent verify <command>, or off", nil
+	case command == "":
+		return "Verification command: " + c.state.VerifyCommand, nil
+	case c.state.Status == StatusActive:
+		return "", errors.New("pause the persistent run before changing its verification command")
+	}
+	c.state.LastVerification = nil
+	if strings.EqualFold(command, "off") || strings.EqualFold(command, "clear") {
+		c.state.VerifyCommand, c.state.VerifyCwd = "", ""
+		c.saveLocked(ctx, session)
+		return "Verification command removed.", nil
+	}
+	c.state.VerifyCommand, c.state.VerifyCwd = command, session.CWD()
+	c.trusted = c.state.gate()
+	c.saveLocked(ctx, session)
+	return "A persistent run is done only once this passes: " + command, nil
+}
+
+var errGateChanged = errors.New("the session's verification command changed meanwhile; try again")
+
+// confirmGate asks the user before a verification command read from the session file may run.
+func (c *controller) confirmGate(ctx context.Context, session extensions.Context) error {
+	c.mu.Lock()
+	asked, trusted := c.state.gate(), c.trustedLocked()
+	c.mu.Unlock()
+	if trusted {
+		return nil
+	}
+	if yes, _ := session.UI().Confirm(ctx, "Run this command to verify the persistent run?", fmt.Sprintf("%s\n\nIn %s. It was saved in the session file.", asked.command, asked.cwd), nil); !yes {
+		return fmt.Errorf("the verification command saved in this session is not confirmed: %s\nSet it with /persistent verify <command>, or remove it with /persistent verify off", asked.command)
+	}
+	c.mu.Lock()
+	c.trusted = asked
+	c.mu.Unlock()
+	return nil
+}
+
+func (c *controller) trustedLocked() bool {
+	return c.state.VerifyCommand == "" || c.state.gate() == c.trusted
+}
+
+// mayOpenLocked says whether the model may start or resume a run.
+func (c *controller) mayOpenLocked() error {
+	if !c.human {
+		return errors.New("only a direct human turn can start or resume a persistent run, once")
+	}
+	if !c.trustedLocked() {
+		return errors.New("the verification command comes from the session file: ask the user to confirm it with /persistent resume, or to set it with /persistent verify")
+	}
+	return nil
+}
+
+const reasonOnly = `{"type":"object","required":["reason"],"properties":{"reason":{"type":"string","description":%q}}}`
 
 func (c *controller) registerTools() {
-	c.api.RegisterTool(extensions.ToolDefinition{
-		Name:          "persistent_start",
-		Label:         "Persistent Start",
-		Description:   "Open an autonomous multi-round persistent run on a direct human turn when the user asks to keep working until an objective is achieved.",
-		Parameters:    startSchema,
-		ExecutionMode: engine.ToolExecutionSequential,
-		Execute: func(ctx context.Context, _ string, raw any, _ engine.AgentToolUpdateCallback, extCtx extensions.Context) (engine.AgentToolResult, error) {
-			var in struct {
-				Objective  string `json:"objective"`
-				MaxRounds  int    `json:"max_rounds"`
-				MaxMinutes int    `json:"max_minutes"`
-			}
-			if err := toolutil.Decode(raw, &in); err != nil {
-				return engine.AgentToolResult{}, err
-			}
-			c.mu.Lock()
-			defer c.mu.Unlock()
-			if !c.humanTurn {
-				return engine.AgentToolResult{}, errors.New("persistent_start: can only be called on a direct human turn")
-			}
-			if c.state.Status == StatusActive {
-				return engine.AgentToolResult{}, errors.New("persistent_start: a run is already active; stop or pause it first")
-			}
-			objective := strings.TrimSpace(in.Objective)
-			if objective == "" {
-				return engine.AgentToolResult{}, errors.New("persistent_start: objective is required")
-			}
-			clamped := false
-			maxRounds := c.cfg.DefaultMaxRounds
-			if in.MaxRounds > 0 {
-				if in.MaxRounds > c.cfg.DefaultMaxRounds {
-					clamped = true
-				} else {
-					maxRounds = in.MaxRounds
+	type input struct {
+		Objective  string
+		MaxRounds  int `json:"max_rounds"`
+		MaxMinutes int `json:"max_minutes"`
+		Seconds    int
+		Reason     string
+		Summary    string
+	}
+	for _, tool := range []struct {
+		name, label, description, parameters string
+		run                                  func(context.Context, extensions.Context, input) (map[string]any, error)
+	}{
+		{
+			"persistent_start", "Persistent Start",
+			"Open an autonomous multi-round persistent run, on a direct human turn, when the user asks to keep working until an objective is achieved. This turn is its first round.",
+			`{"type":"object","required":["objective"],"properties":{"objective":{"type":"string","description":"Concrete objective to keep working toward across autonomous rounds."},"max_rounds":{"type":"integer","minimum":1,"description":"Optional round cap, at most the user's default."},"max_minutes":{"type":"integer","minimum":1,"description":"Optional time budget in minutes, at most the user's default."}}}`,
+			func(ctx context.Context, session extensions.Context, in input) (map[string]any, error) {
+				c.mu.Lock()
+				defer c.mu.Unlock()
+				next := newState(c.cfg)
+				next.Objective = strings.TrimSpace(in.Objective)
+				switch err := c.mayOpenLocked(); {
+				case err != nil:
+					return nil, err
+				case c.state.Status == StatusActive:
+					return nil, errors.New("a run is already active; stop or pause it first")
+				case next.Objective == "":
+					return nil, errors.New("objective is required")
 				}
-			}
-			maxMinutes := c.cfg.DefaultMaxMinutes
-			if in.MaxMinutes > 0 {
-				if in.MaxMinutes > c.cfg.DefaultMaxMinutes {
-					clamped = true
-				} else {
-					maxMinutes = in.MaxMinutes
+				clamped := in.MaxRounds > next.MaxRounds || in.MaxMinutes > next.MaxMinutes
+				if in.MaxRounds > 0 {
+					next.MaxRounds = min(in.MaxRounds, next.MaxRounds)
 				}
-			}
-			verifyCmd, verifyCwd := c.state.VerifyCommand, c.state.VerifyCwd
-			next := NewIdleState(c.cfg)
-			next.Objective = objective
-			next.Status = StatusActive
-			next.Rounds = 1
-			next.MaxRounds = maxRounds
-			next.MaxMinutes = maxMinutes
-			next.StartedAt = c.now().UnixMilli()
-			next.VerifyCommand, next.VerifyCwd = verifyCmd, verifyCwd
-			c.bumpGenLocked()
-			c.roundGen = c.runGen
-			c.state = next
-			c.persistLocked(ctx)
-			c.updateUILocked(extCtx)
-			if !clamped {
-				return toolutil.TextResult(c.state.RenderStatusJSON(c.now())), nil
-			}
-			var payload map[string]any
-			_ = json.Unmarshal([]byte(c.state.RenderStatusJSON(c.now())), &payload)
-			payload["budget_clamped"] = true
-			out, _ := json.MarshalIndent(payload, "", "  ")
-			return toolutil.TextResult(string(out)), nil
+				if in.MaxMinutes > 0 {
+					next.MaxMinutes = min(in.MaxMinutes, next.MaxMinutes)
+				}
+				next.Rounds, next.VerifyCommand, next.VerifyCwd = 1, c.state.VerifyCommand, c.state.VerifyCwd
+				c.state, c.human = next, false
+				c.moveLocked(ctx, session, StatusActive, "")
+				report := c.state.report()
+				if clamped {
+					report["budget_clamped"] = true
+				}
+				return report, nil
+			},
 		},
-	})
-
-	c.api.RegisterTool(extensions.ToolDefinition{
-		Name:        "persistent_status",
-		Label:       "Persistent Status",
-		Description: "Read current persistent run status, round progress, and remaining budget.",
-		Parameters:  statusSchema,
-		Execute: func(_ context.Context, _ string, _ any, _ engine.AgentToolUpdateCallback, _ extensions.Context) (engine.AgentToolResult, error) {
-			c.mu.Lock()
-			out := c.state.RenderStatusJSON(c.now())
-			c.mu.Unlock()
-			return toolutil.TextResult(out), nil
+		{
+			"persistent_status", "Persistent Status", "Read the persistent run's status, rounds and remaining budgets.",
+			`{"type":"object","properties":{}}`,
+			func(context.Context, extensions.Context, input) (map[string]any, error) {
+				c.mu.Lock()
+				defer c.mu.Unlock()
+				c.countLocked()
+				return c.state.report(), nil
+			},
 		},
-	})
-
-	c.api.RegisterTool(extensions.ToolDefinition{
-		Name:          "persistent_wait",
-		Label:         "Persistent Wait",
-		Description:   "Wait inside the current call for an external job (CI, build, deploy) until the timer expires or new user input arrives.",
-		Parameters:    waitSchema,
-		ExecutionMode: engine.ToolExecutionSequential,
-		Execute: func(ctx context.Context, _ string, raw any, _ engine.AgentToolUpdateCallback, extCtx extensions.Context) (engine.AgentToolResult, error) {
-			var in struct {
-				Seconds int    `json:"seconds"`
-				Reason  string `json:"reason"`
-			}
-			if err := toolutil.Decode(raw, &in); err != nil {
-				return engine.AgentToolResult{}, err
-			}
-			c.mu.Lock()
-			if c.state.Status != StatusActive {
-				c.mu.Unlock()
-				return engine.AgentToolResult{}, errors.New("persistent_wait: no active persistent run")
-			}
-			if c.inFlight && c.roundGen != c.runGen {
-				c.mu.Unlock()
-				return engine.AgentToolResult{}, errors.New("persistent_wait: run changed since this round started")
-			}
-			gen := c.runGen
-			c.mu.Unlock()
-
-			woke := c.interruptibleWait(ctx, extCtx, in.Seconds, gen)
-
-			c.mu.Lock()
-			if woke == "time-limit" && c.runGen == gen && c.state.Status == StatusActive {
-				c.bumpGenLocked()
-				c.state.Status = StatusPaused
-				c.state.Reason = "time-limit"
-				c.persistLocked(ctx)
-				c.updateUILocked(extCtx)
-			}
-			status := c.state.Status
-			remMin := max(0, int(c.state.RemainingTime(c.now()).Minutes()))
-			c.mu.Unlock()
-
-			out, _ := json.MarshalIndent(map[string]any{
-				"woke":              woke,
-				"reason":            strings.TrimSpace(in.Reason),
-				"status":            status,
-				"remaining_minutes": remMin,
-			}, "", "  ")
-			return toolutil.TextResult(string(out)), nil
+		{
+			"persistent_wait", "Persistent Wait", "Wait inside this call for an external job (CI, build, deploy), until the time is up or the user writes.",
+			`{"type":"object","required":["seconds","reason"],"properties":{"seconds":{"type":"integer","minimum":1,"description":"Seconds to wait before checking the external job again."},"reason":{"type":"string","description":"What external job or event you are waiting on."}}}`,
+			func(ctx context.Context, session extensions.Context, in input) (map[string]any, error) {
+				woke, err := c.wait(ctx, session, time.Duration(max(1, in.Seconds))*time.Second)
+				if err != nil {
+					return nil, err
+				}
+				c.mu.Lock()
+				defer c.mu.Unlock()
+				c.countLocked()
+				return map[string]any{"woke": woke, "reason": in.Reason, "status": c.state.Status, "remaining_minutes": minutesLeft(c.state)}, nil
+			},
 		},
-	})
-
-	c.api.RegisterTool(extensions.ToolDefinition{
-		Name:          "persistent_pause",
-		Label:         "Persistent Pause",
-		Description:   "Pause automatic persistent rounds without discarding the objective. The wall clock keeps running.",
-		Parameters:    pauseSchema,
-		ExecutionMode: engine.ToolExecutionSequential,
-		Execute: func(ctx context.Context, _ string, raw any, _ engine.AgentToolUpdateCallback, extCtx extensions.Context) (engine.AgentToolResult, error) {
-			var in struct {
-				Reason string `json:"reason"`
-			}
-			if err := toolutil.Decode(raw, &in); err != nil {
-				return engine.AgentToolResult{}, err
-			}
-			c.mu.Lock()
-			defer c.mu.Unlock()
-			if c.state.Status != StatusActive {
-				return engine.AgentToolResult{}, errors.New("persistent_pause: no active persistent run")
-			}
-			if c.inFlight && c.roundGen != c.runGen {
-				return engine.AgentToolResult{}, errors.New("persistent_pause: run changed since this round started")
-			}
-			c.pendingRound = 0
-			c.bumpGenLocked()
-			c.state.Status = StatusPaused
-			c.state.Reason = strings.TrimSpace(in.Reason)
-			if c.state.Reason == "" {
-				c.state.Reason = "paused"
-			}
-			c.persistLocked(ctx)
-			c.updateUILocked(extCtx)
-			return toolutil.TextResult(c.state.RenderStatusJSON(c.now())), nil
+		{
+			"persistent_pause", "Persistent Pause", "Open no other round until the user resumes the run; its objective is kept.",
+			fmt.Sprintf(reasonOnly, "Why automatic rounds are being paused."),
+			func(ctx context.Context, session extensions.Context, in input) (map[string]any, error) {
+				return c.leave(ctx, session, StatusPaused, in.Reason)
+			},
 		},
-	})
-
-	c.api.RegisterTool(extensions.ToolDefinition{
-		Name:          "persistent_resume",
-		Label:         "Persistent Resume",
-		Description:   "Resume a paused persistent run on a direct human turn if budget remains.",
-		Parameters:    resumeSchema,
-		ExecutionMode: engine.ToolExecutionSequential,
-		Execute: func(ctx context.Context, _ string, _ any, _ engine.AgentToolUpdateCallback, extCtx extensions.Context) (engine.AgentToolResult, error) {
-			c.mu.Lock()
-			defer c.mu.Unlock()
-			if !c.humanTurn {
-				return engine.AgentToolResult{}, errors.New("persistent_resume: can only be called on a direct human turn")
-			}
-			if c.state.Status != StatusPaused {
-				return engine.AgentToolResult{}, errors.New("persistent_resume: no paused persistent run")
-			}
-			nextRound := c.state.Rounds + 1
-			c.state.Status = StatusActive
-			c.state.ConsecutiveErrors = 0
-			if stopReason := c.state.NextRoundDecision(nextRound, c.now()); stopReason != "" {
-				c.state.Status = StatusPaused
-				c.state.Reason = stopReason
-				c.persistLocked(ctx)
-				c.updateUILocked(extCtx)
-				return engine.AgentToolResult{}, fmt.Errorf("persistent_resume: cannot resume (%s)", stopReason)
-			}
-			c.bumpGenLocked()
-			c.roundGen = c.runGen
-			c.state.Rounds = nextRound
-			c.state.Reason = ""
-			c.persistLocked(ctx)
-			c.updateUILocked(extCtx)
-			return toolutil.TextResult(c.state.RenderStatusJSON(c.now())), nil
+		{
+			"persistent_resume", "Persistent Resume", "Resume a paused persistent run, on a direct human turn, if its budgets allow.",
+			`{"type":"object","properties":{}}`,
+			func(ctx context.Context, session extensions.Context, _ input) (map[string]any, error) {
+				c.mu.Lock()
+				defer c.mu.Unlock()
+				if err := c.mayOpenLocked(); err != nil {
+					return nil, err
+				}
+				if c.state.Status != StatusPaused {
+					return nil, errors.New("no persistent run is paused")
+				}
+				if spent := c.state.spent(); spent != "" {
+					return nil, fmt.Errorf("its budget is spent (%s): the user can renew it with /persistent resume", spent)
+				}
+				c.state.Rounds++
+				c.human = false
+				c.moveLocked(ctx, session, StatusActive, "")
+				return c.state.report(), nil
+			},
 		},
-	})
-
-	c.api.RegisterTool(extensions.ToolDefinition{
-		Name:          "persistent_finish",
-		Label:         "Persistent Finish",
-		Description:   "Complete the persistent run with verified evidence. Runs the operator verification gate if configured.",
-		Parameters:    finishSchema,
-		ExecutionMode: engine.ToolExecutionSequential,
-		Execute: func(ctx context.Context, _ string, raw any, _ engine.AgentToolUpdateCallback, extCtx extensions.Context) (engine.AgentToolResult, error) {
-			var in struct {
-				Summary string `json:"summary"`
-			}
-			if err := toolutil.Decode(raw, &in); err != nil {
-				return engine.AgentToolResult{}, err
-			}
-			c.mu.Lock()
-			defer c.mu.Unlock()
-			passed, out, err := c.finishLocked(ctx, extCtx, in.Summary)
-			if err != nil {
-				return engine.AgentToolResult{}, err
-			}
-			if !passed {
-				return engine.AgentToolResult{}, fmt.Errorf("verification gate failed; fix the issue before calling persistent_finish again\n%s", out)
-			}
-			return toolutil.TextResult(out), nil
+		{
+			"persistent_finish", "Persistent Finish", "Complete the persistent run, as your last action. The operator's verification command, if one is set, must pass.",
+			`{"type":"object","required":["summary"],"properties":{"summary":{"type":"string","description":"Short summary of what was done and how it was verified."}}}`,
+			func(ctx context.Context, session extensions.Context, in input) (map[string]any, error) {
+				return c.finish(ctx, session, strings.TrimSpace(in.Summary))
+			},
 		},
-	})
-
-	c.api.RegisterTool(extensions.ToolDefinition{
-		Name:          "persistent_stop",
-		Label:         "Persistent Stop",
-		Description:   "Stop the persistent run early and hand control back to the user.",
-		Parameters:    stopSchema,
-		ExecutionMode: engine.ToolExecutionSequential,
-		Execute: func(ctx context.Context, _ string, raw any, _ engine.AgentToolUpdateCallback, extCtx extensions.Context) (engine.AgentToolResult, error) {
-			var in struct {
-				Reason string `json:"reason"`
-			}
-			if err := toolutil.Decode(raw, &in); err != nil {
-				return engine.AgentToolResult{}, err
-			}
-			c.mu.Lock()
-			defer c.mu.Unlock()
-			if c.state.Status == StatusIdle {
-				return engine.AgentToolResult{}, errors.New("persistent_stop: no active run")
-			}
-			if c.inFlight && c.roundGen != c.runGen {
-				return engine.AgentToolResult{}, errors.New("persistent_stop: run changed since this round started")
-			}
-			c.pendingRound = 0
-			c.bumpGenLocked()
-			c.state.Status = StatusStopped
-			c.state.Reason = strings.TrimSpace(in.Reason)
-			c.persistLocked(ctx)
-			c.updateUILocked(extCtx)
-			return toolutil.TextResult(c.state.RenderStatusJSON(c.now())), nil
+		{
+			"persistent_stop", "Persistent Stop", "End the persistent run before its objective is achieved and hand control back to the user.",
+			fmt.Sprintf(reasonOnly, "Why the run is stopping and what decision is needed from the user."),
+			func(ctx context.Context, session extensions.Context, in input) (map[string]any, error) {
+				return c.leave(ctx, session, StatusStopped, in.Reason)
+			},
 		},
-	})
+	} {
+		c.api.RegisterTool(extensions.ToolDefinition{
+			Name: tool.name, Label: tool.label, Description: tool.description, Parameters: ai.JSONSchema(tool.parameters),
+			// A call waits for those before it: finishing must verify what they changed.
+			ExecutionMode: engine.ToolExecutionSequential,
+			Execute: func(ctx context.Context, _ string, raw any, _ engine.AgentToolUpdateCallback, session extensions.Context) (engine.AgentToolResult, error) {
+				var in input
+				if err := toolutil.Decode(raw, &in); err != nil {
+					return engine.AgentToolResult{}, err
+				}
+				report, err := tool.run(ctx, session, in)
+				if err != nil {
+					return engine.AgentToolResult{}, fmt.Errorf("%s: %w", tool.name, err)
+				}
+				encoded, err := json.MarshalIndent(report, "", "  ")
+				return toolutil.TextResult(string(encoded)), err
+			},
+		})
+	}
+}
+
+// leave is the model pausing or stopping its run.
+func (c *controller) leave(ctx context.Context, session extensions.Context, status Status, reason string) (map[string]any, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.state.Status != StatusActive && (status != StatusStopped || c.state.Status != StatusPaused) {
+		return nil, errors.New("no persistent run is active")
+	}
+	c.moveLocked(ctx, session, status, cmp.Or(strings.TrimSpace(reason), "by the model"))
+	return c.state.report(), nil
+}
+
+// wait returns why it ended: "timer", "user-input", or what became of the run.
+func (c *controller) wait(ctx context.Context, session extensions.Context, duration time.Duration) (string, error) {
+	timer := time.NewTimer(duration)
+	defer timer.Stop()
+	poll := time.NewTicker(waitPoll)
+	defer poll.Stop()
+	for first := true; ; first = false {
+		c.mu.Lock()
+		status, reason := c.state.Status, c.state.Reason
+		c.mu.Unlock()
+		switch {
+		case status != StatusActive && first:
+			return "", errors.New("no persistent run is active")
+		case status != StatusActive && (reason == timeLimit || reason == tokenLimit):
+			return reason, nil
+		case status != StatusActive:
+			return string(status), nil
+		case ctx.Err() != nil:
+			return "", ctx.Err()
+		case session.HasPendingMessages():
+			return "user-input", nil
+		}
+		select {
+		case <-ctx.Done():
+		case <-poll.C:
+		case <-timer.C:
+			return "timer", nil
+		}
+	}
+}
+
+func (c *controller) finish(ctx context.Context, session extensions.Context, summary string) (map[string]any, error) {
+	c.mu.Lock()
+	state := c.state
+	c.mu.Unlock()
+	if state.Status != StatusActive {
+		return nil, errors.New("no persistent run is active")
+	}
+	if summary == "" {
+		return nil, errors.New("a summary of the work and its verification is required")
+	}
+	var verified *VerificationResult
+	if state.VerifyCommand != "" {
+		result := c.verify(ctx, state.VerifyCommand, state.VerifyCwd, time.Duration(c.cfg.VerifyTimeoutSeconds)*time.Second)
+		verified = &result
+	}
+	c.mu.Lock()
+	switch {
+	case ctx.Err() != nil:
+		c.mu.Unlock()
+		return nil, ctx.Err()
+	case c.state.Status != StatusActive || c.state.gate() != state.gate():
+		c.mu.Unlock()
+		return nil, errors.New("the run changed while its verification ran")
+	}
+	c.state.LastVerification = verified
+	if verified != nil && !verified.Passed {
+		c.saveLocked(ctx, session)
+		c.mu.Unlock()
+		return nil, fmt.Errorf("the verification command failed (exit %d); fix the issue before finishing again\n%s", verified.ExitCode, verified.Output)
+	}
+	c.state.Summary = summary
+	c.moveLocked(ctx, session, StatusDone, "")
+	report := c.state.report()
+	c.mu.Unlock()
+	session.UI().Notify("Persistent mode finished: "+truncate(summary, 120), extensions.NotifyInfo)
+	return report, nil
 }

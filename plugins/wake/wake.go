@@ -53,13 +53,13 @@ type Call struct {
 	Args any    `json:"args"`
 }
 
-// marker opens every wake's text: an input carrying it never settles a held
+// Marker opens every wake's text: an input carrying it never settles a held
 // call, so a wake (routed ones come back as prompts) cannot approve one.
-const marker = "[wake "
+const Marker = "[wake "
 
 // Text is the message a wake delivers.
 func (w Wake) Text() string {
-	return marker + w.ID + "] " + w.Prompt
+	return Marker + w.ID + "] " + w.Prompt
 }
 
 // Store keeps one agent's wakes, one record each, shared by its replicas: a
@@ -487,7 +487,7 @@ func (s *Scheduler) Extension() extensions.Factory {
 			return nil, nil
 		})
 		api.On(extensions.EventInput, func(ctx context.Context, event extensions.Event, runner extensions.Context) (any, error) {
-			if input, ok := event.(extensions.InputEvent); ok && input.Source != extensions.InputExtension && !strings.Contains(input.Text, marker) {
+			if input, ok := event.(extensions.InputEvent); ok && input.Source != extensions.InputExtension && !strings.Contains(input.Text, Marker) {
 				if report := s.decide(ctx, runner.SessionManager().GetSessionID(), input.Text, runner); report != "" {
 					return extensions.InputResult{Action: extensions.InputTransform, Text: report + "\n\n" + input.Text, Images: input.Images}, nil
 				}
