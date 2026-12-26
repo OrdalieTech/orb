@@ -626,7 +626,7 @@ func TestEditorEnterOnACompletion(t *testing.T) {
 			prefix := strings.TrimPrefix(runeSlice(lines[0], 0, cursorCol), "/run ")
 			return &AutocompleteSuggestions{Items: []AutocompleteItem{{Value: "stop", Label: "stop"}, {Value: "stop-all", Label: "stop-all"}}, Prefix: prefix}
 		}})
-		press(editor, strings.Split(typed, "")...)
+		editor.SetText(typed)
 		press(editor, "\t")
 		editor.FlushAutocomplete()
 		if !editor.IsShowingAutocomplete() {
