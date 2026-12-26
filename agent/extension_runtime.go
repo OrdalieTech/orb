@@ -1256,7 +1256,7 @@ func (runtime *SessionRuntime) sendExtensionMessage(ctx context.Context, message
 	runtime.mu.Unlock()
 	if triggerTurn != nil && *triggerTurn {
 		// The run goes through the same setup as a prompt (upstream 1.2.0 #10267).
-		return runtime.runOpening(ctx, state, "", nil, appMessage, nil)
+		return runtime.runOpening(ctx, state, false, "", nil, appMessage, nil)
 	}
 	return runtime.appendCustomMessage(appMessage)
 }
@@ -1828,6 +1828,11 @@ func (runtime *SessionRuntime) promptExtensionInput(
 		return err
 	}
 	defer finishPreflight()
+	if source != extensions.InputExtension {
+		runtime.mu.Lock()
+		runtime.settlingAborted = false // the user goes on after their abort
+		runtime.mu.Unlock()
+	}
 	if state.runner.HasHandlers(extensions.EventInput) {
 		eventStreamingBehavior := streamingBehavior
 		if runtime.runIdle() {
@@ -1873,15 +1878,15 @@ func (runtime *SessionRuntime) promptExtensionInput(
 		preflightResult = nil
 	}
 	return runtime.startPrompt(text, images, streamingBehavior, preflightResult, func(began func()) error {
-		return runtime.runOpening(ctx, state, text, images, nil, began)
+		return runtime.runOpening(ctx, state, source != extensions.InputExtension, text, images, nil, began)
 	})
 }
 
 // runOpening starts a run with the prompt, or with custom when an extension's message triggers it. The run
 // is active while before_agent_start runs, so a message a handler sends joins it instead of starting
 // another (upstream _startRun).
-func (runtime *SessionRuntime) runOpening(ctx context.Context, state *extensionRuntimeState, text string, images []*ai.ImageContent, custom *harness.CustomMessage, began func()) error {
-	return runtime.runPolicies(ctx, func() error {
+func (runtime *SessionRuntime) runOpening(ctx context.Context, state *extensionRuntimeState, user bool, text string, images []*ai.ImageContent, custom *harness.CustomMessage, began func()) error {
+	return runtime.schedule(&sessionRun{ctx: ctx, user: user, start: func() error {
 		if began != nil {
 			began()
 		}
@@ -1895,7 +1900,7 @@ func (runtime *SessionRuntime) runOpening(ctx context.Context, state *extensionR
 		}
 		runtime.agent.SetRequestSystemPromptOverride(forcedPrompt)
 		return runtime.agent.Prompt(ctx, messages)
-	})
+	}})
 }
 
 // openingMessages prepares a run: it takes what extensions queued for the

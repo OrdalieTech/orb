@@ -1537,6 +1537,145 @@ func TestAgentSettledHandlerRunsStartAfterEveryHandler(t *testing.T) {
 	}
 }
 
+// An abort between two runs stops the one agent_settled handlers ask for, before its first request,
+// whichever comes first. What the user sends meanwhile runs, before it unless it was aborted.
+func TestAbortAsARunSettles(t *testing.T) {
+	for name, with := range map[string]struct{ order, asked []string }{
+		"asked, then aborted":            {[]string{"ask", "abort"}, []string{"hi"}},
+		"aborted, then asked":            {[]string{"abort", "ask"}, []string{"hi"}},
+		"aborted, then the user goes on": {[]string{"abort", "type"}, []string{"hi", "type"}},
+		"asked, aborted, then typed":     {[]string{"ask", "abort", "type"}, []string{"hi", "type"}},
+		"asked, then typed":              {[]string{"ask", "type"}, []string{"hi", "type", "ask"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cwd := t.TempDir()
+			manager, settings := extensionRuntimeDependencies(t, cwd)
+			registry := extensions.NewRegistry(cwd)
+			var runtime *SessionRuntime
+			var settled []bool
+			if err := registry.Register("<inline:abort>", func(api extensions.API) error {
+				api.On(extensions.EventAgentSettled, func(ctx context.Context, event extensions.Event, _ extensions.Context) (any, error) {
+					settled = append(settled, event.(extensions.AgentSettledEvent).Aborted)
+					if len(settled) > 1 {
+						return nil, nil
+					}
+					var err error
+					for _, step := range with.order {
+						switch step {
+						case "ask":
+							err = errors.Join(err, api.SendUserMessage(ctx, ai.NewUserText("ask"), nil))
+						case "abort":
+							runtime.Abort()
+							idle, cancel := context.WithTimeout(ctx, time.Second)
+							err = errors.Join(err, runtime.WaitForIdle(idle)) // as a handler that compacts does
+							cancel()
+						case "type":
+							err = errors.Join(err, runtime.PromptWithOptions(ctx, "type", &PromptOptions{StreamingBehavior: extensions.DeliverSteer}))
+						}
+					}
+					if err != nil {
+						t.Error(err)
+					}
+					return nil, nil
+				})
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			provider := faux.New()
+			var asked []string
+			for range 4 {
+				provider.AppendResponses([]faux.ResponseStep{faux.Factory(func(ctx context.Context, request ai.Context, _ *ai.StreamOptions, _ faux.State, _ *ai.Model) (*ai.AssistantMessage, error) {
+					if ctx.Err() != nil {
+						return nil, ctx.Err()
+					}
+					text, _ := userTextAndImages(request.Messages[len(request.Messages)-1].(*ai.UserMessage).Content)
+					asked = append(asked, text)
+					return faux.AssistantMessage("ok"), nil
+				})})
+			}
+			created := engine.NewAgent(
+				provider.StreamSimple, engine.WithInitialState(engine.AgentState{SystemPrompt: "test", Model: provider.GetModel()}),
+				engine.WithConvertToLLM(ConvertToLLM),
+			)
+			var err error
+			runtime, err = NewSessionRuntime(SessionRuntimeConfig{
+				Agent: created, SessionManager: manager, Settings: settings,
+				ExtensionRegistry: registry, ExtensionMode: extensions.ModePrint,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer runtime.Dispose()
+			if err := runtime.Prompt(context.Background(), "hi"); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(asked, with.asked) {
+				t.Fatalf("the model was asked %q, want %q; runs settled aborted: %v", asked, with.asked, settled)
+			}
+			if aborted := slices.Contains(with.order, "ask") && slices.Contains(with.order, "abort"); slices.Contains(settled, true) != aborted {
+				t.Fatalf("runs settled aborted: %v", settled)
+			}
+		})
+	}
+}
+
+// A run asked for by an agent_settled handler outlasts a prompt from an attached device that holds the
+// session as it is prepared, even one that opens no run.
+func TestWaitingRunOutlastsAReservation(t *testing.T) {
+	cwd := t.TempDir()
+	manager, settings := extensionRuntimeDependencies(t, cwd)
+	registry := extensions.NewRegistry(cwd)
+	var runtime *SessionRuntime
+	settles, held, prompted := 0, make(chan struct{}), make(chan error, 1)
+	if err := registry.Register("<inline:reserved>", func(api extensions.API) error {
+		api.On(extensions.EventAgentSettled, func(ctx context.Context, _ extensions.Event, _ extensions.Context) (any, error) {
+			if settles++; settles > 1 {
+				return nil, nil
+			}
+			go func() { prompted <- runtime.PromptControlled(context.Background(), "from the phone") }()
+			<-held
+			trigger := true
+			return nil, api.SendMessage(ctx, extensions.CustomMessage{CustomType: "next", Content: "next"}, &extensions.SendMessageOptions{TriggerTurn: &trigger})
+		})
+		api.On(extensions.EventInput, func(_ context.Context, event extensions.Event, _ extensions.Context) (any, error) {
+			if event.(extensions.InputEvent).Text != "from the phone" {
+				return nil, nil
+			}
+			close(held)
+			time.Sleep(50 * time.Millisecond)
+			return extensions.InputResult{Action: extensions.InputHandled}, nil
+		})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	provider := faux.New()
+	provider.SetResponses([]faux.ResponseStep{faux.AssistantMessage("one"), faux.AssistantMessage("two")})
+	created := engine.NewAgent(
+		provider.StreamSimple, engine.WithInitialState(engine.AgentState{SystemPrompt: "test", Model: provider.GetModel()}),
+		engine.WithConvertToLLM(ConvertToLLM),
+	)
+	var err error
+	runtime, err = NewSessionRuntime(SessionRuntimeConfig{
+		Agent: created, SessionManager: manager, Settings: settings,
+		ExtensionRegistry: registry, ExtensionMode: extensions.ModePrint,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runtime.Dispose()
+	if _, err := NewSessionControl(func() *SessionRuntime { return runtime }); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(runtime.Prompt(context.Background(), "hi"), <-prompted); err != nil {
+		t.Fatal(err)
+	}
+	if settles != 2 || !runtime.IsIdle() {
+		t.Fatalf("%d runs settled, idle: %v", settles, runtime.IsIdle())
+	}
+}
+
 func TestToolExposureActivationAndLoadoutHooks(t *testing.T) {
 	cwd := t.TempDir()
 	manager, settings := extensionRuntimeDependencies(t, cwd)

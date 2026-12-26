@@ -442,7 +442,12 @@ func (s *SessionRuntime) reserveControl(ctx context.Context) (context.Context, f
 	c.mu.Lock()
 	id := c.execution
 	c.mu.Unlock()
-	return context.WithValue(ctx, controlReservationKey{}, id), finish, nil
+	return context.WithValue(ctx, controlReservationKey{}, id), func() {
+		finish()
+		s.mu.Lock()
+		s.freeLocked()
+		s.mu.Unlock()
+	}, nil
 }
 
 func controlLeaf(s *SessionRuntime) string {

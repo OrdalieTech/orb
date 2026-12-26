@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -129,8 +130,10 @@ type SessionRuntime struct {
 	runAborted           bool
 	nested               *nestedToolCalls
 	activityOutcome      extensions.ActivityOutcome
-	emittingSettled      bool
-	deferredSettled      []func()
+	settling             *sessionRun   // set while agent_settled handlers run: the run whose end starts what they ask for
+	settlingAborted      bool          // an abort came meanwhile: what they ask for starts aborted
+	waitingRuns          []*sessionRun // asked for meanwhile, in order
+	freed                chan struct{} // closed when a run ends or a reservation is given back, for waitingRuns
 	idleWait             chan struct{}
 	extensionState       *extensionRuntimeState
 	beginReload          func() error
@@ -525,6 +528,7 @@ func (runtime *SessionRuntime) dispose(emitExtensionShutdown bool) {
 	runtime.disconnectFromAgent()
 	runtime.mu.Lock()
 	runtime.disposed = true
+	runtime.freeLocked()
 	runtime.listeners = nil
 	cancels := make([]func(), 0, len(runtime.chanCancels))
 	for _, cancel := range runtime.chanCancels {
@@ -771,7 +775,7 @@ func (runtime *SessionRuntime) RunQueued(ctx context.Context) error {
 	runtime.unlistQueued(message)
 	if user, ok := message.(*ai.UserMessage); ok && runtime.extensionState != nil {
 		text, images := userTextAndImages(user.Content)
-		return runtime.runOpening(ctx, runtime.extensionState, text, images, nil, nil)
+		return runtime.runOpening(ctx, runtime.extensionState, true, text, images, nil, nil)
 	}
 	return runtime.runPolicies(ctx, func() error { return runtime.agent.Prompt(ctx, engine.AgentMessages{message}) })
 }
@@ -803,8 +807,11 @@ func (runtime *SessionRuntime) IsIdle() bool {
 }
 
 func (runtime *SessionRuntime) idleLocked() bool {
-	active := runtime.activeRuns != 0 || runtime.compactionCancel != nil || runtime.autoCompactionCancel != nil || runtime.branchCancel != nil || runtime.retryCancel != nil
-	return !active && runtime.agent.IsIdle()
+	return !runtime.busyLocked() && len(runtime.waitingRuns) == 0 && runtime.agent.IsIdle()
+}
+
+func (runtime *SessionRuntime) busyLocked() bool {
+	return runtime.activeRuns != 0 || runtime.compactionCancel != nil || runtime.autoCompactionCancel != nil || runtime.branchCancel != nil || runtime.retryCancel != nil
 }
 
 //nolint:staticcheck // Upstream session error is observable.
@@ -1007,6 +1014,12 @@ func (runtime *SessionRuntime) Abort() {
 	retryCancel := runtime.retryCancel
 	runtime.retryCancel = nil
 	runtime.runAborted = runtime.activeRuns != 0
+	runtime.settlingAborted = runtime.settling != nil
+	if !runtime.runAborted { // between two runs, it is for those about to start
+		for _, run := range runtime.waitingRuns {
+			run.aborted = true
+		}
+	}
 	runtime.refreshIdleWaitLocked()
 	runtime.mu.Unlock()
 	if retryCancel != nil {
@@ -1101,53 +1114,133 @@ func (runtime *SessionRuntime) recordThinkingLevel() error {
 	return nil
 }
 
-func (runtime *SessionRuntime) runPolicies(ctx context.Context, start func() error) (err error) {
-	if ctx == nil {
-		ctx = context.Background()
+// sessionRun is one run of the session, from its first turn to agent_settled.
+type sessionRun struct {
+	ctx     context.Context
+	start   func() error
+	user    bool        // it answers the user, who goes before what extensions ask for
+	after   *sessionRun // asked for as agent_settled handlers ran, it waits for the end of this one
+	aborted bool        // an abort came before it began
+}
+
+// runPolicies runs start's turn and those that follow it, up to agent_settled.
+func (runtime *SessionRuntime) runPolicies(ctx context.Context, start func() error) error {
+	return runtime.schedule(&sessionRun{ctx: ctx, start: start})
+}
+
+// schedule runs run, then those asked for as it settled, and as they did. One requested by an
+// agent_settled handler starts once every handler has finished, so no reentrant agent_start interrupts
+// the notification.
+func (runtime *SessionRuntime) schedule(run *sessionRun) error {
+	if run.ctx == nil {
+		run.ctx = context.Background()
 	}
-	// A run requested by an agent_settled handler starts once every handler
-	// has finished, so no reentrant agent_start interrupts the notification.
 	runtime.mu.Lock()
-	if runtime.emittingSettled {
-		runtime.deferredSettled = append(runtime.deferredSettled, func() { _ = runtime.runPolicies(ctx, start) })
+	if runtime.settling != nil {
+		run.after, run.aborted = runtime.settling, runtime.settlingAborted
+		index := len(runtime.waitingRuns)
+		if run.user {
+			if other := slices.IndexFunc(runtime.waitingRuns, func(other *sessionRun) bool { return !other.user && !other.aborted }); other >= 0 {
+				index = other
+			}
+		}
+		runtime.waitingRuns = slices.Insert(runtime.waitingRuns, index, run)
 		runtime.mu.Unlock()
 		return nil
 	}
 	runtime.mu.Unlock()
-	// Input queued as the run settled, by a sender that still saw it going, is the next run.
-	defer func() {
-		if err == nil && ctx.Err() == nil && !runtime.aborted() && runtime.runIdle() && runtime.agent.HasQueuedMessages() {
-			err = runtime.RunQueued(ctx)
-		}
-	}()
-	defer runtime.runDeferredSettled()
-	finishControl, controlErr := runtime.beginControlRun(ctx)
-	if controlErr != nil {
-		return controlErr
+	err := runtime.run(run)
+	last := err
+	for next := runtime.waitingAfter(run); next != nil; next = runtime.waitingAfter(run) {
+		last = runtime.run(next)
 	}
-	defer finishControl()
-	// Every turn — Prompt, Continue, extension and interactive submissions —
-	// funnels through here, so this is the one place a disposed session has to
-	// refuse before the model is called and the turn is persisted.
-	if err := runtime.checkLive(); err != nil {
+	// Input queued as the last run settled, by a sender that still saw it going, is the next one.
+	if last == nil && run.ctx.Err() == nil && !runtime.aborted() && runtime.runIdle() && runtime.agent.HasQueuedMessages() {
+		return errors.Join(err, runtime.RunQueued(run.ctx))
+	}
+	return err
+}
+
+func (runtime *SessionRuntime) waitingAfter(run *sessionRun) *sessionRun {
+	runtime.mu.Lock()
+	defer runtime.mu.Unlock()
+	if index := slices.IndexFunc(runtime.waitingRuns, func(waiting *sessionRun) bool { return waiting.after == run }); index >= 0 {
+		return runtime.waitingRuns[index]
+	}
+	return nil
+}
+
+// admit begins run, which ends its control with finish. One that waited begins as soon as no other
+// goes, such as a prompt that came first, and no prompt being prepared holds the session.
+func (runtime *SessionRuntime) admit(run *sessionRun) (finish func(), err error) {
+	for {
+		runtime.mu.Lock()
+		if runtime.freed == nil {
+			runtime.freed = make(chan struct{})
+		}
+		freed := runtime.freed
+		runtime.mu.Unlock()
+		if finish, err = runtime.beginControlRun(run.ctx); err == nil {
+			// Every turn — Prompt, Continue, extension and interactive submissions —
+			// funnels through here, so this is the one place a disposed session has to
+			// refuse before the model is called and the turn is persisted.
+			if err = runtime.checkLive(); err == nil && runtime.beginRun(run) {
+				return finish, nil
+			}
+			finish()
+			err = cmp.Or(err, errRunActive)
+		}
+		if run.after == nil {
+			return nil, err
+		}
+		if errors.Is(err, errRunActive) || errors.Is(err, ErrControlBusy) {
+			select {
+			case <-freed:
+				continue
+			case <-run.ctx.Done():
+				err = run.ctx.Err()
+			}
+		}
+		runtime.mu.Lock()
+		runtime.forgetWaitingLocked(run)
+		runtime.mu.Unlock()
+		return nil, err
+	}
+}
+
+func (runtime *SessionRuntime) forgetWaitingLocked(run *sessionRun) {
+	runtime.waitingRuns = slices.DeleteFunc(runtime.waitingRuns, func(waiting *sessionRun) bool { return waiting == run })
+}
+
+// freeLocked lets the waiting runs try again.
+func (runtime *SessionRuntime) freeLocked() {
+	if runtime.freed != nil {
+		close(runtime.freed)
+		runtime.freed = nil
+	}
+}
+
+func (runtime *SessionRuntime) run(run *sessionRun) (err error) {
+	ctx, start := run.ctx, run.start
+	finishControl, err := runtime.admit(run)
+	if err != nil {
 		return err
 	}
-	if !runtime.beginRun() {
-		return errRunActive
-	}
+	defer finishControl()
 	var flushErr error
 	defer func() {
 		runtime.clearExtensionTurnState()
 		flushErr = errors.Join(flushErr, runtime.flushHeld())
-		runtime.endRunUnlessQueued(false) // a failed or aborted run ends here; a finished one has already
+		runtime.endRunUnlessQueued(run, false) // a failed or aborted run ends here; a finished one has already
 		runtime.endControlRun()
 		aborted := runtime.aborted()
 		runtime.emitExtensionSettled(ctx, aborted)
 		runtime.emit(AgentSettledEvent{Aborted: aborted})
 		runtime.mu.Lock()
-		runtime.emittingSettled = false
+		runtime.settling = nil
+		runtime.refreshIdleWaitLocked()
+		runtime.freeLocked()
 		runtime.mu.Unlock()
-		runtime.endRun()
 		// A turn's request holds the whole context once more; it is garbage now.
 		ReleaseMemory()
 		if err == nil && flushErr != nil {
@@ -1180,7 +1273,7 @@ func (runtime *SessionRuntime) runPolicies(ctx context.Context, start func() err
 		flushErr = errors.Join(flushErr, runtime.flushHeld())
 		// Input sent after the run's last look at the queue (as a hook ran, or Claude's loop
 		// returned) is its next turn: the run ends only with nothing queued.
-		if runtime.endRunUnlessQueued(true) {
+		if runtime.endRunUnlessQueued(run, true) {
 			return nil
 		}
 		start = func() error { return runtime.promptQueued(ctx) }
@@ -1190,14 +1283,16 @@ func (runtime *SessionRuntime) runPolicies(ctx context.Context, start func() err
 // endRunUnlessQueued ends the run, entering agent_settled, unless input is queued and the run may
 // take it (continueQueued, not aborted). Queueing takes the same lock (queueLocked), so whatever is
 // queued is taken by this run or finds no run going, and starts its own.
-func (runtime *SessionRuntime) endRunUnlessQueued(continueQueued bool) bool {
+func (runtime *SessionRuntime) endRunUnlessQueued(run *sessionRun, continueQueued bool) bool {
 	runtime.mu.Lock()
 	defer runtime.mu.Unlock()
 	if continueQueued && !runtime.runAborted && runtime.agent.HasQueuedMessages() {
 		return false
 	}
 	runtime.activeRuns = 0
-	runtime.emittingSettled = true
+	if runtime.settling == nil {
+		runtime.settling, runtime.settlingAborted = cmp.Or(run.after, run), false
+	}
 	return true
 }
 
@@ -1245,16 +1340,6 @@ func (runtime *SessionRuntime) aborted() bool {
 	runtime.mu.Lock()
 	defer runtime.mu.Unlock()
 	return runtime.runAborted
-}
-
-func (runtime *SessionRuntime) runDeferredSettled() {
-	runtime.mu.Lock()
-	deferred := runtime.deferredSettled
-	runtime.deferredSettled = nil
-	runtime.mu.Unlock()
-	for _, run := range deferred {
-		run()
-	}
 }
 
 func (runtime *SessionRuntime) handleAgentEvent(ctx context.Context, event engine.AgentEvent) error {
@@ -2120,23 +2205,18 @@ func (runtime *SessionRuntime) reconnectToAgent() {
 	}
 }
 
-func (runtime *SessionRuntime) beginRun() bool {
+func (runtime *SessionRuntime) beginRun(run *sessionRun) bool {
 	runtime.mu.Lock()
 	defer runtime.mu.Unlock()
-	if runtime.activeRuns != 0 {
+	if runtime.activeRuns != 0 || run.after != nil && runtime.settling != nil {
 		return false
 	}
+	runtime.forgetWaitingLocked(run)
 	runtime.activeRuns = 1
-	runtime.runAborted = false
+	runtime.runAborted = run.aborted
 	runtime.activityOutcome = "completed"
 	runtime.refreshIdleWaitLocked()
 	return true
-}
-
-func (runtime *SessionRuntime) endRun() {
-	runtime.mu.Lock()
-	runtime.refreshIdleWaitLocked()
-	runtime.mu.Unlock()
 }
 
 func (runtime *SessionRuntime) takeLastAssistant() *ai.AssistantMessage {
@@ -2382,7 +2462,7 @@ func (runtime *SessionRuntime) String() string {
 }
 
 func (runtime *SessionRuntime) refreshIdleWaitLocked() {
-	active := runtime.activeRuns != 0 || runtime.compactionCancel != nil || runtime.autoCompactionCancel != nil || runtime.branchCancel != nil || runtime.retryCancel != nil
+	active := runtime.busyLocked()
 	if active && runtime.idleWait == nil {
 		runtime.idleWait = make(chan struct{})
 	}
