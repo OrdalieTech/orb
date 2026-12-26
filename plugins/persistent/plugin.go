@@ -128,7 +128,7 @@ type controller struct {
 
 	// The turn under way.
 	going   bool // until it settles
-	stale   bool // it opened on an older round's message
+	stale   bool // it says nothing of the run: it opened on an older round's message, or ended before the run started
 	human   bool // it answers what the user typed, and has opened no run yet
 	replied bool // the model has spoken since
 	last    *ai.AssistantMessage
@@ -354,16 +354,11 @@ func (c *controller) hear(message engine.AgentMessage) {
 	switch message := message.(type) {
 	case *ai.UserMessage:
 		c.opening = c.opening && c.state.Rounds > 1 // the first round is the objective, as a user message
-		// Input handlers and image notes change a text on its way: one nobody knows is an extension's
+		// Input handlers and image notes change a text on its way: one nobody knows may be an extension's
 		// while one of theirs is awaited and none of the user's is.
 		text := userText(message)
-		if !c.sent[text] && c.typed == 0 {
-			for other := range c.sent {
-				text = other
-				break
-			}
-		}
-		c.human, c.replied = byUser(text) && !c.sent[text], false
+		written := c.sent[text] || c.typed == 0 && len(c.sent) != 0
+		c.human, c.replied = byUser(text) && !written, false
 		delete(c.sent, text)
 		if c.human {
 			c.typed = max(0, c.typed-1)
@@ -408,7 +403,7 @@ func (c *controller) settle(ctx context.Context, aborted bool, session extension
 	c.going, c.human, c.replied, c.last, c.worked, c.stale = false, false, false, nil, false, false
 	cancelled := !stale && (aborted || last != nil && last.StopReason == ai.StopReasonAborted)
 	if session.IsIdle() {
-		c.opening = false // it was lost, as when the session moved in its tree
+		c.opening = c.opening && stale // else it was lost, as when the session moved in its tree
 		if !session.HasPendingMessages() {
 			c.typed = 0
 			clear(c.sent)
@@ -537,6 +532,7 @@ func (c *controller) start(ctx context.Context, session extensions.CommandContex
 			next.VerifyCommand, next.VerifyCwd = c.state.VerifyCommand, c.state.VerifyCwd
 		}
 		c.state = next
+		c.opening, c.stale = true, c.going
 		c.moveLocked(ctx, session, StatusActive, "")
 	}
 	c.mu.Unlock()
@@ -578,9 +574,12 @@ func (c *controller) resume(ctx context.Context, session extensions.CommandConte
 		c.mu.Unlock()
 		return err
 	}
-	opening := c.opening
+	opening := c.opening && !idle
 	if spent := c.state.spent(); spent != "" && (!opening || spent != roundLimit) { // the round on its way is counted
 		c.state.Rounds, c.state.Elapsed, c.state.Tokens = 0, 0, 0
+	}
+	if idle {
+		c.opening, c.stale = true, c.going
 	}
 	c.moveLocked(ctx, session, StatusActive, "")
 	c.mu.Unlock()

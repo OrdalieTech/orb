@@ -29,6 +29,7 @@ type setup struct {
 	reply    func(call int, request ai.Context) ai.AssistantMessage
 	settings map[string]any
 	verify   func(ctx context.Context, command, cwd string) VerificationResult
+	first    extensions.Factory // a plugin whose handlers run before this one's
 	others   []extensions.Factory
 	saved    *RunState // a run the session file already holds
 	confirm  bool
@@ -98,6 +99,11 @@ func open(t *testing.T, with setup) *fixture {
 		}
 	}
 	registry := extensions.NewRegistry(dir)
+	if with.first != nil {
+		if err := registry.Register("test:first", with.first); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for i, factory := range append([]extensions.Factory{Extension(options), look}, with.others...) {
 		if err := registry.Register(fmt.Sprint("test:", i), factory); err != nil {
 			t.Fatal(err)
@@ -495,6 +501,37 @@ func TestUserSteersAfterARewrittenMessage(t *testing.T) {
 	f.wantStatus(t, StatusDone, "")
 }
 
+// What the user steers with, unknown to the plugin, does not make another plugin's queued message theirs.
+func TestSteerBeforeAnotherPluginsMessage(t *testing.T) {
+	var f *fixture
+	f = open(t, setup{
+		others: []extensions.Factory{func(api extensions.API) error {
+			api.On(extensions.EventTurnEnd, func(ctx context.Context, _ extensions.Event, _ extensions.Context) (any, error) {
+				if f.calls.Load() != 1 {
+					return nil, nil
+				}
+				return nil, errors.Join(f.Steer("And the README?"),
+					api.SendUserMessage(ctx, ai.NewUserText("Keep going until the tests pass"), &extensions.SendUserMessageOptions{DeliverAs: extensions.DeliverFollowUp}))
+			})
+			return nil
+		}},
+		reply: func(n int, _ ai.Context) ai.AssistantMessage {
+			switch n {
+			case 1:
+				return call(n, "look", nil)
+			case 3:
+				return call(n, "persistent_start", map[string]any{"objective": "from elsewhere"})
+			}
+			return text("Done.")
+		},
+	})
+	f.prompt(t, "A question")
+	f.wantStatus(t, "", "")
+	if f.calls.Load() != 4 {
+		t.Fatalf("%d model calls", f.calls.Load())
+	}
+}
+
 // An objective another plugin takes for itself opens no run.
 func TestObjectiveTakenByAnotherPlugin(t *testing.T) {
 	f := open(t, setup{
@@ -755,6 +792,36 @@ func TestBetweenRounds(t *testing.T) {
 	}
 }
 
+// A run started once the user stopped a turn, as other plugins still handle its end, is not that turn's.
+func TestStartAsAStoppedTurnSettles(t *testing.T) {
+	var f *fixture
+	var once sync.Once
+	f = open(t, setup{
+		first: func(api extensions.API) error {
+			api.On(extensions.EventAgentSettled, func(context.Context, extensions.Event, extensions.Context) (any, error) {
+				once.Do(func() { f.command(t, "start Ship the feature") })
+				return nil, nil
+			})
+			return nil
+		},
+		reply: func(n int, request ai.Context) ai.AssistantMessage {
+			switch n {
+			case 1:
+				f.Abort()
+				return text("Stopped.")
+			case 2:
+				return text("Step.")
+			}
+			return finish(n, request)
+		},
+	})
+	f.prompt(t, "A question")
+	f.wantStatus(t, StatusDone, "")
+	if got := f.saved(); got.Rounds != 2 || f.calls.Load() != 4 {
+		t.Fatalf("%d model calls, run %+v", f.calls.Load(), got)
+	}
+}
+
 // Resuming as the turn of a round paused before it began ends goes on with the next one.
 func TestResumeAsAPausedRoundEnds(t *testing.T) {
 	var f *fixture
@@ -784,6 +851,54 @@ func TestResumeAsAPausedRoundEnds(t *testing.T) {
 	})
 	f.prompt(t, "/persistent start Ship the feature")
 	f.wantStatus(t, StatusDone, "")
+}
+
+// A compaction between two rounds, here one another plugin asks for, comes before the next one, for a
+// session an attached device drives too.
+func TestCompactionBetweenRounds(t *testing.T) {
+	for _, controlled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("controlled=%v", controlled), func(t *testing.T) {
+			settles, compacted := 0, make(chan error, 1)
+			f := open(t, setup{
+				others: []extensions.Factory{func(api extensions.API) error {
+					api.On(extensions.EventAgentSettled, func(_ context.Context, _ extensions.Event, session extensions.Context) (any, error) {
+						if settles++; settles == 5 { // the first round's
+							session.Compact(&extensions.CompactOptions{
+								OnError:    func(err error) { compacted <- err },
+								OnComplete: func(sessionstore.CompactionResult) { compacted <- nil },
+							})
+						}
+						return nil, nil
+					})
+					return nil
+				}},
+				reply: func(n int, request ai.Context) ai.AssistantMessage {
+					if n > 6 { // four prompts, the first round and the summary
+						return finish(n, request)
+					}
+					return text(strings.Repeat("A long answer. ", 400))
+				},
+			})
+			ctx := t.Context()
+			if controlled {
+				control, err := agent.NewSessionControl(func() *agent.SessionRuntime { return f.AgentSession })
+				if err != nil {
+					t.Fatal(err)
+				}
+				ctx = agent.WithControlTarget(ctx, control.Target())
+			}
+			for range 4 {
+				f.prompt(t, strings.Repeat("context ", 4000))
+			}
+			if err := errors.Join(f.PromptSync(ctx, "/persistent start Ship the feature"), <-compacted); err != nil {
+				t.Fatal(err)
+			}
+			f.wantStatus(t, StatusDone, "")
+			if got := f.saved(); got.Rounds != 2 {
+				t.Fatalf("run %+v", got)
+			}
+		})
+	}
 }
 
 // A compaction ends without a turn that would open the next round.
