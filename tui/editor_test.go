@@ -616,6 +616,29 @@ func TestEditorAutocompleteMenu(t *testing.T) {
 	}
 }
 
+// Enter completes what is typed in part, and sends what is already whole.
+func TestEditorEnterOnACompletion(t *testing.T) {
+	for typed, sent := range map[string]string{"/run st": "", "/run stop": "/run stop"} {
+		editor := newTestEditor()
+		var submitted string
+		editor.OnSubmit = func(text string) { submitted = text }
+		editor.SetAutocompleteProvider(&scriptedProvider{suggest: func(lines []string, _, cursorCol int, _ bool) *AutocompleteSuggestions {
+			prefix := strings.TrimPrefix(runeSlice(lines[0], 0, cursorCol), "/run ")
+			return &AutocompleteSuggestions{Items: []AutocompleteItem{{Value: "stop", Label: "stop"}, {Value: "stop-all", Label: "stop-all"}}, Prefix: prefix}
+		}})
+		press(editor, strings.Split(typed, "")...)
+		press(editor, "\t")
+		editor.FlushAutocomplete()
+		if !editor.IsShowingAutocomplete() {
+			t.Fatalf("%q: no menu", typed)
+		}
+		press(editor, "\r")
+		if submitted != sent {
+			t.Fatalf("%q: sent %q, want %q", typed, submitted, sent)
+		}
+	}
+}
+
 func TestEditorAutocompleteDebounce(t *testing.T) {
 	provider := &scriptedProvider{}
 	provider.suggest = func(lines []string, _, cursorCol int, _ bool) *AutocompleteSuggestions {
