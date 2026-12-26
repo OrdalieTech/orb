@@ -5,7 +5,7 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
-## [0.40.0] - 2026-12-26
+## [0.40.0] - 2026-12-27
 
 Persistent mode (`orb plugins enable persistent`, off by default) keeps a conversation working on an objective, round after round, until it is done, with any model, those run by Claude Code and Antigravity included. `/persistent start <objective>` opens a run, or ask the model to keep going until the work is finished.
 
