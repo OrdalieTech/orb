@@ -1102,20 +1102,26 @@ func (runtime *SessionRuntime) WaitForIdle(ctx context.Context) error {
 	return runtime.agent.WaitForIdle(ctx)
 }
 
-// WaitForSettled waits for the run that goes, its agent_settled handlers and the runs they ask for: it is
-// not for them to call.
-func (runtime *SessionRuntime) WaitForSettled(ctx context.Context) error {
+// WaitForAborted waits for what an Abort stopped to be over: the run and its agent_settled handlers,
+// which may not call it, or the next run, which ends as it begins. A run asked for since goes on.
+func (runtime *SessionRuntime) WaitForAborted(ctx context.Context) error {
+	return runtime.waitFreed(ctx, func() bool {
+		going := runtime.busyLocked() && (runtime.activeRuns == 0 || runtime.runAborted)
+		return !going && runtime.settling == nil && !slices.ContainsFunc(runtime.waitingRuns, func(run *sessionRun) bool { return run.aborted })
+	})
+}
+
+// waitFreed waits until free, asked again as runs end or begin and as compactions end, says so.
+func (runtime *SessionRuntime) waitFreed(ctx context.Context, free func() bool) error {
 	for {
-		if err := runtime.WaitForIdle(ctx); err != nil {
-			return err
-		}
 		runtime.mu.Lock()
-		settled, freed := runtime.settling == nil && len(runtime.waitingRuns) == 0, runtime.freedLocked()
+		done, idle, freed := free(), runtime.idleWait, runtime.freedLocked()
 		runtime.mu.Unlock()
-		if settled {
+		if done {
 			return nil
 		}
 		select {
+		case <-idle:
 		case <-freed:
 		case <-ctx.Done():
 			return ctx.Err()
@@ -1167,8 +1173,8 @@ func (runtime *SessionRuntime) schedule(run *sessionRun) error {
 	runtime.mu.Lock()
 	if runtime.settling != nil {
 		run.after, run.aborted = runtime.settling, runtime.settlingAborted
-		// A device's target admitted what it sent; a compaction may change the session before this begins.
-		run.ctx = context.WithValue(run.ctx, controlTargetKey{}, nil)
+		// The target and the reservation a device's prompt came with end with its admission, before this begins.
+		run.ctx = context.WithValue(context.WithValue(run.ctx, controlTargetKey{}, nil), controlReservationKey{}, nil)
 		index := len(runtime.waitingRuns)
 		if run.user {
 			if other := slices.IndexFunc(runtime.waitingRuns, func(other *sessionRun) bool { return !other.user && !other.aborted }); other >= 0 {
@@ -1186,7 +1192,8 @@ func (runtime *SessionRuntime) schedule(run *sessionRun) error {
 		last = runtime.run(next)
 	}
 	// Input queued as the last run settled, by a sender that still saw it going, is the next one.
-	if last == nil && run.ctx.Err() == nil && !runtime.aborted() && runtime.runIdle() && runtime.agent.HasQueuedMessages() {
+	if last == nil && run.ctx.Err() == nil && !runtime.aborted() && runtime.agent.HasQueuedMessages() &&
+		runtime.waitFreed(run.ctx, func() bool { return runtime.held == 0 }) == nil && runtime.runIdle() {
 		return errors.Join(err, runtime.RunQueued(run.ctx))
 	}
 	return err

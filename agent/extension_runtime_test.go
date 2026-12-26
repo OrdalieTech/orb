@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1620,73 +1621,138 @@ func TestAbortAsARunSettles(t *testing.T) {
 	}
 }
 
-// A run asked for by an agent_settled handler outlasts what holds the session of an attached device: a
-// prompt being prepared, even one that opens no run, or a change of session that an extension cancels.
-func TestWaitingRunOutlastsAReservation(t *testing.T) {
-	for _, holder := range []string{"prompt", "change"} {
-		t.Run(holder, func(t *testing.T) { waitingRunOutlasts(t, holder == "change") })
-	}
-}
-
-func waitingRunOutlasts(t *testing.T, change bool) {
+// asSettled is a session a device can drive, where handle runs as the first run settles.
+func asSettled(t *testing.T, provider *faux.Provider, handle func(ctx context.Context, api extensions.API, runtime *SessionRuntime, control *SessionControl) error, more ...extensions.Factory) (*SessionRuntime, *SessionControl) {
 	t.Helper()
 	cwd := t.TempDir()
 	manager, settings := extensionRuntimeDependencies(t, cwd)
 	registry := extensions.NewRegistry(cwd)
 	var runtime *SessionRuntime
 	var control *SessionControl
-	settles, held, prompted := 0, make(chan struct{}), make(chan error, 1)
-	if err := registry.Register("<inline:reserved>", func(api extensions.API) error {
-		api.On(extensions.EventAgentSettled, func(ctx context.Context, _ extensions.Event, _ extensions.Context) (any, error) {
-			if settles++; settles > 1 {
-				return nil, nil
-			}
-			if change {
-				finish, err := control.BeginTransition(context.Background())
-				time.AfterFunc(50*time.Millisecond, finish)
-				prompted <- err
-			} else {
-				go func() { prompted <- runtime.PromptControlled(context.Background(), "from the phone") }()
-				<-held
-			}
-			trigger := true
-			return nil, api.SendMessage(ctx, extensions.CustomMessage{CustomType: "next", Content: "next"}, &extensions.SendMessageOptions{TriggerTurn: &trigger})
-		})
-		api.On(extensions.EventInput, func(_ context.Context, event extensions.Event, _ extensions.Context) (any, error) {
-			if event.(extensions.InputEvent).Text != "from the phone" {
-				return nil, nil
-			}
-			close(held)
-			time.Sleep(50 * time.Millisecond)
-			return extensions.InputResult{Action: extensions.InputHandled}, nil
+	var once sync.Once
+	for i, factory := range append([]extensions.Factory{func(api extensions.API) error {
+		api.On(extensions.EventAgentSettled, func(ctx context.Context, _ extensions.Event, _ extensions.Context) (_ any, err error) {
+			once.Do(func() { err = handle(ctx, api, runtime, control) })
+			return nil, err
 		})
 		return nil
-	}); err != nil {
-		t.Fatal(err)
+	}}, more...) {
+		if err := registry.Register(fmt.Sprint("test:", i), factory); err != nil {
+			t.Fatal(err)
+		}
 	}
-	provider := faux.New()
-	provider.SetResponses([]faux.ResponseStep{faux.AssistantMessage("one"), faux.AssistantMessage("two")})
 	created := engine.NewAgent(
 		provider.StreamSimple, engine.WithInitialState(engine.AgentState{SystemPrompt: "test", Model: provider.GetModel()}),
 		engine.WithConvertToLLM(ConvertToLLM),
 	)
 	var err error
-	runtime, err = NewSessionRuntime(SessionRuntimeConfig{
+	if runtime, err = NewSessionRuntime(SessionRuntimeConfig{
 		Agent: created, SessionManager: manager, Settings: settings,
 		ExtensionRegistry: registry, ExtensionMode: extensions.ModePrint,
-	})
-	if err != nil {
+	}); err != nil {
 		t.Fatal(err)
 	}
-	defer runtime.Dispose()
+	t.Cleanup(runtime.Dispose)
 	if control, err = NewSessionControl(func() *SessionRuntime { return runtime }); err != nil {
 		t.Fatal(err)
 	}
+	return runtime, control
+}
+
+// A run asked for by an agent_settled handler outlasts what holds the session of an attached device: a
+// prompt being prepared, even one that opens no run, or a change of session that an extension cancels.
+func TestWaitingRunOutlastsAReservation(t *testing.T) {
+	for _, holder := range []string{"prompt", "change"} {
+		t.Run(holder, func(t *testing.T) {
+			provider := faux.New()
+			provider.SetResponses([]faux.ResponseStep{faux.AssistantMessage("one"), faux.AssistantMessage("two")})
+			held, prompted := make(chan struct{}), make(chan error, 1)
+			runtime, _ := asSettled(t, provider, func(ctx context.Context, api extensions.API, runtime *SessionRuntime, control *SessionControl) error {
+				if holder == "change" {
+					finish, err := control.BeginTransition(context.Background())
+					time.AfterFunc(50*time.Millisecond, finish)
+					prompted <- err
+				} else {
+					go func() { prompted <- runtime.PromptControlled(context.Background(), "from the phone") }()
+					<-held
+				}
+				trigger := true
+				return api.SendMessage(ctx, extensions.CustomMessage{CustomType: "next", Content: "next"}, &extensions.SendMessageOptions{TriggerTurn: &trigger})
+			}, func(api extensions.API) error {
+				api.On(extensions.EventInput, func(_ context.Context, event extensions.Event, _ extensions.Context) (any, error) {
+					if event.(extensions.InputEvent).Text != "from the phone" {
+						return nil, nil
+					}
+					close(held)
+					time.Sleep(50 * time.Millisecond)
+					return extensions.InputResult{Action: extensions.InputHandled}, nil
+				})
+				return nil
+			})
+			if err := errors.Join(runtime.Prompt(context.Background(), "hi"), <-prompted); err != nil {
+				t.Fatal(err)
+			}
+			if left := provider.PendingResponseCount(); left != 0 || !runtime.IsIdle() {
+				t.Fatalf("%d runs missing, idle: %v", left, runtime.IsIdle())
+			}
+		})
+	}
+}
+
+// A prompt that waited has an execution of its own, by which a device steers and stops it, though the one
+// it was admitted with ends only once the client has its answer.
+func TestWaitingPromptHasAnExecution(t *testing.T) {
+	var control *SessionControl
+	execution := ""
+	provider := faux.New()
+	provider.SetResponses([]faux.ResponseStep{faux.AssistantMessage("one"), faux.Factory(func(context.Context, ai.Context, *ai.StreamOptions, faux.State, *ai.Model) (*ai.AssistantMessage, error) {
+		time.Sleep(50 * time.Millisecond)
+		execution = control.Target().ExecutionID
+		return faux.AssistantMessage("two"), nil
+	})})
+	prompted := make(chan error, 1)
+	runtime, control := asSettled(t, provider, func(_ context.Context, _ extensions.API, runtime *SessionRuntime, _ *SessionControl) error {
+		admitted := make(chan struct{})
+		go func() {
+			prompted <- runtime.PromptWithOptions(context.Background(), "more", &PromptOptions{PreflightResult: func(InputDisposition) {
+				close(admitted)
+				time.Sleep(20 * time.Millisecond)
+			}})
+		}()
+		<-admitted
+		return nil
+	})
 	if err := errors.Join(runtime.Prompt(context.Background(), "hi"), <-prompted); err != nil {
 		t.Fatal(err)
 	}
-	if settles != 2 || !runtime.IsIdle() {
-		t.Fatalf("%d runs settled, idle: %v", settles, runtime.IsIdle())
+	if execution == "" {
+		t.Fatal("no execution as the prompt ran")
+	}
+}
+
+// What the user queued as a run settled, with a compaction asked for meanwhile, is sent after it.
+func TestQueuedMessageWaitsForACompaction(t *testing.T) {
+	var compacted atomic.Bool
+	provider := faux.New()
+	provider.SetResponses([]faux.ResponseStep{faux.AssistantMessage("one"), faux.Factory(func(context.Context, ai.Context, *ai.StreamOptions, faux.State, *ai.Model) (*ai.AssistantMessage, error) {
+		if !compacted.Load() {
+			t.Error("sent during the compaction")
+		}
+		return faux.AssistantMessage("two"), nil
+	})})
+	runtime, _ := asSettled(t, provider, func(_ context.Context, _ extensions.API, runtime *SessionRuntime, _ *SessionControl) error {
+		release := runtime.hold()
+		time.AfterFunc(50*time.Millisecond, func() {
+			compacted.Store(true)
+			release()
+		})
+		return runtime.Steer("later")
+	})
+	if err := runtime.Prompt(context.Background(), "hi"); err != nil {
+		t.Fatal(err)
+	}
+	if left := provider.PendingResponseCount(); left != 0 {
+		t.Fatal("the queued message was not sent")
 	}
 }
 

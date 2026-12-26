@@ -231,14 +231,7 @@ func (mode *server) bindReplacement(session *agent.SessionRuntime) error {
 			if dispatched != nil {
 				dispatched()
 			}
-			// The prompt goes on with another run, such as one an agent_settled handler asked for.
-			mode.promptMu.Lock()
-			if mode.prompting && mode.promptEnded {
-				mode.promptEnded = false
-				close(mode.promptDone)
-				mode.promptDone = make(chan struct{})
-			}
-			mode.promptMu.Unlock()
+			mode.promptGoesOn() // with another run, such as one an agent_settled handler asked for
 		}
 		// Marked before the client can hear it: a prompt sent on agent_end waits for the run to return.
 		if end, ok := event.(agent.SessionAgentEndEvent); ok && !end.WillRetry {
@@ -441,7 +434,7 @@ func (mode *server) answer(session *agent.SessionRuntime, command Command) *Resp
 		return success(dispositionData{disposition})
 	case "abort":
 		session.Abort()
-		_ = session.WaitForSettled(mode.ctx) // sent between two runs, it stops the second one as it starts
+		_ = session.WaitForAborted(mode.ctx)
 		return success()
 	case "clear_queue":
 		cleared := session.ClearQueue()
@@ -758,8 +751,20 @@ func (mode *server) runReturned() error {
 	}
 }
 
+// promptGoesOn says that the prompt whose run ended is not only returning: nothing waits for it.
+func (mode *server) promptGoesOn() {
+	mode.promptMu.Lock()
+	defer mode.promptMu.Unlock()
+	if mode.prompting && mode.promptEnded {
+		mode.promptEnded = false
+		close(mode.promptDone)
+		mode.promptDone = make(chan struct{})
+	}
+}
+
 // commandAsks lets the input after the command under way through as it opens a dialog.
 func (mode *server) commandAsks() {
+	mode.promptGoesOn()
 	mode.mu.Lock()
 	dispatched := mode.commandInput
 	mode.commandInput = nil
