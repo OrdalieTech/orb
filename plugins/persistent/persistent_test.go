@@ -652,20 +652,27 @@ func TestResumeDuringARound(t *testing.T) {
 
 // /persistent stop ends the round under way, its verification included.
 func TestStopEndsTheRoundUnderWay(t *testing.T) {
-	t.Run("model", func(t *testing.T) {
-		var f *fixture
-		f = open(t, setup{reply: func(n int, _ ai.Context) ai.AssistantMessage {
-			if n == 2 {
-				f.command(t, "stop")
+	for _, commands := range [][]string{{"stop"}, {"pause", "stop"}} {
+		t.Run(strings.Join(commands, ", then "), func(t *testing.T) {
+			var f *fixture
+			f = open(t, setup{reply: func(n int, _ ai.Context) ai.AssistantMessage {
+				if n == 2 {
+					for _, command := range commands {
+						f.command(t, command)
+					}
+				}
+				if n > 5 {
+					return text("Not stopped.")
+				}
+				return call(n, "look", nil)
+			}})
+			f.prompt(t, "/persistent start Ship the feature")
+			f.wantStatus(t, StatusStopped, "by the user")
+			if got := f.calls.Load(); got > 2 {
+				t.Fatalf("%d model calls after the stop", got-2)
 			}
-			return call(n, "look", nil)
-		}})
-		f.prompt(t, "/persistent start Ship the feature")
-		f.wantStatus(t, StatusStopped, "by the user")
-		if got := f.calls.Load(); got > 2 {
-			t.Fatalf("%d model calls after the stop", got-2)
-		}
-	})
+		})
+	}
 	t.Run("verification", func(t *testing.T) {
 		var f *fixture
 		f = open(t, setup{
@@ -703,7 +710,7 @@ func TestStopEndsTheRoundUnderWay(t *testing.T) {
 			t.Fatalf("%d model calls, want one round and one answer", got)
 		}
 	})
-	// A paused run has no round under way: the user's own turn goes on.
+	// The turn under way is the user's own: it goes on.
 	t.Run("paused", func(t *testing.T) {
 		var f *fixture
 		f = open(t, setup{saved: &RunState{Version: 1, Objective: "x", Status: StatusPaused, MaxRounds: 5, MaxMinutes: 5, MaxTokens: 5}, reply: func(n int, _ ai.Context) ai.AssistantMessage {

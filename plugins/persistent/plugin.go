@@ -128,6 +128,7 @@ type controller struct {
 
 	// The turn under way.
 	going   bool // until it settles
+	ours    bool // it is a round of the run, which may have been paused since
 	stale   bool // it says nothing of the run: it opened on an older round's message, or ended before the run started
 	human   bool // it answers what the user typed, and has opened no run yet
 	replied bool // the model has spoken since
@@ -173,7 +174,7 @@ func (c *controller) moveLocked(ctx context.Context, session extensions.Context,
 		c.expiry = nil
 	}
 	if status == StatusActive {
-		c.failed, c.idle = 0, 0
+		c.failed, c.idle, c.ours = 0, 0, c.going
 		c.expiry = time.AfterFunc(c.state.timeLeft(), func() { c.enforce(session) })
 	}
 	c.saveLocked(ctx, session)
@@ -302,7 +303,7 @@ func (c *controller) registerHooks() {
 	})
 	on(extensions.EventAgentStart, func(context.Context, extensions.Event, extensions.Context) any {
 		c.mu.Lock()
-		c.going = true
+		c.going, c.ours = true, c.ours || c.state.Status == StatusActive
 		c.mu.Unlock()
 		return nil
 	})
@@ -400,7 +401,7 @@ func assistant(message engine.AgentMessage) *ai.AssistantMessage {
 func (c *controller) settle(ctx context.Context, aborted bool, session extensions.Context) {
 	c.mu.Lock()
 	last, worked, stale := c.last, c.worked, c.stale
-	c.going, c.human, c.replied, c.last, c.worked, c.stale = false, false, false, nil, false, false
+	c.going, c.ours, c.human, c.replied, c.last, c.worked, c.stale = false, false, false, false, nil, false, false
 	cancelled := !stale && (aborted || last != nil && last.StopReason == ai.StopReasonAborted)
 	if session.IsIdle() {
 		c.opening = c.opening && stale // else it was lost, as when the session moved in its tree
@@ -596,15 +597,15 @@ func (c *controller) resume(ctx context.Context, session extensions.CommandConte
 
 func (c *controller) stop(ctx context.Context, session extensions.Context, reason string) (string, error) {
 	c.mu.Lock()
-	active := c.state.Status == StatusActive
-	if !active && c.state.Status != StatusPaused {
+	round := c.state.Status == StatusActive || c.ours
+	if c.state.Status != StatusActive && c.state.Status != StatusPaused {
 		c.mu.Unlock()
 		return "", errors.New("no persistent run is active")
 	}
 	c.human = false
 	c.moveLocked(ctx, session, StatusStopped, cmp.Or(reason, "by the user"))
 	c.mu.Unlock()
-	if active {
+	if round {
 		session.Abort()
 	}
 	return "Persistent mode stopped.", nil
