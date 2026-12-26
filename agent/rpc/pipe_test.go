@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"slices"
 	"sync"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/OrdalieTech/orb/agent"
 	"github.com/OrdalieTech/orb/agent/config"
+	"github.com/OrdalieTech/orb/agent/extensions"
 	"github.com/OrdalieTech/orb/agent/rpc"
 	sessionstore "github.com/OrdalieTech/orb/agent/session"
 	"github.com/OrdalieTech/orb/ai"
@@ -50,7 +52,7 @@ func newPipeRuntime(t *testing.T) *agent.AgentSessionRuntime {
 	return newPipeRuntimeWith(t, provider)
 }
 
-func newPipeRuntimeWith(t *testing.T, provider *faux.Provider) *agent.AgentSessionRuntime {
+func newPipeRuntimeWith(t *testing.T, provider *faux.Provider, plugins ...extensions.Factory) *agent.AgentSessionRuntime {
 	t.Helper()
 	const cwd, agentDir = "/orb-rpc-pipe/workspace", "/orb-rpc-pipe/agent"
 	now := func() int64 { return fixedNow }
@@ -70,8 +72,14 @@ func newPipeRuntimeWith(t *testing.T, provider *faux.Provider) *agent.AgentSessi
 	if err != nil {
 		t.Fatal(err)
 	}
+	extensionRegistry := extensions.NewRegistry(cwd)
+	for i, plugin := range plugins {
+		if err := extensionRegistry.Register(fmt.Sprint("test:", i), plugin); err != nil {
+			t.Fatal(err)
+		}
+	}
 	runtime, err := agent.NewAgentSessionRuntime(context.Background(), agent.AgentSessionOptions{
-		CWD: cwd, AgentDir: agentDir, Model: provider.GetModel(), ThinkingLevel: ai.ModelThinkingOff,
+		CWD: cwd, AgentDir: agentDir, Model: provider.GetModel(), ExtensionRegistry: extensionRegistry, ThinkingLevel: ai.ModelThinkingOff,
 		StreamFn: provider.StreamSimple, Clock: now, NoTools: "all",
 		GetAPIKey: func(context.Context, ai.ProviderID) (*string, error) {
 			key := "fixture-key"
