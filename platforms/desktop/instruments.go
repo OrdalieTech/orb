@@ -92,6 +92,8 @@ func drawIcon(pt *ui.Painter, kind string, r ui.Rect, ink s.Color) {
 	case "attach":
 		line(8, 3, 8, 13)
 		line(3, 8, 13, 8)
+	case "folder":
+		line(1.5, 4, 6, 4, 7.5, 6, 14.5, 6, 14.5, 13, 1.5, 13, 1.5, 4)
 	}
 }
 

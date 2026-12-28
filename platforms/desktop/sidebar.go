@@ -117,8 +117,12 @@ type sbItem struct {
 	hue                    int
 	modified, since        int64
 	client                 string // "file" or "term" for a client tab
-	group                  string // set on a date label alone: Today, Yesterday, Last 7 days, ...
-	first                  bool   // the label heading the list
+	group        string // set on a date label alone: Today, Yesterday, Last 7 days, ...
+	folderHead   string // set on a sidebar folder header row alone
+	folderCount  int
+	folderClosed bool
+	inFolder     string // set on rows grouped under a sidebar folder
+	first        bool   // the label heading the list
 	unread                 int
 	trace                  *Trace
 	entry                  Entry
@@ -167,7 +171,7 @@ func (a *app) sbItems() []sbItem {
 			a.sbHeld = append(a.sbHeld, it.key)
 		}
 	}
-	out = withGroups(out, time.Now())
+	out = a.withFolders(out, time.Now())
 	if n := a.o.home.Older; n > 0 {
 		out = append(out, sbItem{key: "older", older: n})
 	}
@@ -392,7 +396,15 @@ func (a *app) sbRowView(it sbItem) {
 		return
 	}
 	pal := p()
-	slot := ui.Column().Key("sb:"+it.key).Style(s.Width(s.Fill), s.Padding(0, 0, 2, 0))
+	padLeft := float32(0)
+	if it.inFolder != "" {
+		padLeft = 10
+	}
+	slot := ui.Column().Key("sb:"+it.key).Style(s.Width(s.Fill), s.Padding(0, 0, 2, padLeft))
+	if it.folderHead != "" {
+		slot.Children(func() { a.folderHeadRow(it) })
+		return
+	}
 	if it.group != "" {
 		slot.Children(func() { dateHead(it.group, it.first) })
 		return
@@ -483,6 +495,7 @@ func (a *app) sbRow(item *ui.Store[sbItem], active s.Color) {
 			case t != nil:
 				a.refreshItem(m, t.ID)
 				m.Item("Rename…").OnClick(func() { a.renameTab(*t); a.bump() })
+				a.folderMenu(m, folderKey(it))
 				m.Item("Terminal").Shortcut(cmd, ui.KeyJ).OnClick(func() { a.terminalOf(t.ID); a.bump() })
 				if e := it.entry; e.Key != "" {
 					m.Separator()
@@ -491,6 +504,7 @@ func (a *app) sbRow(item *ui.Store[sbItem], active s.Color) {
 			case it.client != "":
 				m.Item("Close").Shortcut(cmd, ui.KeyW).OnClick(func() { a.close(it.tab); a.bump() })
 			default:
+				a.folderMenu(m, folderKey(it))
 				a.threadMenu(m, it.entry)
 			}
 		}))
@@ -719,6 +733,7 @@ func (a *app) sidebar() {
 			// No wordmark: beside macOS's window buttons it only crowded them (owner, 2026-12-21).
 			// The empty head still drags the window.
 			ui.Box().Style(s.Grow(1), s.Basis(0))
+			sqButton("sb-folder", "folder", "New folder").OnClick(func() { a.promptNewFolder(""); a.bump() })
 			sqButton("sb-search", "search", "Search  "+keys("K")).OnClick(func() { a.openPalette(); a.bump() })
 			sqButton("sb-new", "plus", "New conversation  "+keys("N")).OnClick(func() { a.newConversation(); a.bump() })
 		})

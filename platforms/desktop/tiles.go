@@ -1195,6 +1195,7 @@ type keptLayout struct {
 
 // loadTiles brings back the last launch's workspaces, or a lone Home screen without one.
 func (a *app) loadTiles() {
+	a.loadFolders()
 	a.root = &tile{}
 	a.active = a.root
 	a.home = true
