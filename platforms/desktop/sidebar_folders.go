@@ -366,83 +366,82 @@ func (a *app) setDropTarget(id string, over bool) {
 
 func (a *app) folderHeadRow(it sbItem) {
 	pal := p()
-	top := float32(10)
+	top := float32(14)
 	if it.first {
-		top = 4
+		top = 6
 	}
 	chev := "down"
 	if it.folderClosed {
 		chev = "chevron"
 	}
 	dropID := "folder:" + it.folderHead
-	row := ui.Row().Label("Folder "+it.folderHead).Role(ui.RoleButton).Style(
-		s.Width(s.Fill), s.Padding(top, 8, 4, 6), s.Gap(5), s.Radius(rowR), s.Align(s.Center),
-		s.Cursor(s.CursorPointer),
-		s.Dynamic(func() s.Attr {
-			_ = a.rev.Get()
-			if a.folderDrop == dropID {
-				return s.Of(s.Background(pal.onSide()))
+	ui.Column().Style(s.Width(s.Fill), s.Padding(top-4, 0, 2, 0)).Children(func() {
+		row := ui.Row().Label("Folder "+it.folderHead).Role(ui.RoleButton).Style(
+			s.Width(s.Fill), s.Padding(4, 8, 4, 8), s.Gap(6), s.Radius(rowR), s.Align(s.Center),
+			s.Cursor(s.CursorPointer),
+			s.Dynamic(func() s.Attr {
+				_ = a.rev.Get()
+				if a.folderDrop == dropID {
+					return s.Of(s.Background(pal.sunk))
+				}
+				return s.Of(s.Background(s.Transparent), s.Hover(s.Background(pal.onSide())))
+			}),
+			ui.Animate(&ui.Transition{Animation: hovering, Colors: true}),
+		).Unselectable().Children(func() {
+			ui.Text(it.folderHead).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.FontSize(labelSize), s.TextColor(pal.faint), s.SingleLine(true), s.Ellipsis("…"))
+			ui.Text(fmt.Sprintf("%d", it.folderCount)).Style(s.Font(machine), s.FontSize(labelSize), s.TextColor(pal.faint), s.SingleLine(true), s.NoShrink(true))
+			icon(chev, 10, pal.faint)
+		})
+		onPress(row, func() {
+			a.toggleFolder(it.folderHead)
+			a.bump()
+		})
+		// Dragging a folder reorders folders; dropping a conversation onto a folder moves it there.
+		row.Drag(folderDrag{name: it.folderHead})
+		row.OnDragOver(func(v folderDrag, over bool) {
+			if v.name != it.folderHead {
+				a.setDropTarget(dropID, over)
 			}
-			return s.Of(s.Background(s.Transparent), s.Hover(s.Background(pal.sunk)))
-		}),
-		ui.Animate(&ui.Transition{Animation: hovering, Colors: true}),
-	).DrawOver(func(pt *ui.Painter, r ui.Rect) {
-		if a.folderDrop == dropID {
-			pt.Fill(ui.Rect{X: r.X + 4, Y: r.Y, W: max(0, r.W-8), H: 2}, pal.active, 1)
-		}
-	}).Unselectable().Children(func() {
-		icon(chev, 10, pal.faint)
-		icon("folder", 12, pal.mute)
-		ui.Text(it.folderHead).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.FontSize(labelSize), s.FontWeight(s.Weight(medium)), s.TextColor(pal.mute), s.SingleLine(true), s.Ellipsis("…"))
-		ui.Text(fmt.Sprintf("%d", it.folderCount)).Style(s.Font(machine), s.FontSize(labelSize), s.TextColor(pal.faint), s.SingleLine(true), s.NoShrink(true))
-	})
-	onPress(row, func() {
-		a.toggleFolder(it.folderHead)
-		a.bump()
-	})
-	// Dragging a folder reorders folders; dropping a conversation onto a folder moves it there.
-	row.Drag(folderDrag{name: it.folderHead})
-	row.OnDragOver(func(v folderDrag, over bool) {
-		if v.name != it.folderHead {
-			a.setDropTarget(dropID, over)
-		}
-	})
-	row.OnDrop(func(v folderDrag, _ ui.Point) {
-		a.folderDrop = ""
-		a.moveFolder(v.name, it.folderHead)
-		a.bump()
-	})
-	row.OnDragOver(func(v carried, over bool) {
-		if a.carriedKey(v) != "" {
-			a.setDropTarget(dropID, over)
-		}
-	})
-	row.OnDrop(func(v carried, _ ui.Point) {
-		a.folderDrop = ""
-		if k := a.carriedKey(v); k != "" {
-			a.moveItemToFolder(k, it.folderHead, "")
-			a.bump()
-		}
-	})
-	row.ContextMenu(panelMenu(func(m *ui.Menu) {
-		m.Item("Rename folder…").OnClick(func() {
-			a.promptRenameFolder(it.folderHead)
+		})
+		row.OnDrop(func(v folderDrag, _ ui.Point) {
+			a.folderDrop = ""
+			a.moveFolder(v.name, it.folderHead)
 			a.bump()
 		})
-		m.Item("Delete folder").OnClick(func() {
-			a.deleteFolder(it.folderHead)
-			a.bump()
+		row.OnDragOver(func(v carried, over bool) {
+			if a.carriedKey(v) != "" {
+				a.setDropTarget(dropID, over)
+			}
 		})
-	}))
+		row.OnDrop(func(v carried, _ ui.Point) {
+			a.folderDrop = ""
+			if k := a.carriedKey(v); k != "" {
+				a.moveItemToFolder(k, it.folderHead, "")
+				a.bump()
+			}
+		})
+		row.ContextMenu(panelMenu(func(m *ui.Menu) {
+			m.Item("Rename folder…").OnClick(func() {
+				a.promptRenameFolder(it.folderHead)
+				a.bump()
+			})
+			m.Item("Delete folder").OnClick(func() {
+				a.deleteFolder(it.folderHead)
+				a.bump()
+			})
+		}))
+	})
 }
 
 func (a *app) attachRowDrop(row ui.Element, item *ui.Store[sbItem]) {
 	dropID := "row:" + item.Peek().key
-	row.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+	row.Style(s.Dynamic(func() s.Attr {
+		_ = a.rev.Get()
 		if a.folderDrop == dropID {
-			pt.Fill(ui.Rect{X: r.X + 4, Y: r.Y, W: max(0, r.W-8), H: 2}, p().active, 1)
+			return s.Of(s.Background(p().onSide()))
 		}
-	})
+		return s.Of()
+	}))
 	row.OnDragOver(func(v carried, over bool) {
 		it := item.Peek()
 		k := a.carriedKey(v)
@@ -472,11 +471,13 @@ func (a *app) attachRowDrop(row ui.Element, item *ui.Store[sbItem]) {
 
 func (a *app) attachGroupDrop(head ui.Element, groupKey string) {
 	dropID := "group:" + groupKey
-	head.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+	head.Style(s.Radius(rowR), s.Dynamic(func() s.Attr {
+		_ = a.rev.Get()
 		if a.folderDrop == dropID {
-			pt.Fill(ui.Rect{X: r.X + 4, Y: r.Y + r.H - 2, W: max(0, r.W-8), H: 2}, p().active, 1)
+			return s.Of(s.Background(p().onSide()))
 		}
-	})
+		return s.Of()
+	}))
 	head.OnDragOver(func(v carried, over bool) {
 		if k := a.carriedKey(v); k != "" && a.folders != nil && a.folders.ByKey[k] != "" {
 			a.setDropTarget(dropID, over)

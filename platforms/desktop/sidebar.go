@@ -396,11 +396,7 @@ func (a *app) sbRowView(it sbItem) {
 		return
 	}
 	pal := p()
-	padLeft := float32(0)
-	if it.inFolder != "" {
-		padLeft = 10
-	}
-	slot := ui.Column().Key("sb:"+it.key).Style(s.Width(s.Fill), s.Padding(0, 0, 2, padLeft))
+	slot := ui.Column().Key("sb:"+it.key).Style(s.Width(s.Fill), s.Padding(0, 0, 2, 0))
 	if it.folderHead != "" {
 		slot.Children(func() { a.folderHeadRow(it) })
 		return
