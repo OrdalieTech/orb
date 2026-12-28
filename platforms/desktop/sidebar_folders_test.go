@@ -36,8 +36,12 @@ func TestSidebarFoldersGroupingAndPersistence(t *testing.T) {
 	a.folders = append(a.folders, sidebarFolder{Name: "Work"}, sidebarFolder{Name: "Personal"})
 	a.moveItemToFolder("t:me|b", "Work", "")
 	a.moveItemToFolder("t:me|c", "Work", "")
-	if got, want := keysOf(a.withFolders(rows, now)), []string{"folder:Work", "t:me|c", "t:me|b", "folder:Personal", "group:Today", "t:me|a"}; !slices.Equal(got, want) {
+	grouped := a.withFolders(rows, now)
+	if got, want := keysOf(grouped), []string{"folder:Work", "t:me|c", "t:me|b", "folder:Personal", "group:Today", "t:me|a"}; !slices.Equal(got, want) {
 		t.Fatalf("grouped = %v, want %v", got, want)
+	}
+	if grouped[4].first {
+		t.Fatal("first date label below folders kept first=true")
 	}
 
 	// Reorder both upward and downward (folders + conversations inside a folder).

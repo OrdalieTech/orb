@@ -163,7 +163,11 @@ func (a *app) withFolders(rows []sbItem, now time.Time) []sbItem {
 			ungrouped = append(ungrouped, it)
 		}
 	}
-	return append(out, withGroups(ungrouped, now)...)
+	rest := withGroups(ungrouped, now)
+	if len(out) > 0 && len(rest) > 0 {
+		rest[0].first = false
+	}
+	return append(out, rest...)
 }
 
 func onDrop[T any](a *app, el ui.Element, id string, bg func() s.Color, accept func(T) bool, drop func(T)) {
@@ -205,19 +209,19 @@ func (a *app) folderHeadRow(it sbItem) {
 	if it.folderClosed {
 		chev = "chevron"
 	}
-	ui.Column().Style(s.Width(s.Fill), s.Padding(top-4, 0, 2, 0)).Children(func() {
+	col := ui.Column().Style(s.Width(s.Fill), s.Padding(top-4, 0, 2, 0)).Children(func() {
 		row := ui.Row().Label("Folder "+it.folderHead).Role(ui.RoleButton).Style(
 			s.Width(s.Fill), s.Padding(4, 8, 4, 8), s.Gap(6), s.Radius(rowR), s.Align(s.Center), s.Cursor(s.CursorPointer),
 			s.Dynamic(func() s.Attr {
 				_ = a.rev.Get()
 				if a.folderDrop == dropID {
-					return s.Of(s.Background(pal.sunk))
+					return s.Of(s.Background(pal.track))
 				}
 				return s.Of(s.Background(s.Transparent), s.Hover(s.Background(pal.onSide())))
 			}),
 			ui.Animate(&ui.Transition{Animation: hovering, Colors: true}),
 		).Unselectable().Children(func() {
-			ui.Text(it.folderHead).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.FontSize(labelSize), s.TextColor(pal.faint), s.SingleLine(true), s.Ellipsis("…"))
+			ui.Text(it.folderHead).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.FontSize(labelSize), s.TextColor(pal.faint), s.SingleLine(true), s.Ellipsis("…")).Tooltip(it.folderHead)
 			ui.Text(fmt.Sprintf("%d", it.folderCount)).Style(s.Font(machine), s.FontSize(labelSize), s.TextColor(pal.faint), s.SingleLine(true), s.NoShrink(true))
 			icon(chev, 10, pal.faint)
 		})
@@ -229,8 +233,6 @@ func (a *app) folderHeadRow(it sbItem) {
 			}
 		})
 		row.Drag(folderDrag{name: it.folderHead})
-		onDrop(a, row, dropID, nil, func(v folderDrag) bool { return v.name != it.folderHead }, func(v folderDrag) { a.moveFolder(v.name, it.folderHead) })
-		onDrop(a, row, dropID, nil, func(v carried) bool { return a.carriedKey(v) != "" }, func(v carried) { a.moveItemToFolder(a.carriedKey(v), it.folderHead, "") })
 		row.ContextMenu(panelMenu(func(m *ui.Menu) {
 			m.Item("Rename folder…").OnClick(func() {
 				a.rename = &renaming{title: "rename folder", name: it.folderHead, apply: func(name string) { a.renameFolder(it.folderHead, name) }}
@@ -243,14 +245,14 @@ func (a *app) folderHeadRow(it sbItem) {
 			})
 		}))
 	})
+	onDrop(a, col, dropID, nil, func(v folderDrag) bool { return v.name != it.folderHead }, func(v folderDrag) { a.moveFolder(v.name, it.folderHead) })
+	onDrop(a, col, dropID, nil, func(v carried) bool { return a.carriedKey(v) != "" }, func(v carried) { a.moveItemToFolder(a.carriedKey(v), it.folderHead, "") })
 }
 
-func (a *app) attachRowDrop(row ui.Element, item *ui.Store[sbItem]) {
-	if it := item.Peek(); it.inFolder != "" {
-		onDrop(a, row, "row:"+it.key, func() s.Color { return p().onSide() },
-			func(v carried) bool { k := a.carriedKey(v); return k != "" && k != folderKey(it) },
-			func(v carried) { a.moveItemToFolder(a.carriedKey(v), it.inFolder, folderKey(it)) })
-	}
+func (a *app) attachRowDrop(slot ui.Element, it sbItem) {
+	onDrop(a, slot, "row:"+it.key, nil,
+		func(v carried) bool { k := a.carriedKey(v); return k != "" && k != folderKey(it) },
+		func(v carried) { a.moveItemToFolder(a.carriedKey(v), it.inFolder, folderKey(it)) })
 }
 
 func (a *app) folderMenu(m *ui.Menu, key string) {
@@ -282,12 +284,14 @@ func (a *app) folderMenu(m *ui.Menu, key string) {
 
 func (a *app) promptNewFolder(assignKey string) {
 	a.rename = &renaming{title: "new folder", apply: func(name string) {
-		if name = strings.TrimSpace(name); name != "" {
-			if a.folderAt(name) < 0 {
-				a.folders = append(a.folders, sidebarFolder{Name: name})
-				a.saveTiles()
-			}
+		if name = strings.TrimSpace(name); name == "" {
+			return
+		}
+		if assignKey != "" {
 			a.moveItemToFolder(assignKey, name, "")
+		} else if a.folderAt(name) < 0 {
+			a.folders = append(a.folders, sidebarFolder{Name: name})
+			a.saveTiles()
 		}
 	}}
 }

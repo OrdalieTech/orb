@@ -1186,7 +1186,7 @@ func tilesFile() string {
 	return filepath.Join(dir, "tiles.json")
 }
 
-// keptLayout persists all Arc-style workspaces and which one is active.
+// keptLayout persists Arc-style workspaces, which one is active, and local sidebar folders.
 type keptLayout struct {
 	Workspaces []*kept         `json:"workspaces,omitempty"`
 	ActiveWS   int             `json:"active_ws,omitempty"`

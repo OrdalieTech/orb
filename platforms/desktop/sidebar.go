@@ -407,6 +407,9 @@ func (a *app) sbRowView(it sbItem) {
 	}
 	known := a.sbKnown[it.key]
 	a.sbKnown[it.key] = true
+	if it.inFolder != "" {
+		a.attachRowDrop(slot, it)
+	}
 	item := ui.NewStore(it)
 	slot.Children(func() {
 		fade := ui.Column().Style(s.Width(s.Fill))
@@ -435,7 +438,11 @@ func (a *app) sbRow(item *ui.Store[sbItem], active s.Color) {
 			s.Width(s.Fill), s.Padding(0, 10), s.Radius(rowR), s.Align(s.Start),
 			s.Dynamic(func() s.Attr {
 				_ = a.rev.Get()
-				if a.sbActive(item.Get()) {
+				it := item.Get()
+				if a.folderDrop == "row:"+it.key {
+					return s.Of(s.Background(pal.track))
+				}
+				if a.sbActive(it) {
 					return s.Of(s.Background(active), s.Hover(s.Background(active)))
 				}
 				return s.Of(s.Background(s.Transparent), s.Hover(s.Background(pal.sunk)))
@@ -493,7 +500,6 @@ func (a *app) sbRow(item *ui.Store[sbItem], active s.Color) {
 		})
 		it := item.Peek()
 		a.carry(row, carried{tab: it.tab, key: it.key})
-		a.attachRowDrop(row, item)
 		row.ContextMenu(panelMenu(func(m *ui.Menu) {
 			it := item.Peek()
 			t := a.o.tab(it.tab)
@@ -739,7 +745,6 @@ func (a *app) sidebar() {
 			// No wordmark: beside macOS's window buttons it only crowded them (owner, 2026-12-21).
 			// The empty head still drags the window.
 			ui.Box().Style(s.Grow(1), s.Basis(0))
-			sqButton("sb-folder", "folder", "New folder").OnClick(func() { a.promptNewFolder(""); a.bump() })
 			sqButton("sb-search", "search", "Search  "+keys("K")).OnClick(func() { a.openPalette(); a.bump() })
 			sqButton("sb-new", "plus", "New conversation  "+keys("N")).OnClick(func() { a.newConversation(); a.bump() })
 		})
@@ -762,6 +767,9 @@ func (a *app) sidebar() {
 			func(it sbItem, _ ui.ListRow) { a.sbRowView(it) }).
 			Overscan(16).EstimatedRowHeight(36).MoveAnimation(rowSlide).RowStyle(s.Radius(0))
 		list.Key("sb-scroll").Style(s.Grow(1), s.Basis(0), s.Width(s.Fill), s.Padding(0, 0, 12, 0))
+		list.ContextMenu(panelMenu(func(m *ui.Menu) {
+			m.Item("New folder…").OnClick(func() { a.promptNewFolder(""); a.bump() })
+		}))
 		onDrop(a, list.Element, "list", func() s.Color { return p().onSide() },
 			func(v carried) bool { k := a.carriedKey(v); return k != "" && a.folderOfKey(k) != "" },
 			func(v carried) { a.moveItemToFolder(a.carriedKey(v), "", "") })
