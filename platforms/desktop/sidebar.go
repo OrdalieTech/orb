@@ -491,11 +491,8 @@ func (a *app) sbRow(item *ui.Store[sbItem], active s.Color) {
 				}
 			}
 		})
-		if it := item.Peek(); it.tab != "" {
-			a.carry(row, carried{tab: it.tab, key: folderKey(it)})
-		} else {
-			a.carry(row, carried{key: it.key})
-		}
+		it := item.Peek()
+		a.carry(row, carried{tab: it.tab, key: it.key})
 		a.attachRowDrop(row, item)
 		row.ContextMenu(panelMenu(func(m *ui.Menu) {
 			it := item.Peek()

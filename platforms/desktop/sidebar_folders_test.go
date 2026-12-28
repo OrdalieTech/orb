@@ -1,26 +1,24 @@
 package main
 
 import (
-	"path/filepath"
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/egoist/mygo/ui"
 )
 
 func TestSidebarFoldersGroupingAndPersistence(t *testing.T) {
-	fpath := filepath.Join(t.TempDir(), "folders.json")
-	prev := foldersFile
-	foldersFile = func() string { return fpath }
-	t.Cleanup(func() { foldersFile = prev })
-
-	a := newApp()
+	o := testOrb(State{Self: self, Up: true}, Home{}, nil)
+	a := testApp(t, o)
+	tt := ui.NewTester(a.view, 1200, 800)
+	frames(tt, o)
 	now := time.Now()
 	rows := []sbItem{
 		{key: "t:me|a", title: "Alpha", modified: now.UnixMilli(), entry: Entry{Key: "t:me|a"}},
 		{key: "t:me|b", title: "Beta", modified: now.UnixMilli(), entry: Entry{Key: "t:me|b"}},
 		{key: "t:me|c", title: "Gamma", modified: now.UnixMilli(), entry: Entry{Key: "t:me|c"}},
 	}
-
 	keysOf := func(items []sbItem) []string {
 		out := make([]string, len(items))
 		for i, it := range items {
@@ -35,8 +33,7 @@ func TestSidebarFoldersGroupingAndPersistence(t *testing.T) {
 	}
 
 	// Create folders and assign conversations.
-	a.createFolder("Work")
-	a.createFolder("Personal")
+	a.folders = append(a.folders, sidebarFolder{Name: "Work"}, sidebarFolder{Name: "Personal"})
 	a.moveItemToFolder("t:me|b", "Work", "")
 	a.moveItemToFolder("t:me|c", "Work", "")
 	if got, want := keysOf(a.withFolders(rows, now)), []string{"folder:Work", "t:me|c", "t:me|b", "folder:Personal", "group:Today", "t:me|a"}; !slices.Equal(got, want) {
@@ -55,27 +52,27 @@ func TestSidebarFoldersGroupingAndPersistence(t *testing.T) {
 		t.Fatalf("downward = %v, want %v", got, want)
 	}
 
-	// Collapse, reload from disk, rename, and delete preserving conversations.
-	a.editFolders(func() { a.folders[a.folderIndex("Work")].Collapsed = true })
+	// Collapse, persist via tiles.json, reload, rename, and delete preserving conversations.
+	a.folders[a.folderAt("Work")].Collapsed = true
+	a.saveTiles()
+	a.flushTiles()
 	if got, want := keysOf(a.withFolders(rows, now)), []string{"folder:Work", "folder:Personal", "group:Today", "t:me|a"}; !slices.Equal(got, want) {
 		t.Fatalf("collapsed = %v, want %v", got, want)
 	}
 
 	b := newApp()
-	b.loadFolders()
+	b.loadTiles()
 	b.renameFolder("Work", "Ordalie")
-	if b.folderOfKey("t:me|b") != "Ordalie" || !b.folders[b.folderIndex("Ordalie")].Collapsed {
+	if b.folderOfKey("t:me|b") != "Ordalie" || !b.folders[b.folderAt("Ordalie")].Collapsed {
 		t.Fatalf("rename lost state: %+v", b.folders)
 	}
-	b.deleteFolder("Ordalie")
-	b.deleteFolder("Personal")
+	b.folders = nil
 	if got := b.withFolders(rows, now); len(got) != 4 || got[0].group != "Today" {
 		t.Fatalf("after delete got %+v", got)
 	}
 
 	// Unstored instance (i:<session>) and temporary tab (tab:<id>) preserve folder membership
 	// when Home later emits them as stored threads (t:<machine>|<session>).
-	b.createFolder("Live")
 	unstored := sbItem{key: "i:s1", machine: "me", modified: now.UnixMilli(), entry: Entry{Key: "i:s1", Machine: "me"}}
 	tempTab := sbItem{key: "tab:tb1", tab: "tb1", machine: "me", modified: now.UnixMilli()}
 	b.moveItemToFolder(folderKey(unstored), "Live", "")

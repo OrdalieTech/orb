@@ -1188,22 +1188,26 @@ func tilesFile() string {
 
 // keptLayout persists all Arc-style workspaces and which one is active.
 type keptLayout struct {
-	Workspaces []*kept `json:"workspaces,omitempty"`
-	ActiveWS   int     `json:"active_ws,omitempty"`
-	Home       bool    `json:"home,omitempty"`
+	Workspaces []*kept         `json:"workspaces,omitempty"`
+	ActiveWS   int             `json:"active_ws,omitempty"`
+	Home       bool            `json:"home,omitempty"`
+	Folders    []sidebarFolder `json:"folders,omitempty"`
 }
 
 // loadTiles brings back the last launch's workspaces, or a lone Home screen without one.
 func (a *app) loadTiles() {
-	a.loadFolders()
 	a.root = &tile{}
 	a.active = a.root
 	a.home = true
 	a.workspaces = nil
 	a.activeWS = -1
+	a.folders = nil
 	if b, err := os.ReadFile(tilesFile()); err == nil {
 		var kl keptLayout
-		if json.Unmarshal(b, &kl) == nil && len(kl.Workspaces) > 0 {
+		if json.Unmarshal(b, &kl) == nil {
+			a.folders = kl.Folders
+		}
+		if len(kl.Workspaces) > 0 {
 			for _, kw := range kl.Workspaces {
 				a.active = nil
 				r := a.bringBack(kw)
@@ -1262,6 +1266,7 @@ func (a *app) flushTiles() {
 	kl := keptLayout{
 		ActiveWS: a.activeWS,
 		Home:     a.home,
+		Folders:  a.folders,
 	}
 	for _, ws := range a.workspaces {
 		kl.Workspaces = append(kl.Workspaces, keepTile(ws.root, ws.active))
