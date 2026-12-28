@@ -5,6 +5,8 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+On Desktop, conversations in the sidebar can be organized into collapsible local folders (create, rename, delete, move via right-click or drag-and-drop, and drag to reorder folders and conversations), and double-clicking a session name in the sidebar or conversation header opens rename.
+
 ## [0.40.0] - 2026-12-27
 
 Persistent mode (`orb plugins enable persistent`, off by default) keeps a conversation working on an objective, round after round, until it is done, with any model, those run by Claude Code and Antigravity included. `/persistent start <objective>` opens a run, or ask the model to keep going until the work is finished.
