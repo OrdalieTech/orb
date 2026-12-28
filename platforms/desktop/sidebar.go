@@ -479,6 +479,18 @@ func (a *app) sbRow(item *ui.Store[sbItem], active s.Color) {
 			a.instant = true // switching conversations is instant
 			a.bump()
 		})
+		row.OnPointer(func(ev ui.PointerEvent) {
+			if ev.Kind == ui.PointerPress && ev.Button == 0 && ev.Clicks >= 2 {
+				it := item.Peek()
+				if t := a.o.tab(it.tab); t != nil {
+					a.renameTab(*t)
+					a.bump()
+				} else if it.client == "" && it.entry.Key != "" {
+					a.renameThread(it.entry)
+					a.bump()
+				}
+			}
+		})
 		if it := item.Peek(); it.tab != "" {
 			a.carry(row, carried{tab: it.tab, key: folderKey(it)})
 		} else {
