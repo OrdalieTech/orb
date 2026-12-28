@@ -24,6 +24,9 @@ agent (Claude Code, Codex, or other).
   when touching anything conformance-adjacent.
 - **Kernel changes are fixtures-first** (P8): land the conformance surface red, then turn it green.
 - **User-visible changes** append a line to `CHANGELOG.md` under `[Unreleased]`.
+- **Version by impact** (owner, 2026-12-28). Bump the last number (`0.41.1`) for fixes and small
+  additions; the middle one (`0.42.0`) only for a major capability, such as persistent mode, or a
+  change that breaks a consumer. In doubt, the last one. Never renumber a published tag.
 - **Git history is the record.** No plan, progress or report files. Decisions the work had to make
   on its own go in the commit body: decide slim and boring (and, in the kernel, interoperable) and
   keep moving; stop only for a genuine DECISIONS.md contradiction.
