@@ -117,12 +117,12 @@ type sbItem struct {
 	hue                    int
 	modified, since        int64
 	client                 string // "file" or "term" for a client tab
-	group        string // set on a date label alone: Today, Yesterday, Last 7 days, ...
-	folderHead   string // set on a sidebar folder header row alone
-	folderCount  int
-	folderClosed bool
-	inFolder     string // set on rows grouped under a sidebar folder
-	first        bool   // the label heading the list
+	group                  string // set on a date label alone: Today, Yesterday, Last 7 days, ...
+	folderHead             string // set on a sidebar folder header row alone
+	folderCount            int
+	folderClosed           bool
+	inFolder               string // set on rows grouped under a sidebar folder
+	first                  bool   // the label heading the list
 	unread                 int
 	trace                  *Trace
 	entry                  Entry

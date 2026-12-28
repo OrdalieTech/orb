@@ -152,10 +152,19 @@ func (a *app) withFolders(rows []sbItem, now time.Time) []sbItem {
 				items = append(items, it)
 			}
 		}
-		out = append(out, sbItem{key: "folder:" + f.Name, folderHead: f.Name, folderCount: len(items), folderClosed: f.Collapsed, first: len(out) == 0})
+		head := sbItem{key: "folder:" + f.Name, folderHead: f.Name, folderCount: len(items), folderClosed: f.Collapsed, first: len(out) == 0}
 		if !f.Collapsed {
-			out = append(out, items...)
+			out = append(append(out, head), items...)
+			continue
 		}
+		// Closed, it says for its rows that one asks or has an answer not seen yet.
+		for _, it := range items {
+			head.unread += it.unread
+			if it.state == "asking" {
+				head.state = it.state
+			}
+		}
+		out = append(out, head)
 	}
 	var ungrouped []sbItem
 	for _, it := range rows {
@@ -223,6 +232,11 @@ func (a *app) folderHeadRow(it sbItem) {
 		).Unselectable().Children(func() {
 			ui.Text(it.folderHead).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.FontSize(labelSize), s.TextColor(pal.faint), s.SingleLine(true), s.Ellipsis("…")).Tooltip(it.folderHead)
 			ui.Text(fmt.Sprintf("%d", it.folderCount)).Style(s.Font(machine), s.FontSize(labelSize), s.TextColor(pal.faint), s.SingleLine(true), s.NoShrink(true))
+			if it.state == "asking" {
+				ui.Text("now").Style(s.FontSize(labelSize), s.TextColor(pal.ruptureInk), s.SingleLine(true), s.NoShrink(true))
+			} else if it.unread > 0 {
+				unreadDot()
+			}
 			icon(chev, 10, pal.faint)
 		})
 		onPress(row, func() {

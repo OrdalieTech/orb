@@ -89,3 +89,71 @@ func TestSidebarFoldersGroupingAndPersistence(t *testing.T) {
 		t.Fatalf("after key transitions = %v, want %v", got, want)
 	}
 }
+
+// A closed folder still says that a conversation in it asks or has an answer not seen yet.
+func TestClosedFolderSaysWhatWaits(t *testing.T) {
+	a := newApp()
+	now := time.Now()
+	rows := []sbItem{{key: "asks", state: "asking", modified: now.UnixMilli()}, {key: "unread", unread: 2, modified: now.UnixMilli()}, {key: "idle", state: "idle", modified: now.UnixMilli()}}
+	for _, r := range rows {
+		a.folders = append(a.folders, sidebarFolder{Name: r.key, Items: []string{r.key}, Collapsed: true})
+	}
+	got := a.withFolders(rows, now)
+	if len(got) != 3 || got[0].state != "asking" || got[1].unread != 2 || got[1].state != "" || got[2].unread != 0 || got[2].state != "" {
+		t.Fatalf("closed folders = %+v", got)
+	}
+}
+
+// Dragging a row files it in a folder, then takes it out over the rest of the list.
+func TestDragFilesAndTakesOut(t *testing.T) {
+	key := "t:" + self + "|a"
+	o := testOrb(State{Self: self, Up: true}, Home{Machines: machines(0), Entries: []Entry{{Key: key, Title: "Alpha", Machine: self, Modified: time.Now().UnixMilli()}}}, nil)
+	a := testApp(t, o)
+	a.navMode, a.onboardDismissed = "sidebar", true
+	a.folders = []sidebarFolder{{Name: "Work"}}
+	tt := ui.NewTester(a.view, 1200, 800)
+	frames(tt, o)
+	at := func(name string) ui.Point {
+		r, ok := tt.Find(name)
+		if !ok {
+			t.Fatalf("no %q in %v", name, tt.Texts())
+		}
+		return ui.Point{X: r.X + 20, Y: r.Y + r.H/2}
+	}
+	tt.Drag(at("Alpha"), at("Folder Work"))
+	frames(tt, o)
+	if got := a.folderOfKey(key); got != "Work" {
+		t.Fatalf("dropped on Work, it is in %q", got)
+	}
+	tt.Drag(at("Alpha"), ui.Point{X: 120, Y: 600})
+	frames(tt, o)
+	if got := a.folderOfKey(key); got != "" {
+		t.Fatalf("dropped on the empty list, it stays in %q", got)
+	}
+}
+
+// The header's title opens rename on a double click, and still drags the window.
+func TestHeaderTitleRenamesAndDragsTheWindow(t *testing.T) {
+	o := testOrb(State{Self: self, Up: true, Tabs: []Tab{{ID: "tb", Title: "Alpha"}}}, Home{Machines: machines(0)}, nil)
+	a := testApp(t, o)
+	tt := ui.NewTester(a.view, 1200, 800)
+	frames(tt, o)
+	a.show("tb")
+	a.navMode, a.sidebarCollapsed = "sidebar", true // the title is then only in the header
+	a.bump()
+	frames(tt, o)
+	r, ok := tt.Find("Alpha")
+	if !ok {
+		t.Fatalf("no title in %v", tt.Texts())
+	}
+	at := ui.Point{X: r.X + 5, Y: r.Y + r.H/2}
+	tt.Drag(at, ui.Point{X: at.X + 50, Y: at.Y + 50})
+	if tt.WindowDrags() != 1 {
+		t.Fatal("dragging the title did not move the window")
+	}
+	tt.ClickCount(at, 1)
+	tt.ClickCount(at, 2)
+	if a.rename == nil || a.rename.name != "Alpha" || tt.TitleBarDoubleClicks() != 0 {
+		t.Fatalf("a double click on the title: rename=%+v, zooms=%d", a.rename, tt.TitleBarDoubleClicks())
+	}
+}

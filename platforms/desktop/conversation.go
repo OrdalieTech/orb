@@ -109,12 +109,8 @@ func (a *app) convHeaderIn(t *Tab, room footRoom) {
 	if folder == t.Title {
 		folder = "" // a conversation still titled by its folder does not say it twice
 	}
-	ui.Text(cmp.Or(t.Title, "new session")).Style(s.Shrink(1), s.MinWidth(min(float32(len([]rune(t.Title)))*8, 150)), s.FontSize(title), s.FontWeight(s.Weight(strong)), s.TextColor(pal.fg), s.SingleLine(true), s.Ellipsis("…"), s.Cursor(s.CursorPointer)).Tooltip(t.Title).OnPointer(func(ev ui.PointerEvent) {
-		if ev.Kind == ui.PointerPress && ev.Button == 0 && ev.Clicks >= 2 {
-			a.renameTab(*t)
-			a.bump()
-		}
-	})
+	ui.Text(cmp.Or(t.Title, "new session")).Style(s.Shrink(1), s.MinWidth(min(float32(len([]rune(t.Title)))*8, 150)), s.FontSize(title), s.FontWeight(s.Weight(strong)), s.TextColor(pal.fg), s.SingleLine(true), s.Ellipsis("…")).Tooltip(t.Title).
+		DragWindow().OnWindowDoubleClick(func() { a.renameTab(*t); a.bump() })
 	ui.Row().Style(s.Gap(7), s.Align(s.Center), s.Shrink(20), s.MinWidth(0)).Children(func() {
 		diamond(hue(o.hue(t.Peer), pal.fg), 8)
 		if room > footTight {
