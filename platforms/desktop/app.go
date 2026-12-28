@@ -34,8 +34,8 @@ type picker struct {
 // renaming is a name to change, with the current one ready to edit: in its tab (row, the tab's
 // id), else in a sheet.
 type renaming struct {
-	name, row string
-	apply     func(string)
+	title, name, row string
+	apply            func(string)
 }
 
 // pendingAttachment is a dropped or pasted file/image waiting to be sent with the next message.
@@ -76,6 +76,8 @@ type app struct {
 	badge             int                            // the count the icon shows, -1 before the first
 	deleting          string                         // the row whose subtitle asks `Delete forever?`
 	olderFound        foundOlder                     // what the view found over every conversation for the search panel
+	folders           []sidebarFolder                // local folders for grouping sidebar conversations
+	folderDrop        string                         // key of sidebar folder/row currently hovered during drag
 	clientSince       map[string]int64               // when each file or terminal tab opened, its place in the sidebar
 	usageOpen         bool                           // the main pane shows Usage (活動限界)
 	usageOpened       time.Time                      // when Usage last opened: its orbits draw in once per opening
@@ -2030,7 +2032,7 @@ func (a *app) renameSheet() {
 	r, pal := a.rename, p()
 	open := true
 	a.modal(&open, 460, func() {
-		label("rename").Style(style.Padding(18, margin, 0))
+		label(cmp.Or(r.title, "rename")).Style(style.Padding(18, margin, 0))
 		ui.Row().Style(style.Padding(10, 12, 16, margin), style.Gap(8)).Children(func() {
 			done := func() {
 				if name := strings.TrimSpace(r.name); name != "" {

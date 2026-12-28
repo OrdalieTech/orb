@@ -118,6 +118,10 @@ type sbItem struct {
 	modified, since        int64
 	client                 string // "file" or "term" for a client tab
 	group                  string // set on a date label alone: Today, Yesterday, Last 7 days, ...
+	folderHead             string // set on a sidebar folder header row alone
+	folderCount            int
+	folderClosed           bool
+	inFolder               string // set on rows grouped under a sidebar folder
 	first                  bool   // the label heading the list
 	unread                 int
 	trace                  *Trace
@@ -167,7 +171,7 @@ func (a *app) sbItems() []sbItem {
 			a.sbHeld = append(a.sbHeld, it.key)
 		}
 	}
-	out = withGroups(out, time.Now())
+	out = a.withFolders(out, time.Now())
 	if n := a.o.home.Older; n > 0 {
 		out = append(out, sbItem{key: "older", older: n})
 	}
@@ -393,12 +397,19 @@ func (a *app) sbRowView(it sbItem) {
 	}
 	pal := p()
 	slot := ui.Column().Key("sb:"+it.key).Style(s.Width(s.Fill), s.Padding(0, 0, 2, 0))
+	if it.folderHead != "" {
+		slot.Children(func() { a.folderHeadRow(it) })
+		return
+	}
 	if it.group != "" {
 		slot.Children(func() { dateHead(it.group, it.first) })
 		return
 	}
 	known := a.sbKnown[it.key]
 	a.sbKnown[it.key] = true
+	if it.inFolder != "" {
+		a.attachRowDrop(slot, it)
+	}
 	item := ui.NewStore(it)
 	slot.Children(func() {
 		fade := ui.Column().Style(s.Width(s.Fill))
@@ -427,7 +438,11 @@ func (a *app) sbRow(item *ui.Store[sbItem], active s.Color) {
 			s.Width(s.Fill), s.Padding(0, 10), s.Radius(rowR), s.Align(s.Start),
 			s.Dynamic(func() s.Attr {
 				_ = a.rev.Get()
-				if a.sbActive(item.Get()) {
+				it := item.Get()
+				if a.folderDrop == "row:"+it.key {
+					return s.Of(s.Background(pal.track))
+				}
+				if a.sbActive(it) {
 					return s.Of(s.Background(active), s.Hover(s.Background(active)))
 				}
 				return s.Of(s.Background(s.Transparent), s.Hover(s.Background(pal.sunk)))
@@ -471,11 +486,20 @@ func (a *app) sbRow(item *ui.Store[sbItem], active s.Color) {
 			a.instant = true // switching conversations is instant
 			a.bump()
 		})
-		if it := item.Peek(); it.tab != "" {
-			a.carry(row, carried{tab: it.tab})
-		} else {
-			a.carry(row, carried{key: it.key})
-		}
+		row.OnPointer(func(ev ui.PointerEvent) {
+			if ev.Kind == ui.PointerPress && ev.Button == 0 && ev.Clicks >= 2 {
+				it := item.Peek()
+				if t := a.o.tab(it.tab); t != nil {
+					a.renameTab(*t)
+					a.bump()
+				} else if it.client == "" && it.entry.Key != "" {
+					a.renameThread(it.entry)
+					a.bump()
+				}
+			}
+		})
+		it := item.Peek()
+		a.carry(row, carried{tab: it.tab, key: it.key})
 		row.ContextMenu(panelMenu(func(m *ui.Menu) {
 			it := item.Peek()
 			t := a.o.tab(it.tab)
@@ -483,6 +507,7 @@ func (a *app) sbRow(item *ui.Store[sbItem], active s.Color) {
 			case t != nil:
 				a.refreshItem(m, t.ID)
 				m.Item("Rename…").OnClick(func() { a.renameTab(*t); a.bump() })
+				a.folderMenu(m, folderKey(it))
 				m.Item("Terminal").Shortcut(cmd, ui.KeyJ).OnClick(func() { a.terminalOf(t.ID); a.bump() })
 				if e := it.entry; e.Key != "" {
 					m.Separator()
@@ -491,6 +516,7 @@ func (a *app) sbRow(item *ui.Store[sbItem], active s.Color) {
 			case it.client != "":
 				m.Item("Close").Shortcut(cmd, ui.KeyW).OnClick(func() { a.close(it.tab); a.bump() })
 			default:
+				a.folderMenu(m, folderKey(it))
 				a.threadMenu(m, it.entry)
 			}
 		}))
@@ -741,6 +767,12 @@ func (a *app) sidebar() {
 			func(it sbItem, _ ui.ListRow) { a.sbRowView(it) }).
 			Overscan(16).EstimatedRowHeight(36).MoveAnimation(rowSlide).RowStyle(s.Radius(0))
 		list.Key("sb-scroll").Style(s.Grow(1), s.Basis(0), s.Width(s.Fill), s.Padding(0, 0, 12, 0))
+		list.ContextMenu(panelMenu(func(m *ui.Menu) {
+			m.Item("New folder…").OnClick(func() { a.promptNewFolder(""); a.bump() })
+		}))
+		onDrop(a, list.Element, "list", func() s.Color { return p().onSide() },
+			func(v carried) bool { k := a.carriedKey(v); return k != "" && a.folderOfKey(k) != "" },
+			func(v carried) { a.moveItemToFolder(a.carriedKey(v), "", "") })
 		list.TrackScroll(at).DrawOver(func(pt *ui.Painter, r ui.Rect) {
 			if k := min(at.Y(), 32) / 32; k > 0 {
 				pt.FillGradient(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 32}, ui.LinearGradient{From: pal.side.Alpha(k), To: pal.side.Alpha(0), Angle: 180}, 0)

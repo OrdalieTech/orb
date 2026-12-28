@@ -152,6 +152,13 @@ model selector) keep 24 of margin to the window edge and scroll inside. Checked 
   the active title semibold. Footer: `this computer` and the device count
   (`3 devices`; `pair a device` when it is alone), opening devices and pairing,, and one square grid button that opens Overview, Usage and
   Settings. The width is resizable by dragging the edge; no settings field.
+- **Folders (desktop).** The person's own, never made for them (owner, 2026-12-28): they sit above
+  the date groups, and what is in none stays under its date. The header is a date label with the
+  count and a chevron, no icon. Right-click makes, renames and deletes them, dragging files and
+  reorders, and deleting one returns its conversations to their dates. A closed folder shows the red
+  `now` of a question, else the unread dot. They are kept on this computer (`tiles.json`).
+- **Rename.** A double click on a conversation's row, or on its title in the header, opens rename;
+  the header's title still drags the window.
 - **Sidebar length.** The list holds a month (owner, 2026-12-21, "no need to load all of them…
   show them progressively and auto hide convo >30 days"): Home sends the conversations active
   in the last 30 days, plus any working, asking, unread or open whatever its age, and counts the

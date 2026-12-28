@@ -5,6 +5,12 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
+## [0.41.0] - 2026-12-28
+
+In the desktop app, you can sort conversations into folders of your own, above the dates. Right-click the sidebar for `New folder…`, or a conversation for `Folder`; drag conversations into a folder, out of it or in the order you want, and drag folders to reorder them. A click closes a folder, which still shows when a conversation in it asks something or has a new answer. Deleting a folder keeps its conversations. Folders stay on the computer where you make them.
+
+Double-clicking a conversation in the sidebar, or its title at the top, renames it.
+
 ## [0.40.0] - 2026-12-27
 
 Persistent mode (`orb plugins enable persistent`, off by default) keeps a conversation working on an objective, round after round, until it is done, with any model, those run by Claude Code and Antigravity included. `/persistent start <objective>` opens a run, or ask the model to keep going until the work is finished.
