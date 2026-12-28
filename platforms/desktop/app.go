@@ -78,6 +78,7 @@ type app struct {
 	olderFound        foundOlder                     // what the view found over every conversation for the search panel
 	folders           *sidebarFolders                // local folder metadata for grouping sidebar conversations
 	foldersPath       string                         // optional override for tests; empty uses foldersFile()
+	folderDrop        string                         // key of sidebar folder/row currently hovered during drag
 	clientSince       map[string]int64               // when each file or terminal tab opened, its place in the sidebar
 	usageOpen         bool                           // the main pane shows Usage (活動限界)
 	usageOpened       time.Time                      // when Usage last opened: its orbits draw in once per opening

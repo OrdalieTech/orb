@@ -406,7 +406,7 @@ func (a *app) sbRowView(it sbItem) {
 		return
 	}
 	if it.group != "" {
-		slot.Children(func() { dateHead(it.group, it.first) })
+		slot.Children(func() { a.attachGroupDrop(dateHead(it.group, it.first), it.key) })
 		return
 	}
 	known := a.sbKnown[it.key]
@@ -484,10 +484,11 @@ func (a *app) sbRow(item *ui.Store[sbItem], active s.Color) {
 			a.bump()
 		})
 		if it := item.Peek(); it.tab != "" {
-			a.carry(row, carried{tab: it.tab})
+			a.carry(row, carried{tab: it.tab, key: folderKey(it)})
 		} else {
 			a.carry(row, carried{key: it.key})
 		}
+		a.attachRowDrop(row, item)
 		row.ContextMenu(panelMenu(func(m *ui.Menu) {
 			it := item.Peek()
 			t := a.o.tab(it.tab)

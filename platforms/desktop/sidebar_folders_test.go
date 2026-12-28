@@ -37,13 +37,39 @@ func TestSidebarFoldersGroupingAndPersistence(t *testing.T) {
 	for _, it := range got {
 		keys = append(keys, it.key)
 	}
-	want := []string{"folder:Work", "t:me|b", "t:me|c", "folder:Personal", "group:Today", "t:me|a"}
+	want := []string{"folder:Work", "t:me|c", "t:me|b", "folder:Personal", "group:Today", "t:me|a"}
 	if !slices.Equal(keys, want) {
 		t.Fatalf("grouped keys = %v, want %v", keys, want)
 	}
 	if got[0].folderCount != 2 || got[1].inFolder != "Work" {
 		t.Fatalf("unexpected folder header/item metadata: %+v / %+v", got[0], got[1])
 	}
+
+	// Reorder conversations inside Work (move b before c, then move b back down past c)
+	// and reorder folders both upward and downward.
+	a.moveItemToFolder("t:me|b", "Work", "t:me|c")
+	a.moveFolder("Personal", "Work")
+	got = a.withFolders(rows, now)
+	keys = keys[:0]
+	for _, it := range got {
+		keys = append(keys, it.key)
+	}
+	wantReordered := []string{"folder:Personal", "folder:Work", "t:me|b", "t:me|c", "group:Today", "t:me|a"}
+	if !slices.Equal(keys, wantReordered) {
+		t.Fatalf("reordered keys = %v, want %v", keys, wantReordered)
+	}
+	a.moveFolder("Personal", "Work") // move downward back after Work
+	a.moveItemToFolder("t:me|b", "Work", "t:me|c") // move downward back after c
+	got = a.withFolders(rows, now)
+	keys = keys[:0]
+	for _, it := range got {
+		keys = append(keys, it.key)
+	}
+	wantDown := []string{"folder:Work", "t:me|c", "t:me|b", "folder:Personal", "group:Today", "t:me|a"}
+	if !slices.Equal(keys, wantDown) {
+		t.Fatalf("downward reorder keys = %v, want %v", keys, wantDown)
+	}
+	a.moveFolder("Personal", "Work") // restore Personal first for collapse check below
 
 	// Collapse Work hides its rows while keeping count.
 	a.toggleFolder("Work")
@@ -52,9 +78,9 @@ func TestSidebarFoldersGroupingAndPersistence(t *testing.T) {
 	for _, it := range got {
 		keys = append(keys, it.key)
 	}
-	wantCollapsed := []string{"folder:Work", "folder:Personal", "group:Today", "t:me|a"}
-	if !slices.Equal(keys, wantCollapsed) || !got[0].folderClosed || got[0].folderCount != 2 {
-		t.Fatalf("collapsed keys = %v (closed=%v count=%d), want %v", keys, got[0].folderClosed, got[0].folderCount, wantCollapsed)
+	wantCollapsed := []string{"folder:Personal", "folder:Work", "group:Today", "t:me|a"}
+	if !slices.Equal(keys, wantCollapsed) || !got[1].folderClosed || got[1].folderCount != 2 {
+		t.Fatalf("collapsed keys = %v (closed=%v count=%d), want %v", keys, got[1].folderClosed, got[1].folderCount, wantCollapsed)
 	}
 
 	// Reload from disk in a fresh app and verify rename + delete preserve conversations.
