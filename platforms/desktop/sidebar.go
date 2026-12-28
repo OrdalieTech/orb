@@ -402,7 +402,7 @@ func (a *app) sbRowView(it sbItem) {
 		return
 	}
 	if it.group != "" {
-		slot.Children(func() { a.attachGroupDrop(dateHead(it.group, it.first), it.key) })
+		slot.Children(func() { a.attachUngroupDrop(dateHead(it.group, it.first), it.key) })
 		return
 	}
 	known := a.sbKnown[it.key]
@@ -765,6 +765,7 @@ func (a *app) sidebar() {
 			func(it sbItem, _ ui.ListRow) { a.sbRowView(it) }).
 			Overscan(16).EstimatedRowHeight(36).MoveAnimation(rowSlide).RowStyle(s.Radius(0))
 		list.Key("sb-scroll").Style(s.Grow(1), s.Basis(0), s.Width(s.Fill), s.Padding(0, 0, 12, 0))
+		a.attachUngroupDrop(list.Element, "list")
 		list.TrackScroll(at).DrawOver(func(pt *ui.Painter, r ui.Rect) {
 			if k := min(at.Y(), 32) / 32; k > 0 {
 				pt.FillGradient(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 32}, ui.LinearGradient{From: pal.side.Alpha(k), To: pal.side.Alpha(0), Angle: 180}, 0)
