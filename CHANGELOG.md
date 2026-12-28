@@ -5,7 +5,11 @@ shown by `/changelog`.
 
 ## [Unreleased]
 
-On Desktop, conversations in the sidebar can be organized into collapsible local folders (create, rename, delete, move via right-click or drag-and-drop, and drag to reorder folders and conversations), and double-clicking a session name in the sidebar or conversation header opens rename.
+## [0.41.0] - 2026-12-28
+
+In the desktop app, you can sort conversations into folders of your own, above the dates. Right-click the sidebar for `New folder…`, or a conversation for `Folder`; drag conversations into a folder, out of it or in the order you want, and drag folders to reorder them. A click closes a folder, which still shows when a conversation in it asks something or has a new answer. Deleting a folder keeps its conversations. Folders stay on the computer where you make them.
+
+Double-clicking a conversation in the sidebar, or its title at the top, renames it.
 
 ## [0.40.0] - 2026-12-27
 
