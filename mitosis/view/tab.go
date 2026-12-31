@@ -1209,21 +1209,18 @@ func (t *tab) answer(value *string, ticked ...string) {
 	go t.call("input.reply", args)
 }
 
-// useModel switches the model; the Orb keeps the choice as its default, so the threads that
-// follow there start with it.
+// useModel switches the model; the Orb picks and clamps the target model's thinking level, so
+// switching away from a model with an exclusive level (e.g. max) is never rejected.
 func (t *tab) useModel(id string) {
 	provider, model, _ := strings.Cut(id, "/")
-	args := map[string]any{"provider": provider, "model": model}
-	if t.Thinking != "" {
-		args["thinking"] = t.Thinking
-	}
-	go t.call("session.model", args)
+	go t.call("session.model", map[string]any{"provider": provider, "model": model})
 }
 
 func (t *tab) useThinking(level string) {
 	t.Thinking = level
 	if strings.Contains(t.Model, "/") {
-		t.useModel(t.Model)
+		provider, model, _ := strings.Cut(t.Model, "/")
+		go t.call("session.model", map[string]any{"provider": provider, "model": model, "thinking": level})
 	}
 }
 
